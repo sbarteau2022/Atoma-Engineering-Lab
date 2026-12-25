@@ -40,7 +40,7 @@
 //!
 //! After the transfer coding and before anything else, on every server, a
 //! request is held to where it was
-//! sent and what sent it ([`crate::origin`], packet HARDEN-1): its host must
+//! sent and what sent it ([`om_gate::origin`], packet HARDEN-1): its host must
 //! be an address, `localhost` or a name the operator gave
 //! ([`ServerConfig::origin`], `--allow-host`), or it is answered 421; its
 //! target and its `Host` field must agree, or 400; and a request a web page
@@ -50,7 +50,8 @@
 //!
 //! With a gate ([`ServerConfig::auth`]) every request is then decided on
 //! and recorded before anything else happens to it: a refused one is
-//! answered 401 with its body unread, one that could not be recorded 503,
+//! answered 401, or 403 when its principal's role does not open the route,
+//! with its body unread; one that could not be recorded 503,
 //! and every answer to a recorded request names its frame in `x-om-auth-seq`
 //! ([`crate::auth`], packet SEC-1). Decisions about callers who show no
 //! right credential are recorded at a stated rate and no faster (packet
@@ -72,8 +73,8 @@
 //! and `om-server` lets its engine finish what it runs before it ends.
 //!
 //! Status codes: 400 invalid input, or a target and a `Host` that differ,
-//! 401 no or wrong credential (only with a gate), 403 a request from a web
-//! page, 404 unknown path, 405 wrong method,
+//! 401 no or wrong credential and 403 one whose role does not open the route
+//! (both only with a gate), 403 also a request from a web page, 404 unknown path, 405 wrong method,
 //! 408 a body that did not arrive in time, 413 body too large, 414 (the
 //! parser's) a target over 65,534 bytes, 415 a body
 //! that says it is not JSON or is in a content coding, 421 a host name this server was not told it is
@@ -97,14 +98,14 @@
 //! streamed as `/v1/generate` does: no text is made of a reference executor's
 //! tokens.
 
-use crate::auth::{Admitted, Checked, DenyCause, Gate, RouteClass, Shown};
+use crate::auth::{ungated, Admitted, Gate, RouteClass};
+use crate::edge_log::Gated;
 use crate::engine::{
-    reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
+    reference_label_json, Asked, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
 };
 use crate::intake::{gather, HeldBody, Untaken};
 use crate::limits::{EdgeLimits, LimitField, BODY_UNIT};
-use crate::origin::{Field, HostPolicy, Refusal, Seen};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
@@ -124,6 +125,8 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
 use om_engine_ir::substrate::Substrate;
+use om_gate::origin::{judge, Field, HostPolicy, Refusal, Seen};
+use om_gate::{Checked, DenyCause, Shown};
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
@@ -172,7 +175,7 @@ pub struct ServerConfig {
     /// none is recorded, as before packet SEC-1.
     pub auth: Option<Arc<Gate>>,
     /// The host names requests may be sent to, beside addresses and
-    /// `localhost` ([`crate::origin`]). Judged on every server, gate or none.
+    /// `localhost` ([`om_gate::origin`]). Judged on every server, gate or none.
     pub origin: HostPolicy,
     /// The listener's certificate and key ([`crate::tls`], packet XPORT-3):
     /// with them it speaks TLS 1.3 and nothing in clear text. `None`: clear
@@ -416,16 +419,16 @@ async fn served(state: &State, req: Request<Incoming>) -> Response<Body> {
         return transfer_coding();
     }
     let seen = seen(&req, state.cfg.tls.is_some());
-    if let Err(refusal) = crate::origin::judge(&state.cfg.origin, &seen) {
+    if let Err(refusal) = judge(&state.cfg.origin, &seen) {
         return misdirected(&refusal);
     }
     let Some(gate) = &state.cfg.auth else {
-        return answer(state, Admitted::ungated(req)).await;
+        return answer(state, ungated(req)).await;
     };
     match admit(gate, req) {
         Err(refusal) => *refusal,
         Ok(req) => {
-            let seq = req.seq();
+            let seq = req.decision().map(|(seq, _)| seq);
             let mut resp = answer(state, req).await;
             if let Some(seq) = seq {
                 resp.headers_mut().insert(AUTH_SEQ, HeaderValue::from(seq));
@@ -457,7 +460,7 @@ fn transfer_coding() -> Response<Body> {
     )
 }
 
-/// One header field's values, for [`crate::origin::judge`].
+/// One header field's values, for [`om_gate::origin::judge`].
 fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
     let mut all = req.headers().get_all(name).iter();
     match (all.next(), all.next()) {
@@ -467,7 +470,7 @@ fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
     }
 }
 
-/// What [`crate::origin::judge`] looks at of one request.
+/// What [`om_gate::origin::judge`] looks at of one request.
 fn seen(req: &Request<Incoming>, tls: bool) -> Seen<'_> {
     Seen {
         // HTTP/2 carries the host as `:authority` and HTTP/1.0 may name none.
@@ -528,7 +531,7 @@ fn admit(
                     StatusCode::TOO_MANY_REQUESTS,
                     serde_json::json!({"error": {"code": "refusals_over_rate",
                         "message": format!("edge.auth: refused and not recorded: more requests \
-                            without this server's credential arrive than it records \
+                            without a right credential arrive than this server records \
                             ({} a second)", gate.rate().per_second)}})
                     .to_string(),
                 );
@@ -545,30 +548,37 @@ fn admit(
             )))
         }
     };
+    let (seq, _) = recorded.decision();
     recorded.pass(req).map_err(|cause| {
+        // Who they are is known and is not the question (RFC 9110, 15.5.4).
+        let (status, code) = match cause {
+            DenyCause::RoleMayNot => (StatusCode::FORBIDDEN, "forbidden"),
+            _ => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+        };
         let mut resp = json(
-            StatusCode::UNAUTHORIZED,
-            serde_json::json!({"error": {"code": "unauthenticated",
+            status,
+            serde_json::json!({"error": {"code": code,
                 "message": format!("edge.auth: {}", cause.words())}})
             .to_string(),
         );
         let headers = resp.headers_mut();
         headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge(cause)));
-        headers.insert(AUTH_SEQ, HeaderValue::from(recorded.seq()));
+        headers.insert(AUTH_SEQ, HeaderValue::from(seq));
         Box::new(resp)
     })
 }
 
-/// The challenge of a 401 (RFC 6750, 3): the realm always, and that the
-/// token is not a right one only when one token was shown. A credential of
-/// another scheme, or one that cannot be read as a token, gets the realm
-/// alone. The body says which it was.
+/// The challenge of a 401 or a 403 (RFC 6750, 3): the realm always, and that
+/// the token is not a right one, or not enough, only when one token was
+/// shown. A credential of another scheme, or one that cannot be read as a
+/// token, gets the realm alone. The body says which it was.
 fn challenge(cause: DenyCause) -> &'static str {
     match cause {
         DenyCause::NoCredential | DenyCause::MalformedCredential => r#"Bearer realm="om-server""#,
         DenyCause::CredentialTooLong | DenyCause::WrongCredential => {
             r#"Bearer realm="om-server", error="invalid_token""#
         }
+        DenyCause::RoleMayNot => r#"Bearer realm="om-server", error="insufficient_scope""#,
     }
 }
 
@@ -582,7 +592,7 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
             Method::GET | Method::HEAD => match engine_stopped(state) {
                 None => text(StatusCode::OK, "ok\n"),
                 Some(why) => {
-                    // Behind a token this route alone is public, and a fault's
+                    // Behind a gate this route alone is public, and a fault's
                     // words may name files: the cause is in GET /v1/engine.
                     let words = match &state.cfg.auth {
                         Some(gate) if !gate.policy().is_open() => "engine stopped\n".into(),
@@ -809,6 +819,14 @@ fn content_coded(req: &Request<Incoming>) -> bool {
         .any(|c| !c.is_empty() && !c.eq_ignore_ascii_case(b"identity"))
 }
 
+/// The decision that let a request in, as the edge log states it.
+fn gated(req: &Admitted<Request<Incoming>>) -> Gated {
+    match req.decision() {
+        None => Gated::NoGate,
+        Some((seq, digest)) => Gated::Decided { seq, digest },
+    }
+}
+
 /// The request body, or the response that refuses it: not JSON by its type,
 /// coded, too large, unreadable, or not a JSON object.
 async fn read_body(
@@ -909,11 +927,13 @@ async fn text_route(
     route: TextRoute,
 ) -> Response<Body> {
     let cfg = &state.cfg;
+    let gated = gated(&req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
     };
     let body = crate::edge_log::body_digest(&bytes);
+    let asked = Asked { body, gated };
     let Some(edge) = cfg.text.as_ref() else {
         return fail(state, &OmError::hole(HoleId::Tokenizer01));
     };
@@ -931,9 +951,9 @@ async fn text_route(
             "prompt_tokens": prompt_tokens,
             "text_reply": REFERENCE_TEXT_REPLY,
         });
-        return run(state, prepared.request, prepared.stream, Some(extra), body).await;
+        return run(state, prepared.request, prepared.stream, Some(extra), asked).await;
     }
-    run_text(state, edge.clone(), prepared, body).await
+    run_text(state, edge.clone(), prepared, asked).await
 }
 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
@@ -1043,7 +1063,7 @@ async fn run_text(
     state: &State,
     edge: Arc<TextEdge>,
     prepared: Prepared,
-    body: Digest32,
+    asked: Asked,
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let Prepared {
@@ -1063,7 +1083,7 @@ async fn run_text(
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, body)
+            .try_submit_body(request, cfg.event_buffer, asked)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -1138,6 +1158,7 @@ async fn run_text(
 
 async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
     let cfg = &state.cfg;
+    let gated = gated(&req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
@@ -1147,7 +1168,10 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
     if cfg.relay.is_some() {
         return error_response(&OmError::hole(HoleId::Engine01));
     }
-    let digest = crate::edge_log::body_digest(&bytes);
+    let asked = Asked {
+        body: crate::edge_log::body_digest(&bytes),
+        gated,
+    };
     let body: GenerateBody = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
         Err(e) => {
@@ -1193,7 +1217,7 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         lane,
         forced: None,
     };
-    run(state, request, stream, None, digest).await
+    run(state, request, stream, None, asked).await
 }
 
 /// Sends `request` to the engine and answers with what comes back: the
@@ -1204,14 +1228,14 @@ async fn run(
     request: GenerateRequest,
     stream: bool,
     extra: Option<serde_json::Value>,
-    body: Digest32,
+    asked: Asked,
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let reference = state.engine.is_reference();
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, body)
+            .try_submit_body(request, cfg.event_buffer, asked)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),

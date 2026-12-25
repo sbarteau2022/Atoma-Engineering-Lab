@@ -1,0 +1,16 @@
+[package]
+name = "om-gate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The sign-in gate every edge puts in front of its routes: who may call, what a role opens, a chained record of each decision, and the host and origin rule."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+# Whose files may be read or written: the principals file, a token, the log.
+om-private = { path = "../om-private" }
+sha2 = "0.10.9"

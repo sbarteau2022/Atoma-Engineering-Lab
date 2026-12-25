@@ -1915,6 +1915,7 @@ fn auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential()
     let upstream = Upstream::start(vec![Reply::Json(200, completion("four", 11, 1))]);
     let dir = Dir::new("relay-auth");
     let (run, log) = (dir.file("run"), dir.file("auth.log"));
+    let who = principals_file(&dir.file("who"), &[("operator", "harness", TOKEN)]);
     let base = upstream.base();
     let args = |run: &Path, log: &Path, key: &str| -> Vec<String> {
         [
@@ -1931,15 +1932,15 @@ fn auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential()
             run.to_str().unwrap(),
             "--api-key-env",
             key,
-            "--auth-token-env",
-            "OM_RELAY_TEST_TOKEN",
+            "--principals",
+            who.to_str().unwrap(),
             "--auth-log",
             log.to_str().unwrap(),
         ]
         .map(String::from)
         .to_vec()
     };
-    let env = [("OM_RELAY_TEST_KEY", KEY), ("OM_RELAY_TEST_TOKEN", TOKEN)];
+    let env = [("OM_RELAY_TEST_KEY", KEY)];
     let given = args(&run, &log, "OM_RELAY_TEST_KEY");
     let given: Vec<&str> = given.iter().map(String::as_str).collect();
     let mut srv = Server::start_env(&given, &env);
@@ -1982,21 +1983,15 @@ fn auth_on_a_relay_refuses_before_any_upstream_call_and_forwards_no_credential()
         }
     }
 
-    // Two variables that hold one value: a client would hold the key. (One
-    // variable named twice is refused by its name, exit 2.)
+    // The key is a principal's token: that client would hold the key.
     let (run, log) = (dir.file("run-2"), dir.file("auth-2.log"));
-    for (key, code, words) in [
-        ("OM_RELAY_TEST_KEY", 1, "hold the same value"),
-        ("OM_RELAY_TEST_TOKEN", 2, "name the same variable"),
-    ] {
-        let given = args(&run, &log, key);
-        let given: Vec<&str> = given.iter().map(String::as_str).collect();
-        let env = [("OM_RELAY_TEST_KEY", TOKEN), ("OM_RELAY_TEST_TOKEN", TOKEN)];
-        let (got, _, err) = run_env(&given, &env);
-        assert_eq!(got, Some(code), "{err}");
-        assert!(err.contains(words) && !err.contains(TOKEN), "{err}");
-        assert!(!run.exists(), "refused before the record was opened");
-    }
+    let given = args(&run, &log, "OM_RELAY_TEST_KEY");
+    let given: Vec<&str> = given.iter().map(String::as_str).collect();
+    let (got, _, err) = run_env(&given, &[("OM_RELAY_TEST_KEY", TOKEN)]);
+    assert_eq!(got, Some(1), "{err}");
+    let words = "the token of the principal harness is the value of --api-key-env";
+    assert!(err.contains(words) && !err.contains(TOKEN), "{err}");
+    assert!(!run.exists(), "refused before the record was opened");
 }
 
 /// Packet XPORT-1: a body whose length nobody declared is set aside whole

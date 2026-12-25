@@ -1,0 +1,358 @@
+GATE audit: one sign-in gate for every listener, with named principals and roles
+
+Date 2026-12-25. Packet: ONE_MIND.md section 8.4.55. Built on packet XPORT-3 (section 8.4.56).
+Machine: Linux x86-64, 4 cores, cloud. No GPU, no weights, no Mac.
+Part 1 is by readers who had written none of it. Part 2 is by the builder.
+
+1. THE CORRECTNESS REVIEW
+
+Five readers took a share each (the policy and the log; the principals file and auth-issue; the
+server's use of the gate; the documents and scripts; the size) and one checker followed every
+finding of theirs that was called medium in the code before it counted. They read, ran om-gate's
+tests and the built program on scratch files, and changed nothing, but for one slip: the reader of
+the documents ran scripts/docs/fold_log.py without --check, which folded two rows of the adjustment
+log in the working tree. It put them back from the last commit, said so, and the tree was found
+clean. None high. Twelve findings were called medium; the checker upheld eleven, five of them as
+medium (two are one fault seen by two readers, so four) and six as low. About thirty more were low
+from the start and went to no checker. "Now" is the builder's.
+
+Medium
+  A1  auth-verify on a log of version 1, held to a file: it said "principals: those of FILE", where
+      only the one token had been found among the file's, and it named a holder, "operator
+      operator", whom neither the log nor the file knows. (Two readers.)
+      Now: "the one token", and "the one token is that of ROLE NAME in FILE".
+      auth_binary_verifies_a_log_of_the_one_token.
+  A2  A version 1 log damaged before its first admission was refused as one that "holds no
+      admission", and the damage was not named.
+      Now: every frame is read whole on the way there, and a refusal names the frame.
+  A3  auth-issue repeated the name given for the new token's file. Somebody who types the token
+      there gets a file of that name, and saw the token on the screen and in what records it.
+      Now: the name is printed nowhere, neither when the file is made nor when it cannot be.
+  A4  README.md still said "one bearer token" and counted 35 crates.           Now: rewritten.
+
+Low, of those called medium
+  A5  OUT given as FILE itself (or FILE.new) was refused with "it changed while the line was made".
+      Now: refused before anything is made, in words that say what is wrong.
+  A6  ONE_MIND.md 3.9, layer 6: "a frame for what it admits or refuses" (past the rate, and for a
+      wrong host or origin, there is none).                                   Now: says which.
+  A7  The security card named a test that never meets the gate.               Now: taken out.
+  A8  ONE_MIND.md 3.9: "until a request carries a principal"; it can now, and no store uses it.
+      Now: says so, and what follows: a server and a store for each who must not learn of another.
+  A9  verify.rs read frames through a type of its own, with a second count beside the first.
+      Now: one function.
+  A10 The reasons for three rules were told two or three times.               Now: once each.
+
+Not upheld
+  A11 "Recorded, Spared and Checked should be one type." The checker: they keep apart a request
+      with a frame and one without, which the callers need; not a defect. They stand.
+
+Low from the start, mended
+  The log: a refusal names the frame also when the log is cut inside it; frame 0 whose link does not
+  fit says that it or the log's header was changed; an open log held to a file says that it ran
+  open; two dates of version 1 were wrong and are now the packet's name.
+  auth-issue: OUT written with a separator at the end left the token file behind after a refusal; the
+  rule for a name left out its first letter; the token's text could stay in freed memory after it
+  was overwritten; it answers a count and no longer what it was given.
+  Tests that could not fail: two rows of the refusal table looked for a word that the file's own
+  path held, and one asked only that a refusal is not empty. They ask for the reason now.
+  Tests that had gone: six texts that are no variable's name (back, through --api-key-env), an
+  empty token and one with a letter outside ASCII (back, through --token).
+  The program: relay-load sent whoever used the retired flag to two flags it refuses as well; it
+  says now that it listens on nothing. The tokens of the binary test are looked for in all that was
+  printed, not in one command's.
+  Code nobody called: a decoder, a getter, a second way to compare a digest, a second copy of the
+  refusal rate, a second enum for where a token is. Gone.
+  Text: the server's module told again what the crate's says; a 403 was missing from one; four
+  places of ONE_MIND.md (what a client sees, the callers in the ledger, the classes of the app
+  edge, the rule for the log's folder); the draft PR-SEC-1 gives its token with the retired flag
+  and is to be amended before it is frozen; a comment of root_tests.sh.
+
+Left to its owner: the text of om-ares (lib.rs, Cargo.toml) says that its listener waits for this
+crate. That crate is another thread's, which has been told.
+
+1b. THE READING OF THE MENDS
+
+Three readers who had written none of it read what the mends changed (the gate and the log; the
+principals file and the server; the documents), and one checker followed the six findings they
+called medium in the code. They ran om-gate's tests and the built program on scratch files and
+changed nothing. None high. The checker upheld all six, two as medium. Fourteen more were low.
+
+Medium
+  B1  auth-verify --principals on a version 2 log whose header had been changed (one letter of a
+      name): "the log ran under other principals than those given". It ran under exactly those.
+      Now: the principals are compared after the frames, so the changed header is refused at frame
+      0 as what it is, with the file or without.
+  B2  README.md: two reviews of 2026-12-24 stood beside the principals and roles, which they never
+      saw.                                                                    Now: says which.
+
+Low
+  B3  "One of the two was changed" was said of frame 0 also where the first frame was gone or two
+      had changed places.                                    Now: "or it is not the first frame".
+  B4  auth-issue printed the name given for the token's file where a call failed and that file
+      could not be removed again.                            Now: "the file given for the new token".
+  B5  relay-load took the retired flag for the record's folder when it stood first, and would have
+      printed what followed it.                              Now: refused wherever it stands.
+  B6  A line that was added and whose folder could not be synced: nothing was said of the token
+      that had been drawn and stood.                                          Now: said.
+  B7  A version 1 log rewritten to name the open policy, admissions only, was refused as one with no
+      admission.                                             Now: by the frame that does not fit.
+  B8  One test could not fail for the reason it gave (a frame of version 2 in a log of version 1:
+      its digest had not been made again), and one said more than it read.    Now: both true.
+  Text: what verify_frames says a refusal names; when a verdict is in the log and when it is only
+  counted; ONE_MIND.md 3.4.2 and 3.9 (what grows the log and at what rate), 3.4.2.1 (a class that is
+  not built), 8.4.48 (who asked is recorded now), PR-SEC-1 (a third thing to amend), 8.4.55 (two
+  counts taken from different commits, the count of faults, what was left open); the reason for one
+  more dependent of om-ir.
+Not mended: a file that somebody else removed while the call ran is also said to be "not removed
+  again". No test can make that case, and the words cost a look at an empty folder.
+
+
+2. PLANTED FAULTS
+
+Each fault is one small change of the source in a copy of the tree, built in a folder of its own,
+one fault at a time, against every test of the crate it is in (om-gate, om-private) or, for
+om-server, against the tests named below. "Caught" means that a test which passes without the fault
+fails with it. 194 faults by number, some of them the same change under a new
+number after a mend; ten were planted twice. P is the policy, D the decision, G the gate, V the check of a
+log, N the principals file, R the route classes, W the reader of bytes, O om-private's file
+functions, S the server.
+
+2.1 In the tree the readers had: 82 faults of om-gate (74 caught, 7 missed, one not built)
+
+  P1  caught    every role opens every class
+  P2  caught    compare stops at first 31 bytes
+  P3  caught    digest without its tag
+  P4  caught    names not sorted
+  P5  caught    two words one name allowed
+  P6  caught    public class not among classes allowed
+  P7  caught    open with principals allowed
+  P8  caught    a principal bit on a public class allowed
+  P9  caught    a principal bit past the classes allowed
+  P10 caught    order of names not checked
+  P11 caught    equal names pass
+  P12 caught    two principals one credential
+  P13 MISSED    more than 256 principals
+  P14 caught    verdict ignores the mask
+  P15 caught    role refusal has no principal
+  P16 caught    names() compares count only
+  P17 caught    names() lets more principals
+  P18 caught    role byte of owner reads as operator
+  P19 caught    name with upper case
+  P20 caught    name may start with a dot
+  P21 caught    name longer than 32
+  P22 caught    bytes after a policy
+  P23 MISSED    decoded policy not checked
+  P24 caught    the holder is the first match only by early stop
+  P25 caught    an anonymous route also for a viewer reads the token
+  D1  caught    long token hashed
+  D2  caught    limit off by one down
+  D3  caught    empty token is a bearer
+  D4  MISSED    any scheme
+  D5  caught    many fields read as absent
+  D6  MISSED    cause 5 read in version 1
+  D7  caught    a route past the classes decodes
+  D8  caught    bytes after a decision
+  D9  caught    cause 5 written as 4
+  G1  caught    frame before admission dropped on a principal
+  G2  caught    a class not listed is admitted as tag 1
+  G3  caught    header not the first prev
+  G4  caught    head stands not looked at
+  G5  caught    a failed write not taken back
+  G6  caught    no shut after a write that stays
+  G7  caught    zero rate taken
+  G8  caught    rate given is not used
+  G9  caught    admission carries nobody
+  G10 caught    finish leaves the gate open
+  G11 caught    a moved log gets a head
+  G12 caught    a log that is not empty is taken
+  G13 caught    a log others can read is taken
+  G14 caught    unrecorded not counted
+  V1  caught    head not compared
+  V2  caught    frame digest not checked
+  V3  caught    chain not checked
+  V4  caught    sequence not checked
+  V5  caught    policy of a frame not checked
+  V6  caught    unread on a closed route passes
+  V7  caught    verdict not decided again
+  V8  caught    given principals not compared (v2)
+  V9  caught    given principals ignored (v1)
+  V10 caught    the header is not in the chain
+  V11 not built v1 with no admission passes
+  V12 MISSED    a frame longer than a decision
+  N1  caught    a file cut short is read
+  N2  caught    any first line
+  N3  MISSED    upper-case digest
+  N4  caught    a fourth word
+  N5  caught    a name twice
+  N6  caught    a credential twice
+  N7  caught    257 principals
+  N8  caught    nobody named
+  N9  caught    the refused line is printed
+  N10 caught    a short token stands
+  N11 caught    a token with a space
+  N12 caught    what a refused call made stays
+  N13 caught    the file changed meanwhile and is written over
+  N14 caught    the new line is not in the text
+  N15 caught    the token file holds another token
+  N16 caught    the missing token file is named
+  N17 MISSED    the refused name is printed
+  N18 caught    the lock is given back before the read
+  R1  caught    a mask of 16 classes loses the last
+  R2  caught    tag from 0
+  W1  caught    any version
+  W2  caught    any magic
+
+2.2 After new tests: those that were missed, and om-private and om-server (its library, its
+program, and the tests auth, origin, contract, relay and binary)
+
+  P13 caught    more than 256 principals
+  P23 caught    a decoded policy is not checked
+  D4  caught    any scheme
+  D6  caught    cause 5 read in version 1
+  V11 caught    v1 with no admission passes as open
+  N17 caught    the refused name is printed
+  O0  caught    read_own given more room
+  O1  caught    a link is followed
+  O2  caught    a pipe holds the open
+  O3  caught    no regular file
+  O4  caught    another account's file
+  O5  caught    others have a right
+  O6  caught    a second name
+  O7  caught    longer than asked
+  O8  caught    a new file others can read
+  O9  caught    a file that stands is taken
+  O10 caught    zeros drawn
+  O11 MISSED    no look at the kind of the source
+  S1  caught    a viewer may generate
+  S2  caught    a viewer may not read
+  S3  caught    a role that may not is a 401
+  S4  caught    the challenge of a role
+  S5  caught    the old flag is taken and dropped
+  S6  caught    what followed the old flag is printed
+  S7  caught    principals with no log
+  S8  caught    both, everyone and somebody
+  S9  caught    an open address with nobody asked
+  S10 caught    a key holder that asks nobody
+  S11 caught    the key is a principal's token
+  S12 caught    principals given and everyone served
+  S13 caught    auth-verify forgets the file
+  S14 caught    auth-verify forgets the head
+  S15 caught    auth-issue takes both tokens
+  S16 caught    auth-issue prints a wrong role
+  S17 caught    relay-load takes the gate's flags
+  S18 caught    a second FILE is taken
+  S19 MISSED    held to a file is said where nothing was held
+  S20 caught    the health route needs a token
+
+N3 and V12 are not here: each stood in a check that did nothing (upper-case digits are refused by
+the reader of hex, and a frame longer than a decision by the decoder's end), and both checks were
+taken out.
+
+2.3 In what the review's mends changed (om-server: its library, its program, auth and binary)
+
+  P26 caught    version 1 knew three classes
+  P27 caught    version 1 with a token: all routes public
+  G15 caught    the rate given is not used
+  G16 caught    zero rate taken
+  G17 caught    a principal's refusal is counted and not written
+  G18 caught    an open gate writes at the rate
+  G19 caught    a refusal spared says it was admitted
+  G20 caught    a class not listed is admitted as tag 1
+  G21 caught    the header is not the first prev
+  G22 caught    what was read of a public route is written
+  V13 caught    head not compared
+  V14 caught    frame digest not checked
+  V15 caught    chain not checked
+  V16 caught    sequence not checked
+  V17 caught    policy of a frame not checked
+  V18 caught    unread on a closed route passes
+  V19 caught    verdict not decided again
+  V20 caught    given principals not compared (v2)
+  V21 caught    the header is not in the chain
+  V22 caught    an open log held to a file: other principals
+  V23 caught    damage is not named by its frame
+  V24 caught    the header blamed for every break
+  V25 caught    a v1 log: the file is ignored
+  V26 caught    a v1 log: an open one passes held to a file
+  V27 caught    a v1 log: any token of the file
+  V28 MISSED    a v1 log: the admission is believed
+  V29 caught    a v1 log: a refusal read as open
+  V30 caught    a v1 log with no admission passes
+  V31 MISSED    frames counted from the old policy
+  N19 caught    a file cut short is read
+  N20 caught    any first line
+  N21 caught    a fourth word
+  N22 caught    a name twice
+  N23 caught    a credential twice
+  N24 caught    257 principals
+  N25 caught    nobody named
+  N26 caught    the refused line is printed
+  N27 caught    a short token stands
+  N28 caught    a token with a letter outside ASCII or a space
+  N29 caught    what a refused call made stays
+  N30 caught    the file changed meanwhile and is written over
+  N31 caught    the new line is not in the text
+  N32 caught    the token file holds another token
+  N33 caught    the token written with no newline
+  N34 caught    the missing token file is named
+  N35 caught    OUT is named when it cannot be made
+  N36 caught    OUT may be the file or its lock
+  N37 caught    OUT may be the lock
+  N38 MISSED    OUT is not taken plain before the look
+  N39 MISSED    FILE is not taken plain
+  N40 caught    the refused name is printed
+  N41 caught    the lock is given back before the read
+  N42 caught    the token of a line made is left out of the clean-up
+  N43 caught    the count before the line
+  W3  caught    bytes after the last field
+  W4  caught    done one byte early
+  O12 caught    a file that stands is taken (new_own)
+  O13 caught    a new file others can read (new_own)
+  S21 caught    held to a file is said where nothing was held
+  S22 caught    the holder of the one token is not looked for
+  S23 caught    the first of the file is the holder
+  S24 caught    version 1 gets a name it did not have
+  S25 caught    auth-issue repeats OUT
+  S26 caught    auth-issue says a token was made where none was
+  S27 caught    relay-load names a way on it does not have
+  S28 caught    a key given in a name's place is printed
+  S29 caught    any text is a variable's name
+
+2.4 The four missed in 2.3
+
+  V28 caught    a v1 log: the admission is believed
+  N36 caught    OUT may be the file or its lock
+  N37 caught    OUT may be the lock
+  N39 caught    FILE is not taken plain
+
+  V31 changes nothing: held to a file, a log is decided at its first frame, so no later one is
+      ever asked.
+  N38 stood in a step that did nothing: two paths are compared by their parts, so `FILE/` is FILE
+      without it. The step was taken out; N36 and N37 were planted again in what is left.
+
+2.5 In what the second reading's mends changed (as root; the tests of the principals file also as
+an ordinary user; om-server: its program's own tests)
+
+  D10 caught    the decision's version is not held to the log's
+  V34 caught    the principals are compared before the frames
+  V35 caught    a version 2 log is held to nothing
+  V36 caught    an open version 2 log held to a file is told of other principals
+  V37 caught    version 1 is held to every name of the file
+  V38 caught    the open policy is looked for where nobody was admitted by name only
+  V39 caught    an open version 1 log held to a file is told of no token
+  N44 caught    the name of the token's file is printed where it cannot be removed
+  N45 caught    nothing is said of a file that could not be removed
+  N46 caught    a drawn token that stands is not told of
+  N47 caught    a drawn token is told of where none was drawn
+  S30 caught    relay-load: the retired flag is not looked for where the record belongs
+  S31 caught    relay-load with nothing after it
+
+What is still missed: O11, that /dev/urandom is looked at to be a device before it is read. A machine
+where it is something else is needed to show it. S19 is S21 after the mend.
+
+3. WHAT THIS IS NOT
+
+An attack, or an assessment. Nobody tried the gate under load, and HTTP/2 at the level of frames is
+closed to this model by its provider's safeguards (ONE_MIND.md 8.4.48, "Not shown"). The cost of a
+decision is not measured. The chain has no key, a principal is taken away only by a restart, and
+the other open points are in 8.4.55, "Not stopped".

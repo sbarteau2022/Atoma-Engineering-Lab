@@ -16,12 +16,15 @@
 
 use om_drive::{DraftLane, DraftLength};
 use om_engine_sys::engine::{Math, StepProgram};
+use om_gate::origin::HostPolicy;
+use om_gate::verify::{verify_frames, verify_log, Verified};
+use om_gate::{
+    head_path, plain_name, CredentialDigest, Policy, Principal, Principals, Role, TokenAt,
+};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
-use om_server::auth::{
-    head_path, plain_name, verify_frames, verify_log, CredentialDigest, EdgePolicy, Gate,
-};
+use om_server::auth::{self, Gate};
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
 use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
@@ -37,7 +40,7 @@ use tokio::net::TcpListener;
 
 const USAGE: &str =
     "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
-                 [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--principals FILE] [--auth-log FILE] [--unauthenticated-listen]
                  [--tls-cert FILE --tls-key FILE | --clear-text-listen]
                  [--allow-host NAME]...
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
@@ -65,10 +68,13 @@ const USAGE: &str =
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
-                 [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--principals FILE] [--auth-log FILE] [--unauthenticated-listen]
                  [--tls-cert FILE --tls-key FILE | --clear-text-listen]
                  [--allow-host NAME]...
-       om-server auth-verify FILE [--auth-token-env NAME] [--head HEX | --without-head]
+       om-server auth-issue FILE --role viewer|operator|owner --name NAME
+                 (--new-token OUT | --token IN)
+       om-server auth-verify FILE [--principals FILE] [--head HEX | --without-head]
+                 [--served DIR]
        om-server relay-verify DIR
        om-server relay-load RECORD --engine reference|mlx --model DIR --run-dir DIR
                  --tokenizer-dir DIR [engine flags]
@@ -85,18 +91,22 @@ const USAGE: &str =
                        [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
   --listen        address to serve on (default 127.0.0.1:4800). One that is
                   not loopback is refused unless a token is asked for
-                  (--auth-token-env) or --unauthenticated-listen is said, and
+                  (--principals) or --unauthenticated-listen is said, and
                   unless it speaks TLS (--tls-cert) or --clear-text-listen is
                   said.
-  --auth-token-env NAME
+  --principals FILE
                   on serve and relay: every path but /healthz answers 401,
                   its body unread, unless the request carries
-                  Authorization: Bearer with the token in the environment
-                  variable NAME (32 to 512 printable ASCII characters).
-                  /healthz is answered without the token (GET and HEAD;
-                  other methods get 405). The token is read once, kept as a
-                  digest and written nowhere. Needs --auth-log. In clear text
-                  the token can be read on the path: see --tls-cert.
+                  Authorization: Bearer with the token of a principal FILE
+                  names, and 403 if that principal's role does not open the
+                  path. A viewer may ask what the server is (/v1/engine,
+                  /v1/models), an operator and an owner may ask everything.
+                  /healthz is answered without a token (GET and HEAD;
+                  other methods get 405). FILE holds digests and no token
+                  (auth-issue writes it), is this account's, closed to every
+                  other (mode 0600) and read once: a line that is added or
+                  removed counts from the next start. Needs --auth-log. In
+                  clear text a token can be read on the path: see --tls-cert.
   --auth-log FILE on serve and relay: one chained record for every decision,
                   written before the answer; what cannot be recorded is not
                   served (503). Refusals that come faster than a stated rate
@@ -108,7 +118,8 @@ const USAGE: &str =
                   Remove it, or name a file that is not there. A FILE that
                   is removed, cut or added to stops the serving. Its head is printed
                   and written to FILE.head at shutdown. Without
-                  --auth-token-env it records that everyone was served.
+                  --principals it records that everyone was served. It holds
+                  the names, roles and digests of --principals.
   --unauthenticated-listen
                   serve whoever reaches the listener with no token, where
                   that must be said: a --listen address that is not loopback
@@ -352,7 +363,7 @@ const USAGE: &str =
                   stated by the operator; a harness opens no run without
                   one). --api-key-env names the environment variable that holds
                   the upstream's key; it is read once and written nowhere, and
-                  with it the relay needs --auth-token-env and --auth-log, or
+                  with it the relay needs --principals and --auth-log, or
                   --unauthenticated-listen, on loopback too.
                   --timeout-seconds bounds one whole exchange (default 600).
                   An https URL needs a build
@@ -371,15 +382,29 @@ const USAGE: &str =
                   is held until this client leaves too or the server is
                   stopped. A request the record does not hold is a 404
                   replay_miss.
+  auth-issue      add one principal to FILE, which is made if nothing stands
+                  there. --new-token draws a token and writes it to the new
+                  file OUT, mode 0600, to be carried to who will use it and
+                  then removed; it is never printed. --token takes the one in
+                  the file IN instead (32 to 512 printable ASCII characters,
+                  one line). FILE keeps its digest alone.
   auth-verify     check a decision log: every frame against its digest, the
-                  chain, every verdict decided again under the policy (the
-                  token in NAME, or an open server without the flag), and the
-                  last digest against --head or, without it, FILE.head. Prints
-                  the count and the head. After a crash there is no head:
+                  chain, every verdict decided again under the policy the log
+                  itself carries, and the last digest against --head or,
+                  without it, FILE.head. Prints that policy, which is yours to
+                  know again, or with --principals FILE holds it to the
+                  principals of that file; then the count and the head. A log
+                  from before 2026-12-25 names its policy by digest alone, and
+                  one under a token that admitted nobody needs --principals.
+                  After a crash there is no head:
                   --without-head checks the frames alone, says so, and cannot
                   see that the end is missing. FILE.head lies beside the log, so
                   whoever can rewrite one can rewrite both: to rule that out,
-                  give the head the server printed.
+                  give the head the server printed. --served DIR holds the
+                  log to the run record in DIR too: every request it served
+                  names the decision that let it in, by number and digest, so
+                  a log cut or rewritten before the last of them is refused;
+                  prints how many requests of whom were served.
   relay-verify    check a relay record: every file against its digest in
                   relay.log, the chain, and relay.head. Prints the head.
   relay-report    what a relay record says about this server and the harness
@@ -426,13 +451,13 @@ const USAGE: &str =
 /// (packets SEC-1, HARDEN-1 and XPORT-3).
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AuthArgs {
-    /// The NAME of the environment variable that holds the token.
-    token_env: Option<String>,
+    /// The file that names who may sign in (packet GATE).
+    principals: Option<PathBuf>,
     log: Option<PathBuf>,
     unauthenticated_listen: bool,
     /// The host names, beside addresses and localhost, requests may be sent
     /// to (packet HARDEN-1).
-    hosts: om_server::origin::HostPolicy,
+    hosts: HostPolicy,
     tls: TlsArgs,
 }
 
@@ -485,7 +510,19 @@ impl AuthArgs {
         args: &mut impl Iterator<Item = String>,
     ) -> Result<bool, String> {
         match flag {
-            "--auth-token-env" => self.token_env = Some(env_name(flag, args.next())?),
+            "--principals" => {
+                let v = args.next().ok_or("--principals needs a file")?;
+                self.principals = Some(PathBuf::from(v));
+            }
+            _ if flag_of(flag) == TOKEN_ENV => {
+                return Err(format!(
+                    "{TOKEN_ENV} is no longer taken: a token in a variable names nobody, and \
+                     every program this one was started from may hold it. Put its digest in a \
+                     file with om-server auth-issue FILE --role operator --name NAME \
+                     (--new-token OUT, or --token IN for a token that is in use), and give \
+                     --principals FILE --auth-log FILE. What followed the flag is not printed"
+                ))
+            }
             "--auth-log" => {
                 let v = args.next().ok_or("--auth-log needs a file")?;
                 self.log = Some(PathBuf::from(v));
@@ -514,15 +551,14 @@ impl AuthArgs {
     /// The flags read together, and with the run directory beside them.
     fn checked(self, run_dir: Option<&Path>) -> Result<AuthArgs, String> {
         self.tls.checked()?;
-        if self.token_env.is_some() && self.log.is_none() {
+        if self.principals.is_some() && self.log.is_none() {
             return Err(
-                "--auth-token-env needs --auth-log FILE: no decision is made without a record"
-                    .into(),
+                "--principals needs --auth-log FILE: no decision is made without a record".into(),
             );
         }
-        if self.token_env.is_some() && self.unauthenticated_listen {
+        if self.principals.is_some() && self.unauthenticated_listen {
             return Err(
-                "--unauthenticated-listen and --auth-token-env were both given: one serves \
+                "--unauthenticated-listen and --principals were both given: one serves \
                  everyone, the other does not; one only"
                     .into(),
             );
@@ -548,11 +584,14 @@ impl AuthArgs {
             eprintln!("om-server: auth: open");
             return Ok(None);
         };
-        let policy = edge_policy(self.token_env.as_deref())?;
-        let gate = Gate::open(policy, log).map_err(|e| e.to_string())?;
+        let gate = match &self.principals {
+            None => auth::open_to_all(log),
+            Some(file) => Principals::read(file).and_then(|p| Gate::open(&p, log)),
+        }
+        .map_err(|e| e.to_string())?;
         eprintln!(
             "om-server: auth: {} policy {:.16} log -> {}",
-            policy_word(gate.policy()),
+            policy_words(gate.policy()),
             gate.policy_digest().to_string(),
             gate.path().display()
         );
@@ -560,21 +599,15 @@ impl AuthArgs {
     }
 }
 
-/// The policy a server given (or not given) `--auth-token-env` runs under.
-fn edge_policy(token_env: Option<&str>) -> Result<EdgePolicy, String> {
-    match token_env {
-        None => Ok(EdgePolicy::open()),
-        Some(name) => CredentialDigest::from_env(name)
-            .map(EdgePolicy::token)
-            .map_err(|e| format!("--auth-token-env: {e}")),
-    }
-}
+/// The flag that named a variable with the one token, until packet GATE.
+const TOKEN_ENV: &str = "--auth-token-env";
 
-fn policy_word(policy: &EdgePolicy) -> &'static str {
-    if policy.is_open() {
-        "open"
-    } else {
-        "token"
+/// Who a policy knows, in a word or two.
+fn policy_words(policy: &Policy) -> String {
+    match policy.principals().len() {
+        0 => "open".into(),
+        1 => "1 principal".into(),
+        n => format!("{n} principals"),
     }
 }
 
@@ -609,11 +642,11 @@ fn check_listen(listen: SocketAddr, auth: &AuthArgs) -> Result<(), String> {
     if listen.ip().is_loopback() {
         return Ok(());
     }
-    if auth.token_env.is_none() && !auth.unauthenticated_listen {
+    if auth.principals.is_none() && !auth.unauthenticated_listen {
         return Err(format!(
             "--listen {listen}: not a loopback address, and no token is asked for. Whoever reaches \
              it could run the engine, or on a relay spend the upstream key, and read GET \
-             /v1/engine. Give --auth-token-env NAME with --auth-log FILE, or say \
+             /v1/engine. Give --principals FILE with --auth-log FILE, or say \
              --unauthenticated-listen"
         ));
     }
@@ -638,13 +671,13 @@ fn check_listen(listen: SocketAddr, auth: &AuthArgs) -> Result<(), String> {
 /// upstream is a proxy that signs what it passes on, a relay with no key
 /// spends the proxy's, and this check does not see it.
 fn check_key_holder(holds_key: bool, auth: &AuthArgs) -> Result<(), String> {
-    if !holds_key || auth.token_env.is_some() || auth.unauthenticated_listen {
+    if !holds_key || auth.principals.is_some() || auth.unauthenticated_listen {
         return Ok(());
     }
     Err(
         "relay: --api-key-env gives it the upstream's key and no token is asked for, so any \
          program on this machine, an agent's command included, could spend the key. Give \
-         --auth-token-env NAME with --auth-log FILE (om-loop sends that token with its own \
+         --principals FILE with --auth-log FILE (om-loop shows its token with its own \
          --api-key-env NAME), or say --unauthenticated-listen"
             .into(),
     )
@@ -734,11 +767,20 @@ enum Command {
     },
     /// `relay`: an API model behind the edge, every exchange recorded.
     Relay(RelayArgs),
-    /// `auth-verify`: check a decision log of the gate.
+    /// `auth-issue`: one more principal in a file of them.
+    AuthIssue {
+        file: PathBuf,
+        role: Role,
+        name: String,
+        token: TokenAt,
+    },
+    /// `auth-verify`: check a decision log of a gate.
     AuthVerify {
         log: PathBuf,
-        token_env: Option<String>,
+        principals: Option<PathBuf>,
         head: Head,
+        /// The run record whose requests the log let in.
+        served: Option<PathBuf>,
     },
     /// `relay-verify`: check a relay record.
     RelayVerify {
@@ -1129,6 +1171,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
         args.next();
         return parse_relay(args);
     }
+    if args.peek().map(String::as_str) == Some("auth-issue") {
+        args.next();
+        return parse_auth_issue(args);
+    }
     if args.peek().map(String::as_str) == Some("auth-verify") {
         args.next();
         return parse_auth_verify(args);
@@ -1143,17 +1189,26 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     }
     if args.peek().map(String::as_str) == Some("relay-load") {
         args.next();
-        let record = args
-            .next()
-            .ok_or("relay-load needs the relay record's directory")?;
-        let rest: Vec<String> = args.collect();
+        let mut rest: Vec<String> = args.collect();
+        // Nothing listens, so a flag on who may ask would change nothing:
+        // refused, not taken and dropped. The retired one is refused here with
+        // no way on, since there is none to this command, and before anything
+        // is taken for the record: a name taken for one is printed later.
+        if rest.iter().any(|a| flag_of(a) == TOKEN_ENV) {
+            return Err(format!(
+                "relay-load listens on nothing, and {TOKEN_ENV} is no longer taken by any \
+                 command. What followed the flag is not printed"
+            ));
+        }
+        if rest.is_empty() {
+            return Err("relay-load needs the relay record's directory".into());
+        }
+        let record = rest.remove(0);
         let serve = parse_args(rest)?;
         match &serve {
-            // Nothing listens, so a flag on who may ask would change nothing:
-            // refused, not taken and dropped.
             Command::Serve { auth, .. } if *auth != AuthArgs::default() => {
                 return Err(
-                    "relay-load listens on nothing, so --auth-token-env, --auth-log, \
+                    "relay-load listens on nothing, so --principals, --auth-log, \
                             --unauthenticated-listen, --tls-cert, --tls-key, \
                             --clear-text-listen and --allow-host have no place on it"
                         .into(),
@@ -1791,13 +1846,6 @@ fn parse_relay(mut args: impl Iterator<Item = String>) -> Result<Command, String
             }
         }
     }
-    if auth.token_env.is_some() && auth.token_env == api_key_env {
-        return Err(
-            "relay: --auth-token-env and --api-key-env name the same variable: every client \
-             would hold the upstream's key"
-                .into(),
-        );
-    }
     let auth = auth.checked(run_dir.as_deref())?;
     check_key_holder(api_key_env.is_some() && url.is_some(), &auth)?;
     let source = match (url, replay) {
@@ -1850,13 +1898,73 @@ enum Head {
     Unchecked,
 }
 
+/// The arguments after `auth-issue`. Nothing that was given is repeated: any
+/// of it may be a token somebody typed in a file's place.
+fn parse_auth_issue(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut file, mut role, mut name, mut token) = (None, None, None, None);
+    while let Some(a) = args.next() {
+        let mut value = |what: &str| args.next().ok_or(format!("auth-issue: {a} needs {what}"));
+        let given = match a.as_str() {
+            "--role" => {
+                let words = "viewer, operator or owner";
+                role = Some(Role::from_word(&value(words)?).ok_or(format!(
+                    "auth-issue: --role is {words}; what was given is not printed"
+                ))?);
+                continue;
+            }
+            "--name" => {
+                name = Some(value("a name")?);
+                continue;
+            }
+            "--new-token" => TokenAt::New(value("a file to make for the token")?.into()),
+            "--token" => TokenAt::Stands(value("the file that holds the token")?.into()),
+            other if other.starts_with('-') => {
+                return Err(format!("auth-issue: unknown argument {}", flag_of(other)))
+            }
+            other => {
+                if file.is_some() {
+                    return Err("auth-issue: a second FILE (not printed)".into());
+                }
+                file = Some(PathBuf::from(other));
+                continue;
+            }
+        };
+        if token.is_some() {
+            return Err("auth-issue: one of --new-token OUT and --token IN, once".into());
+        }
+        token = Some(given);
+    }
+    Ok(Command::AuthIssue {
+        file: file.ok_or("auth-issue needs FILE (the principals file)")?,
+        role: role.ok_or("auth-issue needs --role viewer, operator or owner")?,
+        name: name.ok_or("auth-issue needs --name NAME")?,
+        token: token.ok_or(
+            "auth-issue needs --new-token OUT (a token is drawn and written to that new file) or \
+             --token IN (the file of a token that is in use)",
+        )?,
+    })
+}
+
 /// The arguments after `auth-verify`. What it does not know is not repeated:
-/// it may be the token.
+/// it may be a token.
 fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
-    let (mut log, mut token_env, mut head) = (None, None, Head::Beside);
+    let (mut log, mut principals, mut head) = (None, None, Head::Beside);
+    let mut served = None;
     while let Some(a) = args.next() {
         match a.as_str() {
-            "--auth-token-env" => token_env = Some(env_name(&a, args.next())?),
+            "--principals" => {
+                let v = args
+                    .next()
+                    .ok_or("auth-verify: --principals needs a file")?;
+                principals = Some(PathBuf::from(v));
+            }
+            other if flag_of(other) == TOKEN_ENV => {
+                return Err(format!(
+                    "auth-verify: {TOKEN_ENV} is no longer taken: a log carries its own policy, \
+                     and --principals FILE holds it to a file's. What followed the flag is not \
+                     printed"
+                ))
+            }
             "--head" => {
                 let v = args
                     .next()
@@ -1864,6 +1972,10 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
                 head = Head::Given(parse_head(&v).map_err(|e| format!("--head: {e}"))?);
             }
             "--without-head" => head = Head::Unchecked,
+            "--served" => {
+                let v = args.next().ok_or("--served needs a run record's DIR")?;
+                served = Some(PathBuf::from(v));
+            }
             other if other.starts_with("--") => {
                 return Err(format!("auth-verify: unknown argument {}", flag_of(other)))
             }
@@ -1877,8 +1989,9 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
     }
     Ok(Command::AuthVerify {
         log: log.ok_or("auth-verify needs FILE (a decision log)")?,
-        token_env,
+        principals,
         head,
+        served,
     })
 }
 
@@ -1979,14 +2092,13 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
                     }
                 },
             };
-            let same =
-                |b: &UpstreamKey| EdgePolicy::token(CredentialDigest::of(b.expose().as_bytes()));
-            if gate.is_some_and(|g| bearer.as_ref().map(same).as_ref() == Some(g.policy())) {
-                return Err(
-                    "--auth-token-env and --api-key-env hold the same value: every client would \
-                     hold the upstream's key"
-                        .into(),
-                );
+            let key = (bearer.as_ref()).map(|b| CredentialDigest::of(b.expose().as_bytes()));
+            if let Some(p) = gate.zip(key).and_then(|(g, k)| g.policy().principal(&k)) {
+                return Err(format!(
+                    "the token of the principal {} is the value of --api-key-env: every client \
+                     that signs in with it would hold the upstream's key",
+                    p.name()
+                ));
             }
             RelayMode::Live {
                 url,
@@ -2011,20 +2123,31 @@ fn open_relay(args: RelayArgs, gate: Option<&Gate>) -> Result<Relay, String> {
 /// started with `--auth-log FILE/` writes `FILE` and `FILE.head`, and
 /// `auth-verify FILE/` looked for the head at `FILE/.head` and failed with
 /// "Not a directory".
-fn auth_verify(log: &Path, token_env: Option<&str>, head: Head) -> Result<String, String> {
+fn auth_verify(
+    log: &Path,
+    principals: Option<&Path>,
+    head: Head,
+    served: Option<&Path>,
+) -> Result<String, String> {
     let log = &plain_name(log);
-    let policy = edge_policy(token_env)?;
-    let read = || std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"));
+    let given = principals.map(Principals::read).transpose();
+    let given = given.map_err(|e| e.to_string())?;
+    // Once, so that every check is of the same bytes.
+    let bytes = std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"))?;
+    let held = principals.zip(given.as_ref());
+    let says = |found: &Verified| -> Result<String, String> {
+        let served = served.map(|dir| served_words(dir, &bytes, given.as_ref()));
+        Ok(verified_words(log, found, held) + &served.transpose()?.unwrap_or_default())
+    };
     let (head, from) = match head {
         Head::Given(h) => (h, "--head".to_string()),
         Head::Unchecked => {
-            let (frames, last) = verify_frames(&read()?, &policy).map_err(|e| e.to_string())?;
+            let found = verify_frames(&bytes, given.as_ref()).map_err(|e| e.to_string())?;
             return Ok(format!(
-                "auth log {}\npolicy: {} {}\ndecisions: {frames}\nlast digest: {last}\nhead: not \
-                 checked, so frames may be missing at the end\nPASS, FRAMES ONLY\n",
-                log.display(),
-                policy_word(&policy),
-                policy.digest()
+                "{}last digest: {}\nhead: not checked, so frames may be missing at the end\n\
+                 PASS, FRAMES ONLY\n",
+                says(&found)?,
+                found.last
             ));
         }
         Head::Beside => {
@@ -2040,13 +2163,90 @@ fn auth_verify(log: &Path, token_env: Option<&str>, head: Head) -> Result<String
             (head, from)
         }
     };
-    let frames = verify_log(&read()?, &policy, &head).map_err(|e| e.to_string())?;
+    let found = verify_log(&bytes, given.as_ref(), &head).map_err(|e| e.to_string())?;
     Ok(format!(
-        "auth log {}\npolicy: {} {}\ndecisions: {frames}\nhead: {head} (from {from})\nPASS\n",
-        log.display(),
-        policy_word(&policy),
-        policy.digest()
+        "{}head: {head} (from {from})\nPASS\n",
+        says(&found)?
     ))
+}
+
+/// Whose requests the run in `dir` served, each held to the decision that let
+/// it in.
+fn served_words(dir: &Path, log: &[u8], given: Option<&Principals>) -> Result<String, String> {
+    let served = || {
+        let edge = om_server::edge_log::read_edge_log(dir)?;
+        om_server::edge_log::served_by(&edge, log, given)
+    };
+    let served = served().map_err(|e| format!("--served {}: {e}", dir.display()))?;
+    let all: u64 = served.by.iter().map(|(_, n)| n).sum();
+    let mut out = format!("requests served: {all}, of run record {}\n", served.record);
+    for (who, n) in &served.by {
+        match who {
+            None => out += &format!("  everyone: {n}\n"),
+            Some((role, name)) => out += &format!("  {} {name}: {n}\n", role.word()),
+        }
+    }
+    Ok(out)
+}
+
+/// What a log that verified says of itself: whose it is, who was let in where,
+/// and whether that was held to a file. The checks show that a log is whole
+/// and was decided by its own policy; that it was the policy meant is for the
+/// reader of these lines to know.
+///
+/// A log of version 1 knew one token and nobody's name. Held to a file, the
+/// token is one of its principals' and the line says whose.
+fn verified_words(log: &Path, found: &Verified, held: Option<(&Path, &Principals)>) -> String {
+    let mut out = format!("auth log {} (version {})\n", log.display(), found.version);
+    let mut held_to = "held to no file".to_string();
+    match &found.policy {
+        None => out += "policy: none is named (version 1, no decision)\n",
+        Some((digest, policy)) => {
+            let named = found.version > 1;
+            let one = policy.principals().next().filter(|_| !named);
+            let words = one.map_or_else(|| policy_words(policy), |_| "one token".into());
+            out += &format!("edge: {}\npolicy: {words} {digest}\n", policy.edge());
+            for (who, classes) in policy.table() {
+                let who = match who {
+                    None => "everyone".into(),
+                    Some(_) if !named => "the one token".into(),
+                    Some(p) => format!("{} {}", p.role().word(), p.name()),
+                };
+                out += &format!("  {who}: {}\n", classes.join(", "));
+            }
+            if let Some((file, given)) = held {
+                let holds = |p: &&Principal| one.is_some_and(|o| o.credential() == p.credential());
+                let whose = match given.iter().find(holds) {
+                    Some(p) => format!(
+                        "the one token is that of {} {} in",
+                        p.role().word(),
+                        p.name()
+                    ),
+                    None => "those of".into(),
+                };
+                held_to = format!("{whose} {}", file.display());
+            }
+        }
+    }
+    out += &format!("principals: {held_to}\ndecisions: {}\n", found.frames);
+    out
+}
+
+/// `auth-issue`: what was added, and what to do with the token. The name of
+/// the token's file is not repeated: whoever typed the token there reads it in
+/// no log of this program.
+fn auth_issue(file: &Path, role: Role, name: &str, token: &TokenAt) -> Result<String, String> {
+    let of = om_gate::issue(file, role, name, token).map_err(|e| e.to_string())?;
+    let mut out = format!(
+        "{} {name} added to {} ({of} in all); a server reads it at its start\n",
+        role.word(),
+        file.display(),
+    );
+    if matches!(token, TokenAt::New(_)) {
+        out += "the token is in the file given for it, for this account alone: carry it to who \
+                will use it and remove the file\n";
+    }
+    Ok(out)
 }
 
 /// `relay-verify`: the record's header, counts and head, or why it fails.
@@ -2451,9 +2651,10 @@ fn d2_verify(
 /// Second review, finding SP-9: before anything else (the arguments, a
 /// thread, a child) this process's memory and environment are closed to the
 /// other processes of its user ([`om_private::hide_from_other_processes`]).
-/// The server holds the sign-in token (`--auth-token-env`) and, as a relay,
-/// the upstream key (`--api-key-env`) in its environment; without this any
-/// process of the same user reads them from `/proc/PID/environ`. It is not
+/// As a relay the server holds the upstream's key (`--api-key-env`) in its
+/// environment, and every server holds the tokens it is shown in memory for a
+/// moment; without this any process of the same user reads them from
+/// `/proc/PID/environ` and `/proc/PID/mem`. It is not
 /// a boundary against root. A system that refuses ends the start; one that
 /// has no such switch is served as before, and nothing is said.
 fn main() -> ExitCode {
@@ -2542,13 +2743,32 @@ fn main() -> ExitCode {
             }
         };
     }
-    if let Command::AuthVerify {
-        log,
-        token_env,
-        head,
+    if let Command::AuthIssue {
+        file,
+        role,
+        name,
+        token,
     } = &command
     {
-        return match auth_verify(log, token_env.as_deref(), *head) {
+        return match auth_issue(file, *role, name, token) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: auth-issue: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Command::AuthVerify {
+        log,
+        principals,
+        head,
+        served,
+    } = &command
+    {
+        return match auth_verify(log, principals.as_deref(), *head, served.as_deref()) {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS
@@ -2628,7 +2848,7 @@ fn main() -> ExitCode {
     // Who may ask is settled before anything is read, loaded or bound.
     let hosts = match &command {
         Command::Serve { auth, .. } | Command::Relay(RelayArgs { auth, .. }) => auth.hosts.clone(),
-        _ => om_server::origin::HostPolicy::local(),
+        _ => HostPolicy::local(),
     };
     let mut tls = None;
     let gate = match &command {
@@ -2675,6 +2895,7 @@ fn main() -> ExitCode {
         | Command::RecallStore { .. }
         | Command::Readout { .. }
         | Command::Decisions { .. }
+        | Command::AuthIssue { .. }
         | Command::AuthVerify { .. }
         | Command::RelayVerify { .. }
         | Command::RelayReport { .. }
@@ -3177,11 +3398,7 @@ async fn run(
     text: Option<Arc<TextEdge>>,
     engine: Option<(PathBuf, AttachedEngine)>,
     relay: Option<Arc<Relay>>,
-    (gate, hosts, tls): (
-        Option<Arc<Gate>>,
-        om_server::origin::HostPolicy,
-        Option<Arc<TlsEdge>>,
-    ),
+    (gate, hosts, tls): (Option<Arc<Gate>>, HostPolicy, Option<Arc<TlsEdge>>),
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -4464,14 +4681,13 @@ mod tests {
 
     #[test]
     fn auth_flags_parse_alike_on_serve_and_on_relay() {
-        let long = "x".repeat(40);
         for base in [&[][..], &RELAY] {
             let with = |more: &[&str]| auth_of(&[base, more].concat());
             assert_eq!(with(&[]), Ok(AuthArgs::default()));
             assert_eq!(
-                with(&["--auth-token-env", "OM_TOKEN", "--auth-log", "/a.log"]),
+                with(&["--principals", "/who", "--auth-log", "/a.log"]),
                 Ok(AuthArgs {
-                    token_env: Some("OM_TOKEN".into()),
+                    principals: Some("/who".into()),
                     log: Some("/a.log".into()),
                     unauthenticated_listen: false,
                     ..AuthArgs::default()
@@ -4481,7 +4697,7 @@ mod tests {
             assert_eq!(
                 with(&["--unauthenticated-listen", "--auth-log", "/a.log"]),
                 Ok(AuthArgs {
-                    token_env: None,
+                    principals: None,
                     log: Some("/a.log".into()),
                     unauthenticated_listen: true,
                     ..AuthArgs::default()
@@ -4499,7 +4715,7 @@ mod tests {
                 })
             );
             // A host name is taken on both commands, any number of times.
-            let mut hosts = om_server::origin::HostPolicy::local();
+            let mut hosts = HostPolicy::local();
             hosts.allow("a.example").unwrap();
             hosts.allow("b.example").unwrap();
             assert_eq!(
@@ -4510,14 +4726,14 @@ mod tests {
                 })
             );
             for (more, words) in [
-                (&["--auth-token-env", "T"][..], "needs --auth-log FILE"),
+                (&["--principals", "/who"][..], "needs --auth-log FILE"),
                 (
                     &[
                         "--unauthenticated-listen",
                         "--auth-log",
                         "/a",
-                        "--auth-token-env",
-                        "T",
+                        "--principals",
+                        "/who",
                     ],
                     "were both given",
                 ),
@@ -4530,24 +4746,32 @@ mod tests {
                     &["--tls-key", "/k", "--clear-text-listen", "--tls-cert", "/c"],
                     "a listener speaks one of them",
                 ),
-                (&["--auth-token-env"], "--auth-token-env needs the NAME"),
+                (&["--principals"], "--principals needs a file"),
                 (&["--auth-token"], "unknown argument --auth-token"),
-                (
-                    &["--auth-token-env=s3cret"],
-                    "unknown argument --auth-token-env",
-                ),
+                (&["--principals=s3cret"], "unknown argument --principals"),
             ] {
                 let e = with(more).unwrap_err();
                 assert!(e.contains(words), "{more:?}: {e}");
                 assert!(!e.contains("s3cret"), "{e}");
             }
-            // A value that is a token and not a name is not repeated.
-            for value in ["sk-live.abc/123", "", "9LIVES", "a b", "\u{e9}", "A=B"] {
-                let e = with(&["--auth-token-env", value, "--auth-log", "/a"]).unwrap_err();
-                assert!(e.contains("never the key itself"), "{value:?}: {e}");
-                assert!(value.is_empty() || !e.contains(value), "{value:?}: {e}");
+            // The flag of the one token is refused by name, with the way on,
+            // and what came with it is not repeated.
+            for old in [
+                &["--auth-token-env", "s3cret", "--auth-log", "/a"][..],
+                &["--auth-token-env=s3cret", "--auth-log", "/a"],
+                &["--auth-log", "/a", "--auth-token-env"],
+                &["--principals", "/who", "--auth-token-env", "s3cret"],
+            ] {
+                let e = with(old).unwrap_err();
+                for words in [
+                    "--auth-token-env is no longer taken",
+                    "auth-issue",
+                    "--principals FILE",
+                ] {
+                    assert!(e.contains(words), "{old:?}: {words}: {e}");
+                }
+                assert!(!e.contains("s3cret"), "{e}");
             }
-            assert!(with(&["--auth-token-env", &long, "--auth-log", "/a"]).is_ok());
         }
         let inside = [&RELAY[..], &["--auth-log", "/r/auth.log"]].concat();
         let e = parse(&inside).unwrap_err();
@@ -4574,24 +4798,31 @@ mod tests {
         ];
         assert!(matches!(parse(&LOAD), Ok(Command::RelayLoad { .. })));
         for more in [
-            &["--auth-token-env", "T", "--auth-log", "/a"][..],
+            &["--principals", "/who", "--auth-log", "/a"][..],
             &["--unauthenticated-listen"],
             &["--allow-host", "a.example"],
+            &["--auth-token-env", "s3cret"],
+            &["--auth-token-env=s3cret"],
         ] {
             let e = parse(&[&LOAD[..], more].concat()).unwrap_err();
             assert!(e.contains("listens on nothing"), "{more:?}: {e}");
+            assert!(!e.contains("s3cret") && !e.contains("auth-issue"), "{e}");
         }
-    }
-
-    #[test]
-    fn auth_token_and_upstream_key_are_two_variables() {
-        let with = |token: &str| {
-            let more = ["--api-key-env", "KEY", "--auth-log", "/a"];
-            parse(&[&RELAY[..], &more, &["--auth-token-env", token]].concat())
-        };
-        assert!(with("TOKEN").is_ok());
-        let e = with("KEY").unwrap_err();
-        assert!(e.contains("name the same variable"), "{e}");
+        // Where the record belongs, and with nothing else.
+        for more in [
+            &["--auth-token-env=s3cret"][..],
+            &["--auth-token-env", "s3cret"],
+        ] {
+            for rest in [&LOAD[2..], &[]] {
+                let e = parse(&[&LOAD[..1], more, rest].concat()).unwrap_err();
+                assert!(
+                    e.contains("listens on nothing") && !e.contains("s3cret"),
+                    "{e}"
+                );
+            }
+        }
+        let e = parse(&LOAD[..1]).unwrap_err();
+        assert!(e.contains("needs the relay record's directory"), "{e}");
     }
 
     /// Packet HARDEN-1, gap G6: the listen address is the default one,
@@ -4603,11 +4834,20 @@ mod tests {
         for words in [
             "--api-key-env",
             "an agent's command included",
-            "--auth-token-env NAME with --auth-log FILE",
-            "om-loop sends that token with its own --api-key-env NAME",
+            "--principals FILE with --auth-log FILE",
+            "om-loop shows its token with its own --api-key-env NAME",
             "--unauthenticated-listen",
         ] {
             assert!(e.contains(words), "{words}: {e}");
+        }
+        // What is no variable's name may be the key itself.
+        for key in ["sk-live.abc/123", "", "9LIVES", "a b", "\u{e9}", "A=B"] {
+            let e = with(&["--api-key-env", key, "--unauthenticated-listen"]).unwrap_err();
+            assert!(
+                e.contains("need the NAME of an environment variable"),
+                "{e}"
+            );
+            assert!(key.is_empty() || !e.contains(key), "{e}");
         }
         // A log alone records that everyone was served: not a token.
         let e = with(&["--api-key-env", "KEY", "--auth-log", "/a"]).unwrap_err();
@@ -4617,8 +4857,8 @@ mod tests {
             &[
                 "--api-key-env",
                 "KEY",
-                "--auth-token-env",
-                "TOKEN",
+                "--principals",
+                "/who",
                 "--auth-log",
                 "/a",
             ],
@@ -4635,7 +4875,7 @@ mod tests {
     #[test]
     fn auth_listens_to_other_machines_only_with_a_token_and_tls_or_by_name() {
         let with = |token: bool, waived: bool, tls: bool, clear_text: bool| AuthArgs {
-            token_env: token.then(|| "T".into()),
+            principals: token.then(|| "/who".into()),
             unauthenticated_listen: waived,
             tls: TlsArgs {
                 cert: tls.then(|| "/c".into()),
@@ -4679,7 +4919,7 @@ mod tests {
                 for words in [
                     listen,
                     "upstream key",
-                    "--auth-token-env NAME with --auth-log FILE",
+                    "--principals FILE with --auth-log FILE",
                     "--unauthenticated-listen",
                 ] {
                     assert!(e.contains(words), "{words}: {e}");
@@ -4694,24 +4934,26 @@ mod tests {
             parse(&["auth-verify", "/a.log"]),
             Ok(Command::AuthVerify {
                 log: "/a.log".into(),
-                token_env: None,
-                head: Head::Beside
+                principals: None,
+                head: Head::Beside,
+                served: None
             })
         );
         let head = "ab".repeat(32);
         assert_eq!(
             parse(&[
                 "auth-verify",
-                "--auth-token-env",
-                "T",
+                "--principals",
+                "/who",
                 "/a.log",
                 "--head",
                 &head
             ]),
             Ok(Command::AuthVerify {
                 log: "/a.log".into(),
-                token_env: Some("T".into()),
-                head: Head::Given(Digest32([0xab; 32]))
+                principals: Some("/who".into()),
+                head: Head::Given(Digest32([0xab; 32])),
+                served: None
             })
         );
         for (args, words) in [
@@ -4720,10 +4962,8 @@ mod tests {
             (&["auth-verify", "/a", "--fast"], "unknown argument --fast"),
             (&["auth-verify", "/a", "--head"], "--head needs 64"),
             (&["auth-verify", "/a", "--head", "abc"], "--head: "),
-            (
-                &["auth-verify", "/a", "--auth-token-env", "a.b"],
-                "never the",
-            ),
+            (&["auth-verify", "/a", "--principals"], "needs a file"),
+            (&["auth-verify", "/a", "--served"], "--served needs"),
         ] {
             let e = parse(args).unwrap_err();
             assert!(e.contains(words), "{args:?}: {e}");
@@ -4747,8 +4987,61 @@ mod tests {
             let e = parse(args).unwrap_err();
             assert!(!e.contains(key), "{e}");
         }
-        let e = auth_verify(Path::new("/a"), Some(key), Head::Beside).unwrap_err();
-        assert!(!e.contains(key) && e.contains("no variable"), "{e}");
+        for old in [&["--auth-token-env", key][..], &[&glued]] {
+            let e = parse(&[&["auth-verify", "/a"], old].concat()).unwrap_err();
+            for words in ["--auth-token-env is no longer taken", "--principals FILE"] {
+                assert!(e.contains(words), "{words}: {e}");
+            }
+            assert!(!e.contains(key), "{e}");
+        }
+    }
+
+    #[test]
+    fn auth_issue_parses_and_repeats_nothing_it_was_given() {
+        let line = ["--role", "operator", "--name", "ci"];
+        let with = |more: &[&str]| parse(&[&["auth-issue"], more].concat());
+        for (flag, token) in [
+            ("--new-token", TokenAt::New("/t".into())),
+            ("--token", TokenAt::Stands("/t".into())),
+        ] {
+            let got = with(&[&["/who"], &line[..], &[flag, "/t"]].concat());
+            let want = Command::AuthIssue {
+                file: "/who".into(),
+                role: Role::Operator,
+                name: "ci".into(),
+                token,
+            };
+            assert_eq!(got, Ok(want));
+        }
+        let key = "a3f0a3f0a3f0a3f0a3f0a3f0a3f0a3f0";
+        let glued = format!("--token={key}");
+        for (args, words) in [
+            (
+                &["/who", "--role", "viewer", "--name", "a"][..],
+                "--new-token OUT",
+            ),
+            (
+                &["--role", "viewer", "--name", "a", "--token", "/t"],
+                "needs FILE",
+            ),
+            (&["/who", "--name", "a", "--token", "/t"], "needs --role"),
+            (
+                &["/who", "--role", "viewer", "--token", "/t"],
+                "needs --name",
+            ),
+            (&["/who", "--role", key], "viewer, operator or owner"),
+            (&["/who", "--role"], "--role needs viewer"),
+            (&["/who", "--name"], "--name needs a name"),
+            (&["/who", "--new-token"], "--new-token needs a file"),
+            (&["/who", "--token"], "--token needs the file"),
+            (&["/who", key], "a second FILE"),
+            (&["/who", &glued], "unknown argument --token"),
+            (&["/who", "--new-token", "/t", "--token", "/u"], "once"),
+            (&["/who", "--token", "/t", "--token", "/u"], "once"),
+        ] {
+            let e = with(args).unwrap_err();
+            assert!(e.contains(words) && !e.contains(key), "{args:?}: {e}");
+        }
     }
 
     #[test]

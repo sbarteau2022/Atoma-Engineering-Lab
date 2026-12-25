@@ -13,7 +13,7 @@ mod common;
 use common::process::{listen_addr, run_env, Server, BIN};
 use common::serve::{start, Running, WAIT};
 use common::tls::*;
-use common::{parse_sse, BOTH};
+use common::{parse_sse, principals_file, BOTH};
 use http_body_util::BodyExt;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Response, StatusCode, Version};
@@ -883,23 +883,18 @@ fn tls_binary_goes_on_renewing_when_its_error_stream_is_gone() {
 fn tls_binary_does_not_start_on_what_it_cannot_keep() {
     let (dir, cert, key) = files("one");
     let log = dir.file("auth.log");
-    let token = "t".repeat(40);
-    let env = [("OM_TLS_TEST_TOKEN", token.as_str())];
-    let gated = [
-        "--auth-token-env",
-        "OM_TLS_TEST_TOKEN",
-        "--auth-log",
-        as_str(&log),
-    ];
+    let who = [("operator", "ci", "a-token-for-this-test-0123456789")];
+    let who = principals_file(&dir.file("who"), &who);
+    let gated = ["--principals", as_str(&who), "--auth-log", as_str(&log)];
     // A token alone does not make an address other machines reach safe.
-    let (code, _, err) = run_env(&[&["--listen", "0.0.0.0:0"], &gated[..]].concat(), &env);
+    let (code, _, err) = run_env(&[&["--listen", "0.0.0.0:0"], &gated[..]].concat(), &[]);
     assert_eq!(code, Some(2), "{err}");
     for words in ["clear text", "--tls-cert FILE", "--clear-text-listen"] {
         assert!(err.contains(words), "{words}: {err}");
     }
     lay("one.key", &key, 0o640);
     let tls = ["--tls-cert", as_str(&cert), "--tls-key", as_str(&key)];
-    let (code, _, err) = run_env(&[&tls[..], &gated].concat(), &env);
+    let (code, _, err) = run_env(&[&tls[..], &gated].concat(), &[]);
     assert_eq!(code, Some(1), "{err}");
     assert!(
         err.contains("other accounts can reach the private key"),
