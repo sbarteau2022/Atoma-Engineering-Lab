@@ -113,8 +113,9 @@ pub fn check_claims_from_doc(doc: &str) -> Result<Vec<Finding>, String> {
 
 /// Parse §9's ledger table.
 ///
-/// The ledger lives between the `## 9.` header and the first `###` or `##`
-/// that follows. Every row is a markdown table line whose first `|`-cell
+/// The ledger is the first contiguous table after the `## 9.` header, before
+/// the next `## ` header, so the claims table of §9.1 is not read as ledger.
+/// Every row is a markdown table line whose first `|`-cell
 /// (trimmed) is `R-###`. The columns of the ledger are, in order:
 /// `Row | Date | Claim | Label | Tier | Commit | Evidence | Reproduce`.
 pub fn extract_ledger(doc: &str) -> Result<Vec<LedgerRow>, String> {
@@ -155,8 +156,10 @@ pub fn extract_ledger(doc: &str) -> Result<Vec<LedgerRow>, String> {
 /// Parse §9.1's claims table.
 ///
 /// The table lives between the `### 9.1` header and the first `###`/`##`
-/// that follows. Each row is a markdown table line whose second cell is a
-/// `R-###` id; the three columns are `Claim | Row | Tier`.
+/// that follows. The three columns are `Claim | Row | Tier`. Every table line
+/// with three cells or more, but the header and the separator, is a claim,
+/// whether or not its second cell is a `R-###` id; one that is not is later
+/// reported as [`Finding::RowMissing`]. A document with no §9.1 has no claims.
 pub fn extract_claims(doc: &str) -> Result<Vec<Claim>, String> {
     let (section, start_line) = match extract_subsection_body(doc, "### 9.1 ") {
         Ok(v) => v,

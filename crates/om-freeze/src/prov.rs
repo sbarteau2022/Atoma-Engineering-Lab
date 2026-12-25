@@ -10,8 +10,8 @@
 //! G-SYN: no source file holds a forbidden word in code. A word counts as a
 //! whole identifier and as a part of one (`MockEngine`, `fake_clock`,
 //! `stub_`), compared without case, in every source kind, in `tests/`
-//! directories and `#[cfg(test)]` modules too. Comments and Python
-//! docstrings name nothing and are not read. The only file allowed to hold
+//! directories and `#[cfg(test)]` modules too. Comments, and in Python every
+//! triple-quoted string (docstrings), name nothing and are not read. The only file allowed to hold
 //! the words is the checker's own word list file, [`WORD_LIST_FILE`]; this
 //! document (ONE_MIND.md) is markdown and is not a source kind. The words
 //! are read from the document: the G-SYN row of §5.1, and `fake`, which §0.4

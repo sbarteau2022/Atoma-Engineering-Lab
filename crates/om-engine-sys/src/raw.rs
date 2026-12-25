@@ -215,7 +215,7 @@ impl RawModel {
     /// the caller states it, nothing here chooses it. `checkpoint` is the
     /// directory the engine loads weights from, `None` for the reference
     /// executor. `fingerprint` goes into `weights_sha256` and so into every
-    /// step receipt; zero when there is no checkpoint.
+    /// step receipt; it is stored as given, with or without a checkpoint.
     pub fn new(
         model: &ModelDescription,
         kv_dtype: Dtype,
