@@ -54,19 +54,21 @@ The mutants of the SPEC-S1 reader (2026-12-24, ONE_MIND §3.3.1 Result 8): the g
 85 s of its slowest job over the 17 harness pull request runs read. A mutant is one edit of the reader, judged by
 the reader's test, so the three files named in MUTANT_INPUTS are all the step reads, apart from the PR-SPEC-S1 block
 of ONE_MIND.md that the test quotes, whose bytes om-freeze holds in every run. The reader's test itself still runs
-in every run; the mutants run when one of the three files changed, and in every full run.
+in every run; the mutants run when one of the three files changed, when their step or one above it in its job did (the
+workflow, below), and in every full run.
 
 The workflow (2026-12-24, ONE_MIND §3.3.1 Result 11): an edit of gate.yml used to select everything, and that was 52%
 of the minutes of 32 hours of runs, most of it for one step added to the gate job. Now gate.yml is read at both
 ends, job by job and step by step. A job whose text changed runs, with every step it has, as do the jobs it needs
 and the jobs that need it; a job whose text did not change runs for the crates in scope, as before. A step can only
-be moved by what comes before it, and two jobs are read that closely. In the gate job the tests of every crate run
-when that step or anything above it changed, and the other steps with a condition run when one of them stands at the
-first change or below it. In the scope job what stands below the step that runs this file (the crate map) moves no
-other job. A file under scripts/ci/ counts as a change of the steps that name it or a script there that names it, its
-own test included: the tests are the gate job's last step, so a script no other step runs costs nothing. What reaches every
-job still selects everything: the lines above `jobs:`, the scope job down to that step, a script no step names or that
-a script elsewhere names, a job that has no rule, a layout this file cannot read. A file of bindings/ (types written out by a crate's test)
+be moved by what comes before it, and three jobs are read that closely. In the gate job and in the scripts job, which
+run in every run, the steps that ask for a scope run when one of them stands at the first change or below it, and in
+the gate job the tests of every crate run when that step or anything above it changed. In the scope job what stands
+below the step that runs this file (the crate map) moves no other job. A file under scripts/ci/ counts as a change of
+the steps that name it or a script there that names it, its own test included: the tests are the last step of the
+scripts job, so a script that no other step runs brings no crate, no other job and no mutants. What reaches every job still selects everything: the lines above `jobs:`, the
+scope job down to that step, a script no step names or that a script elsewhere names, a job that has no rule, a
+layout this file cannot read. A file of bindings/ (types written out by a crate's test)
 touches the crates that read it; it too used to select everything.
 
 Provenance: written in this repository (2026-12-22).
@@ -91,9 +93,11 @@ WORKFLOW = ".github/workflows/gate.yml"
 SCOPE_JOB, SCOPE_STEP = "scope", "        id: scope"  # the job and the step that run this file
 GATE_TESTS = "cargo test $PACKAGES"  # the gate job's step that tests the crates in scope
 CACHE_STEP = "Swatinem/rust-cache@"
+EVERY = ("gate", "scripts")  # the jobs of every run: a change of one runs its steps that ask for a scope only if it can move them
 # When each job of the workflow runs: s is what scope() found. A job whose own text changed runs besides.
 JOBS = {
     "gate": lambda s: True,
+    "scripts": lambda s: True,  # the checks that need no Rust, beside the gate job (ONE_MIND §3.3.1, Result 15)
     "native": lambda s: s["native_suites"],
     "memory": lambda s: s["crates"] & {"om-memory"} or s["touched"] & {"om-harness-model"},
     # Two legs of the system gate are tests of om-server's release build, which is what ships: the recorded load, and
@@ -396,10 +400,10 @@ def changed_jobs(root, base, scripts):
     return first
 
 
-def gate_parts(root, first):
-    """What a change of the gate job from its part `first` on can move: (the tests of every crate, a step with a
-    condition of the scope's)."""
-    parts = workflow_jobs(show(root, "HEAD", WORKFLOW))["gate"]
+def moved(root, job, first):
+    """What a change of a job from its part `first` on can move: (the step that tests the crates, a step that asks for a
+    scope)."""
+    parts = workflow_jobs(show(root, "HEAD", WORKFLOW))[job]
     tests = place(parts, GATE_TESTS)
     return tests is None or first <= tests, any("needs.scope." in part for part in parts[max(first, 1):])
 
@@ -531,11 +535,8 @@ def scope(root, changed, base=None):
     dependents = {c for c, (_, deps) in crates.items() if deps & touched}
     found = {"crates": touched | readers(root, crates, read) | dependents, "touched": touched, "native": native, "native_suites": suites}
     jobs = [job for job, runs in JOBS.items() if runs(found) or job in edited]
-    whole = edited.keys() - {"gate"}
-    tests, steps = gate_parts(root, edited["gate"]) if "gate" in edited else (False, False)
-    if steps:
-        whole |= {"gate"}
-    tested = crates.keys() if tests else found["crates"]
+    whole = {job for job, first in edited.items() if job not in EVERY or moved(root, job, first)[1]}
+    tested = crates.keys() if "gate" in edited and moved(root, "gate", edited["gate"])[0] else found["crates"]
     mlx = MLX if "mlx-cpu" in whole else found["crates"]
     about = f"{len(changed)} files" + (f"; changed jobs: {', '.join(sorted(edited))}" if edited else "")
     return {"crates": sorted(found["crates"]), "touched": sorted(touched), "packages": sorted(tested), "native": native,

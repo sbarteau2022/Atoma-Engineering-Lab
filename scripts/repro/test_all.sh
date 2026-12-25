@@ -8,6 +8,8 @@
 # (review pr-mlx-3-run-R15): that run must exit non-zero and name R-030.
 # Then once against a copy of one S-2 raw file with one token of one
 # concurrent reply changed: that run must exit non-zero and name R-033.
+# Then twice where `import numpy` fails: with --verdicts the run must exit
+# non-zero and name R-022, R-030 and R-034, without it it says NOT RUN.
 # The repository's evidence files are not modified.
 
 set -euo pipefail
@@ -120,4 +122,19 @@ if [ "$status4" -eq 0 ] || ! printf '%s\n' "$out4" | grep -q 'FAIL R-033'; then
     echo "test_all.sh: a planted token in an S-2 reply did not fail R-033" >&2
     exit 1
 fi
+mkdir "$tmp/no-numpy"
+echo "raise ModuleNotFoundError(\"No module named 'numpy'\")" > "$tmp/no-numpy/numpy.py"
+if ! out=$(PYTHONPATH="$tmp/no-numpy" bash "$all") || [ "$(printf '%s\n' "$out" | grep -c '^OK R-0.. verdict reader NOT RUN (no numpy)')" -ne 3 ]; then
+    echo "test_all.sh: without numpy all.sh does not say NOT RUN for three rows" >&2
+    exit 1
+fi
+if out=$(PYTHONPATH="$tmp/no-numpy" bash "$all" --verdicts); then
+    echo "test_all.sh: --verdicts without numpy exited 0" >&2
+    exit 1
+fi
+if [ "$(printf '%s\n' "$out" | grep '^FAIL ' | cut -d' ' -f2 | tr '\n' ' ')" != "R-022 R-030 R-034 " ]; then
+    echo "test_all.sh: --verdicts without numpy did not name R-022, R-030 and R-034 alone" >&2
+    exit 1
+fi
+
 echo "test_all.sh: ok"
