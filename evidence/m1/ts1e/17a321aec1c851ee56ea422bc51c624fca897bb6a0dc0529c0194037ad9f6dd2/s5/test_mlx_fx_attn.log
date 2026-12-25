@@ -1,0 +1,48 @@
+== 2026-12-22T02:43:21Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3604.75M  free = 1515.25M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2
+== cmd: native/rt/tests/run_tests.sh test_mlx_fx_attn
+=== test_mlx_fx_attn
+  device: gpu (Metal kernels)
+  19 cases, 58624 output elements, all equal
+PASS device_equals_the_twin_bit_for_bit
+  11 split counts against one pass: equal
+PASS the_split_count_changes_no_bit
+PASS a_sequence_has_one_set_of_bits_alone_batched_and_compiled
+  refused: rt fx attn: rope: the spec has no frozen table (build it with fx_rope_spec)
+  refused: rt fx attn: rope: x is not int32 [..., H, D]
+  refused: rt fx attn: rope: x's head_dim 32 is not the spec's 64
+  refused: rt fx attn: rope: the exponents are not int32 [2, 4]
+  refused: rt fx attn: rope: the positions are not uint32 [2] (one a token)
+  refused: rt fx attn: rope: the positions are not uint32 [2] (one a token)
+  refused: rt fx attn: gate: g is not int32 [2, 256]
+  refused: rt fx attn: gate: g is not int32 [2, 256]
+  refused: rt fx attn: gate: y's exponents are not int32 [2, 4]
+  refused: rt fx attn: gate: head_dim 513 is above 512
+  refused: rt fx attn: decode: q is not int32 [B, HQ, D] (one query row a sequence)
+  refused: rt fx attn: decode: q_heads 3 is not a positive multiple of kv_heads 2
+  refused: rt fx attn: decode: head_dim 640 is not in 1..512 (the exact score bound)
+  refused: rt fx attn: decode: fx kv page_words 1039 is below the slot's end 1040
+  refused: rt fx attn: decode: the layout's head_dim 32 is not q's 64
+  refused: rt fx attn: decode: the pool is not int32 [pages, 1040]
+  refused: rt fx attn: decode: the pool is not int32 [pages, 1040]
+  refused: rt fx attn: decode: the block table is not int32 [2, max_blocks > 0]
+  refused: rt fx attn: decode: the block table is not int32 [2, max_blocks > 0]
+  refused: rt fx attn: decode: the lengths are not int32 [2]
+  refused: rt fx attn: decode: the lengths are not int32 [2]
+  refused: rt fx attn: decode: splits 0 is not in 1..4096
+  refused: rt fx attn: decode: splits 5000 is not in 1..4096
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_fx_attn
+== exit 0
+== 2026-12-22T02:43:28Z AFTER
+vm.swapusage: total = 5120.00M  used = 3604.75M  free = 1515.25M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

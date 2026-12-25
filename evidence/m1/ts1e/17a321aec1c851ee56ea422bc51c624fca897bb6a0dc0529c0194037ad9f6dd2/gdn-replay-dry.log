@@ -1,0 +1,44 @@
+== 2026-12-22T01:46:51Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3742.50M  free = 1377.50M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2
+== cmd: scripts/bench/gdn_replay.sh --dry-run ~/wdo-mtest/ts1e-17a321a/gdn-replay-dry/17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.18
+   Compiling libc v0.2.191
+   Compiling serde_core v1.0.230
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.157
+   Compiling cc v1.14.0
+   Compiling serde v1.0.230
+   Compiling generic-array v0.14.7
+   Compiling cfg-if v1.0.5
+   Compiling memchr v2.8.4
+   Compiling itoa v1.0.19
+   Compiling om-ir v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-ir)
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.2.17
+   Compiling om-engine-sys v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-engine-sys)
+   Compiling sandbox-mlx-executor-parity v0.0.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/sandbox/mlx-executor/parity)
+   Compiling sha2 v0.10.9
+   Compiling sandbox-mlx-executor-parity-files v0.0.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/sandbox/mlx-executor/parity/files)
+   Compiling om-discover v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-mfix/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 28.31s
+parity verify-time: round 0 of 0 done
+parity verify-time: wrote ~/wdo-mtest/ts1e-17a321a/gdn-replay-dry/17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2/8bit.txt
+parity verify-time: round 0 of 0 done
+parity verify-time: wrote ~/wdo-mtest/ts1e-17a321a/gdn-replay-dry/17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2/4bit.txt
+gdn_replay_read: ~/wdo-mtest/ts1e-17a321a/gdn-replay-dry/17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2/8bit.txt:129: an unknown or repeated line (kernel_answer)
+reader exit 1
+== exit 1
+== 2026-12-22T02:18:34Z AFTER
+vm.swapusage: total = 5120.00M  used = 3748.81M  free = 1371.19M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

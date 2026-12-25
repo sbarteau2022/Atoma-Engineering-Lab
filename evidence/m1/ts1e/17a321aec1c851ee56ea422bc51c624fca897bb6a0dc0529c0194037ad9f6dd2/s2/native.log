@@ -1,0 +1,87 @@
+== 2026-12-22T01:38:46Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3774.50M  free = 1345.50M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2
+== cmd: native/rt/tests/run_tests.sh test_mlx_fx_gdn test_mlx_model_executor test_engine
+=== test_mlx_fx_gdn
+  device: gpu (Metal chain)
+  42 runs (a layer case under one chunking), 162432 output elements (100 BAD token outputs), all equal
+PASS device_equals_the_twin_over_decode_prefill_and_chunks
+  180 replays (layer case, width, accepted row), every state equal to the chain's
+PASS a_replay_of_the_accepted_rows_gives_the_state_the_chain_had_there
+PASS a_sequence_has_one_set_of_bits_alone_batched_reordered_and_compiled
+PASS a_state_read_back_and_passed_in_again_resumes_with_the_same_bits
+  refused: rt fx gdn: the layer is not loaded
+  refused: rt fx gdn: the layer is not one fx_gdn_load froze
+  refused: rt fx gdn: a head dim (Dk 288, Dv 8) is above kFxGdnMaxHeadDim = 256, the kernels' threadgroup arrays
+  refused: rt fx gdn: qkv is not [n, LT, cd] with n, LT > 0
+  refused: rt fx gdn: qkv is not [n, LT, cd] with n, LT > 0
+  refused: rt fx gdn: qkv must be int32 [2, 3, 48]
+  refused: rt fx gdn: qkv must be int32 [2, 3, 48]
+  refused: rt fx gdn: qkv's exponents must be int32 [2, 3]
+  refused: rt fx gdn: z must be int32 [2, 3, 16]
+  refused: rt fx gdn: a's exponents must be int32 [2, 3]
+  refused: rt fx gdn: b must be int32 [2, 3, 2]
+  refused: rt fx gdn: the state's conv history must be int32 [2, 3, 48]
+  refused: rt fx gdn: the state's recurrent words must be int64 [2, 2, 8, 16]
+  refused: rt fx gdn: the state's conv history must be int32 [2, 3, 48]
+  refused: rt fx gdn: the state's recurrent words must be int64 [2, 2, 8, 16]
+  refused: rt fx gdn: the state's head exponents must be int32 [2, 2]
+  refused: rt fx gdn: a state of no sequences
+  refused: rt fx gdn: a sequence's state does not have this layer's shape
+  refused: rt fx gdn: no sequence 2 in the state
+PASS refuses_what_it_cannot_take
+5 tests, 0 failures
+=== test_mlx_model_executor
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+=== test_engine
+PASS version_and_describe
+PASS invalid_model_descs
+PASS invalid_pool_descs
+PASS mlx_executor_unsupported
+PASS weight_conventions_are_stated_and_checked
+PASS null_arguments
+PASS page_and_snapshot_management
+PASS prefill_two_sequences
+PASS determinism_across_fresh_engines
+PASS batch_invariance
+PASS decode_continues_prefill
+PASS state_io_restart_equals_continuous
+PASS busy_at_max_in_flight_one
+PASS not_ready_and_pinned_pages_busy
+PASS not_ready_polling_converges
+PASS unknown_ticket
+PASS collect_small_buffers_does_not_consume
+PASS stale_refs_rejected_at_submit
+PASS invalid_plan_rejected_at_submit
+PASS draft_plan_completes_unsupported
+PASS destroy_with_uncollected_tickets
+PASS relayed_decode_equals_the_planned_decode
+PASS an_unresolvable_relay_fails_its_sequence_alone
+PASS a_malformed_relay_is_refused_at_submit
+PASS step_capture_holds_what_a_live_read_gives
+PASS a_failed_step_is_captured_too
+PASS unreleased_captures_bound_submit
+PASS end_sequence_refuses_only_for_its_own_step
+PASS a_refused_pool_call_does_not_tell_the_executor_the_pools_changed
+29 tests, 0 failures
+
+=== summary: 3 passed, 0 failed
+  PASS test_mlx_fx_gdn
+  PASS test_mlx_model_executor
+  PASS test_engine
+== exit 0
+== 2026-12-22T01:46:51Z AFTER
+vm.swapusage: total = 5120.00M  used = 3742.50M  free = 1377.50M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

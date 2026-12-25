@@ -1,0 +1,18 @@
+== 2026-12-22T02:50:42Z BEFORE
+vm.swapusage: total = 5120.00M  used = 4403.50M  free = 716.50M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/dev/ts1e-10a-notls head ad9ebf352e1f7ac454e2a43cf686035feb764e9a
+== cmd: ~/dev/targets/ts1e-10a/om-server-10a53c7 verify-run --engine mlx --run-dir ~/dev/targets/ts1e-10a/offruns/R-8bit --manifest-digest 12b016bce423c76b2b9ec879e47570d9ad43effe54f1b63751c8a77a990fdfed --model ~/models/Qwen3.5-0.8B-8bit
+om-server: run verified (dir=~/dev/targets/ts1e-10a/offruns/R-8bit, manifest=12b016bce423c76b2b9ec879e47570d9ad43effe54f1b63751c8a77a990fdfed)
+  inputs=375 plans_rerun=179 plans_failed_as_logged=0 decisions=535 core_entries=322 regulator_receipts=345
+  regulator_mode=Shadow identity=2f4135078786996e04fe4ccbbee736481978eabc00258567ad82aabed4ba0f85
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over ~/models/Qwen3.5-0.8B-8bit
+== exit 0
+== 2026-12-22T02:50:58Z AFTER
+vm.swapusage: total = 5120.00M  used = 4403.50M  free = 716.50M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

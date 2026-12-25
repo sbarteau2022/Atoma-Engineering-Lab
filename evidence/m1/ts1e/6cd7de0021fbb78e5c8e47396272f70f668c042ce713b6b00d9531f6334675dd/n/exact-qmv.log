@@ -1,0 +1,51 @@
+== 2026-12-22T14:16:16Z BEFORE
+vm.swapusage: total = 2048.00M  used = 1050.31M  free = 997.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-117 head 6cd7de0021fbb78e5c8e47396272f70f668c042ce713b6b00d9531f6334675dd
+== cmd: native/rt/tests/run_tests.sh test_exact_qmv test_mlx_exact_qmv test_mlx_step_program
+=== test_exact_qmv
+PASS int64_to_float_rounds_to_nearest_even
+PASS ldexp_is_exact_or_a_signed_zero
+PASS pack_reads_a_bf16_as_its_windowed_integer
+  bits=8 k=1024: 288 of 288 correctly rounded, worst error/bound 0.994
+  bits=8 k=3584: 288 of 288 correctly rounded, worst error/bound 0.994
+  bits=8 k=2048: 288 of 288 correctly rounded, worst error/bound 0.996
+  bits=4 k=1024: 288 of 288 correctly rounded, worst error/bound 0.995
+  bits=4 k=3584: 288 of 288 correctly rounded, worst error/bound 0.989
+  bits=4 k=2048: 288 of 288 correctly rounded, worst error/bound 0.996
+PASS error_against_long_double
+PASS group_sum_is_order_free
+PASS a_vector_alone_equals_it_among_others
+PASS a_nonfinite_input_makes_its_vector_nan
+  digest 0b0cef958b9c7fe7
+PASS the_digest_of_the_fixed_cases
+PASS refusals_name_the_hole
+9 tests, 0 failures
+=== test_mlx_exact_qmv
+  device: gpu (Metal kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8: error/|terms| exact mean 0.000101 max 0.000974; library mean 0.000101 max 0.000974; exact correctly rounded 8192 of 8192
+  bits=4: error/|terms| exact mean 0.000101 max 0.000757; library mean 0.000101 max 0.000757; exact correctly rounded 8189 of 8192
+PASS error_against_double_with_the_library_beside_it
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+=== test_mlx_step_program
+  step program: programs=20 steps=80 traces=20 stacked=4
+  pinned: program vs lazy 0 state floats differ; pinned nodes lazy=420 compiled=120 fused=120; vs library math: 24 of 84 tokens differ, 4 of 4 states differ
+rt_step_driver: seq 1 status 7 token_count 0
+PASS the_program_replays_itself_and_keeps_the_lazy_tokens
+PASS pinned_math_makes_the_program_and_the_lazy_step_bit_equal
+
+=== summary: 2 passed, 1 failed
+  PASS test_exact_qmv
+  PASS test_mlx_exact_qmv
+  FAIL test_mlx_step_program (run)
+== exit 1
+== 2026-12-22T14:17:00Z AFTER
+vm.swapusage: total = 2048.00M  used = 1050.31M  free = 997.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
