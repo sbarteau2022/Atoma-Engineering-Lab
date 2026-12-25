@@ -448,7 +448,8 @@ jobs:
 
       # The scripts the scope job runs, the reader of a run's job and step times (ONE_MIND §3.3.1,
       # Results 8 and 11), and the script of the gate job's root step, held by stand-ins for cargo,
-      # sudo and the test programs (§8.4.48).
+      # sudo and the test programs (§8.4.48), and the runner of the C++ engine's suites, held by a stand-in for
+      # the compiler (§3.3.1, Result 16).
       - name: "The CI's own scripts: tests"
         run: |
           python3 -I -B scripts/ci/tests/test_scope.py
@@ -456,6 +457,7 @@ jobs:
           python3 -I -B scripts/ci/tests/test_step_times.py
           python3 -I -B scripts/ci/tests/test_root_tests.py
           python3 -I -B scripts/checks/tests/test_crate_map.py
+          python3 -I -B scripts/ci/tests/test_engine_suites.py
 
       # A new check that builds no Rust goes here: the pull request that adds it then runs no mutants for it.
 
@@ -476,6 +478,10 @@ jobs:
         half: [portable, MLX CPU]
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # The nightly run and a run by hand build the suites that compute without -O2, as slowly as before
+      # 2026-12-25: the optimizer hides some faults from the sanitizers (ONE_MIND §3.3.1, Result 16).
+      UNOPTIMIZED: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
     steps:
       - name: Check out
         uses: actions/checkout@v7

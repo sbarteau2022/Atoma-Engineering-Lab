@@ -1,0 +1,412 @@
+Independent review of the new runner for the engine's own suites (ONE_MIND §3.3.1, Result 16), 2026-12-25
+
+What was reviewed: commits on b13341ba, before any pull request (native/rt/tests/run_tests.sh, scripts/ci/tests/test_engine_suites.py,
+a test in native/rt/tests/test_fx_qmv.cpp, gate.yml, ONE_MIND.md §3.3.1, evidence/ci/engine-suites-2026-12-25.txt, the log row).
+By whom: two agents with no part in the work, one for the runner and its test and one for the claims and the numbers, each with its
+own clone, asked to find what is wrong; then for each of them another agent, asked to refute every finding.
+Result: thirteen findings, none refuted as a whole. Under each stands what was done, in the commit that brought this file. The
+corrections had no second review; the faults the reviewers name were put in again, and the corrected runner or its test stops at
+each.
+Paths under a session's scratch folder are left as the reviewers wrote them.
+
+1. The runner and its test
+
+  Checked:
+    - DISCLOSURE, my mistake: a pkill of mine with too wide a pattern killed two compilers of the reviewer working in
+    /tmp/claude-0/r16/rev-claims. work/rope-unused-read.new.test_fx_attn.log and
+    work/gate-unused-read.new.test_fx_attn.log therefore say 'Killed signal terminated program cc1plus' and 'FAIL
+    test_fx_attn (build)'. Those two results are invalid and must be run again. A message to the main session is queued.
+    No other log one or two levels below /tmp/claude-0/r16 held that line, and I changed none of their files.
+    - Flags, old runner against new, every suite, with a stand-in compiler: Linux without MLX, with MLX CPU, with
+    OM_MLX_DEVICE=cuda, macOS (stand-in uname) without and with MLX. Same suites, order and source files; compile flags
+    differ only by -O2 and the two library-check macros on the eleven suites, by linker flags no longer given to -c, and
+    by -fobjc-arc now given to the .mm file alone.
+    - Objects are shared only within one name of flags (plain, optimized, emulated, mlx-plain, mlx-optimized, paged);
+    within a run each name stands for one set of flags.
+    - bash 3.2.57, built here: all ten tests of test_engine_suites.py pass with it (empty arrays, jobs -rp in a pipe,
+    wait, exit status through the EXIT trap).
+    - One suite named three times, an empty name and an unknown name in one call: built once, run three times, both bad
+    names FAIL, exit 1, on bash 5.2 and 3.2.
+    - Spaces in OUT_DIR and in OM_MLX_ROOT work in the stand-in runs.
+    - A compiler that fails or is killed within one run, in an OUT_DIR nobody else uses, gives FAIL (build) with its
+    message printed; a killed cc1plus was seen to give this with the real GCC 15.
+    - clang 18 and clang 23 with --target=arm64-apple-macosx14 and 15, -### only: linking from objects with these flags
+    and -Werror gives no unused-argument warning, -pthread included. No real Apple compiler or linker was tried.
+    - Callers: qmv_rows_sweep.py reads '=== summary: 1 passed, 0 failed' and the suite's own count lines, unchanged;
+    kaggle0.py takes the exit status and the last 80 lines; gate.yml takes the exit status and sets OUT_DIR per job;
+    build.rs and scripts/verify only name the script.
+    - The test on a busy machine: pinned to one processor with 3, 10 and 20 busy loops, the test that counts compilers
+    passed 8 of 8, and the whole file passed once with 10 (32 s against 4 s idle; the limit is 120 s for one run of the
+    script).
+    - Not run: a whole half of the suites, a Mac, a GPU.
+
+  Finding 1 (medium): A suite that does not compile is a PASS with exit 0 after an earlier run in the same OUT_DIR was
+  killed
+    Where: native/rt/tests/run_tests.sh:167-181 (object, compile), 222 ([ -f "$o" ])
+    Shown by: Each compiler runs in a background subshell that ends with mv "$made.part" "$made", and the path is the same
+    for every run in one OUT_DIR. When only the script is killed with SIGKILL (Python's subprocess.run(timeout=...), as in
+    kaggle0.py step()), the EXIT trap does not run. The subshell lives on and moves its object into place later. A second
+    run removes the old object, its own compiler fails, the leftover object of the first run arrives before the link, and
+    line 222 finds it.
+    Reproduced with real GCC 13, script /tmp/claude-0/r16/rev-runner/orphan.sh. Steps: run_tests.sh test_fx_ops under a
+    time limit of 2 s; append 'this does not compile' to test_fx_ops.cpp; run_tests.sh test_fx_ops test_fx_attn.
+    NEW: 'test_fx_ops.cpp:381:1: error: expected unqualified-id before this', then '=== summary: 2 passed, 0 failed',
+    'PASS test_fx_ops', exit 0.
+    OLD, same steps: '1 passed, 1 failed', 'FAIL test_fx_ops (build)', exit 1.
+    So the comment at line 174, 'The object is there only when this compiler succeeded', is not true. Affected: anyone, or
+    any harness with a time limit, who runs again in the default /tmp/rt-tests. GitHub's jobs start with an empty
+    directory and are not affected.
+    Refuter: stands: in part; low. The fault is real and new; the reach given for it is too wide.
+    My own script (GCC 13): run_tests.sh test_fx_ops, SIGKILL to the script alone after 2 s, 'this does not compile' added
+    to test_fx_ops.cpp, then run_tests.sh test_fx_ops test_fx_attn in the same OUT_DIR.
+    NEW: 'test_fx_ops.cpp:382:1: error: expected unqualified-id', then 'PASS test_fx_ops'.
+    OLD, same steps: 'FAIL test_fx_ops (build)'.
+    (test_fx_attn failed in both because my copy lacks cordic.rs, so I saw the false PASS line, not exit 0.)
+    It needs four things together:
+    - SIGKILL to the script only. With SIGTERM the new runner said FAIL (build).
+    - The same OUT_DIR.
+    - A second run within the seconds the orphan still compiles.
+    - Another file that keeps 'wait' busy until the orphan arrives. With test_fx_ops alone in the second run the verdict
+    was right: FAIL, exit 1.
+    The example of kaggle0.py step() does not hold. Its limit is 3 hours, nothing edits the tree between its steps, and
+    the step after the CUDA suites builds other suites under other flags. GitHub's jobs start empty. So this is a rare
+    local case, low rather than medium.
+    Correction: a per-run object directory. With it the same steps give FAIL test_fx_ops (build).
+    Done: Each run builds in a directory of its own (`mktemp -d` in OUT_DIR), links there, and removes it when it ends.
+    The test kills a run with SIGKILL in the middle of a slow compiler and runs again with that file failing.
+
+  Finding 2 (medium): Two checkouts in the default OUT_DIR: a broken checkout reports PASS from the other one's objects
+    Where: native/rt/tests/run_tests.sh:20 (OUT_DIR default /tmp/rt-tests), 167-171, 216-224
+    Shown by: All objects are built first and linked later, minutes later in a full run, from paths that every checkout on
+    the machine shares by default. The old runner compiled and linked in one call and ran the program straight after, so
+    only the moment between link and start was exposed.
+    Reproduced with real compiles, script /tmp/claude-0/r16/rev-runner/race.sh. Checkout A has a wrong SHA-256 start
+    constant (alone: FAIL test_sha256 (run)). Checkout B is good. A runs test_fx_attn test_sha256, and 12 s later B runs
+    test_sha256, both with the default OUT_DIR.
+    NEW: A prints '=== test_sha256 / 7 tests, 0 failures', '2 passed, 0 failed', exit 0.
+    OLD, same timing: A prints '1 passed, 1 failed', 'FAIL test_sha256 (run)', exit 1.
+    Affected: several sessions or worktrees on one machine that run the README's command, which sets no OUT_DIR. CI sets
+    its own OUT_DIR per job.
+    Refuter: stands: yes; medium. Reproduced with my own script and real compiles. Checkout A has 0x6a09e668 for
+    0x6a09e667 in rt_sha256.cpp, B is good, both use the default TMPDIR/rt-tests. A runs test_pmath test_sha256
+    test_pools; B runs test_sha256 6 s later.
+    NEW: A prints '3 passed, 0 failed', 'PASS test_sha256', exit 0.
+    OLD, same timing: A prints 'FAIL test_sha256 (run)', exit 1.
+    This is the worst of the five: a wrong green with no error text, and nothing has to be killed. The window was the
+    moment between link and start. It is now the time from an object's compile to its link, minutes in a full run.
+    README.md:88 gives the command without an OUT_DIR. CI is not affected.
+    The per-run object directory gives FAIL test_sha256 for A, but the fix as proposed is not complete.
+    $OUT_DIR/gen/rt_qmv_rows_body.inc is still shared, and it is now written before the compiler waits for a free slot.
+    With only the objects moved per run, JOBS=1, A holding 'float sum = 1;' in the METAL body and B good: A prints 'PASS
+    test_qmv_rows_emulated', exit 0. A alone gives FAIL (run). The old runner with the same timing gives FAIL (run).
+    Correction: put the generated header in the per-run directory as well, and best the linked program too.
+    Done: The same directory. The test runs a broken and a good checkout in one OUT_DIR at the same time.
+
+  Finding 3 (low): A file missing while the suites are built and back when they are linked is taken from an earlier run's
+  object
+    Where: native/rt/tests/run_tests.sh:194 (plan "$t" || continue) and 211 (plan again)
+    Shown by: plan is asked twice. If a file is missing the first time, its suite is skipped, so the rm -f in compile
+    never runs for its objects. If the file is back at the second plan, the objects and logs of an earlier run are linked.
+    Reproduced: a good run of test_sha256; rt_sha256.cpp removed; run_tests.sh test_fx_attn test_sha256 started; a wrong
+    rt_sha256.cpp put back 3 s later.
+    NEW: '2 passed, 0 failed', 'PASS test_sha256'. The next run of the same tree gives FAIL test_sha256 (run).
+    OLD, same timing: 'FAIL test_sha256 (run)'.
+    It needs a tree that changes during the run (a checkout or a stash) and an OUT_DIR used before.
+    Refuter: stands: yes; low. Reproduced. A good run of test_sha256; rt_sha256.cpp removed; run_tests.sh test_pmath
+    test_sha256 started; a wrong rt_sha256.cpp put back after 3 s.
+    NEW: 'PASS test_sha256', exit 0; the next run of the same tree gives exit 1.
+    OLD, same timing: 'FAIL test_sha256 (run)', exit 1.
+    So it is new with this change. It matters little: a source file has to be absent at the start of the run, come back
+    during it, and an earlier run's object has to be in the same OUT_DIR. CI cannot meet it.
+    The reviewer had not tried the fix for this case. I did: with a per-run object directory the same steps give exit 1.
+    No separate correction is needed.
+    Done: The same directory: a file that was missing leaves its suite failed.
+
+  Finding 4 (low): The EXIT trap does not stop the compilers it is there to stop
+    Where: native/rt/tests/run_tests.sh:182
+    Shown by: kill $(jobs -p) reaches the background subshells, not the c++ and cc1plus below them. Three suites were
+    started, the script was interrupted after 3 s, and cc1plus processes of that session were counted 1 s later
+    (/tmp/claude-0/r16/rev-runner/sig3.py; defunct ones not counted):
+    bash 5.2, TERM to the script: old 1 left, new 3 left.
+    bash 5.2, Ctrl-C (whole group): old 0, new 0.
+    bash 3.2.57 (macOS's version, built here on Linux), Ctrl-C: old 0, new 3.
+    bash 3.2.57, TERM: old 1, new 3.
+    So on a Mac, if its bash behaves as this build does, Ctrl-C leaves up to JOBS compilers working after the prompt is
+    back, and they slow the next run. No wrong verdict comes from this case, because the subshell that would move the
+    object is dead.
+    Refuter: stands: yes; low. Reproduced with my own script: three suites, JOBS=3, signal after 2.5 s, cc1plus counted 1
+    s later.
+    bash 5.2, TERM to the script: old 1 left, new 3.
+    bash 5.2, Ctrl-C to the group: old 0, new 0.
+    bash 3.2.57, Ctrl-C: old 0, new 3, the last gone after 71 s on this loaded machine.
+    bash 3.2.57, TERM: old 1, new 3.
+    Cause under 3.2: the compilers inherit SIGINT as ignored (SigIgn in /proc is set for all three in the new runner, not
+    in the old).
+    I tried to refute the Mac case with clang++ 18, which sets its own SIGINT handler. It does not help: bash 3.2 with
+    clang, Ctrl-C, old 0 left, new 3 left, the last gone after 58 s. So it should hold on a Mac, though no Mac was used.
+    The TERM leak existed before, with one compiler; now it is up to JOBS of them. The Ctrl-C leak under bash 3.2 is new.
+    The cost is processor time for about a minute, no wrong verdict.
+    The suggested fix works: 'set -m' before the launch, 'set +m' after it, and kill -- -PID for each of jobs -p in the
+    trap leaves 0 in all four cases. All ten tests of test_engine_suites.py still pass, also under bash 3.2.57.
+    Done: The compilers run in process groups of their own (`set -m`), and the trap ends the groups. SIGINT, SIGTERM and
+    SIGHUP leave no compiler, with bash 5.2 and 3.2.57.
+
+  Finding 5 (low): The runner's test does not see the CUDA and macOS branches, nor several checks the runner makes
+    Where: scripts/ci/tests/test_engine_suites.py (run_suites drops OM_MLX_*, no stand-in for uname)
+    Shown by: Faults planted one at a time (/tmp/claude-0/r16/rev-runner/mut.py and mut2.py); all ten tests stay green
+    with each of these:
+    - the CUDA build loses UBSan as well as ASan
+    - the CUDA build keeps ASan
+    - macOS: rt_accel_metal.mm left out, built without -fobjc-arc, or the frameworks not linked
+    - -Wall -Wextra gone
+    - -O2 gone from all eleven suites, or test_fx_kernels taken off the list
+    - the missing-files check passed over
+    - the count of METAL raw strings not checked
+    - the EXIT trap gone
+    - 'wait' replaced by 'wait $!' (6 of 6 runs green)
+    With 'wait' removed, two other tests fail but test_suites_run_alone_after_every_compiler_has_ended does not (6 of 6),
+    because every stand-in compile takes the same 10 ms.
+    The suites are not run on a Mac or with CUDA in gate.yml, so a fault in those branches would first show on Kaggle or
+    in an M1 sitting. The CUDA one that drops UBSan would show nowhere, since the suites would still pass. The branches
+    are right today: the flags of every suite, old runner against new, with a stand-in uname and with OM_MLX_DEVICE=cuda,
+    differ only as described.
+    Refuter: stands: in part; low. The facts are true. I planted twelve of the listed faults with my own script, and all
+    ten tests stayed green for each:
+    - CUDA build loses UBSan; CUDA build keeps ASan
+    - .mm file left out; no -fobjc-arc; no frameworks
+    - no -Wall -Wextra
+    - no -O2; test_fx_kernels off the list
+    - missing-files check passed over; METAL count not checked
+    - trap gone; 'wait $!' for 'wait'
+    With 'wait' removed, two other tests fail and test_suites_run_alone_after_every_compiler_has_ended does not.
+    Why only in part:
+    - It is no regression. Before this change the runner had no test at all, and the reviewer found the branches right
+    today.
+    - From reading the runner, not from a test, most of these faults would show themselves. A missing .mm or framework
+    does not link. ASan under CUDA fails on the first array. A missing file is a compiler error. A wait that ends too
+    early leaves the object absent, so the suite is FAIL (build).
+    The ones that would pass unnoticed are UBSan lost in the CUDA build, -Wall -Wextra gone, -fobjc-arc gone, and the trap
+    gone. The first two are worth closing, because the test's own text says 'no suite loses its sanitizers' and only the
+    non-CUDA builds are checked.
+    Correction: one run with OM_MLX_DEVICE=cuda that asks for -fsanitize=undefined and no address, -Wall and -Wextra
+    beside -Werror in the existing check, and one slow file in the test that suites run alone. A stand-in uname for the
+    Mac branch is optional.
+    Done: The test plays a macOS and a CUDA machine too and checks the flags of every file, and fifty-two faults were put
+    into the runner; two pass, for the reasons given in evidence/ci/engine-suites-2026-12-25.txt, section 6.
+
+2. The claims and the numbers
+
+  Checked:
+    - The thirteen runs: every completed gate run created from 15:43Z on was read through the REST API; the full ones that
+    passed at the first attempt by 20:50Z are exactly those thirteen. 51827914564 is a second attempt, and 51809520676 and
+    51811749888 were cancelled.
+    - The replay script, extracted from the evidence, prints the table line for line, medians 919 and 589; with .4 and .8
+    it prints 615.
+    - Twelve of thirteen, 743 to 1,195 s, eleven with the gate job longest afterwards, and 45 of 1,287 (3.5%) over 691 s
+    all recompute.
+    - Per-suite times on GitHub: the logs of three runs were fetched again and are the same bytes as the author's; medians
+    and ranges recomputed from all 26 logs match table 1.
+    - Tables 2 and 3 and the parts of the runs match the author's logs, including 424 of 707 s and the shares .244 and
+    .655.
+    - Old and new runner print the same lines for both halves with GCC 15.3, apart from the H6 timing line, the RT_PROFILE
+    lines and the new runner's line that announces the build.
+    - The eleven optimized suites are those the text describes; two had -O2 before and nine are new; rt_sha256.cpp was
+    compiled nine times in the portable half.
+    - Every sanitizer flag is where it was: FLAGS is unchanged, the CUDA exception and test_paged_decode are as before,
+    and -fobjc-arc now goes to the .mm file alone. om-engine-sys's build.rs asks for the same two library checks.
+    - GCC 15 does turn on its library checks by itself only without optimization (header text and a small program); GCC
+    13.3 never does.
+    - The counts 19 and 18, and 24 and 24, follow from the table of the twenty-six faults.
+    - Faults of mine that -O2 does not hide in test_fx_ops: a write past the end that nobody reads, a shift by too much, a
+    misaligned load and a null load, the last three with unused results.
+    - The new test in test_fx_qmv.cpp fails when the scan leaves out the last row and when it leaves out the first; the
+    old test file passes with both; it passes with no fault.
+    - scripts/ci/tests/test_engine_suites.py passes (10 tests), and the runner's fault script gives 23 of 25 with the same
+    two not noticed.
+    - The first kill line can be read as written: Result 15's script prints the kind `full` and the column `apart` for
+    later runs, and refuses second attempts.
+    - The log row and the sentence below the table of next cuts agree with the evidence, but for what the findings say.
+
+  Finding 1 (medium): The loss from -O2 is a class of faults, wider than Result 16 says, and in rt_fx.h, rt_fx_attn.h and
+  others no suite of the run catches it any more
+    Where: ONE_MIND.md §3.3.1 Result 16, 'Parity, and what is given up'; evidence section 5; the row
+    adjustment-log/2026-12-25-engine-suites.row; native/rt/tests/run_tests.sh lines 111-118
+    Shown by: The text gives one lost fault (a read past a buffer 'whose value nobody uses') and says the portable suite
+    of the same header 'is not optimized and stops at it'. That holds for rt_fx_qmv.h only. For rt_fx.h, rt_fx_ops.h,
+    rt_fx_attn.h and rt_fx_gdn.h the portable suite is optimized too.
+    My own faults, GCC 15.3, old runner against new:
+    (1) rt_fx.h, rt::fx_requant, after `out.e = e_in + s;`:
+     `const rtfx_u64 next = v.data()[v.size()].lo; if (s == 77) out.e += rtfx_i32(next);`
+      old test_fx: rc 1 AddressSanitizer: heap-buffer-overflow; new test_fx: rc 0. So the value need not be unused: use
+      on a branch not taken is enough.
+    (2) same place, `const rtfx_i32 big = (msb + 8) * 2147483640; if (s == 77) out.e += big;`
+      old: rc 1 runtime error: signed integer overflow; new: rc 0. So UndefinedBehaviorSanitizer loses faults too, which
+      the text does not mention.
+    `grep -lw fx_requant native/rt/tests/*.cpp` names test_fx.cpp and test_mlx_fx_qmv.cpp, and the second uses the MLX
+    overload. So (1) and (2) are caught nowhere now.
+    (3) rt_fx_attn.h, fx_smx_merge, a read of `from.n.data()[into.dim * 3].lo` when both parts hold keys: old test_fx_attn
+    rc 1 heap-buffer-overflow; new rc 0 in test_fx_attn, test_mlx_fx_attn, test_mlx_fx_step, test_mlx_step_program,
+    test_mlx_model_executor and test_fx_kernels.
+    (4) rt_fx_attn.h, fx_rope, the interleaved branch, a read of `S.data()[h]`: old test_fx_attn caught it; new rc 0 in
+    test_fx_attn, test_mlx_fx_attn, test_mlx_fx_step and test_mlx_step_program.
+    What still helps, and is not named in the text: the unoptimized test_mlx_fx_step caught the same kinds of fault in
+    fx_swiglu, fx_rope and fx_attn_gate.
+    gcov over the suites: 19 functions and 115 lines of the headers rt_fx*, rt_pmath* and rt_exact* were run by an
+    unoptimized suite before and by none now (a macro body counts as one line, so more in truth). Among them are
+    rt::fx_requant on a vector, rtpm_silu_n, rtpm_rsqrt_n, and the refusal and BAD branches of rt_fx_attn.h, rt_fx_ops.h
+    and rt_fx_gdn.h. The same section's gate for a cut asks for tests with 'none ignored or weakened'.
+    Refuter: stands: in part; medium as a statement of what is given up; low as a risk to shipped code. The class is real;
+    the second half of the title is true for some functions, not for whole headers.
+    Reproduced with my own harness, GCC 15.3, old runner against new:
+    - Read past v in fx_requant, value used on a branch not taken: old test_fx rc 1 heap-buffer-overflow, new rc 0.
+    - Signed overflow at the same place: old rc 1 'signed integer overflow', new rc 0. My own second form,
+    (v.size()+2)*0x7fffffff, gave the same.
+    - fx_smx_merge, unused read when both parts hold keys: old test_fx_attn rc 1; new rc 0 in test_fx_attn,
+    test_mlx_fx_attn and test_mlx_fx_step.
+    - fx_rope, interleaved: old rc 1; new rc 0 in the same three suites.
+    - Overflow in rt_fx_ops.h: old test_fx_ops rc 1, new rc 0.
+    So UndefinedBehaviorSanitizer loses faults too, and the value need not be unused on every path. Result 16 says
+    neither.
+    My own gcov comparison (GCC 13, -O0): 274 functions and 1,412 lines of these headers were run by a suite outside the
+    -O2 list before, 255 and 1,292 now. That is 19 functions and 120 lines lost (the finding says 115).
+    What limits it:
+    - About 91% of those lines are still run by an unoptimized suite, mostly test_mlx_fx_step. With the new runner that
+    suite stopped at my faults in fx_rope (not interleaved), rt_fx_ops.h and rt_fx_gdn.h.
+    - A fault written as v[i+1] is still caught, by the container check. Reads through a pointer inside a loop were still
+    caught by AddressSanitizer at -O2.
+    - Faults (1) and (2) sit in rt::fx_requant(vector), which only test_fx.cpp calls. The branch of (4) is never taken by
+    the executor: rt_mlx_model_executor.cpp:2875 passes interleaved=false.
+    - For rt_fx_gdn.h the portable suite already had -O2 and missed my overflow before the change as well.
+    The text should be corrected as the finding proposes, with test_mlx_fx_step named as the cover that remains.
+    Done: Result 16 names the class, gives the lines that no suite without -O2 runs any more, and test_mlx_fx_step as the
+    cover that remains. The runner has a switch, UNOPTIMIZED=1, that builds the nine suites as before; four faults of the
+    class pass the new runner and stop it with the switch.
+
+  Finding 2 (medium): The second kill line has no reader: nothing builds the nine suites unoptimized any more and the runner
+  has no switch for it
+    Where: ONE_MIND.md §3.3.1 Result 16, 'The number', last sentence ('a fault that has reached main, which one of the
+    nine newly optimized suites stops at when it is not optimized ...')
+    Shown by: The line can only be crossed when somebody runs one of the nine suites unoptimized on main. The settings
+    run_tests.sh reads are CXX, JOBS, OM_MLX_DEVICE, OM_MLX_ROOT and OUT_DIR/TMPDIR (`grep -o '\${[A-Z_]*:[-=]...'`); -O2
+    is fixed in the `case` at line 116. No job in gate.yml builds them otherwise. The faults of the finding above pass
+    every suite that reaches them, so none of them would ever start the comparison this line asks for. It reads as a
+    safeguard and cannot fire by itself.
+    Refuter: stands: in part; low. True: in gate.yml only the two steps of the job 'native' run run_tests.sh, the nightly
+    run included. The runner reads only CXX, JOBS, OM_MLX_DEVICE, OM_MLX_ROOT, OUT_DIR and TMPDIR, and -O2 is fixed at
+    line 116. The first kill line names the script that reads it; the second names nobody. The faults of the first finding
+    pass, so none of them would start the comparison.
+    Two things weaken it:
+    - The line is a condition for undoing the change once such a fault is known. The text does not say that anything
+    watches for it.
+    - No edit of the runner is needed to do the comparison. A two-line CXX wrapper that appends -O0 is enough: with the
+    fx_requant fault planted, CXX=c++ gives rc 0 and 'PASS test_fx', the wrapper gives rc 1 and AddressSanitizer
+    heap-buffer-overflow at rt_fx.h:271.
+    What is missing is who does this and when. A nightly run of the nine suites without -O2 (about 535 s of running by the
+    evidence's own table) or one sentence naming the reader would settle it.
+    Done: The nightly run and a run by hand set that switch in gate.yml, a test holds them to it, and Result 16 says that
+    the nightly run reads the line.
+
+  Finding 3 (low): The evidence's fault harness makes test_fx_attn red with no fault planted, and the table names that false
+  failure as the verdict
+    Where: evidence/ci/engine-suites-2026-12-25.txt section 5, faults.py (`shutil.copytree(os.path.join(SRC, "native"),
+    ...)`) and the row 'exponent of the block read from the wrong head'
+    Shown by: faults.py copies only `native`, but test_fx_attn.cpp line 118 opens crates/om-fixed/src/cordic.rs. In such a
+    copy with no fault:
+     none old test_fx_attn rc 1 ['FAIL the_cordic_table_and_gain_are_the_rust_files_digits']
+     CHECK failed native/rt/tests/test_fx_attn.cpp:119: !src.empty()
+    With the crate copied as well, the unplanted suite (new runner) passes. The table prints 'red:
+    the_cordic_table_and_gain_are_the_rust_files_digits and others' for that row, which is the harness's own failure. For
+    test_fx_attn the script can never answer 'not noticed'. The counts 19, 18 and 24 still stand: the raw logs show
+    bad_inputs_propagate_by_head for one of the two wrong-result faults and the_digest_of_the_fixed_cases and
+    the_gate_is_within_half_a_step_and_the_sigmoid_error for the other, and the two memory faults stopped at
+    AddressSanitizer and LeakSanitizer.
+    Refuter: stands: yes; low. Reproduced. A copy of 'native' alone, no fault, old runner: test_fx_attn rc 1, 'FAIL
+    the_cordic_table_and_gain_are_the_rust_files_digits', CHECK failed at test_fx_attn.cpp:119 (!src.empty()). With
+    crates/om-fixed/src/cordic.rs copied as well, the unplanted suite gives rc 0. test_fx_attn is the only suite that
+    opens a file outside native/.
+    With the fault 'exponent of the block read from the wrong head' planted beside cordic.rs, the real failures are
+    the_gate_is_within_half_a_step_and_the_sigmoid_error and the_digest_of_the_fixed_cases. The test the table names
+    passes. So the row names a failure of the harness.
+    The counts are not affected. The author's logs show bad_inputs_propagate_by_head for the other wrong-result fault, and
+    AddressSanitizer and LeakSanitizer for the two memory faults. The fix is right: copy cordic.rs, refuse to start if a
+    suite is red without a fault, correct the row.
+    Done: The script copies cordic.rs, refuses to start when a suite is red without a fault, and the four faults of that
+    suite were run again. The row is corrected; the counts are as they were.
+
+  Finding 4 (low): 'in those two nothing checked the bounds of a std::vector' is not true: AddressSanitizer did, up to the
+  capacity
+    Where: ONE_MIND.md §3.3.1 Result 16, 'What changed'
+    Shown by: What is said of GCC 15 is right: c++config.h defines _GLIBCXX_ASSERTIONS under `! defined(__OPTIMIZE__)`,
+    and a small program shows the check at -O0 and none at -Og, -O1 or -O2. The conclusion drawn from it is too strong.
+    With GCC 15.3 at -O2 and both sanitizers, y[4] on a vector of size and capacity 4 stops with heap-buffer-overflow;
+    x[4] on a vector of size 4 and capacity 8 passes. In the repository, the evidence's own fault 'vector read at its
+    size' (`Pe[size_t(cd)]`) under the old runner in the already optimized suite: `old test_fx_gdn rc 1 AddressSanitizer:
+    heap-buffer-overflow`. So the gain claimed for the two suites is overstated.
+    Refuter: stands: yes; low. Reproduced twice, GCC 15.3.
+    - Small program at -O2 with both sanitizers: v[4] with size 4 and capacity 4 stops with heap-buffer-overflow; with
+    capacity 8 it reads on and exits.
+    - In the repository, old runner, test_fx_gdn (already -O2 before the change): 'Pe[size_t(cd)]' gives rc 1
+    AddressSanitizer: heap-buffer-overflow.
+    What the old runner did miss there is a write past the size but inside the capacity (dl.reserve(Dv+1); dl[Dv]=0): rc
+    0.
+    So there is a real gain, but only for an access between size and capacity. The sentence claims more. The explanation
+    of GCC 15 beside it is right (c++config.h line 601, '! defined(__OPTIMIZE__)').
+    Done: The sentence now speaks of an access past the size but inside the capacity.
+
+  Finding 5 (low): 'their gate jobs ended after 409 to 776' is a calculated range written as an observed one
+    Where: ONE_MIND.md §3.3.1 Result 16, first paragraph
+    Shown by: From GitHub's jobs data, the gate jobs of those twelve runs ended 471 to 851 s after the scope job. Ten of
+    them have no `scripts` job, and the replay takes 75 s off those: 51822068714 ended at 484 and is given as 409,
+    51829621195 at 851 and is given as 776. The evidence says so in its column heading; the sentence in ONE_MIND.md does
+    not, and it stands beside 743 to 1,195 s, which are measured.
+    Refuter: stands: yes; low. Read again from GitHub's jobs data for the thirteen runs. The gate job ended between 471 s
+    (51836905003) and 851 s (51829621195) after the scope job; 51822068714 ended at 484. The ten runs without the job
+    'scripts and readers' have 75 s taken off in the evidence: 484-75=409 and 851-75=776. Neither end of the printed range
+    was observed.
+    The evidence says so in its column description. The sentence in ONE_MIND.md does not, and puts the range beside 743 to
+    1,195 s, which are observed. The conclusion does not change: in twelve of the thirteen runs a half of the suites still
+    ended last.
+    Done: The range as it was read: 471 to 851 s.
+
+  Finding 6 (low): The runner's comment 'they run 3 to 5 times shorter than at -O0' does not match the table it rests on
+    Where: native/rt/tests/run_tests.sh line 111; evidence table 2
+    Shown by: Ratio of -O0 to -O2 running time, from the logs behind table 2: test_mlx_exact_qmv 2.3, test_mlx_fx_qmv 3.4,
+    test_fx_attn 4.5, test_fx 5.5, test_mlx_fx_ops 5.6, test_mlx_fx_gdn 6.2, test_fx_ops 7.1, test_mlx_fx_attn 7.5,
+    test_pmath 9. Two of the nine lie between 3 and 5.
+    Refuter: stands: yes; low. Recomputed from the logs behind table 2 (g0.log and g2.log), running time at -O0 over -O2:
+    test_mlx_exact_qmv 2.3, test_mlx_fx_qmv 3.4, test_fx_attn 4.5, test_fx 5.5, test_mlx_fx_ops 5.6, test_mlx_fx_gdn 6.2,
+    test_fx_ops 7.1, test_mlx_fx_attn 7.9, test_pmath 9.6. Two of nine lie between 3 and 5.
+    The printed table alone shows it too: 216 against 35 and 24 against 3. The comment mostly understates the gain and
+    changes nothing in behaviour. '2 to 10 times' would be right.
+    Done: The comment says 2 to 10 times.
+
+  Finding 7 (low): The seconds 53 and 31 are not in the evidence
+    Where: ONE_MIND.md §3.3.1 Result 16, 'Why not as planned' ('Optimized they run for 53 and 31 s in place of 198 and
+    225')
+    Shown by: The evidence gives the new runner's parts for GCC 15.3 only: test_mlx_fx_qmv 52, test_mlx_fx_gdn 34. The
+    numbers 53 and 31 are from the GCC 13.3 run, whose log (n-mlx13.log) is not committed. A reader who checks finds 52
+    and 34, or 60 and 35 in table 2.
+    Refuter: stands: yes; low. In the author's GCC 13.3 log (n-mlx13.log) test_mlx_fx_qmv runs from 1798230341 to
+    1798230394, 53 s, and test_mlx_fx_gdn from 1798230396 to 1798230427, 31 s. So the numbers are true, and they are the
+    right partners for 198 and 225, which are GCC 13.3 as well.
+    The evidence file does not hold them. A search for 53 and 31 finds only unrelated text, and its section 3 gives parts
+    for GCC 15.3 alone: 52 and 34. ONE_MIND.md does not name the compiler in that sentence either. One line with the GCC
+    13.3 parts in section 3 is enough.
+    Done: The evidence has both, and the text names the compiler.
+
+  Finding 8 (low): 'on GitHub it runs for about 100 s' (test_fx_kernels) is the time after its first flushed output, not its
+  running time
+    Where: evidence/ci/engine-suites-2026-12-25.txt section 3
+    Shown by: The old runner builds and runs without a line between the two, and the suite writes into a pipe, so its
+    output comes in blocks: in the log of run 51836905003 44 lines carry 19:38:14, 43 carry 19:38:42 and 30 carry
+    19:40:22. The median from the first of these to the end is 99.6 s, which is where 'about 100' comes from. In the
+    author's own log, where the build is apart, the first block comes 86 s into a run of 254. So the run on GitHub is
+    longer than 100 s by an unknown part. No other number depends on it.
+    Refuter: stands: yes; low. Checked in the logs of all thirteen runs. The output of test_fx_kernels comes in three
+    blocks of about 45, 42 and 30 lines. The time from the first block to the end is 67 to 131 s, median 100, which is
+    where the number comes from. In run 51836905003 the blocks stand at 19:38:14, 19:38:42 and 19:40:22, and the suite's
+    line at 19:35:45.
+    Here, where the build is apart (n-port15.log), the first block comes 86 s into a run of 254. So a good part of the run
+    lies before the first block, and the run on GitHub is longer than 100 s by an amount these logs do not give. It is a
+    side remark in the evidence, and I found no other number that uses it. 'At least 100 s' would be right.
+    Done: "At least 100 s (from its first printed block to its end)".
