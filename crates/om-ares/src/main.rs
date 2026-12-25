@@ -201,7 +201,7 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
         eprintln!("om-ares: this system has no way to hide a process's memory from its account");
     }
     let library = library
-        .map(|(dir, program)| Library::open(&dir, &program))
+        .map(|(dir, program)| Library::open(&dir, &program, &[&root, &principals, &log]))
         .transpose()?;
     let principals = Principals::read(&principals).map_err(|e| e.to_string())?;
     // Taken first: an address in use is a start refused, and leaves no log.

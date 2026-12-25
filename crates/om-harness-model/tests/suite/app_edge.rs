@@ -5,13 +5,16 @@
 
 use super::common::*;
 use super::coord_runs::copy_tree;
+use super::dispatch::{decomposition, repo, RoutedPeer, ALPHA, A_SCRIPT};
 use om_ares::acts::{Acts, How};
 use om_ares::view::{
     from_json, Digest, EdgeError, EdgeInfo, LegVerdict, LogName, ReceiptView, ReplayVerdict,
-    RunList, RunState, RunStatus, StopBy, View,
+    RunList, RunState, RunStatus, SeatReceipt, StopBy, View,
 };
 use om_coord::CoordLog;
+use om_harness::ir::harness_loop::bus::{CoordKind, SeatRefusal};
 use om_harness::LoopLog;
+use om_ir::digest::Digest32;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -26,6 +29,8 @@ const VIEWER: &str = "vic";
 const ANN: &str = "ann";
 const BOB: &str = "bob";
 const OLGA: &str = "olga";
+/// What `dispatch::repo` stands for; `dispatch::decomposition` names it too.
+const REPO_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 /// What the edge has in its environment and no run may have.
 const SECRET: &str = "OM_TEST_SECRET_OF_THE_EDGE";
 
@@ -37,7 +42,7 @@ impl Home {
     fn new(tag: &str) -> Home {
         let dir = TempDir::new(tag);
         let own = std::fs::Permissions::from_mode(0o700);
-        for d in ["root", "plans"] {
+        for d in ["root", "plans", "logs"] {
             std::fs::create_dir(dir.path().join(d)).unwrap();
             std::fs::set_permissions(dir.path().join(d), own.clone()).unwrap();
         }
@@ -89,10 +94,47 @@ impl Home {
         self
     }
 
+    /// A coordinated plan of one slice, whose person's seat is on. Its run
+    /// works in the repository `repo` of this home.
+    fn coordinated(&self, name: &str, peer: &RoutedPeer, wall: u64) -> &Home {
+        let dir = self.dir.path();
+        let root = dir.join("repo");
+        let root = if root.exists() { root } else { repo(dir) };
+        let body = "slice packet-a\ninterior ledger.md\ninterior src/a.rs\nnew src/a/\n";
+        let decomp = decomposition(dir, &root, body);
+        let task = "MARKER-ALPHA: raise a() to ten and add the extra module.";
+        let template = format!(
+            "om-loop dispatch template v2\nwall-seconds 120\narg --endpoint\narg {}\narg --model\narg peer-model\narg --context-window\narg 8192\narg --tokens-unlimited\ntask packet-a {}\n{task}\n",
+            peer.base(),
+            task.len()
+        );
+        write(dir, "template.txt", &template);
+        write(dir, "coord.txt", "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 9\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 0\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges on\ngoverned off\nseat on\n");
+        let o = Command::new(recorder_path())
+            .args(["template", "coordinated", "--workspace"])
+            .arg(&root)
+            .args(["--workspace-commit", REPO_COMMIT, "--decomposition"])
+            .arg(&decomp)
+            .args(["--template", "template.txt", "--coord", "coord.txt"])
+            .args(["--wall-seconds", &wall.to_string()])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{o:?}");
+        let file = dir.join("plans").join(name);
+        std::fs::write(&file, o.stdout).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        self
+    }
+
+    fn run(&self, id: &str) -> PathBuf {
+        self.dir.path().join("root/runs").join(id)
+    }
+
     fn command(&self) -> Command {
         // One log of sign-ins for each edge: a log is written once.
         static LOGS: AtomicU32 = AtomicU32::new(0);
-        let log = format!("auth-{}.log", LOGS.fetch_add(1, Ordering::Relaxed));
+        let log = format!("logs/auth-{}.log", LOGS.fetch_add(1, Ordering::Relaxed));
         let mut c = Command::new(om_ares_path());
         c.args(["serve", "--listen", "127.0.0.1:0", "--root", "root"])
             .args(["--principals", "principals", "--auth-log", &log])
@@ -197,11 +239,41 @@ impl Edge {
     }
 
     fn post(&self, token: &str, body: &str) -> (u16, String) {
+        self.post_to(token, "/v1/runs", body)
+    }
+
+    fn post_to(&self, token: &str, path: &str, body: &str) -> (u16, String) {
         let head = format!(
             "content-type: application/json\r\ncontent-length: {}\r\n",
             body.len()
         );
-        self.ask(token, "POST /v1/runs", &head, body.as_bytes())
+        self.ask(token, &format!("POST {path}"), &head, body.as_bytes())
+    }
+
+    /// Starts a coordinated run and waits until its agent is at work.
+    fn start_seated(&self, token: &str, plan: &str) -> String {
+        let body = ask(&self.plan(plan), "mind the empty case").replace("false", "true");
+        let (status, body) = self.post(token, &body);
+        assert_eq!(status, 202, "{body}");
+        let s: RunStatus = from_json(body.as_bytes()).unwrap();
+        assert!(s.seat);
+        let id = Digest(s.summary.id.0).to_string();
+        let since = Instant::now();
+        loop {
+            let s: RunStatus = self.get(&format!("/v1/runs/{id}"));
+            assert!(s.seat);
+            if s.agents.iter().any(|a| a.entries > 1) {
+                assert_eq!(s.summary.state, RunState::Running);
+                assert_eq!((s.agents.len(), s.agents[0].name.as_str()), (1, "packet-a"));
+                return id;
+            }
+            assert!(since.elapsed() < Duration::from_secs(60), "{s:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn seat(&self, who: &str, id: &str, act: &str) -> (u16, String) {
+        self.post_to(who, &format!("/v1/runs/{id}/seat"), act)
     }
 
     fn plan(&self, name: &str) -> Digest {
@@ -411,7 +483,7 @@ fn what_starts_no_run_leaves_no_entry() {
     );
     assert_eq!(
         refused(s.post(ANN, &good.replace("false", "true"))),
-        no(400, "body", Some("H-EDGE-COORD-01"))
+        no(400, "body", None)
     );
     for bad in [
         "",
@@ -652,4 +724,391 @@ pub(super) fn the_edge_gives_receipts_of_each_chain(out: &Path, coord: &CoordLog
         }
     }
     s.stop();
+}
+
+fn receipt(got: (u16, String)) -> SeatReceipt {
+    assert_eq!(got.0, 200, "{}", got.1);
+    from_json(got.1.as_bytes()).unwrap()
+}
+
+/// `om-loop dispatch verify` on the run of a coordinated plan.
+fn verified(run: &Path) -> String {
+    let o = Command::new(recorder_path())
+        .args(["dispatch", "verify"])
+        .arg(run)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{o:?}");
+    String::from_utf8(o.stdout).unwrap()
+}
+
+const NUDGE: &str = r#"{"kind":"nudge","agent":"packet-a","text":"check the empty input first"}"#;
+
+/// A coordinated run started and steered from the app: who may, what is
+/// refused and leaves nothing, and that what the receipts name is what the
+/// coordinator wrote and the agent was sent.
+#[test]
+fn a_person_starts_a_coordinated_run_and_steers_it_from_the_app() {
+    let shell = |id: &str, script: &str| {
+        let args = serde_json::json!({ "script": script });
+        format!("call\t{id}\tshell\t{args}")
+    };
+    let propose = serde_json::json!({"approach": "edit a()", "why": "a person asked"});
+    let lines = vec![
+        shell("c1", "echo one"),
+        // The acts are made and taken while this reply is waited for.
+        "slow\t8000".to_string(),
+        shell("c2", "echo two"),
+        format!("call\tp1\tpropose\t{propose}"),
+        shell("c3", A_SCRIPT),
+        "finish-call".to_string(),
+    ];
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let plain = Peer::start(&["stall\t600000"]);
+    let home = Home::new("app-seat");
+    home.coordinated("pair.txt", &peer, 120)
+        .plan("small.txt", &plain, 600, &[]);
+    let s = home.serve();
+    let rows = s.get::<EdgeInfo>("/v1/edge").plans;
+    let rows: Vec<_> = rows.iter().map(|p| (p.name.as_str(), p.seat)).collect();
+    assert_eq!(rows, [("pair", true), ("small", false)]);
+    // Whoever starts it says that they know of its seat.
+    let got = refused(s.post(ANN, &ask(&s.plan("pair"), "x")));
+    assert_eq!(got, (400, "body".into(), None));
+
+    let small = s.start(BOB, "small");
+    let id = s.start_seated(ANN, "pair");
+    let no = |who: &str, id: &str, act: &str| {
+        let (status, code, hole) = refused(s.seat(who, id, act));
+        assert_eq!(hole, None);
+        (status, code)
+    };
+    assert_eq!(no(VIEWER, &id, NUDGE).0, 403);
+    assert_eq!(
+        no("a-token-nobody-was-ever-given-0123456789", &id, NUDGE).0,
+        401
+    );
+    assert_eq!(no(BOB, &id, NUDGE), (403, "not_your_run".into()));
+    assert_eq!(no(BOB, &small, NUDGE), (409, "seat_off".into()));
+    assert_eq!(no(ANN, &"0".repeat(64), NUDGE).0, 404);
+    for bad in [
+        "",
+        "{}",
+        r#"{"kind":"nudge","agent":"packet-a"}"#,
+        r#"{"kind":"nudge","agent":"packet-a","text":""}"#,
+        r#"{"kind":"cancel","agent":"packet-a","as":"olga"}"#,
+        r#"{"kind":"cancel","agent":"../packet-a"}"#,
+        r#"{"kind":"start","agent":"packet-a"}"#,
+        &NUDGE.replace("check", &"x".repeat(17 * 1024)),
+    ] {
+        assert_eq!(no(ANN, &id, bad), (400, "body".into()), "{bad}");
+    }
+    let other = NUDGE.replace("packet-a", "packet-b");
+    assert_eq!(no(ANN, &id, &other), (404, "no_such_agent".into()));
+    // Nothing of all that is an act.
+    assert_eq!(home.acts().seated(), []);
+
+    let nudged = receipt(s.seat(ANN, &id, NUDGE));
+    let order =
+        |nudge: &Digest| format!(r#"{{"kind":"order","agent":"packet-a","nudge":"{nudge}"}}"#);
+    // An order that cites no nudge is taken in and refused, and the run goes on.
+    let got = no(ANN, &id, &order(&Digest([3; 32])));
+    assert_eq!(got, (409, "seat_refused".into()));
+    let ordered = receipt(s.seat(OLGA, &id, &order(&nudged.message)));
+    let answer = format!(
+        r#"{{"kind":"answer","agent":"packet-a","proposal":"{}","verdict":{{"kind":"approve"}}}}"#,
+        Digest([4; 32])
+    );
+    assert_eq!(no(ANN, &id, &answer), (409, "seat_refused".into()));
+    assert_eq!(s.state(&id), RunState::Running);
+
+    let state = s.over(&id);
+    let RunState::Closed { head, outcome } = &state else {
+        panic!("{state:?}")
+    };
+    assert_eq!(outcome, "coordinated");
+    assert_eq!(no(ANN, &id, NUDGE), (409, "not_under_way".into()));
+
+    // The coordinator's own chain says the same, act by act.
+    let run = home.run(&id);
+    let log = CoordLog::read_verified(&run.join("coord/coord.log"), Digest32(head.0)).unwrap();
+    let place = |d: &Digest| {
+        let at = log.entries().iter().position(|e| e.digest().0 == d.0);
+        at.expect("the entry of the receipt")
+    };
+    for (r, body) in [(&nudged, 0x11), (&ordered, 0x12)] {
+        let at = place(&r.coord_entry);
+        let next = &log.entries()[at + 1].body().kind;
+        let sent = matches!(next, CoordKind::Sent { message, body: b, .. }
+            if message.0 == r.message.0 && *b == body);
+        assert!(sent, "{next:?}");
+    }
+    let refusals: Vec<_> = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            CoordKind::SeatRefused { seq, why, .. } => Some((*seq, *why)),
+            _ => None,
+        })
+        .collect();
+    let want = [(2, SeatRefusal::NoNudge), (4, SeatRefusal::NotTheAnswerer)];
+    assert_eq!(refusals, want);
+    assert!(verified(&run).contains("sent"));
+    // The words reached the agent: the person's nudge and their task.
+    let requests: String = std::fs::read_dir(run.join("slices/packet-a/run/transcript"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().ends_with("-request.json"))
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    for words in [
+        "Nudge from a person on the run's seat",
+        "check the empty input first",
+        "The person who started this run asks:",
+        "mind the empty case",
+    ] {
+        assert!(requests.contains(words), "{words}");
+    }
+    // It is shown and replayed like any other coordinated run.
+    let (code, events) = s.ask(VIEWER, &format!("GET /v1/runs/{id}/events"), "", b"");
+    assert_eq!(code, 200, "{events}");
+    for word in ["\"kind\":\"seat_act\"", "seat_refused", "\"kind\":\"end\""] {
+        assert!(events.contains(word), "{word}");
+    }
+    let view: ReceiptView = s.get(&format!("/v1/receipts/{}", nudged.coord_entry));
+    assert_eq!((view.log, view.head), (LogName::Coord, *head));
+    let (code, body) = s.ask(ANN, &format!("POST /v1/runs/{id}/replay"), "", b"");
+    assert_eq!(code, 200, "{body}");
+    let verdict: ReplayVerdict = from_json(body.as_bytes()).unwrap();
+    let failed = verdict.legs.iter().any(|l| l.verdict == LegVerdict::Fail);
+    assert!(!failed, "{verdict:?}");
+    s.stop();
+
+    // Who asked, in the edge's own log; the refused ones too.
+    let acts = home.acts();
+    let who: Vec<_> = acts
+        .seated()
+        .iter()
+        .map(|a| (a.name.as_str(), a.number, a.seq))
+        .collect();
+    let first = nudged.edge_seq;
+    assert_eq!(ordered.edge_seq, first + 2);
+    let want = [ANN, ANN, OLGA, ANN]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (*name, i as u32 + 1, first + i as u64));
+    assert_eq!(who, want.collect::<Vec<_>>());
+    let in_chain: Vec<_> = log
+        .entries()
+        .iter()
+        .filter_map(|e| match &e.body().kind {
+            CoordKind::Seat { act, .. } | CoordKind::SeatRefused { act, .. } => Some(act.0),
+            _ => None,
+        })
+        .collect();
+    let logged: Vec<_> = acts.seated().iter().map(|a| a.act.0).collect();
+    assert_eq!(logged, in_chain);
+}
+
+/// A person cancels one, its wall ends one and the edge's stop one: each has
+/// its record, whole.
+#[test]
+fn a_coordinated_run_that_is_ended_closes_its_record() {
+    let mut lines = vec![
+        "slow\t2000".to_string(),
+        "call\tc1\tshell\t{\"script\":\"echo one\"}".to_string(),
+    ];
+    lines.extend(vec!["stall\t600000".to_string(); 4]);
+    let peer = RoutedPeer::start(&[(ALPHA, lines)]);
+    let home = Home::new("app-seat-ends");
+    home.coordinated("short.txt", &peer, 6)
+        .coordinated("long.txt", &peer, 600);
+    // By itself, the program says with its status that nothing was merged.
+    let dir = home.dir.path();
+    write(dir, "task.txt", "do it");
+    write(dir, "cancel", "");
+    let o = Command::new(recorder_path())
+        .args(["template", "run", "plans/long.txt", "--out", "alone"])
+        .args(["--cancel-file", "cancel", "task.txt"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(3) && said.contains("did not merge"),
+        "{o:?}"
+    );
+    verified(&dir.join("alone"));
+    let s = home.serve();
+    let cancelled = s.start_seated(ANN, "long");
+    let cancel = r#"{"kind":"cancel","agent":"packet-a"}"#;
+    receipt(s.seat(OLGA, &cancelled, cancel));
+    let state = s.over(&cancelled);
+    assert!(matches!(state, RunState::Closed { .. }), "{state:?}");
+
+    let wall = s.start_seated(ANN, "short");
+    let long = s.start_seated(BOB, "long");
+    let state = s.over(&wall);
+    assert!(matches!(state, RunState::Closed { .. }), "{state:?}");
+    assert_eq!(s.state(&long), RunState::Running);
+    s.stop();
+    let ends: Vec<_> = home.acts().started().iter().map(|s| s.ended).collect();
+    let closed = |e: &Option<How>| matches!(e, Some(How::Closed { .. }));
+    assert!(ends.len() == 3 && ends.iter().all(closed), "{ends:?}");
+    let s = home.serve();
+    for (id, said) in [
+        (&cancelled, "failed"),
+        (&wall, "stopped"),
+        (&long, "stopped"),
+    ] {
+        let state = s.state(id);
+        assert!(matches!(state, RunState::Closed { .. }), "{state:?}");
+        let v = verified(&home.run(id));
+        assert!(v.contains(&format!("slice packet-a: {said}\n")), "{v}");
+        let (code, events) = s.ask(VIEWER, &format!("GET /v1/runs/{id}/events"), "", b"");
+        assert!(
+            code == 200 && events.contains("\"kind\":\"end\""),
+            "{events}"
+        );
+    }
+}
+
+/// `om-loop template check` passes no plan whose every run would be refused
+/// by the plan and this machine alone, and none that hands its run what
+/// `--keep-out` closes.
+#[test]
+fn a_plan_that_no_run_could_be_made_of_is_refused_before_it_is_served() {
+    let peer = Peer::start(&[]);
+    let home = Home::new("app-check");
+    let dir = home.dir.path();
+    let check = |args: &[&str], keep: &[&Path]| {
+        let mut text = "om-loop dispatch template v2\nwall-seconds 60\n".to_string();
+        for a in args {
+            text += &format!("arg {a}\n");
+        }
+        write(dir, "one.txt", &text);
+        let mut c = Command::new(recorder_path());
+        c.args(["template", "check", "one.txt"]).current_dir(dir);
+        for k in keep {
+            c.arg("--keep-out").arg(k);
+        }
+        let o = c.output().unwrap();
+        let out = String::from_utf8(o.stdout).unwrap();
+        assert_eq!(o.status.success(), out.starts_with("template "), "{out}");
+        (o.status.success(), String::from_utf8(o.stderr).unwrap())
+    };
+    let base = peer.base();
+    let with = |endpoint: &str, more: &[&str]| -> Vec<String> {
+        let mut all = vec!["--endpoint", endpoint, "--model", "peer-model"];
+        all.extend(["--context-window", "8192", "--tokens-unlimited"]);
+        all.extend(more);
+        all.into_iter().map(String::from).collect()
+    };
+    let of = |endpoint: &str, more: &[&str], keep: &[&Path]| {
+        let args = with(endpoint, more);
+        check(&args.iter().map(String::as_str).collect::<Vec<_>>(), keep)
+    };
+    assert_eq!(of(&base, &[], &[]), (true, String::new()));
+    let gone = dir.join("no-such-folder");
+    let gone = gone.to_str().unwrap();
+    for (endpoint, more, words) in [
+        ("ftp://127.0.0.1/x", &[][..], "ftp"),
+        ("nonsense", &[], "nonsense"),
+        (&base, &["--shell-write", "/dev"], "/dev"),
+        (&base, &["--shell-read", gone], "no-such-folder"),
+        (
+            &base,
+            &[
+                "--library",
+                "http://example.com:1",
+                "--library-collection",
+                "c",
+            ],
+            "--library",
+        ),
+        (&base, &["--code"], "--workspace"),
+    ] {
+        let (passed, said) = of(endpoint, more, &[]);
+        assert!(
+            !passed && said.contains(words),
+            "{endpoint} {more:?}: {said}"
+        );
+    }
+    // A folder of a run's own passes, and what is closed to it does not,
+    // whether it is that, holds it or lies in it, by whatever name.
+    for d in ["mine", "kept/in"] {
+        std::fs::create_dir_all(dir.join(d)).unwrap();
+    }
+    std::os::unix::fs::symlink("kept", dir.join("link")).unwrap();
+    let kept = dir.join("kept");
+    let path = |d: &str| dir.join(d).to_str().unwrap().to_string();
+    for flag in ["--shell-read", "--shell-write"] {
+        assert_eq!(
+            of(&base, &[flag, &path("mine")], &[&kept]),
+            (true, String::new())
+        );
+        for d in ["kept", "kept/in", "link", "link/in", "mine/../kept", ""] {
+            let (passed, said) = of(&base, &[flag, &path(d)], &[gone.as_ref(), &kept]);
+            assert!(!passed && said.contains("--keep-out"), "{flag} {d}: {said}");
+        }
+    }
+    // The edge closes each of its own files and folders.
+    let serve = |grant: &str| {
+        home.plan("small.txt", &peer, 60, &["--shell-write", &path(grant)]);
+        home.refused()
+    };
+    for grant in ["root", "plans", "principals", "logs", ""] {
+        assert!(serve(grant).contains("--keep-out"), "{grant}");
+    }
+    home.plan("small.txt", &peer, 60, &["--shell-write", &path("mine")]);
+    home.serve().stop();
+    // So it does with the workspace of a coordinated plan.
+    let routed = RoutedPeer::start(&[(ALPHA, vec![])]);
+    home.coordinated("pair.txt", &routed, 60).serve().stop();
+    let file = dir.join("plans/pair.txt");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let line = format!("workspace {}\n", path("repo"));
+    assert!(text.contains(&line));
+    std::fs::write(
+        &file,
+        text.replace(&line, &format!("workspace {}\n", dir.display())),
+    )
+    .unwrap();
+    assert!(home.refused().contains("the workspace"));
+}
+
+/// A run whose record is whole closed, though its events could not be written
+/// down: the edge says why it does not show them, and the next one writes
+/// them.
+#[test]
+fn a_closed_run_whose_events_could_not_be_written_is_filled_by_the_next_edge() {
+    let peer = Peer::start(&["slow\t2000", "finish-call"]);
+    let home = Home::new("app-unfilled");
+    home.plan("small.txt", &peer, 60, &[]);
+    let s = home.serve();
+    let id = s.start(ANN, "small");
+    s.until(&id, |s| *s == RunState::Running);
+    // A file stands where the folder of the events is to be made.
+    let stands = home.run(&id).join("edge");
+    std::fs::write(&stands, "").unwrap();
+    let since = Instant::now();
+    while home.acts().started()[0].ended.is_none() {
+        assert!(since.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ended = home.acts().started()[0].ended;
+    assert!(matches!(ended, Some(How::Closed { .. })), "{ended:?}");
+    std::fs::remove_file(&stands).unwrap();
+    let events = format!("GET /v1/runs/{id}/events");
+    for line in [&events, &format!("GET /v1/runs/{id}")] {
+        let got = s.ask(VIEWER, line, "", b"");
+        assert!(got.1.contains("cannot read the events log"), "{got:?}");
+        assert_eq!(refused(got).0, 409);
+    }
+    s.stop();
+    let s = home.serve();
+    let state = s.state(&id);
+    assert!(matches!(state, RunState::Closed { .. }), "{state:?}");
+    let (code, body) = s.ask(VIEWER, &events, "", b"");
+    assert!(code == 200 && body.contains("\"kind\":\"end\""), "{body}");
 }

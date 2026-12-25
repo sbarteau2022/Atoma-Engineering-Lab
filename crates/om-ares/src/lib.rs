@@ -8,9 +8,10 @@
 //! the listener ([`serve`], EDGE-2), which shows the closed runs of one root
 //! ([`root`], [`acts`]) behind the gate the server stands behind, the crate
 //! `om-gate` (§8.4.55), with route classes of its own and no form without a
-//! gate; and the replay of one of those runs ([`replay`], EDGE-5). What is not:
-//! following a run while it runs, and the routes that start one or sit on its
-//! seat, which answer 501 with their hole.
+//! gate; the replay of one of those runs ([`replay`]), the start of one from the
+//! plan library ([`start`], [`plans`]) and a person's acts on the seat of one
+//! under way ([`seat`], all EDGE-5). What is not: following a run while it
+//! runs.
 //!
 //! Provenance: written in this repository (packet EDGE-6, 2026-12-24). No
 //! source file is carried.
@@ -22,6 +23,7 @@ pub mod record;
 pub mod replay;
 pub mod root;
 pub mod routes;
+pub mod seat;
 pub mod serve;
 pub mod start;
 pub mod view;

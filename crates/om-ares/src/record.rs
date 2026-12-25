@@ -106,6 +106,7 @@ pub fn coord_word(kind: &CoordKind) -> &'static str {
         CoordKind::Accept { .. } => "accept",
         CoordKind::Governed { .. } => "governed",
         CoordKind::Seat { .. } => "seat",
+        CoordKind::SeatRefused { .. } => "seat_refused",
     }
 }
 
@@ -369,7 +370,12 @@ fn of_coordinated(run: &Path) -> Result<Record, String> {
                 }
                 *shown = next;
             }
-            CoordKind::Seat { agent, act, seq } => {
+            // The person's act is shown whether it was acted on or not: the
+            // coordinator's own entry after it says which.
+            CoordKind::Seat { agent, act, seq }
+            | CoordKind::SeatRefused {
+                agent, act, seq, ..
+            } => {
                 let bytes = store.get(act).map_err(|e| e.to_string())?.ok_or_else(|| {
                     at(
                         "a seat act is not in the coordinator's store",

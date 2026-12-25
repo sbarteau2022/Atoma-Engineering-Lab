@@ -2,9 +2,9 @@
 //! runs it (packet EDGE-5, ONE_MIND.md §3.4.2.1).
 //!
 //! A folder of files `NAME.txt`, each a run template of version 2 with no
-//! task. It is read once, when the edge starts, and a run is started from the
-//! bytes read then. What a template may say is not known here: the program
-//! that runs it is asked (`om-loop template check`), and one refused template
+//! task, or a coordinated plan. It is read once, when the edge starts, and a run is started from the
+//! bytes read then. What a plan may say is not known here: the program
+//! that runs it is asked (`om-loop template check`), and one refused plan
 //! refuses the whole library.
 //!
 //! Provenance: written in this repository (packet EDGE-5, 2026-12-25). No
@@ -23,7 +23,7 @@ use crate::view::{Digest, PlanRow};
 
 /// The most plans of a library, and the most bytes of one.
 pub const MAX_PLANS: usize = 256;
-pub const MAX_PLAN_BYTES: usize = 64 * 1024;
+pub const MAX_PLAN_BYTES: usize = 1024 * 1024;
 
 /// One plan, as it was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,10 +34,15 @@ pub struct Plan {
     pub bytes: Vec<u8>,
     /// How long a run of it may take before it is stopped from outside.
     pub wall: Duration,
+    /// A person can act on a run of it while it goes on.
+    pub seat: bool,
 }
 
 #[derive(Debug)]
 pub struct Library {
+    /// What no run of a plan may be handed: the program refuses a plan that
+    /// reaches one of them.
+    keep_out: Vec<PathBuf>,
     program: PathBuf,
     program_digest: Digest,
     /// By name.
@@ -80,19 +85,29 @@ pub fn command(program: &Path) -> Command {
     c
 }
 
-/// Asks the program what it says of the template in `file`: the digest of
-/// what it read, and the wall.
-fn asked(program: &Path, file: &Path) -> Result<(String, Duration), String> {
-    let out = command(program)
-        .args(["template", "check"])
-        .arg(file)
-        .output()
-        .map_err(|e| {
-            at(
-                "cannot run the program",
-                format!("{}: {e}", program.display()),
-            )
-        })?;
+/// `--keep-out PATH` for each of `paths`.
+pub fn keep_out(c: &mut Command, paths: &[PathBuf]) {
+    for p in paths {
+        c.arg("--keep-out").arg(p);
+    }
+}
+
+/// Asks the program what it says of the plan in `file`: the digest of what it
+/// read, the wall, and whether a run of it has a seat.
+fn asked(
+    program: &Path,
+    file: &Path,
+    keep: &[PathBuf],
+) -> Result<(String, Duration, bool), String> {
+    let mut c = command(program);
+    c.args(["template", "check"]).arg(file);
+    keep_out(&mut c, keep);
+    let out = c.output().map_err(|e| {
+        at(
+            "cannot run the program",
+            format!("{}: {e}", program.display()),
+        )
+    })?;
     let refused = |why: &str| {
         at(
             "the program refuses a plan",
@@ -103,17 +118,27 @@ fn asked(program: &Path, file: &Path) -> Result<(String, Duration), String> {
         return Err(refused(String::from_utf8_lossy(&out.stderr).trim_end()));
     }
     let said = String::from_utf8_lossy(&out.stdout);
-    match said.trim_end().split(' ').collect::<Vec<_>>()[..] {
-        ["template", digest, "wall-seconds", wall] => match wall.parse() {
-            Ok(wall) => Ok((digest.into(), Duration::from_secs(wall))),
-            Err(_) => Err(refused("it names no wall")),
-        },
-        _ => Err(refused("it does not answer as om-loop template check does")),
+    let (digest, wall, seat) = match said.trim_end().split(' ').collect::<Vec<_>>()[..] {
+        ["template", digest, "wall-seconds", wall] => (digest, wall, false),
+        ["coordinated", digest, "wall-seconds", wall, "seat", "on"] => (digest, wall, true),
+        ["coordinated", digest, "wall-seconds", wall, "seat", "off"] => (digest, wall, false),
+        _ => return Err(refused("it does not answer as om-loop template check does")),
+    };
+    match wall.parse() {
+        Ok(wall) => Ok((digest.into(), Duration::from_secs(wall), seat)),
+        Err(_) => Err(refused("it names no wall")),
     }
 }
 
 impl Library {
-    pub fn open(dir: &Path, program: &Path) -> Result<Library, String> {
+    /// The plans in `dir`, run by `program`. No run of them may reach `dir` or
+    /// one of `keep`, the files of whoever starts the edge.
+    pub fn open(dir: &Path, program: &Path, keep: &[&Path]) -> Result<Library, String> {
+        let keep_out = std::iter::once(&dir)
+            .chain(keep)
+            .map(std::path::absolute)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| at("cannot tell where a file of the edge is", e))?;
         let program = std::fs::canonicalize(program).map_err(|e| {
             at(
                 "cannot find the program",
@@ -136,7 +161,7 @@ impl Library {
             };
             let bytes = om_private::read_own(&file, MAX_PLAN_BYTES)?;
             let digest = Digest(crate::sha256(&[&bytes]));
-            let (read, wall) = asked(&program, &file)?;
+            let (read, wall, seat) = asked(&program, &file, &keep_out)?;
             if read != digest.to_string() {
                 return Err(at("a plan changed while it was read", file.display()));
             }
@@ -151,6 +176,7 @@ impl Library {
                 digest,
                 bytes,
                 wall,
+                seat,
             });
             if plans.len() > MAX_PLANS {
                 return Err(at("too many plans", format!("at most {MAX_PLANS}")));
@@ -161,6 +187,7 @@ impl Library {
         }
         plans.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Library {
+            keep_out,
             program,
             program_digest,
             plans,
@@ -169,8 +196,9 @@ impl Library {
 
     /// A library of these plans, with nobody asked about them.
     #[cfg(test)]
-    pub(crate) fn of(program: &Path, plans: Vec<Plan>) -> Library {
+    pub(crate) fn of(program: &Path, plans: Vec<Plan>, keep_out: Vec<PathBuf>) -> Library {
         Library {
+            keep_out,
             program: program.into(),
             program_digest: digest_of(program).unwrap(),
             plans,
@@ -181,8 +209,13 @@ impl Library {
         let row = |p: &Plan| PlanRow {
             name: p.name.clone(),
             digest: p.digest,
+            seat: p.seat,
         };
         self.plans.iter().map(row).collect()
+    }
+
+    pub fn keep_out(&self) -> &[PathBuf] {
+        &self.keep_out
     }
 
     pub fn plan(&self, digest: &Digest) -> Option<&Plan> {

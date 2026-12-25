@@ -1167,8 +1167,10 @@ record!(Limits {
 pub struct PlanRow {
     pub name: String,
     pub digest: Digest,
+    /// A run of it has a seat, and `StartRun.seat` must say so.
+    pub seat: bool,
 }
-record!(PlanRow { name, digest });
+record!(PlanRow { name, digest, seat });
 
 /// `GET /v1/edge`: the route table (API9), the limits, the plans a run can be
 /// started of (none when the edge starts no runs), the edge's version.

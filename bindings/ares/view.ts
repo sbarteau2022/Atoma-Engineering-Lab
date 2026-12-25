@@ -56,6 +56,10 @@ export type Method = "get" | "post";
 export type RouteClass = "public" | "read" | "act" | "own";
 export type RouteRow = { method: Method, path: string, class: RouteClass, };
 export type Limits = { runs_page: number, task_bytes: number, };
-export type PlanRow = { name: string, digest: Digest, };
+export type PlanRow = { name: string, digest: Digest, 
+/**
+ * A run of it has a seat, and `StartRun.seat` must say so.
+ */
+seat: boolean, };
 export type EdgeInfo = { version: string, routes: Array<RouteRow>, limits: Limits, plans: Array<PlanRow>, };
 export type EdgeError = { status: number, code: string, hole: string | null, detail: string, };

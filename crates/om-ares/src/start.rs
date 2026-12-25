@@ -25,7 +25,7 @@ use om_jail::tree;
 use om_private::NotKept;
 
 use crate::acts::{How, Started};
-use crate::plans::{command, Plan};
+use crate::plans::{command, keep_out, Plan};
 use crate::record::{fill, read, Record};
 use crate::root::{folder, RUNS};
 
@@ -60,7 +60,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// run's own place, but for `PATH` and `TMPDIR`.
 fn spawn(
     root: &Path,
-    program: &Path,
+    (program, keep): (&Path, &[PathBuf]),
     plan: &Plan,
     run: &Started,
     task: &str,
@@ -92,8 +92,9 @@ fn spawn(
         .arg("--out")
         .arg(&out)
         .arg("--cancel-file")
-        .arg(place.join("cancel"))
-        .arg(&task_file)
+        .arg(place.join("cancel"));
+    keep_out(&mut c, keep);
+    c.arg(&task_file)
         .current_dir(&place)
         .stdout(said.try_clone().map_err(no)?)
         .stderr(said);
@@ -102,10 +103,12 @@ fn spawn(
 }
 
 /// Runs `run` to its end on this thread, and says what ended it when it was
-/// not the run itself. `stop` is asked at every look.
+/// not the run itself. `stop` is asked at every look. At its wall, and when
+/// the edge stops, it is asked to close; what is there [`GRACE`] later is
+/// ended.
 pub(crate) fn attend(
     root: &Path,
-    program: &Path,
+    program: (&Path, &[PathBuf]),
     plan: &Plan,
     run: &Started,
     task: &str,
@@ -117,14 +120,16 @@ pub(crate) fn attend(
     };
     let mut all = tree::Tree::of(&child);
     let wall = Instant::now() + plan.wall;
-    let mut asked: Option<Instant> = None;
+    let mut asked: Option<(Instant, How)> = None;
     let mut why = None;
     let how = loop {
         all.observe();
         match child.try_wait() {
             Ok(None) => {}
-            Ok(Some(_)) if asked.is_some() => break How::EdgeStopped,
             Ok(Some(status)) => {
+                if let Some((_, how)) = asked {
+                    break how;
+                }
                 why = (!status.success()).then(|| at("the program failed", status));
                 break How::NotClosed;
             }
@@ -133,16 +138,21 @@ pub(crate) fn attend(
                 break How::NotClosed;
             }
         }
-        if Instant::now() >= wall {
-            break How::Wall;
-        }
         match asked {
-            None if stop() => {
-                asked = Some(Instant::now());
-                why = write_new(&place(root, run).join("cancel"), b"").err();
+            Some((since, how)) if since.elapsed() >= GRACE => break how,
+            Some(_) => {}
+            None => {
+                let now = Instant::now();
+                let how = match (now >= wall, stop()) {
+                    (true, _) => Some(How::Wall),
+                    (_, true) => Some(How::EdgeStopped),
+                    _ => None,
+                };
+                if let Some(how) = how {
+                    asked = Some((now, how));
+                    why = write_new(&place(root, run).join("cancel"), b"").err();
+                }
             }
-            Some(since) if since.elapsed() >= GRACE => break How::EdgeStopped,
-            _ => {}
         }
         std::thread::sleep(LOOK);
     };
@@ -151,13 +161,19 @@ pub(crate) fn attend(
     (how, why.or(ended.err()))
 }
 
-/// The run's record, with its events log filled: what makes it a run like
-/// one that was added.
-pub(crate) fn whole(root: &Path, run: &Started) -> Result<Record, String> {
+/// The run's record, and its events log filled: what makes it a run like one
+/// that was added. A log that could not be filled does not undo the record:
+/// the run closed, and the next edge that starts fills it ([`refill`]). What
+/// went wrong is given beside it.
+pub(crate) fn whole(root: &Path, run: &Started) -> Result<(Record, Option<String>), String> {
     let dir = folder(root, &run.folder())?;
     let record = read(&dir)?;
-    fill(&dir)?;
-    Ok(record)
+    Ok((record, fill(&dir).err()))
+}
+
+/// Fills the events log of a started run whose record is whole.
+pub(crate) fn refill(root: &Path, name: &str) -> Result<(), String> {
+    fill(&folder(root, name)?).map(drop)
 }
 
 /// What ended a run whose edge is gone, when its record does not say: found
@@ -214,6 +230,7 @@ mod tests {
             digest: Digest([2; 32]),
             bytes: b"a plan".to_vec(),
             wall: Duration::from_secs(30),
+            seat: false,
         }
     }
 
@@ -227,7 +244,7 @@ mod tests {
             om_private::keep(&there).unwrap();
             std::fs::write(there.join("loop.log"), b"x").unwrap();
             let program = Path::new("/bin/true");
-            let (how, why) = attend(&root, program, &plan(), &run, "x", || false);
+            let (how, why) = attend(&root, (program, &[]), &plan(), &run, "x", || false);
             assert_eq!(how, How::NotStarted);
             assert!(why.unwrap().contains(&run.folder()));
             assert_eq!(std::fs::read_dir(&there).unwrap().count(), 1);

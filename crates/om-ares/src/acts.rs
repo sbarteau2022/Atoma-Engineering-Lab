@@ -1,13 +1,16 @@
 //! `ARES_ROOT/edge.log`: what was done at the edge, one chained entry per act
 //! (packet EDGE-2, ONE_MIND.md §3.4.2.1).
 //!
-//! There are four acts. A closed run added to the root: it fixes the run's
+//! There are five acts. A closed run added to the root: it fixes the run's
 //! id, its folder, the plan it ran under and the head its record had, so a
 //! folder that is changed or exchanged later is no longer that run. A run
 //! replayed: who asked, which run, the verdict and the digest of the answer.
 //! A run started: who asked, for which plan of the library, the digest of the
 //! request and the program's; its folder is named by its id. And that run
-//! ended: the head and the plan of its record, or why it has none.
+//! ended: the head and the plan of its record, or why it has none. An act on
+//! the seat of a run under way: who, its number in the seat's queue and the
+//! digest it has there, written before it is put there; an act that could not
+//! be put there may be followed by another of its number.
 //!
 //! ```text
 //! header  "om-ares-edge-acts" u16 version
@@ -19,13 +22,14 @@
 //! kind 3  started   library:32 | request:32 | program:32
 //! kind 4  ended     u8 how: 1 closed, then head:32 | plan:32; 2 not started,
 //!                   3 not closed, 4 its wall, 5 the edge stopped
+//! kind 5  seat      number:u32 (from 1) | act:32
 //! ```
 //!
 //! Little-endian. `prev` is the frame before, the header's digest for the
 //! first. `principal` is the digest of the credential the principals file
 //! gives for `name`. Who added a run is what the person at the keyboard said
 //! (`--as`): nobody showed a token, so it is claimed and not proven. Who asked
-//! for a replay or a start showed theirs at the gate; the end of a run stands
+//! for a replay, a start or a seat's act showed theirs at the gate; the end of a run stands
 //! under the one who started it. Whoever may write the root may
 //! write this file whole again; it is not signed.
 //!
@@ -51,6 +55,9 @@ const ADDED: u8 = 1;
 const REPLAYED: u8 = 2;
 const STARTED: u8 = 3;
 const ENDED: u8 = 4;
+const SEATED: u8 = 5;
+/// The most acts on the seat of one run.
+pub const MAX_SEAT_ACTS: u32 = 256;
 /// The longest name of a run's folder.
 pub const MAX_FOLDER_BYTES: usize = 128;
 /// What every body has, and the least a kind adds to it.
@@ -123,6 +130,20 @@ pub struct Started {
     pub ended: Option<How>,
 }
 
+/// An act on the seat of a run under way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seated {
+    pub seq: u64,
+    pub principal: Digest,
+    pub name: String,
+    pub run: RunId,
+    /// Its place in the seat's queue, from 1.
+    pub number: u32,
+    /// The SHA-256 of the act as it stands in that queue, by which the
+    /// coordinator's chain names it. The words are not here.
+    pub act: Digest,
+}
+
 /// How a started run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum How {
@@ -178,6 +199,7 @@ enum Act {
     Replayed(Replayed),
     Started(Started),
     Ended(Ended),
+    Seated(Seated),
 }
 
 /// The ends that have no more than their byte.
@@ -243,6 +265,7 @@ fn encode(act: &Act, prev: &[u8; 32]) -> Vec<u8> {
         Act::Replayed(r) => (REPLAYED, r.seq, &r.principal, &r.name, &r.run),
         Act::Started(s) => (STARTED, s.seq, &s.principal, &s.name, &s.run),
         Act::Ended(e) => (ENDED, e.seq, &e.principal, &e.name, &e.run),
+        Act::Seated(s) => (SEATED, s.seq, &s.principal, &s.name, &s.run),
     };
     let mut b = Vec::with_capacity(MAX_BODY);
     b.extend_from_slice(&seq.to_le_bytes());
@@ -280,6 +303,10 @@ fn encode(act: &Act, prev: &[u8; 32]) -> Vec<u8> {
                 b.push(byte.expect("every end has its byte").0);
             }
         },
+        Act::Seated(s) => {
+            b.extend_from_slice(&s.number.to_le_bytes());
+            b.extend_from_slice(&s.act.0);
+        }
     }
     b
 }
@@ -382,6 +409,14 @@ fn decode(body: &[u8], seq: u64, prev: &[u8; 32]) -> Result<Act, &'static str> {
                 how,
             })
         }
+        SEATED => Act::Seated(Seated {
+            seq,
+            principal,
+            name,
+            run,
+            number: u32::from_le_bytes(c.take(4)?.try_into().expect("4 bytes")),
+            act: Digest(c.digest()?),
+        }),
         _ => return Err("an unknown kind"),
     };
     if !c.0.is_empty() {
@@ -408,6 +443,7 @@ struct Read {
     added: Vec<Added>,
     replayed: Vec<Replayed>,
     started: Vec<Started>,
+    seated: Vec<Seated>,
     entries: u64,
     head: [u8; 32],
     /// Bytes of whole frames, the header's among them.
@@ -424,6 +460,7 @@ fn verify(bytes: &[u8]) -> Result<Read, String> {
         added: Vec::new(),
         replayed: Vec::new(),
         started: Vec::new(),
+        seated: Vec::new(),
         entries: 0,
         head: sha(&[&header()]),
         whole: HEADER,
@@ -495,6 +532,19 @@ impl Read {
                 }
                 Some(_) => Ok(()),
             },
+            Act::Seated(act) => {
+                let run = self.started.iter().find(|s| s.run == act.run);
+                if run.is_none_or(|s| s.ended.is_some()) {
+                    return Err("an act on the seat of a run that is not under way");
+                }
+                let last = self.seated.iter().rfind(|s| s.run == act.run);
+                let last = last.map_or(0, |s| s.number);
+                let next = act.number == last || Some(act.number) == last.checked_add(1);
+                match next && (1..=MAX_SEAT_ACTS).contains(&act.number) {
+                    true => Ok(()),
+                    false => Err("a seat's act out of its place"),
+                }
+            }
         }
     }
 
@@ -508,6 +558,7 @@ impl Read {
                 let of = self.started.iter_mut().find(|s| s.run == e.run);
                 of.expect("fits() found it").ended = Some(e.how);
             }
+            Act::Seated(s) => self.seated.push(s),
         }
     }
 }
@@ -576,6 +627,11 @@ impl Acts {
     /// The runs started here, in order, each with its end.
     pub fn started(&self) -> &[Started] {
         &self.read.started
+    }
+
+    /// The acts on the seats of runs started here, in order.
+    pub fn seated(&self) -> &[Seated] {
+        &self.read.seated
     }
 
     pub fn torn(&self) -> usize {
@@ -662,6 +718,27 @@ impl Acts {
         self.append(Act::Replayed(act))
     }
 
+    /// Writes down that a principal acts on the seat of `run`, and syncs it:
+    /// before the act is in the seat's queue. Returns the entry's seq.
+    pub fn seat(
+        &mut self,
+        (principal, name): (Digest, String),
+        run: RunId,
+        number: u32,
+        act: Digest,
+    ) -> Result<u64, String> {
+        let seq = self.next()?;
+        self.append(Act::Seated(Seated {
+            seq,
+            principal,
+            name,
+            run,
+            number,
+            act,
+        }))?;
+        Ok(seq)
+    }
+
     /// Takes the log's writer away, so that the next append fails.
     #[cfg(test)]
     pub(crate) fn unwritable(&mut self, path: &Path) {
@@ -686,6 +763,14 @@ impl Acts {
         self.read.head = digest;
         self.read.whole += frame.len();
         Ok(())
+    }
+}
+
+/// A program that is being started holds a copy of every open file until it is
+/// the program: the lock ends here, not with the last copy.
+impl Drop for Acts {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
     }
 }
 
@@ -829,7 +914,7 @@ mod tests {
             let mut kind = encode(&good, &genesis);
             assert_eq!(decode(&kind, 0, &genesis).unwrap(), good);
             assert!(decode(&[&kind[..], &[0]].concat(), 0, &genesis).is_err());
-            for other in [0, 5] {
+            for other in [0, 6] {
                 kind[40] = other;
                 assert_eq!(decode(&kind, 0, &genesis), Err("an unknown kind"));
             }
@@ -843,6 +928,56 @@ mod tests {
         let at = verdict.len() - 33;
         verdict[at] = 4;
         assert_eq!(decode(&verdict, 0, &genesis), Err("an unknown verdict"));
+    }
+
+    #[test]
+    fn an_act_on_a_seat_stands_only_under_a_run_under_way_and_in_its_place() {
+        let p = log("seat");
+        let mut acts = Acts::open(&p).unwrap();
+        let who = || (Digest([8; 32]), "olga".to_string());
+        let run = acts
+            .start(NewStart {
+                principal: Digest([9; 32]),
+                name: "ann".into(),
+                library: Digest([1; 32]),
+                request: Digest([2; 32]),
+                program: Digest([3; 32]),
+            })
+            .unwrap();
+        let put = |acts: &mut Acts, run, n: u32| acts.seat(who(), run, n, Digest([n as u8; 32]));
+        assert!(put(&mut acts, run.run, 0).is_err());
+        assert!(put(&mut acts, run.run, 2).is_err());
+        assert!(put(&mut acts, RunId([0; 32]), 1).is_err());
+        assert_eq!(put(&mut acts, run.run, 1), Ok(1));
+        // The first could not be put in the queue: another of its number.
+        assert_eq!(put(&mut acts, run.run, 1), Ok(2));
+        for n in 2..=MAX_SEAT_ACTS {
+            put(&mut acts, run.run, n).unwrap();
+        }
+        assert!(put(&mut acts, run.run, MAX_SEAT_ACTS + 1).is_err());
+        assert!(put(&mut acts, run.run, 1).is_err());
+        // Each run counts its own.
+        let other = acts.start(start(5)).unwrap();
+        assert!(put(&mut acts, other.run, 2).is_err());
+        put(&mut acts, other.run, 1).unwrap();
+        put(&mut acts, run.run, MAX_SEAT_ACTS).unwrap();
+        acts.end(&run, How::NotClosed).unwrap();
+        let late = put(&mut acts, run.run, MAX_SEAT_ACTS).unwrap_err();
+        assert!(late.contains("not under way"), "{late}");
+        let was = acts.seated().to_vec();
+        drop(acts);
+        let again = Acts::open(&p).unwrap();
+        assert_eq!(again.seated(), was);
+        assert_eq!(was.len(), MAX_SEAT_ACTS as usize + 3);
+        let first = Seated {
+            seq: 1,
+            principal: Digest([8; 32]),
+            name: "olga".into(),
+            run: run.run,
+            number: 1,
+            act: Digest([1; 32]),
+        };
+        assert_eq!(was[0], first);
     }
 
     #[test]
@@ -862,6 +997,8 @@ mod tests {
         let (p, _, _) = three("lock");
         let serving = Acts::open(&p).unwrap();
         assert!(Acts::open(&p).unwrap_err().contains("another om-ares"));
+        // What a program that is being started holds for a moment.
+        let _copy = serving.file.try_clone().unwrap();
         drop(serving);
         Acts::open(&p).unwrap();
         #[cfg(unix)]

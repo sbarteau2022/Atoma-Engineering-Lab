@@ -329,7 +329,7 @@ fn a_socket_that_is_not_loopback_is_not_served() {
 
 /// A library whose one plan is run by `program`, which is no `om-loop`: it
 /// shows what the edge does when the program does not do its work.
-fn library(program: &Path) -> (Library, String) {
+fn library(program: &Path, seat: bool) -> (Library, String) {
     let bytes = b"a plan".to_vec();
     let digest = Digest(crate::sha256(&[&bytes]));
     let plan = Plan {
@@ -337,13 +337,18 @@ fn library(program: &Path) -> (Library, String) {
         digest,
         bytes,
         wall: Duration::from_secs(30),
+        seat,
     };
     let ask = format!(r#"{{"plan":"{digest}","task":"x","seat":false}}"#);
-    (Library::of(program, vec![plan]), ask)
+    (Library::of(program, vec![plan], vec!["/kept".into()]), ask)
 }
 
 async fn ask_start(edge: &Arc<Edge>, body: &str) -> (u16, Bytes) {
-    let req = Request::post("/v1/runs")
+    ask_act(edge, "/v1/runs", body).await
+}
+
+async fn ask_act(edge: &Arc<Edge>, path: &str, body: &str) -> (u16, Bytes) {
+    let req = Request::post(path)
         .header("host", "127.0.0.1")
         .header("authorization", format!("Bearer {ANN}"))
         .header("content-type", "application/json; charset=utf-8")
@@ -381,7 +386,7 @@ fn a_program_that_does_not_run_or_leaves_no_record_failed() {
         ("true", Path::new("/bin/true"), "not_closed"),
         ("cannot", &cannot, "not_started"),
     ] {
-        let (library, ask) = library(program);
+        let (library, ask) = library(program, false);
         let (edge, dir) = edge_with(tag, Some(library));
         let (status, body) = now(ask_start(&edge, &ask));
         assert_eq!(status, 202, "{body:?}");
@@ -398,7 +403,7 @@ fn a_program_that_does_not_run_or_leaves_no_record_failed() {
 
 #[test]
 fn nothing_is_started_that_could_not_be_written_down_or_ended() {
-    let (library, ask) = library(Path::new("/bin/true"));
+    let (library, ask) = library(Path::new("/bin/true"), false);
     let (edge, dir) = edge_with("unstarted", Some(library));
     // All of the edge's places are taken, by others.
     let taken: Vec<_> = (0..16)
@@ -419,5 +424,125 @@ fn nothing_is_started_that_could_not_be_written_down_or_ended() {
     assert_eq!((edge.runs(), edge.live().count), (1, 0));
     assert!(edge.started.open.lock().unwrap().is_empty());
     assert!(!dir.join("root/starts").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The coordinator of a run, as the run's own process has it: the spool it
+/// reads the seat from and the journal the edge reads.
+type Coordinator = om_coord::Coordinator<'static, om_harness::DirStore>;
+
+fn coordinator(run: &Path) -> (Coordinator, om_coord::SpoolCoordinator) {
+    use om_harness::ir::harness_loop::bus::CoordinatorPolicy;
+    // Its process makes the folder, and is refused one that is there.
+    while !run.exists() {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    std::fs::create_dir(run.join("coord")).unwrap();
+    let agents = [b"a".to_vec()];
+    let policy = CoordinatorPolicy {
+        seat: true,
+        ..CoordinatorPolicy::with_defaults(3)
+    };
+    let spool = om_coord::SpoolCoordinator::open(&run.join("spool"), &agents)
+        .and_then(om_coord::SpoolCoordinator::with_seat)
+        .unwrap();
+    let journal = run.join("coord/coord.log");
+    let store = om_harness::DirStore::open(run.join("coord/store")).unwrap();
+    let c = Coordinator::open_journaled(policy, &agents, store, None, &journal).unwrap();
+    (c, spool)
+}
+
+/// What a real run is too quick, or too well, to show: an act before there is
+/// a coordinator, one that nobody takes, too many, and one that cannot be
+/// written down.
+#[test]
+fn an_act_that_is_not_taken_in_says_so_and_is_written_down_first() {
+    let program = std::env::temp_dir().join(format!("om-ares-waits-{}", std::process::id()));
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nprintf '%s ' \"$8\" \"$9\" > given\nmkdir \"$5\"\nwhile [ ! -e \"$7\" ]; do sleep 0.05; done\n",
+    )
+    .unwrap();
+    let may = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700);
+    std::fs::set_permissions(&program, may).unwrap();
+    let (library, ask) = library(&program, true);
+    let ask = ask.replace("false", "true");
+    let (edge, dir) = edge_with("seat", Some(library));
+    let start = || {
+        let (status, body) = now(ask_start(&edge, &ask));
+        assert_eq!(status, 202, "{body:?}");
+        let run = edge.all().last().unwrap().clone();
+        let folder = Digest(run.id.0).to_string();
+        (run, format!("/v1/runs/{folder}/seat"), folder)
+    };
+    let act = |path: &str, agent: &str| {
+        let body = format!(r#"{{"kind":"cancel","agent":"{agent}"}}"#);
+        let (status, body) = now(ask_act(&edge, path, &body));
+        (status, code(&body))
+    };
+    let (run, path, folder) = start();
+    assert_eq!(act(&path, "a"), (409, "starting".into()));
+    let of = dir.join("root/runs").join(&folder);
+    let (mut c, mut spool) = coordinator(&of);
+    let given = dir.join("root/starts").join(&folder);
+    let given = std::fs::read_to_string(given.join("given")).unwrap();
+    assert_eq!(given, "--keep-out /kept ");
+    assert_eq!(act(&path, "b"), (404, "no_such_agent".into()));
+    assert_eq!(edge.acts().seated(), []);
+
+    // Nobody takes it, and while one waits its principal has no other place.
+    let body = r#"{"kind":"cancel","agent":"a"}"#;
+    let (one, other) = now(async {
+        tokio::join!(ask_act(&edge, &path, body), async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            // It is in the edge's log and in the queue by now.
+            assert_eq!(edge.acts().seated().len(), 1);
+            ask_act(&edge, &path, body).await
+        })
+    });
+    assert_eq!((one.0, code(&one.1)), (503, "not_taken".into()));
+    assert_eq!((other.0, code(&other.1)), (429, "seat acts".into()));
+    let queued = |of: &Path| {
+        let of = of.join("spool/.seat/in");
+        std::fs::read_dir(of).unwrap().count()
+    };
+    assert_eq!((edge.acts().seated().len(), queued(&of)), (1, 1));
+    // It is taken later, and the next one while its caller waits.
+    assert_eq!(c.pump(&mut spool).unwrap().seat, 1);
+    let taken = std::thread::scope(|s| {
+        let caller = s.spawn(|| act(&path, "a"));
+        while c.seat_taken() < 2 {
+            c.pump(&mut spool).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        caller.join().unwrap()
+    });
+    assert_eq!(taken, (409, "seat_refused".into()));
+
+    // A queue that is gone: nothing is written down, for nothing was asked.
+    let seat = of.join("spool/.seat");
+    std::fs::rename(&seat, of.join("away")).unwrap();
+    assert_eq!(act(&path, "a"), (503, "not_delivered".into()));
+    std::fs::rename(of.join("away"), &seat).unwrap();
+    assert_eq!(edge.acts().seated().len(), 2);
+
+    // One run's acts are counted; another's are its own.
+    let who = (Digest([7; 32]), "olga".to_string());
+    let cancel = seat::act(&SeatAct::Cancel { agent: "a".into() }, who.0 .0, 1).unwrap();
+    for _ in 2..MAX_SEAT_ACTS {
+        edge.put(&run, &folder, who.clone(), cancel.clone())
+            .unwrap_or_else(|f| panic!("{}", f.detail));
+    }
+    assert_eq!(act(&path, "a"), (429, "seat_acts".into()));
+    assert_eq!(edge.acts().seated().len(), MAX_SEAT_ACTS as usize);
+    let (_, path, folder) = start();
+    let of = dir.join("root/runs").join(folder);
+    let _held = coordinator(&of);
+    edge.acts().unwritable(&dir.join("root/edge.log"));
+    assert_eq!(act(&path, "a"), (503, "not_recorded".into()));
+    assert_eq!(queued(&of), 0);
+    edge.end_runs();
+    last(&edge);
+    std::fs::remove_file(program).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

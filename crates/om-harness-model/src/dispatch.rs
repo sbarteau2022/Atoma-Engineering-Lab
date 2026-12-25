@@ -334,6 +334,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
+pub mod plan;
+
 /// The first line of a run template of version 1: the only version before
 /// 2026-12-24, whose children run in the jail of 2026-12-23.
 pub const TEMPLATE_HEADER: &[u8] = b"om-loop dispatch template v1\n";
@@ -594,13 +596,20 @@ const REFUSED_ALONE: &[(&str, &str)] = &[
 /// [`REFUSED_ALONE`].
 pub fn parse_template_alone(bytes: &[u8]) -> Result<Template, String> {
     let template = parse_template_settings(bytes)?;
+    hands_nothing_over(&template)?;
+    Ok(template)
+}
+
+/// Refuses a template a request may not start: of version 1, or with one of
+/// [`REFUSED_ALONE`].
+fn hands_nothing_over(template: &Template) -> Result<(), String> {
     if template.version != 2 {
         return Err(template_fault("a template run alone is of version 2", 0));
     }
     let gives = |o: &str| template.args.iter().any(|a| a == o);
     match REFUSED_ALONE.iter().find(|(o, _)| gives(o)) {
         Some((o, why)) => Err(format!("a run template run alone may not give {o}: {why}")),
-        None => Ok(template),
+        None => Ok(()),
     }
 }
 
@@ -792,6 +801,34 @@ fn tasks_cover(d: &Decomposition, t: &Template) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// What a dispatch's files settle among themselves, before anything of the
+/// machine is looked at.
+fn agree(
+    d: &Decomposition,
+    template: &Template,
+    coord: Option<&DispatchCoord>,
+) -> Result<(), String> {
+    // Packet COORD-4: the test command needs a gate per task, which a
+    // dispatch does not give.
+    if template
+        .args
+        .windows(2)
+        .any(|w| w[0] == "--verifier" && w[1] == crate::gate::TEST_COMMAND)
+    {
+        return Err(
+            "the run template gives --verifier test_command: its gate is per task, and a dispatch gives none (om-loop arms --task-set does)"
+                .to_string(),
+        );
+    }
+    tasks_cover(d, template)?;
+    // Packet COORD-3: the children's coordination is held to the rules a
+    // run holds it to, against the template's arguments.
+    let Some(dc) = coord else { return Ok(()) };
+    d.slices
+        .iter()
+        .try_for_each(|s| dc.check_against(&template.args, &String::from_utf8_lossy(&s.name)))
 }
 
 // -------------------------------------------------------------------- record
@@ -1496,6 +1533,16 @@ impl Running {
     }
 }
 
+/// What stops the children before each has ended by itself.
+#[derive(Clone, Copy)]
+struct Stops<'a> {
+    /// The failure of one of them.
+    on_failure: bool,
+    /// A file that is there (packet EDGE-5): looked for at every look at the
+    /// children.
+    asked: Option<&'a Path>,
+}
+
 /// Runs the slices of `slices` that have no fate yet, at most `parallel`
 /// at once, each in its own copy of OUT/base. `pump` (packet COORD-3, the
 /// coordinator) is called at every look at the children; an error from it
@@ -1505,7 +1552,7 @@ fn run_children(
     judge: &Judge<'_>,
     slices: &mut [SliceRun],
     parallel: usize,
-    stop_on_failure: bool,
+    stops: Stops<'_>,
     wall: u64,
     mut pump: Option<&mut dyn FnMut() -> Result<(), String>>,
     folder: &mut CommandFolder,
@@ -1519,8 +1566,13 @@ fn run_children(
         .filter(|i| slices[*i].fate.is_none())
         .collect();
     let mut running: Vec<Running> = Vec::new();
+    // Why the rest is stopped.
     let mut stop: Option<String> = None;
+    let failed_one = |name: String| format!("slice {name} failed (--stop-on-failure)");
     loop {
+        if stop.is_none() && stops.asked.is_some_and(Path::exists) {
+            stop = Some("it was asked to close".to_string());
+        }
         while running.len() < parallel && stop.is_none() {
             let Some(i) = pending.pop_front() else { break };
             // Review of the second round's fixes, finding H4-1: OUT is
@@ -1580,8 +1632,8 @@ fn run_children(
                         log_head: None,
                         content: None,
                     });
-                    if stop_on_failure {
-                        stop = Some(s.name());
+                    if stops.on_failure {
+                        stop = Some(failed_one(s.name()));
                     }
                 }
             }
@@ -1656,14 +1708,14 @@ fn run_children(
                     let failed = matches!(f, Fate::Failed { .. });
                     let r = running.swap_remove(k);
                     slices[r.index].fate = Some(f);
-                    if failed && stop_on_failure && stop.is_none() {
-                        stop = Some(slices[r.index].name());
+                    if failed && stops.on_failure && stop.is_none() {
+                        stop = Some(failed_one(slices[r.index].name()));
                     }
                 }
                 None => k += 1,
             }
         }
-        if let Some(who) = &stop {
+        if let Some(why) = &stop {
             for mut r in running.drain(..) {
                 let e = r
                     .end()
@@ -1673,7 +1725,7 @@ fn run_children(
                 slices[r.index].fate = Some(Fate::Failed {
                     status: "stopped",
                     site: "stopped",
-                    cause: format!("stopped because slice {who} failed (--stop-on-failure)"),
+                    cause: format!("stopped because {why}"),
                     exit: None,
                     outcome: None,
                     log_head: None,
@@ -1682,12 +1734,12 @@ fn run_children(
             }
         }
     }
-    if let Some(who) = &stop {
+    if let Some(why) = &stop {
         for i in pending {
             slices[i].fate = Some(Fate::Failed {
                 status: "not-started",
                 site: "stopped",
-                cause: format!("not started because slice {who} failed (--stop-on-failure)"),
+                cause: format!("not started because {why}"),
                 exit: None,
                 outcome: None,
                 log_head: None,
@@ -1712,6 +1764,9 @@ struct Request {
     workspace: PathBuf,
     parallel: usize,
     stop_on_failure: bool,
+    /// Ends the children once it is there; the dispatch still closes its
+    /// record. Given by a coordinated plan ([`plan`]).
+    cancel: Option<PathBuf>,
     repeat: bool,
     /// `--coord FILE` (packet COORD-3): the file's bytes and what they say.
     coord: Option<(Vec<u8>, DispatchCoord)>,
@@ -1794,19 +1849,7 @@ fn dispatch_in(
 ) -> Result<(bool, String), String> {
     let d = Decomposition::parse(&start.decomposition_bytes).map_err(|e| e.to_string())?;
     let template = parse_template(&start.template_bytes)?;
-    // Packet COORD-4: the test command needs a gate per task, which a
-    // dispatch does not give.
-    if template
-        .args
-        .windows(2)
-        .any(|w| w[0] == "--verifier" && w[1] == crate::gate::TEST_COMMAND)
-    {
-        return Err(
-            "the run template gives --verifier test_command: its gate is per task, and a dispatch gives none (om-loop arms --task-set does)"
-                .to_string(),
-        );
-    }
-    tasks_cover(&d, &template)?;
+    agree(&d, &template, req.coord.as_ref().map(|(_, dc)| dc))?;
     empty_out(&req.out)?;
     // Packet GOVERN-1: a governed dispatch records its frozen predictions
     // and its authors before anything else is written or started.
@@ -1816,13 +1859,6 @@ fn dispatch_in(
         let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
         *slot = Some(CommandFolder::taken(&out)?);
         crate::govern::open_record(&req.out, claim)?;
-    }
-    // Packet COORD-3: the children's coordination is held to the rules a
-    // run holds it to, against the template's arguments, before any copy.
-    if let Some((_, dc)) = &req.coord {
-        for s in &d.slices {
-            dc.check_against(&template.args, &String::from_utf8_lossy(&s.name))?;
-        }
     }
     // The live workspace must be the decomposition's base, and the check
     // must pass, before anything is copied.
@@ -1996,13 +2032,17 @@ fn dispatch_in(
     // coordinator's side goes by it from the start.
     let held = om_private::hold(&out)?.0;
     let side_of = held.way().unwrap_or_else(|| out.clone());
+    let stops = Stops {
+        on_failure: req.stop_on_failure,
+        asked: req.cancel.as_deref(),
+    };
     let (coord_body, (folder_line, unkept)) = match &req.coord {
         None => {
             run_children(
                 &judge,
                 &mut slices,
                 req.parallel,
-                req.stop_on_failure,
+                stops,
                 template.wall_seconds,
                 None,
                 kept,
@@ -2047,7 +2087,7 @@ fn dispatch_in(
                     &judge,
                     &mut slices,
                     req.parallel,
-                    req.stop_on_failure,
+                    stops,
                     template.wall_seconds,
                     Some(&mut pump),
                     kept,
@@ -3125,6 +3165,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
         workspace,
         parallel,
         stop_on_failure,
+        cancel: None,
         repeat,
         coord,
         govern,

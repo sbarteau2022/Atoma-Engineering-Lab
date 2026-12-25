@@ -295,7 +295,7 @@ fn every_role_on_every_route() {
         let path = pattern.replace("{run}", &id).replace("{digest}", &entry);
         let line = format!("{} {path}", method.word().to_uppercase());
         // What a role that may is answered: no facts file and no plans were
-        // given, and the seat is not built.
+        // given, and a request with no body is none for a seat.
         let served = match (class, *pattern) {
             (_, "/v1/runs/{run}/replay") => 200,
             (_, "/v1/facts" | "/v1/runs")
@@ -303,7 +303,7 @@ fn every_role_on_every_route() {
             {
                 404
             }
-            (RouteClass::Act, _) => 501,
+            (_, "/v1/runs/{run}/seat") => 415,
             _ => 200,
         };
         let viewer = if *class == RouteClass::Act {
@@ -328,13 +328,6 @@ fn every_role_on_every_route() {
                     _ => ("no_facts", Some("H-FACTS-01")),
                 };
                 assert_eq!((e.code.as_str(), e.hole.as_deref()), want);
-            }
-            if want == 501 {
-                let e: EdgeError = got.view();
-                assert_eq!(
-                    (e.code, e.hole),
-                    ("not_built".into(), Some("H-EDGE-ACTS-01".into()))
-                );
             }
         }
         for who in [None, Some("a-token-nobody-was-ever-given-0123456789")] {

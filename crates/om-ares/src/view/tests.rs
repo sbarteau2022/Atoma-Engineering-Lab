@@ -301,6 +301,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
             plans: vec![PlanRow {
                 name: "one-shell".into(),
                 digest: d(6),
+                seat: true,
             }],
         },
     ));
