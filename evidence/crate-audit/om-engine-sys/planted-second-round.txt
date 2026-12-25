@@ -1,0 +1,22 @@
+Faults planted one at a time in the engine at 10753f84 (2026-12-24): what | where | which test fails | seconds.
+n: portable suites. M: MLX suites on the CPU. The suites are clean without a fault.
+N5 snapshot digests not committed | native/rt/rt_engine.cpp:798 | CAUGHT test_fault:corrupt_snapshot_byte_is_refused_by_the_next_deterministic_read | n 17s
+N7 lease of a pinned snapshot | native/rt/rt_engine.cpp:1328 | CAUGHT test_engine:not_ready_and_pinned_pages_busy | n 16s
+N11 capture leaves out draft rows | native/rt/rt_engine.cpp:689 | CAUGHT test_engine:a_failed_step_is_captured_too | n 18s
+N16 kv_source window not compared | native/rt/rt_reference_executor.cpp:611 | CAUGHT test_engine:invalid_model_descs | n 13s
+N20 oracle limit counts K and V once | native/rt/rt_reference_executor.cpp:102 | CAUGHT test_reference_executor:construction_rejections | n 14s
+N24 relay takes the first token | native/rt/rt_executor.h:42 | CAUGHT test_engine:a_relay_goes_on_behind_the_accepted_drafts | n 39s
+N25 relay position without accepted drafts | native/rt/rt_executor.h:43 | CAUGHT test_engine:a_relay_goes_on_behind_the_accepted_drafts | n 43s
+E14a state sum unchecked | native/rt/rt_reference_executor.cpp:624 | CAUGHT test_engine:invalid_model_descs | n 13s
+E14b page sum unchecked | native/rt/rt_reference_executor.cpp:698 | CAUGHT test_engine:a_page_of_more_than_64_bits_is_refused | n 13s
+E12d page spill does not void the pass | native/rt/rt_engine.cpp:1926 | MISSED | n 17s
+E13a a stopped process counts in full | crates/om-engine-sys/src/engine.rs:1063 | CAUGHT cargo:engine::wait_tests::a_stopped_process_finds_its_engine_as_it_was | c 31s
+R1 poll does not mark the engine late | crates/om-engine-sys/src/engine.rs:1058 | CAUGHT cargo:engine::wait_tests::a_hung_step_is_refused_and_its_engine_is_left_behind | c 3s
+E13b drop does not wait for the engine to be idle | crates/om-engine-sys/src/engine.rs:1075 | CAUGHT cargo:engine::wait_tests::a_hung_step_is_refused_and_its_engine_is_left_behind | c 33s
+E12a pools_changed does nothing | native/rt/rt_mlx_model_executor.cpp:707 | CAUGHT mlx:a_hung_pass_ahead_holds_up_no_call,test_mlx_step_program | M 161s
+E12b a caller waits for the device | native/rt/rt_mlx_model_executor.cpp:1702 | CAUGHT mlx:a_hung_pass_ahead_holds_up_no_call,test_mlx_step_program | M 243s
+E12c end_sequence keeps the pass | native/rt/rt_mlx_model_executor.cpp:705 | CAUGHT mlx:a_hung_pass_ahead_holds_up_no_call,test_mlx_step_program | M 164s
+E14c positions of the pages unchecked | native/rt/rt_mlx_model_executor.cpp:2261 | CAUGHT mlx:more_positions_than_a_dimension_holds_are_refused,test_mlx_step_program | M 169s
+E15a any library is taken | native/rt/rt_mlx_model_executor.cpp:295 | CAUGHT mlx:another_library_than_the_built_one_is_refused,test_mlx_model_executor | M 147s
+N23 content check allowed with overlap | native/rt/rt_engine.cpp:1146 | CAUGHT mlx:the_setting_is_refused_where_it_is_not_measured,test_mlx_step_program | M 144s
+E12d again at 190b0414 | native/rt/rt_engine.cpp:1926 | CAUGHT test_engine:a_refused_pool_call_does_not_tell_the_executor_the_pools_changed | n 15s

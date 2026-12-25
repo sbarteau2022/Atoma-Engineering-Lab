@@ -32,7 +32,6 @@ fn attention() -> LayerDescription {
                 theta: 10000.0,
                 origin: RopeOrigin {
                     scheme: Origin::Stated,
-                    theta: Origin::Stated,
                     fraction: Origin::Stated,
                 },
             },
@@ -230,8 +229,10 @@ fn the_engine_s_refusals_come_back_in_its_own_words() {
         m.contains("engine.page_write") && m.contains("INVALID_ARGUMENT"),
         "{m}"
     );
-    let bytes = e.read_page(page).unwrap();
+    let mut bytes = e.read_page(page).unwrap();
+    bytes[0] ^= 1;
     e.write_page(page, &bytes).unwrap();
+    assert_eq!(e.read_page(page).unwrap(), bytes);
 
     // an exhausted pool
     let m = e.alloc_pages(100).unwrap_err().to_string();
@@ -406,4 +407,216 @@ fn the_gdn_verify_mode_is_kept_and_replay_is_refused_without_a_verify_pass() {
         "{err}"
     );
     assert_eq!(e.gdn_verify_stats().expect("stats").mode, GdnVerify::Keep);
+}
+
+/// One decode row after `from`, the step that left the sequence's state.
+fn decode(
+    e: &mut Engine,
+    from: &StepPlan,
+    context_len: u32,
+    token: u32,
+    pages: &[PageId],
+) -> StepPlan {
+    let mut plan = from.clone();
+    plan.plan_id += 1;
+    let s = &mut plan.seqs[0];
+    s.context_len = context_len;
+    s.tokens = vec![token];
+    s.pages = pages.to_vec();
+    s.snapshot_in = s.snapshot_out;
+    s.snapshot_out = Some(e.alloc_snapshots(1).unwrap()[0]);
+    plan
+}
+
+/// Packet ASYNC-1: two steps in flight, the second fed the first's token by
+/// the engine. Each report carries what its own step left behind.
+#[test]
+fn a_relayed_step_is_the_step_with_the_token_and_each_capture_is_its_own() {
+    let mut e = Engine::reference(
+        &model(true),
+        Dtype::F32,
+        [7; 32],
+        PoolConfig {
+            max_in_flight: 2,
+            ..pool()
+        },
+    )
+    .unwrap();
+    assert!(!e.capture());
+    e.set_capture(true).unwrap();
+    assert!(e.capture());
+    let (first, pages) = prefill(&mut e, Sample::Greedy);
+    let second = decode(&mut e, &first, 5, 0, &pages);
+    let [s0, s1] = [&first, &second].map(|p| p.seqs[0].snapshot_out.unwrap());
+    let a = e.submit(&first, &[], &[]).unwrap();
+    let b = e.submit(&second, &[], &[1]).unwrap();
+    assert_eq!((a.plan_id(), b.plan_id()), (5, 6));
+    let (a, b) = (e.collect(a).unwrap(), e.collect(b).unwrap());
+
+    let (ca, cb) = (a.capture.unwrap(), b.capture.unwrap());
+    assert_eq!((ca.pages.len(), ca.snapshots.len()), (2, 1));
+    assert_eq!((cb.pages.len(), cb.snapshots.len()), (1, 1));
+    assert_eq!(cb.page(pages[0]), None, "the second step did not write it");
+    assert_eq!(cb.snapshot(s0), None);
+    let now = e.read_page(pages[1]).unwrap();
+    assert_eq!(cb.page(pages[1]), Some(&now[..]));
+    assert_ne!(ca.page(pages[1]), Some(&now[..]), "as the first left it");
+    assert_eq!(ca.page(pages[0]), Some(&e.read_page(pages[0]).unwrap()[..]));
+    assert_eq!(cb.snapshot(s1), Some(&e.read_snapshot(s1).unwrap()[..]));
+    assert_eq!(ca.snapshot(s0), Some(&e.read_snapshot(s0).unwrap()[..]));
+
+    // The same two steps, the token carried by the caller.
+    let mut solo = engine(true);
+    let (first, pages) = prefill(&mut solo, Sample::Greedy);
+    let token = solo.run(&first).unwrap().seqs[0].tokens[0];
+    let next = decode(&mut solo, &first, 5, token, &pages);
+    let out = solo.run(&next).unwrap();
+    assert_eq!(b.logits, out.logits);
+    assert_eq!(b.seqs[0].tokens, out.seqs[0].tokens);
+}
+
+#[test]
+fn a_relay_or_drafts_the_plan_cannot_carry_are_refused_by_name() {
+    let mut e = engine(true);
+    let (first, pages) = prefill(&mut e, Sample::Greedy);
+    let relayed = decode(&mut e, &first, 5, 0, &pages);
+    let real = decode(&mut e, &first, 5, 9, &pages);
+    let mut two = relayed.clone();
+    two.seqs.push(relayed.seqs[0].clone());
+    two.seqs[1].seq_id = 2;
+    let placeholder = "must have the one placeholder token 0 and no drafts";
+    for (plan, drafts, relay, want) in [
+        (&relayed, &[][..], &[1, 1][..], "is named twice"),
+        (&relayed, &[], &[3], "is not in the plan"),
+        (&real, &[], &[1], placeholder),
+        (&relayed, &[4], &[1], placeholder),
+        (&two, &[4], &[], "drafts belong to a plan of one sequence"),
+    ] {
+        let m = e.submit(plan, drafts, relay).unwrap_err().to_string();
+        assert!(m.starts_with("engine.submit: ") && m.contains(want), "{m}");
+    }
+}
+
+/// Packet U-1: the accepted drafts and one more, with a row of logits for the
+/// query and for each draft, the rejected one's included.
+#[test]
+fn drafts_are_accepted_while_they_are_the_solo_steps_tokens() {
+    let mut solo = engine(true);
+    let (mut plan, pages) = prefill(&mut solo, Sample::Greedy);
+    let mut tokens = vec![solo.run(&plan).unwrap().seqs[0].tokens[0]];
+    let mut logits = Vec::new();
+    for at in 5..8 {
+        plan = decode(&mut solo, &plan, at, *tokens.last().unwrap(), &pages);
+        let out = solo.run(&plan).unwrap();
+        tokens.push(out.seqs[0].tokens[0]);
+        logits.extend(out.logits);
+    }
+
+    let mut e = engine(true);
+    let (first, mut pages) = prefill(&mut e, Sample::Greedy);
+    e.run(&first).unwrap();
+    pages.extend(e.alloc_pages(1).unwrap());
+    let plan = decode(&mut e, &first, 5, tokens[0], &pages);
+    let wrong = (tokens[3] + 1) % 256;
+    let drafts = [tokens[1], tokens[2], wrong];
+    let report = e.run_drafted(&plan, &drafts).unwrap();
+    assert_eq!(report.seqs[0].tokens, tokens[1..]);
+    assert_eq!(report.seqs[0].accepted_drafts, 2);
+    assert_eq!(report.logits.len(), 4 * 256);
+    assert_eq!(report.logits[..3 * 256], logits);
+}
+
+/// A cached digest of a page holds while its stamp does, so every call that
+/// may write a page moves that page's stamp, and a step moves no other's.
+#[test]
+fn a_page_s_stamp_moves_with_every_write_and_with_no_other_page_s() {
+    let mut e = engine(true);
+    let (mut first, mut pages) = prefill(&mut e, Sample::Greedy);
+    first.seqs[0].tokens.pop();
+    first.seqs[0].pages.pop();
+    pages.extend(e.alloc_pages(1).unwrap());
+    let stamps = |e: &Engine| -> Vec<u64> {
+        let of = |p: &PageId| e.page_write_stamp(*p).unwrap();
+        pages.iter().map(of).collect()
+    };
+    // Which of the three pages moved since `last`.
+    let mut last = stamps(&e);
+    let mut moved = |e: &Engine| {
+        let now = stamps(e);
+        let which: Vec<usize> = (0..3).filter(|i| now[*i] != last[*i]).collect();
+        last = now;
+        which
+    };
+    e.run(&first).unwrap();
+    assert_eq!(moved(&e), [0]);
+    let second = decode(&mut e, &first, 4, 9, &pages[..2]);
+    e.run(&second).unwrap();
+    assert_eq!(moved(&e), [1], "a full page is not written again");
+    let plan = decode(&mut e, &second, 5, 9, &pages);
+    e.run_drafted(&plan, &[1, 2, 3]).unwrap();
+    assert_eq!(moved(&e), [1, 2], "the drafts' rows count");
+    e.write_page(pages[0], &[1]).unwrap_err();
+    assert_eq!(moved(&e), [0], "a refused write counts");
+    e.free_pages(&pages[2..]).unwrap();
+    assert_eq!(moved(&e), [2]);
+    e.alloc_pages(1).unwrap();
+    assert_eq!(moved(&e), [2]);
+    e.read_page(pages[0]).unwrap();
+    assert_eq!(moved(&e), [0usize; 0]);
+    let beyond = PageId {
+        index: 8,
+        generation: 1,
+    };
+    assert_eq!(e.page_write_stamp(beyond), None);
+}
+
+#[test]
+fn a_snapshot_is_written_whole_read_back_and_gone_once_freed() {
+    let mut e = engine(true);
+    let snap = e.alloc_snapshots(1).unwrap()[0];
+    let bytes: Vec<u8> = (0..=255).collect();
+    e.write_snapshot(snap, &bytes).unwrap();
+    assert_eq!(e.read_snapshot(snap).unwrap(), bytes);
+    let m = e.write_snapshot(snap, &bytes[1..]).unwrap_err().to_string();
+    assert!(m.contains("INVALID_ARGUMENT"), "{m}");
+    assert!(e.lease_snapshot(snap).unwrap().is_none(), "a pool row");
+    e.free_snapshots(&[snap]).unwrap();
+    for m in [
+        e.read_snapshot(snap).map(drop),
+        e.lease_snapshot(snap).map(drop),
+        e.free_snapshots(&[snap]),
+    ] {
+        let m = m.unwrap_err().to_string();
+        assert!(m.contains("STALE_REF"), "{m}");
+    }
+}
+
+/// The switches and counts of the MLX executor: this one says it lacks them,
+/// and what the engine itself keeps is fixed at the first step.
+#[test]
+fn what_the_reference_executor_lacks_is_refused_and_settings_end_with_a_step() {
+    use om_engine_sys::engine::Math;
+    let mut e = engine(true);
+    let refused = |r: Result<(), om_ir::OmError>, status: &str| {
+        let m = r.unwrap_err().to_string();
+        assert!(m.contains(&format!("({status})")), "{m}");
+    };
+    refused(e.set_math(Math::Pinned), "UNSUPPORTED");
+    refused(e.set_math(Math::Fixed), "INVALID_ARGUMENT");
+    refused(e.set_cache_limit(1), "UNSUPPORTED");
+    refused(e.set_cache_limit(0), "INVALID_ARGUMENT");
+    refused(e.memory().map(drop), "UNSUPPORTED");
+    refused(e.kernel_answer().map(drop), "UNSUPPORTED");
+    e.set_math(Math::Library).unwrap();
+    e.set_state_residency(true).unwrap();
+    let (plan, _) = prefill(&mut e, Sample::Greedy);
+    e.run(&plan).unwrap();
+    assert_eq!(e.math_stats().unwrap(), Default::default());
+    assert_eq!(e.rows_in_one_pass().unwrap(), (0, 0));
+    assert_eq!(e.passes_joined().unwrap(), 0);
+    e.state_counts().unwrap();
+    refused(e.set_math(Math::Library), "BUSY");
+    refused(e.set_state_residency(false), "BUSY");
+    refused(e.set_capture(true), "BUSY");
+    assert!(!e.capture(), "a refused switch did not turn");
 }

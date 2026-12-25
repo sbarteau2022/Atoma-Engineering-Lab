@@ -17,12 +17,11 @@
 
 use om_discover::safetensors::{read_header, Header, Tensor};
 use om_discover::{
-    discover, discover_weights, family_of, from_config_json, identity_bytes, manifest_fingerprint,
-    DtypeTotal,
+    discover, family_of, from_config_json, identity_bytes, manifest_fingerprint, DtypeTotal,
 };
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::{Convention, Dtype, WeightFormat};
-use om_engine_sys::weights::ConvLayout;
+use om_engine_sys::weights::{ConvLayout, WeightsDesc};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -124,6 +123,10 @@ fn quantized_config() -> String {
     v.to_string()
 }
 
+fn weights(dir: &Dir) -> Result<WeightsDesc, om_ir::OmError> {
+    discover(dir.path())?.weights()
+}
+
 fn refusal<T>(r: Result<T, om_ir::OmError>) -> String {
     match r {
         Ok(_) => panic!("accepted"),
@@ -172,8 +175,8 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
             "model-00002-of-00002.safetensors"
         ]
     );
-    assert_eq!(ck.shards[0].file_bytes, a.len() as u64);
-    assert_eq!(ck.shards[1].file_bytes, b.len() as u64);
+    assert_eq!(ck.shards[0].seen.bytes, a.len() as u64);
+    assert_eq!(ck.shards[1].seen.bytes, b.len() as u64);
     assert_eq!(
         ck.shards[0].header,
         Header {
@@ -242,6 +245,56 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
     assert_eq!(ck.manifest_fingerprint, expected);
 }
 
+/// AIN-9: the bytes the executor reads leave out exactly the tensors it skips:
+/// those whose name starts with a prefix it was told to ignore
+/// (`rt_mlx_model_executor.cpp`, S8). With no tower they are every tensor.
+#[test]
+fn the_bytes_read_leave_out_the_towers_and_nothing_else() {
+    let text = "language_model.";
+    let dir = Dir::new("read-bytes");
+    let mut config: Value = serde_json::from_str(&quantized_config()).unwrap();
+    config["vision_config"] = json!({});
+    dir.write("config.json", config.to_string().as_bytes());
+    dir.write("model-00001.safetensors", &first_shard(0));
+    let towers = discover(dir.path()).unwrap().towers(text).unwrap();
+    assert!(towers.prefixes.is_empty());
+    let ck = discover(dir.path()).unwrap();
+    assert_eq!(ck.read_bytes(&towers.prefixes), ck.tensor_bytes());
+    assert_eq!(ck.tensor_bytes(), 72);
+    // A tower in a file of its own and one beside text tensors; the text
+    // tensor that names the tower further in is read.
+    dir.write(
+        "model-00002.safetensors",
+        &safetensors(
+            &[
+                ("vision_tower.patch_embed.weight", "BF16", &[16], 32),
+                ("language_model.vision_tower.norm.weight", "BF16", &[4], 8),
+            ],
+            0,
+        ),
+    );
+    dir.write(
+        "model-00003.safetensors",
+        &safetensors(&[("vision_tower.norm.weight", "BF16", &[8], 16)], 0),
+    );
+    let towers = discover(dir.path()).unwrap().towers(text).unwrap();
+    assert_eq!(towers.prefixes, ["vision_tower."]);
+    let ck = discover(dir.path()).unwrap();
+    assert_eq!(ck.tensor_bytes(), 72 + 32 + 8 + 16);
+    assert_eq!(ck.read_bytes(&towers.prefixes), 72 + 8);
+    // Of two towers both are left out, in whichever order they are named.
+    dir.write(
+        "model-00004.safetensors",
+        &safetensors(&[("audio_tower.norm.weight", "BF16", &[2], 4)], 0),
+    );
+    let ck = discover(dir.path()).unwrap();
+    assert_eq!(ck.read_bytes(&towers.prefixes), 72 + 8 + 4);
+    let mut both = ["audio_tower.", "vision_tower."].map(str::to_string);
+    assert_eq!(ck.read_bytes(&both), 72 + 8);
+    both.reverse();
+    assert_eq!(ck.read_bytes(&both), 72 + 8);
+}
+
 #[test]
 fn d13_the_fingerprint_is_of_the_manifest_and_not_of_the_weights() {
     let dir = Dir::new("fingerprint");
@@ -302,7 +355,7 @@ fn a_directory_with_no_weight_file_describes_the_model_and_has_no_weights() {
 
     dir.write("config.json", quantized_config().as_bytes());
     assert_eq!(
-        refusal(discover_weights(dir.path())),
+        refusal(weights(&dir)),
         "discover.tensor_names: the names follow neither \"language_model.model.\" nor \
          \"model.layers.\" (names=0, first=\"\")"
     );
@@ -324,7 +377,7 @@ fn d24_a_weight_file_reached_through_a_symbolic_link_is_counted() {
     let ck = discover(dir.path()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(ck.shards.len(), 1);
     assert_eq!(ck.shards[0].name, "model.safetensors");
-    assert_eq!(ck.shards[0].file_bytes, first_shard(0).len() as u64);
+    assert_eq!(ck.shards[0].seen.bytes, first_shard(0).len() as u64);
     assert_eq!(ck.tensor_bytes(), 72);
     // The link's own name and the target's size enter the fingerprint.
     assert_eq!(
@@ -341,8 +394,7 @@ fn d24_a_weight_file_reached_through_a_symbolic_link_is_counted() {
     let e = refusal(discover(dir.path()));
     assert!(
         e.starts_with(&format!(
-            "discover.checkpoint.shards: cannot stat a weight file (a symbolic link whose target \
-             is missing reads so) (path={}, error=\"",
+            "discover.safetensors: cannot be read (path={}, error=",
             link.display()
         )),
         "{e}"
@@ -355,12 +407,13 @@ fn an_entry_named_as_a_weight_file_that_is_not_a_file_is_refused() {
     dir.write("config.json", QWEN36.as_bytes());
     let entry = dir.path().join("model.safetensors");
     fs::create_dir(&entry).unwrap();
-    assert_eq!(
-        refusal(discover(dir.path())),
-        format!(
-            "discover.checkpoint.shards: an entry named as a weight file is not a file (path={})",
+    let e = refusal(discover(dir.path()));
+    assert!(
+        e.starts_with(&format!(
+            "discover.safetensors: is not a regular file (path={}, found=directory)",
             entry.display()
-        )
+        )),
+        "{e}"
     );
 }
 
@@ -371,7 +424,7 @@ fn a_configuration_that_cannot_be_read_is_refused_with_its_path() {
     let e = refusal(discover(dir.path()));
     assert!(
         e.starts_with(&format!(
-            "discover.checkpoint: cannot read a file of the checkpoint (path={}, error=\"",
+            "discover.config.json: cannot be read (path={}, error=",
             config.display()
         )),
         "{e}"
@@ -380,8 +433,7 @@ fn a_configuration_that_cannot_be_read_is_refused_with_its_path() {
     assert_eq!(
         refusal(discover(dir.path())),
         format!(
-            "discover.checkpoint: a file of the checkpoint is not UTF-8 (path={}, \
-             valid_up_to_byte=1)",
+            "discover.config.json: is not UTF-8 (path={}, valid_up_to_byte=1)",
             config.display()
         )
     );
@@ -437,7 +489,8 @@ fn d12_a_header_is_checked_before_a_tensor_name_is_trusted() {
     let (e, path) = case(&file("{\"a\": ", 0, 0));
     assert!(
         e.starts_with(&format!(
-            "discover.safetensors.header: not a JSON object (path={path}, error=\""
+            "discover.safetensors.header: is not the JSON object the format describes \
+             (path={path}, error=\""
         )),
         "{e}"
     );
@@ -460,8 +513,8 @@ fn d12_a_header_is_checked_before_a_tensor_name_is_trusted() {
     assert_eq!(
         e,
         format!(
-            "discover.safetensors.header[\"w\"]: a tensor entry needs dtype, shape and \
-             data_offsets (path={path}, missing=dtype)"
+            "discover.safetensors.header: is not the JSON object the format describes \
+             (path={path}, error=\"\"w\": missing field `dtype` at line 1 column 39\")"
         )
     );
     let (e, _) = case(&file(
@@ -472,8 +525,8 @@ fn d12_a_header_is_checked_before_a_tensor_name_is_trusted() {
     assert_eq!(
         e,
         format!(
-            "discover.safetensors.header[\"w\"].data_offsets: must be [begin, end] (path={path}, \
-             entries=1)"
+            "discover.safetensors.header: is not the JSON object the format describes \
+             (path={path}, error=\"\"w\": data_offsets: invalid length 1, expected a tuple of size 2 at line 1 column 50\")"
         )
     );
     let (e, _) = case(&file(
@@ -483,7 +536,10 @@ fn d12_a_header_is_checked_before_a_tensor_name_is_trusted() {
     ));
     assert_eq!(
         e,
-        "discover.safetensors.header[\"w\"].shape: must be a non-negative integer (got=-1)"
+        format!(
+            "discover.safetensors.header: is not the JSON object the format describes \
+             (path={path}, error=\"\"w\": shape: invalid value: integer `-1`, expected u64 at line 1 column 31\")"
+        )
     );
 
     // A range that runs past the data, or backwards.
@@ -684,7 +740,7 @@ fn the_weights_descriptor_of_a_directory_without_an_index_reads_every_header() {
         &second_shard_with_conv(&[8, 4, 1]),
     );
     dir.write("model-00001-of-00002.safetensors", &first_shard(0));
-    let w = discover_weights(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let w = weights(&dir).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(w.prefix, "language_model.");
     assert_eq!(
         w.shards,
@@ -705,7 +761,7 @@ fn the_weights_descriptor_of_a_directory_without_an_index_reads_every_header() {
         "model-00002-of-00002.safetensors",
         &second_shard_with_conv(&[8, 1, 4]),
     );
-    let w = discover_weights(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let w = weights(&dir).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         w.conventions.gated_delta.unwrap().conv_layout,
         ConvLayout::ChannelOneKernel
@@ -736,7 +792,7 @@ fn the_weights_descriptor_of_a_directory_with_an_index_follows_the_index() {
             BIASES: "model-00001-of-00002.safetensors"
         }
     }));
-    let w = discover_weights(dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let w = weights(&dir).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(w.prefix, "language_model.");
     // Each file once, in name order.
     assert_eq!(
@@ -758,11 +814,11 @@ fn the_weights_descriptor_of_a_directory_with_an_index_follows_the_index() {
         }
     }));
     assert_eq!(
-        refusal(discover_weights(dir.path())),
+        refusal(weights(&dir)),
         format!(
             "discover.index.weight_map: the index and the shard headers disagree on which tensor \
-             is in which file (path={}, indexed_not_held=None, \
-             held_not_indexed=Some((\"{BIASES}\", \"model-00001-of-00002.safetensors\")))",
+             is in which file (path={}, indexed_not_held=none, \
+             held_not_indexed=\"{BIASES}\" in \"model-00001-of-00002.safetensors\")",
             index.display()
         )
     );
@@ -776,51 +832,50 @@ fn the_weights_descriptor_of_a_directory_with_an_index_follows_the_index() {
         }
     }));
     assert_eq!(
-        refusal(discover_weights(dir.path())),
+        refusal(weights(&dir)),
         format!(
             "discover.index.weight_map: the index and the shard headers disagree on which tensor \
              is in which file (path={}, \
-             indexed_not_held=Some((\"{NORM}\", \"model-00001-of-00002.safetensors\")), \
-             held_not_indexed=Some((\"{NORM}\", \"model-00002-of-00002.safetensors\")))",
+             indexed_not_held=\"{NORM}\" in \"model-00001-of-00002.safetensors\", \
+             held_not_indexed=\"{NORM}\" in \"model-00002-of-00002.safetensors\")",
             index.display()
         )
     );
     write_index(json!({"weight_map": {NORM: "model-00003-of-00003.safetensors"}}));
     assert_eq!(
-        refusal(discover_weights(dir.path())),
+        refusal(weights(&dir)),
         format!(
-            "discover.index.weight_map: a weight file the index names is missing (path={})",
-            dir.path()
-                .join("model-00003-of-00003.safetensors")
-                .display()
+            "discover.index.weight_map: a weight file the index names is missing from the folder \
+             (path={}, file=\"model-00003-of-00003.safetensors\")",
+            index.display()
         )
     );
     write_index(json!({"weight_map": {NORM: "../elsewhere/model.safetensors"}}));
     assert_eq!(
-        refusal(discover_weights(dir.path())),
-        "discover.index.weight_map: a weight file's name leaves the checkpoint directory \
-         (file=\"../elsewhere/model.safetensors\")"
+        refusal(weights(&dir)),
+        format!(
+            "discover.index.weight_map: a weight file the index names is missing from the folder \
+             (path={}, file=\"../elsewhere/model.safetensors\")",
+            index.display()
+        )
     );
     write_index(json!({"weight_map": {NORM: 2}}));
     assert_eq!(
-        refusal(discover_weights(dir.path())),
+        refusal(weights(&dir)),
         format!("discover.index.weight_map[{NORM:?}]: must be a string (got=2)")
     );
     write_index(json!({"metadata": {}}));
     assert_eq!(
-        refusal(discover_weights(dir.path())),
+        refusal(weights(&dir)),
         format!(
             "discover.index.weight_map: required, and the index does not state it (path={})",
             index.display()
         )
     );
     fs::write(&index, "{\"weight_map\": ").unwrap();
-    let e = refusal(discover_weights(dir.path()));
+    let e = refusal(weights(&dir));
     assert!(
-        e.starts_with(&format!(
-            "discover.index: not valid JSON (path={}, error=\"",
-            index.display()
-        )),
+        e.starts_with("discover.model.safetensors.index.json: not valid JSON (error=\""),
         "{e}"
     );
 }

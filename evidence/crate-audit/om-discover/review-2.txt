@@ -1,0 +1,26 @@
+Second independent review of the om-discover fixes, 2026-12-25, of commit 8d0f6801 (DIS-11 to DIS-18).
+Provenance: written in this repository from the report of a second reviewer who had not built the fixes and worked in a
+checkout of its own. The packets that answer it are DIS-19 to DIS-22 of PREREG-FIX.txt. No high finding.
+
+1  medium  A process that already holds the weight file in a shared writable mapping, with a page not yet written back, can
+           change it after discovery and leave size, change time and inode as they were. Shown with a real copy on ext4 and
+           tmpfs; the engine's load was not part of it. DIS-22: said, not closed.
+2  medium  Accepted and described otherwise than the reference computes: rope_traditional in all eight types;
+           final_logit_softcapping on llama, mistral and qwen3_moe; linear_attention layers on llama, mistral, qwen2, qwen3
+           and qwen3_moe; mlp_only_layers on qwen3_5_moe; sliding_attention layers on qwen3_5_text and qwen3_next. DIS-19.
+3  medium  Folders within every limit: 7.6 MB of config.json with two equal rotary blocks, 27 s at 1,000 layers and
+           about half an hour at 65,536 (extrapolated); an index of 2.24 million entries over 8,000 files, 54 s; a header of
+           100 MB with five links to it, 7.4 s and 2.3 GB. DIS-20.
+4  medium  Of 33 table entries taken out, 21 went unnoticed; a row said to be held by a test of its own was not. DIS-21.
+5  low     A window of 0 (the reference asks whether it is None); num_local_experts on qwen3_next and qwen3_5_moe; a
+           rope_theta beside a keyed block (all DIS-19). tie_word_embeddings stated in text_config only: the two references
+           disagree, and where weight files are there the presence of an output matrix is compared with it.
+6  low     Refused though harmless: configurations written out with every default of the generic class (add_cross_attention,
+           num_beams and the like), and attention_bias true on qwen2. Left: a refusal names the key, a line in the table
+           admits it.
+7  low     Shard.file_bytes said what seen.bytes says. Gone.
+
+Tried and not broken: links turned after discovery, hard links, renames; 490,000 added tokens; 24,000 generated
+configurations of which 10,780 were accepted, compared with transformers' own classes in key/value heads, head size,
+rotary base and rotated share.
+Not checked: Metal, CUDA, macOS, an engine load; the modelling code was read, not run.

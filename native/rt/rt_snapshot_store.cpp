@@ -475,10 +475,10 @@ void SnapshotStore::set_residency(bool on) {
         for (uint32_t i = 0; i < slots_.size(); ++i) settle(i);
 }
 
-void SnapshotStore::commit_open_digests() {
-    for (uint32_t i = 0; i < slots_.size(); ++i) {
-        Slot& s = slots_[i];
-        if (s.allocated && s.write_open) record_digest(s, i);
+void SnapshotStore::commit_open_digests(const std::vector<rt_snapshot_ref>& pinned) {
+    for (const rt_snapshot_ref& p : pinned) {
+        Slot& s = slots_[p.index];
+        if (s.allocated && s.write_open) record_digest(s, p.index);
     }
 }
 

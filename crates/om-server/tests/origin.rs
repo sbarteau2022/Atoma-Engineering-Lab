@@ -15,13 +15,13 @@ mod common;
 use bytes::Bytes;
 use common::process::run;
 use common::serve::start;
-use common::{Answer, Dir, BOTH};
+use common::{one_principal, Answer, Dir, BOTH};
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::{http1, http2};
 use hyper::{Method, Request, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use om_server::auth::{CredentialDigest, EdgePolicy, Gate};
-use om_server::origin::HostPolicy;
+use om_gate::origin::HostPolicy;
+use om_server::auth::Gate;
 use om_server::{EngineHandle, ServerConfig};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -131,8 +131,8 @@ fn from_elsewhere(port: u16) -> Vec<Elsewhere> {
 async fn origin_a_page_reaches_no_route_no_engine_and_no_frame_even_with_the_token() {
     for v in BOTH {
         let dir = Dir::new("origin-gated");
-        let policy = EdgePolicy::token(CredentialDigest::of(TOKEN.as_bytes()));
-        let gate = Arc::new(Gate::open(policy, &dir.file("auth.log")).unwrap());
+        let who = one_principal(TOKEN);
+        let gate = Arc::new(Gate::open(&who, &dir.file("auth.log")).unwrap());
         let cfg = ServerConfig {
             auth: Some(gate.clone()),
             ..ServerConfig::default()

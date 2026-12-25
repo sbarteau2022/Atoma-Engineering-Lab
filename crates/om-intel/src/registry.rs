@@ -75,6 +75,36 @@ impl KernelClass {
     }
 }
 
+/// The element types kernels keep in the two pools. They are two facts: the
+/// MLX kernels keep pages in bfloat16 and state in float32. `None`: they keep
+/// nothing of that kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Storage {
+    /// K/V pages.
+    pub kv: Option<Dtype>,
+    /// Recurrent state.
+    pub state: Option<Dtype>,
+}
+
+impl Storage {
+    pub const NONE: Storage = Storage {
+        kv: None,
+        state: None,
+    };
+}
+
+impl fmt::Display for Storage {
+    /// One name where both pools have one type, else each with its own.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = |t: Option<Dtype>| t.map_or("none", Dtype::name);
+        if self.kv == self.state {
+            f.write_str(name(self.kv))
+        } else {
+            write!(f, "kv:{} state:{}", name(self.kv), name(self.state))
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KernelSet {
     pub id: KernelSetId,
@@ -82,8 +112,8 @@ pub struct KernelSet {
     pub class: KernelClass,
     pub layer_kinds: &'static [LayerKind],
     pub ffn_kinds: &'static [FfnKind],
-    /// Element type the set stores K/V pages and recurrent state in.
-    pub storage: Dtype,
+    /// Element types the set keeps K/V pages and recurrent state in.
+    pub storage: Storage,
     /// Substrate classes with a parity receipt, and the §9 ledger row.
     pub certified: &'static [(SubstrateClass, &'static str)],
 }
@@ -197,7 +227,10 @@ pub const REGISTRY: &[KernelSet] = &[KernelSet {
     ffn_kinds: &[FfnKind::None, FfnKind::Dense, FfnKind::Moe],
     // Without the MLX backend the page pool and snapshot store hold float32
     // and refuse bf16 (`rt_page_pool.cpp`, `rt_snapshot_store.cpp`).
-    storage: Dtype::F32,
+    storage: Storage {
+        kv: Some(Dtype::F32),
+        state: Some(Dtype::F32),
+    },
     certified: &[
         (
             SubstrateClass {

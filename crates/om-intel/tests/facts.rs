@@ -127,6 +127,7 @@ fn an_attention_layer_that_leaves_one_of_the_three_open_is_refused_naming_layer_
                     working_reserve_bytes: Some(1 << 30),
                     weights_bytes: None,
                     max_running: None,
+                    prefix_reuse: true,
                     checkpoint_stride: None,
                     states_outside_pool: 0,
                 };

@@ -1,0 +1,79 @@
+system-gate-r22: the system gate, one command that runs the whole system and
+kills it halfway. R22 card.
+
+Date: 2026-12-24. Branch: claude/project-thread-0r1na3.
+Author: the thread "Build the five signature designs", which also built the
+packet. This card was written after the build, not before it, so its
+predictions concern runs not yet made. Under R15 the author does not certify
+this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-24: build the five designs of the audit "Atoma
+architecture audit and five signature implementations", with "security and
+compliance as first principles" (11:47Z).
+
+Labels: READ = read in this repository (scripts/ci/system_gate.sh,
+tests/suite/system_gate.rs, ONE_MIND 8.4.50). CITED = read outside it on
+2026-12-24, entry in FRONTIER.md C-HAR.2 unless another is named; what was
+read of each source is in its read_by line. INFERRED = reasoning from the
+two. MEASURED = run for this card or the packet.
+
+
+1. WHAT WE HAVE (READ)
+
+  Four legs: recorded load served by our engine with the recorded reply
+  committed token by token; the harness on the engine; a SIGKILL of the
+  server mid-run and the run finished on a second server; every log verified
+  with one planted fault per log.
+  MEASURED (8.4.50): of 31 recorded exchanges 16 are served and replayed,
+  and the other 15 are recorded faults or statuses, listed by reason.
+
+
+2. THE FRONTIER (CITED)
+
+  who                    does                          what they learned
+  AgentReplay            commits the recorded token    greedy decoding alone does
+  (LIT-A-DET-23)         while the model still runs    not keep runs comparable
+  Chronicle              replays some boundaries,      a test that stubs everything
+  (LIT-A-DET-24)         runs others live              kills 0 of 192 mutants;
+                                                       cut-point tests kill 51
+  agrepl (39)            replays recorded traffic      the model never runs, so the
+                                                       engine is not tested
+  No Decision Without a  13 fault kinds, each five     the checker needs a control
+  Record (37)            times, with a control that    that makes it fire
+                         must fire
+
+  What differs here (INFERRED): forced replies run through the real
+  scheduler, page pool and logs, and the killed run's record is replayed to
+  its last checkpoint. This pass found no paper that recovers an inference
+  engine from a crash and checks it by replay; that is a statement about this
+  search, not about the field.
+
+
+3. GAPS THE READING SHOWS
+
+  - One fault kind (SIGKILL) at one place (after two more checkpoints of an
+    admitted request). Paper 37 used 13 kinds. Missing here: a full disk, a
+    failed sync, a stop signal during close, a kill between the scheduler's
+    admission and the admission frame.
+  - No mutation count. The planted faults show that each log's check fires,
+    not how many faults in the code the gate would miss.
+  - The served tokens are noise. The gate proves a path, not a model.
+
+
+4. SECURITY
+
+  Teacher forcing is not reachable over HTTP (READ: GenerateRequest.forced is
+  never set by the edge). Session inputs are digest-pinned and checked before
+  use. A leg that cannot run says so; "not run" is never a pass.
+
+
+5. PREDICTIONS
+
+  G1  With the kill moved to 20 points drawn from a committed seed, every
+      killed run either verifies to its last whole checkpoint or is refused
+      because it has none. False if one is accepted with a different core log.
+  G2  A full disk during a run ends in a named refusal and no reply whose
+      ticket has no admission frame. False if a client holds such a reply.
+  G3  Of first-order mutants of om-server's admission path, the gate kills
+      more than half. False if half or fewer. A low count is the useful
+      result: it names the missing assertions.

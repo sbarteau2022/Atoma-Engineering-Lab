@@ -1,0 +1,72 @@
+crates/om-discover/src/cfg.rs:30:13: replace -= with += in show
+crates/om-discover/src/cfg.rs:30:13: replace -= with /= in show
+crates/om-discover/src/checkpoint.rs:212:21: replace match guard bytes.len() == 64 with true in identity_bytes
+crates/om-discover/src/describe.rs:88:9: replace Block::is_attention -> bool with true
+crates/om-discover/src/describe.rs:100:9: delete match arm "-" | "mlp" in hybrid_block
+crates/om-discover/src/describe.rs:389:53: replace || with && in rotary
+crates/om-discover/src/describe.rs:389:26: replace || with && in rotary
+crates/om-discover/src/describe.rs:732:17: replace match guard has_attention with true in attention_geometry
+crates/om-discover/src/describe.rs:753:30: replace && with || in attention_geometry
+crates/om-discover/src/describe.rs:753:41: replace > with >= in attention_geometry
+crates/om-discover/src/describe.rs:823:30: replace > with >= in kv_sharing
+crates/om-discover/src/describe.rs:970:41: replace && with || in build_layers
+crates/om-discover/src/describe.rs:970:37: replace > with >= in build_layers
+crates/om-discover/src/describe.rs:987:41: replace && with || in build_layers
+crates/om-discover/src/describe.rs:987:37: replace > with == in build_layers
+crates/om-discover/src/describe.rs:987:37: replace > with < in build_layers
+crates/om-discover/src/describe.rs:987:37: replace > with >= in build_layers
+crates/om-discover/src/describe.rs:987:44: delete ! in build_layers
+crates/om-discover/src/describe.rs:1060:34: replace > with >= in describe
+crates/om-discover/src/describe.rs:1070:25: replace || with && in describe
+crates/om-discover/src/describe.rs:1086:34: replace && with || in describe
+crates/om-discover/src/digest.rs:133:47: replace || with && in Checkpoint::verified_shard_files
+crates/om-discover/src/family.rs:94:20: replace match guard !f.adds_nothing() with false in description_family
+crates/om-discover/src/family.rs:132:48: replace || with && in weights_defaults
+crates/om-discover/src/numerics.rs:187:51: replace || with && in rope_objects
+crates/om-discover/src/numerics.rs:284:28: replace > with >= in experts
+crates/om-discover/src/numerics.rs:631:24: replace match guard !has_head with true in apply_headers
+crates/om-discover/src/safetensors.rs:125:17: replace <impl serde::Deserialize<'de> for Entries>::deserialize::<impl Visitor<'de> for Collect>::expecting -> fmt::Result with Ok(Default::default())
+crates/om-discover/src/safetensors.rs:170:21: replace > with == in read_header
+crates/om-discover/src/safetensors.rs:170:21: replace > with >= in read_header
+crates/om-discover/src/safetensors.rs:192:40: replace || with && in parse_header
+crates/om-discover/src/safetensors.rs:192:21: replace > with == in parse_header
+crates/om-discover/src/safetensors.rs:192:21: replace > with >= in parse_header
+crates/om-discover/src/vocabulary.rs:46:5: replace key -> Result<&'a Value, OmError> with Ok(Box::leak(Box::new(Default::default())))
+crates/om-discover/src/vocabulary.rs:52:5: replace only_keys -> Result<(), OmError> with Ok(())
+crates/om-discover/src/vocabulary.rs:53:12: delete ! in only_keys
+crates/om-discover/src/vocabulary.rs:66:5: replace must_be -> Result<(), OmError> with Ok(())
+crates/om-discover/src/vocabulary.rs:68:20: replace match guard v == want with true in must_be
+crates/om-discover/src/vocabulary.rs:68:20: replace match guard v == want with false in must_be
+crates/om-discover/src/vocabulary.rs:68:22: replace == with != in must_be
+crates/om-discover/src/vocabulary.rs:79:5: replace must_be_or_null -> Result<(), OmError> with Ok(())
+crates/om-discover/src/vocabulary.rs:80:9: delete match arm Some(Value::Null) in must_be_or_null
+crates/om-discover/src/vocabulary.rs:86:5: replace type_of -> Result<&'a str, OmError> with Ok("")
+crates/om-discover/src/vocabulary.rs:86:5: replace type_of -> Result<&'a str, OmError> with Ok("xyzzy")
+crates/om-discover/src/vocabulary.rs:114:5: replace read_normalizer -> Result<Vec<NormalizerStep>, OmError> with Ok(vec![])
+crates/om-discover/src/vocabulary.rs:146:28: replace == with != in read_split
+crates/om-discover/src/vocabulary.rs:158:5: replace read_byte_level -> Result<(), OmError> with Ok(())
+crates/om-discover/src/vocabulary.rs:173:5: replace read_pre_tokenizer -> Result<Vec<PreTokenizerStep>, OmError> with Ok(vec![])
+crates/om-discover/src/vocabulary.rs:186:29: replace == with != in read_pre_tokenizer
+crates/om-discover/src/vocabulary.rs:207:5: replace require_byte_level -> Result<(), OmError> with Ok(())
+crates/om-discover/src/vocabulary.rs:276:5: replace read_merges -> Result<Vec<Merge>, OmError> with Ok(vec![])
+crates/om-discover/src/vocabulary.rs:306:39: replace match guard pair.len() == 2 with true in read_merges
+crates/om-discover/src/vocabulary.rs:306:39: replace match guard pair.len() == 2 with false in read_merges
+crates/om-discover/src/vocabulary.rs:306:50: replace == with != in read_merges
+crates/om-discover/src/vocabulary.rs:366:5: replace read_added -> Result<Vec<AddedToken>, OmError> with Ok(vec![])
+crates/om-discover/src/vocabulary.rs:413:5: replace role -> Result<Option<TokenId>, OmError> with Ok(None)
+crates/om-discover/src/vocabulary.rs:413:5: replace role -> Result<Option<TokenId>, OmError> with Ok(Some(Default::default()))
+crates/om-discover/src/vocabulary.rs:420:37: replace == with != in role
+crates/om-discover/src/vocabulary.rs:434:5: replace put with ()
+crates/om-discover/src/vocabulary.rs:438:5: replace put_bytes with ()
+crates/om-discover/src/vocabulary.rs:444:5: replace vocab_digest -> [u8; 32] with [0; 32]
+crates/om-discover/src/vocabulary.rs:444:5: replace vocab_digest -> [u8; 32] with [1; 32]
+crates/om-discover/src/vocabulary.rs:531:73: replace == with != in vocabulary_from_json
+crates/om-discover/src/vocabulary.rs:534:12: delete ! in vocabulary_from_json
+crates/om-discover/src/weights.rs:127:35: replace match guard *kk == k with true in conventions
+crates/om-discover/src/weights.rs:139:48: replace match guard seen != this with true in conventions
+crates/om-discover/src/weights.rs:181:32: replace match guard attn_qk_norm with true in conventions
+crates/om-discover/src/weights.rs:182:32: replace match guard attn_qk_norm with true in conventions
+crates/om-discover/src/weights.rs:215:27: replace && with || in weights_from_config
+crates/om-discover/src/weights.rs:323:26: replace match guard experts > 0 with true in weights_from_config
+crates/om-discover/src/weights.rs:323:34: replace > with >= in weights_from_config
+crates/om-discover/src/weights.rs:471:31: replace || with && in discover_weights

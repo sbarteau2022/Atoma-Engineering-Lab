@@ -1,0 +1,52 @@
+om-discover: what the predictions of PREREG.txt came to. Measured 2026-12-25 on 76535810.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Program: probe/ in this folder.
+
+A1  HOLDS. a1-edits.txt: 62 single edits of the 8-bit checkpoint's text_config. 29 change the description and still come
+    out as R-030, the proven row; 12 are refused; 21 change nothing the description says. Of the 29, those that change a
+    shape are refused later by the engine (read in its source, not run). The norm epsilon and the rotary base are not:
+    nothing after discovery compares them with anything.
+A2  HOLDS. a2-opens.txt: config.json opened 3 times, the weight file 4 times, in one attach. a2-swap.txt: config.json
+    replaced between two readings gives a description with one norm epsilon and a weights descriptor with another.
+A3  HOLDS. a3-a4-times.txt: 779 to 1,116 ms before, 371 to 381 ms after, the same digest.
+A4  HOLDS. The same file: 831 to 1,081 ms in one piece, 209 to 236 ms by parts on 4 threads, about 3.8 times.
+A5  WRONG, on both counts. a5-described.txt: 36 of 60 are described, not fewer than half. And two of the 36 are
+    described wrongly: GLM-5.2 and glm-5.3-exlr8 use latent attention with a sparse index (q_lora_rank 2048,
+    kv_lora_rank 512, index_topk 2048) and come out as 78 layers of plain full attention with 64 key/value heads.
+    The four sizes the check compared are right for all 36; the fault showed in the keys the reader never looks at.
+    The reader refuses a value it does not know, and says nothing about a key it does not know.
+
+What the fixes showed (2026-12-25, DIS-1 to DIS-8 and DIS-10 built, DIS-9 waits as PREREG-FIX.txt states).
+
+DIS-1  a1-edits-after.txt: all 62 edits refused, 47 by the row's fingerprint and 15 by discovery; the unedited accepted.
+DIS-2  a5-described-after.txt: of 67 configurations 40 have the same description, the two GLM ones are refused now, 25 are
+       refused as before, 7 of those in other words. None had to be kept by listing a key that changes the computation.
+DIS-3  a2-opens-after.txt: configuration and index opened once, the weight file twice (header, digest).
+       a2-swap-after.txt: the replaced file is refused by name. The engine opens the weight file itself after that.
+DIS-7  No prefix makes the executor form the original names, so they are refused by that name.
+DIS-8  q8, release, three builds in turn, 12 readings each, load about 2: 801 to 1,251 ms before, 361 to 464 ms after, the
+       same digest. With the machine busier (load 3 to 4) 423 to 560 ms against 1,014 to 1,365 ms.
+DIS-10 cargo-mutants on the files of these packets: 3 of 347 pass unnoticed, two without effect and one that needs a
+       model type nobody has published.
+
+What the second round showed (2026-12-25, DIS-11 to DIS-18, after review-1.txt).
+
+DIS-11 The review's steps are a test in crates/om-discover/tests/reading.rs: the shard list holds the real path of the
+       altered file and the digest is the altered file's; a file written after the reading is refused by the digest.
+DIS-15 review-1-public.txt: 357 of 576 public configurations are described, 322 at the review and 369 before the audit; all
+       357 with the whole text unchanged. 12 are refused that were not; each names a value of its own.
+       The first comparison of this kind looked at the first 1,400 characters only and was done again over all of it.
+DIS-16 The review's three files, built again: 133 MB of tokenizer.json refused in 0.8 s at 1,000 MB; 0.4 million entries in
+       mrope_section refused in 0.03 s; 150,000 tensors read and sorted into towers in 0.18 s.
+       The proven tokenizer takes 0.3 s and 183 MB as before.
+DIS-18 Every row of the table of silent defaults has a line of its own in tests/keys.rs (one was held by its neighbour; the
+       third round mended that). Left without a test: the
+       second look at a file's kind (a race between two system calls), and inode and device, which the change time covers.
+Not measured: Metal, CUDA.
+
+What the third round showed (2026-12-25, DIS-19 to DIS-22, after review-2.txt).
+
+DIS-19 Each of the reviewer's cases is refused by name; 357 of the 576 public configurations are described as before, with
+       the same whole text.
+DIS-20 The three folders, built again: 0.3 s and 281 MB, 1.5 s and 459 MB, 2.5 s and 923 MB; each refused.
+DIS-21 planted-3.txt: the faults, and which of them no test noticed at first.
+Tests  1,519 passed, 0 failed, 39 ignored in the nine crates that hold or use the change.
