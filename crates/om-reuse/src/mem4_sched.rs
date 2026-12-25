@@ -52,6 +52,7 @@ fn apply(core: &mut SchedulerCore, event: InputEvent) -> Result<Output, OmError>
 
 fn run(arm: &Arm, groups: &[&[&Session]]) -> Result<SchedStats, OmError> {
     let cfg = SchedulerConfig {
+        prompt_end_states: false,
         page_tokens: PAGE,
         page_count: arm.pages,
         snapshot_count: arm.snapshots,

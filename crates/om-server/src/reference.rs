@@ -226,6 +226,7 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         .iter()
         .any(|l| l.kind.is_recurrent());
     SchedulerConfig {
+        prompt_end_states: false,
         page_tokens: PAGE_TOKENS,
         page_count: cfg.pages,
         snapshot_count: if has_recurrent {

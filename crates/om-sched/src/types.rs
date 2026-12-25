@@ -64,6 +64,11 @@ pub struct SchedulerConfig {
     /// open refuses with "checkpoint stride is absent". A model with no
     /// recurrent layer leaves this `None`.
     pub checkpoint_stride: Option<u32>,
+    /// The rule of packet SV-2 that also kept a state at each prompt's exact
+    /// end. Nothing ever resumed from one, and it held its slot until its
+    /// page was evicted, so packet MEM-6 (ONE_MIND.md §3.5.6) ended it. True
+    /// only in a record made before that, so that it replays.
+    pub prompt_end_states: bool,
     /// How a request finds its cached prefix. Packet DAG-2, ONE_MIND.md
     /// §3.5.2 and §8.4.13.
     pub prefix_index: PrefixIndex,

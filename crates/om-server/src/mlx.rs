@@ -1451,6 +1451,7 @@ pub fn plan_sourced(
     };
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
     let sched = SchedulerConfig {
+        prompt_end_states: false,
         page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
         snapshot_count: product(max_running, per_sequence_snapshots, "the snapshot count")?,
@@ -2876,7 +2877,10 @@ mod tests {
                                 // and the rest must still be main's.
                                 let r = r.map(|s| {
                                     assert!(!s.spill_snapshots);
-                                    format!("{s:?}").replace(", spill_snapshots: false", "")
+                                    assert!(!s.prompt_end_states); // MEM-6, after the pin
+                                    format!("{s:?}")
+                                        .replace(", spill_snapshots: false", "")
+                                        .replace(", prompt_end_states: false", "")
                                 });
                                 let line = format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",

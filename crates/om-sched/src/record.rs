@@ -539,7 +539,8 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     match c.checkpoint_stride {
         None => w.u8(0x01),
         Some(s) => {
-            w.u8(0x02);
+            // Packet MEM-6: 0x02 is a run that also kept prompt-end states.
+            w.u8(if c.prompt_end_states { 0x02 } else { 0x03 });
             w.u32(s);
         }
     }
@@ -1298,6 +1299,13 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         0x03 => (false, true),
         tag => return Err(r.unknown_tag("persistence", at, tag)),
     };
+    let at = r.at();
+    let (checkpoint_stride, prompt_end_states) = match r.u8("checkpoint_stride")? {
+        0x01 => (None, false),
+        0x02 => (Some(r.u32("checkpoint_stride")?), true),
+        0x03 => (Some(r.u32("checkpoint_stride")?), false),
+        tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
+    };
     Ok(SchedulerConfig {
         page_tokens,
         page_count,
@@ -1313,14 +1321,8 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         max_waiting,
         persist,
         spill_snapshots,
-        checkpoint_stride: {
-            let at = r.at();
-            match r.u8("checkpoint_stride")? {
-                0x01 => None,
-                0x02 => Some(r.u32("checkpoint_stride")?),
-                tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
-            }
-        },
+        checkpoint_stride,
+        prompt_end_states,
         prefix_index: {
             let at = r.at();
             let raw = r.u8("prefix_index")?;

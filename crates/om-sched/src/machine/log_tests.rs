@@ -1587,9 +1587,38 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // every plan's bytes carry it, so the decision head moved and the input head
 // did not. Previous decision head
 // 862f401cb3e157e83656aece51e97eaa8d872564027abcfed74c72dca0410af7.
+// Packet MEM-6 (2026-12-25): a run no longer keeps a state at each prompt's
+// exact end, and its config says so (tag 0x03 before the stride). The heads
+// above stay pinned under the old rule, which is what keeps older records
+// replaying; the new rule has its own.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
-    let mut c = session(cfg(true, true));
+    let heads = |prompt_end_states| {
+        let c = SchedulerConfig {
+            prompt_end_states,
+            ..cfg(true, true)
+        };
+        golden(c)
+    };
+    let of = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        heads(true),
+        of(
+            "52e45a544155a730ff278b6aae5c806c813c46598a619b6a4204bea7259cd40f",
+            "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
+        )
+    );
+    assert_eq!(
+        heads(false),
+        of(
+            "daaa3657f580d4076dd7511891dcb6710cf31f27f3a9aa47efbd9ba0bf0fb9f9",
+            "7362b6e9fe5b5fb9d473005d40bae7611cf6cd50ffd91c5a512f39b32a9bbb96"
+        )
+    );
+}
+
+fn golden(config: SchedulerConfig) -> (String, String) {
+    let mut c = session(config);
     c.submit(req(1, (1..=13).collect(), 3)).unwrap();
     let mut late = req(2, (1..=9).collect(), 2);
     late.deadline = Some(40);
@@ -1599,14 +1628,7 @@ fn golden_chain_heads_for_a_fixed_script() {
     c.cancel(3).unwrap();
     c.tick(3).unwrap();
     run(&mut c, scripted_answers);
-    assert_eq!(
-        c.input_head().to_string(),
-        "52e45a544155a730ff278b6aae5c806c813c46598a619b6a4204bea7259cd40f"
-    );
-    assert_eq!(
-        c.decision_head().to_string(),
-        "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
-    );
+    (c.input_head().to_string(), c.decision_head().to_string())
 }
 
 /// Packet MEM-5. A log that gives its receipts away as it goes writes, piece

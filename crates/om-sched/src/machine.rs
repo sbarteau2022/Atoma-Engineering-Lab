@@ -3657,12 +3657,16 @@ impl SchedulerCore {
                 // checkpoint at the prompt end. A rule, not a tuned constant.
                 // When the prompt ends on a stride boundary, `unfull` is false
                 // and the boundary checkpoint above is the only one.
+                // Packet MEM-6: only to replay a record made before it. No
+                // lookup ever read these states.
                 let stride = self.cfg.checkpoint_stride.unwrap_or(0);
                 let page_tokens = self.cfg.page_tokens;
                 let chunk = stride.saturating_mul(page_tokens);
                 let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
-                let unfull =
-                    self.cfg.has_recurrent && chunk > 0 && !prompt_len.is_multiple_of(chunk);
+                let unfull = self.cfg.prompt_end_states
+                    && self.cfg.has_recurrent
+                    && chunk > 0
+                    && !prompt_len.is_multiple_of(chunk);
                 if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty()
                 {
                     let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;
