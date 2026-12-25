@@ -1,0 +1,31 @@
+om-coord: the fixes of the second independent review, what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built, on the join with main (722830e1, TEAM-STEP). Provenance: written in this
+repository (ONE_MIND 3.3.2). No byte of a record changes form; records of every earlier form must still replay.
+
+What a coordinator needs of a tap to be rebuilt, read from the code: (i) what the monitor said of that agent, which the journal has as its
+own `sent` and `governed` entries and the store as bytes; (ii) how that agent's run ended, which only an answer to ANOTHER agent's same
+approach reads, and that answer is in the journal and the store once it was given. So rebuilding can do without the bytes of a tap.
+Replay cannot: it proves the decisions, and the tap is the evidence.
+
+S1,S2  One reading rule: a tap is read as far as the last `read` entry of the journal says, by recovery, `dispatch verify`, Ares and
+       --from alike, and what must be there must have the digest it names. The file is the tap where it stands; a folder counts only
+       where no file does. Recovery takes an agent whose recorded part is gone or changed as the journal has it, makes it lost, and then
+       takes the last look every coordinator takes, so what is broken behind the recorded part loses its agent there.
+       PREDICTION: the reviewer's crash points refuse 0 of 6,200 (before: 444) and b is never harmed; removing, changing or doubling
+       a's tap leaves b its answers; verify and Ares still refuse by a's name when a recorded byte is gone or changed.
+       ONE CASE STAYS REFUSED: a journal that ends between `governed` and its nudge's `sent`, with that agent's tap gone.
+       WRONG IF another crash point is refused, b loses an answer, or verify accepts a changed recorded byte.
+       CHANGED CLAIM: PREREG-FIX-2 R3 had verify refuse junk BEHIND the recorded part of an agent not lost. That lets one agent's left-over
+       process spoil the record of all, and no decision rests on it. It is now said in verify's words and not refused.
+S3     EMFILE, ENFILE, ENOSPC, EIO and ENOMEM are the coordinator's own: the look is given up, named once, tried again at the next, and ends the
+       run loudly when it lasted 10 s. A message that could not be written is kept and goes first at the next look.
+       PREDICTION: a process with no descriptor left loses no agent and goes on where it was. WRONG IF an entry or message is missed or doubled.
+S4     Words, and a warning in recovery.txt when more is cut off the journal than its longest entry.
+S5     A lost agent's tap must be a beginning of its own loop.log where that has a head. An agent whose done message was taken is not looked at any more.
+       PREDICTION: an own log that goes another way is refused; junk after a done loses nobody.
+S6     Words: about 40 ms at every look while the folder keeps changing.
+S7     The good messages before a bad file are taken, in the last look too. PREDICTION: 1 taken, then the agent lost.
+S8     Each of the 19 faults fails a test, but the one that changes nothing.
+S9     Words: a stated limit.
+T      TEAM-STEP on the new form: its reads follow S1, the coordinator's chain of a finished run is only read (it was opened to be
+       repaired), a team in which an agent was lost is refused by name as one to go on from, and one lost in the new run does not keep the others from being verified.
