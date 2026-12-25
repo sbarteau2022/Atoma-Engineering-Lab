@@ -7,7 +7,7 @@ DIS-1 (high)  A proven row covers the weights and not the configuration they are
        Fix: each PROVEN row also pins the manifest fingerprint (config bytes, file names, sizes) and the vocabulary digest
        the row's machine recorded (evidence/m1/v1-audit/intel-8bit.txt and intel-4bit.txt, 2026-12-15). Another value is
        refused, naming the row and both values.
-       Must show: all 27 edits refused at attach and in `om-server intel`; the unedited checkpoint accepted.
+       Must show: all 29 edits refused at attach and in `om-server intel`; the unedited checkpoint accepted.
        Dropped if the recorded fingerprints are not those of the public checkpoint. (8-bit: they are, 553dba35.)
 
 DIS-2 (high)  A key the reader does not know is ignored, so a model can be described as something it is not (A5).

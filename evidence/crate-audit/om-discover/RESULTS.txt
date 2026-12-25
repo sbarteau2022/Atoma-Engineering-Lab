@@ -1,8 +1,8 @@
 om-discover: what the predictions of PREREG.txt came to. Measured 2026-12-25 on 76535810.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Program: probe/ in this folder.
 
-A1  HOLDS. a1-edits.txt: 61 single edits of the 8-bit checkpoint's text_config. 27 change the description and still come
-    out as R-030, the proven row; 11 are refused; 23 change nothing the description says. Of the 27, those that change a
+A1  HOLDS. a1-edits.txt: 62 single edits of the 8-bit checkpoint's text_config. 29 change the description and still come
+    out as R-030, the proven row; 12 are refused; 21 change nothing the description says. Of the 29, those that change a
     shape are refused later by the engine (read in its source, not run). The norm epsilon and the rotary base are not:
     nothing after discovery compares them with anything.
 A2  HOLDS. a2-opens.txt: config.json opened 3 times, the weight file 4 times, in one attach. a2-swap.txt: config.json
