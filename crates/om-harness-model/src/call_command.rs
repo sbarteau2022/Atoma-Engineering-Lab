@@ -3,8 +3,7 @@
 //!
 //! # The rule of a run
 //!
-//! Every plan `om-loop` builds without an option that asks for an older one
-//! is version 20 (`RunPolicy::typed_calls`). A call that does not pass its
+//! Every plan `om-loop` builds is version 20 (`RunPolicy::typed_calls`). A call that does not pass its
 //! type is not a call: a name no tool has, arguments that are not one strict
 //! JSON object, a member that is missing, unknown, of the wrong type or out
 //! of range. It is not run and not counted, no later request holds it or a
@@ -15,10 +14,8 @@
 //! the store the reply, so a replay is exact. `run.txt` counts them apart
 //! from the calls that were made.
 //!
-//! `--pre-typed-calls` asks for the plan of before, byte for byte: a
-//! malformed call stays in the history with its refusal as its result.
-//! `--legacy-history`, `--pre-live-plan` and `--pre-wall-read-plan` ask for
-//! plans older still.
+//! A run recorded under a plan before version 20 replays as it ran: there a
+//! malformed call stayed in the history with its refusal as its result.
 //!
 //! # The command
 //!

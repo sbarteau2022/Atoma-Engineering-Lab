@@ -372,25 +372,11 @@ impl EngineHandle {
         }
     }
 
-    /// Queue a request without waiting. Returns its sequence number and the
-    /// event stream. `event_buffer` bounds how far the engine may run ahead
-    /// of a slow client before its `send` waits.
-    pub fn try_submit(
-        &self,
-        request: GenerateRequest,
-        event_buffer: usize,
-    ) -> Result<(u64, mpsc::Receiver<Event>), OmError> {
-        let asked = Asked {
-            body: Digest32::ZERO,
-            gated: Gated::NoGate,
-        };
-        self.try_submit_body(request, event_buffer, asked)
-            .map(|(id, rx, _)| (id, rx))
-    }
-
-    /// As [`EngineHandle::try_submit`], stating the body the request was
-    /// read from and the decision that let it in, and returning where the driver's ticket
-    /// will be once the request is admitted (packet SEAL).
+    /// Queue a request without waiting, stating the body the request was
+    /// read from and the decision that let it in. Returns its sequence
+    /// number, the event stream, and where the driver's ticket will be once
+    /// the request is admitted (packet SEAL). `event_buffer` bounds how far
+    /// the engine may run ahead of a slow client before its `send` waits.
     pub fn try_submit_body(
         &self,
         request: GenerateRequest,

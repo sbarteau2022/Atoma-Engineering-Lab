@@ -3,11 +3,10 @@
 //! plan tells the model so, `--unjailed-shell` gives the shell and the plan
 //! text of before, and the jail's flags are checked before anything runs.
 //!
-//! HARDEN-1 finding H-7 (2026-12-24): by default the jail is the second one
-//! with the internet open (the owner's decision of that day), the plan says
-//! so and the record names the option that closes it, `--offline-shell`
-//! closes it, and `--jail-v1-shell` gives the jail, the plan text and the
-//! executor identity of 2026-12-23.
+//! HARDEN-1 finding H-7 (2026-12-24): by default the jail has the internet
+//! (the owner's decision of that day), the plan says so, the record names
+//! the option that closes it, and `--offline-shell` closes it. An option
+//! retired since is not known, and refuses the run by name.
 //!
 //! Provenance: written in this repository (2026-12-23). No source file is
 //! carried.
@@ -41,7 +40,7 @@ fn a_jailed_shell_writes_its_workspace_and_cannot_write_beside_it() {
         &["--context-window", "8192", "--tokens-unlimited"],
     );
     let stdout = ok_stdout(&result);
-    assert!(stdout.contains("shell jail: landlock abi="), "{stdout}");
+    assert!(stdout.contains("shell jail: abi="), "{stdout}");
     assert!(
         stdout.contains(
             " tmp=shell-tmp os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)\n"
@@ -82,24 +81,19 @@ fn a_jailed_shell_writes_its_workspace_and_cannot_write_beside_it() {
     );
 }
 
-/// The label the three runs below give their shell executor, so that its
-/// identity binds the label and not each run's own path, and the three can
-/// be compared.
+/// The label the runs below give their shell executor, so that its identity
+/// binds the label and not each run's own path, and they can be compared.
 const LABEL: &str = "jail-network/work";
 
-/// The identity of a shell executor of that label in the first jail
-/// (`None`) or the second with that network, built here from the library
-/// and not from om-loop's reading of its options.
-fn shell_identity(out: &Path, second: Option<Network>) -> Digest32 {
+/// The identity of a shell executor of that label in the jail with that
+/// network, built here from the library and not from om-loop's reading of
+/// its options.
+fn shell_identity(out: &Path, network: Network) -> Digest32 {
     let out = std::fs::canonicalize(out).unwrap();
-    let jail = Jail::new(vec![], vec![])
+    let jail = Jail::new(vec![], vec![], network)
         .unwrap()
         .with_tmp(out.join("shell-tmp"))
         .unwrap();
-    let jail = match second {
-        None => jail,
-        Some(network) => jail.second(network).unwrap(),
-    };
     ProcessExecutor::labelled(
         ProcessConfig {
             working_dir: out.join("work"),
@@ -116,13 +110,12 @@ fn shell_identity(out: &Path, second: Option<Network>) -> Digest32 {
     .identity()
 }
 
-/// HARDEN-1 finding H-7. One script, three runs: it sends a line to a
+/// HARDEN-1 finding H-7. One script, two runs: it sends a line to a
 /// listener on this machine's loopback and then leaves a file. By default
 /// the line arrives and the record names the option that closes the
-/// network; under `--offline-shell` nothing arrives and the call fails;
-/// under `--jail-v1-shell` the line arrives. Each run's plan text, record
-/// and executor identity are those of its jail, and the three identities
-/// differ.
+/// network; under `--offline-shell` nothing arrives and the call fails.
+/// Each run's plan text, record and executor identity are those of its
+/// jail, and the two identities differ.
 #[test]
 fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -133,28 +126,22 @@ fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which
     );
     let dir = TempDir::new("jail-network");
     let task = task_file(&dir);
-    let runs: [(&[&str], Option<Network>, bool, &str); 3] = [
+    let runs: [(&[&str], Network, bool, &str); 2] = [
         (
             &[],
-            Some(Network::Internet),
+            Network::Internet,
             true,
             "os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)",
         ),
         (
             &["--offline-shell"],
-            Some(Network::Closed),
+            Network::Closed,
             false,
             "os=landlock-jail-2 devices=named capabilities=none network=closed (--offline-shell)",
         ),
-        (
-            &["--jail-v1-shell"],
-            None,
-            true,
-            "os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23)",
-        ),
     ];
     let mut identities = Vec::new();
-    for (i, (flags, second, reaches, shown)) in runs.iter().enumerate() {
+    for (i, (flags, network, reaches, shown)) in runs.iter().enumerate() {
         let peer = Peer::start(&[&script, "finish-call"]);
         let out = dir.path().join(format!("run-{i}"));
         let mut args = vec!["--context-window", "8192", "--tokens-unlimited"];
@@ -184,31 +171,24 @@ fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which
             assert!(told.contains("exit_code=1"), "{told}");
         }
 
-        // The plan says what the jail is and what network it has; the
-        // first jail's text is the one of 2026-12-23.
+        // The plan says what the jail is and what network it has.
         let (plan, log) = read_run(&out);
         let (_, shell) = plan.tool(b"shell").unwrap();
         let description = String::from_utf8_lossy(&shell.offer.description).into_owned();
-        let wants = match second {
-            Some(Network::Internet) => format!("{DESCRIPTION}{JAIL_NOTE}{INTERNET_NOTE}"),
-            Some(Network::Closed) => format!("{DESCRIPTION}{JAIL_NOTE}{OFFLINE_NOTE}"),
-            None => format!("{DESCRIPTION}{JAIL_NOTE}"),
+        let wants = match network {
+            Network::Internet => format!("{DESCRIPTION}{JAIL_NOTE}{INTERNET_NOTE}"),
+            Network::Closed => format!("{DESCRIPTION}{JAIL_NOTE}{OFFLINE_NOTE}"),
         };
         assert_eq!(description, wants, "{flags:?}");
 
-        // The record names the jail and, by default, the option; and, for
-        // the second jail, what it closes by the jail's own names, of which
-        // one is its network's.
-        let closes = second.map(closes_word).unwrap_or_default();
-        for (name, network) in [
+        // The record names the jail, by default the option, and what the
+        // jail closes by its own names, of which one is its network's.
+        let closes = closes_word(*network);
+        for (name, of) in [
             (om_harness::jail::NETWORK_CLOSED, Network::Closed),
             (om_harness::jail::OTHER_SOCKETS_CLOSED, Network::Internet),
         ] {
-            assert_eq!(
-                closes.contains(name),
-                *second == Some(network),
-                "{flags:?}: {closes}"
-            );
+            assert_eq!(closes.contains(name), *network == of, "{flags:?}: {closes}");
         }
         let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
         let line = format!(
@@ -217,7 +197,7 @@ fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which
         assert!(text.contains(&line), "wants {line}\n{text}");
 
         // The executor that ran the call is the one of that jail.
-        let identity = shell_identity(&out, *second);
+        let identity = shell_identity(&out, *network);
         let ran: Vec<Digest32> = log
             .entries()
             .iter()
@@ -229,13 +209,8 @@ fn the_shell_has_the_internet_unless_the_run_closes_it_and_the_record_says_which
         assert_eq!(ran, [identity], "{flags:?}");
         identities.push(identity);
     }
-    // With one label the three differ by the jail alone.
-    assert!(
-        identities[0] != identities[1]
-            && identities[1] != identities[2]
-            && identities[0] != identities[2],
-        "{identities:?}"
-    );
+    // With one label the two differ by the jail alone.
+    assert_ne!(identities[0], identities[1]);
 }
 
 #[test]
@@ -355,23 +330,27 @@ fn the_jail_flags_are_refused_where_they_cannot_hold() {
     let task = task_file(&dir);
     let peer = Peer::start(&["finish-call"]);
     let no_shell = "--no-builtin-tools and --unjailed-shell/";
-    let cases: [(&[&str], &str); 8] = [
+    let cases: [(&[&str], &str); 14] = [
         (
             &["--unjailed-shell", "--shell-read", "/usr"],
             "--unjailed-shell and --shell-read/--shell-write",
         ),
         (
             &["--unjailed-shell", "--offline-shell"],
-            "--unjailed-shell and --offline-shell: the option picks the shell's jail",
+            "--unjailed-shell and --offline-shell: the option shapes the shell's jail",
         ),
         (
-            &["--jail-v1-shell", "--unjailed-shell"],
-            "--unjailed-shell and --jail-v1-shell: the option picks the shell's jail",
+            &["--unjailed-shell", "--shell-gpu"],
+            "--unjailed-shell and --shell-gpu: the option shapes the shell's jail",
         ),
-        (
-            &["--offline-shell", "--jail-v1-shell"],
-            "--offline-shell and --jail-v1-shell: the jail of 2026-12-23 cannot close its network",
-        ),
+        // Retired 2026-12-25: an option of before is an unknown one.
+        (&["--jail-v1-shell"], "--jail-v1-shell"),
+        (&["--unsupervised-shell"], "--unsupervised-shell"),
+        (&["--pre-pipefail-shell"], "--pre-pipefail-shell"),
+        (&["--legacy-history"], "--legacy-history"),
+        (&["--pre-live-plan"], "--pre-live-plan"),
+        (&["--pre-typed-calls"], "--pre-typed-calls"),
+        (&["--pre-wall-read-plan"], "--pre-wall-read-plan"),
         (
             &["--shell-read", "rel"],
             "--shell-read rel: the path is not absolute",
@@ -397,6 +376,7 @@ fn the_jail_flags_are_refused_where_they_cannot_hold() {
         let stderr = String::from_utf8_lossy(&result.stderr).into_owned();
         assert!(!result.status.success(), "{flags:?}");
         assert!(stderr.contains(want), "{flags:?}: {stderr}");
+        assert!(!out.join("plan.bin").exists(), "{flags:?}");
     }
 }
 
@@ -436,12 +416,11 @@ fn a_command_gets_the_variables_the_run_names_and_run_txt_gets_no_value() {
     // The variables set, the options given, whether the command then has the
     // proxy's, and whether the run says that it does not.
     type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str], bool, bool);
-    let cases: [Case; 6] = [
+    let cases: [Case; 5] = [
         (&held[..1], &[], false, false),
         (&held, &[], false, true),
         (&held, &["--shell-env", "https_proxy"], true, false),
         (&held, &["--offline-shell"], false, false),
-        (&held, &["--jail-v1-shell"], false, false),
         (&held, &["--unjailed-shell"], false, false),
     ];
     for (i, (set, flags, given, warned)) in cases.iter().enumerate() {

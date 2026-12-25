@@ -647,24 +647,25 @@ fn record_within_two_minutes(peer: &Peer, out: &Path, task: &Path, extra: &[&str
 
 /// Review of the second round's fixes, finding H4-6. The run's end check
 /// stands right after the loop, before the transcript and the record are
-/// written. A process the run started that outlives the loop
-/// (`--unsupervised-shell`) opened the folder after that check, and the
-/// record said nothing while the folder stayed open. The run now looks a
+/// written. A process that outlives the loop opened the folder after that
+/// check, and the record said nothing while the folder stayed open. The run
+/// now looks a
 /// second time right before `run.txt` is written, on each of its three ways
 /// to a record: the folder is closed and the record has one more line.
 ///
 /// The order does not depend on time. The command makes two named pipes
 /// where the run writes the first exchange of its transcript, which is
-/// after the end check. What the command leaves running reads the first
-/// pipe, and that read begins only when the run writes there. Then it opens
-/// the folder, and only then reads the second pipe; the run's write to that
-/// one waits for its reader, so the folder is open before the run goes on.
-/// The control is the same run with a command that leaves nothing running.
+/// after the end check. Another process of this account, which the test
+/// starts and no end of a call reaches, reads the first pipe, and that read
+/// begins only when the run writes there. Then it opens the folder, and only
+/// then reads the second pipe; the run's write to that one waits for its
+/// reader, so the folder is open before the run goes on. The control is the
+/// same run with no such process.
 #[test]
 fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_written() {
     let dir = TempDir::new("folder-after-check");
     let task = task_file(&dir);
-    let flags = [&ARGS[..], &["--unjailed-shell", "--unsupervised-shell"]].concat();
+    let flags = [&ARGS[..], &["--unjailed-shell"]].concat();
 
     let out = dir.path().join("control");
     let peer = Peer::start(&[&shell("echo look"), "finish-call"]);
@@ -676,20 +677,28 @@ fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_writ
         "../transcript/001-request.json",
         "../transcript/001-response.body",
     );
-    let left_running = format!(
-        "cat {first} > /dev/null; chmod 755 ..; stat -c %a .. > opened; cat {second} > /dev/null"
-    );
-    // The command of each arm: the pipes, what is left running, and then
-    // what sends the run to that record.
+    // The command of each arm: the pipes, and then what sends the run to
+    // that record.
     let script = |then: &str| {
         shell(&format!(
-            "mkfifo {first} {second} || exit 1; \
-             (timeout 60 sh -c '{left_running}' < /dev/null > /dev/null 2>&1 &); \
-             {then}; echo left=$? mode=$(stat -c %a ..)"
+            "mkfifo {first} {second} || exit 1; {then}; echo left=$? mode=$(stat -c %a ..)"
         ))
     };
-    // The control of each arm: what the command left running did open the
-    // folder, and that was after the end check.
+    // The other process: it waits for the run's workspace and the second
+    // pipe, which is made last, and ends by itself after a minute.
+    let beside = |out: &Path| {
+        let body = format!(
+            "until cd \"$0/work\" 2> /dev/null && [ -p {second} ]; do sleep 0.02; done; \
+             cat {first} > /dev/null; chmod 755 ..; stat -c %a .. > opened; cat {second} > /dev/null"
+        );
+        Command::new("timeout")
+            .args(["60", "sh", "-c", &body])
+            .arg(out)
+            .spawn()
+            .unwrap()
+    };
+    // The control of each arm: the other process did open the folder, and
+    // that was after the end check.
     let opened_late = |out: &Path| {
         assert_eq!(
             std::fs::read_to_string(out.join("work/opened")).unwrap(),
@@ -704,7 +713,9 @@ fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_writ
     // The record of a run that ended in an outcome.
     let out = dir.path().join("whole");
     let peer = Peer::start(&[&script("true"), "finish-call"]);
+    let mut other = beside(&out);
     let result = record_within_two_minutes(&peer, &out, &task, &flags);
+    other.wait().unwrap();
     ok(&result);
     let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
     assert!(told.contains("left=0 mode=700"), "{told}");
@@ -720,7 +731,9 @@ fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_writ
     // file where the run's store was.
     let out = dir.path().join("aborted");
     let peer = Peer::start(&[&script("rm -rf ../store && : > ../store"), "finish-call"]);
+    let mut other = beside(&out);
     let result = record_within_two_minutes(&peer, &out, &task, &flags);
+    other.wait().unwrap();
     let said = refused(&result, 1);
     assert!(
         said.contains("the loop could not finish: harness.store:"),
@@ -733,7 +746,9 @@ fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_writ
     // command put a directory where the checksum list is written.
     let out = dir.path().join("left-late");
     let peer = Peer::start(&[&script("mkdir ../transcript.sha256"), "finish-call"]);
+    let mut other = beside(&out);
     let result = record_within_two_minutes(&peer, &out, &task, &flags);
+    other.wait().unwrap();
     let said = refused(&result, 1);
     assert!(said.contains("transcript.sha256: "), "{said}");
     assert!(
@@ -1259,10 +1274,7 @@ fn launcher(out: &Path, task: &Path, key: &str, extra: &[&str]) -> std::process:
 /// the command as a reader in `run.txt` and warns at its start; the default
 /// jail refuses the same command, and its line is the one of before.
 ///
-/// Review of the second round's fixes, finding H4-9. An ordinary user's
-/// command in the first jail (`--jail-v1-shell`) is refused that
-/// environment too, and such a run's line is the one of before, with no
-/// warning. Each of these commands first reads the same process's
+/// Finding H4-9: each of these commands first reads the same process's
 /// `/proc/PID/status`, a file any process may read: the process is there
 /// for the command to see, and what is refused is its environment.
 ///
@@ -1329,44 +1341,14 @@ fn a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_re
             );
         }
     }
-    if root() {
-        // The first jail keeps root's capabilities, and its record says so.
-        let peer = Peer::start(&[&shell(script), "finish-call"]);
-        let out = dir.path().join("first");
-        let result = with_key(&peer, &peer.base(), &out, &task, key, &["--jail-v1-shell"]);
-        ok(&result);
-        let text = run_txt(&out);
-        assert!(
-            text.contains("can read it from this process: the shell (--jail-v1-shell)."),
-            "{text}"
-        );
-        assert!(stderr(&result).contains("om-loop: warning: credential-reach:"));
-    } else {
-        eprintln!(
-            "NOT CHECKED (not root): root's run in the first jail (--jail-v1-shell) names the \
-             shell as a reader of the token and warns at its start. Run this test as root to \
-             check it (scripts/ci/root_tests.sh)."
-        );
-    }
 
     // Finding HV2-2: the process that started the recorder holds the
     // variable too, and the command asks the kernel for that one's
-    // environment. Finding H4-9: in the first jail as well.
+    // environment.
     for (name, flags) in [
         ("launcher-default", &[][..]),
-        ("launcher-first", &["--jail-v1-shell"][..]),
         ("launcher-unjailed", &["--unjailed-shell"][..]),
     ] {
-        if root() && name == "launcher-first" {
-            eprintln!(
-                "NOT CHECKED (root): an ordinary user's command in the first jail \
-                 (--jail-v1-shell) is refused the environment of the process that started the \
-                 recorder, and that run's record is the line of before with no warning. As root \
-                 that jail keeps root's capabilities, and root's record names the shell as a \
-                 reader (checked above); run this test as an ordinary user to check this one."
-            );
-            continue;
-        }
         if root() && name == "launcher-unjailed" {
             eprintln!(
                 "NOT CHECKED (root): an ordinary user's command with no jail reads the key from \
@@ -1397,7 +1379,7 @@ fn a_run_s_token_is_kept_from_what_the_run_starts_and_the_record_says_who_can_re
         // The control of every arm: the command saw the process.
         assert!(told.contains("status=0"), "{name}: {told}");
         if name != "launcher-unjailed" {
-            // Each jail refuses the command the process's environment.
+            // The jail refuses the command the process's environment.
             assert!(!told.contains(key), "{name}: {told}");
             assert!(told.contains("rc=2"), "{name}: {told}");
             assert_eq!(holding(&out, key), Vec::<PathBuf>::new(), "{name}");
@@ -1515,7 +1497,7 @@ fn the_recorder_refuses_to_send_a_token_to_a_name_and_sends_nothing() {
 
 /// Review finding JW-1. A path the operator gives the jail is written into
 /// the run's record, and one that would open the machine's devices is
-/// refused by the second jail before anything is sent, for the shell and for
+/// refused by the jail before anything is sent, for the shell and for
 /// a run that works by plans alike. Before, the record said `devices=named`
 /// while a grant of `/dev` gave the command every device there.
 #[test]
@@ -1562,19 +1544,4 @@ fn a_path_given_to_the_jail_is_recorded_and_one_that_opens_the_devices_is_refuse
         );
         assert_eq!(arrived(&peer), 0, "{flags:?}");
     }
-    // The jail of 2026-12-23 grants what it is given, and its record says
-    // what that was.
-    let peer = Peer::start(&[&shell("ls /dev | wc -l"), "finish-call"]);
-    let out = dir.path().join("first");
-    ok(&record(
-        &peer,
-        &out,
-        &task,
-        &[&ARGS[..], &["--jail-v1-shell", "--shell-read", "/dev"]].concat(),
-    ));
-    let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
-    assert!(
-        text.contains("shell-grants: read=[\"/dev\"] write=[] ("),
-        "{text}"
-    );
 }

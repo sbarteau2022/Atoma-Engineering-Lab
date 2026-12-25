@@ -8,7 +8,7 @@
 # still prints that line.
 #
 # What it runs, for each of these crates that is in scope:
-#   om-jail           every test (unit, escape, second): as root the second jail has capabilities to drop
+#   om-jail           every test (unit, closes, escape, gpu): as root the jail has capabilities to drop
 #   om-private        every test: a folder or file of another account is a case only root can make
 #   om-gate           every test: a sign-in log of another account is a case only root can make (the same case of a
 #                     principals file is om-private's, whose rule it is)
@@ -26,7 +26,7 @@
 #
 # Root here is uid 0 with root's capabilities. As uid 0 in a container started with every capability dropped the
 # outcome differs by crate (final review, 2026-12-24). om-private's root-only cases say `NOT CHECKED (machine)` and the
-# second jail of om-jail says `(not root)`, so this script fails. om-harness alone says `(machine)` and the script ends 0; the
+# jail of om-jail says `(not root)`, so this script fails. om-harness alone says `(machine)` and the script ends 0; the
 # listed line is what says the case was not shown. The root-only cases of om-gate, om-server and om-harness-model are chosen by
 # the uid alone and fail where they hand a file to another account, so the script fails with that test's failure.
 #
@@ -275,7 +275,7 @@ if in_scope om-gate; then
 fi
 
 if in_scope om-harness; then
-  each om-harness suite executor::the_second_jail_has_its_own_identity
+  each om-harness suite executor::a_jailed_identity_names_what_is_closed
 fi
 
 if in_scope om-server; then

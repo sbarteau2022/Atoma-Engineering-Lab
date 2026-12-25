@@ -684,10 +684,6 @@ pub struct Reach {
     pub shell: bool,
     /// `--unjailed-shell`.
     pub unjailed: bool,
-    /// `--jail-v1-shell`, the jail that limits files only.
-    pub first_jail: bool,
-    /// The run has work plans or a kit's tools.
-    pub plans: bool,
     /// The run has a gate, whose command has no jail.
     pub gate: bool,
     /// The run starts an MCP server, which has no jail.
@@ -698,8 +694,7 @@ impl Reach {
     /// The reach of a run started with a dispatch template's arguments
     /// (`crate::dispatch::Template::child_args`), by the user and from the
     /// kind of process this one is. A template gives no gate and no MCP
-    /// server; the arms runner and the kit trial set `gate` and `plans` for
-    /// what they add.
+    /// server; the arms runner sets `gate` for what it adds.
     ///
     /// Finding H4-7: the names are listed as the child lists them
     /// ([`credentials_named`]), whatever their order in the template; an
@@ -719,9 +714,7 @@ impl Reach {
                 "--api-key-env" => api_key_env = it.next().map(String::as_str).or(api_key_env),
                 "--key-env" => key_env = it.next().map(String::as_str).or(key_env),
                 "--unjailed-shell" => reach.unjailed = true,
-                "--jail-v1-shell" => reach.first_jail = true,
-                "--no-executor" => reach.shell = false,
-                "--work-plans" => (reach.shell, reach.plans) = (false, true),
+                "--no-executor" | "--work-plans" => reach.shell = false,
                 other if crate::dispatch::VALUE_OPTIONS.contains(&other) => {
                     it.next();
                 }
@@ -749,11 +742,10 @@ impl Reach {
     /// memory for the whole run. A hidden process (not dumpable) is closed
     /// to the other processes of its user, not to root: when the run is
     /// root's, what it starts that keeps root's capabilities reads the
-    /// token whatever the process sets. That is the shell, a work plan's
-    /// steps and a kit's tools under `--jail-v1-shell` or
-    /// `--unjailed-shell`, the gate's command and the MCP server. The
-    /// second jail drops every capability, and its commands are refused
-    /// (measured 2026-12-24, kernel 6.18).
+    /// token whatever the process sets. That is the shell under
+    /// `--unjailed-shell`, the gate's command and the MCP server. The jail
+    /// drops every capability, and its commands are refused (measured
+    /// 2026-12-24, kernel 6.18).
     ///
     /// Second review. Finding HV2-7: the line said "not dumpable" on a
     /// system that has no such switch; there it now says the process is not
@@ -761,22 +753,16 @@ impl Reach {
     /// of the process that started this one, which this process cannot
     /// change, and an ordinary user's command with no jail reads it there
     /// (`/proc/<parent>/environ`). Such a run names those commands and is
-    /// warned. The first jail is not named as a reader for an ordinary
-    /// user.
+    /// warned.
     ///
-    /// Review of the second round's fixes, finding H4-9. The reason this
-    /// text gave for that ("it has no capability to read another process
-    /// with") is not the rule that holds: an ordinary user needs no
-    /// capability to read a process of the same user that is not hidden,
-    /// and the process that started this one is such a process. What was
-    /// measured (2026-12-24, kernel 6.18.44, as an ordinary user, with the
-    /// key in the environment of the process that started the run): a
-    /// command in the first jail read that process's `/proc/<pid>/status`
-    /// and was refused its `/proc/<pid>/environ`, and a command in the
-    /// default jail got the same two answers. The look did not show which
-    /// rule of the kernel refuses. The likely one is that a process inside
-    /// a Landlock domain may not read the memory or the environment of a
-    /// process outside it, whoever owns it; both jails are such domains.
+    /// Finding H4-9: a command in the jail is not such a reader. Measured
+    /// (2026-12-24, kernel 6.18.44, as an ordinary user, with the key in the
+    /// environment of the process that started the run): it read that
+    /// process's `/proc/<pid>/status` and was refused its
+    /// `/proc/<pid>/environ`. The look did not show which rule of the kernel
+    /// refuses. The likely one is that a process inside a Landlock domain may
+    /// not read the memory or the environment of a process outside it,
+    /// whoever owns it.
     pub fn line(&self) -> (String, bool) {
         if self.named.is_empty() {
             return (String::new(), false);
@@ -785,11 +771,6 @@ impl Reach {
         let mut readers = Vec::new();
         if self.shell && self.unjailed {
             readers.push("the shell (--unjailed-shell)");
-        } else if self.shell && self.first_jail && self.root {
-            readers.push("the shell (--jail-v1-shell)");
-        }
-        if self.plans && self.first_jail && self.root {
-            readers.push("a work plan's steps and a kit's tools (--jail-v1-shell)");
         }
         if self.gate {
             readers.push("the gate's command (no jail)");
@@ -866,12 +847,6 @@ mod tests {
     #[test]
     fn an_ordinary_user_s_line_names_what_runs_with_no_jail() {
         assert_eq!(named().line(), (TODAY.to_string(), false));
-        let first = Reach {
-            first_jail: true,
-            plans: true,
-            ..named()
-        };
-        assert_eq!(first.line(), (TODAY.to_string(), false));
         for (reach, readers) in [
             (
                 Reach {
@@ -964,8 +939,7 @@ mod tests {
             )
         );
         let open = Reach {
-            first_jail: true,
-            plans: true,
+            unjailed: true,
             gate: true,
             mcp: true,
             named: vec!["--api-key-env K".to_string(), "--key-env L".to_string()],
@@ -974,7 +948,7 @@ mod tests {
         assert_eq!(
             open.line(),
             (
-                "credential-reach: --api-key-env K, --key-env L: held by a process run as root, and what keeps root's capabilities can read it from this process: the shell (--jail-v1-shell); a work plan's steps and a kit's tools (--jail-v1-shell); the gate's command (no jail); the MCP server (no jail). Run as an ordinary user, or in the default jail with no gate and no MCP server.\n"
+                "credential-reach: --api-key-env K, --key-env L: held by a process run as root, and what keeps root's capabilities can read it from this process: the shell (--unjailed-shell); the gate's command (no jail); the MCP server (no jail). Run as an ordinary user, or in the default jail with no gate and no MCP server.\n"
                     .to_string(),
                 true
             )
@@ -1013,11 +987,11 @@ mod tests {
         ]));
         assert_eq!(keyed.named, ["--api-key-env A_KEY", "--key-env L_KEY"]);
         assert_eq!(keyed.variables(), ["A_KEY", "L_KEY"]);
-        assert!(keyed.shell && keyed.unjailed && !keyed.first_jail && !keyed.gate && !keyed.mcp);
-        let plans = Reach::of_template(&args(&["--work-plans", "--jail-v1-shell"]));
-        assert!(!plans.shell && plans.plans && plans.first_jail, "{plans:?}");
-        let none = Reach::of_template(&args(&["--no-executor"]));
-        assert!(!none.shell && !none.plans, "{none:?}");
+        assert!(keyed.shell && keyed.unjailed && !keyed.gate && !keyed.mcp);
+        for no_shell in ["--work-plans", "--no-executor"] {
+            let reach = Reach::of_template(&args(&[no_shell]));
+            assert!(!reach.shell, "{reach:?}");
+        }
         // What the command that starts such runs writes into its own
         // record is the runs' own line, and nothing when no key is named.
         assert_eq!(children_s_reach("dispatch", &plain), "");

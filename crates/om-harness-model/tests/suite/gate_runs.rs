@@ -361,7 +361,7 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
     let set = d.join("set.txt");
     std::fs::write(&set, &set_text).unwrap();
     let tpl = d.join("template.txt");
-    let mut t = "om-loop dispatch template v1\nwall-seconds 120\n".to_string();
+    let mut t = "om-loop dispatch template v2\nwall-seconds 120\n".to_string();
     for a in [
         "--endpoint",
         &peer.base(),
@@ -477,11 +477,10 @@ fn the_arms_runner_runs_a_task_set_each_run_in_its_own_copy_with_its_gate() {
         )),
         "{run_txt}"
     );
-    // HARDEN-1 finding H-7: the template is of version 1, written before
-    // the second jail, so every child keeps the jail of 2026-12-23.
+    // HARDEN-1 finding H-7: every child runs in the jail, with the internet.
     assert!(
         run_txt.contains(
-            "shell-confinement: plan-arguments=unconfined os=landlock-jail (--jail-v1-shell: the jail of 2026-12-23) "
+            "shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it) closes="
         ),
         "{run_txt}"
     );
