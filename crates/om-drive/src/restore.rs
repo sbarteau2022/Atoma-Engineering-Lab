@@ -571,12 +571,23 @@ mod tests {
     fn a_folder_another_run_holds_is_refused_and_keeps_its_files() {
         let dir = tmp();
         let mut first = RestoreStore::open(&dir).unwrap();
+        let before = now_ms();
         first.spill(&[1; 32], &[1u8; 64]).unwrap();
+        let at: i64 = first
+            .db
+            .query_row("SELECT written_ms FROM restore_points", [], |r| r.get(0))
+            .unwrap();
+        // 2026-01-01 at the earliest: a real clock, not a constant.
+        assert!(before > 1_767_225_600_000 && at >= before, "{at}");
         let e = RestoreStore::open(&dir).err().unwrap().to_string();
         assert!(e.contains("in use by another run"), "{e}");
         assert_eq!(first.restore(&[1; 32], 64).unwrap(), vec![1u8; 64]);
+        // What a child process started meanwhile holds: a second handle on
+        // the same open file. The folder is free all the same.
+        let childs = first._lock.0.try_clone().unwrap();
         drop(first);
         assert_eq!(RestoreStore::open(&dir).unwrap().stats.cleared, 1);
+        drop(childs);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
