@@ -601,6 +601,7 @@ fn model_report_on(
         working_reserve_bytes: request.working_reserve_bytes,
         weights_bytes: read.as_ref().and_then(|r| r.as_ref().ok().copied()),
         max_running: request.max_running,
+        prefix_reuse: true,
         checkpoint_stride: request.checkpoint_stride,
         // The oracle keeps no state outside the pool.
         states_outside_pool: 0,

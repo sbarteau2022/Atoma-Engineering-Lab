@@ -64,6 +64,7 @@ fn verify(context_tokens: u32, budget: u64, reserve: u64) -> Operator {
         working_reserve_bytes: Some(reserve),
         weights_bytes: None,
         max_running: None,
+        prefix_reuse: true,
         checkpoint_stride: None,
         states_outside_pool: 0,
     }
@@ -393,6 +394,7 @@ fn pages_and_state_are_sized_each_in_its_own_type() {
         max_running: None,
         // One checkpoint at the end of the context, the in-flight pair and
         // two states kept as arrays: five states for each sequence.
+        prefix_reuse: true,
         checkpoint_stride: Some(512),
         states_outside_pool: 2,
     };
@@ -461,6 +463,7 @@ fn the_m1_cannot_hold_the_35b_checkpoint_and_says_so_with_the_numbers() {
         working_reserve_bytes: Some(GIB),
         weights_bytes: Some(QWEN36_WEIGHTS),
         max_running: None,
+        prefix_reuse: true,
         checkpoint_stride: None,
         states_outside_pool: 0,
     };
@@ -554,6 +557,31 @@ fn facts_nobody_validated_are_refused_before_they_are_sized() {
     assert!(
         text.starts_with("model.layers: K/V elements per token are"),
         "{text}"
+    );
+}
+
+/// AIN-10: with prefix reuse off no reuse checkpoint is kept, so none is
+/// counted and no stride is asked for; one that is stated is refused.
+#[test]
+fn a_plan_without_prefix_reuse_counts_no_reuse_checkpoint() {
+    let mut op = verify(32_768, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
+    let with = size_memory(&qwen36(), ORACLE, &op).unwrap();
+    op.prefix_reuse = false;
+    assert_eq!(
+        refused(size_memory(&qwen36(), ORACLE, &op)),
+        "intel.memory: a checkpoint stride does nothing with prefix reuse off \
+         (prefix_reuse=false, checkpoint_stride=256)"
+    );
+    op.checkpoint_stride = None;
+    let m = size_memory(&qwen36(), ORACLE, &op).unwrap();
+    assert_eq!((m.in_flight_snapshots, m.reuse_checkpoints), (2, 0));
+    assert_eq!((m.checkpoint_stride, m.snapshot_bytes_per_stride), (0, 0));
+    assert_eq!(m.snapshot_count, 2 * m.max_running);
+    assert!(!m.prefix_cache && with.prefix_cache);
+    assert_eq!(
+        with.per_sequence_bytes - m.per_sequence_bytes,
+        with.reuse_checkpoints * m.snapshot_bytes
     );
 }
 

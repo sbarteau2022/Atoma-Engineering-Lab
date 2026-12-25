@@ -1177,7 +1177,7 @@ pub fn plan_sourced(
             (_, _, None) => None,
         };
     // `om-intel` counts in pages of its own size, so it is given whole pages of
-    // this one. A stride of the whole context asks for one checkpoint each.
+    // this one.
     let reserved_tokens = context_pages.saturating_mul(page_tokens);
     let intel_stride = |pages: u32| pages.saturating_mul(page_tokens) / om_intel::PAGE_TOKENS;
     let budget = device_budget(working_set_bytes, cfg.device_budget_bytes)?;
@@ -1191,29 +1191,20 @@ pub fn plan_sourced(
             working_reserve_bytes: Some(cfg.working_reserve_bytes),
             weights_bytes: Some(weights_bytes),
             max_running: cfg.max_running,
-            checkpoint_stride: has_recurrent
-                .then_some(intel_stride(reuse_stride.unwrap_or(context_pages))),
+            prefix_reuse: cfg.prefix != PrefixChoice::Off,
+            checkpoint_stride: reuse_stride.map(intel_stride),
             states_outside_pool: cfg.states_outside_pool(),
         },
     )?;
-    // Each sequence's in-flight pair, and under the DAG its reuse checkpoints
-    // as the memory plan counted them.
-    let per_sequence_snapshots = match reuse_stride {
-        Some(_) => {
-            u32::try_from(memory.in_flight_snapshots + memory.reuse_checkpoints).map_err(|_| {
-                OmError::Refused(format!(
-                    "server.mlx: snapshots per sequence are above 32 bits (reuse_checkpoints={})",
-                    memory.reuse_checkpoints
-                ))
-            })?
-        }
-        None => 2,
-    };
-    let per_sequence_snapshots = if has_recurrent {
-        per_sequence_snapshots
-    } else {
-        0
-    };
+    // Each sequence's rows of the snapshot pool, as the memory plan counted
+    // them: its in-flight pair, and under the DAG its reuse checkpoints.
+    let per_sequence_snapshots =
+        u32::try_from(memory.in_flight_snapshots + memory.reuse_checkpoints).map_err(|_| {
+            OmError::Refused(format!(
+                "server.mlx: snapshots per sequence are above 32 bits (reuse_checkpoints={})",
+                memory.reuse_checkpoints
+            ))
+        })?;
     // AI-M0's buffer clause. What one sequence puts in each pool, by the
     // plan's own page and snapshot, and the sequences one buffer of the device
     // then holds.
@@ -1312,6 +1303,8 @@ pub fn plan_sourced(
         persist: false,
         spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
+        // The scheduler refuses a recurrent model with no stride, and reads it
+        // only where the prefix cache is on. Off, the whole context is stated.
         checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     };
     Ok(Planned {
@@ -2760,8 +2753,8 @@ mod tests {
                 overlap,
                 ..MlxConfig::default()
             };
-            // One sequence fits, so the refusal states the bytes it needs.
-            let e = sched_on(&model, &facts, 1 << 30, Some(2_500_000_000), &cfg)
+            // At most one sequence fits, so the refusal states the bytes it needs.
+            let e = sched_on(&model, &facts, 1 << 30, Some(2_450_000_000), &cfg)
                 .unwrap_err()
                 .to_string();
             let tail = e.split_once("per_sequence_bytes=").expect(&e).1;
@@ -2777,6 +2770,48 @@ mod tests {
             per_sequence(served.state_residency, served.overlap),
             pool_only + 3 * STATE
         );
+    }
+
+    /// AIN-10: the memory plan sizes a sequence for the states the server
+    /// holds for it and no others: its rows of the snapshot pool, and those
+    /// outside the pool.
+    #[test]
+    fn the_states_planned_are_the_rows_opened_and_those_outside_the_pool() {
+        const STATE: u64 = 65_863_680;
+        const PAGES: u64 = 2048 * 20_480;
+        for (prefix, stride, rows) in [
+            (PrefixChoice::Off, None, 2),
+            (PrefixChoice::Dag, Some(1), 2 + 32),
+            (PrefixChoice::Dag, Some(5), 2 + 7),
+            (PrefixChoice::Dag, Some(32), 2 + 1),
+        ] {
+            for (overlap, state_residency) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let cfg = MlxConfig {
+                    context_tokens: 2048,
+                    prefix,
+                    checkpoint_stride: stride,
+                    overlap,
+                    state_residency,
+                    ..MlxConfig::default()
+                };
+                let s = sched_on(&hybrid(), &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
+                assert_eq!(s.snapshot_count, rows * s.max_running, "{cfg:?}");
+                // No sequence fits this budget: the refusal states its bytes.
+                let e = sched_on(&hybrid(), &mlx(), 1 << 30, Some((2 << 30) + 1), &cfg)
+                    .unwrap_err()
+                    .to_string();
+                let tail = e.split_once("per_sequence_bytes=").expect(&e).1;
+                let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+                let states = u64::from(rows + cfg.states_outside_pool());
+                assert_eq!(
+                    digits.parse::<u64>().unwrap(),
+                    PAGES + states * STATE,
+                    "{cfg:?}"
+                );
+            }
+        }
     }
 
     /// Packet B1-FACTS. Each fact is reported with where it was read.
@@ -2970,10 +3005,10 @@ mod tests {
     /// tower's (`evidence/crate-audit/om-intel/PREREG-FIX.txt`, AIN-9).
     const BASELINE_READ_8BIT: u64 = 799_885_504;
 
-    /// AIN-1 and AIN-9, how many sequences of 8,192 tokens fit the M1: with
-    /// pages and weights sized as before 12, with the pages in their own type
-    /// 18, with the tower left out 19. That count has no overlapped step, so
-    /// five states a sequence; as served (six) it is 16 and 17.
+    /// AIN-1, AIN-9 and AIN-10, how many sequences of 8,192 tokens fit the M1
+    /// as served, five states a sequence: with pages and weights sized as
+    /// before 12, with the pages in their own type 18, with the tower left
+    /// out 19. Without the overlapped step a sequence has one state fewer.
     #[test]
     fn the_m1_fits_the_sequences_its_page_type_and_read_weights_allow() {
         let fits = |facts: &MlxFacts, weights, overlap| {
@@ -2993,12 +3028,10 @@ mod tests {
         let mut wide = mlx();
         wide.kv_dtype.value = wide.state_dtype.value;
         let whole = BASELINE_WEIGHTS[1];
-        assert_eq!(fits(&wide, whole, false), 12);
-        assert_eq!(fits(&mlx(), whole, false), 18);
-        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, false), 19);
-        assert_eq!(fits(&wide, whole, true), 11);
-        assert_eq!(fits(&mlx(), whole, true), 16);
-        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, true), 17);
+        assert_eq!(fits(&wide, whole, true), 12);
+        assert_eq!(fits(&mlx(), whole, true), 18);
+        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, true), 19);
+        assert_eq!(fits(&mlx(), BASELINE_READ_8BIT, false), 21);
     }
 
     /// AIN-4: the server's own binding refuses a stated element type the bound
@@ -3044,7 +3077,7 @@ mod tests {
     /// 512 pages, 8 snapshots. Neither pool is near the largest buffer.
     #[test]
     fn the_m1_plans_the_baseline_as_before_with_the_budget_rule_named() {
-        for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([18, 16]) {
+        for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([19, 18]) {
             let cfg = MlxConfig::default();
             let p = plan_sourced(&baseline(), &mlx(), weights, Some(&m1_metal()), &cfg).unwrap();
             let before = sched_on(&baseline(), &mlx(), weights, Some(5_726_633_984), &cfg);
@@ -3218,8 +3251,8 @@ mod tests {
                 &cfg,
             )
         };
-        // Room for two sequences of 221,872,128 bytes after weights and reserve.
-        let two = 625_124_032 + (1 << 30) + 2 * 221_872_128;
+        // Room for two sequences of 201,670,656 bytes after weights and reserve.
+        let two = 625_124_032 + (1 << 30) + 2 * 201_670_656;
         let p = plan_with(Some(two)).unwrap();
         assert_eq!((p.sched.max_running, p.budget.bytes), (2, two));
         let budget = &p.lines()[1];

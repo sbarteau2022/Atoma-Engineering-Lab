@@ -57,10 +57,14 @@ pub struct Operator {
     pub weights_bytes: Option<u64>,
     /// `None`: as many sequences as fit.
     pub max_running: Option<u32>,
+    /// Whether a later request may take up what an earlier one computed.
+    /// Without it no reuse checkpoint is kept and none is counted.
+    pub prefix_reuse: bool,
     /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
-    /// Required when the model has a recurrent layer. `None` is not a
-    /// default: [`size_memory`] refuses with "checkpoint stride is absent".
-    /// A model with no recurrent layer does not require a stride.
+    /// Required when the model has a recurrent layer and `prefix_reuse` is
+    /// on. `None` is not a default: [`size_memory`] refuses with "checkpoint
+    /// stride is absent". A model with no recurrent layer does not require a
+    /// stride. Refused with `prefix_reuse` off, where nothing would read it.
     pub checkpoint_stride: Option<u32>,
     /// Recurrent states each running sequence has in memory outside the
     /// snapshot pool from one step to the next, because the executor keeps
@@ -320,13 +324,14 @@ pub struct MemoryPlan {
     pub prefill_chunk: u32,
     pub prefix_cache: bool,
     pub logits_bytes: u64,
-    /// 0 when the model has no recurrent layer.
+    /// 0 when the model has no recurrent layer or prefix reuse is off.
     pub checkpoint_stride: u32,
     /// Reuse checkpoints for one sequence, from the stride and the context.
     pub reuse_checkpoints: u64,
     /// 0, or 2 when the model has recurrent layers (the in-flight pair).
     pub in_flight_snapshots: u64,
-    /// Bytes of one checkpoint slab. 0 when the model has no recurrent layer.
+    /// Bytes of one checkpoint slab. 0 where none is kept: no recurrent layer,
+    /// or prefix reuse off.
     /// Snapshot memory per stride: one slab at each stride boundary.
     pub snapshot_bytes_per_stride: u64,
 }
@@ -450,7 +455,17 @@ pub fn size_memory(
     };
     // Packet SV-2, ONE_MIND.md §8.4.9. After the holes, so a missing budget
     // is still that hole. A recurrent model with no stride refuses by name.
-    let (in_flight, stride, reuse) = if model.has_recurrent() {
+    if let (false, Some(s)) = (op.prefix_reuse, op.checkpoint_stride) {
+        return Err(refuse(format!(
+            "intel.memory: a checkpoint stride does nothing with prefix reuse off \
+             (prefix_reuse=false, checkpoint_stride={s})"
+        )));
+    }
+    let (in_flight, stride, reuse) = if !model.has_recurrent() {
+        (0, 0, 0)
+    } else if !op.prefix_reuse {
+        (IN_FLIGHT_SNAPSHOTS, 0, 0)
+    } else {
         let stride = match op.checkpoint_stride {
             None => return Err(refuse("checkpoint stride is absent".into())),
             Some(0) => return Err(refuse("checkpoint stride is zero".into())),
@@ -461,8 +476,6 @@ pub fn size_memory(
             stride,
             reuse_checkpoints(op.context_tokens, stride, PAGE_TOKENS),
         )
-    } else {
-        (0, 0, 0)
     };
     let snapshots_per_running = in_flight + reuse;
     let outside = u64::from(op.states_outside_pool);
@@ -538,12 +551,12 @@ pub fn size_memory(
         max_in_flight: 1,
         token_budget: TOKEN_BUDGET,
         prefill_chunk: PREFILL_CHUNK,
-        prefix_cache: true,
+        prefix_cache: op.prefix_reuse,
         logits_bytes,
         checkpoint_stride: stride,
         reuse_checkpoints: reuse,
         in_flight_snapshots: in_flight,
-        snapshot_bytes_per_stride: if in_flight == 0 { 0 } else { snapshot_bytes },
+        snapshot_bytes_per_stride: if stride == 0 { 0 } else { snapshot_bytes },
     })
 }
 
