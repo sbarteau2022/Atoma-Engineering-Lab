@@ -1,7 +1,24 @@
 Crate audit, om-intel: the predictions checked (2026-12-25; PREREG.txt was written before any of it was measured).
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
-The arithmetic of A3, A4 and the two calculations: python3 -I scripts/verify/crate4_checks.py.
+The arithmetic: python3 -I scripts/verify/crate4_checks.py.
 Machine: 4-core cloud processor, MLX 0.32.5 on its CPU backend, Qwen3.5-0.8B 8-bit. Not measured: Metal, CUDA.
+
+A1  The hand-typed working reserve is wrong by at least a factor of two: HOLDS (stated at 75%).
+    What the engine holds beside weights and pools is 474,494,135 bytes (453 MiB) with four sequences of 512 tokens and
+    210,759,635 (201 MiB) with one of 8,000 (a1-a2-memory.txt). The limit was 512 MiB; the reserve is 1,024.
+    More than half of it is counted twice: the plan sets three recurrent states of each sequence apart itself. Without
+    them it is 221 and 143 MiB. So the need grows with the sequences served, and one number for every width is too
+    much for a narrow run and may be too little for a wide one.
+    Arithmetic only: 8 GB M1, sequences of 8,192 tokens: 12 planned today, 18 with the K/V pages sized right, 19 with the
+    weights sized right as well, 22 with 453 MiB in place of 1 GiB. The last is not a safe figure: 453 MiB is what four
+    sequences took, not 22.
+
+A2  The memory plan is within 10% of what the process holds: DROPPED (stated at 40%).
+    Sized as it is today the plan is 3.9% above what is held with load (a) and 11.5% above with load (b). That is two
+    faults partly hiding a third. K/V pages are sized twice too large (AIN-1). The weights include 201,185,792 bytes of the
+    vision tower, which this engine never loads (new: AIN-9). With both right the plan is 10.2% and 11.6% BELOW what is
+    held: 166 and 150 MB of ordinary process memory that MLX's own counters do not see. On a Mac that memory
+    does not count against the GPU's working set, but it does count against the 8 GB.
 
 A3  A few passes are enough to know what a width costs: HOLDS (stated at 60%).
     Passes 5 to 12 against passes 13 to 48 (a3-a4-widths.txt). Off by, in the middle one of three rounds: 1.9% at width 1,

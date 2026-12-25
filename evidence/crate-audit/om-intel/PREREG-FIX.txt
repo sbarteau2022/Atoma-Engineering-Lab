@@ -52,6 +52,23 @@ AIN-7  calibration.rs says a changed MLX library under unchanged headers is not 
 AIN-8  The working reserve is a typed 1 GiB. What is done depends on A1 and A2 of PREREG.txt and is added here before it
        is built.
 
+Added 2026-12-25 after A1 and A2, before AIN-8 or AIN-9 was built:
+
+AIN-8  Three points (the trial load 1,64,8 and the two of A1) fit this line exactly, as three points and three terms must:
+       need beside pools and counted states = 38.7 MB + 43.5 MB for each sequence + 8,434 bytes for each token held by
+       all sequences together (MB = 10^6). At 18 sequences of 8,192 tokens it says 2.1 GB, twice the 1 GiB set aside, so a
+       wide run the plan allows could run out. A line through three points is no evidence. Two loads it has not seen:
+         8 sequences of 512 tokens, 2 new: 421 MB predicted. 2 sequences of 1,024, 2 new: 143 MB predicted.
+       Holds if both are within 10%. Then the reserve is planned as a fixed part and a part for each sequence, and a
+       stated reserve is refused where it is below what the line asks. If it is dropped, the fixed number stays the
+       operator's statement, and the text says what was measured. Whatever comes out holds for the CPU backend only.
+
+AIN-9  The plan's weights are every tensor in the files, also the towers the executor leaves unread (201,185,792 of
+       1,001,071,296 bytes for Qwen3.5-0.8B).
+       Fix: count the tensors the executor reads, by the same prefixes the start already names as ignored.
+       Must show: 799,885,504 for that checkpoint, within 4,096 bytes of what the engine holds after opening
+       (799,886,088); a checkpoint without towers is unchanged; 19 sequences where AIN-1 alone gives 18.
+
 Kept on purpose, with the reason:
 - The kernel half of the calibration store (records per operation, `in_motion`). It is SV-8, asked for by the owner:
   choose kernels by measured cost. It waits for two kernels that may both serve one operation. If none exists by

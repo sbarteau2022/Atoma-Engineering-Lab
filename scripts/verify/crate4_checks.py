@@ -1,4 +1,4 @@
-"""The arithmetic behind evidence/crate-audit/om-intel/RESULTS.txt: A3, A4 and the two calculations of PREREG.txt.
+"""The arithmetic behind evidence/crate-audit/om-intel/RESULTS.txt: A1 to A4 and the calculations of PREREG.txt.
 
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
 Run from the repository root: python3 -I scripts/verify/crate4_checks.py
@@ -10,6 +10,36 @@ from math import comb
 
 HERE = "evidence/crate-audit/om-intel/"
 WIDTHS = [1, 2, 3, 4, 6, 8]
+
+
+MIB = 1 << 20
+
+
+def memory():
+    text = open(HERE + "a1-a2-memory.txt").read()
+    language, whole = 799_885_504, 1_001_071_296  # tensor bytes of the checkpoint: without and with its vision tower
+    needs = []
+    for line in re.findall(r"^PLAN (\{.*\})$", text, re.M):
+        run = json.loads(line)
+        opened, end = ({k: int(v) for k, v in re.findall(r"(\w+): (\d+)", run[at])} for at in ("opened", "end"))
+        pages, snapshots = run["pages"] * run["page_bytes"], run["snapshots"] * run["snapshot_bytes"]
+        weights = opened["active_bytes"] - pages - snapshots
+        assert abs(weights - language) < 4096, weights
+        need = end["peak_active_bytes"] + end["cache_bytes"] - opened["active_bytes"]
+        streams = int(run["load"].split(",")[0])
+        beside = need - 3 * streams * run["snapshot_bytes"]  # the plan counts them itself (states_outside_pool)
+        needs.append(need)
+        held = run["rss_high"] - run["rss_before"]
+        today = whole + 2 * pages + snapshots + need  # what is planned today: the vision tower, and K/V as float32
+        true = weights + pages + snapshots + need
+        print(f"A1 load {run['load']}: need {need} bytes ({need / MIB:.0f} MiB), {beside / MIB:.0f} MiB of it not counted elsewhere")
+        print(f"A2 load {run['load']}: held {held}; plan as sized today {today / held - 1:+.1%}, with true sizes {true / held - 1:+.1%}")
+    assert len(needs) == 2
+    for name, weights, page, reserve in (
+        ("today", whole, 2, 1 << 30), ("pages right", whole, 1, 1 << 30), ("and weights right", language, 1, 1 << 30),
+        ("and the measured need", language, 1, max(needs))):
+        each = 128 * 786_432 * page + 5 * 20_201_472
+        print(f"M1 working set, sequences of 8192 tokens, {name}: {(5_726_633_984 - weights - reserve) // each}")
 
 
 def widths():
@@ -61,6 +91,7 @@ def sample():
         print(f"sample {name}: {bad} of {total} positions fail; 95% sure to meet one takes {need}")
 
 
+memory()
 widths()
 rows()
 sample()
