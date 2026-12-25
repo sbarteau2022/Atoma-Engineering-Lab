@@ -26,19 +26,24 @@ fn copy_with(checkpoint: &Path, scratch: &Path, config: &str) -> Any<PathBuf> {
     Ok(scratch.to_path_buf())
 }
 
-/// The steps of `om_server::mlx::attach_checkpoint` that decide whether a checkpoint is the proven one.
-fn attach(dir: &Path, digest: Option<[u8; 32]>) -> Result<(String, String, [u8; 32]), String> {
+/// What the steps of `om_server::mlx::attach_checkpoint` that decide whether a checkpoint is the
+/// proven one read once: the digest of the weights and the vocabulary.
+type Known = ([u8; 32], om_ir::text::Vocabulary);
+
+fn attach(dir: &Path, read: Option<&Known>) -> Result<(String, String, Known), String> {
     let e = |e: om_ir::OmError| format!("{e}");
     let c = om_discover::discover(dir).map_err(e)?;
-    let digest = match digest {
-        Some(d) => d,
-        None => c.weights_digest().map_err(e)?,
+    let read = match read {
+        Some(read) => read.clone(),
+        None => {
+            let vocabulary = om_discover::vocabulary(dir).map_err(e)?;
+            (c.weights_digest().map_err(e)?, vocabulary)
+        }
     };
-    let row = om_server::mlx::proven(&digest).map_err(e)?;
-    let w = om_discover::discover_weights(dir).map_err(e)?;
-    let t = om_discover::discover_towers(dir, &w.prefix).map_err(e)?;
-    om_server::mlx::read_facts(&t, row).map_err(e)?;
-    Ok((row.row.to_string(), format!("{:?} {w:?}", c.description), digest))
+    let row = om_server::mlx::proven(&c, &read.0, &read.1).map_err(e)?;
+    let w = c.weights().map_err(e)?;
+    c.towers(&w.prefix).map_err(e)?;
+    Ok((row.row.to_string(), format!("{:?} {w:?}", c.description), read))
 }
 
 fn edits(v: &Value) -> Vec<Value> {
@@ -61,7 +66,7 @@ fn edits(v: &Value) -> Vec<Value> {
 fn run_edits(checkpoint: &Path, scratch: &Path) -> Any<()> {
     let text = fs::read_to_string(checkpoint.join("config.json"))?;
     let root: Value = serde_json::from_str(&text)?;
-    let (row, own, digest) = attach(&copy_with(checkpoint, scratch, &text)?, None)?;
+    let (row, own, read) = attach(&copy_with(checkpoint, scratch, &text)?, None)?;
     println!("unedited: {row}");
     let mut paths = vec![];
     for (k, v) in root["text_config"].as_object().unwrap() {
@@ -76,10 +81,10 @@ fn run_edits(checkpoint: &Path, scratch: &Path) -> Any<()> {
             let mut edited = root.clone();
             *edited.pointer_mut(&at).unwrap() = new.clone();
             let dir = copy_with(checkpoint, scratch, &edited.to_string())?;
-            let out = match attach(&dir, Some(digest)) {
+            let out = match attach(&dir, Some(&read)) {
                 Ok((row, said, _)) if said == own => format!("{row}, same description"),
                 Ok((row, _, _)) => format!("{row}, OTHER DESCRIPTION"),
-                Err(e) => format!("refused: {}", e.chars().take(110).collect::<String>()),
+                Err(e) => format!("refused: {}", e.chars().take(150).collect::<String>()),
             };
             println!("{at} = {}: {out}", new.to_string().chars().take(60).collect::<String>());
         }
@@ -95,9 +100,15 @@ fn run_swap(checkpoint: &Path, scratch: &Path) -> Any<()> {
     let mut other: Value = serde_json::from_str(&text)?;
     other["text_config"]["rms_norm_eps"] = 0.5.into();
     fs::write(dir.join("config.json"), other.to_string())?;
-    let w = om_discover::discover_weights(&dir)?;
     println!("description: {:?}", first.description.numerics.norm_eps);
-    println!("weights descriptor, read after the swap: {w:?}");
+    println!("weights descriptor, asked for after the swap: {:?}", first.weights()?.norm_eps);
+    for file in &first.files {
+        let name = file.path.file_name().unwrap().to_string_lossy();
+        match file.check_unchanged() {
+            Ok(()) => println!("{name}: unchanged"),
+            Err(e) => println!("{e}"),
+        }
+    }
     Ok(())
 }
 

@@ -506,10 +506,9 @@ fn model_report_on(
     }
 
     let _ = writeln!(out, "\ntokenizer, as discovery read it from the checkpoint");
-    match om_discover::vocabulary(&request.dir).and_then(|v| {
-        let plan = om_intel::tokenizer_plan(&v)?;
-        Ok((v, plan))
-    }) {
+    let vocabulary = om_discover::vocabulary(&request.dir);
+    let read = vocabulary.as_ref().map_err(Clone::clone);
+    match read.and_then(|v| Ok((v, om_intel::tokenizer_plan(v)?))) {
         Ok((v, plan)) => {
             let _ = writeln!(out, "  class ({}): {}", RuleId::X1, plan.class);
             let _ = writeln!(
@@ -540,7 +539,7 @@ fn model_report_on(
     }
 
     let _ = writeln!(out, "\nweights descriptor, for the engine's loader");
-    let weights = om_discover::discover_weights(&request.dir);
+    let weights = checkpoint.weights();
     match &weights {
         Err(_) if checkpoint.shards.is_empty() => {
             let _ = writeln!(out, "  none: there is no weight file to describe");
@@ -586,7 +585,7 @@ fn model_report_on(
         Purpose::Serve if checkpoint.shards.is_empty() => None,
         Purpose::Serve => Some(
             weights
-                .and_then(|w| om_discover::discover_towers(&request.dir, &w.prefix))
+                .and_then(|w| checkpoint.towers(&w.prefix))
                 .map(|towers| checkpoint.read_bytes(&towers.prefixes)),
         ),
     };
@@ -645,7 +644,7 @@ fn model_report_on(
                     Some(d) => d,
                     None => checkpoint.weights_digest()?,
                 };
-                let read = mlx::checkpoint_facts(&checkpoint, &digest)?;
+                let read = mlx::checkpoint_facts(&checkpoint, &digest, &vocabulary?)?;
                 Ok((read.proof, read.facts, read.weights_bytes))
             };
             write_served(&mut out, &machine, arch, &facts, attach, &cfg);
@@ -1385,23 +1384,8 @@ mod tests {
     /// report names the network set and the receipts its arch id has.
     #[test]
     fn the_report_names_the_network_set_and_its_receipts_under_the_arch_key() {
-        let machine = Substrate {
-            os: om_engine_ir::substrate::Os::Macos,
-            arch: om_engine_ir::substrate::Arch::Arm64,
-            logical_cores: 8,
-            perf_cores: Some(4),
-            memory_bytes: 8_589_934_592,
-            page_bytes: 16_384,
-            backends: om_engine_ir::substrate::Backends::of(&[Backend::Reference, Backend::Mlx]),
-            cpu_name: Some("Apple M1".into()),
-        };
-        let metal = AcceleratorAnswer::Device(Accelerator {
-            kind: om_engine_ir::substrate::AcceleratorKind::Metal,
-            unified_memory: true,
-            working_set_bytes: Some(5_726_633_984),
-            max_buffer_bytes: Some(4_294_967_296),
-            name: Some("Apple M1".into()),
-        });
+        let (machine, metal) = m1_mlx();
+        let metal = AcceleratorAnswer::Device(metal);
         let text = report(&machine, &metal);
         assert!(
             text.contains("  mlx-network  class=throughput backend=mlx: no fixed set"),
@@ -1522,6 +1506,45 @@ mod tests {
         ))
     }
 
+    /// DIS-1 on the 8-bit checkpoint itself: the M1's report gives the row's
+    /// plan for its own configuration and refuses an edited one.
+    #[test]
+    fn a_serving_report_plans_for_the_rows_configuration_only() {
+        let Some(from) = std::env::var_os("OM_MLX_MODEL_8BIT").map(PathBuf::from) else {
+            println!("not run: OM_MLX_MODEL_8BIT is unset");
+            return;
+        };
+        let (machine, metal) = m1_mlx();
+        let dir = ConfigOnly::new("proven");
+        for name in [
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json",
+        ] {
+            std::os::unix::fs::symlink(from.join(name), dir.0.join(name)).unwrap();
+        }
+        let own = std::fs::read_to_string(from.join("config.json")).unwrap();
+        let edited = own.replace("\"rms_norm_eps\": 1e-06", "\"rms_norm_eps\": 2e-06");
+        let serve = ModelRequest {
+            purpose: Some(Purpose::Serve),
+            context_tokens: Some(2048),
+            ..dir.request()
+        };
+        for (config, said) in [
+            (own, "  page_tokens=64 [PR-MLX-3 row R-030"),
+            (
+                edited,
+                "but not its configuration, or a weight file's name or size",
+            ),
+        ] {
+            std::fs::write(dir.0.join("config.json"), config).unwrap();
+            let device = AcceleratorAnswer::Device(metal.clone());
+            let arch = metal_arch("applegpu_g13g");
+            let text = model_report_on(&machine, &device, &arch, &serve).unwrap();
+            assert!(text.contains(said), "{text}");
+        }
+    }
+
     #[test]
     fn a_model_report_states_what_was_read_and_assumes_nothing_that_was_not_stated() {
         let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
@@ -1634,7 +1657,7 @@ mod tests {
         );
         // What the attach and the served plan of `intel` are both given.
         let checkpoint = om_discover::discover(&dir.0).unwrap();
-        let read = mlx::read_checkpoint(&checkpoint, &mlx::PROVEN[0]).unwrap();
+        let read = mlx::read_unproven(&checkpoint);
         assert_eq!(read.weights_bytes, 96);
         // The widths `--math fixed` is sized from come with them.
         assert!(read.weights.gated_delta.is_some());
@@ -2041,7 +2064,7 @@ mod tests {
         std::fs::remove_file(dir.0.join("config.json")).unwrap();
         let err = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap_err();
         let text = err.to_string();
-        assert!(text.starts_with("discover.checkpoint: cannot read a file of the checkpoint"));
+        assert!(text.starts_with("discover.config.json: cannot be read (path="));
         assert!(text.contains("config.json"), "{text}");
     }
 }

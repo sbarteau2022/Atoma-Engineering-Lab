@@ -25,7 +25,7 @@ use om_engine_sys::engine::{
     AttnRead, Engine, PoolConfig, Sample, SeqPlan, StepPlan, PAGED_DECODE_BUILT,
 };
 use std::path::PathBuf;
-use support::{real, served_read, settings, Real};
+use support::{attached, real, served_read, settings, Real};
 
 const POOL: PoolConfig = PoolConfig {
     page_tokens: 16,
@@ -337,6 +337,52 @@ fn a_tensor_under_the_text_prefix_that_the_forward_does_not_read_is_refused() {
     assert!(
         text.contains("does not read") && text.contains("not_a_part_of_the_forward"),
         "{text}"
+    );
+}
+
+/// DIS-3. A file written again between the reading and the engine's own
+/// reading is refused by name, once the engine has opened the files. The
+/// folder is a copy whose weights are links, so the real one is not touched.
+#[test]
+fn a_file_changed_after_the_reading_is_refused_once_the_engine_opened_it() {
+    let variable = "OM_MLX_MODEL_8BIT";
+    let Some(from) = std::env::var_os(variable) else {
+        println!("not run ({variable} unset)");
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("om-core-changed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let path = entry.path().canonicalize().unwrap();
+        let to = dir.join(entry.file_name());
+        if entry.file_name() == "config.json" {
+            std::fs::copy(&path, to).unwrap();
+        } else {
+            std::os::unix::fs::symlink(&path, to).unwrap();
+        }
+    }
+    let real = attached(variable, &dir);
+    let open = || {
+        mlx_engine(
+            &real.identity,
+            real.checkpoint(),
+            &settings(AttnRead::GatherSdpa),
+            POOL,
+        )
+    };
+    drop(open().unwrap());
+    // The same bytes in another file: nothing but the file's place tells.
+    let config = dir.join("config.json");
+    std::fs::copy(&config, dir.join("new")).unwrap();
+    std::fs::rename(dir.join("new"), &config).unwrap();
+    let e = refusal(open());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        e.starts_with("engine.files: a file of the checkpoint changed after it was read (read=")
+            && e.contains("config.json"),
+        "{e}"
     );
 }
 

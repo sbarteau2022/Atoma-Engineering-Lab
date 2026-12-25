@@ -14,7 +14,7 @@
 //! `Math::Fixed` they are exact integer rows and `emit_logits` is refused.
 
 use super::{hex, stop, Runner, FED, PAGE_TOKENS};
-use om_discover::{discover, discover_weights};
+use om_discover::discover;
 use om_engine_sys::engine::{AttnRead, Engine, Math, MlxSettings, MoePath, PoolConfig, TestArm};
 use sandbox_mlx_executor_parity_files::read_cases;
 use std::fmt::Write as _;
@@ -55,7 +55,7 @@ pub(crate) fn main(args: &[String]) -> ! {
     }
     let ignored: Vec<String> = args[5..].to_vec();
     let ck = discover(&dir).unwrap_or_else(|e| stop(&e.to_string()));
-    let weights = discover_weights(&dir).unwrap_or_else(|e| stop(&e.to_string()));
+    let weights = ck.weights().unwrap_or_else(|e| stop(&e.to_string()));
     let digest = ck.weights_digest().unwrap_or_else(|e| stop(&e.to_string()));
     if hex(&digest) != args[1] {
         stop(&format!(

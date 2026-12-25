@@ -1026,9 +1026,8 @@ fn read_dtype(c: &Cfg) -> Result<Option<Dtype>, OmError> {
     }
 }
 
-pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
-    let root = parse(json)?;
-    let c = Cfg::of(&root)?;
+pub(crate) fn describe(root: &Value) -> Result<Described, OmError> {
+    let c = Cfg::of(root)?;
     reject_unrepresentable(&c)?;
 
     // The text configuration's model type first (gemma4_text), then the root's.
@@ -1155,10 +1154,10 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
 /// Read a checkpoint configuration (`config.json` text) into the typed
 /// description.
 pub fn from_config_json(json: &str) -> Result<ModelDescription, OmError> {
-    describe(json).map(|d| d.description)
+    describe(&parse("config", json)?).map(|d| d.description)
 }
 
 /// What discovery knows about the family a configuration names.
 pub fn family_of(json: &str) -> Result<FamilyNote, OmError> {
-    describe(json).map(|d| d.family)
+    describe(&parse("config", json)?).map(|d| d.family)
 }

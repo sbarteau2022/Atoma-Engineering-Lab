@@ -38,6 +38,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::cfg::{as_array, as_bool, as_object, as_str, as_u32, parse, refuse, show, Obj};
+use crate::checkpoint::{read_text, TOKENIZER, TOKENIZER_CONFIG};
 
 /// The name of the digest scheme a [`Vocabulary`] from this reader carries.
 pub const VOCAB_DIGEST_SCHEME: &str = "om-vocab-digest-v1";
@@ -496,7 +497,7 @@ pub fn vocab_digest(p: &VocabularyParts) -> [u8; 32] {
 /// Builds the vocabulary from the text of `tokenizer.json` and
 /// `tokenizer_config.json`.
 pub fn vocabulary_from_json(tokenizer: &str, config: &str) -> Result<Vocabulary, OmError> {
-    let tok = parse(tokenizer)?;
+    let tok = parse(TOKENIZER.name, tokenizer)?;
     let root = as_object("tokenizer", &tok)?;
     only_keys(
         root,
@@ -522,7 +523,7 @@ pub fn vocabulary_from_json(tokenizer: &str, config: &str) -> Result<Vocabulary,
     let (pieces, merges) = read_model(key(root, "tokenizer.model", "model")?)?;
     let added = read_added(key(root, "tokenizer.added_tokens", "added_tokens")?)?;
 
-    let cfg_value = parse(config)?;
+    let cfg_value = parse(TOKENIZER_CONFIG.name, config)?;
     let cfg = as_object("tokenizer_config", &cfg_value)?;
     // The config repeats the split rule; a file pair that disagrees is refused.
     if let Some(v) = cfg.get("pretokenize_regex") {
@@ -570,17 +571,10 @@ pub fn vocabulary_from_json(tokenizer: &str, config: &str) -> Result<Vocabulary,
 
 /// Reads the tokenizer files of the checkpoint in `dir`.
 pub fn vocabulary(dir: &Path) -> Result<Vocabulary, OmError> {
-    let read = |name: &str| {
-        let path = dir.join(name);
-        std::fs::read_to_string(&path).map_err(|e| {
-            refuse(
-                name,
-                "cannot be read",
-                format!("path={}, error={e}", path.display()),
-            )
-        })
-    };
-    vocabulary_from_json(&read("tokenizer.json")?, &read("tokenizer_config.json")?)
+    vocabulary_from_json(
+        &read_text(dir, &TOKENIZER)?.0,
+        &read_text(dir, &TOKENIZER_CONFIG)?.0,
+    )
 }
 
 #[cfg(test)]

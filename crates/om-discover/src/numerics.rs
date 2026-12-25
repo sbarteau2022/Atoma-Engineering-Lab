@@ -33,8 +33,8 @@ use crate::family::{
 use crate::safetensors::Tensor;
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::{
-    Convention, Dtype, ExpertGeometry, LogitSoftcap, ModelDescription, ModelNumerics, RopeScaling,
-    WeightFormat,
+    Convention, Dtype, ExpertGeometry, F32Bits, LogitSoftcap, ModelDescription, ModelNumerics,
+    Origin, RopeScaling, Supplied, WeightFormat,
 };
 use om_ir::OmError;
 use serde_json::Value;
@@ -82,7 +82,7 @@ pub(crate) struct ConfigNumerics {
 /// The mode of a quantization block or of one module's entry. Absent is the
 /// format's default (returned as `true`: it was defaulted); any value but
 /// `affine` is refused, naming the field.
-pub(crate) fn quant_mode(field: &str, obj: &Obj) -> Result<bool, OmError> {
+fn quant_mode(field: &str, obj: &Obj) -> Result<bool, OmError> {
     match present(obj, "mode") {
         None => Ok(true),
         Some(v) => match crate::cfg::as_str(&format!("{field}.mode"), v)? {
@@ -291,6 +291,21 @@ fn experts(
     Ok(Fact::Known(ExpertGeometry { count, top_k }))
 }
 
+/// The normalisation epsilon, for the description and the weights descriptor:
+/// the configuration's, else the family's; `None` for a family with no rule.
+pub(crate) fn norm_eps(
+    c: &Cfg,
+    family: Option<&NumericFamily>,
+) -> Result<Option<Supplied<F32Bits>>, OmError> {
+    let key = family.map_or("rms_norm_eps", |f| f.norm_eps_key);
+    if let Some(x) = c.f64_opt(key)? {
+        return f32_bits(key, x).map(|x| Some(Supplied::stated(x)));
+    }
+    family
+        .map(|f| f32_bits(key, f.norm_eps_default).map(Supplied::reference_default))
+        .transpose()
+}
+
 /// What the configuration (and, for an absent key, the family's named rule)
 /// states.
 pub(crate) fn from_config(
@@ -303,17 +318,11 @@ pub(crate) fn from_config(
     let family = numeric_family(text_type, root_type);
     let mut conventions = Vec::new();
 
-    let eps_key = family.map_or("rms_norm_eps", |f| f.norm_eps_key);
-    let norm_eps = match c.f64_opt(eps_key)? {
-        Some(x) => Fact::Known(f32_bits(eps_key, x)?),
-        None => match family {
-            Some(f) => {
-                conventions.push(Convention::NormEpsFamilyDefault);
-                Fact::Known(f32_bits(eps_key, f.norm_eps_default)?)
-            }
-            None => Fact::Unknown,
-        },
-    };
+    let norm_eps = norm_eps(c, family)?;
+    if norm_eps.is_some_and(|e| e.origin == Origin::ReferenceDefault) {
+        conventions.push(Convention::NormEpsFamilyDefault);
+    }
+    let norm_eps = norm_eps.map_or(Fact::Unknown, |e| Fact::Known(e.value));
     let logit_softcap = softcap(c, family, &mut conventions)?;
     let tied_embeddings = match c.bool_opt("tie_word_embeddings")? {
         Some(t) => Fact::Known(t),

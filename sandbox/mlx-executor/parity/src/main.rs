@@ -25,7 +25,7 @@
 //! PR-IEX-1's arms A8 and A4 are `parity fed ...`, in `fed.rs`.
 //! PR-SPEC-S1's runner is `parity verify-time ...`, in `verify_time.rs`.
 
-use om_discover::{discover, discover_weights};
+use om_discover::discover;
 use om_engine_sys::engine::{
     AttnRead, Engine, MlxSettings, MoePath, PageId, PoolConfig, Sample, SeqPlan, SnapshotId,
     StepPlan,
@@ -488,7 +488,7 @@ fn main() {
     let ignored: Vec<String> = args[if profile { 9 } else { 8 }..].to_vec();
 
     let ck = discover(&dir).unwrap_or_else(|e| stop(&e.to_string()));
-    let weights = discover_weights(&dir).unwrap_or_else(|e| stop(&e.to_string()));
+    let weights = ck.weights().unwrap_or_else(|e| stop(&e.to_string()));
     let digest = ck.weights_digest().unwrap_or_else(|e| stop(&e.to_string()));
     if &hex(&digest) != want_digest {
         stop(&format!(

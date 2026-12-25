@@ -39,6 +39,6 @@ pub use template::{
     template, template_digest, template_for_digest, template_from_source,
     QWEN35_CHAT_TEMPLATE_SHA256,
 };
-pub use towers::{discover_towers, towers_from_config, Towers, TOWER_KEYS};
+pub use towers::{towers_from_config, Towers, TOWER_KEYS};
 pub use vocabulary::{vocab_digest, vocabulary, vocabulary_from_json, VOCAB_DIGEST_SCHEME};
-pub use weights::{discover_weights, weights_from_config, TensorShape};
+pub use weights::{weights_from_config, TensorShape};
