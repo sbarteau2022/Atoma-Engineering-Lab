@@ -15,6 +15,7 @@ mod common;
 mod context;
 
 mod acp_edge;
+mod aggregate;
 mod app_edge;
 mod app_page;
 mod call_check;
@@ -54,6 +55,7 @@ mod report;
 mod run_folder;
 mod seal_e2e;
 mod shell_jail;
+mod slice_plan;
 mod steps;
 mod streamed;
 mod symbol_pins_options;

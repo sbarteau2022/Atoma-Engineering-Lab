@@ -434,7 +434,7 @@ fn gdir(out: &Path) -> PathBuf {
     out.join(DIR)
 }
 
-fn read_bodies(out: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn read_bodies(out: &Path) -> Result<Vec<String>, String> {
     let g = gdir(out);
     let text = fs::read(g.join("govern.record")).map_err(|e| {
         format!(
@@ -1530,6 +1530,11 @@ pub struct Verified {
     pub points: Vec<Point>,
     pub reviews: Vec<(String, bool)>,
     pub integrated: bool,
+    /// The claimed predictions' ids, in the block's order (packet DEC-1:
+    /// the report's decision log).
+    pub claimed: Vec<String>,
+    /// Each recorded review whole, held to the rules again, in order.
+    pub reviewed: Vec<Review>,
 }
 
 /// Proves a governed dispatch again (module docs). With `root`, the block is
@@ -1558,6 +1563,13 @@ pub fn verify_governed(out: &Path, root: Option<&Path>) -> Result<Verified, Stri
         points: Vec::new(),
         reviews: Vec::new(),
         integrated: false,
+        claimed: claim
+            .governed
+            .predictions
+            .iter()
+            .map(|p| p.id.clone())
+            .collect(),
+        reviewed: Vec::new(),
     };
     if bodies.len() == 1 {
         return Ok(v);
@@ -1574,7 +1586,8 @@ pub fn verify_governed(out: &Path, root: Option<&Path>) -> Result<Verified, Stri
                 let r = stored_review(out, &bodies[i])
                     .map_err(|e| format!("entry {}: {e}", i + 1))?;
                 work.judge(&r).map_err(|e| format!("entry {}: {e}", i + 1))?;
-                v.reviews.push((r.reviewer, r.accept));
+                v.reviews.push((r.reviewer.clone(), r.accept));
+                v.reviewed.push(r);
             }
             "integrating" => {
                 let n: usize = one(&bodies[i], "review")?
@@ -1696,7 +1709,7 @@ fn finish(r: Result<String, String>, what: &str) -> ExitCode {
         }
         Err(why) => {
             eprintln!("om-loop govern {what}: {why}");
-            ExitCode::from(1)
+            ExitCode::from(crate::aggregate::exit_code(&why))
         }
     }
 }
@@ -1723,10 +1736,19 @@ pub fn govern_command(args: &[String]) -> ExitCode {
             "check",
         ),
         ["show", out] => finish(show(Path::new(out)), "show"),
-        ["review", out, file] => finish(review(Path::new(out), Path::new(file)), "review"),
-        ["integrate", out, "--into", dir] => {
-            finish(integrate(Path::new(out), Path::new(dir)), "integrate")
-        }
+        // Packet DEC-1: a review or an integration adds to the governed
+        // record after the dispatch closed, so its report is compiled again,
+        // into a folder of its own (crate::aggregate::after_govern).
+        ["review", out, file] => finish(
+            review(Path::new(out), Path::new(file))
+                .and_then(|t| crate::aggregate::after_govern(Path::new(out), t)),
+            "review",
+        ),
+        ["integrate", out, "--into", dir] => finish(
+            integrate(Path::new(out), Path::new(dir))
+                .and_then(|t| crate::aggregate::after_govern(Path::new(out), t)),
+            "integrate",
+        ),
         ["verify", out] | ["verify", out, "--root", _] => {
             let root = a.get(3).map(Path::new);
             finish(

@@ -552,7 +552,10 @@
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
 //! workspace's manifest and check a decomposition, a submission and a
-//! merge (`om_harness_model::slice_command`). `om-loop code digest | seams`
+//! merge (`om_harness_model::slice_command`); `om-loop slice plan` cuts a
+//! workspace or an area of it into allocations of at most N lines each for
+//! the orchestrator (`om_harness_model::slice_plan`, packet PLAN-L).
+//! `om-loop code digest | seams`
 //! builds a workspace's code graph and lists a symbol's seams
 //! (`om_harness_model::code_command`).
 //!
@@ -3579,12 +3582,18 @@ fn run(args: Args) -> Result<(), String> {
 }
 
 /// [`run`], through the editor edge when one is given (packet ACP-1).
+///
+/// Packet AGG-1: once the run has returned, its report is compiled
+/// ([`om_harness_model::aggregate::at_close`]); a dispatch's slice is
+/// compiled with its dispatch instead.
 fn run_edge(args: Args, edge: Option<&mut acp::Edge>) -> Result<(), String> {
+    let (out, slice) = (args.out.clone(), args.slice.is_some());
     let mut end = None;
-    match (run_in(args, &mut end, edge), end) {
+    let result = match (run_in(args, &mut end, edge), end) {
         (Err(why), Some(end)) => Err(end.after_error(why)),
         (result, _) => result,
-    }
+    };
+    om_harness_model::aggregate::at_close(&out, slice, result)
 }
 
 /// The library of `--library`, held to its rules. Nothing is sent.
@@ -4934,7 +4943,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("om-loop: {why}");
-            ExitCode::from(1)
+            ExitCode::from(om_harness_model::aggregate::exit_code(&why))
         }
     }
 }
