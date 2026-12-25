@@ -5,7 +5,7 @@ The answers are handed over by a `gh` of the test's own, first on the PATH, that
 question and fails, as gh does, where there is none. RUN is GitHub's answer for run 51660582524 of this repository
 (2026-12-24), cut to the fields the script reads.
 
-Provenance: written in this repository (2026-12-24). Consumer: the gate job of .github/workflows/gate.yml.
+Provenance: written in this repository (2026-12-24). Consumer: the scripts job of .github/workflows/gate.yml.
 Usage: python3 -I -B scripts/ci/tests/test_tested.py
 """
 import json, os, pathlib, re, subprocess, sys, tempfile, unittest

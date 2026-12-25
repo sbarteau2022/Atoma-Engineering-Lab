@@ -1,0 +1,7 @@
+# What the reproduction kit's verdict readers import (R-022, R-030, R-034: scripts/verify/pr_mlx2.py, pr_mlx3_judge.py).
+# Provenance: written in this repository (2026-12-25). Consumer: the kit's step in .github/workflows/gate.yml.
+# PyPI's own digests, read 2026-12-25: x86-64 Linux, CPython 3.12, 3.13 and 3.14 (the runner's is 3.14).
+numpy==2.5.3 \
+    --hash=sha256:b7e18c623bb5c95acb3b3328861272816ba199fb531921c5d6d0b675f1fde9e3 \
+    --hash=sha256:a5fa86b80fd24bcd1aff83ad23be44ea323de3f787be8f8b15d4a65621e25321 \
+    --hash=sha256:b0521d0f4aebb6e06189451025fa17a913287b13c03d5fe05c017333b654ea5b

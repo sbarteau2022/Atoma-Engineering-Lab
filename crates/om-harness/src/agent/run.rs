@@ -277,7 +277,7 @@ use super::ports::{
     VerifyAnswer,
 };
 use super::shown;
-use super::sitrep::{self, SitrepFacts};
+use super::sitrep::{self, Shown, SitrepFacts};
 use super::workspace::{self, WorkspaceFault, WorkspacePort};
 pub use crate::digest::argv_digest;
 use crate::digest::sha256;
@@ -467,6 +467,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     idle: u32,
     /// Prompt plus completion tokens of the last reply.
     last_context: Option<u64>,
+    /// Packet GOV-ACT: the tokens in context when the last reset dropped
+    /// them, 0 before the first.
+    reset_at: u64,
     elapsed: u64,
     cancelled: bool,
     out_of_time: bool,
@@ -1060,6 +1063,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         tool_calls: 0,
         idle: 0,
         last_context: None,
+        reset_at: 0,
         elapsed: 0,
         cancelled: false,
         out_of_time: false,
@@ -1351,7 +1355,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 _ => false,
             };
             if let Some(policy) = &plan.parts().policy.reset {
-                if self.reset_allowed() && plan.parts().policy.acting.is_none() {
+                if self.reset_allowed(context, needed > allowed)
+                    && plan.parts().policy.acting.is_none()
+                {
                     // Packet GOV, decision point "reset or continue": the
                     // next request as it stands, or a reset's report at its
                     // token budget beside the same output allowance.
@@ -1379,7 +1385,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 Some(policy)
                     if needed
                         > window * u64::from(chosen.unwrap_or(policy.trigger_permille)) / 1000
-                        && self.reset_allowed() =>
+                        && self.reset_allowed(context, needed > allowed) =>
                 {
                     match self.reset(policy)? {
                         Ok(number) => Some(number),
@@ -1587,8 +1593,19 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
 
     /// True when a reset may be made now (packet CTX-1b): no readback is
     /// due, and a turn after the last matched readback has completed.
-    fn reset_allowed(&self) -> bool {
-        self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
+    ///
+    /// Under a lean reset ([`RunPolicy::lean_reset`], packet GOV-ACT) the
+    /// context must also hold twice what the last reset dropped, or be too
+    /// large for the next request (`stopping`). A trigger below what a task
+    /// needs in view at once would otherwise loop for ever: read, reset, read
+    /// again. The bar never comes down, so what fits the window is in view
+    /// together after at most the binary logarithm of its size over the
+    /// trigger resets.
+    fn reset_allowed(&self, context: u64, stopping: bool) -> bool {
+        let grown = !self.plan.parts().policy.lean_reset
+            || stopping
+            || context >= self.reset_at.saturating_mul(2);
+        grown && self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
     }
 
     /// One reset (packet CTX-1b, R22 card section 13): the facts of the
@@ -1636,7 +1653,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             )?),
         };
         let section = handing.as_ref().map(|h| h.section.clone());
-        let rendered = match sitrep::render_with(&facts, section.as_ref(), budget) {
+        let shown = Shown::to_the_model(&plan.parts().policy);
+        let rendered = match sitrep::render_with(&facts, section.as_ref(), budget, shown) {
             Ok(r) => r,
             Err(e) => {
                 return Ok(Err(format!(
@@ -1730,6 +1748,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.resets.push((facts_digest, facts));
         self.reset_graphs.push(section);
         self.readback = Some((number, 0));
+        self.reset_at = self.last_context.unwrap_or(self.reset_at);
         Ok(Ok(number))
     }
 
@@ -2967,15 +2986,15 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         )
                     })?;
                 }
-                let [goal, gates, attempts, next_step] = fields;
+                let next_step = fields[3];
                 let Some((_, facts)) = self.resets.get(reset as usize - 1) else {
                     return Err(refuse(
                         "a readback is due for a reset whose facts the run does not hold",
                         format!("reset={reset}"),
                     ));
                 };
-                let verdict = sitrep::parse_restated(goal, gates, attempts, next_step)
-                    .and_then(|r| sitrep::readback(facts, &r).map_err(|e| e.to_string()));
+                let verdict =
+                    sitrep::judge_restated(facts, Shown::to_the_model(&parts.policy), fields);
                 match verdict {
                     Ok(()) => {
                         let kept = self.store.put(next_step)?;
@@ -3024,7 +3043,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         .ok_or_else(|| format!("no reset of this run stored sitrep={}", c.facts))?;
                     let facts = &self.resets[i].1;
                     let section = self.reset_graphs.get(i).and_then(Option::as_ref);
-                    sitrep::recall_section_with(facts, section, &c.section, c.first, c.last)
+                    let shown = Shown::to_the_model(&self.plan.parts().policy);
+                    sitrep::recall_section_with(facts, section, &c.section, c.first, c.last, shown)
                         .map(|text| (c.facts, text))
                         .map_err(|e| e.to_string())
                 });

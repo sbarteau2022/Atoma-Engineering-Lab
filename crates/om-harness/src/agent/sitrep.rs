@@ -277,6 +277,7 @@
 
 use super::code;
 use super::graph::{self, GraphSection};
+use super::lean::lean_line;
 use super::log::{LoopLog, LoopReceipt};
 use super::ports::trigger_options;
 use super::run::approach_digest;
@@ -294,8 +295,8 @@ use crate::ir::harness_loop::{
     CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, LoopPoint,
     MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel,
-    TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
+    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, RunPolicy, SchemaWhy, SkipCause,
+    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
     MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::{DeliverableStore, DirStore};
@@ -347,6 +348,17 @@ pub struct TextYieldFact {
     pub reply_len: u64,
     pub next: YieldNext,
     /// The `TextYield` entry.
+    pub at: At,
+}
+
+/// The worker's answer to one user turn, read from the store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnswerFact {
+    pub user_turn: u32,
+    /// The model turn that yielded.
+    pub turn: u32,
+    pub text: Vec<u8>,
+    /// The entry that holds the yield.
     pub at: At,
 }
 
@@ -1060,6 +1072,11 @@ pub struct SitrepFacts {
     /// Packet HAR-YIELD (facts version 6): every text yield, in order;
     /// empty under a plan without text yields.
     pub text_yields: Vec<TextYieldFact>,
+    /// Packet GOV-ACT: what the worker answered each user turn it yielded,
+    /// in order. Not in the encoding, which names each by its digest (the
+    /// yield call's or the text yield's). A lean report states them: a later
+    /// turn asks for what an earlier one promised, and the reset dropped it.
+    pub answers: Vec<AnswerFact>,
 }
 
 // ------------------------------------------------------- reading the folder
@@ -2425,6 +2442,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     // Packet CTX-2: under a graph policy, the handing each reset's
     // `Handed` entry must state (deep), and the reset whose entry is due.
     let graph_policy = parts.policy.graph;
+    let shown = Shown::to_the_model(&parts.policy);
     let mut handing_due: Option<(u32, u64, Option<graph::Handing>)> = None;
     // Packet HAR-TURN: the user turns, the turn whose entry waits for the
     // delivered yield of its model turn, the research and hypothesis
@@ -2432,6 +2450,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     // per user turn), the turn port's identity, and the outcome a yield
     // ended the session with, with its model turn.
     let mut user_turns: Vec<UserTurnFact> = Vec::new();
+    let mut answers: Vec<AnswerFact> = Vec::new();
     let mut turn_due: Option<u32> = None;
     let mut phase_mark: (usize, usize) = (0, 0);
     let mut port_id: Option<Digest32> = None;
@@ -2659,6 +2678,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         "a text yield's reply in the store is not the length its entry recorded",
                     ));
                 }
+                answers.push(AnswerFact {
+                    user_turn: y.user_turn,
+                    turn: y.turn,
+                    text: reply,
+                    at,
+                });
                 text_yield_due = Some(text_yields.len());
                 text_yields.push(TextYieldFact {
                     turn: y.turn,
@@ -3083,7 +3108,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         handing = Some(graph::at_reset(&prior, &before, plan, store, gp, window)?);
                     }
                     let section = handing.as_ref().map(|h| h.section.clone());
-                    let rendered = render_with(&prior, section.as_ref(), b.budget_bytes as usize)?;
+                    let rendered =
+                        render_with(&prior, section.as_ref(), b.budget_bytes as usize, shown)?;
                     if sha256(rendered.text.as_bytes()) != b.text
                         || rendered.cuts.len() as u64 != u64::from(b.cuts)
                     {
@@ -3424,6 +3450,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         &policy,
                         &mut resets,
                         &reset_facts,
+                        shown,
                         deep,
                         native,
                         record,
@@ -3556,6 +3583,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                     "a yield's stored reply is not the reply's reply argument",
                                 ));
                             }
+                            answers.push(AnswerFact {
+                                user_turn: *user_turn,
+                                turn: t.turn,
+                                text: stated.to_vec(),
+                                at,
+                            });
                             let delivered = turn_due.take();
                             match next {
                                 YieldNext::Delivered => {
@@ -4277,6 +4310,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         }),
         user_turns,
         text_yields,
+        answers,
     })
 }
 
@@ -4288,6 +4322,7 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
     policy: &PolicyFact,
     resets: &mut [ResetFact],
     reset_facts: &[(SitrepFacts, Option<GraphSection>)],
+    shown: Shown,
     deep: bool,
     native: &NativeCall,
     record: &CallRecord,
@@ -4317,15 +4352,11 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
             .get(reset as usize - 1)
             .ok_or_else(|| place("a readback names a reset whose facts were not rebuilt"))?;
         let field = |name: &[u8]| text_value(native, name).unwrap_or_default();
-        Ok(Some(
-            parse_restated(
-                field(b"goal"),
-                field(b"gates"),
-                field(b"attempts"),
-                field(b"next_step"),
-            )
-            .and_then(|r| readback(held, &r).map_err(|e| e.to_string())),
-        ))
+        Ok(Some(judge_restated(
+            held,
+            shown,
+            [b"goal".as_slice(), b"gates", b"attempts", b"next_step"].map(field),
+        )))
     };
     match &record.disposition {
         Disposition::Restated { reset, next_step } => {
@@ -4406,8 +4437,14 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
                 let (held, section) = reset_facts.get(i).ok_or_else(|| {
                     place("a report recall names a reset whose facts were not rebuilt")
                 })?;
-                let again =
-                    recall_section_with(held, section.as_ref(), &cut.section, cut.first, cut.last)?;
+                let again = recall_section_with(
+                    held,
+                    section.as_ref(),
+                    &cut.section,
+                    cut.first,
+                    cut.last,
+                    shown,
+                )?;
                 if cut.facts != *facts || again.as_bytes() != stored.as_slice() {
                     return Err(place(
                         "a recalled section is not the section its cut names, rebuilt from the reset's facts",
@@ -5740,6 +5777,10 @@ pub fn verify<S: DeliverableStore + ?Sized>(
             Ok(())
         },
     )?;
+    same_list("answers", &held.answers, &d.answers, |n, h, d| {
+        same!(n, h, d, user_turn, turn, text, at);
+        Ok(())
+    })?;
     for (name, h, r) in [
         ("phases.research", &held.phases.research, &d.phases.research),
         (
@@ -5943,6 +5984,17 @@ fn user_turn_line(u: &UserTurnFact) -> String {
         u.digest,
         quote(&u.text),
         at_text(&u.at)
+    )
+}
+
+/// The worker's answer to one user turn.
+fn answer_line(a: &AnswerFact) -> String {
+    format!(
+        "  user turn {}, answered in turn {}: {}; {}\n",
+        a.user_turn,
+        a.turn,
+        quote(&a.text),
+        at_text(&a.at)
     )
 }
 
@@ -6444,28 +6496,34 @@ fn left(max: u64, used: u64) -> u64 {
     max.saturating_sub(used)
 }
 
-/// The standing lines, each with the entry that proves it.
-fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
-    let s = &f.standing;
-    let mut out = Vec::new();
-    let turn_at = s.turn_at.unwrap_or(f.plan.at);
-    match &s.close {
-        Some(c) => out.push((
-            format!(
-                "  outcome {}: turns {}, tool calls {}, tokens {}; {}\n",
-                outcome_name(&c.outcome),
-                c.turns,
-                c.tool_calls,
-                c.tokens,
-                at_text(&c.at)
-            ),
-            c.at,
-        )),
-        None => out.push((
-            "  outcome: none recorded (no Close entry)\n".to_string(),
-            f.plan.at,
-        )),
+/// Who a report is for (packet GOV-ACT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Every fact.
+    Everything,
+    /// What the worker reads after a reset under [`RunPolicy::lean_reset`]:
+    /// no budget and no latency, no digest or chain entry but the goal's and
+    /// a cut's, the number of resets but not their history, and none of the
+    /// calls the readback itself made or refused; and, which no other report
+    /// holds, its answers to the earlier user turns. The work graph's section
+    /// (packet CTX-2) keeps its digests.
+    Lean,
+}
+
+impl Shown {
+    /// What the model reads under `policy`.
+    pub fn to_the_model(policy: &RunPolicy) -> Shown {
+        if policy.lean_reset {
+            Shown::Lean
+        } else {
+            Shown::Everything
+        }
     }
+}
+
+/// What the run used of its budget and what is left.
+fn budget_lines(f: &SitrepFacts, turn_at: At, out: &mut Vec<(String, At)>) {
+    let s = &f.standing;
     out.push((
         format!(
             "  turns: {} used of {}, {} left; {}\n",
@@ -6543,6 +6601,33 @@ fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
             ),
             f.plan.at,
         )),
+    }
+}
+
+/// The standing lines, each with the entry that proves it.
+fn standing_lines(f: &SitrepFacts, shown: Shown) -> Vec<(String, At)> {
+    let s = &f.standing;
+    let mut out = Vec::new();
+    let turn_at = s.turn_at.unwrap_or(f.plan.at);
+    match &s.close {
+        Some(c) => out.push((
+            format!(
+                "  outcome {}: turns {}, tool calls {}, tokens {}; {}\n",
+                outcome_name(&c.outcome),
+                c.turns,
+                c.tool_calls,
+                c.tokens,
+                at_text(&c.at)
+            ),
+            c.at,
+        )),
+        None => out.push((
+            "  outcome: none recorded (no Close entry)\n".to_string(),
+            f.plan.at,
+        )),
+    }
+    if shown == Shown::Everything {
+        budget_lines(f, turn_at, &mut out);
     }
     if let Some(c) = &s.close {
         if let Some(sum) = &c.summary {
@@ -6849,7 +6934,7 @@ fn cut_line(
 
 /// The sections of the report after its fixed part, in the order they are
 /// rendered, each item with its index in the facts' list for that section.
-fn sections(facts: &SitrepFacts) -> Vec<Section> {
+fn sections(facts: &SitrepFacts, shown: Shown) -> Vec<Section> {
     let mut sections = Vec::new();
     sections.push(Section {
         name: "open",
@@ -6875,6 +6960,19 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
                 .collect(),
         });
     }
+    if facts.policy.turns.is_some() && shown == Shown::Lean {
+        sections.push(Section {
+            name: "answers",
+            title: "what you answered the earlier user turns, newest first".to_string(),
+            items: facts
+                .answers
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, a)| (i, answer_line(a), a.at))
+                .collect(),
+        });
+    }
     // Packet HAR-YIELD: the replies that yielded, newest first.
     if facts.policy.turns.as_ref().is_some_and(|t| t.text_yields) {
         sections.push(Section {
@@ -6890,6 +6988,8 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
         });
     }
     let failures = facts.failures();
+    // The readback's own calls say nothing of the work.
+    let told = |c: &CallFact| shown == Shown::Everything || !is_readback(&c.outcome);
     sections.push(Section {
         name: "failures",
         title: "most recent failures, newest first".to_string(),
@@ -6897,6 +6997,10 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .iter()
             .enumerate()
             .rev()
+            .filter(|(_, f)| match f {
+                FailureRef::Call(c) => told(&facts.calls[*c]),
+                FailureRef::Model(_) => true,
+            })
             .map(|(i, f)| match f {
                 FailureRef::Call(c) => {
                     let call = &facts.calls[*c];
@@ -6989,7 +7093,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
     sections.push(Section {
         name: "standing",
         title: "standing".to_string(),
-        items: standing_lines(facts)
+        items: standing_lines(facts, shown)
             .into_iter()
             .enumerate()
             .map(|(i, (line, at))| (i, line, at))
@@ -7025,6 +7129,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .iter()
             .enumerate()
             .rev()
+            .filter(|(_, c)| told(c))
             .map(|(i, c)| (i, call_line(c), c.at))
             .collect(),
     });
@@ -7039,7 +7144,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .map(|(i, f)| (i, model_failure_line(f), f.at))
             .collect(),
     });
-    if facts.policy.hooks {
+    if facts.policy.hooks && shown == Shown::Everything {
         sections.push(Section {
             name: "hooks.served",
             title: "request ids the server gave, newest first".to_string(),
@@ -7078,7 +7183,25 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
         });
     }
 
+    if shown == Shown::Lean {
+        for item in sections.iter_mut().flat_map(|s| s.items.iter_mut()) {
+            item.1 = lean_line(&item.1);
+        }
+    }
     sections
+}
+
+/// A call that was a readback, or that the loop refused because of one.
+fn is_readback(outcome: &CallOutcome) -> bool {
+    matches!(
+        outcome,
+        CallOutcome::Restated { .. }
+            | CallOutcome::Refused(
+                CallRefusal::ReadbackDue { .. }
+                    | CallRefusal::ReadbackWrong { .. }
+                    | CallRefusal::ReadbackNotDue
+            )
+    )
 }
 
 /// The text the harness injects after a reset, at most `budget_bytes`
@@ -7104,12 +7227,12 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
 /// the bytes needed, since a rendering that cut silently would break
 /// H-SIT-3.
 pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmError> {
-    render_with(facts, None, budget_bytes)
+    render_with(facts, None, budget_bytes, Shown::Everything)
 }
 
 /// The sections of a report: under a graph policy (packet CTX-2), the
 /// work graph section first among those that may be cut, then the others.
-fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Section> {
+fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>, shown: Shown) -> Vec<Section> {
     let mut all = Vec::new();
     if let Some(g) = graph {
         all.push(Section {
@@ -7118,16 +7241,18 @@ fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Secti
             items: g.items.clone(),
         });
     }
-    all.extend(sections(facts));
+    all.extend(sections(facts, shown));
     all
 }
 
 /// [`render`] with the work graph section of a reset under a graph policy
-/// (packet CTX-2). Without one it is [`render`], byte for byte.
+/// (packet CTX-2), for the reader `shown` names (packet GOV-ACT). Without a
+/// graph, showing everything, it is [`render`], byte for byte.
 pub fn render_with(
     facts: &SitrepFacts,
     graph: Option<&GraphSection>,
     budget_bytes: usize,
+    shown: Shown,
 ) -> Result<Rendered, OmError> {
     let digest = facts.digest();
     let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
@@ -7143,28 +7268,44 @@ pub fn render_with(
         ));
     }
     let mut fixed = String::new();
-    fixed.push_str(&format!(
-        "SITUATION REPORT, harness facts: sitrep={digest} chain head={} ({} entries)\n",
-        facts.head, facts.entries
-    ));
-    fixed.push_str(&format!(
-        "== goal (sha256={}, {} bytes; plan sha256={}; {}{})\n",
-        facts.goal.digest,
-        facts.goal.text.len(),
-        facts.plan.digest,
-        at_text(&facts.goal.at),
-        match &facts.goal.shown_at {
-            Some(at) => format!("; first shown in {}", at_text(at)),
-            None => "; no request recorded".to_string(),
-        }
-    ));
+    if shown == Shown::Lean {
+        fixed.push_str(&format!(
+            "SITUATION REPORT, harness facts\nThe earlier messages were dropped and this report stands for them.{}\n== goal (sha256={}, {} bytes)\n",
+            facts.policy.reset.as_ref().map_or(String::new(), |r| format!(
+                " Call {} first; other calls may follow it in the same reply.",
+                quote(&r.restate_tool)
+            )),
+            facts.goal.digest,
+            facts.goal.text.len()
+        ));
+    } else {
+        fixed.push_str(&format!(
+            "SITUATION REPORT, harness facts: sitrep={digest} chain head={} ({} entries)\n",
+            facts.head, facts.entries
+        ));
+        fixed.push_str(&format!(
+            "== goal (sha256={}, {} bytes; plan sha256={}; {}{})\n",
+            facts.goal.digest,
+            facts.goal.text.len(),
+            facts.plan.digest,
+            at_text(&facts.goal.at),
+            match &facts.goal.shown_at {
+                Some(at) => format!("; first shown in {}", at_text(at)),
+                None => "; no request recorded".to_string(),
+            }
+        ));
+    }
     fixed.push_str(goal_text);
     fixed.push('\n');
     // Packet HAR-TURN: the user turn the model is answering now, restated
     // every time and never cut; the earlier ones are the cuttable section
     // `user_turns`. Turn 1 is the goal above.
     if let Some(tp) = &facts.policy.turns {
-        fixed.push_str(&current_turn_text(facts, tp));
+        let text = current_turn_text(facts, tp);
+        fixed.push_str(&match shown {
+            Shown::Everything => text,
+            Shown::Lean => text.split_inclusive('\n').map(lean_line).collect(),
+        });
     }
     if let Some(sl) = &facts.slice {
         fixed.push_str(&format!(
@@ -7202,7 +7343,11 @@ pub fn render_with(
         ));
     }
     for r in &facts.gates.rows {
-        fixed.push_str(&gate_line(r));
+        let line = gate_line(r);
+        fixed.push_str(&match shown {
+            Shown::Everything => line,
+            Shown::Lean => lean_line(&line),
+        });
     }
     if let Some(limit) = facts.policy.stall_limit {
         fixed.push_str(&format!(
@@ -7225,12 +7370,14 @@ pub fn render_with(
                 None => "; no report recall tool".to_string(),
             }
         ));
-        for reset in &facts.resets {
-            fixed.push_str(&reset_line(reset));
+        if shown == Shown::Everything {
+            for reset in &facts.resets {
+                fixed.push_str(&reset_line(reset));
+            }
         }
     }
 
-    let sections = sections_with(facts, graph);
+    let sections = sections_with(facts, graph, shown);
 
     // What each section costs at the least: the whole section, or its title
     // and the line announcing all its items cut, whichever is shorter.
@@ -7371,16 +7518,18 @@ pub fn parse_cut(text: &[u8]) -> Result<CutRef, String> {
 /// The lines of section `name` whose indices in the facts are
 /// `first..=last`, uncut, in the order the report keeps them (packet
 /// CTX-1b: the recall a cut line names). `graph` is the work graph section
-/// of a report that holds one (packet CTX-2). Refuses a section the report
-/// does not have, or indices past its end.
+/// of a report that holds one (packet CTX-2), and `shown` is what the report
+/// was rendered with, so a cut names the same lines here. Refuses a section
+/// the report does not have, or indices past its end.
 pub fn recall_section_with(
     facts: &SitrepFacts,
     graph: Option<&GraphSection>,
     name: &str,
     first: usize,
     last: usize,
+    shown: Shown,
 ) -> Result<String, OmError> {
-    let all = sections_with(facts, graph);
+    let all = sections_with(facts, graph, shown);
     let Some(section) = all.iter().find(|s| s.name == name) else {
         return Err(refuse(
             "the report has no section of that name",
@@ -7523,6 +7672,27 @@ pub struct Restated {
     pub attempts: Vec<RestatedAttempt>,
     /// The model's next step, free text. Never compared.
     pub next_step: String,
+}
+
+/// Judges a restate call's strings, `[goal, gates, attempts, next_step]`,
+/// against the facts of the reset it reads back: [`parse_restated`], then
+/// [`readback`]. Under a lean reset a list with nothing in it may be the
+/// word `none`: a tool-call parser on the way was seen to garble empty
+/// strings, and three such readbacks ended a run (PR-GOV-2, first pilot).
+pub(crate) fn judge_restated(
+    facts: &SitrepFacts,
+    shown: Shown,
+    [goal, gates, attempts, next_step]: [&[u8]; 4],
+) -> Result<(), String> {
+    let list = |l: &[u8]| -> Vec<u8> {
+        if shown == Shown::Lean && l.trim_ascii() == b"none" {
+            Vec::new()
+        } else {
+            l.to_vec()
+        }
+    };
+    parse_restated(goal, &list(gates), &list(attempts), next_step)
+        .and_then(|r| readback(facts, &r).map_err(|e| e.to_string()))
 }
 
 /// Compares a restatement with the facts. The goal must be the goal's bytes

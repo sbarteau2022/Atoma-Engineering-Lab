@@ -10,11 +10,11 @@
 //! the peer is the protocol fixture of `common`, not a model.
 
 use super::common::*;
-use om_harness::agent::trigger_options;
+use om_harness::agent::{trigger_options, LoopOption};
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan, LoopPoint};
 use om_harness::{sha256, LoopLog};
 use om_harness_model::past_runs::{
-    past_run, PastRun, PastRuns, PastTurn, ResetCost, MAX_PAST_RUNS_BYTES,
+    past_run, PastRun, PastRuns, PastTurn, ResetCost, Rule, MAX_PAST_RUNS_BYTES,
 };
 use om_harness_model::regulate::{shadow_policy, verify_acting, PAST_RUNS, REGULATOR_LOG};
 use om_ir::q32::Q32_31;
@@ -36,13 +36,140 @@ fn turn(prompt: u32, completion: u32, again: u32) -> PastTurn {
 
 fn past(n: u8, turns: &[PastTurn]) -> PastRuns {
     PastRuns {
+        rule: Rule::Paper,
         cached_price_permille: 100,
         runs: (0..n)
             .map(|i| PastRun {
                 head: sha256(&[i]),
+                trigger: None,
+                accepted: true,
                 turns: turns.to_vec(),
             })
             .collect(),
+    }
+}
+
+/// A file of the measured rule: `kept`'s runs beside as many of `turns` that
+/// reset at `trigger` tokens.
+fn measured(kept: PastRuns, trigger: u64, turns: &[PastTurn]) -> PastRuns {
+    let mut all = PastRuns {
+        rule: Rule::Measured,
+        ..kept
+    };
+    for i in 0..all.runs.len() {
+        all.runs.push(PastRun {
+            head: sha256(&[100 + i as u8]),
+            trigger: Some(trigger),
+            accepted: true,
+            turns: turns.to_vec(),
+        });
+    }
+    all
+}
+
+/// The measured rule by hand: the paper is put right by what the runs that
+/// did reset cost, in proportion to its resets.
+#[test]
+fn a_measured_price_holds_what_real_resets_cost() {
+    let reset = ResetCost {
+        report: 50,
+        files: 0,
+        output: 0,
+        lean: true,
+    };
+    let options = [5000, 2500, 1000].map(|tokens| LoopOption {
+        value: (tokens / 10) as u16,
+        tokens,
+    });
+    let kept = past(4, &[turn(100, 0, 0), turn(2000, 0, 0), turn(3000, 0, 0)]);
+    // By the paper, at a tenth for cached tokens. No reset: 100, then
+    // 10 + 1900, then 200 + 1000, 3210 in all. At 1000: the third request
+    // finds 2000 in context and is made after a reset: 100 + 1910, then the
+    // readback 10 + 50, then 15 + 950 (the 1000 it grew by, less what the
+    // report took the place of: nothing used again, so 15 alone).
+    let paper: Vec<_> = options
+        .iter()
+        .map(|o| kept.price(o.tokens, reset).unwrap())
+        .collect();
+    assert_eq!(paper, [3210, 3210, 2085]);
+    // The runs under 1000 really cost 100 + 1910 + (10 + 500) + (60 + 2000).
+    let real = [
+        turn(100, 0, 0),
+        turn(2000, 0, 0),
+        turn(600, 0, 0),
+        turn(2600, 0, 0),
+    ];
+    let runs = measured(kept.clone(), 1000, &real);
+    let prices = runs.prices(&options, reset).unwrap();
+    // Without a reset nothing is charged; at the measured trigger the price
+    // is what was measured.
+    assert_eq!(prices, [3210, 3210, 4580]);
+
+    // Failed runs' spending is in the price of the accepted ones.
+    let mut half = runs.clone();
+    half.runs[4].accepted = false;
+    half.runs[5].accepted = false;
+    assert_eq!(half.prices(&options, reset).unwrap(), [3210, 3210, 9160]);
+    half.runs[0].accepted = false;
+    half.runs[1].accepted = false;
+    assert_eq!(half.prices(&options, reset).unwrap()[0], 6420);
+
+    // Resets that came out cheaper than the paper says lower the price.
+    let cheap = measured(kept.clone(), 1000, &[turn(100, 0, 0), turn(1000, 0, 0)]);
+    assert_eq!(cheap.prices(&options, reset).unwrap(), [3210, 3210, 1010]);
+
+    // Work so long that the plan's own trigger resets too: the plan's price is
+    // what its runs cost, 100 + 910 + 1100 + 1300 + 510 + 1060 + 1160, and not
+    // the paper's; the lower trigger, which resets twice, what its runs did.
+    let prompts = [100, 1000, 2000, 3100, 600, 1600, 2600];
+    let long = measured(past(4, &prompts.map(|p| turn(p, 0, 0))), 900, &real);
+    let low = [3000, 900].map(|tokens| LoopOption {
+        value: tokens as u16,
+        tokens,
+    });
+    assert_ne!(long.price(3000, reset).unwrap(), 6140);
+    assert_eq!(long.prices(&low, reset).unwrap(), [6140, 4580]);
+
+    // Neither side may be missing, too few, or without an accepted run; and a
+    // trigger the paper never resets at measures no reset.
+    let mut few = runs.clone();
+    few.runs.pop();
+    let mut none = runs.clone();
+    none.runs[4..].iter_mut().for_each(|r| r.accepted = false);
+    let mut early = runs.clone();
+    early.runs.drain(..4);
+    for (bad, words) in [
+        (few, "under a lower trigger"),
+        (none, "under a lower trigger"),
+        (early, "at the plan's trigger or without resets"),
+        (measured(kept, 4000, &real), "too near the plan's"),
+    ] {
+        let e = bad.prices(&options, reset).unwrap_err();
+        assert!(e.contains(words), "{words}: {e}");
+    }
+}
+
+/// A file of version 2 names each run's trigger and end, and version 1 has
+/// neither.
+#[test]
+fn a_measured_file_says_how_each_run_ended() {
+    let mut runs = measured(past(4, &[turn(1, 2, 3)]), 700, &[turn(4, 5, 6)]);
+    runs.runs[5].accepted = false;
+    let text = runs.encode();
+    assert!(text.starts_with("om-past-runs 2\n"), "{text}");
+    assert_eq!(PastRuns::decode(&text).unwrap(), runs);
+    for (from, to) in [
+        ("om-past-runs 2", "om-past-runs 1"),
+        ("om-past-runs 2", "om-past-runs 3"),
+        (" trigger 700 failed", ""),
+        ("trigger 700 failed", "trigger 700 lost"),
+        ("trigger 700 failed", "trigger 0700 failed"),
+        ("trigger 700 failed", "trigger 700 failed x"),
+    ] {
+        assert!(
+            PastRuns::decode(&text.replacen(from, to, 1)).is_err(),
+            "{to}"
+        );
     }
 }
 
@@ -52,6 +179,7 @@ fn a_trigger_s_price_is_the_replayed_cost_of_the_past_runs() {
         report: 50,
         files: 0,
         output: 10,
+        lean: false,
     };
     let runs = past(
         4,
@@ -94,11 +222,34 @@ fn a_trigger_s_price_is_the_replayed_cost_of_the_past_runs() {
         twice.price(500, reset),
         Ok(100 + 10 + 1000 + (10 + 50) + (15 + 900) + (10 + 50) + 15)
     );
+    // A lean reset waits until the context holds twice what the last one
+    // dropped, 1110 before turn 3: before turn 4 it holds 260, or 1060.
+    let little = past(
+        1,
+        &[
+            turn(100, 10, 0),
+            turn(1100, 10, 0),
+            turn(2100, 10, 100),
+            turn(3100, 10, 0),
+        ],
+    );
+    let to_turn_3 = 100 + (10 + 1000) + (10 + 50) + (15 + 100);
+    assert_eq!(little.price(250, reset), Ok(to_turn_3 + (10 + 50) + 15));
+    let lean = ResetCost {
+        lean: true,
+        ..reset
+    };
+    assert_eq!(little.price(250, lean), Ok(to_turn_3 + 25 + 1000));
+    assert_eq!(
+        twice.price(500, lean),
+        Ok(100 + 10 + 1000 + (10 + 50) + (15 + 900) + (105 + 1000))
+    );
     // Counts no sum of 64 bits holds are refused, not wrapped.
     let full = ResetCost {
         report: u64::MAX,
         files: u64::MAX,
         output: u64::MAX,
+        lean: false,
     };
     let e = twice.price(0, full).unwrap_err();
     assert!(e.contains("past 64 bits"), "{e}");
@@ -111,7 +262,7 @@ fn a_past_runs_file_is_read_only_as_it_was_written() {
     let head = sha256(&[0]).to_string();
     let other = sha256(&[1]).to_string();
     for (text, words) in [
-        (good.replace("runs 1", "runs 2"), "version 1"),
+        (good.replace("runs 1", "runs 3"), "version 1 or 2"),
         (
             good.replace("permille 100", "permille 1001"),
             "cached price",
@@ -120,6 +271,7 @@ fn a_past_runs_file_is_read_only_as_it_was_written() {
         (good.replacen("1 2 3", "1 2", 1), "three counts"),
         (good.replacen("1 2 3", "1 2 03", 1), "canonical"),
         (good.trim_end().to_string(), "canonical"),
+        (good.replace("runs 1", "runs 2"), "the file's version"),
         (good.replacen(" 1\n1 2 3", " 2\n1 2 3", 1), "three counts"),
     ] {
         let e = PastRuns::decode(&text).unwrap_err();
@@ -141,7 +293,9 @@ fn an_accepted_recorded_session_gives_its_turns_and_an_unaccepted_one_nothing() 
         fs::copy(f.path(), copy.path().join("store").join(f.file_name())).unwrap();
     }
     let record = fs::read(dir.join("verify.txt")).unwrap();
-    let run = past_run(copy.path(), Some(&record)).unwrap().unwrap();
+    let run = past_run(copy.path(), Some(&record), Rule::Paper)
+        .unwrap()
+        .unwrap();
     let (_, log) = read_run(copy.path());
     let reported: Vec<_> = turns(&log)
         .iter()
@@ -160,23 +314,42 @@ fn an_accepted_recorded_session_gives_its_turns_and_an_unaccepted_one_nothing() 
     assert_eq!(run.turns[0].again, 0);
 
     // No record, or one with a failed check: not a run to learn from.
-    assert_eq!(past_run(copy.path(), None).unwrap(), None);
+    assert_eq!(past_run(copy.path(), None, Rule::Paper).unwrap(), None);
     let failed = [&record[..], b"FAIL cargo doc\n"].concat();
-    assert_eq!(past_run(copy.path(), Some(&failed)).unwrap(), None);
+    assert_eq!(
+        past_run(copy.path(), Some(&failed), Rule::Paper).unwrap(),
+        None
+    );
+    // The measured rule takes the failed one, as failed, and still not the
+    // one nobody judged.
+    assert_eq!(past_run(copy.path(), None, Rule::Measured).unwrap(), None);
+    let lost = past_run(copy.path(), Some(&failed), Rule::Measured);
+    let lost = lost.unwrap().unwrap();
+    assert!(!lost.accepted && lost.trigger.is_none());
+    assert_eq!(lost.turns, run.turns);
     // A damaged chain is a fault, not a run left out.
     let log = copy.path().join("loop.log");
     let mut bytes = fs::read(&log).unwrap();
     let mid = bytes.len() / 2;
     bytes[mid] ^= 1;
     fs::write(&log, bytes).unwrap();
-    assert!(past_run(copy.path(), Some(&record)).is_err());
+    assert!(past_run(copy.path(), Some(&record), Rule::Paper).is_err());
 }
 
-/// Past runs that grow past 3,000 tokens and never look back: a low trigger
-/// is the cheap one.
+/// Past runs that grow past 3,000 tokens and never look back, beside as many
+/// that reset at 3,000 and took no turn more for it: a low trigger is the
+/// cheap one.
 fn growing(n: u8) -> PastRuns {
+    let prompt = |i: u32| {
+        if i < 25 {
+            100 + 120 * i
+        } else {
+            900 + 120 * (i - 25)
+        }
+    };
     let t: Vec<_> = (0..40).map(|i| turn(100 + 120 * i, 20, 0)).collect();
-    let mut p = past(n, &t);
+    let early: Vec<_> = (0..40).map(|i| turn(prompt(i), 20, 0)).collect();
+    let mut p = measured(past(n, &t), 3000, &early);
     p.cached_price_permille = 1000;
     p
 }
@@ -245,12 +418,12 @@ fn the_governor_acts_and_its_choice_is_proven_from_the_run_folder() {
     // Nor is the stored run read as a past run, or enrolled, until they are
     // the plan's again.
     let accept = Some(&b"PASS true\n"[..]);
-    let e = past_run(&out, accept).unwrap_err();
+    let e = past_run(&out, accept, Rule::Measured).unwrap_err();
     assert!(e.contains("not the ones the plan names"), "{e}");
     assert!(om_harness_model::enrol::enrol(&out, accept).is_err());
     fs::write(&kept, good).unwrap();
     verify_acting(&out, &plan, &kinds).unwrap();
-    assert!(past_run(&out, accept).unwrap().is_some());
+    assert!(past_run(&out, accept, Rule::Measured).unwrap().is_some());
 
     // A chain that says the plan's trigger ran, or that the plan's was
     // another, under the same receipt.
@@ -312,13 +485,12 @@ fn refusal(out: &Path, plan: &LoopPlan, kinds: &[EntryKind]) -> String {
 #[test]
 fn a_choice_minted_under_another_policy_or_mode_is_refused() {
     let dir = TempDir::new("act-minted");
-    // Runs a reset only makes dearer (they need all they read again), so the
-    // plan's own trigger is the honest choice there; and runs it helps.
-    let mut keeps = past(
-        4,
-        &[turn(100, 10, 0), turn(3000, 10, 0), turn(3100, 10, 3000)],
-    );
-    keeps.cached_price_permille = 0;
+    // Runs a reset helps; and the same work where the runs that reset took
+    // four times the turns, which the paper cannot see: the plan's own trigger is
+    // the honest choice there.
+    let t: Vec<_> = (0..20).map(|i| turn(100 + 120 * i, 20, 0)).collect();
+    let four: Vec<_> = t.iter().flat_map(|t| [*t; 4]).collect();
+    let keeps = measured(past(4, &t), 3000, &four);
     for (name, runs, honest_moves) in [("moves", growing(4), true), ("keeps", keeps, false)] {
         let peer = Peer::start(&["finish-call"]);
         let out = dir.path().join(name);
@@ -448,6 +620,7 @@ fn the_governor_counts_the_files_a_graph_policy_pins() {
         report: 819,
         files: 1638,
         output: 1000,
+        lean: true,
     };
     assert_eq!(ResetCost::of(&plan, 8192), cost);
     let least = trigger_options(&plan, 8192).last().unwrap().tokens;
@@ -492,7 +665,9 @@ fn a_result_is_used_again_while_a_call_still_names_its_file() {
     let dir = TempDir::new("past-again");
     let out = dir.path().join("run");
     ok(&om_loop_unlimited(&peer, &out, &task_file(&dir), &[]));
-    let run = past_run(&out, Some(b"PASS true\n")).unwrap().unwrap();
+    let run = past_run(&out, Some(b"PASS true\n"), Rule::Measured)
+        .unwrap()
+        .unwrap();
     let again: Vec<_> = run.turns.iter().map(|t| t.again).collect();
     assert_eq!(again, [0, 16_384 / 4, 16_384 / 4, 0]);
 }
@@ -503,10 +678,17 @@ fn the_governor_does_not_act_without_history_or_a_trigger() {
     let file = dir.path().join("past.txt");
     fs::write(&file, growing(3).encode()).unwrap();
     let file = file.to_str().unwrap();
+    let paper = dir.path().join("paper.txt");
+    fs::write(&paper, past(8, &[turn(1, 1, 0)]).encode()).unwrap();
+    let paper = paper.to_str().unwrap();
     for (i, (flags, words)) in [
         (
             &["--reset-trigger-permille", "800", "--governor-acts", file][..],
-            "too few accepted past runs",
+            "too few past runs to act on",
+        ),
+        (
+            &["--reset-trigger-permille", "800", "--governor-acts", paper][..],
+            "are of version 1",
         ),
         (
             &["--governor-acts", file][..],

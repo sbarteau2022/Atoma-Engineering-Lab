@@ -41,6 +41,7 @@
 pub mod code;
 pub mod graph;
 pub mod judges;
+mod lean;
 pub mod log;
 pub mod ports;
 pub mod replay;

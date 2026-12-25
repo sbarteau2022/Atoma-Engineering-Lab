@@ -1,47 +1,47 @@
 runs=69 turns=2525
 the plan's trigger resets past 72089 tokens in context; the most any run held: 52424
-same as om-loop: budget=100 price=1000 (780, 6, 1083)
-  chosen: 411x35 381x30; best one trigger for all, known afterwards: 411 at 772, one step lower 772
-  learned from all runs: 381; 62 of 69 runs would reset at it
-  learned from n runs: 1:0.803 2:0.783 4:0.776 8:0.775 16:0.776 34:0.777
-  20 splits, 34 past runs: trigger 0.778, turn by turn 0.851, rent or buy 0.762, best in hindsight 0.760
-same as om-loop: budget=100 price=250 (870, 11, 1090)
-  chosen: 411x65; best one trigger for all, known afterwards: 411 at 870, one step lower 1013
+same as om-loop: budget=100 price=1000 (861, 5, 1117)
+  chosen: 471x4 411x44 381x14 351x3; best one trigger for all, known afterwards: 411 at 845, one step lower 872
   learned from all runs: 411; 59 of 69 runs would reset at it
-  learned from n runs: 1:0.914 2:0.894 4:0.883 8:0.877 16:0.873 34:0.873
-  20 splits, 34 past runs: trigger 0.873, turn by turn 0.955, rent or buy 0.882, best in hindsight 0.859
-same as om-loop: budget=100 price=100 (970, 12, 1174)
-  chosen: 501x34 471x27 441x4; best one trigger for all, known afterwards: 471 at 963, one step lower 972
+  learned from n runs: 1:0.876 2:0.865 4:0.863 8:0.862 16:0.860 34:0.853
+  20 splits, 34 past runs: trigger 0.852, turn by turn 0.851, rent or buy 0.762, best in hindsight 0.803
+same as om-loop: budget=100 price=250 (912, 10, 1215)
+  chosen: 471x23 441x32 411x9 351x1; best one trigger for all, known afterwards: 411 at 902, one step lower 933
+  learned from all runs: 411; 59 of 69 runs would reset at it
+  learned from n runs: 1:0.936 2:0.923 4:0.916 8:0.915 16:0.912 34:0.911
+  20 splits, 34 past runs: trigger 0.910, turn by turn 0.955, rent or buy 0.882, best in hindsight 0.866
+same as om-loop: budget=100 price=100 (970, 11, 1174)
+  chosen: 501x44 471x17 441x4; best one trigger for all, known afterwards: 471 at 964, one step lower 973
   learned from all runs: 471; 30 of 69 runs would reset at it
-  learned from n runs: 1:0.993 2:0.987 4:0.982 8:0.977 16:0.974 34:0.974
-  20 splits, 34 past runs: trigger 0.973, turn by turn 0.982, rent or buy 0.977, best in hindsight 0.935
-same as om-loop: budget=50 price=1000 (515, 0, 996)
-  chosen: 335x65; best one trigger for all, known afterwards: 335 at 515, one step lower 731
-  learned from all runs: 335; 69 of 69 runs would reset at it
-  learned from n runs: 1:0.524 2:0.522 4:0.518 8:0.517 16:0.517 34:0.517
-  20 splits, 34 past runs: trigger 0.519, turn by turn 0.585, rent or buy 0.511, best in hindsight 0.515
-same as om-loop: budget=50 price=250 (665, 3, 1057)
-  chosen: 368x65; best one trigger for all, known afterwards: 368 at 665, one step lower 710
-  learned from all runs: 368; 65 of 69 runs would reset at it
-  learned from n runs: 1:0.703 2:0.688 4:0.683 8:0.676 16:0.669 34:0.666
-  20 splits, 34 past runs: trigger 0.665, turn by turn 0.794, rent or buy 0.658, best in hindsight 0.647
-same as om-loop: budget=50 price=100 (796, 3, 1420)
-  chosen: 401x60 368x5; best one trigger for all, known afterwards: 401 at 789, one step lower 809
+  learned from n runs: 1:0.994 2:0.989 4:0.984 8:0.980 16:0.977 34:0.976
+  20 splits, 34 past runs: trigger 0.975, turn by turn 0.982, rent or buy 0.977, best in hindsight 0.932
+same as om-loop: budget=50 price=1000 (701, 0, 1000)
+  chosen: 401x12 368x44 335x7 301x2; best one trigger for all, known afterwards: 401 at 687, one step lower 698
   learned from all runs: 401; 61 of 69 runs would reset at it
-  learned from n runs: 1:0.828 2:0.809 4:0.801 8:0.797 16:0.795 34:0.792
-  20 splits, 34 past runs: trigger 0.791, turn by turn 0.908, rent or buy 0.805, best in hindsight 0.768
-same as om-loop: budget=16 price=1000 (292, 0, 671)
-  chosen: 303x65; best one trigger for all, known afterwards: 303 at 292, one step lower 344
+  learned from n runs: 1:0.703 2:0.700 4:0.701 8:0.702 16:0.702 34:0.705
+  20 splits, 34 past runs: trigger 0.706, turn by turn 0.585, rent or buy 0.511, best in hindsight 0.616
+same as om-loop: budget=50 price=250 (749, 1, 1011)
+  chosen: 401x17 368x44 335x4; best one trigger for all, known afterwards: 401 at 740, one step lower 755
+  learned from all runs: 401; 61 of 69 runs would reset at it
+  learned from n runs: 1:0.770 2:0.759 4:0.758 8:0.755 16:0.753 34:0.750
+  20 splits, 34 past runs: trigger 0.747, turn by turn 0.794, rent or buy 0.658, best in hindsight 0.684
+same as om-loop: budget=50 price=100 (828, 3, 1114)
+  chosen: 401x32 368x29 335x4; best one trigger for all, known afterwards: 401 at 818, one step lower 837
+  learned from all runs: 401; 61 of 69 runs would reset at it
+  learned from n runs: 1:0.855 2:0.838 4:0.838 8:0.830 16:0.827 34:0.823
+  20 splits, 34 past runs: trigger 0.823, turn by turn 0.908, rent or buy 0.805, best in hindsight 0.774
+same as om-loop: budget=16 price=1000 (509, 0, 966)
+  chosen: 303x28 267x37; best one trigger for all, known afterwards: 267 at 497, it is the least option
+  learned from all runs: 267; 69 of 69 runs would reset at it
+  learned from n runs: 1:0.532 2:0.522 4:0.512 8:0.506 16:0.505 34:0.507
+  20 splits, 34 past runs: trigger 0.507, turn by turn 0.300, rent or buy 0.274, best in hindsight 0.443
+same as om-loop: budget=16 price=250 (573, 1, 1049)
+  chosen: 303x32 267x33; best one trigger for all, known afterwards: 267 at 566, it is the least option
+  learned from all runs: 267; 69 of 69 runs would reset at it
+  learned from n runs: 1:0.599 2:0.591 4:0.581 8:0.575 16:0.573 34:0.575
+  20 splits, 34 past runs: trigger 0.574, turn by turn 0.487, rent or buy 0.414, best in hindsight 0.512
+same as om-loop: budget=16 price=100 (672, 5, 1157)
+  chosen: 303x43 267x22; best one trigger for all, known afterwards: 267 at 667, it is the least option
   learned from all runs: 303; 69 of 69 runs would reset at it
-  learned from n runs: 1:0.295 2:0.295 4:0.295 8:0.295 16:0.295 34:0.295
-  20 splits, 34 past runs: trigger 0.296, turn by turn 0.300, rent or buy 0.274, best in hindsight 0.296
-same as om-loop: budget=16 price=250 (427, 2, 1214)
-  chosen: 303x65; best one trigger for all, known afterwards: 303 at 427, one step lower 680
-  learned from all runs: 303; 69 of 69 runs would reset at it
-  learned from n runs: 1:0.440 2:0.442 4:0.438 8:0.433 16:0.429 34:0.428
-  20 splits, 34 past runs: trigger 0.430, turn by turn 0.487, rent or buy 0.414, best in hindsight 0.409
-same as om-loop: budget=16 price=100 (607, 3, 1652)
-  chosen: 339x60 303x5; best one trigger for all, known afterwards: 339 at 592, one step lower 624
-  learned from all runs: 339; 69 of 69 runs would reset at it
-  learned from n runs: 1:0.633 2:0.620 4:0.612 8:0.608 16:0.605 34:0.600
-  20 splits, 34 past runs: trigger 0.599, turn by turn 0.660, rent or buy 0.581, best in hindsight 0.556
+  learned from n runs: 1:0.699 2:0.685 4:0.681 8:0.676 16:0.673 34:0.673
+  20 splits, 34 past runs: trigger 0.670, turn by turn 0.660, rent or buy 0.581, best in hindsight 0.609

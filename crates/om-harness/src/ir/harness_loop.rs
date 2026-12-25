@@ -419,6 +419,11 @@ pub const LOOP_PLAN_VERSION_GOVERNED: u16 = 22;
 /// sealed byte. Its chain holds one [`EntryKind::Governed`] entry, the [`LoopPoint::Trigger`] of
 /// turn 1, whose `proposed` is the trigger that ran.
 pub const LOOP_PLAN_VERSION_ACTING: u16 = 23;
+/// The loop plan encoding version of a plan with a lean reset
+/// ([`RunPolicy::lean_reset`], packet GOV-ACT): version 22's layout with the
+/// governed flag and the past runs as options after the sealed byte
+/// (`governed:(0x01 no | 0x02 yes) past_runs:(0x01 none | 0x02 digest)`). The version is the rule.
+pub const LOOP_PLAN_VERSION_LEAN_RESET: u16 = 24;
 /// The session end byte of a version 19 plan that declares a finish tool.
 const SESSION_END_FINISH: u8 = 0x01;
 /// The model end byte of a version 19 plan that does not read the run
@@ -1765,6 +1770,18 @@ pub struct RunPolicy {
     /// version 22 are not asked. The digest is the past runs' it chooses
     /// from, so the chain names what the choice was made on.
     pub acting: Option<Digest32>,
+    /// Packet GOV-ACT (plan version 24): the reset as the first live pilot
+    /// of PR-GOV-2 asked for it (ONE_MIND.md section 8.4.57). Needs `reset`.
+    /// (1) What the model reads after a reset says nothing of the run's
+    /// budget: no turns, tool calls, tokens, idle turns, time or window used
+    /// or left, and no latency (owner's rule, 2026-12-24, section 8.4.68).
+    /// It also leaves out what only an auditor reads: digests, chain
+    /// entries, earlier resets, the readback's own calls. The facts keep
+    /// them all, and the report adds what the worker answered the earlier
+    /// user turns. (2) After one reset the next waits until the context holds
+    /// twice what that one dropped, or the next request would not fit. (3) A readback may say `none` for an empty list. `false` is
+    /// the reset of every plan of version 1 to 23.
+    pub lean_reset: bool,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
     /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
@@ -1820,6 +1837,7 @@ impl RunPolicy {
             && !self.sealed
             && !self.governed
             && self.acting.is_none()
+            && !self.lean_reset
             && !self.hooks
             && self.phases.is_none()
             && self.attempts.is_none()
@@ -1952,6 +1970,7 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.lean_reset => LOOP_PLAN_VERSION_LEAN_RESET,
             _ if p.policy.acting.is_some() => LOOP_PLAN_VERSION_ACTING,
             _ if p.policy.governed => LOOP_PLAN_VERSION_GOVERNED,
             _ if p.policy.sealed => LOOP_PLAN_VERSION_SEALED,
@@ -2070,6 +2089,10 @@ impl LoopPlan {
             }
             if version >= LOOP_PLAN_VERSION_GOVERNED {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.sealed));
+            }
+            if version == LOOP_PLAN_VERSION_LEAN_RESET {
+                put_u8(&mut out, 0x01 + u8::from(p.policy.governed));
+                put_u8(&mut out, 0x01 + u8::from(p.policy.acting.is_some()));
             }
             if let Some(past_runs) = &p.policy.acting {
                 put_digest(&mut out, past_runs);
@@ -2332,7 +2355,8 @@ impl LoopPlan {
             | LOOP_PLAN_VERSION_TYPED_CALLS
             | LOOP_PLAN_VERSION_SEALED
             | LOOP_PLAN_VERSION_GOVERNED
-            | LOOP_PLAN_VERSION_ACTING => {
+            | LOOP_PLAN_VERSION_ACTING
+            | LOOP_PLAN_VERSION_LEAN_RESET => {
                 // Packet COORD-1: version 18's layout with the session end
                 // and the model end each as written, then the coordination
                 // policy. The version is the coordination policy. Packet
@@ -2433,7 +2457,22 @@ impl LoopPlan {
                         0x02 => true,
                         other => return Err(r.unknown_tag("plan sealed", at, other)),
                     };
-                    if version == LOOP_PLAN_VERSION_ACTING {
+                    let mut acting = version == LOOP_PLAN_VERSION_ACTING;
+                    if version == LOOP_PLAN_VERSION_LEAN_RESET {
+                        policy.lean_reset = true;
+                        for (what, flag) in [
+                            ("plan governed", &mut policy.governed),
+                            ("plan acting", &mut acting),
+                        ] {
+                            let (at, tag) = r.tag(what)?;
+                            *flag = match tag {
+                                0x01 => false,
+                                0x02 => true,
+                                other => return Err(r.unknown_tag(what, at, other)),
+                            };
+                        }
+                    }
+                    if acting {
                         policy.acting = Some(r.digest("plan past runs")?);
                     }
                 }
@@ -3334,6 +3373,7 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         sealed: false,
         governed: false,
         acting: None,
+        lean_reset: false,
         hooks,
         phases,
         attempts,
@@ -3388,12 +3428,13 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_SEALED
         && found != LOOP_PLAN_VERSION_GOVERNED
         && found != LOOP_PLAN_VERSION_ACTING
+        && found != LOOP_PLAN_VERSION_LEAN_RESET
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED},{LOOP_PLAN_VERSION_ACTING}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED},{LOOP_PLAN_VERSION_ACTING},{LOOP_PLAN_VERSION_LEAN_RESET}"
             ),
         ));
     }
@@ -4397,6 +4438,12 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
         return Err(broken(
             "a plan its governor acts on is governed and has a reset policy (the trigger is what the governor chooses)",
             format!("governed={}, reset={}", p.policy.governed, p.policy.reset.is_some()),
+        ));
+    }
+    if p.policy.lean_reset && p.policy.reset.is_none() {
+        return Err(broken(
+            "a plan with a lean reset has a reset policy",
+            "lean_reset=true, reset=none",
         ));
     }
     let Some(reset) = &p.policy.reset else {
@@ -10270,7 +10317,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 24;
+        bytes[12] = 25;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -12079,6 +12126,7 @@ mod tests {
             sealed: false,
             governed: false,
             acting: None,
+            lean_reset: false,
             hooks: true,
             phases: Some(PhasePolicy {
                 build_tools: vec![b"plain".to_vec(), b"run".to_vec()],
@@ -14834,11 +14882,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        // (Packet GOV-ACT made 23 a known version, so the unknown one is 24.)
+        // (Packet GOV-ACT made 24 a known version, so the unknown one is 25.)
         let mut unknown = bytes.clone();
-        unknown[12] = 24;
+        unknown[12] = 25;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
-        assert!(e.contains("version=24") && e.contains(",16,17"), "{e}");
+        assert!(e.contains("version=25") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -15009,12 +15057,12 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        // (Packet GOV-ACT made 23 a known version, so the unknown one is 24.)
+        // (Packet GOV-ACT made 24 a known version, so the unknown one is 25.)
         let mut unknown = bytes.clone();
-        unknown[12] = 24;
+        unknown[12] = 25;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
         assert!(
-            e.contains("version=24") && e.contains(",16,17,18,19,20,21,22"),
+            e.contains("version=25") && e.contains(",16,17,18,19,20,21,22"),
             "{e}"
         );
     }

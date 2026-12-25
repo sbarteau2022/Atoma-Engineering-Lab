@@ -26,11 +26,16 @@
 # A rehearsal of the recorder itself: C3_REHEARSAL=1 records a listing that is NOT the corpus
 # family (pilot tasks), with every other guard and the same code; it refuses a corpus listing.
 #
+# Pairs (packet GOV-ACT, scripts/bench/gov2_record.sh): with C3_REHEARSAL=1 and C3_PAIRS=1 the sessions go
+# two by two in their order, the two of a pair one after the other in one slot. Whatever its exit code, a
+# session that ended is counted and never recorded again; one the upstream stopped three times is left out.
+#
 # Usage: mem_corpus_c3_record.sh OUT_DIR UPSTREAM_URL MODEL_ID WORKSPACE COMMIT [JOBS]
 set -euo pipefail
 out="$1"; url="$2"; model="$3"; ws="$4"; commit="$5"; jobs="${6:-3}"
 case "$out$ws" in *[[:space:]]*) echo "no spaces in OUT_DIR or WORKSPACE" >&2; exit 2;; esac
-rehearsal="${C3_REHEARSAL:-}"; resume="${C3_RESUME:-}"
+rehearsal="${C3_REHEARSAL:-}"; resume="${C3_RESUME:-}"; pairs="${C3_PAIRS:-}"
+[ -z "$pairs" ] || [ -n "$rehearsal" ] || { echo "C3_PAIRS is not for the corpus" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(git -C "$here" rev-parse --show-toplevel)"
 if [ -n "$rehearsal" ]; then
@@ -123,7 +128,7 @@ rm -rf "$out/sessions/preflight"
 case "$url" in *nvidia*) export RL_KEY_PLACEHOLDER='nvapi-placeholder-not-a-key';; *) export RL_KEY_PLACEHOLDER='placeholder-not-a-key';; esac
 probe() {
   pport="$1"; pd="$(mktemp -d "$out/.probe.XXXXXX")"; code=000
-  /opt/c3tool/bin/om-server relay --listen "127.0.0.1:$pport" --edge-threads 2 --upstream-url "$url" --upstream-model "$model" \
+  /opt/c3tool/bin/om-server relay --listen "127.0.0.1:$pport" --edge-threads 2 --unauthenticated-listen --upstream-url "$url" --upstream-model "$model" \
     --context-window 131072 --run-dir "$pd/rec" --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds 120 2> "$pd/relay.err" & ppid=$!
   for _ in $(seq 1 100); do grep -q 'listening on ' "$pd/relay.err" && break; sleep 0.1; done
   code="$(curl -s -m 150 -o "$pd/out.json" -w '%{http_code}' -H 'content-type: application/json' \
@@ -152,6 +157,10 @@ one() {
   name="$1"; slot="$2"; d="$out/sessions/$name"; port=$((18080 + slot))
   [ -e "$out/STOP" ] && return 0
   if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null && ! limited "$d"; then echo "kept $name"; return 0; fi
+  if [ -n "$pairs" ]; then
+    if [ -e "$d/RUN.txt" ] && ! limited "$d"; then echo "kept $name"; return 0; fi
+    if [ "$(find "$out" -maxdepth 1 -name "outage-$name-*" | wc -l)" -ge 3 ]; then echo "BROKEN $name: the upstream stopped it three times"; return 0; fi
+  fi
   if grep -qx "$name" "$out/excluded.txt"; then echo "stays excluded $name"; return 0; fi
   # Left by an earlier run that the allowance cut: set aside, recorded from the start.
   if limited "$d"; then aside "$d" "$out/outage-$name-$(date -u +%Y%m%dT%H%M%S)"; fi
@@ -172,6 +181,7 @@ one() {
       echo "local fault at $name attempt $attempt $(date -u +%FT%TZ): see sessions/$name.rec$attempt.log" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"
       echo "FAULT $name"; return 0
     fi
+    if [ -n "$pairs" ]; then echo "ended $name"; return 0; fi
     # A failure while the upstream does not answer is an outage, not an attempt: what it left
     # is set aside, every slot stops, and the recording is resumed (C3_RESUME=1) later.
     if ! probe $((18090 + slot)); then
@@ -186,8 +196,8 @@ one() {
   done
   echo "$name" >> "$out/excluded.txt"; echo "EXCLUDED $name"
 }
-export -f one probe limited aside; export out url model ws commit here
-ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | xargs -P "$jobs" -I{} --process-slot-var=SLOT bash -c 'one {} "$SLOT"'
+export -f one probe limited aside; export out url model ws commit here pairs
+ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | xargs -P "$jobs" -n "$([ -n "$pairs" ] && echo 2 || echo 1)" --process-slot-var=SLOT bash -c 'for s in "$@"; do one "$s" "$SLOT"; done' _
 sort -o "$out/excluded.txt" "$out/excluded.txt"
 if [ -e "$out/STOP" ]; then echo "stopped by an outage or a local fault (INTERRUPTED.txt): run again with C3_RESUME=1 when it is mended" >&2; exit 3; fi
 n=$(ls "$out/sessions" | grep -cE '^s[0-9]+$'); x=$(wc -l < "$out/excluded.txt")
