@@ -217,6 +217,35 @@ Read "9 of 11" and "cannot hold the longest prompt" as of such a cut; "in 2, 4 a
 the next, which is hard on a policy that drops what was used longest ago.
 Not shown: branching workloads, another harness, another model's sizes of page and state, time.
 
+PACKET MEM-6: THE STATE AT EACH PROMPT'S EXACT END IS GONE (PREREG-MEM-6.txt; mem6-bytes.txt; no model, no time measured)
+Best distance between states in each case, before and after (distance in pages), and the distance of 64 against today's best:
+  sessions       budget      before            after            change      at 64 today
+  c1 dev          2 GB     163,840 (128)     319,488 (128)    +95.0 %      253,952   -20.5 %
+  c1 dev          4 GB   1,064,960 ( 64)   1,236,992 ( 64)    +16.2 %    1,236,992    +0.0 %
+  c1 dev          8 GB   1,457,152 ( 16)   1,481,728 ( 16)     +1.7 %    1,298,432   -12.4 %
+  c1 held         2 GB       8,192 (128)      81,920 (128)   +900.0 %       47,341   -42.2 %
+  c1 held         4 GB     831,488 ( 64)   1,130,496 ( 64)    +36.0 %    1,130,496    +0.0 %
+  c1 held         8 GB   1,466,368 ( 16)   1,585,152 ( 32)     +8.1 %    1,536,000    -3.1 %
+  c3 1-24 held    2 GB   1,009,153 ( 64)   1,373,697 ( 64)    +36.1 %    1,373,697    +0.0 %
+  c3 1-24 held    4 GB   3,739,648 ( 64)   4,493,312 ( 64)    +20.2 %    4,493,312    +0.0 %
+  c3 1-24 held    8 GB   6,012,928 ( 64)   7,847,936 (128)    +30.5 %    7,794,688    -0.7 %
+  c3 25-48 held   4 GB   2,334,720 (128)   3,866,624 (128)    +65.6 %    2,711,552   -29.9 %
+  c3 25-48 held   8 GB   5,718,016 ( 64)   7,651,328 ( 64)    +33.8 %    7,651,328    +0.0 %
+Rows that can be compared (same sessions, budget and distance): 45. More resumed in 40, equal in 1, less in 4: c3 1-24 at 4 GB and 32 pages -1.6 %,
+at 8 GB and 8 pages -2.5 %, at 8 GB and 16 pages -2.6 %; c1 held at 8 GB and 16 pages -0.1 %. Why was not read; which
+blocks are dropped differs from before, and with a state so often a freed slot is worth least. None of the four is the best distance of its case today.
+P1  HOLDS.  The four rows come out to the token: 2,711,552; 3,866,624; 7,651,328; 7,241,728.
+P2  WRONG by one row: c1 held, 8 GB, 16 pages, resumes 2,048 tokens fewer (0.14 %). Its line was 1 %. On c3, which P2 did not name, three rows lose more
+    than 1 %, as said above; had the line named c3, the gain would have to be reported as none. It is reported with these rows beside it.
+P3  HOLDS.  c3 1-24: +20.2 % at 4 GB, +30.5 % at 8 GB.
+P4  HALF.   202 of 202 recordings made before MEM-2 replay. But three expected values that count no state moved too: the totals of prompt and
+    decode work in acting_cost.rs (evidence/review/length-history.txt, part 6; its conclusions H-2 and H-3 stand), the fold of a kernel record in
+    kernels.rs, and the printed configuration compared in om-server. Each moved because fewer slots are taken or the configuration has one more field.
+P5  HOLDS over the suites: no expected token changed. Not shown with a real model.
+The help text of --checkpoint-stride is made from the last columns: 64 pages is best or at most 13 % behind in 8 of the 11 cases; in the other three
+128 is best and 64 is 20 to 42 % behind.
+Read the figures as of a budget cut in pages and slots by hand (see MEM-4), on three sets of recorded sessions of one harness.
+
 WHAT WAS DECIDED
 M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states was measured and dropped (MEM-4), rebuilding across a restart not begun.
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
