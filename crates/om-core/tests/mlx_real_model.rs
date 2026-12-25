@@ -564,6 +564,8 @@ fn an_engine_whose_known_answer_is_not_the_pinned_one_is_refused() {
     );
 }
 
+#[path = "mlx_real_model/rebuild.rs"]
+mod rebuild;
 #[path = "mlx_real_model/residency.rs"]
 mod residency;
 #[path = "mlx_real_model/support.rs"]
