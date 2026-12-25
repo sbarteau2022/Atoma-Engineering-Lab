@@ -1,0 +1,164 @@
+The shell's jail on the machines it is for (packet JAIL-2, ONE_MIND.md 8.4.58)
+2026-12-25. Times are UTC.
+
+1. A CUDA machine: Kaggle, two Tesla T4 (driver 580.178.04), Linux 6.18.67+
+   x86_64, in the container Kaggle gives a script. Root with the capabilities
+   of a default container (a80425fb), one call filter of the container.
+
+1.1 What is there (03:17, a probe in Python): Landlock version 7; seccomp with
+   every action; no namespaces (unshare: Operation not permitted), no bwrap.
+   So a jail out of namespaces cannot be made on this machine and the one out
+   of Landlock and seccomp can.
+
+1.2 The jail's own tests, built here from commit
+   957a50d0dbb79fe364d6aa256de11f3337395d0dd193679d38dabff6a6f7a712 as static
+   programs and run there (04:10, version 3 of the kernel, no internet):
+     RUSTFLAGS="-C target-feature=+crt-static" cargo test --offline --release \
+       --target x86_64-unknown-linux-musl -p om-jail --no-run
+     (and: cargo build ... --example cost)
+   "as_user" is the ordinary user 12345; everything else is root.
+
+  ==== om_jail exit 0 in 1.9 s
+  root=true settings a write can reach: []
+  test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+  ==== closes exit 0 in 2.4 s
+  test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.37s
+  ==== escape exit 0 in 0.3 s
+  test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+  ==== gpu exit 0 in 2.6 s
+  control: cuda 2 {7}
+  Internet without the option: 1 cuInit 304 
+  Internet grants ["/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia0", "/dev/nvidia1", "/proc"]
+  Internet with the option: 0 cuda 2 {7} 
+  Closed without the option: 1 cuInit 304 
+  Closed grants ["/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia0", "/dev/nvidia1", "/proc"]
+  Closed with the option: 0 cuda 2 {7} 
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s
+  ==== gpu as_user exit 0 in 2.5 s
+  control: cuda 2 {7}
+  Internet without the option: 1 cuInit 304 
+  Internet grants ["/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia0", "/dev/nvidia1", "/proc"]
+  Internet with the option: 0 cuda 2 {7} 
+  Closed without the option: 1 cuInit 304 
+  Closed grants ["/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia0", "/dev/nvidia1", "/proc"]
+  Closed with the option: 0 cuda 2 {7} 
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+  ==== closes as_user exit 0 in 2.4 s
+  test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.42s
+  ==== cost exit 0 in 0.4 s
+  os=linux arch=x86_64 commands=200 median_us: open=614 jailed=1125 added=511; making the jail once: 7 us
+  all exit 0
+
+   Said by the tests themselves as not shown there (the build machine shows
+   them, root and user together, all but /dev/tty and the resolver's file):
+   - (machine): /etc/resolv.conf leads to no file outside the system
+     directories
+   - (machine): a command without a jail does not open /dev/kmsg here either
+     (errno 2)
+   - (machine): a command without a jail does not open /dev/net/tun here
+     either (errno 2)
+   - (machine): a command without a jail does not open /dev/tty here either
+     (errno 6)
+   - (machine): this process runs under a call filter of its container
+   - (machine): a command without a jail does not get a user namespace by
+     unshare here either
+   - (machine): a command without a jail does not get a user namespace by
+     clone here either
+   - (machine): a command without a jail does not get the user keyring here
+     either
+   - (machine): a command without a jail does not get a key of its own here
+     either
+   - (machine): a command without a jail does not get a search of its keyrings
+     here either
+   - (not root): a working directory root's command could not use is refused
+   - (not root): as root a working directory of another user is refused
+   - (not root): root makes a device node without a jail, the control of the
+     jail's refusal
+   - (not root): a root process with an empty bounding set makes a jail
+   - (not root): root's command keeps its capabilities without a jail, the
+     control of the jail's empty sets
+
+   The two runs before it failed: the first in a control of `closes` that took
+   the container's own call filter for the kernel's answer (mended in the test)
+   and in `gpu`, the second in `gpu` alone. That is how the next two rules
+   were found.
+
+1.3 What CUDA needs beside its device files. cuInit gave error 304 (an
+   operating system call failed) in a jail that had them. Read with strace on
+   the same machine:
+   a) It makes a Unix socket of the sequenced-packet type (04:01), to ask for
+      NVIDIA's sharing daemon and to listen under a name of its own. The
+      filter refused every Unix socket. Of the open run:
+        socket(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC, 0) = <socket:[25839]>
+        connect(<socket:[25839]>, {sa_family=AF_UNIX, sun_path="/tmp/nvidia-mps/control"}, 26) = -1 ENOENT (No such file or directory)
+        socket(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC, 0) = <socket:[27745]>
+        bind(<socket:[27745]>, {sa_family=AF_UNIX, sun_path=@"cuda-uvmfd-4026532594-536\0"}, 29) = 0
+        socketpair(AF_UNIX, SOCK_SEQPACKET|SOCK_CLOEXEC, 0, [9<socket:[25853]>, 10<socket:[25854]>]) = 0
+   b) It names a thread of its own through /proc (04:06). Of the jailed run,
+      the last call before it gave up:
+        openat(AT_FDCWD</tmp/om-jail-gpu-534>, "/proc/self/task/540/comm", O_WRONLY|O_CREAT|O_TRUNC, 0666) = -1 EACCES (Permission denied)
+   The second is known elsewhere: github.com/humanfia/humanize/issues/276 has
+   the same error from the same file under Landlock, and mends it by making
+   the whole of /proc writable.
+
+1.4 What a writable /proc is worth, by who runs it. Asked with access(2) for
+   every regular file outside the folders of processes; nothing was written.
+   Root without a capability on the machine this was built on, where /proc is
+   one mount that may be written: 116 files under /proc/sys/kernel, 549 under
+   /proc/sys/net, 55 under /proc/sys/vm, 47 under /proc/sys/fs, and the
+   interrupts' and PCI devices' files: settings of the machine that go by file
+   mode and ask for no capability. On the Kaggle machine, where the container
+   mounts those parts read-only:
+  758 756 0:72 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+  707 758 0:72 /bus /proc/bus ro,nosuid,nodev,noexec,relatime - proc proc rw
+  708 758 0:72 /fs /proc/fs ro,nosuid,nodev,noexec,relatime - proc proc rw
+  709 758 0:72 /irq /proc/irq ro,nosuid,nodev,noexec,relatime - proc proc rw
+  710 758 0:72 /sys /proc/sys ro,nosuid,nodev,noexec,relatime - proc proc rw
+  711 758 0:72 /sysrq-trigger /proc/sysrq-trigger ro,nosuid,nodev,noexec,relatime - proc proc rw
+   the same question gives:
+  uid 0 ['CapEff:\t0000000000000000']
+  /proc/driver/nvidia 5 ['/proc/driver/nvidia/suspend', '/proc/driver/nvidia/registry', '/proc/driver/nvidia/suspend_depth']
+  /proc/dynamic_debug/control 1 ['/proc/dynamic_debug/control']
+  /proc/mtrr 1 ['/proc/mtrr']
+  /proc/pressure/cpu 1 ['/proc/pressure/cpu']
+  /proc/pressure/io 1 ['/proc/pressure/io']
+  /proc/pressure/memory 1 ['/proc/pressure/memory']
+   /proc/driver/nvidia/suspend and suspend_depth ask for CAP_SYS_ADMIN, which
+   the jail drops; registry, the driver's settings, does not (READ in
+   NVIDIA's open-gpu-kernel-modules at 580.178.04, the version of that
+   machine, kernel-open/nvidia/nv-procfs.c). dynamic_debug/control is the
+   switchboard of the kernel's debug messages.
+   Hence the rule: with the GPU option /proc is granted, and root is refused
+   unless the five parts Docker mounts read-only are so.
+
+2. Linux without a GPU: the machine this was built on, Linux 6.18.44 x86_64,
+   4 processors, Landlock 7. Commit 957a50d0. om-jail's unit tests 17,
+   closes 17, escape 5, gpu 1 (says that there is no GPU): all pass as root,
+   as root with every capability gone, and as the ordinary user 12345.
+
+3. macOS. NOT RUN YET: compiled and linted for aarch64-apple-darwin only.
+   The profile's text is tested on Linux; whether the system takes it and
+   what it holds is what tests/macos.rs asks on a Mac.
+
+4. What the jail costs: the example `cost` starts /bin/true 200 times with and
+   without the jail (internet open), medians in microseconds.
+     Linux 6.18.67+, Kaggle T4 machine   open 614  jailed 1125  added 511
+     Linux 6.18.44, build machine        open  841  jailed 1230  added 389
+                                         (three runs: 369, 389, 421)
+   Making the jail once for a run: 3 to 8. No process stays, no image is kept
+   and no memory is set aside. No container and no virtual machine was
+   measured beside it.
+
+5. Planted faults, one at a time in a copy: 18, all noticed.
+   Linux jail (8): the GPU's grant left out; root given /proc anywhere; every
+   mount read as read-only; the GPU's socket rule taking every type; the closed
+   network with the GPU able to connect; the GPU changing no filter; the record
+   not naming the GPU's devices; inherited descriptors left open.
+   Seatbelt text (6): open at the start; a path written into the text; sockets
+   in the closed network; the whole of /private/var readable; another
+   process's arguments readable; signals to every process (this one by the
+   text's mark alone: only a Mac can show what a signal rule does).
+   Harness (4): the identity without what the jail closes; --shell-gpu not
+   passed on; --shell-gpu read and dropped; a version 1 template taken.
+   At first --shell-gpu could be lost without a test failing. Two tests came
+   from that.

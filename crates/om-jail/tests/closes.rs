@@ -900,7 +900,7 @@ fn no_user_namespace_and_no_keyring_and_threads_still_start() {
     ] {
         if !control.lines().any(|l| l == line) {
             eprintln!(
-                "NOT CHECKED (machine): a command without a jail gets no {door} here either, so \
+                "NOT CHECKED (machine): a command without a jail does not get {door} here either, so \
                  that refusal in the jail shows nothing. The control said:\n{control}"
             );
         }
