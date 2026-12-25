@@ -122,10 +122,11 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 
 # Packet SYS, 2026-12-24: first entry at 3 dependents. om-harness-model only as a dev-dependency: the system
 # gate verifies the killed and the closed server runs by replay (`verify_unclosed`, `verify_run`).
+# Crate audit 4 (om-intel), 2026-12-25: 16700 -> 17200. memory.rs reads a run's own peak and working memory, which only
+# the crate that holds the engine and the run can see. PR 248 merged without this line while CI was refused.
 [om-drive]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
-# 16850 -> 17300 with main's packet AIN-8 (PR 248), 2026-12-25: the watch on the engine's working memory (memory.rs, 422
-# lines), which the driving thread fills after each step. Main went over its own limit with it while CI was refused.
+# With both, 17300.
 src_lines = 17300
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
@@ -151,9 +152,9 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet GATE, 2026-12-25: 27050 -> 24600. The sign-in gate and the host and origin rule left for om-gate.
 # Packet EDGE, 2026-12-25: 24600 -> 24750 for request log v2: each frame names the sign-in decision that let its
 # request in, and `auth-verify --served` holds the two logs against each other.
-# Packet EDGE-2, 2026-12-25: 24750 -> 24150. The limits, the accept loop and the gate's answers left for om-edge.
-# 24150 -> 24700 with main's crate audit of om-intel (PR 248), 2026-12-25: the opened engine's pools held to the plan
-# and the working memory `GET /v1/engine` shows (569 lines, most in mlx.rs). Main went over its own limit with it too.
+# Crate audit 4 (om-intel), 2026-12-25: 24750 -> 25250. The server compares the opened engine's pools with the plan and
+# reports working memory to the owner (mlx.rs, http.rs). PR 248 merged without this line while CI was refused.
+# Packet EDGE-2, 2026-12-25: the limits, the accept loop and the gate's answers left for om-edge. With both, 24700.
 [om-server]
 src_lines = 24700
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
