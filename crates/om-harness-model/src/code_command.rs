@@ -109,7 +109,8 @@ pub struct SeamBytes {
     pub definitions: u64,
     /// The whole set: definitions, enclosing symbols, FILE seams' files.
     pub set: u64,
-    /// The set without the FILE seams' files.
+    /// The set with the FILE seams left out: a file that has one counts only
+    /// its placed spans, not its whole length.
     pub set_placed: u64,
     /// The bytes of every file that holds any of the set.
     pub files: u64,
@@ -190,7 +191,9 @@ pub struct PinCost {
     /// Per file, in path order: the path, the symbols pinned (0 for a
     /// whole pin), the pinned message's bytes and the whole message's.
     pub files: Vec<(Vec<u8>, usize, u64, u64)>,
+    /// Bytes of the messages a reset would pin, over all files.
     pub pinned: u64,
+    /// Bytes of the whole-file messages of the same files.
     pub whole: u64,
 }
 

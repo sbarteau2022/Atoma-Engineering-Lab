@@ -52,6 +52,9 @@
 //! request receipt equals what its steps derive (step count, first and last
 //! step, outputs, totals, refusals) and links to the request before it; no
 //! request is left open at the end; and the last link is `expected_head`.
+//! It also refuses a log that mixes steps that name their kernels with
+//! steps that do not. [`CoreLog::decode_verified_unclosed`] allows open
+//! requests and makes every other check.
 //! Every refusal names the frame (counted from 0) or the byte offset.
 
 use crate::digest::{

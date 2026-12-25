@@ -12,8 +12,8 @@
 //! What is at file level only here, each named when asked:
 //!
 //! - a file the parser refused;
-//! - a C-family file kept at the file floor (`.mm`, `.metal`, a file whose
-//!   preprocessor guards its items);
+//! - a C-family file kept at the file floor (`.mm`, `.metal`, or one of the
+//!   causes in `c_family`'s module documentation);
 //! - a C-family file not read because this build has no C-family parser;
 //! - a `.rs` file in no workspace member, or one no module tree reaches.
 //!
@@ -108,8 +108,9 @@ impl LinkedCode {
     }
 
     /// The definitions in other files that the symbols `own` name, each with
-    /// the kind of the first proven link to it, and how many names inside
-    /// them the link step claimed and could not resolve (packet WHY-1).
+    /// the kind of the first proven link to it, and how many links inside
+    /// them are claimed rather than proven, whatever their standing
+    /// (packet WHY-1).
     pub fn dependencies(&self, own: &[SymbolFact]) -> (Vec<(&'static str, SymbolFact)>, usize) {
         let inside = |unit: u32, start: u32| {
             self.graph.units.get(unit as usize).is_some_and(|u| {
@@ -158,7 +159,7 @@ impl LinkedCode {
     /// counted. A method a trait asks for is also called on `&dyn Trait` and
     /// on `T: Trait` by files that never name the type, so for one the files
     /// that can hold a value known by the trait are in too
-    /// ([`LinkedCode::reach_through_traits`]). The floor also lists every file
+    /// (`LinkedCode::reach_through_traits`). The floor also lists every file
     /// that writes a changed name where the graph could not follow it
     /// (`main`, `run`, `Command`); such a file is left out when no chain of
     /// links leads from its crate to the crate of the change: nothing can name
@@ -479,7 +480,7 @@ impl LinkedCode {
     /// bytes. `commit` is the declared commit every file key names.
     ///
     /// With the `c-family` feature the C-family files are parsed; without
-    /// it they are not read and are at file level only.
+    /// it they are not parsed and are at file level only.
     pub fn build(
         paths: &BTreeSet<String>,
         commit: &[u8],
@@ -647,7 +648,7 @@ impl LinkedCode {
         &self.graph
     }
 
-    /// How many C-family files were listed and not read (the build has no
+    /// How many C-family files were listed and not parsed (the build has no
     /// C-family parser): each is at file level only.
     pub fn c_family_not_read(&self) -> usize {
         self.c_family_not_read

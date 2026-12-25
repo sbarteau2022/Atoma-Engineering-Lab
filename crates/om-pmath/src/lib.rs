@@ -37,7 +37,8 @@ fn fma(a: f32, b: f32, c: f32) -> f32 {
 
 /// The flush-to-zero contract: a value below the normal range (a subnormal)
 /// is a zero of its sign, on the way in and on the way out of every public
-/// function. Apple's GPUs flush subnormals in float arithmetic (measured on
+/// function of one or two floats ([`scale2`], the building block, does not
+/// apply it). Apple's GPUs flush subnormals in float arithmetic (measured on
 /// the M1, evidence/m1/ts1c), so this is the one behaviour every device can
 /// give; done here by bits, so no device can change it.
 #[inline(always)]
@@ -60,7 +61,10 @@ const SQRT2: u32 = 0x3fb5_04f3;
 const EXP_MAX: u32 = 0x42b1_7218; // above this exp overflows
 const EXP_MIN: u32 = 0xc2cf_f1b4; // below this exp is 0
 
-/// `p * 2^n` with one rounding, for normal `p` with `|p| < 2^24` and any `n`.
+/// `p * 2^n` with one rounding, for normal `p` with `|p| < 2^24` and any `n`
+/// (held to -300..=300). For `n` below -126 a result below the normal range is
+/// a zero; for `n` from -126 to 127 this is the plain product, which may be
+/// subnormal.
 pub fn scale2(p: f32, n: i32) -> f32 {
     let n = n.clamp(-300, 300);
     let pow = |e: i32| fb(((e + 127) as u32) << 23); // e in [-126, 127]
@@ -236,8 +240,9 @@ fn rsqrt_n(x: f32) -> f32 {
     // make the exponent even: x = m' * 2^(2h), m' in [1, 4)
     let (m, e) = if e & 1 != 0 { (m * 2.0, e - 1) } else { (m, e) };
     let h = 0.5 * m;
-    // start: a line through 1/sqrt at m = 1 and m = 4, within 9 percent
-    let mut y = fma(fb(0xbeaa_aaab), m, fb(0x3faa_aaab)); // -m/6 + 4/3, then refined
+    // start: the line 4/3 - m/3, held at 0.5 or above; within 21 percent of
+    // 1/sqrt(m) on [1, 4]
+    let mut y = fma(fb(0xbeaa_aaab), m, fb(0x3faa_aaab)); // -m/3 + 4/3, then refined
     if y < 0.5 {
         y = 0.5;
     }

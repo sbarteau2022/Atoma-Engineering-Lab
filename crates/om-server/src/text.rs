@@ -1,6 +1,6 @@
 //! The text routes: `POST /v1/completions` and `POST /v1/chat/completions`,
 //! the request half (ONE_MIND.md section 3.4.6; packet P2-31). The reply half
-//! is [`crate::reply`].
+//! is the private module `reply`.
 //!
 //! Provenance: written in this repository (packet P2-31, ONE_MIND.md §3.4.6).
 //! No source file is carried.
@@ -36,7 +36,7 @@
 //!   random part and no tail to cut;
 //! - tools are read since packet A-1: `tools`, an assistant message's
 //!   `tool_calls` and a tool message's `tool_call_id` (`tools.rs` states the
-//!   rules), in a stream too ([`crate::reply`] says when a call is sent).
+//!   rules), in a stream too (the module `reply` says when a call is sent).
 //!   `tool_choice` is not read, so it is refused like every other unread
 //!   field;
 //! - `model`, when given, must be the name the server serves (the final
@@ -61,8 +61,10 @@
 //! optional, and a body with no `lane` (or `"lane": null`) is interactive
 //! with no agent and no workflow: an ordinary client is a person waiting.
 //! Other members inside `lane` are refused. The lane is recorded with the
-//! submit in the scheduler's input log; nothing schedules by it yet. A relay
-//! (`om-server relay`) reads it by the same rules and does not forward it.
+//! submit in the scheduler's input log. Of the scheduler policies, `fcfs-lane`
+//! and `fcfs-lane+width` (`--sched-policy`) schedule by its class; the default
+//! `fcfs-lazy-lru` does not. A relay (`om-server relay`) reads it by the same
+//! rules and does not forward it.
 
 use std::path::Path;
 

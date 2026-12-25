@@ -62,9 +62,14 @@ pub fn encode(ids: &[TokenId]) -> Vec<u8> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     pub ids: usize,
+    /// Bytes of the text that were tokenized, after the cut to a whole
+    /// character.
     pub head_bytes: usize,
+    /// SHA-256 of the whole text file, not only of its head.
     pub text_sha256: String,
+    /// SHA-256 of the file written; printed as `ids_sha256`.
     pub out_sha256: String,
+    /// The compiled transducer's digest.
     pub program_digest: String,
 }
 

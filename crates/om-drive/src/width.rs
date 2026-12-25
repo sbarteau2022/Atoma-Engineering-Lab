@@ -1,7 +1,7 @@
 //! Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1): the width
 //! as a decision. [`WidthPolicy`] wraps the run's scheduler policy (over
 //! `fcfs-lane`, regulated or not) and answers [`om_sched::Policy::width`]
-//! with SV-8's controller (`om_regulator::selection` v3) over the width
+//! with SV-8's controller (`om_regulator::selection` v4) over the width
 //! vocabulary: no second controller is written. Every other point is the
 //! wrapped policy's, unchanged.
 //!

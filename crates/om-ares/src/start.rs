@@ -56,8 +56,9 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
         })
 }
 
-/// Starts the process of `run`. Everything it is given is a file of the
-/// run's own place, but for `PATH` and `TMPDIR`.
+/// Starts the process of `run`. It is given the files of the run's start, the
+/// run's folder to make, the paths it must keep out (`--keep-out`), and of the
+/// environment `PATH` and `TMPDIR`.
 fn spawn(
     root: &Path,
     (program, keep): (&Path, &[PathBuf]),

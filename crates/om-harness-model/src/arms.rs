@@ -53,8 +53,9 @@
 //! - **C0** (today): the template's arguments only. The stall limit closes
 //!   the run `Stalled`; no bus. **C0 with nudges on is not run**: the card
 //!   asks for nudges with no redesign, and the plan this build makes has no
-//!   such mode: a coordinated plan (version 19) turns an order and its own
-//!   stall limit into redesigns. The table says so on the cell's line.
+//!   such mode: under its coordination policy (first in plan version 19) an
+//!   order and the run's own stall limit turn into redesigns. The table says
+//!   so on the cell's line.
 //! - **C1**: a redesign with no coordinator: `--coord-wait-ms 0
 //!   --coord-on-silence own` and the file's redesign bounds, on a spool no
 //!   one reads (OUT/C1-off/spool, OUT/C1-on/spool).
@@ -62,7 +63,9 @@
 //!   children's settings, and one coordinator per cell over that cell's
 //!   runs, pumped every 10 ms as `om-loop dispatch --coord` pumps it, its
 //!   chain written to OUT/CELL/coord/ and replayed against the runs' taps
-//!   before the table is written.
+//!   before the table is written. With `governed on` in the coordinator file
+//!   the regulator log beside the chain is verified against it too, and the
+//!   cell's coordinator column gains `governed=N,moved=M`.
 //!
 //! - **W0** (packet KIT-3, run only when `--cells` names it): C0 with
 //!   `--work-plans`, so the agent works by typed plans and has no shell.
@@ -104,8 +107,9 @@
 //! need not repeat).
 //!
 //! One line per cell, then one line per run. Text, no JSON. Exit 0 when
-//! the table is written, 1 when refused before or a coordinator does not
-//! replay, 2 on a usage error.
+//! the table is written; 1 when refused before, when a coordinator does not
+//! replay, or when the table is written and OUT could not be kept closed to
+//! other accounts under a name safe to use; 2 on a usage error.
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
 use crate::dispatch::{parse_template, parse_template_settings, Template};
@@ -150,6 +154,8 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// `C0-off` and so on: the cell's folder under OUT, its name in the
+    /// table and the name `--cells` takes.
     pub fn name(&self) -> String {
         let arm = match self.arm {
             Arm::C0 => "C0",
@@ -261,6 +267,7 @@ pub fn cell_args(cell: Cell, dc: &DispatchCoord, agent: &str) -> Vec<String> {
 /// What one run's chain says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunMeasures {
+    /// The run closed `Finished`.
     pub passed: bool,
     pub tokens: u64,
     pub redesigns: u32,
@@ -442,12 +449,10 @@ impl std::fmt::Display for Exit {
 /// in task order.
 ///
 /// Second review, finding HV2-4: once a run ended or was stopped, its
-/// folder is looked at again and closed
-/// ([`crate::record_lines::child_folder_at_the_end`]). A run that ends by
+/// folder is looked at again and closed ([`CommandFolder::child`]). A run that ends by
 /// itself closes its own folder; one stopped at its wall did not get to.
-/// What the check found is kept by `folder`, the command's own
-/// ([`CommandFolder::child`]): a line for each folder that had not stood
-/// closed.
+/// What the check found is kept by `folder`, the command's own: a line for
+/// each folder that had not stood closed.
 pub(crate) fn run_cell(
     folder: &mut CommandFolder,
     runs: &[(String, Vec<String>)],
@@ -537,6 +542,8 @@ pub struct ArmsRequest {
     pub template: Vec<u8>,
     pub coord: Vec<u8>,
     pub out: PathBuf,
+    /// The most runs of a cell at once. The command takes 1 to 64; [`arms`]
+    /// does not check it, and with 0 no run would ever start.
     pub parallel: usize,
     /// `--task-set FILE`: the file's path and bytes (packet COORD-4).
     pub task_set: Option<(PathBuf, Vec<u8>)>,

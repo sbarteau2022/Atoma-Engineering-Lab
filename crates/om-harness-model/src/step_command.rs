@@ -35,6 +35,7 @@ use std::process::ExitCode;
 
 /// A finished run, held to its own record.
 pub struct Past {
+    /// The run's folder, canonical.
     pub dir: PathBuf,
     pub plan: LoopPlan,
     pub log: LoopLog,
@@ -46,6 +47,9 @@ pub struct Past {
 }
 
 impl Past {
+    /// Refuses a run with no `loop.head` (one that ended in an error), a
+    /// chain that does not verify or replay, and a steps log that is not the
+    /// one `run.txt` names.
     pub fn open(dir: &Path) -> Result<Past, String> {
         let dir =
             fs::canonicalize(dir).map_err(|e| format!("cannot find {}: {e}", dir.display()))?;
@@ -418,6 +422,8 @@ fn result(words: &[String]) -> Result<Option<String>, String> {
     open(&past, turn, &to).map(Some)
 }
 
+/// `om-loop step` (the words after it). Exit 0, 1 on a refusal, 2 on wrong
+/// usage.
 pub fn step_command(words: &[String]) -> ExitCode {
     match result(words) {
         Ok(Some(text)) => {
@@ -454,6 +460,9 @@ const REACH: [&str; 4] = [
 const FIRST: &str = "from-first";
 
 impl From {
+    /// Refuses, besides what [`Past::open`] refuses, a plan naming a port
+    /// whose state the record does not keep ([`may_start_from`]), a turn the
+    /// run has not, and a turn whose files were not kept.
     pub fn open(run: &Path, turn: u32) -> Result<From, String> {
         let past = Past::open(run)?;
         may_start_from(&past.plan).map_err(|e| e.to_string())?;

@@ -1,11 +1,13 @@
-//! The typed-DAG prefix index of the scheduling core (packet DAG-2, version
-//! a; ONE_MIND.md §3.5.2 and §8.4.13).
+//! The typed-DAG prefix index of the scheduling core (packet DAG-2a and the
+//! shared-start reuse of DAG-2b and B1-DAG; ONE_MIND.md §3.5.2 and §8.4.13).
 //!
 //! Under `PrefixIndex::Dag` a request carries the typed spans that tile its
 //! prompt. The core computes the request's path (one identity per span) once,
 //! at submit. Then:
 //! - **Lookup** walks the path through the DAG (one map probe per span, no
-//!   id read), gathers the cached blocks that end inside the reusable spans,
+//!   id read), gathers the cached blocks that end inside the reusable spans
+//!   (or, past a span that is no node or lists no block, inside a shared
+//!   start of a sibling, which does compare ids; [`TypedIndex::lookup`]),
 //!   and reuses up to the deepest point that is a cut of the chunk plan
 //!   (`om_dag::next_cut`), a page edge, at most the prompt length less one, with every block
 //!   before it cached and, for a recurrent model, a checkpoint at it.
@@ -13,8 +15,8 @@
 //!   cut is then the state a fresh prefill writes whatever the load, and the
 //!   cuts are those of a run with no prefix cache.
 //! - **Insert** happens as prefill passes a span's end. Only prompt spans are
-//!   inserted, so every node is prefill-written; replies and their template
-//!   span wait for version b (§3.5.2 item a).
+//!   inserted, so every node is prefill-written; generated replies are not
+//!   stored (§3.5.2, "Found by the outside review of DAG-1", item a).
 //!
 //! - **Writer.** A node lists a block only when this request's own page was
 //!   the one registered for it, written by this request's planned prefill.
@@ -28,8 +30,10 @@
 //!   so the listed page's checkpoint has the listed writer too. (Outside
 //!   review of DAG-2a, B1.)
 //!
-//! The listings are bounded by the page pool. The DAG is bounded by the ids
-//! the page pool can hold and evicted least recently used first (arm H0).
+//! The DAG is bounded by the ids the page pool can hold, plus one page of
+//! ids for each page spilled to disk ([`TypedIndex::page_on_disk`]; the count
+//! only rises), and evicted least recently used first (arm H0). A listing is
+//! dropped when its block leaves the cache without a copy on disk.
 //!
 //! Provenance: written in this repository for packet DAG-2. No source file.
 

@@ -147,6 +147,8 @@ pub fn body_digest(body: &[u8]) -> Digest32 {
 /// A run record's id and what it was drawn beside.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordId {
+    /// The id itself: a digest over a random nonce and the two digests below
+    /// (the module's "Encodings").
     pub record: Digest32,
     /// The combined identity digest the run stands for.
     pub identity: Digest32,
@@ -171,6 +173,7 @@ impl RecordId {
         }
     }
 
+    /// The bytes of `record-id.bin`.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(RECORD_ID_LEN);
         out.extend_from_slice(RECORD_ID_MAGIC);
@@ -183,6 +186,8 @@ impl RecordId {
         out
     }
 
+    /// Reads `record-id.bin`'s bytes. A wrong length, magic, version or
+    /// digest is refused.
     pub fn decode(bytes: &[u8]) -> Result<RecordId, OmError> {
         if bytes.len() != RECORD_ID_LEN {
             return Err(refuse(
@@ -278,7 +283,9 @@ pub struct EdgeFrame {
     /// [`prompt_digest`] of the tokens submitted.
     pub prompt: Digest32,
     pub prompt_tokens: u32,
+    /// The previous frame's digest; the record id for the first.
     pub prev: Digest32,
+    /// SHA-256, under the frame domain, of every frame byte before it.
     pub digest: Digest32,
 }
 

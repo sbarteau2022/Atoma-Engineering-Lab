@@ -8,7 +8,7 @@
 n = 1
 connects = "Loop log and the server's run logs"
 closed_by = "Run seal"
-state = "Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed."
+state = "Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. `om-seal sign` signs a seal and `verify --require` holds it to named keys; where a side keeps a `times.log`, the seal binds its head."
 receipts = ["crates/om-harness-model/tests/suite/seal_e2e.rs::a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name"]
 
 [[edge]]
@@ -25,8 +25,8 @@ receipts = [
 n = 3
 connects = "Regulator to agent loop"
 closed_by = "One governor"
-state = "Built, recording only: under `om-loop --governed` the regulator is asked at each reset, recall count and nudge, and its verdict is a chained entry that verifies. It does not act yet."
-receipts = ["crates/om-harness-model/tests/suite/coord_runs.rs::a_governed_coordinator_shows_its_nudge_to_the_regulator_first"]
+state = "Built: under `om-loop --governed` the regulator is asked at each reset, recall count and nudge, and its verdict is a chained entry that verifies. Under `om-loop --governor-acts FILE` it chooses the reset trigger from measured past runs and the run follows it; every other point still only records."
+receipts = ["crates/om-harness-model/tests/suite/coord_runs.rs::a_governed_coordinator_shows_its_nudge_to_the_regulator_first", "crates/om-harness-model/tests/suite/past_runs.rs::the_governor_acts_and_its_choice_is_proven_from_the_run_folder"]
 
 [[edge]]
 n = 4

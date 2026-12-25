@@ -11,7 +11,7 @@
 //!
 //! # What this is
 //!
-//! Four pure functions over a verified record:
+//! The pure functions over a verified record:
 //!
 //! - [`facts`] (and [`facts_from_folder`]): the [`SitrepFacts`] of a run.
 //!   Every item carries the [`At`] of the chain entry that proves it: its
@@ -24,9 +24,10 @@
 //!   budget, every cut announced with a reference (H-SIT-3).
 //! - [`readback`]: the comparison run right after a reset (H-SIT-4).
 //!
-//! Nothing here is wired into the loop: the reset, the report as a receipt
-//! and a memory entry, and the model's own part of the report are packet
-//! CTX-1b.
+//! The loop uses them at a reset under a reset policy (packet CTX-1b,
+//! `run.rs`): it builds the facts, renders the report, commits it to the
+//! plan's memory when the plan names one, judges the model's restatement
+//! ([`readback`]) and serves recalls of cut sections.
 //!
 //! # The record read, and the checks made before anything is built
 //!
@@ -80,17 +81,20 @@
 //!   verifier judged under an attempt policy has its attempt entry. A
 //!   same-approach refusal names an earlier attempt whose approach is the
 //!   one the refused finish gives;
-//! - a `stalled` close exactly when an attempt reached the stall limit, and
-//!   no turn receipt after the turn of that attempt.
+//! - without a coordination policy, a `stalled` close exactly when an
+//!   attempt reached the stall limit, and no turn receipt after the turn of
+//!   that attempt. Under a coordination policy the limit triggers a redesign
+//!   instead, and `stalled` or `halted` closes are checked against the
+//!   redesigns and the answers taken in.
 //!
 //! Any of these failing is an error naming the entry and the digest; no fact
 //! is ever filled in around it.
 //!
 //! An entry kind this reader does not know cannot reach it silently: the
-//! entry decoder of `om_ir` refuses an unknown kind tag by name ("unknown
-//! entry kind tag", with the tag), so `read_verified` fails; and every match
-//! on [`EntryKind`] here is exhaustive with no wildcard arm, so a new kind
-//! added to `om_ir` stops this file compiling until it is read on purpose.
+//! entry decoder of `crate::ir::harness_loop` refuses an unknown kind tag by
+//! name ("unknown entry kind tag", with the tag), so `read_verified` fails;
+//! and every match on [`EntryKind`] here is exhaustive with no wildcard arm,
+//! so a new kind stops this file compiling until it is read on purpose.
 //!
 //! # What the facts hold
 //!
@@ -120,7 +124,8 @@
 //!   receipt (a call issued, no result recorded); a last finish attempt that
 //!   was not accepted; a `Close` whose outcome is not `finished` (a
 //!   `stalled` close is its own item, naming the attempts, the stalled count
-//!   and the limit).
+//!   and the limit; under a coordination policy with no attempt policy it
+//!   is an ordinary unfinished close).
 //!
 //! And, for packet LOOP-2 (empty, or `None`, for a plan that asks nothing):
 //!
@@ -177,12 +182,13 @@
 //!
 //! None of these is filled with a stand-in:
 //!
-//! - **Files touched.** No entry kind names a file. A process call's
-//!   argument vector is proven (below), but a script's text is only bytes:
-//!   reading file names out of `sh -c` text would be a guess about what the
-//!   shell did, not a fact. So there is no list of files, and a command is
-//!   reported by its digest and its bytes, never parsed. What a tool server
-//!   did with its argument bytes is likewise not in the record.
+//! - **Files a command touched.** A file read or symbol read by the loop's
+//!   own tools names its path in its call outcome. A process call does not:
+//!   its argument vector is proven (below), but a script's text is only
+//!   bytes, and reading file names out of `sh -c` text would be a guess
+//!   about what the shell did, not a fact. So a command is reported by its
+//!   digest and its bytes, never parsed. What a tool server did with its
+//!   argument bytes is likewise not in the record.
 //! - **The model's understanding**: why a step was taken, the next step,
 //!   whether a hypothesis is still believed. That is the model's part of
 //!   the report (CTX-1b). A hypothesis *record* is a fact (what was stated,
@@ -225,10 +231,11 @@
 //! reply's typed values exactly as the loop builds it; its digest is the
 //! loop's (`u32` count, then each argument as `u32` length and bytes) and
 //! must equal the receipt's. A tool server call's bytes are the reply's
-//! forward bytes, whose SHA-256 must equal the receipt's. This is a second
-//! statement of the loop's rule (the loop's own function is private to
-//! `run.rs`); it is checked against every call by digest, so a divergence
-//! is an error and never a wrong fact.
+//! forward bytes, whose SHA-256 must equal the receipt's. Building the
+//! vector here is a second statement of the loop's rule (the loop builds it
+//! inside `run.rs`; the digest function, [`argv_digest`], is shared); it is
+//! checked against every call by digest, so a divergence is an error and
+//! never a wrong fact.
 //!
 //! # The canonical encoding
 //!
@@ -238,11 +245,13 @@
 //! none or `0x02` and the value. No map, no clock, no path, no locale and no
 //! float enters it, so one run folder gives one byte string on any machine
 //! (H-SIT-1). The layout is [`SitrepFacts::encode`]'s, magic
-//! `om-sitrep-facts` and version 2 (packet SIT-2 appended the LOOP-2 facts
-//! and two standing fields, and added tags; every version 1 digest
-//! changed). Versions 3, 4 and 5 append, in turn, the resets (CTX-1b),
-//! the slice (CTX-3) and the turn policy with the user turns (HAR-TURN);
-//! each is used only when its run has what it appends. There is no decoder: the facts are
+//! `om-sitrep-facts` and a version. Version 2 (packet SIT-2) appended the
+//! LOOP-2 facts and two standing fields, and added tags; version 3 (CTX-1b)
+//! appended the resets and is the least this build writes. Versions 4, 5, 6
+//! and 7 add, in turn, the slice (CTX-3), the turn policy with the user
+//! turns (HAR-TURN), the text yields (HAR-YIELD) and the later tools
+//! (HAR-LATE); each is used only when its run has what it adds. There is no
+//! decoder: the facts are
 //! always derived from the record, and [`verify`] is how a held copy is
 //! checked.
 //!
@@ -305,7 +314,8 @@ use std::path::{Path, PathBuf};
 
 /// First bytes of the facts encoding.
 pub const SITREP_MAGIC: &[u8; 15] = b"om-sitrep-facts";
-/// The facts encoding version this build writes. Version 2 (packet SIT-2)
+/// The facts encoding version of a run with none of the things the later
+/// versions below add. Version 2 (packet SIT-2)
 /// adds the run policy, the phase records, the attempts at the gate, the
 /// memory calls and the hook readings of packet LOOP-2, and the new call
 /// outcomes, refusals, outcome and open item. Every facts digest of version
@@ -623,7 +633,8 @@ pub enum CallClass {
     Ran,
     /// An executor was asked and the call failed: a non-zero exit, a
     /// signal, a timeout, the output limit, a tool error, or the executor
-    /// could not make it.
+    /// could not make it. Also a memory, library or turn source that gave
+    /// no usable answer.
     Failed,
     /// Not made: refused by the loop, at the capability gate, or a finish
     /// the verifier refused.
@@ -826,7 +837,8 @@ pub enum OpenItem {
         verdict: GateVerdict,
         at: At,
     },
-    /// The run closed with an outcome other than `finished` or `stalled`.
+    /// The run closed with an outcome other than `finished` or `stalled`, or
+    /// `stalled` under a coordination policy with no attempt policy.
     ClosedWithoutFinish { outcome: LoopOutcome, at: At },
     /// The run closed `stalled` (packet LOOP-2): `stalled_total` of its
     /// `attempts` attempts at the gate were stalled, reaching the plan's
@@ -894,11 +906,16 @@ pub struct ResetFact {
     pub turn: u32,
     /// Digest of the facts the report was rendered from, in the store.
     pub facts: Digest32,
+    /// Digest of the rendered report, in the store, and its length in bytes.
     pub text: Digest32,
     pub text_len: u64,
+    /// The report's budget, in tokens and in bytes.
     pub budget_tokens: u64,
     pub budget_bytes: u64,
+    /// Sections the rendering cut.
     pub cuts: u32,
+    /// The history messages the reset dropped, `dropped_first..=dropped_last`,
+    /// and the digest of their encoded span in the store.
     pub dropped_first: u32,
     pub dropped_last: u32,
     pub dropped: Digest32,
@@ -5155,7 +5172,7 @@ impl SitrepFacts {
     /// The canonical bytes:
     ///
     /// ```text
-    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (=3)
+    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (3 to 7)
     ///            head:digest entries:u64
     ///            goal plan standing
     ///            call_count:u32 call*  failure_count:u32 failure*
@@ -5166,7 +5183,14 @@ impl SitrepFacts {
     ///            reset_policy:opt(trigger:u16 budget:u16 limit:u32 restate_tool:bytes
     ///                             report_recall_tool:opt(bytes))
     ///            reset_count:u32 reset*
-    ///            slice (version 4 only)
+    ///            slice (version 4), or opt(slice) (versions 5 to 7)
+    ///            yield_tool:bytes listed:opt(u32) port:opt(bytes)
+    ///            turn_count:u32 user_turn*                (versions 5 to 7)
+    ///            yield_count:u32 text_yield*              (versions 6 and 7)
+    ///            later_count:u32 (name:bytes from_turn:u32)*     (version 7)
+    /// user_turn  = index:u32 after_turn:u32 text:bytes digest:digest
+    ///              from:(0x01 | 0x02 port:digest) at
+    /// text_yield = turn:u32 user_turn:u32 reply:digest reply_len:u64 next:u8 at
     /// slice    = name:bytes decomposition:digest slice:digest
     ///            interior_count:u32 rule:bytes* boundary_count:u32 rule:bytes*
     ///            new_count:u32 rule:bytes*
@@ -7205,14 +7229,17 @@ fn is_readback(outcome: &CallOutcome) -> bool {
 }
 
 /// The text the harness injects after a reset, at most `budget_bytes`
-/// bytes. Order: a header, the goal, the gate table and, under an attempt
-/// policy, one compact line per attempt at the gate (number, verdict, moved
-/// or stalled): these are never cut. Then open items, the most recent
-/// failures, and (packet LOOP-2, each only under the policy that makes it)
-/// the attempts' cause and changes, the hypothesis records, the research
-/// records and the memory calls, all newest first; then the verifier's
-/// findings, the standing, archives, commands, every call, every model
-/// failure and (under hooks) the request ids and latencies.
+/// bytes. Order: a header, the goal, the current user turn (turn policy),
+/// the slice, the gate table, under an attempt policy one compact line per
+/// attempt at the gate (number, verdict, moved or stalled), and the resets
+/// (reset policy): these are never cut. Then open items, the earlier user
+/// turns, the text yields, the most recent failures, and (packet LOOP-2,
+/// each only under the policy that makes it) the attempts' cause and
+/// changes, the hypothesis records, the research records and the memory
+/// calls; then the verifier's findings, the standing, archives, commands,
+/// every call, every model failure and (under hooks) the request ids and
+/// latencies. The lists are newest first, but the open items and the
+/// standing keep their record order.
 ///
 /// A goal with a line that begins `== ` or `SITUATION REPORT` is refused,
 /// naming its byte offset (see the module documentation).
@@ -7649,6 +7676,7 @@ pub enum RestatedGoal {
 /// One gate attempt as the model restated it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RestatedGate {
+    /// The finish attempt ([`GateRow::attempt`]).
     pub attempt: u32,
     pub verdict: GateVerdict,
 }
@@ -7656,6 +7684,7 @@ pub struct RestatedGate {
 /// One attempt at the gate as the model restated it (packet LOOP-2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RestatedAttempt {
+    /// The attempt at the gate ([`AttemptFact::number`]).
     pub number: u32,
     pub verdict: GateVerdict,
     pub stalled: bool,
@@ -7697,9 +7726,10 @@ pub(crate) fn judge_restated(
 
 /// Compares a restatement with the facts. The goal must be the goal's bytes
 /// exactly or its SHA-256 (see the module documentation for why nothing
-/// looser); the gate table must list every attempt of the record, in order,
-/// with its verdict, and nothing else. Every difference is named in the one
-/// refusal.
+/// looser); the gate table must list every finish attempt of the record, in
+/// order, with its verdict, and nothing else; the attempts likewise, each
+/// with its verdict and whether it stalled. Every difference is named in
+/// the one refusal. The next step is not compared.
 pub fn readback(facts: &SitrepFacts, restated: &Restated) -> Result<(), OmError> {
     let mut diffs: Vec<String> = Vec::new();
     match &restated.goal {

@@ -29,10 +29,11 @@
 //!   itself held ([`exit_code`]); the record stays as written and sealed,
 //!   and nothing of it is voided. A run that itself failed is still
 //!   compiled when it left a record (`om-report` marks it unfinished).
-//! - **A dispatch is compiled once, whole.** A slice's run (`--slice`) is
-//!   not compiled on its own: per-agent logs compile only after the
+//! - **A dispatch is compiled whole.** A slice's run (`--slice`) is not
+//!   compiled on its own: per-agent logs compile only after the
 //!   principal's final submission is sealed (TEL-1); the dispatch's report
-//!   holds every slice. `om-report` verifies the dispatch by `dispatch
+//!   holds every slice. A later `om-loop govern review` or `govern
+//!   integrate` compiles it again, beside the first ([`after_govern`]). `om-report` verifies the dispatch by `dispatch
 //!   verify`'s own code before it reports a byte of it.
 //! - **A server's record is not joined.** `--record SERVER_DIR` names the
 //!   server that answered a sealed run; the harness does not know that

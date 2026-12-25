@@ -12,31 +12,38 @@
 //! [`run`] opens the goal's log, or creates it with an `Open` entry, folds the
 //! entries into a [`Progress`], and takes the one next step the progress
 //! calls for, appending what the step did. It repeats until the log closes
-//! or a stage waits for the owner. Every decision is made from the log alone,
-//! so a run killed at any point resumes from its receipts: the steps already
-//! logged are not redone, and a step that was cut off is redone from the
-//! start. A merge is the one step that changes the target before its entry is
-//! written; its `MergeIntent` entry is written first, and a resumed run
-//! restores the target from the intent's snapshot before it redoes the merge.
+//! or a stage waits for the owner. Which step comes next is read from the log,
+//! so a run killed between two appends resumes from its receipts: the steps
+//! already logged are not redone, and a step that was cut off is redone from
+//! the start. A kill inside an append can leave a frame cut short, which
+//! opening the log refuses (see [`crate::log`]). A merge is the one step that
+//! changes the target before its entry is written; its `MergeIntent` entry is
+//! written first, and a resumed run restores the target from the intent's
+//! snapshot before it redoes the merge.
 //!
 //! # Rulings recorded here (each is reversible; none is the owner's)
 //!
 //! - Stage checks are typed (C86 a): research names at least
-//!   [`MIN_SOURCES`] distinct source receipts; research and audit change no
-//!   file of the target (a change is restored and the attempt fails); design
+//!   [`MIN_SOURCES`] distinct source receipts; a change any stage made to the
+//!   target is restored, and for research and audit it fails the attempt;
+//!   design
 //!   and preregistration write at least [`MIN_DOCUMENT_BYTES`]; the
 //!   preregistration is typed and meets C88; a required skill must be among
 //!   the skills the answer says it loaded and pinned when the goal opened.
 //! - An attempt that fails its checks, or that the owner rejects, counts
-//!   against [`MAX_ATTEMPTS`]; the reason is shown to the next attempt.
+//!   against [`MAX_ATTEMPTS`]. The next attempt is shown the reason of a
+//!   failed answer, an invalid preregistration or a rejection; after the
+//!   other failed checks it is told only that the last attempt did not pass.
 //! - BLOCKED is a typed answer (C87 a); a blocked stage, plan or order closes
 //!   the run `Blocked` with the decision needed.
 //! - The reviewer fails closed (C95 a): an error or no verdict is a
 //!   rejection.
 //! - A port error other than the reviewer's is returned to the caller as is,
-//!   with nothing logged for the step; the run resumes from the log.
-//! - Budgets are checked before every port call that spends them (C98 a);
-//!   0 means unlimited and is recorded as such in `Open`.
+//!   with nothing logged for the step; the run resumes from the log. A stage
+//!   port that errs leaves its changes to the target in place.
+//! - Token and time budgets are checked before a stage attempt, a redesign, a
+//!   plan, an order and a new round (C98 a); a review has no check of its
+//!   own. 0 means unlimited and is recorded as such in `Open`.
 
 use crate::codec::{refuse, sha};
 use crate::gates::{check_gates, check_readings, regressed, visible_pass, GateRunner};
@@ -65,15 +72,21 @@ pub const CONTRACT_FILE: &str = "FRONTIER_CONTRACT.md";
 /// What a goal is opened with.
 #[derive(Clone, Debug)]
 pub struct GoalSpec {
+    /// A resumed run refuses a goal whose digest is not the logged one.
     pub goal: Vec<u8>,
     pub entry: EntryReason,
+    /// Most brigade cycles; 0 runs none. This and the two budgets are read
+    /// only when the goal opens; a resumed run uses the logged values.
     pub max_rounds: u32,
+    /// Tokens the ports may report before the run is capped; 0 is unlimited.
     pub max_tokens: u64,
+    /// Agent time the ports may report, in milliseconds, not wall time; 0 is
+    /// unlimited.
     pub max_millis: u64,
     /// Skills pinned when the goal opens, by name.
     pub skills: Vec<String>,
     /// A skill research must have loaded (C105: `deep-research` in the
-    /// Python). `None`: no requirement.
+    /// Python). It must also be in `skills`. `None`: no requirement.
     pub research_skill: Option<String>,
     /// A skill design and preregistration must have loaded (C105:
     /// `math-olympiad-unified` in the Python). `None`: no requirement.
@@ -85,12 +98,14 @@ pub struct StageRequest<'a> {
     pub stage: Stage,
     pub attempt: u8,
     pub goal: &'a [u8],
-    /// Why the last attempt of this stage failed or was rejected.
+    /// Why the last attempt of this stage failed or was rejected, where the
+    /// log keeps a reason (see the module text).
     pub feedback: Option<Vec<u8>>,
     /// The approved documents of the earlier stages.
     pub approved: Vec<(Stage, Vec<u8>)>,
     pub skills: &'a SkillSet,
-    /// The target, to read. Research and audit must not change it.
+    /// The target, to read. A change is undone; research and audit also fail
+    /// for it.
     pub target: &'a Path,
 }
 
@@ -163,9 +178,9 @@ pub struct ReviewVerdict {
     pub usage: Usage,
 }
 
-/// The seats of the loop. In production each is an agent run of
-/// `om-harness` behind a model; none is attached yet (part of hole H-HARNESS-01),
-/// so a caller supplies its own ports.
+/// The seats of the loop, meant to be agent runs of `om-harness` behind a
+/// model and the owner's answers. No such implementation exists yet (hole
+/// H-HARNESS-01), so a caller supplies its own ports.
 pub trait FrontierPorts {
     fn stage(&mut self, req: &StageRequest) -> Result<StageAnswer, OmError>;
     /// The owner's answer; `Ok(None)` is "not yet" and pauses the run.
@@ -175,6 +190,8 @@ pub trait FrontierPorts {
         attempt: u8,
         document: &[u8],
     ) -> Result<Option<Approval>, OmError>;
+    /// Asked after `approve` returned `Rejected`. This text is logged as the
+    /// reason; the digest `approve` gave is not used.
     fn approval_reason(&mut self, _stage: Stage, _attempt: u8) -> Vec<u8> {
         Vec::new()
     }
@@ -211,6 +228,7 @@ pub struct Progress {
     /// Per stage: attempts, failed attempts, approved document digest,
     /// last attempt passed its checks and awaits a decision.
     pub stages: [StageProgress; 4],
+    /// The approved preregistration document and its typed encoding.
     pub pinned: Option<(Digest32, Digest32)>,
     pub baseline: Option<Vec<GateReading>>,
     /// Latest readings of the preregistered gates on the target.
@@ -229,6 +247,8 @@ pub struct Progress {
     pub lessons: Vec<(Vec<u8>, OrderVerdict)>,
     /// The DESIGN.md amendments so far, by round and text digest.
     pub amendments: Vec<(u32, Digest32)>,
+    /// A merge logged and not yet finished: round, order id, the target's
+    /// snapshot and the order's usage.
     pub intent: Option<(u32, Vec<u8>, Digest32, Usage)>,
     pub closed: Option<Status>,
 }
@@ -240,6 +260,8 @@ pub struct StageProgress {
     pub approved: Option<Digest32>,
     /// The approved attempt's typed preregistration (preregistration only).
     pub approved_typed: Option<Digest32>,
+    /// A passed attempt the owner has not answered: its number, document and
+    /// typed preregistration.
     pub awaiting: Option<(u8, Digest32, Option<Digest32>)>,
     pub feedback: Option<Digest32>,
 }
@@ -259,7 +281,7 @@ impl Progress {
     }
 
     /// Apply one log entry to this progress, dispatching to a handler per
-    /// event variant. Behaviour is identical to the former single `fold` body.
+    /// event variant.
     fn apply_entry(&mut self, event: &Event) {
         use crate::types::Event;
         match event {
@@ -485,7 +507,9 @@ pub fn loop_dir(target: &Path) -> PathBuf {
 /// Run the goal of `target` until it closes or waits for the owner.
 ///
 /// `skills` must hold the folders to search; the goal's skills are pinned
-/// into it when the goal opens and re-pinned from the log when it resumes.
+/// into it when the goal opens. On resume they are re-pinned from the log
+/// only if the set has no pin yet. GOAL.md and LOG.md are written when this
+/// returns `Ok`.
 pub fn run(
     target: &Path,
     spec: &GoalSpec,

@@ -10,13 +10,15 @@
 //! Rust: a `use` path beginning `crate::`, `super::` or `self::`, resolved to
 //! the file of its longest existing module prefix. `mod` declarations make no
 //! edge. TypeScript: `import`, `export ... from` or `require` with a relative
-//! path, resolved with `.ts`, `.tsx`, `/index.ts`, `/index.tsx`. Python: an
+//! path (a dynamic `import(...)` too), resolved as written or with `.ts`,
+//! `.tsx`, `/index.ts`, `/index.tsx`. Python: an
 //! absolute `import a.b` or `from a.b import c` resolves, from the repository
 //! root and from each directory that holds an `__init__.py` chain to the
 //! importing file's top package, to `a/b.py`, else `a/b/__init__.py`, and for
 //! the `from` form to `a/b/c.py` when that file exists. A relative import
 //! resolves from the importing file's package by its leading dots, the same
-//! way. An import that resolves to no tracked file makes no edge and is counted.
+//! way. A Python import, a crate-relative `use` or a relative TypeScript path
+//! that resolves to no tracked file makes no edge and is counted.
 //!
 //! Two runs on the same bytes give the same bytes. Nothing here measures a
 //! graph or trains anything.
@@ -36,12 +38,15 @@ pub struct Source<'a> {
 /// The edge file, the node-path list and the counts.
 #[derive(Debug)]
 pub struct Extraction {
+    /// An `om-edges 1` file; empty when there is no node.
     pub edge_bytes: Vec<u8>,
     /// One repository-relative path per line, node id order, ending in one newline
     /// when there is at least one node.
     pub node_list: String,
     pub files: usize,
     pub edges: usize,
+    /// References that named no tracked file (the module docs say which
+    /// count).
     pub unresolved: usize,
 }
 
@@ -50,7 +55,9 @@ pub struct Extraction {
 pub enum CheckoutFail {
     /// The path is not inside a git work tree.
     NotGitCheckout,
-    /// `HEAD` is not the named commit. `head` is empty when the name does not resolve.
+    /// `HEAD` is not the named commit, or the name does not resolve. `head` is
+    /// what `HEAD` is; it is empty when `HEAD` does not resolve, and always from
+    /// [`extract_commit_tree`].
     NotAtCommit { requested: String, head: String },
     /// `git status --porcelain` is not empty.
     UncommittedChanges,
@@ -146,8 +153,8 @@ pub fn extract_checkout(root: &Path, commit: &str) -> Result<Extraction, Checkou
 /// Read the tree of `commit` with `git ls-tree` and `git show` and extract it.
 ///
 /// Does not require `HEAD` to be that commit and does not check the work tree
-/// out. The caller is the evidence step for a pin that is not the checked-out
-/// commit (packet P8-03). `extract_checkout` remains the command's refusal.
+/// out. It is for a pin that is not the checked-out commit (packet P8-03);
+/// `om-reuse` calls it. The command uses [`extract_checkout`], which refuses.
 pub fn extract_commit_tree(root: &Path, commit: &str) -> Result<Extraction, CheckoutFail> {
     let spec = format!("{commit}^{{commit}}");
     let full = match git(root, &["rev-parse", "--verify", &spec]) {
@@ -678,7 +685,8 @@ fn skip_block_comment(text: &str, i: usize) -> usize {
     i
 }
 
-/// Skip a string or raw string starting at `i`, if one starts there.
+/// Skip a string, raw string or character literal starting at `i`, if one
+/// starts there.
 fn try_skip_literal(text: &str, i: usize) -> Option<usize> {
     let b = text.as_bytes();
     if i >= b.len() {
@@ -1353,9 +1361,7 @@ fn ts_from_specifier(text: &str, mut i: usize) -> Option<String> {
             if ident == "from" && depth == 0 {
                 return ts_string_after(text, j);
             }
-            // `import(` dynamic: the '(' is handled on the next iteration only
-            // if we stop at the ident. Fall through by leaving i at j, then
-            // the loop sees '('.
+            // A dynamic `import(` met inside this window: its string.
             if ident == "import" {
                 let k = skip_trivia(text, j);
                 if text[k..].starts_with('(') {

@@ -23,16 +23,18 @@
 //! format is the one `sha256sum --check` reads: optional `#` comment lines,
 //! then one entry per line as `<64 hex>  <path>` with the path taken
 //! relative to the manifest's own directory. This checker computes SHA-256
-//! with the existing `sha2` crate (already used by the freezer) and does
-//! not restat a file whose read fails for a reason other than "not found".
+//! with the existing `sha2` crate (already used by the freezer). A listed file
+//! that cannot be read for a reason other than "not found" is an error of the
+//! run, not a finding.
 
 use crate::hex_lower;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Names the three pieces of §4 the check reads.
+/// The start of §4's header in `ONE_MIND.md`.
 pub const SECTION_START: &str = "## 4. ";
+/// What ends §4: the next `## ` header.
 pub const SECTION_END: &str = "\n## ";
 /// Parity artifacts live under this prefix.
 pub const PARITY_PREFIX: &str = "evidence/intake/";
@@ -412,7 +414,8 @@ pub fn extract_section_4(doc: &str) -> Result<String, String> {
     Ok(tail[..(after_hdr.as_ptr() as usize - tail.as_ptr() as usize) + end_in_tail].to_string())
 }
 
-/// Every occurrence of `sandbox/<name>/MANIFEST.sha256` in `text`.
+/// Each distinct `sandbox/<name>/MANIFEST.sha256` token in `text`. The check
+/// itself does not call this; it takes the directory names a row gives.
 pub fn find_manifest_references(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in extract_path_tokens(text, SANDBOX_PREFIX) {
@@ -423,7 +426,8 @@ pub fn find_manifest_references(text: &str) -> Vec<String> {
     out
 }
 
-/// Every occurrence of `evidence/intake/<name>/parity/<file>` in `text`.
+/// Each distinct token of `text` that starts with `evidence/intake/` and holds
+/// `/parity/`.
 pub fn find_parity_references(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in extract_path_tokens(text, PARITY_PREFIX) {

@@ -29,10 +29,12 @@ pub const ATTEMPT_CAP_PER_EDGE: u64 = 100;
 /// Realisations. PR-MEM-3: "twenty realisations with seeds 1 to 20".
 pub const REALISATIONS: u64 = 20;
 
-/// One control build failed before any file was written.
+/// Why building or writing the controls failed. Only [`ControlFail::Io`] can
+/// come after a file was written.
 #[derive(Debug)]
 pub enum ControlFail {
-    /// The edge file was refused by the parser.
+    /// The parser refused an edge file, or the largest component has fewer
+    /// than 4 nodes or more than [`MAX_COMPONENT_NODES`].
     Refuse(Refuse),
     /// The breadth-first spanning tree did not span the component.
     TreeDidNotSpan { nodes: usize, edges: usize },
@@ -289,7 +291,7 @@ struct Comp {
 /// Largest connected component, by walking [`Graph::neighbours`].
 ///
 /// Tie on size: the component discovered first when nodes are scanned from 0,
-/// the same rule [`crate::graph::largest_component`] now follows (first
+/// the same rule [`crate::graph::largest_component`] follows (first
 /// strictly larger candidate). Members are renumbered `0..n` in order
 /// of their original id, lowest id first, so the spanning-tree root is local 0.
 fn component_graph(g: &Graph) -> Comp {
@@ -406,7 +408,7 @@ fn matched_random(
 /// graph before the largest component is taken.
 ///
 /// The pair list is never materialised in full: only the `m` best pairs are
-/// kept in a heap, so the memory is `O(m)` instead of `O(n²)`.
+/// kept in a heap, so the memory is `O(n + m)` instead of `O(n²)`.
 fn flat_graph(n: usize, m: usize, seed: u64) -> Vec<(u32, u32)> {
     if n < 2 || m == 0 {
         return Vec::new();
@@ -479,7 +481,7 @@ impl PartialOrd for FlatPair {
 }
 
 /// Largest-component size of an edge list on nodes `0..n`, same tie-break as
-/// [`component_graph`]. Returns `(component nodes, component edges)`.
+/// `component_graph`. Returns `(component nodes, component edges)`.
 pub fn component_counts(n: usize, edges: &[(u32, u32)]) -> (usize, usize) {
     let mut adj = vec![Vec::new(); n];
     for &(u, v) in edges {

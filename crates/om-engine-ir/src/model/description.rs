@@ -223,10 +223,12 @@ impl LayerDescription {
     }
 }
 
-/// A fact taken from a model family's reference code because its checkpoint
-/// configuration does not state it. Each is INHERITED from the source, which
-/// names the reference file it read (`om-discover`'s family table repeats
-/// it); none has been re-verified in this repository.
+/// A fact the checkpoint configuration does not state and that was taken from
+/// somewhere else: a model family's reference code, the weight files' tensor
+/// names, or the quantization format's own default. Each variant says which.
+/// What comes from a family's reference code is INHERITED from the source
+/// (`om-discover`'s family table names the reference file where the source
+/// did); none of it has been re-verified in this repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Convention {
     /// The attention scale is 1, not `1 / sqrt(head_dim)`.

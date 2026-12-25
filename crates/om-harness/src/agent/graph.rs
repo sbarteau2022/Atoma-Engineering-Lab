@@ -1389,7 +1389,7 @@ fn symbol_rule(
 
 /// The neighbourhood at a reset and the files it hands in: for each path
 /// reached, its newest version read, from the stored bytes, in canonical
-/// order (path bytes, then commit), while the file budget
+/// order (path bytes, then file key), while the file budget
 /// (`window * file_budget_permille / 1000` tokens at
 /// [`REPORT_BYTES_PER_TOKEN`] bytes each) holds them; the first that does
 /// not fit and every one after it are cut and named by key, as are older

@@ -13,7 +13,7 @@
 //!   for the owner; the preregistration pinned by digest; a gate baseline with
 //!   noise; brigade cycles of up to four orders, each in an isolated copy
 //!   under a pinned contract, judged by its gates and a fail-closed reviewer,
-//!   merged and rolled back on regression; strikes and redesign; token and
+//!   merged, and rolled back on regression; strikes and redesign; token and
 //!   time budgets; a typed BLOCKED close with the decision needed.
 //! - [`log`]: the only state, a chained log in `<target>/frontier-loop/`;
 //!   [`views`] writes GOAL.md and LOG.md from it.
@@ -24,9 +24,10 @@
 //!
 //! - **No seat is attached.** Stage workers, the orchestrator, order workers,
 //!   the reviewer and the redesigner are ports ([`frontier::FrontierPorts`]).
-//!   No model-backed port exists; that is part of hole `H-HARNESS-01` (no
-//!   packet runs on a real model yet). The tests drive the loop with a
-//!   protocol peer of their own and give approvals by test.
+//!   No model-backed port exists; ONE_MIND.md records that under hole
+//!   `H-HARNESS-01`. The tests drive the loop with a protocol peer of their
+//!   own and give approvals by test.
+//! - **No command runs the loop.** `om-loop` calls [`entry_reason`] alone.
 //! - **The chain is a hash chain**, as in `om-harness`: it detects an edit, a
 //!   truncation or a reordering relative to the head the caller holds.
 //! - **Not built:** the mind (minting atoms of kept orders, PH-4), a research

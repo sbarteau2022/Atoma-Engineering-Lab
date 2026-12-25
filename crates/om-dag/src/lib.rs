@@ -30,16 +30,22 @@
 //!   that a node of this kind is reused, counted online, times the ids it
 //!   would cost to recompute, compared in exact integers; recency only breaks
 //!   ties; a decode-written node is worth 0). Arm S0 (session-aware) is not
-//!   built here. Eviction refuses, evicting nothing, when the pinned nodes
-//!   and their ancestors alone are above the ceiling.
+//!   a [`Policy`]: `om-reuse` runs it, with its own leaf order, through
+//!   [`Dag::evict_by`]. Eviction refuses, evicting nothing, when the pinned
+//!   nodes and their ancestors alone are above the ceiling.
 //! - **Restart.** [`Dag::export`] writes a [`Store`]: the chunk length, the
 //!   clock, the per-kind counts and every node's record with its hits and
-//!   last use. [`Dag::from_store`] re-derives every identity, refuses a store
-//!   written under another chunk length, and restores the rest exactly.
+//!   last use. [`Dag::from_store`] re-derives every identity, checks every
+//!   record's digest ([`record_digest`]), refuses a store written under
+//!   another chunk length, and restores the rest exactly.
+//! - **Partial reuse within a span.** [`Dag::shared_starts`] finds
+//!   prefill-written siblings that begin with some of a span's ids; unlike
+//!   lookup it reads ids. [`Dag::record_reuse`] counts what a request reused.
 //!
-//! Not built here: the scheduler wiring (pages, snapshots and the served
-//! path, packet DAG-2), the PR-MEM-1 simulator and run, and any geometry
-//! (PR-MEM-2 decides whether an address ships).
+//! Elsewhere: the scheduler wiring (pages, snapshots and the served path,
+//! `PrefixIndex::Dag`, packet DAG-2) is in `om-sched`, and the PR-MEM-1
+//! simulator is in `om-reuse`. There is no geometry here (PR-MEM-2 decides
+//! whether an address ships).
 //!
 //! Provenance: written in this repository. The node identity and the closed
 //! kind set are `ctx_trie.rs` of Rust-TS-Tokio-Inference-Engine at

@@ -87,12 +87,16 @@ pub struct Gate {
     pub args: Vec<Vec<u8>>,
     /// A metric gate reads the last stdout line `<metric>=<number>`.
     pub metric: Option<Vec<u8>>,
-    /// A metric gate passes when its value is at least this.
+    /// A metric gate passes when its mean value is at least this; with none,
+    /// any value passes.
     pub min: Option<f64>,
-    /// Runs of the baseline; the noise is max − min over them (C91).
+    /// Runs each time the gate is read (0 counts as 1); the noise of a reading
+    /// is max − min over them, and the baseline's noise judges regressions
+    /// (C91).
     pub repeats: u32,
     /// Hidden from the model's gate report; still decides merges (C90 a).
     pub holdout: bool,
+    /// Time limit of each run; a preregistration or plan with 0 is refused.
     pub timeout_millis: u64,
 }
 
@@ -110,11 +114,14 @@ pub struct GateReading {
     pub name: Vec<u8>,
     pub holdout: bool,
     pub passed: bool,
+    /// Mean of the metric over the runs; `None` without a metric or when any
+    /// run did not exit 0 with one.
     pub value: Option<f64>,
     /// max − min of the values over the repeats of this reading; 0 for one.
     pub noise: f64,
     /// SHA-256 of the stdout of the last run.
     pub output: Digest32,
+    /// How the last run ended; an earlier run may have failed the reading.
     pub ended: GateEnd,
 }
 
@@ -157,7 +164,8 @@ impl Order {
     }
 }
 
-/// The verdict on one order (C94 a), in the order the checks run.
+/// The verdict on one order (C94 a), in the order the checks run. A digest
+/// names the blob holding the reason, the decision or the list of paths.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OrderVerdict {
     /// The worker ended BLOCKED with this decision needed (C87 a).
@@ -222,7 +230,7 @@ pub enum Approval {
 /// How a frontier run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// Every visible preregistered gate passes (C92).
+    /// Every visible preregistered gate passed at the start of a round (C92).
     Complete,
     /// The round cap or a budget is spent (C92, C98 a).
     Capped,
@@ -239,7 +247,8 @@ pub enum EntryReason {
     RepeatLimit,
     /// The run ended without a finish after the PH-2 checker refused one.
     CheckerPastBudget,
-    /// A run or a frontier step ended BLOCKED.
+    /// A run or a frontier step ended BLOCKED. No agent run can yet, so only a
+    /// caller sets this.
     Blocked,
 }
 
@@ -260,6 +269,8 @@ pub enum Event {
     StageAttempt {
         stage: Stage,
         attempt: u8,
+        /// The document, or the reason or decision of an attempt that gave
+        /// none.
         document: Digest32,
         sources: Vec<SourceReceipt>,
         /// The typed preregistration's encoding digest (preregistration only).
@@ -297,6 +308,7 @@ pub enum Event {
     Plan {
         round: u32,
         attempt: u8,
+        /// Digests of the encoded orders; empty when the plan was refused.
         orders: Vec<Digest32>,
         refused: Option<Digest32>,
         usage: Usage,
@@ -320,6 +332,7 @@ pub enum Event {
         usage: Usage,
         readings: Vec<GateReading>,
     },
+    /// `strikes` counts the cycles in a row that kept no order.
     CycleEnd {
         round: u32,
         strikes: u32,

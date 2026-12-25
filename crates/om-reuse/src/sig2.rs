@@ -1,9 +1,10 @@
 //! PR-SIG-2: does a hyperbolic space fit the joined session graph better than
 //! a flat one, and is that the content or the construction?
 //!
-//! Provenance: written in this repository (packet DAG-4). The fits are
-//! PR-SIG-1's, unchanged (`om_bench::signature::fits_of`: a hyperboloid times
-//! a Euclidean factor at total dimension 8, Gu et al. 2019). The control is a
+//! Provenance: written in this repository (packet DAG-4). The spaces, seeds,
+//! held-out pairs and initial points are PR-SIG-1's (a hyperboloid times a
+//! Euclidean factor at total dimension 8, Gu et al. 2019); each fit runs to
+//! PR-SIG-2's stop (`om_bench::signature::fits_until_of`). The control is a
 //! double-edge swap (Maslov and Sneppen 2002) held inside each edge class, so
 //! every node keeps its degree toward every node type and no edge joins two
 //! types the construction never joins.

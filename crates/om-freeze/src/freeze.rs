@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// SHA-256 of `bytes` as lowercase hex.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
@@ -66,9 +67,7 @@ pub fn workspace_root() -> PathBuf {
 
 /// Recompute every entry against the text. Fails on an empty freeze file,
 /// a changed block, a missing or unterminated block, repeated markers, or a
-/// second entry for one id. [`verify_root`] also reads the block at each
-/// recorded commit and refuses when an entry recorded in an earlier commit's
-/// freeze file has been removed.
+/// second entry for one id. It does not look at git; [`verify_root`] does.
 pub fn verify_text(doc: &str, freeze: &str) -> Result<usize, String> {
     let entries = parse_freeze(freeze)?;
     if entries.is_empty() {
@@ -87,6 +86,9 @@ pub fn verify_text(doc: &str, freeze: &str) -> Result<usize, String> {
     Ok(entries.len())
 }
 
+/// [`verify_text`] on the files at `root`, then the two checks that need git
+/// history: each block at its recorded commit still has the recorded hash, and
+/// no entry an earlier freeze file held has been removed or changed.
 pub fn verify_root(root: &Path) -> Result<usize, String> {
     let doc = read_string(&root.join(DOCUMENT))?;
     let path = root.join(FREEZE_FILE);
@@ -259,7 +261,8 @@ fn append_entry(existing: &str, entry: &Entry) -> Result<String, String> {
 /// The commit that last changed the bytes of this block: the oldest commit in
 /// the unbroken run, back from `HEAD` along first parents, of commits to
 /// `ONE_MIND.md` whose block equals `body_now`. A side branch merged in later,
-/// cut before the block existed, is not on that line and does not break the run. Refuses when the block at `HEAD` is not `body_now`.
+/// cut before the block existed, is not on that line and does not break the
+/// run. Refuses when the block at `HEAD` is not `body_now`.
 pub fn freeze_commit(root: &Path, id: &str, body_now: &str) -> Result<String, String> {
     check_id(id)?;
     let head = String::from_utf8(git(root, &["rev-parse", "HEAD"])?)
@@ -314,6 +317,7 @@ pub fn introducing_commit(root: &Path, id: &str) -> Result<String, String> {
     Ok(commit.to_string())
 }
 
+/// The text of `ONE_MIND.md` as committed at `commit`, not the working tree.
 pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
     check_commit(commit)?;
     let spec = format!("{commit}:{DOCUMENT}");
@@ -344,6 +348,7 @@ fn read_string(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Today's date in UTC as `YYYY-MM-DD`.
 pub fn utc_date() -> Result<String, String> {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)

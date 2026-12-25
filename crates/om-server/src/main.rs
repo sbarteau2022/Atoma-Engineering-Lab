@@ -774,7 +774,6 @@ enum Command {
     RelayVerify {
         run_dir: PathBuf,
     },
-    /// `relay-report`: what a relay record says about server and harness.
     /// `relay-load RECORD` and the flags of a server with an engine and a
     /// tokenizer (packet SYS-1): serve the record's exchanges with their
     /// replies forced, print what was served, close the run record.
@@ -782,6 +781,7 @@ enum Command {
         record: PathBuf,
         serve: Box<Command>,
     },
+    /// `relay-report`: what a relay record says about server and harness.
     RelayReport {
         run_dir: PathBuf,
         tokenizer_dir: Option<PathBuf>,
@@ -2279,7 +2279,7 @@ fn relay_report(
     )
 }
 
-/// The arguments after `d2`.
+/// The arguments after `readout`.
 fn parse_readout(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut run_dir = None;
     let mut ledger = None;
@@ -2445,6 +2445,7 @@ fn readout(
     Ok(out)
 }
 
+/// The arguments after `d2`.
 fn parse_d2(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
     let sub = args.next().ok_or("d2 needs verify")?;
     if sub != "verify" {
@@ -2856,7 +2857,8 @@ fn main() -> ExitCode {
     };
     // The accelerator is the other half of the record. A platform with no
     // probe answers with a hole, which is reported and does not stop the
-    // edge: nothing here runs on the device yet.
+    // start: the edge runs nothing on the device. `--engine mlx` plans with
+    // this record.
     let accelerator = intel::AcceleratorAnswer::from(om_engine_sys::describe_accelerator());
     let mut relay = None;
     let mut relay_load: Option<PathBuf> = None;

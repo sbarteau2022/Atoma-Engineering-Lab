@@ -28,8 +28,8 @@ pub enum Refuse {
     Floor,
     /// Surprise retired was not finite and non-negative.
     Surprise,
-    /// The amplitude after the leak and the re-pump is not finite.
-    /// The record is left as it was.
+    /// An amplitude is not finite or is `2^32` or more, or a recall's
+    /// surprise is above [`MAX_SURPRISE`]. What is held is left as it was.
     Overflow,
     /// The step is earlier than the step the record was last touched.
     Step { now: u64, touched: u64 },
@@ -201,7 +201,8 @@ impl Hold {
 
     /// Replace a record measured under another predictor with a measurement
     /// under the current one. The same fingerprint. A record already under
-    /// this predictor is [`Refuse::Duplicate`].
+    /// this predictor is [`Refuse::Duplicate`]. A fingerprint that is not
+    /// held is added.
     pub fn remeasure(&mut self, record: Record) -> Result<(), Refuse> {
         fits(record.amplitude())?;
         if let Some(idx) = self
@@ -220,7 +221,8 @@ impl Hold {
     }
 
     /// Oracle: one exact big-integer product, associated as a running power.
-    /// [`Self::query`] does not call this. The read path is [`Self::leaked`].
+    /// [`Self::query`] does not call this. The read path (`leaked`) multiplies
+    /// and cuts once a step.
     pub fn leak_eager(&self, amplitude: Q32_31, steps: u64) -> Q32_31 {
         Q32_31(wide::eager(amplitude.0, self.keep_raw(), steps))
     }

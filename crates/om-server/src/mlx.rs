@@ -14,16 +14,18 @@
 //! taken on, is refused at start with `H-ENGINE-01` and what was found.
 //!
 //! Greedy only. The scheduler plans no drafts, no embed spans, no seeded draw
-//! and no request for logits, and the edge has no field for any of them. Both
+//! and no request for logits, and the edge serves none of them. Both
 //! proven checkpoints are dense, so no mixture-of-experts path is reached.
 //!
 //! # Why a reply does not depend on what else is running
 //!
-//! The executor computes each sequence of a step on its own, and a joint step
-//! is bit-identical to the solo ones (R-030, gate 7). What is left is that a
-//! prompt must be cut into the same chunks whatever the load, since another
-//! cut is another sequence of floating-point operations. Three settings make
-//! that hold by construction; [`plan`] sets them and its tests pin them.
+//! A prefill chunk is computed for its sequence alone. The decode rows of
+//! several sequences may run as one pass, written to give each row the bits it
+//! has alone (`linear_rows` in the executor), and R-030 gate 7 found a joint
+//! step bit-identical to the solo ones. What is left is that a prompt must be
+//! cut into the same chunks whatever the load, since another cut is another
+//! sequence of floating-point operations. Three settings make that hold by
+//! construction; [`plan_sourced`] sets them and this module's tests pin them.
 //!
 //! - **The token budget never cuts a chunk.** A recurrent model prefills one
 //!   page a step (its size is the PR-MLX-3 row's, [`Proven::page_tokens`]),
@@ -34,17 +36,21 @@
 //!   prefilled in chunks instead of decoded one by one. Every sequence has its
 //!   whole context's pages and its own snapshot pair in the pool, so none is
 //!   ever short and none is preempted. A longer request is refused.
-//! - **No prefix cache.** A block written by decode steps could be handed to a
-//!   later prompt that holds the same tokens and would have been prefilled.
-//!   Reuse stays off until a gate shows it keeps the bytes.
+//! - **No prefix cache by default.** Under the page index a block written by
+//!   decode steps could be handed to a later prompt that holds the same tokens
+//!   and would have been prefilled, so that index is refused. Reuse under the
+//!   typed DAG (`--prefix dag`) passed gate G-DAG-1 and is off unless asked
+//!   for ([`MlxConfig::prefix`]).
 //!
 //! # Prefill and decode
 //!
 //! They are separate phases of every plan: the scheduler takes the decode rows
 //! first, one token each, then the prefill chunks. A sequence's K/V and
-//! recurrent state live only in the page pool and the snapshot store that the
-//! plan names; the executor keeps nothing by sequence. A phase can therefore
-//! be moved to another device by moving pages, with no change of interface.
+//! recurrent state are held in the page pool pages and snapshot store slots
+//! that the plan names. With state residency ([`MlxConfig::state_residency`],
+//! on by default) a slot keeps the arrays of its last step, and its pool row is
+//! written only when something needs it. With the overlapped step the executor
+//! also holds the step it enqueued ahead.
 //!
 //! # Where each value comes from (packet B1-FACTS)
 //!
@@ -278,7 +284,8 @@ pub struct MlxFacts {
 }
 
 impl MlxFacts {
-    /// One line per fact, for the start line and `GET /v1/engine`.
+    /// One line per fact except `gated_delta` (the gated-delta widths), for
+    /// the start line and `GET /v1/engine`.
     pub fn lines(&self) -> Vec<AttachFact> {
         let line = |name: &str, value: String, source: &Source| {
             AttachFact::new(name, value, source.to_string())
@@ -538,14 +545,18 @@ pub struct MlxConfig {
     /// The persistent step program (`--step-program`, packet T-S1a): `Off`
     /// (the default) builds every step; `Compiled` runs a single-token
     /// greedy step of one sequence as a program traced once per key and
-    /// replayed. Refused with the overlapped step ([`check_step_program`]):
+    /// replayed; `Fused` is `Compiled` with the projections of a layer that
+    /// read one input stacked into one launch. Both are refused with the
+    /// overlapped step ([`check_step_program`]):
     /// nothing has measured the two together. Off by default until the M1
     /// measures it (MC-T-S1a).
     pub step_program: StepProgram,
     /// The math of the transcendental ops (`--math`, packet T-S1c): `Library`
     /// (the default, MLX's own) or `Pinned` (rt_pmath: the same bits on the
     /// CPU and the GPU, compiled or not). Library by default until the M1
-    /// measures the pinned kernels (MC-T-S1b). `Fixed` (packet FX-5a) runs
+    /// measures the pinned kernels (MC-T-S1b). `Exact` (packet T-S1d) is
+    /// `Pinned` plus the exact quantized matrix-vector product. `Fixed`
+    /// (packet FX-5a) runs
     /// the whole step in block fixed point; the engine is created with it
     /// (om-drive does that), and it serves with `--overlap off` and
     /// `--step-program off` only ([`check_math`]).
@@ -766,7 +777,7 @@ pub fn check_build(linked: Option<&str>) -> Result<(), OmError> {
 ///   two or more decode rows to `linear_rows` (`rt_qmv_rows`), which the
 ///   executor turns on only under the paged read (`rows_`).
 /// - The head reads the last row of a single-sequence pass only
-///   (`rt_mlx_model_executor.cpp:1378`, `:1384`: `linear(last, ...)`, one
+///   (`build_step` in `rt_mlx_model_executor.cpp`: `linear(last, ...)`, one
 ///   row, so MLX `qmv_fast`) in every prefill chunk and lone decode row; in a
 ///   joint decode pass it is `linear_rows` like every matrix.
 /// - `paged_step` is the paged read with one query row and a context before
