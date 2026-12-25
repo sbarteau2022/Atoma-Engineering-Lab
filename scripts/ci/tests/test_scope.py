@@ -770,9 +770,19 @@ class Workflow(Scratch):
         for crate, feature, jobs in ((core, '"dep:om-core", "dep:surrealdb"', []),
                                      (core, '"dep:om-core"', ["gate", "mind"]),
                                      (core, '"dep:om-core", "dep:surrealdb", "om-core/tls"', ["gate", "mind"]),
-                                     (core.replace("optional = true", 'features = ["tls"]'), '"dep:surrealdb"', ["gate", "mind"])):
+                                     (core, '"om-core", "dep:surrealdb"', ["gate", "mind"]),
+                                     (core.replace("optional = true", 'features = ["tls"]'), '"dep:surrealdb"', ["gate", "mind"]),
+                                     (core.replace("optional = true", "default-features = false"), '"dep:surrealdb"', ["gate", "mind"])):
             self.put("crates/om-mind/Cargo.toml", manifest(crate, feature))
             self.assertEqual(self.answer(tested=True)["jobs"], jobs, (crate, feature))
+
+    def test_a_tested_change_of_a_dependency_for_one_platform_runs_the_jobs_that_keep_a_cache(self):
+        def manifest(rustix):
+            return f'[package]\nname = "om-mind"\n[dependencies]\nsurrealdb = "2"\n[target.\'cfg(unix)\'.dependencies]\nrustix = {rustix}\n'
+        self.put("crates/om-mind/Cargo.toml", manifest('"1"'))
+        self.commit()
+        self.put("crates/om-mind/Cargo.toml", manifest('{ version = "1", features = ["fs"] }'))
+        self.assertEqual(self.answer(tested=True)["jobs"], ["gate", "mind"])
 
     def test_a_tested_change_of_a_jobs_cache_key_runs_that_job(self):
         for old, new, jobs in (('      CARGO_PROFILE_DEV_DEBUG: "0"\n      # om-mind with', '      CARGO_PROFILE_DEV_DEBUG: "1"\n      # om-mind with', ["mind"]),

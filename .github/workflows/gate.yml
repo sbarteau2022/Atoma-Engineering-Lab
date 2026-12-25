@@ -216,9 +216,15 @@ jobs:
 
       # --locked: a Cargo.lock that does not match the manifests fails here. The scope job's
       # crate_map.py reads the lock for edges that leave the workspace and come back.
+      # --all-targets turns a crate's `test-seam` feature on (the crate asks its own tests for it),
+      # so the crates that have one are linted once more as they ship, without it.
       - name: Clippy, warnings denied
         if: needs.scope.outputs.packages != '' || contains(fromJSON(needs.scope.outputs.whole), 'gate') || (github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true')
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: |
+          cargo clippy --workspace --all-targets --locked -- -D warnings
+          seams="$(grep -l '^test-seam = ' crates/*/Cargo.toml | sed 's|crates/\(.*\)/Cargo.toml|-p \1|')"
+          test -n "$seams"
+          cargo clippy $seams --lib --locked -- -D warnings
 
       # The relay's TLS client is behind a feature the workspace build leaves
       # off; a feature CI never compiles rots (packet RELAY-1). It runs when
@@ -757,7 +763,7 @@ jobs:
         run: cargo test $PACKAGES --features "$FEATURES"
 
       - name: Build the PR-MLX-3 parity runner on the CPU backend
-        run: cargo build --release --manifest-path sandbox/mlx-executor/parity/Cargo.toml
+        run: cargo build --release --locked --manifest-path sandbox/mlx-executor/parity/Cargo.toml
 
   # The Metal kernels, compiled (2026-12-23). Linux captures the exact text the runtime hands to Metal; a Mac compiles
   # it with Apple's compiler. No kernel runs and nothing is timed. macos-15-intel because GitHub's M1 runners were not

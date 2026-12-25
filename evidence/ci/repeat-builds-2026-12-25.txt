@@ -1,4 +1,5 @@
-What the gate job builds twice and tests slowly, for ONE_MIND §3.3.1, Result 12. Read and measured on 2026-12-25, 00:00Z to 01:30Z.
+What the gate job builds twice and tests slowly, for ONE_MIND §3.3.1, Result 12. Read and measured on 2026-12-25, 00:00Z to 01:30Z;
+corrected after the review of the same night (evidence/review/repeat-builds-R15.txt), 02:15Z to 03:00Z.
 
 GitHub's side: the 53 finished gate jobs of the workflow `gate` created from 2026-12-24T19:51Z, when the repository became
 private, to 2026-12-25T00:26Z (`gh api repos/<owner>/<repository>/actions/...`: each job's steps and its log). Their machine
@@ -50,8 +51,14 @@ as in the CI, the gate job's settings (CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMEN
   That one command on two processors, everything else built: 25.3 s before, 2.2 s after.
 
   Left alone: the build of the protocol peer in the same suite (other features of hyper-util, about 7 s) and of the MCP test
-  server (serde_json's float_roundtrip, about 3 s). The TypeScript step's build of om-loop now builds 10 units again, 6
-  before; the 4 are cc and libsqlite3-sys from crates.io, which the job's cache keeps.
+  server (serde_json's float_roundtrip, about 3 s). A command that builds neither om-engine-sys nor aws-lc-sys still takes
+  cc without `parallel`, and is now the odd one out: the TypeScript step's build of om-loop builds 10 units again, 6 before,
+  and the tests of om-telemetry alone 3, none before. They are cc and libsqlite3-sys from crates.io, which the job's cache
+  keeps.
+  Clippy keeps a build of the engine to itself: Cargo builds the build script of a workspace crate apart for it (found by the
+  review; two folders hold libom_rt_engine.a after `cargo clippy` and `cargo test --no-run` of om-engine-sys). units.py does
+  not see that, because the unit graph does not name the wrapper. With the wrapper counted, the engine is compiled this many
+  times in a full run, before and after: gate 4, 3; memory 3, 2; mind 3, 2; code-c-family 3, 2; system 3, 2; mlx-cpu 2, 2.
 
   The engine is the same: the three archives libom_*.a and the generated build record are identical byte for byte with and
   without `parallel`. om-engine-sys itself builds in 9.9 s, 19.3 s before (four processors).
@@ -76,24 +83,52 @@ as in the CI, the gate job's settings (CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMEN
   before and 102 s after in this one reading, because two crates of the parser are optimised. A run pays that when it finds
   no cache.
 
+  On GitHub, this change's own pull request run (51701217522, 01:23Z to 01:45Z, a full run on a slow machine): the suite of
+  om-harness-model 52.8 s, that of om-code 52.7 s, om-drive's acting_cost 46.7 s, the step for upstream-tls 51 s. The last run
+  before it at that speed (51689241980, acting_cost 46.3 s) had 75.2 and 86.0 s. The run is not one of the first five that the
+  stop lines read.
+
+  The stop line for om-code. Its time divided by that of om-drive tests/acting_cost.rs in the same job, before the change, in
+  the 13 jobs that have both: 1.62 1.63 1.65 1.67 1.67 1.70 1.75 1.77 1.77 1.78 1.81 1.86 1.89; median 1.75. With the gain of
+  the three rounds (38.0 / 54.9) it is 1.21, and half the gain is 1.48. 200,000 draws of five from the recorded values
+  (lines.py below), the share in which the median of five judges wrongly:
+
+    line                                 no gain, but kept   full gain, but dropped
+    om-code, over 56 s (as first written)       21%                 15%
+    om-code / acting_cost, over 1.48             0%                  0%
+    om-harness-model, over 53 s                  1%                  0.4%
+
 4. The upstream-tls step replayed
 
   scope.py on every merge of main up to 365bcd40 that touches a crate (replay.py below): 141, none failed, 16 of them full.
   om-server is tested in 121 and touched in 75 (62 by a file of its own, 13 by a locked package it uses or by a full run).
-  With the new condition the step leaves 46 of the 121 runs, 42 s each at the median above.
+  With the new condition the step leaves 46 of the 121 runs. The step takes 42 s at the median above, and about half of that
+  is saved: its own lint and its own run of the relay tests. The rest is building what the test step then builds instead
+  (measured by the review, two rounds here: 34 s for the step, the test step's build 16 to 20 s longer without it).
+
+  What the step also did: it was the only lint of a pull request that read om-drive without its feature `test-seam`, which
+  `--all-targets` turns on (om-drive asks itself for it in its dev-dependencies). A private function that only seam code calls
+  passed every other lint. The workspace lint now reads the crates with that feature once more as they ship: 3 to 7 s on two
+  processors after `cargo clippy --workspace`; with such a function put into om-drive's journal.rs it stops the step.
 
 5. What was tried and left out
 
-  om-server through om-drive (the cut that stood in the table). The same merges, 140 with a crate that still exists, with
-  om-server depending on om-drive alone (opts.py below): 202 s of tests a merge today; om-server would leave 18 of the 120
-  merges that test it, 8.3 s a merge, 4%. What those 18 would no longer run is the server's end-to-end test over the changed
-  engine crate.
+  om-server through om-drive (the cut that stood in the table). The merges before pull request 233, 140 of them, on the graph
+  of that time (opts.py below): 202 s of tests a merge. Without om-server's links to om-core, om-discover, om-engine-ir,
+  om-engine-sys, om-intel, om-regulator, om-sched and om-transduce it would leave 18 of the 120 merges that test it, 8.3 s a
+  merge, 4%; the builds are not in that number (building om-server and its test programs takes 30 s here, about 4 s a merge).
+  This is an upper bound. om-server's own tests name all eight crates, a dev-dependency selects a crate as any other does, and
+  crate_map.py refuses a name reached through a third crate: with the tests as they are, none of the 18 leaves. With the link
+  to om-regulator kept, as Result 7 says it must be, 11 merges and 5.1 s; with the link to om-torus cut too, 24 and 11.0 s;
+  with every link but om-drive cut, 39 and 17.9 s. Of the 18, 10 would keep another end-to-end test over the server (8 the
+  suite of om-harness-model, 2 more the system gate) and 8 would keep none.
   om-core and om-sched at opt-level 1: their rebuild 11.8 to 17.6 s; three programs of om-drive (acting_cost, verify,
   threaded) 49.6 to 40.8 s. 3 s gained when all three run, 5.8 s lost when they do not.
   om-code itself at opt-level 1: the rebuild 13 s longer, the suite 7 s shorter.
   The C++ engine at -O2: about 10% on acting_cost, inside the spread of the readings.
-  One program for all test files of om-server: about 5 s of linking. The four programs that start a server, run side by
-  side in one program: about 19 s a run (limits_attack waits out a real deadline of 30 s). That is the next row of the table.
+  One program for all test files of om-server: about 5 s of linking. Four of them (limits_attack, relay_load, reference,
+  relay) run side by side in one program: about 19 s a run, because limits_attack waits out a real deadline of 30 s with the
+  processors idle and the other three fit into it. That is the next row of the table.
 
 6. First readings of Result 11's stop lines
 
@@ -179,6 +214,17 @@ as in the CI, the gate job's settings (CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMEN
             rows.append({'run':os.path.basename(f)[:-5],'end':j['conclusion'],'job':S(j['started_at'],j['completed_at']),'test':steps.get('Tests of the crates in scope'),
               'tls':steps.get('Clippy and the relay tests with upstream-tls, warnings denied'),'bins':bins})
         json.dump(rows,open(W+'/rows.json','w'))
+
+  lines.py
+    import json,statistics as st,random
+    random.seed(1); rows=json.load(open('<work>/rows.json'))
+    C,A,H='om-code tests/suite/main.rs','om-drive tests/acting_cost.rs','om-harness-model tests/suite/main.rs'
+    def wrong(v,line,gain,n=200000):
+        five=lambda: st.median(random.choices(v,k=5))
+        return sum(five()<=line for _ in range(n))/n, sum(five()*gain>line for _ in range(n))/n
+    print(wrong([sum(r['bins'][C]) for r in rows if C in r['bins']],56,38.0/54.9))
+    print(wrong([sum(r['bins'][C])/sum(r['bins'][A]) for r in rows if C in r['bins'] and A in r['bins']],1.48,38.0/54.9))
+    print(wrong([sum(r['bins'][H]) for r in rows if H in r['bins']],53,37.8/58.8))
 
   units.py
     """Exact compile units of a list of cargo commands (unit graph): what each command after the first builds that an earlier one had built with other features."""

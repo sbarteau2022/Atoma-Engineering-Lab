@@ -392,7 +392,9 @@ def gate_parts(root, first):
 
 def built_outside(root, rev):
     """What the jobs' caches hold is made from this: the packages of the lock that come from elsewhere, every way a
-    manifest of the workspace asks for a package or a feature, the patched packages, the compiler's settings."""
+    manifest of the workspace asks for a package or a feature, the patched packages, the compiler's settings. Not in
+    it: that one crate of the workspace now depends on another. No cache holds a crate of the workspace. What it brings
+    from crates.io can be new to a job, which then builds that until main next saves its cache: minutes, not a check."""
     lock = lock_packages(show(root, rev, "Cargo.lock") or "")
     if lock is None:
         return None
@@ -408,8 +410,8 @@ def built_outside(root, rev):
         for table in [data, shared, *data.get("target", {}).values()]:
             for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
                 for key, spec in table.get(kind, {}).items():
-                    if isinstance(spec, dict) and spec.get("path", "").startswith("../om-"):  # a crate of the workspace:
-                        local.add(f"dep:{key}")  # no cache holds it, only the features asked of it can reach outside
+                    if isinstance(spec, dict) and spec.get("path", "").startswith("../om-"):  # a crate of the workspace
+                        local.add(f"dep:{key}")
                         spec = {k: v for k, v in spec.items() if k not in ("path", "optional")}
                     if spec:
                         found.add(text([key, spec]))
