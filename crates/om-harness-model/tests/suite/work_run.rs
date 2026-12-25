@@ -437,6 +437,20 @@ fn a_read_sees_nothing_of_another_solution() {
     );
 }
 
+/// A read cut by head exits 141 and passes, and the rules the model reads
+/// say so.
+#[test]
+fn a_read_cut_by_head_passes_as_the_rules_say() {
+    let mut b = Bench::new("work-read-head");
+    let (passed, report) = b.call(one(&[], vec![read("yes | head -1")]));
+    assert!(passed, "{report}");
+    let rule = om_harness_model::work_tool::RULES
+        .lines()
+        .find(|l| l.starts_with("- read passes"))
+        .unwrap();
+    assert!(rule.contains("exits 0, or 141"), "{rule}");
+}
+
 /// W4: one plan run both ways keeps the same solution, leaves the same tree
 /// and gives the same report, but for the solutions that did not start.
 #[test]
