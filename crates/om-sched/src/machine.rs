@@ -64,6 +64,11 @@
 //! (`RT_SEQ_RELAY`): its query token is the one the engine produces for it in
 //! the step before. Of the policy only [`Policy::take`] is asked, row by row
 //! in admission order; [`Policy::width`] and [`Policy::take_order`] are not.
+//! Under a policy that answers either (`fcfs-lane`, `fcfs-lane+width`), the
+//! step ahead may order its rows otherwise than depth 1 would, and does not
+//! ask the width again where depth 1 would, so the decision logs of the two
+//! depths can differ for the same requests; each replays from its own
+//! inputs. Asking them here would change what recorded depth-2 runs decided.
 //! Under a policy that answers neither, the plan is the one depth 1 builds
 //! after the result, unless a sequence ends in the step in flight by a stop
 //! token, an engine failure or a cancel. Such a sequence is then in the step
