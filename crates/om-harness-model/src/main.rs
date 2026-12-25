@@ -552,7 +552,10 @@
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
 //! workspace's manifest and check a decomposition, a submission and a
-//! merge (`om_harness_model::slice_command`). `om-loop code digest | seams`
+//! merge (`om_harness_model::slice_command`); `om-loop slice plan` cuts a
+//! workspace or an area of it into allocations of at most N lines each for
+//! the orchestrator (`om_harness_model::slice_plan`, packet PLAN-L).
+//! `om-loop code digest | seams`
 //! builds a workspace's code graph and lists a symbol's seams
 //! (`om_harness_model::code_command`).
 //!

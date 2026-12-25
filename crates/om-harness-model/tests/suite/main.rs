@@ -53,6 +53,7 @@ mod report;
 mod run_folder;
 mod seal_e2e;
 mod shell_jail;
+mod slice_plan;
 mod steps;
 mod streamed;
 mod symbol_pins_options;
