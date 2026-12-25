@@ -6,7 +6,8 @@
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
 //! [`Driver`] owns one scheduler core, one engine, one core log and one
-//! regulator (through its [`Pipeline`]). There is no runtime and no thread:
+//! regulator (through its pipeline). There is no runtime and the loop has no
+//! thread of its own (only the core log is written on other threads):
 //! the caller submits, cancels and ticks, and calls [`Driver::step`] (or
 //! [`Driver::run_until_idle`]) to run the engine. Time enters only as the
 //! `now` of [`Driver::tick`], recorded as an input like every other.
@@ -19,7 +20,7 @@
 //! `FinishReason::StepFailed(status)`; every other request goes on. A
 //! sequence the engine refuses alone would end that sequence alone (the
 //! mapping keeps each status per sequence), but no plan the scheduler builds
-//! can make this engine refuse one sequence and not another: the scheduler
+//! can make the reference engine refuse one sequence and not another: the scheduler
 //! validates every sequence the way the engine does, so that path is covered
 //! by a test of the mapping on a constructed report and by no run of the
 //! engine.
@@ -130,7 +131,9 @@ pub struct StepReport {
     pub kind: StepKind,
     pub plan_id: Option<u64>,
     pub sequences: u32,
+    /// The sum of the plan's query lengths.
     pub tokens_in: u32,
+    /// 0 when the engine refused the plan.
     pub tokens_out: u32,
     /// Requests that ended during this step.
     pub ended: u32,
@@ -139,12 +142,17 @@ pub struct StepReport {
 /// Totals of a run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DriveStats {
+    /// Plans concluded, the ones the engine refused included.
     pub steps: u64,
     pub steps_failed: u64,
+    /// Query tokens of the steps that ran; a failed step adds none.
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// Submits the scheduler queued.
     pub submitted: u64,
+    /// Submits the scheduler refused; a refused cancel or tick is not counted.
     pub refused: u64,
+    /// Outcomes filed, `DriverStopped` included.
     pub ended: u64,
     /// Packet ASYNC-1. Steps planned ahead, while the step before them ran.
     pub ahead_planned: u64,
@@ -200,9 +208,10 @@ fn per_request(produced: &[(u64, u32)]) -> Vec<(u64, u32)> {
 }
 
 impl Driver {
-    /// Opens a driver: builds the reference engine for `spec` under
-    /// `identity`, allocates its pools, opens the scheduler on them with the
-    /// regulated default policy, and starts the four logs.
+    /// Opens a driver: builds the engine `spec` names under `identity`,
+    /// allocates its pools, opens the scheduler on them with `cfg`'s
+    /// scheduler policy under the regulator (and the draft lane, when `spec`
+    /// has one), and starts the five logs.
     pub fn open(
         cfg: DriveConfig,
         spec: &EngineSpec,
@@ -275,8 +284,9 @@ impl Driver {
 
     /// Packet WAL-1. Writes the run into `dir` as it goes (see
     /// [`crate::journal`]): the journal with the five log headers, a record
-    /// now and one after every `every` steps that ran or failed a plan (the
-    /// frames gained and a checkpoint, one sync), so a
+    /// now, one after every `every` steps that ran or failed a plan, and one
+    /// when the submits, cancels and ticks since the last come to about 1 MiB
+    /// (the frames gained and a checkpoint, one sync), so a
     /// run that faults or is killed leaves a record that
     /// [`crate::run::verify_unclosed`] checks up to its last checkpoint.
     /// [`Driver::finish`] must then be given the same directory. Call it
@@ -751,7 +761,8 @@ impl Driver {
     }
 
     /// The engine. A test uses this to break the engine's state behind the
-    /// scheduler's back; nothing in the driver does.
+    /// scheduler's back; nothing in the driver does. The thread front reads
+    /// the engine's memory, state and row counts through it.
     pub fn engine_mut(&mut self) -> &mut Engine {
         &mut self.pipe.engine
     }

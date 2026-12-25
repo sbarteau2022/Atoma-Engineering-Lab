@@ -1,10 +1,12 @@
 //! Reads a checkpoint's `tokenizer.json` and `tokenizer_config.json` into the
 //! typed [`Vocabulary`] (ONE_MIND.md section 3.4.6, items 1 and 2).
 //!
-//! This is the only place those files are read. Every key of the file is
-//! either understood or refused: a normalizer, pre-tokenizer, model option or
-//! added-token flag the build does not implement is a refusal that names it,
-//! and so is a key this reader has never seen.
+//! This is the only place those files are parsed. Every key of
+//! `tokenizer.json` is either understood or refused: a normalizer,
+//! pre-tokenizer, model option or added-token flag the build does not
+//! implement is a refusal that names it, and so is a key this reader has never
+//! seen. Of `tokenizer_config.json` only the keys this reader names are read;
+//! its other keys are ignored.
 //!
 //! Provenance: ours. The file format is that of the Hugging Face `tokenizers`
 //! library; the reference in `sandbox/tokenizer/reference/` is what the ids

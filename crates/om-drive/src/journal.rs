@@ -18,8 +18,9 @@
 //!
 //! | File | Content |
 //! |---|---|
-//! | `checkpoints.log` | the journal: the five log headers, then one record per step (or per `every` steps): the frames each log gained, then a [`Checkpoint`] |
+//! | `checkpoints.log` | the journal: the five log headers, then records, each the frames each log gained and a [`Checkpoint`]: one at open, one per step (or per `every` steps), one when the submits, cancels and ticks since the last come to about 1 MiB, and one at close |
 //! | `fault.txt` | only in a run that stopped on a fault: the fault's text and the last checkpoint's digest |
+//! | `times.log` | when requests and steps happened (`om_times`), no part of the record; it stays after close |
 //!
 //! The five log files of [`crate::run`] are written at close, from the
 //! journal: each is its header and its frames, in order, so they are byte for
@@ -80,9 +81,10 @@
 //!   was handed, so [`crate::run::verify_unclosed`] checks that the record
 //!   is consistent and replays; it cannot say the record is the one the
 //!   server wrote. The server prints nothing per checkpoint.
-//! - **What a checkpoint holds.** Checkpoints are taken at the end of a step
-//!   the driver finished; inputs applied after the last one (submits,
-//!   cancels, a step the fault interrupted) are not in the verified prefix.
+//! - **What a checkpoint holds.** A checkpoint holds the record as it stood
+//!   when the driver took it (see the table above); inputs applied after the
+//!   last one (submits, cancels, a step the fault interrupted) are not in the
+//!   verified prefix.
 //! - **The cost.** Each checkpoint is one write and one sync, on the core
 //!   log's writer thread, off the driver's thread. A writer that falls behind
 //!   makes the driver wait (the writer's bounded queue). `every` checkpoints

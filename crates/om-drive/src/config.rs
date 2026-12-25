@@ -32,8 +32,8 @@ pub struct EngineSpec {
     /// binds none, and every step is written as version 1, as before.
     pub kernels: Option<om_core::KernelBinding>,
     /// The draft lane (packet B1-LANE). `None`, the default of every
-    /// caller, plans no drafts; `Some` is the operator's `--draft lookup`,
-    /// refused on any executor but the reference one.
+    /// caller, plans no drafts; `Some` is the operator's `--draft lookup` or
+    /// `--draft recall`, refused on any executor but the reference one.
     pub draft: Option<crate::lane::DraftLane>,
 }
 
@@ -99,10 +99,11 @@ pub struct MlxSource {
 /// Configuration of a driver.
 #[derive(Clone, Debug)]
 pub struct DriveConfig {
-    /// The scheduler's configuration. `page_tokens`, `page_count`,
-    /// `snapshot_count`, `vocab_size` and `has_recurrent` must match the
-    /// engine; the driver checks and refuses a mismatch. `mode` must be
-    /// `Deterministic`.
+    /// The scheduler's configuration. [`crate::Driver::open`] builds the
+    /// engine's pool from `page_tokens`, `page_count` and `snapshot_count`,
+    /// and refuses a `vocab_size` or `has_recurrent` that is not the
+    /// engine's; [`crate::Driver::open_with`] does not make that comparison.
+    /// `mode` must be `Deterministic`.
     pub sched: SchedulerConfig,
     /// The regulator's policy, whose mode is the run's regulator mode.
     /// `max_entries` must be at least `sched.max_running`.
@@ -121,7 +122,8 @@ pub struct DriveConfig {
     /// the acting regulator prices an admission from the reply lengths this
     /// run has measured. `Withheld` is the policy of every run before the
     /// packet, byte for byte. `InRun` is another policy, with a name and
-    /// digest of its own, and is refused outside `Acting`.
+    /// digest of its own, and is refused outside `Acting` and over any
+    /// scheduler policy but `FcfsLazyLru`.
     pub length_history: LengthHistory,
     /// Packet SC-1 (`evidence/review/sched-concurrency-r22.txt` D3). The
     /// scheduler policy the regulator is attached to. `FcfsLazyLru` is the
@@ -216,7 +218,7 @@ pub enum LengthHistory {
 }
 
 /// A regulator policy of `max_running` entries: policy version 1, base draft
-/// length 1 and 1 lane, proportional throttle, rho one half, and the weights
+/// length 1 and 1 lane, strained-band throttle, rho one half, and the weights
 /// `weights`. A driver with the draft lane takes [`lane_regulator_policy`]
 /// instead: the lane's length is cut by the throttle, which needs a base of
 /// the lane's longest draft.
@@ -238,8 +240,9 @@ pub fn regulator_policy(mode: Mode, max_running: u32, weights: Weights) -> Resul
 }
 
 /// [`regulator_policy`] for a driver with the draft lane on: the base draft
-/// cap is [`MAX_DRAFTS`], the lane's longest draft, and the throttle rule is
-/// proportional, so kappa's caps and the
+/// cap is [`MAX_DRAFTS`](om_regulator::ir::regulator::MAX_DRAFTS),
+/// the lane's longest draft, and the throttle rule is proportional, so kappa's
+/// caps and the
 /// holding governor can cut a lane draft in proportion (audit 2026-12-21,
 /// finding 1). With a base of 1 every throttled draft would be cut to one
 /// token; the driver refuses a lane on a smaller base. `entries` must hold
