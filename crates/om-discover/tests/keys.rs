@@ -1,0 +1,370 @@
+//! The closed list of configuration keys: what a description refuses because
+//! nobody reads it, and what it refuses because a listed family's reference
+//! fills an absent key with something else than this reader would.
+//!
+//! The inputs are the real configurations of `testdata/`, whole or with the
+//! edit the test names.
+//!
+//! Provenance: written in this repository (packets DIS-2 and DIS-10,
+//! `evidence/crate-audit/om-discover/PREREG-FIX.txt`).
+
+use om_discover::{from_config_json, weights_from_config};
+use serde_json::{json, Value};
+
+const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
+const NEMOTRON_H: &str = include_str!("../testdata/nemotron_h_30b_a3b.json");
+const GEMMA4: &str = include_str!("../testdata/gemma4_e4b.json");
+const MUSE: &str = include_str!("../testdata/muse_glimmer.json");
+const QWQ: &str = include_str!("../testdata/qwq_32b_qwen2.json");
+const GLM: &str = include_str!("../testdata/glm_5_2.json");
+
+fn edited(json: &str, edit: impl FnOnce(&mut Value)) -> String {
+    let mut v: Value = serde_json::from_str(json).unwrap();
+    edit(&mut v);
+    v.to_string()
+}
+
+fn set<'a>(path: &'a str, value: Value) -> impl FnOnce(&mut Value) + 'a {
+    move |v| {
+        let (parent, key) = path.rsplit_once('/').unwrap();
+        v.pointer_mut(parent).unwrap()[key] = value;
+    }
+}
+
+fn refusal(json: &str) -> String {
+    from_config_json(json)
+        .map(|m| m.layers.len())
+        .expect_err("described")
+        .to_string()
+}
+
+#[track_caller]
+fn starts(got: &str, want: &str) {
+    assert!(got.starts_with(want), "{got}\nwanted {want}");
+}
+
+const NOT_READ: &str = "is stated and nothing here reads it, so what it changes is not known";
+
+#[test]
+fn glm_5_2_is_refused_naming_its_latent_attention_and_its_sparse_index() {
+    let text = refusal(GLM);
+    starts(
+        &text,
+        &format!("discover.ep_size: {NOT_READ} (ep_size=1, all_such=ep_size|"),
+    );
+    let named: Vec<&str> = text.split(['=', '|', ')']).collect();
+    for key in [
+        "q_lora_rank",
+        "kv_lora_rank",
+        "index_topk",
+        "first_k_dense_replace",
+    ] {
+        assert!(named.contains(&key), "{key}: {text}");
+    }
+    // What the description could say of it is not among them.
+    for key in [
+        "num_hidden_layers",
+        "rope_parameters",
+        "pretraining_tp",
+        "index_topk_pattern",
+    ] {
+        assert!(!named.contains(&key), "{key}: {text}");
+    }
+}
+
+#[test]
+fn a_key_nobody_reads_is_refused_wherever_it_stands() {
+    for (json, path, field) in [
+        (QWQ, "/mystery", "mystery"),
+        (QWEN36, "/text_config/mystery", "mystery"),
+        (QWEN36, "/mystery", "mystery"),
+        // A key the reader knows, beside the object the reference looks in.
+        (QWEN36, "/rms_norm_eps", "rms_norm_eps"),
+        (
+            QWEN36,
+            "/text_config/rope_parameters/beta_fast",
+            "rope_parameters.beta_fast",
+        ),
+        (
+            GEMMA4,
+            "/text_config/rope_parameters/full_attention/beta_fast",
+            "rope_parameters.full_attention.beta_fast",
+        ),
+        // Read for other models, and not for these.
+        (QWQ, "/linear_num_key_heads", "linear_num_key_heads"),
+        (QWQ, "/qk_scale_factor", "qk_scale_factor"),
+        (
+            QWQ,
+            "/shared_expert_intermediate_size",
+            "shared_expert_intermediate_size",
+        ),
+        (QWQ, "/attn_output_gate", "attn_output_gate"),
+        (
+            GEMMA4,
+            "/text_config/num_global_key_value_heads",
+            "num_global_key_value_heads",
+        ),
+        // Read from the root only.
+        (QWEN36, "/text_config/quantization", "quantization"),
+        (QWEN36, "/text_config/vision_config", "vision_config"),
+    ] {
+        let key = path.rsplit_once('/').unwrap().1;
+        assert_eq!(
+            refusal(&edited(json, set(path, json!(7)))),
+            format!("discover.{field}: {NOT_READ} ({key}=7, all_such={key})"),
+        );
+        // Null states nothing.
+        let null = edited(json, set(path, Value::Null));
+        assert_eq!(
+            from_config_json(&null).unwrap(),
+            from_config_json(json).unwrap(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_rotary_block_for_a_layer_type_nobody_knows_is_refused() {
+    let path = "/text_config/rope_parameters/chunked_attention";
+    assert_eq!(
+        refusal(&edited(GEMMA4, set(path, json!({"rope_theta": 5})))),
+        format!(
+            "discover.rope_parameters.chunked_attention: {NOT_READ} \
+             (chunked_attention={{\"rope_theta\":5}}, all_such=chunked_attention)"
+        ),
+    );
+}
+
+#[test]
+fn a_key_that_may_be_left_alone_changes_nothing() {
+    for (json, path, value) in [
+        (QWQ, "/attention_dropout", json!(0.1)),
+        (QWQ, "/max_window_layers", json!(3)),
+        (QWQ, "/attention_bias", json!(false)),
+        (QWQ, "/pretraining_tp", json!(1)),
+        (QWQ, "/pretraining_tp", json!(1.0)),
+        (QWQ, "/hidden_act", json!("silu")),
+        (QWQ, "/vision_config", json!({})),
+        (QWEN36, "/vision_config", json!({})),
+        (QWEN36, "/use_cache", json!(true)),
+        (QWEN36, "/image_token_id", json!(5)),
+        (QWEN36, "/language_model_only", json!(false)),
+        (
+            QWEN36,
+            "/text_config/shared_expert_intermediate_size",
+            json!(512),
+        ),
+        (QWEN36, "/text_config/attn_output_gate", json!(true)),
+        (QWEN36, "/text_config/output_gate_type", json!("swish")),
+        (NEMOTRON_H, "/rope_theta", json!(5)),
+    ] {
+        let with = edited(json, set(path, value));
+        assert_eq!(
+            from_config_json(&with).unwrap(),
+            from_config_json(json).unwrap(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_key_with_one_representable_value_is_refused_with_another() {
+    for (json, path, value, only) in [
+        (QWQ, "/attention_bias", json!(true), "False"),
+        (QWQ, "/mlp_bias", json!(true), "False"),
+        (QWQ, "/mlp_bias", json!(0), "False"),
+        (QWQ, "/use_mrope", json!(true), "False"),
+        (QWQ, "/rope_interleaved", json!(true), "False"),
+        (QWQ, "/pretraining_tp", json!(2), "One"),
+        (QWQ, "/decoder_sparse_step", json!(2), "One"),
+        (QWQ, "/hidden_act", json!("gelu"), "Text(\"silu\")"),
+        (QWEN36, "/language_model_only", json!(true), "False"),
+        (
+            QWEN36,
+            "/text_config/output_gate_type",
+            json!("sigmoid"),
+            "Text(\"swish\")",
+        ),
+    ] {
+        let key = path.rsplit_once('/').unwrap().1;
+        starts(
+            &refusal(&edited(json, set(path, value.clone()))),
+            &format!("discover.{key}: has a value the description cannot represent ({key}={value}, representable={only}, reason="),
+        );
+    }
+}
+
+/// The keys the list leaves to the weights descriptor are read there.
+#[test]
+fn what_is_left_to_the_weights_descriptor_is_read_by_it() {
+    let tensors = [
+        (
+            "language_model.model.layers.0.input_layernorm.weight".to_string(),
+            vec![2048],
+        ),
+        (
+            "language_model.model.layers.0.linear_attn.conv1d.weight".to_string(),
+            vec![8192, 4, 1],
+        ),
+    ];
+    let base = edited(QWEN36, |v| {
+        v["quantization"] = json!({"group_size": 64, "bits": 4})
+    });
+    let read = |json: &str| weights_from_config(json, &tensors, vec!["model.safetensors".into()]);
+    read(&base).unwrap();
+    for key in [
+        "attn_output_gate",
+        "norm_topk_prob",
+        "moe_intermediate_size",
+        "shared_expert_intermediate_size",
+        "hidden_act",
+        "decoder_sparse_step",
+    ] {
+        let path = format!("/text_config/{key}");
+        let text = read(&edited(&base, set(&path, json!([]))))
+            .unwrap_err()
+            .to_string();
+        starts(&text, &format!("discover.{key}: must be "));
+    }
+}
+
+#[test]
+fn two_statements_of_one_fact_must_agree() {
+    let second = "a second name of the same fact";
+    let two =
+        |json: &str, edit: fn(&mut Value), want: &str| starts(&refusal(&edited(json, edit)), want);
+    two(QWQ, |v| v["dtype"] = json!("float16"),
+        &format!("discover.dtype: states another value than torch_dtype, {second} (dtype=\"float16\", torch_dtype=\"bfloat16\")"));
+    two(
+        QWEN36,
+        |v| v["text_config"]["n_routed_experts"] = json!(8),
+        &format!("discover.n_routed_experts: states another value than num_experts, {second}"),
+    );
+    two(
+        QWQ,
+        |v| {
+            v["rope_parameters"] = json!({"rope_type": "default"});
+            v["rope_scaling"] = json!({"rope_type": "mrope"});
+        },
+        &format!("discover.rope_scaling: states another value than rope_parameters, {second}"),
+    );
+    two(
+        QWQ,
+        |v| {
+            v["quantization"] = json!({"group_size": 64, "bits": 4});
+            v["quantization_config"] = json!({"group_size": 64, "bits": 8});
+        },
+        &format!("discover.quantization_config: states another value than quantization, {second}"),
+    );
+    two(QWQ, |v| v["rope_parameters"] = json!({"rope_theta": 5}),
+        "discover.rope_theta: rope_parameters states another value than the key beside it (rope_parameters.rope_theta=5, rope_theta=1000000.0)");
+    two(QWEN36, |v| v["torch_dtype"] = json!("float16"),
+        "discover.torch_dtype: the root object and text_config state two values (root=\"float16\", text_config=\"bfloat16\")");
+    two(QWEN36, |v| v["hidden_size"] = json!(8),
+        "discover.hidden_size: the root object and text_config state two values (root=8, text_config=2048)");
+    two(QWEN36, |v| v["text_config"]["full_attention_interval"] = json!(5),
+        "discover.full_attention_interval: states another layer pattern than layer_types (layer=3, full_attention_interval=linear_attention, layer_types=full_attention)");
+    two(MUSE, |v| v["use_sliding_window"] = json!(false),
+        "discover.use_sliding_window: the window is switched off and the layer pattern has sliding layers");
+
+    // The same said twice is one statement.
+    let twice = |json: &str, edit: fn(&mut Value)| {
+        let with = from_config_json(&edited(json, edit)).unwrap();
+        assert_eq!(with.layers, from_config_json(json).unwrap().layers);
+    };
+    twice(QWQ, |v| v["dtype"] = v["torch_dtype"].clone());
+    twice(QWEN36, |v| v["hidden_size"] = json!(2048));
+    twice(QWQ, |v| {
+        v["rope_parameters"] = json!({"rope_theta": 1000000})
+    });
+    twice(QWEN36, |v| {
+        let block = json!({"group_size": 64, "bits": 4});
+        v["quantization"] = block.clone();
+        v["quantization_config"] = block.clone();
+        v["text_config"]["quantization"] = block;
+    });
+}
+
+/// The keys whose silence would be read as something the family's reference
+/// does not do. The rows of the families with an extract are in
+/// `real_facts.rs`, where every key of every extract is removed in turn.
+#[test]
+fn a_silent_default_of_the_family_is_refused() {
+    let typed = |t: &'static str| {
+        edited(QWQ, |v| {
+            v["model_type"] = json!(t);
+            v["sliding_window"] = Value::Null;
+            v["head_dim"] = json!(128);
+        })
+    };
+    for (family, key, reference) in [
+        ("mistral", "sliding_window", "4096"),
+        ("mistral", "num_key_value_heads", "8"),
+        ("qwen3", "num_key_value_heads", "32"),
+        ("qwen3", "head_dim", "128"),
+        ("qwen3_moe", "num_key_value_heads", "4"),
+    ] {
+        let json = edited(&typed(family), |v| {
+            v["num_experts"] = json!(0);
+            v.as_object_mut().unwrap().remove(key);
+        });
+        starts(
+            &refusal(&json),
+            &format!("discover.{key}: not stated, and the family's reference code gives it a value this reader would not (looked_for={key}, reference={reference}, read_from=configuration_{family}.py line "),
+        );
+    }
+    starts(
+        &refusal(&typed("qwen3_moe")),
+        "discover.num_experts: not stated",
+    );
+    // A family with no such default says nothing, and null is a statement.
+    let plain = edited(&typed("llama"), |v| {
+        for key in ["head_dim", "num_key_value_heads", "sliding_window"] {
+            v.as_object_mut().unwrap().remove(key);
+        }
+    });
+    from_config_json(&plain).unwrap();
+    from_config_json(&typed("mistral")).unwrap();
+
+    let without = |keys: &'static [&'static str]| {
+        refusal(&edited(QWEN36, |v| {
+            let text = v["text_config"].as_object_mut().unwrap();
+            for key in keys {
+                text.remove(*key);
+                text["rope_parameters"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(*key);
+            }
+        }))
+    };
+    starts(
+        &without(&["layer_types", "full_attention_interval"]),
+        "discover.layer_types: not stated, and the family's reference code gives it a value this reader would not (looked_for=layer_types|full_attention_interval, reference=full attention every 4th layer,",
+    );
+    starts(
+        &without(&["partial_rotary_factor", "mrope_section"]),
+        "discover.partial_rotary_factor: not stated, and the family's reference code gives it a value this reader would not (looked_for=partial_rotary_factor, reference=0.25,",
+    );
+}
+
+#[test]
+fn an_absent_rotary_base_is_refused_because_the_references_differ_on_it() {
+    assert_eq!(
+        refusal(&edited(QWQ, |v| {
+            v.as_object_mut().unwrap().remove("rope_theta");
+            v["rope_parameters"] = json!({"rope_type": "default"});
+        })),
+        "discover.rope_theta: a rotary field is stated and the base is not; the reference codes \
+         disagree on its default (layer=0, transformers=10000, mlx_lm=10000|100000|1000000)"
+    );
+}
+
+#[test]
+fn gpt_2_is_refused_for_its_name_and_not_called_an_encoder() {
+    let text = refusal(&edited(QWQ, |v| {
+        v["architectures"] = json!(["GPT2LMHeadModel"])
+    }));
+    starts(&text, "discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=[\"GPT2LMHeadModel\"]");
+    assert!(!text.contains("encoder or"), "{text}");
+}

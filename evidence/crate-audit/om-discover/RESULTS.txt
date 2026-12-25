@@ -14,3 +14,16 @@ A5  WRONG, on both counts. a5-described.txt: 36 of 60 are described, not fewer t
     kv_lora_rank 512, index_topk 2048) and come out as 78 layers of plain full attention with 64 key/value heads.
     The four sizes the check compared are right for all 36; the fault showed in the keys the reader never looks at.
     The reader refuses a value it does not know, and says nothing about a key it does not know.
+
+What the fixes showed (2026-12-25, DIS-1 to DIS-8 and DIS-10 built, DIS-9 waits as PREREG-FIX.txt states).
+
+DIS-1  a1-edits-after.txt: all 62 edits refused, 53 by the row's fingerprint and 9 by discovery; the unedited accepted.
+DIS-2  a5-described-after.txt: of 67 configurations 40 have the same description, the two GLM ones are refused now, 25 are
+       refused as before, 7 of those in other words. None had to be kept by listing a key that changes the computation.
+DIS-3  a2-opens-after.txt: configuration and index opened once, the weight file twice (header, digest).
+       a2-swap-after.txt: the replaced file is refused by name. The engine opens the weight file itself after that.
+DIS-7  No prefix makes the executor form the original names, so they are refused by that name.
+DIS-8  q8, release, three builds in turn, 12 readings each, load about 2: 801 to 1,251 ms before, 361 to 464 ms after, the
+       same digest. With the machine busier (load 3 to 4) 423 to 560 ms against 1,014 to 1,365 ms.
+DIS-10 cargo-mutants on the files of these packets: 3 of 347 pass unnoticed, two without effect and one that needs a
+       model type nobody has published.

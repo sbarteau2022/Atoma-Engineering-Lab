@@ -9,3 +9,8 @@ cf15e00bb1e2247ee7c4ff5ed36cb6ee07faabbb56a2c6bf4775e5b0f9d6c79f  muse_glimmer.j
 bb1530e537467645a6f0f5f94cd46d4ad7733277996f4e3991122ad733123ccf  nemotron_h_30b_a3b.json
 62946ccd0deacdac5ce822c62b1520aefe66ef0c663ce047d037d51e7ccc0adc  qwen3_6_moe_text_config.json
 1909c0280f55ae44f939a1eb7106e131969fcebd8a47e23ef5ec7f1ea70e63e0  qwq_32b_qwen2.json
+#
+# The whole config.json of a public checkpoint, unchanged, that discovery must refuse.
+# source: huggingface.co/zai-org/GLM-5.2, revision cf457fa734ab149ffef225f80893eb38c6ff5cdc (MIT licence), read 2026-12-25
+# not in sandbox/discover: it came with packet DIS-2 (evidence/crate-audit/om-discover/PREREG-FIX.txt)
+185f93ee6d12548e16a847e279dc0c3c90b1524c970b0866b42fb545747d859a  glm_5_2.json

@@ -418,12 +418,12 @@ fn model_report_on(
         .iter()
         .map(|c| c.name().to_string())
         .collect();
-    let rope: Vec<(f32, om_engine_ir::model::RopeOrigin)> = description
+    let rope: Vec<om_engine_ir::model::RopeOrigin> = description
         .layers
         .iter()
         .filter_map(|l| match l.mixer {
             Mixer::Attention(a) => match a.position {
-                Position::Rope { theta, origin, .. } => Some((theta, origin)),
+                Position::Rope { origin, .. } => Some(origin),
                 _ => None,
             },
             _ => None,
@@ -431,23 +431,12 @@ fn model_report_on(
         .collect();
     let count = |pick: fn(&om_engine_ir::model::RopeOrigin) -> Origin| {
         rope.iter()
-            .filter(|(_, o)| pick(o) == Origin::ReferenceDefault)
+            .filter(|o| pick(o) == Origin::ReferenceDefault)
             .count()
     };
-    let (scheme, theta, fraction) = (
-        count(|o| o.scheme),
-        count(|o| o.theta),
-        count(|o| o.fraction),
-    );
+    let (scheme, fraction) = (count(|o| o.scheme), count(|o| o.fraction));
     if scheme > 0 {
         taken.push(format!("rotary scheme on {scheme} attention layers"));
-    }
-    if theta > 0 {
-        let value = rope
-            .iter()
-            .find(|(_, o)| o.theta == Origin::ReferenceDefault)
-            .map_or(0.0, |(t, _)| *t);
-        taken.push(format!("rope_theta={value} on {theta} attention layers"));
     }
     if fraction > 0 {
         taken.push(format!(

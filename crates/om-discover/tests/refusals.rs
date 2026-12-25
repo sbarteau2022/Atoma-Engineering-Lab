@@ -12,13 +12,14 @@
 //! IR-A-ADAPT-01, stage I7)").
 
 use om_discover::from_config_json;
-use om_engine_ir::model::{Mixer, Position};
+use om_engine_ir::model::{Convention, FfnKind, Mixer, Position};
 use serde_json::{json, Value};
 
 const QWEN36: &str = include_str!("../testdata/qwen3_6_moe_text_config.json");
 const NEMOTRON_H: &str = include_str!("../testdata/nemotron_h_30b_a3b.json");
 const GEMMA4: &str = include_str!("../testdata/gemma4_e4b.json");
 const QWQ: &str = include_str!("../testdata/qwq_32b_qwen2.json");
+const MUSE: &str = include_str!("../testdata/muse_glimmer.json");
 
 /// The real configuration `json` after `edit`.
 fn edited(json: &str, edit: impl FnOnce(&mut Value)) -> String {
@@ -439,4 +440,162 @@ fn the_shape_of_the_file_itself_is_checked() {
             && e.ends_with("... [832 bytes])"),
         "{e}"
     );
+}
+
+#[test]
+fn a_long_value_is_cut_before_the_character_that_crosses_the_limit() {
+    // The text of the value is a quote, 94 letters and then characters of
+    // three bytes, the first of which starts at byte 95 and ends at 98.
+    let long = format!("{}\u{20ac}\u{20ac}", "a".repeat(94));
+    assert_eq!(
+        refusal(QWQ, |v| v["num_experts"] = json!(long)),
+        format!(
+            "discover.num_experts: must be a non-negative integer that fits 32 bits \
+             (got=\"{}... [102 bytes])",
+            "a".repeat(94)
+        )
+    );
+}
+
+/// Nemotron-H with another layer pattern under `field`.
+fn nemotron_with(field: &str, pattern: Value) -> impl FnOnce(&mut Value) + '_ {
+    move |v| {
+        remove(v, "hybrid_override_pattern");
+        v["num_hidden_layers"] = json!(match &pattern {
+            Value::String(s) => s.len(),
+            other => other.as_array().unwrap().len(),
+        });
+        v[field] = pattern;
+    }
+}
+
+#[test]
+fn each_block_of_a_hybrid_pattern_is_its_own_layer_under_either_field() {
+    let kinds = |field: &str, pattern: Value| -> Vec<(char, FfnKind)> {
+        let m = from_config_json(&edited(NEMOTRON_H, nemotron_with(field, pattern))).unwrap();
+        m.layers
+            .iter()
+            .map(|l| {
+                let mixer = match &l.mixer {
+                    Mixer::Attention(_) => 'A',
+                    Mixer::Mamba2 { .. } => 'M',
+                    Mixer::None => '-',
+                    other => panic!("{other:?}"),
+                };
+                (mixer, l.ffn)
+            })
+            .collect()
+    };
+    let want = [
+        ('M', FfnKind::None),
+        ('-', FfnKind::Dense),
+        ('A', FfnKind::None),
+        ('-', FfnKind::Moe),
+    ];
+    assert_eq!(kinds("hybrid_override_pattern", json!("M-*E")), want);
+    let names = json!(["mamba", "mlp", "attention", "moe"]);
+    assert_eq!(kinds("layers_block_type", names), want);
+}
+
+#[test]
+fn a_model_without_attention_needs_no_attention_field_and_reports_no_attention_convention() {
+    let m = from_config_json(&edited(NEMOTRON_H, |v| {
+        nemotron_with("hybrid_override_pattern", json!("MEM"))(v);
+        // No listed family, whose reference defaults would be asked for.
+        v["model_type"] = json!("only_recurrent");
+        for key in [
+            "num_attention_heads",
+            "num_key_value_heads",
+            "head_dim",
+            "partial_rotary_factor",
+            "rope_theta",
+        ] {
+            remove(v, key);
+        }
+    }))
+    .unwrap();
+    assert!(!m
+        .layers
+        .iter()
+        .any(|l| matches!(l.mixer, Mixer::Attention(_))));
+    assert!(!m.conventions.iter().any(|c| matches!(
+        c,
+        Convention::PositionFreeAttention
+            | Convention::KvHeadsFromQueryHeads
+            | Convention::HeadDimFromHiddenSize
+    )));
+}
+
+#[test]
+fn a_marker_of_position_free_layers_is_not_read_where_no_layer_rotates() {
+    let e = refusal(NEMOTRON_H, |v| v["no_rope_layers"] = json!([1]));
+    assert!(
+        e.starts_with("discover.no_rope_layers: is stated and nothing here reads it"),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_layer_count_and_the_two_widths_have_their_limits() {
+    let m = from_config_json(&edited(QWQ, |v| v["num_hidden_layers"] = json!(65_536))).unwrap();
+    assert_eq!(m.layers.len(), 65_536);
+    assert_eq!(
+        refusal(QWQ, |v| v["num_hidden_layers"] = json!(65_537)),
+        "discover.num_hidden_layers: must be at least 1 and at most this build's limit \
+         (num_hidden_layers=65537, limit=65536)"
+    );
+    for (key, hidden, vocab) in [("hidden_size", 0, 152_064), ("vocab_size", 5120, 0)] {
+        assert_eq!(
+            refusal(QWQ, |v| v[key] = json!(0)),
+            format!(
+                "discover.hidden_size: hidden_size and vocab_size must be at least 1 \
+                 (hidden_size={hidden}, vocab_size={vocab})"
+            )
+        );
+    }
+}
+
+#[test]
+fn proportional_rotation_needs_an_even_head_and_an_even_rotated_part() {
+    for (head_dim, fraction, dims) in [(512, 0.001, 0), (512, 0.01, 5), (513, 0.25, 128)] {
+        assert_eq!(
+            refusal(GEMMA4, |v| {
+                let text = &mut v["text_config"];
+                text["global_head_dim"] = json!(head_dim);
+                text["rope_parameters"]["full_attention"]["partial_rotary_factor"] =
+                    json!(fraction);
+            }),
+            format!(
+                "discover.partial_rotary_factor: the rotated dimensions of proportional rotation, \
+                 int(head_dim * partial_rotary_factor), and head_dim must be even and above zero \
+                 (head_dim={head_dim}, partial_rotary_factor={fraction}, rope_dims={dims}, \
+                 layer=5)"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_query_scale_of_zero_or_below_is_refused() {
+    for scale in ["0", "-1"] {
+        assert_eq!(
+            refusal(MUSE, |v| v["qk_scale_factor"] =
+                serde_json::from_str(scale).unwrap()),
+            format!(
+                "discover.qk_scale_factor: the query scale must be finite and above zero \
+                 (qk_scale_factor={scale})"
+            )
+        );
+    }
+}
+
+#[test]
+fn rotary_parameters_keyed_by_one_layer_type_are_read_for_it() {
+    let flat = from_config_json(QWQ).unwrap();
+    let keyed = from_config_json(&edited(QWQ, |v| {
+        remove(v, "rope_theta");
+        v["rope_parameters"] = json!({ "full_attention": { "rope_theta": 1_000_000.0 } });
+    }))
+    .unwrap();
+    assert_eq!(keyed, flat);
 }

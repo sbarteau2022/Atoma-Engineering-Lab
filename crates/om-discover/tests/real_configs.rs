@@ -339,8 +339,8 @@ fn qwq_is_a_dense_stack_whose_family_is_not_listed() {
 fn an_encoder_is_refused() {
     assert_eq!(
         from_config_json(BGE_M3).unwrap_err().to_string(),
-        "discover.architectures: not a causal language model (an encoder or an embedding head) \
-         (architectures=[\"XLMRobertaModel\"], accepted_endings=ForCausalLM|ForConditionalGeneration)"
+        "discover.architectures: no name has an ending this build reads as a causal decoder, \
+         so whether the model is one is not known (architectures=[\"XLMRobertaModel\"], accepted_endings=ForCausalLM|ForConditionalGeneration)"
     );
 }
 
