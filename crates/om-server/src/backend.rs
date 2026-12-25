@@ -536,14 +536,15 @@ fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
 /// directory before the engine is built ([`crate::private::keep`]: not a
 /// link, not another account's, mode 0700, under directories no other
 /// account can change). Unlike the run directory it may hold files: the
-/// restore points of an earlier run are read back. A refusal names the flag.
+/// store removes the restore points an earlier run left (packet MEM-1). A
+/// refusal names the flag.
 ///
 /// Third review, finding R3-3. What the folder holds was taken on trust,
-/// and the store reads every `<hash>.snap` and `<hash>.page` there, opens
-/// `index.sqlite` and writes `<hash>.snap.tmp`, each through a link if one
-/// stands at the name. So an entry another account put there while the
-/// folder was writable for it was restored into later runs, or written
-/// through as this account. Once the folder is closed, each of its entries
+/// and the store opens `lock` and `index.sqlite` there and writes
+/// `<hash>.snap.tmp`, each through a link if one stands at the name. So an
+/// entry another account put there while the folder was writable for it was
+/// written through as this account (and, until packet MEM-1, restored into
+/// later runs: a start now removes every `<hash>.snap` and `<hash>.page`). Once the folder is closed, each of its entries
 /// is held to the rule for a name inside a kept directory
 /// ([`crate::private::entries_are_own`]: this account's own regular file or
 /// directory, no link, no second name, no pipe, socket or device). The
@@ -578,7 +579,7 @@ fn restore_points_dir(dir: &Path) -> Result<(), String> {
         ),
         NotOwn::Entry(why) => format!(
             "--restore-points {}: the folder holds an entry that is not this account's own \
-             restore point, and the store would read it back or write through it as this \
+             restore point, and the store would remove it or write through it as this \
              account ({why}); remove the entry, or name a folder that holds only this \
              account's own restore points",
             dir.display()

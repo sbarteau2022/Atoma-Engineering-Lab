@@ -329,6 +329,9 @@ tagged! {
         RecallCount = 6,
         /// Packet GOV: nudge a worker or wait, in the coordinator's monitor.
         Nudge = 7,
+        /// Packet GOV-ACT: at what size of the next request the agent loop
+        /// resets, chosen once at the start of a run.
+        ResetTrigger = 8,
     }
 }
 tagged! {
@@ -1001,6 +1004,10 @@ pub enum PlanAction {
     Recall { count: u16 },
     /// Packet GOV. Nudge the worker (`true`) or wait. A loop action.
     Nudge { nudge: bool },
+    /// Packet GOV-ACT. Reset once the next request passes this many
+    /// thousandths of the window. A loop action, and the one an acting
+    /// regulator takes ([`PlanAction::may_act_in_loop`]).
+    Trigger { permille: u16 },
 }
 
 impl PlanAction {
@@ -1013,17 +1020,29 @@ impl PlanAction {
             PlanAction::Reset { .. } => DecisionPoint::ContextReset,
             PlanAction::Recall { .. } => DecisionPoint::RecallCount,
             PlanAction::Nudge { .. } => DecisionPoint::Nudge,
+            PlanAction::Trigger { .. } => DecisionPoint::ResetTrigger,
         }
     }
 
     /// Packet GOV: an action of the agent loop, not of the engine. Its
     /// choices can change a run's output, so it sits outside the lossless
-    /// class and is decided in shadow only (Q12).
+    /// class (Q12): never the engine's to act on ([`acting_lossless`]).
     pub const fn is_loop(&self) -> bool {
         matches!(
             self,
-            PlanAction::Reset { .. } | PlanAction::Recall { .. } | PlanAction::Nudge { .. }
+            PlanAction::Reset { .. }
+                | PlanAction::Recall { .. }
+                | PlanAction::Nudge { .. }
+                | PlanAction::Trigger { .. }
         )
+    }
+
+    /// Packet GOV-ACT (the owner's word of 2026-12-25): the loop action an
+    /// acting regulator decides. Only the reset trigger, whose options are
+    /// priced from past runs. The rest are priced by tokens alone, which
+    /// would never nudge and never recall, so they stay in shadow.
+    pub const fn may_act_in_loop(&self) -> bool {
+        matches!(self, PlanAction::Trigger { .. })
     }
 
     fn check(&self) -> Result<(), OmError> {
@@ -2162,6 +2181,10 @@ impl ReceiptBody {
                             p8(s, 0x08);
                             p8(s, 0x01 + u8::from(nudge));
                         }
+                        PlanAction::Trigger { permille } => {
+                            p8(s, 0x09);
+                            p16(s, permille);
+                        }
                     }
                     p64(s, o.cost.expected_tokens);
                     p64(s, o.cost.expected_micros);
@@ -3118,7 +3141,8 @@ impl ScheduleField {
             DecisionPoint::Speculation
             | DecisionPoint::ContextReset
             | DecisionPoint::RecallCount
-            | DecisionPoint::Nudge => None,
+            | DecisionPoint::Nudge
+            | DecisionPoint::ResetTrigger => None,
         }
     }
 
@@ -3238,9 +3262,10 @@ pub fn acting_lossless(
             PlanAction::Admit { .. } => ScheduleField::Admission,
             PlanAction::StepBudget { .. } => ScheduleField::StepBudget,
             PlanAction::Pages { .. } | PlanAction::Evict { .. } => ScheduleField::PageResidency,
-            PlanAction::Reset { .. } | PlanAction::Recall { .. } | PlanAction::Nudge { .. } => {
-                return Err(ActingRefusal::Loop { option })
-            }
+            PlanAction::Reset { .. }
+            | PlanAction::Recall { .. }
+            | PlanAction::Nudge { .. }
+            | PlanAction::Trigger { .. } => return Err(ActingRefusal::Loop { option }),
         };
         if option == default {
             continue;
@@ -3581,6 +3606,10 @@ impl<'a> Reader<'a> {
                 },
                 0x08 if version != RECEIPT_VERSION_V1 => PlanAction::Nudge {
                     nudge: self.flag("nudge")?,
+                },
+                // Packet GOV-ACT.
+                0x09 if version != RECEIPT_VERSION_V1 => PlanAction::Trigger {
+                    permille: self.u16("trigger permille")?,
                 },
                 tag => return Err(self.unknown_tag("action", at, tag)),
             };
@@ -4663,6 +4692,24 @@ mod tests {
                 Ok(()),
                 "{f:?}"
             );
+        }
+    }
+
+    #[test]
+    fn no_action_of_the_agent_loop_is_the_engine_s_to_act_on() {
+        for action in [
+            PlanAction::Reset { reset: true },
+            PlanAction::Recall { count: 1 },
+            PlanAction::Nudge { nudge: true },
+            PlanAction::Trigger { permille: 400 },
+        ] {
+            for backend in [Backend::Reference, Backend::Mlx] {
+                assert_eq!(
+                    acting_lossless(backend, &[action], 0),
+                    Err(ActingRefusal::Loop { option: 0 }),
+                    "{action:?}"
+                );
+            }
         }
     }
 

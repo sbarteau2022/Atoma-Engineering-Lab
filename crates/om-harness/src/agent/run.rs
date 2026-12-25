@@ -272,8 +272,9 @@ use super::code::{self, CodePort, CodeRefusal};
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
-    BusPort, Dispatched, LibraryError, LibraryPort, LoopOption, LoopPorts, MemoryPort, ModelPort,
-    RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    trigger_options, BusPort, Dispatched, LibraryError, LibraryPort, LoopOption, LoopPorts,
+    MemoryPort, ModelPort, RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort,
+    VerifyAnswer,
 };
 use super::shown;
 use super::sitrep::{self, SitrepFacts};
@@ -531,6 +532,8 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// until a turn after it has completed, so a report is never followed
     /// by a report with no work between.
     restated_turn: Option<u32>,
+    /// Packet GOV-ACT: the reset trigger the governor chose, in thousandths.
+    trigger: Option<u16>,
     /// Packet CTX-2: present only when the plan names a workspace.
     workspace: Option<&'a mut dyn WorkspacePort>,
     /// Packet LIB-PORT: present only when the plan names a library, with
@@ -1087,6 +1090,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         readback: None,
         readback_failed: false,
         restated_turn: None,
+        trigger: None,
         workspace,
         code,
         library,
@@ -1311,6 +1315,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if self.completed >= budget.max_turns {
             return Ok(After::Stop(LoopOutcome::TurnLimit));
         }
+        if plan.parts().policy.acting.is_some() && self.trigger.is_none() {
+            // Packet GOV-ACT: the governor's choice, once, before the first
+            // request, and it is what the rest of the run resets at.
+            let options = trigger_options(plan, self.window);
+            let default = options.first().map_or(0, |o| o.value);
+            self.trigger = self.govern(LoopPoint::Trigger, default, &options)?;
+        }
         if let Some(outcome) = self.pause()? {
             return Ok(After::Stop(outcome));
         }
@@ -1340,7 +1351,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 _ => false,
             };
             if let Some(policy) = &plan.parts().policy.reset {
-                if self.reset_allowed() {
+                if self.reset_allowed() && plan.parts().policy.acting.is_none() {
                     // Packet GOV, decision point "reset or continue": the
                     // next request as it stands, or a reset's report at its
                     // token budget beside the same output allowance.
@@ -1363,9 +1374,11 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     )?;
                 }
             }
+            let chosen = self.trigger;
             let reset = match &plan.parts().policy.reset {
                 Some(policy)
-                    if needed > window * u64::from(policy.trigger_permille) / 1000
+                    if needed
+                        > window * u64::from(chosen.unwrap_or(policy.trigger_permille)) / 1000
                         && self.reset_allowed() =>
                 {
                     match self.reset(policy)? {
@@ -1532,17 +1545,18 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     }
 
     /// Packet GOV: shows a loop point to the regulator of a governed plan
-    /// and records its shadow verdict. The default runs whatever the verdict
-    /// says; nothing of it joins a request. Not governed: nothing.
+    /// and records its verdict, which it returns. Only an acting plan's
+    /// trigger runs it; at the other points the default runs whatever it
+    /// says. Nothing of it joins a request. Not governed: nothing.
     fn govern(
         &mut self,
         point: LoopPoint,
         default: u16,
         options: &[LoopOption],
-    ) -> Result<(), OmError> {
+    ) -> Result<Option<u16>, OmError> {
         let turn = self.turn_number();
         let Some(port) = self.regulator.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         if !options.iter().any(|o| o.value == default) {
             return Err(refuse(
@@ -1568,7 +1582,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             proposed: verdict.proposed,
             receipt: verdict.receipt,
         });
-        Ok(())
+        Ok(Some(verdict.proposed))
     }
 
     /// True when a reset may be made now (packet CTX-1b): no readback is
@@ -3508,7 +3522,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     let bytes = answer.encode()?;
                     Ok((answer, bytes))
                 });
-                if let Ok((MemoryAnswer::Recalled { hits, .. }, _)) = &checked {
+                if let (Ok((MemoryAnswer::Recalled { hits, .. }, _)), false) =
+                    (&checked, self.plan.parts().policy.acting.is_some())
+                {
                     // Packet GOV, decision point "recall count": keep the
                     // first k hits, for each k up to all of them (at most
                     // 16 options: the last is all), at the harness's bytes

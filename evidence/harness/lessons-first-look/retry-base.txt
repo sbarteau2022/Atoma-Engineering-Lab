@@ -1,0 +1,12 @@
+task=dag-chunk-page-edges runs=5 passed=5
+task=freeze-claims-table runs=5 passed=0
+task=freeze-wiring-fixed-point runs=5 passed=0
+task=harness-wall-cut-clock runs=5 passed=2
+task=intel-attention-facts runs=5 passed=5
+task=regulator-negative-terms runs=5 passed=3
+task=regulator-out-of-plan-sizes runs=5 passed=4
+task=regulator-surprise-out-of-range runs=5 passed=5
+task=sched-admit-after-preempt runs=5 passed=0
+task=torus-hold-q32-range runs=5 passed=1
+runs=50 passed=25 tokens=41738784 tokens_in_runs_that_did_not_pass=22019052 share=0.528
+another_run_passes_given_one_failed=20/100=0.200

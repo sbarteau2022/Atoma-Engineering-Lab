@@ -1,0 +1,265 @@
+lessons-r22: failure as training. An agent that reads its own telemetry and
+the situation report of its earlier attempt, says why it failed, changes its
+approach, and leaves behind what it learned. R22 card for packet LESSON-1.
+
+Date: 2026-12-24. Branch: claude/project-thread-7psh64, at 587d45c3.
+Author: the thread "Show the regulator learns from history". Under R15 the
+author does not certify this. Nothing is built and no model was run.
+
+Asked by the owner, 2026-12-24 11:27Z, in his words: "Run r22 research and
+design phase on it, don't just research ai in general, research something
+like " failure as training, allowing ai to fail forward, giving the ai access
+to its own telemetry logs and previous attempt SITREPS as a learning and
+forward iteration ( reflect and adapt protocol) for creating more intuitive
+and dynamic engineers"". It continues his words of the same day that
+8.4.68 quotes, and of 03:50Z: recall should "hold all evidence in 'a state of
+superposition'".
+
+Labels: READ = read in this repository at 587d45c3. CITED = passages read at
+the source on 2026-12-24; (abstract) where only the abstract was read.
+INFERRED = reasoning from those. MEASURED = counted for this card, over
+recordings. The papers, one entry each, are FRONTIER.md C-HAR.3.
+
+
+0. THE ANSWER
+
+  1. The idea is sound and the field has reached it, in parts. What pays is
+     evidence the harness holds, plus a remedy with its condition, checked.
+     What does not pay is asking a model to explain itself and storing it.
+  2. Our harness writes excellent telemetry and lets no later run read it.
+     Worse, the one path from runs to memory throws away every run that
+     failed (READ, crates/om-harness-model/src/enrol.rs: such a run "gives
+     nothing: its exploration is not knowledge"). In our last live set that
+     is 25 of 50 runs and 53% of the tokens (MEASURED). Failing forward is
+     closed at the door today. That is the first thing to change.
+  3. The gain is between runs, not inside one. In the 96 recorded c3
+     sessions every failed check was later passed, and the agent repeated a
+     failed command once in 32 (MEASURED). The model recovers well while it
+     still remembers. The next run starts blind and meets the same thing.
+
+
+1. WHAT THE HARNESS ALREADY HAS (READ)
+
+  need                        built                        who can read it
+  what happened, provably     receipt chain, store         replay, people
+  the situation report        SitrepFacts, render          the same run, only
+                              (agent/sitrep.rs)            after a reset
+  a check that the report     restate / readback           the same run, only
+  was understood                                           after a reset
+  telemetry                   om-telemetry (SQLite         people and tests;
+                              projection), hook latencies  no tool offers it
+                                                           to a model
+  the why, in the model's     cause / changes on an        the same run, only
+  words                       attempt (--stall-limit)      with that option
+  why a limit was met         bound report, R23            PR 213, open
+  do not do the same again    same-approach refusal        inside one run
+  failure atoms               om-loop mind enrol           nobody; and only
+                                                           from accepted runs
+  carrying a lesson           kit skill, trial, review     any run with --kit
+  weighing evidence           Supports / Contradicts       om-mind; unused by
+                              links                        lessons
+
+  So the parts exist and three joins are missing: from a failed run to the
+  next run at the same task; from telemetry to the agent; and from an atom to
+  a lesson. No new orchestrator is needed for any of them.
+
+
+2. WHAT OUR OWN RECORDS SAY (MEASURED, exploratory;
+   evidence/harness/lessons-first-look/struggle.txt, retry-base.txt)
+
+  c3, 96 sessions, one model (Beam-1.0), work that ended well:
+    sessions with a failed check                24 (20 split, 4 dedupe)
+    sessions with two or more                    6
+    failed checks                               32, all passed later
+    the same command failing again               1
+    a diagnostic already seen in the session     1
+    calls after the first failed check         333 of 3,599 (9.3%)
+  The last line is the bound (R14): on work like c3, preventing every failure
+  could not save more than 9.3% of the calls, and most of those calls are
+  work that had to be done anyway. A lesson there must be judged on quality
+  (6 of 13 sessions silenced the linter), not on speed.
+
+  PR-COORD-1 run 5, 50 runs of 10 repair tasks, one model (Nemotron 120B):
+    runs that did not pass                      25, with 53% of the tokens
+    another run of the task passes, given that
+    one failed (all pairs, arms pooled)         20 of 100
+    closes                                      25 finished; 25 cut by a
+                                                limit (14 idle, 10 time, 1
+                                                turns)
+  25 passed and 25 were cut by a limit. The committed files give the two
+  counts and not the pairing, so "every failure was a limit" is INFERRED. If
+  so, the why of these failures is where the budget went, which is exactly
+  what telemetry shows and a transcript hides. Trying again with nothing told
+  works one time in five; that is the baseline to beat.
+
+
+3. THE FRONTIER (CITED; numbers are the papers', not re-measured)
+
+3.1 Nearest neighbours.
+  S-Code (2612.07455). When a check that failed passes after an edit, the
+  pair mints a candidate experience: a lesson, the condition it applies
+  under, bounded evidence, a status. +10.6 and +12.0 points over no memory,
+  22-23% fewer model calls per solved task, one model. Its ablation says which
+  part does the work. Take the procedure out and the check is completed as
+  rarely as with a summary (14 of 48 against 34). Take the condition out
+  and the lesson is applied to 23 of 30 cases it does not fit.
+  PROBE (2605.08717). Telemetry of a failed run to structured evidence, to a
+  diagnosis, to guidance that passes a gate only when grounded and
+  actionable. 257 unresolved cases: the right diagnosis in 65%, recovery in
+  22%, against 6 cases when only the outcome is given. Knowing the cause is
+  not yet repairing it.
+  XRepoSkill (2609.36807). Compares a failed and a successful run of the same
+  agent on the same issue where they part; keeps rules that recur in several
+  repositories, gives at most three, possibly none. +10.3 points.
+
+3.2 The agent reading its own telemetry.
+  A small, fresh snapshot verified by the host, shown before an action, took
+  completion from 69% to 96% against a control of the same shape with neutral
+  content (2611.05391). The host kept the authority. It covered tool health;
+  spend and memory state were not tested.
+  The agent's own account is no substitute. Over 5,851 sessions a report
+  refers to one action in eleven, and leans to the plan where the work left it
+  (2609.12205).
+
+3.3 The report of an earlier attempt.
+  With any record of the predecessor, a successor needs 20-59% fewer steps
+  and 42-63% fewer prompt tokens than with the files alone. Success moves
+  less: +1 to +15 points, for notes significant with one model of three
+  (2606.02875).
+  A structured summary beats the full trace for the next attempt, and four
+  earlier attempts beat one (2604.16529).
+  Harness facts written by code outlive summaries written by a model
+  (LIT-C-HAR-34: 79% of recurring details against 16%).
+
+3.4 Against the idea. These set the tests.
+  - A self-written lesson was no better than the transcript on 181 real
+    failures (-1.7 points, interval -8.7 to +4.9), and neither memory was
+    significantly above plain retry (2610.41433).
+  - Asked why they failed with only pass or fail to go on, 0 of 121
+    reflections named the right object; extracting the failing step by
+    program made it 86% (2605.29463). It solved 3 of 16 stuck cases against
+    2 with no memory: a true why is not an ability.
+  - Experience from failures repairs the seen task and seldom helps a new
+    one; from verified successes it transfers better (2610.22984).
+  - 55% of the self-written rules a gate rejected had repaired their own
+    failure and broken something that worked (2609.24130).
+  - Small models repeat the call they just watched fail; naming it in
+    other words removes most of that (2608.23651, abstract). Below 7B, blind
+    retry beats self-repair (2607.26117, abstract).
+  - Lessons carry chance: allowing "no change" lowers it (2610.33029,
+    abstract).
+  - A skill that lifts a strong model by 31 points lowers a 4B one by 9
+    (2610.33024, abstract). Memory helped models of middling strength and
+    cost the strongest (2610.27377: Opus 4.8 from 47.5% to 39.4%).
+
+3.5 Where the last wins came from (INFERRED from 3.1 to 3.4).
+  In this order: evidence taken by the harness and not by the model; a remedy
+  tied to a condition; a check that the remedy worked; telling little, only
+  where the agent is struggling (gated beats always, and shown once beats
+  kept: 27.6% against 25.3% and 24.9%, 2610.27377; the gated detail itself added
+  only 0.7 over the short document alone).
+
+3.6 "Failure as training" taken literally.
+  ROFT (2609.35741) fine-tunes a 4B model only on its own look-backs at its
+  attempts: 49.2% on SWE-bench Verified after 20 updates, against 48.0% for
+  reinforcement learning after 40. It learned tasks it had failed 64 times of
+  64. It changes weights, so it is closed to us until the owner opens that
+  class (Q12). The records this packet writes are the data it would need.
+
+
+4. THE DESIGN: REFLECT AND ADAPT
+   (the packet's own text is ONE_MIND.md 8.4.68)
+
+  Five moves. The harness makes 1, 2 and 5. The model makes 3 and 4.
+
+  1. OBSERVE. A telemetry view, computed from the chain, at most 2 KiB, no
+     model text in it: the limits and how much of each is spent; where the
+     calls, tokens and time went (reading, editing, checks); each failing
+     check by the tool's own name, first and last seen; whether the gate's
+     findings moved; repeats, counted and described, never replayed.
+  2. STOP, only on evidence. At a new attempt after a failed one; when a gate
+     fails; when a kind of failure returns; when three quarters of a limit
+     are gone and nothing has passed. Otherwise nothing is shown.
+  3. REFLECT. The model states a why, and each why cites evidence from the
+     view or the report by digest. An uncited why is refused. "Unknown" and
+     "chance" are allowed answers. Up to three whys may stand side by side,
+     each with what speaks for and against it and the cheapest check that
+     would separate them. This is the owner's superposition in a form a
+     program can hold: nothing is settled by wording, a check settles it.
+  4. ADAPT. The model says what it will do differently, and which why that
+     tests. An approach the earlier attempt already failed with is refused,
+     across runs as it is inside one today. The new attempt starts clean,
+     with the report and not the transcript.
+  5. PROVE AND CARRY. If the check that failed now passes, failure and success
+     become one pair and the why it tested is supported. If not, that why is
+     contradicted, and the third attempt is told so. A pair that recurs in a
+     second task may become a lesson, with its condition; a lesson goes
+     through the kit trial, which must hold near-miss tasks, and is counted
+     per model.
+
+  What this changes in 8.4.68 as first written:
+    - a failed run is enrolled, as an OPEN failure: details, no claim;
+    - a lesson has a condition (applies when) and the acceptable answers,
+      since those two carried the published gain;
+    - its source is a failure paired with the work that answered it;
+    - standing is per model, and a count is never called correctness.
+
+  Not taken, with the reason: a second model as supervisor (PILOT, 2608.26530,
+  +12 to +15 points over its iterations). It is the coordinator we have
+  (8.4.29), which acted twice in 40 runs; step 2's triggers are what it
+  lacked, and it can use them later. Raw logs to the agent: they hide the
+  point and cost the context. Reflection at every step: section 2 shows
+  nothing to gain from it.
+
+
+5. HYPOTHESES, BOUNDS, KILL LINES
+   (drafts PR-LESSON-1 and PR-LESSON-2, ONE_MIND.md section 6)
+
+  H1 (PR-LESSON-2, the same task again). After a failed attempt, the next one
+     passes more often with the harness's report than with nothing told, and
+     more often still when the agent has stated a why and a change.
+     Baseline 20%. My forecast: report +5 to +12 points. The why on top of
+     it: -3 to +8, more likely than not too small to show.
+  H2 (PR-LESSON-1, different tasks). A lesson lowers how often the same kind
+     of failure comes back, more than the details alone.
+     My forecast: lesson beats nothing, 70%; lesson beats details, 45%.
+  The low numbers are the honest reading of 3.4. If H1's second half fails, we
+  keep the report and drop the essay. If H2's second half fails, we keep the
+  details. Either way the failed run is no longer thrown away.
+
+
+6. THE NEXT TWO TO FIVE STEPS THE FIELD POINTS AT (forecast, mine)
+
+  1. Failed runs become first-class memory: open until a later pass closes
+     them (75%). S-Code pairs inside a session; across runs is the next step,
+     and our chains already prove both ends.
+  2. The size and form of a lesson is fitted to the model that reads it (65%).
+     2610.33024 and 2611.26361 both show one store is wrong for two models.
+  3. Causes found by replay and not by opinion (55%): go back to a step,
+     change one thing, run on. Judges' labels point at symptoms (2610.17633,
+     abstract: for 66% of labelled steps success had not dropped). Packet
+     FORK is this for the scheduler; the harness's chain could carry it.
+  4. Several whys held with their evidence and the cheapest check chosen by
+     what it would tell (45%). The regulator's information value is that rule.
+  5. Verified look-backs as training data (40% that it beats keeping them as
+     text on our models; needs the owner's word on Q12).
+
+
+7. LIMITS OF THIS CARD
+  - Preprints, most with one or two models; none reproduced here. Several key
+    contrary papers were read as abstracts only, marked so.
+  - c3 is one model on tasks picked to end well. It understates struggle.
+  - The 20% comes from 10 tasks; six of them came out the same in all five arms.
+  - Not found in what was read: a test of a harness-proven report against the
+    same report plus a cited why, on repair tasks. PR-LESSON-2 is that test.
+
+
+8. CORRECTION, 2026-12-24 12:17Z (owner's ruling, after this card)
+
+  The worker gets no telemetry and does not know its budget. In section 4,
+  the telemetry view and the "three quarters of a limit" trigger belong to
+  the coordinator. The worker gets the failing checks, the repeats and the
+  approach that failed, placed in its situation report, with no spend and no
+  limit in them. H1's "report" means that cleared report. The rule, where the
+  harness breaks it today, and the sources: ONE_MIND.md 8.4.68, FRONTIER.md
+  C-HAR.4, draft PR-SHADOW-1.
