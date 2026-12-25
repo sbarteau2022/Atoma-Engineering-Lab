@@ -849,3 +849,95 @@ fn a_kit_is_refused_beside_an_unjailed_shell() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("runs only in the jail"));
     assert!(!out.join("kit").exists());
 }
+
+/// Packet PACK-1: a pack lands in the kit as a tool does (propose, a worthy
+/// trial, an accept that cites it, apply), and a run given `--pack` loads it
+/// whole with one call and is offered only the kit tools the pack names.
+#[test]
+fn a_pack_lands_like_a_tool_and_one_call_loads_it_whole() {
+    let dir = TempDir::new("kit-pack");
+    let k = dir.path().join("kit");
+    ok(&kit(&["init", k.to_str().unwrap()]));
+
+    // Run 1 writes the tool `greet` and the pack `greeting` that holds it.
+    let pack = "mkdir -p ../kit-draft/packs/greeting && printf '%s\\n' --- 'name: greeting' \
+                'description: Greeting people.' 'tools: greet' 'calc: greet' --- \
+                'Greet each person once.' > ../kit-draft/packs/greeting/PACK.md";
+    let peer = Peer::start(&[
+        &write_tool(),
+        &call("c3", "shell", serde_json::json!({ "script": pack })),
+        "finish-call",
+    ]);
+    let run1 = dir.path().join("run1");
+    ok(&run_with_kit(&peer, &run1, &dir, &k));
+    let proposed = ok_stdout(&kit(&[
+        "propose",
+        k.to_str().unwrap(),
+        run1.to_str().unwrap(),
+        "--author",
+        "agent-a",
+    ]));
+    let p = line_value(&proposed, "proposal: ");
+    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy", 1);
+    let name = receipt.file_name().unwrap().to_str().unwrap().to_string();
+    std::fs::write(dir.path().join("evidence.txt"), "ran greet\n").unwrap();
+    let f = review_citing(dir.path(), "accept.txt", &p, &name);
+    ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
+    ok(&kit(&["apply", k.to_str().unwrap(), &p]));
+    assert!(k.join("live/packs/greeting/PACK.md").is_file());
+
+    // `--pack` needs the kit, and a pack the kit holds.
+    let refused_out = dir.path().join("run-no-kit");
+    let o = record(
+        &peer,
+        &refused_out,
+        &task_file(&dir),
+        &["--context-window", "8192", "--pack", "greeting"],
+    );
+    assert!(shown(&o).contains("--pack needs --kit"), "{}", shown(&o));
+
+    // Run 2 loads the pack, then calls its tool.
+    let peer = Peer::start(&[
+        &call("l1", "load_pack", serde_json::json!({"name": "greeting"})),
+        &call("c1", "greet", serde_json::json!({"who": "world"})),
+        "finish-call",
+    ]);
+    let run2 = dir.path().join("run2");
+    let stdout = ok_stdout(&record(
+        &peer,
+        &run2,
+        &task_file(&dir),
+        &[
+            "--context-window",
+            "8192",
+            "--tokens-unlimited",
+            "--kit",
+            k.to_str().unwrap(),
+            "--pack",
+            "greeting",
+        ],
+    ));
+    assert!(
+        stdout.contains("kit_packs: 1 chosen=greeting rendered=kit-packs"),
+        "{stdout}"
+    );
+    let rendered = "pack greeting: Greeting people.\n\nGreet each person once.\n\nTools of this pack: greet.\nCalculate with greet: do no arithmetic in your head.\n";
+    assert_eq!(
+        std::fs::read_to_string(run2.join("kit-packs/greeting.md")).unwrap(),
+        rendered
+    );
+    let second = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
+    assert!(
+        second.contains("pack greeting: Greeting people."),
+        "{second}"
+    );
+    assert!(second.contains("Calculate with greet"), "{second}");
+    assert_eq!(
+        std::fs::read_to_string(run2.join("work/greeted")).unwrap(),
+        "hello world\n"
+    );
+    let plan = plan_of(&run2);
+    assert!(plan.tool(b"load_pack").is_some() && plan.tool(b"greet").is_some());
+    let text = String::from_utf8_lossy(&plan.parts().system).into_owned();
+    assert!(text.contains("\n- greeting: Greeting people."), "{text}");
+}

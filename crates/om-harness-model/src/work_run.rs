@@ -676,6 +676,14 @@ impl Call<'_> {
             let link = part.dir.join("kit");
             std::os::unix::fs::symlink(self.on.out.join("kit"), &link)
                 .map_err(|e| Fault::Io(format!("cannot make the link {}: {e}", link.display())))?;
+            // Packet PACK-1: and the packs rendered beside it, for `load_pack`.
+            let packs = self.on.out.join(crate::kit_pack::RUN_PACKS);
+            if packs.is_dir() {
+                let link = part.dir.join(crate::kit_pack::RUN_PACKS);
+                std::os::unix::fs::symlink(&packs, &link).map_err(|e| {
+                    Fault::Io(format!("cannot make the link {}: {e}", link.display()))
+                })?;
+            }
         }
         start.copy(&self.work, &part.work()).map_err(underneath)?;
         Ok(part)
@@ -1059,6 +1067,10 @@ impl Call<'_> {
         read.extend(self.on.read.iter().cloned());
         if self.on.kit {
             read.push(self.on.out.join("kit"));
+            let packs = self.on.out.join(crate::kit_pack::RUN_PACKS);
+            if packs.is_dir() {
+                read.push(packs);
+            }
         }
         let mut env = self.on.env.clone();
         env.push((b"WORK".to_vec(), work.as_os_str().as_bytes().to_vec()));

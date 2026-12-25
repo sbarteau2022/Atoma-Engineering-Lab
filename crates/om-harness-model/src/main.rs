@@ -1318,6 +1318,7 @@ fn parse_args() -> Result<Args, String> {
     let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
     let mut kit: Option<PathBuf> = None;
+    let mut packs: Vec<String> = Vec::new();
     let mut work_plans = false;
     let mut work_seconds: Option<u64> = None;
     let mut rerun_checks = false;
@@ -1510,6 +1511,7 @@ fn parse_args() -> Result<Args, String> {
                 )?)
             }
             "--kit" => kit = Some(PathBuf::from(value("--kit")?)),
+            "--pack" => packs.push(value("--pack")?),
             "--work-plans" => work_plans = true,
             "--work-seconds" => {
                 let n = num("--work-seconds", value("--work-seconds")?)?;
@@ -1687,6 +1689,26 @@ fn parse_args() -> Result<Args, String> {
     }
     // Sorted by name: the plan names its later tools in ascending order.
     later.sort();
+    // Packet PACK-1: the kit is read before the MCP tools are settled, so
+    // the MCP tools of the chosen packs join the `--mcp-tool`s.
+    let kit = match kit {
+        None if !packs.is_empty() => return Err("--pack needs --kit".to_string()),
+        None => None,
+        Some(path) => Some(om_harness_model::kit::RunKit::open(&path, &packs)?),
+    };
+    if let Some(k) = &kit {
+        let from_packs = k.pack_mcp();
+        if !from_packs.is_empty() && mcp_server.is_none() && mcp_url.is_none() {
+            return Err(format!(
+                "--pack names MCP tools {from_packs:?}; give the server with --mcp-server or --mcp-url"
+            ));
+        }
+        for n in from_packs {
+            if !mcp_tools.contains(&n) {
+                mcp_tools.push(n);
+            }
+        }
+    }
     let asked = !mcp_tools.is_empty() || turns_tool.is_some() || !later.is_empty();
     let mcp = match (mcp_server, mcp_sha256) {
         (None, None) if mcp_url.is_some() => {
@@ -2045,10 +2067,6 @@ fn parse_args() -> Result<Args, String> {
         unsupervised_shell,
         pre_pipefail_shell,
     })?;
-    let kit = match kit {
-        None => None,
-        Some(path) => Some(om_harness_model::kit::RunKit::open(&path)?),
-    };
     Ok(Args {
         kit,
         work_plans,
@@ -3885,7 +3903,12 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             let (mut read, mut write) = (args.shell_read.clone(), args.shell_write.clone());
             if let Some((kit, draft)) = &kit_dirs {
                 // The report of a kit tool's call names files of its record.
-                read.extend([kit.clone(), out.join("plan")]);
+                read.extend([
+                    kit.clone(),
+                    out.join("plan"),
+                    fs::canonicalize(out.join(om_harness_model::kit_pack::RUN_PACKS))
+                        .map_err(|e| format!("cannot resolve the kit's packs: {e}"))?,
+                ]);
                 write.push(draft.clone());
             }
             let jail = commands_jail(read, write, Some(shell_tmp), args.shell_jail)?;
