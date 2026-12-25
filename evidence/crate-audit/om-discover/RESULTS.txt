@@ -1,0 +1,16 @@
+om-discover: what the predictions of PREREG.txt came to. Measured 2026-12-25 on 76535810.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Program: probe/ in this folder.
+
+A1  HOLDS. a1-edits.txt: 61 single edits of the 8-bit checkpoint's text_config. 27 change the description and still come
+    out as R-030, the proven row; 11 are refused; 23 change nothing the description says. Of the 27, those that change a
+    shape are refused later by the engine (read in its source, not run). The norm epsilon and the rotary base are not:
+    nothing after discovery compares them with anything.
+A2  HOLDS. a2-opens.txt: config.json opened 3 times, the weight file 4 times, in one attach. a2-swap.txt: config.json
+    replaced between two readings gives a description with one norm epsilon and a weights descriptor with another.
+A3  HOLDS. a3-a4-times.txt: 779 to 1,116 ms before, 371 to 381 ms after, the same digest.
+A4  HOLDS. The same file: 831 to 1,081 ms in one piece, 209 to 236 ms by parts on 4 threads, about 3.8 times.
+A5  WRONG, on both counts. a5-described.txt: 36 of 60 are described, not fewer than half. And two of the 36 are
+    described wrongly: GLM-5.2 and glm-5.3-exlr8 use latent attention with a sparse index (q_lora_rank 2048,
+    kv_lora_rank 512, index_topk 2048) and come out as 78 layers of plain full attention with 64 key/value heads.
+    The four sizes the check compared are right for all 36; the fault showed in the keys the reader never looks at.
+    The reader refuses a value it does not know, and says nothing about a key it does not know.

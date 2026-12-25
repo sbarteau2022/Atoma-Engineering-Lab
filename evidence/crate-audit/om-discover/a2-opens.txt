@@ -1,0 +1,3 @@
+      3 q8/config.json"
+      4 q8/model.safetensors"
+      1 q8/model.safetensors.index.json"

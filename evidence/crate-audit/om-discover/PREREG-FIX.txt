@@ -1,0 +1,48 @@
+om-discover: the fixes, what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built. Provenance: written in this repository (ONE_MIND 3.3.2).
+Baseline at 76535810: cargo-mutants 27.1.0 finds 588 changes, 433 caught, 2 time out, 81 do not build, 72 pass unnoticed
+(mutants-before.txt; 31 in vocabulary.rs, 18 in describe.rs).
+
+DIS-1 (high)  A proven row covers the weights and not the configuration they are run with (A1).
+       Fix: each PROVEN row also pins the manifest fingerprint (config bytes, file names, sizes) and the vocabulary digest
+       the row's machine recorded (evidence/m1/v1-audit/intel-8bit.txt and intel-4bit.txt, 2026-12-15). Another value is
+       refused, naming the row and both values.
+       Must show: all 27 edits refused at attach and in `om-server intel`; the unedited checkpoint accepted.
+       Dropped if the recorded fingerprints are not those of the public checkpoint. (8-bit: they are, 553dba35.)
+
+DIS-2 (high)  A key the reader does not know is ignored, so a model can be described as something it is not (A5).
+       Fix: every key of the language configuration is either read, or listed as one that does not change the computation,
+       or listed with the only value it may have. Any other key is refused by name.
+       Must show: the two GLM configurations refused; the other 34 described exactly as before; the five configurations
+       in testdata too. Dropped if more than 3 of those 34 can only be kept by listing a key that does change the
+       computation.
+
+DIS-3 (medium)  One attach reads the same files up to four times (A2).
+       Fix: one reading gives the description, the weights descriptor and the towers. The files are looked at again (size,
+       time, inode) after the engine has opened them; a change is refused.
+       Must show: config.json and the index opened once, each weight file's header read once besides the digest's pass;
+       a file swapped after the reading refused.
+
+DIS-4 (medium)  No limit on what is read. A config.json that never ends takes all memory; a 40 MB header takes 770 MB.
+       Fix: only regular files; a stated largest size for every text file; the header parsed into its own type.
+       Must show: a pipe, a device and an oversized file refused at once; the 40 MB header under 200 MB.
+
+DIS-5 (medium)  Of two equal keys the last wins, silently, in every JSON file but the top level of the weight header.
+       Fix: refused everywhere, naming the key. Must show: a repeated key in each of the files refused.
+
+DIS-6 (medium)  Two readers of the quantization block, two sources of the norm epsilon, and the files described and
+       hashed are those in the folder while those loaded are the ones the index names.
+       Fix: one reader, one source; a weight file the index does not name, or a named one that is missing, is refused.
+       Must show: a table of inputs on which the two readers differ today, and one answer afterwards. `text_config: null`
+       counts as absent, as null does elsewhere.
+
+DIS-7 (low)  The original Hugging Face naming `model.language_model.` is refused. Fix: accepted if the engine loads such a
+       checkpoint without a change of its own; else the refusal says so by name.
+
+DIS-8 (low)  Vocabulary reading takes a second (A3). Must show: at most 500 ms, the same digest and the same refusals.
+
+DIS-9 (waits)  Weights hashed by parts (A4). Saves 0.6 s on the checkpoints we serve, and would add a second name for the
+       weights to every identity. Taken up when a checkpoint of 5 GB or more gets a row.
+
+DIS-10 (low)  Tests for the 72 changes nobody notices; what stays open is listed with its reason. The default rotary base of
+       10,000 gets its source or is refused. GPT-2 is a causal language model; the refusal says it is not.

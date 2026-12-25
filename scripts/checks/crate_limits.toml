@@ -94,8 +94,10 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 
 # Packet SYS, 2026-12-24: first entry at 3 dependents. om-harness-model only as a dev-dependency: the system
 # gate verifies the killed and the closed server runs by replay (`verify_unclosed`, `verify_run`).
+# Crate audit 4 (om-intel), 2026-12-25: 16700 -> 17200. memory.rs reads a run's own peak and working memory, which only
+# the crate that holds the engine and the run can see. PR 248 merged without this line while CI was refused.
 [om-drive]
-src_lines = 16700
+src_lines = 17200
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -120,8 +122,10 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # Packet GATE, 2026-12-25: 27050 -> 24600. The sign-in gate and the host and origin rule left for om-gate.
 # Packet EDGE, 2026-12-25: 24600 -> 24750 for request log v2: each frame names the sign-in decision that let its
 # request in, and `auth-verify --served` holds the two logs against each other.
+# Crate audit 4 (om-intel), 2026-12-25: 24750 -> 25250. The server compares the opened engine's pools with the plan and
+# reports working memory to the owner (mlx.rs, http.rs). PR 248 merged without this line while CI was refused.
 [om-server]
-src_lines = 24750
+src_lines = 25250
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
