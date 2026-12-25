@@ -65,8 +65,7 @@ impl RouteClass {
 
 impl Route for RouteClass {
     const EDGE: &'static str = "om-server";
-    /// In the order of the tags of version 1 logs. A class is added at the
-    /// end.
+    /// A class is added at the end.
     const ALL: &'static [RouteClass] = &[
         RouteClass::Health,
         RouteClass::Describe,

@@ -18,9 +18,7 @@ use om_drive::{DraftLane, DraftLength};
 use om_engine_sys::engine::{Math, StepProgram};
 use om_gate::origin::HostPolicy;
 use om_gate::verify::{verify_frames, verify_log, Verified};
-use om_gate::{
-    head_path, plain_name, CredentialDigest, Policy, Principal, Principals, Role, TokenAt,
-};
+use om_gate::{head_path, plain_name, CredentialDigest, Policy, Principals, Role, TokenAt};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
@@ -392,9 +390,7 @@ const USAGE: &str =
                   itself carries, and the last digest against --head or,
                   without it, FILE.head. Prints that policy, which is yours to
                   know again, or with --principals FILE holds it to the
-                  principals of that file; then the count and the head. A log
-                  from before 2026-12-25 names its policy by digest alone, and
-                  one under a token that admitted nobody needs --principals.
+                  principals of that file; then the count and the head.
                   After a crash there is no head:
                   --without-head checks the frames alone, says so, and cannot
                   see that the end is missing. FILE.head lies beside the log, so
@@ -509,15 +505,6 @@ impl AuthArgs {
                 let v = args.next().ok_or("--principals needs a file")?;
                 self.principals = Some(PathBuf::from(v));
             }
-            _ if flag_of(flag) == TOKEN_ENV => {
-                return Err(format!(
-                    "{TOKEN_ENV} is no longer taken: a token in a variable names nobody, and \
-                     every program this one was started from may hold it. Put its digest in a \
-                     file with om-server auth-issue FILE --role operator --name NAME \
-                     (--new-token OUT, or --token IN for a token that is in use), and give \
-                     --principals FILE --auth-log FILE. What followed the flag is not printed"
-                ))
-            }
             "--auth-log" => {
                 let v = args.next().ok_or("--auth-log needs a file")?;
                 self.log = Some(PathBuf::from(v));
@@ -593,9 +580,6 @@ impl AuthArgs {
         Ok(Some(Arc::new(gate)))
     }
 }
-
-/// The flag that named a variable with the one token, until packet GATE.
-const TOKEN_ENV: &str = "--auth-token-env";
 
 /// Who a policy knows, in a word or two.
 fn policy_words(policy: &Policy) -> String {
@@ -1183,22 +1167,23 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("relay-load") {
         args.next();
         let mut rest: Vec<String> = args.collect();
-        // Nothing listens, so a flag on who may ask would change nothing:
-        // refused, not taken and dropped. The retired one is refused here with
-        // no way on, since there is none to this command, and before anything
-        // is taken for the record: a name taken for one is printed later.
-        if rest.iter().any(|a| flag_of(a) == TOKEN_ENV) {
-            return Err(format!(
-                "relay-load listens on nothing, and {TOKEN_ENV} is no longer taken by any \
-                 command. What followed the flag is not printed"
-            ));
-        }
-        if rest.is_empty() {
-            return Err("relay-load needs the relay record's directory".into());
+        match rest.first() {
+            None => return Err("relay-load needs the relay record's directory".into()),
+            // Refused before it is taken for the record: that name is printed
+            // later, and a flag may have a secret glued to it.
+            Some(first) if first.starts_with('-') => {
+                return Err(format!(
+                    "relay-load needs the relay record's directory first, not {}",
+                    flag_of(first)
+                ))
+            }
+            Some(_) => {}
         }
         let record = rest.remove(0);
         let serve = parse_args(rest)?;
         match &serve {
+            // Nothing listens, so a flag on who may ask would change nothing:
+            // refused, not taken and dropped.
             Command::Serve { auth, .. } if *auth != AuthArgs::default() => {
                 return Err(
                     "relay-load listens on nothing, so --principals, --auth-log, \
@@ -1950,13 +1935,6 @@ fn parse_auth_verify(mut args: impl Iterator<Item = String>) -> Result<Command, 
                     .ok_or("auth-verify: --principals needs a file")?;
                 principals = Some(PathBuf::from(v));
             }
-            other if flag_of(other) == TOKEN_ENV => {
-                return Err(format!(
-                    "auth-verify: {TOKEN_ENV} is no longer taken: a log carries its own policy, \
-                     and --principals FILE holds it to a file's. What followed the flag is not \
-                     printed"
-                ))
-            }
             "--head" => {
                 let v = args
                     .next()
@@ -2115,8 +2093,7 @@ fn auth_verify(log: &Path, principals: Option<&Path>, head: Head) -> Result<Stri
     let given = principals.map(Principals::read).transpose();
     let given = given.map_err(|e| e.to_string())?;
     let read = || std::fs::read(log).map_err(|e| format!("cannot read the log: {e}"));
-    let held = principals.zip(given.as_ref());
-    let says = |found: &Verified| verified_words(log, found, held);
+    let says = |found: &Verified| verified_words(log, found, principals);
     let (head, from) = match head {
         Head::Given(h) => (h, "--head".to_string()),
         Head::Unchecked => {
@@ -2152,42 +2129,25 @@ fn auth_verify(log: &Path, principals: Option<&Path>, head: Head) -> Result<Stri
 /// and whether that was held to a file. The checks show that a log is whole
 /// and was decided by its own policy; that it was the policy meant is for the
 /// reader of these lines to know.
-///
-/// A log of version 1 knew one token and nobody's name. Held to a file, the
-/// token is one of its principals' and the line says whose.
-fn verified_words(log: &Path, found: &Verified, held: Option<(&Path, &Principals)>) -> String {
-    let mut out = format!("auth log {} (version {})\n", log.display(), found.version);
-    let mut held_to = "held to no file".to_string();
-    match &found.policy {
-        None => out += "policy: none is named (version 1, no decision)\n",
-        Some((digest, policy)) => {
-            let named = found.version > 1;
-            let one = policy.principals().next().filter(|_| !named);
-            let words = one.map_or_else(|| policy_words(policy), |_| "one token".into());
-            out += &format!("edge: {}\npolicy: {words} {digest}\n", policy.edge());
-            for (who, classes) in policy.table() {
-                let who = match who {
-                    None => "everyone".into(),
-                    Some(_) if !named => "the one token".into(),
-                    Some(p) => format!("{} {}", p.role().word(), p.name()),
-                };
-                out += &format!("  {who}: {}\n", classes.join(", "));
-            }
-            if let Some((file, given)) = held {
-                let holds = |p: &&Principal| one.is_some_and(|o| o.credential() == p.credential());
-                let whose = match given.iter().find(holds) {
-                    Some(p) => format!(
-                        "the one token is that of {} {} in",
-                        p.role().word(),
-                        p.name()
-                    ),
-                    None => "those of".into(),
-                };
-                held_to = format!("{whose} {}", file.display());
-            }
-        }
+fn verified_words(log: &Path, found: &Verified, held: Option<&Path>) -> String {
+    let (digest, policy) = &found.policy;
+    let mut out = format!(
+        "auth log {}\nedge: {}\npolicy: {} {digest}\n",
+        log.display(),
+        policy.edge(),
+        policy_words(policy)
+    );
+    for (who, classes) in policy.table() {
+        let who = who.map_or("everyone".into(), |p| {
+            format!("{} {}", p.role().word(), p.name())
+        });
+        out += &format!("  {who}: {}\n", classes.join(", "));
     }
-    out += &format!("principals: {held_to}\ndecisions: {}\n", found.frames);
+    out += &match held {
+        Some(file) => format!("principals: those of {}\n", file.display()),
+        None => "principals: held to no file\n".into(),
+    };
+    out += &format!("decisions: {}\n", found.frames);
     out
 }
 
@@ -4712,22 +4672,16 @@ mod tests {
                 assert!(e.contains(words), "{more:?}: {e}");
                 assert!(!e.contains("s3cret"), "{e}");
             }
-            // The flag of the one token is refused by name, with the way on,
-            // and what came with it is not repeated.
-            for old in [
-                &["--auth-token-env", "s3cret", "--auth-log", "/a"][..],
-                &["--auth-token-env=s3cret", "--auth-log", "/a"],
-                &["--auth-log", "/a", "--auth-token-env"],
-                &["--principals", "/who", "--auth-token-env", "s3cret"],
+            // A secret given to a flag that is none, or to no flag at all, is
+            // not repeated.
+            for stray in [
+                &["--auth-token", "s3cret", "--auth-log", "/a"][..],
+                &["--auth-token=s3cret"],
+                &["--auth-log", "/a", "s3cret"],
+                &["--principals", "/who", "--auth-log", "/a", "--token=s3cret"],
             ] {
-                let e = with(old).unwrap_err();
-                for words in [
-                    "--auth-token-env is no longer taken",
-                    "auth-issue",
-                    "--principals FILE",
-                ] {
-                    assert!(e.contains(words), "{old:?}: {words}: {e}");
-                }
+                let e = with(stray).unwrap_err();
+                assert!(e.contains("unknown argument"), "{stray:?}: {e}");
                 assert!(!e.contains("s3cret"), "{e}");
             }
         }
@@ -4759,24 +4713,21 @@ mod tests {
             &["--principals", "/who", "--auth-log", "/a"][..],
             &["--unauthenticated-listen"],
             &["--allow-host", "a.example"],
-            &["--auth-token-env", "s3cret"],
-            &["--auth-token-env=s3cret"],
         ] {
             let e = parse(&[&LOAD[..], more].concat()).unwrap_err();
             assert!(e.contains("listens on nothing"), "{more:?}: {e}");
-            assert!(!e.contains("s3cret") && !e.contains("auth-issue"), "{e}");
         }
-        // Where the record belongs, and with nothing else.
+        // A flag where the record belongs is not taken for its name, with a
+        // record after it or without, and what is glued to it is not printed.
         for more in [
-            &["--auth-token-env=s3cret"][..],
-            &["--auth-token-env", "s3cret"],
+            &["--token=s3cret"][..],
+            &["--token", "s3cret"],
+            &["-t=s3cret"],
         ] {
-            for rest in [&LOAD[2..], &[]] {
+            for rest in [&LOAD[1..], &LOAD[2..], &[]] {
                 let e = parse(&[&LOAD[..1], more, rest].concat()).unwrap_err();
-                assert!(
-                    e.contains("listens on nothing") && !e.contains("s3cret"),
-                    "{e}"
-                );
+                assert!(e.contains("record's directory first, not -"), "{e}");
+                assert!(!e.contains("s3cret"), "{e}");
             }
         }
         let e = parse(&LOAD[..1]).unwrap_err();
@@ -4933,20 +4884,14 @@ mod tests {
         ));
         // R15, finding 2: a key given in the wrong place.
         let key = "a3f0a3f0a3f0a3f0a3f0a3f0a3f0a3f0";
-        let glued = format!("--auth-token-env={key}");
+        let glued = format!("--token={key}");
         for args in [
             &["auth-verify", "/a", key][..],
             &["auth-verify", "/a", &glued],
+            &["auth-verify", "/a", "--token", key],
             &["auth-verify", "/a", "--head", key],
         ] {
             let e = parse(args).unwrap_err();
-            assert!(!e.contains(key), "{e}");
-        }
-        for old in [&["--auth-token-env", key][..], &[&glued]] {
-            let e = parse(&[&["auth-verify", "/a"], old].concat()).unwrap_err();
-            for words in ["--auth-token-env is no longer taken", "--principals FILE"] {
-                assert!(e.contains(words), "{words}: {e}");
-            }
             assert!(!e.contains(key), "{e}");
         }
     }
