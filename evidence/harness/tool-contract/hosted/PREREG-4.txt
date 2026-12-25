@@ -1,0 +1,40 @@
+TOOL-CONTRACT, hosted model, fourth round: the kind is the tool (2026-12-25, written before any call of it)
+
+1. Why. The owner, 2026-12-25, 03:29Z: "we need near perfect tool call execution , without compromise".
+   Read here as: at least 99% of a model's calls pass the gate as first written. In the third round
+   JSON had 17 of 24. Of its 7 refused calls 4 were `solutions` sent as a text (the list inside a list
+   had to be escaped into JSON and came out broken), 2 a script missing in a nested step, 1 a scope
+   on a plan that looks. RESULTS.txt, 4: a mask cannot undo the first word.
+2. The change. Three flat tools in place of `work`; the first word of a call, its tool's name, is its
+   kind, and it has the members of that kind and no other. Every member is one text, no list and no
+   object, so the model's own call form carries it raw and nothing is escaped.
+   look    run, and if wanted run_2, run_3, run_4
+   edit    path, find, put, check, and if wanted expect
+   change  scope (a path a line), run, check, and if wanted expect
+   Code writes the WorkPlan from them. It adds form only: the braces, the kinds, the order, and for
+   `edit` a scope that is its path. A missing member is never filled in: the call is refused.
+   What it gives up: a call holds one solution, and one edit. Several solutions are several calls.
+3. Input. Exchanges 1 to 79 of the relay's record. 1 to 29 (probe 1) were in no hosted round; they are
+   the same four tasks. In both arms: probe 2's system message, 16,384 output tokens, and a history
+   without its refused calls (the empty turn and the refusal after it), because a refusal names members
+   that only one arm has. Requests that are then the same are taken once. Results of earlier calls stay
+   as recorded.
+   json   the three tools of probe 2.
+   flat   the tools of 2. The system message says the same rules in their words. Earlier plans, all of
+          reads, are written as `look`.
+   Each request once at temperature 0, as recorded, and twice at 0.7.
+4. Read of each call, whatever its tool: `accepted`, or `refused` with the reason. A call of `work`, or
+   the plan made from a flat call, is read by `om-loop call check`; other calls by their schema. Apart
+   from these: replies with no call, and replies cut at the limit.
+5. Rule, on the calls that are plans (work; look, edit, change):
+   at least 99% accepted    the shape goes into the design for the runtime trial.
+   below 95%                it is dropped.
+   between                  it goes on only with a named cause for each refusal, and a new round on
+                            requests not seen here.
+   In every case json's share is given beside it, and requests 1 to 29 apart. Intervals are drawn over
+   requests, not calls.
+6. Predictions. json 60 to 80%. flat at least 95%, none for its form. What is refused in flat is a
+   check cut by `| head` or `| tail`. No more replies without a call in flat than in json.
+7. What it does not show. That 99% is reached: with no refusal at all, about 300 separate calls are
+   needed to say so at 95%, and these are fewer and come from four tasks. That the values are right,
+   that more tasks pass, or anything about our own server. The shape was made after seeing 30 to 79.
