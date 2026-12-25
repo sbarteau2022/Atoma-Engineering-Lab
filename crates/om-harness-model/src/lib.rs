@@ -23,6 +23,8 @@
 //!   its record, and the judges `om-loop --judge` asks of it.
 //! - [`clock`]: [`WallClock`], the clock and file-based cancel flag of a real
 //!   run.
+//! - [`aggregate`]: the report of every closed run and dispatch, compiled
+//!   by `om-report` at close with no one asking (packet AGG-1).
 //! - [`enrol`]: `om-loop mind enrol`, text atoms from one finished, replayed
 //!   and verified run (packet DIST-4).
 //! - [`memory`]: [`ShardMemory`], the memory port over `om-memory`'s
@@ -56,6 +58,7 @@
 //!   `Malformed`.
 
 pub mod acp;
+pub mod aggregate;
 pub mod arms;
 pub mod call_command;
 pub mod campaign;
@@ -80,6 +83,7 @@ pub mod record_lines;
 pub mod regulate;
 pub mod shell;
 pub mod slice_command;
+pub mod slice_plan;
 pub mod step_command;
 pub mod steps;
 pub mod stream;

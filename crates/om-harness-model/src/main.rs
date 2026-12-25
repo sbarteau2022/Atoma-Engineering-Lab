@@ -129,15 +129,20 @@
 //!
 //! # Run policy options (packet LOOP-2)
 //!
-//! Each is opt-in, as the HW-1 options are: with none of them the plan is
-//! the one the options above make, byte for byte (no policy is encoded).
+//! Each is opt-in, as the HW-1 options are, except the hooks and the times
+//! log, which every run has since packet TAP-ON: with none of the others the
+//! plan is the one the options above make with `hooks` set.
 //!
 //! - `--hooks`: the loop reads the run control after each model attempt and
 //!   after each tool returns (the readings give the latencies `om-loop index`
 //!   projects) and records `om-server`'s `x-om-request-id` when an answer
 //!   carries one.
-//! - `--tap` (packet TAP; gives `--hooks`): replies are streams, timed in
-//!   `DIR/times.log`; `--whole-replies` if the endpoint takes no `stream`.
+//! - Every run is timed (packet TAP-ON, 2026-12-25; no off switch): the
+//!   hooks above are always on and each model call is timed in
+//!   `DIR/times.log`. A reply is asked for whole, as before, and its time to
+//!   first token is written absent with the reason; `--tap` asks for a
+//!   stream, which gives it where the endpoint streams. `--hooks` and
+//!   `--whole-replies` are taken and change nothing.
 //! - `--keep-steps` (packet STEP): the files as they stood before each model
 //!   call are kept beside the chain, which does not say so
 //!   (`om_harness_model::steps`); `om-loop step` opens the finished run.
@@ -552,7 +557,10 @@
 //!
 //! `om-loop manifest` and `om-loop slice check | submit | merge` build a
 //! workspace's manifest and check a decomposition, a submission and a
-//! merge (`om_harness_model::slice_command`). `om-loop code digest | seams`
+//! merge (`om_harness_model::slice_command`); `om-loop slice plan` cuts a
+//! workspace or an area of it into allocations of at most N lines each for
+//! the orchestrator (`om_harness_model::slice_plan`, packet PLAN-L).
+//! `om-loop code digest | seams`
 //! builds a workspace's code graph and lists a symbol's seams
 //! (`om_harness_model::code_command`).
 //!
@@ -1307,7 +1315,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut no_builtin_tools = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
-    let mut hooks = false;
+    let mut _hooks = false;
     let mut tap = false;
     let mut whole_replies = false;
     let mut keep_steps = false;
@@ -1493,7 +1501,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 judges.push(judge);
             }
             "--campaign" => campaign = Some(value("--campaign")?),
-            "--hooks" => hooks = true,
+            "--hooks" => _hooks = true,
             "--tap" => tap = true,
             "--whole-replies" => whole_replies = true,
             "--keep-steps" => keep_steps = true,
@@ -2139,14 +2147,10 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         mcp,
         judges,
         campaign,
-        hooks: hooks || tap,
+        hooks: true,
         tap: match (tap, whole_replies) {
-            (false, true) => {
-                return Err("--whole-replies says how a timed run asks; it needs --tap".into())
-            }
-            (false, false) => None,
-            (true, true) => Some(Asked::Whole),
             (true, false) => Some(Asked::Streamed),
+            _ => Some(Asked::Whole),
         },
         seal,
         governed,
@@ -3579,12 +3583,18 @@ fn run(args: Args) -> Result<(), String> {
 }
 
 /// [`run`], through the editor edge when one is given (packet ACP-1).
+///
+/// Packet AGG-1: once the run has returned, its report is compiled
+/// ([`om_harness_model::aggregate::at_close`]); a dispatch's slice is
+/// compiled with its dispatch instead.
 fn run_edge(args: Args, edge: Option<&mut acp::Edge>) -> Result<(), String> {
+    let (out, slice) = (args.out.clone(), args.slice.is_some());
     let mut end = None;
-    match (run_in(args, &mut end, edge), end) {
+    let result = match (run_in(args, &mut end, edge), end) {
         (Err(why), Some(end)) => Err(end.after_error(why)),
         (result, _) => result,
-    }
+    };
+    om_harness_model::aggregate::at_close(&out, slice, result)
 }
 
 /// The library of `--library`, held to its rules. Nothing is sent.
@@ -4931,7 +4941,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("om-loop: {why}");
-            ExitCode::from(1)
+            ExitCode::from(om_harness_model::aggregate::exit_code(&why))
         }
     }
 }

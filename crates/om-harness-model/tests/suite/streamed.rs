@@ -201,13 +201,14 @@ fn the_tap_option_times_a_run_that_replays_the_same() {
     let times = om_times::read(&out).unwrap().unwrap();
     assert_eq!(times.calls().next().unwrap().1.how, How::NotAsked);
 
-    let (out, done) = run("plain", "finish-call", &[]);
-    ok(&done);
-    assert!(om_times::read(&out).unwrap().is_none());
-
-    let (_, done) = run("alone", "finish-call", &["--whole-replies"]);
-    assert!(!done.status.success());
-    assert!(String::from_utf8_lossy(&done.stderr).contains("needs --tap"));
+    // Packet TAP-ON: with no option the run is still timed, asking for a
+    // whole reply as before; `--whole-replies` alone says the same.
+    for (name, flags) in [("plain", &[][..]), ("alone", &["--whole-replies"][..])] {
+        let (out, done) = run(name, "finish-call", flags);
+        ok(&done);
+        let times = om_times::read(&out).unwrap().unwrap();
+        assert_eq!(times.calls().next().unwrap().1.how, How::NotAsked);
+    }
 }
 
 /// Serves the chat route over an engine that says `reply`, one byte a token.

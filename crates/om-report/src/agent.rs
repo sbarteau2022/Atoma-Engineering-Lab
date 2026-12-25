@@ -11,6 +11,10 @@ use om_times::{Call, How, Times};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Packet DEC-1: decisions and findings belong to the task, not to one
+/// agent: a governed dispatch's review rules on all of it.
+const TASK_LEVEL: &str = "kept for the whole task: task.json `decisions` (the governed record)";
+
 pub(crate) fn fault(what: &str, detail: impl std::fmt::Display) -> String {
     format!("report: {what} ({detail})")
 }
@@ -436,7 +440,16 @@ pub fn tool_name(t: &ToolCallRow) -> String {
 
 /// The digests of the requests of a run's transcript, in order.
 fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
-    let digest = |p: &std::path::PathBuf| std::fs::read(p).map(|b| om_harness::sha256(&b));
+    // Only a regular file is read: a named pipe left where an exchange
+    // belongs would hold the compile, and with it the run, forever.
+    let digest = |p: &std::path::PathBuf| {
+        let kind = std::fs::symlink_metadata(p)?.file_type();
+        if !kind.is_file() {
+            let what = format!("{} is not a regular file", p.display());
+            return Err(std::io::Error::other(what));
+        }
+        std::fs::read(p).map(|b| om_harness::sha256(&b))
+    };
     let files = om_seal::requests(dir).map_err(|e| e.to_string())?;
     let all: Result<_, std::io::Error> = files.iter().map(digest).collect();
     all.map_err(|e| fault("cannot read the transcript", e))
@@ -630,14 +643,11 @@ impl Agent {
                         (r.count(DecisionKind::FinishAccepted, Some("passed")) > 0).into(),
                     ),
                     ("redesigns", r.count(DecisionKind::Redesign, None).into()),
-                    ("findings", not_built("the record of audit findings is")),
-                    ("rollbacks", not_built("rollback is")),
+                    ("findings", Json::Absent(TASK_LEVEL.into())),
+                    ("rollbacks", Json::Absent(TASK_LEVEL.into())),
                 ]),
             ),
-            (
-                "engineering_decisions",
-                not_built("the workbook they are kept in is"),
-            ),
+            ("engineering_decisions", Json::Absent(TASK_LEVEL.into())),
             ("packages", not_built("work packages with versions are")),
             (
                 "cost",

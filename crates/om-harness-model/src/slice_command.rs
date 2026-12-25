@@ -8,7 +8,12 @@
 //! om-loop slice check DECOMP MANIFEST
 //! om-loop slice submit DECOMP BASE_MANIFEST NAME SUBMITTED_MANIFEST
 //! om-loop slice merge DECOMP BASE_MANIFEST NAME=MANIFEST...
+//! om-loop slice plan --workspace DIR --workspace-commit HEX --max-lines N [--area RULE]... OUT
 //! ```
+//!
+//! `slice plan` writes a decomposition for the orchestrator: the area cut
+//! into allocations of at most N lines each ([`crate::slice_plan`],
+//! packet PLAN-L).
 //!
 //! A version 2 decomposition (symbols, packet CODE-4) needs the trees
 //! themselves, because its checks read a code graph
@@ -370,6 +375,7 @@ fn usage(command: &str, why: &str) -> ExitCode {
          om-loop slice check DECOMP MANIFEST\n       \
          om-loop slice submit DECOMP BASE_MANIFEST NAME SUBMITTED_MANIFEST\n       \
          om-loop slice merge DECOMP BASE_MANIFEST NAME=MANIFEST...\n       \
+         om-loop slice plan --workspace DIR --workspace-commit HEX --max-lines N [--area RULE...] OUT\n       \
          a version 2 decomposition: check ... --workspace DIR; submit ... --workspace DIR --submitted-workspace DIR; \
          merge DECOMP BASE_MANIFEST NAME=MANIFEST@DIR... --workspace DIR [--spliced-out DIR] [--seams-out FILE]"
     );
@@ -435,6 +441,9 @@ pub fn manifest_command(args: &[String]) -> ExitCode {
 
 /// `om-loop slice ...` (the arguments after `slice`).
 pub fn slice_command(args: &[String]) -> ExitCode {
+    if args.first().map(String::as_str) == Some("plan") {
+        return crate::slice_plan::plan_command(&args[1..]);
+    }
     // The options of a version 2 decomposition, taken out of the list.
     let mut base_dir: Option<PathBuf> = None;
     let mut submitted_dir: Option<PathBuf> = None;

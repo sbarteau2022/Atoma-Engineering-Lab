@@ -41,6 +41,7 @@
 //! source file is carried.
 
 pub mod agent;
+pub mod index;
 pub mod json;
 mod page;
 mod served;
@@ -50,6 +51,7 @@ use json::Json;
 use om_ares::view::{EventBody, EventSource};
 use om_coord::CoordLog;
 use om_harness::ir::harness_loop::bus::CoordKind;
+use om_harness_model::govern::Verified;
 use om_ir::digest::Digest32;
 use om_seal::ServerRun;
 use std::collections::BTreeMap;
@@ -85,7 +87,13 @@ pub struct Task {
     /// The coordinator's chain, when there was one.
     pub coordinator: Option<Digest32>,
     pub order: Vec<Entry>,
+    /// Packet DEC-1: the governed record of the dispatch, proven by `om-loop
+    /// govern verify`'s own code; why there is none otherwise.
+    pub governed: Result<Verified, String>,
 }
+
+/// Why a task has no decision log.
+const UNGOVERNED: &str = "the task was not governed: no frozen predictions, review or integration were recorded (om-loop dispatch --prereg, om-loop govern review)";
 
 fn about(kind: &CoordKind) -> Option<String> {
     let name = |a: &[u8]| Some(String::from_utf8_lossy(a).into_owned());
@@ -164,6 +172,7 @@ impl Task {
             coordinator: None,
             order: own_order(&agent),
             agents: vec![agent],
+            governed: Err(format!("{UNGOVERNED}; one run, not a dispatch")),
         })
     }
 
@@ -195,12 +204,24 @@ impl Task {
         } else {
             (None, agents.iter().flat_map(own_order).collect())
         };
+        let governed = if std::fs::symlink_metadata(
+            dir.join(om_harness_model::govern::DIR)
+                .join("govern.record"),
+        )
+        .is_ok()
+        {
+            Ok(om_harness_model::govern::verify_governed(dir, None)
+                .map_err(|e| fault("the governed record does not hold", e))?)
+        } else {
+            Err(UNGOVERNED.to_string())
+        };
         Ok(Task {
             head: proven.head,
             merge: Some(proven.merge),
             coordinator,
             order,
             agents,
+            governed,
         })
     }
 
@@ -261,12 +282,120 @@ impl Task {
                     .into(),
             ),
             ("agents", Json::List(agents)),
+            ("decisions", self.decisions()),
             ("order_is", self.order_is().into()),
             (
                 "order",
                 Json::List(self.order.iter().enumerate().map(entry).collect()),
             ),
         ]))
+    }
+
+    /// Packet DEC-1: the task's engineering decisions and audit findings, as
+    /// the governed record holds them: the frozen predictions, each review
+    /// (who, verdict, each prediction's outcome, the attempts to break the
+    /// work, each finding and point with its disposition) and the
+    /// integration. Names, ids, outcomes and evidence paths only: a
+    /// finding's words and a point's text stay in the record.
+    fn decisions(&self) -> Json {
+        let v = match &self.governed {
+            Err(why) => return Json::Absent(why.clone()),
+            Ok(v) => v,
+        };
+        let review = |r: &om_harness_model::govern::Review| {
+            let outcome = |(id, o, ev): &(String, om_harness_model::govern::Outcome, String)| {
+                let word = match o {
+                    om_harness_model::govern::Outcome::Held => "held",
+                    om_harness_model::govern::Outcome::Failed => "failed",
+                    om_harness_model::govern::Outcome::Untested => "untested",
+                };
+                Json::Obj(vec![
+                    ("id", id.as_str().into()),
+                    ("outcome", word.into()),
+                    ("evidence", ev.as_str().into()),
+                ])
+            };
+            let finding = |(id, blocking, disposition, ev, _text): &(
+                String,
+                bool,
+                String,
+                String,
+                String,
+            )| {
+                Json::Obj(vec![
+                    ("id", id.as_str().into()),
+                    ("blocking", (*blocking).into()),
+                    ("disposition", disposition.as_str().into()),
+                    ("evidence", ev.as_str().into()),
+                ])
+            };
+            let point = |(id, settled, ev, _why): &(String, bool, String, String)| {
+                Json::Obj(vec![
+                    ("id", id.as_str().into()),
+                    ("settled", (*settled).into()),
+                    ("evidence", ev.as_str().into()),
+                ])
+            };
+            Json::Obj(vec![
+                ("reviewer", r.reviewer.as_str().into()),
+                (
+                    "reviewer_model",
+                    r.reviewer_model
+                        .clone()
+                        .ok_or_else(|| "the reviewer named no model".to_string())
+                        .into(),
+                ),
+                ("verdict", if r.accept { "accept" } else { "reject" }.into()),
+                ("dispatch_head", r.dispatch_head.into()),
+                (
+                    "predictions",
+                    Json::List(r.predictions.iter().map(outcome).collect()),
+                ),
+                ("attempts", r.attempts.len().into()),
+                (
+                    "findings",
+                    Json::List(r.findings.iter().map(finding).collect()),
+                ),
+                ("points", Json::List(r.points.iter().map(point).collect())),
+            ])
+        };
+        Json::Obj(vec![
+            ("record", v.head.into()),
+            ("prereg", v.prereg.as_str().into()),
+            (
+                "predictions",
+                Json::List(v.claimed.iter().map(|p| p.as_str().into()).collect()),
+            ),
+            ("dispatched", v.dispatched.into()),
+            ("handbacks", v.handbacks.into()),
+            (
+                "points_to_rule_on",
+                Json::List(v.points.iter().map(|p| p.id.as_str().into()).collect()),
+            ),
+            (
+                "reviews",
+                Json::List(v.reviewed.iter().map(review).collect()),
+            ),
+            ("integrated", v.integrated.into()),
+            // Packet DEC-2: who undid the integration and why, in one word;
+            // the evidence by digest only.
+            (
+                "rollbacks",
+                Json::List(
+                    v.rollback
+                        .iter()
+                        .map(|r| {
+                            Json::Obj(vec![
+                                ("entry", r.entry.into()),
+                                ("by", r.file.by.as_str().into()),
+                                ("cause", r.file.cause.as_str().into()),
+                                ("finished", r.finished.into()),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
     }
 
     pub(crate) fn order_is(&self) -> &'static str {
