@@ -111,8 +111,6 @@ pub(crate) const WEIGHTS_FAMILY_TYPES: &[&str] = &[
 /// configuration is silent. The source states these values in
 /// `weights_from_config` and cites a reference file for one of them.
 pub(crate) struct WeightsDefaults {
-    /// `rms_norm_eps`. The source names no reference file.
-    pub norm_eps: f32,
     /// `attn_output_gate`. The source names no reference file.
     pub attn_output_gate: bool,
     /// RMS norm on q and k per head: always on for these families. Not a
@@ -131,7 +129,6 @@ pub(crate) fn weights_defaults(
 ) -> WeightsDefaults {
     let next = text_type == Some("qwen3_next") || root_type == Some("qwen3_next");
     WeightsDefaults {
-        norm_eps: 1e-6,
         attn_output_gate: true,
         attn_qk_norm: true,
         norm_topk_prob: !next,
@@ -606,12 +603,11 @@ mod tests {
 
     #[test]
     fn the_numeric_table_and_the_weights_descriptor_defaults_say_one_thing() {
-        // `weights_defaults` is the weights descriptor's own copy of two of
+        // `weights_defaults` is the weights descriptor's own copy of one of
         // these values; the two must not drift.
         for t in WEIGHTS_FAMILY_TYPES {
             let n = numeric_listed(t).unwrap_or_else(|| panic!("{t} has no numeric entry"));
             let w = weights_defaults(Some(t), None);
-            assert_eq!(n.norm_eps_default as f32, w.norm_eps, "{t}");
             assert_eq!(n.tie_default, w.tie_embeddings, "{t}");
         }
     }

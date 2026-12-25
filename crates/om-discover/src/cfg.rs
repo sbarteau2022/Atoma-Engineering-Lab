@@ -11,6 +11,8 @@
 //! refused with the field and the value.
 
 use om_ir::OmError;
+use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
+use serde_json::map::Entry;
 use serde_json::{Map, Value};
 use std::fmt::Display;
 
@@ -108,7 +110,7 @@ impl<'a> Cfg<'a> {
                 format!("got={}", show(root)),
             )
         })?;
-        let text = match root.get("text_config") {
+        let text = match present(root, "text_config") {
             None => root,
             Some(v) => as_object("text_config", v)?,
         };
@@ -148,8 +150,69 @@ pub(crate) fn not_stated(key: &str) -> OmError {
     )
 }
 
-/// Parse configuration text.
-pub(crate) fn parse(json: &str) -> Result<Value, OmError> {
-    serde_json::from_str(json)
-        .map_err(|e| refuse("config", "not valid JSON", format!("error=\"{e}\"")))
+/// Parse the JSON text of the file `field` names. A key that occurs twice in
+/// one object, at any depth, is refused: `serde_json` would keep the last.
+pub(crate) fn parse(field: &str, json: &str) -> Result<Value, OmError> {
+    let mut d = serde_json::Deserializer::from_str(json);
+    Unrepeated
+        .deserialize(&mut d)
+        .and_then(|v| d.end().map(|()| v))
+        .map_err(|e| refuse(field, "not valid JSON", format!("error=\"{e}\"")))
+}
+
+/// Reads a [`Value`] as `serde_json` does, and refuses a repeated key.
+struct Unrepeated;
+
+impl<'de> DeserializeSeed<'de> for Unrepeated {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Unrepeated {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(v.into())
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut out = Vec::new();
+        while let Some(v) = seq.next_element_seed(Unrepeated)? {
+            out.push(v);
+        }
+        Ok(Value::Array(out))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut out = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            match out.entry(key) {
+                Entry::Vacant(slot) => slot.insert(map.next_value_seed(Unrepeated)?),
+                Entry::Occupied(seen) => {
+                    return Err(A::Error::custom(format!(
+                        "the key {:?} occurs twice",
+                        seen.key()
+                    )))
+                }
+            };
+        }
+        Ok(Value::Object(out))
+    }
 }

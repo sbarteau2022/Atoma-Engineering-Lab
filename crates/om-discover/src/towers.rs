@@ -23,10 +23,9 @@
 //! that admits the checkpoint (`om-server/src/mlx.rs`).
 
 use crate::cfg::{as_object, parse, present, refuse, Obj};
-use crate::checkpoint::{read_text, weight_files};
-use crate::safetensors::read_header;
+use crate::checkpoint::Checkpoint;
 use om_ir::OmError;
-use std::path::Path;
+use serde_json::Value;
 
 /// Root keys under which a Hugging Face configuration states a model beside
 /// the text one (its sub-model configurations). A format fact, not a fact of
@@ -59,19 +58,20 @@ pub fn towers_from_config(
     tensor_names: &[String],
     text_prefix: &str,
 ) -> Result<Towers, OmError> {
-    towers(config_json, tensor_names, text_prefix, "config.json")
+    let names = tensor_names.iter().map(String::as_str);
+    let config = parse("config", config_json)?;
+    towers(&config, names, text_prefix, "config.json")
 }
 
 /// [`towers_from_config`], with `file` the name the refusals give the
 /// configuration.
-fn towers(
-    config_json: &str,
-    tensor_names: &[String],
+fn towers<'a>(
+    config: &Value,
+    tensor_names: impl Iterator<Item = &'a str>,
     text_prefix: &str,
     file: &str,
 ) -> Result<Towers, OmError> {
-    let root = parse(config_json)?;
-    let root: &Obj = as_object("config", &root)?;
+    let root: &Obj = as_object("config", config)?;
     let mut declared = Vec::new();
     for key in TOWER_KEYS {
         if let Some(v) = present(root, key) {
@@ -81,7 +81,7 @@ fn towers(
     }
     // An empty text prefix starts every name, so it leaves none outside.
     let mut prefixes: Vec<String> = Vec::new();
-    for name in tensor_names.iter().filter(|n| !n.starts_with(text_prefix)) {
+    for name in tensor_names.filter(|n| !n.starts_with(text_prefix)) {
         let Some(dot) = name.find('.') else {
             return Err(refuse(
                 "towers",
@@ -114,20 +114,18 @@ fn towers(
     })
 }
 
-/// Read `config.json` and the tensor names of every weight file's header in
-/// `dir`, and the towers outside `text_prefix` ([`towers_from_config`]).
-/// The refusal for undeclared towers names the configuration's path.
-pub fn discover_towers(dir: &Path, text_prefix: &str) -> Result<Towers, OmError> {
-    let path = dir.join("config.json");
-    let (_, config) = read_text(&path)?;
-    let mut names = Vec::new();
-    for (file, _) in weight_files(dir)? {
-        names.extend(
-            read_header(&dir.join(&file))?
-                .tensors
-                .into_iter()
-                .map(|t| t.name),
-        );
+impl Checkpoint {
+    /// The towers outside `text_prefix`, from the same reading as the rest of
+    /// this checkpoint ([`towers_from_config`]). The refusal for undeclared
+    /// towers names the configuration's path.
+    pub fn towers(&self, text_prefix: &str) -> Result<Towers, OmError> {
+        let tensors = self.shards.iter().flat_map(|s| &s.header.tensors);
+        let file = self.dir.join("config.json");
+        towers(
+            &self.config,
+            tensors.map(|t| t.name.as_str()),
+            text_prefix,
+            &file.display().to_string(),
+        )
     }
-    towers(&config, &names, text_prefix, &path.display().to_string())
 }
