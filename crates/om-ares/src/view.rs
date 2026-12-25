@@ -355,6 +355,12 @@ pub struct Digest(pub [u8; 32]);
 #[cfg_attr(test, derive(ts_rs::TS), ts(type = "string"))]
 pub struct RunId(pub [u8; 32]);
 
+impl std::fmt::Display for Digest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
+    }
+}
+
 impl View for Digest {
     fn write(&self, out: &mut Vec<u8>) {
         write_hex(out, &self.0);
@@ -695,8 +701,10 @@ pub enum EventBody {
         frame: Digest,
         core: Option<Digest>,
     },
-    /// A person's act on the seat, and the name of the principal.
-    SeatAct { act: SeatAct, principal: String },
+    /// A person's act on the seat, and the digest of the credential it was
+    /// made with. The run's record holds that digest and no name; the names
+    /// stand in the gate's token file, which is not the run's.
+    SeatAct { act: SeatAct, principal: Digest },
     /// A frame cut short by a crash was removed from the end of the events log
     /// when it was opened again: how many bytes went. The event's receipt is
     /// the digest of those bytes. That event had never been sent.
