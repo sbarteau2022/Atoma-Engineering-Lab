@@ -74,7 +74,7 @@ fn refused(b: &mut Base, what: &str, edit: impl FnOnce(&mut Vec<EntryKind>)) -> 
     let (bytes, head) = forge(all);
     match LoopLog::decode_verified(&bytes, head) {
         Err(e) => e.to_string(),
-        Ok(log) => match replay_loop(&b.plan, &log, &mut b.store) {
+        Ok(log) => match replay_loop(&b.plan, &log, &b.store) {
             Err(e) => e.to_string(),
             Ok(_) => panic!("{what}: the forged chain replays"),
         },
@@ -111,9 +111,9 @@ fn both(kinds: &mut [EntryKind], edit: impl Fn(&mut Dispatch)) {
 
 #[test]
 fn a_faithful_log_of_tool_calls_replays_with_no_server_and_the_forger_helper_is_faithful() {
-    let mut b = base();
+    let b = base();
     let before = b.fixture.rig.tee_lines().len();
-    let again = replay_loop(&b.plan, &b.run.log, &mut b.store).unwrap();
+    let again = replay_loop(&b.plan, &b.run.log, &b.store).unwrap();
     assert_eq!(again.log.encode(), b.run.log.encode());
     assert_eq!(dispositions(&again), dispositions(&b.run));
     assert_eq!(b.fixture.rig.tee_lines().len(), before);
@@ -239,7 +239,7 @@ fn a_tool_call_that_ended_like_a_process_or_whose_output_is_not_held_is_refused(
 fn a_chain_cut_after_an_intent_is_evidence_of_the_call_and_not_a_run() {
     // What is left when a run dies between an intent and its receipt, for a
     // holder that writes each entry out as it is minted.
-    let mut b = base();
+    let b = base();
     let mut all = kinds(&b.run);
     let last = all
         .iter()
@@ -258,6 +258,6 @@ fn a_chain_cut_after_an_intent_is_evidence_of_the_call_and_not_a_run() {
         &cut.entries().last().unwrap().body().kind,
         EntryKind::Intent { executor, .. } if *executor == b.fixture.identity
     ));
-    let error = replay_loop(&b.plan, &cut, &mut b.store).unwrap_err();
+    let error = replay_loop(&b.plan, &cut, &b.store).unwrap_err();
     assert!(error.to_string().contains("no Close entry"), "{error}");
 }

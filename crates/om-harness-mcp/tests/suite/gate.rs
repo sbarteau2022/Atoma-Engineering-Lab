@@ -311,7 +311,7 @@ fn a_protocol_fault_is_a_failure_of_an_executor_that_was_asked_and_ends_the_sess
     assert_eq!(run.tool_calls, 2);
     assert_eq!(intents(&run), 2);
     assert!(gone_within(f.rig.pid(), Duration::from_secs(3)));
-    replay_loop(&plan, &run.log, &mut store).unwrap();
+    replay_loop(&plan, &run.log, &store).unwrap();
 }
 
 #[test]

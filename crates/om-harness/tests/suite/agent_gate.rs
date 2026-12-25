@@ -216,7 +216,7 @@ fn g_har_2_replay_reaches_the_same_typed_decisions_and_the_same_deliverable_hash
     // left behind is gone, and the engine too.
     std::fs::remove_dir_all(rig.work()).unwrap();
     rig.engine = Engine::without_executor();
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(dispositions(&again), decided);
     assert_eq!(again.outcome, run.outcome);
     assert_eq!(again.log.encode(), run.log.encode());
