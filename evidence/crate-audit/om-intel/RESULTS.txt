@@ -53,5 +53,11 @@ After the first review (REVIEW.txt, finding numbers are its own)
     from the opened pools is refused, naming both. om-server's own start was not run here: the 8-bit row has no CPU
     receipt, so the opens went through om-drive's tests with the bytes om-server's tests assert.
     AIN-8: the need is the active peak alone, 189 MiB (4 x 512) and 111 MiB (1 x 8,000). The line above was fitted to
-    active and kept bytes together, so it says more than the need as now defined, never less.
-    The planted faults that passed are each caught by a named test now, except the label column, whose omission is stated.
+    active and kept bytes together, so on the five recorded loads it says more than the need as now defined.
+    Of the 15 planted faults that had passed, 13 are caught by a named test now. The label column is left out on purpose;
+    a wrong weights figure at intel.rs's own call site still passes (it changes a printed plan, not a served one).
+
+Second review (REVIEW-2.txt): certified at 0a919db7, no high or medium finding. 38 of 49 planted faults caught. Closed
+    after it: a test that tells key heads from value heads and leaves out shared pages. Left open: five ways to reshape
+    the rule table by intent (hidden HTML and the like) pass G-AI-2, and so does continue-on-error on the gate job.
+    Not run: Metal, CUDA, a step under fixed math with its working memory read, a real run at 16 to 19 sequences.

@@ -3215,6 +3215,36 @@ mod tests {
         assert_eq!(p.page_pool_bytes + p.snapshot_store_bytes, 1_121_069_760);
     }
 
+    /// AIN-11: key and value heads are told apart, and a layer that reads
+    /// another's pages adds none. The widths are chosen all different, so no
+    /// two can be swapped; the bytes are worked out by hand from the layout.
+    #[test]
+    fn fixed_math_tells_the_head_counts_apart_and_leaves_out_shared_pages() {
+        let widths = GatedDeltaGeometry {
+            key_heads: 2,
+            value_heads: 4,
+            key_dim: 8,
+            value_dim: 16,
+            conv_kernel: 4,
+        };
+        let mut model = baseline();
+        let recurrent = |l: &&mut om_engine_ir::model::LayerFacts| l.kind == LayerKind::GatedDelta;
+        let layers = model.layers.iter_mut().filter(recurrent);
+        // [4, 16, 8] of state and 3 rows of 2 * 2 * 8 + 4 * 16 of history.
+        let layers = layers.map(|l| l.state_elems = 512 + 288).count() as u64;
+        let own = fixed_units(&model, Some(&widths)).unwrap();
+        assert_eq!(own.snapshot_bytes, layers * (512 * 8 + 16 + 288 * 4 + 12));
+
+        let attention = |l: &om_engine_ir::model::LayerFacts| l.kind.is_attention();
+        let first = model.layers.iter().position(attention).unwrap();
+        let last = model.layers.iter().rposition(attention).unwrap();
+        let owners = model.layers.iter().filter(|l| attention(l)).count() as u64;
+        model.layers[last].kv_source = Some(first as u32);
+        let shared = fixed_units(&model, Some(&widths)).unwrap();
+        assert_eq!(shared.page_bytes, own.page_bytes / owners * (owners - 1));
+        assert_eq!(shared.snapshot_bytes, own.snapshot_bytes);
+    }
+
     /// AIN-11, the widths of the M1 under `--math fixed`: ten sequences of
     /// 8,192 tokens and not the 21 the float pools would fit, and AI-M0's
     /// buffer clause over the pages as they are allocated. (Before AIN-1 it
