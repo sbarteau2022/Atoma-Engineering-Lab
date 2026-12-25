@@ -31,7 +31,7 @@
 //! what is queued, as `poll` does. With no pump set, `wait` answers what is
 //! queued. A pump that fails is the wait's error.
 
-use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
+use super::coordinator::{tap_frame, CoordinatorBus, Delivery, Fault};
 use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LoopLog, LoopReceipt};
 use om_harness::digest::sha256;
@@ -184,15 +184,17 @@ impl CoordinatorBus for MemBus {
         })?
     }
 
-    fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+    fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
         self.with(agent, |q| q.up.drain(..).collect())
+            .map_err(Fault::from)
     }
 
-    fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+    fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
         self.with(agent, |q| q.tap.drain(..).collect())
+            .map_err(Fault::from)
     }
 
-    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
         Ok(self.seat.borrow_mut().drain(..).collect())
     }
 }

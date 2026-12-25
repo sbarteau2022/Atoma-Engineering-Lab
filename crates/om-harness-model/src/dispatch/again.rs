@@ -17,7 +17,7 @@ use super::*;
 use crate::step_command::{From, Past};
 use crate::tree::Tree;
 use om_coord::spool::lay;
-use om_coord::{line, read_tap_chain, reads_past, Place};
+use om_coord::{line, read_recorded_tap, read_tap_chain, reads_past, Place};
 use om_harness::{DeliverableStore, LoopReceipt, Origin, FILE_FROM};
 use om_ir::OmError;
 
@@ -129,17 +129,16 @@ impl Again {
             }
             Some(_) => {
                 let log = CoordLog::read_so_far(&prev.join(COORD_LOG)).map_err(words)?;
+                let line =
+                    line(&log, &chains, asked.agent.as_bytes(), asked.turn).map_err(words)?;
                 for (name, chain) in &chains {
-                    let tap = read_tap_chain(&prev.join(DISPATCH_SPOOL), name).map_err(words)?;
-                    if tap.map(|t| t.head()) != Some(chain.head()) {
+                    if log.read_of(name).map(|(_, head)| head) != Some(chain.head()) {
                         return Err(format!(
                             "slice {}: its coordinator was not given its whole run",
                             String::from_utf8_lossy(name)
                         ));
                     }
                 }
-                let line =
-                    line(&log, &chains, asked.agent.as_bytes(), asked.turn).map_err(words)?;
                 (Some(log.beginning(line.kept).map_err(words)?), line.places)
             }
         };
@@ -385,6 +384,10 @@ pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<()
     let coordinated = !plan.all("coord").is_empty();
     let slices: Vec<Body> = bodies[1..].iter().map(|b| Body::parse(b)).collect();
     let mut places: Vec<(&[u8], Place)> = Vec::new();
+    let chain = match coordinated {
+        true => Some(CoordLog::read_so_far(&dir.join(COORD_LOG)).map_err(words)?),
+        false => None,
+    };
     let mut asked = None;
     for bytes in names {
         let name = String::from_utf8_lossy(bytes);
@@ -405,14 +408,23 @@ pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<()
         let log = if ended {
             let (head, _) = child_head(&run).map_err(at)?;
             Some(LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| at(words(e)))?)
-        } else if coordinated {
-            read_tap_chain(&dir.join(DISPATCH_SPOOL), bytes).map_err(|e| at(words(e)))?
+        } else if let Some(chain) = &chain {
+            let tap = read_recorded_tap(&dir.join(DISPATCH_SPOOL), bytes, chain);
+            tap.map_err(|e| at(words(e)))?.chain
         } else {
             None
         };
         let holds = match (told, &log) {
             (Some(turn), Some(tap)) if !ended => {
-                let place = laid(said, turn, tap);
+                let place = laid(said, turn, tap).or_else(|| {
+                    // Lost before all that was laid for it was read.
+                    chain.as_ref()?.lost(bytes)?;
+                    let cut = said.starts_with(&format!("turn={turn} run="));
+                    cut.then(|| Place {
+                        turn: None,
+                        ..Place::before(0, tap.entries())
+                    })
+                });
                 let holds = place.is_some();
                 places.extend(place.map(|p| (*bytes, p)));
                 holds
@@ -447,10 +459,9 @@ pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<()
     if asked != Some(turn) {
         return Err(differs("the agent and the turn asked for"));
     }
-    let holds = match coordinated {
-        false => coordinator == "none",
-        true => {
-            let log = CoordLog::read_so_far(&dir.join(COORD_LOG)).map_err(words)?;
+    let holds = match chain {
+        None => coordinator == "none",
+        Some(log) => {
             let n = coordinator
                 .strip_prefix("entries=")
                 .and_then(|l| l.split(' ').next()?.parse().ok())

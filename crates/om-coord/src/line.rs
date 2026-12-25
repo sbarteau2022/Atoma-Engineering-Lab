@@ -99,16 +99,16 @@ pub fn line(
 ) -> Result<Line, OmError> {
     let entries = log.entries();
     let opened_once = |e: &&CoordReceipt| {
-        use CoordKind::{Governed, Seat, SeatRefused};
+        use CoordKind::{Governed, Lost, Seat, SeatRefused};
         matches!(
             e.body().kind,
-            Governed { .. } | Seat { .. } | SeatRefused { .. }
+            Governed { .. } | Seat { .. } | SeatRefused { .. } | Lost { .. }
         )
     };
     if let Some(e) = entries.iter().find(opened_once) {
         return Err(refuse(
-            "a coordinator that was governed, or whose seat was used, is not begun again from its \
-             middle",
+            "a coordinator that was governed, whose seat was used, or that lost an agent, is not \
+             begun again from its middle",
             format!("entry={}", e.body().seq),
         ));
     }
@@ -271,6 +271,17 @@ mod tests {
         assert_eq!([kept(1), kept(2), kept(3)], [1, 2, 3]);
     }
 
+    /// Review 2: what an agent did after it was lost is in no entry, so there
+    /// is no point in the chain it can be put back to.
+    #[test]
+    fn a_team_that_lost_an_agent_is_not_begun_again() {
+        let a = loop_log(vec![open(), start(1), turn(1, &[], 10)]);
+        let a = (&b"a"[..], &a);
+        let log = log(vec![read(a, 2), CoordKind::lost(b"b", "why")]);
+        let e = line(&log, &[a], b"a", 1).unwrap_err().to_string();
+        assert!(e.contains("lost an agent") && e.contains("entry=2"), "{e}");
+    }
+
     /// `b` goes back for a message unsent, the reading of what it then has
     /// not done is unmade, and with it the message `a` had taken in.
     #[test]
@@ -313,6 +324,54 @@ mod tests {
         assert_eq!((two.places[1].turn, two.places[1].entries), (Some(3), 5));
         let end = line(&log, &[a, b], b"b", 3).unwrap();
         assert_eq!(end.places[1].turn, Some(3));
+    }
+
+    /// Two agents propose in their turn 4, `a` is answered first, and is put
+    /// back to turn 5, after its answer. The answer of `b` is unsent, and `b`
+    /// goes back to the start of its turn 4. When the coordinator had read
+    /// that start before it answered `a`, no line has both: it is refused,
+    /// and turn 4 of `a` is not. Which it was is the order of delivery, no
+    /// more (a test of whole runs met both, 2026-12-25).
+    #[test]
+    fn the_order_of_delivery_decides_whether_a_turn_can_be_gone_back_to() {
+        let proposing = |own: u8, answer: u8| {
+            let mut kinds = vec![open()];
+            for t in 1..=5 {
+                kinds.push(start(t));
+                if t == 5 {
+                    kinds.insert(kinds.len() - 1, taken(d(answer), 1));
+                }
+                kinds.push(turn(t, &[], 10));
+                if t == 4 {
+                    kinds.push(EntryKind::Outbox {
+                        message: d(own),
+                        body: 0x01,
+                        seq: 1,
+                    });
+                }
+            }
+            loop_log(kinds)
+        };
+        let (a, b) = (proposing(1, 3), proposing(2, 4));
+        let (a, b) = ((&b"a"[..], &a), (&b"b"[..], &b));
+        let took = |of: &[u8], n| CoordKind::Took {
+            agent: of.to_vec(),
+            message: d(n),
+            body: 0x01,
+            seq: 1,
+        };
+        // Entry 7 is the start of turn 4, 9 the proposal, 10 the answer.
+        let gone = |early: bool, turn| {
+            let mut kinds = vec![read(b, 6), read(a, 9), took(b"a", 1), sent(b"a", d(3))];
+            kinds.insert(if early { 1 } else { 4 }, read(b, 7));
+            let rest = [read(a, 12), took(b"b", 2), sent(b"b", d(4)), read(b, 12)];
+            line(&log([kinds, rest.to_vec()].concat()), &[a, b], b"a", turn)
+        };
+        let turns = |line: Line| [0, 1].map(|i: usize| line.places[i].turn);
+        assert_eq!(turns(gone(false, 5).unwrap()), [Some(5), Some(4)]);
+        let e = gone(true, 5).unwrap_err().to_string();
+        assert!(e.contains("another agent's going back unsends"), "{e}");
+        assert_eq!(turns(gone(true, 4).unwrap()), [Some(4), Some(4)]);
     }
 
     /// Three agents and a coordinator that made up what they did, one entry

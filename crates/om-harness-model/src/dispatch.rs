@@ -2983,21 +2983,36 @@ fn verify_coordinator(
     let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
     let mut lost = String::new();
     for agent in entry.all("agent") {
-        let tapped = read_recorded_tap(&spool, agent.as_bytes(), &log)
-            .map_err(|e| at(format!("agent {agent}: {e}")))?
-            .chain;
+        let tap = read_recorded_tap(&spool, agent.as_bytes(), &log)
+            .map_err(|e| at(format!("agent {agent}: {e}")))?;
+        if tap.left_over > 0 {
+            lost.push_str(&format!(
+                ", agent {agent} has {} bytes in its tap that were never read",
+                tap.left_over
+            ));
+        }
+        let tapped = tap.chain;
         // The tap of an agent that was lost is read as far as the coordinator
-        // read it, which need not be the end of its run.
+        // read it, which need not be the end of its run: it is a beginning of it.
         let why = log.lost(agent.as_bytes());
-        let lh = loop_heads.iter().find(|(n, _)| n == agent && why.is_none());
-        let lh = lh.map(|(_, h)| *h);
+        let lh = loop_heads.iter().find(|(n, _)| n == agent);
+        let mut lh = lh.map(|(_, h)| *h);
         if let Some(why) = why {
             lost.push_str(&format!(", agent {agent} not watched to its end: {why}"));
+            lh = match (&tapped, lh) {
+                (Some(t), Some(h)) => {
+                    let own = dir.join("slices").join(agent).join("run/loop.log");
+                    let own = LoopLog::read_verified(&own, h).map_err(|e| at(e.to_string()))?;
+                    let there = own.entries().get(t.len() - 1);
+                    Some(there.map_or(h, |e| e.digest()))
+                }
+                _ => None,
+            };
         }
         match (&tapped, lh) {
             (Some(t), Some(h)) if t.head() != h => {
                 return Err(at(format!(
-                    "agent {agent}: its tap ends at {}, not at its run's log head {h}",
+                    "agent {agent}: its tap ends at {}, and its run's log is at {h} there",
                     t.head()
                 )))
             }
@@ -3171,9 +3186,12 @@ fn earlier(prev: &Path) -> Result<Start, String> {
 /// its agent's down queue is empty is written there, none twice; the chain
 /// is closed and its head written to `coord/coord.head`. `coord/recovery.txt`
 /// says what was found and the state each message reached (persisted,
-/// delivered, acknowledged by the agent's chain). The tap of an agent the
-/// journal says is lost is read as far as the journal read it, and its fault
-/// named; a broken tap of any other agent is refused. Refused when the head file
+/// delivered, acknowledged by the agent's chain). A tap is read as far as the
+/// journal read it; then the coordinator takes its last look at every agent,
+/// and what is broken behind that part loses its agent there. An agent of
+/// which the read part itself is gone or changed is lost too, and the others
+/// go on: only when the journal ends inside a nudge to that agent, which its
+/// tap alone can finish, is recovery refused. Refused when the head file
 /// exists: that coordinator closed.
 fn recover_coord(out: &Path) -> Result<String, String> {
     let at = |why: String| format!("recover-coord: {why}");
@@ -3201,22 +3219,26 @@ fn recover_coord(out: &Path) -> Result<String, String> {
         )));
     }
     let spool = out.join(DISPATCH_SPOOL);
-    let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
-    // An agent that died writing an entry left the start of a frame.
-    let mut left_over = String::new();
-    for a in &agents {
-        let tap = read_recorded_tap(&spool, a, &held.1.log).map_err(|e| at(e.to_string()))?;
-        if tap.left_over > 0 {
-            left_over.push_str(&format!(
-                "tap_left_over {} {}\n",
-                String::from_utf8_lossy(a),
-                tap.left_over
-            ));
+    // What the chain read of each tap, and what is to be said of the rest.
+    let read = |log: &CoordLog| {
+        let (mut taps, mut notes) = (Vec::new(), String::new());
+        for a in &agents {
+            let of = String::from_utf8_lossy(a);
+            match read_recorded_tap(&spool, a, log) {
+                Ok(tap) => {
+                    // An agent that died writing an entry left the start of a frame.
+                    if tap.left_over > 0 {
+                        notes.push_str(&format!("tap_left_over {of} {}\n", tap.left_over));
+                    }
+                    taps.extend(tap.chain.map(|t| (a.clone(), t)));
+                }
+                Err(why) => notes.push_str(&format!("tap_gone {of} {why}\n")),
+            }
         }
-        if let Some(t) = tap.chain {
-            taps.push((a.clone(), t));
-        }
-    }
+        (taps, notes)
+    };
+    let lost_entries = held.1.lost_entries();
+    let (taps, _) = read(&held.1.log);
     let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, l)| (a.as_slice(), l)).collect();
     let store = DirStore::open(out.join(COORD_STORE)).map_err(|e| at(e.to_string()))?;
     // Packet GOV-5: a governed coordinator is recovered with a fresh
@@ -3245,6 +3267,9 @@ fn recover_coord(out: &Path) -> Result<String, String> {
             .map_err(|e| at(e.to_string()))?;
     }
     let reconciled = c.reconcile(&mut side).map_err(|e| at(e.to_string()))?;
+    c.pump_rest(&mut side).map_err(|e| at(e.to_string()))?;
+    let (taps, left_over) = read(c.log());
+    let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, l)| (a.as_slice(), l)).collect();
     let mut on_disk = |agent: &[u8], seq: u32, message: Digest32| -> Result<bool, om_ir::OmError> {
         Ok(spool
             .join(String::from_utf8_lossy(agent).as_ref())
@@ -3268,6 +3293,13 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     );
     if let Some(kept) = found.torn_kept.as_deref().and_then(Path::file_name) {
         report.push_str(&format!("torn_kept coord/{}\n", kept.to_string_lossy()));
+    }
+    if let Some(most) = lost_entries {
+        report.push_str(&format!(
+            "warning {} bytes were cut off the journal, more than its longest entry: up to {most} \
+             entries may be gone, and with them what was sent and taken\n",
+            found.torn_bytes
+        ));
     }
     for m in &states {
         let state = match m.state {
@@ -3600,14 +3632,15 @@ mod tests {
         dir
     }
 
-    /// Review 1 of om-coord, finding 3: agent a's tap broke after it was read
-    /// and the dispatcher died. The coordinator is recovered and verified from
-    /// the tap as it is, which names the fault; a broken tap of b, which the
-    /// journal does not say is lost, is refused, and so is a record cut before
-    /// its close.
+    /// Review 1 of om-coord, finding 3, and review 2, findings 1, 2 and 5.
+    /// The coordinator died after the tap of `a` broke, more than one look's
+    /// share of entries came from `b`, and the tap of `c` is gone. Recovery
+    /// reads `b` to its end and says what it lost. `verify` takes the record,
+    /// says which bytes nobody read, and refuses it when a recorded tap is
+    /// gone or changed, or is no beginning of the agent's own log.
     #[test]
     fn a_coordinator_is_recovered_and_verified_beside_the_broken_tap_of_a_lost_agent() {
-        use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody};
+        use om_harness::ir::harness_loop::{EntryKind, InputPoint, LoopEntryBody};
         let out = scratch("lost");
         fs::create_dir_all(out.join("plan")).unwrap();
         let policy = "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 3\n\
@@ -3616,31 +3649,42 @@ mod tests {
                       same-approach 2\nnudges off\n";
         fs::write(out.join(COORD_FILE), policy).unwrap();
         let dc = parse_dispatch_coord(policy.as_bytes()).unwrap();
-        let agents = [b"a".to_vec(), b"b".to_vec()];
-        let frame = |plan: u8| {
-            let body = LoopEntryBody {
-                prev: Digest32::ZERO,
-                seq: 0,
-                kind: EntryKind::Open {
-                    plan: Digest32([plan; 32]),
-                    model: Digest32([9; 32]),
-                    window: 1000,
-                },
+        let agents = [b"a".to_vec(), b"b".to_vec(), b"c".to_vec()];
+        // The frames of a chain of `n` entries, and its head.
+        let chain = |plan: u8, n: u64| {
+            let (mut bytes, mut prev) = (Vec::new(), Digest32::ZERO);
+            for seq in 0..n {
+                let kind = match seq {
+                    0 => EntryKind::Open {
+                        plan: Digest32([plan; 32]),
+                        model: Digest32([9; 32]),
+                        window: 1000,
+                    },
+                    _ => EntryKind::Input {
+                        turn: 1,
+                        point: InputPoint::TurnStart,
+                        elapsed_millis: seq,
+                        cancelled: false,
+                    },
+                };
+                let body = LoopEntryBody { prev, seq, kind }.encode();
+                prev = sha256(&body);
+                bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(&body);
+                bytes.extend_from_slice(&prev.0);
             }
-            .encode();
-            let len = (body.len() as u32).to_le_bytes();
-            [&len[..], &body, &sha256(&body).0].concat()
-        };
-        let garbage = |agent: &str| {
-            let tap = out.join("spool").join(agent).join("tap.log");
-            let whole = fs::read(&tap).unwrap();
-            fs::write(&tap, [&whole[..], &[0; 40]].concat()).unwrap();
-            whole
+            (bytes, prev)
         };
         let spool = out.join(DISPATCH_SPOOL);
+        let tap = |agent: &str| spool.join(agent).join("tap.log");
+        let garbage = |agent: &str| {
+            let whole = fs::read(tap(agent)).unwrap();
+            fs::write(tap(agent), [&whole[..], &[0; 40]].concat()).unwrap();
+        };
         let mut side = SpoolCoordinator::open(&spool, &agents).unwrap();
-        fs::write(spool.join("a/tap.log"), frame(1)).unwrap();
-        fs::write(spool.join("b/tap.log"), frame(2)).unwrap();
+        fs::write(tap("a"), chain(1, 1).0).unwrap();
+        fs::write(tap("b"), chain(2, 1).0).unwrap();
+        fs::write(tap("c"), chain(3, 1).0).unwrap();
         let store = DirStore::open(out.join(COORD_STORE)).unwrap();
         let journal = out.join(COORD_LOG);
         let mut c =
@@ -3651,39 +3695,72 @@ mod tests {
         let (head, entries) = (c.head(), c.log().len());
         drop(c);
 
-        let verified = |head: Digest32, entries: usize| {
+        // The log of a's own run, which goes on past what was read.
+        let own = |plan: u8| {
+            let (frames, head) = chain(plan, 3);
+            let run = out.join("slices/a/run");
+            fs::create_dir_all(&run).unwrap();
+            let mut bytes = om_harness::agent::LOOP_LOG_MAGIC.to_vec();
+            bytes.extend_from_slice(&om_harness::agent::LOOP_LOG_VERSION.to_le_bytes());
+            bytes.extend_from_slice(&frames);
+            fs::write(run.join("loop.log"), bytes).unwrap();
+            head
+        };
+        let verified = |head: Digest32, entries: usize, plan: u8| {
             fs::write(out.join(COORD_HEAD), format!("{head}\n")).unwrap();
             let entry = Body::parse(&format!(
-                "kind coordinator\nfile {}\npolicy {}\nagent a\nagent b\nhead {head}\n\
+                "kind coordinator\nfile {}\npolicy {}\nagent a\nagent b\nagent c\nhead {head}\n\
                  entries {entries}\nsent 0\ntook 0\n",
                 sha256(policy.as_bytes()),
                 sha256(&dc.coordinator.encode().unwrap()),
             ));
-            // The head of a's own run, which goes on past what was read.
-            let own = [("a".to_string(), Digest32([8; 32]))];
+            let own = [("a".to_string(), own(plan))];
             verify_coordinator(&out, &entry, sha256(policy.as_bytes()), &own)
         };
-        let e = verified(head, entries).unwrap_err();
+        let e = verified(head, entries, 1).unwrap_err();
         assert!(e.contains("stops before its close"), "{e}");
         let e = recover_coord(&out).unwrap_err();
         assert!(e.contains("this coordinator closed"), "{e}");
         fs::remove_file(out.join(COORD_HEAD)).unwrap();
 
-        let whole = garbage("b");
-        let e = recover_coord(&out).unwrap_err();
-        assert!(e.contains("b/tap.log") && e.contains("digest"), "{e}");
-        fs::write(spool.join("b/tap.log"), whole).unwrap();
+        // More than two looks take (`LOOK_FRAMES` is 512).
+        let more = 1200;
+        fs::write(tap("b"), chain(2, 1 + more).0).unwrap();
+        let read = fs::read(tap("c")).unwrap();
+        fs::remove_file(tap("c")).unwrap();
         let report = recover_coord(&out).unwrap();
-        assert!(
-            report.contains("\nfault agent a: not watched any more: "),
-            "{report}"
-        );
+        for said in [
+            "\ntap_left_over a 40\n",
+            "\ntap_gone c ",
+            "\nfault agent a: not watched any more: ",
+            "\nfault agent c: not watched any more: what was read of its tap is not there",
+        ] {
+            assert!(report.contains(said), "{said}: {report}");
+        }
+        assert!(!report.contains("agent b"), "{report}");
         let log = CoordLog::read_so_far(&journal).unwrap();
-        assert_eq!(log.len(), entries + 1);
-        let said = verified(log.head(), log.len()).unwrap();
-        assert!(said.contains("agent a not watched to its end: "), "{said}");
+        assert_eq!(log.read_of(b"b"), Some((1 + more, chain(2, 1 + more).1)));
+        assert!(log.lost(b"c").is_some() && log.lost(b"b").is_none());
+
+        // The tap of c is evidence, and it is not there.
+        let e = verified(log.head(), log.len(), 1).unwrap_err();
+        assert!(e.contains("agent c"), "{e}");
+        fs::write(tap("c"), read).unwrap();
         garbage("b");
-        let e = verified(log.head(), log.len()).unwrap_err();
+        let said = verified(log.head(), log.len(), 1).unwrap();
+        for part in [
+            "agent a not watched to its end: ",
+            "agent a has 40 bytes in its tap that were never read",
+            "agent b has 40 bytes",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        let e = verified(log.head(), log.len(), 7).unwrap_err();
+        assert!(e.contains("agent a: its tap ends at"), "{e}");
+        let mut changed = fs::read(tap("b")).unwrap();
+        changed[20] ^= 1;
+        fs::write(tap("b"), changed).unwrap();
+        let e = verified(log.head(), log.len(), 1).unwrap_err();
         assert!(e.contains("agent b"), "{e}");
         fs::remove_dir_all(&out).unwrap();
     }

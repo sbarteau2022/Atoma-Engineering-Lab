@@ -61,7 +61,7 @@ pub mod spool;
 pub use answer::ModelAnswerer;
 pub use coordinator::{
     replay_coordinator, tap_frame, BusPosition, Closed, Coordinator, CoordinatorBus, Delivery,
-    DeliveryState, MessageState, Pumped, Reconciled, Recovery, Replayed,
+    DeliveryState, Fault, MessageState, Pumped, Reconciled, Recovery, Replayed,
 };
 pub use line::{line, reads_past, Line, Place};
 pub use log::{

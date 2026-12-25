@@ -734,7 +734,7 @@ fn the_app_edge_shows_the_run(out: &Path, clog: &CoordLog, act: Digest32) {
     cut_newest_entry(&out.join("spool/packet-a/tap.log"));
     assert!(events_of(out)
         .unwrap_err()
-        .contains("does not end where its own log does"));
+        .contains("holds fewer entries than were read of it"));
     // With the child's own head gone too, the coordinator's reads or the
     // events already written still tell.
     std::fs::remove_file(out.join("slices/packet-a/run/loop.head")).unwrap();

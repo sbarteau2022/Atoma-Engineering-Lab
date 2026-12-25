@@ -112,10 +112,19 @@
 //! them (a tap that is no run's chain, a message out of its rules, a down
 //! queue that takes no message) ends the watch over that agent alone, and a
 //! `Lost` entry says so and why, right after the operation it was found in.
-//! From then on nothing of that agent is read or taken, and the record needs
-//! its tap only up to the last `Read` entry
-//! ([`super::spool::read_recorded_tap`]). A record made before that day has
-//! no such entry and replays as it did.
+//! From then on nothing of that agent is read or taken. A record made before
+//! that day has no such entry and replays as it did.
+//!
+//! Of every tap, lost or not, the record needs what the last `Read` entry
+//! names ([`super::spool::read_recorded_tap`]); what lies behind is no
+//! part of it. Replay cannot do without that part: it proves the decisions.
+//! Recovery can. It takes an agent whose part is gone or changed as the
+//! journal and the store have it, makes it lost, and goes on for the others.
+//! One case is refused by the agent's name: a journal that ends between a
+//! `Governed` entry and its nudge's `Sent`, since only the tap says what the
+//! nudge was.
+//!
+//! What the coordinator is itself short of loses nobody ([`Fault::Ours`]).
 //!
 //! What a recovery cannot know: whether an agent read a message it has not
 //! yet acknowledged in its chain. That message is Delivered, and stays so.
@@ -132,8 +141,8 @@ use om_harness::agent::{
 };
 use om_harness::digest::sha256;
 use om_harness::ir::harness_loop::bus::{
-    AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, SeatRefusal, Verdict,
-    MAX_AGENTS,
+    AnswererPolicy, BusBody, BusMessage, CallAt, CoordKind, CoordinatorPolicy, SeatRefusal, Signal,
+    Verdict, MAX_AGENTS,
 };
 use om_harness::ir::harness_loop::{
     EntryKind, LoopEntryBody, LoopPoint, ModelReply, ENTRY_MAGIC, REPORT_BYTES_PER_TOKEN,
@@ -143,6 +152,7 @@ use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// The most messages one epoch takes: with the longest names (64 bytes) their
 /// `Accept` entry is 50 KB, within what an entry may hold
@@ -157,6 +167,10 @@ const EPOCH_MEMBERS: usize = 512;
 pub const LOOK_FRAMES: usize = 512;
 pub const LOOK_BYTES: u64 = 512 * 1024;
 pub const LOOK_MESSAGES: usize = 16;
+/// How long looks may fail one after another by [`Fault::Ours`] before the
+/// run ends, and what [`Coordinator::pump_rest`] waits between two.
+const PATIENCE: Duration = Duration::from_secs(10);
+const RETRY_STEP: Duration = Duration::from_millis(10);
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.coord: {what} ({detail})"))
@@ -176,6 +190,39 @@ pub enum Delivery {
     /// The agent's queue does not take it, and why. That is the agent's
     /// fault, or its folder's, and never ends the watch over the others.
     Undeliverable(String),
+    /// It could not be written now, and why: [`Fault::Ours`].
+    NotNow(String),
+}
+
+/// Why a bus did not hand over what was asked of it.
+#[derive(Debug)]
+pub enum Fault {
+    /// What the agent wrote, or its folder, is wrong: the agent is lost.
+    Theirs(OmError),
+    /// This process or its machine was short of something (`EMFILE`,
+    /// `ENFILE`, `ENOSPC`, `ENOMEM`) or a device failed (`EIO`). It says
+    /// nothing of the agent. Nothing was taken: the next look asks again.
+    Ours(OmError),
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Fault::Theirs(e) | Fault::Ours(e)) = self;
+        e.fmt(f)
+    }
+}
+
+impl From<OmError> for Fault {
+    fn from(e: OmError) -> Fault {
+        Fault::Theirs(e)
+    }
+}
+
+impl From<Fault> for OmError {
+    fn from(f: Fault) -> OmError {
+        let (Fault::Theirs(e) | Fault::Ours(e)) = f;
+        e
+    }
 }
 
 /// The coordinator's side of a bus: it sends down to an agent, takes the
@@ -183,8 +230,8 @@ pub enum Delivery {
 /// entries). Each answers in arrival order and never twice, and a bus others
 /// write while it is read hands over at most a share at once ([`LOOK_FRAMES`],
 /// [`LOOK_MESSAGES`]) and keeps the rest: an empty tap is one read to its end.
-/// An error of `take_up` and `tap` is the agent's; one of `send_down` is the
-/// bus's own and ends the run.
+/// An error of `take_up` and `tap` says whose it is ([`Fault`]); one of
+/// `send_down` is the bus's own and ends the run.
 ///
 /// `send_down` delivers message `seq` at place `seq` of the agent's down
 /// queue: a place that already holds the same bytes answers
@@ -195,16 +242,18 @@ pub trait CoordinatorBus {
     /// Delivers `message` at place `seq`, from 1.
     fn send_down(&mut self, agent: &[u8], seq: u32, message: &[u8]) -> Result<Delivery, OmError>;
     /// The new up messages, each an encoded `BusMessage`.
-    fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
+    fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, Fault>;
     /// The new tap frames ([`tap_frame`]).
-    fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError>;
+    fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, Fault>;
     /// Packet EDGE-4: the seat queue's new acts, in order, each once. Asked
     /// only by a coordinator whose policy has the seat on.
-    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError>;
+    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault>;
     /// The agents are done: what is written from now on is not handed over
     /// ([`Coordinator::pump_rest`]). Nothing to do for a bus no other process
-    /// writes.
-    fn no_more(&mut self) {}
+    /// writes. Asked again after an error.
+    fn no_more(&mut self) -> Result<(), Fault> {
+        Ok(())
+    }
 }
 
 /// The tap frame of one sealed entry: `body_len:u32 body digest:32`.
@@ -275,6 +324,11 @@ struct Agent {
     /// Up messages handed over and not looked at yet: its tap was not read
     /// to its end since.
     waiting: Vec<Vec<u8>>,
+    /// Down messages of the chain that could not be written yet, in order.
+    unsent: VecDeque<(u32, Vec<u8>)>,
+    /// In recovery: what was read of its tap is gone, and only the journal
+    /// says what followed from it ([`Coordinator::adopt`]).
+    unseen: bool,
     /// Something of this agent's own was wrong: it is not looked at any
     /// more, and the others are.
     lost: bool,
@@ -301,6 +355,8 @@ impl Agent {
             order: ChainOrder::default(),
             chain: ChainReader::default(),
             waiting: Vec::new(),
+            unsent: VecDeque::new(),
+            unseen: false,
             lost: false,
             wrong: None,
             head: Digest32::ZERO,
@@ -467,6 +523,10 @@ pub struct Coordinator<'m, S: DeliverableStore> {
     seat_acts: u32,
     /// Something of the seat's own was wrong: no act is taken any more.
     seat_lost: bool,
+    /// Since when every look failed in part by [`Fault::Ours`].
+    trouble: Option<Instant>,
+    /// This look did.
+    troubled: bool,
 }
 
 /// An epoch of concurrent arrivals being taken (finding H-02).
@@ -587,6 +647,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             recorded_governed: None,
             seat_acts: 0,
             seat_lost: false,
+            trouble: None,
+            troubled: false,
         };
         c.commit(CoordKind::Open {
             policy: policy_digest,
@@ -628,9 +690,11 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     /// (`chains`, each at least as far as the journal read it:
     /// [`super::spool::read_recorded_tap`]), and finishes
     /// the operation the dead process began (module text, "Delivery and
-    /// recovery"). `policy`, `agents` and `model` are the dead process's:
-    /// the journal's `Open` must name this policy and these agents. A
-    /// journal with no whole header is begun again. Send nothing here; call
+    /// recovery"). An agent the journal read and `chains` does not give is
+    /// taken as the journal has it, and is lost. `policy`, `agents` and
+    /// `model` are the dead process's: the journal's `Open` must name this
+    /// policy and these agents. A journal with no whole header is begun
+    /// again. Send nothing here; call
     /// [`Coordinator::reconcile`] on the reopened bus next.
     pub fn recover(
         journal: &Path,
@@ -748,6 +812,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             recorded_governed: None,
             seat_acts: 0,
             seat_lost: false,
+            trouble: None,
+            troubled: false,
         };
         let policy_digest = c.store.put(&c.policy.encode()?)?;
         c.commit(CoordKind::Open {
@@ -756,6 +822,10 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         })?;
         drive(&mut c, &record, chains, true)?;
         c.expect = None;
+        for a in c.agents.values_mut().filter(|a| a.unseen && !a.lost) {
+            a.wrong = Some("what was read of its tap is not there any more".to_string());
+        }
+        c.settle_all()?;
         let recovery = Recovery {
             entries_on_disk: record.len(),
             torn_bytes: read.torn_bytes,
@@ -798,7 +868,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             match self.send(bus, &agent, seq, &bytes)? {
                 Delivery::Written => done.sent_again += 1,
                 Delivery::AlreadyThere => done.already_there += 1,
-                Delivery::Undeliverable(_) => {}
+                Delivery::Undeliverable(_) | Delivery::NotNow(_) => {}
             }
         }
         self.settle_all()?;
@@ -1045,7 +1115,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             match p {
                 Planned::Nudge => {
                     let text = nudge_text(&f);
-                    if let Some(kind) = self.govern_nudge(agent, &f, &text)? {
+                    if let Some(kind) = self.govern_nudge(agent, f.signal, &f.evidence, &text)? {
                         self.commit(kind)?;
                     }
                     let body = BusBody::Nudge {
@@ -1095,11 +1165,12 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     fn govern_nudge(
         &mut self,
         agent: &[u8],
-        f: &super::monitor::Fired,
+        of: Signal,
+        evidence: &[CallAt],
         text: &[u8],
     ) -> Result<Option<CoordKind>, OmError> {
         if let Some(port) = self.regulator.as_deref_mut() {
-            let turn = f.evidence.last().map_or(0, |c| c.turn);
+            let turn = evidence.last().map_or(0, |c| c.turn);
             let tokens = (text.len() as u64).div_ceil(REPORT_BYTES_PER_TOKEN);
             let options = [
                 LoopOption {
@@ -1117,7 +1188,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             }
             return Ok(Some(CoordKind::Governed {
                 agent: agent.to_vec(),
-                signal: f.signal,
+                signal: of,
                 nudge: v.proposed == 1,
                 receipt: v.receipt,
             }));
@@ -1132,7 +1203,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 signal,
                 nudge,
                 receipt,
-            }) if a == agent && signal == f.signal => Ok(Some(CoordKind::Governed {
+            }) if a == agent && signal == of => Ok(Some(CoordKind::Governed {
                 agent: a,
                 signal,
                 nudge,
@@ -1204,11 +1275,40 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         seq: u32,
         message: &[u8],
     ) -> Result<Delivery, OmError> {
-        let sent = bus.send_down(agent, seq, message)?;
-        if let Delivery::Undeliverable(why) = &sent {
-            self.wrong(agent, format!("message {seq} cannot be sent to it: {why}"))?;
+        let sent = match self.agent(agent)?.unsent.is_empty() {
+            true => bus.send_down(agent, seq, message)?,
+            false => Delivery::NotNow("one before it is not sent yet".to_string()),
+        };
+        match &sent {
+            Delivery::Undeliverable(why) => {
+                self.wrong(agent, format!("message {seq} cannot be sent to it: {why}"))?;
+            }
+            Delivery::NotNow(why) => {
+                let left = (seq, message.to_vec());
+                self.agent_mut(agent)?.unsent.push_back(left);
+                self.not_now(why);
+            }
+            Delivery::Written | Delivery::AlreadyThere => {}
         }
         Ok(sent)
+    }
+
+    /// Sends what an earlier look could not, in order.
+    fn send_unsent(&mut self, bus: &mut dyn CoordinatorBus, agent: &[u8]) -> Result<(), OmError> {
+        for (seq, message) in std::mem::take(&mut self.agent_mut(agent)?.unsent) {
+            self.send(bus, agent, seq, &message)?;
+        }
+        self.settle(agent)
+    }
+
+    /// Notes that something of this look is to be asked again at the next.
+    fn not_now(&mut self, why: &dyn std::fmt::Display) {
+        self.troubled = true;
+        if self.trouble.is_none() {
+            self.trouble = Some(Instant::now());
+            self.faults
+                .push(format!("the coordinator's own, tried again: {why}"));
+        }
     }
 
     /// Takes one up message from `agent`. Returns the digest of the answer
@@ -1360,7 +1460,10 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         let verdict = if total > u64::from(bound) {
             Some(Verdict::Stop(stop_text(total, bound)))
         } else if matches!(self.answers, Answers::Rule) {
-            Some(rule_verdict(found.as_ref()))
+            Some(match self.told(agent)? {
+                Some(told) => told,
+                None => rule_verdict(found.as_ref()),
+            })
         } else if matches!(self.answers, Answers::Seat) {
             None
         } else {
@@ -1385,6 +1488,92 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 },
             )?)),
             None => Ok(None),
+        }
+    }
+
+    /// The entry the journal has where the next one is minted, in a recovery
+    /// that lacks what was read of some agent.
+    fn journaled(&self) -> Option<&CoordKind> {
+        let expect = self.expect.as_ref()?;
+        let next = expect.entries().get(self.log.len())?;
+        let blind = self.agents.values().any(|a| a.unseen);
+        blind.then_some(&next.body().kind)
+    }
+
+    /// The bytes of a message the chain sent.
+    fn stored(&self, message: &Digest32) -> Result<BusMessage, OmError> {
+        let bytes = self.store.get(message)?.ok_or_else(|| {
+            refuse(
+                "the store does not hold a message the chain sent",
+                format!("message={message}"),
+            )
+        })?;
+        BusMessage::decode(&bytes)
+    }
+
+    /// The verdict the journal says `agent` was given here. It may name the
+    /// run of an agent whose tap is gone, which cannot be worked out again.
+    fn told(&self, agent: &[u8]) -> Result<Option<Verdict>, OmError> {
+        let Some(CoordKind::Sent {
+            agent: to, message, ..
+        }) = self.journaled()
+        else {
+            return Ok(None);
+        };
+        Ok(match self.stored(message)?.body {
+            BusBody::Answer { verdict, .. } if to == agent => Some(verdict),
+            _ => None,
+        })
+    }
+
+    /// Takes a `Read` entry of an agent whose tap is gone, and what the
+    /// monitor said after it, as the journal has them. That is all the others
+    /// need of it, but for how its run ended, which only an answer that is
+    /// not made yet would read.
+    fn adopt(&mut self, read: &CoordKind) -> Result<(), OmError> {
+        let CoordKind::Read {
+            agent,
+            run,
+            upto,
+            head,
+        } = read
+        else {
+            unreachable!("called at a read entry");
+        };
+        let a = self.agent_mut(agent)?;
+        (a.run, a.read, a.head, a.unseen) = (Some(*run), upto + 1, *head, true);
+        self.commit(read.clone())?;
+        loop {
+            let ahead = self.expect.iter().flat_map(|e| e.entries());
+            let mut ahead = ahead.skip(self.log.len()).map(|e| &e.body().kind);
+            let (governed, sent) = match ahead.next() {
+                Some(CoordKind::Governed { agent: of, .. }) if of == agent => (true, ahead.next()),
+                next => (false, next),
+            };
+            let message =
+                match sent {
+                    Some(CoordKind::Sent {
+                        agent: to, message, ..
+                    }) if to == agent => *message,
+                    _ if governed => return Err(refuse(
+                        "the journal ends inside a nudge that only the agent's tap can finish, \
+                         and what was read of that tap is gone",
+                        format!("agent={}", name(agent)),
+                    )),
+                    _ => return Ok(()),
+                };
+            let body = self.stored(&message)?.body;
+            if let BusBody::Nudge {
+                signal,
+                evidence,
+                text,
+            } = &body
+            {
+                if let Some(kind) = self.govern_nudge(agent, *signal, evidence, text)? {
+                    self.commit(kind)?;
+                }
+            }
+            self.emit(None, agent, body)?;
         }
     }
 
@@ -1440,7 +1629,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 };
                 let request = model_request(user, sampling);
                 let request_digest = self.store.put(&request.encode()?)?;
-                if request_digest != rec.request {
+                // What it was shown may name the run of an agent whose tap is gone.
+                let blind = self.journaled().is_some();
+                if request_digest != rec.request && !blind {
                     return Err(refuse(
                         "replay renders another model request than the recorded one",
                         format!(
@@ -1461,7 +1652,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                         }
                     },
                 };
-                (request_digest, reply)
+                (rec.request, reply)
             }
         };
         let reply_digest = match &reply {
@@ -1505,24 +1696,31 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     /// What is wrong with an agent's own tap or messages is found before
     /// anything of it enters the chain. That agent is then not watched any
     /// more, a `Lost` entry and [`Coordinator::faults`] say why, and the
-    /// others go on. An error here is the coordinator's own: its store, its
-    /// journal or its bus.
+    /// others go on. An agent whose done message was taken has said its last:
+    /// nothing is looked at there. What the coordinator was itself short of
+    /// ([`Fault::Ours`]) is asked again at the next call, for [`PATIENCE`]. An
+    /// error here is the coordinator's own: that, its store, its journal or
+    /// its bus.
     pub fn pump(&mut self, bus: &mut dyn CoordinatorBus) -> Result<Pumped, OmError> {
         let names: Vec<Vec<u8>> = self.agents.keys().cloned().collect();
         let mut done = Pumped::default();
+        self.troubled = false;
         for agent in &names {
+            self.send_unsent(bus, agent)?;
             let a = self.agent_mut(agent)?;
-            if a.lost || !a.waiting.is_empty() {
+            if a.lost || a.done || !a.waiting.is_empty() {
                 continue;
             }
             match bus.take_up(agent) {
                 Ok(messages) => a.waiting = messages,
-                Err(e) => self.lose(agent, &e)?,
+                Err(Fault::Theirs(e)) => self.lose(agent, &e)?,
+                Err(Fault::Ours(e)) => self.not_now(&e),
             }
         }
         let mut batch: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
         for agent in names {
-            if self.agent(&agent)?.lost || !self.read_share(bus, &agent, &mut done)? {
+            let a = self.agent(&agent)?;
+            if a.lost || a.done || !self.read_share(bus, &agent, &mut done)? {
                 continue;
             }
             let a = self.agent_mut(&agent)?;
@@ -1550,8 +1748,9 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         }
         self.settle_all()?;
         // Packet EDGE-4: the seat's acts, after the agents' messages, only
-        // under a policy with the seat on (a bus is not asked otherwise).
-        if self.policy.seat && !self.seat_lost {
+        // under a policy with the seat on (a bus is not asked otherwise). An
+        // act is held against what was read: it waits for a whole look.
+        if self.policy.seat && !self.seat_lost && !self.troubled {
             match bus.take_seat() {
                 Ok(acts) => {
                     for act in acts {
@@ -1564,21 +1763,48 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                         self.settle_all()?;
                     }
                 }
-                Err(e) => self.lose_seat(&e),
+                Err(Fault::Theirs(e)) => self.lose_seat(&e),
+                Err(Fault::Ours(e)) => self.not_now(&e),
             }
         }
+        self.in_time()?;
         Ok(done)
+    }
+
+    /// Ends the run when its looks have failed for [`PATIENCE`].
+    fn in_time(&mut self) -> Result<(), OmError> {
+        self.trouble = self.trouble.filter(|_| self.troubled);
+        match self.trouble {
+            Some(since) if since.elapsed() >= PATIENCE => Err(refuse(
+                "the coordinator could not look at its agents for too long",
+                self.faults.last().map_or("", String::as_str),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// The last look, once no agent writes any more: calls
     /// [`Coordinator::pump`] until nothing is left of what was there when
     /// this began. It ends though a process that outlived its agent writes on.
     pub fn pump_rest(&mut self, bus: &mut dyn CoordinatorBus) -> Result<Pumped, OmError> {
-        bus.no_more();
         let mut all = Pumped::default();
+        // Recovered from a journal that holds its close already.
+        if self.log.closed() {
+            return Ok(all);
+        }
+        while let Err(fault) = bus.no_more() {
+            match fault {
+                Fault::Theirs(e) => return Err(e),
+                Fault::Ours(e) => self.not_now(&e),
+            }
+            self.in_time()?;
+            std::thread::sleep(RETRY_STEP);
+        }
         loop {
             let p = self.pump(bus)?;
-            if p.read + p.took + p.seat == 0 {
+            if self.troubled {
+                std::thread::sleep(RETRY_STEP);
+            } else if p.read + p.took + p.seat == 0 {
                 return Ok(all);
             }
             all.read += p.read;
@@ -1600,7 +1826,11 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         loop {
             let frames = match bus.tap(agent) {
                 Ok(frames) => frames,
-                Err(e) => return self.lose(agent, &e).map(|()| false),
+                Err(Fault::Theirs(e)) => return self.lose(agent, &e).map(|()| false),
+                Err(Fault::Ours(e)) => {
+                    self.not_now(&e);
+                    return Ok(false);
+                }
             };
             if frames.is_empty() {
                 return Ok(true);
@@ -1641,7 +1871,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             return Ok(());
         };
         let again = std::mem::replace(&mut a.lost, true);
-        a.waiting = Vec::new();
+        (a.waiting, a.unsent) = (Vec::new(), VecDeque::new());
         let lost = CoordKind::lost(agent, &why);
         if let CoordKind::Lost { why, .. } = &lost {
             self.faults.push(format!(
@@ -1737,7 +1967,11 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     ) -> Result<Result<Digest32, SeatRefusal>, OmError> {
         self.no_open_epoch("seat")?;
         let act = self.check_act(bytes)?;
-        let fits = self.seat_fits(&act);
+        let mut fits = self.seat_fits(&act);
+        // Only its tap told that the run had closed.
+        if let Some(CoordKind::SeatRefused { why, .. }) = self.journaled() {
+            fits = Err(*why);
+        }
         let digest = self.store.put(bytes)?;
         let (agent, seq) = (act.agent.clone(), act.seq);
         self.commit(match fits {
@@ -1952,6 +2186,11 @@ fn drive<S: DeliverableStore>(
         let at =
             |cause: OmError| refuse("replay is refused", format!("entry={i}, cause=\"{cause}\""));
         match &recorded[i].body().kind {
+            read @ CoordKind::Read { agent, .. }
+                if finish && !frames.contains_key(agent.as_slice()) =>
+            {
+                coord.adopt(read).map_err(at)?;
+            }
             CoordKind::Read { agent, upto, .. } => {
                 let Some((list, pos)) = frames.get_mut(agent.as_slice()) else {
                     return Err(refuse(
@@ -2411,8 +2650,6 @@ pub(super) mod tests {
     /// it then is, its tap broken or its queue gone, and replays from it.
     #[test]
     fn an_agent_that_breaks_its_folder_is_lost_and_the_dead_coordinator_is_recovered_from_it() {
-        use super::super::log::read_journal;
-        use super::super::spool::{file_name, read_recorded_tap, read_tap};
         type Harm = fn(&Path);
         fn more(root: &Path, bytes: &[u8]) {
             use std::io::Write as _;
@@ -2552,8 +2789,8 @@ pub(super) mod tests {
             let r = replay_coordinator(&closed.log, &policy, &closed.store, &chains).unwrap();
             assert!(r.closed && r.took == 1);
 
-            // What the journal read must be there, and no other agent's tap
-            // may be broken.
+            // What the journal read must be there. What is added behind it,
+            // by whomever, is counted and spoils nothing.
             if log.read_of(b"a").is_some() {
                 let tap = root.join("a/tap.log");
                 let bytes = std::fs::read(&tap).unwrap();
@@ -2567,10 +2804,8 @@ pub(super) mod tests {
             let tap = root.join("b/tap.log");
             let bytes = [std::fs::read(&tap).unwrap(), vec![0; 40]].concat();
             std::fs::write(&tap, bytes).unwrap();
-            let e = read_recorded_tap(&root, b"b", &log)
-                .unwrap_err()
-                .to_string();
-            assert!(e.contains("digest"), "{e}");
+            let tap = read_recorded_tap(&root, b"b", &log).unwrap();
+            assert_eq!((tap.chain.unwrap().head(), tap.left_over), (lb.head(), 40));
         }
     }
 
@@ -2582,19 +2817,19 @@ pub(super) mod tests {
         fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
             self.0.send_down(a, s, m)
         }
-        fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+        fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
             self.1 += u32::from(a == b"a");
             self.0.take_up(a)
         }
-        fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+        fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
             self.1 += u32::from(a == b"a");
             self.0.tap(a)
         }
-        fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
             self.0.take_seat()
         }
-        fn no_more(&mut self) {
-            self.0.no_more();
+        fn no_more(&mut self) -> Result<(), Fault> {
+            self.0.no_more()
         }
     }
 
@@ -2659,10 +2894,10 @@ pub(super) mod tests {
             fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
                 self.0.send_down(a, s, m)
             }
-            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
                 self.0.take_up(a)
             }
-            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
                 let got = self.0.tap(a);
                 if a == b"a" {
                     self.2 = grown(&self.2, vec![start(1)]);
@@ -2671,11 +2906,11 @@ pub(super) mod tests {
                 }
                 got
             }
-            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
                 self.0.take_seat()
             }
-            fn no_more(&mut self) {
-                self.0.no_more();
+            fn no_more(&mut self) -> Result<(), Fault> {
+                self.0.no_more()
             }
         }
         let mut bus = Writes(bus, tap, la);
@@ -2707,17 +2942,17 @@ pub(super) mod tests {
             fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
                 self.0.send_down(a, s, m)
             }
-            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
                 let got = self.0.take_up(a);
                 self.now();
                 got
             }
-            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
                 let got = self.0.tap(a);
                 self.now();
                 got
             }
-            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
                 self.0.take_seat()
             }
         }
@@ -2747,14 +2982,14 @@ pub(super) mod tests {
             fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
                 self.0.send_down(a, s, m)
             }
-            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
                 self.0.take_up(a)
             }
-            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
                 self.1.extend(self.0.tap(a)?);
                 Ok(self.1.pop_front().into_iter().collect())
             }
-            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
                 self.0.take_seat()
             }
         }
@@ -3852,7 +4087,9 @@ pub(super) mod tests {
     // Crash at every boundary (findings H-01 and H-03, 2026-12-23).
 
     use super::super::log::read_journal;
-    use super::super::spool::{read_tap_chain, SpoolCoordinator, SpoolEndpoint};
+    use super::super::spool::{
+        file_name, read_recorded_tap, read_tap, read_tap_chain, SpoolCoordinator, SpoolEndpoint,
+    };
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
@@ -3987,15 +4224,15 @@ pub(super) mod tests {
             self.inner.send_down(agent, seq, message)
         }
 
-        fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+        fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
             self.inner.take_up(agent)
         }
 
-        fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+        fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
             self.inner.tap(agent)
         }
 
-        fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
             self.inner.take_seat()
         }
     }
@@ -4517,5 +4754,348 @@ pub(super) mod tests {
         let (log, asked, r) = run("ask-after", Some(4));
         assert_eq!((asked, r.asked_again, r.completed), (1, 0, 1));
         assert_eq!(log, whole);
+    }
+
+    /// Shows a verdict of its own at each point: one point more or less
+    /// changes every receipt after it.
+    struct Counts(u8);
+
+    impl RegulatorPort for Counts {
+        fn decide(
+            &mut self,
+            _: LoopPoint,
+            turn: u32,
+            _: u16,
+            _: &[LoopOption],
+        ) -> Result<om_harness::agent::LoopVerdict, OmError> {
+            self.0 += 1;
+            Ok(om_harness::agent::LoopVerdict {
+                proposed: 1,
+                receipt: sha256(&[self.0, turn as u8]),
+            })
+        }
+    }
+
+    /// Findings 1 and 2 of review 2: what the coordinator read of agent a's
+    /// tap is gone, and the process died after any entry. a is lost, and b
+    /// keeps every answer it was given and gets the ones it was not.
+    #[test]
+    fn an_agent_whose_read_tap_is_gone_is_lost_and_the_others_are_recovered() {
+        let la = grown(&repeats(), vec![start(2), closing(1, 3, 10)]);
+        let lb = grown(
+            &loop_log(vec![opened(2), start(1)]),
+            vec![turn(1, &[C(1, 1, false); 3], 10)],
+        );
+        let (ra, rb) = (la.entries()[0].digest(), lb.entries()[0].digest());
+        let ask = |to: &[u8], run| {
+            let p = BusBody::Proposal(Box::new(proposal(9, 1, "X")));
+            up(to, run, 1, p)
+        };
+        for model in [false, true] {
+            let (dir, _) = store("gone");
+            let (root, journal) = (dir.0.join("spool"), dir.0.join("coord.log"));
+            let at = || DirStore::open(dir.0.join("store")).unwrap();
+            let mut policy = CoordinatorPolicy {
+                seat: true,
+                ..CoordinatorPolicy::with_defaults(8)
+            };
+            if model {
+                policy.answerer = AnswererPolicy::Model { identity: d(7) };
+            }
+            let answers = || HandBuilt {
+                identity: d(7),
+                script: VecDeque::from(vec![Ok(said("One.", false)), Ok(said("Two.", false))]),
+                requests: vec![],
+            };
+            let side = SpoolCoordinator::open(&root, &agents()).unwrap();
+            let mut side = side.with_seat().unwrap();
+            let (mut port, mut shown) = (answers(), Counts(0));
+            let answerer = model.then(|| ModelAnswerer::new(&mut port, sampling(), 5_000));
+            let mut c =
+                Coordinator::open_journaled(policy, &agents(), at(), answerer, &journal).unwrap();
+            c.govern(&mut shown).unwrap();
+            let mut a = SpoolEndpoint::open(&root, b"a").unwrap();
+            let mut b = SpoolEndpoint::open(&root, b"b").unwrap();
+            la.entries()[..4].iter().for_each(|e| a.sealed(e).unwrap());
+            a.send(&ask(b"a", ra)).unwrap();
+            c.pump(&mut side).unwrap();
+            a.sealed(&la.entries()[4]).unwrap();
+            let act = seat_act(1, b"a", SeatKind::Cancel);
+            let place = root.join(".seat/in").join(file_name(1, &sha256(&act)));
+            std::fs::write(place, &act).unwrap();
+            c.pump(&mut side).unwrap();
+            lb.entries()[..2].iter().for_each(|e| b.sealed(e).unwrap());
+            b.send(&ask(b"b", rb)).unwrap();
+            c.pump(&mut side).unwrap();
+            b.sealed(&lb.entries()[2]).unwrap();
+            c.pump_rest(&mut side).unwrap();
+            // The rule answers b by how a's run ended.
+            let answer = b.poll().unwrap().remove(0);
+            let told = verdict_of(&answer, sha256(&ask(b"b", rb)));
+            assert!(model || matches!(told, Verdict::Amend(_)), "{told:?}");
+            drop(side);
+            let live = c.close().unwrap().log;
+            let whole = std::fs::read(&journal).unwrap();
+            let mut end = super::super::log::header_bytes().len();
+            let (mut refused, mut kept) = (0, 0);
+            while end < whole.len() {
+                end += 36 + u32::from_le_bytes(whole[end..end + 4].try_into().unwrap()) as usize;
+                std::fs::write(&journal, &whole[..end]).unwrap();
+                let log = read_journal(&journal).unwrap().log;
+                std::fs::remove_file(root.join("a/tap.log")).ok();
+                // Nothing went down that the journal does not name.
+                for of in ["a", "b"] {
+                    std::fs::remove_dir_all(root.join(of).join("down")).unwrap();
+                    std::fs::create_dir(root.join(of).join("down")).unwrap();
+                }
+                let read = read_recorded_tap(&root, b"b", &log).unwrap().chain;
+                let chains: Vec<(&[u8], &LoopLog)> = read.iter().map(|l| (&b"b"[..], l)).collect();
+                let (mut port, mut shown) = (answers(), Counts(0));
+                let answerer = model.then(|| ModelAnswerer::new(&mut port, sampling(), 5_000));
+                let back = Coordinator::recover_governed(
+                    &journal,
+                    policy,
+                    &agents(),
+                    at(),
+                    answerer,
+                    &chains,
+                    &mut shown,
+                );
+                if let CoordKind::Governed { agent, .. } = &log.entries()[log.len() - 1].body().kind
+                {
+                    if agent == b"a" {
+                        let e = back.err().unwrap().to_string();
+                        assert!(e.contains("agent=a") && e.contains("inside a nudge"), "{e}");
+                        refused += 1;
+                        continue;
+                    }
+                }
+                let (mut c, _) = back.unwrap();
+                assert_eq!(&c.log().entries()[..log.len()], log.entries());
+                let (side, _) = SpoolCoordinator::reopen(&root, &c.positions()).unwrap();
+                let mut side = side.reopen_seat(c.seat_taken()).unwrap();
+                c.reconcile(&mut side).unwrap();
+                c.pump_rest(&mut side).unwrap();
+                assert!(c.agent(b"a").unwrap().lost, "{:?}", c.faults());
+                let of_b = c.agent(b"b").unwrap();
+                assert_eq!((of_b.lost, of_b.read, of_b.up), (false, 3, 1), "{end}");
+                assert_eq!((of_b.down, c.seat_taken()), (2, 1), "{end}");
+                let first = std::fs::read(
+                    root.join("b/down").join(
+                        std::fs::read_dir(root.join("b/down"))
+                            .unwrap()
+                            .map(|e| e.unwrap().file_name().into_string().unwrap())
+                            .min()
+                            .unwrap(),
+                    ),
+                )
+                .unwrap();
+                kept += u32::from(first == answer);
+                let log = c.close().unwrap().log;
+                CoordLog::decode_verified(&log.encode(), log.head()).unwrap();
+                assert_eq!(
+                    log.lost(b"a").is_some(),
+                    !log.entries().starts_with(live.entries())
+                );
+            }
+            assert!(refused == 1 && kept >= 4, "{refused} {kept}");
+        }
+    }
+
+    /// Finding 3 of review 2: what the coordinator was short of itself loses
+    /// no agent, no entry and no message, whichever call it met.
+    #[test]
+    fn an_error_of_the_coordinators_own_is_tried_again_and_loses_nobody() {
+        struct Short(SpoolCoordinator, Dice);
+        impl Short {
+            fn now(&mut self) -> Result<(), Fault> {
+                match self.1.roll(3) {
+                    0 => Err(Fault::Ours(refuse("no descriptor is left", "test"))),
+                    _ => Ok(()),
+                }
+            }
+        }
+        impl CoordinatorBus for Short {
+            fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
+                match self.now() {
+                    Err(e) => Ok(Delivery::NotNow(e.to_string())),
+                    Ok(()) => self.0.send_down(a, s, m),
+                }
+            }
+            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
+                self.now()?;
+                self.0.take_up(a)
+            }
+            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
+                self.now()?;
+                self.0.tap(a)
+            }
+            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
+                self.now()?;
+                self.0.take_seat()
+            }
+            fn no_more(&mut self) -> Result<(), Fault> {
+                self.now()?;
+                self.0.no_more()
+            }
+        }
+        for seed in 1..=30 {
+            let (dir, s) = store("short");
+            let root = dir.0.join("spool");
+            let policy = CoordinatorPolicy {
+                seat: true,
+                ..CoordinatorPolicy::with_defaults(8)
+            };
+            let side = SpoolCoordinator::open(&root, &agents()).unwrap();
+            let mut bus = Short(side.with_seat().unwrap(), Dice(seed));
+            let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+            let log = repeats();
+            let mut ends = agents().into_iter().map(|n| {
+                let mut end = SpoolEndpoint::open(&root, &n).unwrap();
+                log.entries().iter().for_each(|e| end.sealed(e).unwrap());
+                for k in 1..=3 {
+                    let p = BusBody::Proposal(Box::new(proposal(9, k, "X")));
+                    end.send(&up(&n, log.entries()[0].digest(), k, p)).unwrap();
+                }
+                end
+            });
+            let mut ends = [ends.next().unwrap(), ends.next().unwrap()];
+            for n in 1..=2 {
+                let act = seat_act(n, b"a", SeatKind::Nudge { text: vec![b'x'] });
+                let at = root.join(".seat/in");
+                std::fs::write(at.join(file_name(n.into(), &sha256(&act))), act).unwrap();
+            }
+            if seed % 2 == 0 {
+                c.pump(&mut bus).unwrap();
+            }
+            c.pump_rest(&mut bus).unwrap();
+            // One nudge and three answers each, and the seat's two to a.
+            let got = ends.each_mut().map(|e| e.poll().unwrap().len());
+            assert_eq!((got, c.seat_taken()), ([6, 4], 2), "{:?}", c.faults());
+            assert!(agents().iter().all(|n| c.log().lost(n).is_none()));
+            assert!(c.faults().iter().all(|f| f.contains("tried again")));
+            // For ever is too long: it ends the run, and says why.
+            c.trouble = Some(Instant::now() - PATIENCE);
+            c.troubled = false;
+            c.in_time().unwrap();
+            assert!(c.trouble.is_none());
+            c.not_now(&"no descriptor is left");
+            c.trouble = Some(Instant::now() - PATIENCE);
+            let e = c.in_time().unwrap_err().to_string();
+            assert!(e.contains("too long") && e.contains("descriptor"), "{e}");
+        }
+    }
+
+    /// Review 2, fault 6: the first of two faults of one operation is the one
+    /// that is named. And faults 4 and 7: a loss is entered right after the
+    /// act it was found in, and never after the close.
+    #[test]
+    fn a_loss_names_the_first_fault_and_is_entered_where_it_was_found() {
+        let (dir, _) = store("first");
+        let (root, journal) = (dir.0.join("spool"), dir.0.join("coord.log"));
+        let at = || DirStore::open(dir.0.join("store")).unwrap();
+        let policy = CoordinatorPolicy {
+            seat: true,
+            ..CoordinatorPolicy::with_defaults(8)
+        };
+        let side = SpoolCoordinator::open(&root, &agents()).unwrap();
+        let mut side = side.with_seat().unwrap();
+        let mut c = Coordinator::open_journaled(policy, &agents(), at(), None, &journal).unwrap();
+        for of in ["a", "b"] {
+            let mut end = SpoolEndpoint::open(&root, of.as_bytes()).unwrap();
+            let log = loop_log(vec![opened(1)]);
+            end.sealed(&log.entries()[0]).unwrap();
+            for n in 1..=2 {
+                let p = BusBody::Proposal(Box::new(proposal(9, n, "X")));
+                let run = log.entries()[0].digest();
+                (of == "a").then(|| end.send(&up(b"a", run, n, p)).unwrap());
+            }
+            std::fs::remove_dir(root.join(of).join("down")).unwrap();
+        }
+        for n in 1..=2 {
+            let act = seat_act(n, b"b", SeatKind::Nudge { text: vec![b'x'] });
+            let place = root
+                .join(".seat/in")
+                .join(file_name(n.into(), &sha256(&act)));
+            std::fs::write(place, act).unwrap();
+        }
+        c.pump(&mut side).unwrap();
+        let why = c.log().lost(b"a").unwrap();
+        assert!(why.starts_with("message 1 cannot"), "{why}");
+        let kinds: Vec<_> = c.log().entries().iter().map(|e| &e.body().kind).collect();
+        let act = kinds
+            .iter()
+            .position(|k| matches!(k, CoordKind::Seat { .. }));
+        let lost = kinds
+            .iter()
+            .rposition(|k| matches!(k, CoordKind::Lost { .. }));
+        assert_eq!(act.unwrap() + 2, lost.unwrap());
+
+        let whole = c.close().unwrap().log;
+        let log = loop_log(vec![opened(1)]);
+        let chains: [(&[u8], &LoopLog); 2] = [(b"a", &log), (b"b", &log)];
+        let (mut c, _) =
+            Coordinator::recover(&journal, policy, &agents(), at(), None, &chains).unwrap();
+        let (mut side, _) = SpoolCoordinator::reopen(&root, &c.positions()).unwrap();
+        c.reconcile(&mut side).unwrap();
+        c.wrong(b"b", "found late".to_string()).unwrap();
+        c.agents.get_mut(&b"b"[..]).unwrap().lost = false;
+        c.settle_all().unwrap();
+        assert!(c.faults().last().unwrap().contains("found late"));
+        assert_eq!(c.pump_rest(&mut side).unwrap(), Pumped::default());
+        assert!(c.close().unwrap().log == whole);
+    }
+
+    /// Review 2, fault 1: a share is counted in bytes too, over the parts a
+    /// bus hands over. And finding 5: what comes after a done message that
+    /// was taken is nobody's fault any more.
+    #[test]
+    fn a_share_is_bounded_in_bytes_and_a_finished_agent_is_left_alone() {
+        /// The last says that the agent's up queue is broken.
+        struct Parts(MemBus, VecDeque<Vec<u8>>, bool);
+        impl CoordinatorBus for Parts {
+            fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
+                self.0.send_down(a, s, m)
+            }
+            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
+                if self.2 {
+                    return Err(Fault::Theirs(refuse("a file that is no message", "")));
+                }
+                self.0.take_up(a)
+            }
+            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, Fault> {
+                self.1.extend(self.0.tap(a)?);
+                Ok(self.1.pop_front().into_iter().collect())
+            }
+            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, Fault> {
+                self.0.take_seat()
+            }
+        }
+        let (_dir, s) = store("bytes");
+        let mut kinds = vec![open()];
+        kinds.extend((1..=200).flat_map(|t| {
+            let calls: Vec<C> = (0..32u32).map(|n| C(n as u8, t as u8, false)).collect();
+            [start(t), turn(t, &calls, u64::from(t))]
+        }));
+        let la = grown(&loop_log(kinds), vec![start(201), closing(200, 6400, 200)]);
+        let big = tap_frame(&la.entries()[2]).len() as u64;
+        assert!(big < LOOK_BYTES / 2 && 200 * big > 2 * LOOK_BYTES, "{big}");
+        let mut bus = Parts(MemBus::new(&agents()[..1]).unwrap(), VecDeque::new(), false);
+        let mut a = bus.0.endpoint(b"a").unwrap();
+        a.publish(&la).unwrap();
+        a.send(&up(b"a", la.entries()[0].digest(), 1, done(&la)))
+            .unwrap();
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let mut c = Coordinator::open(policy, &agents()[..1], s, None).unwrap();
+        c.pump(&mut bus).unwrap();
+        let read = c.agent(b"a").unwrap().read as usize;
+        let bytes: u64 = frames(&la, ..read).iter().map(|f| f.len() as u64).sum();
+        assert!((LOOK_BYTES..LOOK_BYTES + big).contains(&bytes), "{bytes}");
+        let looks = (0..99).take_while(|_| c.pump(&mut bus).unwrap().took == 0);
+        assert!(looks.count() < 9, "{:?}", c.faults());
+        bus.0.put_tap(b"a", vec![vec![0; 40]]);
+        bus.2 = true;
+        c.pump_rest(&mut bus).unwrap();
+        assert!(c.log().lost(b"a").is_none() && c.faults().is_empty());
     }
 }

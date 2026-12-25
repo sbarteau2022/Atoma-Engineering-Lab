@@ -93,7 +93,35 @@ Debug build of the tests, cloud machine of 4 CPUs with other work running; "befo
    No test for 11 to 14. 11 (unlock on drop) shows only when another thread is between fork and exec at that moment. 12, 13 and 14 (sync of journal,
    tap and folder) show only when the power fails: a process that is killed loses nothing the system holds. A test would need
    a disk that forgets, which the machine does not have, or a seam in the code that proves only that the seam is called.
-LEFT. An agent whose tap broke, or who took its whole folder away, and whose loss was not in the journal yet when the coordinator died still
-   blocks the recovery by name: the journal does not say that agent was lost. An agent that writes its tap faster than its share keeps its own
-   messages waiting. An agent that swaps down/ for a link between the check and the write (microseconds) can still have one message
-   put elsewhere: closing that needs opens relative to a folder's handle. A look for a precedent goes through all proposals.
+LEFT after review 1, and what became of it: an agent whose loss was not journaled when the coordinator died blocked the recovery (fixed below, S1). The
+   38 ms of a folder of the most names are met once only if it stays as it is; one that keeps changing costs them at every look. An
+   agent that writes its tap faster than its share keeps its own messages waiting. down/ exchanged for a link between the check and the write
+   (microseconds) can still have one message put elsewhere: closing that needs opens relative to a folder's handle. A look for a
+   precedent goes through all proposals. The zeros of point 5 can hide any number of whole entries before the last, up to 64 KiB (S4).
+
+AFTER REVIEW 2 (2026-12-25; review-2.txt; predictions PREREG-FIX-3.txt), on the join with main and TEAM-STEP. Debug build of the tests.
+S1,S2 HOLDS. The reviewer's random runs, 300 seeds with the process dead after any entry, 6,214 points: refused 0 (444 of 6,200 before), b
+   harmed 0. The same with a's tap gone, and with a byte of it changed. Every point of a governed run with a's tap gone, with the
+   rule and with a model as the answerer: a is lost, b keeps its answers and gets those it lacked. Refused as foreseen only where the journal ends
+   between `governed` and its nudge's `sent`. `dispatch verify` and Ares refuse a recorded part that is gone or changed, by name. CHANGED
+   CLAIM of PREREG-FIX-2, R3: bytes behind the recorded part of an agent not lost are said and not refused.
+S3 HOLDS. A process with no descriptor left (a limit of 64): the look takes nothing and loses nobody, the next reads both agents and nudges both.
+   LIMIT: each agent's tap is one descriptor held. 256 agents under a limit of 256 end the run at the store, loudly, with no agent lost.
+S4 Said right, and the warning with its count is tested.
+S5 HOLDS. A lost agent's tap of another run than its own log is refused by both readers; junk after an accepted done, in the tap or in up/, loses nobody.
+S7 HOLDS. The good messages before a bad file are taken, and so are the good entries before a bad frame.
+S8 The review counted 19 faults, its logs name 18. Of these 16 fail a test, one changes nothing, one has no test (review-2.txt, 8). Prediction WRONG
+   by that one. The nine of its second batch are caught too. 16 more of our own on the new code: 15 caught, and the last, a finished agent whose up/
+   is still looked at, after its test was widened.
+T  HOLDS. TEAM-STEP reads by the same rule. A team that lost an agent is refused as one to go on from, by the words "lost an agent". In a team
+   that went on, an agent lost before all that was laid for it was read does not keep the record from being verified.
+
+A FINDING OF ANOTHER THREAD, in TEAM-STEP: a_team_goes_on_from_every_turn_of_every_agent failed once on a loaded machine and passed over 30 times.
+   Refused was turn 5 of packet-a: "took in a message before that turn which another agent's going back unsends". THE REFUSAL IS RIGHT, THE TEST
+   ASSUMED AN ORDER IT DID NOT FIX. packet-a's answer has to have been sent before the coordinator read the start of packet-b's turn 4.
+   If it was read first, going back to that start unmakes packet-a's answer, and no line has both. The rule agrees with a search of every line there is
+   (the_line_is_the_latest_of_all_that_fit). Shown by forcing the order in the coordinator's chain, all else the same: one entry read earlier gives
+   the refusal, read later gives the line (the_order_of_delivery_decides_whether_a_turn_can_be_gone_back_to). Whole runs with packet-a made slow by
+   1.6 to 2.2 s had packet-b answered first and broke the test in another of its lines, 4 of 4. The exact message was not made to come in a whole run. The
+   test had only a sleep of 1.5 s for the order. Now packet-b waits for a file that packet-a writes once it has its answer. The one place where the
+   order stays open, a run started from a run, asks for a turn that fits either order.

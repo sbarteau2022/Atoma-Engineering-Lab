@@ -306,20 +306,30 @@ fn agent_name(agent: &[u8]) -> String {
     String::from_utf8_lossy(agent).into_owned()
 }
 
-/// The tap against the head the agent's own run left, when it closed. The
-/// tap's newest entries, if the coordinator never read them, are named by
-/// nothing else.
-fn same_as_own_log(run: &Path, agent: &[u8], tap: &LoopLog) -> Result<(), String> {
+/// The tap against the log the agent's own run left, when it closed: it ends
+/// where that does, and the tap of an agent that was `lost`, which is read as
+/// far as the coordinator read it, is a beginning of it.
+fn same_as_own_log(run: &Path, agent: &[u8], tap: &LoopLog, lost: bool) -> Result<(), String> {
     let of = agent_name(agent);
-    let own = run.join("slices").join(&of).join("run/loop.head");
-    if std::fs::symlink_metadata(&own).is_err() {
+    let own = run.join("slices").join(&of).join("run");
+    if std::fs::symlink_metadata(own.join("loop.head")).is_err() {
         return Ok(());
     }
-    let own = Digest32(head_file(&own)?.0);
-    if own != tap.head() {
+    let head = Digest32(head_file(&own.join("loop.head"))?.0);
+    let same = if lost {
+        let log = LoopLog::read_verified(&own.join("loop.log"), head).map_err(|e| e.to_string())?;
+        let there = log.entries().get(tap.len() - 1);
+        there.is_some_and(|e| e.digest() == tap.head())
+    } else {
+        head == tap.head()
+    };
+    if !same {
         return Err(at(
-            "an agent's tap does not end where its own log does",
-            format!("agent={of}, tap={}, loop.head={own}", tap.head()),
+            "an agent's tap does not go as its own log does",
+            format!(
+                "agent={of}, tap={}, loop.head={head}, lost={lost}",
+                tap.head()
+            ),
         ));
     }
     Ok(())
@@ -366,10 +376,8 @@ fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
                 for agent in named {
                     let tap = read_recorded_tap(&spool, agent, log).map_err(|e| e.to_string())?;
                     if let Some(tap) = tap.chain {
-                        // Of a lost agent the tap is read as far as the
-                        // coordinator read it, not to the end of its run.
-                        if closed && log.lost(agent).is_none() {
-                            same_as_own_log(run, agent, &tap)?;
+                        if closed {
+                            same_as_own_log(run, agent, &tap, log.lost(agent).is_some())?;
                         }
                         taps.insert(agent.clone(), (tap, 0));
                     }

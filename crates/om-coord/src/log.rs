@@ -41,8 +41,12 @@
 //! nothing is written, when a whole frame lies further on, and, zeros up to a
 //! sector's end aside, when the length is one no entry can have or the rest is
 //! a whole frame but for its length (finding COO-1).
-//! What this cannot tell from a torn last frame: zeros that swallow a whole
-//! entry and reach into the last one. The bytes cut off are kept, as always.
+//! What this cannot tell from a torn last frame: zeros from an entry's start
+//! that swallow it and any number of whole entries after it, up to 64 KiB of
+//! them. Only a disk that loses what it said was written leaves that. The
+//! bytes cut off are kept, as always, and [`JournalRead::lost_entries`] says
+//! when they are more than one entry's worth. A journal cut that far knows
+//! less than was sent, and an agent that took the rest is then lost.
 //!
 //! The writer holds an exclusive lock on the open file until it is dropped or
 //! its process dies, and [`Journal::recover`] takes it before it reads
@@ -709,6 +713,18 @@ fn starts_whole_frame(bytes: &[u8]) -> bool {
             .is_some_and(|(body, digest)| sha256(body).0 == *digest)
 }
 
+impl JournalRead {
+    /// How many whole entries may lie in the bytes cut off, when those are
+    /// more than the longest entry of this journal takes: not what one
+    /// interrupted append usually leaves.
+    pub fn lost_entries(&self) -> Option<usize> {
+        let long = |e: &CoordReceipt| 36 + e.body.encode().map_or(0, |b| b.len());
+        let sizes = || self.log.entries.iter().map(long);
+        let (longest, shortest) = (sizes().max()?, sizes().min()?);
+        (self.torn_bytes > longest).then_some(self.torn_bytes / shortest)
+    }
+}
+
 /// What [`Journal::recover`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JournalRead {
@@ -1144,6 +1160,17 @@ mod tests {
             (
                 vec![
                     open.clone(),
+                    CoordKind::Accept {
+                        epoch: 1,
+                        members: vec![(b"a".to_vec(), d(5))],
+                    },
+                    lost(b"a"),
+                ],
+                "epoch",
+            ),
+            (
+                vec![
+                    open.clone(),
                     CoordKind::Asked {
                         agent: b"a".to_vec(),
                         proposal: d(5),
@@ -1428,6 +1455,30 @@ mod tests {
 
     /// Review 1, finding 5: the first sectors of the last frame never reached
     /// the disk and the later ones did.
+    /// Finding 4 of review 2: a hole over several synced entries is cut like
+    /// a torn frame, and is told from one by its length.
+    #[test]
+    fn a_cut_of_more_than_the_longest_entry_is_counted() {
+        let log = sample();
+        let long = |e: &CoordReceipt| 36 + e.body.encode().unwrap().len();
+        let sizes = log.entries.iter().map(long);
+        let (most, least) = (sizes.clone().max().unwrap(), sizes.min().unwrap());
+        for (torn_bytes, want) in [
+            (0, None),
+            (most, None),
+            (most + 1, Some((most + 1) / least)),
+            (10 * most, Some(10 * most / least)),
+        ] {
+            let read = JournalRead {
+                log: log.clone(),
+                torn_bytes,
+                torn_kept: None,
+                no_header: false,
+            };
+            assert_eq!(read.lost_entries(), want);
+        }
+    }
+
     #[test]
     fn a_hole_from_the_last_frames_start_to_a_sectors_end_is_a_torn_end() {
         let (dir, path) = place("hole");

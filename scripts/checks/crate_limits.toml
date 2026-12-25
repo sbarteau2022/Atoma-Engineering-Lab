@@ -10,8 +10,10 @@
 # With packet TEAM-STEP (ONE_MIND.md §8.4.66.1), 2026-12-25: where a finished team stands when an agent is put
 # back to a turn (line.rs) and an agent's queues laid and opened again (spool.rs). Both read the coordinator's own chain
 # and queue form, so they sit with them. DOCS-1 added doc comments.
+# 11600 -> 12400 after its second review, 2026-12-25: one reading rule for a tap, the coordinator's own errors told apart, and
+# mostly the tests of both and of the faults no test had noticed.
 [om-coord]
-src_lines = 11600
+src_lines = 12400
 dependents = ["om-ares", "om-harness-model", "om-report"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
