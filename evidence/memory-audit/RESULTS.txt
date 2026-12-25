@@ -82,6 +82,28 @@ The measurement is of the driver, not of the HTTP edge in front of it.
 Found beside it: a test of tests/journal.rs copied the open journal while the writer was still appending (red on main,
 run 51827914564, 1,342 bytes of a record half written). It now waits for the writer.
 
+PACKET MEM-2 (PREREG-MEM-2.txt; mem2-b3.txt; reference engine and the scheduler alone, made workloads from fixed seeds)
+B1  HOLDS.  Tokens equal without a budget, with room for all and with the budget cut in the middle of a run, at pipeline depth 1 and
+            2, and each run replays.
+B2  HOLDS.  At or under the budget after each input but for that input's own spills, checked after every input of the random test.
+B3  KILLED. Budget a quarter of what the run would write, 20 seeds, hit tokens, by cost against oldest used first:
+              typed index, a state every  1, 10, 100 tokens   645,620 / 647,240 / 647,436  against  647,144 / 647,864 / 648,056
+              page index                                       660,868 / 663,144 / 663,276  against  662,504 / 663,292 / 663,420
+            By cost was ahead on 1 to 6 seeds of 20. As written before the measurement, the priority is removed and what was
+            used longest ago goes first. Seen beside it and NOT predicted: at a sixteenth, by cost was ahead on 20 of 20
+            (592,012 against 559,364; 604,696 against 564,820). That is a lead for a packet with its own prediction, no result.
+B4  HOLDS.  The random test found a fault in the first version (the file of a parent that nobody needed any more was left). After the fixes 3,000 seeds in both forms: no difference, no stall, 45,276 files dropped.
+B5  HOLDS.  A 2 MB file system, tests/restore_points.rs a_full_disk_stops_a_run_without_a_budget_and_not_one_with: without a
+            measured budget the run stops after 51 requests ("database or disk is full"); with it all 6,000 are
+            served, 55,728 files dropped, 358,400 bytes at the most.
+Two faults older than this packet, found by it and fixed:
+ 1  A request running alone was ended for want of pages while 18 idle pages stood there: each idle block had a cached child, so none was
+    a leaf. Now, as a last resort, such blocks go too, deepest first. Only runs that ended a request before change.
+ 2  The typed index raised its ceiling by every page spilled and evicted by age alone, so it could lose the entry
+    of a block still on disk. Under a budget it never evicts an entry that a cached or stored block needs: hit tokens 552,172
+    to 649,320 (+17.6 %) with room for every file. Without a budget it is as before, so that older records replay.
+The files are counted by their length; a disk gives whole blocks. The next measurement of free space corrects for it.
+
 WHAT WAS DECIDED
 M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states and rebuild (MEM-4).
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
