@@ -18,7 +18,7 @@ superposition'".
 Labels: READ = read in this repository at 587d45c3. CITED = passages read at
 the source on 2026-12-24; (abstract) where only the abstract was read.
 INFERRED = reasoning from those. MEASURED = counted for this card, over
-recordings. The papers, one entry each, are FRONTIER.md C-HAR.2.
+recordings. The papers, one entry each, are FRONTIER.md C-HAR.3.
 
 
 0. THE ANSWER
@@ -262,4 +262,4 @@ recordings. The papers, one entry each, are FRONTIER.md C-HAR.2.
   approach that failed, placed in its situation report, with no spend and no
   limit in them. H1's "report" means that cleared report. The rule, where the
   harness breaks it today, and the sources: ONE_MIND.md 8.4.54, FRONTIER.md
-  C-HAR.3, draft PR-SHADOW-1.
+  C-HAR.4, draft PR-SHADOW-1.

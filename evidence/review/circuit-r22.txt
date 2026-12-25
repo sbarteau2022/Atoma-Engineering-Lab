@@ -1,0 +1,84 @@
+circuit-r22: the first circuit, a finished run's text drafting a later run's
+tokens. R22 card.
+
+Date: 2026-12-24. Branch: claude/project-thread-0r1na3.
+Author: the thread "Build the five signature designs", which also built the
+packet. This card was written after the build, not before it, so its
+predictions concern runs not yet made. Under R15 the author does not certify
+this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-24: build the five designs of the audit "Atoma
+architecture audit and five signature implementations", with "security and
+compliance as first principles" (11:47Z).
+
+Labels: READ = read in this repository (om-harness-model enrol.rs, om-server
+atom_store.rs, om-drive recall_source.rs, ONE_MIND 8.4.52). CITED = read
+outside it on
+2026-12-24, entry in FRONTIER.md C-HAR.2 unless another is named; what was
+read of each source is in its read_by line. INFERRED = reasoning from the
+two. MEASURED = run for this card or the packet.
+
+
+1. WHAT WE HAVE (READ)
+
+  A run whose own verifier passed gives atoms to the mind; the export builds
+  a named recall store; lane R drafts from it; the engine verifies each draft
+  by its own greedy step; and each admitted draft is read back to the atom
+  and run it came from. MEASURED (8.4.52): on the noise checkpoint, tokens
+  equal the lane off.
+
+
+2. THE FRONTIER (CITED)
+
+  who                    does                          what they learned
+  SuffixDecoding         drafts from earlier output    works without a draft model
+  (A-SPEC.2)
+  AgentSAM (44)          drafts from other sessions    16.3% faster from the
+                         too                           request's own text, 21.2%
+                                                       with other sessions
+  TraceSpec (45)         measures acceptance by step   the pooled mean can rise
+                                                       while matched steps fall
+  MemoryGraft (46)       plants bad "successes" in     memories rarely say where
+                         an agent's memory             they came from
+  MemAudit (47)          finds poison by replaying     works backwards because
+                         without each memory           origin was not kept
+
+  What differs here (INFERRED): entry is gated by a verifier, each draft is
+  traced to a run, and a run can be withdrawn. The parts of (44) read describe
+  no gate, trace or withdrawal.
+
+
+3. WHAT TO EXPECT, HONESTLY
+
+  Most of the published gain comes from the request's own text: other
+  sessions added about 5 points in (44), on another task and model. The gain
+  of this circuit over a lane that reads only the current request may be
+  small. PR-CIRC-1 has no such arm. Its question is custody and whether a
+  task's own run helps more than others', so the arm is not needed there,
+  but no speed claim may be made without it.
+  PR-CIRC-1 does follow (45) and (44) where it matters: the same requests in
+  every arm, and no request from a run whose atoms are in the store.
+
+
+4. SECURITY
+
+  - A poisoned atom cannot change a token here: a draft is only a guess that
+    the engine's own greedy step must equal. MemoryGraft works because the
+    memory is read into the prompt. Any path that puts atom text in a prompt
+    does not have this protection and needs its own gate.
+  - A passed verifier shows the task was done, not that the text is safe.
+  - Timing does leak: accepted drafts come faster, which can tell a client
+    that a text is in the store (A-SPEC.7 reports datastore contents read
+    this way). One store must not serve two principals. Today nothing in the
+    lane enforces that; it is a condition on serving more than one.
+  - Withdrawal removes a run from the next export. A store already built
+    keeps it until it is rebuilt.
+
+
+5. PREDICTIONS (beyond PR-CIRC-1, which stays as drafted)
+
+  C1  Against a lane that drafts from the request's own text, adding the store
+      raises accepted tokens on the same requests by less than half of what
+      the first lane gives. False if it adds half or more.
+  C2  A store with atoms planted to be wrong at every step leaves every reply
+      token unchanged and costs only speed. False if one token differs.

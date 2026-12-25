@@ -69,7 +69,9 @@ dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-
 # the workspace. Two in five lines are comment: every rule says what it keeps out and what it does not.
 [om-private]
 src_lines = 1350
-dependents = ["om-harness-model", "om-server"]
+# + om-ares (the run's events log) and om-mind (its folder and exports), PR 233, 2026-12-24: the rule of §3.9 that such
+# a folder or log goes through this crate.
+dependents = ["om-ares", "om-harness-model", "om-mind", "om-server"]
 
 [om-regulator]
 src_lines = 14600
