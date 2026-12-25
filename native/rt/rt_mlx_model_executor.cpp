@@ -1169,8 +1169,8 @@ private:
         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
-        // (om_intel::verify_cost holds whole passes of the kernel at 659464b, which this one replaced), so the
-        // default is one launch.
+        // (ledger row R-042 holds whole passes of the kernel at 659464b, which this one replaced), so the default is
+        // one launch.
         return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                            {N, 1, q.weight.shape(0)}, *s_);
     }
