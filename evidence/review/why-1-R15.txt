@@ -1,0 +1,300 @@
+REVIEW (R15): packet WHY-1, the subagent contract and the bound report; commit 21f1e140
+Reviewer: an agent that wrote none of it. Read in /home/claude/review/why at 21f1e140 against
+submit/tc-0-ff-read. Nothing there was edited. Experiments and planted faults ran in a scratch
+clone at the same commit. 2026-12-23 (runs ended after midnight UTC), cloud CPU, 2 cores.
+
+VERDICT: REJECT.
+The packet's claim is a proof: work is taken only when the neighbourhood was read, and turning
+away cannot be handed in. Both fail on the built command. A handback written from the text of
+the contract alone, with no source file opened and no line of code changed, is TAKEN. A report
+that says "none, I stopped" is TAKEN. The answer `changed`, on a place that names a symbol, is
+taken when it is false and refused when it is true. The contract leaves out the call sites that
+matter most here: the agent loop's own calls to its model, verifier, memory and bus ports. The
+forms, the parser and the idea are worth keeping, and most fixes are small. It needs those fixes
+and a second reading, because the sentences that say "proof" and "impossible" carry R23 and R24.
+
+COUNTS. 21 findings: 5 blocking, 11 should fix, 5 notes. 20 faults of my own planted: 1 caught,
+19 survived. 2 control faults: both caught. The filed statistic reproduces byte for byte.
+
+Paths below are under /home/claude/staging/why/attacks/ unless they start with crates/,
+evidence/ or ONE_MIND.md. "Ran" means I ran it; "read" means I only read it.
+
+-------------------------------------------------------------------------------------------
+PART 1. FINDINGS
+
+F1  BLOCKING. A quote does not prove that a line was fetched. The contract hands the quote down.
+    Where: crates/om-harness/src/coord/contract.rs:18-20 and 899-916; ONE_MIND.md 3.6.5 ("A
+    quote shows the line passed through whoever answered") and its row in the wiring ledger.
+    What: a caller's site is a place where a touched name is written, and the contract lists the
+    touched names. A dependency's site is a definition, and the contract lists its name. Any such
+    name of 8 characters or more is a valid quote. The header's "which no list handed down
+    contains" is false. No reason is looked at: "it holds" six times passes, and so does "-".
+    How I know (ran): forge.py reads only the contract. tree/t1.contract has 6 places and
+    tree/a01-forged-from-contract.handback answers all 6: TAKEN. On the two real contracts, with
+    their real base trees, the same script passes 54 of 127 places of SEC-1 and 7 of 13 of
+    BLOCK-1c. Neither is taken whole: the names left over are short, or the site does not write
+    the touched name.
+    Smallest fix: the quote must be the whole trimmed line of the site, and is refused if it is
+    a part of the contract's own text. Refuse a reason that repeats another place's reason.
+
+F2  BLOCKING. Doing nothing and saying nothing is taken.
+    Where: contract.rs:922-997; contract_command.rs:146-190; R23; 3.6.5 ("by making the other
+    one impossible to hand in").
+    What: nothing compares the touched symbols with what changed. A subagent that met a limit and
+    stopped leaves the tree as it was, answers `holds` everywhere and sends no bound. No rule
+    notices. "A bound report for every limit met" cannot be checked, and is not said to be so.
+    How I know (ran): the run of F1 used the base tree as the submitted tree. It printed
+    "symbols changed 0; bounds 0" and TAKEN.
+    Smallest fix: a touched symbol that did not change is a point against the handback unless a
+    bound report stands beside it.
+
+F3  BLOCKING. `changed` is taken when false and refused when true.
+    Where: contract.rs:965-971; crates/om-code/src/contract.rs:186-216 (moved).
+    What: `changed` asks only that some byte of the file differs. If the place's own symbol did
+    change, moved() names it, it is not among the touched, and the handback is refused. So on a
+    place that names a symbol, only an untrue `changed` can pass. An honest agent learns to lie.
+    How I know (ran): tree/s4 adds one comment line at the end of two files and answers all four
+    places `changed` (changed.handback): TAKEN. tree/s5 really edits the caller `halve` and says
+    so (honest-changed.handback): "halve changed and is not in the contract", not taken.
+    Smallest fix: `changed` on a named symbol needs that symbol in `moved`, and the message then
+    says to have the contract issued again with it. On a `-` place, compare the site's lines.
+
+F4  BLOCKING. The judge of a bound lets a report turn away.
+    Where: contract.rs:769-816 collects what is open; only the `Ends::Law` arm (864) reads it.
+    What: with `ends iterate N` or `ends owner ...` nothing that is open is ever said. 3.6.5 says
+    the judge "refuses by name" a measured limit whose instrument was not tried. It does not.
+    How I know (ran, `om-code contract bound`, files in bounds/, every one TAKEN):
+      b01 frozen, "why the preregistration will not allow it", redesign "none, I stopped"
+      b02 `ends owner I am blocked, please close this`, with a redesign made of dashes. R23 says
+          "blocked" cannot be written.
+      b03 measured, with no null and no power
+      b04 null 19/19 and power 0/60, cause `representation`: under 20 worlds the rule that the
+          cause is the instrument does not apply either
+      b06 a law whose premise is "-" and whose two refuted redesigns both cite LICENSE;
+          found-on "corpus c2", judged-on "corpus c2."
+      b07 a measured law on 0/20 and 20/20 worlds "read" from LICENSE
+    Smallest fix: say every open point whatever the end is, unless the redesign it goes on with
+    attacks that cause. Apply the false alarm rule at any number of worlds. For a law, two
+    redesigns need two evidence files. Say in 3.6.5 that found-on is compared as text only.
+
+F5  BLOCKING. The narrowing leaves out callers that go through a trait, and those are real uses.
+    Where: crates/om-code/src/port.rs:129-135 (the argument) and 350-381 (reach).
+    What: "A file can call the changed one only on a value of its type, and gets such a value
+    only from an item that names the type" is false for `&dyn Trait` and for generics. The file
+    that calls through the trait names nothing in the implementor's file, so reach drops it. The
+    command then says these files "cannot reach what it names".
+    How I know (ran, graph/one.rs, on this commit's own tree). Each file is NOT a place:
+      om-harness-model port.rs, <impl ModelPort for HttpModelPort>::complete, and the type
+        HttpModelPort: om-harness agent/run.rs:1668 `self.model.complete(request, wall)`
+      gate.rs, <impl VerifierPort for TestCommandVerifier>::verify, and the type: run.rs:2617
+      memory.rs, <impl MemoryPort for ShardMemory>::commit: run.rs:1485
+      coord/spool.rs, <impl BusPort for SpoolEndpoint>::send: run.rs:1155
+      om-code port.rs, this packet's own file, <impl CodePort for LinkedCode>::seams, and the
+        type LinkedCode: agent/slice.rs:3051
+    tree/d is the smallest case: the only caller in the workspace is dropped, 0 places issued.
+    graph/holes.rs counts by text match: of 291 methods that implement a workspace trait, 176
+    lose at least one file that names the trait and calls the method. That is an upper bound
+    (`.take()` and `.get()` match too); I read about 70 of its lines, and most were real calls.
+    So evidence/bounds/graph-without-types.bound meets its own `fails-if any file left out by
+    the rule uses the type`, and `state kept` is wrong. The evidence could not see this: it read
+    the 58 dropped files that write the type's name, out of 45,888 files left out and counted.
+    Smallest fix: for a method of `impl Trait for T`, start reach from the trait's file too. Until
+    then do not narrow such methods. Add tree/d as a test. Correct the bound and 3.6.5.
+
+F6  SHOULD FIX. Changes the graph check does not see pass in silence.
+    Where: om-code contract.rs:186-216; contract_command.rs:168-169.
+    How I know (ran, all TAKEN with "symbols changed 0"):
+      tree/s1 swaps one `use` line in two files, so both callers now call the function that does
+        not round. Places 1 and 3 are those very lines, and `holds` is accepted for them: the
+        quote is read from the base tree and never compared with the submitted one.
+      tree/s2 adds `impl Drop` that aborts, a new build.rs, a Cargo.toml profile and a CI file.
+      tree/m2 changes a constant written inside a macro call. This packet's own enums (Cause,
+        Side, BoundKind) are written by such a macro.
+    "A new one has no neighbours to have read" is false of an impl.
+    Smallest fix: print every file that differs between the trees and holds no answered change,
+    and refuse `holds` when the site's line differs in the submitted tree.
+
+F7  SHOULD FIX. The contract being checked is whatever file is handed in.
+    Where: contract_command.rs:147-163. The contract is issued again from the text's own packet,
+    base, touched, context and may-leave, so an edited contract agrees with itself.
+    How I know (ran): tree/t1-edited.contract drops the context line, sets may-leave 6 and names
+    another base commit. With six `unread` answers and reasons of "-": TAKEN. The output prints
+    neither the contract's digest nor may-leave, so nobody would see it. `--commit` is free text
+    and contract.base is compared with nothing.
+    Smallest fix: `check --digest D`, D being what `issue` printed, required; print packet, base,
+    may-leave and the touched symbols; refuse base != --commit.
+
+F8  SHOULD FIX. "The step tells which relation and not which file" is contradicted by its data.
+    Where: README, the helix row; ONE_MIND.md 3.5.5 and 3.6.5; helix-step-phase.bound (`why`).
+    What: the packet says the right target is a read in the SAME step. Section 5 of why-c2.txt,
+    which carries "not which file", was asked of ANY LATER read, the target the packet rejects.
+    RUN.txt quotes its 1.33 and does not say so.
+    How I know (ran, stat/extra.py and extra2.py on rows.tsv, SHA-256 as filed). Phase, given
+    the relation:
+      any later read (as filed)      1.33 [0.95, 2.11]   n=20 sessions, not told apart from 1
+      same step                     10.59 [3.10, huge]   n=21, TELLS by the packet's own rule
+      same step, given which way    10.79 [2.96, huge]   n=13, TELLS
+      labels shuffled, 400 times    median 1.24 [0.67, 2.44], none reached 10.59
+    It rests on 21 sessions, 19 of them with no contrary pair, so I claim only that "not which
+    file" is not shown. In recall, phase on top of relation-by-step is undecided: +4.9 points at
+    5 files [-2.4, +12.6].
+    Smallest fix: print both targets in section 5 and strike "and not which file".
+
+F9  SHOULD FIX. Honest reports are refused, and the way through is to write something untrue.
+    How I know (ran, bounds/h01 to h05, none taken):
+      h01 a reason not known to apply elsewhere: refused, so an agent invents an `applies`
+      h02 the owner is asked with a redesign that was tried and works (`kept`): "no redesign
+          ready". Only an untried one counts. A test pins this.
+      h03 a redesign that failed even on the data that suggested it: refused as "judged on what
+          suggested it". That failure is strong evidence and safe to report.
+      h04 the instrument was broken AND the question was wrong, which is what 3.5.5 says of the
+          step phase: one cause fits in the form, so the second must be left out
+      h05 a proof with one premise to attack cannot end as a law; a second redesign is made up
+    Smallest fix: allow `applies none-found`; count `kept` as ready; let found-on equal judged-on
+    when the state is refuted; allow a second cause line.
+
+F10 SHOULD FIX. The power check overflows.
+    Where: contract.rs:793, `s.hits * 100 < s.worlds * MIN_POWER_PERCENT` in u32.
+    How I know (ran): bounds/b05 with power 1/85899346 panics the debug build, "attempt to
+    multiply with overflow". No release profile turns overflow checks on; the same line compiled
+    with -O says 1 in 85,899,346 is power enough. percent() beside it uses u64 and is right.
+    Smallest fix: u64 on both sides.
+
+F11 SHOULD FIX. Evidence may be any file on the machine.
+    Where: contract_command.rs:166 and 233, `root.join(p)`.
+    How I know (ran): /dev/null (b08) and ../../../../etc/hostname (b09) are TAKEN as evidence.
+    b10 names /dev/zero: under a 1.5 GB memory limit the read failed and it was refused; I did
+    not run it without a limit, where that read has no end.
+    Smallest fix: refuse an absolute path, a `..` part and anything but a regular file; cap the
+    size; refuse an empty file.
+
+F12 SHOULD FIX. The numbers and the whole command are untested. See PART 2.
+    What: no test runs `om-code contract` or `om-code edges`. The command may exit 0 on a refused
+    handback (R15), skip issuing the contract again (R14) or compare the trees the wrong way
+    round (R16), and all tests pass. 20 worlds, 50 percent and the rounding are not pinned.
+    Smallest fix: one test that runs issue and check as a process, with one bad handback, and one
+    boundary case for each number.
+
+F13 SHOULD FIX. `om-loop context` does not print what a run left open.
+    Where: crates/om-harness-model/src/context_command.rs:51-76.
+    How I know (ran on copies of all 20 runs under evidence/ that have a plan.bin):
+      In 10 runs the loop ended on its time budget or a model failure. The record holds that as
+      an open item (ClosedWithoutFinish). It has no node, so the command drops it: 9 of the 10
+      print the one line `goal`, and one prints `goal` and `gate:1`.
+      In the other 10 the gate rows of the finish are in the graph, not reached and not named.
+      The packet's test pins "nodes 61", "reached 60" and does not say the missing one is gate:1.
+    None of the 20 runs has an attempt or a hypothesis, so those lines are untried on real runs.
+    Smallest fix: print `open ...` lines from facts.open and a line naming every node, calls and
+    files aside, that was not reached.
+
+F14 SHOULD FIX. The filed helix bound puts two instruments in one report.
+    Where: evidence/bounds/helix-step-phase.bound, the null and power lines.
+    What: `null 17/20` is the first instrument's. `power 0/60` is the NEW statistic on the old
+    target (worlds.txt, last line). The first instrument's power was never measured; its review
+    (helix-0-R15.txt, F5) says so. The judge cannot notice.
+    Smallest fix: drop the power line, or measure it.
+
+F15 SHOULD FIX. "The file in hand" is the session's FIRST file.
+    Where: 3.6.5 ("callers of the file in hand ... in step 2 84% are its dependencies"), 3.5.5.
+    How I know (ran, stat/extra.py, part E): why.py uses the first file read. For the latest
+    file, the one in hand, step 2 is 59.5% and not 84.5%; step 1 is 87.2% and not 89.9%. The two
+    are the same file in 65% of lookups. RUN.txt words it correctly.
+    Smallest fix: write "the session's first file".
+
+F16 SHOULD FIX. Other sentences that are false or too strong as written (read against the code
+    and the runs above).
+      3.6.5 "refuses: ... a quote that is not on the line of the site": for a dependency any line
+        of the whole definition passes (ran, tree/t5), and for a file place any text of the file.
+      README "a handback refused unless each place is answered from its own line": the same, and
+        `changed` and an allowed `unread` quote nothing.
+      README "a contract listing every place the code graph ties to a change": F5.
+      3.6.5 "On all 1,041 types of the repository with a name of their own": reach.rs also skips
+        names under 7 characters (about 240 by a rough count of mine) and type aliases. The words
+        "left out no file that uses the type" were checked only for files that write its name.
+      R24 "its work is taken only when every place ... is answered": true of counting answers,
+        not of having read the place (F1), nor of the places left out (F5).
+
+F17 NOTE. The statistic, beyond F8.
+      The 4.8 points for "the step chooses" hold at 3 and 5 files. At 10 files the two arms are
+      64.1% and 64.3%, a difference of -0.1 [-4.6, +4.2]. why-c2.txt shows both, RUN.txt and
+      3.6.5 only the gain.
+      "Reads" are rows, one per lookup: 148 in step 1 are 45 distinct session-file pairs, 116 in
+      step 2 are 53. By pairs the shares are 41/45 and 46/53, so the finding stands.
+      On c2 itself the shuffled null for "any later read" has its median at 0.86, not 1, so
+      "1.01" is not a clean nothing (p=0.060, printed in why-c2.txt and not in the prose).
+      Power of 43 in 60 is for a phase planted in half of all reads. At 0.3 it is 18 in 60, and
+      at 0.1 and 0.2 it is 4 in 60.
+
+F18 NOTE. What the contract leaves out is not in the contract. The counts of unresolved names and
+    dropped files go to the issuer's terminal; `check` computes them again and discards them
+    (contract_command.rs:158). The subagent and the reviewer never see "77 files left out".
+
+F19 NOTE. "Used on ... BLOCK-1c and SEC-1 ... What that showed is in their audits" (8.4.41): the
+    tree at this commit holds no contract, no handback and no such audit. block-audit.txt does
+    not mention a contract. Not checkable here.
+
+F20 NOTE. One quote answers a place with many sites. SEC-1's contract has 152 sites in 127
+    places, up to 8 in one, and one of the 8 has to be quoted.
+
+F21 NOTE. "Plain text" lets through U+202E, U+2028 and zero-width characters (hostile/p08, p09).
+    A zero-width space makes the why differ from the claim it repeats.
+
+-------------------------------------------------------------------------------------------
+PART 2. FAULTS I PLANTED (one at a time, file restored after; driver faults/mut.py)
+  Tests run. om-harness and om-code faults: om-code's suite, modules contract, port, cli, seam
+  and link_seams (no other test names this code). R17, R18: om-harness-model's suite, filter
+  `context`. R20: om-reuse, filter `helix`. The full om-code tests passed once, unchanged.
+  R1  the least worlds, 20 to 2                                   SURVIVED
+  R2  a false alarm share rounded down (21/200 passes)            SURVIVED
+  R3  enough power at 11 percent, not 50                          SURVIVED
+  R4  a BROKEN premise no longer stops a law                      SURVIVED
+  R5  a bound with no evidence line stands                        SURVIVED
+  R6  a redesign may attack `law`                                 SURVIVED
+  R7  a file-level place takes any quote                          caught (contract::a_handback_..)
+  R8  white space counts in the eight characters                  SURVIVED
+  R9  the bounds' evidence read from the base tree                SURVIVED
+  R10 the quote looked for in the submitted tree                  SURVIVED
+  R11 a submitted file the parser refuses is passed over          SURVIVED
+  R12 unresolved names reported as none                           SURVIVED
+  R13 reach does not follow ambiguous links                       SURVIVED
+  R14 the command does not issue the contract again               SURVIVED
+  R15 the command exits 0 when the handback is not taken          SURVIVED
+  R16 the command compares the trees the wrong way round          SURVIVED
+  R17 `context` counts memory entries and does not list them      SURVIVED
+  R18 `context` hides gate rows                                   SURVIVED
+  R19 `edges` prints TO before FROM                               SURVIVED
+  R20 `helix0 --rows` counts this session among the earlier ones  SURVIVED
+  Controls: any quote in the file counts (the audit's W1), and context lines under another word.
+  Both caught, so the filters do run the tests.
+
+-------------------------------------------------------------------------------------------
+PART 3. CHECKED AND FOUND RIGHT
+  Ran:
+  - The parser. CRLF, a doubled field, iterate 0, 2^32-1 and 2^32, 0/0 worlds, bytes that are not
+    UTF-8, an empty file and a lone line feed are each refused with no panic. A 20 MB line took
+    2.6 s, 200,000 evidence lines 7.9 s, 100,000 redesigns 1.4 s: no blow-up.
+  - A handback short of an answer, a wrong commit at check, a removed module line, a changed
+    plain constant: refused.
+  - why.py on the filed inputs gives why-c2.txt byte for byte. worlds.py gives the ten lines of
+    worlds.txt. The hashes in RUN.txt are those of rows.tsv and edges.tsv.
+  - Sessions: 55 first files, all different. Resampling by first file moves the 7.04 interval
+    from [3.74, 15.77] to [3.52, 20.10]. A phase-blind world of mine with topics reads TELLS in
+    4 of 60 (same step) and 1 of 60 (any later). The instrument is honest there too.
+  - Evidence digests of the four filed bounds all match.
+  Read:
+  - The 58 narrowed lines: 13 names; I looked at lines of every name, and each is another thing
+    of the same name, as the audit says. The sample is right about itself; F5 is outside it.
+  - Tests: 8 and 2, as 8.4.41 says. BLOCK-1c's contract has 13 places and `mul` is one of them.
+  - What 3.6.5 says it does not prove (a right reason, places outside Rust, names in macros).
+
+-------------------------------------------------------------------------------------------
+PART 4. NOT CHECKED
+  - That 377 places were issued before the narrowing, and that `mul` held the bug.
+  - The 407 lines marked `never` in reach.txt, and whether other names lose true uses besides
+    those behind a trait.
+  - The new helix0 --rows code against the corpus: I read it and used its filed output.
+  - Whether PR-REL-1's draft is fit to freeze. The arithmetic behind the clock and transcoder
+    bounds, beyond their digests and the figures quoted from their reviews.
+  - Runs with attempts, hypotheses, memory entries or resets in `om-loop context`: none on file.
+  - The C-family build, macOS, clippy and the repository's own check scripts.
+  - A release build of `om-code` on b05: I compiled the one expression, not the command.

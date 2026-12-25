@@ -3538,6 +3538,7 @@ dependencies = [
 name = "om-code"
 version = "0.1.0"
 dependencies = [
+ "om-contract",
  "om-harness",
  "om-ir",
  "proc-macro2",
@@ -3546,6 +3547,14 @@ dependencies = [
  "syn 2.0.119",
  "tree-sitter",
  "tree-sitter-cpp",
+]
+
+[[package]]
+name = "om-contract"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3687,6 +3696,7 @@ version = "0.1.0"
 dependencies = [
  "om-ares",
  "om-code",
+ "om-contract",
  "om-coord",
  "om-discover",
  "om-drive",

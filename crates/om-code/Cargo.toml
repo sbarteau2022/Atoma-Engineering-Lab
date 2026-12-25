@@ -12,6 +12,8 @@ workspace = true
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-harness = { path = "../om-harness" }
+# The contract a change is issued and checked under (packet WHY-1).
+om-contract = { path = "../om-contract" }
 sha2 = "0.10.9"
 # Pinned to the versions already in the lab's lock (H-PARSE-7: no new package).
 syn = { version = "=2.0.119", features = ["full", "visit"] }

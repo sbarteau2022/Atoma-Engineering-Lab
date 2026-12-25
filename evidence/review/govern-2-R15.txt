@@ -1,0 +1,111 @@
+R15 review of local/stack at 3e2edc78. I wrote none of it. "Run" means I ran a probe, a planted fault or a command. "Read" means read, not run. My worktree, target directory and probes are removed, and nothing was pushed or posted.
+
+VERDICTS
+1. WHY-1 v3: ACCEPT WITH FINDINGS. Mend 1 before "whatever differs is named" is relied on.
+2. GOVERN-2: ACCEPT WITH FINDINGS. I landed no governed work without the check. Findings 2 and 3 are holes in what a reviewer is told. Finding 4 loses an honest slice.
+3. TC-0 rewrite: ACCEPT WITH FINDINGS (wording only). Every number matches what I recomputed.
+4. The merge: ACCEPT WITH FINDINGS. Nothing of main's is lost against the main it merged (c0d7768e). Main has since moved, and some text is stale.
+
+FINDINGS, BY SEVERITY
+
+1. HIGH. A change of behaviour can be taken with nothing named. Run, `om-code contract check`.
+- Where: crates/om-code/src/contract.rs, `seen` (line 409) and `moved` (line 467).
+- Shown: a file holds two `macro_rules! limit` with the same name (10 and 1000000). Textual order decides which one `allowed(x)` uses. I swapped the two bodies while `work`, the touched symbol, was changed honestly. The check printed "symbols changed 1 ... files also 0" and TAKEN. Swapped one way, the limit in force falls from 1000000 to 10; the other way it loosens.
+- Cause: both functions compare sets of (name, kind, body), plus the lines no symbol holds with the symbols blanked out. The order of symbols among themselves and against the other lines is lost.
+- Effect: it contradicts the rule that whatever differs is named, and GOVERN-2 inherits it.
+- Fix: compare the ordered sequence of (name, body) interleaved with the remaining lines. At the least, put a file in `also` when its bytes differ and nothing else names it, or when its symbol order changed.
+- Not affected: swapped cfg twins are caught, because attributes are in the body digest (run for `mod`).
+
+2. MEDIUM-HIGH. A comment counts as doing the work, and in a governed run the reviewer is not told. Run end to end through `om-loop dispatch`.
+- Where: crates/om-contract/src/lib.rs:1272 (`still` treats `reworded` as done) and crates/om-harness-model/src/handback.rs:735 (`points` uses only `handback.untouched`).
+- Shown: the contract named `src/a.rs a` and `src/a.rs rest`. The child changed `a` and put only `// done` inside `rest`, with no `untouched` line. The handback was taken and the work merged. The two points left were both crossings; nothing in the record or `govern show` said that `rest` was not changed in code. Without the comment, the same child must say so and a point results.
+- Note: the author chose this for WHY-1, where a comment may be the task. In GOVERN-2 it is a way past the `untouched` point.
+- Fix: carry touched symbols that were only reworded in the verdict, and add a point for each.
+
+3. MEDIUM. Work the graph does not cover leaves no point when the tree has a graph. Run end to end.
+- Where: handback.rs:771 `without_graph`, called at govern.rs:697. It gives `graph:1` only when a whole tree has no graph.
+- Shown: a Cargo tree with tools/gate.py and tools/use.py, which imports it. The slice changed `allowed(x)` to `allowed(x, y)` returning True, which breaks use.py. It was taken with one `also` line, merged, and `govern show` said "0 points an accept rules on". The brief said "the graph could not resolve 0 names", which reads as reassurance.
+- Effect: a pure Python tree gets a warning; the same change in a mixed tree gets none. By reading, this also holds for Rust files known only at file level (outside every member, or refused by the parser).
+- Fix: one point per slice listing its changed files that the graph does not hold at symbol level, and the same sentence in the brief.
+
+4. MEDIUM. A stray link or odd file name ends the child's run instead of being a finding it can mend. Run, three cases.
+- Where: handback.rs:556 `HandbackVerifier::verify` turns a `HeldTree::now` failure into Err; crates/om-harness/src/agent/run.rs:2831 ends the run on it.
+- Shown: the child made a symlink src/link.rs, or a file name with a tab, or a name that is not UTF-8. Each time the scripted model's next steps were to delete it and finish again, and they were never reached. The slice failed with "the finish verifier failed before it could pass or report findings", and there was no merge. The cause text does name the path and fault.
+- By reading: "changed while the tree was read", from a background process, takes the same route.
+- Fix: return `VerifyAnswer::Fail` with that text when the fault is in the submitted tree. Keep Err for faults of the base tree or contract.
+
+5. MEDIUM. A path with a space breaks contracts. Run.
+- `contract issue` with touch path `src/my file.rs`, symbol `work`: it renders, then parses back as path `src/my`, symbol `file.rs work`, with the same digest. `issue_cmd` (crates/om-code/src/contract_command.rs:116) checks only that parsing succeeds.
+- In dispatch, a tree with `#[path = "d d.rs"] mod d;` that calls a touched symbol gives the line `place caller use src/d d.rs 2:24-35 d`. The child dies at start with "harness.contract: a site is LINE:START-END (line=12)". `govern_slices` (dispatch.rs:2343) never parses back what it wrote.
+- Effect: one such file blocks every slice whose contract names it, and the error does not name the file.
+- Fix: escape the path. Otherwise require `parse(render(c)) == c` in both places and refuse before any child starts, naming the path.
+
+6. MEDIUM. An honest handback can be impossible. Run on `contract check`; the governed effect is read.
+- Where: crates/om-contract/src/lib.rs:375-387 (`Lines::take`).
+- Shown: a site line with an inner tab, `work()<TAB>+ 1`, cannot be quoted: "`quote` needs plain text on its line". Zero-width or soft-hyphen characters inside a string on a site line hit the same rule.
+- Effect: governed runs have may-leave 0, so `unread` is refused. The child can finish only by editing a line it had no reason to edit. The author's note N3 left this open; under GOVERN-2 it is a dead end.
+- Fix: an escape form in quotes, or compare with such characters normalised on both sides.
+
+7. LOW-MEDIUM. Evidence reads are repeated and, in governed runs, have no size limit. The repeat is run; the governed half is read.
+- `contract bound` with the same 60 MB evidence line repeated 1, 10 and 40 times took 0.09, 0.89 and 3.8 s, and was accepted each time.
+- The CLI applies `MAX_EVIDENCE` (contract_command.rs:169). `held` in handback.rs:164 does not; the name does not occur in om-harness-model. A 256 KiB handback has room for about 3,300 such lines. They are read again by the dispatcher, record, show, review, integrate and verify.
+- Fix: refuse a repeated evidence path, apply the limit in `held`, and hash each file once.
+
+8. LOW. Quadratic work on large files. Run, release build.
+- One file with N constants, all changed: 0.67 s (5k), 1.8 s (10k), 6.6 s (20k). Unchanged: 0.36, 0.95, 1.6 s.
+- Cause: `moved` compares every symbol with every other, even for identical files.
+- Fix: skip files with equal digests and index by name.
+
+9. LOW. One rule in `crossings` has no test. Run, planted faults.
+- Where: contract.rs:325 onward, `of_place(true) || (of_place(false) && lines())`.
+- Replacing it with `of_place(false)`, and separately with `of_place(true)`, passed all 30 contract tests in om-code. The first also passed om-harness-model's `handback` filter, the second its `govern` filter.
+- The second fault would miss a crossing where a sibling changes a symbol nested inside the place.
+- Fix: a test for a nested symbol changed on the site line, and one for a nested change elsewhere.
+
+10. LOW. `manifest.rs` changes older behaviour. Read.
+- A root `[package]` that also has `[workspace]` is now a member, so such trees get another graph digest than before, and recorded `--code` runs on them would differ. This repository has a virtual root and is unaffected.
+- `package_of` with an empty directory now claims any file no other member has, including excluded or nested non-member crates.
+- Fix: say it in the packet text, and exclude directories that have their own Cargo.toml.
+
+11. LOW. Notes. Read.
+- `unread` points can never occur in a governed run, since may-leave is 0; that branch of `points` is dead.
+- `--mcp-server` in a governed template is not refused. That is the operator's choice, but §8.4.69 could say so.
+
+TEXT AND MERGE
+
+12. MUST DO. origin/main is now c43e62aa (PRs 253 and 254), and HEAD does not contain it. `git merge-tree` of HEAD with it is clean. Merge it again and rerun the documentation checks before landing.
+
+13. Stale or wrong text (checked by command). ONE_MIND.md lines are at 3e2edc78.
+- README.md:45 says the contract is "run by hand" and "the second is unreviewed". Version 2 was reviewed, version 3 is what was unreviewed until now, and `om-loop dispatch --prereg` now issues it. GOVERN-2 is not in the README.
+- ONE_MIND.md:8048 cites "GOVERN-1, §8.4.45". GOVERN-1 is §8.4.36; §8.4.45 is BLOCK.
+- ONE_MIND.md:7247 says om-harness's limit went "63,750 to 65,200, with the reason there". scripts/checks/crate_limits.toml has 53,600 and no such reason.
+- ONE_MIND.md:7248 (WHY-2), "Today the orchestrator runs the check by hand", is out of date since GOVERN-2.
+- ONE_MIND.md:7233 says om-torus's limit went "9,900 to 10,300". The toml says 10,000 to 10,400.
+- ONE_MIND.md:3274 (TC-3) says a dense scan of the 32 times table is "forbidden at every precision anybody stores". The sentence before it says 2 bits fits under the 8-bit block. Suggest "at 3 bits and more, and against the 4-bit block at any".
+- crates/om-torus/tests/ff_read.rs:257 still cites "ONE_MIND line 798". The response to F12 says this was fixed. Cite the section instead.
+- §8.4.69 "Review. None yet" needs this review. That section also sits between 8.4.54 and 8.4.55.
+
+WHAT I TRIED THAT HELD
+- Existing suites, all passing: om-harness-model filters handback 5, govern 12, context 7, dispatch 23; om-code contract 30; om-torus ff_read 11. `cargo test -p om-contract` runs no tests of its own; its checks live in om-code.
+- Six planted faults were caught:
+  - the check that no new symbol name appears in `seen`;
+  - the reworded comparison;
+  - the count for a name taken away;
+  - the `untouched` point;
+  - the manifest digest check in `held`;
+  - `graph:1`.
+- A seventh fault, accepting a finish with no checker pass in `of_run`, was not caught by the `handback` filter. By reading it cannot matter, because the plan must already name the checker.
+- Expressions, types and chains nested up to 20,000 deep: refused by the parser, no crash.
+- A sibling's change under an answered place appears as a crossing point (run).
+- By reading: `..`, absolute paths and links are refused in evidence and CLI paths; control bytes in paths cannot reach a record; replaced files read as absent; a re-chained claim or record is refused, with an existing test for it.
+- TC-0, recomputed in Python and matching: 6,193,152; 11,698,176; 4,128,768; all width rows; 77.1%, 93.4%, 81.3%, 3.06; 31,849 at 1 bit; 36,259 at 2 bits; the 35.1%, 32.3% and 33.6% rows. Rejected findings F1 to F8, F11 and F13 are mended in text and tests. F12 is mended except the comment above. F9 and F10 are openly left.
+- Merge against c0d7768e: no file or heading lost, no duplicate section number, LIT-C-HAR-148 to 151 unique, new section references resolve except the one in 13, README crate count correct.
+
+NOT COVERED
+- The full workspace suite, clippy, formatting and the CI scripts.
+- A live model: all governed probes used scripted replies. Nothing on macOS.
+- The LIT entries against their sources.
+- Privacy and permissions of the dispatch folders: read only, no probe with a second user.
+- Records under concurrent writers.
+- The parts of main.rs and kit.rs outside this change.
+- The clean merge with c43e62aa was computed, not built or tested.

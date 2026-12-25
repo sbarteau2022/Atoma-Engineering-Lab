@@ -292,7 +292,7 @@ impl RunningQ {
 }
 
 /// Q32.31 holds magnitudes below `2^32`. Outside that is a refusal, not a clamp.
-fn q(x: f64) -> Result<Q32_31, Refuse> {
+pub(crate) fn q(x: f64) -> Result<Q32_31, Refuse> {
     if !x.is_finite() || x.abs() >= 4_294_967_296.0 {
         return Err(Refuse::Overflow);
     }

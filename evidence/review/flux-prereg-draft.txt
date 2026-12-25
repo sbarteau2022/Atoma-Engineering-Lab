@@ -1,0 +1,174 @@
+PREREGISTRATION DRAFT. NOT FROZEN. NOT IN ONE_MIND. No trace or log has been read for it.
+Written 2026-12-23 by the R22 research subagent "flux" against main c826747, in the style of
+ONE_MIND section 6 (PR-COORD-1, PR-DB-1). It becomes a section 6 block only if the owner
+takes it; then it sits between PREREG:PR-FLUX-1:BEGIN and END markers and is frozen by
+om-freeze on his approval. Marks as in PR-DB-1: PILOT = a value fixed from the pilot split
+and committed before the first HELD-OUT reading; POSTULATE = a choice neither the math nor
+the code forces; <owner> = left for the owner at freeze. Design and bound: card.txt beside
+this file (to become evidence/review/flux-r22.txt).
+
+
+PR-FLUX-1 -- Does the offset of a content-driven 2:1 clock warn of a stall earlier than
+the surprise-retired series read directly, at an equal false-alarm rate?
+(DRAFT; the bound of the card predicts the answer is no)
+
+Status. DRAFT of 2026-12-23. Proposed form: not a block of its own but an amendment to
+PR-DB-1 before PR-DB-1 is frozen (PR-DB-1 is text only today), adding the arms F and the
+controls C2 below to its arms S and L, so that the HELD-OUT traces of the A-3 corpus are
+still read once by one frozen reader. If the owner wants a separate block, its split salt is
+"PR-FLUX-1|" and a task HELD-OUT in either block is never PILOT or DEV in the other.
+
+Question. ONE_MIND 3.7.1 W6 proposes that, if the push on the clock's offset is made to
+depend on content and kept inside the lock range, a slowing recovery and a growing swing are
+visible before the run stalls. The card defines that push (P-FLUX) and derives that the two
+standard readings of the offset, its variance and its lag-1 autocorrelation over a window,
+cannot fire earlier than the best reading of the same series (card 4.7 (i), a theorem), and
+predicts that for a change of mean they fire later than a level detector (card 4.6, 4.9: a
+prediction, not a theorem; corrected after the R15 review, F1, which built a change that is
+not of the mean and that the offset's autocorrelation sees and no level detector does). This
+block measures whether recorded runs agree with the bound and the prediction or with W6 as
+proposed.
+
+Precondition, refused by name until met (a run under this block is void until all hold).
+  (a) Stage A: at least one run directory of a served or driven run on real weights with a
+      draft lane and the regulator in Shadow, whose regulator log passes
+      om_drive::ledger::read_regulator_log (verified against the manifest head) and whose
+      Observe receipts carry the surprise field (version 2). A log made by a test on the
+      reference engine's fixture model checks the reader only and licenses no figure.
+  (b) Stage B: PR-DB-1's preconditions (a) to (d) in full: the A-3 corpus, a chained Shadow
+      regulator log per harness run with the regulator head on each trace step, the side
+      record for labels, and the A-5 reader. At c826747 the harness attaches no regulator
+      (crates/om-harness/src/trace.rs writes `regulator: None`), so Stage B is void today.
+  (c) The reader of packet FLUX-CLK-1 (packet.txt) is merged and certified under R15, and
+      every figure below is computed by it from the files alone.
+
+The mapping (POSTULATE P-FLUX; card 4.1). Per Observe receipt, in chain order:
+  Ratio{before p, after p'}: s = ln p' - ln p; s+ = max(s, 0); D = beta K exp(-s+ / s0);
+                             psi' = psi + D - K sin psi (om_torus::clock::StateQ, Q32.31).
+  None(First | ScaleZero | OutOfRange): no advance; counted with its reason
+                             (POSTULATE P-FLUX-HELD; variant B, the stall push beta K on
+                             ScaleZero only, is read beside it and cannot turn a null of
+                             the primary reading into a pass).
+  Absent: the run is excluded and counted.
+  POSTULATE P-FLUX-NEG: a negative s is read as none retired, never as a larger push.
+  POSTULATE P-FLUX-ONE: Stage A, one clock per (sequence, key) stream from Admit to Release
+  (as om_drive::ledger::feed_log). Stage B, one clock per run fed by every Observe receipt
+  whatever its key (PR-DB-1's P-ONE, so arms S, L and F read one stream); the per-key
+  reading is reported beside it.
+  The clock is its own instance. It feeds no kernel (3.7.4 F-9; card 4.4 d).
+  K, beta, s0, the window n and the clock's step have no default. They are PILOT (P-1).
+
+Arms, each a first firing index (PR-DB-1's P-FIRST). A window is the last n Ratio receipts
+of the clock; before n of them exist an arm cannot fire. Read after the last receipt of each
+trace step that has at least one (PR-DB-1's P-FEED).
+  F-A  the window lag-1 autocorrelation of psi is at or above theta_A.
+  F-V  the window variance of psi is at or above theta_V.
+  F-L  psi is at or above theta_L (the level; no window).
+Controls, same receipts, same window code, same rule.
+  C1-A the window lag-1 autocorrelation of the raw surprise retired s is at or above a
+       threshold; C1-V its window variance crosses a threshold in the one direction fixed
+       on PILOT (P-2). (The mandated control: the same two statistics, no clock.)
+  C2-E an exponentially weighted mean of the push D, factor lam0 = 1 - sqrt(K^2 - Dh^2) with
+       Dh the pilot's mean push on runs with no thrash, is at or above a threshold.
+  C2-C a one-sided cumulative sum S <- max(0, S + D - k) is at or above h, with k midway
+       between the pilot's mean push without and within thrash stretches (P-3).
+       (Added by the card: C1 cannot see a change of level, and the clock turns level into
+       memory, so a pass against C1 alone would not be a result for the clock.)
+  C3   PR-DB-1's D1 repeated_tool_call and D2 equal_consecutive_outcomes, and its arms S
+       and L. Stage B only: an engine run has no tool-call trace.
+  C4   Stage A only: the holding governor's slow and fast loss (om_drive::ledger::
+       holding_series), reported beside every figure; no threshold is set for it here.
+Everything of F and C1, C2 is integer arithmetic on Q32.31 raw values and is the same on
+every machine; S and L are f64 (PR-DB-1's P-F64) and their parity is not claimed.
+
+Stage A: the instrument on engine logs. No warning is scored: an engine stream has no label.
+  A-1  Per stream: Ratio receipts n_r, held steps by reason, and whether n_r >= n.
+  A-2  For streams with n_r >= n, over the last n Ratio receipts: the lag-1 autocorrelation
+       r_psi of psi; the mean push Dbar; lam = 1 - sqrt(K^2 - Dbar^2); the push's own lag-1
+       autocorrelation rho; the corrected prediction lam + rho (1 - lam^2) / (1 + lam rho)
+       (Boettner and Boers 2022); the difference, in units of sqrt((1 - lam^2) / n).
+  A-3  The largest psi against asin(beta), and the clock's lock-slip count. A slip is an
+       instrument fault (card 4.2): the stream is void and listed.
+  A-4  R = (sd of psi over the window * Dbar / sqrt(K^2 - Dbar^2))^2, the share of the mean
+       route's information that the autocorrelation route keeps (card 4.6).
+  Reading rule A. If fewer than <owner> streams, or under <owner> percent of streams, have
+  n_r >= n at the smallest window of the committed grid, arms F-A and F-V are recorded as
+  unreadable on this workload: a null by sample size, with the counts. Otherwise A-2 is
+  reported as it stands; if more than <owner> percent of readable streams differ from the
+  corrected prediction by over 2 units, the linear description is recorded as not holding
+  on these receipts (card 4.6 then does not apply to them; card 4.7 still does).
+
+Stage B: the decision, on harness traces. Data, held-out rule, discipline, labels (P-LAB,
+P-LAB2), false-alarm definition (P-EARLY), exclusions and the bootstrap are PR-DB-1's,
+unchanged. Equal false-alarm rate by PR-DB-1's matching rule: for each pair (X, Y), X in
+{F-A, F-V, F-L} and Y a control, X's setting is the one of the committed grid with pilot
+false-alarm rate at or below Y's and the largest pilot hit rate, ties to the smaller pilot
+mean delay, then to grid order; a pair with no such setting is reported "cannot match".
+  Statistic. Delta(X, Y) = mean over positive runs of delay_Y - delay_X, in steps, positive
+  when X fires earlier; a miss or false alarm counts as n - P (P-MISS); 95% interval by
+  task bootstrap, resample count and seed <owner>. Reported beside it: hit rate and
+  false-alarm rate of every arm and control, and every figure split by whether the thrash
+  was a literal repeat (PR-DB-1's strata).
+  Reading A (primary): every labelled run that survives the exclusions. Reading B: only
+  runs with at least n Ratio receipts before the thrash point, so that a window existed.
+
+Predictions, written before any run.
+  H-FLUX-0 (the card's bound): for X in {F-A, F-V} and Y in {C2-E, C2-C}, Delta(X, Y) is
+           not above 0: the lower bound of its interval is at or below 0.
+  H-FLUX-1 (tie): |Delta(F-L, C2-E)| is at most d_eq steps, d_eq <owner> (proposed: 2).
+  H-FLUX-2 (the weak-control trap): F-A or F-V may pass against C1-A and C1-V while failing
+           against C2. If so the readout says the pass against C1 is the level effect of
+           card 4.6 and is not counted for the clock.
+  Competing prediction (3.7.1 W6 as proposed): F-A or F-V passes against every control.
+  Both are reported whichever holds.
+  Simulated expectation, labelled as a simulation and nothing more (card 4.9): the AC1 of
+  psi fired a median 119 to 645 steps after onset where level readings fired after 5 to 283.
+
+Decision rule and kill line, per pair, HELD-OUT, Reading A (PR-DB-1's wording).
+  X passes against Y if the lower bound of Delta(X, Y) is above 0, X's false-alarm rate is
+  not above Y's, and there are at least N_min positive runs (P-4). X is a null against Y
+  with at least N_min positive runs and no pass; worse than Y if the upper bound is below
+  0; undecided with fewer than N_min.
+  The clock adds only if F-A or F-V passes against every available control, C2 included.
+  If neither does: the clock is not carried as a stall predictor; the sentences of 3.7.1
+  W6 marked PROPOSED are recorded as unsupported on these traces; no packet wires psi to
+  the coordinator; the bound of card 4.6 and 4.7 is recorded as agreeing with measurement.
+  If only F-L is within d_eq of C2-E: the record says the clock's level is an exponentially
+  weighted mean of the push and adds nothing; a level signal, if wanted, is read plainly.
+  Reading B is reported beside A and cannot turn a null of A into a pass.
+
+Falsifier. Of the clock as an early-warning instrument: H-FLUX-0 holds, or Reading rule A
+finds the arms unreadable. Of the card's bound as a description of real runs: the competing
+prediction passes; that is published as found and reopens the cycle with a new block.
+
+PILOT items (bucket 0 only, committed before the first HELD-OUT reading).
+  P-1  The grid of (K, beta, s0, n, step), committed before the pilot is read, its size
+       reported. Proposed start <owner>: K in {0.16, 0.5}, beta in {0.9, 0.95}, s0 in
+       {0.25, 0.5, 1.0} nats, n in {32, 64, 128}, one step. 0.16 is the coded coupling
+       (3.7.1 W2); a larger K widens the indicator's range (card Q7).
+  P-2  C1-V's direction. P-3 C2-C's reference k and C2-E's factor lam0. P-4 N_min, by
+       PR-DB-1's rule. P-5 the false-alarm budget alpha0 is PR-DB-1's <owner> value.
+  The number of settings tried for every arm and control is committed with the parameters.
+
+What a pass opens. That the variance or the lag-1 autocorrelation of the offset of a
+content-driven clock warns of a thrash earlier than a level detector on the same surprise
+series and than the plain detectors, at an equal false-alarm rate, on recorded harness runs
+of this task set, regulator and settings. It admits a packet that shows the flag to the
+coordinator behind a plan option, as a nudge with chain evidence only (3.7.2 M-d).
+
+What is not claimed, pass or null. That acting on any flag improves task success or cost.
+Any lead in wall time (cycles only; 3.7.2 M-e). Anything about the position clock of TPPE,
+the golden step, the kernel at any degree, or hyperbolic geometry. That P-S is the right
+surprise (PR-LEDGER-1), or that P-FLUX is the only mapping: another mapping is another
+block. Any other task set, model, machine or regulator policy. Anything from Stage A beyond
+the instrument's own behaviour. Any figure from a simulation.
+
+Labels. Stage A: MEASURED on the run directories named by manifest digest in the freeze
+note, T-CPU or T-M1 as recorded. Stage B: MEASURED on the A-3 traces at a commit that holds
+the frozen block; every outcome published, the kill line included.
+
+Reproduce (placeholders; the commands exist only after packet FLUX-CLK-1 and, for Stage B,
+after PR-DB-1's reader A-5).
+  Stage A: om-server readout --run-dir <DIR> --flux <STEP>,<K>,<BETA>,<S0>,<WINDOW>
+           > evidence/flux/<tier>/<manifest>.flux.txt     (one file per run directory)
+  Stage B: <the A-5 reader's command with the F arms and C2 controls; not built>

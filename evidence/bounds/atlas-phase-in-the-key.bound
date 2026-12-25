@@ -1,0 +1,33 @@
+bound atlas-phase-in-the-key
+kind derived
+goal two ends that are held to the same phase by the cryptography
+claim one unit in the last place of one coordinate ends the session, and looks the same as an attack
+assume held the label is hashed into the chain key, so any difference changes every later key
+assume broken two correct implementations of the same curve give the same bits
+assume held a failed tag says only that something differed, and never what
+cause representation
+why a key is a place for a secret and the phase is a claim; put into the key, a disagreement about the claim becomes two ends that cannot speak, and neither can say what they disagree about
+evidence 701033db35ea77da3a7cf2cf57c0ea496baafb054b78c6c8c3d33553210ec913 evidence/xport/atlas/run.txt
+evidence a4901df79b66b7ec0708b82f11ab0d4a8e373aa1ba7f026ccf26a9093d5ab15c evidence/review/xport-r22.txt
+applies om-dag node identity
+there the kind, the start, the salt and the ids go into one identity, so a prompt that differs in one of them reads as a miss, and a miss does not say which of them differed; the chunk length is kept outside it and is refused by name
+applies om-torus windings and the om-mind address phase
+there the phase must travel as a value that is compared, not be folded into an identity, if two machines are to find out that they drifted
+applies om-harness::coord::contract
+there the digest names the contract and the check still answers place by place, because a digest that differs cannot say what was left out
+redesign representation
+approach put the phase inside the sealed bytes as an integer clock word and compare it after the tag holds
+predicts a phase off by one unit is refused by name every time, and the session goes on once it is set right
+fails-if a mismatch passes, or kills the session, or can be told from junk by an outsider
+found-on the reading of Definition 11
+judged-on 200 envelopes at one unit apart, in the seeded battery
+state kept evidence/xport/atlas/run.txt
+redesign assumption
+approach where the curve itself must be agreed, fix it as integers with vectors on two processors and bind its parameters once, in the handshake context
+predicts x86-64 and the M1 give the same label bytes for every step up to the constant tail
+fails-if one label differs
+found-on the first-envelope fork between doubles and integers
+judged-on a run on the M1, which has not been made
+state proposed
+ends iterate 2
+end

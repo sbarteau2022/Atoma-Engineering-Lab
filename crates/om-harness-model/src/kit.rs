@@ -1078,6 +1078,11 @@ pub fn judge(review: &Review, p: &Proposal, governed: &Governed) -> Result<(), S
             p.author_model
         ));
     }
+    if let Some((id, _, _, _)) = review.points.first() {
+        return Err(format!(
+            "the review rules on the point {id}, and a kit proposal leaves none (they come from a governed dispatch's handbacks)"
+        ));
+    }
     for q in &governed.predictions {
         if !review.predictions.iter().any(|(id, _, _)| id == &q.id) {
             return Err(format!(
@@ -2003,6 +2008,11 @@ mod tests {
             (
                 review_text("reviewer-b", "other", "accept", "held", false),
                 "attempt",
+            ),
+            (
+                review_text("reviewer-b", "other", "accept", "held", true)
+                    + "point x:bound:1 settled e.txt it was read on the merge\n",
+                "a kit proposal leaves none",
             ),
         ] {
             let r = parse_review(&text).unwrap();

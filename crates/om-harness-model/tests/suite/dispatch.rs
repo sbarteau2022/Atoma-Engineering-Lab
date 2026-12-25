@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+pub(super) const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 pub(super) const ALPHA: &str = "MARKER-ALPHA";
 pub(super) const BRAVO: &str = "MARKER-BRAVO";
 
@@ -75,7 +75,7 @@ impl Drop for RoutedPeer {
     }
 }
 
-fn shell(id: &str, script: &str) -> String {
+pub(super) fn shell(id: &str, script: &str) -> String {
     format!(
         "call\t{id}\tshell\t{}",
         serde_json::json!({ "script": script })
@@ -87,7 +87,7 @@ pub(super) fn edits(script: &str) -> Vec<String> {
     vec![shell("c1", script), "finish-call".to_string()]
 }
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(super) fn write(root: &Path, path: &str, text: &str) {
     let full = root.join(path);
     std::fs::create_dir_all(full.parent().unwrap()).unwrap();
     std::fs::write(full, text).unwrap();
@@ -97,7 +97,7 @@ pub(super) fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(super) fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -1774,7 +1774,7 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
 const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// A template for the two packets, whose children also take `more`.
-fn two_packets(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {
+pub(super) fn two_packets(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {
     let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
     template_with(dir, file, endpoint, 120, &tasks, more)
 }

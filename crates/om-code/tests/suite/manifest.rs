@@ -208,3 +208,28 @@ fn a_workspace_that_does_not_hold_together_is_refused() {
     .expect_err("lib path not listed");
     assert!(e.starts_with("a/Cargo.toml:"), "{e}");
 }
+
+/// Review of 2026-12-25 of packet GOVERN-2, 10: the package at the root has
+/// the files under it, and not those of a crate that is no member.
+#[test]
+fn the_package_at_the_root_does_not_take_another_crates_files() {
+    let root = (
+        "Cargo.toml",
+        "[package]\nname = \"top\"\n[workspace]\nmembers = [\"a\"]\n",
+    );
+    let a = ("a/Cargo.toml", "[package]\nname = \"a\"\n");
+    let paths = [
+        "src/lib.rs",
+        "a/src/lib.rs",
+        "a/fuzz/Cargo.toml",
+        "own/Cargo.toml",
+    ];
+    let ws = ws(&[root, a], &paths).unwrap();
+    let of = |p: &str| ws.package_of(p).map(|p| p.name.as_str());
+    assert_eq!(of("src/deep/x.rs"), Some("top"));
+    assert_eq!(of("ownership.rs"), Some("top"));
+    assert_eq!(of("a/src/x.rs"), Some("a"));
+    assert_eq!(of("own/src/lib.rs"), None);
+    // As before the root could be a package: a member has what is under it.
+    assert_eq!(of("a/fuzz/x.rs"), Some("a"));
+}

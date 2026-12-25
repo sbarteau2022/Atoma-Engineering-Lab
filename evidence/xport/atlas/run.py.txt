@@ -1,0 +1,155 @@
+import sys, os, random, time, math, struct, hashlib
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from proto import *
+import mpmath
+rnd = random.Random(20261223)
+rb = lambda n: rnd.randbytes(n)
+def geo(n, delta, tanh=math.tanh, seed=None):
+    r = random.Random(seed) if seed is not None else rnd
+    v = [r.gauss(0, 1) for _ in range(n)]; m = math.sqrt(sum(x * x for x in v)); v = [x / m for x in v]
+    u = [r.gauss(0, 1) for _ in range(n)]; m = math.sqrt(sum(x * x for x in u)); rho = 0.5 * r.random()
+    return Geo([x / m * rho for x in u], v, delta, tanh)
+def phase(p0, step): return lambda j: (p0 + j * step) % 2**64
+def pairA(c=None, n=8, d=0.01):
+    k = rb(32); g = geo(n, d); return AsWritten(k, g), AsWritten(k, g, c)
+def pairB(c=None):
+    k, ph = rb(32), phase(rnd.getrandbits(64), rnd.getrandbits(40)); x = hashlib.sha256(b'manifold').digest()
+    return Redesign(k, x, b'c2s', ph), Redesign(k, x, b'c2s', ph, c)
+def pairT(c=None): k = rb(32); return Implicit(k), Implicit(k, c)
+
+print('0. It works at all: 200 envelopes in order, sizes 0 to 60,000')
+for name, mk in (('A as written', pairA), ('B redesign', pairB), ('T implicit number, one key', pairT)):
+    s, r = mk(); ok = 0
+    for i in range(200):
+        p = rb(rnd.choice([0, 1, 253, 254, 255, 4096, 60000])); a = rb(5); ok += r.open(s.seal(p, a), a) == p
+    print(f'   {name}: {ok}/200')
+
+print('1. What one open costs: AES passes over the envelope (bytes through AES or GHASH / envelope bytes), HMAC calls')
+for size in (200, 4096, 60000):
+    for name, mk in (('A', pairA), ('B', pairB), ('T', pairT)):
+        c = Count(); s, r = mk(c); es = [s.seal(rb(size)) for _ in range(20)]
+        c.__init__(); t = time.perf_counter()
+        for e in es: assert r.open(e) is not None
+        dt = (time.perf_counter() - t) / 20
+        g = (c.aes_bytes / 20 / len(es[0]), c.hmac / 20)
+        c.__init__(); junk = rb(len(es[0]))
+        for _ in range(20): assert r.open(junk) is None
+        print(f'   {size:6} B  {name}: genuine {g[0]:6.2f} passes {g[1]:5.0f} HMAC  {dt*1e6:9.0f} us;  junk {c.aes_bytes/20/len(junk):6.2f} passes {c.hmac/20:5.0f} HMAC')
+c = Count(); s, r = pairB(c); e = s.seal(b'x' * 200); worst = 0
+for bit in range(64):
+    f = bytearray(e); f[bit // 8] ^= 1 << (bit % 8); c.__init__(); assert r.open(bytes(f)) is None; worst = max(worst, c.hmac)
+print(f'   B, a genuine envelope with one index bit turned, worst of 64: {worst} HMAC; the genuine one then opens: {r.open(e) is not None}')
+
+print('2. Loss: g envelopes lost in a row, does the next one open, and the 100 after it')
+for g in (1, 31, 32, 33, 5000, 60000):
+    out = []
+    for name, mk in (('A', pairA), ('B', pairB), ('T', pairT)):
+        s, r = mk()
+        if name == 'A' and g > 100: out.append('A as at 33'); continue
+        r.open(s.seal(b'a'))
+        for _ in range(g): s.seal(b'')
+        first = r.open(s.seal(b'b')) == b'b'; later = sum(r.open(s.seal(b'c')) == b'c' for _ in range(100))
+        out.append(f'{name} {"opens" if first else "lost "} then {later}/100')
+    print(f'   g={g}: ' + ';  '.join(out))
+print('   A over a link that loses in bursts (mean length b, one burst starts every 1,000 envelopes): envelopes until it is dead for good')
+for b in (4, 8, 16):
+    p = (1 - 1 / b) ** 31; print(f'   b={b}: a burst reaches 32 with chance {p:.2e}: {1000/p:.3g} envelopes on average')
+
+print('3. Reordering: 1,000 envelopes, each neighbouring pair swapped with chance 0.1')
+for name, mk in (('A', pairA), ('B', pairB)):
+    s, r = mk(); es = [s.seal(struct.pack('<I', i)) for i in range(1000)]; i = 0; sw = 0
+    while i < 999:
+        if rnd.random() < 0.1: es[i], es[i + 1] = es[i + 1], es[i]; i += 1; sw += 1
+        i += 1
+    print(f'   {name}: {sw} swaps, {sum(r.open(e) is None for e in es)} envelopes lost for good')
+
+print('4. Replay: each of 300 envelopes delivered twice')
+for name, mk in (('A', pairA), ('B', pairB)):
+    s, r = mk(); es = [s.seal(b'pay') for _ in range(300)]; ok = sum(r.open(e) is not None for e in es); again = sum(r.open(e) is not None for e in es)
+    print(f'   {name}: opened {ok}, opened again {again}')
+
+print('5. Replies under the same K. The paper derives one key and names no direction.')
+k = rb(32); g = geo(8, 0.01); c2s, s2c = AsWritten(k, g), AsWritten(k, g)
+p1, p2 = b'the client asks for its balance', b'the server answers: 1,234.56 EUR'
+e1, e2 = c2s.seal(p1), s2c.seal(p2)
+known = pad(p1); got = xor(xor(e1, e2), known)
+print(f'   A, both ends seal their first envelope: someone who knows the question reads the answer: {strip(got[:-0 or None])[:32]!r}')
+x = b'ctx'; ph = phase(1, 1); b1, b2 = Redesign(k, x, b'c2s', ph), Redesign(k, x, b's2c', ph)
+e1, e2 = b1.seal(p1), b2.seal(p2); q = xor(xor(e1[8:], e2[8:]), pad(struct.pack('<Q', 2) + p1))
+print(f'   B, the same: the same sum gives the answer: {p2 in q}')
+
+print('6. The geodesic label in the key. Two ends with the same K and the same u0, v0, delta, one computing tanh by')
+print('   another correct route: envelopes until the chain forks (300 sessions, up to 20,000 steps)')
+alt = {'(e^x-e^-x)/(e^x+e^-x)': lambda x: (math.exp(x) - math.exp(-x)) / (math.exp(x) + math.exp(-x)),
+       'expm1(2x)/(expm1(2x)+2)': lambda x: math.expm1(2 * x) / (math.expm1(2 * x) + 2),
+       'the same tanh': math.tanh}
+for n in (2, 64):
+    for name, f in alt.items():
+        N = 300 if n == 2 else 60; out = []
+        for sd in range(N):
+            a, b = geo(n, 0.001, seed=sd), geo(n, 0.001, f, seed=sd)
+            lim = 20000 if n == 2 else 4000
+            for j in range(1, lim + 1):
+                if a.label(j) != b.label(j): out.append(j); break
+        out.sort(); med = out[len(out) // 2] if len(out) > N / 2 else None
+        print(f'   n={n:2} {name:26}: forked {len(out)}/{N}' + (f', first at {out[0]}, median {med}' if out else ''))
+class Fixed(Geo):
+    """The same formula in integers on the paper's own 2^-32 grid: tanh rounded once, products floored."""
+    def label(self, j):
+        u, v, d, _ = self.a; S = 1 << 32; f = lambda x: int(math.floor(x * S + 0.5)); m = lambda a, b: a * b >> 32
+        U = [f(x) for x in u]; r = f(math.tanh(j * d / 2)); W = [m(r, f(x)) for x in v]
+        dot = lambda x, y: sum(m(a, b) for a, b in zip(x, y)); uw, uu, ww = dot(U, W), dot(U, U), dot(W, W)
+        D = S + 2 * uw + m(uu, ww); return b''.join(struct.pack('<q', ((m(S + 2 * uw + ww, a) + m(S - uu, b)) << 32) // D) for a, b in zip(U, W))
+class Steps(Geo):
+    """The same curve walked: tanh((j+1)x) from tanh(jx) by the addition formula, in doubles."""
+    def __init__(self, *a): super().__init__(*a); self.r = [0.0]; self.h = math.tanh(self.a[2] / 2)
+    def label(self, j):
+        while len(self.r) <= j: q = self.r[-1]; self.r.append((q + self.h) / (1 + q * self.h))
+        u, v, d, _ = self.a; return q32(gamma(u, v, 0, lambda _: self.r[j]))
+for name, K_ in (('walked step by step', Steps), ('integers on the 2^-32 grid', Fixed)):
+    for n in (2, 64):
+        out = []; N = 60
+        for sd in range(N):
+            a = geo(n, 0.001, seed=sd); b = K_(*a.a)
+            for j in range(1, 4001):
+                if a.label(j) != b.label(j): out.append(j); break
+        out.sort(); print(f'   n={n:2} {name:26}: forked {len(out)}/{N}' + (f', first at {out[0]}, median {out[len(out)//2]}' if out else ''))
+g = geo(8, 0.1, seed=1); L = [g.label(j) for j in range(1, 1001)]; last = next(j for j in range(999, 0, -1) if L[j] != L[j - 1]) + 1
+print(f'   the label stops changing: delta 0.1, last new label at step {last} (t = {last*0.1:.1f}); {len(set(L))} labels in 1,000 steps')
+
+print('7. The two ends disagree about the phase (one unit in the last place of one coordinate, or of the phase word)')
+k = rb(32); g = geo(8, 0.01, seed=3); u = list(g.a[0]); u[0] += 2.0**-32; h = Geo(u, *g.a[1:])
+s, r = AsWritten(k, g), AsWritten(k, h)
+print(f'   A: {sum(r.open(s.seal(b"x")) is not None for _ in range(200))}/200 open; what the receiver learns: nothing, the same as for junk')
+s, r = Redesign(k, x, b'c2s', phase(7, 3)), Redesign(k, x, b'c2s', phase(8, 3)); named = 0
+for _ in range(200):
+    try: r.open(s.seal(b'x'))
+    except PhaseMismatch: named += 1
+r.phase = phase(7, 3); print(f'   B: refused by name {named}/200; after the receiver sets its phase right, the next opens: {r.open(s.seal(b"x")) == b"x"}')
+
+print('8. What a watcher sees: the index field of B over 4,096 envelopes, chi-square of each byte against uniform (255 df)')
+s, _ = pairB(); hdr = [s.seal(b'')[:8] for _ in range(4096)]
+q = []
+for b in range(8):
+    cnt = [0] * 256
+    for hd in hdr: cnt[hd[b]] += 1
+    q.append(sum((v - 16) ** 2 / 16 for v in cnt))
+print('   ' + ' '.join(f'{v:.0f}' for v in q) + f'  (mean of one that is uniform: 255, sd 22.6); equal fields: {4096 - len(set(hdr))}')
+print('   In both schemes a watcher counts the envelopes themselves; neither hides that.')
+
+print('9. The handshake of Definition 9, with real ML-KEM-768 and X25519')
+from cryptography.hazmat.primitives.asymmetric import mlkem
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey, X25519PublicKey
+dP, dC = mlkem.MLKEM768PrivateKey.generate(), X25519PrivateKey.generate(); eP, pC = dP.public_key(), dC.public_key()
+def kdf(ssp, ssc, ctp, pke, ctx): return expand(None, extract(b'', ssp + ssc + ctp + eP.public_bytes_raw() + pke + pC.public_bytes_raw() + ctx), b'ATLAS/COROS/v1/ss', 32)
+def enc(ctx):
+    ssp, ctp = eP.encapsulate(); e = X25519PrivateKey.generate(); pke = e.public_key().public_bytes_raw()
+    return (ctp, pke), kdf(ssp, e.exchange(pC), ctp, pke, ctx)
+def dec(ct, ctx): return kdf(dP.decapsulate(ct[0]), dC.exchange(X25519PublicKey.from_public_bytes(ct[1])), *ct, ctx)
+ct, K = enc(b'v1'); assert dec(ct, b'v1') == K and dec(ct, b'v2') != K
+ct2, K2 = enc(b'v1'); mix = (ct[0], ct2[1])
+print(f'   the two ends agree: {dec(ct, b"v1") == K}; another context gives another key: {dec(ct, b"v2") != K}; halves of two exchanges mixed give neither key: {dec(mix, b"v1") not in (K, K2)}')
+g = geo(8, 0.01, seed=5); evil_ct, evil_K = enc(b'v1')
+print(f'   a stranger who has only the public keys is accepted: {AsWritten(dec(evil_ct, b"v1"), g).open(AsWritten(evil_K, g).seal(b"pay the stranger"))!r}')
+rec = AsWritten(K, g).seal(b'transfer 100'); print(f'   a recorded first flight sent again is accepted by a fresh receiver: {[AsWritten(dec(ct, b"v1"), g).open(rec) for _ in range(2)]}')
+print('   the recipient\'s two private keys, stolen a year later, open the recording: ' + repr(AsWritten(dec(ct, b"v1"), g).open(rec)))

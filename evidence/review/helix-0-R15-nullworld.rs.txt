@@ -1,0 +1,134 @@
+
+    /// REVIEW EXPERIMENT (not part of the commit): worlds in which the phase of a
+    /// read is independent of which file is read. Files are drawn by popularity
+    /// alone. world 0: every request ends with its one CHECK read (query act =
+    /// CHECK, the sparse read cell). world 1: every request ends on INSPECT reads
+    /// (query act = INSPECT, the dense read cell). world 2: acts uniform.
+    #[test]
+    fn review_phase_blind_worlds() {
+        for world in 0..3u64 {
+            let (mut real, mut above, mut below) = (0, 0, 0);
+            let mut grand = Vec::new();
+            for seed in 0..20u64 {
+                let mut g = Mix(0x00C0_FFEE ^ (seed << 8) ^ (world << 40));
+                let nfiles = 60usize;
+                let names: Vec<String> = (0..nfiles).map(|i| format!("f{i:02}")).collect();
+                let w: Vec<u64> = (0..nfiles).map(|i| 1_000_000 / (i as u64 + 1)).collect();
+                let total: u64 = w.iter().sum();
+                let draw = |g: &mut Mix| {
+                    let mut x = g.below(total);
+                    for (i, wi) in w.iter().enumerate() {
+                        if x < *wi {
+                            return i;
+                        }
+                        x -= wi;
+                    }
+                    nfiles - 1
+                };
+                let nsess = 60usize;
+                let mut store: Vec<Vec<(u32, Vec<Read<'_>>)>> = Vec::new();
+                for _ in 0..nsess {
+                    let mut reqs = Vec::new();
+                    for r in 0..8u32 {
+                        let mut reads: Vec<Read<'_>> = Vec::new();
+                        for j in 0..4 {
+                            let f = draw(&mut g);
+                            let act = match world {
+                                0 => {
+                                    if j == 3 {
+                                        CHECK
+                                    } else {
+                                        INSPECT
+                                    }
+                                }
+                                1 => {
+                                    if j == 0 {
+                                        CHECK
+                                    } else {
+                                        INSPECT
+                                    }
+                                }
+                                _ => Some(Act::ALL[g.below(4) as usize]),
+                            };
+                            reads.push((names[f].as_str(), act, 10));
+                        }
+                        reqs.push((u32::from(r % 2 == 0), reads));
+                    }
+                    store.push(reqs);
+                }
+                let built: Vec<(Session, Track)> = store
+                    .iter()
+                    .enumerate()
+                    .map(|(s, reqs)| {
+                        let r: Vec<(u32, &[Read<'_>])> =
+                            reqs.iter().map(|(u, r)| (*u, r.as_slice())).collect();
+                        let sp = if s == 0 { Split::Dev } else { Split::Held };
+                        build(&format!("s{s:02}"), sp, &r)
+                    })
+                    .collect();
+                let (sessions, tracks) = split(built);
+                let evs = events(&sessions);
+                let cells = read_cells(&sessions, &tracks).unwrap();
+                let mut all: Vec<ScoredLookup<'_>> = Vec::new();
+                for k in 0..nsess {
+                    for i in 0..8 {
+                        if let Some(l) = lookup(&evs, k, i) {
+                            all.push((k, i, l));
+                        }
+                    }
+                }
+                let code = BTreeSet::new();
+                let corpus = Corpus {
+                    sessions: &sessions,
+                    tracks: &tracks,
+                    evs: &evs,
+                    cells: &cells,
+                    code: &code,
+                    budget: 100,
+                };
+                let (mut contrasts, mut near, mut scored_n) = (Vec::new(), Vec::new(), 0usize);
+                let mut by_cell = [0u64; CELLS];
+                let mut pooled = Tally::default();
+                for k in 1..nsess {
+                    let p = of_session(&corpus, &all, k);
+                    if p.tally.lookups == 0 {
+                        continue;
+                    }
+                    scored_n += 1;
+                    pooled.add(&p.tally);
+                    for (a, b) in by_cell.iter_mut().zip(p.by_cell) {
+                        *a += b;
+                    }
+                    contrasts.extend(contrast_milli(&p.tally));
+                    near.push(bp(p.tally.exclusive_near[1] as f64, p.tally.positives as f64));
+                }
+                let a = stage_a(&contrasts, scored_n, &near, &by_cell);
+                let (m, lo, hi) = boot_mean(&contrasts, RESAMPLES, BOOT_SEED);
+                let v = verdict2(&contrasts, lo, hi);
+                real += usize::from(a.phase_is_real == "REAL");
+                above += usize::from(v == "ABOVE_0");
+                below += usize::from(v == "AT_OR_BELOW_0");
+                grand.push(m);
+                if seed < 3 {
+                    println!(
+                        "world {world} seed {seed} n={} of {scored_n} mean {m:.1} ci [{lo:.1}, {hi:.1}] {v} {} {} cells {} go {} T0 {} U0 {:.1} lift0 {:.3} offlift {:.3}",
+                        contrasts.len(),
+                        a.phase_is_real,
+                        a.headroom_over_popularity,
+                        a.cells_in_use,
+                        a.go,
+                        pooled.pos_at[0],
+                        pooled.null_at[0],
+                        pooled.pos_at[0] as f64 / pooled.null_at[0],
+                        pooled.pos_at[1..].iter().sum::<u64>() as f64
+                            / pooled.null_at[1..].iter().sum::<f64>()
+                    );
+                }
+            }
+            let mean = grand.iter().sum::<f64>() / grand.len() as f64;
+            println!(
+                "WORLD {world}: REAL in {real} of 20 corpora, ABOVE_0 {above}, AT_OR_BELOW_0 {below}, mean of mean contrasts {mean:.1}"
+            );
+        }
+    }
+}
