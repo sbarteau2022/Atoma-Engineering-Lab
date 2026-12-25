@@ -98,16 +98,17 @@ fn a_journal_that_refuses_an_intent_stops_the_run_before_the_call() {
         journal: Some(&mut kept),
         ..LoopPorts::default()
     };
-    let abort = run_loop_ports(
+    let ran = run_loop_ports(
         &pl,
         &mut script(),
         &mut tools,
         &mut Clock::ticking(5),
         &mut rig.store,
         ports,
-    )
-    .err()
-    .expect("a refused journal is an error, not an outcome");
+    );
+    let Err(abort) = ran else {
+        panic!("a refused journal is an error, not an outcome");
+    };
     assert!(
         abort.error.to_string().contains("disk full"),
         "{}",

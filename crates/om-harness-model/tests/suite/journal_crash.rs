@@ -101,6 +101,13 @@ fn a_run_killed_during_a_call_is_recovered_with_that_call_in_flight() {
     );
     assert!(text.contains("\ncall_started: seq="), "{text}");
     assert_eq!(std::fs::read_to_string(out.join("run.txt")).unwrap(), text);
+    // Packet AGG-1: the recovered run's report is compiled beside it.
+    let report = dir.path().join("run.report");
+    assert!(
+        report.join("index.html").is_file(),
+        "{}",
+        String::from_utf8_lossy(&r.stderr)
+    );
     // The partial log is the journal's whole frames, byte for byte, and
     // verifies against the head written beside it.
     let partial = std::fs::read(out.join("loop.partial.log")).unwrap();

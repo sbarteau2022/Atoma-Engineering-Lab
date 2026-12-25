@@ -1004,14 +1004,22 @@ fn recover_command(rest: &[String]) -> ExitCode {
         );
         return ExitCode::from(2);
     };
-    match om_harness_model::journal::recover(Path::new(dir)) {
+    // Packet AGG-1: a recovered run's report is compiled like any run's,
+    // beside the record; a report that cannot be made exits 4 by name.
+    let dir = Path::new(dir);
+    let recovered = om_harness_model::journal::recover(dir);
+    let recovered = match recovered {
         Ok(text) => {
             print!("{text}");
-            ExitCode::SUCCESS
+            om_harness_model::aggregate::at_close(dir, false, Ok(()))
         }
+        Err(why) => Err(why),
+    };
+    match recovered {
+        Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("om-loop recover: {why}");
-            ExitCode::from(1)
+            ExitCode::from(om_harness_model::aggregate::exit_code(&why))
         }
     }
 }
