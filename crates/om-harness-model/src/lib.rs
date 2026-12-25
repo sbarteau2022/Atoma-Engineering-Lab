@@ -66,6 +66,7 @@ pub mod clock;
 pub mod code_command;
 pub mod context_command;
 pub mod coord_run;
+pub mod coord_sources;
 pub mod dispatch;
 pub mod enrol;
 pub mod gate;

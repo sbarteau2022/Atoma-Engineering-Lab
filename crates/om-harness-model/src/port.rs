@@ -238,6 +238,87 @@ pub fn run_lane(plan_digest: &Digest32) -> Result<Lane, ModelError> {
     })
 }
 
+/// The bytes a port's identity is the digest of, before its lane: the
+/// scheme, the chat URL, the model, whether a token is sent, the window and
+/// where it came from, and whether replies are streamed.
+fn identity_base_bytes(
+    chat: &Url,
+    model: &str,
+    keyed: bool,
+    window: Option<u32>,
+    window_source: Option<WindowSource>,
+    reply: Asked,
+) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for field in [
+        HTTP_MODEL_SCHEME.as_bytes(),
+        b"\0",
+        chat.to_string().as_bytes(),
+        b"\0",
+        model.as_bytes(),
+        b"\0",
+        &[u8::from(keyed)],
+        &window.unwrap_or(0).to_le_bytes(),
+        &[match window_source {
+            None => 0,
+            Some(WindowSource::Operator) => 1,
+            Some(WindowSource::Endpoint) => 2,
+        }],
+    ] {
+        bytes.extend_from_slice(field);
+    }
+    if reply == Asked::Streamed {
+        bytes.extend_from_slice(b"\0stream\0");
+    }
+    bytes
+}
+
+/// The identity [`HttpModelPort::connect`] gives a port of this endpoint and
+/// model with the window stated, no lane and whole replies, without the key
+/// in hand: `keyed` says whether one will be sent. A dispatch's model
+/// answerer (finding 1 of the outside review, ONE_MIND.md §8.4.74) names it
+/// in its coordinator policy when the policy file is read, so that `verify`
+/// computes it again with no key. Refuses what `connect` refuses: an empty
+/// model, a base with a path, a window of 0, a key for a host that is not
+/// written as this machine.
+pub fn stated_identity(
+    base: &str,
+    model: &str,
+    keyed: bool,
+    window: u32,
+) -> Result<Digest32, ModelError> {
+    let config = HttpConfig::new(base, model);
+    let url = config.checked_base()?;
+    if keyed && !is_loopback_literal(&url.host) {
+        return Err(ModelError::new(
+            ModelFailureKind::Unrenderable,
+            format!(
+                "{}: a bearer token is not sent over plain http to a host that is not this \
+                 machine; point the endpoint at an om-server relay on 127.0.0.1",
+                config.base
+            ),
+        ));
+    }
+    if window == 0 {
+        return Err(ModelError::new(
+            ModelFailureKind::Unrenderable,
+            "the stated context window is 0",
+        ));
+    }
+    let chat = url.with_path("/v1/chat/completions");
+    Ok(identity_of(
+        &identity_base_bytes(
+            &chat,
+            model,
+            keyed,
+            Some(window),
+            Some(WindowSource::Operator),
+            Asked::Whole,
+        ),
+        None,
+    ))
+}
+
 /// The identity of a port: its base bytes, then the lane when it has one.
 fn identity_of(base: &[u8], lane: Option<&Lane>) -> Digest32 {
     match lane {
@@ -457,27 +538,14 @@ impl HttpModelPort {
                 }
             }
         };
-        let mut bytes = Vec::new();
-        for field in [
-            HTTP_MODEL_SCHEME.as_bytes(),
-            b"\0",
-            chat.to_string().as_bytes(),
-            b"\0",
-            config.model.as_bytes(),
-            b"\0",
-            &[u8::from(config.bearer.is_some())],
-            &window.unwrap_or(0).to_le_bytes(),
-            &[match window_source {
-                None => 0,
-                Some(WindowSource::Operator) => 1,
-                Some(WindowSource::Endpoint) => 2,
-            }],
-        ] {
-            bytes.extend_from_slice(field);
-        }
-        if config.reply == Asked::Streamed {
-            bytes.extend_from_slice(b"\0stream\0");
-        }
+        let bytes = identity_base_bytes(
+            &chat,
+            &config.model,
+            config.bearer.is_some(),
+            window,
+            window_source,
+            config.reply,
+        );
         let port = HttpModelPort {
             chat,
             model: config.model,

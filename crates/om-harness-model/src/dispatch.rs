@@ -217,8 +217,12 @@
 //! (card `evidence/review/coord-r22.txt` sections 3.4 and 5). FILE is the
 //! coordinator policy file of [`crate::coord_run::parse_dispatch_coord`]
 //! (text, `key value` lines in a fixed order, no JSON): the monitor's
-//! thresholds, the rule answerer, the brigade's redesign bound, and each
-//! child's wait, silence rule, redesign bounds and nudges. Before any copy
+//! thresholds, the answerer (the rule, a person on the seat, or a model
+//! other than the children's), the spend envelope (none, or the one over a
+//! past-runs file given with `--past-runs FILE` and kept at
+//! `plan/past-runs.txt`; [`crate::coord_sources`]), the brigade's redesign
+//! bound, and each child's wait, silence rule, redesign bounds and nudges.
+//! Before any copy
 //! the children's settings are held to the rules a run holds them to,
 //! against the template's arguments (a child with nudges off needs
 //! `--stall-limit`); a template that gives a `--coord-*` option itself is
@@ -310,6 +314,7 @@
 //! No code from other repositories.
 
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord, DISPATCH_SPOOL};
+use crate::coord_sources::{self, PAST_RUNS_FILE};
 use crate::handback::{ask_for, before, brief, take, HeldTree, HANDBACK};
 use crate::record_lines::CommandFolder;
 use crate::regulate::{verify_coord_governed, ShadowRegulator};
@@ -323,7 +328,7 @@ use om_code::port::LinkedCode;
 use om_contract::Contract;
 use om_coord::{
     read_journal, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState,
-    SpoolCoordinator,
+    ModelAnswerer, SpoolCoordinator,
 };
 use om_harness::agent::code::CodePort;
 use om_harness::agent::slice::{Decomposition, Manifest, Merged};
@@ -803,6 +808,10 @@ fn agree(
     // Packet COORD-3: the children's coordination is held to the rules a
     // run holds it to, against the template's arguments.
     let Some(dc) = coord else { return Ok(()) };
+    // Finding 1 of the outside review: no self-approval.
+    if let Some(a) = &dc.answerer_endpoint {
+        a.check_not_the_children_s(&template.args)?;
+    }
     d.slices
         .iter()
         .try_for_each(|s| dc.check_against(&template.args, &String::from_utf8_lossy(&s.name)))
@@ -2089,8 +2098,12 @@ fn dispatch_in(
     )?;
     write(&out.join("plan/base.manifest"), base.text().as_bytes())?;
     write(&out.join("plan/template.txt"), &start.template_bytes)?;
-    if let Some((bytes, _)) = &req.coord {
+    if let Some((bytes, dc)) = &req.coord {
         write(&out.join(COORD_FILE), bytes)?;
+        // Finding 4: the past runs of the envelope, kept beside the policy.
+        if let Some(past) = &dc.past_runs {
+            write(&out.join(PAST_RUNS_FILE), past)?;
+        }
     }
     if let Some((_, path)) = &start.previous {
         // Packet DISPATCH-ID: relative to the directory that holds OUT, so
@@ -2187,11 +2200,21 @@ fn dispatch_in(
             // Findings H-01/H-03: each entry is on disk before it is acted
             // on; `dispatch recover-coord OUT` finishes a coordinator that
             // died.
+            // Finding 1: the coordinator's own model answers, when the
+            // policy says so. Its port lives as long as the coordinator.
+            let mut answerer_port = match &dc.answerer_endpoint {
+                Some(a) => Some(a.connect()?),
+                None => None,
+            };
+            let model = match (&dc.answerer_endpoint, answerer_port.as_mut()) {
+                (Some(a), Some(p)) => Some(ModelAnswerer::new(p, a.sampling(), dc.wait_ms)),
+                _ => None,
+            };
             let mut coordinator = Coordinator::open_journaled(
                 dc.coordinator,
                 &agents,
                 store,
-                None,
+                model,
                 &side_of.join(COORD_LOG),
             )
             .map_err(coord_err)?;
@@ -2899,7 +2922,11 @@ fn verify_coordinator(
     if sha256(&bytes) != file || entry.digest("file").map_err(at)? != file {
         return Err(at(format!("{COORD_FILE} is not the plan's policy file")));
     }
-    let dc = parse_dispatch_coord(&bytes).map_err(at)?;
+    let mut dc = parse_dispatch_coord(&bytes).map_err(at)?;
+    if dc.needs_past_runs() {
+        dc.bind_past_runs(coord_sources::read_kept(dir).map_err(at)?)
+            .map_err(at)?;
+    }
     let encoded = dc.coordinator.encode().map_err(|e| at(e.to_string()))?;
     if sha256(&encoded) != entry.digest("policy").map_err(at)? {
         return Err(at(
@@ -2986,9 +3013,9 @@ fn usage(why: &str) -> ExitCode {
     eprintln!(
         "usage: om-loop dispatch --workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] \
          [--workspace-exclude-name NAME...] [--workspace-no-default-excludes] --decomposition FILE \
-         --template FILE --out OUT [--parallel N] [--stop-on-failure] [--coord FILE]\n       \
+         --template FILE --out OUT [--parallel N] [--stop-on-failure] [--coord FILE [--past-runs FILE]]\n       \
          om-loop dispatch --retry-failed PREV --workspace DIR --out OUT [--template FILE] [--parallel N] \
-         [--stop-on-failure] [--repeat-same-plan] [--coord FILE]\n       \
+         [--stop-on-failure] [--repeat-same-plan] [--coord FILE [--past-runs FILE]]\n       \
          om-loop dispatch verify OUT\n       \
          om-loop dispatch recover-coord OUT"
     );
@@ -3099,7 +3126,11 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     }
     let bytes =
         fs::read(out.join(COORD_FILE)).map_err(|e| at(format!("cannot read {COORD_FILE}: {e}")))?;
-    let dc = parse_dispatch_coord(&bytes).map_err(at)?;
+    let mut dc = parse_dispatch_coord(&bytes).map_err(at)?;
+    if dc.needs_past_runs() {
+        dc.bind_past_runs(coord_sources::read_kept(out).map_err(at)?)
+            .map_err(at)?;
+    }
     let journal = out.join(COORD_LOG);
     let opened = read_journal(&journal).map_err(|e| at(e.to_string()))?;
     let agents: Vec<Vec<u8>> = match opened.log.entries().first().map(|e| &e.body().kind) {
@@ -3128,14 +3159,24 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     } else {
         None
     };
+    // Finding 1: a model answerer is opened again from the kept policy
+    // file; the answers the journal holds are taken from it, not asked again.
+    let mut answerer_port = match &dc.answerer_endpoint {
+        Some(a) => Some(a.connect().map_err(at)?),
+        None => None,
+    };
+    let model = match (&dc.answerer_endpoint, answerer_port.as_mut()) {
+        (Some(a), Some(p)) => Some(ModelAnswerer::new(p, a.sampling(), dc.wait_ms)),
+        _ => None,
+    };
     let (mut c, found) = match regulator.as_mut() {
-        None => Coordinator::recover(&journal, dc.coordinator, &agents, store, None, &chains),
+        None => Coordinator::recover(&journal, dc.coordinator, &agents, store, model, &chains),
         Some(r) => Coordinator::recover_governed(
             &journal,
             dc.coordinator,
             &agents,
             store,
-            None,
+            model,
             &chains,
             r,
         ),
@@ -3242,6 +3283,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     let mut prereg: Option<String> = None;
     let mut prereg_root: Option<PathBuf> = None;
     let mut author: Option<String> = None;
+    let mut past_runs: Option<PathBuf> = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
@@ -3279,6 +3321,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
                 Ok(())
             }
             "--coord" => value(a).map(|v| coord = Some(v.into())),
+            "--past-runs" => value(a).map(|v| past_runs = Some(v.into())),
             "--prereg" => value(a).map(|v| prereg = Some(v)),
             "--prereg-root" => value(a).map(|v| prereg_root = Some(v.into())),
             "--author" => value(a).map(|v| author = Some(v)),
@@ -3337,10 +3380,27 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
     };
     // Packet COORD-3: the coordinator policy file, read and checked before
     // anything is written.
+    if coord.is_none() && past_runs.is_some() {
+        return usage("--past-runs belongs to --coord");
+    }
     let coord = match coord {
         None => None,
         Some(path) => match read(&path, "coordinator policy file")
             .and_then(|b| parse_dispatch_coord(&b).map(|dc| (b, dc)))
+            .and_then(|(b, mut dc)| {
+                // Finding 4: the past runs of `envelope past`.
+                match (&past_runs, dc.envelope_from.is_some()) {
+                    (Some(p), true) => dc.bind_past_runs(read(p, "past-runs file")?)?,
+                    (None, true) => {
+                        return Err("the coordinator policy's envelope is `past`: give the file with --past-runs FILE".to_string())
+                    }
+                    (Some(_), false) => {
+                        return Err("--past-runs is given and the coordinator policy's envelope is `none`".to_string())
+                    }
+                    (None, false) => {}
+                }
+                Ok((b, dc))
+            })
         {
             Ok(c) => Some(c),
             Err(why) => {

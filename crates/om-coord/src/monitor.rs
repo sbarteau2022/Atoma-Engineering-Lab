@@ -316,20 +316,20 @@ pub fn nudge_text(f: &Fired) -> Vec<u8> {
              the executor or ended non-zero, at {at}. Read why before the next call; do not \
              retry them unchanged."
         ),
-        FiredDetail::Spend {
-            spent,
-            envelope,
-            since_moved,
-        } => {
+        // The owner's rule (2026-12-24): an agent sees no telemetry and no
+        // budget. So the spend nudge names the calls and asks for the act;
+        // the tokens spent and the envelope stay in the signal's facts, the
+        // chain and the report, and never reach the agent.
+        FiredDetail::Spend { since_moved, .. } => {
             let since = if since_moved {
                 "the last attempt that moved"
             } else {
                 "the run began"
             };
             format!(
-                "Coordinator nudge (spend_without_movement): {spent} tokens since {since}, above \
-                 the envelope of {envelope}, with calls at {at}. Make an attempt at the gate, or \
-                 step back and reassess the approach."
+                "Coordinator nudge (spend_without_movement): no attempt has moved since {since}, \
+                 with calls at {at}. Make an attempt at the gate, or step back and reassess the \
+                 approach."
             )
         }
     };
@@ -722,6 +722,28 @@ pub(crate) mod tests {
                 since_moved: false
             }
         );
+    }
+
+    /// The owner's rule (2026-12-24): the agent sees no budget. The spend
+    /// nudge's text holds neither the tokens spent nor the envelope.
+    #[test]
+    fn the_spend_nudge_tells_the_agent_no_tokens_and_no_envelope() {
+        let none = vec![open(), turn(1, &[C(1, 1, false)], 123_457)];
+        let p = CoordinatorPolicy {
+            envelope: Some(SpendEnvelope {
+                tokens: 98_765,
+                runs: 4,
+                margin_permille: 1000,
+            }),
+            ..policy()
+        };
+        let f = signals(none, &p).remove(0);
+        let text = String::from_utf8(nudge_text(&f)).unwrap();
+        assert!(text.starts_with("Coordinator nudge (spend_without_movement)"));
+        for word in ["123457", "98765", "token", "envelope", "budget"] {
+            assert!(!text.contains(word), "{word:?} in {text:?}");
+        }
+        assert!(text.contains("turn 1 call 0"), "{text}");
     }
 
     #[test]

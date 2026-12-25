@@ -167,6 +167,7 @@ impl CoordinatedPlan {
         let template = parse_template(&template_bytes)?;
         hands_nothing_over(&template)?;
         let coord = parse_dispatch_coord(&coord_bytes)?;
+        coord.without_outside_sources("a coordinated plan")?;
         agree(&d, &template, Some(&coord))?;
         Ok(CoordinatedPlan {
             workspace,
