@@ -20,6 +20,15 @@
 
 namespace rt {
 
+// Empty when the file at `path` has this SHA-256, else why not.
+std::string mlx_file_refusal(const std::string& path, const std::string& sha256_hex);
+
+// Holds the files of `loaded` to `files`, pairs of "<SHA-256> <file name>", by name, wherever they lie. A file whose name
+// is not in `files` is refused if it is MLX's library (the first of `loaded`), its shaders or from the wheel's directory
+// of side libraries, and passed over otherwise. On macOS only the library and the shaders are looked at. The build states `files` (RT_MLX_FILES, om-engine-sys's build.rs); the first executor of a process looks at what
+// the loader has in fact taken, wherever it lies.
+std::string mlx_library_refusal(const std::vector<std::string>& loaded, const char* files);
+
 // Checks an rt_weights_desc against an already validated model (rules in
 // rt_abi.h). Throws Failure(RT_INVALID_ARGUMENT / RT_UNSUPPORTED). No MLX.
 void validate_weights(const rt_model_desc& model, const rt_weights_desc& weights);

@@ -1,0 +1,171 @@
+om-intel crate audit: second adversarial review, of the fixes.
+Provenance: written in this repository by the reviewer of REVIEW.txt, who wrote none of the change (2026-12-25).
+Reviewed: git diff 6f78d4ff..0a919db7 (branch local/c4-a). Machine: 4-core cloud processor, MLX CPU backend,
+Qwen3.5-0.8B 8-bit. No Metal, no CUDA. "Measured" means run here; "read" means from the source only.
+
+VERDICT: CERTIFY. No high or medium finding is left. The low ones are three sentences to correct and some thin tests.
+
+FINDINGS
+
+1. LOW. RESULTS.txt:57 "The planted faults that passed are each caught by a named test now" is not so for one of them
+   (measured, fault 3). With the figure `om-server intel` plans with put back to every tensor's bytes
+   (crates/om-server/src/intel.rs:649, checkpoint.tensor_bytes() for read.weights_bytes) every test passes. The attach side is
+   held (fault 2). Nothing calls the closure in a test: it needs a proven digest. Only the printed plan would be wrong.
+
+2. LOW. ONE_MIND.md:1143 (the AI-M0 paragraph) was left as it was: "the plan counted 11 sequences where 19 fit", without the
+   "about 15" that lines 839 and the adjustment row now have; and "the page pool in the K/V element type and the snapshot
+   store in float32", which AIN-11 made untrue with --math fixed.
+
+3. LOW. ONE_MIND.md:835 still gives the working memory as "453 MiB for four sequences and 201 for one". Both count the three
+   states a sequence the plan sets apart, and the freed buffers that AIN-8 no longer counts. Beside the reserve the figures
+   are 189 and 111 by the need as now defined, which ONE_MIND.md nowhere says. The adjustment row's 143 to 221 are with the
+   freed buffers.
+
+4. LOW. G-AI-2 can still be reshaped (measured, faults 43 to 47; crates/om-intel/src/rule.rs:125-235): the table inside
+   <div hidden>; inside a comment opened between two four-space-indented lines of ``` (the reader takes them for a fence);
+   and a second, contradicting table whose first column is a number, whose ids read "Rule AI-M3", or which is written
+   in HTML. All need intent; no slip of an editor was found that passes. The comment at :123 ("the one a reader sees and the
+   only one") claims more than that. The two reshapings of the first review are caught.
+
+5. LOW. fixed_units (crates/om-server/src/mlx.rs:445) is right, but two of its terms have no test that tells them apart
+   (faults 20, 23): key heads against value heads (both 16 in the only widths tested), and a layer that shares another's K/V.
+   A wrong second one would refuse a right start at the comparison. No proven model has either.
+
+6. LOW. .github/workflows/gate.yml: the step is now held word for word (fault 15), but `continue-on-error: true` on the gate job
+   passes test_scope.py (fault 41). It would disarm every step of the job, not this one alone.
+
+7. LOW. RESULTS.txt:55-56 "it says more than the need as now defined, never less": true of all five recorded loads (checked:
+   the line is above the active peak's need by 16% and 6% at the two not fitted, by the freed buffers at the others),
+   which is what it can say; "never" is not shown.
+
+ANSWERS
+
+1) AIN-11. Written again from rt_internal.h (fx_slot_words, page_elements) and fx_freeze: a page is 2 P Hkv (D + 1) int32 a
+   layer that owns pages; a state is 8 Hv Dv Dk + 4 Hv + 4 (K-1) (2 Hk Dk + Hv Dv) + 4 (K-1). fixed_units is the same.
+   Measured: 60,000 random models and settings with --math fixed through plan_sourced (no attention layer, no recurrent
+   layer, shared K/V, 1 to 32 heads, kernels of 1 to 5, contexts of 1 to 2^26, prefix off and dag, strides, residency, depth 1
+   and 2, widths stated or not): 37,784 planned, every pool equal to my bytes times the count, none below, no wrap; the rest
+   refused. Real opens in all four maths agree with the plan, and wrong ones are refused (the author's test, run here).
+   Restore points and depth 2 change no pool; depth 2's host copies are outside the plan, as AI-P4 says. Overlap is refused.
+   Every start of the MLX server goes through Service::spawn_with with a plan (read: Backend::start is the only caller,
+   backend_config always gives one). The comparison is of each pool's total, unit times count, so counts are in it; a unit
+   and a count wrong in opposite ways would pass, but both counts come from the one scheduler setting. Weights and states
+   outside the pool are not compared. No false refusal found: the reference engine is given no plan; a reference engine given
+   a right one starts. The comparison comes after the engine has allocated, so a plan far too small can still run out of
+   memory before it is refused.
+2) The need. The active peak is MLX's own high mark. Kept buffers are freed before an allocation fails, so leaving them out hides
+   nothing the reserve must hold (read; Metal not run). It is understated while fewer sequences run than planned, as stated.
+   The message: once for the need and once for a refused reading, so two threads at most a service, also when nobody reads
+   stderr. It can be lost when the process ends first or the thread cannot start; the code says so and the report has it.
+3) Finding 4. Seven tried: five pass, two are caught.
+4) The table below.
+5) Findings 1, 2, 3 and 7. The AIN-11 row, the new Result, AI-M1, AI-M2 and the rest of RESULTS.txt say what the evidence shows.
+   The Result's "about 15 fit" and "about 2.2 GB" were derived again; "10 fitting" too.
+6) rows_share.patch: the added and removed lines are byte for byte the old ones; only context and line numbers differ. It
+   now applies with no fuzz, by patch and by git apply. The nineteen hunks the old one still placed land on the same lines.
+
+PLANTED FAULTS: 49 one at a time, 38 caught, 11 not. The 14 marked R are the faults missed in the first review, 13 of
+them now caught. The other 35 are new, 25 caught. (The first review missed 15; the label column is left out.)
+
+ 1. R tower rule: only the first prefix is left out  [crates/om-discover/src/checkpoint.rs]
+      caught: the_bytes_read_leave_out_the_towers_and_nothing_else
+ 2. R attach and intel: all tensor bytes again  [crates/om-server/src/mlx.rs]
+      caught: a_serving_report_counts_the_weights_the_executor_reads, the_8bit_checkpoint_is_read_as_the_plan_needs_it
+ 3. R intel only: all tensor bytes  [crates/om-server/src/intel.rs]
+      NOT CAUGHT
+ 4. R table: gated delta widened to Mamba2  [crates/om-intel/src/kernels.rs]
+      caught: a_serving_entry_claims_only_layer_kinds_the_executor_runs, an_entry_claims_only_layer_kinds_that_ask_for_its_operations
+ 5. R second false row after a blank line  [ONE_MIND.md]
+      caught: the_rule_table_of_the_document_is_the_rules_of_the_code
+ 6. R right copy in a comment, visible table short of AI-M3  [ONE_MIND.md]
+      caught: the_rule_table_of_the_document_is_the_rules_of_the_code
+ 7. R message never printed  [crates/om-drive/src/memory.rs]
+      caught: what_the_memory_watch_says_reaches_stderr
+ 8. R no reading after a step  [crates/om-drive/src/front.rs]
+      caught: the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read
+ 9. R no reading at shutdown  [crates/om-drive/src/front.rs]
+      caught: the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read
+10. R no reading at open  [crates/om-drive/src/front.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused, the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read
+11. R backend_config gives no plan  [crates/om-server/src/mlx.rs]
+      caught: the_backend_is_given_the_memory_plan
+12. new: start itself drops the plan after backend_config gave it  [crates/om-server/src/mlx.rs]
+      NOT CAUGHT
+13. R backend drops the plan  [crates/om-server/src/backend.rs]
+      caught: a_backend_given_a_memory_plan_follows_it_and_refuses_another_engine
+14. R backend drops the handle's watch  [crates/om-server/src/backend.rs]
+      caught: a_backend_given_a_memory_plan_follows_it_and_refuses_another_engine
+15. R gate step runs nothing  [.github/workflows/gate.yml]
+      caught: test_the_rule_table_is_held_to_the_code_in_every_run (scripts/ci/tests/test_scope.py)
+16. fixed: exponent of a K/V row forgotten  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates, fixed_math_fits_the_sequences_its_own_pools_leave_room_for, the_8bit_checkpoint_is_read_as_the_plan_needs_it
+17. fixed: exponent a value head forgotten  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates, the_8bit_checkpoint_is_read_as_the_plan_needs_it
+18. fixed: history exponents forgotten  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates, the_8bit_checkpoint_is_read_as_the_plan_needs_it
+19. fixed: state int32 not int64  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates, fixed_math_fits_the_sequences_its_own_pools_leave_room_for, the_8bit_checkpoint_is_read_as_the_plan_needs_it
+20. fixed: key heads of the history taken for value heads  [crates/om-server/src/mlx.rs]
+      NOT CAUGHT
+21. fixed: history rows K, not K-1  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates, fixed_math_fits_the_sequences_its_own_pools_leave_room_for, fixed_math_is_not_planned_without_the_layers_own_widths (+2)
+22. fixed: page of 64 tokens in a unit of 16  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates, fixed_math_fits_the_sequences_its_own_pools_leave_room_for, the_8bit_checkpoint_is_read_as_the_plan_needs_it
+23. fixed: layer that shares K/V counted (every attention layer)  [crates/om-server/src/mlx.rs]
+      NOT CAUGHT
+24. layout: exact math given the fixed units  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates
+25. plan asks the layout of the library math whatever is served  [crates/om-server/src/mlx.rs]
+      caught: each_math_is_planned_with_the_pools_the_engine_allocates, fixed_math_fits_the_sequences_its_own_pools_leave_room_for, fixed_math_is_not_planned_without_the_layers_own_widths
+26. widths not carried into the facts  [crates/om-server/src/mlx.rs]
+      caught: a_serving_report_counts_the_weights_the_executor_reads, the_8bit_checkpoint_is_read_as_the_plan_needs_it
+27. widths check removed (elements not compared)  [crates/om-server/src/mlx.rs]
+      caught: fixed_math_is_not_planned_without_the_layers_own_widths
+28. check_pools: refuses only a plan too small  [crates/om-drive/src/memory.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused
+29. check_pools: refuses only a plan too large  [crates/om-drive/src/memory.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused
+30. check_pools: one unit against the pool, count ignored  [crates/om-drive/src/memory.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused, the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read, what_the_memory_watch_says_reaches_stderr
+31. check_pools: snapshot store compared with itself  [crates/om-drive/src/memory.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused
+32. check_pools never called  [crates/om-drive/src/front.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused
+33. check_pools' answer ignored  [crates/om-drive/src/front.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused
+34. need counts the kept buffers again  [crates/om-drive/src/memory.rs]
+      caught: a_line_nobody_reads_holds_up_no_reading, a_peak_below_the_parts_is_a_need_below_zero_and_no_input_wraps, the_recorded_loads_needed_189_and_111_mib
+35. note gives the need the kept bytes too  [crates/om-drive/src/memory.rs]
+      caught: a_need_one_byte_above_the_reserve_is_said_once_and_one_at_it_is_not, kept_buffers_above_the_reserve_are_shown_and_not_said
+36. http: needed_bytes with the kept bytes  [crates/om-server/src/http.rs]
+      caught: the_working_memory_is_shown_beside_the_reserve_it_was_planned_with
+37. http text says kept buffers are in the need  [crates/om-server/src/http.rs]
+      NOT CAUGHT
+38. message written on the driver thread again  [crates/om-drive/src/memory.rs]
+      caught: a_line_nobody_reads_holds_up_no_reading
+39. message written twice  [crates/om-drive/src/memory.rs]
+      caught: what_the_memory_watch_says_reaches_stderr
+40. readings not counted on a refused engine  [crates/om-drive/src/memory.rs]
+      caught: an_engine_with_other_pools_than_planned_is_refused, a_line_nobody_reads_holds_up_no_reading, the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read
+41. gate job made to pass whatever fails  [.github/workflows/gate.yml]
+      NOT CAUGHT
+42. RuleId M1 says the float formula alone, code only  [crates/om-intel/src/rule.rs]
+      caught: the_rule_table_of_the_document_is_the_rules_of_the_code
+43. reshape 1: the table inside a hidden HTML block  [ONE_MIND.md]
+      NOT CAUGHT
+44. reshape 2: indented code marks fool the fence reader, table in a comment  [ONE_MIND.md]
+      NOT CAUGHT
+45. reshape 3: second table with a leading column  [ONE_MIND.md]
+      NOT CAUGHT
+46. reshape 4: second table written in HTML  [ONE_MIND.md]
+      NOT CAUGHT
+47. reshape 5: second table, ids with other words  [ONE_MIND.md]
+      NOT CAUGHT
+48. reshape 6: header indented four spaces  [ONE_MIND.md]
+      caught: the_rule_table_of_the_document_is_the_rules_of_the_code
+49. reshape 7: the row split by a line without a pipe  [ONE_MIND.md]
+      caught: the_rule_table_of_the_document_is_the_rules_of_the_code
+
+NOT CHECKED
+Metal and CUDA; om-server's own MLX start (the 8-bit row has no CPU receipt); the 4-bit checkpoint on the engine; a step run with
+--math fixed and what its working memory is; a real run at 16 to 19 sequences; what rows_share.patch measures.

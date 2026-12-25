@@ -41,7 +41,6 @@ clang++ -std=c++20 -O2 -Wall -Wextra -Werror \
     native/rt/rt_reference_executor.cpp \
     native/rt/rt_position.cpp \
     native/rt/rt_snapshot_store.cpp \
-    native/rt/rt_embed_pool.cpp \
     -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" -lobjc -framework Accelerate \
     -o "$OUT_DIR/test_paged_sdpa"
 

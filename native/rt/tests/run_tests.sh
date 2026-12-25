@@ -61,24 +61,24 @@ sources_for() {
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
         test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn) echo "" ;;
         test_mlx_model_executor)
-            echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+            echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_mlx_step_program | test_mlx_fx_step)
-            echo "rt_engine.cpp rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+            echo "rt_engine.cpp rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_plan_validator) echo "rt_plan_validator.cpp" ;;
         test_pools) echo "rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_sha256.cpp" ;;
         test_sha256) echo "rt_sha256.cpp" ;;
         test_content_tag) echo "rt_content_tag.cpp" ;;
         test_attention) echo "rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_reference_executor)
-            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+            echo "rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_engine)
-            echo "rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp" ;;
+            echo "rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp" ;;
         test_position) echo "rt_position.cpp" ;;
         test_diag | test_completion | test_fault)
-            echo "rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp" ;;
+            echo "rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_attention_reference.cpp rt_reference_executor.cpp rt_position.cpp" ;;
         test_substrate) echo "rt_substrate.cpp" ;;
         test_rope_tppe_ab)
-            echo "rt_position.cpp rt_reference_executor.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
+            echo "rt_position.cpp rt_reference_executor.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         *) return 1 ;;
     esac
 }

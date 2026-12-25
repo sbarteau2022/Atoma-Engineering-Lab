@@ -19,7 +19,7 @@ use om_engine_sys::engine::{Math, StepProgram};
 use om_gate::origin::HostPolicy;
 use om_gate::verify::{verify_frames, verify_log, Verified};
 use om_gate::{head_path, plain_name, CredentialDigest, Policy, Principals, Role, TokenAt};
-use om_intel::{thread_plan, Evidence, Purpose, RuleId, ENGINE_COMPLETION};
+use om_intel::{thread_plan, Evidence, Purpose, RuleId};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::MAX_DRAFTS;
 use om_server::auth::{self, Gate};
@@ -439,8 +439,7 @@ const USAGE: &str =
                   is assumed: without --purpose and --context the activation
                   is not resolved, and verifying needs the two byte figures. A
                   serving plan takes the server's own values for the flags
-                  not given. Also prints the measured verify cost, where this
-                  machine and model have one
+                  not given
                   BYTES is a whole number, or one followed by MiB or GiB";
 
 /// Who may ask, and how it travels: the same flags on serve and on relay
@@ -2924,7 +2923,7 @@ fn main() -> ExitCode {
     };
     let (threads, source) = match edge_threads {
         EdgeThreads::Auto => (
-            thread_plan(&machine, ENGINE_COMPLETION).edge_threads,
+            thread_plan(&machine).edge_threads,
             format!("{} {}", RuleId::T1, Evidence::Designed.name()),
         ),
         EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),

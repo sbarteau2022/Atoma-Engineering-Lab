@@ -1,0 +1,11 @@
+10 rounds, 61 s: {'sent': 2000, 'status 200': 1098, 'compared': 1098, 'tokens compared': 29260, 'status 429': 890, 'status hung up': 12}
+20 rounds, 98 s: {'sent': 4000, 'status 200': 1651, 'compared': 1651, 'tokens compared': 44022, 'status 429': 2329, 'status hung up': 20}
+30 rounds, 218 s: {'sent': 6000, 'status 200': 2980, 'compared': 2980, 'tokens compared': 77330, 'status 429': 2994, 'status hung up': 26}
+40 rounds, 271 s: {'sent': 8000, 'status 200': 3492, 'compared': 3492, 'tokens compared': 89710, 'status 429': 4473, 'status hung up': 35}
+50 rounds, 317 s: {'sent': 10000, 'status 200': 4187, 'compared': 4187, 'tokens compared': 108442, 'status 429': 5770, 'status hung up': 43}
+60 rounds, 375 s: {'sent': 12000, 'status 200': 5076, 'compared': 5076, 'tokens compared': 130811, 'status 429': 6870, 'status hung up': 54}
+70 rounds, 455 s: {'sent': 14000, 'status 200': 6016, 'compared': 6016, 'tokens compared': 155440, 'status 429': 7917, 'status hung up': 67}
+80 rounds, 537 s: {'sent': 16000, 'status 200': 7210, 'compared': 7210, 'tokens compared': 186686, 'status 429': 8716, 'status hung up': 74}
+90 rounds, 593 s: {'sent': 18000, 'status 200': 8424, 'compared': 8424, 'tokens compared': 217583, 'status 429': 9492, 'status hung up': 84}
+100 rounds, 627 s: {'sent': 20000, 'status 200': 9347, 'compared': 9347, 'tokens compared': 241000, 'status 429': 10564, 'status hung up': 89}
+TRAFFIC 100 rounds, 627 s: {"sent": 20000, "status 200": 9347, "compared": 9347, "tokens compared": 241000, "status 429": 10564, "status hung up": 89}

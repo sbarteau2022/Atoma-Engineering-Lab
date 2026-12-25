@@ -316,6 +316,9 @@ enum Link {
 pub struct EngineHandle {
     link: Link,
     next_id: Arc<AtomicU64>,
+    /// The working memory the engine has needed beside its plan (packet
+    /// AIN-8). `None`: the backend was started with no memory plan.
+    memory: Option<Arc<om_drive::MemoryWatch>>,
 }
 
 impl EngineHandle {
@@ -324,6 +327,7 @@ impl EngineHandle {
         Self {
             link: Link::Unlinked,
             next_id: Arc::new(AtomicU64::new(1)),
+            memory: None,
         }
     }
 
@@ -335,6 +339,7 @@ impl EngineHandle {
             Self {
                 link: Link::Linked(tx),
                 next_id: Arc::new(AtomicU64::new(1)),
+                memory: None,
             },
             rx,
         )
@@ -349,9 +354,21 @@ impl EngineHandle {
             Self {
                 link: Link::Driven(tx, Arc::new(info)),
                 next_id: Arc::new(AtomicU64::new(1)),
+                memory: None,
             },
             rx,
         )
+    }
+
+    /// This handle, reporting the working memory `memory` follows.
+    pub fn with_memory(self, memory: Option<Arc<om_drive::MemoryWatch>>) -> Self {
+        Self { memory, ..self }
+    }
+
+    /// The working memory the engine has needed beside its plan, when it was
+    /// started with one.
+    pub fn memory(&self) -> Option<&om_drive::MemoryWatch> {
+        self.memory.as_deref()
     }
 
     pub fn is_linked(&self) -> bool {

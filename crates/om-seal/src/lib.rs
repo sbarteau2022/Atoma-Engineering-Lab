@@ -86,7 +86,7 @@ use om_core::{CoreLog, Entry};
 use om_harness::agent::log::LoopLog;
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore};
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use om_sched::{InputEvent, InputLog};
 use om_server::edge_log::{
@@ -664,19 +664,6 @@ pub struct LoopRun {
     pub transcript: Vec<PathBuf>,
 }
 
-fn parse_hex(text: &str) -> Option<Digest32> {
-    let t = text.trim().as_bytes();
-    if t.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (k, p) in t.chunks(2).enumerate() {
-        let s = std::str::from_utf8(p).ok()?;
-        out[k] = u8::from_str_radix(s, 16).ok()?;
-    }
-    Some(Digest32(out))
-}
-
 impl LoopRun {
     pub fn open(dir: &Path) -> Result<LoopRun, OmError> {
         let plan = LoopPlan::decode(&read(dir, "plan.bin")?)?;
@@ -687,9 +674,9 @@ impl LoopRun {
             ));
         }
         let head_text = String::from_utf8_lossy(&read(dir, "loop.head")?).to_string();
-        let head = parse_hex(&head_text).ok_or_else(|| {
+        let head = unhex(head_text.trim()).map(Digest32).ok_or_else(|| {
             refuse(
-                "loop.head is not 64 hex digits",
+                "loop.head is not 64 lowercase hex digits",
                 format!("dir={}", dir.display()),
             )
         })?;

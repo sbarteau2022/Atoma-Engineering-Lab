@@ -16,7 +16,9 @@
 //! | generate | `/v1/generate`, `/v1/completions`, `/v1/chat/completions` | operator, owner |
 //! | unknown | every other path | operator, owner, and then a 404 |
 //!
-//! No route is for an owner alone, so on this server an owner is an operator.
+//! No route is for an owner alone. One object is: `engine.working_memory` of
+//! `/v1/engine` grows with everyone's requests, so an operator and a viewer
+//! read there that it is withheld (packet AIN-8).
 //!
 //! Of this server besides:
 //!
