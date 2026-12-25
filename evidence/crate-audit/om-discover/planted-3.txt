@@ -1,0 +1,190 @@
+Provenance: written in this repository (2026-12-25, crate audit 5) from the output of a script that edits one line, runs
+the tests of the crate and puts the line back.
+
+Faults planted in the third round, 184 in all, the tests of the crate run for each. 41 were not noticed at first; 39 of these are now, by
+tests added for them. The other two change nothing: 110, whose two branches are the same, and 279, a mark the row
+it stands in never looks at. Lines: number, fault, outcome of the first run.
+107 MAX_VALUES 40M | caught a_small_file_of_very_many_values_is_refused_and_the_largest_size_is_read
+108 MAX_VALUES 1M | caught a_small_file_of_very_many_values_is_refused_and_the_largest_size_is_read
+109 MAX_VALUES 3.99M (off by few) | caught a_small_file_of_very_many_values_is_refused_and_the_largest_size_is_read
+110 values counted wrong: keys free | SURVIVED
+111 mrope_section up to 3 | caught a_rotary_block_has_three_sections_and_one_variant
+112 mrope_section at least 3 | caught a_rotary_block_has_three_sections_and_one_variant
+113 type pair not compared | caught a_rotary_block_has_three_sections_and_one_variant
+114 type pair mrope/default refused | caught a_rotary_block_has_three_sections_and_one_variant
+115 type pair: either default suffices | caught a_rotary_block_has_three_sections_and_one_variant
+116 foreign: zero is a statement | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,a_layer_the_family_does_not_have_is_refused,a_
+117 foreign: false is a statement | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+118 foreign: empty list is a statement | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+121 llama may slide | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+122 switch: on ignored for sliding | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+126 partial: any fraction for PLAIN | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+127 NOTES not allowed at the root | caught a_key_of_the_computation_at_the_root_alone_is_refused,a_key_that_may_be_left_alone_changes_nothing
+128 UNREAD allowed at the root | caught a_key_of_the_computation_at_the_root_alone_is_refused
+129 root may state rope_theta | caught a_key_of_the_computation_at_the_root_alone_is_refused
+130 root may state anything | caught a_key_of_the_computation_at_the_root_alone_is_refused,a_key_nobody_reads_is_refused_wherever_it_stands
+131 null_is_ours ignored | caught a_layer_the_family_does_not_have_is_refused,a_silent_default_of_the_family_is_refused,every_row_of_the_silent_
+132 null is stated again | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+133 add_bos_token | caught what_the_reader_does_not_implement_is_refused_by_name
+134 add_eos_token | caught what_the_reader_does_not_implement_is_refused_by_name
+135 split_special_tokens | caught what_the_reader_does_not_implement_is_refused_by_name
+137 foreign keys asked of the text type only | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+138 foreign keys asked of the root type only | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+139 foreign layers off | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,a_layer_the_family_does_not_have_is_refused
+140 weights family may slide | caught a_layer_the_family_does_not_have_is_refused
+141 window 0 is none | caught a_layer_the_family_does_not_have_is_refused
+142 in force: window alone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+143 keyed base not compared | caught a_rotary_base_beside_a_keyed_block_is_one_of_the_blocks
+144 header total: not summed | caught many_large_headers_are_refused_as_one_would_be
+145 header total: x2 | caught many_large_headers_are_refused_as_one_would_be
+146 index: file missing in folder | caught the_weights_descriptor_of_a_directory_with_an_index_follows_the_index
+147 index: file not named | caught the_index_and_the_folder_name_the_same_weight_files
+148 rope names not compared | caught two_statements_of_one_fact_must_agree
+149 linear layers in plain families | caught a_layer_the_family_does_not_have_is_refused
+150 PLAIN: "llama" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,a_layer_the_family_does_not_have_is_refused,ever
+151 PLAIN: "mistral" gone | caught a_layer_the_family_does_not_have_is_refused,every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+152 PLAIN: "qwen2" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,a_layer_the_family_does_not_have_is_refused,ever
+153 PLAIN: "qwen3" gone | caught a_layer_the_family_does_not_have_is_refused,every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+154 PLAIN: "qwen3_moe" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+155 SLIDE_BY_SWITCH: "qwen2" gone | SURVIVED
+156 SLIDE_BY_SWITCH: "qwen3" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+157 SLIDE_BY_SWITCH: "qwen3_moe" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+158 SLIDE_WHOLE: "mistral" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,a_layer_the_family_does_not_have_is_refused
+159 SLIDE_WHOLE: "qwen3_moe" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,a_layer_the_family_does_not_have_is_refused
+160 FOREIGN: "global_head_dim" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,every_foreign_key_is_refused_in_every_famil
+161 FOREIGN: "num_kv_shared_layers" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,every_foreign_key_is_refused_in_every_
+162 FOREIGN: "no_rope_layers" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+163 FOREIGN: "layer_rope_theta" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+164 FOREIGN: "hybrid_override_pattern" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+165 FOREIGN: "layers_block_type" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+166 FOREIGN: "full_attention_interval" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+167 FOREIGN: "n_routed_experts" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+168 FOREIGN: "rope_traditional" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+169 FOREIGN: "final_logit_softcapping" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+170 FOREIGN: "llama" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,every_foreign_key_is_refused_in_every_family_tha
+171 FOREIGN: "mistral" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+172 FOREIGN: "qwen2" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+173 FOREIGN: "qwen3" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,every_foreign_key_is_refused_in_every_family_tha
+174 FOREIGN: "num_experts" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+175 FOREIGN: "num_local_experts" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,every_foreign_key_is_refused_in_every_fam
+176 FOREIGN: "num_experts_per_tok" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+177 FOREIGN: "mlp_only_layers" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing,every_foreign_key_is_refused_in_every_famil
+178 FOREIGN: "global_head_dim" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+179 FOREIGN: "num_kv_shared_layers" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+180 FOREIGN: "no_rope_layers" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+181 FOREIGN: "layer_rope_theta" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+182 FOREIGN: "hybrid_override_pattern" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+183 FOREIGN: "layers_block_type" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+184 FOREIGN: "n_routed_experts" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+185 FOREIGN: "num_local_experts" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+186 FOREIGN: "rope_traditional" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+187 FOREIGN: "qwen3_5" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+188 FOREIGN: "qwen3_5_text" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+189 FOREIGN: "qwen3_5_moe" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+190 FOREIGN: "qwen3_5_moe_text" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+191 FOREIGN: "mlp_only_layers" gone | caught every_foreign_key_is_refused_in_every_family_that_does_not_read_it
+192 ROOT_MAY_STATE: "model_type" gone | caught every_key_of_every_real_extract_has_a_stated_outcome_when_removed
+193 ROOT_MAY_STATE: "tie_word_embeddings" gone | SURVIVED
+194 ROOT_MAY_STATE: "torch_dtype" gone | caught every_key_of_every_real_extract_has_a_stated_outcome_when_removed
+195 ROOT_MAY_STATE: "dtype" gone | caught every_key_of_every_real_extract_has_a_stated_outcome_when_removed
+196 NOTES: "_name_or_path" gone | SURVIVED
+197 NOTES: "transformers_version" gone | SURVIVED
+198 NOTES: "transformers.js_config" gone | SURVIVED
+199 NOTES: "unsloth_fixed" gone | SURVIVED
+200 NOTES: "unsloth_version" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+201 NOTES: "is_llama_config" gone | SURVIVED
+202 NOTES: "model_name" gone | SURVIVED
+203 NOTES: "library_name" gone | SURVIVED
+204 NOTES: "mlx-sanitized" gone | SURVIVED
+205 NOTES: "_attn_implementation_autoset" gone | SURVIVED
+206 NOTES: "attention_dropout" gone | caught a_key_that_may_be_left_alone_changes_nothing,glm_5_2_is_refused_naming_its_latent_attention_and_its_spars
+207 NOTES: "initializer_range" gone | SURVIVED
+208 NOTES: "router_aux_loss_coef" gone | SURVIVED
+209 NOTES: "bos_token_id" gone | SURVIVED
+210 NOTES: "eos_token_id" gone | caught glm_5_2_is_refused_naming_its_latent_attention_and_its_sparse_index
+211 NOTES: "pad_token_id" gone | SURVIVED
+212 NOTES: "use_cache" gone | caught a_key_that_may_be_left_alone_changes_nothing
+213 NOTES: "output_router_logits" gone | SURVIVED
+214 NOTES: "do_sample" gone | SURVIVED
+215 NOTES: "temperature" gone | caught a_key_of_the_computation_at_the_root_alone_is_refused,a_key_of_another_family_is_refused_unless_it_asks_for_no
+216 NOTES: "top_k" gone | SURVIVED
+217 NOTES: "top_p" gone | SURVIVED
+218 NOTES: "generation_config" gone | SURVIVED
+219 NOTES: "is_decoder" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+220 UNREAD:: "max_position_embeddings" gone | caught a_directory_reads_as_description_weight_files_and_fingerprint,a_directory_with_no_weight_file_des
+221 UNREAD:: "max_window_layers" gone | caught a_key_that_may_be_left_alone_changes_nothing
+222 UNREAD:: "intermediate_size" gone | SURVIVED
+223 UNREAD:: "moe_intermediate_size" gone | caught an_unsanitized_qwen3_5_checkpoint_states_the_moved_axes_and_the_zero_centred_norms
+224 UNREAD:: "hidden_act" gone | caught a_key_that_may_be_left_alone_changes_nothing,a_key_with_one_representable_value_is_refused_with_another
+225 UNREAD:: "attention_bias" gone | caught a_key_that_may_be_left_alone_changes_nothing,a_key_with_one_representable_value_is_refused_with_another,gl
+226 UNREAD:: "mlp_bias" gone | caught a_key_with_one_representable_value_is_refused_with_another
+227 UNREAD:: "use_mrope" gone | caught a_key_with_one_representable_value_is_refused_with_another
+228 UNREAD:: "rope_interleaved" gone | caught a_key_with_one_representable_value_is_refused_with_another
+229 UNREAD:: "pretraining_tp" gone | caught a_key_that_may_be_left_alone_changes_nothing,a_key_with_one_representable_value_is_refused_with_another,gl
+230 UNREAD:: "decoder_sparse_step" gone | caught a_key_with_one_representable_value_is_refused_with_another
+231 UNREAD:: "norm_topk_prob" gone | SURVIVED
+232 UNREAD: types: "qwen3_moe" gone | SURVIVED
+233 UNREAD: types: "qwen3_next" gone | SURVIVED
+234 UNREAD: types: "qwen3_5_moe" gone | SURVIVED
+235 UNREAD: types: "qwen3_5_moe_text" gone | SURVIVED
+236 UNREAD:: "shared_expert_intermediate_size" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+237 UNREAD: types: "qwen3_moe" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+238 UNREAD:: "qkv_bias" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+239 UNREAD:: "use_grouped_mm" gone | SURVIVED
+240 UNREAD: types: "qwen3" gone | SURVIVED
+241 UNREAD: types: "qwen3_moe" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+242 UNREAD:: "use_qk_norm" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+243 UNREAD: types: "qwen3" gone | SURVIVED
+244 UNREAD: types: "qwen3_moe" gone | caught a_key_of_another_family_is_refused_unless_it_asks_for_nothing
+245 UNREAD:: "shared_expert_intermediate_size" gone | caught a_key_that_may_be_left_alone_changes_nothing
+246 UNREAD: types: "qwen3_next" gone | SURVIVED
+247 UNREAD: types: "qwen3_5_moe" gone | SURVIVED
+248 UNREAD: types: "qwen3_5_moe_text" gone | SURVIVED
+249 UNREAD:: "attn_output_gate" gone | caught a_key_that_may_be_left_alone_changes_nothing
+250 UNREAD:: "output_gate_type" gone | caught a_key_that_may_be_left_alone_changes_nothing,a_key_with_one_representable_value_is_refused_with_another
+251 UNREAD:: "mtp_num_hidden_layers" gone | SURVIVED
+252 UNREAD:: "mtp_use_dedicated_embeddings" gone | SURVIVED
+253 UNREAD:: "mamba_ssm_dtype" gone | SURVIVED
+254 UNREAD:: "rope_theta" gone | caught a_key_that_may_be_left_alone_changes_nothing
+255 UNREAD:: "partial_rotary_factor" gone | caught a_key_that_may_be_left_alone_changes_nothing
+256 UNREAD: types: "nemotron_h" gone | caught a_key_that_may_be_left_alone_changes_nothing
+257 UNREAD: only: Some(Only::Text("silu")) -> None | caught a_key_with_one_representable_value_is_refused_with_another
+258 UNREAD: only: Some(Only::False) -> None | caught a_key_with_one_representable_value_is_refused_with_another
+259 UNREAD: only: Some(Only::False) -> None | caught a_key_with_one_representable_value_is_refused_with_another
+260 UNREAD: only: Some(Only::One) -> None | caught a_key_with_one_representable_value_is_refused_with_another
+261 UNREAD: only: Some(Only::One) -> None | caught a_key_with_one_representable_value_is_refused_with_another
+262 UNREAD: only: Some(Only::Zero) -> None | SURVIVED
+263 UNREAD: only: Some(Only::False) -> None | SURVIVED
+264 UNREAD: only: Some(Only::True) -> None | SURVIVED
+265 UNREAD: only: Some(Only::True) -> None | SURVIVED
+266 UNREAD: only: Some(Only::Text("swish")) -> None | caught a_key_with_one_representable_value_is_refused_with_another
+267 null flip model_types: &["mistral"], keys: &["sliding_window"], reference: "409 | caught a_layer_the_family_does_not_have_is_refused,a_silent_defa
+268 null flip model_types: &["mistral"], keys: &["num_key_value_heads"], reference: | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+269 null flip model_types: &["qwen2"], keys: &["num_key_value_heads"], reference: " | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+270 null flip model_types: &["qwen3"], keys: &["num_key_value_heads"], reference: " | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+271 null flip model_types: &["qwen3"], keys: &["head_dim"], reference: "128", null_ | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+272 null flip model_types: &["qwen3_moe"], keys: &["num_key_value_heads"], referenc | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+273 null flip model_types: &["qwen3_moe"], keys: &["num_experts"], reference: "128" | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+274 null flip model_types: &["qwen3_5", "qwen3_5_text"], keys: &["num_key_value_hea | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+275 null flip model_types: &["qwen3_5_moe", "qwen3_5_moe_text"], keys: &["num_key_v | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+276 null flip model_types: &["qwen3_next"], keys: &["num_key_value_heads"], referen | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+277 null flip model_types: WEIGHTS_FAMILY_TYPES, keys: &["head_dim"], reference: "2 | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+278 null flip model_types: WEIGHTS_FAMILY_TYPES, keys: &["layer_types", "full_atten | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+279 null flip model_types: WEIGHTS_FAMILY_TYPES, keys: &["partial_rotary_factor"], | SURVIVED
+280 null flip model_types: GEMMA4, keys: &["num_key_value_heads"], reference: "4", | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+281 null flip model_types: GEMMA4, keys: &["head_dim"], reference: "256", null_is_o | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+282 null flip model_types: GEMMA4, keys: &["global_head_dim"], reference: "512", nu | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+283 null flip model_types: GEMMA4, keys: &["layer_types"], reference: "full attenti | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+284 null flip model_types: &["nemotron_h"], keys: &["num_key_value_heads"], referen | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+285 null flip model_types: &["nemotron_h"], keys: &["head_dim"], reference: "128", | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+286 null flip model_types: &["nemotron_h"], keys: &["hybrid_override_pattern", "lay | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+287 null flip model_types: MUSE, keys: &["num_key_value_heads"], reference: "2", nu | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+288 null flip model_types: MUSE, keys: &["head_dim"], reference: "128", null_is_our | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+289 null flip model_types: MUSE, keys: &["layer_types"], reference: "full attention | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+290 null flip model_types: MUSE, keys: &["no_rope_layers", "layer_rope_theta"], ref | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+291 null flip model_types: &["qwen3_next"], keys: &["norm_topk_prob"], reference: " | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+2 text limit < instead of <= | caught a_small_file_of_very_many_values_is_refused_and_the_largest_size_is_read
+7 a broken index link means no index | caught a_link_turned_after_the_reading_leads_nobody_elsewhere
+19 nested architectures counts as read | caught a_key_of_the_computation_at_the_root_alone_is_refused
+22 row qwen3_next key/value heads gone | caught every_row_of_the_silent_defaults_refuses_absent_and_null
+28 mamba_ssm_dtype any type | caught a_key_of_the_computation_at_the_root_alone_is_refused

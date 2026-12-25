@@ -43,7 +43,6 @@ fn model() -> ModelDescription {
                 theta: 10000.0,
                 origin: RopeOrigin {
                     scheme: Origin::Stated,
-                    theta: Origin::Stated,
                     fraction: Origin::Stated,
                 },
             },

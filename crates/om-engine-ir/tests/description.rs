@@ -24,7 +24,6 @@ fn rope(dims: u32, partner_offset: u32) -> Position {
         fraction: 1.0,
         origin: RopeOrigin {
             scheme: Origin::ReferenceDefault,
-            theta: Origin::Stated,
             fraction: Origin::ReferenceDefault,
         },
     }

@@ -22,7 +22,7 @@
 //! Exit status: 0 when every file is written, 2 on any refusal.
 
 use super::{hex, mlx2, stop, Runner, PAGE_TOKENS};
-use om_discover::{discover, discover_weights};
+use om_discover::discover;
 use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, TestArm};
 use sandbox_mlx_executor_parity_files::{
     fed_run, le_bytes, read_cases, read_development, read_fed, sha256_hex, FED,
@@ -84,7 +84,7 @@ pub fn main(args: &[String]) -> ! {
     }
 
     let ck = discover(dir).unwrap_or_else(|e| stop(&e.to_string()));
-    let weights = discover_weights(dir).unwrap_or_else(|e| stop(&e.to_string()));
+    let weights = ck.weights().unwrap_or_else(|e| stop(&e.to_string()));
     let digest = ck.weights_digest().unwrap_or_else(|e| stop(&e.to_string()));
     if hex(&digest) != args[1] {
         stop(&format!(

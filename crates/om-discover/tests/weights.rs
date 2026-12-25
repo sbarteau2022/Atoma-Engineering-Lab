@@ -221,6 +221,25 @@ fn the_header_s_rules_stop_a_descriptor_the_engine_could_not_load() {
 }
 
 #[test]
+fn the_original_hugging_face_naming_is_refused_by_its_name() {
+    let names = [
+        "lm_head.weight",
+        "model.language_model.layers.0.input_layernorm.weight",
+    ];
+    assert_eq!(
+        refusal(
+            &quantized(|_| {}),
+            &names.map(|n| tensor(n.into(), &[1])),
+            shard()
+        ),
+        "discover.tensor_names: the names follow the original Hugging Face naming \
+         \"model.language_model.\", which the engine cannot form; a conversion by mlx_lm renames \
+         them (tensor=\"model.language_model.layers.0.input_layernorm.weight\", \
+         readable=language_model.model.|model.layers.)"
+    );
+}
+
+#[test]
 fn the_prefix_comes_from_the_tensor_names() {
     assert_eq!(read(&quantized(|_| {}), "").prefix, "");
     assert_eq!(

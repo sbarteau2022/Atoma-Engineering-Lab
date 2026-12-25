@@ -10,8 +10,11 @@ dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only, for the end-to-end test that runs om-loop --seal
 # against the reference server in process (it discovers the small checkpoint the server's own tests use).
+# 5,700 from 5,100 (crate audit, om-discover, 2026-12-25): the closed list of configuration keys with a reason for each
+# (keys.rs), the reference defaults this reader refuses to guess (family.rs) and the checks of what a file is before it is
+# read. The crate's five parts read one format each and share the refusals: no split (ONE_MIND 3.3.2, item 5).
 [om-discover]
-src_lines = 5100
+src_lines = 5700
 dependents = ["om-core", "om-drive", "om-harness-model", "om-intel", "om-reuse", "om-server", "om-transduce"]
 
 [om-engine-ir]
