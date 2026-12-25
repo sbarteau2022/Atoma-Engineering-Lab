@@ -9,6 +9,7 @@ dev: 10 sessions, 156 prompts, 2009948 prompt tokens; a state at every page: 159
   the last two: 0.00 % lost, 292 states made
   the last and the branch: 1.90 % lost, 154 states made
   the last two and the branch: 0.00 % lost, 292 states made
+  the last two and the head: 0.00 % lost, 292 states made
 held: 14 sessions, 193 prompts, 2418781 prompt tokens; a state at every page: 1882624 hit tokens, at most 548 states
   departs from the prompt before at most 0, 64, 128, 1024 tokens before its end: 0, 168, 168, 169 of 179; median 3, most 20064
   Doubling, % of those lost with K = 1..8: 8.79  4.22  4.22  4.22  4.22  3.45  3.45  2.46
@@ -20,3 +21,4 @@ held: 14 sessions, 193 prompts, 2418781 prompt tokens; a state at every page: 18
   the last two: 0.00 % lost, 355 states made
   the last and the branch: 0.64 % lost, 189 states made
   the last two and the branch: 0.00 % lost, 355 states made
+  the last two and the head: 0.00 % lost, 356 states made

@@ -12,6 +12,7 @@
 
 use crate::corpus::{read, Corpus, Split};
 use crate::opt;
+use om_ir::text::{Span, SpanKind};
 use om_ir::OmError;
 use std::path::Path;
 
@@ -77,14 +78,29 @@ fn run(arm: Arm, k: usize, line: &[&[u32]]) -> (u64, usize) {
     (hits, most)
 }
 
+/// One more place for a state: the end of the pages found cached where no
+/// state stood, or the last boundary in the leading spans of system and tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum More {
+    Nothing,
+    Branch,
+    Head,
+}
+
+/// The end of the leading spans of system and tools, 0 without any.
+fn head(spans: &[Span]) -> u32 {
+    let of = |s: &&Span| matches!(s.kind, SpanKind::System | SpanKind::ToolSchema);
+    spans.iter().take_while(of).last().map_or(0, |s| s.end)
+}
+
 /// All prompts in one store: tokens resumed, and the states made. A prompt
 /// resumes from the deepest state on what it shares with any earlier one.
 /// `last` boundaries of each prompt keep a state (none: every boundary), and
-/// with `branch` so does the end of the pages found cached.
-fn store(last: Option<u32>, branch: bool, prompts: &[&[u32]]) -> (u64, usize) {
+/// so does the place `more` names. With each prompt comes the end of its head.
+fn store(last: Option<u32>, more: More, prompts: &[(&[u32], u32)]) -> (u64, usize) {
     let mut held: Vec<(&[u32], Vec<u32>)> = Vec::new();
     let (mut hits, mut made) = (0u64, 0);
-    for ids in prompts {
+    for &(ids, head) in prompts {
         let len = ids.len() as u32;
         let (mut hit, mut pages) = (0, 0);
         for (before, states) in &held {
@@ -100,8 +116,13 @@ fn store(last: Option<u32>, branch: bool, prompts: &[&[u32]]) -> (u64, usize) {
         let mut new: Vec<u32> = (first.max(hit / PAGE + 1)..=ends)
             .map(|p| p * PAGE)
             .collect();
-        if branch && pages > hit && !new.contains(&pages) {
-            new.push(pages);
+        let place = match more {
+            More::Nothing => 0,
+            More::Branch => pages,
+            More::Head => head / PAGE * PAGE,
+        };
+        if place > hit && !new.contains(&place) {
+            new.push(place);
         }
         made += new.len();
         held.push((ids, new));
@@ -168,16 +189,23 @@ pub fn cmd_mem4(args: &[String]) -> Result<(), OmError> {
                 row.join("  ")
             );
         }
-        let all: Vec<&[u32]> = lines.concat();
-        let (ceiling, made) = store(None, false, &all);
+        let all: Vec<(&[u32], u32)> = corpus
+            .sessions
+            .iter()
+            .filter(|s| s.split == split)
+            .flat_map(|s| &s.requests)
+            .map(|r| (r.ids.as_slice(), head(&r.spans)))
+            .collect();
+        let (ceiling, made) = store(None, More::Nothing, &all);
         println!("  one store for all sessions; a state at every page: {ceiling} hit tokens, {made} states made");
-        for (name, last, branch) in [
-            ("the last", 1, false),
-            ("the last two", 2, false),
-            ("the last and the branch", 1, true),
-            ("the last two and the branch", 2, true),
+        for (name, last, more) in [
+            ("the last", 1, More::Nothing),
+            ("the last two", 2, More::Nothing),
+            ("the last and the branch", 1, More::Branch),
+            ("the last two and the branch", 2, More::Branch),
+            ("the last two and the head", 2, More::Head),
         ] {
-            let (hits, made) = store(Some(last), branch, &all);
+            let (hits, made) = store(Some(last), more, &all);
             println!(
                 "  {name}: {:.2} % lost, {made} states made",
                 (1.0 - hits as f64 / ceiling as f64) * 100.0
@@ -231,9 +259,11 @@ mod tests {
         let head: Vec<u32> = (0..300).collect();
         let with = |n: u32| [&head[..], &(n..n + 200).collect::<Vec<_>>()].concat();
         let (a, b, c) = (with(1000), with(2000), with(3000));
-        let all: [&[u32]; 3] = [&a, &b, &c];
-        assert_eq!(store(None, false, &all), (512, 7 + 3 + 3));
-        assert_eq!(store(Some(2), false, &all), (0, 6));
-        assert_eq!(store(Some(2), true, &all), (256, 7));
+        let all: [(&[u32], u32); 3] = [(&a, 200), (&b, 200), (&c, 200)];
+        assert_eq!(store(None, More::Nothing, &all), (512, 7 + 3 + 3));
+        assert_eq!(store(Some(2), More::Nothing, &all), (0, 6));
+        assert_eq!(store(Some(2), More::Branch, &all), (256, 7));
+        // The head ends at 200: its last boundary is 192, there for the second.
+        assert_eq!(store(Some(2), More::Head, &all), (384, 7));
     }
 }

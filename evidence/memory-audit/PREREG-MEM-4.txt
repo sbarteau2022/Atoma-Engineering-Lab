@@ -58,7 +58,7 @@ that wrote the page under it, and at a branch point another request wrote that p
 nothing measured would be wrong.
 What stays open without it: prompts that share a long head and end far from it (a system prompt, then a long question). Only the
 head's own writer can leave a state there, on its first pass, and it can know the place: the prompt comes with its typed spans,
-and the head is the leading system spans. So the rule is: the last page boundary in the head, and the last two of
+and the head is the leading spans of system and tools. So the rule is: the last page boundary in the head, and the last two of
 the prompt. At most three states a prompt, and two of the reply.
 E4  On the corpus this loses under 1 % on both splits and makes at most a tenth of the states of one at every page. 90 %.
 F2 and F3 are asked of this rule.
