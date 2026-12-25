@@ -7471,7 +7471,7 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 | Integrator | phase 6 | submissions that passed review | change one: it sends it back |
 | Security and compliance reader | the table below | the diff and the record | waive a finding |
 
-Packs (PACK-1, PR 236) are what the message calls plugin batches: one per discipline, holding its skills, tools and calculator methods, pinned by digest. This packet asks one more list of a pack, `rules:`, the best practices as checks that run or, where none can, as questions with a required answer. The pack reader of PR 236 skips a line it does not know without a word, so until it reads `rules:` and refuses a malformed or unknown one, a pack must not carry the list. A run's tools are fixed at its start, so the orchestrator names a worker's packs when it starts that worker.
+Packs (PACK-1, PR 236) are what the message calls plugin batches: one per discipline, holding its skills, tools and calculator methods, pinned by digest. This packet asks one more list of a pack, `rules:`, the best practices as checks that run or, where none can, as questions with a required answer. The pack reader of PR 236 refuses a key it does not know (since c801fef), so a pack can carry the list only once the reader has a parser for it. A run's tools are fixed at its start, so the orchestrator names a worker's packs when it starts that worker.
 
 **The file space.** Written by the harness from the record, so that a file and the chain cannot disagree. A hand edit is found by its digest and refused.
 
