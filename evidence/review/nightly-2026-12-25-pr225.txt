@@ -1,0 +1,51 @@
+Night review 2026-12-25 (02:17 Central run), PR 225 toroidal attention accumulator R22 (claude/project-thread-0oow7h)
+
+Merged up to main: c85986acbebdec8fd7f0e391401b10d9c25982ca518b8c3e4349038182d8d341 (merge commit on the branch, no conflicts)
+Toolchain: cargo +1.100.1, own CARGO_TARGET_DIR. Linux x86-64 cloud container, Python 3 (system).
+
+What the PR changes: documents (ONE_MIND, FRONTIER, card), four stdlib Python
+scripts and their outputs. No crate and nothing served changes, so no cargo
+test is in scope.
+
+Reproduction of every committed result, at the merged head:
+- toroidal_accum_sim.py all -> identical to toroidal_accum_sim.txt except its
+  2-line header (date, commit)
+- toroidal_accum_sim.py C -> identical to toroidal_accum_carrier_control.txt
+  except its 2-line header
+- tppe_channel_spacing.py -> identical except the shell's 'time' lines
+- tppe_formal_check.py -> identical
+- tppe_lorentz_address.py -> identical
+- accumulator_main_probe.txt: NO program was committed (finding F1). The
+  night run wrote one from the description in the file's header and the card
+  (part 2): scripts/verify/accumulator_main_probe/ (stand-alone crate, path
+  dependency on crates/om-torus, cargo +1.100.1 run --release). Its output
+  equals all 37 data lines of the committed file bit for bit.
+- block_b1_attack.txt and tppe_source_walk.txt carry their source or the
+  unmodified files they ran; not re-run tonight.
+
+Repo checks: om-freeze verify (25 entries ok), check holes, boundary, doc,
+prov syn, claims, wiring, intake parity: all ok. check_readme.py: README OK.
+fold_log.py --check-pr origin/main: ok. gen_index.py --check: ok.
+New probe crate: cargo fmt --check ok, clippy --release -D warnings ok.
+
+Scoped CI run: none. GitHub refuses every job of this private repo since
+2026-12-25 02:57Z (billing: "recent account payments have failed or your
+spending limit needs to be increased").
+
+Mutants: none planted. No code under test changes in this PR; the claims are
+outputs of scripts, checked above by re-running them.
+
+Findings:
+- F1 evidence/review/toroidal-accumulator-r22.txt part 2 (line 38-39) cites
+  "the program beside it" for accumulator_main_probe.txt, and no program was
+  committed: the PR's headline measurement did not reproduce from the repo.
+  Fixed: scripts/verify/accumulator_main_probe/ added (+ .gitignore line for
+  its target); recorded evidence and the card left as they are.
+
+What this review is not: the independent adversarial audit of the method and
+the math the owner asked for (ONE_MIND 2842) is still owed. This run checked
+that every result reproduces from committed code, not that the proposal is
+right. The TAK build and the move of the certified digest stay the owner's.
+Metal: not measured on Metal (no Metal code in the diff).
+
+CERTIFIED: PR 225 at 3a37f345441ff3b51523ab7540f8821b12c5f0a6c3da997ebb0bc8039ded5e6c
