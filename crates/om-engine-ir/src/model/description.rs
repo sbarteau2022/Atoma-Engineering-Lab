@@ -81,12 +81,12 @@ pub struct RotaryPairs {
     pub layout: RopeLayout,
 }
 
-/// Where each rotary parameter of a layer came from.
+/// Where each rotary parameter of a layer came from. The base is always stated:
+/// the reference codes disagree on its default, so discovery refuses its absence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RopeOrigin {
     /// The rotary variant (`rope_type`).
     pub scheme: Origin,
-    pub theta: Origin,
     /// The rotated share of a head (`partial_rotary_factor`).
     pub fraction: Origin,
 }

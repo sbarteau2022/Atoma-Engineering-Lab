@@ -43,28 +43,27 @@
 //! identity equals an unlabelled one, and every caller of
 //! [`ProcessExecutor::new`] keeps the identity it always had.
 //!
-//! # Identity, scheme `om-harness-process-executor-jail-v1` (a jailed executor)
+//! # Identity, scheme `om-harness-process-executor-jail-v2` (a jailed executor)
 //!
 //! [`ProcessExecutor::jailed`] confines every command to the working
 //! directory and the paths of a [`Jail`] (see [`crate::jail`]). Its identity
 //! is SHA-256 over this scheme's text, one 0x00 byte, the identity the
 //! executor had before (either scheme above), the Landlock rights the jail
-//! handles as `u64` little-endian, then the read paths and the write paths,
-//! each list as a `u32` count and each path as `u32 length + bytes`, then
-//! the temporary directory (given to every command as `TMPDIR`) as a `u32`
-//! count of 0 or 1 and the path. A path
-//! under the working directory's parent is bound relative to that parent
-//! (`../shell-tmp`), so a labelled executor's identity stays free of the
-//! run's absolute path. A jailed executor's identity never equals an
-//! unjailed one's.
+//! handles as `u64` little-endian (0 on macOS), then the read paths and the
+//! write paths, each list as a `u32` count and each path as
+//! `u32 length + bytes`, then the temporary directory (given to every
+//! command as `TMPDIR`) as a `u32` count of 0 or 1 and the path, then the
+//! names of what the jail closes ([`Jail::closes`]) as a `u32` count and
+//! each name as `u32 length + bytes`. A path under the working directory's
+//! parent is bound relative to that parent (`../shell-tmp`), so a labelled
+//! executor's identity stays free of the run's absolute path. A jailed
+//! executor's identity never equals an unjailed one's, nor one of another
+//! system's jail, whose names differ.
 //!
-//! # Identity, scheme `om-harness-process-executor-jail-v2` (the second jail)
-//!
-//! A jail that closes more than paths (`Jail::second`: device nodes,
-//! capabilities and, when closed, the network) takes this scheme's text in
-//! place of the one above, with the same fields, then the names of what it
-//! closes (`Jail::closes`) as a `u32` count and each name as
-//! `u32 length + bytes`. The first jail keeps the identity it always had.
+//! Scheme `-jail-v1` was the jail of 2026-12-23, which limited files only
+//! and bound no names. No command runs in it since 2026-12-25; the
+//! identities recorded under it stay as they are, and a run that holds one
+//! replays, since a replay starts no command.
 //!
 //! # Identity, scheme `om-harness-process-executor-tree-v1` (a supervised tree)
 //!
@@ -118,10 +117,7 @@ pub const PROCESS_EXECUTOR_LABEL_SCHEME: &str = "om-harness-process-executor-v2"
 
 /// Hashed first in the identity of a process executor made with
 /// [`ProcessExecutor::jailed`].
-pub const PROCESS_EXECUTOR_JAIL_SCHEME: &str = "om-harness-process-executor-jail-v1";
-
-/// Hashed first in place of it when the jail is the second jail.
-pub const PROCESS_EXECUTOR_JAIL_V2_SCHEME: &str = "om-harness-process-executor-jail-v2";
+pub const PROCESS_EXECUTOR_JAIL_SCHEME: &str = "om-harness-process-executor-jail-v2";
 
 /// Hashed first in the identity of a process executor made with
 /// [`ProcessExecutor::supervised`].
@@ -401,12 +397,7 @@ fn bound_path(path: &Path, working_dir: &Path) -> Vec<u8> {
 
 fn jailed_identity_of(base: Digest32, jail: &Jail, working_dir: &Path) -> Digest32 {
     let mut hasher = Sha256::new();
-    let closes = jail.closes();
-    let scheme = [
-        PROCESS_EXECUTOR_JAIL_SCHEME,
-        PROCESS_EXECUTOR_JAIL_V2_SCHEME,
-    ];
-    hasher.update(scheme[usize::from(!closes.is_empty())].as_bytes());
+    hasher.update(PROCESS_EXECUTOR_JAIL_SCHEME.as_bytes());
     hasher.update([0u8]);
     hasher.update(base.0);
     hasher.update(jail.handled().to_le_bytes());
@@ -417,12 +408,11 @@ fn jailed_identity_of(base: Digest32, jail: &Jail, working_dir: &Path) -> Digest
             put_field(&mut hasher, &bound_path(path, working_dir));
         }
     }
-    if !closes.is_empty() {
-        hasher.update((closes.len() as u32).to_le_bytes());
-        closes
-            .iter()
-            .for_each(|name| put_field(&mut hasher, name.as_bytes()));
-    }
+    let closes = jail.closes();
+    hasher.update((closes.len() as u32).to_le_bytes());
+    closes
+        .iter()
+        .for_each(|name| put_field(&mut hasher, name.as_bytes()));
     Digest32(hasher.finalize().into())
 }
 
@@ -529,16 +519,10 @@ impl Executor for ProcessExecutor {
                 ),
             ));
         }
-        let mut spawn = std::process::Command::new(OsStr::from_bytes(program));
-        // The ruleset lives until the child has spawned; the child restricts
-        // itself just before exec. Its descriptor is close-on-exec.
-        let _ruleset = match &self.jail {
-            None => None,
-            Some(jail) => {
-                let ruleset = ruleset_of(jail, &self.config.working_dir)?;
-                om_jail::confine(&mut spawn, &ruleset);
-                Some(ruleset)
-            }
+        let start = OsStr::from_bytes(program);
+        let mut spawn = match &self.jail {
+            None => std::process::Command::new(start),
+            Some(jail) => ruleset_of(jail, &self.config.working_dir)?.command(start),
         };
         if self.supervised {
             om_jail::tree::prepare(&mut spawn);

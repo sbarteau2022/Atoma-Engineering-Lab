@@ -1,0 +1,69 @@
+First independent review of the om-discover fixes, 2026-12-25, of commit 37e071cd (DIS-1 to DIS-10).
+Provenance: written in this repository from the report of a reviewer who had not built the fixes and worked in a
+checkout of its own. The packets that answer it are DIS-11 to DIS-18 of PREREG-FIX.txt.
+
+F1  high    A folder whose weight file is a link: point it at an altered file, let discovery read, point it back.
+            The digest was then taken of the proven file and gave R-030, while the shard list led to whatever the link
+            named by the time of loading. DIS-11.
+F2  medium  `"num_key_value_heads": null` passed the table of silent defaults, though the reference fills null as it does
+            an absent key. DIS-12.
+F3  medium  norm_topk_prob and others at the root of a nested configuration were accepted and used; the reference reads
+            them in text_config only. DIS-13.
+F4  medium  Keys of one family applied to another: partial_rotary_factor to llama, sliding windows of mistral and
+            qwen3_moe, num_kv_shared_layers, global_head_dim and num_local_experts to llama. DIS-14.
+F5  medium  Of 576 public configurations 369 were described before the audit and 322 after; of the 47 refused since, two
+            were refused rightly. DIS-15.
+F6  medium  A tokenizer.json of 133 MB took 8.5 GB; a config.json of 0.8 MB with a long mrope_section took 63 s; a header
+            of 150,000 tensors took 23 s to sort into towers. DIS-16.
+F7  low     `type` and `rope_type` of one block could name two variants. DIS-17.
+F8  low     An absent norm_topk_prob of qwen3_next was read as another value than the reference's. DIS-17.
+F9  low     add_bos_token and add_eos_token were neither read nor refused. DIS-17.
+F10 low     Sentences that were no longer true and code nothing calls.
+Also        5 of 24 rows of the table of silent defaults could be taken out unnoticed. DIS-18.
+
+Tried and not broken: the vocabulary reader against the old one on 6,012 mutated pairs (same digest, same refusals);
+numbers written in unusual ways; repeated keys; 322 public configurations against transformers' own reading of them.
+Not checked: Metal, an engine load, rename and change time on macOS.
+
+40 faults planted by hand: 29 caught, 11 survived. Of those #4 needs a race between two system calls, and #33 and #34
+change nothing while the change time is compared as well; the other eight are DIS-18 and DIS-11.
+1 open_file: no look before the opening | caught (hang) | 240s
+2 text limit < instead of <= | SURVIVED | 5s
+3 take(limit) instead of limit+1 | caught a_pipe_a_device_and_an_oversized_file_are_refused_at_once | 4s
+4 no regular check of the opened file | SURVIVED | 5s
+5 index compared but result ignored | caught the_weights_descriptor_of_a_directory_with_an_index_follows_the_index | 2s
+6 folder file not in index allowed | caught the_index_and_the_folder_name_the_same_weight_files | 4s
+7 a broken index link means no index | SURVIVED | 4s
+8 CONFIG limit 8 -> 80 MB | caught a_pipe_a_device_and_an_oversized_file_are_refused_at_once | 4s
+9 weight file not listed in files | caught one_reading_gives_all_and_a_file_changed_after_it_is_refused | 4s
+10 rank limit off by one | caught a_header_entry_holds_the_formats_three_keys_and_a_bounded_shape | 4s
+11 __metadata__ repeats allowed | caught a_repeated_key_is_refused_by_name_in_every_file_at_every_depth | 4s
+12 entry key repeats allowed | caught a_repeated_key_is_refused_by_name_in_every_file_at_every_depth | 4s
+13 header limit x10 | caught d12_a_header_is_checked_before_a_tensor_name_is_trusted | 2s
+14 repeated key accepted (last wins) | caught a_repeated_key_is_refused_by_name_in_every_file_at_every_depth | 4s
+15 Only::One accepts any number | caught a_key_with_one_representable_value_is_refused_with_another | 4s
+16 quantization twice, no compare | caught two_statements_of_one_fact_must_agree | 5s
+17 rope number inside/beside, no compare | caught two_statements_of_one_fact_must_agree | 4s
+18 root/text conflict allowed | caught a_directory_with_no_weight_file_describes_the_model_and_has_no_weights,a_directory_reads_as_description_weight | 2s
+19 nested architectures counts as read | SURVIVED | 4s
+20 keyed rope blocks not opened | caught a_key_nobody_reads_is_refused_wherever_it_stands | 5s
+21 root tables used for text_config | caught a_key_nobody_reads_is_refused_wherever_it_stands | 4s
+22 row qwen3_next key/value heads gone | SURVIVED | 4s
+23 row mistral sliding_window gone | caught a_silent_default_of_the_family_is_refused | 4s
+24 row muse no_rope gone | caught every_key_of_every_real_extract_has_a_stated_outcome_when_removed | 4s
+25 silent default: any key enough -> all | caught a_key_that_may_be_left_alone_changes_nothing | 4s
+26 two names of a fact may differ | caught two_statements_of_one_fact_must_agree | 5s
+27 layer patterns may differ | caught two_statements_of_one_fact_must_agree | 4s
+28 mamba_ssm_dtype any type | SURVIVED | 5s
+29 digest: header not compared again | caught a_header_edited_in_place_is_refused_and_a_changed_byte_is_not | 2s
+30 merge second = first | caught a_small_file_reads_to_its_pieces_merges_tokens_roles_and_digest | 5s
+31 ctime seconds only | caught one_reading_gives_all_and_a_file_changed_after_it_is_refused | 6s
+32 mtime instead of ctime | caught one_reading_gives_all_and_a_file_changed_after_it_is_refused | 5s
+33 inode ignored | SURVIVED | 6s
+34 device ignored | SURVIVED | 6s
+35 proven ignores the fingerprint | caught a_row_is_given_to_its_weights_configuration_and_tokenizer_together_only,the_8bit_folder_is_the_rows_and_one_ed | 9s
+36 proven ignores the vocabulary | caught a_row_is_given_to_its_weights_configuration_and_tokenizer_together_only | 6s
+37 attach hands over no files | SURVIVED | 16s
+38 tap hands over no files | SURVIVED | 15s
+39 one digit of the 4-bit pin | caught the_pins_are_what_the_m1_read_from_the_proven_folders | 6s
+40 pipeline drops the files | SURVIVED | 15s

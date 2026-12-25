@@ -9,6 +9,7 @@ members = [
     "crates/om-coord",
     "crates/om-jail",
     "crates/om-private",
+    "crates/om-gate",
     "crates/om-core",
     "crates/om-sched",
     "crates/om-json",
@@ -47,8 +48,8 @@ license = "Apache-2.0"
 publish = false
 
 # Test speed (ONE_MIND §3.3.1). The dev and test profiles keep debug assertions and overflow
-# checks; only code generation changes, and only for sha2 and om-engine-sys, whose build script
-# compiles native/rt's reference executor: the slow tests spend most of their time in the two.
+# checks; only code generation changes, and only for the four packages below. om-engine-sys's build script
+# compiles native/rt's reference executor: the engine's slow tests spend most of their time in it and in sha2.
 # Numbers and the arms that lost are in §3.3.1. The engine keeps libstdc++'s bounds checks, which
 # GCC 15 would drop above -O0 (om-engine-sys/build.rs). Rust never fuses or reassociates floats at
 # any opt-level. The reference executor has plain a*b+c, which clang fuses on arm64 at -O0
@@ -58,6 +59,14 @@ publish = false
 opt-level = 1
 
 [profile.dev.package.om-engine-sys]
+opt-level = 1
+
+# om-code's tests parse every Rust file of this repository; most of that time is these two (Result 12). Both come from
+# crates.io, so a run that finds its cache does not build them.
+[profile.dev.package.syn]
+opt-level = 1
+
+[profile.dev.package.proc-macro2]
 opt-level = 1
 
 [workspace.lints.rust]

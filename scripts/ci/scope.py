@@ -392,7 +392,9 @@ def gate_parts(root, first):
 
 def built_outside(root, rev):
     """What the jobs' caches hold is made from this: the packages of the lock that come from elsewhere, every way a
-    manifest of the workspace asks for a package or a feature, the patched packages, the compiler's settings."""
+    manifest of the workspace asks for a package or a feature, the patched packages, the compiler's settings. Not in
+    it: that one crate of the workspace now depends on another. No cache holds a crate of the workspace. What it brings
+    from crates.io can be new to a job, which then builds that until main next saves its cache: minutes, not a check."""
     lock = lock_packages(show(root, rev, "Cargo.lock") or "")
     if lock is None:
         return None
@@ -404,14 +406,17 @@ def built_outside(root, rev):
             data = tomllib.loads(show(root, rev, path))
         except tomllib.TOMLDecodeError:
             return None
-        shared = data.pop("workspace", {})
+        shared, local = data.pop("workspace", {}), set()
         for table in [data, shared, *data.get("target", {}).values()]:
             for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
                 for key, spec in table.get(kind, {}).items():
-                    spec = {k: v for k, v in spec.items() if k != "path"} if isinstance(spec, dict) else spec
+                    if isinstance(spec, dict) and spec.get("path", "").startswith("../om-"):  # a crate of the workspace
+                        local.add(f"dep:{key}")
+                        spec = {k: v for k, v in spec.items() if k not in ("path", "optional")}
                     if spec:
                         found.add(text([key, spec]))
-        found |= {text([key, value]) for key, value in data.get("features", {}).items() if value}
+        asked = {key: [v for v in value if v not in local] for key, value in data.get("features", {}).items()}
+        found |= {text([key, value]) for key, value in asked.items() if value}
         found |= {text([key, data[key]]) for key in ("profile", "patch") if key in data}
     trees = git(root, "ls-tree", rev, "--", "third_party", ".cargo", "rust-toolchain", "rust-toolchain.toml")
     return found | {trees}

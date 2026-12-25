@@ -70,9 +70,14 @@ int32_t rt_testing_corrupt_byte(rt_engine* engine, uint32_t what, uint32_t index
 
 /* Outside audit 2026-12-19, ONE_MIND.md 8.4.21. How many times the engine has
  * told its executor that a pool is about to change (Executor::pools_changed:
- * the MLX executor waits for its GPU work and drops the step it holds ahead).
+ * the MLX executor drops the step it holds ahead).
  * A pool call that is refused must leave it where it was. 0 for NULL. */
 uint64_t rt_testing_pool_changes(rt_engine* engine);
+
+/* ESY-12. While set, each pass the MLX executor enqueues ahead on the CPU makes
+ * this call, on its stream, and is not finished before the call returns. NULL
+ * ends it. Only in builds with the MLX executor. */
+void rt_testing_in_ahead(void (*call)(void));
 
 #ifdef __cplusplus
 }

@@ -322,6 +322,29 @@ RT_TEST(corrupt_page_byte_is_refused_by_the_next_deterministic_read) {
     CHECK(detail.digest_check_ns <= detail.exec_end_ns - detail.start_ns);
 }
 
+// The same for the recurrent state a step wrote: the worker records its tag too, before the pins go.
+RT_TEST(corrupt_snapshot_byte_is_refused_by_the_next_deterministic_read) {
+    using namespace rt_drive;
+    const Model model = model_set()[0];
+    Driver d(model, 4, 16, 4);
+    rt_error err{};
+    CHECK(rt_engine_set_content_check(d.engine(), 1, &err) == RT_OK);
+    std::vector<Seq> seqs(1);
+    seqs[0].id = 1;
+    seqs[0].next = prompt(1, 4, model.vocab);
+    seqs[0].sample.kind = RT_SAMPLE_GREEDY;
+    StepBuf b;
+    d.build(b, seqs, 1, 0);
+    d.run(b, rt_collect);
+    CHECK(b.result.status == RT_OK);
+    d.advance(b, seqs);
+    CHECK(rt_testing_corrupt_byte(d.engine(), RT_TESTING_CORRUPT_SNAPSHOT_BYTE, seqs[0].snap.index, &err) == RT_OK);
+    d.build(b, seqs, 2, 0);
+    d.run(b, rt_collect);
+    CHECK(b.result.status == RT_INTERNAL);
+    CHECK(last_step_failure().find("snapshot content tag mismatch") != std::string::npos);
+}
+
 // Certifier, R15 (PR #48 audit). Content checking is off by default: the same
 // corruption goes through a deterministic step unrefused and the step reports
 // no check time. The served path pays nothing for SV-7 unless asked.

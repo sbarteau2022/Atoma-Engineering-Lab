@@ -115,9 +115,8 @@ impl Mind {
     /// Opens the mind. See the module docs for the order of steps.
     pub fn open(cfg: &MindConfig) -> Result<(Mind, OpenReport), OmError> {
         let store_dir = cfg.dir.join("store");
-        std::fs::create_dir_all(&cfg.dir).map_err(|e| {
-            OmError::Refused(format!("om-mind open: {e} (dir={})", cfg.dir.display()))
-        })?;
+        // The mind holds what past runs said: only this account may enter it.
+        om_private::keep(&cfg.dir).map_err(|e| OmError::Refused(format!("om-mind open: {e}")))?;
         let local = Store::open(&format!("surrealkv://{}", store_dir.display()))?;
         let blobs = Blobs::open(&cfg.dir.join("blobs"))?;
         let home = match &cfg.home {

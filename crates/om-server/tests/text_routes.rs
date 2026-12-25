@@ -379,7 +379,7 @@ fn what_the_edge_cannot_carry_is_refused_by_name_and_what_is_wrong_is_invalid() 
             100,
         ),
         OmError::Invalid(
-            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `model`, `temperature`, `top_p`, `seed`, `n`, `lane` at line 1 column 65"
+            "body is not a valid text request: unknown field `frequency_penalty`, expected one of `prompt`, `max_tokens`, `stream`, `stream_options`, `model`, `temperature`, `top_p`, `seed`, `n`, `lane` at line 1 column 65"
                 .into()
         )
     );

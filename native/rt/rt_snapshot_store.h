@@ -92,7 +92,7 @@ public:
     // Any thread: the executor may be holding states meanwhile.
     StateCounts state_counts() const { return {held_, kept_, settled_, leased_}; }
     // Packet SV-7, ONE_MIND.md §8.4.9. See PagePool::commit_open_digests.
-    void commit_open_digests();
+    void commit_open_digests(const std::vector<rt_snapshot_ref>& pinned);
     // Content checking (packet SV-7, ONE_MIND.md §8.4.9) is off until the
     // engine turns it on with rt_engine_set_content_check. Off: no digest is
     // computed or checked, and every slot's digest is marked absent. On: the
@@ -106,7 +106,7 @@ public:
     bool content_check() const { return content_check_; }
 #ifdef RT_TESTING
     // Digests computed since the pool was made. Test-only.
-    uint64_t debug_digests_computed() const { return digests_computed_; }
+    uint64_t debug_digests_computed() const { return digests_computed_.load(); }
 #endif
 
     uint64_t floats_per_snapshot() const;
@@ -193,7 +193,7 @@ private:
     bool residency_ = true;
     std::atomic<uint64_t> held_{0}, kept_{0}, settled_{0}, leased_{0};
     std::shared_ptr<const ContentKey> content_key_;
-    uint64_t digests_computed_ = 0;
+    std::atomic<uint64_t> digests_computed_{0};  // see PagePool
     std::vector<Slot> slots_;
 #ifdef RT_HAVE_MLX_EXECUTOR
     mlx::core::array device_pool_ = mlx::core::zeros({0}, mlx::core::float32);

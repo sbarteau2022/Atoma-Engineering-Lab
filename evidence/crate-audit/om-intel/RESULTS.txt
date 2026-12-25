@@ -1,0 +1,63 @@
+Crate audit, om-intel: the predictions checked (2026-12-25; PREREG.txt was written before any of it was measured).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+The arithmetic: python3 -I scripts/verify/crate4_checks.py.
+Machine: 4-core cloud processor, MLX 0.32.5 on its CPU backend, Qwen3.5-0.8B 8-bit. Not measured: Metal, CUDA.
+
+A1  The hand-typed working reserve is wrong by at least a factor of two: HOLDS (stated at 75%).
+    What the engine holds beside weights and pools is 474,494,135 bytes (453 MiB) with four sequences of 512 tokens and
+    210,759,635 (201 MiB) with one of 8,000 (a1-a2-memory.txt). The limit was 512 MiB; the reserve is 1,024.
+    More than half of it is counted twice: the plan sets three recurrent states of each sequence apart itself. Without
+    them it is 221 and 143 MiB. So the need grows with the sequences served, and one number for every width is too
+    much for a narrow run and may be too little for a wide one.
+    Arithmetic only: 8 GB M1, sequences of 8,192 tokens: 12 planned today, 18 with the K/V pages sized right, 19 with the
+    weights sized right as well, 22 with 453 MiB in place of 1 GiB. The last is not a safe figure: 453 MiB is what four
+    sequences took, not 22. (12 counts five recurrent states a sequence. The served defaults counted a sixth that the
+    run never holds, so main plans 11: AIN-10.)
+    How it grows, for AIN-8: a line through three loads, 38.6 MB + 43.5 MB a sequence + 8,436 bytes a token held, was
+    stated before two more loads were read. It is off by 9.4% for two sequences of 1,024 tokens and by 2.2% for eight of
+    512: HOLDS (limit 10%). By it, 18 sequences of 8,192 tokens need 2.1 GB on this backend, twice the reserve; the
+    server's default of at most 4 needs 0.49 GB. These numbers are the CPU backend's and size no plan on Metal.
+
+A2  The memory plan is within 10% of what the process holds: DROPPED (stated at 40%).
+    Sized as it is today the plan is 3.9% above what is held with load (a) and 11.5% above with load (b). That is two
+    faults partly hiding a third. K/V pages are sized twice too large (AIN-1). The weights include 201,185,792 bytes of the
+    vision tower, which this engine never loads (new: AIN-9). With both right the plan is 10.2% and 11.6% BELOW what is
+    held: 166 and 150 MB of ordinary process memory that MLX's own counters do not see. On a Mac that memory
+    does not count against the GPU's working set, but it does count against the 8 GB.
+
+A3  A few passes are enough to know what a width costs: HOLDS (stated at 60%).
+    Passes 5 to 12 against passes 13 to 48 (a3-a4-widths.txt). Off by, in the middle one of three rounds: 1.9% at width 1,
+    2.1% at 2, 8.0% at 3, 3.6% at 4, 1.3% at 6, 2.9% at 8; the limit was 10%.
+    A single round was off by 20.8% (width 4) and 13.4% (width 3). So one short timing alone is no safe basis on a
+    machine that does other work; three are.
+
+A4  Four sequences at once is not the best width: DROPPED (stated at 45%).
+    Tokens per second in all, middle of three rounds: 0.859, 0.883, 0.866, 0.916, 0.903 and 0.828 at widths 1, 2, 3, 4, 6
+    and 8. Width 6 gives 0.99 of width 4 and width 8 gives 0.90; 1.15 was asked for. On this processor no width gains
+    much over one sequence at a time. It says nothing about a GPU.
+
+Calculations, not predictions:
+
+Splitting a row group by measured times (s4-wait-t4.txt, a T4) against the fixed pieces of seven: 0 to 15% less time
+    for single layer products at 8 rows, and no more at any size up to 16. Fixed sevens stay: the times are one session of
+    one chip, and the head, the largest single product, gains only through a one-row time that the second session
+    contradicts. Rows by measured cost need such times per chip first.
+
+A self-test on a sample of the judged positions cannot stand in for the judge. The T4's 4-bit run fails at 1 of 297
+    positions: to meet it with 95% certainty takes 283 of them. The CPU's 8-bit run fails at 7 of 297: 103 of them.
+
+After the first review (REVIEW.txt, finding numbers are its own)
+    AIN-11: real opens on the CPU backend, page of 64 tokens / one state: library, pinned and exact math 786,432 /
+    20,201,472; fixed 1,579,008 / 39,077,208, and the plan says the same. --max-running 21 at 8,192 tokens with
+    --math fixed is refused with 10 fitting (main refused it with 12: it sized the state too small). A plan that differs
+    from the opened pools is refused, naming both. om-server's own start was not run here: the 8-bit row has no CPU
+    receipt, so the opens went through om-drive's tests with the bytes om-server's tests assert.
+    AIN-8: the need is the active peak alone, 189 MiB (4 x 512) and 111 MiB (1 x 8,000). The line above was fitted to
+    active and kept bytes together, so on the five recorded loads it says more than the need as now defined.
+    Of the 15 planted faults that had passed, 13 are caught by a named test now. The label column is left out on purpose;
+    a wrong weights figure at intel.rs's own call site still passes (it changes a printed plan, not a served one).
+
+Second review (REVIEW-2.txt): certified at 0a919db7, no high or medium finding. 38 of 49 planted faults caught. Closed
+    after it: a test that tells key heads from value heads and leaves out shared pages. Left open: five ways to reshape
+    the rule table by intent (hidden HTML and the like) pass G-AI-2, and so does continue-on-error on the gate job.
+    Not run: Metal, CUDA, a step under fixed math with its working memory read, a real run at 16 to 19 sequences.

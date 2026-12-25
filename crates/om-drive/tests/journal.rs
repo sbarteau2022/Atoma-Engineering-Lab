@@ -415,6 +415,7 @@ fn a_service_that_faults_says_why_and_leaves_a_record_that_verifies() {
         om_drive::SpawnOptions {
             restore: None,
             journal: Some((run.clone(), 1)),
+            memory: None,
         },
     )
     .unwrap();
@@ -491,6 +492,7 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
             om_drive::SpawnOptions {
                 restore: None,
                 journal: Some((run.into(), 1)),
+                memory: None,
             },
         )
         .unwrap();
