@@ -1,0 +1,95 @@
+scripts/verify/toroidal_accum_sim.py all, Linux x86_64 (cloud), Python 3.13.18, 2026-12-24, card at 5b6f887.
+
+PART A. The sums. eps 1e-3. 'out' = worst distance outside the hull of the stored values; 'off' = worst
+distance from A3's readout. Worst over the reversal query and 16 seeded queries. Z<=0: no readout.
+n= 2 equal N=  1000 | A0 out  1.12e-02 off  1.12e-02 | A1 out  8.72e-03 off  8.72e-03 | A2 out  0.00e+00 off  0.00e+00 | A3 out  0.00e+00 off  0.00e+00
+n= 2 equal N= 10000 | A0 out  1.12e-02 off  1.12e-02 | A1 out  8.72e-03 off  8.72e-03 | A2 out  0.00e+00 off  0.00e+00 | A3 out  0.00e+00 off  0.00e+00
+n= 2 equal N=100000 | A0 out  1.12e-02 off  1.12e-02 | A1 out  8.72e-03 off  8.72e-03 | A2 out  0.00e+00 off  0.00e+00 | A3 out  0.00e+00 off  0.00e+00
+n= 2 rope  N=  1000 | A0 out  0.00e+00 off  1.26e-09 | A1 out  0.00e+00 off  2.26e-11 | A2 out  0.00e+00 off  7.06e-12 | A3 out  0.00e+00 off  0.00e+00
+n= 2 rope  N= 10000 | A0 out  0.00e+00 off  1.28e-09 | A1 out  0.00e+00 off  5.23e-12 | A2 out  0.00e+00 off  2.48e-12 | A3 out  0.00e+00 off  0.00e+00
+n= 2 rope  N=100000 | A0 out  0.00e+00 off  1.28e-09 | A1 out  0.00e+00 off  2.20e-12 | A2 out  0.00e+00 off  8.50e-13 | A3 out  0.00e+00 off  0.00e+00
+n= 2 tppe  N=  1000 | A0 out  0.00e+00 off  1.28e-09 | A1 out  0.00e+00 off  6.16e-12 | A2 out  0.00e+00 off  5.64e-12 | A3 out  0.00e+00 off  0.00e+00
+n= 2 tppe  N= 10000 | A0 out  0.00e+00 off  1.28e-09 | A1 out  0.00e+00 off  8.18e-12 | A2 out  0.00e+00 off  3.16e-12 | A3 out  0.00e+00 off  0.00e+00
+n= 2 tppe  N=100000 | A0 out  0.00e+00 off  1.28e-09 | A1 out  0.00e+00 off  1.96e-12 | A2 out  0.00e+00 off  6.08e-13 | A3 out  0.00e+00 off  0.00e+00
+n= 8 equal N=  1000 | A0 out  1.11e-01 off  1.11e-01 | A1 out  1.41e-01 off  1.41e-01 | A2 out  0.00e+00 off  0.00e+00 | A3 out  0.00e+00 off  0.00e+00
+n= 8 equal N= 10000 | A0 out  1.11e-01 off  1.11e-01 | A1 out  1.41e-01 off  1.41e-01 | A2 out  0.00e+00 off  0.00e+00 | A3 out  0.00e+00 off  0.00e+00
+n= 8 equal N=100000 | A0 out  1.11e-01 off  1.11e-01 | A1 out  1.41e-01 off  1.41e-01 | A2 out  0.00e+00 off  0.00e+00 | A3 out  0.00e+00 off  0.00e+00
+n= 8 rope  N=  1000 | A0 out  0.00e+00 off  4.34e-10 | A1 out  0.00e+00 off  6.45e-12 | A2 out  0.00e+00 off  2.97e-12 | A3 out  0.00e+00 off  0.00e+00
+n= 8 rope  N= 10000 | A0 out  0.00e+00 off  4.35e-10 | A1 out  0.00e+00 off  1.96e-12 | A2 out  0.00e+00 off  6.36e-13 | A3 out  0.00e+00 off  0.00e+00
+n= 8 rope  N=100000 | A0 out  0.00e+00 off  4.37e-10 | A1 out  0.00e+00 off  3.95e-13 | A2 out  0.00e+00 off  2.66e-13 | A3 out  0.00e+00 off  0.00e+00
+n= 8 tppe  N=  1000 | A0 out  0.00e+00 off  4.07e-10 | A1 out  0.00e+00 off  4.22e-12 | A2 out  0.00e+00 off  2.08e-12 | A3 out  0.00e+00 off  0.00e+00
+n= 8 tppe  N= 10000 | A0 out  0.00e+00 off  4.34e-10 | A1 out  0.00e+00 off  2.56e-12 | A2 out  0.00e+00 off  7.45e-13 | A3 out  0.00e+00 off  0.00e+00
+n= 8 tppe  N=100000 | A0 out  0.00e+00 off  4.36e-10 | A1 out  0.00e+00 off  5.18e-13 | A2 out  0.00e+00 off  1.61e-13 | A3 out  0.00e+00 off  0.00e+00
+n=24 equal N=  1000 | A0 out Z<=0      off Z<=0      | A1 out Z<=0      off Z<=0      | A2 out Z<=0      off Z<=0      | A3 out  0.00e+00 off  0.00e+00
+n=24 equal N= 10000 | A0 out Z<=0      off Z<=0      | A1 out Z<=0      off Z<=0      | A2 out Z<=0      off Z<=0      | A3 out  0.00e+00 off  0.00e+00
+n=24 equal N=100000 | A0 out Z<=0      off Z<=0      | A1 out Z<=0      off Z<=0      | A2 out Z<=0      off Z<=0      | A3 out  0.00e+00 off  0.00e+00
+n=24 rope  N=  1000 | A0 out  0.00e+00 off  3.36e-12 | A1 out  0.00e+00 off  4.56e-14 | A2 out  0.00e+00 off  2.51e-14 | A3 out  0.00e+00 off  0.00e+00
+n=24 rope  N= 10000 | A0 out  0.00e+00 off  3.44e-12 | A1 out  0.00e+00 off  1.55e-14 | A2 out  0.00e+00 off  5.09e-15 | A3 out  0.00e+00 off  0.00e+00
+n=24 rope  N=100000 | A0 out  0.00e+00 off  3.48e-12 | A1 out  0.00e+00 off  5.86e-15 | A2 out  0.00e+00 off  1.36e-15 | A3 out  0.00e+00 off  0.00e+00
+n=24 tppe  N=  1000 | A0 out  0.00e+00 off  3.54e-12 | A1 out  0.00e+00 off  3.44e-14 | A2 out  0.00e+00 off  1.92e-14 | A3 out  0.00e+00 off  0.00e+00
+n=24 tppe  N= 10000 | A0 out  0.00e+00 off  3.37e-12 | A1 out  0.00e+00 off  1.31e-14 | A2 out  0.00e+00 off  5.32e-15 | A3 out  0.00e+00 off  0.00e+00
+n=24 tppe  N=100000 | A0 out  0.00e+00 off  3.49e-12 | A1 out  0.00e+00 off  4.96e-15 | A2 out  0.00e+00 off  1.58e-15 | A3 out  0.00e+00 off  0.00e+00
+
+Small weights: every weight 1e-8 (21 units of 2^-31), 1,000 keys, RoPE phases, values in [-1, 1].
+n= 2 | A0 out  0.00e+00 Z<=0 in  0 of 64 | A1 out  0.00e+00 Z<=0 in  0 of 64 | A2 out  0.00e+00 Z<=0 in  0 of 64 | A3 out  0.00e+00 Z<=0 in  0 of 64
+n= 8 | A0 out  0.00e+00 Z<=0 in  0 of 64 | A1 out  0.00e+00 Z<=0 in  0 of 64 | A2 out  0.00e+00 Z<=0 in  0 of 64 | A3 out  0.00e+00 Z<=0 in  0 of 64
+n=24 | A0 out  0.00e+00 Z<=0 in  0 of 64 | A1 out  0.00e+00 Z<=0 in  0 of 64 | A2 out  0.00e+00 Z<=0 in  0 of 64 | A3 out  0.00e+00 Z<=0 in  0 of 64
+
+Leak rho = 2^-12, n = 2. One key (weight 1, phase 2.5 rad, value 0.7), then 200,000 keys of weight 0.
+  L0 (multiply every sum, floor) after   1000 empty keys: weight sum 1682239705 units, z [2060314544, -1905958629, 1423792818, 337422379, -1140663328], readout at the key's phase 0.700000
+  L0 (multiply every sum, floor) after  20000 empty keys: weight sum   16256904 units, z [19911041, -18423243, 13759026, 3259196, -11026620], readout at the key's phase 0.699995
+  L0 (multiply every sum, floor) after 100000 empty keys: weight sum          0 units, z [0, -4095, 0, 0, -4095], readout at the key's phase 1.000000
+  L0 (multiply every sum, floor) after 200000 empty keys: weight sum          0 units, z [0, -4095, 0, 0, -4095], readout at the key's phase 1.000000
+  L1 (forward decay, sums untouched) after 200000 empty keys: readout 0.700000000186; equal to the stored value word exactly: True
+
+PART B. The carrier. 32 pairs, weight 1 a key, 48 seeded targets a cell, f64. share = weight on the wanted
+position. Columns: median share x N; median mass within 8 positions; median count of other positions
+scoring within 1% of the target. bound = 2 sqrt(pi n), part 5 B-P1.
+rope N=  256 n= 1 bound   3.5 | sum      1.18  0.073     0 | blk2      1.29  0.077     0 | prod      91.2  0.961     0
+rope N=  256 n= 4 bound   7.1 | sum       1.3  0.077     0 | blk2      1.42  0.081     0 | prod       184  1.000     0
+rope N=  256 n=16 bound  14.2 | sum      1.43  0.080     0 | blk2      1.53  0.084     0 | prod       255  1.000     0
+rope N=  256 n=32 bound  20.1 | sum      1.49  0.082     0 | blk2      1.59  0.084     0 | prod       256  1.000     0
+rope N= 1024 n= 1 bound   3.5 | sum      1.24  0.019     0 | blk2      1.41  0.021     0 | prod       361  0.952     0
+rope N= 1024 n= 4 bound   7.1 | sum      1.42  0.021     0 | blk2      1.61  0.023     0 | prod       734  1.000     0
+rope N= 1024 n=16 bound  14.2 | sum       1.6  0.023     0 | blk2      1.77  0.024     0 | prod  1.02e+03  1.000     0
+rope N= 1024 n=32 bound  20.1 | sum      1.69  0.023     0 | blk2      1.84  0.025     0 | prod  1.02e+03  1.000     0
+rope N= 4096 n= 1 bound   3.5 | sum      1.31  0.005     0 | blk2      1.54  0.006     0 | prod  1.43e+03  0.944     0
+rope N= 4096 n= 4 bound   7.1 | sum      1.55  0.006     0 | blk2      1.83  0.007     0 | prod  2.94e+03  1.000     0
+rope N= 4096 n=16 bound  14.2 | sum       1.8  0.006     0 | blk2      2.06  0.007     0 | prod  4.08e+03  1.000     0
+rope N= 4096 n=32 bound  20.1 | sum      1.92  0.007     0 | blk2      2.17  0.007     0 | prod   4.1e+03  1.000     0
+rope N=16384 n= 1 bound   3.5 | sum      1.39  0.001     0 | blk2      1.73  0.002     0 | prod  5.71e+03  0.940     0
+rope N=16384 n= 4 bound   7.1 | sum      1.73  0.002     0 | blk2      2.16  0.002     0 | prod  1.17e+04  1.000     0
+rope N=16384 n=16 bound  14.2 | sum      2.09  0.002     0 | blk2      2.51  0.002     0 | prod  1.63e+04  1.000     0
+rope N=16384 n=32 bound  20.1 | sum      2.28  0.002     0 | blk2      2.68  0.002     0 | prod  1.64e+04  1.000     0
+tppe N=  256 n= 1 bound   3.5 | sum      1.14  0.075    16 | blk2      1.23  0.080    12 | prod      10.2  0.610     2
+tppe N=  256 n= 4 bound   7.1 | sum      1.25  0.082     8 | blk2      1.35  0.087     6 | prod      19.8  0.904     0
+tppe N=  256 n=16 bound  14.2 | sum      1.39  0.088     4 | blk2       1.5  0.093     2 | prod      39.2  0.999     0
+tppe N=  256 n=32 bound  20.1 | sum      1.47  0.091     2 | blk2      1.59  0.095     2 | prod      55.3  1.000     0
+tppe N= 1024 n= 1 bound   3.5 | sum      1.24  0.021    16 | blk2      1.42  0.023    12 | prod      40.9  0.610     2
+tppe N= 1024 n= 4 bound   7.1 | sum      1.44  0.024     8 | blk2      1.64  0.027     6 | prod        79  0.904     0
+tppe N= 1024 n=16 bound  14.2 | sum      1.69  0.027     4 | blk2      1.91  0.030     2 | prod       157  0.999     0
+tppe N= 1024 n=32 bound  20.1 | sum      1.83  0.029     2 | blk2      2.07  0.031     2 | prod       221  1.000     0
+tppe N= 4096 n= 1 bound   3.5 | sum      1.37  0.006    16 | blk2      1.69  0.007    12 | prod       163  0.610     2
+tppe N= 4096 n= 4 bound   7.1 | sum      1.72  0.007     8 | blk2      2.08  0.008     6 | prod       316  0.904     0
+tppe N= 4096 n=16 bound  14.2 | sum      2.15  0.009     4 | blk2      2.58  0.010     2 | prod       627  0.999     0
+tppe N= 4096 n=32 bound  20.1 | sum      2.42  0.009     2 | blk2       2.9  0.011     2 | prod       885  1.000     0
+tppe N=16384 n= 1 bound   3.5 | sum      1.53  0.002    16 | blk2      2.11  0.002    12 | prod       654  0.610     2
+tppe N=16384 n= 4 bound   7.1 | sum      2.11  0.002     8 | blk2      2.91  0.003     6 | prod  1.26e+03  0.904     0
+tppe N=16384 n=16 bound  14.2 | sum      2.99  0.003     4 | blk2       4.1  0.004     2 | prod  2.51e+03  0.999     0
+tppe N=16384 n=32 bound  20.1 | sum       3.6  0.004     2 | blk2         5  0.005     2 | prod  3.54e+03  1.000     0
+rand N=  256 n= 1 bound   3.5 | sum      1.99  0.069     0 | blk2      3.95  0.076     0 | prod       256  1.000     0
+rand N=  256 n= 4 bound   7.1 | sum      3.61  0.075     0 | blk2      12.7  0.108     0 | prod       256  1.000     0
+rand N=  256 n=16 bound  14.2 | sum      6.98  0.087     0 | blk2      42.9  0.215     0 | prod       256  1.000     0
+rand N=  256 n=32 bound  20.1 | sum      9.68  0.096     0 | blk2      73.3  0.326     0 | prod       256  1.000     0
+rand N= 1024 n= 1 bound   3.5 | sum         2  0.018     0 | blk2      3.98  0.019     0 | prod  1.02e+03  1.000     0
+rand N= 1024 n= 4 bound   7.1 | sum      3.64  0.019     0 | blk2      13.2  0.028     0 | prod  1.02e+03  1.000     0
+rand N= 1024 n=16 bound  14.2 | sum      7.11  0.022     0 | blk2      49.1  0.062     0 | prod  1.02e+03  1.000     0
+rand N= 1024 n=32 bound  20.1 | sum      9.99  0.025     0 | blk2      93.2  0.105     0 | prod  1.02e+03  1.000     0
+rand N= 4096 n= 1 bound   3.5 | sum         2  0.004     0 | blk2         4  0.005     0 | prod   4.1e+03  1.000     0
+rand N= 4096 n= 4 bound   7.1 | sum      3.66  0.005     0 | blk2      13.4  0.007     0 | prod   4.1e+03  1.000     0
+rand N= 4096 n=16 bound  14.2 | sum      7.15  0.006     0 | blk2      50.6  0.016     0 | prod   4.1e+03  1.000     0
+rand N= 4096 n=32 bound  20.1 | sum      10.1  0.006     0 | blk2      99.3  0.028     0 | prod   4.1e+03  1.000     0
+rand N=16384 n= 1 bound   3.5 | sum         2  0.001     0 | blk2         4  0.001     0 | prod  1.64e+04  1.000     0
+rand N=16384 n= 4 bound   7.1 | sum      3.66  0.001     0 | blk2      13.4  0.002     0 | prod  1.64e+04  1.000     0
+rand N=16384 n=16 bound  14.2 | sum      7.14  0.001     0 | blk2        51  0.004     0 | prod  1.64e+04  1.000     0
+rand N=16384 n=32 bound  20.1 | sum      10.1  0.002     0 | blk2       101  0.007     0 | prod  1.64e+04  1.000     0
