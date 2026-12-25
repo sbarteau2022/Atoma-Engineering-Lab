@@ -238,8 +238,8 @@ const USAGE: &str =
                   pool is written to DIR (one file each, indexed in
                   DIR/index.sqlite) instead of dropped, and read back when a
                   later prompt reuses it. The files are this run's: a start
-                  removes the ones an earlier run left, and a folder another
-                  run holds is refused. A file whose bytes differ from what
+                  removes the ones an earlier run left. A folder another run
+                  holds is refused, and so is one without file locks. A file whose bytes differ from what
                   was written stops the run by name. Never inside --run-dir,
                   nor --run-dir inside DIR (the two names are compared made
                   absolute from the current directory; `..` and links are

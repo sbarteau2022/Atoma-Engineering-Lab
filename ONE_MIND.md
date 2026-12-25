@@ -2295,25 +2295,25 @@ Asked by the owner 2026-12-24: keep all history (training data, traceability, ob
 
 Asked by the owner 2026-12-25 after finding AIN-11 (fixed-point math takes about twice the planned memory): audit it, research it, predict, and make storage lossless and nested, "like zip files", with an explicit policy for where it is stored and how its life is managed. Predictions, verdicts and the list of stores: `evidence/memory-audit/`.
 
-**What was measured (Qwen3.5-0.8B 8-bit, MLX's CPU backend; not measured on Metal).** A plain page codes 1.403 times smaller without loss, all of it from the exponents. A recurrent state does not (1.164 at best, 1.170 against the state 64 tokens earlier). A fixed-point page codes to 0.943 of itself. Under fixed-point math a page or a state rebuilt from tokens is the same to the last byte whatever the chunks. So the smallest lossless form of a page is not a better code of its bytes but the tokens it came from: 4 bytes a token against 12,288.
+**What was measured (Qwen3.5-0.8B 8-bit, MLX's CPU backend; not measured on Metal).** A plain page codes 1.403 times smaller without loss, all of it from the exponents. A recurrent state does not (1.164 at best, 1.170 against the state 64 tokens earlier). A fixed-point page codes to 0.943 of itself. Under fixed-point math a page or a state rebuilt from tokens is the same to the last byte whatever the chunks. So the smallest lossless form of a page is not a better code of its bytes but the tokens it came from: 4 bytes a token against 12,288. The sample is small: one text of 32 tokens in pages of 16, rebuilt from the tokens alone (chunks of 5 and of 32) and from the state in the middle (chunks of 16 and of 5). MEM-4 has to show it at the served page size before level 0 stands for anything.
 
-**The nested form.** Each level is rebuilt exactly from the one inside it. One session of 8,192 tokens:
+**The nested form.** The seed alone rebuilds everything outside it. An anchor is a shortcut: with the pages before it, raw or coded, it rebuilds the states and pages after it. It replaces no page before it, because attention reads those, so with the pages gone the prompt runs again from its first token. One session of 8,192 tokens:
 
-| Level | What is kept | Bytes | Gives back the level above by |
+| Level | What is kept | Bytes | What it gives back, and how |
 |---|---|---|---|
-| 0 seed | the tokens, and the digests of weights, math, kernels and layout | 32,768 | running the prompt again |
-| 1 anchors | recurrent states: the last turn's end, then at distances that double going back (64, 128, 256 ... tokens) | 20,201,472 each, at most 8 | running at most as many tokens as the anchor is behind |
-| 2 coded pages | full pages, exponents coded, a length and a digest each | 71.7 million | decoding |
+| 0 seed | the tokens, and the digests of weights, math, kernels and layout | 32,768 | everything, by running the prompt again |
+| 1 anchors | recurrent states: the last turn's end, then at distances that double going back (64, 128, 256 ... tokens) | 20,201,472 each, at most 8 | with the pages before it: the states and pages after it, by running those tokens |
+| 2 coded pages | full pages, exponents coded, a length and a digest each | 71.7 million | the raw pages, by decoding |
 | 3 raw pages | the pool's own bytes | 100,663,296 | nothing: this is what the kernels read |
 
-The self-similar part is level 1: the same rule at every scale, so the number of states grows with the logarithm of the context and not with its length (8 states, 162 MB, against 128 states, 2.6 GB, with one at each page). Level 0 stands for the bytes only where the rebuild is exact: fixed-point math, proven above. Under library math it is allowed only with the first run's chunk boundaries recorded, and only on the device it ran on.
+The self-similar part is level 1: the same rule at every scale, so the number of states grows with the logarithm of the context and not with its length (8 states, 162 MB, against 128 states, 2.6 GB, with one at each page). Level 0 stands for the bytes only where the rebuild is exact: fixed-point math, tested above on a small sample. Under library math it is allowed only with the first run's chunk boundaries recorded, and only on the device it ran on.
 
 **Where each level lives.** Level 3 in the device pool. Level 2 on the disk first; in host memory only where the device has memory of its own (CUDA), since on a Mac host and device memory are one. Level 1 in the state store, then on disk. Level 0 in the run record, which is kept anyway.
 
 **The life of a page or state.** `reserved → filling → sealed → idle → coded → on disk → seed only → forgotten`. The contract:
 1. *One owner.* Every byte belongs to one store, and every store has one owner that may free it. The scheduler decides, the driver moves the bytes, the store holds them. A store nobody owns is a fault.
 2. *Every step down is a decision in the record*, so a replay makes the same moves. A store never drops something on its own that a run may still ask for.
-3. *A level is dropped only when the one inside it is there and gives it back exactly*, checked by digest. Dropping level 0 leaves a tombstone, as §3.5.5 has it: the chain still verifies, a replay fails by name.
+3. *Something is dropped only when what gives it back exactly is still there*, checked by digest: a raw page for its coded form, a state for an earlier anchor and the pages up to where it stood, a page for the seed. Dropping level 0 leaves a tombstone, as §3.5.5 has it: the chain still verifies, a replay fails by name.
 4. *Order of dropping: least cost to rebuild for each byte freed.* The cost is measured time, not a constant. A state whose pages are gone is freed at once: nothing can resume from it. Pages something is running on are never touched.
 5. *Budgets move.* Each tier has one byte budget for pages and states together. The driver measures free memory and disk and hands the scheduler the new budget as a recorded input; the budget has no fixed number in the code. When it shrinks, rule 4 says what goes. When a request cannot fit, it waits or is refused by name; it is never squeezed.
 6. *The plan counts everything.* Weights, pages, states, working memory and the record itself. Working memory is what the run measured, not a typed 1 GiB (finding AIN-8).
@@ -5348,6 +5348,8 @@ Status: **FROZEN 2026-12-22** by the audit thread, which wrote none of stage OFF
 *Revision note (2026-12-22, engine thread, before any run).* Writing the runner changed two things. One server per round and arm, with a fresh restore directory, replaces one long server per cell, so eviction is read from that run's own decision log. The H-OFF-2 statistic was "evicting-step time R minus C"; the step that evicts is not identifiable from the edge, and the spill's own cost is measured directly by the driver, so the statistic is now the driver's wall time per spill. The threshold (15 ms) is unchanged. The same day, after the audit thread's review of the runner (five reader mutants survived), the self-test pins every threshold from both sides (t at 0.50/0.51 and 1.00/1.01, spill at 15/15.001 ms, spread 1.24/1.26, 3 and 4 timed cells, a restore of a hash never spilled), and the block now states the fsync label, that the spread rule leaves H-OFF-2 alone, and the expected duration.
 
 <!-- PREREG:PR-OFF-1:END -->
+
+*Note, 2026-12-25 (packet MEM-1, §3.5.6).* The disk bound above says files of earlier runs are kept and deleted only by hand. Since MEM-1 a start removes them. The runner gives each round a fresh folder, so no line of the block changes.
 
 <!-- PREREG:PR-OFF-1b:BEGIN -->
 ### PR-OFF-1b — PR-OFF-1 with page runs: on the M1, is restoring an evicted prefix (its K/V pages and its recurrent checkpoint) from the SSD faster than recomputing it, with the same tokens?

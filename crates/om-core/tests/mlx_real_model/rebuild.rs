@@ -94,14 +94,21 @@ struct Differ {
     pages: usize,
 }
 
-/// The first run of `ids` in chunks of a page, then, for each of `chunks`, the
-/// second half run again from the state at the middle.
-fn rebuild(real: &Real, math: Math, name: &str, len: usize, chunks: &[usize]) -> Vec<Differ> {
+/// The first run of `ids` in chunks of a page, then each of `runs` again: from
+/// the start, with nothing kept but the tokens, or from the state at a page
+/// edge and the pages before it, in chunks of the given size.
+fn rebuild(
+    real: &Real,
+    math: Math,
+    name: &str,
+    len: usize,
+    runs: &[(usize, usize)],
+) -> Vec<Differ> {
     let ids = text(name, len);
     let count = len / PAGE;
-    let mut engine = open(real, math, count + count / 2);
+    let mut engine = open(real, math, 2 * count);
     let pages = engine.alloc_pages(count as u32).unwrap();
-    let again = engine.alloc_pages((count / 2) as u32).unwrap();
+    let again = engine.alloc_pages(count as u32).unwrap();
     let snaps = engine.alloc_snapshots(3).unwrap();
     let clock = std::time::Instant::now();
     let states = feed(&mut engine, &ids, (0, PAGE), &pages, &snaps, None);
@@ -122,38 +129,33 @@ fn rebuild(real: &Real, math: Math, name: &str, len: usize, chunks: &[usize]) ->
             std::fs::write(dir.join(format!("{stem}-state-{at:05}.bin")), bytes).unwrap();
         }
     }
-    let half = len / 2;
-    let middle = &states[half / PAGE - 1];
-    assert_eq!(middle.0, half);
-    let mut table = pages[..count / 2].to_vec();
-    table.extend(&again);
     let differ = |a: &[u8], b: &[u8]| {
         assert_eq!(a.len(), b.len());
         a.iter().zip(b).filter(|(x, y)| x != y).count()
     };
     let mut found = Vec::new();
-    for &chunk in chunks {
+    for &(from, chunk) in runs {
+        assert!(from.is_multiple_of(PAGE));
+        let kept = from / PAGE;
+        let table = [&pages[..kept], &again[kept..]].concat();
+        let state = kept.checked_sub(1).map(|i| {
+            assert_eq!(states[i].0, from);
+            states[i].1.as_slice()
+        });
         let clock = std::time::Instant::now();
-        let got = feed(
-            &mut engine,
-            &ids,
-            (half, chunk),
-            &table,
-            &snaps,
-            Some(&middle.1),
-        );
+        let got = feed(&mut engine, &ids, (from, chunk), &table, &snaps, state);
         let took = clock.elapsed().as_secs_f64();
         let state = differ(&got.last().unwrap().1, &states.last().unwrap().1);
-        let pages = again
+        let pages = again[kept..]
             .iter()
-            .zip(&first[count / 2..])
+            .zip(&first[kept..])
             .map(|(p, f)| differ(&engine.read_page(*p).unwrap(), f))
             .sum();
         println!(
-            "{math:?} {name}: {half} tokens again in chunks of {chunk}, {took:.1} s: \
+            "{math:?} {name}: again from token {from} in chunks of {chunk}, {took:.1} s: \
              {state} of {} state bytes and {pages} of {} page bytes differ",
             states[0].1.len(),
-            first[0].len() * again.len()
+            first[0].len() * (count - kept)
         );
         found.push(Differ { state, pages });
     }
@@ -169,8 +171,14 @@ fn a_fixed_point_state_is_rebuilt_to_the_byte_in_any_chunks() {
     let Some(real) = real("OM_MLX_MODEL_8BIT") else {
         return;
     };
-    let found = rebuild(&real, Math::Fixed, "held-c.u32", 32, &[16, 5]);
-    assert_eq!(found, [SAME, SAME]);
+    let found = rebuild(
+        &real,
+        Math::Fixed,
+        "held-c.u32",
+        32,
+        &[(16, 16), (16, 5), (0, 5), (0, 32)],
+    );
+    assert_eq!(found, [SAME, SAME, SAME, SAME]);
 }
 
 /// Under library math the same chunks give the same bytes. Other chunks are
@@ -180,7 +188,13 @@ fn a_float_state_is_rebuilt_to_the_byte_in_the_same_chunks() {
     let Some(real) = real("OM_MLX_MODEL_8BIT") else {
         return;
     };
-    let found = rebuild(&real, Math::Library, "held-c.u32", 128, &[16, 5, 1]);
+    let found = rebuild(
+        &real,
+        Math::Library,
+        "held-c.u32",
+        128,
+        &[(64, 16), (64, 5), (64, 1), (0, 5)],
+    );
     assert_eq!(found[0], SAME);
 }
 
@@ -196,5 +210,5 @@ fn dump() {
         other => panic!("OM_STATE_MATH={other}"),
     };
     let len = var("OM_STATE_TOKENS").parse().unwrap();
-    rebuild(&real, math, &var("OM_STATE_TEXT"), len, &[PAGE]);
+    rebuild(&real, math, &var("OM_STATE_TEXT"), len, &[(len / 2, PAGE)]);
 }

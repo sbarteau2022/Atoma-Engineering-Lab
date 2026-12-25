@@ -13,6 +13,9 @@ M4  WRONG.  Fixed-point pages code to 0.943 of their size (0.931 with xz), not 0
 M5  HOLDS for fixed-point math: 0 of 39,077,208 state bytes and 0 of 394,752 page bytes differ after a rebuild in chunks of 16
             and of 5. The library-math half is WRONG on this machine: 0 of 20,201,472 and 0 of 786,432 bytes differ
             with chunks of 16, 5 and 1, where other bytes were expected. That is one device and one text, not a promise.
+            Added after the independent review, which found that the rebuild from tokens alone had never been run: it is
+            now in the same test. Fixed-point math, from token 0 with nothing kept, chunks of 5: 0 of 39,077,208 state
+            bytes and 0 of 789,504 page bytes differ; in one chunk of 32: the same. One text of 32 tokens, pages of 16.
 M6  WRONG.  At a limit of 8,192 tokens 3,174 of 9,335 recorded turns fit and the median fitting turn uses 0.664 of what it
             reserves (mean 0.591), not under half. Seen beside it, not predicted: at 32,768, 8,546 fit, median 0.330,
             mean 0.405.
@@ -51,9 +54,20 @@ P1  WRONG.  Start with 32 checkpoints (646,447,104 bytes): 704.5 ms before, 152.
             were still in the file cache, so before is a best case; after is the cost of deleting them. Above the kill
             line of 3.
 P2  HOLDS.  0 bytes of the earlier run left.
-P3  HOLDS.  The six tests of tests/restore_points.rs pass unchanged; three unit tests that stated the old rule gave way to two.
+P3  HOLDS.  The six tests of tests/restore_points.rs pass unchanged; two unit tests that stated the old rule were replaced and a third
+            was shortened.
 
 WHAT WAS DECIDED
 M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states and rebuild (MEM-4).
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
 tokens promising pages by need is not worth its risk by the stated line; at 32,768 it is asked again with its own line.
+
+WHAT THE INDEPENDENT REVIEW FOUND (at 21187b2e; the code certified, the design text not until corrected)
+ 1  The text let a saved state stand in for the pages before it. Attention reads those pages, so it cannot. Corrected.
+ 2  The exact rebuild was called proven; it is a small sample. Corrected, and the missing case measured (above).
+ 3  Of 14 faults planted by hand 5 went unnoticed. Three now fail a test: no unlock on drop, a removal error ignored, the
+    lock file truncated. Two do not: an ignored error of a file system without locks (none at hand) and a size read
+    through a link (the server refuses links before the store opens).
+Left as they are, each a refusal by name or a hand's work in a live run's folder: a damaged index.sqlite stops each start
+until it is removed; a directory with a restore point's name does too; deleting the lock file under a running server, or
+starting a server older than this packet there, lets two runs share the folder.

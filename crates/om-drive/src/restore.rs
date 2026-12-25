@@ -506,7 +506,10 @@ mod tests {
             assert_eq!(s.restore(&[4; 32], snap.len()).unwrap(), snap);
             assert_eq!((s.stats.spilled, s.stats.spilled_pages), (1, 1));
             assert_eq!((s.stats.restored, s.stats.restored_pages), (1, 1));
-            assert_eq!(s.stats.spilled_page_bytes, 2048);
+            assert_eq!(
+                (s.stats.spilled_bytes, s.stats.spilled_page_bytes),
+                (1024, 2048)
+            );
             let e = s
                 .restore_page(&[5; 32], page.len())
                 .unwrap_err()
@@ -564,6 +567,17 @@ mod tests {
             let e = e.unwrap_err().to_string();
             assert!(e.contains("no restore point was written"), "{e}");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_cannot_be_removed_refuses_the_start_and_the_lock_file_keeps_its_bytes() {
+        let dir = tmp();
+        std::fs::create_dir_all(dir.join(format!("{}.snap", hex(&[1; 32])))).unwrap();
+        std::fs::write(dir.join("lock"), b"notes").unwrap();
+        let e = RestoreStore::open(&dir).err().unwrap().to_string();
+        assert!(e.contains("cannot remove an earlier run's"), "{e}");
+        assert_eq!(std::fs::read(dir.join("lock")).unwrap(), b"notes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
