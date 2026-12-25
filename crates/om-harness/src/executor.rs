@@ -706,7 +706,11 @@ mod tests {
             .spawn()
             .unwrap();
         let read = Arc::new(AtomicUsize::new(0));
-        let from = Counted(child.stdout.take().unwrap(), read.clone());
+        let out = child.stdout.take().unwrap();
+        // Holds the pipe open, so that the command does not end with the
+        // reader.
+        let _held = std::os::fd::AsFd::as_fd(&out).try_clone_to_owned().unwrap();
+        let from = Counted(out, read.clone());
         let (tx, rx) = mpsc::sync_channel(QUEUE_CHUNKS);
         let reader = thread::spawn(move || forward(from, &tx));
         let settled = || {
