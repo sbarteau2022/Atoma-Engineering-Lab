@@ -9,10 +9,11 @@
 //! - `coord`: a coordinated run's decisions made again from its policy, its
 //!   store and the taps ([`om_coord::replay_coordinator`]), and `loop:NAME`
 //!   for the own run of each agent that closed;
-//! - `regulator`, `seal` and `dispatch`: there when the run has a regulator's
-//!   verdicts, sealed calls or a dispatch record, and never run here, since
-//!   what checks them links the engine or runs beside it. They say
-//!   `not_run` and which command checks them.
+//! - `regulator` and `seal`: there when a chain of the run shows a
+//!   regulator's verdicts or sealed calls (`regulator:NAME` and `seal:NAME`
+//!   for an agent's tap), and `dispatch`: there for every coordinated run.
+//!   None is run here, since what checks them links the engine or runs beside
+//!   it. Each says `not_run` and why.
 //!
 //! The run's verdict is `fail` when a leg failed, else `not_run` when one was
 //! not run, else `pass`: a run is not said to have passed by what nobody
