@@ -297,8 +297,8 @@ use crate::ir::harness_loop::{
     ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen,
     OnSilence, ParamType, PathFault, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy,
     SkipCause, SummaryLabel, SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget,
-    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES,
-    MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
+    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_DEFINITIONS,
+    MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::DeliverableStore;
 use crate::tool::args_digest;
@@ -3181,22 +3181,29 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         text,
                     ));
                 }
-                let found = match port.symbol(path, name) {
+                let found = match port.first_symbol(path, name) {
                     Ok(found) => found,
                     Err(refusal) => return Ok(code_refused(hole(&refusal)?)),
                 };
-                let fact = match found.as_slice() {
-                    [one] => one,
-                    [] => {
+                let fact = match found {
+                    (Some(one), 1) => one,
+                    (None, _) | (Some(_), 0) => {
                         return Err(refuse(
                             "the code graph answered a symbol with no definition",
                             format!("turn={}, call={index}", self.turn_number()),
                         ))
                     }
-                    many => {
-                        return Ok(code_refused(CodeFault::Ambiguous {
-                            definitions: u32::try_from(many.len()).unwrap_or(u32::MAX),
-                        }))
+                    (Some(_), definitions) if definitions > MAX_SYMBOL_DEFINITIONS => {
+                        return Err(refuse(
+                            "the code graph counted more definitions of a symbol than a readable file can hold",
+                            format!(
+                                "turn={}, call={index}, definitions={definitions}, max={MAX_SYMBOL_DEFINITIONS}",
+                                self.turn_number()
+                            ),
+                        ))
+                    }
+                    (Some(_), definitions) => {
+                        return Ok(code_refused(CodeFault::Ambiguous { definitions }))
                     }
                 };
                 if fact.start >= fact.end {
@@ -3258,7 +3265,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 let content = self.store.put(cut.as_bytes())?;
                 let path_digest = self.store.put(path)?;
                 let name_digest = self.store.put(name)?;
-                let full = shown::symbol_text(path, name, fact, &graph, &content, cut);
+                let full = shown::symbol_text(path, name, &fact, &graph, &content, cut);
                 let text = shown::clip(
                     &full,
                     parts.result_clip_bytes as usize,

@@ -396,7 +396,8 @@ impl WorkspacePort for RecordedWorkspace {
 
 /// One answer of the code graph, as a receipt records it (packet CODE-4).
 enum CodeAnswer {
-    Facts(Vec<SymbolFact>),
+    /// The fact the loop read, and the count of the name's definitions.
+    Symbol(SymbolFact, u32),
     Seams(Vec<CodeSeam>, u32),
     Refused(CodeRefusal),
 }
@@ -463,9 +464,13 @@ impl CodePort for RecordedCode {
     }
 
     fn symbol(&self, _: &[u8], _: &[u8]) -> Result<Vec<SymbolFact>, CodeRefusal> {
+        Err(self.refuse("the loop asked for every definition of a symbol, which a run never does"))
+    }
+
+    fn first_symbol(&self, _: &[u8], _: &[u8]) -> Result<(Option<SymbolFact>, u32), CodeRefusal> {
         let next = self.answers.borrow_mut().pop_front();
         match next {
-            Some(CodeAnswer::Facts(facts)) => Ok(facts),
+            Some(CodeAnswer::Symbol(first, definitions)) => Ok((Some(first), definitions)),
             Some(CodeAnswer::Refused(refusal)) => Err(refusal),
             Some(CodeAnswer::Seams(..)) => Err(self.refuse(
                 "the loop asked the code graph for a symbol where the log records a seam walk",
@@ -489,7 +494,7 @@ impl CodePort for RecordedCode {
         match next {
             Some(CodeAnswer::Seams(seams, total)) => Ok((seams, total)),
             Some(CodeAnswer::Refused(refusal)) => Err(refusal),
-            Some(CodeAnswer::Facts(_)) => Err(self.refuse(
+            Some(CodeAnswer::Symbol(..)) => Err(self.refuse(
                 "the loop asked the code graph for seams where the log records a symbol read",
             )),
             None => {
@@ -867,9 +872,10 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                             body,
                             ..
                         } => {
-                            code_answers.push_back(CodeAnswer::Facts(vec![recorded_fact(
-                                *start, *end, *key, *surface, *body,
-                            )]));
+                            code_answers.push_back(CodeAnswer::Symbol(
+                                recorded_fact(*start, *end, *key, *surface, *body),
+                                1,
+                            ));
                             let bytes = load(store, file, "symbol file bytes", turn.turn)?;
                             workspace_answers.push_back(Ok(bytes));
                         }
@@ -912,21 +918,19 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
                                         name: Vec::new(),
                                     }),
                                 ),
-                                CodeFault::Ambiguous { definitions } => {
-                                    code_answers.push_back(CodeAnswer::Facts(
-                                        (0..*definitions).map(|_| unread(0, 1)).collect(),
-                                    ))
+                                CodeFault::Ambiguous { definitions } => code_answers
+                                    .push_back(CodeAnswer::Symbol(unread(0, 1), *definitions)),
+                                CodeFault::TooLarge { bytes } => {
+                                    code_answers.push_back(CodeAnswer::Symbol(unread(0, *bytes), 1))
                                 }
-                                CodeFault::TooLarge { bytes } => code_answers
-                                    .push_back(CodeAnswer::Facts(vec![unread(0, *bytes)])),
                                 CodeFault::Stale { content, .. } => {
-                                    code_answers.push_back(CodeAnswer::Facts(vec![unread(0, 1)]));
+                                    code_answers.push_back(CodeAnswer::Symbol(unread(0, 1), 1));
                                     let bytes =
                                         load(store, content, "stale file bytes", turn.turn)?;
                                     workspace_answers.push_back(Ok(bytes));
                                 }
                                 CodeFault::File(f) => {
-                                    code_answers.push_back(CodeAnswer::Facts(vec![unread(0, 1)]));
+                                    code_answers.push_back(CodeAnswer::Symbol(unread(0, 1), 1));
                                     workspace_answers.push_back(match f {
                                         PathFault::NotText { content } => {
                                             Ok(load(store, content, "file bytes", turn.turn)?)
