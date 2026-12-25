@@ -159,8 +159,9 @@ dependents = ["om-harness-model", "om-seal", "om-server"]
 # Packet SYS-1, 2026-12-24: 19600 -> 19900 for teacher forcing (RequestSampling::Forced, its tag, its refusal,
 # the commit of the forced token, no step ahead or drafts for it).
 [om-sched]
-# 19900 -> 20700 with packet MEM-2, 2026-12-25: what is on disk is counted and dropped by recorded decisions (machine/disk.rs).
-src_lines = 20700
+# 19900 -> 21000 with packet MEM-2, 2026-12-25: what is on disk is counted and dropped by recorded decisions (machine/disk.rs),
+# and the tests its review asked for.
+src_lines = 21000
 # + om-reuse with packet MEM-4, 2026-12-25: it runs the scheduler itself over the recorded sessions (mem4_sched.rs).
 dependents = ["om-drive", "om-reuse", "om-seal", "om-server"]
 
