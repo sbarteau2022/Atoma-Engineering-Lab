@@ -1,0 +1,146 @@
+PREREGISTRATION DRAFT. NOT FROZEN. NOT RUN.
+Written 2026-12-23 by the author of evidence/review card fork-r22 (card.txt beside this file),
+before the instrument exists: at main c826747 no code can fork a run, so no fork has been
+seen. To be placed in ONE_MIND section 6 between PREREG markers and frozen by someone other
+than its author (section 0.3) before the runner is run. Until then every line may change.
+
+<!-- PREREG:PR-FORK-1:BEGIN -->
+### PR-FORK-1 - Is a single-deviation regret ledger, made by forking recorded Shadow runs on
+### the reference executor, exact; and what does it say about the admission price and about
+### summing regrets, before any new acting policy is written? (packet FORK-1 and its runner;
+### DRAFT, not run, not frozen)
+
+- Question. (1) Does fork(run, decision, option) give the same counts every time and the
+  parent's replies every time? (2) Do the ties that the rules text of policy version 4
+  states hold in counts? (3) Does the admission price point the right way, decision by
+  decision? (4) Does the sum of single-deviation regrets equal the measured difference
+  between the Shadow run and the Acting run of the same inputs?
+
+- What this stage is and is not. A counted run on the Linux CPU build (tier T-CPU), on the
+  reference executor with the two fixture models of crates/om-drive/tests/common (dense, and
+  the recurrent shape). No weights, no model, nothing timed. It qualifies an instrument and
+  tests statements of ACTING_RULES (crates/om-drive/src/policy.rs:198-211). It says nothing
+  about a trained model, about MLX, about time, or about whether acting is better. It cannot
+  close G-SHIP part 2. Simulation is not used: every plan of every arm runs on the engine.
+
+- Workload (fixed before any run). The fourteen requests of workload()
+  (crates/om-drive/tests/common/mod.rs:566), all submitted before the first step, so every
+  suffix is closed. Shape::small() with pages set per cell: at most 3 running, 3 sequences a
+  step, token budget 16, prefill chunk 8, page of 4 tokens. Pipeline depth 1. Scheduler
+  policy fcfs-lazy-lru. Regulator policy of regulator_policy() with unit_weights().
+  Cells: pool pages in {18, 22, 26, 34}, model in {dense, recurrent}: 8 cells. These pool
+  sizes were chosen because neither evidence/review/acting-cost-2026-12-18.txt nor
+  acting-finish-cost.txt ran workload() at them (they ran 16, 20, 24, 30 and 400); whether
+  another file did is not verified.
+
+- Runs per cell. P: the Shadow run, written to a directory and verified (the parent).
+  O: the Off run; its scheduler decision log must equal P's byte for byte, or the cell is
+  void. A: the Acting run of the same inputs (policy fcfs-lazy-lru+regulated version 4),
+  used by H-FK-5 only.
+
+- Forks. For P: every Decide receipt at Admission, StepBudget or PageResidency, with every
+  option other than the one taken. A cell with more than 5,000 such forks is cut to 5,000:
+  those with the least SHA-256 of (cell name, receipt seq, option index), so the choice
+  needs no random number; such a cell is published as sampled. Each fork is executed twice.
+
+- Measures, per fork. The difference fork minus parent in: engine steps, prefill tokens,
+  decode tokens, prefix-hit tokens, preemptions, evicted pages, the sum over requests of the
+  plan count at which each ended, and the plan count at which the last ended. Whether every
+  reply equals the parent's in tokens and in finish reason. From the receipt: the predicted
+  token difference x = expected_tokens(forced) - expected_tokens(taken). "Tokens" below is
+  prefill plus decode.
+
+- H-FK-1, exact and repeatable. Every fork's two executions give equal records, the head of
+  the fork's decision log included, and every reply equals the parent's.
+  Kill: any failure. The run is void and no other line is read; a reply difference is
+  reported against G-REG-5 with the cell, the receipt and the option.
+
+- H-FK-2, the cost law (card 4.2). Reported per cell: the forks N, the run's steps S, the
+  engine steps spent W0, W0 / S, and the least, median and greatest suffix stretch lambda.
+  Prediction: median lambda between 1.00 and 1.10 in every cell, so W0 / S within 10 % of N.
+  Kill of the model, not of the instrument: a median above 1.25 in any cell. The card's
+  bounds B2 and B3 are then restated with the measured lambda.
+
+- H-FK-3, the ties of the rules text. (a) Every evict fork (half, or one, of the default's
+  victims) has all eight differences equal to zero. (b) Every take fork in which neither arm
+  logs an Evicted or a Preempted decision after the fork point has a token difference of
+  zero; its step difference is reported.
+  Kill: one counter-example to (a), or to (b). The clause "they tie" of ACTING_RULES is then
+  false as written for that point, and is corrected by a new policy version, not here.
+
+- H-FK-4, the admission price. In a Shadow parent the option taken at admission is admit
+  and the fork is hold. p = expected_tokens(admit) - expected_tokens(hold) = -x >= 0 is the
+  pressure the price states; y = tokens(parent) - tokens(fork) is what holding saved. A fork
+  AGREES when (p > 0 and y > 0) or (p = 0 and y <= 0). Per cell, a = agreeing forks /
+  admission forks. Forks of one run share state, so the cell is the unit: the price is
+  INFORMATIVE if a > 1/2 in at least 7 of the 8 cells, ANTI-INFORMATIVE if a < 1/2 in at
+  least 7 of 8, else NOT SHOWN. (Under a fair coin 7 or more of 8 has probability
+  9/256 = 0.035.) A cell with no admission fork is published as empty and counts for
+  neither side. Also reported, no line: over forks with p > 0, the median of y / p.
+  Prediction, written before any fork exists: NOT SHOWN over the eight cells; a > 1/2 in
+  the recurrent cells and not in the dense ones; median y / p below 1 (the price counts
+  every request at its bound and a shared prefix once per request).
+  What each outcome means. INFORMATIVE: the price may be scaled and kept. NOT SHOWN or
+  ANTI-INFORMATIVE: no scaling of F's weights can mend it (card 4.8); the next thing built
+  is the state the price is blind to (evictable cached blocks, the prefix hit a hold loses),
+  and the forks of this run are the cases to test it on.
+
+- H-FK-5, does the ledger add up (card 4.4). Per cell and per unit u in {tokens, steps}:
+  D = J_u(A) - J_u(P), from the two real runs. L = the sum, over P's admission decisions
+  whose receipt proposes hold, of the fork's difference in u. G = D - L and
+  R = |G| / max(1, |D|). The cell is ADDITIVE in u when R <= 0.25.
+  Decision: if the cells are additive in both units in at least 7 of 8, a policy may be
+  scored at this size by summing ledger entries. Otherwise a ledger is never summed to
+  predict a policy; it is read one decision at a time, and policies are compared by two real
+  runs as today.
+  Prediction: additive only in cells where the regulator proposes the default throughout
+  (D = L = 0); not additive where it proposes holds, because a hold changes the pressure the
+  next admission is priced on. The competing prediction, that pool coupling is weak at 3
+  running and the sum is within a quarter, is reported with the same weight if it wins.
+
+- H-FK-6, the preempt price, descriptive. For forks at a preempt decision: x as above and
+  y = tokens(fork) - tokens(parent). The share with the sign of y equal to the sign of x is
+  reported per cell. No line: version 4 does not act at this point.
+
+- Statistics. Counts are deterministic, so G-STAT's rounds do not apply. The cell is the
+  unit of every line; all eight cells are published whatever they show.
+
+- Seen before the freeze, disclosed. The counts of policy versions 2, 3 and 4 against Off on
+  this workload at 16, 20, 24, 30 and 400 pages; that version 4 gave the engine fewer tokens
+  in five of six independent tight cases and more in one; and the two holes of the price
+  named in acting-finish-cost.txt 4.3. The predictions of H-FK-4 and H-FK-5 lean on these.
+  A reviewer may weigh that as a prior; the predictions stay as first written. No fork had
+  been run when this was written.
+
+- What is not claimed, whatever the counts. No time and no speed. No model. No statement
+  about MLX or the served path. No statement that acting helps. Nothing about rho or the
+  weights of F: the card (4.8) shows that with the weights shipped they move no scheduler
+  decision as priced today. Nothing about open suffixes, where arrivals follow the fork
+  point.
+
+- Stage 2 (not part of this block's run; listed so stage 1 is not read as more). Forks of
+  recorded served Shadow runs with arrivals after the fork point (needs FORK-2's rule for
+  outside inputs), and time on a serving machine with both arms in one sitting under G-STAT.
+
+- Runner (owed, with packet FORK-2 or as its own packet). scripts/bench/fork_ledger.sh
+  drives the eight cells through om_drive::fork and prints one line per fork and the
+  per-cell lines above. The lines are decided by scripts/verify/fork_ledger_read.py from that
+  output and by nothing else, with tests at each threshold and on either side of it, as
+  scripts/verify/update_rule_read.py does for PR-REG-LEARN-1. Not to be run before the freeze.
+
+- Reproduce (placeholder; the files do not exist yet).
+    scripts/bench/fork_ledger.sh > evidence/fork/pr-fork-1/out.txt
+    python3 -I -B scripts/verify/fork_ledger_read.py evidence/fork/pr-fork-1/out.txt
+<!-- PREREG:PR-FORK-1:END -->
+
+Notes for the freezer (outside the block).
+  N1 The block cannot be frozen before packet FORK-1 is on main: its measures are fields of
+     a type that does not exist yet. Freeze after the packet, before the runner's first run.
+  N2 H-FK-3's two statements are exact consequences of the rules text if the text is right.
+     If the freezer reads the code and finds a case where they cannot hold, the line should
+     be narrowed before the freeze, not after a counter-example.
+  N3 R = 0.25 in H-FK-5 and 7 of 8 in H-FK-4 are chosen, not derived. 7 of 8 is the least
+     count whose chance under a fair coin is below 0.05. 0.25 is the most disagreement the
+     author would still call "adds up", set before any number.
+  N4 The Acting run A reads no history (LengthHistory::Withheld), as the evidence it is
+     compared with did.

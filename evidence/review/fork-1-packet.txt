@@ -1,0 +1,354 @@
+FIRST BUILD PACKET FOR THE R22 CYCLE "COUNTERFACTUAL FORKS" (format of ONE_MIND section 8.2)
+Draft of 2026-12-23, for the orchestrator. Grounding: card.txt beside this file (the R22
+card; the relational context of every file named below is its part 2). Repository read at
+main c826747. Nothing below was built or compiled.
+
+ID          FORK-1
+
+Goal        Fork one scheduler decision of a recorded, verified Shadow run on the reference
+            executor: replay the prefix as verify_run does, answer that one decision with a
+            named other option, run the closed suffix on the driver's own step, and return a
+            typed count regret with a token-for-token check of every reply.
+
+Tier        T-CPU (ONE_MIND tier table, added 2026-12-12; the template of 8.2 predates
+            it). Linux x86-64, reference executor only. No Mac, no GPU, no model weights,
+            no network. Never a throughput number.
+
+Reads       ONE_MIND.md 3.6 (the formal statement; G-REG-5), 3.2, 3.3, 5.1 (G-WIRE, G-SYN,
+            G-PROV, G-BND-1, G-DET), 8.7.
+            evidence/review/acting-cost-2026-12-18.txt, acting-finish-cost.txt.
+            crates/om-drive/src/policy.rs    RegSide :485, decide_with :594, Shared :743,
+                                             acting_gate :761, Shared::ask :782, the six
+                                             call sites :1246 :1334 :1380 :1436 :1500 :1547
+            crates/om-drive/src/run.rs       verify_run_inner :1014, its loop :1434,
+                                             Verified :685
+            crates/om-drive/src/driver.rs    Driver :160, step_once :457,
+                                             run_until_idle :588
+            crates/om-drive/src/pipeline.rs  Pipeline :112, open_with :439, apply :645
+            crates/om-drive/tests/common/mod.rs, tests/acting.rs, tests/verify.rs,
+            tests/acting_cost.rs (struct Counted :27, the counts this packet makes a type of)
+            crates/om-sched/src/record.rs    InputEvent :269, Decision :316
+            crates/om-sched/src/types.rs     Completion :165, SchedStats :178
+            crates/om-regulator/src/ir/regulator.rs  PlanOption :1037, Verdict :1278,
+                                             DecideBody :1768, acting_lossless :3169
+
+Writes      crates/om-drive/src/fork.rs        new
+            crates/om-drive/tests/fork.rs      new
+            crates/om-drive/src/policy.rs      the seam (below) and its unit tests
+            crates/om-drive/src/pipeline.rs    two crate-private methods that arm the seam
+                                               and read whether it fired
+            crates/om-drive/src/run.rs         verify_run_inner split in three; no check and
+                                               no refusal text changes
+            crates/om-drive/src/driver.rs      Driver::resume, crate-private
+            crates/om-drive/src/lib.rs         `pub mod fork;`, one line in the module map,
+                                               the re-exports
+            ONE_MIND.md                        its own rows only: the 8.4 packet row and the
+                                               8.7 row below
+            adjustment-log/<date>-fork-1.row   the section 11 row
+            README.md                          one sentence (R19)
+            Nothing else. No change to om-regulator, om-sched, om-core, om-ir, om-server.
+
+Contract    (rules cited by id; every signature is over types that exist at c826747)
+
+  C1  The seam, crates/om-drive/src/policy.rs.
+
+        /// One decision of a replayed run to be answered with a named option.
+        pub(crate) struct ForkArm {
+            /// seq of the Decide receipt in the parent's regulator log.
+            pub receipt: usize,
+            /// The option index to answer with.
+            pub option: usize,
+            /// The option the parent's verdict returned there; set when it fires.
+            pub fired: Option<usize>,
+        }
+
+        pub(crate) struct Shared { /* as today */ pub fork: Option<ForkArm> }
+
+        impl RegSide {
+            /// From Replay to Live: the log is the receipts consumed so far, the
+            /// regulator keeps its state. Refused in Live.
+            pub fn go_live(&mut self) -> Result<(), OmError>;
+        }
+
+        impl Shared {
+            /// `ask`, returning the index to act on. For the armed receipt: the index
+            /// the fork names. For every other decision: `verdict.chosen()`.
+            pub(crate) fn choose(
+                &mut self,
+                subject: Subject,
+                point: DecisionPoint,
+                options: &[(PlanAction, PlanCost)],
+            ) -> Result<usize, OmError>;
+        }
+
+      Rules of `choose` at the armed receipt, in this order:
+      a. the decision is replayed first, so the logged receipt must reproduce as in any
+         replay (same subject, point, actions; logged costs);
+      b. acting_gate(Mode::Acting, self.backend, point, &actions) must pass, whatever the
+         parent's mode is: a forced option is an option that RUNS (G-REG-5);
+      c. the option index is inside the options and is not the index the verdict returned,
+         else a ForkRefusal;
+      d. the arm records the verdict's index, RegSide::go_live is called, and the forced
+         index is returned. The arm never answers a second decision.
+      The six sites that read `.ask(..)?.chosen()` call `choose` instead. Nothing else in
+      the policy changes. With `fork` None, `choose` is `ask(..).map(|v| v.chosen())` and
+      every existing log is byte for byte what it was.
+
+  C2  The replay, crates/om-drive/src/run.rs. verify_run_inner becomes three crate-private
+      steps that verify_run, verify_unclosed and the fork call in order: open (everything
+      before the loop), the loop (which returns either at the end of the log or, when a
+      fork is armed, after the input in which it fired, with that input's Output), and the
+      end checks. One loop: the fork does not copy it. No check is dropped, added or
+      reordered for a run with no fork armed, and every refusal keeps its text.
+
+  C3  The continuation, crates/om-drive/src/driver.rs.
+
+        impl Driver {
+            /// A driver over a pipeline that a replay left between two steps at depth 1:
+            /// `flying` is the plan the last input produced, already submitted, or empty.
+            /// The live set is the core's waiting and running requests.
+            pub(crate) fn resume(
+                pipe: Pipeline,
+                cfg: DriveConfig,
+                flying: VecDeque<StepPlan>,
+            ) -> Result<Driver, OmError>;
+        }
+
+      The suffix is then Driver::run_until_idle. No second copy of the step.
+
+  C4  The module, crates/om-drive/src/fork.rs.
+
+        /// Which decision, and which option instead.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct ForkPoint { pub receipt: u64, pub option: u8 }
+
+        /// One forkable decision of a parent, as its receipt states it.
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub struct ForkSite {
+            pub receipt: u64,
+            pub point: DecisionPoint,
+            pub options: Vec<PlanOption>,   // actions with their logged costs
+            pub taken: u8,
+            pub proposed: Option<u8>,
+        }
+
+        /// Work of a whole run, in counts. No time.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct Counts {
+            pub steps: u64,
+            pub prefill_tokens: u64,
+            pub decode_tokens: u64,
+            pub prefix_hit_tokens: u64,
+            pub preemptions: u64,
+            pub evicted_pages: u64,
+            /// Sum over requests of the plans applied when the request finished.
+            pub end_sum: u64,
+            /// The plans applied when the last request finished.
+            pub end_last: u64,
+        }
+
+        /// Fork minus parent, field by field.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Delta {
+            pub steps: i64, pub prefill_tokens: i64, pub decode_tokens: i64,
+            pub prefix_hit_tokens: i64, pub preemptions: i64, pub evicted_pages: i64,
+            pub end_sum: i64, pub end_last: i64,
+        }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum ReplyDiff { Missing, Extra, Tokens { at: u32 }, Reason }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Replies {
+            Equal { requests: u32 },
+            Differ { request: u64, what: ReplyDiff },
+        }
+
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub struct Regret {
+            pub parent: Digest32,           // the parent's manifest digest
+            pub point: ForkPoint,
+            pub decision: DecisionPoint,
+            pub taken: PlanOption,          // what the parent ran, with its logged cost
+            pub forced: PlanOption,         // what the fork ran, with its logged cost
+            pub proposed: Option<u8>,
+            pub prefix_steps: u64,          // plans applied before the decision fired
+            pub parent_counts: Counts,
+            pub fork_counts: Counts,
+            pub replies: Replies,
+            pub fork_decisions: Digest32,   // head of the fork's decision log
+        }
+
+        impl Regret {
+            /// The regret, only when every reply is the parent's.
+            pub fn delta(&self) -> Option<Delta>;
+        }
+
+        pub struct Forked {
+            pub regret: Regret,
+            pub decisions: DecisionLog,
+            pub completions: Vec<Completion>,
+        }
+
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub enum ForkRefusal {
+            ParentOff,                                  // no Decide receipt exists
+            PlannedAhead { input: usize },              // a RequestStepAhead: depth 2
+            Unsupported { what: &'static str },         // draft lane, spill, width policy
+            NotADecision { receipt: u64 },
+            Point { receipt: u64, point: DecisionPoint },   // speculation
+            Option { receipt: u64, option: u8, count: u8 },
+            SameOption { receipt: u64, option: u8 },
+            NotLossless { receipt: u64, cause: String },    // acting_gate's own text
+            OpenSuffix { input: usize },                // an outside input after the fork
+            NoPlan { receipt: u64 },                    // work left and nothing planned
+        }
+        impl std::fmt::Display for ForkRefusal { /* site "drive.fork", fields named */ }
+        impl From<ForkRefusal> for OmError { /* OmError::Refused */ }
+
+        /// A recorded run, verified once, that forks can be taken from.
+        pub struct Parent { /* private */ }
+
+        impl Parent {
+            /// verify_run of `dir`, then what the forks compare with: the run's counts
+            /// and its completions, taken from that same verifying replay.
+            pub fn open(
+                dir: &Path,
+                expected_manifest_digest: Digest32,
+                spec: &EngineSpec,
+                attached: Option<&[ActivationEntry]>,
+            ) -> Result<Parent, OmError>;
+            pub fn verified(&self) -> &Verified;
+            pub fn counts(&self) -> Counts;
+            /// Every Decide receipt at Admission, StepBudget or PageResidency.
+            pub fn sites(&self) -> Vec<ForkSite>;
+            /// The fork. Refusals are ForkRefusal texts in OmError::Refused.
+            pub fn fork(&self, point: ForkPoint) -> Result<Forked, OmError>;
+        }
+
+        /// Request by request: same tokens, same finish reason, none missing, none extra.
+        pub fn compare_replies(parent: &[Completion], fork: &[Completion]) -> Replies;
+
+        /// For each finished request, the plans applied when it finished.
+        pub fn ends(decisions: &DecisionLog) -> BTreeMap<u64, u64>;
+
+      Rules.
+      a. Counts are read from SchedulerCore::stats() and from `ends`, for the parent and
+         for the fork alike, by the same code. Nothing is estimated and nothing is timed.
+      b. The parent must be a closed run that verify_run accepts, in Shadow, on
+         Executor::Reference, with no RequestStepAhead, no draft lane, no spill_snapshots
+         and not the width policy. Each failing condition is its own refusal.
+      c. A fork whose parent log holds Submit, SubmitTyped, Cancel, Tick or Adopt after the
+         input in which the decision fires is refused OpenSuffix naming that input. The
+         refusal is found before the suffix runs.
+      d. A fork's engine is built as verify_run builds it. Every prefix input must
+         reproduce and every prefix plan's result must be the logged one, by C2's loop.
+      e. Two calls of fork with one point return equal Regret values (G-DET). The record
+         holds no measured value; the fork's input and regulator logs do and are not in it.
+      f. Replies::Differ is a result, not an error: the Regret is returned and its delta
+         is None. Nothing is retried.
+      g. Every new file opens with a provenance header: "Provenance: written in this
+         repository (<date>, packet FORK-1, ONE_MIND.md section 8.4; R22 card
+         evidence/review/fork-r22.txt). No source file is carried." (G-PROV)
+      h. Boundary (3.2, G-BND-1): typed structs only; no serde_json, no JSON, no string id;
+         no file or wire format in this packet. Crate graph (3.3): no new dependency and
+         no new edge. om-drive has one dependent (om-server), so it has no entry in
+         scripts/checks/crate_limits.toml and none is added; no base crate is touched.
+      i. Unbuilt fork kinds are refusals by name, not holes: a hole needs a variant in
+         om_ir::HoleId, and om-ir is not edited here (3.3 rule 1). The card asks the owner
+         (8.4) whether holes are wanted instead.
+
+  C5  Wiring (G-WIRE). The module has no caller outside tests in this packet. Its 8.7 row:
+        | om-drive::fork | module | Library only: the count regret of one forced scheduler
+          decision of a recorded Shadow run on the reference executor (closed suffix,
+          depth 1), with the reply check; tests only | A caller on a live path:
+          `om-server fork-run`, the record's encoding and the ledger file (FORK-2) |
+
+  C6  Tests, crates/om-drive/tests/fork.rs and the unit tests of policy.rs and fork.rs.
+      Parents are made by the fixtures of tests/common at depth 1 (drive_config_serial),
+      all requests submitted before the first step.
+      T1  a_take_fork_runs_the_forced_chunk_once_and_the_default_after: one long prompt on
+          the dense fixture in a roomy pool; fork the first take decision to
+          StepBudget { tokens: 1 }; in the
+          fork's decision log that sequence has exactly one plan entry of query length 1,
+          and its later prefill entries are the parent's chunk size or the remainder.
+      T2  every_fork_of_a_small_run_gives_the_parents_replies: every site and every other
+          option of a six-request run in a pool small enough to evict and preempt, dense
+          and recurrent: Replies::Equal, delta is Some, fork_counts.steps >= prefix_steps.
+      T3  the_same_fork_twice_is_the_same_record.
+      T4  refusals, one test each, each asserting the fields named in the text: the option
+          taken; an option past the end; a receipt that is no decision; an Off parent; a
+          parent planned ahead; an open suffix (a parent with a submit after its first
+          step, forked at a decision before that submit), naming the input.
+      T5  a_changed_parent_byte_is_refused_as_verify_run_refuses_it: one flipped byte in
+          inputs.log; Parent::open's error text is verify_run's.
+      T6  (unit, policy.rs) a_forced_option_outside_the_lossless_set_is_refused_and_does_
+          not_fire: Shadow mode, Backend::Mlx, an armed fork; the text names the point,
+          the option, the field and the open fact, and `fired` stays None.
+      T7  (unit, fork.rs) compare_replies: equal lengths with one token changed gives
+          Tokens { at }; equal tokens with another finish reason gives Reason; a request
+          only in the parent gives Missing; only in the fork, Extra.
+      T8  (unit, fork.rs) Delta is fork minus parent on hand-written Counts.
+      T9  No new test: the existing suites are the proof that C1 and C2 change nothing
+          for a run with no fork armed (tests/verify.rs, greg5.rs, acting.rs, journal.rs,
+          async_depth2.rs, records.rs, and the recorded run under tests/fixtures, which
+          is read and not rewritten). None of them is edited.
+
+      The three planted faults the orchestrator plants and these tests must catch:
+      PF-A  The arm is never cleared: every later decision at the same point is also
+            answered with the forced index. Caught by T1 (more than one entry of length 1).
+      PF-B  Replies are compared by length, or the finish reason is dropped. Caught by T7.
+      PF-C  The lossless gate is applied in the parent's mode, so a Shadow parent's forced
+            option is never gated. Caught by T6.
+      Two more worth planting: the difference taken parent minus fork (T8); the prefix
+      replayed without comparing engine results with the log (T5 with a flipped token).
+
+Accept      cargo +1.100.1 test -p om-drive
+            and these stay green:
+              cargo fmt --all -- --check
+              cargo clippy --workspace --all-targets -- -D warnings
+              cargo run --quiet --package om-freeze -- check wiring
+              cargo run --quiet --package om-freeze -- check prov syn
+              cargo run --quiet --package om-freeze -- check boundary
+              cargo run --quiet --package om-freeze -- check holes
+              python3 -I -B scripts/checks/check_crate_limits.py
+            Gates: G-REG-5 (tests/greg5.rs, tests/acting.rs), G-DET, G-WIRE, G-PROV, G-SYN,
+            G-BND-1; the replay suites tests/verify.rs, tests/journal.rs,
+            tests/async_depth2.rs and tests/restore_points.rs, since C2 touches their loop.
+
+Size        About 560 changed lines: policy.rs 70, pipeline.rs 15, run.rs 70, driver.rs 35,
+            lib.rs 6, fork.rs 190, tests/fork.rs 175. That is above the 400 of section 8.2,
+            said here and not hidden. If it passes 600, split along C1 to C3 (FORK-1a: the
+            seam, the replay in three steps, Driver::resume, T6 and T9) and C4 to C6
+            (FORK-1b: fork.rs and tests/fork.rs); FORK-1a alone changes no behaviour.
+
+Depends     None. It reads main at or after c826747. It does not wait for PR-FORK-1, which
+            cannot be frozen before this packet's types exist; it must be on main before
+            that block's runner is run.
+
+Not allowed Stubs, canned returns, a scripted or teacher-forced engine in place of the
+            reference executor, a second copy of the replay loop or of the step loop, a new
+            dependency or crate edge, an edit to om-ir, om-sched, om-core, om-regulator or
+            om-server, serde_json or any JSON, Python under crates/, a new HoleId, a file or
+            wire format, a clock reading or any measured value inside Regret, a fork of an
+            option outside its lossless set, a fork of an open suffix by a guessed
+            alignment, anything named synthetic, mock, stub or scaffold (G-SYN), a change to
+            any refusal text of verify_run, an edit to ONE_MIND.md beyond its own rows, and
+            any number from these tests described as a speed, a saving or a model result.
+
+Workflow    As section 8.2: built on a branch, Accept run, pushed, reviewed by another
+            agent (R15), gates run and merged by the coordinator, the 8.4 row closed in the
+            same change. The R22 card is filed as evidence/review/fork-r22.txt with it.
+
+Notes for the builder (not part of the contract).
+  n1  The receipt index a decision will consume is RegSide's replay position at the moment
+      `choose` is entered (policy.rs:734 replay_position); in Shadow and Acting every asked
+      decision writes one receipt, so the position names it.
+  n2  After the arm fires the regulator is Live and its costs are fresh measurements. In a
+      Shadow parent they change no plan. That is why an Acting parent is not in this
+      packet: its continuation would read them.
+  n3  The parent's completions are the ones the verifying replay collects; none is taken
+      from a log, because no log holds reply tokens by request across preemptions (the
+      core log opens a new request per admission attempt, record.rs:21-30).
+  n4  Hold at admission is offered only while a sequence is running (policy.rs:47), so a
+      forced hold leaves a plan; NoPlan is kept as a refusal for the case that does not.
