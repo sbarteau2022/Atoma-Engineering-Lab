@@ -41,7 +41,7 @@ VIEW = ROOT / "bindings/ares/view.ts"
 NAME = re.compile(r"[a-z0-9-]+\.(html|css|ts)")
 # What wire.ts alone may hold.
 WIRE = {
-    "the network": r"\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\b|\bnew\s+EventSource\b|\bsendBeacon\b",
+    "the network": r"\bfetch\b|\bXMLHttpRequest\b|\bWebSocket\b|\bnew\s+EventSource\b|\bsendBeacon\b",
     "reading JSON": r"\bJSON\s*\.\s*parse\b|\.json\s*\(",
     "a type assertion": r"\bas\s+(?!const\b)[A-Za-z{(\[]",
 }
@@ -54,7 +54,10 @@ NEVER = {
     "code made of a string": r"\beval\b|\bFunction\s*\(|\bimport\s*\(",
     "storage": r"\b(local|session)Storage\b|\bindexedDB\b|\bcookie\b|\bcaches\b|\bserviceWorker\b",
     "another window": r"\bwindow\s*\.\s*open\b|\bpostMessage\b|\btarget\s*=",
-    "an address elsewhere": r"https?:|wss?:|[\"'(]//",
+    "an address elsewhere": r"https?:|wss?:|[\"'(`]//",
+    # The page policy stops a request to another address, not a visit there.
+    "leaving the page": r"\blocation\b[\"'\]]*\s*(\.\s*(?!hash\b)\w+\s*)?=(?!=)|\blocation\s*\.\s*(assign|replace)\b"
+                        r"|\[\s*[\"'`]location",
     "a handler in markup": r"<[^>]*\son[a-z]+\s*=",
     "a form": r"<form\b|[\"']form[\"']",
 }

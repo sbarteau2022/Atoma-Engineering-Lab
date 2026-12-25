@@ -86,7 +86,8 @@ export function frames(text: string): { events: RunEvent[]; rest: string } {
   const parts = text.split("\n\n");
   const rest = parts.pop() ?? "";
   const events = parts.map((part) => {
-    const line = /^id: (\d+)\ndata: (.+)$/.exec(part);
+    // Not `.`: it stops at U+2028 and U+2029, which JSON may hold as they are.
+    const line = /^id: (\d+)\ndata: ([^\n]+)$/.exec(part);
     const event = line?.[2] === undefined ? null : JSON.parse(line[2]) as RunEvent;
     if (event === null || event.seq !== line?.[1]) {
       throw new Error("The stream sent something that is no event of a run.");
@@ -110,10 +111,12 @@ export async function follow(
   let wait = 500;
   while (!until.aborted) {
     let why = "The edge ended the stream before the run closed.";
+    const attempt = new AbortController();
+    until.addEventListener("abort", () => attempt.abort(), { signal: attempt.signal });
     try {
       const headers: Record<string, string> = next === 0n ? {}
         : { "last-event-id": String(next - 1n) };
-      const got = await send("GET", `/v1/runs/${id}/events`, { headers, signal: until });
+      const got = await send("GET", `/v1/runs/${id}/events`, { headers, signal: attempt.signal });
       const from = got.body?.pipeThrough(new TextDecoderStream("utf-8", { fatal: true })).getReader();
       let held = "";
       for (;;) {
@@ -145,6 +148,9 @@ export async function follow(
         throw e;
       }
       why = e instanceof Error ? e.message : String(e);
+    } finally {
+      // However it ended: a stream left open counts against this person's.
+      attempt.abort();
     }
     lost(why);
     await pause(wait, until);

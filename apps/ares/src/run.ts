@@ -94,7 +94,9 @@ export function showRun(at: HTMLElement, id: RunId, until: AbortSignal): void {
         timeline.clear();
       }
     }
-    void read();
+    if (!until.aborted) {
+      void read();
+    }
   }
 
   // The status is read after the last of a burst of events, not for each.
@@ -148,7 +150,6 @@ class Seat {
   private readonly sent = el("div", "sent");
   private readonly done = el("ul", "done");
   private readonly write = el("div", "write");
-  private agents = "";
 
   constructor(private readonly id: RunId, private readonly at: HTMLElement,
     private readonly changed: () => void) {
@@ -169,11 +170,7 @@ class Seat {
     }
     keep(this.asks, s.proposals, (p) => p.entry, (p) => this.question(p));
     keep(this.sent, s.nudges, (n) => n.entry, (n) => this.nudge(n));
-    const names = s.agents.map((a) => a.name);
-    if (names.join("\n") !== this.agents) {
-      this.agents = names.join("\n");
-      this.write.replaceChildren(...names.map((n) => this.agent(n)));
-    }
+    keep(this.write, s.agents, (a) => a.name, (a) => this.agent(a.name));
   }
 
   /** Sends one act once and says what came of it. */

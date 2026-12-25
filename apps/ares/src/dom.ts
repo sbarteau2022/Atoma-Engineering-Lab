@@ -34,7 +34,7 @@ export function link(name: string, text: string, hash: string): HTMLAnchorElemen
 
 /** What a character looks like that shows nothing, or changes how others are
  * shown: its number. Line breaks and tabs stay. */
-const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}]/gu;
+const HIDDEN = /[\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
 
 export function plain(text: string): string {
   return text.replace(HIDDEN, (c) =>

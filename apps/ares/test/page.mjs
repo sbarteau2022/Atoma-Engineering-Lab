@@ -177,12 +177,16 @@ async function work() {
   await press("button", "Sign in");
   await until("a refused token", "document.body.innerText.includes('The edge does not know this token.')");
   await js("document.querySelector('input').value = ''");
+  await type("Your token", "\u201ccurly\u201d");
+  await press("button", "Sign in");
+  await until("a token with curly quotes", "document.body.innerText.includes('This is no token')");
+  await js("document.querySelector('input').value = ''");
   await signIn(operator);
 
   // A run is started, followed and steered.
   const id = await startRun("pair", "raise it to ten, no more");
   console.log(`run ${id}`);
-  await type("Nudge packet-a", "check the empty input first");
+  await type("Nudge packet-a", "check the empty input\u2028first,\u2029then\ufe0f the rest");
   await press("button", "Send the nudge");
   await until("the nudge's receipt",
     "document.querySelector('.done')?.innerText.includes('You nudged packet-a. Taken in: ')");
@@ -221,6 +225,11 @@ async function work() {
   const legs = await until("the replay", "document.querySelector('.legs ul')?.innerText", 60_000);
   check("the replay finds no fault", !legs.includes("fail"), legs);
 
+  // JSON may hold these two as they are, and `.` of a pattern stops at them.
+  check("words with every kind of line end are an event like any other",
+    (await js("document.querySelector('.event.seat_act .words').textContent"))
+      === "check the empty input⟨U+2028⟩first,⟨U+2029⟩then⟨U+FE0F⟩ the rest");
+
   // What each act gave is found, and leads to the log's head.
   const receipts = await js("[...document.querySelectorAll('.done .receipt')].map((a) => a.hash)");
   check("each act has its receipt", new Set(receipts).size === 3, receipts.join(" "));
@@ -233,6 +242,41 @@ async function work() {
   check("each receipt leads to the head the run closed on",
     (await text()).includes("of the coordinator's record"));
   await shot("receipt");
+
+  // What comes late for a receipt no longer shown is dropped.
+  await js(`(() => { const ask = window.fetch; window.late = 0;
+    window.fetch = async (...a) => { const got = await ask(...a);
+      if (String(a[0]).includes("/receipts/")) {
+        await new Promise((d) => setTimeout(d, 800)); setTimeout(() => { window.late += 1; }, 100); }
+      return got; }; window.fetchAsItWas = ask; })()`);
+  await press("nav a", "Runs");
+  await until("the list", "!document.querySelector('main .path') && document.querySelector('.runs')");
+  await js(`location.hash = ${JSON.stringify(receipts[1])}`);
+  await until("the first receipt asked for", `document.querySelector('main .whole')?.textContent
+    === ${JSON.stringify(receipts[1].slice(10))}`);
+  await js(`location.hash = ${JSON.stringify(receipts[2])}`);
+  await until("both answers", "window.late === 2");
+  check("a receipt shows its own entry alone",
+    await js("document.querySelectorAll('main .path').length") === 1);
+  await js(`location.hash = ${JSON.stringify(receipts[1])}`);
+  await until("it asked for", `document.querySelector('main .whole')?.textContent
+    === ${JSON.stringify(receipts[1].slice(10))}`);
+  await press("button", "Sign out");
+  await until("the late answer", "window.late === 3");
+  check("nothing is shown after signing out", !await js("document.querySelector('main .path')"));
+
+  // A stream that broke is let go before the next is asked for.
+  check("no broken stream stays open", await js(`(async () => {
+    const { follow } = await import("/app/wire.js"); const signals = []; const open = [];
+    window.fetch = async (_, how) => {
+      open.push(signals.filter((s) => !s.aborted).length); signals.push(how.signal);
+      return new Response(new ReadableStream({ start(c) {
+        c.enqueue(new TextEncoder().encode("this is no event\\n\\n")); } })); };
+    const end = new AbortController();
+    const over = follow("0".repeat(64), end.signal, () => {}, () => { if (signals.length > 1) end.abort(); });
+    await over; window.fetch = window.fetchAsItWas;
+    return signals.length === 2 && open.every((n) => n === 0); })()`));
+  await signIn(operator);
 
   // A run without a coordinator cannot be followed, and the page says so.
   const small = await startRun("small", "say hello");
@@ -317,5 +361,5 @@ try {
 }
 chrome.kill();
 await gone;
-rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 process.exit(failed);

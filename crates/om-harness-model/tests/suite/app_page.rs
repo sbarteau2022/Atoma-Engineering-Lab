@@ -116,7 +116,8 @@ fn a_person_works_a_run_in_the_page() {
         .collect();
     for words in [
         "raise it to ten, no more",
-        "check the empty input first",
+        // The model is shown the two line ends by their numbers.
+        "check the empty input\\\\u{2028}first,\\\\u{2029}then\u{fe0f} the rest",
         "keep the old name, and say so",
     ] {
         assert!(requests.contains(words), "{words}");

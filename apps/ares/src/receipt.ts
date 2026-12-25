@@ -17,10 +17,16 @@ export function receiptLink(of: Digest): HTMLElement {
   return a;
 }
 
-export async function showReceipt(at: HTMLElement, of: Digest): Promise<void> {
+/** `until` says that something else is shown: what comes later is dropped. */
+export async function showReceipt(
+  at: HTMLElement, of: Digest, until: AbortSignal,
+): Promise<void> {
   at.append(el("h1", "", "Receipt"), el("p", "whole", el("code", "", of)));
   try {
     const r = await wire.receipt(of);
+    if (until.aborted) {
+      return;
+    }
     const steps = r.path.length === 1 ? "1 entry" : `${r.path.length} entries`;
     at.append(
       el("p", "", `Entry ${r.place} of ${log(r.log)}. The edge read that log again and it holds `
@@ -33,6 +39,8 @@ export async function showReceipt(at: HTMLElement, of: Digest): Promise<void> {
       el("p", "note", "This shows a changed or missing entry only against a head you kept "
         + "somewhere else."));
   } catch (e) {
-    at.append(el("p", "fault", fault(e)));
+    if (!until.aborted) {
+      at.append(el("p", "fault", fault(e)));
+    }
   }
 }

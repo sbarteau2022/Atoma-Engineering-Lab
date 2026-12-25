@@ -38,8 +38,14 @@ function signIn(why: string): void {
   const said = el("p", "fault", why);
   said.setAttribute("role", "alert");
   const enter = async (): Promise<void> => {
+    const given = token.value.trim();
+    if (!/^[!-~]+$/.test(given)) {
+      said.textContent = "This is no token: a token is letters, digits and plain signs, with no "
+        + "space and no curly quote in it.";
+      return;
+    }
     go.disabled = true;
-    wire.useToken(token.value.trim());
+    wire.useToken(given);
     try {
       await wire.runs(null);
       about = await wire.edge();
@@ -59,7 +65,8 @@ function signIn(why: string): void {
   });
   main.append(el("section", "signin", el("h1", "", "Sign in to this machine's runs"),
     field("Your token", token), go, said,
-    el("p", "note", "The token stays in this tab. Closing or reloading the tab forgets it.")));
+    el("p", "note", "This page keeps the token in this tab alone, and closing or reloading "
+      + "the tab forgets it. If your browser offers to save it, say no.")));
   token.focus();
 }
 
@@ -79,9 +86,9 @@ function show(): void {
   } else if (kind === "run") {
     showRun(main, of, until);
   } else if (kind === "receipt") {
-    void showReceipt(main, of);
+    void showReceipt(main, of, until);
   } else if (kind === "facts") {
-    void showFacts();
+    void showFacts(until);
   } else {
     showList(about, until);
   }
@@ -197,14 +204,19 @@ function starter(edge: EdgeInfo): HTMLElement {
     field("Task", task), size, go, said);
 }
 
-async function showFacts(): Promise<void> {
+async function showFacts(until: AbortSignal): Promise<void> {
   main.append(el("h1", "", "Measured facts"));
   try {
     const f = await wire.facts();
+    if (until.aborted) {
+      return;
+    }
     main.append(el("p", "note", `Generated from ${plain(f.generated_from)}, digest `,
       digest(f.digest)), el("pre", "sheet", plain(f.body)));
   } catch (e) {
-    main.append(el("p", "fault", fault(e)));
+    if (!until.aborted) {
+      main.append(el("p", "fault", fault(e)));
+    }
   }
 }
 
