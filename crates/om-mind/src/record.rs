@@ -29,7 +29,8 @@ pub enum Table {
 
 impl Table {
     /// Every table, in the order a sync and a load walk them. Withdrawals come
-    /// last so a withdrawal arriving in the same sync removes what it names.
+    /// last; what they name is removed after the whole merge, not by this
+    /// order.
     pub const ALL: [Table; 4] = [
         Table::Atom,
         Table::Link,
@@ -47,6 +48,7 @@ impl Table {
         }
     }
 
+    /// The table's number in a bucket summary's bytes and in its row.
     pub fn code(self) -> u8 {
         match self {
             Table::Atom => 0,
@@ -150,7 +152,7 @@ impl HyperPoint {
 pub struct Address {
     pub point: HyperPoint,
     pub phase: [u32; 2],
-    /// Bumped each time the atom is re-placed.
+    /// For whoever re-places the atom to bump; nothing in this crate does.
     pub version: u32,
 }
 
@@ -171,6 +173,7 @@ pub struct Atom {
     pub class: AtomClass,
     /// SHA-256 of the payload bytes.
     pub payload: Digest32,
+    /// Length of the payload, in bytes.
     pub payload_len: u64,
     /// The run that minted it (the digest that names the run).
     pub run: Digest32,
@@ -210,7 +213,8 @@ impl Atom {
         sha256(&w.finish())
     }
 
-    /// Checks the rules every stored atom keeps.
+    /// Checks the rules every stored atom keeps: a receipt, and a point on
+    /// the hyperboloid.
     pub fn check(&self) -> Result<(), OmError> {
         need_receipt("atom", &self.receipt)?;
         self.address.point.check()
@@ -232,6 +236,7 @@ impl Atom {
         w.finish()
     }
 
+    /// Reads [`Atom::encode`]'s bytes and runs [`Atom::check`] on the result.
     pub fn decode(bytes: &[u8]) -> Result<Self, OmError> {
         let mut r = Reader::open("atom", bytes, ATOM_MAGIC, V1)?;
         let class = AtomClass::from_code(r.u8()?)?;
@@ -321,14 +326,16 @@ impl BetaCounts {
 /// A typed edge between two atoms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Link {
+    /// Atom id the edge leaves.
     pub from: Digest32,
+    /// Atom id the edge reaches.
     pub to: Digest32,
     pub kind: LinkKind,
     /// The run and receipt that made (or last changed) the link.
     pub run: Digest32,
     pub receipt: Digest32,
     pub belief: BetaCounts,
-    /// Bumped on every change. Two copies with the same id merge to the higher
+    /// The writer bumps it on every change (nothing checks that it did). Two copies with the same id merge to the higher
     /// version; equal versions with different bytes are a conflict.
     pub version: u64,
 }
@@ -343,6 +350,7 @@ impl Link {
         sha256(&w.finish())
     }
 
+    /// A receipt, two different ends and positive Beta counts.
     pub fn check(&self) -> Result<(), OmError> {
         need_receipt("link", &self.receipt)?;
         if self.from == self.to {
@@ -405,14 +413,17 @@ impl Link {
 pub struct Trajectory {
     pub run: Digest32,
     pub receipt: Digest32,
+    /// Atom ids in the order the run took them.
     pub atoms: Vec<Digest32>,
 }
 
 impl Trajectory {
+    /// SHA-256 over the whole encoding.
     pub fn id(&self) -> Digest32 {
         sha256(&self.encode())
     }
 
+    /// A receipt and 1 to [`MAX_TRAJECTORY`] atoms.
     pub fn check(&self) -> Result<(), OmError> {
         need_receipt("trajectory", &self.receipt)?;
         if self.atoms.is_empty() || self.atoms.len() > MAX_TRAJECTORY {

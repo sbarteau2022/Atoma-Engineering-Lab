@@ -10,9 +10,10 @@
 //!
 //! Deltas join by a call's `index`, or by its `id` when an endpoint leaves
 //! the index out or uses it twice. A stream that ends without a finish
-//! reason, says an error, or makes a reply nobody can use (nothing in it, a
-//! call with no name) is a failure of the endpoint, to be asked again: never
-//! a reply.
+//! reason, says an error, reports no usage, or makes a reply nobody can use
+//! (nothing in it, a call with no name; a reply cut at its length limit is
+//! let through) is a failure, never a reply. It is asked again, except where
+//! the error says the request itself was at fault.
 
 use om_harness::ir::harness_loop::{ModelFailureKind, MAX_CALL_ARGUMENT_BYTES, MAX_REPLY_CALLS};
 use om_harness::ModelError;

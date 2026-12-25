@@ -605,6 +605,9 @@ pub struct RhoPersistence {
 }
 
 impl RhoPersistence {
+    /// Takes one window and answers it, except that an estimate is answered
+    /// [`NotEstimable::Unpersisted`] until [`CALIBRATION_PERSISTENCE`] of them
+    /// have come in a row.
     pub fn observe(&mut self, window: RhoEstimate) -> RhoEstimate {
         match window {
             RhoEstimate::Estimated(value) => {

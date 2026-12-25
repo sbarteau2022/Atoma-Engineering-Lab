@@ -41,7 +41,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub const NAMESPACE: &str = "om";
 pub const DATABASE: &str = "mind";
 
-/// Rows written per transaction when a change is large.
+/// Most record ids one read of stored bodies asks for.
 const CHUNK: usize = 512;
 
 fn sv<T: SurrealValue>(t: T) -> Value {
@@ -136,7 +136,7 @@ fn row_fields(r: &Record) -> (String, Option<(String, String)>) {
 impl Store {
     /// Connects to `url` and checks (or writes, on an empty store) the schema
     /// version. `surrealkv://DIR` is an embedded copy; `ws://HOST:PORT` a
-    /// server (feature `surreal-ws`); `mem://` an in-memory store (tests).
+    /// server (feature `surreal-ws`). No in-memory engine is built in.
     pub fn open(url: &str) -> Result<Store, OmError> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -337,9 +337,9 @@ impl Store {
     }
 
     /// Writes `puts` (insert or replace) and deletes `deletes`, with the
-    /// summaries of every bucket they touch, in transactions of at most
-    /// [`CHUNK`] rows. Each record is checked first; nothing is written when
-    /// one fails.
+    /// summaries of every bucket they touch, all in one transaction. Each
+    /// record is checked first; nothing is written when one fails, or when two
+    /// different records in `puts` share an id.
     pub fn apply(&self, puts: &[Record], deletes: &[(Table, Digest32)]) -> Result<(), OmError> {
         for r in puts {
             r.check()?;
@@ -493,8 +493,9 @@ impl Store {
         Ok(out)
     }
 
-    /// Replaces one bucket with exactly `bodies` (already checked by the
-    /// caller) and sets its summary to theirs, in one transaction.
+    /// Replaces one bucket with exactly `records` and sets its summary to
+    /// theirs, in one transaction. A record of another table or bucket is
+    /// refused; [`Record::check`] is not run, so the caller has checked them.
     pub fn replace_bucket(
         &self,
         table: Table,
