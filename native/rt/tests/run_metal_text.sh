@@ -27,7 +27,7 @@ SYMBOL=_ZN3mlx4core4fast12metal_kernelERKNSt7__cxx1112basic_stringIcSt11char_tra
 FLAGS=(-std=c++20 -O1 -Wall -Wextra -Werror -pthread -DRT_TESTING -DRT_HAVE_MLX_EXECUTOR -DRT_MLX_DEVICE_CPU -DRT_METAL_TEXT
     -Inative/rt -Inative/rt/tests -isystem "$OM_MLX_ROOT/include")
 LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$OM_MLX_ROOT/lib" -Wl,--wrap="$SYMBOL")
-STEP="rt_engine.cpp rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_embed_pool.cpp rt_plan_validator.cpp rt_sha256.cpp"
+STEP="rt_engine.cpp rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp"
 
 for suite in test_qmv_rows test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn metal_text_paged test_mlx_step_program test_mlx_fx_step; do
     case "$suite" in metal_text_paged) srcs=rt_paged_sdpa.cpp ;; test_mlx_step_program | test_mlx_fx_step) srcs=$STEP ;; *) srcs="" ;; esac

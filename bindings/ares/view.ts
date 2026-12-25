@@ -36,8 +36,8 @@ task: string,
  * Turn the coordinator's seat queue on (a coordinated plan only).
  */
 seat: boolean, };
-export type EventSource = { "kind": "loop" } | { "kind": "tap", agent: string, } | { "kind": "coord" } | { "kind": "engine", request_id: string, } | { "kind": "seat" };
-export type EventBody = { "kind": "loop_entry", entry: string, prev: Digest, } | { "kind": "coord_entry", entry: string, } | { "kind": "engine_call", turn: number, attempt: number, ticket: string, frame: Digest, core: Digest | null, } | { "kind": "seat_act", act: SeatAct, principal: string, } | { "kind": "end", head: Digest, };
+export type EventSource = { "kind": "loop" } | { "kind": "tap", agent: string, } | { "kind": "coord" } | { "kind": "engine", request_id: string, } | { "kind": "seat" } | { "kind": "edge" };
+export type EventBody = { "kind": "loop_entry", entry: string, prev: Digest, } | { "kind": "coord_entry", entry: string, } | { "kind": "engine_call", turn: number, attempt: number, ticket: string, frame: Digest, core: Digest | null, } | { "kind": "seat_act", act: SeatAct, principal: Digest, } | { "kind": "cut", bytes: string, } | { "kind": "end", head: Digest, };
 export type RunEvent = { seq: string, source: EventSource, receipt: Digest, body: EventBody, };
 export type SeatAct = { "kind": "nudge", agent: string, text: string, } | { "kind": "order", agent: string, nudge: Digest, } | { "kind": "answer", agent: string, proposal: Digest, verdict: SeatVerdict, } | { "kind": "cancel", agent: string, };
 export type SeatVerdict = { "kind": "approve" } | { "kind": "amend", text: string, } | { "kind": "stop", text: string, };

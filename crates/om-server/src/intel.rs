@@ -23,11 +23,10 @@ use om_intel::kernels::{
 };
 use om_intel::registry::Ineligible;
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal, SpeculationOptions};
-use om_intel::verify_cost::{self, m1_verify_cost, CostRefusal, DraftArm};
 use om_intel::{
     cert_key, choice_values, network_rows, resolve, select_kernels, thread_plan, Evidence,
     KernelClass, KernelSetId, Operator, Purpose, RuleId, Style, SubstrateClass, Value,
-    ENGINE_COMPLETION, PREFILL_CHUNK, REGISTRY,
+    PREFILL_CHUNK, REGISTRY,
 };
 use om_ir::digest::hex;
 use om_ir::{HoleId, OmError};
@@ -115,7 +114,7 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
             set.id.name(),
             set.class.name(),
             set.backend.name(),
-            set.storage.name(),
+            set.storage,
         );
     }
     let networked = matches!(accelerator, AcceleratorAnswer::Device(a) if VARIANTS.iter().any(
@@ -137,7 +136,7 @@ pub fn report(substrate: &Substrate, accelerator: &AcceleratorAnswer) -> String 
         )
     };
 
-    let t = thread_plan(substrate, ENGINE_COMPLETION);
+    let t = thread_plan(substrate);
     let _ = writeln!(out, "\nthreads");
     let _ = writeln!(
         out,
@@ -419,12 +418,12 @@ fn model_report_on(
         .iter()
         .map(|c| c.name().to_string())
         .collect();
-    let rope: Vec<(f32, om_engine_ir::model::RopeOrigin)> = description
+    let rope: Vec<om_engine_ir::model::RopeOrigin> = description
         .layers
         .iter()
         .filter_map(|l| match l.mixer {
             Mixer::Attention(a) => match a.position {
-                Position::Rope { theta, origin, .. } => Some((theta, origin)),
+                Position::Rope { origin, .. } => Some(origin),
                 _ => None,
             },
             _ => None,
@@ -432,23 +431,12 @@ fn model_report_on(
         .collect();
     let count = |pick: fn(&om_engine_ir::model::RopeOrigin) -> Origin| {
         rope.iter()
-            .filter(|(_, o)| pick(o) == Origin::ReferenceDefault)
+            .filter(|o| pick(o) == Origin::ReferenceDefault)
             .count()
     };
-    let (scheme, theta, fraction) = (
-        count(|o| o.scheme),
-        count(|o| o.theta),
-        count(|o| o.fraction),
-    );
+    let (scheme, fraction) = (count(|o| o.scheme), count(|o| o.fraction));
     if scheme > 0 {
         taken.push(format!("rotary scheme on {scheme} attention layers"));
-    }
-    if theta > 0 {
-        let value = rope
-            .iter()
-            .find(|(_, o)| o.theta == Origin::ReferenceDefault)
-            .map_or(0.0, |(t, _)| *t);
-        taken.push(format!("rope_theta={value} on {theta} attention layers"));
     }
     if fraction > 0 {
         taken.push(format!(
@@ -471,7 +459,7 @@ fn model_report_on(
             out,
             "  {}  file_bytes={} tensors={} tensor_bytes={}",
             shard.name,
-            shard.file_bytes,
+            shard.seen.bytes,
             shard.header.tensors.len(),
             shard.header.data_bytes
         );
@@ -505,13 +493,11 @@ fn model_report_on(
             om_discover::WEIGHTS_DIGEST_SCHEME
         );
     }
-    write_verify_cost(&mut out, arch, digest.as_ref());
 
     let _ = writeln!(out, "\ntokenizer, as discovery read it from the checkpoint");
-    match om_discover::vocabulary(&request.dir).and_then(|v| {
-        let plan = om_intel::tokenizer_plan(&v)?;
-        Ok((v, plan))
-    }) {
+    let vocabulary = om_discover::vocabulary(&request.dir);
+    let read = vocabulary.as_ref().map_err(Clone::clone);
+    match read.and_then(|v| Ok((v, om_intel::tokenizer_plan(v)?))) {
         Ok((v, plan)) => {
             let _ = writeln!(out, "  class ({}): {}", RuleId::X1, plan.class);
             let _ = writeln!(
@@ -542,7 +528,8 @@ fn model_report_on(
     }
 
     let _ = writeln!(out, "\nweights descriptor, for the engine's loader");
-    match om_discover::discover_weights(&request.dir) {
+    let weights = checkpoint.weights();
+    match &weights {
         Err(_) if checkpoint.shards.is_empty() => {
             let _ = writeln!(out, "  none: there is no weight file to describe");
         }
@@ -579,6 +566,18 @@ fn model_report_on(
         );
         return Ok(out);
     };
+    // Serving holds the tensors the executor reads, which are all but the
+    // towers it is told to leave unread; verifying against the oracle loads
+    // none. A directory with no weight file states no size to hold.
+    let read = match purpose {
+        Purpose::Verify => None,
+        Purpose::Serve if checkpoint.shards.is_empty() => None,
+        Purpose::Serve => Some(
+            weights
+                .and_then(|w| checkpoint.towers(&w.prefix))
+                .map(|towers| checkpoint.read_bytes(&towers.prefixes)),
+        ),
+    };
     // The serving plan is the server's own (below); this statement is what
     // the oracle's plan reads and what both report as stated.
     let operator = Operator {
@@ -586,13 +585,9 @@ fn model_report_on(
         context_tokens,
         device_budget_bytes: request.device_budget_bytes,
         working_reserve_bytes: request.working_reserve_bytes,
-        // Serving holds the checkpoint; verifying against the oracle loads
-        // none. A directory with no weight file states no size to hold.
-        weights_bytes: match purpose {
-            Purpose::Serve if !checkpoint.shards.is_empty() => Some(checkpoint.tensor_bytes()),
-            Purpose::Serve | Purpose::Verify => None,
-        },
+        weights_bytes: read.as_ref().and_then(|r| r.as_ref().ok().copied()),
         max_running: request.max_running,
+        prefix_reuse: true,
         checkpoint_stride: request.checkpoint_stride,
         // The oracle keeps no state outside the pool.
         states_outside_pool: 0,
@@ -608,8 +603,9 @@ fn model_report_on(
         context_tokens,
         stated(operator.device_budget_bytes),
         stated(operator.working_reserve_bytes),
-        match (operator.weights_bytes, purpose) {
-            (Some(b), _) => format!("{b} (tensor bytes in the weight files)"),
+        match (&read, purpose) {
+            (Some(Ok(b)), _) => format!("{b} (tensor bytes the executor reads)"),
+            (Some(Err(e)), _) => format!("not known ({e})"),
             (None, Purpose::Verify) => "none (verifying loads no weights)".to_string(),
             (None, Purpose::Serve) => "not known (no weight file in the directory)".to_string(),
         },
@@ -637,8 +633,8 @@ fn model_report_on(
                     Some(d) => d,
                     None => checkpoint.weights_digest()?,
                 };
-                let (proof, _, mlx_facts) = mlx::checkpoint_facts(&request.dir, &digest)?;
-                Ok((proof, mlx_facts, checkpoint.tensor_bytes()))
+                let read = mlx::checkpoint_facts(&checkpoint, &digest, &vocabulary?)?;
+                Ok((read.proof, read.facts, read.weights_bytes))
             };
             write_served(&mut out, &machine, arch, &facts, attach, &cfg);
         }
@@ -733,7 +729,7 @@ pub(crate) fn write_served(
                     SubstrateClass::of(machine.substrate),
                     Style::of(facts),
                     &kernels,
-                    &thread_plan(machine.substrate, ENGINE_COMPLETION),
+                    &thread_plan(machine.substrate),
                 ),
                 &kernels.bindings,
             );
@@ -781,77 +777,6 @@ fn write_refusal(out: &mut String, e: &OmError, budget: Option<u64>, reserve: Op
     if let OmError::Hole { id, .. } = e {
         let _ = writeln!(out, "  {}", what_would_fill(*id, budget, reserve));
     }
-}
-
-/// The verify cost part of the model report: the PR-SPEC-S1 cells for this
-/// device architecture and these weights, or why none is answered. The
-/// architecture is compared first, so a machine the table is not about never
-/// asks for the digest, which reads every weight byte.
-fn write_verify_cost(
-    out: &mut String,
-    arch: &Result<Option<AcceleratorArch>, OmError>,
-    weights_digest: Option<&[u8; 32]>,
-) {
-    let _ = writeln!(
-        out,
-        "\nverify cost, as measured (PR-SPEC-S1, ledger R-042; no decision reads it)"
-    );
-    let arch_id = match arch {
-        Ok(Some(a)) => a.arch_id.as_ref().map(|id| id.as_str()),
-        Ok(None) | Err(_) => None,
-    };
-    if let Err(e) = verify_cost::check_arch(arch_id) {
-        let _ = writeln!(out, "  not answered: {e}");
-        return;
-    }
-    let Some(digest) = weights_digest.map(|d| hex(d)) else {
-        let _ = writeln!(
-            out,
-            "  not looked up: the table is by weights digest, which reads every weight byte; \
-             state --hash-weights"
-        );
-        return;
-    };
-    let centi = |v: u32| format!("{}.{:02}", v / 100, v % 100);
-    let mut cells = String::new();
-    for context in verify_cost::CONTEXTS {
-        for rows in verify_cost::ROWS {
-            for arm in [
-                DraftArm::Full,
-                DraftArm::FirstRejected,
-                DraftArm::MiddleRejected,
-            ] {
-                match m1_verify_cost(&digest, context, rows, arm) {
-                    Ok(c) => {
-                        let _ = writeln!(
-                            cells,
-                            "  P={context} M={rows} {arm}: pass {} next {} cost {} pays above {}",
-                            centi(c.pass_centi),
-                            centi(c.next_centi),
-                            centi(c.cost_centi),
-                            centi(c.pays_above_centi)
-                        );
-                    }
-                    Err(CostRefusal::ArmNotSat { .. }) => {}
-                    Err(e) => {
-                        let _ = writeln!(out, "  not answered: {e}");
-                        return;
-                    }
-                }
-            }
-        }
-    }
-    let _ = writeln!(
-        out,
-        "  arch={} commit_sat={}; values in single steps of the same context; `pays above` is \
-         accepted drafts",
-        verify_cost::SITTING_ARCH,
-        verify_cost::SITTING_COMMIT
-    );
-    for limit in verify_cost::STATED_LIMITS {
-        let _ = writeln!(out, "  limit: {limit}");
-    }
-    out.push_str(&cells);
 }
 
 /// The kernel network section of the model report (ONE_MIND.md §3.4.5,
@@ -982,14 +907,6 @@ fn bands_of(phase: Phase, context_tokens: u32) -> Vec<Band> {
     )
 }
 
-fn phase_name(phase: Phase) -> &'static str {
-    match phase {
-        Phase::PrefillChunk => "prefill",
-        Phase::Decode => "decode",
-        Phase::Verify => "verify",
-    }
-}
-
 /// The coverage section of the model report (K-R7): for each operation the
 /// model needs, with the weight format it reads, and for each phase, how
 /// many of the phase's bands at the stated context have a variant, which
@@ -1058,7 +975,7 @@ fn write_operation_coverage(
             let _ = write!(
                 out,
                 "      {}: {covered} of {} bands",
-                phase_name(*phase),
+                phase.name(),
                 bands.len()
             );
             if !names.is_empty() {
@@ -1297,7 +1214,7 @@ pub fn kernel_sets_json(
                 "name": set.id.name(),
                 "class": set.class.name(),
                 "backend": set.backend.name(),
-                "storage": set.storage.name(),
+                "storage": set.storage.to_string(),
                 "usable": usable,
                 "detail": detail,
             })
@@ -1456,23 +1373,8 @@ mod tests {
     /// report names the network set and the receipts its arch id has.
     #[test]
     fn the_report_names_the_network_set_and_its_receipts_under_the_arch_key() {
-        let machine = Substrate {
-            os: om_engine_ir::substrate::Os::Macos,
-            arch: om_engine_ir::substrate::Arch::Arm64,
-            logical_cores: 8,
-            perf_cores: Some(4),
-            memory_bytes: 8_589_934_592,
-            page_bytes: 16_384,
-            backends: om_engine_ir::substrate::Backends::of(&[Backend::Reference, Backend::Mlx]),
-            cpu_name: Some("Apple M1".into()),
-        };
-        let metal = AcceleratorAnswer::Device(Accelerator {
-            kind: om_engine_ir::substrate::AcceleratorKind::Metal,
-            unified_memory: true,
-            working_set_bytes: Some(5_726_633_984),
-            max_buffer_bytes: Some(4_294_967_296),
-            name: Some("Apple M1".into()),
-        });
+        let (machine, metal) = m1_mlx();
+        let metal = AcceleratorAnswer::Device(metal);
         let text = report(&machine, &metal);
         assert!(
             text.contains("  mlx-network  class=throughput backend=mlx: no fixed set"),
@@ -1578,14 +1480,6 @@ mod tests {
         assert!(without.contains(line), "{without}");
     }
 
-    /// The two R-034 weights digests the table holds, as bytes.
-    fn sat_digest() -> [u8; 32] {
-        om_discover::identity_bytes(
-            "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
-        )
-        .unwrap()
-    }
-
     fn metal_arch(id: &str) -> Result<Option<AcceleratorArch>, OmError> {
         Ok(Some(
             AcceleratorArch::from_masks(
@@ -1601,62 +1495,43 @@ mod tests {
         ))
     }
 
+    /// DIS-1 on the 8-bit checkpoint itself: the M1's report gives the row's
+    /// plan for its own configuration and refuses an edited one.
     #[test]
-    fn the_verify_cost_part_prints_every_sat_cell_for_the_sat_checkpoint_and_arch() {
-        let mut out = String::new();
-        write_verify_cost(&mut out, &metal_arch("applegpu_g13g"), Some(&sat_digest()));
-        println!("{out}");
-        for line in [
-            "  P=128 M=8 full: pass 14.16 next 1.36 cost 14.52 pays above 13.52",
-            "  P=1024 M=16 full: pass 27.72 next 1.36 cost 28.07 pays above 27.07",
-        ] {
-            assert!(out.lines().any(|l| l == line), "{line}\n{out}");
-        }
-        assert_eq!(out.lines().filter(|l| l.starts_with("  P=")).count(), 33);
-        for limit in om_intel::verify_cost::STATED_LIMITS {
-            assert!(out.contains(limit), "{limit}");
-        }
-        assert!(out.contains("R-042"), "{out}");
-    }
-
-    #[test]
-    fn the_verify_cost_part_hashes_nothing_unasked_and_refuses_by_name() {
-        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
-        let dir = ConfigOnly::new("verify-cost");
-        let report = |arch: &Result<Option<AcceleratorArch>, OmError>, asked: &ModelRequest| {
-            model_report_on(&machine, &AcceleratorAnswer::NoDevice, arch, asked).unwrap()
+    fn a_serving_report_plans_for_the_rows_configuration_only() {
+        let Some(from) = std::env::var_os("OM_MLX_MODEL_8BIT").map(PathBuf::from) else {
+            println!("not run: OM_MLX_MODEL_8BIT is unset");
+            return;
         };
-        // Another machine class: refused before any weight byte is wanted.
-        let text = report(&metal_arch("applegpu_g13s"), &dir.request());
-        assert!(
-            text.contains("not answered: intel.verify_cost: architecture applegpu_g13s"),
-            "{text}"
-        );
-        let text = report(&Ok(None), &dir.request());
-        assert!(
-            text.contains("not answered: intel.verify_cost: architecture not reported"),
-            "{text}"
-        );
-        // The sat machine class, and nothing hashed: the flag is named.
-        let text = report(&metal_arch("applegpu_g13g"), &dir.request());
-        assert!(
-            text.contains("not looked up: the table is by weights digest, which reads every weight byte; state --hash-weights"),
-            "{text}"
-        );
-        assert!(!text.contains("weights_digest="), "{text}");
-        // Hashed, and not one of the two checkpoints.
-        let header = r#"{"t":{"dtype":"U8","shape":[4],"data_offsets":[0,4]}}"#;
-        let mut file = (header.len() as u64).to_le_bytes().to_vec();
-        file.extend_from_slice(header.as_bytes());
-        file.extend_from_slice(&[1, 2, 3, 4]);
-        std::fs::write(dir.0.join("model.safetensors"), file).unwrap();
-        let asked = ModelRequest {
-            hash_weights: true,
+        let (machine, metal) = m1_mlx();
+        let dir = ConfigOnly::new("proven");
+        for name in [
+            "model.safetensors",
+            "tokenizer.json",
+            "tokenizer_config.json",
+        ] {
+            std::os::unix::fs::symlink(from.join(name), dir.0.join(name)).unwrap();
+        }
+        let own = std::fs::read_to_string(from.join("config.json")).unwrap();
+        let edited = own.replace("\"rms_norm_eps\": 1e-06", "\"rms_norm_eps\": 2e-06");
+        let serve = ModelRequest {
+            purpose: Some(Purpose::Serve),
+            context_tokens: Some(2048),
             ..dir.request()
         };
-        let text = report(&metal_arch("applegpu_g13g"), &asked);
-        assert!(text.contains("were not sat under PR-SPEC-S1"), "{text}");
-        assert!(!text.lines().any(|l| l.starts_with("  P=")), "{text}");
+        for (config, said) in [
+            (own, "  page_tokens=64 [PR-MLX-3 row R-030"),
+            (
+                edited,
+                "but not its configuration, or a weight file's name or size",
+            ),
+        ] {
+            std::fs::write(dir.0.join("config.json"), config).unwrap();
+            let device = AcceleratorAnswer::Device(metal.clone());
+            let arch = metal_arch("applegpu_g13g");
+            let text = model_report_on(&machine, &device, &arch, &serve).unwrap();
+            assert!(text.contains(said), "{text}");
+        }
     }
 
     #[test]
@@ -1729,6 +1604,53 @@ mod tests {
         let value = line.trim_start().trim_start_matches("weights_digest=");
         assert_eq!(value.split(' ').next().unwrap().len(), 64, "{line}");
         assert!(line.contains("om-weights-digest-v1"), "{line}");
+    }
+
+    /// AIN-9: the weights a serving plan holds leave out the tower the
+    /// configuration declares; with none declared nothing says a tensor
+    /// outside the text model may be left unread, and no figure is given.
+    #[test]
+    fn a_serving_report_counts_the_weights_the_executor_reads() {
+        let machine = om_engine_sys::describe().expect("the probe runs on Linux and macOS");
+        let dir = ConfigOnly::new("read-bytes");
+        // Tensors of the file format's layout; they are no model's weights.
+        let header = r#"{"language_model.model.embed_tokens.weight":{"dtype":"U32","shape":[2,8],"data_offsets":[0,64]},"language_model.model.embed_tokens.scales":{"dtype":"BF16","shape":[2,1],"data_offsets":[64,68]},"language_model.model.embed_tokens.biases":{"dtype":"BF16","shape":[2,1],"data_offsets":[68,72]},"language_model.model.layers.0.linear_attn.conv1d.weight":{"dtype":"BF16","shape":[2,4,1],"data_offsets":[72,88]},"language_model.model.layers.0.input_layernorm.weight":{"dtype":"BF16","shape":[4],"data_offsets":[88,96]},"vision_tower.patch_embed.weight":{"dtype":"BF16","shape":[16],"data_offsets":[96,128]}}"#;
+        let mut file = (header.len() as u64).to_le_bytes().to_vec();
+        file.extend_from_slice(header.as_bytes());
+        file.resize(file.len() + 128, 0);
+        std::fs::write(dir.0.join("model.safetensors"), file).unwrap();
+        let path = dir.0.join("config.json");
+        let mut config: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        config["quantization"] = serde_json::json!({"group_size": 64, "bits": 4, "mode": "affine"});
+        let serve = ModelRequest {
+            purpose: Some(Purpose::Serve),
+            context_tokens: Some(8192),
+            ..dir.request()
+        };
+        let report = |config: &serde_json::Value| {
+            std::fs::write(&path, config.to_string()).unwrap();
+            model_report(&machine, &AcceleratorAnswer::NoDevice, &serve).unwrap()
+        };
+        let undeclared = report(&config);
+        assert!(
+            undeclared.contains(" weights_bytes=not known (discover.towers: "),
+            "{undeclared}"
+        );
+        config["vision_config"] = serde_json::json!({});
+        let text = report(&config);
+        assert!(text.contains("  tensor_bytes=128 (all files)\n"), "{text}");
+        assert!(
+            text.contains(" weights_bytes=96 (tensor bytes the executor reads)"),
+            "{text}"
+        );
+        // What the attach and the served plan of `intel` are both given.
+        let checkpoint = om_discover::discover(&dir.0).unwrap();
+        let read = mlx::read_unproven(&checkpoint);
+        assert_eq!(read.weights_bytes, 96);
+        // The widths `--math fixed` is sized from come with them.
+        assert!(read.weights.gated_delta.is_some());
+        assert_eq!(read.facts.gated_delta, read.weights.gated_delta);
     }
 
     #[test]
@@ -2131,7 +2053,7 @@ mod tests {
         std::fs::remove_file(dir.0.join("config.json")).unwrap();
         let err = model_report(&machine, &AcceleratorAnswer::NoDevice, &dir.request()).unwrap_err();
         let text = err.to_string();
-        assert!(text.starts_with("discover.checkpoint: cannot read a file of the checkpoint"));
+        assert!(text.starts_with("discover.config.json: cannot be read (path="));
         assert!(text.contains("config.json"), "{text}");
     }
 }

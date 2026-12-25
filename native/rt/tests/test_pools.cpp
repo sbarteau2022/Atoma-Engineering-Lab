@@ -794,8 +794,8 @@ RT_TEST(content_check_off_computes_no_digest_and_on_digests_what_is_live) {
     store.write_floats(s[0], in, 4);
     (void)pool.data(a[0]);
     (void)store.data(s[0]);
-    pool.commit_open_digests();
-    store.commit_open_digests();
+    pool.commit_open_digests(a);
+    store.commit_open_digests(s);
     CHECK(pool.debug_digests_computed() == 0);
     CHECK(store.debug_digests_computed() == 0);
     pool.debug_corrupt_byte(a[0].index);

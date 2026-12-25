@@ -13,30 +13,28 @@
 //! SIGPIPE, and the pipeline says 141 where it used to say 0. That errs toward
 //! a visible failure, never toward a false pass.
 //!
-//! # The jail (finding F-C1, PR-COORD-1, 2026-12-23)
+//! # The jail (findings F-C1 and H-7; one jail for each system 2026-12-25)
 //!
-//! `om-loop` runs this tool's commands in a jail (om-jail, Landlock): they
-//! can change files only in `DIR/work` and `DIR/shell-tmp` (`$TMPDIR`), read
-//! the system directories, and reach nothing else, so a run cannot read a
-//! host checkout or write a shared start state. The system message
+//! `om-loop` runs this tool's commands, those of a work plan and those of a
+//! kit tool in the jail of om-jail that the machine has: Landlock and
+//! seccomp on Linux, a rented GPU machine included, and Seatbelt on macOS.
+//! It takes no virtual machine and no image. The commands can change files
+//! only in `DIR/work` and `DIR/shell-tmp` (`$TMPDIR`), read the system
+//! directories, and reach no other file, no device but the named ones and,
+//! of the network, the internet only. The system message
 //! ([`JAILED_SYSTEM_OPENING`]) and the description ([`JAIL_NOTE`]) say so. A
-//! machine without Landlock is refused at start. `--shell-read PATH` and
-//! `--shell-write PATH` (each repeatable, absolute) grant more, e.g. a
-//! toolchain. `--unjailed-shell` runs as before, with the system message and
-//! description of before, byte for byte. All three are refused beside
-//! `--no-builtin-tools`, and the paths beside `--unjailed-shell`.
+//! machine where the jail cannot be made is refused at start.
 //!
-//! # The second jail (HARDEN-1 finding H-7, 2026-12-24)
-//!
-//! The jail above limits files. Its commands still had the network, every
-//! device of `/dev` and, where the harness ran as root, root's
-//! capabilities. From 2026-12-24 the commands of this tool, of a work plan
-//! and of a kit tool run in om-jail's second jail ([`JailChoice`]): no
-//! device node, no capability, and of the network the internet only.
-//! `--offline-shell` closes the network for them too. It covers these
-//! commands and no other part of a run: the gate's command and the MCP
-//! server have no jail, and the model's requests go to its endpoint. The
-//! start line and `run.txt` name the option.
+//! `--shell-read PATH` and `--shell-write PATH` (each repeatable, absolute)
+//! grant more, e.g. a toolchain. `--offline-shell` closes the network too.
+//! `--shell-gpu` adds this machine's NVIDIA GPUs, by name ([`JailChoice`]);
+//! without it a command cannot start CUDA. `--unjailed-shell` runs with no
+//! jail, with a system message and description that name none; it is refused
+//! beside the options that shape a jail, and all of them are refused beside
+//! `--no-builtin-tools`. The jail covers these commands and no other part
+//! of a run: the gate's command and the MCP server have none, and the
+//! model's requests go to its endpoint. The start line and `run.txt` name
+//! the option.
 //!
 //! The internet is open unless the option is given. It was first built the
 //! other way round, closed unless an option opened it; the owner decided on
@@ -59,13 +57,6 @@
 //! missing. It is not passed by itself: a proxy's address can hold a
 //! password, and some proxies sign the requests they pass on.
 //!
-//! `--jail-v1-shell` is the jail of 2026-12-23 with the plan and the
-//! executor identity of then, byte for byte: for an experiment registered
-//! under it. A run template of version 1 gives it to its children
-//! ([`crate::dispatch`]). `--offline-shell` and `--jail-v1-shell` are
-//! refused beside `--unjailed-shell` and `--no-builtin-tools`, and beside
-//! each other.
-//!
 //! Provenance: written in this repository (2026-12-22, packet DIST). No source
 //! file is carried.
 
@@ -74,6 +65,7 @@ use om_harness::jail::Network;
 use om_harness::Jail;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 pub const PROGRAM: &str = "/bin/bash";
@@ -86,8 +78,8 @@ pub const DESCRIPTION: &str = "Run a shell script with /bin/bash -o pipefail -c 
 /// binds no run's absolute path.
 pub const JAIL_NOTE: &str = " The script starts in the scratch directory and can change files only there and under $TMPDIR; it can read the system's programs and libraries, and nothing else on the machine.";
 
-/// Appended after [`JAIL_NOTE`], and to the rules of a work plan, in the
-/// second jail with the internet open. It does not tell the model to
+/// Appended after [`JAIL_NOTE`], and to the rules of a work plan, with the
+/// internet open. It does not tell the model to
 /// distrust what it reads: words to that effect did not hold the one model
 /// measured (Qwen3.5-0.8B obeyed an order in untrusted text in 80 of 80
 /// prompts with the text marked, packet GUARD-1), so none is claimed here.
@@ -101,69 +93,74 @@ pub const INTERNET_NOTE: &str =
 /// so none is promised.
 pub const OFFLINE_NOTE: &str = " Commands have no network: none can open a connection, and a tool reports that in its own words (\"Permission denied\", \"Couldn't connect to server\", a name that does not resolve). If the task cannot be done without the network, say so when you finish: the run was started with --offline-shell, which closes it.";
 
-/// Which jail a run's commands are in: the shell's, a work plan's and a kit
-/// tool's alike.
+/// Appended after the network's note when the commands have the GPU.
+pub const GPU_NOTE: &str = " Commands can use this machine's NVIDIA GPU.";
+
+/// What the jail of a run's commands leaves open: the shell's, a work
+/// plan's and a kit tool's alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JailChoice {
-    /// The second jail with the internet open: every run that gives no
-    /// option, from 2026-12-24.
-    Internet,
-    /// `--offline-shell`: the second jail with the network closed.
-    Offline,
-    /// `--jail-v1-shell`: the jail of 2026-12-23.
-    First,
+pub struct JailChoice {
+    /// The internet, unless `--offline-shell` closes the network.
+    pub network: Network,
+    /// `--shell-gpu`: the machine's NVIDIA GPUs.
+    pub gpu: bool,
 }
 
 impl JailChoice {
-    /// `jail` as this choice makes it. Refuses, naming the option to give, a
-    /// machine that cannot hold what the choice closes.
-    pub fn apply(self, jail: Jail) -> Result<Jail, String> {
-        match self {
-            JailChoice::Internet => jail.second(Network::Internet),
-            JailChoice::Offline => jail.second(Network::Closed),
-            JailChoice::First => Ok(jail),
+    /// The jail of this choice, which grants `read` and `write` beyond the
+    /// workspace. Refuses, naming the option to give, a machine that cannot
+    /// hold it.
+    pub fn jail(self, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Result<Jail, String> {
+        let jail = Jail::new(read, write, self.network)?;
+        match self.gpu {
+            true => jail.with_gpu(),
+            false => Ok(jail),
         }
     }
 
-    /// What the model is told of this choice's network; nothing for the
-    /// first jail, whose plan is the one of before.
-    pub fn note(self) -> &'static str {
-        match self {
-            JailChoice::Internet => INTERNET_NOTE,
-            JailChoice::Offline => OFFLINE_NOTE,
-            JailChoice::First => "",
-        }
+    /// What the model is told of this choice.
+    pub fn note(self) -> String {
+        let network = match self.network {
+            Network::Internet => INTERNET_NOTE,
+            Network::Closed => OFFLINE_NOTE,
+        };
+        format!("{network}{}", if self.gpu { GPU_NOTE } else { "" })
     }
 
-    /// For the start line and `run.txt`: the jail and, for the second, its
-    /// network with the option that closes it.
-    pub fn shown(self) -> &'static str {
-        match self {
-            JailChoice::Internet => {
-                "landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)"
-            }
-            JailChoice::Offline => {
-                "landlock-jail-2 devices=named capabilities=none network=closed (--offline-shell)"
-            }
-            JailChoice::First => "landlock-jail (--jail-v1-shell: the jail of 2026-12-23)",
-        }
+    /// For the start line and `run.txt`: this system's jail, its network
+    /// with the option that closes it, and the GPU where it was asked for.
+    pub fn shown(self) -> String {
+        let jail = match (cfg!(target_os = "macos"), self.gpu) {
+            (true, _) => "seatbelt-jail",
+            (false, false) => "landlock-jail-2 devices=named capabilities=none",
+            (false, true) => "landlock-jail-2 devices=named,nvidia (--shell-gpu) capabilities=none",
+        };
+        let network = match self.network {
+            Network::Internet => "network=internet (--offline-shell closes it)",
+            Network::Closed => "network=closed (--offline-shell)",
+        };
+        format!("{jail} {network}")
     }
 
     /// For `run.txt`: [`JailChoice::shown`], then the names of what the jail
     /// of this choice closes on this machine, as om-jail gives them
-    /// (`closes=`). The names are the jail's own and not this option's
-    /// words: a kernel that cannot scope signals and abstract sockets gives
-    /// a shorter list, and the record of a run there says so. The first jail
-    /// closes nothing by name and gets no such word.
+    /// (`closes=`), and what was granted for the GPU (`gpu=`). The names are the
+    /// jail's own and not this option's words: a kernel that cannot scope
+    /// signals and abstract sockets gives a shorter list, and the record of
+    /// a run there says so.
     pub fn recorded(self) -> String {
-        let closes = Jail::new(Vec::new(), Vec::new())
-            .and_then(|jail| self.apply(jail))
-            .map(|jail| jail.closes().join(","))
-            .unwrap_or_else(|why| format!("unknown ({why})"));
-        if closes.is_empty() {
-            return self.shown().to_string();
+        let shown = self.shown();
+        match self.jail(Vec::new(), Vec::new()) {
+            Err(why) => format!("{shown} closes=unknown ({why})"),
+            Ok(jail) => {
+                let gpu: Vec<_> = jail.gpu().iter().map(|f| f.to_string_lossy()).collect();
+                let gpu = match gpu.is_empty() {
+                    true => String::new(),
+                    false => format!(" gpu={}", gpu.join(",")),
+                };
+                format!("{shown} closes={}{gpu}", jail.closes().join(","))
+            }
         }
-        format!("{} closes={closes}", self.shown())
     }
 }
 
@@ -244,7 +241,7 @@ pub fn proxy_line(
     is_set: impl Fn(&str) -> bool,
 ) -> String {
     let given = |name: &str| passed.iter().any(|(n, _)| n == name.as_bytes());
-    if choice != JailChoice::Internet || PROXIES.iter().any(|name| given(name)) {
+    if choice.network != Network::Internet || PROXIES.iter().any(|name| given(name)) {
         return String::new();
     }
     let Some(name) = PROXIES.iter().find(|name| is_set(name)) else {
@@ -259,11 +256,6 @@ pub fn proxy_line(
 /// jail it stays "You are a careful assistant working in a scratch
 /// directory.", byte for byte.
 pub const JAILED_SYSTEM_OPENING: &str = "You are a careful assistant working in a scratch directory, the shell's current directory; use paths relative to it.";
-
-/// The tool of before 2026-12-22, for `--pre-pipefail-shell`.
-pub const OLD_PROGRAM: &str = "/bin/sh";
-pub const OLD_FIXED_ARGS: [&str; 1] = ["-c"];
-pub const OLD_DESCRIPTION: &str = "Run a shell script with /bin/sh -c in a scratch directory. The result starts with exit_code=N, then the script's standard output.";
 
 /// Whether a process tool runs its script with `pipefail` set, by its declared
 /// program and arguments.
@@ -366,7 +358,12 @@ mod tests {
     #[test]
     fn a_proxy_the_commands_were_not_told_of_is_said() {
         let set = |name: &str| name == "HTTPS_PROXY" || name == "http_proxy";
-        let line = proxy_line(JailChoice::Internet, &[], set);
+        let of = |network| JailChoice {
+            network,
+            gpu: false,
+        };
+        let open = of(Network::Internet);
+        let line = proxy_line(open, &[], set);
         assert!(
             line.starts_with("shell-network: om-loop's environment names a proxy (HTTPS_PROXY)")
                 && line.ends_with("--shell-env HTTPS_PROXY gives it to them\n"),
@@ -374,13 +371,56 @@ mod tests {
         );
         for given in ["HTTPS_PROXY", "http_proxy", "ALL_PROXY"] {
             let given = [(given.as_bytes().to_vec(), b"x".to_vec())];
-            assert_eq!(proxy_line(JailChoice::Internet, &given, set), "");
+            assert_eq!(proxy_line(open, &given, set), "");
         }
         let other = [(b"SSL_CERT_FILE".to_vec(), b"x".to_vec())];
-        assert_eq!(proxy_line(JailChoice::Internet, &other, set), line);
-        for choice in [JailChoice::Offline, JailChoice::First] {
-            assert_eq!(proxy_line(choice, &[], set), "");
+        assert_eq!(proxy_line(open, &other, set), line);
+        assert_eq!(proxy_line(of(Network::Closed), &[], set), "");
+        assert_eq!(proxy_line(open, &[], |_| false), "");
+    }
+
+    /// The words of `run.txt` for a jail with no GPU are those of the runs
+    /// recorded since 2026-12-24, byte for byte, and the GPU is said to the
+    /// operator and to the model where it was given and nowhere else.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_words_of_a_choice_are_its_own() {
+        for (network, shown, note) in [
+            (
+                Network::Internet,
+                "landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)",
+                INTERNET_NOTE,
+            ),
+            (
+                Network::Closed,
+                "landlock-jail-2 devices=named capabilities=none network=closed (--offline-shell)",
+                OFFLINE_NOTE,
+            ),
+        ] {
+            let plain = JailChoice {
+                network,
+                gpu: false,
+            };
+            assert_eq!(plain.shown(), shown);
+            assert_eq!(plain.note(), note);
+            let recorded = plain.recorded();
+            let closes = recorded.strip_prefix(shown).unwrap();
+            assert!(
+                closes.starts_with(" closes=om-jail-devices-closed-v1,"),
+                "{recorded}"
+            );
+            assert!(!recorded.contains("gpu="), "{recorded}");
+            let with = JailChoice { network, gpu: true };
+            assert!(with.shown().contains("devices=named,nvidia (--shell-gpu)"));
+            assert_eq!(with.note(), format!("{note}{GPU_NOTE}"));
+            // The option reaches the jail: its files where this machine has a
+            // GPU, and a refusal that names the GPU where it has none.
+            let jail = |choice: JailChoice| choice.jail(Vec::new(), Vec::new());
+            assert!(jail(plain).unwrap().gpu().is_empty());
+            match jail(with) {
+                Ok(jail) => assert!(!jail.gpu().is_empty()),
+                Err(why) => assert!(why.contains("the GPU was asked for"), "{why}"),
+            }
         }
-        assert_eq!(proxy_line(JailChoice::Internet, &[], |_| false), "");
     }
 }

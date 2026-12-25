@@ -26,6 +26,8 @@
 //! [`REFERENCE_LABEL`]); one from the MLX executor ([`crate::mlx`]) is a
 //! model's output and carries no label.
 
+use crate::edge_log::Gated;
+use om_ir::digest::Digest32;
 use om_ir::lane::Lane;
 use om_ir::text::Span;
 use om_ir::{HoleId, OmError};
@@ -252,6 +254,11 @@ impl FinishReason {
 /// as [`OmError::EngineGone`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
+    /// The engine took the request and its [`Ticket`] is set: what can still
+    /// go wrong is a fault of the engine and no longer an answer about the
+    /// request. A streamed reply opens on it, before the first token exists.
+    /// An engine that never says it opens the reply with its first token.
+    Admitted,
     Token(u32),
     Done {
         reason: FinishReason,
@@ -267,6 +274,16 @@ pub enum Event {
     EngineFault(String),
 }
 
+/// What the edge knows of a request that the engine does not need, for its
+/// log ([`crate::edge_log`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Asked {
+    /// SHA-256 of the HTTP body the request was read from (packet SEAL).
+    pub body: Digest32,
+    /// The sign-in decision that let it in.
+    pub gated: Gated,
+}
+
 /// A request on its way to the engine.
 #[derive(Debug)]
 pub struct Submission {
@@ -274,9 +291,8 @@ pub struct Submission {
     pub id: u64,
     pub request: GenerateRequest,
     pub events: mpsc::Sender<Event>,
-    /// SHA-256 of the HTTP body the request was read from (packet SEAL):
-    /// what the edge log states beside the ticket.
-    pub body: om_ir::digest::Digest32,
+    /// What the edge log states beside the ticket.
+    pub asked: Asked,
     /// Set by the backend to the driver's ticket once the driver admitted
     /// the request, before its first event is sent (packet SEAL).
     pub ticket: Ticket,
@@ -300,6 +316,9 @@ enum Link {
 pub struct EngineHandle {
     link: Link,
     next_id: Arc<AtomicU64>,
+    /// The working memory the engine has needed beside its plan (packet
+    /// AIN-8). `None`: the backend was started with no memory plan.
+    memory: Option<Arc<om_drive::MemoryWatch>>,
 }
 
 impl EngineHandle {
@@ -308,6 +327,7 @@ impl EngineHandle {
         Self {
             link: Link::Unlinked,
             next_id: Arc::new(AtomicU64::new(1)),
+            memory: None,
         }
     }
 
@@ -319,6 +339,7 @@ impl EngineHandle {
             Self {
                 link: Link::Linked(tx),
                 next_id: Arc::new(AtomicU64::new(1)),
+                memory: None,
             },
             rx,
         )
@@ -333,9 +354,21 @@ impl EngineHandle {
             Self {
                 link: Link::Driven(tx, Arc::new(info)),
                 next_id: Arc::new(AtomicU64::new(1)),
+                memory: None,
             },
             rx,
         )
+    }
+
+    /// This handle, reporting the working memory `memory` follows.
+    pub fn with_memory(self, memory: Option<Arc<om_drive::MemoryWatch>>) -> Self {
+        Self { memory, ..self }
+    }
+
+    /// The working memory the engine has needed beside its plan, when it was
+    /// started with one.
+    pub fn memory(&self) -> Option<&om_drive::MemoryWatch> {
+        self.memory.as_deref()
     }
 
     pub fn is_linked(&self) -> bool {
@@ -356,26 +389,16 @@ impl EngineHandle {
         }
     }
 
-    /// Queue a request without waiting. Returns its sequence number and the
-    /// event stream. `event_buffer` bounds how far the engine may run ahead
-    /// of a slow client before its `send` waits.
-    pub fn try_submit(
-        &self,
-        request: GenerateRequest,
-        event_buffer: usize,
-    ) -> Result<(u64, mpsc::Receiver<Event>), OmError> {
-        self.try_submit_body(request, event_buffer, om_ir::digest::Digest32::ZERO)
-            .map(|(id, rx, _)| (id, rx))
-    }
-
-    /// As [`EngineHandle::try_submit`], stating the digest of the HTTP body
-    /// the request was read from, and returning where the driver's ticket
-    /// will be once the request is admitted (packet SEAL).
+    /// Queue a request without waiting, stating the body the request was
+    /// read from and the decision that let it in. Returns its sequence
+    /// number, the event stream, and where the driver's ticket will be once
+    /// the request is admitted (packet SEAL). `event_buffer` bounds how far
+    /// the engine may run ahead of a slow client before its `send` waits.
     pub fn try_submit_body(
         &self,
         request: GenerateRequest,
         event_buffer: usize,
-        body: om_ir::digest::Digest32,
+        asked: Asked,
     ) -> Result<(u64, mpsc::Receiver<Event>, Ticket), OmError> {
         let tx = match &self.link {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
@@ -395,7 +418,7 @@ impl EngineHandle {
             id,
             request,
             events,
-            body,
+            asked,
             ticket: Arc::clone(&ticket),
         });
         Ok((id, rx, ticket))

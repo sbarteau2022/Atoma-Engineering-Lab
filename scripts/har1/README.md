@@ -158,8 +158,7 @@ outside the track always has. Both values are rows of the record
 `run` refuses: either track option without `--track PR-HAR-1-API`, a value
 below 1 and an output cap that does not fit in the window; an `--arm-flag`
 that needs `om-loop`'s finish tool or shell (`--stall-limit`, `--verifier`,
-`--executor-label`, `--legacy-history`, `--pre-live-plan`, `--build-tool
-shell`); an entry not in the manifest or removed by it; an entry whose
+`--executor-label`, `--build-tool shell`); an entry not in the manifest or removed by it; an entry whose
 function documents the offer cannot take (the manifest's `conversion` line);
 under `--track PR-HAR-1-API`, any entry outside bucket 0 and any
 `--read-pool`; without a track, a DEV or HELD-OUT entry unless

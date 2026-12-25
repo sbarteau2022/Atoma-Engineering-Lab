@@ -15,13 +15,16 @@ mod common;
 use bytes::Bytes;
 use common::process::{listen_addr, run_env, Server, BIN};
 use common::serve::start;
-use common::{text_edge, Answer, Dir, BOTH};
+use common::{one_principal, principals_file, principals_text, text_edge, Answer, Dir, BOTH};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Body, Frame};
 use hyper::client::conn::{http1, http2};
 use hyper::{Method, Request, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use om_server::auth::{head_path, verify_log, CredentialDigest, EdgePolicy, Gate, RefusalRate};
+use om_gate::verify::verify_log;
+use om_gate::{head_path, Principals, RefusalRate};
+use om_ir::digest::{unhex, Digest32};
+use om_server::auth::{open_to_all, Gate};
 use om_server::engine::Liveness;
 use om_server::{BackendInfo, EngineHandle, EngineKind, Event, FinishReason, ServerConfig};
 use std::net::SocketAddr;
@@ -35,6 +38,10 @@ use tokio::net::TcpStream;
 
 const WAIT: Duration = Duration::from_secs(10);
 const TOKEN: &str = "qT7~vK2>mX9?dR4wLz8+Hy3/Bn6_Js1-Gf5cPu0eWa.ViNoE";
+/// A viewer's, where a test has two people.
+const WALL: &str = "a-wall-screen-0123456789-0123456789-abcdef";
+/// An operator's.
+const BENCH: &str = "a-second-bench-0123456789-0123456789-abcdef";
 const GENERATE: [&str; 3] = ["/v1/generate", "/v1/completions", "/v1/chat/completions"];
 const ASK: &str = r#"{"prompt_tokens":[1,2],"max_new_tokens":4}"#;
 
@@ -42,14 +49,19 @@ fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
-fn token_policy() -> EdgePolicy {
-    EdgePolicy::token(CredentialDigest::of(TOKEN.as_bytes()))
+/// Whoever holds [`TOKEN`], and nobody else.
+fn holder() -> Principals {
+    one_principal(TOKEN)
 }
 
 /// A gate over a log in `dir`, and the configuration that carries it. The
 /// text routes have a tokenizer, so a request they took would reach an engine.
-fn gated(dir: &Dir, policy: EdgePolicy) -> (Arc<Gate>, ServerConfig) {
-    let gate = Arc::new(Gate::open(policy, &dir.file("auth.log")).unwrap());
+fn gated(dir: &Dir, who: &Principals) -> (Arc<Gate>, ServerConfig) {
+    over(Gate::open(who, &dir.file("auth.log")).unwrap())
+}
+
+fn over(gate: Gate) -> (Arc<Gate>, ServerConfig) {
+    let gate = Arc::new(gate);
     let cfg = ServerConfig {
         auth: Some(gate.clone()),
         text: Some(text_edge()),
@@ -62,8 +74,16 @@ fn gated(dir: &Dir, policy: EdgePolicy) -> (Arc<Gate>, ServerConfig) {
 fn frames(dir: &Dir, gate: &Gate) -> u64 {
     let bytes = std::fs::read(dir.file("auth.log")).unwrap();
     let (frames, head) = gate.head();
-    assert_eq!(verify_log(&bytes, gate.policy(), &head), Ok(frames));
+    let found = verify_log(&bytes, None, &head).unwrap();
+    let policy = (gate.policy_digest(), gate.policy().clone());
+    assert_eq!((found.frames, found.policy), (frames, policy));
     frames
+}
+
+/// The bytes of the log before its first frame: magic, version, the policy
+/// and its length.
+fn header(gate: &Gate) -> u64 {
+    13 + 4 + gate.policy().encode().len() as u64
 }
 
 /// One kept connection. An HTTP/1.1 answer that says `connection: close` (a
@@ -171,7 +191,7 @@ fn not_right() -> Vec<(&'static str, Vec<String>, &'static str)> {
 async fn auth_denied_request_reaches_no_engine() {
     for v in BOTH {
         let dir = Dir::new("auth-denied");
-        let (gate, cfg) = gated(&dir, token_policy());
+        let (gate, cfg) = gated(&dir, &holder());
         let (engine, mut rx) = EngineHandle::channel(64);
         let srv = start(engine, cfg).await;
         let mut asked = 0;
@@ -229,6 +249,94 @@ async fn auth_denied_request_reaches_no_engine() {
     }
 }
 
+/// Packet GATE. Who asks is known and may not: 403 with the challenge that
+/// says so (RFC 6750, 3.1), a frame each, and nothing reaches the engine. The
+/// control is the other role at the same routes.
+#[tokio::test]
+async fn auth_a_viewer_reads_what_the_server_is_and_makes_it_do_nothing() {
+    let text = principals_text(&[("viewer", "wall", WALL), ("owner", "stand-in", TOKEN)]);
+    let who = Principals::parse(text.as_bytes()).unwrap();
+    for v in BOTH {
+        let dir = Dir::new("auth-roles");
+        let (gate, cfg) = gated(&dir, &who);
+        let (engine, mut rx) = EngineHandle::channel(4);
+        let srv = start(engine, cfg).await;
+        let mut c = Conn::open(v, srv.addr).await;
+        for path in ["/v1/engine", "/v1/models"] {
+            for token in [WALL, TOKEN] {
+                let a = c.ask(Method::GET, path, &[&bearer(token)], b"").await;
+                assert_eq!(a.status, 200, "{v:?} {path}");
+            }
+        }
+        let mut asked = 4;
+        let shut = GENERATE.map(|p| (Method::POST, p)).into_iter().chain([
+            (Method::GET, "/v1/generate"),
+            (Method::POST, "/no-such-route"),
+        ]);
+        for (method, path) in shut {
+            let mut c = Conn::open(v, srv.addr).await;
+            let a = c.ask(method, path, &[&bearer(WALL)], ASK.as_bytes()).await;
+            assert_eq!(a.status, 403, "{v:?} {path}");
+            assert_eq!(a.json()["error"]["code"], "forbidden");
+            assert_eq!(
+                message(&a),
+                "edge.auth: this credential's role may not use this route"
+            );
+            assert_eq!(
+                a.header("www-authenticate"),
+                r#"Bearer realm="om-server", error="insufficient_scope""#
+            );
+            assert_eq!(a.header("x-om-auth-seq"), asked.to_string());
+            asked += 1;
+        }
+        assert!(rx.try_recv().is_err(), "a viewer reached the engine");
+        assert_eq!(frames(&dir, &gate), asked);
+        // Taken off the queue and dropped: the owner's request went on.
+        let addr = srv.addr;
+        let call = tokio::spawn(async move {
+            let mut c = Conn::open(v, addr).await;
+            let owner = bearer(TOKEN);
+            c.ask(Method::POST, "/v1/generate", &[&owner], ASK.as_bytes())
+                .await
+        });
+        drop(
+            tokio::time::timeout(WAIT, rx.recv())
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        let _ = call.await;
+        srv.shutdown().await.unwrap();
+    }
+}
+
+/// A gate whose log somebody cut under it can record nothing more, so it lets
+/// nobody by: 503 `auth_log` to the right credential and on the public route,
+/// and nothing reaches the engine.
+#[tokio::test]
+async fn auth_that_cannot_be_recorded_is_answered_503_and_goes_no_further() {
+    let dir = Dir::new("auth-cut");
+    let (gate, cfg) = gated(&dir, &holder());
+    let (engine, mut rx) = EngineHandle::channel(4);
+    let srv = start(engine, cfg).await;
+    let before = gate.head();
+    let log = std::fs::File::options().write(true).open(gate.path());
+    log.unwrap().set_len(0).unwrap();
+    for v in BOTH {
+        for (method, path) in [(Method::POST, "/v1/generate"), (Method::GET, "/healthz")] {
+            let mut c = Conn::open(v, srv.addr).await;
+            // A request that went on would wait here for an engine.
+            let a = c.ask(method, path, &[&bearer(TOKEN)], ASK.as_bytes()).await;
+            assert_eq!(a.status, 503, "{v:?} {path}");
+            assert_eq!(a.json()["error"]["code"], "auth_log");
+            assert!(!a.headers.contains_key("x-om-auth-seq"));
+        }
+    }
+    assert!(rx.try_recv().is_err(), "an unrecorded request went on");
+    assert_eq!(gate.head(), before);
+    srv.shutdown().await.unwrap();
+}
+
 /// A body that is declared and never comes.
 struct Never;
 
@@ -278,7 +386,7 @@ fn statuses(text: &str) -> Vec<u16> {
 async fn auth_refuses_before_the_body_is_read() {
     let limit = Duration::from_secs(2);
     let dir = Dir::new("auth-head-only");
-    let (_, cfg) = gated(&dir, token_policy());
+    let (_, cfg) = gated(&dir, &holder());
     let (engine, _rx) = EngineHandle::channel(4);
     let srv = start(engine, cfg).await;
     for path in GENERATE {
@@ -328,7 +436,7 @@ async fn auth_right_credential_reaches_the_engine() {
     for v in BOTH {
         for scheme in ["Bearer", "bearer", "BEARER"] {
             let dir = Dir::new("auth-right");
-            let (gate, cfg) = gated(&dir, token_policy());
+            let (gate, cfg) = gated(&dir, &holder());
             let (engine, mut rx) = EngineHandle::channel(4);
             let srv = start(engine, cfg).await;
             let addr = srv.addr;
@@ -361,7 +469,7 @@ async fn auth_right_credential_reaches_the_engine() {
 #[tokio::test]
 async fn auth_healthz_stays_public() {
     let dir = Dir::new("auth-health");
-    let (gate, cfg) = gated(&dir, token_policy());
+    let (gate, cfg) = gated(&dir, &holder());
     let srv = start(EngineHandle::unlinked(), cfg).await;
     let mut asked = 0;
     for v in BOTH {
@@ -384,7 +492,7 @@ async fn auth_healthz_stays_public() {
     // Nothing shown was examined, so no digest of it is kept: every frame is
     // the shortest one, whatever was sent.
     let log = std::fs::read(dir.file("auth.log")).unwrap();
-    assert_eq!(log.len() as u64, 13 + asked * (4 + 94 + 32));
+    assert_eq!(log.len() as u64, header(&gate) + asked * (4 + 94 + 32));
     srv.shutdown().await.unwrap();
 }
 
@@ -414,7 +522,7 @@ async fn auth_every_decision_is_one_frame() {
     let mut logs = Vec::new();
     for v in [Version::HTTP_11, Version::HTTP_11, Version::HTTP_2] {
         let dir = Dir::new("auth-frames");
-        let (gate, cfg) = gated(&dir, token_policy());
+        let (gate, cfg) = gated(&dir, &holder());
         let srv = start(EngineHandle::unlinked(), cfg).await;
         let mut c = Conn::open(v, srv.addr).await;
         for (i, (method, path, auth, status)) in mix().into_iter().enumerate() {
@@ -442,7 +550,7 @@ async fn auth_frames_are_one_each_when_requests_race() {
         per_second: 1,
         burst: 1_000_000,
     };
-    let gate = Gate::open_at_rate(token_policy(), &dir.file("auth.log"), wide).unwrap();
+    let gate = Gate::open_at_rate(&holder(), &dir.file("auth.log"), wide).unwrap();
     let gate = Arc::new(gate);
     let cfg = ServerConfig {
         auth: Some(gate.clone()),
@@ -520,7 +628,7 @@ async fn auth_token_bytes_appear_nowhere() {
     let near = format!("{TOKEN}x");
     for v in BOTH {
         let dir = Dir::new("auth-secret");
-        let (gate, cfg) = gated(&dir, token_policy());
+        let (gate, cfg) = gated(&dir, &holder());
         assert_no_token("Debug of the configuration", format!("{cfg:?}").as_bytes());
         let srv = start(EngineHandle::unlinked(), cfg).await;
         let mut c = Conn::open(v, srv.addr).await;
@@ -553,7 +661,7 @@ async fn auth_token_bytes_appear_nowhere() {
         assert_no_token("the log", &std::fs::read(&log).unwrap());
         assert_no_token("the head", &std::fs::read(head_path(&log)).unwrap());
         let cut = std::fs::read(&log).unwrap();
-        let refusal = verify_log(&cut[..cut.len() - 1], gate.policy(), &head).unwrap_err();
+        let refusal = verify_log(&cut[..cut.len() - 1], None, &head).unwrap_err();
         assert_no_token("a refusal", format!("{refusal} {refusal:?}").as_bytes());
     }
 }
@@ -561,7 +669,7 @@ async fn auth_token_bytes_appear_nowhere() {
 #[tokio::test]
 async fn auth_open_gate_records_anonymous() {
     let dir = Dir::new("auth-open");
-    let (gate, cfg) = gated(&dir, EdgePolicy::open());
+    let (gate, cfg) = over(open_to_all(&dir.file("auth.log")).unwrap());
     let srv = start(EngineHandle::unlinked(), cfg).await;
     for v in BOTH {
         let mut c = Conn::open(v, srv.addr).await;
@@ -583,7 +691,7 @@ async fn auth_open_gate_records_anonymous() {
     }
     assert_eq!(frames(&dir, &gate), 6);
     let log = std::fs::read(dir.file("auth.log")).unwrap();
-    assert_eq!(log.len(), 13 + 6 * (4 + 94 + 32));
+    assert_eq!(log.len() as u64, header(&gate) + 6 * (4 + 94 + 32));
     srv.shutdown().await.unwrap();
 }
 
@@ -648,7 +756,7 @@ async fn auth_a_flood_without_the_credential_does_not_fill_the_log() {
             per_second: 1,
             burst: 8,
         };
-        let gate = Gate::open_at_rate(token_policy(), &dir.file("auth.log"), rate).unwrap();
+        let gate = Gate::open_at_rate(&holder(), &dir.file("auth.log"), rate).unwrap();
         let gate = Arc::new(gate);
         let cfg = ServerConfig {
             auth: Some(gate.clone()),
@@ -731,7 +839,7 @@ async fn auth_a_fast_flood_is_still_recorded_at_the_rate() {
             per_second: 40,
             burst: 4,
         };
-        let gate = Gate::open_at_rate(token_policy(), &dir.file("auth.log"), rate).unwrap();
+        let gate = Gate::open_at_rate(&holder(), &dir.file("auth.log"), rate).unwrap();
         let gate = Arc::new(gate);
         let cfg = ServerConfig {
             auth: Some(gate.clone()),
@@ -785,7 +893,7 @@ async fn auth_a_fast_flood_is_still_recorded_at_the_rate() {
 #[tokio::test]
 async fn auth_paths_have_no_second_spelling() {
     let dir = Dir::new("auth-paths");
-    let (gate, cfg) = gated(&dir, token_policy());
+    let (gate, cfg) = gated(&dir, &holder());
     let srv = start(EngineHandle::unlinked(), cfg).await;
     let mut asked = 0;
     for (line, status) in [
@@ -841,7 +949,7 @@ async fn auth_paths_have_no_second_spelling() {
 #[tokio::test]
 async fn auth_header_shapes_on_the_wire() {
     let dir = Dir::new("auth-headers");
-    let (gate, cfg) = gated(&dir, token_policy());
+    let (gate, cfg) = gated(&dir, &holder());
     let srv = start(EngineHandle::unlinked(), cfg).await;
     let mut asked = 0;
     for (fields, status) in [
@@ -883,7 +991,7 @@ async fn auth_header_shapes_on_the_wire() {
 #[tokio::test]
 async fn auth_unread_body_is_never_a_request() {
     let dir = Dir::new("auth-body");
-    let (gate, cfg) = gated(&dir, token_policy());
+    let (gate, cfg) = gated(&dir, &holder());
     let srv = start(EngineHandle::unlinked(), cfg).await;
     let inner = format!(
         "GET /v1/engine HTTP/1.1\r\nhost: localhost\r\nauthorization: Bearer {TOKEN}\r\n\r\n"
@@ -931,7 +1039,7 @@ async fn auth_unread_body_is_never_a_request() {
 #[tokio::test]
 async fn auth_refused_bodies_do_not_hold_the_connection() {
     let dir = Dir::new("auth-window");
-    let (_, cfg) = gated(&dir, token_policy());
+    let (_, cfg) = gated(&dir, &holder());
     let srv = start(EngineHandle::unlinked(), cfg).await;
     let mut c = Conn::open(Version::HTTP_2, srv.addr).await;
     let body = vec![b'x'; 64 * 1024];
@@ -986,15 +1094,15 @@ fn stopped(why: &'static str) -> BackendInfo {
 /// the engine stopped; why is for who may ask.
 #[tokio::test]
 async fn auth_public_health_does_not_say_why_the_engine_stopped() {
-    for (policy, says) in [
-        (token_policy(), "engine stopped\n"),
-        (
-            EdgePolicy::open(),
-            "engine stopped: /srv/run-7: disk full\n",
-        ),
+    for (held, says) in [
+        (true, "engine stopped\n"),
+        (false, "engine stopped: /srv/run-7: disk full\n"),
     ] {
         let dir = Dir::new("auth-why");
-        let (_, cfg) = gated(&dir, policy);
+        let (_, cfg) = match held {
+            true => gated(&dir, &holder()),
+            false => over(open_to_all(&dir.file("auth.log")).unwrap()),
+        };
         let (engine, _rx) = EngineHandle::driven_channel(1, stopped("/srv/run-7: disk full"));
         let srv = start(engine, cfg).await;
         let mut c = Conn::open(Version::HTTP_11, srv.addr).await;
@@ -1005,6 +1113,69 @@ async fn auth_public_health_does_not_say_why_the_engine_stopped() {
             .await;
         assert_eq!(a.json()["engine"]["stopped_why"], "/srv/run-7: disk full");
         srv.shutdown().await.unwrap();
+    }
+}
+
+/// Packet AIN-8. What the engine needed grows with everybody's sequences and
+/// tokens, so of the principals only an owner reads it; the others are told
+/// that it is withheld, whatever it is. A server that knows no principals
+/// shows it.
+#[tokio::test]
+async fn auth_the_working_memory_is_told_to_an_owner_alone() {
+    let text = principals_text(&[
+        ("viewer", "wall", WALL),
+        ("operator", "bench", BENCH),
+        ("owner", "stand-in", TOKEN),
+    ]);
+    let who = Principals::parse(text.as_bytes()).unwrap();
+    let watch = Arc::new(om_drive::MemoryWatch::new(om_drive::PlannedMemory {
+        weights_bytes: 100,
+        page_pool_bytes: 20,
+        snapshot_store_bytes: 3,
+        states_outside_pool_bytes: 7,
+        working_reserve_bytes: 50,
+    }));
+    let reading = |peak| {
+        Ok(om_engine_sys::engine::MemoryStats {
+            active_bytes: 0,
+            cache_bytes: 5,
+            peak_active_bytes: peak,
+            cache_limit_bytes: None,
+        })
+    };
+    for v in BOTH {
+        for held in [true, false] {
+            let dir = Dir::new("auth-memory");
+            let cfg = if held {
+                gated(&dir, &who).1
+            } else {
+                ServerConfig::default()
+            };
+            let (engine, _rx) = EngineHandle::driven_channel(1, stopped("x"));
+            let srv = start(engine.with_memory(Some(watch.clone())), cfg).await;
+            let mut c = Conn::open(v, srv.addr).await;
+            for (token, owner) in [(WALL, false), (BENCH, false), (TOKEN, true)] {
+                let mut answers = Vec::new();
+                for peak in [140, 181] {
+                    watch.note(reading(peak));
+                    let a = c
+                        .ask(Method::GET, "/v1/engine", &[&bearer(token)], b"")
+                        .await;
+                    answers.push(a.json()["engine"]["working_memory"].clone());
+                }
+                let last = &answers[1];
+                if owner || !held {
+                    assert_eq!(last["needed_bytes"], 181 - 130, "{v:?}");
+                    assert_eq!(last["reserve_bytes"], 50);
+                    assert_eq!(last["reserve_passed"], true);
+                } else {
+                    assert_eq!(answers[0], answers[1], "{v:?} {token}");
+                    let keys: Vec<&String> = last.as_object().unwrap().keys().collect();
+                    assert_eq!(keys, ["withheld"]);
+                }
+            }
+            srv.shutdown().await.unwrap();
+        }
     }
 }
 
@@ -1031,9 +1202,9 @@ fn get(port: u16, path: &str, token: Option<&str>) -> (String, String) {
 
 const VAR: &str = "OM_AUTH_TEST_TOKEN";
 
-/// The binary with `token` in the variable, run to its end.
-fn run_with_token(args: &[&str], token: &str) -> (i32, String, String) {
-    let (code, out, err) = run_env(args, &[(VAR, token)]);
+/// The binary, run to its end.
+fn ended(args: &[&str]) -> (i32, String, String) {
+    let (code, out, err) = run_env(args, &[]);
     (code.expect("ended by itself"), out, err)
 }
 
@@ -1067,7 +1238,7 @@ fn auth_binary_is_shut_to_other_machines_unless_told() {
         assert_eq!(code, Some(2), "{err}");
         for words in [
             "not a loopback address",
-            "--auth-token-env NAME with --auth-log FILE",
+            "--principals FILE with --auth-log FILE",
             "--unauthenticated-listen",
             "the upstream key",
         ] {
@@ -1077,7 +1248,12 @@ fn auth_binary_is_shut_to_other_machines_unless_told() {
     }
     assert!(!run_dir.exists(), "refused before the record was opened");
 
-    let mut srv = Server::start(&["--listen", "0.0.0.0:0", "--unauthenticated-listen"]);
+    let mut srv = Server::start(&[
+        "--listen",
+        "0.0.0.0:0",
+        "--unauthenticated-listen",
+        "--clear-text-listen",
+    ]);
     let port = listen_addr(&srv.wait_for("listening on")).port();
     assert!(srv.seen.contains(&"om-server: auth: open".to_string()));
     assert_eq!(get(port, "/v1/engine", None).0, "200");
@@ -1159,7 +1335,10 @@ fn auth_binary_takes_sigterm_before_it_says_it_listens() {
         "{said}"
     );
     let head = std::fs::read_to_string(head_path(&two)).unwrap();
-    assert_eq!(head, format!("{}\n", "0".repeat(64)));
+    // The head of a log with no decision is its header's digest.
+    let head = Digest32(unhex(head.trim_end()).unwrap());
+    let log = std::fs::read(&two).unwrap();
+    assert_eq!(verify_log(&log, None, &head).unwrap().frames, 0);
 }
 
 /// Fourth review, finding S4-2. The folder a test of this crate works in is
@@ -1179,11 +1358,12 @@ fn auth_test_folders_are_closed_whatever_the_umask() {
     assert_eq!(mode, 0o700, "{}", dir.0.display());
 }
 
-/// Second review, finding SP-9. The server holds the sign-in token in its
-/// environment and, as a relay, the upstream key. It closes itself to the
-/// other processes of its user before anything else, so one of them cannot
-/// read `/proc/PID/environ`. The control is a process of the same user that
-/// does not close itself: its environment is read, token and all.
+/// Second review, finding SP-9. As a relay the server holds the upstream key
+/// in its environment, and any server holds there what it was started with.
+/// It closes itself to the other processes of its user before anything else,
+/// so one of them cannot read `/proc/PID/environ`. The control is a process
+/// of the same user that does not close itself: its environment is read,
+/// secret and all.
 /// `/proc/PID/status`, which other tests read, stays open. Root reads every
 /// process whatever it sets, so this is a test for an ordinary user.
 #[cfg(target_os = "linux")]
@@ -1252,14 +1432,7 @@ fn auth_binary_keeps_its_environment_from_the_other_processes_of_its_user() {
     }
     let dir = Dir::new("auth-bin-environ");
     let (log, record) = (dir.file("auth.log"), dir.file("record"));
-    let serve = [
-        "--listen",
-        "127.0.0.1:0",
-        "--auth-token-env",
-        VAR,
-        "--auth-log",
-        as_str(&log),
-    ];
+    let serve = ["--listen", "127.0.0.1:0", "--auth-log", as_str(&log)];
     let relay = [
         "relay",
         "--listen",
@@ -1314,7 +1487,8 @@ fn auth_binary_names_a_log_given_with_a_separator_after_it_as_the_gate_keeps_it(
     let given = format!("{}/", log.display());
     let mut srv = Server::start(&["--listen", "127.0.0.1:0", "--auth-log", &given]);
     let port = listen_addr(&srv.wait_for("listening on")).port();
-    let policy = EdgePolicy::open().digest().to_string();
+    let policy = open_to_all(&dir.file("other.log")).unwrap();
+    let policy = policy.policy_digest().to_string();
     let says = format!(
         "om-server: auth: open policy {} log -> {}",
         &policy[..16],
@@ -1335,7 +1509,10 @@ fn auth_binary_names_a_log_given_with_a_separator_after_it_as_the_gate_keeps_it(
             lines_of(&out),
             [
                 format!("auth log {}", log.display()),
+                "edge: om-server".into(),
                 format!("policy: open {policy}"),
+                "  everyone: health, describe, generate, unknown".into(),
+                "principals: held to no file".into(),
                 "decisions: 2".into(),
                 format!("head: {head} (from {})", head_path(&log).display()),
                 "PASS".into(),
@@ -1348,20 +1525,26 @@ fn auth_binary_names_a_log_given_with_a_separator_after_it_as_the_gate_keeps_it(
 #[test]
 fn auth_binary_serves_records_and_the_record_can_be_checked() {
     let dir = Dir::new("auth-bin");
-    let log = dir.file("auth.log");
+    let (log, who) = (dir.file("auth.log"), dir.file("who"));
+    principals_file(&who, &[("operator", "ci", TOKEN), ("viewer", "wall", WALL)]);
     let serve = [
         "--listen",
         "0.0.0.0:0",
-        "--auth-token-env",
-        VAR,
+        "--clear-text-listen",
+        "--principals",
+        as_str(&who),
         "--auth-log",
         as_str(&log),
     ];
-    let mut srv = Server::start_env(&serve, &[(VAR, TOKEN)]);
+    let mut srv = Server::start(&serve);
     let port = listen_addr(&srv.wait_for("listening on")).port();
-    let policy = token_policy().digest().to_string();
+    let (status, body) = get(port, "/v1/engine", Some(TOKEN));
+    assert_eq!(status, "200");
+    let info: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(info["auth"]["open"], false);
+    let policy = info["auth"]["policy"].as_str().unwrap().to_string();
     let says = format!(
-        "om-server: auth: token policy {} log -> {}",
+        "om-server: auth: 2 principals policy {} log -> {}",
         &policy[..16],
         log.display()
     );
@@ -1369,65 +1552,96 @@ fn auth_binary_serves_records_and_the_record_can_be_checked() {
     assert_eq!(get(port, "/healthz", None).0, "200");
     assert_eq!(get(port, "/v1/engine", None).0, "401");
     assert_eq!(get(port, "/v1/engine", Some("no")).0, "401");
-    let (status, body) = get(port, "/v1/engine", Some(TOKEN));
-    assert_eq!(status, "200");
-    let info: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(info["auth"]["open"], false);
-    assert_eq!(info["auth"]["policy"], policy);
+    assert_eq!(get(port, "/v1/models", Some(WALL)).0, "200");
+    assert_eq!(get(port, "/v1/generate", Some(WALL)).0, "403");
     let (code, lines) = srv.terminate();
     assert_eq!(code, 0, "{lines:#?}");
     assert_no_token("standard error", lines.join("\n").as_bytes());
     let head = std::fs::read_to_string(head_path(&log)).unwrap();
     let head = head.trim_end();
-    let end = format!("om-server: auth: 4 decisions, head {head}");
+    let end = format!("om-server: auth: 6 decisions, head {head}");
     assert!(lines.contains(&end), "{lines:#?}");
 
-    // Whoever holds the token can check the record: against FILE.head, or
-    // against the head the server printed.
-    let check = ["auth-verify", as_str(&log), "--auth-token-env", VAR];
+    // The record says whose it is by itself. Whoever has the principals file
+    // can hold it to that; no token is needed for either.
+    let check = ["auth-verify", as_str(&log), "--principals", as_str(&who)];
     let given = [&check[..], &["--head", head]].concat();
-    for (args, from) in [(&check[..], as_str(&head_path(&log))), (&given, "--head")] {
-        let (code, out, err) = run_with_token(args, TOKEN);
+    let held = format!("principals: those of {}", who.display());
+    let beside = head_path(&log).display().to_string();
+    for (args, held, from) in [
+        (
+            &check[..2],
+            "principals: held to no file",
+            as_str(&head_path(&log)),
+        ),
+        (&check, &held, &beside),
+        (&given, &held, "--head"),
+    ] {
+        let (code, out, err) = ended(args);
         assert_eq!(code, 0, "{err}");
         assert_eq!(
             lines_of(&out),
             [
                 format!("auth log {}", log.display()),
-                format!("policy: token {policy}"),
-                "decisions: 4".into(),
+                "edge: om-server".into(),
+                format!("policy: 2 principals {policy}"),
+                "  everyone: health".into(),
+                "  operator ci: describe, generate, unknown".into(),
+                "  viewer wall: describe".into(),
+                held.into(),
+                "decisions: 6".into(),
                 format!("head: {head} (from {from})"),
                 "PASS".into(),
             ]
         );
     }
-    // Another token, no token, another head.
-    let zero = "0".repeat(64);
-    for (args, token) in [
-        (&check[..], "an-other-token-an-other-token-an-other"),
-        (&check[..2], TOKEN),
-        (&[&check[..], &["--head", &zero]].concat(), TOKEN),
+    // Other principals, no principals to read, another head.
+    let (zero, other, none) = ("0".repeat(64), dir.file("other"), dir.file("none"));
+    principals_file(&other, &[("owner", "ci", TOKEN), ("viewer", "wall", WALL)]);
+    for (args, words) in [
+        (
+            vec![check[0], check[1], check[2], as_str(&other)],
+            "other principals",
+        ),
+        (
+            vec![check[0], check[1], check[2], as_str(&none)],
+            "cannot open the file",
+        ),
+        (
+            [&check[..], &["--head", &zero]].concat(),
+            "not at the head given",
+        ),
     ] {
-        let (code, out, err) = run_with_token(args, token);
+        let (code, out, err) = ended(&args);
         assert_eq!((code, out.as_str()), (1, ""), "{args:?}: {err}");
-        assert!(err.ends_with("FAIL\n"), "{err}");
-        assert_no_token("the refusal", err.as_bytes());
+        assert!(err.contains(words) && err.ends_with("FAIL\n"), "{err}");
     }
-    // One byte changed; one frame cut off; no head to check against.
+    // One byte of the policy changed, one of a frame; one frame cut off; no
+    // head to check against.
     let whole = std::fs::read(&log).unwrap();
-    let mut changed = whole.clone();
-    changed[60] ^= 1;
+    let changed = |at: usize| {
+        let mut bytes = whole.clone();
+        bytes[at] ^= 1;
+        bytes
+    };
+    let last = 4 + 126 + 32;
+    let cut = whole[..whole.len() - last].to_vec();
     for (bytes, words) in [
-        (&changed[..], "frame 0: its digest is not its body's"),
-        (&whole[..whole.len() - 194], "not at the head given"),
+        (changed(18), "not a policy"),
+        (
+            changed(whole.len() - 90),
+            "frame 5: its digest is not its body's",
+        ),
+        (cut, "not at the head given"),
     ] {
         std::fs::write(&log, bytes).unwrap();
-        let (code, _, err) = run_with_token(&check, TOKEN);
+        let (code, _, err) = ended(&check);
         assert_eq!(code, 1);
         assert!(err.contains(words) && err.ends_with("FAIL\n"), "{err}");
     }
     std::fs::write(&log, &whole).unwrap();
     std::fs::remove_file(head_path(&log)).unwrap();
-    let (code, _, err) = run_with_token(&check, TOKEN);
+    let (code, _, err) = ended(&check);
     assert!(code == 1 && err.contains("give --head HEX"), "{err}");
 
     // A head that cannot be written is said, and the exit status says it too.
@@ -1446,21 +1660,353 @@ fn auth_binary_serves_records_and_the_record_can_be_checked() {
         assert!(lines.iter().any(|l| l.contains(words)), "{lines:#?}");
     }
 
-    // The log is written once, and a token that will not do is not repeated.
-    let (code, _, err) = run_with_token(&serve, TOKEN);
+    // The log is written once.
+    let (code, _, err) = ended(&serve);
     assert_eq!(code, 1);
     assert!(err.contains("a log is written once"), "{err}");
-    let short = "short-secret-value";
-    let (code, out, err) = run_with_token(&serve, short);
-    assert_eq!(code, 1);
-    assert!(err.contains(&format!("{VAR}: need 32 to 512")), "{err}");
-    assert!(!err.contains(short) && !out.contains(short), "{err}");
     #[cfg(target_os = "linux")]
     {
-        let full = [&serve[..5], &["/dev/full"]].concat();
-        let (code, _, err) = run_with_token(&full, TOKEN);
+        let full = [&serve[..serve.len() - 1], &["/dev/full"]].concat();
+        let (code, _, err) = ended(&full);
         assert_eq!(code, 1);
         assert!(err.contains("/dev/full: not a regular file"), "{err}");
-        assert_no_token("the refusal", err.as_bytes());
     }
+}
+
+/// Packet GATE. From nothing to a server that knows three principals, with the
+/// commands a person types; then what the file may not be. Nothing prints a
+/// token: not the program that draws it, nor the server it is shown to, whose
+/// standard error is read.
+#[cfg(unix)]
+#[test]
+fn auth_binary_issues_the_tokens_its_server_takes() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("auth-bin-issue");
+    let (who, new, old) = (dir.file("who"), dir.file("new"), dir.file("old"));
+    om_private::new_own(&old).unwrap();
+    std::fs::write(&old, format!("{TOKEN}\n")).unwrap();
+    let issue = |role, name, how, at: &Path| {
+        let (code, out, err) = ended(&[
+            "auth-issue",
+            as_str(&who),
+            "--role",
+            role,
+            "--name",
+            name,
+            how,
+            as_str(at),
+        ]);
+        assert_no_token("auth-issue", format!("{out}{err}").as_bytes());
+        (code, out, err)
+    };
+    let (code, out, err) = issue("viewer", "wall", "--new-token", &new);
+    assert_eq!((code, err.as_str()), (0, ""));
+    let mut printed = vec![out.clone()];
+    let drawn = std::fs::read_to_string(&new).unwrap();
+    let drawn = drawn.trim_end();
+    assert!(!out.contains(as_str(&new)), "OUT is not repeated: {out}");
+    for words in [
+        "viewer wall added to",
+        "(1 in all)",
+        "for this account alone",
+    ] {
+        assert!(out.contains(words), "{words}: {out}");
+    }
+    let (code, out, err) = issue("operator", "ci", "--token", &old);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(
+        out.contains("(2 in all)") && lines_of(&out).len() == 1,
+        "{out}"
+    );
+    let third = dir.file("third");
+    let (code, out, err) = issue("owner", "ci", "--new-token", &third);
+    assert_eq!((code, out.as_str()), (1, ""));
+    assert!(err.contains("another line has this name"), "{err}");
+    assert!(!third.exists());
+    let (code, out, err) = issue("owner", "keeper", "--new-token", &third);
+    assert_eq!((code, err.as_str()), (0, ""));
+    printed.push(out);
+    let owner = std::fs::read_to_string(&third).unwrap();
+    let owner = owner.trim_end();
+
+    let log = dir.file("auth.log");
+    let serve = [
+        "--listen",
+        "127.0.0.1:0",
+        "--principals",
+        as_str(&who),
+        "--auth-log",
+        as_str(&log),
+    ];
+    let mut srv = Server::start(&serve);
+    let port = listen_addr(&srv.wait_for("listening on")).port();
+    // Every role, and nobody, on every class of route. 405 and 404 are the
+    // routes' own answers: the gate let the request by.
+    let table = [
+        (Some(drawn), ["200", "200", "403", "403"]),
+        (Some(TOKEN), ["200", "200", "405", "404"]),
+        (Some(owner), ["200", "200", "405", "404"]),
+        (Some("neither"), ["200", "401", "401", "401"]),
+        (None, ["200", "401", "401", "401"]),
+    ];
+    for (token, answers) in table {
+        let paths = ["/healthz", "/v1/engine", "/v1/generate", "/no-such-route"];
+        for (path, answer) in paths.into_iter().zip(answers) {
+            assert_eq!(get(port, path, token).0, answer, "{path}");
+        }
+    }
+    let (code, lines) = srv.terminate();
+    assert_eq!(code, 0, "{lines:#?}");
+    let (code, out, err) = ended(&["auth-verify", as_str(&log), "--principals", as_str(&who)]);
+    assert_eq!(code, 0, "{err}");
+    for line in [
+        "edge: om-server",
+        "  everyone: health",
+        "  viewer wall: describe",
+        "  operator ci: describe, generate, unknown",
+        "  owner keeper: describe, generate, unknown",
+        "decisions: 20",
+        "PASS",
+    ] {
+        assert!(lines_of(&out).contains(&line), "{line}: {out}");
+    }
+    printed.push(lines.join("\n"));
+    printed.push(out);
+    for text in &printed {
+        assert_no_token("what was printed", text.as_bytes());
+        assert!(!text.contains(drawn) && !text.contains(owner), "{text}");
+    }
+
+    // What the file may not be. Each is refused before a log is made.
+    let log = dir.file("auth-2.log");
+    let refused = |words: &str| {
+        let args = [&serve[..serve.len() - 1], &[as_str(&log)]].concat();
+        let (code, out, err) = ended(&args);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert!(err.contains(words) && err.contains(as_str(&who)), "{err}");
+        assert_no_token("the refusal", err.as_bytes());
+        assert!(!log.exists());
+    };
+    let text = std::fs::read_to_string(&who).unwrap();
+    std::fs::set_permissions(&who, std::fs::Permissions::from_mode(0o640)).unwrap();
+    refused("other accounts have a right on the file");
+    std::fs::set_permissions(&who, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::write(&who, format!("{text}operator pasted {TOKEN}\n")).unwrap();
+    refused("line 5 is not `role name digest`");
+    std::fs::write(&who, text.lines().next().unwrap().to_owned() + "\n").unwrap();
+    refused("it names nobody");
+}
+
+/// A secret given to a flag no command knows is refused with the flag's name
+/// alone.
+#[test]
+fn auth_binary_repeats_no_secret_given_to_an_unknown_flag() {
+    let glued = format!("--auth-token={TOKEN}");
+    for before in [
+        &[][..],
+        &["relay"],
+        &["auth-verify", "/a"],
+        &["relay-load"],
+        &["relay-verify"],
+        &["relay-report"],
+    ] {
+        for flag in [&["--auth-token", TOKEN][..], &[&glued]] {
+            let (code, out, err) = ended(&[before, flag].concat());
+            assert_eq!((code, out.as_str()), (2, ""), "{err}");
+            assert!(err.contains("--auth-token"), "{err}");
+            assert_no_token("the refusal", err.as_bytes());
+        }
+    }
+}
+
+/// The request log names the decision that let each request in, on every
+/// route that generates and both protocols, and `auth-verify --served` holds
+/// the two logs to each other: a real gate, a real run record, the binary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn auth_the_request_log_names_the_decision_that_let_each_request_in() {
+    use om_server::edge_log::{read_edge_log, served_by, Gated, FILE_EDGE_LOG};
+    const OWNER: &str = "an-owner-0123456789-0123456789-0123456789";
+    let dir = Dir::new("auth-served");
+    let who = principals_file(
+        &dir.file("who"),
+        &[
+            ("operator", "alice", TOKEN),
+            ("owner", "bob", OWNER),
+            ("viewer", "wall", WALL),
+        ],
+    );
+    let (gate, server) = gated(&dir, &Principals::read(&who).unwrap());
+    let options = common::Options {
+        server,
+        ..common::Options::default()
+    };
+    let srv = common::start("auth-served", options).await;
+    let chat = r#"{"messages":[{"role":"user","content":"hi"}],"max_tokens":2,"temperature":0}"#;
+    let text = r#"{"prompt":"hi","max_tokens":2,"temperature":0}"#;
+    let mut let_in = Vec::new();
+    for v in BOTH {
+        let mut c = Conn::open(v, srv.addr).await;
+        for (token, path, body, status) in [
+            (WALL, "/v1/models", "", 200),
+            (TOKEN, GENERATE[0], ASK, 200),
+            (WALL, GENERATE[0], ASK, 403),
+            (TOKEN, GENERATE[0], "{}", 400),
+            (OWNER, GENERATE[1], text, 200),
+            (TOKEN, GENERATE[2], chat, 200),
+        ] {
+            let method = if body.is_empty() {
+                Method::GET
+            } else {
+                Method::POST
+            };
+            let a = c
+                .ask(method, path, &[&bearer(token)], body.as_bytes())
+                .await;
+            assert_eq!(
+                a.status,
+                status,
+                "{path}: {}",
+                String::from_utf8_lossy(&a.body)
+            );
+            if let Some(ticket) = a.headers.get("x-om-ticket") {
+                let number = |v: &hyper::header::HeaderValue| -> u64 {
+                    v.to_str().unwrap().parse().unwrap()
+                };
+                let_in.push((number(ticket), number(&a.headers["x-om-auth-seq"])));
+            }
+        }
+    }
+    assert_eq!(let_in.len(), 6);
+    let (_, run, _) = srv.shutdown().await;
+    gate.finish().unwrap();
+    let edge = read_edge_log(&run.0).unwrap();
+    assert_eq!(edge.frames.len(), let_in.len());
+    for (ticket, decision) in &let_in {
+        let named = edge.by_ticket(*ticket).unwrap().gated;
+        assert!(matches!(named, Gated::Decided { seq, .. } if seq == *decision));
+    }
+
+    // The binary, over the two files as they lie.
+    let log = dir.file("auth.log");
+    let check = |log: &Path, run: &Path, more: &[&str]| {
+        let args = ["auth-verify", as_str(log), "--served", as_str(run)];
+        ended(&[&args[..], more].concat())
+    };
+    let (code, out, err) = check(&log, &run.0, &["--principals", as_str(&who)]);
+    assert_eq!(code, 0, "{err}");
+    let record = format!("requests served: 6, of run record {}", edge.record);
+    for line in [&record, "  operator alice: 4", "  owner bob: 2", "PASS"] {
+        assert!(lines_of(&out).contains(&line), "{line}: {out}");
+    }
+
+    // The log cut after an early frame: its own chain holds, and so does
+    // `--without-head`. The run record says a decision is gone.
+    let bytes = std::fs::read(&log).unwrap();
+    let mut end = header(&gate) as usize;
+    for _ in 0..4 {
+        let body = u32::from_le_bytes(bytes[end..end + 4].try_into().unwrap());
+        end += 4 + body as usize + 32;
+    }
+    let cut = dir.file("cut.log");
+    std::fs::write(&cut, &bytes[..end]).unwrap();
+    assert_eq!(ended(&["auth-verify", as_str(&cut), "--without-head"]).0, 0);
+    let (code, _, err) = check(&cut, &run.0, &["--without-head"]);
+    assert!(code != 0 && err.contains("it was cut"), "{err}");
+
+    // Another gate's log, long enough to hold every number.
+    let other = dir.file("other.log");
+    {
+        let all = gate.head().0;
+        let gate = Gate::open(&holder(), &other).unwrap();
+        for _ in 0..all {
+            let shown = bearer(TOKEN);
+            let shown = om_gate::Shown::One(shown.as_bytes());
+            let route = om_server::auth::RouteClass::Generate;
+            gate.check(route, shown, std::time::Instant::now()).unwrap();
+        }
+        gate.finish().unwrap();
+    }
+    let (code, _, err) = check(&other, &run.0, &[]);
+    assert!(
+        code != 0 && err.contains("another decision under the number"),
+        "{err}"
+    );
+
+    // A run record that names a decision that let nobody generate: the
+    // viewer's look at the models, the viewer's refused request, and none.
+    let digest_of = |seq: u64| {
+        let mut found = None;
+        om_gate::verify::visit_frames(&bytes, None, |d, digest| {
+            if d.seq == seq {
+                found = Some(digest);
+            }
+        })
+        .unwrap();
+        found.unwrap()
+    };
+    for (gated, words) in [
+        (
+            Gated::Decided {
+                seq: 0,
+                digest: digest_of(0),
+            },
+            "no route that generates",
+        ),
+        (
+            Gated::Decided {
+                seq: 2,
+                digest: digest_of(2),
+            },
+            "refused it",
+        ),
+        (Gated::NoGate, "had no gate"),
+    ] {
+        let mut wrong = edge.clone();
+        wrong.frames[0].gated = gated;
+        let e = served_by(&wrong, &bytes, None).unwrap_err().to_string();
+        assert!(e.contains(words), "{words}: {e}");
+    }
+
+    // Another edge that also calls a class `generate`: its admission is none
+    // of this server's.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Elsewhere;
+    impl om_gate::Route for Elsewhere {
+        const EDGE: &'static str = "elsewhere";
+        const ALL: &'static [Elsewhere] = &[Elsewhere];
+        type NoGate = std::convert::Infallible;
+        fn word(self) -> &'static str {
+            "generate"
+        }
+        fn public(self) -> bool {
+            false
+        }
+        fn opens_to(self, _: om_gate::Role) -> bool {
+            true
+        }
+    }
+    let theirs = dir.file("elsewhere.log");
+    let gate = om_gate::Gate::<Elsewhere>::open(&holder(), &theirs).unwrap();
+    let shown = bearer(TOKEN);
+    let shown = om_gate::Shown::One(shown.as_bytes());
+    gate.check(Elsewhere, shown, std::time::Instant::now())
+        .unwrap();
+    let (_, digest) = gate.head();
+    let mut wrong = edge.clone();
+    wrong.frames.truncate(1);
+    wrong.frames[0].gated = Gated::Decided { seq: 0, digest };
+    let theirs = std::fs::read(&theirs).unwrap();
+    let e = served_by(&wrong, &theirs, None).unwrap_err().to_string();
+    assert!(e.contains("no route that generates"), "{e}");
+
+    // One byte of the request log's decision, and the file is refused.
+    let file = run.0.join(FILE_EDGE_LOG);
+    let mut bad = std::fs::read(&file).unwrap();
+    bad[om_server::edge_log::EDGE_HEADER_LEN + 24 + 1] ^= 1;
+    std::fs::write(&file, bad).unwrap();
+    let (code, _, err) = check(&log, &run.0, &[]);
+    assert!(
+        code != 0 && err.contains("does not match its digest"),
+        "{err}"
+    );
 }

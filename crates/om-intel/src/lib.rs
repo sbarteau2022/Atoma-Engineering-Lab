@@ -35,8 +35,7 @@
 //! of a model's forward pass and per band of a step, the one registered
 //! variant, or a refusal that names the operation, the band and the hole
 //! (§3.4.5). [`speculation`] uses it to say which draft lengths may be put
-//! before the regulator at all (§3.6). [`verify_cost`] holds what a verify
-//! pass measured on the M1 (PR-SPEC-S1), refusing every cell not sat.
+//! before the regulator at all (§3.6).
 //!
 //! None of the values is claimed to be optimal. Preregistration PR-AI-1
 //! (§6) is the test of that claim.
@@ -48,22 +47,21 @@ pub mod resolve;
 pub mod rule;
 pub mod speculation;
 pub mod tokenizer;
-pub mod verify_cost;
 
 pub use calibration::{
     in_motion, lossless_receipt, CalibrationRecord, CalibrationStore, DeviceFingerprint,
     EngineDigest, InMotion, StoreKey, WeightsDigest, WidthRecord, ENGINE_DIGEST_MISMATCH,
-    MODEL_MISMATCH, REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
+    MAX_WIDTH, MODEL_MISMATCH, REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
 pub use registry::{
     cert_key, certify_bound, network_rows, ArchReceipt, Certified, KernelClass, KernelSet,
-    KernelSetId, SubstrateClass, ARCH_RECEIPTS, REGISTRY,
+    KernelSetId, Storage, SubstrateClass, ARCH_RECEIPTS, REGISTRY,
 };
 pub use resolve::{
     choice_values, device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints,
-    select_kernels, served_bands, size_memory, thread_plan, Activation, Completion, DeviceBudget,
-    KernelPlan, MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan, Value, ValueKind,
-    ENGINE_COMPLETION, PAGE_TOKENS, PREFILL_CHUNK,
+    select_kernels, served_bands, size_memory, thread_plan, Activation, DeviceBudget, KernelPlan,
+    MemoryPlan, Note, Operator, PoolLayout, PoolUnits, Purpose, Style, ThreadPlan, Value,
+    ValueKind, PAGE_TOKENS, PREFILL_CHUNK,
 };
 pub use rule::{Evidence, RuleId};
 pub use tokenizer::{tokenizer_plan, TokenizerClass, TokenizerPlan};

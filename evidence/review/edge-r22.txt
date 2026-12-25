@@ -1,0 +1,93 @@
+edge-r22: the typed edge, where a person watches a run and takes the seat.
+R22 card.
+
+Date: 2026-12-24. Branch: claude/project-thread-0r1na3.
+Author: the thread "Build the five signature designs", which also built the
+packet. This card was written after the build, not before it, so its
+predictions concern runs not yet made. Under R15 the author does not certify
+this; it waits for the nightly review.
+
+Asked by the owner, 2026-12-24: build the five designs of the audit "Atoma
+architecture audit and five signature implementations", with "security and
+compliance as first principles" (11:47Z).
+
+Labels: READ = read in this repository (crates/om-ares, om-coord seat.rs,
+ONE_MIND 3.4.2.1). CITED = read outside it on
+2026-12-24, entry in FRONTIER.md C-HAR.2 unless another is named; what was
+read of each source is in its read_by line. INFERRED = reasoning from the
+two. MEASURED = run for this card or the packet.
+
+
+1. WHAT WE HAVE (READ)
+
+  Built: the closed view types and their TypeScript, the route table checked
+  against ONE_MIND, the chained events log, and the coordinator's seat queue
+  (a person's act is an entry before the message it causes).
+  Not built: the listener, the projection that fills the events log, and the
+  replay viewer. The listener waits for the shared gate crate that follows
+  PR 220.
+
+
+2. THE FRONTIER (CITED, all entry 48 unless named)
+
+  who                    does                          what to take
+  Agent Client Protocol  cancels pending permission    a late answer must not act
+  v2                     requests on a cancel
+  A2A 1.0.0              SubscribeToTask returns the   first event is the state as
+                         task as it stands, then       it stands; waiting for input
+                         streams                       is not an end
+  LangGraph              Last-Event-ID; 422 when       a window means a gap event;
+                         malformed; `gap`; 2 minutes   a file does not
+                         kept by default
+  AEX (35)               separates a stream prefix     say which one the reader has
+                         from a complete answer
+  adaptive crash (38)    a cut tail looks like a       do not call a cut tail a
+                         crash                         crash
+
+
+3. WHAT DIFFERS, AND WHAT THE READING CHANGES
+
+  Differs (INFERRED): an event is first an entry of the run's own chained
+  file, so live, resumed and replayed readers get the same bytes with no
+  retention window.
+
+  To settle before the listener is built:
+  a. A reader needs to know whether it holds a prefix or the whole. The log
+     should end in a closing event whose receipt is the run's own end, and a
+     viewer must show a run without one as "not closed", never as finished.
+  b. EventLog::open cuts a torn last frame and goes on (READ, events.rs). That
+     is right after a crash. Today only the caller is told how many bytes
+     went; the count belongs in the next entry, or the file keeps no trace.
+  c. The events log is a projection of the loop, coordinator, tap and seal
+     logs. Its chain says only that it was not edited. Verifying it must
+     compare each event's receipt with the source log, the same second-record
+     rule the run seal now follows (seal-r22, section 3).
+  d. A seat act that arrives after its question was withdrawn must be recorded
+     and must not act (ACP).
+  Since then (2026-12-24): a and b are built in om_ares::events. c is built
+  (2026-12-25) in om_ares::record for the loop, coordinator, tap and seat
+  records; the seal's engine calls are not in the log. d stays open.
+  Corrected with this card: ONE_MIND 3.4.2.1 used A2A's older name for the
+  reattach call.
+
+
+4. SECURITY
+
+  Loopback only, no TLS. The credential goes in the header only. Run ids are
+  digests, never paths. Someone else's run is a 404, and the refusal is
+  recorded. A role at the edge never becomes a grant of the run. A log that
+  does not verify answers 409 and is not served.
+  Open: a slow or absent reader must not hold the run back. The run must never
+  wait for the edge; the edge reads files.
+
+
+5. PREDICTIONS (for the listener)
+
+  E1  A client cut off at 50 seeded points and resumed by Last-Event-ID ends
+      with the same bytes as one never cut. False if one byte differs.
+  E2  An events log rewritten with a valid chain but one changed event is
+      refused, because its receipt is not in the source log. False if served.
+      Item c is built (2026-12-25): `om-ares events check` refuses such a log.
+      The prediction is about serving, so it is judged with the listener.
+  E3  With 32 readers that never read, a run's own time changes by less than
+      its spread over 5 runs without readers. False otherwise.
