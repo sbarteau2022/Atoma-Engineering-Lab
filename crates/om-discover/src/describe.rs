@@ -23,7 +23,7 @@ use crate::cfg::{
     as_array, as_bool, as_f64, as_object, as_str, as_u32, f32_bits, parse, present, refuse, show,
     Cfg, Obj,
 };
-use crate::family::{description_family, DescriptionFamily};
+use crate::family::{description_family, silent_defaults_of, DescriptionFamily};
 use om_engine_ir::model::{
     Attention, Convention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
     Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
@@ -127,24 +127,17 @@ fn strings<'a>(field: &str, items: &'a [Value]) -> Result<Vec<&'a str>, OmError>
         .collect()
 }
 
-/// The layer pattern. First match wins: `hybrid_override_pattern`,
-/// `layers_block_type`, `layer_types`, `full_attention_interval`, else a
-/// uniform full-attention stack, which is refused when a sliding window is
-/// configured with no per-layer pattern.
-fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, OmError> {
-    let same_length = |blocks: Vec<Block>, field: &str| -> Result<Vec<Block>, OmError> {
-        if blocks.len() != n {
-            return Err(refuse(
-                field,
-                "describes a different number of layers than num_hidden_layers",
-                format!("entries={}, num_hidden_layers={n}", blocks.len()),
-            ));
-        }
-        Ok(blocks)
+/// Every field that states a layer pattern, in the order they are read.
+const PATTERN_FIELDS: &str =
+    "hybrid_override_pattern|layers_block_type|layer_types|full_attention_interval";
+
+/// The layer pattern one field states, or `None` when it is absent.
+fn stated_pattern(c: &Cfg, field: &str, n: usize) -> Result<Option<Vec<Block>>, OmError> {
+    let Some(v) = c.get(field) else {
+        return Ok(None);
     };
-    if let Some(v) = c.get("hybrid_override_pattern") {
-        let field = "hybrid_override_pattern";
-        let blocks = match v {
+    let blocks = match field {
+        "hybrid_override_pattern" => match v {
             Value::String(s) => {
                 let names: Vec<String> = s.chars().map(String::from).collect();
                 let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -158,55 +151,99 @@ fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, OmError> {
                     format!("got={}", show(other)),
                 ))
             }
+        },
+        "layers_block_type" => hybrid_blocks(field, &strings(field, as_array(field, v)?)?)?,
+        "full_attention_interval" => {
+            let interval = as_u32(field, v)? as usize;
+            if interval == 0 {
+                return Err(refuse(
+                    field,
+                    "must be at least 1",
+                    "full_attention_interval=0",
+                ));
+            }
+            (1..=n)
+                .map(|i| {
+                    if i % interval == 0 {
+                        Block::Full
+                    } else {
+                        Block::GatedDelta
+                    }
+                })
+                .collect()
+        }
+        _ => {
+            let mut blocks = Vec::new();
+            for (i, name) in strings(field, as_array(field, v)?)?.into_iter().enumerate() {
+                blocks.push(match name {
+                    "full_attention" => Block::Full,
+                    "sliding_attention" => Block::Sliding,
+                    "linear_attention" => Block::GatedDelta,
+                    other => {
+                        let known = "full_attention|sliding_attention|linear_attention";
+                        return Err(refuse(
+                            &format!("{field}[{i}]"),
+                            "not a known layer type",
+                            format!("value={other:?}, known={known}"),
+                        ));
+                    }
+                });
+            }
+            blocks
+        }
+    };
+    if blocks.len() != n {
+        return Err(refuse(
+            field,
+            "describes a different number of layers than num_hidden_layers",
+            format!("entries={}, num_hidden_layers={n}", blocks.len()),
+        ));
+    }
+    Ok(Some(blocks))
+}
+
+/// The layer pattern: what the fields of [`PATTERN_FIELDS`] state, which
+/// must be one pattern (transformers builds the layers from `layer_types`
+/// and mlx-lm from `full_attention_interval`, so two that differ are two
+/// models). With none stated the stack is uniform full attention, which is
+/// refused when a sliding window is configured.
+fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, OmError> {
+    let mut found: Option<(&str, Vec<Block>)> = None;
+    for field in PATTERN_FIELDS.split('|') {
+        let Some(blocks) = stated_pattern(c, field, n)? else {
+            continue;
         };
-        return same_length(blocks, field);
-    }
-    if let Some(v) = c.get("layers_block_type") {
-        let field = "layers_block_type";
-        let blocks = hybrid_blocks(field, &strings(field, as_array(field, v)?)?)?;
-        return same_length(blocks, field);
-    }
-    if let Some(v) = c.get("layer_types") {
-        let field = "layer_types";
-        let mut blocks = Vec::new();
-        for (i, name) in strings(field, as_array(field, v)?)?.into_iter().enumerate() {
-            blocks.push(match name {
-                "full_attention" => Block::Full,
-                "sliding_attention" => Block::Sliding,
-                "linear_attention" => Block::GatedDelta,
-                other => {
-                    let known = "full_attention|sliding_attention|linear_attention";
+        match &found {
+            None => found = Some((field, blocks)),
+            Some((first, of_first)) => {
+                if let Some(i) = (0..n).find(|&i| of_first[i] != blocks[i]) {
                     return Err(refuse(
-                        &format!("{field}[{i}]"),
-                        "not a known layer type",
-                        format!("value={other:?}, known={known}"),
+                        field,
+                        &format!("states another layer pattern than {first}"),
+                        format!(
+                            "layer={i}, {field}={}, {first}={}",
+                            blocks[i].type_name(),
+                            of_first[i].type_name()
+                        ),
                     ));
                 }
-            });
+            }
         }
-        return same_length(blocks, field);
     }
-    if let Some(interval) = c.u32_opt("full_attention_interval")? {
-        if interval == 0 {
+    let slides = c.bool_opt("use_sliding_window")?;
+    if let Some((field, blocks)) = found {
+        if slides == Some(false) && blocks.contains(&Block::Sliding) {
             return Err(refuse(
-                "full_attention_interval",
-                "must be at least 1",
-                "full_attention_interval=0",
+                "use_sliding_window",
+                "the window is switched off and the layer pattern has sliding layers",
+                format!("use_sliding_window=false, pattern={field}"),
             ));
         }
-        return Ok((0..n)
-            .map(|i| {
-                if (i + 1) % interval as usize == 0 {
-                    Block::Full
-                } else {
-                    Block::GatedDelta
-                }
-            })
-            .collect());
+        return Ok(blocks);
     }
     // No explicit pattern: only a uniform full-attention stack is unambiguous.
     let window = c.u32_opt("sliding_window")?.unwrap_or(0);
-    if window > 0 && c.bool_opt("use_sliding_window")? != Some(false) {
+    if window > 0 && slides != Some(false) {
         return Err(refuse(
             "sliding_window",
             "a window is stated without an explicit per-layer pattern, so which layers slide is \
@@ -223,23 +260,40 @@ fn pattern(c: &Cfg, n: usize) -> Result<Vec<Block>, OmError> {
 
 /// The rotary parameters that apply to one layer type, with the name they
 /// were found under: `rope_parameters[type]` when keyed by layer type, else
-/// the flat `rope_parameters` or `rope_scaling`.
+/// the flat `rope_parameters` or `rope_scaling` (two names of one fact).
 fn rope_params_for<'a>(c: &Cfg<'a>, block: Block) -> Result<Option<(String, &'a Obj)>, OmError> {
-    for key in ["rope_parameters", "rope_scaling"] {
-        let Some(v) = c.get(key) else {
-            continue;
-        };
-        let params = as_object(key, v)?;
-        if params.contains_key("full_attention") || params.contains_key("sliding_attention") {
-            let name = format!("{key}.{}", block.type_name());
-            return match present(params, block.type_name()) {
-                None => Ok(None),
-                Some(v) => Ok(Some((name.clone(), as_object(&name, v)?))),
-            };
-        }
+    let Some((key, v)) = one_of(c, &["rope_parameters", "rope_scaling"])? else {
+        return Ok(None);
+    };
+    let params = as_object(key, v)?;
+    if !(params.contains_key("full_attention") || params.contains_key("sliding_attention")) {
         return Ok(Some((key.to_string(), params)));
     }
-    Ok(None)
+    let name = format!("{key}.{}", block.type_name());
+    present(params, block.type_name())
+        .map(|v| Ok((name.clone(), as_object(&name, v)?)))
+        .transpose()
+}
+
+/// The one fact several keys name: the first that is stated. Another of them
+/// that states something else is refused, because which one a reference
+/// reads differs.
+fn one_of<'a>(
+    c: &Cfg<'a>,
+    keys: &[&'static str],
+) -> Result<Option<(&'static str, &'a Value)>, OmError> {
+    let mut stated = keys.iter().filter_map(|k| c.get(k).map(|v| (*k, v)));
+    let Some((first, value)) = stated.next() else {
+        return Ok(None);
+    };
+    match stated.find(|(_, v)| *v != value) {
+        None => Ok(Some((first, value))),
+        Some((other, v)) => Err(refuse(
+            other,
+            &format!("states another value than {first}, a second name of the same fact"),
+            format!("{other}={}, {first}={}", show(v), show(value)),
+        )),
+    }
 }
 
 fn number_in(name: &str, obj: &Obj, key: &str) -> Result<Option<f64>, OmError> {
@@ -251,9 +305,20 @@ fn number_in(name: &str, obj: &Obj, key: &str) -> Result<Option<f64>, OmError> {
 /// The rotary scheme of attention layer `index`, and the base it uses.
 fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Position, f64), OmError> {
     let params = rope_params_for(c, block)?;
-    let config_theta = c.f64_opt("rope_theta")?;
-    let config_fraction = c.f64_opt("partial_rotary_factor")?;
-    if params.is_none() && config_theta.is_none() && config_fraction.is_none() {
+    let (name, obj) = match &params {
+        Some((name, obj)) => (name.as_str(), Some(*obj)),
+        None => ("", None),
+    };
+    // Stated in the block, or beside it (`keys::closed` refuses a flat block
+    // that disagrees with what stands beside it).
+    let number = |key: &str| -> Result<Option<f64>, OmError> {
+        let beside = c.f64_opt(key)?;
+        let inside = obj.map(|o| number_in(name, o, key)).transpose()?.flatten();
+        Ok(inside.or(beside))
+    };
+    let theta = number("rope_theta")?;
+    let stated_fraction = number("partial_rotary_factor")?;
+    if obj.is_none() && theta.is_none() && stated_fraction.is_none() {
         return Err(refuse(
             "position",
             "an attention layer has no stated rotary field, so its position scheme is not known",
@@ -264,10 +329,6 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
             ),
         ));
     }
-    let (name, obj) = match &params {
-        Some((name, obj)) => (name.as_str(), Some(*obj)),
-        None => ("", None),
-    };
 
     let stated_type = match obj {
         Some(o) => match present(o, "rope_type") {
@@ -280,18 +341,21 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
     };
     let rope_type = stated_type.map_or("default", |(_, t)| t);
 
-    let params_theta = obj
-        .map(|o| number_in(name, o, "rope_theta"))
-        .transpose()?
-        .flatten();
-    let stated_theta = params_theta.or(config_theta);
-    // Not stated: 10000, recorded below as `Origin::ReferenceDefault`. The
-    // value is the source's (`src/rt/discover.rs:397` at `e2ef7dc524`, read).
-    // Which reference configuration the source took it from is not cited
-    // there, and the audit's list of accepted defaults (D16) does not name
-    // it: review finding 1 of `evidence/review/discover-R15.txt`, open.
-    let theta = stated_theta.unwrap_or(10_000.0);
-    if !(theta.is_finite() && theta > 0.0) {
+    let Some(theta) = theta else {
+        // No one default exists: `RotaryEmbeddingConfigMixin.default_theta` is
+        // 10,000 (transformers @ 70d0fc7446415764ff5161cdc45bfe3d8a7995a2,
+        // modeling_rope_utils.py line 777, sha256 5b3fbc516d1448db9d8b4bc0539377e07729b4c9c2fd58a1a7dde2a54284bcca),
+        // and for the same absent key mlx-lm 0.32.2 has 100,000 in
+        // models/qwen3_5.py (line 67) and 1,000,000 in models/qwen2.py (line 27).
+        return Err(refuse(
+            "rope_theta",
+            "a rotary field is stated and the base is not; the reference codes disagree on its \
+             default",
+            format!("layer={index}, transformers=10000, mlx_lm=10000|100000|1000000"),
+        ));
+    };
+    // A JSON number is never infinite: `parse` refuses 1e999.
+    if theta <= 0.0 {
         return Err(refuse(
             "rope_theta",
             "must be finite and above zero",
@@ -299,11 +363,6 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
         ));
     }
 
-    let params_fraction = obj
-        .map(|o| number_in(name, o, "partial_rotary_factor"))
-        .transpose()?
-        .flatten();
-    let stated_fraction = params_fraction.or(config_fraction);
     let fraction = stated_fraction.unwrap_or(1.0);
     if !(fraction > 0.0 && fraction <= 1.0) {
         return Err(refuse(
@@ -328,27 +387,6 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
                     ),
                 ));
             }
-            if let Some(section) = obj.and_then(|o| present(o, "mrope_section")) {
-                let field = format!("{name}.mrope_section");
-                let mut total: u64 = 0;
-                for (i, v) in as_array(&field, section)?.iter().enumerate() {
-                    let part = v.as_u64().ok_or_else(|| {
-                        refuse(
-                            &format!("{field}[{i}]"),
-                            "must be a non-negative integer",
-                            format!("got={}", show(v)),
-                        )
-                    })?;
-                    total = total.saturating_add(part);
-                }
-                if total != u64::from(dims / 2) {
-                    return Err(refuse(
-                        &field,
-                        "the sections must sum to half the rotated dimensions",
-                        format!("sum={total}, rope_dims/2={}, layer={index}", dims / 2),
-                    ));
-                }
-            }
             RotaryPairs {
                 dims,
                 freq_dims: dims,
@@ -365,19 +403,6 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
             // The source, from mlx-lm rope_utils.py ProportionalRoPE:
             // rotated_dims = int(dims * prf); freqs = factor * base ** (arange(0,
             // rotated, 2) / dims) over the full head; pairs (i, i + dims / 2).
-            let scale = obj
-                .map(|o| number_in(name, o, "factor"))
-                .transpose()?
-                .flatten()
-                .unwrap_or(1.0);
-            if scale != 1.0 {
-                return Err(refuse(
-                    &format!("{name}.factor"),
-                    "proportional rotation with a frequency factor other than 1 is not \
-                     representable",
-                    format!("factor={scale}, layer={index}"),
-                ));
-            }
             if interleaved {
                 return Err(refuse(
                     "rope_traditional",
@@ -414,6 +439,40 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
             ));
         }
     };
+    let factor = obj
+        .map(|o| number_in(name, o, "factor"))
+        .transpose()?
+        .flatten();
+    if let Some(factor) = factor.filter(|f| *f != 1.0) {
+        return Err(refuse(
+            &format!("{name}.factor"),
+            &format!(
+                "{rope_type} rotation with a frequency factor other than 1 is not representable"
+            ),
+            format!("factor={factor}, layer={index}"),
+        ));
+    }
+    if let Some(section) = obj.and_then(|o| present(o, "mrope_section")) {
+        let field = format!("{name}.mrope_section");
+        let mut total: u64 = 0;
+        for (i, v) in as_array(&field, section)?.iter().enumerate() {
+            let part = v.as_u64().ok_or_else(|| {
+                refuse(
+                    &format!("{field}[{i}]"),
+                    "must be a non-negative integer",
+                    format!("got={}", show(v)),
+                )
+            })?;
+            total = total.saturating_add(part);
+        }
+        if total != u64::from(pairs.dims / 2) {
+            return Err(refuse(
+                &field,
+                "the sections must sum to half the rotated dimensions",
+                format!("sum={total}, rope_dims/2={}, layer={index}", pairs.dims / 2),
+            ));
+        }
+    }
     let origin = |stated: bool| {
         if stated {
             Origin::Stated
@@ -435,7 +494,7 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
             fraction: f32_bits("partial_rotary_factor", fraction)?.value(),
             origin: RopeOrigin {
                 scheme: origin(stated_type.is_some()),
-                theta: origin(stated_theta.is_some()),
+                theta: Origin::Stated,
                 fraction: origin(stated_fraction.is_some()),
             },
         },
@@ -622,7 +681,8 @@ fn reject_unrepresentable(c: &Cfg) -> Result<(), OmError> {
     {
         return Err(refuse(
             "architectures",
-            "not a causal language model (an encoder or an embedding head)",
+            "no name has an ending this build reads as a causal decoder, so whether the model is \
+             one is not known",
             format!(
                 "architectures={archs:?}, accepted_endings=ForCausalLM|ForConditionalGeneration"
             ),
@@ -702,7 +762,6 @@ struct AttentionGeometry {
     q_heads: u32,
     stated_kv_heads: Option<u32>,
     kv_heads: u32,
-    global_kv: Option<u32>,
     stated_head_dim: Option<u32>,
     head_dim: u32,
     global_head_dim: Option<u32>,
@@ -725,7 +784,6 @@ fn attention_geometry(
     };
     let stated_kv_heads = c.u32_opt("num_key_value_heads")?;
     let kv_heads = stated_kv_heads.unwrap_or(q_heads);
-    let global_kv = c.u32_opt("num_global_key_value_heads")?;
     let stated_head_dim = c.u32_opt("head_dim")?;
     let head_dim = match stated_head_dim {
         Some(d) => d,
@@ -762,7 +820,6 @@ fn attention_geometry(
         q_heads,
         stated_kv_heads,
         kv_heads,
-        global_kv,
         stated_head_dim,
         head_dim,
         global_head_dim,
@@ -780,11 +837,8 @@ fn feed_forward_setup(
     root_type: Option<&str>,
     named_type: &str,
 ) -> Result<(u32, Vec<bool>, bool), OmError> {
-    let n_experts = ["num_experts", "num_local_experts", "n_routed_experts"]
-        .iter()
-        .find_map(|key| c.get(key).map(|v| as_u32(key, v)))
-        .transpose()?
-        .unwrap_or(0);
+    let n_experts = one_of(c, &["num_experts", "num_local_experts", "n_routed_experts"])?
+        .map_or(Ok(0), |(key, v)| as_u32(key, v))?;
     if n_experts == 0
         && crate::family::numeric_family(model_type, root_type).is_some_and(|f| f.always_moe)
     {
@@ -818,16 +872,16 @@ fn feed_forward_setup(
 
 // Cross-layer K/V sharing (the source: gemma4_text.py `previous_kvs`): the
 // last M layers read the K/V of the last earlier layer of the same type.
-fn kv_sharing(c: &Cfg, n: usize) -> Result<(usize, usize), OmError> {
+fn first_shared_layer(c: &Cfg, n: usize) -> Result<usize, OmError> {
     let shared = c.u32_opt("num_kv_shared_layers")?.unwrap_or(0) as usize;
-    if shared >= n && shared > 0 {
+    if shared >= n {
         return Err(refuse(
             "num_kv_shared_layers",
             "must be below num_hidden_layers",
             format!("num_kv_shared_layers={shared}, num_hidden_layers={n}"),
         ));
     }
-    Ok((shared, n - shared))
+    Ok(n - shared)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -851,6 +905,14 @@ fn build_layers(
     // the fields.
     let mut layers = Vec::with_capacity(n);
     for (i, &block) in blocks.iter().enumerate() {
+        // Of a block with a mixer; the two feed-forward blocks have their own.
+        let ffn = if hybrid {
+            FfnKind::None
+        } else if n_experts > 0 && !mlp_only[i] {
+            FfnKind::Moe
+        } else {
+            FfnKind::Dense
+        };
         let layer = match block {
             Block::Full | Block::Sliding => {
                 let span = if block == Block::Sliding {
@@ -867,33 +929,25 @@ fn build_layers(
                 } else {
                     Span::Global
                 };
-                let (kv_key, layer_kv, dim_key, layer_dim) = if block == Block::Full {
+                let (dim_key, layer_dim) = if block == Block::Full {
                     (
-                        geom.global_kv
-                            .map_or("num_key_value_heads", |_| "num_global_key_value_heads"),
-                        geom.global_kv.unwrap_or(geom.kv_heads),
                         geom.global_head_dim
                             .map_or("head_dim", |_| "global_head_dim"),
                         geom.global_head_dim.unwrap_or(geom.head_dim),
                     )
                 } else {
-                    (
-                        "num_key_value_heads",
-                        geom.kv_heads,
-                        "head_dim",
-                        geom.head_dim,
-                    )
+                    ("head_dim", geom.head_dim)
                 };
                 positive("num_attention_heads", geom.q_heads, i)?;
-                positive(kv_key, layer_kv, i)?;
+                positive("num_key_value_heads", geom.kv_heads, i)?;
                 positive(dim_key, layer_dim, i)?;
-                if !geom.q_heads.is_multiple_of(layer_kv) {
+                if !geom.q_heads.is_multiple_of(geom.kv_heads) {
                     return Err(refuse(
                         "num_attention_heads",
-                        &format!("must be a positive multiple of {kv_key}"),
+                        "must be a positive multiple of num_key_value_heads",
                         format!(
-                            "num_attention_heads={}, {kv_key}={layer_kv}, layer={i}",
-                            geom.q_heads
+                            "num_attention_heads={}, num_key_value_heads={}, layer={i}",
+                            geom.q_heads, geom.kv_heads
                         ),
                     ));
                 }
@@ -940,18 +994,11 @@ fn build_layers(
                 } else {
                     None
                 };
-                let ffn = if hybrid {
-                    FfnKind::None
-                } else if n_experts > 0 && !mlp_only[i] {
-                    FfnKind::Moe
-                } else {
-                    FfnKind::Dense
-                };
                 LayerDescription {
                     mixer: Mixer::Attention(Attention {
                         span,
                         q_heads: geom.q_heads,
-                        kv_heads: layer_kv,
+                        kv_heads: geom.kv_heads,
                         head_dim: layer_dim,
                         scale,
                         position,
@@ -965,13 +1012,6 @@ fn build_layers(
                     Some(elems) => elems,
                     None => *gated_delta.insert(gated_delta_elems(c)?),
                 };
-                let ffn = if hybrid {
-                    FfnKind::None
-                } else if n_experts > 0 && !mlp_only[i] {
-                    FfnKind::Moe
-                } else {
-                    FfnKind::Dense
-                };
                 LayerDescription {
                     mixer: Mixer::GatedDelta { state_elems },
                     ffn,
@@ -981,13 +1021,6 @@ fn build_layers(
                 let state_elems = match mamba2 {
                     Some(elems) => elems,
                     None => *mamba2.insert(mamba2_elems(c)?),
-                };
-                let ffn = if hybrid {
-                    FfnKind::None
-                } else if n_experts > 0 && !mlp_only[i] {
-                    FfnKind::Moe
-                } else {
-                    FfnKind::Dense
                 };
                 LayerDescription {
                     mixer: Mixer::Mamba2 { state_elems },
@@ -1009,21 +1042,57 @@ fn build_layers(
 }
 
 fn read_dtype(c: &Cfg) -> Result<Option<Dtype>, OmError> {
-    let stated_dtype = match c.str_opt("torch_dtype")? {
-        Some(name) => Some(("torch_dtype", name)),
-        None => c.str_opt("dtype")?.map(|name| ("dtype", name)),
+    let Some((key, v)) = one_of(c, &["torch_dtype", "dtype"])? else {
+        return Ok(None);
     };
-    match stated_dtype {
-        None => Ok(None),
-        Some((_, "bfloat16")) => Ok(Some(Dtype::Bf16)),
-        Some((_, "float16")) => Ok(Some(Dtype::F16)),
-        Some((_, "float32")) => Ok(Some(Dtype::F32)),
-        Some((key, other)) => Err(refuse(
+    match as_str(key, v)? {
+        "bfloat16" => Ok(Some(Dtype::Bf16)),
+        "float16" => Ok(Some(Dtype::F16)),
+        "float32" => Ok(Some(Dtype::F32)),
+        other => Err(refuse(
             key,
             "an element type this build does not know",
             format!("{key}={other:?}, known=bfloat16|float16|float32"),
         )),
     }
+}
+
+/// Refuses a listed family's configuration that leaves out a key whose
+/// default in the reference is not what this reader takes for an absent key.
+fn silent_defaults(
+    c: &Cfg,
+    text_type: Option<&str>,
+    root_type: Option<&str>,
+    layers: &[LayerDescription],
+) -> Result<(), OmError> {
+    let absent = |key: &str| !c.text.contains_key(key) && !c.root.contains_key(key);
+    // The rotated fraction may be stated in any rotary block, so it is asked
+    // of the layers that were read.
+    let whole_head = layers.iter().any(|l| {
+        matches!(l.mixer, Mixer::Attention(Attention { position: Position::Rope { origin, .. }, .. })
+            if origin.fraction == Origin::ReferenceDefault)
+    });
+    for d in silent_defaults_of(text_type, root_type) {
+        let unstated = if d.keys == ["partial_rotary_factor"] {
+            whole_head
+        } else {
+            d.keys.iter().all(|k| absent(k))
+        };
+        if unstated {
+            return Err(refuse(
+                d.keys[0],
+                "not stated, and the family's reference code gives it a value this reader would \
+                 not",
+                format!(
+                    "looked_for={}, reference={}, read_from={}",
+                    d.keys.join("|"),
+                    d.reference,
+                    d.read_from
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
@@ -1080,7 +1149,7 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
     let geom = attention_geometry(&c, convention, has_attention, hidden_size)?;
     let (n_experts, mlp_only, hybrid) =
         feed_forward_setup(&c, n, model_type, root_type, named_type)?;
-    let (_shared, first_shared) = kv_sharing(&c, n)?;
+    let first_shared = first_shared_layer(&c, n)?;
 
     let attention_nope = convention.is_some_and(|f| f.attention_nope);
     let marks = if has_attention && !attention_nope {
@@ -1129,6 +1198,9 @@ pub(crate) fn describe(json: &str) -> Result<Described, OmError> {
     let moe_layers = layers.iter().filter(|l| l.ffn == FfnKind::Moe).count();
     let stated = crate::numerics::from_config(&c, model_type, root_type, moe_layers, n_experts)?;
     conventions.extend(stated.conventions);
+
+    silent_defaults(&c, model_type, root_type, &layers)?;
+    crate::keys::closed(&c, model_type, root_type)?;
 
     let description = ModelDescription {
         layers,

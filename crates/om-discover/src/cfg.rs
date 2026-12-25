@@ -12,6 +12,8 @@
 
 use om_ir::OmError;
 use serde_json::{Map, Value};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::fmt::Display;
 
 pub(crate) type Obj = Map<String, Value>;
@@ -97,6 +99,8 @@ pub(crate) fn present<'a>(obj: &'a Obj, key: &str) -> Option<&'a Value> {
 pub(crate) struct Cfg<'a> {
     pub root: &'a Obj,
     pub text: &'a Obj,
+    /// Every key [`Cfg::get`] was asked for: what `keys::closed` counts as read.
+    pub asked: RefCell<BTreeSet<String>>,
 }
 
 impl<'a> Cfg<'a> {
@@ -112,10 +116,15 @@ impl<'a> Cfg<'a> {
             None => root,
             Some(v) => as_object("text_config", v)?,
         };
-        Ok(Cfg { root, text })
+        Ok(Cfg {
+            root,
+            text,
+            asked: RefCell::default(),
+        })
     }
 
     pub fn get(&self, key: &str) -> Option<&'a Value> {
+        self.asked.borrow_mut().insert(key.to_string());
         present(self.text, key).or_else(|| present(self.root, key))
     }
 

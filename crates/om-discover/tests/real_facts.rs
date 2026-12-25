@@ -546,7 +546,7 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "text_config",
         Outcome::Refuses("num_hidden_layers"),
     ),
-    // layer_types states the type of every layer; the interval is read only where layer_types is absent
+    // layer_types states the same pattern
     (
         "qwen36",
         "text_config.full_attention_interval",
@@ -618,21 +618,21 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "text_config.num_hidden_layers",
         Outcome::Refuses("num_hidden_layers"),
     ),
-    // absent, it reads as the query heads (16) and says so as the KvHeadsFromQueryHeads convention (audit D16)
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): the reference would take 2, not the query heads
     (
         "qwen36",
         "text_config.num_key_value_heads",
-        Outcome::Changes(&["layers", "conventions"]),
+        Outcome::Refuses("num_key_value_heads"),
     ),
-    // rope_parameters.partial_rotary_factor states the same 0.25 and is read first
+    // rope_parameters.partial_rotary_factor states the same 0.25
     ("qwen36", "text_config.partial_rotary_factor", Outcome::Same),
-    // without the object the base falls to the reference default 10000 (Origin::ReferenceDefault, review finding open) and the flat partial_rotary_factor applies
+    // a rotated fraction is still stated and no base: the reference codes disagree on its default
     (
         "qwen36",
         "text_config.rope_parameters",
-        Outcome::Changes(&["layers"]),
+        Outcome::Refuses("rope_theta"),
     ),
-    // UNMODELLED: no record field carries the interleaved multi-axis layout, so the key is read by nothing
+    // which dimensions belong to which component; on text the components are equal (keys.rs, ROPE_UNREAD)
     (
         "qwen36",
         "text_config.rope_parameters.mrope_interleaved",
@@ -650,11 +650,11 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "text_config.rope_parameters.partial_rotary_factor",
         Outcome::Same,
     ),
-    // absent, the base is the reference default 10000 (Origin::ReferenceDefault, uncited: review finding open)
+    // the reference codes disagree on the default base
     (
         "qwen36",
         "text_config.rope_parameters.rope_theta",
-        Outcome::Changes(&["layers"]),
+        Outcome::Refuses("rope_theta"),
     ),
     // absent, the scheme is the default one and says so in the layer origin (Stated becomes ReferenceDefault)
     (
@@ -677,18 +677,14 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         Outcome::Refuses("architectures"),
     ),
     ("nemotron", "conv_kernel", Outcome::Refuses("conv_kernel")),
-    // absent, it is hidden_size / query heads (2688 / 32 = 84) as the HeadDimFromHiddenSize convention
-    (
-        "nemotron",
-        "head_dim",
-        Outcome::Changes(&["layers", "conventions"]),
-    ),
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 128, not 2688 / 32
+    ("nemotron", "head_dim", Outcome::Refuses("head_dim")),
     ("nemotron", "hidden_size", Outcome::Refuses("hidden_size")),
-    // KNOWN GAP: without the pattern the 52 layers read as plain attention layers; no refusal (outside the numeric facts)
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): a pattern of four blocks, not full attention everywhere
     (
         "nemotron",
         "hybrid_override_pattern",
-        Outcome::Changes(&["layers"]),
+        Outcome::Refuses("hybrid_override_pattern"),
     ),
     (
         "nemotron",
@@ -720,11 +716,11 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "num_hidden_layers",
         Outcome::Refuses("num_hidden_layers"),
     ),
-    // absent, it reads as the query heads (32) as the KvHeadsFromQueryHeads convention (audit D16)
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 8, not the query heads
     (
         "nemotron",
         "num_key_value_heads",
-        Outcome::Changes(&["layers", "conventions"]),
+        Outcome::Refuses("num_key_value_heads"),
     ),
     // the family's attention has no rotation, so no layer reads it
     ("nemotron", "partial_rotary_factor", Outcome::Same),
@@ -754,17 +750,17 @@ const KEYS: &[(&str, &str, Outcome)] = &[
     ("gemma4", "text_config.attention_k_eq_v", Outcome::Same),
     // the root dtype states the same bfloat16
     ("gemma4", "text_config.dtype", Outcome::Same),
-    // absent, global layers take head_dim (256, not 512)
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 512, not head_dim
     (
         "gemma4",
         "text_config.global_head_dim",
-        Outcome::Changes(&["layers"]),
+        Outcome::Refuses("global_head_dim"),
     ),
-    // absent, it is hidden_size / query heads (2560 / 8 = 320) as the HeadDimFromHiddenSize convention
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 256, not 2560 / 8
     (
         "gemma4",
         "text_config.head_dim",
-        Outcome::Changes(&["layers", "conventions"]),
+        Outcome::Refuses("head_dim"),
     ),
     (
         "gemma4",
@@ -802,11 +798,11 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "text_config.num_hidden_layers",
         Outcome::Refuses("num_hidden_layers"),
     ),
-    // absent, it reads as the query heads (8) as the KvHeadsFromQueryHeads convention
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 4, not the query heads
     (
         "gemma4",
         "text_config.num_key_value_heads",
-        Outcome::Changes(&["layers", "conventions"]),
+        Outcome::Refuses("num_key_value_heads"),
     ),
     // absent, no layer shares pages: the kv_source of the last 18 layers disappears
     (
@@ -830,11 +826,11 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "text_config.rope_parameters.full_attention.partial_rotary_factor",
         Outcome::Changes(&["layers"]),
     ),
-    // absent, the base is the reference default 10000 (uncited, review finding open)
+    // the reference codes disagree on the default base
     (
         "gemma4",
         "text_config.rope_parameters.full_attention.rope_theta",
-        Outcome::Changes(&["layers"]),
+        Outcome::Refuses("rope_theta"),
     ),
     // absent, the rotation is the default kind, not proportional (origin ReferenceDefault)
     (
@@ -847,11 +843,11 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "text_config.rope_parameters.sliding_attention",
         Outcome::Refuses("position"),
     ),
-    // absent, the base is the reference default 10000, which happens to be the stated value (origin changes)
+    // the same
     (
         "gemma4",
         "text_config.rope_parameters.sliding_attention.rope_theta",
-        Outcome::Changes(&["layers"]),
+        Outcome::Refuses("rope_theta"),
     ),
     // absent, the scheme is the default one (origin ReferenceDefault)
     (
@@ -870,19 +866,15 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         Outcome::Refuses("vocab_size"),
     ),
     ("muse", "architectures", Outcome::Refuses("architectures")),
-    // absent, it is hidden_size / query heads (6656 / 32 = 208) as the HeadDimFromHiddenSize convention
-    (
-        "muse",
-        "head_dim",
-        Outcome::Changes(&["layers", "conventions"]),
-    ),
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 128, not 6656 / 32
+    ("muse", "head_dim", Outcome::Refuses("head_dim")),
     ("muse", "hidden_size", Outcome::Refuses("hidden_size")),
     ("muse", "layer_types", Outcome::Refuses("sliding_window")),
     // not a field of any record
     ("muse", "max_position_embeddings", Outcome::Same),
     ("muse", "model_type", Outcome::Refuses("model_type")),
-    // absent, every layer rotates: the global layers lose their NoPE
-    ("muse", "no_rope_layers", Outcome::Changes(&["layers"])),
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): the global layers do not rotate
+    ("muse", "no_rope_layers", Outcome::Refuses("no_rope_layers")),
     (
         "muse",
         "num_attention_heads",
@@ -893,11 +885,11 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "num_hidden_layers",
         Outcome::Refuses("num_hidden_layers"),
     ),
-    // absent, it reads as the query heads (32) as the KvHeadsFromQueryHeads convention
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 2, not the query heads
     (
         "muse",
         "num_key_value_heads",
-        Outcome::Changes(&["layers", "conventions"]),
+        Outcome::Refuses("num_key_value_heads"),
     ),
     // absent, the family's reference default 3.87 applies (QueryScale convention, origin ReferenceDefault)
     (
@@ -923,11 +915,11 @@ const KEYS: &[(&str, &str, Outcome)] = &[
         "num_hidden_layers",
         Outcome::Refuses("num_hidden_layers"),
     ),
-    // absent, it reads as the query heads (40) as the KvHeadsFromQueryHeads convention
+    // a silent default of the family (family.rs, SILENT_DEFAULTS): 32, not the query heads
     (
         "qwq",
         "num_key_value_heads",
-        Outcome::Changes(&["layers", "conventions"]),
+        Outcome::Refuses("num_key_value_heads"),
     ),
     ("qwq", "rope_theta", Outcome::Refuses("position")),
     // use_sliding_window is false: the window is not read
@@ -1338,12 +1330,14 @@ fn a_stated_number_that_is_out_of_its_domain_or_of_the_wrong_type_is_refused_nam
 }
 
 #[test]
-fn a_key_of_another_family_is_not_the_key_the_family_reads() {
-    // nemotron_h reads `layer_norm_epsilon`; `rms_norm_eps` is nobody's key
-    // there, so stating it changes nothing.
-    let base = read(NEMOTRON_H);
+fn a_key_of_another_family_is_refused() {
+    // nemotron_h reads `layer_norm_epsilon`; `rms_norm_eps` is nobody's key there.
     let with = edited(NEMOTRON_H, "rms_norm_eps", Some(serde_json::json!(3e-3)));
-    assert_eq!(read(&with), base);
+    assert_eq!(
+        refusal(&with),
+        "discover.rms_norm_eps: is stated and nothing here reads it, so what it changes is not \
+         known (rms_norm_eps=0.003, all_such=rms_norm_eps)"
+    );
 }
 
 #[test]

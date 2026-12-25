@@ -22,6 +22,7 @@ mod checkpoint;
 mod describe;
 mod digest;
 mod family;
+mod keys;
 mod numerics;
 pub mod safetensors;
 pub mod template;
