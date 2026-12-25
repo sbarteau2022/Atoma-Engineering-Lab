@@ -1,0 +1,63 @@
+om-intel: the fixes, what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built. Findings: the crate SITREP, crate 4.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+Baseline at 1ed7c1be: 119 tests pass; cargo-mutants 27.1.0 finds 645 changes, 524 caught, 78 do not build, 43 pass
+unnoticed (23 of them in kernels.rs, 9 in resolve.rs, 5 each in calibration.rs and verify_cost.rs,
+1 in speculation.rs; the list is mutants-before.txt).
+
+AIN-1  One element type sizes both the K/V pages and the recurrent state.
+       The executor stores K/V in bfloat16 and state in float32. The server passes the state's type, so pages are
+       planned at twice their size: 100,663,296 bytes too many for each sequence of 8,192 tokens, 12 sequences where
+       18 fit in the figures of ONE_MIND 3.4.4. KernelPlan.storage has the same fault: the widest type of any bound
+       kernel stands for both.
+       Fix: the two types are two named fields from the kernel table to the plan; no function takes one for both.
+       Must show: for Qwen3.5-0.8B at 8,192 tokens, page_bytes and snapshot_bytes equal what the MLX engine itself
+       reports (786,432 bytes for 64 tokens of pages, 20,201,472 a snapshot, read from Engine::caps in the trial load
+       of PREREG.txt); the fits counts of 3.4.4 come out as 18; the oracle's plans (both float32) do not change.
+       Dropped if any served default changes the tokens of a reply. (Widths a run may choose do change.)
+
+AIN-2  verify_cost.rs carries one machine's old timings into every binary.
+       601 lines and four embedded evidence files; no decision reads it; its cells describe a kernel replaced on
+       2026-12-21, on a chip we no longer test on. Remove it and the part of `om-server intel --model` that prints
+       it. The evidence files, R-042 and the frozen texts that cite it stay as they are.
+       Must show: no other user (compiler), lines and binary size before and after.
+
+AIN-3  The rule table in ONE_MIND 3.4.4 and the code have come apart, and the gate said to hold them (G-AI-2) was
+       never built. AI-X1 and AI-X2 are missing from the table; AI-T1, AI-M4, AI-P3 and AI-P4 say something else.
+       Fix: a check that compares ids and statements both ways, in the gate job through an existing test program;
+       the table corrected to what the code does. RuleId's hand-kept ALL becomes `listed!`.
+       Must show: the check fails on the document as it stands today, and on a row removed, added or changed.
+
+AIN-4  Things that can never happen: Note::NoRestorePoints is never made, Completion::Detached never chosen by a rule,
+       Entry.elements is written but never compared with the model's stated K/V type, phase_name exists twice.
+       Fix: remove the first and the second (the engine's own mode stays); a serving bind refuses, by name, a model
+       whose K/V or state type no bound kernel stores; one phase name.
+       Must show: a test that asks for a float16 K/V store is refused where today it is bound.
+
+AIN-5  Nothing notices when a row of the kernel table says something else about what was proven: 19 changes to it
+       pass every test (the "delete field" lines of mutants-before.txt). A certificate must not widen by accident.
+       Fix: tests that state the claims as rules over the table (a decode row of several rows must prove row
+       invariance, and so on), and the exact coverage of each certified entry where no rule can say it.
+       Must show: at most 3 of the 43 unnoticed changes left, each with its reason.
+
+AIN-6  The width-cost file is read whole whatever its size (om-server width_store.rs). The strict reader refuses bad
+       bytes only after they are all in memory.
+       Fix: the store states its own largest size and the reader stops one byte past it.
+       Must show: a file one byte too long is refused by name without being read to its end.
+
+AIN-7  calibration.rs says a changed MLX library under unchanged headers is not told apart. It is, since crate 3
+       (ENGINE_BUILD digests the library). Correct the text. Same for the test helper that names MlxSwiglu where the
+       executor runs the pinned one, if it proves to be so.
+
+AIN-8  The working reserve is a typed 1 GiB. What is done depends on A1 and A2 of PREREG.txt and is added here before it
+       is built.
+
+Kept on purpose, with the reason:
+- The kernel half of the calibration store (records per operation, `in_motion`). It is SV-8, asked for by the owner:
+  choose kernels by measured cost. It waits for two kernels that may both serve one operation. If none exists by
+  the audit's end (crate 32), it is put to the owner again.
+- Two certification keys. AI-S1 (system and processor) is the oracle's, AI-S2 (chip) the server's; only AI-S2 opens
+  serving.
+- size_memory validates the model again although `resolve` did: it is public, and the bound is what keeps its products
+  from wrapping. The cost is one pass over the layers at start.
+- One crate. 29 merges touched its source and most touched several files; no split leaves fewer rebuilds.

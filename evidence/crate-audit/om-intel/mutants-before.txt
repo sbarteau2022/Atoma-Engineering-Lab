@@ -1,0 +1,43 @@
+crates/om-intel/src/calibration.rs:278:29: replace + with *
+crates/om-intel/src/calibration.rs:278:25: replace + with *
+crates/om-intel/src/calibration.rs:381:9: replace CalibrationStore::records -> impl Iterator<Item =&CalibrationRecord> with ::std::iter::empty()
+crates/om-intel/src/calibration.rs:408:9: replace CalibrationStore::is_empty -> bool with true
+crates/om-intel/src/calibration.rs:487:24: replace < with <= in CalibrationStore::decode_for
+crates/om-intel/src/kernels.rs:357:9: delete field layer_kinds from struct Entry expression
+crates/om-intel/src/kernels.rs:389:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:402:9: delete field layer_kinds from struct Entry expression
+crates/om-intel/src/kernels.rs:407:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:423:9: delete field phases from struct Entry expression
+crates/om-intel/src/kernels.rs:427:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:442:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:468:9: delete field variant from struct Entry expression
+crates/om-intel/src/kernels.rs:476:9: delete field capability from struct Entry expression
+crates/om-intel/src/kernels.rs:479:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:485:9: delete field capability from struct Entry expression
+crates/om-intel/src/kernels.rs:486:9: delete field phases from struct Entry expression
+crates/om-intel/src/kernels.rs:489:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:499:9: delete field rows from struct Entry expression
+crates/om-intel/src/kernels.rs:500:9: delete field context from struct Entry expression
+crates/om-intel/src/kernels.rs:501:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:510:9: delete field capability from struct Entry expression
+crates/om-intel/src/kernels.rs:514:9: delete field row_invariance from struct Entry expression
+crates/om-intel/src/kernels.rs:540:9: delete field layer_kinds from struct Entry expression
+crates/om-intel/src/kernels.rs:818:27: delete ! in NoVariant::hole
+crates/om-intel/src/kernels.rs:1208:55: replace || with && in check
+crates/om-intel/src/kernels.rs:1208:72: replace > with == in check
+crates/om-intel/src/kernels.rs:1208:72: replace > with >= in check
+crates/om-intel/src/resolve.rs:96:9: replace Style::has_recurrent -> bool with true
+crates/om-intel/src/resolve.rs:96:9: replace Style::has_recurrent -> bool with false
+crates/om-intel/src/resolve.rs:96:26: replace || with && in Style::has_recurrent
+crates/om-intel/src/resolve.rs:426:14: replace > with >= in size_memory
+crates/om-intel/src/resolve.rs:499:29: replace > with >= in size_memory
+crates/om-intel/src/resolve.rs:509:16: replace < with <= in size_memory
+crates/om-intel/src/resolve.rs:594:9: replace <impl fmt::Display for Note>::fmt -> fmt::Result with Ok(Default::default())
+crates/om-intel/src/resolve.rs:638:25: replace match guard stated != storage with true in notes
+crates/om-intel/src/resolve.rs:648:71: replace > with >= in notes
+crates/om-intel/src/speculation.rs:343:83: replace + with * in bands_of
+crates/om-intel/src/verify_cost.rs:101:9: replace <impl fmt::Display for DraftArm>::fmt -> fmt::Result with Ok(Default::default())
+crates/om-intel/src/verify_cost.rs:246:20: replace match guard d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()) with true in record_digest
+crates/om-intel/src/verify_cost.rs:246:34: replace && with || in record_digest
+crates/om-intel/src/verify_cost.rs:255:47: replace || with && in cell_line
+crates/om-intel/src/verify_cost.rs:255:16: replace < with <= in cell_line
