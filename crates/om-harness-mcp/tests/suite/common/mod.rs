@@ -6,7 +6,7 @@
 
 use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{CallLimits, ToolExecutor, ToolTransport, TransportReply};
-use om_harness_mcp::{file_sha256, McpConfig, McpStdio};
+use om_harness_mcp::{file_sha256, McpClient, McpConfig};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -124,6 +124,13 @@ fn build_server() -> PathBuf {
     build_example("om-harness-mcp", SERVER)
 }
 
+/// The test server over Streamable HTTP (`examples/http_bridge.rs`).
+pub fn http_server_path() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_example("om-harness-mcp", "om-mcp-http-test-server"))
+        .clone()
+}
+
 /// SHA-256 by `sha2` directly.
 pub fn sha(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
@@ -175,8 +182,8 @@ impl Rig {
         config
     }
 
-    pub fn start(&self, mode: &str) -> McpStdio {
-        McpStdio::start(self.config(mode)).unwrap()
+    pub fn start(&self, mode: &str) -> McpClient {
+        McpClient::start(self.config(mode)).unwrap()
     }
 
     /// Everything the server wrote to stdout.
@@ -257,7 +264,7 @@ pub fn easy() -> CallLimits {
 
 /// One call on a transport that is expected to answer.
 pub fn call(
-    transport: &mut McpStdio,
+    transport: &mut McpClient,
     tool: &str,
     arguments: &str,
     limits: &CallLimits,
@@ -283,7 +290,7 @@ pub fn result_span(line: &[u8]) -> Vec<u8> {
 
 /// The identity a started transport will have inside a [`ToolExecutor`], and
 /// the executor. Consumes the transport.
-pub fn executor_of(transport: McpStdio) -> (ToolExecutor<McpStdio>, Digest32) {
+pub fn executor_of(transport: McpClient) -> (ToolExecutor<McpClient>, Digest32) {
     use om_harness::Executor;
     let executor = ToolExecutor::new(transport).unwrap();
     let identity = executor.identity();
@@ -302,7 +309,7 @@ use std::collections::HashMap;
 /// it listed.
 pub struct Fixture {
     pub rig: Rig,
-    pub executor: Option<ToolExecutor<McpStdio>>,
+    pub executor: Option<ToolExecutor<McpClient>>,
     pub identity: Digest32,
     pub ids: HashMap<String, ToolId>,
 }
@@ -313,7 +320,7 @@ pub fn fixture(mode: &str) -> Fixture {
     fixture_from(rig, transport)
 }
 
-pub fn fixture_from(rig: Rig, transport: McpStdio) -> Fixture {
+pub fn fixture_from(rig: Rig, transport: McpClient) -> Fixture {
     let ids = transport
         .listed_tools()
         .iter()
@@ -332,7 +339,7 @@ impl Fixture {
     /// Another server started from the same configuration in the same
     /// directory: another process with the same identity.
     pub fn respawn(&self, mode: &str) -> Fixture {
-        let transport = McpStdio::start(self.rig.config(mode)).unwrap();
+        let transport = McpClient::start(self.rig.config(mode)).unwrap();
         fixture_from(self.rig.clone(), transport)
     }
 

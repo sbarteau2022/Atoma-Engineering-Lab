@@ -1,0 +1,53 @@
+Night review 2026-12-25 (02:17 Central run), PR 236 remote MCP over HTTP, PIN-1, PACK-1 (claude/project-thread-c5xh0d)
+
+Merged up to main: c85986acbebdec8fd7f0e391401b10d9c25982ca518b8c3e4349038182d8d341. One conflict, in ONE_MIND.md: the INDEX block and
+§8.4 both gained sections on each side (8.4.53 here; 8.4.55 and 8.4.56 on
+main). Both kept, index regenerated with scripts/docs/gen_index.py.
+Toolchain: cargo +1.100.1, own CARGO_TARGET_DIR, Linux x86-64 cloud, 4 cores.
+
+Scoped checks (crates the PR changes: om-harness-mcp, om-harness-model,
+om-harness, om-hosted, om-telemetry):
+- cargo fmt --all -- --check: ok
+- cargo clippy -p om-harness-mcp -p om-harness-model -p om-harness -p om-hosted -p om-telemetry --all-targets --locked -D warnings: ok
+- cargo test of the same five at the merge (before the night's tests):
+  20 binaries, 1252 passed, 1 failed, 10 ignored. The failure is
+  audit::the_attempt_is_on_disk_while_the_call_is_still_running (om-harness-mcp
+  suite, "no attempt record appeared" after its 10 s wait), run with the load
+  average near 50 (native ASan suites alongside). It fails the same way on main
+  under load (see nightly-2026-12-25-full-suite.txt) and passes alone.
+- cargo test -p om-harness-mcp at 5d500fd1c5c3679623c5c4e01c1e924014fc549369d7a662c2810423898467cd: lib 28 passed, suite 121 passed, doc 1 passed, 0 failed
+- om-freeze verify (25 entries ok), check holes, boundary, doc, prov syn,
+  claims, wiring, intake parity: all ok
+- check_readme.py: README OK; fold_log.py --check-pr origin/main: ok;
+  gen_index.py --check: ok; check_crate_limits.py: crate limits OK
+
+Scoped CI run: none. GitHub refuses every job of this private repo since
+2026-12-25 02:57Z (billing).
+
+Mutants (crates/om-harness-mcp/src/http.rs, one at a time; lib + suite tests named http):
+- H5 user information ('@') allowed in the authority: caught (the_egress_rule_refuses_what_c33_names)
+- H6 the 404-after-session rule keyed on another status: caught (an_expired_session_is_not_restarted)
+- H1 URL length bound '>' read as '>=': SURVIVED -> F2, now caught (the_egress_rule_refuses_what_c33_names)
+- H2 session id up to 256 read as under 256: no test named the rule -> F1, now caught
+- H3 session id byte check dropped (CR LF allowed into a header): -> F1, now caught
+- H4 empty session id allowed: -> F1, now caught
+  (H2 to H4 caught by a_session_id_the_client_may_not_echo_is_refused)
+
+Findings:
+- F1 crates/om-harness-mcp/src/http.rs session_id_ok (line 191) and its use
+  at the initialize answer (line 374): the server-named session id is echoed
+  in every later request's headers; its rule (1 to 256 visible ASCII bytes,
+  which keeps CR LF out of a header) had no test. Fixed: test with a fake
+  HttpPost in tests/suite/http.rs.
+- F2 check_url length bound tested only far past it. Fixed: the bound and one
+  past it in the_egress_rule_refuses_what_c33_names.
+- Read and not a finding: check_url lets http:// through for any host; the
+  loopback rule for plain http is enforced by om-hosted (Endpoint::parse and
+  at connect, a_plain_endpoint_off_loopback_is_refused_at_connect), as the
+  module comment of om-harness-model/src/mcp_http.rs says.
+
+Not merged: no GitHub check can run (billing). Ready to merge once a scoped
+run of this head is green.
+Metal: not measured on Metal (no Metal code in the diff).
+
+CERTIFIED: PR 236 at 5d500fd1c5c3679623c5c4e01c1e924014fc549369d7a662c2810423898467cd
