@@ -626,8 +626,10 @@ RT_TEST(a_pass_ahead_of_other_inputs_is_never_used) {
     std::remove(shard.c_str());
 }
 
-// ESY-17: one engine's pass hangs; another engine of the process is used, closed and opened as before.
-RT_TEST(a_hung_engine_holds_up_no_other_engine) {
+// ESY-17, ESY-22: one engine's pass hangs. MLX's CPU library then holds up whoever clears its cache or sets its limit: no
+// engine does the one, and one that is told to do the other waits alone. (With more than ten tasks open MLX holds up
+// every evaluation of the process, and nothing here can help: the gate stands behind the hung pass's own work.)
+RT_TEST(no_engine_waits_for_another_over_the_cache) {
     if (rt::kMlxMetal || std::string(rt::kMlxBackendName) == "mlx-cuda") return;
     const std::string shard = write_checkpoint(11);
     Open o(shard);
@@ -656,6 +658,10 @@ RT_TEST(a_hung_engine_holds_up_no_other_engine) {
     hung.build(b, s, 2, 0);
     hung.run(b, rt_collect);
     const int32_t want = token(*other);
+    Driver third(o.model, kPageTokens, o.factory());
+    std::thread waits([&] { rt_error x{}; rt_engine_set_cache_limit(third.engine(), 1u << 20, &x); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(at_once([&] { rt_memory_stats m{}; rt_error x{}; return rt_engine_memory_get(other->engine(), &m, &x); }) == RT_OK);
     CHECK(at_once([&] { other.reset(); return 0; }) == 0);
     CHECK(at_once([&] {
               Driver again(o.model, kPageTokens, o.factory());
@@ -663,6 +669,7 @@ RT_TEST(a_hung_engine_holds_up_no_other_engine) {
           }) == want);
     CHECK(rt_engine_idle(hung.engine(), &err) == RT_NOT_READY);  // it hung all the while
     gate(false);
+    waits.join();
     std::remove(shard.c_str());
 }
 

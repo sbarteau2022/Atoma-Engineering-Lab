@@ -1,6 +1,7 @@
 The faults the reviewer's second look found unseen, and one for each third-round correction, planted one at a time
 (2026-12-25) at f4432a2e: what | where | which test fails | seconds. n: portable suites. M: MLX suites on the CPU.
-c: the crate's tests. r: tests/mlx_files.rs. The suites are clean without a fault.
+c: the crate's tests. r: tests/mlx_files.rs. The suites are clean without a fault. F20a to F20d met the first form of the file check;
+a_hung_engine_holds_up_no_other_engine is now no_engine_waits_for_another_over_the_cache.
 F17a the CPU library hands its cache back | native/rt/rt_mlx_model_executor.cpp:156 | CAUGHT mlx:a_hung_engine_holds_up_no_other_engine,test_mlx_step_program | M 152s
 F17b closing sets the cache limit | native/rt/rt_mlx_model_executor.cpp:175 | MISSED | M 156s
 F18a a voided pass is taken | native/rt/rt_mlx_model_executor.cpp:1759 | CAUGHT mlx:a_pass_ahead_of_other_inputs_is_never_used,test_mlx_step_program | M 135s

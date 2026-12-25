@@ -165,8 +165,19 @@ fn a_changed_library_file_is_refused_by_name() {
         assert!(answer.contains(&name[..6]), "{answer}");
         open.set_len(size).unwrap();
     }
+    // The loader prefers a directory for this kind of processor; nobody tells it to.
+    let nearer = beside[0].parent().unwrap().join("glibc-hwcaps/x86-64-v2");
+    fs::create_dir_all(&nearer).unwrap();
+    let mut bytes = fs::read(&beside[0]).unwrap();
+    bytes.push(0);
+    fs::write(nearer.join(beside[0].file_name().unwrap()), bytes).unwrap();
+    if cfg!(target_arch = "x86_64") {
+        let answer = again();
+        assert!(answer.contains("is not the one this build"), "{answer}");
+    }
+    fs::remove_dir_all(nearer).unwrap();
     fs::write(lib.join("mlx.metallib"), b"").unwrap();
     let answer = again();
-    assert!(answer.contains("a shader library this build"), "{answer}");
+    assert!(answer.contains("this build was not made with"), "{answer}");
     fs::remove_dir_all(dir).unwrap();
 }

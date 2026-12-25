@@ -772,21 +772,22 @@ Kill lines: a crafted description still costs 0 bytes, or a real configuration c
 | ESY-14 | medium | *From the reviewer, and left over from crate 2.* Sizes in a model description wrap in the C++ engine when the Rust checks are out of the way | summed and multiplied with checks, refused by name |
 | ESY-15 | medium | *From the reviewer.* A changed MLX header, shader library or side library leaves `ENGINE_BUILD` as it was | all are digested, and the loaded library is compared at start |
 | ESY-16 | medium | *From the reviewer.* Faults put in by hand pass the tests | a test for each |
-| ESY-17 | high on MLX's CPU library, none on Metal and CUDA | *Second look.* An engine that hangs holds up creating and closing every other engine: that library waits for all CPU streams of the process before it clears its cache | no engine clears the cache there; it keeps 32 MB at most |
+| ESY-17 | medium | *Second and third look.* An engine that hangs holds up other engines of its process. On MLX's CPU library any engine that clears its cache waits for it; on every device MLX counts open tasks once a process and, above ten, stops everybody's evaluation | no engine clears the cache there. **The second half cannot be fixed here**: the boundary against a hung engine is the process |
 | ESY-18 | medium | *Second look.* No test holds that a voided pass is never used | four changes between two steps, each with the pass ended and hung, against the plain run |
 | ESY-19 | low | *Second look.* Without the wheel's side libraries every build compiles the engine again | a directory is watched only where it exists |
-| ESY-20 | medium | *Second look.* The start compares `libmlx` only | every library and shader file beside it; a shader file the build did not have is refused |
+| ESY-20 | medium | *Second and third look.* The start compares `libmlx` only | every file of MLX the process has loaded is compared, wherever the loader took it from; one the build did not have is refused |
 | ESY-21 | low | *Second look.* Two products of sizes still wrap | checked |
+| ESY-22 | low | *Third look.* An engine that sets a cache bound while MLX waits blocks the closing of others | it waits alone |
 
 *Predictions checked* (`evidence/crate-audit/om-engine-sys/`, preregistered). A checker that shadows every page finds faults our tests miss: killed, 1.1 million calls and nothing beyond the race already known; it catches 11 of 14 planted faults and stays as the race check. Random timed traffic, judged by exact replay, finds requests that disturb each other: killed, 9,347 answers all equal to the same request alone. Changing engine code without reloading the weights is worth having: holds, 98 s to build and 29 s to start today. The processor, not the GPU, limits the next speed-up: holds, the T4 surely waits 7% of a decode step at 1 stream and 10% at 4, between steps, which belongs to `om-core` and `om-drive`.
 
 *One crate or two.* One. Moving the weights description to `om-engine-ir` spares `om-discover` 29 of 400 merges, whose tests take under a second; moving hashing and file reading spares almost nothing.
 
-*Packet, preregistered before any code of it* (`PREREG-FIX.txt`, three rounds).
+*Packet, preregistered before any code of it* (`PREREG-FIX.txt`, four rounds).
 
 Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up of 30 µs or more; a changed digest, receipt or token; more than 80 mutants survive; fewer passes run ahead than before.
 
-*Result, 2026-12-25.* The lines hold, but for ESY-7. The race is gone (12 of 12 runs before, 0 of 12 after) for 0.04% of a step. The reviewer broke seven points of the first round, among them the worst finding of the crate: the fix for hung steps did not hold with the overlapped step on. They are ESY-12 to ESY-16 and the comments. Its second look found the corrected design sound and six smaller points around it, ESY-17 to ESY-21 and one that is Cargo's own rule: a header changed but kept at its old date is not compiled again, and `ENGINE_BUILD` then still says truly what was compiled. Of 41 faults planted again 40 are caught, three of them after a further test; the last changes nothing, because the next check refuses the same sizes. 53 of 464 mutants survive; it was 213 of 538. Owed: the engine's 8-stream against its 4-stream step on the T4. Metal is not measured.
+*Result, 2026-12-25.* The lines hold, but for ESY-7. The race is gone (12 of 12 runs before, 0 of 12 after) for 0.04% of a step. The reviewer broke seven points of the first round, among them the worst finding of the crate: the fix for hung steps did not hold with the overlapped step on. They are ESY-12 to ESY-16 and the comments. Its second and third look found the corrected design sound and smaller points around it, ESY-17 to ESY-22 and one that is Cargo's own rule: a header changed but kept at its old date is not compiled again, and `ENGINE_BUILD` then still says truly what was compiled. Of 41 faults planted again 40 are caught, three of them after a further test; the last changes nothing, because the next check refuses the same sizes. 53 of 464 mutants survived before the last two rounds; it was 213 of 538. Owed: the engine's 8-stream against its 4-stream step on the T4. Metal is not measured.
 
 *Trust boundary (R23).* The crate opens nothing: no listener, file or key of its own. What crosses into it is a model's description, its weight files, the MLX library and state exported earlier; memory that C++ handles is where a mistake becomes a fault of the process.
 
@@ -795,8 +796,8 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 | A model description with absurd sizes | `ModelFacts::validate` in Rust | the engine's own checked sums, refused by name | sizes that fit and are too large for the machine: admission control's work |
 | A step plan that is wrong | the plan validator, before anything runs | pages and snapshots are pinned and counted, and their digests compared when read (content checking, deterministic mode) | with overlap on, content checking is refused, so a page changed in memory is not seen |
 | Weight files | sizes and names are compared with the description; `om-discover` hashes the files | **nothing in this crate**: MLX's own reader parses them, not tested here | a fault in that reader |
-| Another MLX library than the build's | the digests in `ENGINE_BUILD` | the loaded library, the shader file and the side libraries beside it are compared at start | a side library that the loader is told to take from elsewhere; a file changed after the start |
-| A step that hangs | the deadline | the engine is refused and left behind, its memory not freed | the memory and the thread until the process ends; creating an engine has no limit |
+| Another MLX library than the build's | the digests in `ENGINE_BUILD` | the library, the shaders and the side libraries that the process loaded are compared at the first engine | a file changed after that; a system library MLX uses |
+| A step that hangs | the deadline | the engine is refused and left behind, its memory not freed | the memory and the thread until the process ends, and with more than ten tasks of MLX open every other engine of the process; creating an engine has no limit |
 | State exported and read back | a SHA-256 of the bytes in `om-drive`'s store | **nothing**: the digest has no key | somebody who can write the store can write both |
 
 ### 3.4 Pillar A: inference and server

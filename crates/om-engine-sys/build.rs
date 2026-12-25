@@ -208,31 +208,27 @@ fn tree(dir: &Path) -> Vec<u8> {
     all.finalize().to_vec()
 }
 
-/// What the executor holds MLX's files at run time to (`mlx_library_refusal`): `<SHA-256> <path from
-/// the library's directory>`, for the library, the shaders beside it and the wheel's side libraries.
+/// What the executor holds MLX's files at run time to (`mlx_library_refusal`): `<SHA-256> <name>`, for
+/// the library, the shaders beside it and the wheel's side libraries.
 fn mlx_files(root: &Path) -> String {
-    let mut files = BTreeSet::new();
-    for (dir, from) in [("lib", ""), ("../mlx_cpu.libs", "../../mlx_cpu.libs/")] {
-        let Ok(list) = std::fs::read_dir(root.join(dir)) else {
-            continue; // `lib` was checked in mlx_root; the other is not there on macOS
-        };
-        for path in list.map(|f| f.expect("a directory entry").path()) {
-            let name = path.file_name().unwrap().to_str().expect("UTF-8");
-            assert!(
-                !name.contains(' '),
-                "om-engine-sys build: a space in {name}"
-            );
-            if [".so", ".dylib", ".metallib"]
-                .iter()
-                .any(|kind| name.contains(kind))
-            {
-                let digest = Sha256::digest(std::fs::read(&path).expect("a library file"));
-                let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
-                files.insert(format!("{hex} {from}{name} "));
-            }
-        }
+    let mut files = vec![root.join(mlx_lib_file())];
+    let shaders = root.join("lib/mlx.metallib");
+    files.extend(shaders.exists().then_some(shaders));
+    if let Ok(side) = std::fs::read_dir(root.join("../mlx_cpu.libs")) {
+        files.extend(side.map(|f| f.expect("a directory entry").path()));
     }
-    files.into_iter().collect()
+    files.sort();
+    let one = |path: &PathBuf| {
+        let name = path.file_name().unwrap().to_str().expect("UTF-8");
+        assert!(
+            !name.contains(' '),
+            "om-engine-sys build: a space in {name}"
+        );
+        let digest = Sha256::digest(std::fs::read(path).expect("a library file"));
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        format!("{hex} {name} ")
+    };
+    files.iter().map(one).collect()
 }
 
 /// Writes `$OUT_DIR/engine_build.rs`, the value of `ENGINE_BUILD`: the named

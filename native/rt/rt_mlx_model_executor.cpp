@@ -63,6 +63,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
+#ifdef __linux__
+#include <link.h>
+#endif
 #include <fstream>
 #include <unordered_set>
 #include <time.h>
@@ -149,7 +152,9 @@ private:
 //
 // MLX's CPU library waits for every CPU stream of the process before it touches the cache, so also for another engine's
 // pass that hangs (ESY-17); Metal's and CUDA's do not. There nothing is handed back: that library keeps 32 MB at most.
-// `state` does wait there: a caller asks for it by name, before its first step.
+// `state` does wait there: a caller asks for it by name, before its first step. It waits without `mu`, which every
+// engine takes to close or to read its memory. (An engine that hangs with more than ten tasks of MLX open holds up
+// every evaluation of the process, on any device: MLX counts them once. Only a process of its own guards against that.)
 class CacheBound {
 public:
     static void hand_back() {
@@ -157,12 +162,14 @@ public:
     }
     static void state(const void* owner, uint64_t bytes) {
         Shared& s = shared();
-        std::lock_guard<std::mutex> lk(s.mu);
-        uint64_t others = 0;
-        for (const auto& [who, b] : s.stated)
-            if (who != owner) others = checked_add(others, b, "mlx executor: cache limit over the live engines");
-        const uint64_t sum = checked_add(others, bytes, "mlx executor: cache limit over the live engines");
-        s.stated[owner] = bytes;
+        std::lock_guard<std::mutex> one(s.limit_mu);
+        uint64_t sum = bytes;
+        {
+            std::lock_guard<std::mutex> lk(s.mu);
+            for (const auto& [who, b] : s.stated)
+                if (who != owner) sum = checked_add(sum, b, "mlx executor: cache limit over the live engines");
+            s.stated[owner] = bytes;
+        }
         const size_t had = mx::set_cache_limit(sum);
         if (!s.mlx_default) s.mlx_default = had;
         // MLX trims only at its next allocation; what the load left is handed back now.
@@ -170,9 +177,12 @@ public:
     }
     static void drop(const void* owner) noexcept {
         Shared& s = shared();
+        const bool gpu = mx::is_available(mx::Device::gpu);
+        std::unique_lock<std::mutex> one(s.limit_mu, std::defer_lock);
+        if (gpu) one.lock();
         std::lock_guard<std::mutex> lk(s.mu);
-        if (s.stated.erase(owner) == 0) return;
-        if (mx::is_available(mx::Device::gpu)) mx::set_cache_limit(s.stated.empty() ? *s.mlx_default : total(s));
+        if (s.stated.erase(owner) != 0 && gpu && s.mlx_default)
+            mx::set_cache_limit(s.stated.empty() ? *s.mlx_default : total(s));
     }
     static uint64_t stated_total() {
         Shared& s = shared();
@@ -182,9 +192,10 @@ public:
 
 private:
     struct Shared {
+        std::mutex limit_mu;  // whoever hands MLX a limit; taken before `mu`
         std::mutex mu;
         std::unordered_map<const void*, uint64_t> stated;
-        std::optional<size_t> mlx_default;  // what MLX had before the first call
+        std::optional<size_t> mlx_default;  // what MLX had before the first call (under limit_mu)
     };
     // `state` refused a sum that does not fit, so this one does.
     static uint64_t total(const Shared& s) {
@@ -291,22 +302,25 @@ std::string shape_str(const mx::Shape& s) {
 
 }  // namespace
 
-std::string mlx_library_refusal(const std::string& dir, const char* files) {
-    const std::string shaders = "mlx.metallib";
-    bool stated = false;
+std::string mlx_library_refusal(const std::vector<std::string>& loaded, const char* files) {
+    std::unordered_map<std::string, std::string> stated;
     std::istringstream list(files);
-    for (std::string name, want; list >> want >> name;) {
-        stated |= name == shaders;
-        if (std::string why = mlx_file_refusal(dir + "/" + name, want); !why.empty()) return why;
+    for (std::string name, digest; list >> digest >> name;) stated[name] = digest;
+    for (const std::string& path : loaded) {
+        const std::string name = path.substr(path.find_last_of('/') + 1);
+        const auto it = stated.find(name);
+        if (it != stated.end()) {
+            if (std::string why = mlx_file_refusal(path, it->second); !why.empty()) return why;
+        } else if (&path == &loaded[0] || name == "mlx.metallib" || path.find("/mlx_cpu.libs/") != std::string::npos) {
+            return Diag("mlx executor: this process runs a file of MLX that this build was not made with").kv("file", path).str();
+        }
     }
-    if (!stated && std::ifstream(dir + "/" + shaders))
-        return Diag("mlx executor: a shader library this build was not made with stands beside the MLX library")
-            .kv("file", dir + "/" + shaders).str();
     return {};
 }
 
 std::string mlx_file_refusal(const std::string& path, const std::string& sha256_hex) {
     std::ifstream f(path, std::ios::binary);
+    if (!f) return Diag("mlx executor: a file of the MLX library this process runs cannot be read").kv("file", path).str();
     Sha256 h;
     std::vector<char> part(1u << 20);
     while (f.read(part.data(), std::streamsize(part.size())) || f.gcount() > 0) h.update(part.data(), size_t(f.gcount()));
@@ -1771,8 +1785,8 @@ private:
         for (const StepGraph& g : next) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
         mx::async_eval(outs);
 #ifdef RT_TESTING
-        // One output more, behind the test's call. (With the call first MLX would hold up this thread instead: it
-        // enqueues nothing more on a stream that is ten tasks behind.)
+        // One output more, behind the test's call. (With the call first MLX would hold up this thread instead: with more
+        // than ten tasks open in the process it lets nobody evaluate.)
         if (auto* call = g_in_ahead.load(); call && s_->device == mx::Device::cpu) {
             mx::scheduler::enqueue(*s_, call);
             next.back().outs.push_back(mx::negative(mx::astype(next.back().outs[0], mx::int32, *s_), *s_));
@@ -3650,8 +3664,18 @@ std::unique_ptr<Executor> make_mlx_model_executor(const rt_model_desc& model, co
         Dl_info at{};
         if (!dladdr(reinterpret_cast<const void*>(&mx::version), &at) || !at.dli_fname)
             return std::string("mlx executor: the file of the MLX library this process runs is not known");
-        const std::string path = at.dli_fname;
-        return mlx_library_refusal(path.substr(0, path.find_last_of('/')), RT_MLX_FILES);
+        std::vector<std::string> loaded{at.dli_fname};
+        const std::string shaders = loaded[0].substr(0, loaded[0].find_last_of('/') + 1) + "mlx.metallib";
+        if (std::ifstream(shaders)) loaded.push_back(shaders);
+#ifdef __linux__
+        dl_iterate_phdr(
+            [](dl_phdr_info* one, size_t, void* to) {
+                if (one->dlpi_name && *one->dlpi_name) static_cast<std::vector<std::string>*>(to)->push_back(one->dlpi_name);
+                return 0;
+            },
+            &loaded);
+#endif
+        return mlx_library_refusal(loaded, RT_MLX_FILES);
     }();
     if (!why.empty()) fail(RT_UNSUPPORTED, why);
 #endif

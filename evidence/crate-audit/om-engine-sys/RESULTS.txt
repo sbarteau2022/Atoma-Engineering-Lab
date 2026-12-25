@@ -5,7 +5,7 @@ S1  Shadow books find a page fault: KILLED (stated at 70%).
     UndefinedBehaviorSanitizer (s1-reference-seed1000000.txt, s1-reference-seed2000000.txt), and 101,317 on the MLX
     executor on the CPU with the small checkpoint of tests/test_mlx_step_program.cpp (s1-mlx-cpu.txt). 320 MB of pages,
     snapshots and captures compared byte for byte, 242,772 refusals foretold. No disagreement with rt_abi.h, no report.
-    Can it see? 14 faults planted by hand (native/rt/tests/plant.py; planted.txt): 11 are caught, most
+    Can it see? 14 faults planted by hand (scripts/verify/shadow_plants.py; planted.txt): 11 are caught, most
     within 3,000 calls. A spill slot handed out twice was caught at call 125,846 of one run and not in 200,000 calls of
     another: spills are too rare in the checker. Two are never seen: a freed page keeping its generation (the next
     allocation moves it on as well, so only a page retired at the end of its 32-bit count differs) and a step run ahead
@@ -88,25 +88,32 @@ ESY-16 holds. 19 faults planted again (planted-second-round.txt): 18 caught at o
     tell the executor, got its test and is caught.
 Step time after both rounds, 4 sequences on the reference executor, 7 pairs, order alternated: median 541 us of processor time
     against 558 with the first round alone. The spread of either is about 15%, so this shows no cost and no gain.
-Third round, after its second look (PREREG-FIX.txt, section E). It could not break the corrected design: 15 kinds of call come
-    back in under 1 ms in three hung states. It found six points around it:
-ESY-17 holds. MLX's CPU library waits for every CPU stream of the process in clear_cache and set_cache_limit (read in v0.32.5;
-    Metal's and CUDA's do not), so a hung engine held up creating and closing any other. No engine calls them there now, but
-    for the cache bound a caller sets by name. a_hung_engine_holds_up_no_other_engine.
+Third and fourth round, after its second and third look (PREREG-FIX.txt, sections E and F). It could not break the corrected design: 15 kinds of call come
+    back in under 1 ms in three hung states of their own engine. It found six points around it:
+ESY-17 holds in part. MLX's CPU library waits for every CPU stream of the process in clear_cache and set_cache_limit (read in
+    v0.32.5; Metal's and CUDA's do not), so a hung engine held up creating and closing any other. No engine calls them there
+    now, but for the cache bound a caller sets by name (no_engine_waits_for_another_over_the_cache). The wider claim, that a
+    hung engine holds up no other, is FALSE and cannot be made true here, as the third look showed: MLX counts open tasks once a process
+    (scheduler.cpp, wait_for_capacity; CPU tasks and the command buffers of Metal and CUDA alike) and above ten stops
+    whoever evaluates next. With 11 open a healthy engine's step, and creating or closing one, were not back in 6 s. Such a step
+    passes its own deadline and that engine is refused too. The boundary against a hung engine is the process.
 ESY-18 holds. a_pass_ahead_of_other_inputs_is_never_used: page rewritten, page moved and rewritten, snapshot rewritten, other
     token; tokens, state and page bytes equal the run without overlap, with the pass ended and with it hung.
 ESY-19 holds. Without the side libraries the second and third build compile nothing (0.13 s, before: the whole engine, 43 s).
-ESY-20 holds. tests/mlx_files.rs runs itself again on a copy of MLX: unchanged it is taken; a byte more in libmlx, a byte more
-    in a side library, and a shader file the build did not have are refused by name. Not covered: a side library the
-    loader is told to take from another directory, and a file changed after the process has started.
+ESY-20 holds after a correction. tests/mlx_files.rs runs itself again on a copy of MLX: unchanged it is taken; a byte more in
+    libmlx, a byte more in a side library, such a library in a directory the loader looks in first, and a shader file the
+    build did not have are refused by name. The third look got the first version to take the third of these, and a side library that
+    appeared after the build: now the files the loader has taken are compared, not those beside the library. Not
+    covered: a file changed after the first engine, and system libraries.
 ESY-21 holds. Both products are checked. The one of the row check runs on Metal only and is not run here.
+ESY-22 holds. An engine that sets a cache bound waits for MLX without the lock that closing and memory readings take.
 A header changed but kept at its old date is not compiled again: Cargo's rule. ENGINE_BUILD then says truly what was compiled.
 Planted again: the faults it found unseen, planted-third-round.txt. 19 of 22 caught at once, two after
     their tests were sharpened; the last changes nothing, the next check refuses the same sizes.
     Named as changing nothing a caller can see: drop_ahead without its wait (one stream runs in order), end_sequence looking at the
     first row only, ahead_is without the page and snapshot generations (a pool change voids the pass first). Not settled, no
     test: whether a pass may be enqueued when the step is not the whole plan, and return_buffers never clearing.
-Mutants: at e77f16f0, before the third round: 53 of 464 viable mutants survive, 213 of 538 in the audit; the line was 80 (mutants-missed-after.txt).
+Mutants: at e77f16f0, before the third and fourth round: 53 of 464 viable mutants survive, 213 of 538 in the audit; the line was 80 (mutants-missed-after.txt).
 Tests: the native suites (portable, and MLX on the CPU), the crate with and without the mlx feature, om-core, om-discover,
     om-drive and om-server pass on the merged tree. clippy 1.101.0 is clean.
 Not checked: Metal, and CUDA after these changes. The 8-stream against the 4-stream step on the T4 (ESY-11) is still owed:

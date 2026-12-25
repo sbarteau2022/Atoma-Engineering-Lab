@@ -1,8 +1,8 @@
 # Provenance: written in this repository, 2026-12-24, for check S1 of the om-engine-sys crate audit.
 """Faults planted by hand in a copy of native/rt, to see whether shadow.cpp notices each.
 
-    python3 -I -B plant.py list            the names
-    python3 -I -B plant.py NAME DIR        plants NAME in DIR, a copy of native/rt
+    python3 -I -B shadow_plants.py list            the names
+    python3 -I -B shadow_plants.py NAME DIR        plants NAME in DIR, a copy of native/rt
 """
 import pathlib
 import sys

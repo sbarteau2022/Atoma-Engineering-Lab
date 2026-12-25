@@ -120,30 +120,29 @@ std::string shard_with(const char* tensor) {
 
 // ESY-15: the library in the process is held to the digest the build states.
 RT_TEST(another_library_than_the_built_one_is_refused) {
-    const std::string path = "/tmp/rt-library-" + std::to_string(getpid());
-    auto write = [&](const char* text) { std::ofstream(path, std::ios::binary) << text; };
-    const char* abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";  // FIPS 180-4, "abc"
-    write("abc");
-    CHECK(rt::mlx_file_refusal(path, abc).empty());
-    const std::string dir = path + ".d", side = dir + "/side", shaders = dir + "/mlx.metallib";
+    const std::string dir = "/tmp/rt-library-" + std::to_string(getpid()), library = dir + "/libmlx.so", side = dir + "/side",
+                      shaders = dir + "/mlx.metallib", other = dir + "/other", gone = dir + "/mlx_cpu.libs/new";
+    const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad ";  // FIPS 180-4, "abc"
     CHECK(mkdir(dir.c_str(), 0700) == 0);
-    std::ofstream(side) << "abc";
-    // The list as build.rs writes it: a path from the library's directory.
-    const std::string files = std::string(abc) + " ../" + path.substr(5) + " " + abc + " side ";
-    CHECK(rt::mlx_library_refusal(dir, files.c_str()).empty());
-    std::ofstream(shaders) << "abc";
-    CHECK(rt::mlx_library_refusal(dir, files.c_str()).find("shader library") != std::string::npos);
-    CHECK(rt::mlx_library_refusal(dir, (files + abc + " mlx.metallib ").c_str()).empty());
-    std::remove(shaders.c_str());
+    for (const std::string& f : {library, side, shaders, other}) std::ofstream(f) << "abc";
+    const std::string files = abc + "libmlx.so " + abc + "side ";  // as build.rs writes it
+    auto why = [&](const std::vector<std::string>& loaded, const std::string& stated) {
+        return rt::mlx_library_refusal(loaded, stated.c_str());
+    };
+    CHECK(why({library, side, other}, files).empty());
+    CHECK(why({library, shaders}, files).find("was not made with") != std::string::npos);
+    CHECK(why({library, shaders}, files + abc + "mlx.metallib ").empty());
+    CHECK(why({library, gone}, files).find("was not made with") != std::string::npos);
+    CHECK(why({other}, files).find("was not made with") != std::string::npos);
     std::ofstream(side) << "abcd";
-    CHECK(rt::mlx_library_refusal(dir, files.c_str()).find("built_with=ba7816bf") != std::string::npos);
-    std::remove(side.c_str());
-    CHECK(!rt::mlx_library_refusal(dir, files.c_str()).empty());
+    CHECK(why({library}, files).empty());  // not loaded
+    CHECK(why({library, side}, files).find("built_with=ba7816bf") != std::string::npos);
+    std::ofstream(library) << "abd";
+    CHECK(why({library}, files).find("built_with=ba7816bf") != std::string::npos);
+    std::remove(library.c_str());
+    CHECK(why({library}, files).find("cannot be read") != std::string::npos);
+    for (const std::string& f : {side, shaders, other}) std::remove(f.c_str());
     rmdir(dir.c_str());
-    write("abd");
-    CHECK(rt::mlx_file_refusal(path, abc).find("built_with=ba7816bf") != std::string::npos);
-    std::remove(path.c_str());
-    CHECK(!rt::mlx_file_refusal(path, abc).empty());
 }
 
 RT_TEST(settings_default_is_valid) {

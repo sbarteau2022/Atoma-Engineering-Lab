@@ -71,3 +71,13 @@ E. ESY-17  An engine whose pass hangs holds up no other engine of the process. M
            not seen by cargo; the engine was then truly built from the old header, which is what ENGINE_BUILD says.
    ESY-21  The last two products of sizes (the reference executor's floats a token, the row check's page slot on Metal) are
            checked. The other faults the reviewer planted unseen get a test or are named as changing nothing.
+
+Fourth round (2026-12-25, after the reviewer's third look; written before any of these corrections).
+F. ESY-17  narrowed. MLX counts open tasks once for the whole process and, above ten, holds up whoever evaluates next
+           (scheduler.cpp, wait_for_capacity, v0.32.5; command buffers on Metal and CUDA are counted too). So an engine that
+           hangs can hold up every other engine's step in its process, and no code of ours can prevent that. What stays:
+           this engine's own cache calls wait for no other engine. The boundary against a hung engine is the process.
+   ESY-20  Hold what the process has in fact loaded, wherever it lies, instead of what lies beside the library. Must fail
+           before: a side library that appears after the build, and a changed one that the loader prefers from a directory
+           below. A file the build knew and MLX does not load must not refuse an engine.
+   ESY-22  A cache bound that waits for MLX holds up no other engine's memory reading or closing.
