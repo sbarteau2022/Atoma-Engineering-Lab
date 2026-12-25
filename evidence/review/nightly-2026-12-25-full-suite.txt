@@ -1,0 +1,59 @@
+Night run 2026-12-25 (02:17 Central): full end-to-end suite
+
+Main commit tested: c85986acbebdec8fd7f0e391401b10d9c25982ca518b8c3e4349038182d8d341
+(main at the time of this record: c85986acbebdec8fd7f0e391401b10d9c25982ca518b8c3e4349038182d8d341)
+Nothing was merged tonight, so this run covers main as the day left it.
+
+GitHub's scheduled full run (gate.yml, event schedule):
+- The last one, run 51604761571 (2026-12-24 14:28Z, head d05a15fb41), was RED in
+  "fmt / clippy / test / freeze": clippy::needless_borrows_for_generic_args at
+  crates/om-bench/src/mem3.rs:595 (), under the stable
+  toolchain (1.101) the workflow installs. Main already reads 
+  there at c85986ac; the clippy run below is clean.
+- Tonight's could not run, and no dispatch was attempted: GitHub refuses every
+  job of this private repo since 2026-12-25 02:57Z ("The job was not started
+  because recent account payments have failed or your spending limit needs to be
+  increased"), as in every PR run tonight (e.g. 51752133753, 08:03Z).
+So the whole suite was run here instead.
+
+Where: fresh clone of main, Linux x86-64 cloud container, 4 cores, 15 GB,
+cargo +1.100.1, CARGO_TARGET_DIR of its own; clang/c++ for native/rt.
+
+Rust (in-session):
+- cargo +1.100.1 fmt --all -- --check: exit 0
+- cargo +1.100.1 clippy --workspace --all-targets --locked -- -D warnings: exit 0
+- cargo +1.100.1 test --workspace --all-targets --locked --no-fail-fast:
+  208 test binaries, 3736 passed, 1 failed, 47 ignored.
+  FAILED: om-harness-mcp tests/suite audit::the_attempt_is_on_disk_while_the_call_is_still_running
+  ("no attempt record appeared", audit.rs:103, its 10 s wait). It ran while the
+  load average was 50 to 77 on 4 cores (the workspace build, the native ASan
+  suites and a review alongside). Re-run alone at the same commit: 5 of 5 pass,
+  then the whole om-harness-mcp suite 3 of 3 (114 passed each). It failed the
+  same way once more in PR 236's scoped run under the same load. Not an
+  integration failure between merges: a wall-clock wait that a loaded machine
+  can outlast. Not loosened here; noted for its author.
+- cargo +1.100.1 test --workspace --doc --locked --no-fail-fast: 35 doctest
+  binaries, 41 passed, 0 failed.
+
+Native engine (native/rt/tests/run_tests.sh), in-session:
+- Plain (OM_MLX_ROOT unset): exit 0; 25 suites, 294 tests, 0 failures. The 11
+  MLX suites reported not run, as the script says without OM_MLX_ROOT.
+- With MLX's CPU library: OM_MLX_ROOT from scripts/verify/mlx_cpu_root.sh
+  (pip mlx[cpu]==0.32.5), OM_MLX_DEVICE=cpu: exit 0; 34 suites, 343 tests,
+  0 failures, every portable and MLX suite PASS (test_mlx_model_executor,
+  test_mlx_step_program, test_mlx_pmath, test_mlx_exact_qmv, test_mlx_fx_qmv,
+  test_mlx_fx_ops, test_mlx_fx_attn, test_mlx_fx_gdn, test_mlx_fx_step).
+  test_paged_decode and test_qmv_rows: not run (no Metal on this machine).
+  Not measured on Metal.
+
+Not run tonight (the workflow's other jobs): om-memory with the edge feature,
+om-mind with the surreal feature, om-code with the c-family feature, the system
+gate (release), the Metal kernel text capture and Apple-compiler job, and the
+gate job's script steps (repro kit, readers' tests). They wait for GitHub.
+
+Night's reviews (records on each PR's branch):
+- PR 208: HELD (main merged in; sign-rule test added; owner question, unfrozen prereg)
+- PR 225: CERTIFIED (results reproduced; the missing probe program committed)
+- PR 230: HELD (om-freeze check doc refuses its nine SKILL.md files; two fixes pushed)
+- PR 236: CERTIFIED (main merged in; session-id rule and URL bound tested)
+None merged: no PR can get a green GitHub check while jobs are refused.
