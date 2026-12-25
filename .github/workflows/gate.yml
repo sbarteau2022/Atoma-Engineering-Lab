@@ -324,6 +324,12 @@ jobs:
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-ares') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
         run: python3 -I -B scripts/checks/ts_views.py
 
+      # Packet EDGE-7 (ONE_MIND.md 3.4.2.1): the edge's page is checked, compiled
+      # and worked in the runner's Chrome against a real run and a scripted peer.
+      - name: A person works a run in the app edge's page
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'gate')
+        run: bash scripts/ci/ares_app.sh
+
       - name: om-freeze verify
         run: cargo run --quiet --package om-freeze -- verify
 

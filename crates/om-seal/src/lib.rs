@@ -27,6 +27,14 @@
 //! The seal then binds the core log's receipt of the request (its digest
 //! chains every step that served it) when the run record closed it.
 //!
+//! # The times (packet TAP, version 2)
+//!
+//! Where a side has a `times.log` (`om_times`), the seal binds its head, so
+//! an edited or cut one is a field that differs. The log must stand beside
+//! what it is sealed with: a server's names the record's identity, a run's
+//! names the plan, and the requests of a run's calls are the transcript's, in
+//! order. A side that was not timed is sealed as absent.
+//!
 //! # What verifying means
 //!
 //! [`verify`] rebuilds the seal body from the two sides and compares it with
@@ -92,6 +100,7 @@ use om_sched::{InputEvent, InputLog};
 use om_server::edge_log::{
     body_digest, prompt_digest, read_edge_log, EdgeFrame, EdgeLog, RecordId,
 };
+use om_times::{Side, Times};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -101,8 +110,8 @@ pub use auth::{Signer, TrustedKey};
 
 /// The seal file's first bytes.
 pub const SEAL_MAGIC: &[u8; 8] = b"om-seal\0";
-/// The one version this build reads and writes.
-pub const SEAL_VERSION: u16 = 1;
+/// The one version this build reads and writes. Version 1 had no times.
+pub const SEAL_VERSION: u16 = 2;
 const BODY_DOMAIN: &[u8] = b"om-seal-body-v1";
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -130,6 +139,8 @@ pub struct SealedRecord {
     pub unclosed: bool,
     pub edge_head: Digest32,
     pub edge_frames: u64,
+    /// The head of its times log, when it was timed.
+    pub times: Option<Digest32>,
 }
 
 /// Where a call was served, when the driver admitted it.
@@ -163,6 +174,8 @@ pub struct SealBody {
     pub plan: Digest32,
     pub loop_head: Digest32,
     pub loop_entries: u64,
+    /// The head of the run's times log, when it was timed.
+    pub times: Option<Digest32>,
     pub records: Vec<SealedRecord>,
     pub calls: Vec<SealedCall>,
 }
@@ -207,6 +220,7 @@ fn fields(b: &SealBody) -> Vec<(String, Vec<u8>)> {
             "loop_entries".to_string(),
             b.loop_entries.to_le_bytes().to_vec(),
         ),
+        ("times".to_string(), opt_digest(b.times)),
         (
             "records".to_string(),
             (b.records.len() as u16).to_le_bytes().to_vec(),
@@ -221,6 +235,7 @@ fn fields(b: &SealBody) -> Vec<(String, Vec<u8>)> {
         out.push((n("unclosed"), vec![if r.unclosed { 0x02 } else { 0x01 }]));
         out.push((n("edge_head"), r.edge_head.0.to_vec()));
         out.push((n("edge_frames"), r.edge_frames.to_le_bytes().to_vec()));
+        out.push((n("times"), opt_digest(r.times)));
     }
     out.push((
         "calls".to_string(),
@@ -239,15 +254,18 @@ fn fields(b: &SealBody) -> Vec<(String, Vec<u8>)> {
                 out.push((n("at.ticket"), a.ticket.to_le_bytes().to_vec()));
                 out.push((n("at.frame"), a.frame.0.to_vec()));
                 out.push((n("at.transcript"), a.transcript.to_le_bytes().to_vec()));
-                let core = match a.core {
-                    None => vec![0x01],
-                    Some(d) => [&[0x02u8][..], &d.0].concat(),
-                };
-                out.push((n("at.core"), core));
+                out.push((n("at.core"), opt_digest(a.core)));
             }
         }
     }
     out
+}
+
+fn opt_digest(v: Option<Digest32>) -> Vec<u8> {
+    match v {
+        None => vec![0x01],
+        Some(d) => [&[0x02u8][..], &d.0].concat(),
+    }
 }
 
 fn opt_u64(v: Option<u64>) -> Vec<u8> {
@@ -299,6 +317,7 @@ impl Seal {
         let plan = r.digest("plan")?;
         let loop_head = r.digest("loop_head")?;
         let loop_entries = r.u64("loop_entries")?;
+        let times = r.opt_digest("times")?;
         let nrec = r.u16("records")?;
         let mut records = Vec::new();
         for _ in 0..nrec {
@@ -310,6 +329,7 @@ impl Seal {
                 unclosed: r.tag("unclosed")?,
                 edge_head: r.digest("edge_head")?,
                 edge_frames: r.u64("edge_frames")?,
+                times: r.opt_digest("times")?,
             });
         }
         let ncalls = r.u32("calls")?;
@@ -340,10 +360,7 @@ impl Seal {
                         ticket: r.u64("at.ticket")?,
                         frame: r.digest("at.frame")?,
                         transcript: r.u32("at.transcript")?,
-                        core: match r.tag("at.core")? {
-                            false => None,
-                            true => Some(r.digest("at.core")?),
-                        },
+                        core: r.opt_digest("at.core")?,
                     })
                 }
             };
@@ -378,6 +395,7 @@ impl Seal {
                 plan,
                 loop_head,
                 loop_entries,
+                times,
                 records,
                 calls,
             },
@@ -392,6 +410,9 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    fn opt_digest(&mut self, f: &str) -> Result<Option<Digest32>, OmError> {
+        self.tag(f)?.then(|| self.digest(f)).transpose()
+    }
     fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
         if self.bytes.len() - self.at < n {
             return Err(refuse(
@@ -454,6 +475,28 @@ pub struct ServerRun {
     pub unclosed: Option<om_drive::journal::Checkpoint>,
     pub core: CoreLog,
     pub inputs: InputLog,
+    /// When it happened, when the run was timed.
+    pub times: Option<Times>,
+}
+
+/// Reads the times log of `dir`, which must be `side`'s and stand beside
+/// `beside`.
+fn read_times(dir: &Path, side: Side, beside: Digest32) -> Result<Option<Times>, OmError> {
+    let Some(t) = om_times::read(dir)? else {
+        return Ok(None);
+    };
+    if t.side != side || t.beside != beside {
+        return Err(refuse(
+            "times.log stands beside another record",
+            format!(
+                "dir={}, side={:?}, wanted_side={side:?}, beside={}, wanted={beside}",
+                dir.display(),
+                t.side,
+                t.beside
+            ),
+        ));
+    }
+    Ok(Some(t))
 }
 
 fn read(dir: &Path, name: &str) -> Result<Vec<u8>, OmError> {
@@ -502,6 +545,18 @@ impl ServerRun {
         let core = CoreLog::decode_verified(&read(dir, FILE_CORE)?, manifest.heads.core)?;
         let inputs = InputLog::decode_verified(&read(dir, FILE_INPUTS)?, manifest.heads.input)?;
         check_admissions(dir, &edge, &inputs)?;
+        let times = read_times(dir, Side::Server, id.identity)?;
+        if let Some(t) = times.as_ref().filter(|t| !t.closed) {
+            return Err(refuse(
+                "the server run closed and its times log did not: frames were cut",
+                format!(
+                    "dir={}, frames={}, torn_bytes={}",
+                    dir.display(),
+                    t.frames.len(),
+                    t.torn
+                ),
+            ));
+        }
         Ok(ServerRun {
             dir: dir.to_path_buf(),
             id,
@@ -510,6 +565,7 @@ impl ServerRun {
             unclosed: None,
             core,
             inputs,
+            times,
         })
     }
 
@@ -565,6 +621,7 @@ impl ServerRun {
         let core = CoreLog::decode_verified_unclosed(&journal.logs[2], manifest.heads.core)?;
         let inputs = InputLog::decode_verified(&journal.logs[0], manifest.heads.input)?;
         Ok(ServerRun {
+            times: read_times(dir, Side::Server, id.identity)?,
             dir: dir.to_path_buf(),
             id,
             edge,
@@ -655,6 +712,59 @@ fn check_admissions(dir: &Path, edge: &EdgeLog, inputs: &InputLog) -> Result<(),
     Ok(())
 }
 
+/// The request files of a harness run's transcript, in the order of their
+/// numbers: a name has three digits up to call 999 and more from there. A
+/// number that is missing or a name that has none is refused.
+pub fn requests(dir: &Path) -> Result<Vec<PathBuf>, OmError> {
+    let at = dir.join("transcript");
+    let bad = |e: std::io::Error| {
+        let detail = format!("path={}, error=\"{e}\"", at.display());
+        refuse("cannot list the transcript", detail)
+    };
+    let mut found = BTreeMap::new();
+    for e in std::fs::read_dir(&at).map_err(bad)? {
+        let path = e.map_err(bad)?.path();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if let Some(n) = name.strip_suffix("-request.json") {
+            let n = n.parse().ok().filter(|k: &usize| format!("{k:03}") == n);
+            let n = n.ok_or_else(|| {
+                refuse(
+                    "a request of the transcript has no number",
+                    format!("path={}", path.display()),
+                )
+            })?;
+            found.insert(n, path);
+        }
+    }
+    if let Some((want, _)) = (1..).zip(found.keys()).find(|(want, n)| want != *n) {
+        return Err(refuse(
+            "a request of the transcript is missing",
+            format!("path={}, number={want}", at.display()),
+        ));
+    }
+    Ok(found.into_values().collect())
+}
+
+/// The times log of the harness run in `dir`, whose plan is `plan`. It must be
+/// the one `run.txt` names, when that names one.
+pub fn harness_times(dir: &Path, plan: Digest32) -> Result<Option<Times>, OmError> {
+    let times = read_times(dir, Side::Harness, plan)?;
+    let facts = om_harness::run_facts(dir)?;
+    let said = facts.iter().find_map(|l| l.strip_prefix("times_head: "));
+    let found = times.as_ref().map(|t| t.head.to_string());
+    match said {
+        Some(said) if found.as_deref() != Some(said) => Err(refuse(
+            "times.log is not the one run.txt names: it was cut, changed or taken away",
+            format!(
+                "dir={}, said={said}, found={}",
+                dir.display(),
+                found.as_deref().unwrap_or("none")
+            ),
+        )),
+        _ => Ok(times),
+    }
+}
+
 /// A harness run directory (`om-loop --out`), with its log replayed.
 pub struct LoopRun {
     pub dir: PathBuf,
@@ -662,10 +772,20 @@ pub struct LoopRun {
     pub log: LoopLog,
     /// The transcript's request files, in order.
     pub transcript: Vec<PathBuf>,
+    /// When its model calls happened, when the run was timed.
+    pub times: Option<Times>,
 }
 
 impl LoopRun {
     pub fn open(dir: &Path) -> Result<LoopRun, OmError> {
+        // Packet STEP: the calls before that turn were served to another
+        // run, whose transcript and server record have them.
+        if dir.join(om_harness::FILE_FROM).exists() {
+            return Err(refuse(
+                "the harness run was started from a turn of another run, and such a run cannot be sealed yet",
+                format!("dir={}", dir.display()),
+            ));
+        }
         let plan = LoopPlan::decode(&read(dir, "plan.bin")?)?;
         if !plan.parts().policy.sealed {
             return Err(refuse(
@@ -689,17 +809,21 @@ impl LoopRun {
                 format!("recorded={head}, replayed={}", again.log.head()),
             ));
         }
-        let mut transcript: Vec<PathBuf> = std::fs::read_dir(dir.join("transcript"))
-            .map_err(|e| refuse("cannot list the transcript", format!("error=\"{e}\"")))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.ends_with("-request.json"))
-            })
-            .collect();
-        transcript.sort();
+        let transcript = requests(dir)?;
+        let times = harness_times(dir, sha(&[&plan.encode()]))?;
+        if let Some(t) = times.as_ref().filter(|t| !t.closed) {
+            return Err(refuse(
+                "the harness run closed and its times log did not: frames were cut",
+                format!(
+                    "dir={}, frames={}, torn_bytes={}",
+                    dir.display(),
+                    t.frames.len(),
+                    t.torn
+                ),
+            ));
+        }
         Ok(LoopRun {
+            times,
             dir: dir.to_path_buf(),
             plan,
             log,
@@ -731,6 +855,7 @@ pub fn build(run: &LoopRun, servers: &[ServerRun]) -> Result<SealBody, OmError> 
             unclosed: s.unclosed.is_some(),
             edge_head: s.edge.head(),
             edge_frames: s.edge.frames.len() as u64,
+            times: s.times.as_ref().map(|t| t.head),
         })
         .collect();
     for (k, r) in records.iter().enumerate() {
@@ -747,6 +872,24 @@ pub fn build(run: &LoopRun, servers: &[ServerRun]) -> Result<SealBody, OmError> 
         .map(|p| std::fs::read(p).map(|b| body_digest(&b)))
         .collect::<Result<_, _>>()
         .map_err(|e| refuse("cannot read a transcript request", format!("error=\"{e}\"")))?;
+    if let Some(t) = &run.times {
+        // A call whose request could not be written has no exchange.
+        let timed = t
+            .calls()
+            .map(|(_, c)| c.request)
+            .filter(|d| *d != Digest32::ZERO);
+        if !timed.eq(bodies.iter().copied()) {
+            return Err(refuse(
+                "the calls of times.log are not the transcript's requests, in order",
+                format!(
+                    "dir={}, calls={}, requests={}",
+                    run.dir.display(),
+                    t.calls().count(),
+                    bodies.len()
+                ),
+            ));
+        }
+    }
     let mut next_transcript = 0usize;
     let mut calls = Vec::new();
     for e in run.log.entries() {
@@ -840,6 +983,7 @@ pub fn build(run: &LoopRun, servers: &[ServerRun]) -> Result<SealBody, OmError> 
         plan: run.plan_digest()?,
         loop_head: run.log.head(),
         loop_entries: run.log.entries().len() as u64,
+        times: run.times.as_ref().map(|t| t.head),
         records,
         calls,
     })
@@ -1063,4 +1207,31 @@ pub fn steps(body: &SealBody, servers: &[ServerRun], turn: u32) -> Vec<String> {
         out.push(line);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::requests;
+
+    #[test]
+    fn requests_are_in_the_order_of_their_numbers_past_999() {
+        let dir = std::env::temp_dir().join(format!("om-seal-requests-{}", std::process::id()));
+        let at = dir.join("transcript");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&at).unwrap();
+        let name = |n: usize| at.join(format!("{n:03}-request.json"));
+        for n in 1..=1002 {
+            std::fs::write(name(n), "").unwrap();
+        }
+        std::fs::write(at.join("001-response.body"), "").unwrap();
+        let want: Vec<_> = (1..=1002).map(name).collect();
+        assert_eq!(requests(&dir).unwrap(), want);
+        std::fs::remove_file(name(7)).unwrap();
+        let e = requests(&dir).unwrap_err().to_string();
+        assert!(e.contains("missing") && e.contains("number=7"), "{e}");
+        std::fs::write(at.join("7-request.json"), "").unwrap();
+        let e = requests(&dir).unwrap_err().to_string();
+        assert!(e.contains("has no number"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

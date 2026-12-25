@@ -28,7 +28,8 @@ fn case<T: View + PartialEq + Debug>(name: &'static str, v: T) -> (&'static str,
 fn summary(state: RunState) -> RunSummary {
     RunSummary {
         id: id(1),
-        plan: d(2),
+        plan: matches!(state, RunState::Closed { .. }).then(|| d(2)),
+        library: Some(d(6)),
         started_by: "stewart".into(),
         started_seq: u64::MAX,
         state,
@@ -68,6 +69,14 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
         ),
         case(
             "RunSummary",
+            summary(RunState::Stopped { by: StopBy::Edge }),
+        ),
+        case(
+            "RunSummary",
+            summary(RunState::Stopped { by: StopBy::Wall }),
+        ),
+        case(
+            "RunSummary",
             summary(RunState::Failed {
                 hole: "H-FACTS-01".into(),
             }),
@@ -83,6 +92,30 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                 }],
                 events_head: 12,
                 seat: true,
+                proposals: vec![
+                    OpenProposal {
+                        agent: "child-1".into(),
+                        entry: d(8),
+                        proposal: d(5),
+                        why: "w".into(),
+                        approach: "a".into(),
+                        ask: None,
+                    },
+                    OpenProposal {
+                        agent: "child-1".into(),
+                        entry: d(8),
+                        proposal: d(6),
+                        why: "w".into(),
+                        approach: "a".into(),
+                        ask: Some("which?".into()),
+                    },
+                ],
+                nudges: vec![SentNudge {
+                    agent: "child-1".into(),
+                    entry: d(9),
+                    nudge: d(7),
+                    text: "look".into(),
+                }],
             },
         ),
         case(
@@ -265,8 +298,14 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                     verdict: LegVerdict::Fail,
                     first_fault: Some("records[0].edge_head".into()),
                 },
+                ReplayLeg {
+                    name: "dispatch".into(),
+                    verdict: LegVerdict::NotRun,
+                    first_fault: Some("not made again here".into()),
+                },
             ],
             verdict: LegVerdict::Fail,
+            edge_seq: 5,
         },
     ));
     out.push(case(
@@ -283,6 +322,12 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
             version: env!("CARGO_PKG_VERSION").into(),
             routes: routes::rows(),
             limits: routes::limits(),
+            plans: vec![PlanRow {
+                name: "one-shell".into(),
+                digest: d(6),
+                seat: true,
+            }],
+            app: None,
         },
     ));
     out.push(case(
@@ -363,6 +408,8 @@ fn the_typescript_is_generated_from_these_types() {
         RunState::decl(&cfg),
         StopBy::decl(&cfg),
         AgentStatus::decl(&cfg),
+        OpenProposal::decl(&cfg),
+        SentNudge::decl(&cfg),
         RunStatus::decl(&cfg),
         RunList::decl(&cfg),
         StartRun::decl(&cfg),
@@ -382,6 +429,7 @@ fn the_typescript_is_generated_from_these_types() {
         RouteClass::decl(&cfg),
         RouteRow::decl(&cfg),
         Limits::decl(&cfg),
+        PlanRow::decl(&cfg),
         EdgeInfo::decl(&cfg),
         EdgeError::decl(&cfg),
     ] {

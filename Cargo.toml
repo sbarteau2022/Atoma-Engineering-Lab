@@ -10,12 +10,14 @@ members = [
     "crates/om-jail",
     "crates/om-private",
     "crates/om-gate",
+    "crates/om-edge",
     "crates/om-core",
     "crates/om-sched",
     "crates/om-json",
     "crates/om-harness-mcp",
     "crates/om-harness-model",
     "crates/om-fixed",
+    "crates/om-times",
     "crates/om-torus",
     "crates/om-regulator",
     "crates/om-transduce",
@@ -37,6 +39,7 @@ members = [
     "crates/om-ple",
     "crates/om-calc",
     "crates/om-seal",
+    "crates/om-report",
     "crates/om-ares",
 ]
 exclude = ["third_party"]

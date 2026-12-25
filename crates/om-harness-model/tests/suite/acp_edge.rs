@@ -361,6 +361,41 @@ fn a_new_git_hook_is_named_in_the_editor() {
     }
 }
 
+/// The options the edge sets itself, and a run started from another run's
+/// turn, are not session options.
+#[test]
+fn the_edges_own_options_are_refused() {
+    let dir = TempDir::new("acp-own");
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[]);
+    for extra in [
+        vec!["--out", "/tmp/o"],
+        vec!["--work-dir", "/tmp/w"],
+        vec!["--from", "/tmp/r", "--from-turn", "1"],
+        vec!["--from-turn", "1"],
+        vec!["--coord-shared", "x"],
+    ] {
+        let out = names_no_proxy(&mut Command::new(recorder_path()))
+            .arg("acp")
+            .arg("--sessions")
+            .arg(&sessions)
+            .args([
+                "--endpoint",
+                &peer.base(),
+                "--model",
+                "peer-model",
+                "--tokens-unlimited",
+            ])
+            .args(&extra)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{extra:?} was accepted");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("is not a session option"), "{extra:?}: {err}");
+    }
+}
+
 /// What runs with no jail is refused under `acp`, and with no jail the only
 /// mode is `ask`.
 #[test]

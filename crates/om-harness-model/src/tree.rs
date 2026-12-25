@@ -526,12 +526,33 @@ impl Tree {
     /// checked against the digest it was read with, with permissions and
     /// times.
     pub fn copy(&self, from: &Path, to: &Path) -> Result<(), Fault> {
+        self.write_by(to, |path, node| {
+            copy_file(&at(from, path), &at(to, path), node)
+        })
+    }
+
+    /// [`Tree::copy`] with each file's contents from `get`, by their digest.
+    pub fn write(
+        &self,
+        to: &Path,
+        get: &dyn Fn(&Digest32) -> Result<Vec<u8>, Fault>,
+    ) -> Result<(), Fault> {
+        self.write_by(to, |path, node| match node {
+            Node::File { mode, sha256, .. } => put(&at(to, path), &get(sha256)?, *mode),
+            _ => Ok(()),
+        })
+    }
+
+    fn write_by<F>(&self, to: &Path, file: F) -> Result<(), Fault>
+    where
+        F: Fn(&[u8], &Node) -> Result<(), Fault>,
+    {
         for (path, node) in &self.0 {
             let dst = at(to, path);
             match node {
                 Node::Dir { .. } => make_dir(&dst)?,
                 Node::File { mtime, .. } => {
-                    copy_file(&at(from, path), &dst, node)?;
+                    file(path, node)?;
                     set_mtime(&dst, *mtime)?;
                 }
                 Node::Link(target) => {

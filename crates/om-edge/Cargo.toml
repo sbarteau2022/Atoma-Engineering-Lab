@@ -1,0 +1,16 @@
+[package]
+name = "om-edge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "What every HTTP listener here does before a route is asked: the checked record of transport limits, the loop that takes connections, and one request before the host rule and the gate."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-gate = { path = "../om-gate" }
+hyper = { version = "1", default-features = false, features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio", "server", "server-auto", "http1", "http2"] }
+tokio = { version = "1", features = ["macros", "net", "sync", "time"] }

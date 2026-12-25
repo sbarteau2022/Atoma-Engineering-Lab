@@ -18,9 +18,12 @@
 //!   `--allow-host`. An address cannot be re-pointed, so any address passes.
 //! - **What sent it.** A browser marks a request a page made: it carries
 //!   `Origin`, and `Sec-Fetch-Site` says how the page relates to the server.
-//!   This server serves no page and answers no CORS preflight, so no page is
-//!   its client: a request with `Origin`, or with a `Sec-Fetch-Site` other
-//!   than `none` or `same-origin`, is refused.
+//!   A server that serves no page has no page as its client: a request with
+//!   `Origin`, or with a `Sec-Fetch-Site` other than `none` or
+//!   `same-origin`, is refused. One that serves a page itself
+//!   ([`HostPolicy::serve_a_page`]) has that page as a client and no other:
+//!   `Origin` must be the listener's own scheme and the host the request was
+//!   sent to, byte for byte. No CORS preflight is answered anywhere.
 //!
 //! A refusal is an answer of the transport, like the parser's 400: it is made
 //! before the gate, so it is no decision of [`crate::Gate`] and has no frame.
@@ -32,8 +35,12 @@
 //!   ([`crate::Gate`]) tells it from the operator.
 //! - A browser older than `Sec-Fetch-Site` and a cross-site `GET` that sends
 //!   no `Origin` are stopped by the name alone.
-//! - A page that *should* be a client (a local interface in a browser) cannot
-//!   be one until CORS is built: there is no flag that lets an origin in.
+//! - A page of another origin cannot be a client: there is no flag that lets
+//!   an origin in. That holds for this server's own page behind a front that
+//!   ends TLS, whose origin is `https` while this listener speaks `http`.
+//! - It cannot tell the page from another one that was served at the same
+//!   name and port: a service worker that a page of an earlier program left
+//!   there answers in this page's place.
 //! - A target that names one host and a `Host` field that names another are
 //!   refused (400), where RFC 9112, 3.2.2 has an origin server ignore the
 //!   field. A client that follows the RFC sends the same name twice, so the
@@ -60,6 +67,7 @@ pub const MAX_HOST_NAME_BYTES: usize = 253;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostPolicy {
     names: Vec<String>,
+    page: bool,
 }
 
 /// Why `--allow-host` did not take a name.
@@ -124,6 +132,11 @@ impl HostPolicy {
         Ok(())
     }
 
+    /// This server serves a page, which may then be its client.
+    pub fn serve_a_page(&mut self) {
+        self.page = true;
+    }
+
     /// The names added, in the order given.
     pub fn names(&self) -> &[String] {
         &self.names
@@ -178,8 +191,9 @@ pub enum Refusal {
     /// A readable name that is not this server's. The name is a DNS name in
     /// lower case, so it can be said back.
     HostNotServed(String),
-    /// The request carries `Origin`: a page made it.
-    CrossOrigin,
+    /// The request carries an `Origin` that is not one of a page this server
+    /// serves; `page` says whether it serves any.
+    CrossOrigin { page: bool },
     /// `Sec-Fetch-Site` says another site made it, or says something this
     /// server does not know.
     CrossSite,
@@ -193,7 +207,7 @@ impl Refusal {
             Refusal::HostUnreadable => "host_invalid",
             Refusal::OtherScheme { .. } => "scheme_not_served",
             Refusal::HostNotServed(_) => "host_not_served",
-            Refusal::CrossOrigin | Refusal::CrossSite => "cross_origin",
+            Refusal::CrossOrigin { .. } | Refusal::CrossSite => "cross_origin",
         }
     }
 }
@@ -224,9 +238,13 @@ impl fmt::Display for Refusal {
                 "edge.origin: this server does not answer to the name {name}. Reach it by its \
                  address or as localhost, or start it with --allow-host {name}"
             ),
-            Refusal::CrossOrigin => f.write_str(
+            Refusal::CrossOrigin { page: false } => f.write_str(
                 "edge.origin: the request carries Origin, so a web page made it. This server \
                  serves no page and answers no CORS preflight; a page cannot be its client",
+            ),
+            Refusal::CrossOrigin { page: true } => f.write_str(
+                "edge.origin: the request carries an Origin that is not this listener's own, so \
+                 a page this server does not serve made it. No other page can be its client",
             ),
             Refusal::CrossSite => f.write_str(
                 "edge.origin: Sec-Fetch-Site says another site made this request, and this \
@@ -296,12 +314,18 @@ pub fn judge(policy: &HostPolicy, seen: &Seen<'_>) -> Result<(), Refusal> {
         Host::Name(name) if policy.answers_to(&name) => {}
         Host::Name(name) => return Err(Refusal::HostNotServed(name)),
     }
-    if seen.origin != Field::Absent {
-        return Err(Refusal::CrossOrigin);
-    }
+    // The scheme is the listener's and the host is the one judged above, so
+    // nothing the request says of itself decides what its own origin is.
+    let ours = [own.as_bytes(), b"://", named].concat();
+    let from_page = match seen.origin {
+        Field::Absent => false,
+        Field::One(v) if policy.page && v == ours => true,
+        _ => return Err(Refusal::CrossOrigin { page: policy.page }),
+    };
     match seen.fetch_site {
         Field::Absent => Ok(()),
-        Field::One(v) if v == b"none" || v == b"same-origin" => Ok(()),
+        Field::One(b"same-origin") => Ok(()),
+        Field::One(b"none") if !from_page => Ok(()),
         _ => Err(Refusal::CrossSite),
     }
 }
@@ -542,7 +566,7 @@ mod tests {
         ] {
             assert_eq!(
                 judge(&local, &with(origin, Field::Absent)),
-                Err(Refusal::CrossOrigin),
+                Err(Refusal::CrossOrigin { page: false }),
                 "{origin:?}"
             );
         }
@@ -588,7 +612,8 @@ mod tests {
             Refusal::HostsDiffer,
             Refusal::HostUnreadable,
             Refusal::HostNotServed("a.example".into()),
-            Refusal::CrossOrigin,
+            Refusal::CrossOrigin { page: false },
+            Refusal::CrossOrigin { page: true },
             Refusal::CrossSite,
         ] {
             assert!(r.to_string().starts_with("edge.origin: "), "{r:?}");
@@ -597,5 +622,97 @@ mod tests {
         assert!(Refusal::HostNotServed("a.example".into())
             .to_string()
             .contains("--allow-host a.example"));
+    }
+
+    /// A server that serves a page takes a request of that page, and none of
+    /// any other origin.
+    #[test]
+    fn origin_a_page_this_server_serves_is_a_client_and_no_other_page() {
+        let mut policy = HostPolicy::local();
+        policy.allow("ares.example").unwrap();
+        let from = |origin: &'static str, host| Seen {
+            origin: Field::One(origin.as_bytes()),
+            fetch_site: Field::One(b"same-origin"),
+            ..plain(host)
+        };
+        let own = [
+            ("http://127.0.0.1:4811", "127.0.0.1:4811"),
+            ("http://localhost:4811", "localhost:4811"),
+            ("http://[::1]:4811", "[::1]:4811"),
+            ("http://ares.example", "ares.example"),
+        ];
+        for (origin, host) in own {
+            let no = Err(Refusal::CrossOrigin { page: false });
+            assert_eq!(judge(&policy, &from(origin, host)), no, "{origin}");
+        }
+        policy.serve_a_page();
+        for (origin, host) in own {
+            let seen = from(origin, host);
+            assert_eq!(judge(&policy, &seen), Ok(()), "{origin}");
+            let old = Seen {
+                fetch_site: Field::Absent,
+                ..seen
+            };
+            assert_eq!(judge(&policy, &old), Ok(()), "{origin}");
+            for site in [&b"none"[..], b"same-site", b"cross-site", b"", b"x"] {
+                let seen = Seen {
+                    fetch_site: Field::One(site),
+                    ..seen
+                };
+                assert_eq!(judge(&policy, &seen), Err(Refusal::CrossSite), "{site:?}");
+            }
+            let twice = Seen {
+                fetch_site: Field::Many,
+                ..seen
+            };
+            assert_eq!(judge(&policy, &twice), Err(Refusal::CrossSite));
+            // The scheme is the listener's: over TLS a clear-text page is
+            // another origin.
+            let tls = Seen { tls: true, ..seen };
+            let no = Err(Refusal::CrossOrigin { page: true });
+            assert_eq!(judge(&policy, &tls), no, "{origin}");
+        }
+        for other in [
+            "null",
+            "",
+            "http://127.0.0.1",
+            "http://127.0.0.1:4812",
+            "https://127.0.0.1:4811",
+            "http://localhost:4811",
+            "HTTP://127.0.0.1:4811",
+            "http://127.0.0.1:4811/",
+            "http://127.0.0.1:4811 http://127.0.0.1:4811",
+            "http://x@127.0.0.1:4811",
+            "127.0.0.1:4811",
+        ] {
+            let seen = from(other, "127.0.0.1:4811");
+            let no = Err(Refusal::CrossOrigin { page: true });
+            assert_eq!(judge(&policy, &seen), no, "{other}");
+        }
+        let twice = Seen {
+            origin: Field::Many,
+            ..from("", "127.0.0.1:4811")
+        };
+        let no = Err(Refusal::CrossOrigin { page: true });
+        assert_eq!(judge(&policy, &twice), no);
+        // A name that is pointed here is refused though page and host agree.
+        let rebound = from("http://evil.example:4811", "evil.example:4811");
+        let not_served = Refusal::HostNotServed("evil.example".into());
+        assert_eq!(judge(&policy, &rebound), Err(not_served));
+        // What is no page's stays as it was.
+        let typed = Seen {
+            fetch_site: Field::One(b"none"),
+            ..plain("127.0.0.1:4811")
+        };
+        assert_eq!(judge(&policy, &typed), Ok(()));
+        assert_eq!(judge(&policy, &plain("127.0.0.1:4811")), Ok(()));
+        for words in [
+            Refusal::CrossOrigin { page: true },
+            Refusal::CrossOrigin { page: false },
+        ] {
+            assert_eq!(words.code(), "cross_origin");
+            let says_none = words.to_string().contains("serves no page");
+            assert_eq!(says_none, words == Refusal::CrossOrigin { page: false });
+        }
     }
 }

@@ -24,7 +24,7 @@
 //!                 [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--mcp-url URL [--mcp-key-env VAR] --mcp-tool NAME...] [--judge NAME...] [--campaign NAME]
-//!                [--hooks] [--seal] [--governed | --governor-acts FILE] [--build-tool NAME...] [--stall-limit N]
+//!                [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
@@ -42,9 +42,8 @@
 //!
 //! `TASKFILE` is the task text (UTF-8), message 1 of the run. With no plan
 //! option the plan this recorder builds is fixed and small: the tool
-//! `finish` and one tool, `shell`, which runs
-//! `/bin/bash -o pipefail -c <script>` (`om_harness_model::shell` says why) with only `PATH`, `TMPDIR`
-//! and what `--shell-env` names set, in a scratch directory (`DIR/work`). It is confined in two layers
+//! `finish` and one tool, `shell`, which runs `/bin/bash -o pipefail -c
+//! <script>` (`om_harness_model::shell` says why) with only `PATH`, `TMPDIR` and what `--shell-env` names set, in a scratch directory (`DIR/work`). It is confined in two layers
 //! (finding H-05; `executor_lines` says each, and `run.txt` states both), so
 //! run the recorder only where a model with such a shell is acceptable. The token
 //! ceiling must be stated, a number or explicitly unlimited (C50 b). The
@@ -52,10 +51,9 @@
 //! endpoint's `/v1/models`, where `om-server` reports it; the run does not
 //! open without one (C103 a).
 //!
-//! What it asks when not told otherwise is what `om-server` serves:
-//! temperature 0, the only one served until sampled replies exist, and replies
-//! of at most a quarter of the context window or 2048 tokens, whichever is
-//! less, so that the window also holds the task and the turns.
+//! What it asks when not told otherwise: temperature 0, and replies of at most
+//! a quarter of the context window or 2048 tokens, whichever is less, so that
+//! the window also holds the task and the turns.
 //!
 //! Every call is sent in a lane (packet SC-3, `om_harness_model::run_lane`):
 //! interactive, with the run's workflow id taken from the plan digest. This
@@ -70,16 +68,11 @@
 //! (a build with the feature `hosted-tls`), or plain `http://` to a loopback
 //! host only; `--key-env NAME` names the variable holding the key, whose value
 //! is never printed, logged or recorded; `--ca FILE` adds trust roots. The
-//! other library options are refused without `--library`. The plan is version
-//! 16 and carries the library's identity, its host and the two bounds:
-//! `--library-hits` (hits one query asks for, 8 unless given, 1 to 64) and
-//! `--library-bytes` (the longest text one answer is shown as, 8192 unless
-//! given, 256 to 262144). The tool only reads, and a query is asked once. A
-//! library that cannot be reached or answers something unusable is shown to
-//! the model as a fixed text of its kind and recorded (the receipt, and its
-//! words in `run.txt`'s faults), and the run goes on. The query, the raw
-//! reply's digest and the typed answer are in the run's store, so the replay
-//! check answers from the record and never from the network.
+//! plan is version 16 and carries the library's identity, its host and the
+//! bounds `--library-hits` (of one query; 8, 1 to 64) and `--library-bytes`
+//! (one answer's text; 8192, 256 to 262144). A query is asked once. A library
+//! that cannot be reached is shown to the model as a fixed text and recorded,
+//! and the run goes on. Replay answers from the store, never the network.
 //!
 //! `--no-executor` gives the engine nothing to run a call with: every `shell`
 //! call is refused at the gate (G-HAR-1). The plan is the same.
@@ -143,6 +136,12 @@
 //!   after each tool returns (the readings give the latencies `om-loop index`
 //!   projects) and records `om-server`'s `x-om-request-id` when an answer
 //!   carries one.
+//! - `--tap` (packet TAP; gives `--hooks`): replies are streams, timed in
+//!   `DIR/times.log`; `--whole-replies` if the endpoint takes no `stream`.
+//! - `--keep-steps` (packet STEP): the files as they stood before each model
+//!   call are kept beside the chain, which does not say so
+//!   (`om_harness_model::steps`); `om-loop step` opens the finished run.
+//! - `--from RUN --from-turn N`: goes on from the start of that turn.
 //! - `--seal` (packet SEAL, plan version 21): every model attempt records what
 //!   served it: `x-om-request-id`, and om-server's `x-om-record` and
 //!   `x-om-ticket` when the driver admitted the request (recorded as absent
@@ -659,9 +658,9 @@ use om_harness::ir::harness_loop::{
     MAX_LIBRARY_SHOWN_BYTES, MIN_LIBRARY_SHOWN_BYTES, MIN_MODEL_CALL_MILLIS,
 };
 use om_harness::{
-    replay_loop, run_loop, run_loop_ports, run_loop_verified, sha256, CallLimits, DirStore, Engine,
-    EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
-    RunControl, ToolExecutor, ToolPort, VerifierPort,
+    replay_loop, run_loop, run_loop_from, run_loop_ports, run_loop_verified, sha256, CallLimits,
+    DirStore, Engine, EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort,
+    ProcessConfig, ProcessExecutor, RunControl, ToolExecutor, ToolPort, VerifierPort, FILE_FROM,
 };
 use om_harness_mcp::{
     file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, EnvFrom, McpClient,
@@ -671,6 +670,7 @@ use om_harness_model::acp;
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
 use om_harness_model::coord_run::{self, CoordFlags, CoordRun};
+use om_harness_model::dispatch::plan;
 use om_harness_model::gate::{
     gate_line, parse_gate, ready, Gate, ReadyGate, TestCommandVerifier, TEST_COMMAND,
 };
@@ -681,7 +681,10 @@ use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
     WORKSPACE_NAME,
 };
+use om_harness_model::step_command::{step_command, From};
+use om_harness_model::steps::{Keeper, Kept};
 use om_harness_model::turns_file::parse_turns;
+use om_harness_model::wire::Asked;
 use om_harness_model::work_run::{WorkConfig, MAX_COPY};
 use om_harness_model::work_tool::{self, Offered, WorkTool};
 use om_harness_model::{
@@ -717,6 +720,7 @@ macro_rules! say_part {
 }
 use om_ir::lane::Lane;
 use std::fs;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
@@ -773,6 +777,12 @@ struct Args {
     judges: Vec<Judge>,
     campaign: Option<String>,
     hooks: bool,
+    /// Packet TAP: how replies are asked for in a timed run.
+    tap: Option<Asked>,
+    /// `--keep-steps` (packet STEP): the files are kept before each call.
+    keep_steps: bool,
+    /// `--from RUN --from-turn N` (packet STEP).
+    from: Option<(PathBuf, u32)>,
     seal: bool,
     governed: bool,
     /// Packet GOV-ACT: the past runs the governor acts on.
@@ -936,7 +946,7 @@ const SCRIPT_PATH: &[u8] = b"/usr/bin:/bin:/usr/local/bin";
 
 /// The files a finished or failed run leaves in its folder. A folder that
 /// holds one holds an earlier run.
-const RUN_FILES: [&str; 7] = [
+const RUN_FILES: [&str; 9] = [
     "loop.log",
     "loop.head",
     "loop.partial.log",
@@ -944,6 +954,8 @@ const RUN_FILES: [&str; 7] = [
     "run.txt",
     "plan.bin",
     "transcript.sha256",
+    om_harness_model::steps::FILE_STEPS,
+    FILE_FROM,
 ];
 
 /// Refuses a folder that holds an earlier run. Nothing is made or changed
@@ -1199,7 +1211,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1241,9 +1253,14 @@ fn usage(why: &str) -> ExitCode {
          --verifier test_command    the finish check runs the command of --gate FILE (om-loop gate v1: program, arg, wall-seconds, env, inherit, expect-output lines) in the workspace, by its argument list, never a shell; a pass is status 0 within its wall (needs --workspace)\n  \
          --verifier handback        a governed child: the finish is its handback, held against --contract FILE and --contract-base DIR; --contract-brief FILE is put behind the task (om-loop dispatch --prereg gives all four)\n  \
          --coord-agent NAME         a coordinated run (plan version 19, the tool propose) on the spool bus of NAME under --coord-spool DIR; needs --coord-wait-ms and --stall-limit or --coord-nudges\n  \
+         --keep-steps               keep the files of OUT/work and the shell's TMPDIR as they stood before each model call, so the finished run can be opened at any turn and a run started from there\n  \
+         --from RUN --from-turn N   go on from the start of turn N of the finished run RUN, which kept its steps: the same options and task, a new OUT (packet STEP)\n  \
          --coord-spool DIR          the bus's directory, made or closed as this account's own (mode 0700) before it is used; a link, another account's directory and a shared one are refused\n  \
          --memory DIR               the short-term memory the run recalls from and commits to; the folder is made at the umask, so it belongs under a directory of the operator's own\n\
          \n\
+         om-loop template check FILE | run FILE --out DIR --cancel-file PATH TASKFILE | coordinated ...  one run on \
+         a version 2 run template with no task, or one dispatch of a coordinated plan (EDGE-5)\n\
+         om-loop step RUN [TURN [--out DIR]]  a finished run opened at a turn: the request, the files, time and tokens used\n\
          om-loop context RUN [--depth N]   what a finished run hands the contract of the work that goes on from it\n\
          om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
          (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
@@ -1251,11 +1268,7 @@ fn usage(why: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn parse_args() -> Result<Args, String> {
-    parse_args_from(std::env::args().skip(1))
-}
-
-fn parse_args_from(given: impl Iterator<Item = String>) -> Result<Args, String> {
+fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut endpoint = None;
     let mut model = None;
     let mut out = None;
@@ -1295,6 +1308,11 @@ fn parse_args_from(given: impl Iterator<Item = String>) -> Result<Args, String> 
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
+    let mut tap = false;
+    let mut whole_replies = false;
+    let mut keep_steps = false;
+    let mut from: Option<PathBuf> = None;
+    let mut from_turn: Option<u32> = None;
     let mut seal = false;
     let mut governed = false;
     let mut governor_acts = None;
@@ -1338,7 +1356,6 @@ fn parse_args_from(given: impl Iterator<Item = String>) -> Result<Args, String> 
     let mut library_timeout: Option<u64> = None;
     let mut coord_flags = CoordFlags::default();
     let mut work_dir: Option<PathBuf> = None;
-    let mut it = given;
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         fn num<T: std::str::FromStr>(name: &str, v: String) -> Result<T, String> {
@@ -1477,6 +1494,15 @@ fn parse_args_from(given: impl Iterator<Item = String>) -> Result<Args, String> 
             }
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
+            "--tap" => tap = true,
+            "--whole-replies" => whole_replies = true,
+            "--keep-steps" => keep_steps = true,
+            "--from" => from = Some(PathBuf::from(value("--from")?)),
+            "--from-turn" => {
+                let turn = value("--from-turn")?;
+                let bad = |_| format!("--from-turn: not a turn's number: {turn:?}");
+                from_turn = Some(turn.parse().map_err(bad)?);
+            }
             "--seal" => seal = true,
             "--governed" => governed = true,
             "--governor-acts" => {
@@ -2067,7 +2093,20 @@ fn parse_args_from(given: impl Iterator<Item = String>) -> Result<Args, String> 
             }
         }
     }
+    let from = match (from, from_turn) {
+        (None, None) => None,
+        (Some(run), Some(turn)) => Some((run, turn)),
+        _ => return Err("--from RUN and --from-turn N: give both".to_string()),
+    };
+    if from.is_some() && (kit.is_some() || work_plans || mcp.is_some()) {
+        return Err(
+            "--from: what a kit, a work plan's record or an MCP server held at the turn is not kept, so a run that has one cannot be started from a turn"
+                .to_string(),
+        );
+    }
     Ok(Args {
+        keep_steps,
+        from,
         kit,
         work_plans,
         work_seconds: work_seconds.unwrap_or(work_tool::DEFAULT_WORK_SECONDS),
@@ -2100,7 +2139,15 @@ fn parse_args_from(given: impl Iterator<Item = String>) -> Result<Args, String> 
         mcp,
         judges,
         campaign,
-        hooks,
+        hooks: hooks || tap,
+        tap: match (tap, whole_replies) {
+            (false, true) => {
+                return Err("--whole-replies says how a timed run asks; it needs --tap".into())
+            }
+            (false, false) => None,
+            (true, true) => Some(Asked::Whole),
+            (true, false) => Some(Asked::Streamed),
+        },
         seal,
         governed,
         governor_acts,
@@ -3518,14 +3565,139 @@ fn run_edge(args: Args, edge: Option<&mut acp::Edge>) -> Result<(), String> {
     }
 }
 
+/// The library of `--library`, held to its rules. Nothing is sent.
+fn open_library(args: &Args) -> Result<Option<HostedLibrary>, String> {
+    let Some(l) = &args.library else {
+        return Ok(None);
+    };
+    HostedLibrary::open(
+        &l.url,
+        "--library",
+        &l.collection,
+        l.key_env.as_deref(),
+        l.ca.as_deref(),
+        Duration::from_millis(l.timeout_millis),
+    )
+    .map(Some)
+    .map_err(|e| e.to_string())
+}
+
+/// The endpoint as `args` give it, held to its own rules, the token that is
+/// not sent in the clear to another machine among them, with no connection
+/// made.
+fn endpoint_config(
+    args: &Args,
+    bearer: Option<om_hosted::endpoint::Secret>,
+) -> Result<HttpConfig, String> {
+    let mut config = HttpConfig::new(&args.endpoint, &args.model);
+    config.bearer = bearer;
+    config.context_window = args.context_window;
+    // Packet HAR-LIVE: the reply's reasoning text is read, since the plan
+    // sends it back.
+    config.reasoning = true;
+    config.typed_calls = true;
+    config.reply = args.tap.unwrap_or_default();
+    // The endpoint's own rules, the token that is not sent in the clear to
+    // another machine among them, with no connection made.
+    config.checked_base().map_err(|e| e.to_string())?;
+    Ok(config)
+}
+
+/// Findings F-C1 and H-7: refuses a machine where the chosen jail cannot be
+/// made before anything is written, naming the flag that runs without one.
+/// The jail is built as the shell's is, from the operator's own
+/// paths, so one of them that the jail refuses (a path that would open the
+/// devices) is refused here.
+fn check_jail(args: &Args) -> Result<(), String> {
+    if args.no_builtin_tools || args.no_executor || args.unjailed_shell {
+        return Ok(());
+    }
+    // A path under the run's folder that does not stand yet is left to the
+    // shell's own jail: the run is about to make the folder. Both are
+    // compared as where they lead (`led`), not as they were written.
+    let folder = led(&args.out);
+    let stands_or_must =
+        |path: &&PathBuf| fs::symlink_metadata(path).is_ok() || !led(path).starts_with(&folder);
+    let now = |paths: &[PathBuf]| paths.iter().filter(stands_or_must).cloned().collect();
+    commands_jail(
+        now(&args.shell_read),
+        now(&args.shell_write),
+        None,
+        args.shell_jail,
+        args.work_dir.is_some(),
+    )
+    .map(drop)
+}
+
+/// Every refusal of a template's run that follows from the template and this
+/// machine alone, before anything is written (packet EDGE-5, second
+/// independent read, finding 1): `om-loop template check` makes them too, so
+/// it passes no template whose every run would be refused.
+fn template_refusals(args: &Args, workspace: bool) -> Result<(), String> {
+    open_library(args)?;
+    endpoint_config(args, None)?;
+    if args.code.is_some() && !workspace {
+        return Err("--code needs --workspace".to_string());
+    }
+    if !args.no_builtin_tools {
+        shell::check()?;
+    }
+    check_jail(args)
+}
+
+/// Refuses a path the plan hands to its run when it leads into one of `keep`
+/// or holds one (the same read, finding 2): those are the files of whoever
+/// starts the run, its records of who asked for what among them.
+fn keep_out(what: &str, given: &Path, keep: &[PathBuf]) -> Result<(), String> {
+    let path = led(given);
+    match keep.iter().find(|k| {
+        let k = led(k);
+        k.starts_with(&path) || path.starts_with(&k)
+    }) {
+        None => Ok(()),
+        Some(k) => Err(format!(
+            "{what} {} reaches {}, which --keep-out closes to a run",
+            given.display(),
+            k.display()
+        )),
+    }
+}
+
 fn run_in(
     args: Args,
     end: &mut Option<record_lines::FolderEnd>,
     mut edge: Option<&mut acp::Edge>,
 ) -> Result<(), String> {
+    // Packet STEP: what is kept is OUT/work, so a workspace anywhere else
+    // would be one no step holds.
+    if let (true, Some((dir, _, _))) = (args.keep_steps || args.from.is_some(), &args.workspace) {
+        if led(dir) != led(&args.out.join("work")) {
+            return Err(format!(
+                "--keep-steps and --from hold the files of {}, so --workspace {} must be that directory",
+                args.out.join("work").display(),
+                dir.display()
+            ));
+        }
+    }
+    // The files stand before the workspace is opened; the graph and the
+    // slice are read from the ones the first run began with, as its plan has
+    // them.
+    let from = match &args.from {
+        None => None,
+        Some((run, turn)) => {
+            refuse_used(&args.out)?;
+            let from = From::open(run, *turn)?;
+            let first = from.lay_out(&args.out)?;
+            Some((from, first))
+        }
+    };
+    let (from, first) = from.unzip();
     let mut workspace = match &args.workspace {
         None => None,
-        Some((dir, _, _)) => Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?),
+        Some((dir, _, _)) => {
+            let dir = first.as_ref().map_or(dir, |f| &f.0);
+            Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?)
+        }
     };
     // Packet COORD-4: the gate's program found and its environment read
     // before anything is written; it runs in the workspace.
@@ -3549,20 +3721,7 @@ fn run_in(
     // Packet LIB-PORT: the library's endpoint is held to its rules (TLS for
     // every host that is not loopback, the key's variable set, the trust
     // root file readable) before anything is written. Nothing is sent here.
-    let mut library = match &args.library {
-        None => None,
-        Some(l) => Some(
-            HostedLibrary::open(
-                &l.url,
-                "--library",
-                &l.collection,
-                l.key_env.as_deref(),
-                l.ca.as_deref(),
-                Duration::from_millis(l.timeout_millis),
-            )
-            .map_err(|e| e.to_string())?,
-        ),
-    };
+    let mut library = open_library(&args)?;
     let library_policy = match (&library, &args.library) {
         (Some(port), Some(l)) => Some(LibraryPolicy {
             library: LibraryPort::identity(port),
@@ -3607,6 +3766,10 @@ fn run_in(
             return Err("--slice needs --workspace".to_string())
         }
     };
+    if let (Some(_), Some((dir, _, _))) = (&first, &args.workspace) {
+        workspace = Some(DirWorkspace::open(dir).map_err(|e| e.to_string())?);
+    }
+    drop(first);
     // Packet KIT-3: the plans change OUT/work, so a workspace anywhere else
     // would be one nothing changes.
     if let (true, Some((dir, _, _))) = (args.work_plans, &args.workspace) {
@@ -3663,40 +3826,11 @@ fn run_in(
         mcp_env_from
             .push(EnvFrom::read(key, var).map_err(|e| format!("--mcp-env-from {key}={var}: {e}"))?);
     }
-    let mut config = HttpConfig::new(&args.endpoint, &args.model);
-    config.bearer = bearer;
-    config.context_window = args.context_window;
-    // Packet HAR-LIVE: the reply's reasoning text is read, since the plan
-    // sends it back.
-    config.reasoning = true;
-    config.typed_calls = true;
-    // The endpoint's own rules, the token that is not sent in the clear to
-    // another machine among them, with no connection made.
-    config.checked_base().map_err(|e| e.to_string())?;
+    let config = endpoint_config(&args, bearer)?;
     if !args.no_builtin_tools {
         shell::check()?;
     }
-    // Findings F-C1 and H-7: refuse a machine where the chosen jail cannot be
-    // made before anything is written, naming the flag that runs without
-    // one. The jail is built as the shell's is, from
-    // the operator's own paths, so one of them that the jail refuses (a
-    // path that would open the devices) is refused here.
-    if !args.no_builtin_tools && !args.no_executor && !args.unjailed_shell {
-        // A path under the run's folder that does not stand yet is left to
-        // the shell's own jail: the run is about to make the folder. Both
-        // are compared as where they lead (`led`), not as they were written.
-        let folder = led(&args.out);
-        let stands_or_must =
-            |path: &&PathBuf| fs::symlink_metadata(path).is_ok() || !led(path).starts_with(&folder);
-        let now = |paths: &[PathBuf]| paths.iter().filter(stands_or_must).cloned().collect();
-        commands_jail(
-            now(&args.shell_read),
-            now(&args.shell_write),
-            None,
-            args.shell_jail,
-            args.work_dir.is_some(),
-        )?;
-    }
+    check_jail(&args)?;
     // Review of the second round's fixes, finding H4-5. The memory and the
     // spool are opened here, after every refusal above. Each makes or
     // changes a directory (the shard; the spool, which is made or closed,
@@ -3834,6 +3968,11 @@ fn run_in(
             library: library_policy,
         },
     )?;
+    if let Some(from) = &from {
+        from.same_plan(&plan)?;
+        from.same_reach(&format!("{}{}", executor_lines(&args), grant_lines(&args)))?;
+        write(&out.join(FILE_FROM), from.origin.text().as_bytes())?;
+    }
     write(&out.join("plan.bin"), &plan.encode())?;
     // Before the loop opens: it records the port's identity, which names the
     // lane (packet SC-3).
@@ -3843,6 +3982,11 @@ fn run_in(
         let lane = run_lane(&sha256(&plan.encode())).map_err(|e| e.to_string())?;
         port.set_lane(lane);
         say!("lane: {}", lane_text(&lane));
+    }
+    if args.tap.is_some() {
+        let log = om_times::Writer::create(&out, om_times::Side::Harness, sha256(&plan.encode()))
+            .map_err(|e| e.to_string())?;
+        port.set_times(log);
     }
 
     let engine = if args.no_executor || args.work_plans {
@@ -3960,6 +4104,23 @@ fn run_in(
         )),
         None => None,
     };
+    let mut keeper = match args.keep_steps {
+        false => None,
+        true => {
+            let first = from.as_ref().map_or(0, |f| f.origin.start.calls) + 1;
+            let mut keeper = Keeper::create(&out, sha256(&plan.encode()), first)?;
+            if let Some(steps) = from.as_ref().and_then(|f| f.past.steps.as_ref()) {
+                if first > 1 {
+                    keeper.adopt(steps, 1)?;
+                }
+            }
+            Some(keeper)
+        }
+    };
+    let mut asked = Kept {
+        port: &mut port,
+        steps: keeper.as_mut(),
+    };
     // Packet ACP-1: through the editor edge, the model's replies, the
     // dispatched calls and the run control are seen by the editor, and the
     // editor is the turn source. The ports themselves are the run's own.
@@ -3972,8 +4133,8 @@ fn run_in(
     }
     let (mut acp_model, mut acp_tools, mut acp_clock) = (None, None, None);
     let model: &mut dyn ModelPort = match edge.as_ref() {
-        Some(e) => acp_model.insert(e.model(&mut port)),
-        None => &mut port,
+        Some(e) => acp_model.insert(e.model(&mut asked)),
+        None => &mut asked,
     };
     let tools_dyn: &mut dyn ToolPort = match edge.as_ref() {
         Some(e) => acp_tools.insert(e.tools(&mut tools, acp_names)),
@@ -3983,7 +4144,8 @@ fn run_in(
         Some(e) => acp_clock.insert(e.control(WallClock::new(None))),
         None => &mut clock,
     };
-    let ran = if memory.is_some()
+    let ran = if from.is_some()
+        || memory.is_some()
         || regulator.is_some()
         || workspace.is_some()
         || turn_port.is_some()
@@ -4008,7 +4170,20 @@ fn run_in(
             bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
             regulator: regulator.as_mut().map(|r| r.as_mut() as _),
         };
-        run_loop_ports(&plan, model, tools_dyn, clock_dyn, &mut store, ports)
+        match &from {
+            None => run_loop_ports(&plan, model, tools_dyn, clock_dyn, &mut store, ports),
+            Some(from) => run_loop_from(
+                &from.past.log,
+                &from.past.store,
+                from.origin.turn,
+                &plan,
+                model,
+                tools_dyn,
+                clock_dyn,
+                &mut store,
+                ports,
+            ),
+        }
     } else if plan.parts().verifier.is_some() {
         // A run with no workspace: the checker of packet PH-2 (the test
         // command needs a workspace, which the argument check holds).
@@ -4045,6 +4220,14 @@ fn run_in(
     // From here on the run writes, and reads back, by the way it holds when
     // the folder's name is not safe to use, and by the name otherwise.
     end.check();
+    // After the look, which gives back the rights a command took from the
+    // run's own folder: the last reading needs them.
+    let mut step_lines = from.as_ref().map(From::lines).unwrap_or_default();
+    match keeper.as_mut().map(Keeper::close) {
+        None => {}
+        Some(Ok(head)) => step_lines.push_str(&format!("steps_head: {head}\n")),
+        Some(Err(why)) => step_lines.push_str(&format!("steps: not whole: {why}\n")),
+    }
     let out = end.way()?;
     let transcript = out.join("transcript");
 
@@ -4052,6 +4235,11 @@ fn run_in(
     // before the loop's own result is looked at, so a loop that could not
     // run still leaves what was sent and received.
     let exchanges = port.take_exchanges();
+    let times = match port.close_times() {
+        None => String::new(),
+        Some(Ok(head)) => format!("times_head: {head}\n"),
+        Some(Err(e)) => format!("times: not whole: {e}\n"),
+    };
     let mut sums = String::new();
     for (i, ex) in exchanges.iter().enumerate() {
         let n = i + 1;
@@ -4087,6 +4275,8 @@ fn run_in(
             text.push_str(&format!("turns_with_a_receipt: {}\n", abort.turns));
             text.push_str(&format!("entries_minted: {}\n", abort.log.len()));
             text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
+            text.push_str(&times);
+            text.push_str(&step_lines);
             text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
@@ -4158,6 +4348,8 @@ fn run_in(
     text.push_str(&format!("tokens_reported: {}\n", run.tokens));
     text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
     text.push_str(&format!("log_head: {head}\n"));
+    text.push_str(&times);
+    text.push_str(&step_lines);
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     // Only a run that sent a lane says so: a `--no-lane` run's run.txt is
     // the build before's.
@@ -4333,6 +4525,8 @@ const ACP_REFUSED: &[&str] = &[
     "--kit",
     "--slice",
     "--code",
+    "--from",
+    "--from-turn",
 ];
 
 /// What `om-loop acp` refuses because it runs with no jail: in a person's
@@ -4426,7 +4620,7 @@ fn acp_command(rest: &[String]) -> ExitCode {
         "/".to_string(),
         sessions.join("check.task").display().to_string(),
     ]);
-    if let Err(why) = parse_args_from(check.into_iter()) {
+    if let Err(why) = parse_args(check.into_iter()) {
         return usage(&format!("om-loop acp: {why}"));
     }
     STDOUT_IS_PROTOCOL.store(true, Ordering::SeqCst);
@@ -4469,11 +4663,124 @@ impl acp::Launcher for LoopLauncher {
             edge.cwd.display().to_string(),
             task.display().to_string(),
         ]);
-        let mut args = parse_args_from(argv.into_iter())?;
+        let mut args = parse_args(argv.into_iter())?;
         // A reply with no tool call hands the turn back to the editor.
         args.text_yields = true;
         run_edge(args, Some(edge))
     }
+}
+
+/// `om-loop template check FILE`, `om-loop template run FILE --out DIR
+/// --cancel-file PATH TASKFILE` and `om-loop template coordinated ...` (packet
+/// EDGE-5, ONE_MIND.md §3.4.2.1). FILE is a dispatch's run template with no
+/// task, and is run as one run on its settings, or a coordinated plan
+/// ([`om_harness_model::dispatch::plan`]), and is run as one dispatch.
+///
+/// `check` makes every refusal `run` makes that follows from FILE and this
+/// machine alone, and says FILE's digest and its wall, which whoever starts
+/// the run enforces. `--keep-out PATH`, any number, closes PATH to what FILE
+/// hands to its commands. `coordinated` prints the plan its options give.
+fn template_command(args: &[String]) -> ExitCode {
+    match template_result(args) {
+        Ok(code) => code,
+        Err(why) => {
+            eprintln!("om-loop template: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn template_result(words: &[String]) -> Result<ExitCode, String> {
+    if let Some(("coordinated", rest)) = words.split_first().map(|(w, r)| (w.as_str(), r)) {
+        let bytes = plan::compose(rest)?;
+        io::stdout()
+            .write_all(&bytes)
+            .map_err(|e| format!("cannot write the plan: {e}"))?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    let mut keep = Vec::new();
+    let mut left = Vec::new();
+    let mut it = words.iter().map(String::as_str);
+    while let Some(w) = it.next() {
+        match (w, w == "--keep-out") {
+            (_, false) => left.push(w),
+            (_, true) => keep.push(PathBuf::from(it.next().ok_or("--keep-out needs a value")?)),
+        }
+    }
+    let (file, given) = match left[..] {
+        ["check", file] => (file, None),
+        ["run", file, "--out", out, "--cancel-file", cancel, task] => {
+            (file, Some([out, cancel, task]))
+        }
+        _ => {
+            eprintln!(
+                "usage: om-loop template check FILE [--keep-out PATH]...\n       \
+                 om-loop template run FILE --out DIR --cancel-file PATH [--keep-out PATH]... TASKFILE\n       \
+                 om-loop template coordinated --workspace DIR --workspace-commit HEX \
+                 --decomposition FILE --template FILE --coord FILE --wall-seconds N \
+                 [--workspace-exclude PATH]... [--workspace-exclude-name NAME]... \
+                 [--workspace-no-default-excludes] [--parallel N] [--stop-on-failure]"
+            );
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let bytes = fs::read(file).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let coordinated = plan::is_coordinated(&bytes)
+        .then(|| plan::CoordinatedPlan::parse(&bytes))
+        .transpose()?;
+    let (settings, wall) = match &coordinated {
+        Some(p) => (p.template.args.clone(), p.wall_seconds),
+        None => {
+            let t = om_harness_model::dispatch::parse_template_alone(&bytes)?;
+            (t.args, t.wall_seconds)
+        }
+    };
+    let [out, cancel, task] = given.unwrap_or(["run", "cancel", "task"]);
+    let mut one = settings;
+    // The plan's digest does not follow from where the run's folder is.
+    if !one.iter().any(|a| a == "--no-executor") {
+        one.extend(["--executor-label".into(), "run/work".into()]);
+    }
+    one.extend(["--out", out, "--cancel-file", cancel, task].map(String::from));
+    // A dispatch's child is given more than this and none of these: what it
+    // has of the template is read here as it will read it.
+    let one = parse_args(one.into_iter())?;
+    template_refusals(&one, coordinated.is_some())?;
+    // Read by every command, whatever the plan says.
+    for dir in om_jail::SYSTEM_READ {
+        keep_out("what every jail reads,", Path::new(dir), &keep)?;
+    }
+    for (what, paths) in [
+        ("--shell-read", &one.shell_read),
+        ("--shell-write", &one.shell_write),
+    ] {
+        for path in paths {
+            keep_out(what, path, &keep)?;
+        }
+    }
+    if let Some(p) = &coordinated {
+        keep_out("the workspace", &p.workspace, &keep)?;
+    }
+    match (coordinated, given) {
+        (None, None) => println!("template {} wall-seconds {wall}", sha256(&bytes)),
+        (Some(p), None) => println!(
+            "coordinated {} wall-seconds {wall} seat {}",
+            sha256(&bytes),
+            if p.seat { "on" } else { "off" }
+        ),
+        (None, Some(_)) => run(one)?,
+        (Some(p), Some(_)) => {
+            let words = fs::read_to_string(task)
+                .map_err(|e| format!("cannot read the task file {task}: {e}"))?;
+            let (merged, summary) = p.run(Path::new(out), Path::new(cancel), &words)?;
+            print!("{summary}");
+            if !merged {
+                eprintln!("om-loop template: the record is written and the slices did not merge");
+                return Ok(ExitCode::from(3));
+            }
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn main() -> ExitCode {
@@ -4578,9 +4885,19 @@ fn main() -> ExitCode {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::dispatch::dispatch_command(&rest);
         }
+        // Packet STEP: a finished run opened at a turn.
+        Some("step") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return step_command(&rest);
+        }
+        // Packet EDGE-5: a run template run alone, as the app edge starts one.
+        Some("template") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return template_command(&rest);
+        }
         Some(_) | None => {}
     }
-    let args = match parse_args() {
+    let args = match parse_args(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(why) => return usage(&why),
     };

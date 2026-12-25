@@ -46,8 +46,8 @@
 //! the operating system's, through `ToSocketAddrs`; each address is tried in
 //! order within the deadline.
 
-use om_hosted::http1::{read_response, write_all, Deadline};
-pub use om_hosted::http1::{HttpError, Response, MAX_HEADER_BYTES};
+use om_hosted::http1::{read_response_timed, write_all, Deadline};
+pub use om_hosted::http1::{Arrivals, HttpError, Response, MAX_HEADER_BYTES};
 use std::fmt;
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -174,6 +174,7 @@ fn exchange(
     body: Option<&[u8]>,
     wall: Duration,
     max_body: usize,
+    when: &mut Arrivals,
 ) -> Result<Response, HttpError> {
     let deadline = Deadline::after(wall);
     let mut stream = connect(url, &deadline)?;
@@ -202,18 +203,19 @@ fn exchange(
         bytes.extend_from_slice(body);
     }
     write_all(&mut stream, &bytes, &deadline)?;
-    read_response(&mut stream, &deadline, max_body, true)
+    read_response_timed(&mut stream, &deadline, max_body, true, when)
 }
 
-/// `POST url` with a JSON body.
+/// `POST url` with a JSON body; `when` says when the answer came.
 pub fn post(
     url: &Url,
     extra_headers: &[(String, String)],
     body: &[u8],
     wall: Duration,
     max_body: usize,
+    when: &mut Arrivals,
 ) -> Result<Response, HttpError> {
-    exchange("POST", url, extra_headers, Some(body), wall, max_body)
+    exchange("POST", url, extra_headers, Some(body), wall, max_body, when)
 }
 
 /// `GET url`.
@@ -223,7 +225,15 @@ pub fn get(
     wall: Duration,
     max_body: usize,
 ) -> Result<Response, HttpError> {
-    exchange("GET", url, extra_headers, None, wall, max_body)
+    exchange(
+        "GET",
+        url,
+        extra_headers,
+        None,
+        wall,
+        max_body,
+        &mut Arrivals::default(),
+    )
 }
 
 #[cfg(test)]

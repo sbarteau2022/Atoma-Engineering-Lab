@@ -303,6 +303,15 @@ pub struct EventsLog {
     shut: Option<&'static str>,
 }
 
+/// A process that is being started holds a copy of every open file for a
+/// moment, and the lock is the file's: given back here, it does not wait for
+/// that copy to close.
+impl Drop for EventsLog {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 fn own(path: &Path) -> Result<(File, Kept), EventsError> {
     om_private::append_own(path).map_err(|e| refused(None, 0, e))
 }
@@ -484,6 +493,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    /// The copy a process that is being started holds does not keep the next
+    /// one out.
+    #[test]
+    fn a_log_s_lock_goes_with_it_though_a_copy_of_its_file_is_open() {
+        let path = dir().join("events.log");
+        let log = EventsLog::create(&path).unwrap();
+        let copy = log.file.try_clone().unwrap();
+        assert!(EventsLog::open(&path).is_err());
+        drop(log);
+        EventsLog::open(&path).unwrap();
+        drop(copy);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     fn three(path: &Path) -> Vec<RunEvent> {
