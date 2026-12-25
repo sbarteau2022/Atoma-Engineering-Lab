@@ -70,6 +70,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -145,8 +146,15 @@ private:
 // memory limit: 1.5 times the device's working set. So a process grows with every new buffer size it meets, past
 // whatever its memory plan reserved. MLX has one allocator per process and an engine is one of several, so the limit
 // handed to MLX is the sum over the live engines that stated one; the last to go restores what MLX had.
+//
+// MLX's CPU library waits for every CPU stream of the process before it touches the cache, so also for another engine's
+// pass that hangs (ESY-17); Metal's and CUDA's do not. There nothing is handed back: that library keeps 32 MB at most.
+// `state` does wait there: a caller asks for it by name, before its first step.
 class CacheBound {
 public:
+    static void hand_back() {
+        if (mx::is_available(mx::Device::gpu)) mx::clear_cache();
+    }
     static void state(const void* owner, uint64_t bytes) {
         Shared& s = shared();
         std::lock_guard<std::mutex> lk(s.mu);
@@ -154,18 +162,17 @@ public:
         for (const auto& [who, b] : s.stated)
             if (who != owner) others = checked_add(others, b, "mlx executor: cache limit over the live engines");
         const uint64_t sum = checked_add(others, bytes, "mlx executor: cache limit over the live engines");
-        const bool first = s.stated.empty();
         s.stated[owner] = bytes;
         const size_t had = mx::set_cache_limit(sum);
-        if (first) s.mlx_default = had;
+        if (!s.mlx_default) s.mlx_default = had;
         // MLX trims only at its next allocation; what the load left is handed back now.
-        if (mx::get_cache_memory() > sum) mx::clear_cache();
+        if (mx::get_cache_memory() > sum) hand_back();
     }
     static void drop(const void* owner) noexcept {
         Shared& s = shared();
         std::lock_guard<std::mutex> lk(s.mu);
         if (s.stated.erase(owner) == 0) return;
-        mx::set_cache_limit(s.stated.empty() ? s.mlx_default : total(s));
+        if (mx::is_available(mx::Device::gpu)) mx::set_cache_limit(s.stated.empty() ? *s.mlx_default : total(s));
     }
     static uint64_t stated_total() {
         Shared& s = shared();
@@ -177,7 +184,7 @@ private:
     struct Shared {
         std::mutex mu;
         std::unordered_map<const void*, uint64_t> stated;
-        size_t mlx_default = 0;
+        std::optional<size_t> mlx_default;  // what MLX had before the first call
     };
     // `state` refused a sum that does not fit, so this one does.
     static uint64_t total(const Shared& s) {
@@ -284,7 +291,21 @@ std::string shape_str(const mx::Shape& s) {
 
 }  // namespace
 
-std::string mlx_library_refusal(const char* path, const char* sha256_hex) {
+std::string mlx_library_refusal(const std::string& dir, const char* files) {
+    const std::string shaders = "mlx.metallib";
+    bool stated = false;
+    std::istringstream list(files);
+    for (std::string name, want; list >> want >> name;) {
+        stated |= name == shaders;
+        if (std::string why = mlx_file_refusal(dir + "/" + name, want); !why.empty()) return why;
+    }
+    if (!stated && std::ifstream(dir + "/" + shaders))
+        return Diag("mlx executor: a shader library this build was not made with stands beside the MLX library")
+            .kv("file", dir + "/" + shaders).str();
+    return {};
+}
+
+std::string mlx_file_refusal(const std::string& path, const std::string& sha256_hex) {
     std::ifstream f(path, std::ios::binary);
     Sha256 h;
     std::vector<char> part(1u << 20);
@@ -293,8 +314,8 @@ std::string mlx_library_refusal(const char* path, const char* sha256_hex) {
     for (const uint8_t b : h.finish())
         for (const int half : {b >> 4, b & 15}) got += "0123456789abcdef"[half];
     if (got == sha256_hex) return {};
-    return Diag("mlx executor: the MLX library this process runs is not the one this build was made with")
-        .kv("sha256", got.substr(0, 16)).kv("built_with", std::string(sha256_hex).substr(0, 16)).kv("library", path).str();
+    return Diag("mlx executor: a file of the MLX library this process runs is not the one this build was made with")
+        .kv("sha256", got.substr(0, 16)).kv("built_with", sha256_hex.substr(0, 16)).kv("file", path).str();
 }
 
 void validate_weights(const rt_model_desc& m, const rt_weights_desc& w) {
@@ -589,7 +610,7 @@ public:
             if (!rt::kMlxMetal) check_linear_widths();
             check_gated_delta_widths();
             if (rt::kMlxMetal) check_attention_widths();
-            mx::clear_cache();  // the check's buffers, of every width
+            CacheBound::hand_back();  // the check's buffers, of every width
         }
         if (fixed_) fx_freeze();
         // ABI v4: the math stated at creation. PINNED and EXACT are what rt_engine_set_math would set.
@@ -615,7 +636,7 @@ public:
         t_.clear();
         if (nofuse_set_) mx::set_compile_mode(mx::CompileMode::enabled);
         try {
-            mx::clear_cache();
+            CacheBound::hand_back();
         } catch (...) {
         }
     }
@@ -3242,7 +3263,10 @@ private:
         const uint32_t P = layout_.page_tokens;
         const std::vector<uint32_t> ctxs{4100, P, 4095, 1023, P + 1, 4096, 1024, 0};
         static_assert(kQmvRowsMax == 8);
-        const uint32_t pages = (4100 + P - 1) / P, slot = 2 * P * uint32_t(Hkv * D);
+        const uint32_t pages = (4100 + P - 1) / P;
+        const char* const what = "mlx executor: the row check's pool (pages * 2 * page_tokens * kv_heads * head_dim)";
+        const uint32_t slot = uint32_t(checked_int(checked_mul(checked_mul(2ull * P, Ld.kv_heads, what), Ld.head_dim, what), what));
+        (void)checked_int(checked_mul(pages, slot, what), what);
         uint32_t at = 0;
         const mx::array pool = fixed_input(at, {int(pages), int(slot)}, mx::bfloat16),
                         q = fixed_input(at, {kQmvRowsMax, Hq, 1, D}, mx::bfloat16),
@@ -3405,7 +3429,7 @@ private:
                 return std::find(widths_.begin(), widths_.end(), w) != widths_.end();
             }))
             return;
-        mx::clear_cache();
+        CacheBound::hand_back();
         freed_.clear();
     }
     // Packet S-7c: the passes that computed several sequences' rows, and those rows.
@@ -3621,12 +3645,13 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
 std::unique_ptr<Executor> make_mlx_model_executor(const rt_model_desc& model, const rt_weights_desc& weights,
                                                   const rt_weight_conventions& conventions,
                                                   const rt_mlx_settings& settings, uint32_t page_tokens) {
-#ifdef RT_MLX_LIBRARY_SHA256
+#ifdef RT_MLX_FILES
     static const std::string why = [] {  // read once a process: the library does not change under it
         Dl_info at{};
         if (!dladdr(reinterpret_cast<const void*>(&mx::version), &at) || !at.dli_fname)
             return std::string("mlx executor: the file of the MLX library this process runs is not known");
-        return mlx_library_refusal(at.dli_fname, RT_MLX_LIBRARY_SHA256);
+        const std::string path = at.dli_fname;
+        return mlx_library_refusal(path.substr(0, path.find_last_of('/')), RT_MLX_FILES);
     }();
     if (!why.empty()) fail(RT_UNSUPPORTED, why);
 #endif

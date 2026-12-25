@@ -22,6 +22,7 @@
 #include <fstream>
 #include <functional>
 #include <string>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <unordered_map>
 #include <vector>
@@ -123,11 +124,26 @@ RT_TEST(another_library_than_the_built_one_is_refused) {
     auto write = [&](const char* text) { std::ofstream(path, std::ios::binary) << text; };
     const char* abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";  // FIPS 180-4, "abc"
     write("abc");
-    CHECK(rt::mlx_library_refusal(path.c_str(), abc).empty());
+    CHECK(rt::mlx_file_refusal(path, abc).empty());
+    const std::string dir = path + ".d", side = dir + "/side", shaders = dir + "/mlx.metallib";
+    CHECK(mkdir(dir.c_str(), 0700) == 0);
+    std::ofstream(side) << "abc";
+    // The list as build.rs writes it: a path from the library's directory.
+    const std::string files = std::string(abc) + " ../" + path.substr(5) + " " + abc + " side ";
+    CHECK(rt::mlx_library_refusal(dir, files.c_str()).empty());
+    std::ofstream(shaders) << "abc";
+    CHECK(rt::mlx_library_refusal(dir, files.c_str()).find("shader library") != std::string::npos);
+    CHECK(rt::mlx_library_refusal(dir, (files + abc + " mlx.metallib ").c_str()).empty());
+    std::remove(shaders.c_str());
+    std::ofstream(side) << "abcd";
+    CHECK(rt::mlx_library_refusal(dir, files.c_str()).find("built_with=ba7816bf") != std::string::npos);
+    std::remove(side.c_str());
+    CHECK(!rt::mlx_library_refusal(dir, files.c_str()).empty());
+    rmdir(dir.c_str());
     write("abd");
-    CHECK(rt::mlx_library_refusal(path.c_str(), abc).find("built_with=ba7816bf") != std::string::npos);
+    CHECK(rt::mlx_file_refusal(path, abc).find("built_with=ba7816bf") != std::string::npos);
     std::remove(path.c_str());
-    CHECK(!rt::mlx_library_refusal(path.c_str(), abc).empty());
+    CHECK(!rt::mlx_file_refusal(path, abc).empty());
 }
 
 RT_TEST(settings_default_is_valid) {
@@ -243,6 +259,31 @@ RT_TEST(unimplemented_shapes_are_refused_by_name) {
                 rt::validate_weights(m, w.w);
             }),
             RT_UNSUPPORTED, "MoE feed-forward", "no parity run", "moe_experts=8");
+}
+
+// ESY-14: the sizes of a gated-delta layer. Each geometry's bytes come to the 64 stated only when a sum or product wraps.
+RT_TEST(a_gated_delta_state_of_more_than_64_bits_is_refused) {
+    struct Geometry { uint32_t key_heads, value_heads, key_dim, value_dim, kernel; const char* what; };
+    const Geometry all[] = {
+        {1, 1u << 31, 1u << 31, 1u << 31, 2, "gated-delta state"},           // value * key_dim
+        {1u << 31, 1u << 31, 1u << 31, 1u << 31, 2, "gated-delta state"},    // 2 * key_heads * key_dim + value
+        {1u << 30, 1u << 30, 1, 1u << 30, 1u << 31, "gated-delta state"},    // (kernel - 1) * width
+        {1, 1u << 30, 1u << 1, 1u << 31, 2, "gated-delta state"},            // the bytes
+    };
+    for (const Geometry& g : all)
+        REFUSES(([&g] {
+                    Model model = small_model();
+                    model.layers.push_back(state(64, RT_LAYER_GATED_DELTA));
+                    const rt_model_desc m = with_manifest(model);
+                    Weights w({"a.safetensors"});
+                    w.w.gd_key_heads = g.key_heads;
+                    w.w.gd_value_heads = g.value_heads;
+                    w.w.gd_key_dim = g.key_dim;
+                    w.w.gd_value_dim = g.value_dim;
+                    w.w.gd_conv_kernel = g.kernel;
+                    rt::validate_weights(m, w.w);
+                }),
+                RT_INVALID_ARGUMENT, g.what, "64 bits");
 }
 
 // ---- sequence steps no parity run covers: refused by name -----------------------------------------------------

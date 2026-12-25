@@ -208,6 +208,33 @@ fn tree(dir: &Path) -> Vec<u8> {
     all.finalize().to_vec()
 }
 
+/// What the executor holds MLX's files at run time to (`mlx_library_refusal`): `<SHA-256> <path from
+/// the library's directory>`, for the library, the shaders beside it and the wheel's side libraries.
+fn mlx_files(root: &Path) -> String {
+    let mut files = BTreeSet::new();
+    for (dir, from) in [("lib", ""), ("../mlx_cpu.libs", "../../mlx_cpu.libs/")] {
+        let Ok(list) = std::fs::read_dir(root.join(dir)) else {
+            continue; // `lib` was checked in mlx_root; the other is not there on macOS
+        };
+        for path in list.map(|f| f.expect("a directory entry").path()) {
+            let name = path.file_name().unwrap().to_str().expect("UTF-8");
+            assert!(
+                !name.contains(' '),
+                "om-engine-sys build: a space in {name}"
+            );
+            if [".so", ".dylib", ".metallib"]
+                .iter()
+                .any(|kind| name.contains(kind))
+            {
+                let digest = Sha256::digest(std::fs::read(&path).expect("a library file"));
+                let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+                files.insert(format!("{hex} {from}{name} "));
+            }
+        }
+    }
+    files.into_iter().collect()
+}
+
 /// Writes `$OUT_DIR/engine_build.rs`, the value of `ENGINE_BUILD`: the named
 /// SHA-256 of each of `compiled` and their headers (paths from the repository
 /// root), of MLX's version header, its library and all it installs with them
@@ -243,7 +270,10 @@ fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc:
             ("mlx/lib", root.join("lib")),
             ("mlx/libs", root.join("../mlx_cpu.libs")),
         ] {
-            println!("cargo:rerun-if-changed={}", dir.display());
+            // Cargo takes a watched path that is not there as changed on every build.
+            if dir.exists() {
+                println!("cargo:rerun-if-changed={}", dir.display());
+            }
             parts.push(format!("({name:?}, &{:?})", tree(&dir)));
         }
     }
@@ -389,13 +419,7 @@ fn main() {
             compiled.push(rt.join(f));
             engine.file(rt.join(f));
         }
-        // What the executor holds the library loaded at run time to (`mlx_library_refusal`).
-        let library = std::fs::read(root.join(mlx_lib_file())).expect("checked in mlx_root");
-        let hex: String = Sha256::digest(library)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        engine.define("RT_MLX_LIBRARY_SHA256", &*format!("\"{hex}\""));
+        engine.define("RT_MLX_FILES", &*format!("\"{}\"", mlx_files(root)));
         let lib = root.join("lib");
         println!("cargo:rustc-link-search=native={}", lib.display());
         println!("cargo:rustc-link-lib=dylib=mlx");

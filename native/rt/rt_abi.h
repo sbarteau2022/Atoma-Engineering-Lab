@@ -1007,8 +1007,9 @@ int32_t rt_engine_memory_get(const rt_engine* engine, rt_memory_stats* out, rt_e
  * least 1 (RT_INVALID_ARGUMENT): MLX reads 0 as "keep nothing", which is
  * another design and not one a caller reaches by leaving a field unset. The
  * bound ends with the engine; when the last engine that stated one is
- * destroyed, MLX's own limit is restored. It changes which memory is reused,
- * never a value. RT_UNSUPPORTED for an executor that does not allocate through
+ * destroyed, MLX's own limit is restored. MLX's CPU library waits for every
+ * CPU stream of the process here, another engine's hung step included, and
+ * keeps the last bound. It changes which memory is reused, never a value. RT_UNSUPPORTED for an executor that does not allocate through
  * MLX. Added without a struct change, so RT_ABI_VERSION stays 3. */
 int32_t rt_engine_set_cache_limit(rt_engine* engine, uint64_t bytes, rt_error* err);
 

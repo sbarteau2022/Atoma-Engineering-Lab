@@ -25,6 +25,15 @@ const NOT_HERE: [&str; 5] = [
     "RT_ACCEL_FEATURE_",
 ];
 
+/// Header structs no Rust code reads.
+const NOT_MIRRORED: [&str; 5] = [
+    "rt_completion_stats",
+    "rt_engine_stats",
+    "rt_engine_timing",
+    "rt_host_ref",
+    "rt_kv_slot_desc",
+];
+
 type Named<T> = BTreeMap<String, T>;
 
 /// The text without its comments.
@@ -113,25 +122,38 @@ fn structs(
 
 #[test]
 fn every_constant_has_the_header_s_value() {
-    let mut header: Named<String> = BTreeMap::new();
+    let mut header: Named<(String, bool)> = BTreeMap::new();
     for line in code(HEADER).lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words[..] {
             ["#define", name, value] => {
-                header.insert(name.into(), value.trim_end_matches('u').into());
+                let number = value.trim_end_matches('u');
+                let unsigned = number != value;
+                header.insert(name.into(), (number.into(), unsigned));
             }
             ["#define", "RT_ABI_H"] | ["#define", "RT_STATIC_ASSERT(c,", ..] => {}
             ["#define", ..] => panic!("a constant this test cannot read: {line}"),
-            _ => {}
+            [first, ..] => assert!(
+                !first.starts_with('#') || first.starts_with("#i") || first.starts_with("#e"),
+                "a directive this test cannot read: {line}"
+            ),
+            [] => {}
         }
+        assert!(!words.contains(&"enum"), "this test cannot read: {line}");
     }
     header.retain(|name, _| !NOT_HERE.iter().any(|p| name.starts_with(p)));
-    let mut rust: Named<String> = BTreeMap::new();
+    // The name, the value, and whether the header writes it as an unsigned number.
+    let mut rust: Named<(String, bool)> = BTreeMap::new();
     for line in code(ABI).lines() {
         if let Some(rest) = line.strip_prefix("pub const RT_") {
             let (name, value) = rest.split_once(':').unwrap();
-            let value = value.split_once("= ").unwrap().1.trim_end_matches(';');
-            rust.insert(format!("RT_{name}"), value.into());
+            let (ty, value) = value.trim_end_matches(';').split_once("= ").unwrap();
+            let unsigned = match ty.trim() {
+                "u32" | "usize" => true,
+                "i32" => false,
+                other => panic!("the header has no constant of type {other}: {line}"),
+            };
+            rust.insert(format!("RT_{name}"), (value.into(), unsigned));
         }
     }
     assert!(rust.len() > 80, "{}", rust.len());
@@ -143,6 +165,8 @@ fn every_mirrored_struct_has_the_header_s_fields_in_order() {
     let header = structs(&code(HEADER), "typedef struct ", ';', c_field);
     let rust = structs(&code(ABI), "pub struct ", ',', rust_field);
     assert_eq!(rust.len(), 26);
+    let missing = header.keys().filter(|name| !rust.contains_key(*name));
+    assert_eq!(missing.collect::<Vec<_>>(), NOT_MIRRORED);
     for (name, fields) in rust {
         assert_eq!(Some(&fields), header.get(&name), "{name}");
     }

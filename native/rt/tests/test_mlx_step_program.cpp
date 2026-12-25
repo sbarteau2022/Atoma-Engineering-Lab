@@ -538,6 +538,133 @@ RT_TEST(a_hung_pass_ahead_holds_up_no_call) {
     std::remove(shard.c_str());
 }
 
+// ESY-18. After step 2 the caller changes what step 3 reads; the pass ahead was built from what stood there before. Its
+// answer must not reach step 3, whether it has ended by then or hangs until step 3 waits.
+RT_TEST(a_pass_ahead_of_other_inputs_is_never_used) {
+    if (rt::kMlxMetal || std::string(rt::kMlxBackendName) == "mlx-cuda") return;
+    const std::string shard = write_checkpoint(11);
+    enum Change { kNone, kSnapshot, kPage, kMovedPage, kToken };
+    struct Ran {
+        std::vector<uint32_t> tokens;
+        std::vector<uint8_t> state, page;
+        rt_overlap_stats stats{};
+    };
+    auto go = [&](Change change, bool overlap, bool hung) {
+        Open o(shard);
+        o.pool.host_page_count = 2;
+        Driver d(o.model, kPageTokens, o.factory());
+        rt_engine* e = d.engine();
+        rt_error err{};
+        CHECK(rt_engine_set_overlap(e, overlap ? 1 : 0, &err) == RT_OK);
+        std::vector<Seq> s(1);
+        s[0].id = 1;
+        s[0].next = prompt(3, 5, kVocab);
+        s[0].sample.kind = RT_SAMPLE_GREEDY;
+        StepBuf b;
+        Ran r;
+        // As Driver::advance, but no snapshot is freed: that would give up the pass held.
+        auto advance = [&] {
+            CHECK(b.rseqs[0].status == RT_OK && b.rseqs[0].token_count == 1);
+            s[0].context_len += uint32_t(s[0].next.size());
+            s[0].snap = b.snap_out[0];
+            s[0].next.assign(1, b.rtokens[b.rseqs[0].token_offset]);
+            r.tokens.push_back(s[0].next[0]);
+        };
+        d.build(b, s, 1, 0);
+        d.run(b, rt_collect);
+        advance();
+        if (hung) gate(true);
+        d.build(b, s, 2, 0);
+        d.run(b, rt_collect);
+        advance();
+        std::vector<uint16_t> page(2 * 2 * kPageTokens * 16);
+        for (size_t i = 0; i < page.size(); ++i) page[i] = i % 3 ? 0x4280 : 0xC280;  // 64 and -64 in bfloat16
+        const std::vector<float> state(kStateBytes / 4, 1.5f);
+        rt_host_ref host{};
+        if (change == kMovedPage) {
+            CHECK(rt_page_spill(e, s[0].pages[0], &host, &err) == RT_OK);
+            CHECK(rt_page_restore(e, host, &s[0].pages[0], &err) == RT_OK);
+        }
+        if (change == kPage || change == kMovedPage)
+            CHECK(rt_page_write_raw(e, s[0].pages[0], page.data(), page.size() * 2, &err) == RT_OK);
+        if (change == kSnapshot) CHECK(rt_snapshot_write_raw(e, s[0].snap, state.data(), kStateBytes, &err) == RT_OK);
+        if (change == kToken) s[0].next[0] ^= 1;
+        d.build(b, s, 3, 0);
+        uint64_t ticket = 0;
+        CHECK(rt_submit(e, &b.plan, &ticket, &err) == RT_OK);
+        if (hung) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            gate(false);
+        }
+        CHECK(wait_done(d.waiter(), ticket));
+        CHECK(rt_collect(e, ticket, &b.result, &err) == RT_OK);
+        advance();
+        d.build(b, s, 4, 0);
+        d.run(b, rt_collect);
+        advance();
+        r.state.resize(kStateBytes);
+        CHECK(rt_snapshot_read_raw(e, s[0].snap, r.state.data(), kStateBytes, &err) == RT_OK);
+        r.page.resize(page.size() * 2);
+        CHECK(rt_page_read_raw(e, s[0].pages[0], r.page.data(), r.page.size(), &err) == RT_OK);
+        CHECK(rt_engine_overlap_get(e, &r.stats, &err) == RT_OK);
+        return r;
+    };
+    const Ran unchanged = go(kNone, false, false);
+    for (const Change change : {kNone, kSnapshot, kPage, kMovedPage, kToken}) {
+        const Ran want = go(change, false, false);
+        // The change does reach the answer: a page only the tokens, because the state layer stands before attention.
+        CHECK((change == kNone) == (want.state == unchanged.state && want.tokens == unchanged.tokens));
+        for (const bool hung : {false, true}) {
+            const Ran got = go(change, true, hung);
+            CHECK(got.tokens == want.tokens);
+            CHECK(got.state == want.state);
+            CHECK(got.page == want.page);
+            CHECK(got.stats.used == (change == kNone ? 2 : 1));  // step 4 takes the pass that step 3 enqueued
+            CHECK(got.stats.dropped == (change == kNone ? 0 : 1));
+        }
+    }
+    std::remove(shard.c_str());
+}
+
+// ESY-17: one engine's pass hangs; another engine of the process is used, closed and opened as before.
+RT_TEST(a_hung_engine_holds_up_no_other_engine) {
+    if (rt::kMlxMetal || std::string(rt::kMlxBackendName) == "mlx-cuda") return;
+    const std::string shard = write_checkpoint(11);
+    Open o(shard);
+    Driver hung(o.model, kPageTokens, o.factory());
+    auto other = std::make_unique<Driver>(o.model, kPageTokens, o.factory());
+    rt_error err{};
+    CHECK(rt_engine_set_overlap(hung.engine(), 1, &err) == RT_OK);
+    std::vector<Seq> s(1);
+    s[0].id = 1;
+    s[0].next = prompt(3, 5, kVocab);
+    s[0].sample.kind = RT_SAMPLE_GREEDY;
+    const std::vector<Seq> fresh = s;
+    auto token = [&](Driver& d) {
+        std::vector<Seq> t = fresh;
+        StepBuf c;
+        d.build(c, t, 1, 0);
+        d.run(c, rt_collect);
+        return int32_t(c.rtokens[c.rseqs[0].token_offset]);
+    };
+    StepBuf b;
+    hung.build(b, s, 1, 0);
+    hung.run(b, rt_collect);
+    hung.advance(b, s);
+    gate(true);
+    hung.build(b, s, 2, 0);
+    hung.run(b, rt_collect);
+    const int32_t want = token(*other);
+    CHECK(at_once([&] { other.reset(); return 0; }) == 0);
+    CHECK(at_once([&] {
+              Driver again(o.model, kPageTokens, o.factory());
+              return token(again);
+          }) == want);
+    CHECK(rt_engine_idle(hung.engine(), &err) == RT_NOT_READY);  // it hung all the while
+    gate(false);
+    std::remove(shard.c_str());
+}
+
 // ESY-14: MLX's dimensions are 32-bit signed. 2^31 positions made the reader's shape negative.
 RT_TEST(more_positions_than_a_dimension_holds_are_refused) {
     constexpr uint32_t P = 1u << 20, ctx = 1u << 31;

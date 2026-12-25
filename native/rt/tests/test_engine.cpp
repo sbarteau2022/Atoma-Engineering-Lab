@@ -410,6 +410,16 @@ RT_TEST(a_page_of_more_than_64_bits_is_refused) {
     CHECK(rt_engine_create(&m, &p, nullptr, nullptr, &err) == nullptr);
     CHECK(err.status == RT_INVALID_ARGUMENT);
     CHECK(std::strstr(err.message, "K/V page") != nullptr);
+    // 4096 of them: 2^62 floats, whose bytes do not fit. Then the oracle's own product, which wrapped to 506.
+    m.layer_count = 4096;
+    CHECK(rt_engine_create(&m, &p, nullptr, nullptr, &err) == nullptr);
+    CHECK(err.status == RT_INVALID_ARGUMENT && std::strstr(err.message, "64 bits") != nullptr);
+    m.layer_count = 1;
+    layers.assign(1, rt_attn_layer(4278796624u, 267424789u, 3832176961u, 2));
+    m.layers = layers.data();
+    p.page_tokens = 1;
+    CHECK(rt_engine_create(&m, &p, nullptr, nullptr, &err) == nullptr);
+    CHECK(err.status == RT_INVALID_ARGUMENT && std::strstr(err.message, "floats per token") != nullptr);
 }
 
 RT_TEST(mlx_executor_unsupported) {
@@ -1482,6 +1492,9 @@ RT_TEST(end_sequence_refuses_only_for_its_own_step) {
     rt_error err{};
     CHECK(rt_submit(e, &b.plan, &t, &err) == RT_OK);
     CHECK(wait_parked(w, 1));
+    CHECK(rt_engine_idle(e, &err) == RT_NOT_READY);
+    CHECK(std::strstr(err.message, "a completion callback has not returned") != nullptr);
+    CHECK(rt_engine_set_overlap(e, 1, &err) == RT_BUSY);
     // The ticket is done (its callback is parked): no step names 101 now.
     CHECK(rt_engine_end_sequence(e, p.a.id, &err) == RT_OK);
     PlanBuf b2;
@@ -1557,6 +1570,15 @@ RT_TEST(a_refused_pool_call_does_not_tell_the_executor_the_pools_changed) {
     CHECK(rt_testing_pool_changes(e) == before + 5);
     CHECK(rt_snapshot_free(e, &snap, 1, &err) == RT_OK);
     CHECK(rt_testing_pool_changes(e) == before + 6);
+    CHECK(rt_page_write(e, pages[2], floats.data(), floats.size(), &err) == RT_STALE_REF);  // spilled: its slot is free
+    CHECK(rt_testing_pool_changes(e) == before + 6);
+    pages = alloc_pages(e, 1);
+    snap = alloc_snap(e);
+    std::vector<float> sfloats(c.snapshot_bytes / 4, 0.0f);
+    CHECK(rt_page_write(e, pages[0], floats.data(), floats.size(), &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 7);
+    CHECK(rt_snapshot_write(e, snap, sfloats.data(), sfloats.size(), &err) == RT_OK);
+    CHECK(rt_testing_pool_changes(e) == before + 8);
     CHECK(rt_testing_pool_changes(nullptr) == 0);
     rt_engine_destroy(e);
 #endif

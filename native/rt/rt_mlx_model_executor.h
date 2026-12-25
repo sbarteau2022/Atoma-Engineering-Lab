@@ -20,10 +20,14 @@
 
 namespace rt {
 
-// Empty when the file at `path` has this SHA-256, else why not. The build states the digest of the MLX library it was
-// made with (RT_MLX_LIBRARY_SHA256, om-engine-sys's build.rs); the first executor of a process holds the library that
-// was in fact loaded to it, because the loader takes whatever file stands there by then.
-std::string mlx_library_refusal(const char* path, const char* sha256_hex);
+// Empty when the file at `path` has this SHA-256, else why not.
+std::string mlx_file_refusal(const std::string& path, const std::string& sha256_hex);
+
+// Holds the files MLX runs to `files`, lines of "<SHA-256> <path from dir>": the library, its shaders on macOS, what the
+// wheel brings beside it elsewhere. A shader library that is not listed is refused too: MLX would load it. The build
+// states them (RT_MLX_FILES, om-engine-sys's build.rs); the first executor of a process looks in the directory of the
+// library that was in fact loaded, because the loader takes whatever stands there by then.
+std::string mlx_library_refusal(const std::string& dir, const char* files);
 
 // Checks an rt_weights_desc against an already validated model (rules in
 // rt_abi.h). Throws Failure(RT_INVALID_ARGUMENT / RT_UNSUPPORTED). No MLX.

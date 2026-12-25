@@ -98,11 +98,12 @@ public:
         layers_.assign(m.layers, m.layers + m.layer_count);
         for (uint32_t i = 0; i < m.layer_count; ++i) {
             const rt_layer_desc& L = layers_[i];
-            if (is_attention(L.kind) &&
-                (uint64_t(L.q_heads) + 2ull * L.kv_heads) * L.head_dim > kMaxFloatsPerToken)
+            const char* const what = "reference executor: q/k/v floats per token";
+            const uint64_t floats = checked_mul(uint64_t(L.q_heads) + 2ull * L.kv_heads, L.head_dim, what);
+            if (is_attention(L.kind) && floats > kMaxFloatsPerToken)
                 fail(RT_UNSUPPORTED, Diag("reference executor: q/k/v floats per token above the CPU oracle limit")
                                          .kv("layer", i)
-                                         .kv("got", (uint64_t(L.q_heads) + 2ull * L.kv_heads) * L.head_dim)
+                                         .kv("got", floats)
                                          .kv("max", kMaxFloatsPerToken));
         }
         if (m.tppe) tppe_ = std::make_unique<TppeTable>(*m.tppe);
