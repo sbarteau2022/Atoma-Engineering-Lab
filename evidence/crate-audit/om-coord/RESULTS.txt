@@ -35,11 +35,11 @@ COO-1  The 312 edits of A1: 0 taken for a torn end, 0 entries cut off. A journal
        damage. Left: a damaged length on the last frame but one, with the last frame truly torn, still counts as torn; both are in the side file.
 COO-2  Recovery beside a live coordinator is refused and the file is unchanged, in one process and in two; after kill -9 it works. Found with it:
        recover-coord used to begin the regulator's log of a live coordinator again. The lock is now taken before that.
-COO-3  Eleven faults of agent a (no message, wrong place, another agent, another run, a message only the coordinator sends, no chain, broken
+COO-3  Ten faults of agent a (no message, wrong place, another agent, another run, a message only the coordinator sends, no chain, broken
        tap, a done too early, of another head, of another length): each time b is nudged as before, a's fault is named, the record replays. The seat likewise.
 COO-4  Link 0.04 ms, pipe 4.1 ms, message file of 2 GB 0.02 ms, tap of 2 GB 0.08 ms; peak memory 4 MB (was 1,618). All refused by name.
 COO-5  A message sent between the two looks is taken in this pump or the next, never refused. A chain handed over in parts is read to its end first.
-COO-6  A look that finds nothing at 50,000 entries: 188 ns (was 34 to 38 ms). 2,001 entries: 121 and 141 ms where one file takes 128 and 110; before, 3
+COO-6  A look at one agent's tap that finds nothing, that call alone, 50,000 entries read: 188 ns (was 34 to 38 ms); a whole idle look: below, B3. 2,001 entries: 121 and 141 ms where one file takes 128 and 110; before, 3
        times one file.
 COO-7  1,000, 4,000 and 16,000 entries: 1.0, 4.0 and 20.1 ms (4.0 and 5.0 times; were 13 and 32). The same facts after every entry of 10,000 random chains.
 COO-8  A done is taken only when the chain read so far is closed with that head and length.
@@ -50,3 +50,50 @@ No byte of a record changed: 80 unit tests, 4 of the suite, and the dispatch and
 still read.
 What it costs to know: an agent whose own messages break the rules is not watched any more and is not ended either; before, the whole dispatch ended. The
 summary names it.
+
+AFTER REVIEW 1 (2026-12-25; review-1.txt; predictions PREREG-FIX-2.txt; probes probe/b3-b4-b7-review-1.rs.txt and the reviewer's own).
+Debug build of the tests, cloud machine of 4 CPUs with other work running; "before" is 81eed564 on the same machine in the same hour.
+1  HOLDS. One rule for the order of a chain (om-harness `ChainOrder`) serves `LoopLog::decode_verified` and, entry by entry, the live look.
+   2,000 random chains, right and wrong, in parts: taken live exactly when read_tap takes them, with the same head. A changed byte that
+   still decodes has one encoding. p1 and p2: a is lost by name, b is nudged. Evidence of a signal is ordered, single and at most 16 where it
+   is made; the longest proposal an agent can send makes a request that encodes.
+2  HOLDS. A failure to write into an agent's down/ loses that agent. The place taken, the folder gone, a file or a link to b's there: b is
+   nudged each time, nothing is written into b's folder for a. A new entry `lost` (tag 0x0b) holds the reason; no old record has one, so old
+   records replay as before. Dead after any entry, the coordinator comes to the same chain. That was WRONG at first for the
+   file in the folder's place (another reason after the crash, since a file can get the folder's number); corrected.
+3  HOLDS. recover-coord, dispatch verify and Ares replay read a lost agent's tap as far as the last `Read` entry names, and say the fault.
+   Tested on ten broken folders, five of them with a tap read_tap refuses. Still refused: a tap broken or shortened before that entry, a broken
+   tap of an agent not recorded as lost.
+4  HOLDS. A look takes two readings of at most 512 entries or 512 KiB, and 16 messages, of an agent; `pump_rest` takes what is left
+   when no agent runs any more, and ends though something writes on.
+                                             before                        after
+     159 MB tap of a: the longest look       10.8 s                        16 ms (all: 10.8 s, 13.3 s in 1,466 looks)
+       b nudged after                        10.8 s                        16 ms, first look
+     6,000 messages of 33 KB: longest look   50.7 s                        77 ms (all: 50.7 s, 9.8 s)
+     500, 1,000, 2,000 small ones, all       1.3, 3.2, 8.4 s               1.2, 2.3, 3.5 s
+     idle look after the 6,000               12.7 ms                       5 us
+     the same with 200,000 `.tmp-` names     102 ms, every look            38 ms once, then a is lost by name (limit 65,536 names)
+     a writer that never stops (q1)          as long as it writes          11 ms
+   A long tap costs about a fifth more in all (one run each). B3, the repaired a3 (a3 writes into tap/, which is gone), 1,000, 10,000 and
+   50,000 entries read: a's tap alone 0.42, 0.43, 0.55 us; a whole idle look over two agents 3.6, 3.6, 5.3 us (6.7, 7.1, 11.0 before).
+   For 2 s after a change of up/ each look still lists it: a file named in the same tick of the clock would be missed otherwise.
+5  WRONG in one part as predicted, else HOLDS. A hole of zeros from the last frame's start to a sector's end is torn, a header of zeros too, the
+   bytes kept. p6 is still refused, 134 of 134: its last frame lies inside one sector, and a disk that writes whole sectors leaves no such hole. The 312 edits:
+   0 taken. A hole in an earlier frame with a whole frame after it is refused, every frame of a 122-entry record. Found by the test: a hole of
+   only the length's bytes was refused as a damaged length; it is torn now. Left: zeros that swallow a whole earlier entry and reach into
+   the last one look the same as a torn end; the bytes are in the side file.
+6  Not changed, as old records replay the rule. ONE_MIND says that one agent can use up the bound for all.
+7  HOLDS. The search ends at the last move. 8,002 and 32,002 entries: 84 and 348 ms, 4.1 times (227 ms and 2.65 s, 11.7 times, before).
+   10,000 random chains in order, after every entry: the evidence a look at every call gives.
+8  Corrected above: ten faults, and what the 188 ns were.
+9  Corrected.
+10 The reviewer's faults 1 to 10, planted one by one: each fails a test (1 to 7 om-coord, 8 and 10 om-harness-model, 9 om-ares). 6 as the order lost where evidence is
+   made, since the reversal is gone. For 10 the first of the two checks went; the one under the lock is left. Twelve more of our own on
+   the new code: ten caught, one ends in the time limit (the last look without its end), one changed nothing and that code was removed.
+   No test for 11 to 14. 11 (unlock on drop) shows only when another thread is between fork and exec at that moment. 12, 13 and 14 (sync of journal,
+   tap and folder) show only when the power fails: a process that is killed loses nothing the system holds. A test would need
+   a disk that forgets, which the machine does not have, or a seam in the code that proves only that the seam is called.
+LEFT. An agent whose tap broke, or who took its whole folder away, and whose loss was not in the journal yet when the coordinator died still
+   blocks the recovery by name: the journal does not say that agent was lost. An agent that writes its tap faster than its share keeps its own
+   messages waiting. An agent that swaps down/ for a link between the check and the write (microseconds) can still have one message
+   put elsewhere: closing that needs opens relative to a folder's handle. A look for a precedent goes through all proposals.

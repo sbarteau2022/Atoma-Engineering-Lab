@@ -1024,16 +1024,16 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 
 *One crate or two.* One. It left `om-harness` a day before; its parts share the chain's types.
 
-*Result, 2026-12-25* (`RESULTS.txt`). All ten are fixed and meet their lines. No byte of a record changed, and the old form of a tap is still read.
+*Result, 2026-12-25* (`RESULTS.txt`). All ten are fixed and meet their lines. No byte of a record changed, and the old form of a tap is still read. The first review then broke seven points: a chain out of order or a spoiled `down/` still ended the watch over all, a lost agent's broken tap blocked recovery and replay, and one agent's long tap or many messages held the others up for up to 47 s. Now a new entry, `lost`, names the agent and why, and recovery, `dispatch verify` and Ares read its tap as far as the journal did. One look takes a bounded share of each agent: the other agent is nudged in the first look, after 16 ms beside a tap of 159 MB.
 
 *Trust boundary (R23).* An agent and everything it writes into its folder is not trusted. The dispatcher and the person at the seat are.
 
 | What comes in | First layer | If that fails | What gets through |
 |---|---|---|---|
-| An agent's messages | bounded files, the message's own form, its place, its agent and its run | that agent is not watched any more, and is named | an agent can end the watch over itself; it is not ended for it |
-| An agent's chain (the tap) | bounded reading, each entry sealed to the one before | the same | a chain invented from its start: it has no key |
+| An agent's messages | bounded files, the message's own form, its place, its agent and its run | that agent is not watched any more, and is named | an agent can end the watch over itself; it is not ended for it. The redesign bound is shared, so one agent can use it up with its own proposals, and every later proposal of any other is answered with a stop; old records replay that rule |
+| An agent's chain (the tap) | bounded reading, each entry sealed to the one before | the same; recovery needs the loss to be in the journal | a chain invented from its start: it has no key |
 | A second coordinator, or recovery beside a live one | the lock on the journal | none | a file system without locks refuses the start |
-| A damaged or shortened record | the frame rule, the chain and its head | replay, which decides again, and the close | a record cut at an entry under a new head, shown as not closed; invented outside inputs, unless the run is sealed |
+| A damaged or shortened record | the frame rule, the chain and its head | replay, which decides again, and the close | zeros over a whole entry that reach into the last one, taken for an unfinished write and kept beside it; a record cut at an entry under a new head, shown as not closed; invented outside inputs, unless the run is sealed |
 | Another account on the machine | the dispatch's folder is made for its owner alone, by its caller | none | root |
 
 ### 3.4 Pillar A: inference and server
