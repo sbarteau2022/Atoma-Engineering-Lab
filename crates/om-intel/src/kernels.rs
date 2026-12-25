@@ -1418,8 +1418,10 @@ const fn layer_only(o: Operation) -> bool {
 ///   reads the element type of tensors of two or more dimensions and of
 ///   quantization scales and biases only, and an affine checkpoint keeps
 ///   them unquantized in a type no fact carries. Until discovery states it
-///   (`H-DISCOVER-01`), no variant is chosen for a normalisation: a format
-///   is not assumed for it.
+///   (`H-DISCOVER-01`), a format is not assumed for it: only an entry whose
+///   executor checks the format at load
+///   ([`WeightAccept::checked_at_load`], read by [`Entry::fit`])
+///   is chosen for a normalisation, today `MlxRmsNorm`.
 pub fn stored_as(operation: Operation, numerics: &ModelNumerics) -> Fact<WeightFormat> {
     match operation {
         Operation::Position
