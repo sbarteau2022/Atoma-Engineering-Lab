@@ -3733,11 +3733,20 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
             }
         }
         ToolTarget::MemoryCommit => {
-            if !exactly_strings(&tool.offer.params, &[b"summary"])
+            // Packet PIN-1 (C65): an optional boolean `pin` may come first.
+            let params = match tool.offer.params.as_slice() {
+                [p, rest @ ..]
+                    if p.name == b"pin" && matches!(p.ty, ParamType::Bool) && !p.required =>
+                {
+                    rest
+                }
+                all => all,
+            };
+            if !exactly_strings(params, &[b"summary"])
                 || !strings_within(&tool.offer.params, MAX_MEMORY_TEXT_BYTES)
             {
                 return Err(broken(
-                    "the memory commit tool takes exactly one required string of at most 65536 bytes, summary",
+                    "the memory commit tool takes exactly one required string of at most 65536 bytes, summary, after an optional boolean pin",
                     format!("tool={index}, params={}", tool.offer.params.len()),
                 ));
             }
@@ -5502,6 +5511,10 @@ pub enum NoticeRole {
     /// What did not typecheck in the last reply (packet KIT-3), under a
     /// policy of typed calls only.
     Untyped,
+    /// The core view (C65, packet PIN-1): the newest entries the model
+    /// pinned with `memory_commit`, kept in the pinned head and rewritten
+    /// only by an archive step.
+    Core,
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -5601,6 +5614,7 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
             out.extend_from_slice(&n.to_le_bytes());
         }
         NoticeRole::Untyped => put_u8(out, 0x0e),
+        NoticeRole::Core => put_u8(out, 0x0f),
     }
 }
 
@@ -5647,6 +5661,7 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
             "an answer notice names redesign 0",
         )?),
         0x0e => NoticeRole::Untyped,
+        0x0f => NoticeRole::Core,
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
 }
@@ -15681,6 +15696,7 @@ mod tests {
             (NoticeRole::Nudge(1), 0x0bu8),
             (NoticeRole::Redesign(2), 0x0c),
             (NoticeRole::Answer(3), 0x0d),
+            (NoticeRole::Core, 0x0f),
         ] {
             let mut out = Vec::new();
             put_role(&mut out, role);

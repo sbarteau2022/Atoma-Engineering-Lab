@@ -136,6 +136,26 @@ def main():
     for name in ("next turn", "same script", "same but its last filter"):
         print(f"  of them {name}: {count[name, 'n']} calls, {count[name, 'ms'] / 1e3:.0f} s")
 
+    # Rule C2 (packet PIN-1's read of it): what running a turn's read-only calls side by side could save at most. A
+    # turn counts when it has two or more calls and every one leaves the files alone (a shell script that only reads,
+    # or a call of another tool, taken as read-only: the case most favourable to C2). Its saving is the sum of its
+    # calls' times less the longest. "no cargo" leaves out turns with a cargo check, which share one build lock.
+    for name, allow_cargo in (("any read-only call", True), ("no cargo check", False)):
+        turns, saved = 0, 0
+        for run in runs:
+            by_turn = collections.defaultdict(list)
+            for (turn, i), (ms, _) in tool[run].items():
+                by_turn[turn].append((ms, scripts.get((run, turn, i))))
+            for calls in by_turn.values():
+                reads = all(sc is None or (leaves_files(sc) and (allow_cargo or not checks(sc))) for _, sc in calls)
+                if len(calls) > 1 and reads:
+                    turns += 1
+                    saved += sum(ms for ms, _ in calls) - max(ms for ms, _ in calls)
+        print(f"C2 side by side, {name}: {turns} turns, at most {saved} ms saved, {100 * saved / both:.4f}% of all time")
+    multi = sum(1 for t in tool.values() for k in {tu for tu, _ in t} if sum(1 for tu, _ in t if tu == k) > 1)
+    turns_all = sum(len({tu for tu, _ in t}) for t in tool.values())
+    print(f"turns with a tool call: {turns_all}, with two or more: {multi}")
+
     def spent(run, reuse, faster, ahead):
         """One session's milliseconds under a change; `ahead`: tools of a turn beside the next turn's request."""
         t = collections.Counter()
