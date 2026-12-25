@@ -249,6 +249,19 @@ pub fn weights_from_config(
         "language_model."
     } else if tensor_names.iter().any(|n| n.starts_with("model.layers.")) {
         ""
+    } else if let Some(name) = tensor_names
+        .iter()
+        .find(|n| n.starts_with("model.language_model."))
+    {
+        // The executor forms every name as `<prefix>model.layers.<i>.` and
+        // `<prefix>lm_head` (`rt_mlx_model_executor.cpp`), and no prefix makes
+        // those from `model.language_model.layers.<i>.`.
+        return Err(refuse(
+            "tensor_names",
+            "the names follow the original Hugging Face naming \"model.language_model.\", which \
+             the engine cannot form; a conversion by mlx_lm renames them",
+            format!("tensor={name:?}, readable=language_model.model.|model.layers."),
+        ));
     } else {
         return Err(refuse(
             "tensor_names",
