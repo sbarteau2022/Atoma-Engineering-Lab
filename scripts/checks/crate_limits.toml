@@ -148,8 +148,11 @@ dependents = ["om-harness-model", "om-hosted", "om-reuse"]
 # because they need its private fields, as kernel.rs keeps its own. No dependent was added.
 # 10000 since packet FLUX-CLK-1 (2026-12-23): flux.rs adds about 470 lines. The packet placed it beside feed.rs and
 # clock.rs, whose public state it steps. No dependent was added.
+# 10400 since packet TC-0 (2026-12-23): ff_read.rs adds 365 lines beside mind_read.rs, whose counts it corrects for a
+# gated block. Third raise of one stack (BLOCK-1, FLUX-CLK-1, TC-0): whether the three leave this crate together is
+# put to the owner in ONE_MIND 8.4.40. No dependent was added.
 [om-torus]
-src_lines = 10000
+src_lines = 10400
 dependents = ["om-drive", "om-harness-model", "om-regulator", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small

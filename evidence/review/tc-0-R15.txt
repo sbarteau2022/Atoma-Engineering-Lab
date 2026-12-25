@@ -1,0 +1,276 @@
+INDEPENDENT REVIEW (R15) of packet TC-0: om-torus::ff_read, ONE_MIND 3.7.13 and 8.4.40
+
+Reviewed   branch head 8d04d6ae (the packet's own commit is 814a2346), read-only worktree.
+Date       2026-12-23. Cloud CPU, Linux x86-64.
+Reviewer   A separate agent. I wrote none of the code, tests, card, packet, draft or audit.
+Scope      crates/om-torus/src/ff_read.rs, crates/om-torus/tests/ff_read.rs, ONE_MIND 3.7.13,
+           8.4.40 and the 8.7 / 8.8 rows, the README row, crate_limits.toml, the log row, and
+           evidence/review/tc-r22.txt, tc-0-packet.txt, tc-prereg-draft.txt, tc-audit.txt.
+
+VERDICT: REJECT as submitted
+
+Counts     1 BLOCKING, 10 should fix, 2 notes. 16 faults planted: 5 caught, 11 survived.
+
+In short.  The code computes what it says and every pinned figure is right; I found no wrong
+           output. The blocker is in the record: the closure is written wider than the
+           arithmetic, and the packet's own pins contradict it. The repair is words. The next
+           two (F2, F3) concern the byte meter, which is what this packet exists to supply.
+
+-----------------------------------------------------------------------------------------------
+FINDINGS
+-----------------------------------------------------------------------------------------------
+
+F1  BLOCKING. "Closed by arithmetic" is stated wider than the arithmetic.
+    README.md:38 ("a transcoder's key scan reads more bytes than the block");
+    adjustment-log/2026-12-23-tc-0.row ("at published widths ... about three times");
+    ONE_MIND.md:2433 (title) and :2439 (TC-3); tests/ff_read.rs:321-322; card 4.11 and 4.12.
+    What is wrong.
+    (a) The README sentence has no condition and is false at a published width. 8 x width
+        (8,192) reads 77.1% of the 4-bit block. The packet's own test asserts it (line 324).
+    (b) TC-3 says "Only 8 times the width is under the line ... and only with atoms stored at
+        the block's own 0.5625 bytes an element". Both halves are false:
+        - 8-bit block, 4-bit atoms: the pin is 20,171, so 16 x width (16,384) is under it, at
+          9,508,864 of 11,698,176 B = 81.3%. The 8-bit checkpoint is the canonical first
+          teacher of PR-DECOUPLE-1 and the reference of the draft PR-FFREAD-1.
+        - 4-bit block, 5-bit atoms: the width is 8,705, so 8,192 fits at 94.1%. The limit for
+          8 x is 0.730 bytes an element, not 0.5625.
+        Card 4.11 ("KILLED ... every 16 x, 32 x and wider table") contradicts card 4.4, which
+        lists 20,171 for the same pair.
+    (c) The test comment "8 times the width fits at the block's own cost and at no other" is
+        contradicted by the pin on the line above it (20,171).
+    (d) 32 x rests on an unstated assumption about atom precision. It holds against the 4-bit
+        block down to 1-bit atoms (width 31,849), but 2-bit atoms against the 8-bit block give
+        36,259, and 32,768 then reads 90.4%.
+    What does hold: with a dense scan, against the 4-bit block, 16 x needs atoms of 2 bits or
+    less, and 32 x fails at every whole bit width at a group of 64 with 4 side bytes.
+    How I know: closed forms recomputed in Python from the shapes, each checked at m and m + 1.
+    Smallest fix: README: "at 32 times the width a dense key scan reads three times the block;
+    at 8 times it reads 77%". Same condition in the log row, the title and TC-3: name the block
+    precision, the atom precision and the dense scan, and list 16 x on the 8-bit block. Correct
+    the test comment and add a dated correction to card part 9.
+
+F2  should fix. The meter does not count every row the read touches, and the doc says it does.
+    src/ff_read.rs:91-92 ("Every row and scalar is read through this"), :74, :14-16;
+    unmetered reads at :140, :185-190, :247-255. Contract rule 4 of the packet; card R7.
+    What is wrong. rows_fit scans every element of gate, up and value for finiteness before
+    any selection, so each read_gated call reads all 3n rows whatever `select` is, and
+    read_keyed reads all 2m. None is metered. What Touched counts is the rows the selection
+    needs. That is a useful number, but it is not "what the read did".
+    How I know. GateTopK(1) on two units reports key_rows 3, value_rows 1. A NaN in the up row
+    or the value row it says it did not read turns Ok into Err(Input). read_keyed does the
+    same for a value row it does not report. Planted fault R9 reads every up row past the
+    meter and all 8 tests pass: nothing makes a read go through Meter.
+    No figure in the documents changes because of this.
+    Smallest fix: say in the doc that validation reads every row and is not counted, and that
+    Touched is the rows the read needs after validation. Better: validate once in a
+    constructor and give the reads a type whose rows are reachable only through Meter.
+
+F3  should fix. The byte costing and four selection promises have no test that can fail.
+    tests/ff_read.rs, whole file. Each line below is a planted fault that all 8 tests passed.
+    - Touched::bytes: every call has scalars 0 and one cost for keys and values. Dropping the
+      bias bytes (R1) or swapping the two costs (R2) survives.
+    - break_even_width: every call passes `atoms, atoms`. Swapping the costs (R3) survives.
+    - GateTopK by |gate.h| in place of |silu(gate.h)| (R4) survives, though that is the
+      published rule and the doc comment. Example that separates them: gates -5 and 0.5.
+    - read_keyed by |p| in place of signed p (R5) survives.
+    - The m + d scalars: every counted keyed case has d = 1, so counting one output bias (R6)
+      survives.
+    - block_bytes: 1,024 and 3,584 are both multiples of 64, so costing the output projection
+      in the wrong direction (R7) survives.
+    - "Sum in index order": the oracle has a tolerance of 1e-12, so a reversed dot (R8)
+      survives.
+    - read_keyed with a value table of the wrong shape (R10); refusal of a non-finite up or
+      value scalar at entry (R11).
+    How I know: ten one-assert probes pass on the original, and each fails on its own mutant.
+    Smallest fix: add those ten asserts (review-tools/probe.rs has them ready to copy).
+
+F4  should fix. The pins are not connected to the meter, and some assertions cannot fail alone.
+    tests/ff_read.rs:293-311, :287, :323-326, :328-329.
+    - No test passes a Touched that came from a read to Touched::bytes. The three at 293-311
+      are typed by hand, so "The whole block through the meter is the block" (line 305) is not
+      what the test does. The packet expects fault F1 to be caught by T6's 4,128,768; the
+      audit shows only the meter test caught it.
+    - `at` (328) is arithmetic inside the test and calls nothing in the crate. Lines 287 and
+      323-326 follow from pins already asserted above them.
+    The chain itself works. I ran read -> Touched -> bytes: n = 128, d = 64 gives 13,824, equal
+    to block_bytes; a keyed read of m = 40 costs 1,828 B and break_even_width returns 39 at a
+    block of 1,828 and 40 at 1,829.
+    Smallest fix: add that chain as a test, and build line 328 from Touched::bytes.
+
+F5  should fix. TC-4 proves less than it says.
+    ONE_MIND.md:2440; card 4.9.
+    The proof is that a softmax read stays in the hull of ITS value rows. That does not give
+    "can never carry the scale or the sign of a feed-forward output" or "A read that stands in
+    for the block has to be linear". 3.7.10 part 2 says the values are minted from the
+    teacher's own activations, and PR-DECOUPLE-1 admits distilled atoms; their hull is not the
+    hull of the down_proj columns. Card 4.9 also needs h to grow without limit, but h is taken
+    after the block's norm (draft, section 3).
+    How I know: on the hull test's own block, one atom whose value row is the block's output
+    at h makes mind_read::read_f64 return [17.146, 0] exactly. One atom at one h shows only
+    that the form does not forbid the scale, not that such a read is any good.
+    Smallest fix: "with the block's own output columns as values, a softmax read cannot leave
+    their hull, and the block does". Drop "has to be linear" or mark it a design choice.
+
+F6  should fix. "What survives" runs two different figures together.
+    ONE_MIND.md:2441.
+    - "at best two thirds of the block (4,128,768 bytes for half of the units, pinned), which
+      is 23% of the step". The two thirds that is 23% of the step is the SAVING as k -> 0.
+      4,128,768 is what is READ at k = n/2, where the saving is one third. The two are the
+      same number by coincidence.
+    - "a fitted table no wider than twice the block's 3,584 units" has no reason given and
+      disagrees with TC-2 (10,647) and TC-3 (8,192 is under the line). The card's H-TC-1 says
+      m <= n and the draft's arm A4 has 2n: three limits for one survivor.
+    - "the sparsity with published fidelity" does not say the source is 7B models, selected by
+      a threshold, so the kept count varies by token. GateTopK keeps a fixed k. Card 3.8 says
+      both; 3.7.13 says neither.
+    Smallest fix: "reads (n + 2k) rows: saves one third at k = n/2, and two thirds only as
+    k -> 0"; give one width limit with its reason; add "on 7B models, by threshold".
+
+F7  should fix. TC-1's share is of matrix bytes, and its ceiling is not pinned.
+    ONE_MIND.md:2437; the log row ("35.1% of a step").
+    - 35.1% and 1.54 are right for the 422,940,672 B of quantised matrices. They are not
+      shares of "the bytes a decode step reads". R-032 measured 460.7 MB a step at 4-bit and
+      836.8 MB at 8-bit, which makes the blocks 32.3% and 33.6% and the ceiling 1.48 and 1.50.
+      ONE_MIND lines 760 and 902 already keep the two apart. "At most 1.54" stays true.
+    - The heading says "DERIVED, pinned". No test holds 422,940,672, 35.1% or 1.54.
+    Smallest fix: "of the matrix bytes a decode row reads", and limit "pinned" to block bytes.
+
+F8  should fix. Assumptions of the line that 3.7.13 does not state.
+    ONE_MIND.md:2438-2439. Stated: dense scan, k = 64, bytes an element, and (under Defects)
+    the layout of the output projection. Not stated:
+    - 2-byte biases, and that all k kept features fire. Both are small.
+    - Bytes are counted per row, with no rounding to a page or a cache line, so the atoms are
+      in RAM. "The mind" is a store. If 64 value rows each cost one 16 KiB page (my example;
+      no page size is given in 3.7.13), the 8 x table goes from 77.1% to 93.4% of the block.
+    - One precision for all atoms, and full-precision scoring of every key.
+    The result does not depend on the layer count. It barely depends on k (32 to 128).
+    Smallest fix: one sentence listing them.
+
+F9  should fix. The draft's question, hypothesis and falsifier are about different things.
+    evidence/review/tc-prereg-draft.txt sections 1, 2, 6, 9, 10.
+    - The question admits only reads that score at most n key rows. A2 scores 2n and A4 scores
+      up to 2n or 8,192, yet GAIN may be won by any arm.
+    - H-TC-1 is about reaching eps with k <= n/2 by a gate scan. The falsifier counts GAIN
+      (eps, bytes, not dominated, beats C2) at k = n/2 only, and admits A3, which is fitted. A
+      block that reaches eps but is dominated by C4 counts against a hypothesis it satisfies.
+    - The card's H-TC-1 is a third statement under the same name.
+    Smallest fix: state H-TC-1 as "GAIN under A1 at some k <= n/2 in at least <owner> of 24
+    blocks", make the falsifier its negation, and widen the question or drop A2 and A4.
+
+F10 should fix. Four of the draft's controls do not do what they say.
+    Same file, sections 2, 7, 9, 14.
+    - C1 (void unless error is exactly 0 "through the same code path"). If the block is
+      computed by read_gated(All), this compares a function with itself and cannot fail. If it
+      is the tapped output of the served engine, f64 against its arithmetic will not be 0 and
+      every sitting is void. Fix: compare with the tapped output, within a stated tolerance.
+    - C3 STATIC-k: "some k'" is not given. At A1's bytes (2n rows, k = n/2) a static block keeps
+      2n/3 = 2,389 units; the largest k in the grid is 1,792. The control is short of a quarter
+      of the bytes, which favours GAIN. Fix: set k' from the arm's bytes.
+    - C2 RANDOM-k: "beats" has no statistic or margin, and at the same k it reads 3k rows
+      against n + 2k. Fix: name the statistic, and compare at equal bytes as well.
+    - C4: at 8-bit, A1 at k = n/2 reads 0.667 of the block and C4 0.529, so C4 always meets
+      the byte half of DOMINATED there. A1 reads fewer bytes than C4 only for k <= 1,054. This
+      is known before any run and the draft does not say it.
+    - C6 voids a sitting on a mismatch with "the closed form of section 2", which has no form
+      for A3, C3 or C5. ff_read cannot run C2, C3 or A3 either: Select takes no given unit set
+      and there is no output map. Section 14 lists TC-0 as if it supplied them.
+    The bounds of section 2 are right (see "What holds"). The draft is not falsifiable until
+    eps, mu, the block count and lambda are filled; it says so itself.
+
+F11 should fix. The audit's list of differences from the packet is incomplete.
+    evidence/review/tc-audit.txt section 1.
+    - "Built as written: ... semantics 1 to 7": rule 4 is not (F2).
+    - The packet limits ONE_MIND.md to one 8.7 row and its 8.4 row, and says "Nothing else".
+      The commit also adds 3.7.13, an 8.8 row, crate-map text and a README row.
+    - T1 asked for 1e-12 relative. The test uses 1e-12 * max(|b|, 1), absolute under 1.
+    - 865 lines of code and tests against the packet's cap of 600. D-2 gives the two file
+      sizes, not the cap.
+    Smallest fix: add four lines, D-7 to D-10.
+
+F12 note. Stale figures and references.
+    - ONE_MIND.md:5964 says om-torus grew "to about 9,000" lines. It is 9,667 at this head,
+      counted as check_crate_limits.py counts, which leaves 133 under the limit of 9,800.
+    - "line 798" (ONE_MIND.md:2435, :5957, tests:257) was right at c826747. The shapes are now
+      at line 808. Fix: cite the paragraph, "Shapes, read at attach".
+
+F13 note. Small points.
+    - ONE_MIND.md:2443 lists bytes_read_per_token_indexed under "Defects". Its own doc comment
+      says it is the lower bound for when an index is wired in.
+    - Touched::bytes and block_bytes agree only when both sizes are multiples of the group:
+      n = 70, d = 100 gives 12,180 and 12,420. Say so, since C1 and C6 rely on the equality.
+    - Touched adds gate and up rows together, so it cannot cost a gate copy at another
+      precision (card P1).
+    - "Published transcoders for a model of this width have 32,768 features": card 3.3 also
+      lists Pythia-410M at 65,536.
+    - Card 4.4 lines "< 5,692", "< 6,024" and "< 20,309" should be "<=": the quotients are
+      5,692.2, 6,024.5 and 20,309.3.
+
+-----------------------------------------------------------------------------------------------
+WHAT HOLDS (checked, not assumed)
+-----------------------------------------------------------------------------------------------
+  Shapes. 72 mlp tensors, 24 of each kind, 3,670,016 codes each, in both the 4-bit and the
+    8-bit tables. Total codes x 0.5625 = 422,940,672; x 1.0625 = 798,887,936.
+  Pins. 576; 2,016; 1,088; 2,048; 6,193,152; 11,698,176; 148,635,648; 4,128,768 (ungated, and
+    also the gate-selected half); 5,160,960; widths 10,647, 5,616, 2,956, 10,666, 20,171. All
+    reproduced; each width m is under the block and m + 1 is not.
+  Card and draft arithmetic. 35.14%, 1.542, the shares table of 4.4, 4.7, 4.8 (426 and 874
+    rows; rho 0.845, 0.889, 0.921; 22.6%), P1 (7.4%, 40.7%), section 2 of the draft, and 1.5%
+    to 2.4% from the card's own CATS scores.
+  Code. Ties go to the lower index. NaN and infinities are refused, in inputs, scores and
+    output. silu is finite at -10,000 (gives 0). k = n equals All bit for bit in 1,000 further
+    reads over 500 generated cases. Kept units are summed in ascending index. Selection by
+    gate and by coefficient are as documented. Integer costs are checked and refuse overflow;
+    the strict "<" of break_even_width is right.
+  Defects named in 3.7.13. bytes_read_per_token_ff does count two matrices.
+  The audit's count (eleven planted, ten caught at first) matches its own list. I did not
+    replant those eleven.
+
+-----------------------------------------------------------------------------------------------
+WHAT I RAN (own clone, CARGO_TARGET_DIR=/home/claude/target-review)
+-----------------------------------------------------------------------------------------------
+  cargo test -p om-torus --test ff_read             8 passed
+  cargo test -p om-torus                            all binaries pass (1 test ignored, in
+                                                    mind_read_scaled, not this packet's)
+  cargo fmt --all -- --check                        clean
+  cargo clippy -p om-torus --all-targets, -D warnings   clean
+  scripts/checks/check_crate_limits.py              OK
+  om-freeze check wiring, boundary, prov syn, holes, doc   ok, each
+  Python recomputation of the figures above from the two per-tensor tables
+  Probes for F2, F3, F4 and F5, and the 16 planted faults below
+
+-----------------------------------------------------------------------------------------------
+PLANTED FAULTS (one change each, packet's 8 tests, source restored after each)
+-----------------------------------------------------------------------------------------------
+  R1  Touched::bytes drops the scalar bytes                       SURVIVED
+  R2  Touched::bytes swaps key and value cost                     SURVIVED
+  R3  break_even_width swaps key and value cost                   SURVIVED
+  R4  GateTopK scores |gate.h|, not |silu(gate.h)|                SURVIVED
+  R5  read_keyed keeps the largest |p|, not the largest p         SURVIVED
+  R6  read_keyed counts one output bias, not d                    SURVIVED
+  R7  block_bytes costs the output projection as n rows of d      SURVIVED
+  R8  dot sums from the last element to the first                 SURVIVED
+  R9  GateTopK reads every up row past the meter                  SURVIVED
+  R10 read_keyed does not check the value table                   SURVIVED
+  R11 non-finite up or value scalar not refused at entry          SURVIVED
+  R12 gate and up swap roles                                      CAUGHT (3 tests)
+  R13 read_keyed omits the output bias from y                     CAUGHT (2 tests)
+  R14 break_even_width omits the d output biases                  CAUGHT (cost pins)
+  R15 CoefTopK selects by |silu(gate.h)|                          CAUGHT (selection)
+  R16 a partial group costs no side bytes                         CAUGHT (cost pins)
+
+  5 caught, 11 survived. This is not a rate: I read the tests first and aimed R1 to R11 at
+  gaps I expected. Each survivor was seen to recompile. R1 to R8, R10 and R11 each fail a
+  one-assert probe, so they are not equivalent. R9 changes no output; no test of outputs or
+  counts can see it.
+
+-----------------------------------------------------------------------------------------------
+WHAT I DID NOT CHECK
+-----------------------------------------------------------------------------------------------
+  No external paper was opened: I checked what the card says of them only for consistency
+    with itself and with ONE_MIND. The card says the same of its own reading (a model's
+    summary of each page), so no quoted figure has been checked against a source.
+  No dependent of om-torus was built or tested, and clippy was not run on the workspace.
+  Nothing on the M1; no checkpoint, no tap, no real hidden state. R-032's figures were read
+    from the ledger, not measured again.
+  The rest of the stack under this packet (BLOCK-1, FLUX-CLK-1, HELIX-0, FORK-0).
+  How closely any of these reads follows the block. The packet does not claim it.
