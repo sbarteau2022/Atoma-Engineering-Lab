@@ -1178,22 +1178,8 @@ async fn tunnel(proxy: &(String, u16), host: &str, port: u16) -> Result<TcpStrea
     Ok(s)
 }
 
-/// The key exchange groups the relay offers an https upstream, in its order:
-/// ML-KEM-768 with X25519 first, so that a recording of the connection cannot
-/// be read by breaking the curve alone, then the curves for an upstream that
-/// has no such pair. The library's own default today, stated here so that an
-/// upgrade cannot take the first one away unseen.
-#[cfg(feature = "upstream-tls")]
-pub fn tls_groups() -> Vec<&'static dyn tokio_rustls::rustls::crypto::SupportedKxGroup> {
-    use tokio_rustls::rustls::crypto::aws_lc_rs::kx_group;
-    vec![
-        kx_group::X25519MLKEM768,
-        kx_group::SECP384R1,
-        kx_group::X25519,
-        kx_group::SECP256R1,
-    ]
-}
-
+/// What the relay offers an https upstream: every version the library has and
+/// the groups of [`crate::tls::upstream_groups`], the hybrid one first.
 #[cfg(feature = "upstream-tls")]
 async fn tls(stream: TcpStream, host: &str) -> Result<Box<dyn Io>, Fault> {
     use tokio_rustls::rustls::{pki_types::ServerName, ClientConfig, RootCertStore};
@@ -1210,7 +1196,7 @@ async fn tls(stream: TcpStream, host: &str) -> Result<Box<dyn Io>, Fault> {
         )));
     }
     let provider = Arc::new(tokio_rustls::rustls::crypto::CryptoProvider {
-        kx_groups: tls_groups(),
+        kx_groups: crate::tls::upstream_groups(),
         ..tokio_rustls::rustls::crypto::aws_lc_rs::default_provider()
     });
     let config = ClientConfig::builder_with_provider(provider)

@@ -1,0 +1,229 @@
+XPORT-3 audit: streaming over HTTP/1.1 and HTTP/2, and TLS 1.3 on the listener
+
+Date 2026-12-25. Built on main 365bcd40. Packet: ONE_MIND.md section 8.4.56.
+Machine: Linux x86-64, 4 cores, cloud. No GPU, no weights, no Mac.
+Parts 1 and 1b are by readers who had written none of it. Part 2 is by the builder.
+
+1. THE CORRECTNESS REVIEW
+
+Three readers took a share each (the TLS listener; the streams; the measurements and their
+scripts) and three checkers followed each finding in the code before it counted. They read;
+they built nothing and started no server but where a line says so. 19 findings, 18 upheld in
+whole or in part, none high, 2 medium at the end. "Now" is the builder's; section 1b is what
+others said of it.
+
+TLS listener
+  R1  medium  HTTP/2 agreed and then silence: the library waits for the client's first bytes
+              without a clock, so the connection keeps one of the 256 places for good and
+              holds up a stop.
+              Now: those 24 bytes are read inside the handshake's clock and the stop's.
+  R2  low     SIGHUP while a model loads ended the process.
+              Now: the handler stands before the loading.
+  R3  low     A lost error stream ended the task that renews certificates.
+              Now: what it says there may fail; the task goes on.
+  R4  low     The library ranks secp384r1 above X25519, so an ordinary client with curves only
+              paid a second first message on every connection; the text said otherwise.
+              Now: the listener does not take secp384r1. The relay's own calls still offer it.
+  R5  low     A server that runs as root refuses root's key at 640; three texts said it is taken.
+              Now: the three say so. The rule stands.
+  R6  low     auth.rs still said that the listener is clear text.          Now: reworded.
+  R7  low     The key's memory is closed to other processes on Linux only; the text did not say.
+              Now: it does.
+Streams
+  R8  low     The module text said that a failed stream ends its connection; it does not.
+              Now: reworded.
+  R9  low     A relay's GET /v1/engine stated the comment line's time, which it never uses.
+              Now: it does not, and a test holds it.
+  R10 low     ONE_MIND.md still listed a stream with tools and stream_options as refused.
+              Now: changed with this packet.
+Measurements
+  R11 medium  The test of a stream cut at the drain time read nothing after the cut, so it
+              could not fail.
+              Now: the server is dropped with its runtime and what the client gets after that
+              must be an error.
+  R12 low     (reported as medium) Our server's first token came in the same moment as the
+              head, so "the head does not wait for a token" could not have failed.
+              Now: one period later, as the peer's. Measured again.
+  R13 low     The table of the unpaced runs compared gathered tokens with one event a token and
+              did not say so.                                              Now: it says so.
+  R14 low     The time to open a TLS connection held the measuring client's own first
+              handshake (about 60 ms, against both servers).
+              Now: one is made first and left out.
+  R15 low     Over HTTP/1.1 the streams of a cell started at another spacing over TLS than in
+              clear text.               Now: all connections stand before the first request.
+  R16 not upheld  P3 is held against a number of three decimals. It is the precision that
+              PREDICTED.md states.
+  R17 low     The script around OpenAI's client did not require the protocol it named, and put
+              "ok" before a line nothing had checked.                      Now: both mended.
+  R18 low     The pattern for "clear text to the TLS port" also took curl's exits 10 to 19
+              (the checker ran one request to see it).                     Now: it does not.
+  R19 low     The scripts named go and curl without the versions they need. Now: they do.
+
+What this review was not: an attack. HTTP/2 at the level of frames and the limits under load were
+closed to this model by its provider's safeguards (ONE_MIND.md 8.4.48, "Not shown") and are
+still undone.
+
+1b. THE READING OF THE MENDS
+
+Two other readers (the server; the tests and the measuring program) read the mends of part 1
+and their tests, with a checker each. They read; they built nothing. No fault in what the
+mends do: the 24 bytes that are read early are given on whole, in order and without a wait; the
+early runtime changes no exit; the measuring program prints the delay it says it prints. Six
+findings, all upheld, all low.
+
+  V1  Two texts and a test's comment said that a stream still running when the drain time is
+      over is cut. serve() stops waiting then and cuts nothing, and om-server lets its engine
+      finish what it runs before it ends.
+      Now: the texts say so. That a stop can take as long as the longest reply is as it was
+      before this packet, and is listed in 8.4.56 under "Not done".
+  V2  A connection that agreed on HTTP/2 and said nothing was counted and reported as a
+      handshake that did not finish; it had.
+      Now: "connections ended before a request could be made", connections_not_opened.
+  V3  limits.rs said that GET /v1/engine reports every field.  Now: it names the two exceptions.
+  V4  The test of a server whose error stream is gone left the server running when it failed,
+      and had one wait without an end (one planted fault did leave a process behind).
+      Now: the process ends with the test, and the wait with a clock. The fault the test is
+      there for (U9) was planted again after it was rewritten, and caught.
+  V5  Five waits of tests/tls.rs had no clock, so a fault could hang the test and not fail it.
+      Now: they have one.
+  V6  The header of interop.sh named the wrong check for a curl that does not print the
+      group.                                                                  Now: it is right.
+
+1c. THE READING OF THE TEXT
+
+One more reader compared ONE_MIND.md, README.md, this file and the measurements with the code and
+the evidence, sentence by sentence, with a checker after it. Every number of the table and every
+count agreed. Seven sentences did not hold as they stood, two of them medium: that every fault was
+run against every test (fourteen of the 22 programs, see part 2), and that nothing had been
+measured on this listener. They are reworded, and an eighth, on TLS 1.2, was given its source.
+
+The mends of 1b and 1c were read by nobody but the builder.
+
+2. PLANTED FAULTS
+
+Each fault is one small change of the source in a copy of the tree, built in a folder of its own,
+one fault at a time. It was run against the test programs nearest to it first and, when they all
+passed, against these fourteen: the unit tests of the library and of the program, tls, streaming,
+auth, limits, limits_attack, origin, contract, text_routes, transport, reference, binary, relay.
+Not run against the faults: atom_store, ids, lane, recall_lane, relay_load, sched_policy,
+stream_source, tool_parity and the doc tests (18 tests), so "missed" means missed by the fourteen.
+"Caught" means that a test which passes without the fault fails with it.
+
+2.1 First round: 77 faults in the tree the readers had (346 tests passed without a fault).
+67 caught, 10 missed. T is TLS, M the program's options, S the streams, L the limits, O origins.
+
+  T1  caught  the hybrid group is not first
+  T2  caught  no hybrid group
+  T3  caught  no secp256r1
+  T4  caught  the weakest cipher first
+  T5  MISSED  the client orders the ciphers and groups
+  T6  caught  HTTP/1.1 preferred
+  T7  caught  no ALPN
+  T8  MISSED  tickets given out
+  T9  caught  sessions kept and tickets given
+  T10 MISSED  early data taken
+  T11 caught  h2 agreed, h1 spoken
+  T12 caught  no ALPN means h2
+  T13 caught  any key file taken
+  T14 caught  the certificate held to the key rule
+  T15 caught  the group may read this account's key
+  T16 caught  any owner
+  T17 caught  many keys: the last is taken
+  T18 caught  a pair that does not match is taken
+  T19 caught  reload does nothing
+  T20 caught  a file of any size
+  T21 MISSED  a pipe is opened
+  T22 caught  handshakes that fail are not counted
+  T23 MISSED  the fingerprint is of the last certificate
+  T24 caught  the handshake has no clock
+  T25 caught  a stop waits for the handshake
+  T26 caught  the connection is not watched at the stop
+  T27 caught  the two builders swapped
+  T28 caught  the builder guesses the protocol
+  T29 MISSED  the place is given back at the handshake
+  T30 caught  the listener is not told it speaks TLS
+  T31 caught  https over clear HTTP/2 refused
+  T32 caught  the engine route says h2c over TLS
+  T33 caught  the engine route is silent on TLS
+  T34 caught  the handshake limit is shown in clear text
+  T35 caught  the clear text listener is kept beside TLS
+  M1  caught  one of the two files is enough
+  M2  caught  TLS and clear text together
+  M3  caught  clear text off loopback
+  M4  caught  TLS stands for the token
+  M5  caught  the flags are read and not used
+  M6  caught  no reload on SIGHUP
+  M7  caught  the start line always says h2c
+  S1  caught  the backend says nothing at the start
+  S2  caught  a comment on every wait
+  S3  MISSED  a chat stream has no beat
+  S4  caught  no no-transform
+  S5  caught  no x-accel-buffering
+  S6  caught  no-store written over the stream
+  S7  caught  the limit is not the one configured (tokens)
+  S8  caught  the limit is not the one configured (text)
+  S9  caught  the stream ends with its last token
+  S10 caught  an engine that is gone ends as done
+  S11 caught  words: a call that opens is sent
+  S12 caught  words: the start of a mark is sent
+  S13 caught  words: everything after < is held
+  S14 caught  words: left-open marks inside a line
+  S15 caught  words: left-open marks are not looked for
+  S16 caught  words: opened as soon as the mark stands
+  S17 caught  the calls are not sent
+  S18 caught  the calls have no index
+  S19 caught  the end says stop after calls
+  S20 caught  the last words are not sent
+  S21 MISSED  words are read from the last byte sent
+  S22 caught  the usage chunk always
+  S23 caught  the usage chunk never
+  S24 caught  the usage chunk has a choice
+  S25 caught  the other chunks do not say usage null
+  S26 caught  stream_options without stream taken
+  S27 caught  include_usage is not read
+  S28 caught  no [DONE]
+  S29 caught  [DONE] after a failure too
+  S30 caught  text is kept back until the end when tools are offered
+  S31 caught  the call id is another in the stream
+  S32 caught  the beat runs from its own start
+  L1  MISSED  no most for the keep-alive time
+  L2  MISSED  no most for the handshake time
+  O1  caught  a TLS listener takes http targets
+
+The ten that were missed, and what stands now:
+  T5  tls_takes_the_ciphers_in_the_servers_order (U5)
+  T8  changes nothing: without a session kept or a ticketer nothing is sent; T9 plants both
+  T10 changes nothing: early data needs a ticket, and none is given; T9 is the nearest
+  T21 tls_files_that_are_not_taken_are_named_and_not_repeated (U6)
+  T23 the same test (U7)
+  T29 tls_an_open_connection_holds_its_place (U19)
+  S3  stream_that_keeps_speaking_has_no_comment_in_it (U10)
+  S21 stream_with_tools_says_a_mark_that_opens_no_call_at_once (U11)
+  L1  limits::tests::a_record_that_cannot_be_honoured_is_refused_by_field (U17)
+  L2  the same test (U18)
+
+2.2 Second round: 19 faults in the tree with the mends of part 1 (352 tests passed without a
+fault). They undo the mends one by one and plant eight of the ten missed ones again (the T, S and
+L numbers in brackets). 17 caught at once. Two were missed at first, U3 and U11: U3 got a test of
+its own (tls_a_client_that_leaves_early_is_no_failed_handshake), and the test for U11 was written
+anew. Both were planted again and caught.
+
+  U1  caught  the preface is not waited for
+  U2  caught  the preface is taken and not given on
+  U3  caught at the second try  a preface cut short counts as a handshake that failed
+  U4  caught  secp384r1 among the listener groups
+  U5  caught  (T5) the client orders the ciphers
+  U6  caught  (T21) a pipe is opened
+  U7  caught  (T23) the fingerprint is of the last certificate
+  U8  caught  the reload waits until the tokenizer is read
+  U9  caught  the reload task dies with the error stream
+  U10 caught  (S3) a chat stream has no beat
+  U11 caught at the second try  (S21) words are read from the last byte sent
+  U12 caught  a relay states the comment line it never sends
+  U13 caught  a chat stream whose engine is gone ends as whole
+  U14 caught  the drain time is not kept
+  U15 caught  a stop waits for a client that has not spoken
+  U16 caught  a root server takes its key at 640
+  U17 caught  (L1) no most for the keep-alive time
+  U18 caught  (L2) no most for the handshake time
+  U19 caught  (T29) the place is given back at the handshake

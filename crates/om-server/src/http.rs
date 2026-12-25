@@ -1,4 +1,4 @@
-//! The HTTP/1.1 and HTTP/2 listener.
+//! The HTTP/1.1 and HTTP/2 listener, in clear text or over TLS 1.3.
 //!
 //! Provenance: written in this repository (2026-12-12, ONE_MIND.md §3.4.2).
 //! The source engine had no HTTP front (its binary only idles), so this is
@@ -59,14 +59,26 @@
 //! log is on. What the HTTP parser itself refuses (400, 414, 431) reaches no gate
 //! and has no frame.
 //!
+//! An event stream (`"stream": true`) opens with its status once the engine
+//! has taken the request, and not with the first token: what the engine
+//! refuses keeps its own status, and what fails after that is an event. It is
+//! sent with `cache-control: no-store, no-transform` and `x-accel-buffering:
+//! no`, so that a proxy passes each event on as it comes, and with a comment
+//! line whenever nothing was sent for `sse_keep_alive_ms`. It is whole only if
+//! it ends in `event: done` (`/v1/generate`) or `data: [DONE]` (the text
+//! routes): one that failed ends without it, in order, and leaves its
+//! connection as it was. The drain time bounds how long [`serve`] waits and
+//! cuts nothing: a stream still running then goes on until the program ends,
+//! and `om-server` lets its engine finish what it runs before it ends.
+//!
 //! Status codes: 400 invalid input, or a target and a `Host` that differ,
 //! 401 no or wrong credential (only with a gate), 403 a request from a web
 //! page, 404 unknown path, 405 wrong method,
 //! 408 a body that did not arrive in time, 413 body too large, 414 (the
 //! parser's) a target over 65,534 bytes, 415 a body
 //! that says it is not JSON or is in a content coding, 421 a host name this server was not told it is
-//! reached by, or an `https` target over HTTP/1.1, which this listener does
-//! not speak, 422 a feature
+//! reached by, or a target whose scheme this listener does not speak (an
+//! `https` one over HTTP/1.1 in clear text, an `http` one over TLS), 422 a feature
 //! that is not built, 429 engine queue full, as many bytes of bodies held as
 //! may be, or more refusals than the gate records (each with `retry-after`),
 //! 500 the engine's ids could not be written as text,
@@ -91,11 +103,12 @@ use crate::engine::{
     REFERENCE_HEADER,
 };
 use crate::intake::{gather, HeldBody, Untaken};
-use crate::limits::{EdgeLimits, BODY_UNIT};
+use crate::limits::{EdgeLimits, LimitField, BODY_UNIT};
 use crate::origin::{Field, HostPolicy, Refusal, Seen};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
+use crate::tls::{Agreed, TlsEdge};
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
@@ -109,7 +122,7 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
-use hyper_util::server::graceful::GracefulShutdown;
+use hyper_util::server::graceful::{GracefulShutdown, Watcher};
 use om_engine_ir::substrate::Substrate;
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
@@ -120,8 +133,8 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 type Body = BoxBody<Bytes, Infallible>;
 
@@ -161,6 +174,10 @@ pub struct ServerConfig {
     /// The host names requests may be sent to, beside addresses and
     /// `localhost` ([`crate::origin`]). Judged on every server, gate or none.
     pub origin: HostPolicy,
+    /// The listener's certificate and key ([`crate::tls`], packet XPORT-3):
+    /// with them it speaks TLS 1.3 and nothing in clear text. `None`: clear
+    /// text and nothing else.
+    pub tls: Option<Arc<TlsEdge>>,
 }
 
 impl Default for ServerConfig {
@@ -178,6 +195,7 @@ impl Default for ServerConfig {
             relay: None,
             auth: None,
             origin: HostPolicy::local(),
+            tls: None,
         }
     }
 }
@@ -200,10 +218,59 @@ impl State {
     }
 }
 
+/// One connection over TLS: its opening ([`TlsEdge::accept`]), within `limit`,
+/// and then the protocol the two sides agreed on. One still opening when the
+/// server stops is dropped at once: no request came with it.
+struct Secured {
+    tls: Arc<TlsEdge>,
+    /// The protocol builder for each [`Agreed`]: what was agreed is what is
+    /// spoken, whatever the first bytes look like.
+    h1: Arc<Builder<TokioExecutor>>,
+    h2: Arc<Builder<TokioExecutor>>,
+    limit: Duration,
+}
+
+impl Secured {
+    async fn serve(
+        self: Arc<Self>,
+        stream: TcpStream,
+        state: Arc<State>,
+        watcher: Watcher,
+        mut stopping: watch::Receiver<()>,
+        place: OwnedSemaphorePermit,
+    ) {
+        let opening = tokio::time::timeout(self.limit, self.tls.accept(stream));
+        let done = tokio::select! {
+            done = opening => done,
+            // Its sender is dropped when the server stops accepting.
+            _ = stopping.changed() => return,
+        };
+        let (stream, agreed) = match done {
+            Ok(Ok(open)) => open,
+            Ok(Err(why)) => return self.tls.missed(&why),
+            Err(_) => {
+                return self
+                    .tls
+                    .missed(&format_args!("no end after {:?}", self.limit))
+            }
+        };
+        let builder = match agreed {
+            Agreed::H1 => &self.h1,
+            Agreed::H2 => &self.h2,
+        };
+        let service = service_fn(move |req| route(state.clone(), req));
+        let conn = builder.serve_connection(TokioIo::new(stream), service);
+        // As in clear text: a connection error is the peer's problem.
+        let _ = watcher.watch(conn.into_owned()).await;
+        drop(place);
+    }
+}
+
 /// Accept connections until `shutdown` resolves, then stop accepting, let
 /// in-flight responses finish for up to `cfg.drain_timeout`, and return.
 /// Each connection speaks HTTP/1.1 or cleartext HTTP/2, detected from its
-/// first bytes. While as many are open as `cfg.limits` allows, none is
+/// first bytes, or with [`ServerConfig::tls`] the one agreed on in a TLS 1.3
+/// handshake. While as many are open as `cfg.limits` allows, none is
 /// accepted; a record that [`EdgeLimits::check`] refuses is an
 /// `InvalidInput` error and nothing is accepted at all.
 pub async fn serve(
@@ -219,8 +286,17 @@ pub async fn serve(
     cfg.limits.apply(&mut builder);
     let places = Arc::new(Semaphore::new(cfg.limits.max_connections as usize));
     let drain = cfg.drain_timeout;
+    let secured = cfg.tls.clone().map(|tls| {
+        Arc::new(Secured {
+            tls,
+            h1: Arc::new(builder.clone().http1_only()),
+            h2: Arc::new(builder.clone().http2_only()),
+            limit: cfg.limits.tls_handshake_timeout,
+        })
+    });
     let state = Arc::new(State::new(engine, cfg));
     let graceful = GracefulShutdown::new();
+    let (accepting, stopping) = watch::channel(());
     tokio::pin!(shutdown);
     loop {
         // A place first, then a connection to put in it: one that has none
@@ -246,6 +322,16 @@ pub async fn serve(
                     eprintln!("om-server: set_nodelay failed: {e}");
                 }
                 let state = state.clone();
+                if let Some(secured) = &secured {
+                    tokio::spawn(secured.clone().serve(
+                        stream,
+                        state,
+                        graceful.watcher(),
+                        stopping.clone(),
+                        place,
+                    ));
+                    continue;
+                }
                 let service = service_fn(move |req| route(state.clone(), req));
                 let conn = builder.serve_connection(TokioIo::new(stream), service).into_owned();
                 let conn = graceful.watch(conn);
@@ -260,6 +346,7 @@ pub async fn serve(
         }
     }
     drop(listener);
+    drop(accepting);
     // A relay's waiting exchanges end now, each recorded as `shutdown` and
     // answered, so the drain below is not held by an upstream's silence; the
     // drain then also covers exchanges whose clients have gone and whose
@@ -328,7 +415,8 @@ async fn served(state: &State, req: Request<Incoming>) -> Response<Body> {
     if other_transfer_coding(&req) {
         return transfer_coding();
     }
-    if let Err(refusal) = crate::origin::judge(&state.cfg.origin, &seen(&req)) {
+    let seen = seen(&req, state.cfg.tls.is_some());
+    if let Err(refusal) = crate::origin::judge(&state.cfg.origin, &seen) {
         return misdirected(&refusal);
     }
     let Some(gate) = &state.cfg.auth else {
@@ -380,14 +468,15 @@ fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
 }
 
 /// What [`crate::origin::judge`] looks at of one request.
-fn seen(req: &Request<Incoming>) -> Seen<'_> {
+fn seen(req: &Request<Incoming>, tls: bool) -> Seen<'_> {
     Seen {
         // HTTP/2 carries the host as `:authority` and HTTP/1.0 may name none.
         host_required: req.version() == Version::HTTP_11,
+        tls,
         // On HTTP/2 every request has a scheme, and a front that ends TLS
         // passes on the `https` it was asked for.
         scheme: match (req.version(), req.uri().scheme_str()) {
-            (Version::HTTP_2, Some("https")) => None,
+            (Version::HTTP_2, Some("https")) if !tls => None,
             (_, scheme) => scheme,
         },
         authority: req.uri().authority().map(|a| a.as_str().as_bytes()),
@@ -402,7 +491,7 @@ fn seen(req: &Request<Incoming>) -> Seen<'_> {
 fn misdirected(refusal: &Refusal) -> Response<Body> {
     let status = match refusal {
         Refusal::CrossOrigin | Refusal::CrossSite => StatusCode::FORBIDDEN,
-        Refusal::HostNotServed(_) | Refusal::OtherScheme => StatusCode::MISDIRECTED_REQUEST,
+        Refusal::HostNotServed(_) | Refusal::OtherScheme { .. } => StatusCode::MISDIRECTED_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     };
     json(
@@ -545,7 +634,10 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
 /// one it states, and, on a reference-executor server, that it is one.
 fn labelled(state: &State, mut resp: Response<Body>) -> Response<Body> {
     let headers = resp.headers_mut();
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // An event stream says more ([`event_stream`]).
+    headers
+        .entry(CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if state.engine.is_reference() {
         resp.headers_mut()
@@ -567,7 +659,8 @@ fn engine_info(state: &State) -> Response<Body> {
     let c = &state.cfg;
     let mut info = serde_json::json!({
             "linked": state.engine.is_linked(),
-            "protocols": ["http/1.1", "h2c"],
+            "protocols": ["http/1.1", if c.tls.is_some() { "h2" } else { "h2c" }],
+            "tls": c.tls.as_ref().map(|t| t.json()),
             "limits": {
                 "max_body_bytes": c.max_body_bytes,
                 "drain_timeout_ms": u64::try_from(c.drain_timeout.as_millis()).unwrap_or(u64::MAX),
@@ -581,12 +674,19 @@ fn engine_info(state: &State) -> Response<Body> {
     });
     if let Some(shown) = info["limits"].as_object_mut() {
         shown.extend(c.limits.json());
+        // In clear text there is no handshake for it to bound.
+        if c.tls.is_none() {
+            shown.remove(LimitField::TlsHandshakeTimeout.name());
+        }
         // A relay counts no token (it has no tokenizer) and buffers no
         // event, and none of its routes applies one of these three.
         if c.relay.is_none() {
             shown.insert("max_prompt_tokens".into(), c.max_prompt_tokens.into());
             shown.insert("max_new_tokens".into(), c.max_new_tokens.into());
             shown.insert("event_buffer".into(), c.event_buffer.into());
+        } else {
+            // It answers whole replies only.
+            shown.remove(LimitField::SseKeepAlive.name());
         }
     }
     if let Some(b) = state.engine.backend_info() {
@@ -952,6 +1052,7 @@ async fn run_text(
         stream,
         model,
         tools,
+        usage_chunk,
     } = prepared;
     let prompt_tokens = request.prompt_tokens.len();
     let writer = Writer::new(
@@ -972,8 +1073,7 @@ async fn run_text(
         ticket,
         record: state.engine.backend_info().and_then(|i| i.record),
     };
-    // As in `run`: the status line waits for the engine's first answer, so a
-    // refused request gets its real status.
+    // As in `run`: the status line waits for the engine's first answer.
     let first = events
         .recv()
         .await
@@ -991,12 +1091,12 @@ async fn run_text(
             .or(model)
             .unwrap_or_default(),
         prompt_tokens,
+        usage_chunk,
     };
     if stream {
-        let mut resp = Response::new(TextSse::new(shape, writer, first, events).boxed());
-        let h = resp.headers_mut();
-        h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        return with_request_id(resp, &id);
+        let every = cfg.limits.sse_keep_alive;
+        let body = TextSse::new(shape, writer, tools, first, events, every);
+        return with_request_id(event_stream(body.boxed()), &id);
     }
     let mut writer = writer;
     let mut text = String::new();
@@ -1010,6 +1110,7 @@ async fn run_text(
                 .unwrap_or(Event::Error(OmError::EngineGone)),
         };
         let failure = match ev {
+            Event::Admitted => continue,
             Event::Token(t) => match writer.token(t) {
                 Ok(s) => {
                     text.push_str(&s);
@@ -1029,7 +1130,7 @@ async fn run_text(
                 }
                 Err(fault) => fault.failure(),
             },
-            failure => Failure::of_event(&failure).expect("Token and Done are handled above"),
+            failure => Failure::of_event(&failure).expect("every other event is a failure"),
         };
         return with_request_id(failure.response(false), &id);
     }
@@ -1122,8 +1223,10 @@ async fn run(
     };
     // Hold the status line until the engine has answered once, so a request
     // the engine refuses gets a real error status instead of a 200 stream
-    // that fails. If the client leaves while we wait, this future is dropped,
-    // the receiver with it, and the engine sees the request as cancelled.
+    // that fails. That answer is `Admitted` and does not wait for a token, so
+    // a stream opens while the engine still reads the prompt. If the client
+    // leaves while we wait, this future is dropped, the receiver with it, and
+    // the engine sees the request as cancelled.
     let first = events
         .recv()
         .await
@@ -1132,10 +1235,8 @@ async fn run(
         return with_request_id(f.response(reference), &id);
     }
     if stream {
-        let mut resp = Response::new(SseBody::new(first, events, reference).boxed());
-        let h = resp.headers_mut();
-        h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        return with_request_id(resp, &id);
+        let body = SseBody::new(first, events, reference, cfg.limits.sse_keep_alive);
+        return with_request_id(event_stream(body.boxed()), &id);
     }
     let mut tokens: Vec<u32> = Vec::new();
     let mut next = Some(first);
@@ -1148,6 +1249,7 @@ async fn run(
                 .unwrap_or(Event::Error(OmError::EngineGone)),
         };
         match ev {
+            Event::Admitted => {}
             Event::Token(t) => tokens.push(t),
             Event::Done {
                 reason,
@@ -1170,11 +1272,27 @@ async fn run(
                 return with_request_id(json(StatusCode::OK, body.to_string()), &id);
             }
             failure => {
-                let f = Failure::of_event(&failure).expect("Token and Done are handled above");
+                let f = Failure::of_event(&failure).expect("every other event is a failure");
                 return with_request_id(f.response(reference), &id);
             }
         }
     }
+}
+
+/// A 200 whose body is an event stream, with the two fields that ask what is
+/// between here and the client to pass each event on as it comes:
+/// `no-transform`, because a proxy that compresses first gathers, and nginx's
+/// own word for "do not buffer".
+fn event_stream(body: Body) -> Response<Body> {
+    let mut resp = Response::new(body);
+    let h = resp.headers_mut();
+    h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    h.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-transform"),
+    );
+    h.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    resp
 }
 
 /// The numbers a reply of a request that reached the engine carries.
@@ -1253,7 +1371,7 @@ impl Failure {
     /// The failure an event reports, or `None` for a token or a normal end.
     pub(crate) fn of_event(ev: &Event) -> Option<Failure> {
         match ev {
-            Event::Token(_) | Event::Done { .. } => None,
+            Event::Admitted | Event::Token(_) | Event::Done { .. } => None,
             Event::Error(e) => Some(Failure::of_error(e)),
             Event::Backpressure(message) => Some(Failure {
                 status: StatusCode::TOO_MANY_REQUESTS,
