@@ -203,6 +203,14 @@ impl MemBus {
     }
 }
 
+#[cfg(test)]
+impl MemBus {
+    /// Puts these bytes on an agent's tap, frames or not.
+    pub(crate) fn put_tap(&self, agent: &[u8], frames: Vec<Vec<u8>>) {
+        self.with(agent, |q| q.tap.extend(frames)).unwrap();
+    }
+}
+
 /// One agent's end of a [`MemBus`].
 pub struct MemEndpoint {
     bus: MemBus,
