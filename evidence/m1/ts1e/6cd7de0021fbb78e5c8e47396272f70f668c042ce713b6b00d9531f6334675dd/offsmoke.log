@@ -1,0 +1,13 @@
+R-8bit: client=0 server=0 A1 == A2: True replies: 14
+39468	~/dev/targets/ts1e-6cd/offruns/R-8bit.restore
+2|40402944|0|0
+R-8bit verify-run rc=0 om-server: run verified (dir=~/dev/targets/ts1e-6cd/offruns/R-8bit, manifest=5e0d3ac940d5f206dac17efddffa4248ececd79ec5a296c5bcde899f5739540c)
+C-8bit: client=0 server=0 A1 == A2: True replies: 14
+8bit: replies equal with and without --restore-points
+R-4bit: client=0 server=0 A1 == A2: True replies: 14
+39468	~/dev/targets/ts1e-6cd/offruns/R-4bit.restore
+2|40402944|0|0
+R-4bit verify-run rc=0 om-server: run verified (dir=~/dev/targets/ts1e-6cd/offruns/R-4bit, manifest=19f2e5873e23073a76e0439ff01a505e8482796b9a114c3a861d02710b70cbc0)
+C-4bit: client=0 server=0 A1 == A2: True replies: 14
+4bit: replies equal with and without --restore-points
+c done

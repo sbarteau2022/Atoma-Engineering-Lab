@@ -39,6 +39,18 @@ const MLX_PORTABLE: &[&str] = &[
 /// The name of a library that does not exist: linked under
 /// `OM_MLX_RUST_CHECK_ONLY` so that only a type check can finish.
 const CHECK_ONLY_LIB: &str = "om_mlx_rust_check_only_cannot_link";
+/// The same for a build of clippy's, which has no C++ to link.
+const LINT_ONLY_LIB: &str = "om_engine_lint_only_cannot_link";
+
+/// Whether this script runs for `cargo clippy`. Clippy reads Rust and links
+/// nothing, so the C++ is not compiled for it. Cargo names the wrapper to the
+/// build script of a workspace member only, and keeps what it builds under a
+/// wrapper apart from what it builds without: no test and no program can get
+/// this build, and if one did, its link would stop at `LINT_ONLY_LIB`.
+fn lint_only() -> bool {
+    std::env::var_os("RUSTC_WORKSPACE_WRAPPER")
+        .is_some_and(|w| Path::new(&w).file_stem() == Some("clippy-driver".as_ref()))
+}
 
 fn target_is_macos() -> bool {
     std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
@@ -398,10 +410,19 @@ fn main() {
         }
         build
     };
+    let lint = lint_only();
+    if lint {
+        println!("cargo:rustc-link-lib=dylib={LINT_ONLY_LIB}");
+    }
+    let compile = |build: &mut cc::Build, library: &str| {
+        if !lint {
+            build.compile(library);
+        }
+    };
     // Every file handed to the compiler, for `ENGINE_BUILD`.
     let substrate = rt.join("rt_substrate.cpp");
     let mut compiled = vec![substrate.clone()];
-    native().file(substrate).compile("om_rt_substrate");
+    compile(native().file(substrate), "om_rt_substrate");
     let mut engine = native();
     engine.flag("-pthread");
     for f in ENGINE {
@@ -430,10 +451,10 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib.display());
         println!("cargo:mlx_lib={}", lib.display());
     }
-    engine.compile("om_rt_engine");
+    compile(&mut engine, "om_rt_engine");
     let layout = Path::new(env!("CARGO_MANIFEST_DIR")).join("native/abi_layout.cpp");
     compiled.push(layout.clone());
-    native().file(layout).compile("om_abi_layout");
+    compile(native().file(layout), "om_abi_layout");
     // On macOS the accelerator half of the hardware record is Objective-C++
     // over Metal, compiled on its own so its flag reaches no C++ file.
     // Off macOS a build with the MLX executor states its MLX device
@@ -441,10 +462,12 @@ fn main() {
     // RT_UNSUPPORTED from rt_substrate.cpp.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         compiled.push(rt.join("rt_accel_metal.mm"));
-        native()
-            .file(rt.join("rt_accel_metal.mm"))
-            .flag("-fobjc-arc")
-            .compile("om_rt_accel_metal");
+        compile(
+            native()
+                .file(rt.join("rt_accel_metal.mm"))
+                .flag("-fobjc-arc"),
+            "om_rt_accel_metal",
+        );
         println!("cargo:rustc-link-lib=framework=Metal");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=objc");
@@ -458,10 +481,12 @@ fn main() {
             );
         }
         compiled.push(rt.join("rt_torus_kernel.mm"));
-        native()
-            .file(rt.join("rt_torus_kernel.mm"))
-            .flag("-fobjc-arc")
-            .compile("om_rt_torus_kernel");
+        compile(
+            native()
+                .file(rt.join("rt_torus_kernel.mm"))
+                .flag("-fobjc-arc"),
+            "om_rt_torus_kernel",
+        );
         println!("cargo:rustc-link-lib=framework=Metal");
         println!("cargo:rustc-link-lib=framework=Foundation");
         println!("cargo:rustc-link-lib=objc");

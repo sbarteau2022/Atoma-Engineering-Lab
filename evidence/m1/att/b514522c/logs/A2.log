@@ -1,0 +1,26 @@
+   Compiling om-ir v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-ir)
+   Compiling om-engine-sys v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-engine-sys)
+   Compiling om-core v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-core)
+   Compiling om-discover v0.1.0 (/Users/alexbutkovich/dev/atoma-res/crates/om-discover)
+    Finished `release` profile [optimized] target(s) in 24.77s
+     Running tests/mlx_real_model.rs (/Users/alexbutkovich/dev/targets/res/release/build/om-core/da166dfdad41b31b/out/mlx_real_model-da166dfdad41b31b)
+
+running 3 tests
+test residency::a_held_state_is_the_snapshots_contents_until_they_are_replaced ... ok
+test residency::the_4bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept ... Arm { residency: false, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 2.325134334s
+Arm { residency: true, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 27, settled: 25, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 1.044862291s
+Arm { residency: false, overlap: false, together: true }: rows=(9, 22) joined=9 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 1.299255292s
+Arm { residency: true, overlap: false, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 970.9015ms
+Arm { residency: false, overlap: true, together: true }: rows=(9, 22) joined=8 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 761.299625ms
+Arm { residency: true, overlap: true, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 930.567791ms
+ok
+test residency::the_8bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept ... Arm { residency: false, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 1.178506042s
+Arm { residency: true, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 27, settled: 25, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 1.246104375s
+Arm { residency: false, overlap: false, together: true }: rows=(9, 22) joined=9 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 1.313617667s
+Arm { residency: true, overlap: false, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 1.040079875s
+Arm { residency: false, overlap: true, together: true }: rows=(9, 22) joined=8 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 860.823625ms
+Arm { residency: true, overlap: true, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 1.063606167s
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 29.05s
+

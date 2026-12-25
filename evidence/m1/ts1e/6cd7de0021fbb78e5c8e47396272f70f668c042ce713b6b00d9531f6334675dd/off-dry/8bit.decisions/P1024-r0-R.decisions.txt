@@ -1,0 +1,20 @@
+manifest=b66a6dceed01cf70d5da5cc64a29431f60c1b152833930ebd5bf58d3805ff6b8
+opened pages=40 snapshots=44
+queued request=1 prompt_len=1024
+admitted request=1 hit_tokens=0
+finished request=1 generated=1
+queued request=2 prompt_len=1024
+admitted request=2 hit_tokens=0
+queued request=3 prompt_len=1024
+admitted request=3 hit_tokens=0
+finished request=2 generated=1
+finished request=3 generated=1
+queued request=4 prompt_len=1024
+admitted request=4 hit_tokens=0
+queued request=5 prompt_len=1024
+admitted request=5 hit_tokens=0
+finished request=4 generated=1
+finished request=5 generated=1
+queued request=6 prompt_len=1040
+admitted request=6 hit_tokens=0
+finished request=6 generated=16

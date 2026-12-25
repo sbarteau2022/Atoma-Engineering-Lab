@@ -2015,6 +2015,78 @@ Found by the same searches, abstract only, no record: Squeezed Attention (arXiv 
 
 ---
 
+### A-ATTN.7 Addendum (2026-12-24): the arithmetic of a running attention state
+
+Read for the owner's request of 2026-12-24 to research and formalise the toroidal attention accumulator (ONE_MIND §3.7.12, §8.4.54, `evidence/review/toroidal-accumulator-r22.txt` part 3). Search: web search, 2026-12-24, for truncation in fixed-point leaky integrators, decay of streaming aggregates, reproducible summation, integer-only attention and the recall capacity of fixed-size attention states. arxiv.org does not resolve from the session and the paper index was out of credits, so the record marked "search summary only" was not read.
+
+```text
+id            LIT-A-ATTN-43
+aspect        A-ATTN, D-ARCH
+title         Forward Decay: A Practical Time Decay Model for Streaming Systems
+authors       Graham Cormode, Vladislav Shkapenyuk, Divesh Srivastava, Bojian Xu
+venue         ICDE 2009
+date          2009
+links         https://dimacs.rutgers.edu/~graham/pubs/papers/fwddecay.pdf
+evidence      paper with experiments on a streaming system
+claims        Instead of multiplying every stored aggregate by the decay at every step, weight each new item by a growth function measured forward from a landmark and divide once at the read. For exponential decay the forward and the backward form are equal. Sums, counts and their ratios keep their usual algorithms.
+value_to_us   This is the leak of the accumulator kept as one common gain (§3.7.12 F8): the sums are never multiplied, so a leak cannot round numerator and normaliser apart. Pull request 208 arrived at it without the citation; its halvings are the landmark reset.
+disposition   adopted in the specification (F8); simulated (card A-P5: the per-sum leak sticks at -4095 units, the gain form reads the stored word exactly)
+repro         the equality reproduced in exact integers by `scripts/verify/toroidal_accum_sim.py`; the paper's experiments not reproduced
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-24. Read: the abstract and the passages a web search returned; not the whole paper.
+```
+
+```text
+id            LIT-A-ATTN-44
+aspect        A-ATTN, A-KERN
+title         Efficient Reproducible Floating Point Summation and BLAS
+authors       Peter Ahrens, James Demmel, Hong Diep Nguyen
+venue         UC Berkeley technical report EECS-2016-121 (ReproBLAS)
+date          2016
+links         https://www2.eecs.berkeley.edu/Pubs/TechRpts/2016/EECS-2016-121.html
+evidence      technical report with a library
+claims        A sum of floating-point numbers that is bit-identical whatever the order of the terms and the number of processors, with a 6-word binned accumulator and about 7n additions for n terms. The exact alternative is a long accumulator (Kulisch; ExBLAS).
+value_to_us   States the price of order-free sums in floating point. For fixed-point words an integer accumulator wide enough for the product is already exact and order-free; that is the corner §3.7.12 F7 takes (i128, 93 fractional bits), and why prediction P3 of PR-TAK-1 can ask for equal state bytes under any push order.
+disposition   grounds F7; no build of the binned accumulator
+repro         not reproduced
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-24. Read: the report's abstract and summary passages returned by a web search; not the whole report.
+```
+
+```text
+id            LIT-A-ATTN-45
+aspect        A-ATTN, A-KERN
+title         Fixed-point DC blocking filter with noise shaping (fraction saving)
+authors       Robert Bristow-Johnson (the method credited there to Randy Yates)
+venue         dspguru.com, practitioner note
+date          undated
+links         https://dspguru.com/dsp/tricks/fixed-point-dc-blocking-filter-with-noise-shaping/
+evidence      practitioner note with code
+claims        A first-order recursive filter in fixed point that truncates its product has a bias at zero frequency and limit cycles. Keeping the bits the shift dropped and adding them back at the next step (error feedback) removes the bias; it is the same as a wider accumulator. The classical bound on such limit cycles is Sandberg and Kaiser 1972, cited there and not read here.
+value_to_us   Names the fault of main's accumulator: a leaky integrator that cuts down at every step, made worse by a quotient of two of them. Its cure in the trade is the cure taken (carry the dropped bits, that is, a wider sum).
+disposition   grounds the diagnosis in §3.7.12; no build
+repro         the stuck words reproduced by `scripts/verify/toroidal_accum_sim.py` (leak rows)
+conflicts     none found
+read_by       Claude cloud session for Stewart, 2026-12-24. Read: the note as a web search returned it.
+```
+
+```text
+id            LIT-A-ATTN-46
+aspect        A-ATTN, D-ARCH
+title         Four 2026 preprints on what a fixed-size attention state can recall (one record, search summary only)
+authors       not recorded (not read)
+venue         arXiv 2607.17419 ("Kernelized Linear Attention: Breaking the Capacity Wall with Symmetric Cones"), 2611.32969 ("Eliciting the Recall Capacity of Linear Attention"), 2611.38402 ("Direct access attention"), 2612.03155 ("Linear Attention Has Superlinear Capacity")
+date          2026 (as listed by the search)
+links         https://arxiv.org/abs/2607.17419 https://arxiv.org/abs/2611.32969 https://arxiv.org/abs/2611.38402 https://arxiv.org/abs/2612.03155
+evidence      search summaries only
+claims        As summarised by the search: a d by d linear-attention state separates at most d orthogonal keys; recalled associations grow about linearly with state size; expected squared read error (N - 1)/d_k for N random associations. The last title claims the contrary; its result was not visible.
+value_to_us   Says that the number of positions a fixed state can address is bounded by its size. §3.7.12 measures our own number: share about sqrt(pi n)/N summed over pairs, (pi n)^(b/2)/N at order b, so exact addressing needs more words than keys.
+disposition   cited as context only; no claim of ours rests on it
+repro         not reproduced
+conflicts     the fourth title against the first three; not resolved, none read
+read_by       Claude cloud session for Stewart, 2026-12-24. NOT read: search summaries only, arxiv.org did not resolve.
+```
+
 ## A-KERN — Kernel engineering per backend
 
 Scope (ONE_MIND.md §4.0.1): Metal Shading Language including the Metal 4 tensor APIs, CUDA, quantized matmul (int4, FP8, MX formats), fusion, occupancy. Source components this bears on: engine `native/rt` (Rust-TS-Tokio-Inference-Engine @ `e2ef7dc524`) and its Metal 4.1 int4+E8M0 work.

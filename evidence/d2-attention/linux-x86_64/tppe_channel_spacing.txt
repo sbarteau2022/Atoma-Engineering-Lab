@@ -1,0 +1,20 @@
+L=2048 queries/cell=400  columns: exact share, mean |error|
+w0=0.05  K=2 sigma=0.1  LADDER 0.240    56.343   GOLDEN 0.470    16.887   lower: GOLDEN
+w0=0.05  K=2 sigma=0.3  LADDER 0.037   191.632   GOLDEN 0.120   327.590   lower: LADDER
+w0=0.05  K=4 sigma=0.1  LADDER 0.400     0.728   GOLDEN 0.532     0.512   lower: GOLDEN
+w0=0.05  K=4 sigma=0.3  LADDER 0.147    12.633   GOLDEN 0.190    30.172   lower: LADDER
+w0=0.05  K=8 sigma=0.1  LADDER 0.450     0.642   GOLDEN 0.525     0.517   lower: GOLDEN
+w0=0.05  K=8 sigma=0.3  LADDER 0.180     1.955   GOLDEN 0.195     1.610   lower: GOLDEN
+w0=1.0   K=2 sigma=0.1  LADDER 0.610   341.142   GOLDEN 0.608   363.480   lower: LADDER
+w0=1.0   K=2 sigma=0.3  LADDER 0.145   646.930   GOLDEN 0.177   562.253   lower: GOLDEN
+w0=1.0   K=4 sigma=0.1  LADDER 1.000     0.000   GOLDEN 0.835   239.298   lower: LADDER
+w0=1.0   K=4 sigma=0.3  LADDER 0.965     3.192   GOLDEN 0.330   576.202   lower: LADDER
+w0=1.0   K=8 sigma=0.1  LADDER 1.000     0.000   GOLDEN 0.998     3.660   lower: LADDER
+w0=1.0   K=8 sigma=0.3  LADDER 1.000     0.000   GOLDEN 0.800   241.493   lower: LADDER
+
+cells won: golden 5, ladder 7, neither 0 of 12
+VERDICT: MIXED
+
+real	0m17.374s
+user	0m17.335s
+sys	0m0.004s

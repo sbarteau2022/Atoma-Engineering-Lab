@@ -1,0 +1,60 @@
+# The source's own torus code, run unmodified (2026-12-24, linux-x86_64, rustc 1.97.0, release)
+# Files compiled by #[path], no edit: sandbox/hypercore/runtime/core_lm/src/{geometry/fixed.rs,geometry/torus.rs,lock.rs}
+# torus.rs sha256 1f831835...b035e, byte-identical to PLE-Harness runtime/core_lm/src/geometry/torus.rs
+# The whole core_lm crate needs the macOS 'metal' crate, so only these three files were built.
+
+## cargo test --release --lib torus
+test geometry::torus::tests::patch03_fused_matches_sequential ... ok
+test geometry::torus::tests::tor_phase_encoder_expands_radius_and_amplitude_with_every_rotation_and_uses_all_128_dims ... ok
+test geometry::torus::tests::patch03_meanfield_matches_allpairs_bit_exact ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.20s
+
+## cargo run --release --example walk
+zero drives, source evolve(), one step per position (theta in source pi-units)
+     n      theta_f      theta_s       step_f       step_s          f-s     psi=f-2s  amplitude
+     1     0.100000     0.050000     0.100000     0.050000     0.050000     0.000000     0.0178
+     2     0.153070     0.123465     0.053070     0.073465     0.029604    -0.093861     0.0322
+     3     0.225208     0.187396     0.072139     0.063931     0.037812    -0.149583     0.0476
+     5     0.357220     0.321390     0.067565     0.066217     0.035830    -0.285561     0.0775
+    10     0.690291     0.654854     0.066657     0.066672     0.035437    -0.619418     0.1525
+    20     1.356961     1.321520     0.066667     0.066667     0.035441    -1.286079     0.3026
+    50     3.356961     3.321520     0.066667     0.066667     0.035441    -3.286079     0.7527
+   100     6.690294     6.654853     0.066667     0.066667     0.035441    -6.619412     1.5030
+   200    13.356961    13.321520     0.066667     0.066667     0.035441   -13.286079     3.0035
+   500    33.356961    33.321520     0.066667     0.066667     0.035441   -33.286079     7.5051
+  1000    66.690294    66.654853     0.066667     0.066667     0.035441   -66.619412    15.0077
+  2000   133.356960   133.321519     0.066667     0.066667     0.035441  -133.286078    30.0130
+  4096   273.090293   273.054852     0.066667     0.066667     0.035441  -273.019411    61.4641
+radius_for_rotations(w=amp,0.22,0.90) = 16.6759; +0.05*amp shell = 19.7491; rapidity(w,amp,rms=1) = 40.9249
+
+## src/lib.rs of the wrapper
+// Scratch wrapper: compiles the lab's sandbox copy of the source files UNMODIFIED.
+pub mod geometry {
+    #[path = "/home/user/atoma-engineering-lab/sandbox/hypercore/runtime/core_lm/src/geometry/fixed.rs"] pub mod fixed;
+    #[path = "/home/user/atoma-engineering-lab/sandbox/hypercore/runtime/core_lm/src/geometry/torus.rs"] pub mod torus;
+}
+#[path = "/home/user/atoma-engineering-lab/sandbox/hypercore/runtime/core_lm/src/lock.rs"] pub mod lock;
+
+## examples/walk.rs
+use srcrun::geometry::fixed::Q32_31;
+use srcrun::geometry::torus::{PhaseState, TorPhaseEncoder};
+fn main() {
+    let enc = TorPhaseEncoder::new();
+    let z = Q32_31::ZERO;
+    let mut s = PhaseState::ZERO;
+    let (mut pf, mut ps) = (0.0f64, 0.0f64);
+    println!("zero drives, source evolve(), one step per position (theta in source pi-units)");
+    println!("{:>6} {:>12} {:>12} {:>12} {:>12} {:>12} {:>12} {:>10}", "n", "theta_f", "theta_s", "step_f", "step_s", "f-s", "psi=f-2s", "amplitude");
+    for n in 1..=4096u32 {
+        s = enc.evolve(s, z, z);
+        let (f, sl) = (s.theta_f.to_f64(), s.theta_s.to_f64());
+        if [1,2,3,5,10,20,50,100,200,500,1000,2000,4096].contains(&n) {
+            println!("{:>6} {:>12.6} {:>12.6} {:>12.6} {:>12.6} {:>12.6} {:>12.6} {:>10.4}", n, f, sl, f-pf, sl-ps, f-sl, s.psi.to_f64(), s.amplitude.to_f64());
+        }
+        pf = f; ps = sl;
+    }
+    let a = s.amplitude.to_f64();
+    let w = a; // arc/TAU accumulates into amplitude with zero drives
+    println!("radius_for_rotations(w=amp,0.22,0.90) = {:.4}; +0.05*amp shell = {:.4}; rapidity(w,amp,rms=1) = {:.4}",
+        TorPhaseEncoder::radius_for_rotations(w,0.22,0.90), TorPhaseEncoder::radius_for_rotations(w,0.22,0.90)+0.05*a, TorPhaseEncoder::rapidity_for_state(w,a,1.0));
+}

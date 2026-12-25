@@ -1,0 +1,1 @@
+OM_MLX_ROOT=~/baselines/mlx-lm/lib/python3.12/site-packages/mlx WIDTHS=8bit SHARE_TARGET=~/dev/targets/share scripts/bench/rows_share.sh ~/dev/att-evidence/share-rerun  (from ~/dev/atoma-share-rerun at e5b568693ba8ca6d7152608cd90f22b0673288823e027f1bc61ec910746aae81, started Wed Dec 23 00:54:05 UTC 2026)

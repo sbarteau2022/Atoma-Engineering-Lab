@@ -1,0 +1,1 @@
+S1: env OUT_DIR=/Users/alexbutkovich/dev/targets/ai1/rt-tests native/rt/tests/run_tests.sh
