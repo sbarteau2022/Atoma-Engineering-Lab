@@ -2668,8 +2668,19 @@ fn plan_for(
         tools.push(ToolDecl {
             offer: ToolOffer {
                 name: b"memory_commit".to_vec(),
-                description: b"Keep a summary in the short-term memory, admitted by this run's record so far and covering the research records it holds.".to_vec(),
-                params: vec![str_param(b"summary", 65536, b"The summary to keep.")],
+                description: b"Keep a summary in the short-term memory, admitted by this run's record so far and covering the research records it holds. With pin=true it also stays in view as core memory: what you must not lose when older turns are archived.".to_vec(),
+                // Packet PIN-1 (C65): the model decides what stays in view.
+                params: vec![
+                    ParamDecl {
+                        name: b"pin".to_vec(),
+                        ty: ParamType::Bool,
+                        description: b"Keep this entry in view, in the core memory, for the rest of the run.".to_vec(),
+                        required: false,
+                        default: None,
+                        format: None,
+                    },
+                    str_param(b"summary", 65536, b"The summary to keep."),
+                ],
             },
             target: ToolTarget::MemoryCommit,
         });
