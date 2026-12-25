@@ -64,7 +64,7 @@
 //! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
 //! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
 //! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
-//! spill. Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
+//! spill (0x04, both, is read back but refused at open). Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
 //! driver gives a disk budget writes them. The tag before the checkpoint
 //! stride reads 0x03 where no state is kept at a prompt's exact end (packet
 //! MEM-6); 0x02, the only one older records hold, keeps one. `decode(encode(x)) == x` and
@@ -537,8 +537,10 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.max_waiting);
     // One byte for restart persistence and stage OFF's spill: 0x01 neither
     // and 0x02 persist are the bool this byte was, so every log before
-    // stage OFF reads the same; 0x03 is spill. Both on is refused at open;
-    // the 0x04 the match writes for it is refused by the reader.
+    // stage OFF reads the same; 0x03 is spill and 0x04 both. Both on is
+    // refused at open, so no log holds 0x04; the reader takes it back all
+    // the same, so the codec round-trips every config and opening one so
+    // read is refused there, by name.
     w.u8(match (c.persist, c.spill_snapshots) {
         (false, false) => 0x01,
         (true, false) => 0x02,
@@ -1307,6 +1309,7 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         0x01 => (false, false),
         0x02 => (true, false),
         0x03 => (false, true),
+        0x04 => (true, true),
         tag => return Err(r.unknown_tag("persistence", at, tag)),
     };
     let at = r.at();

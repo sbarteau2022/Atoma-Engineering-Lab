@@ -1262,6 +1262,17 @@ fn every_event() -> Vec<InputEvent> {
         pages,
         snapshots,
     });
+    // Refused at open, but a value all the same: the codec takes it both
+    // ways (B19: the reader refused the 0x04 the writer wrote for it).
+    let mut both = cfg(true, true);
+    both.spill_snapshots = true;
+    both.persist = true;
+    let (pages, snapshots) = pool(&both);
+    e.push(InputEvent::Open {
+        config: both,
+        pages,
+        snapshots,
+    });
     let mut fast = cfg(false, false);
     fast.mode = crate::determinism::Mode::Fast;
     let (pages, snapshots) = pool(&fast);
