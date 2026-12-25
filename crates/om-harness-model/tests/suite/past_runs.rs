@@ -342,7 +342,7 @@ fn a_choice_minted_under_another_policy_or_mode_is_refused() {
         let EventBody::Decide(d) = &written.receipts()[0].body().event else {
             panic!("not a decision");
         };
-        let honest = d.decision().clone();
+        let honest = *d.decision();
 
         // The same policy mints the same receipt.
         let same = minted(&out, &log, acting, &honest);
