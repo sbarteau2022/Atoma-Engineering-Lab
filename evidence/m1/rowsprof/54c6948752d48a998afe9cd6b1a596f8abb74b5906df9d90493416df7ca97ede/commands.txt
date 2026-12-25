@@ -1,0 +1,4 @@
+8bit prof: ~/dev/targets/rowsprof/release/om-server --listen 127.0.0.1:4879 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir /tmp/rowsprof-8bit-prof --step-profile
+8bit plain: ~/dev/targets/rowsprof/release/om-server --listen 127.0.0.1:4879 --engine mlx --model ~/models/Qwen3.5-0.8B-8bit --tokenizer-dir ~/models/Qwen3.5-0.8B-8bit --run-dir /tmp/rowsprof-8bit-plain 
+4bit prof: ~/dev/targets/rowsprof/release/om-server --listen 127.0.0.1:4879 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir /tmp/rowsprof-4bit-prof --step-profile
+4bit plain: ~/dev/targets/rowsprof/release/om-server --listen 127.0.0.1:4879 --engine mlx --model ~/models/Qwen3.5-0.8B-4bit --tokenizer-dir ~/models/Qwen3.5-0.8B-4bit --run-dir /tmp/rowsprof-4bit-plain 

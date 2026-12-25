@@ -1,0 +1,178 @@
+PR-GDN-REPLAY-1 dry
+checkpoint_label 8bit
+weights_digest 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+commit 17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2
+ids_sha256 0c79d00e8d7366c41b2b696c4ad8bdcea1aaba137f3e516397a05a1eb5baa001
+vocab 248320
+arch applegpu_g13g
+attn_read paged-decode
+overlap on
+ignored_prefixes vision_tower.
+page_tokens 64
+rounds 0
+kernel_answer verify 77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9
+gdn_verify both
+solo verify 128 0 0 -
+solo verify 128 0 1 -
+solo verify 128 0 2 -
+solo verify 128 0 3 -
+solo verify 128 0 4 -
+solo verify 128 0 5 -
+solo verify 128 0 6 -
+solo verify 128 0 7 -
+solo verify 128 0 8 -
+solo verify 128 0 9 -
+solo verify 128 0 10 -
+solo verify 128 0 11 -
+solo verify 128 0 12 -
+solo verify 128 0 13 -
+solo verify 128 0 14 -
+solo verify 128 0 15 -
+solo verify 512 0 0 -
+solo verify 512 0 1 -
+solo verify 512 0 2 -
+solo verify 512 0 3 -
+solo verify 512 0 4 -
+solo verify 512 0 5 -
+solo verify 512 0 6 -
+solo verify 512 0 7 -
+solo verify 512 0 8 -
+solo verify 512 0 9 -
+solo verify 512 0 10 -
+solo verify 512 0 11 -
+solo verify 512 0 12 -
+solo verify 512 0 13 -
+solo verify 512 0 14 -
+solo verify 512 0 15 -
+solo verify 1024 0 0 -
+solo verify 1024 0 1 -
+solo verify 1024 0 2 -
+solo verify 1024 0 3 -
+solo verify 1024 0 4 -
+solo verify 1024 0 5 -
+solo verify 1024 0 6 -
+solo verify 1024 0 7 -
+solo verify 1024 0 8 -
+solo verify 1024 0 9 -
+solo verify 1024 0 10 -
+solo verify 1024 0 11 -
+solo verify 1024 0 12 -
+solo verify 1024 0 13 -
+solo verify 1024 0 14 -
+solo verify 1024 0 15 -
+pass 128 0 2 full keep - next - peak - snap 61c5dbf54a60064c76bf3f5ebc0d1c26501e16f18e54e46d5764f4e9f87cafbb
+pass 128 0 2 full replay - next - peak - snap 61c5dbf54a60064c76bf3f5ebc0d1c26501e16f18e54e46d5764f4e9f87cafbb
+pass 128 0 2 0 keep - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 2 0 replay - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 4 full keep - next - peak - snap 55de05cd7de0aaab271a65d60e730d379ace438212f7aa4f167bbbfbcbc4bee1
+pass 128 0 4 full replay - next - peak - snap 55de05cd7de0aaab271a65d60e730d379ace438212f7aa4f167bbbfbcbc4bee1
+pass 128 0 4 0 keep - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 4 0 replay - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 4 1 keep - next - peak - snap 61c5dbf54a60064c76bf3f5ebc0d1c26501e16f18e54e46d5764f4e9f87cafbb
+pass 128 0 4 1 replay - next - peak - snap 61c5dbf54a60064c76bf3f5ebc0d1c26501e16f18e54e46d5764f4e9f87cafbb
+pass 128 0 8 full keep - next - peak - snap 892b245ee908c5f5564baf78e9c16a15a66638b55769396a2918f55da570262a
+pass 128 0 8 full replay - next - peak - snap 892b245ee908c5f5564baf78e9c16a15a66638b55769396a2918f55da570262a
+pass 128 0 8 0 keep - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 8 0 replay - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 8 3 keep - next - peak - snap 55de05cd7de0aaab271a65d60e730d379ace438212f7aa4f167bbbfbcbc4bee1
+pass 128 0 8 3 replay - next - peak - snap 55de05cd7de0aaab271a65d60e730d379ace438212f7aa4f167bbbfbcbc4bee1
+pass 128 0 16 full keep - next - peak - snap be993f31076b4f9bdc7e63d0f859acebe2aadedad3199d2232008b6cdc97306a
+pass 128 0 16 full replay - next - peak - snap be993f31076b4f9bdc7e63d0f859acebe2aadedad3199d2232008b6cdc97306a
+pass 128 0 16 0 keep - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 16 0 replay - next - peak - snap 1114ee72695785839dcba8f147aefb1f8fbb94a3d7e09aa1748ce2038f2391b2
+pass 128 0 16 7 keep - next - peak - snap 892b245ee908c5f5564baf78e9c16a15a66638b55769396a2918f55da570262a
+pass 128 0 16 7 replay - next - peak - snap 892b245ee908c5f5564baf78e9c16a15a66638b55769396a2918f55da570262a
+pass 512 0 2 full keep - next - peak - snap 2036554c35aac5c0450ecc966890e4a970d4330e3a8a53c0ef9959e518338fbf
+pass 512 0 2 full replay - next - peak - snap 2036554c35aac5c0450ecc966890e4a970d4330e3a8a53c0ef9959e518338fbf
+pass 512 0 2 0 keep - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 2 0 replay - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 4 full keep - next - peak - snap 999bd2972ef25b3a85037041d4bc75645387670fd53c6b3e47eb15f6708a6fb8
+pass 512 0 4 full replay - next - peak - snap 999bd2972ef25b3a85037041d4bc75645387670fd53c6b3e47eb15f6708a6fb8
+pass 512 0 4 0 keep - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 4 0 replay - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 4 1 keep - next - peak - snap 2036554c35aac5c0450ecc966890e4a970d4330e3a8a53c0ef9959e518338fbf
+pass 512 0 4 1 replay - next - peak - snap 2036554c35aac5c0450ecc966890e4a970d4330e3a8a53c0ef9959e518338fbf
+pass 512 0 8 full keep - next - peak - snap 14e493560129b08440092dff9c5c6d2e3e25296eccaf29f0f74a3a20d87c2cf3
+pass 512 0 8 full replay - next - peak - snap 14e493560129b08440092dff9c5c6d2e3e25296eccaf29f0f74a3a20d87c2cf3
+pass 512 0 8 0 keep - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 8 0 replay - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 8 3 keep - next - peak - snap 999bd2972ef25b3a85037041d4bc75645387670fd53c6b3e47eb15f6708a6fb8
+pass 512 0 8 3 replay - next - peak - snap 999bd2972ef25b3a85037041d4bc75645387670fd53c6b3e47eb15f6708a6fb8
+pass 512 0 16 full keep - next - peak - snap 788d8a1b9f522f9c00044afd2b2fa5ef21bba75b7c4ae6f9d803113cfd206cb8
+pass 512 0 16 full replay - next - peak - snap 788d8a1b9f522f9c00044afd2b2fa5ef21bba75b7c4ae6f9d803113cfd206cb8
+pass 512 0 16 0 keep - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 16 0 replay - next - peak - snap 0452ca1ed0cb6f573acb1a860523297bd7d6395f1904b08c9f3b709cf20add98
+pass 512 0 16 7 keep - next - peak - snap 14e493560129b08440092dff9c5c6d2e3e25296eccaf29f0f74a3a20d87c2cf3
+pass 512 0 16 7 replay - next - peak - snap 14e493560129b08440092dff9c5c6d2e3e25296eccaf29f0f74a3a20d87c2cf3
+pass 1024 0 2 full keep - next - peak - snap ad7add75ecbd82797b2adad2d7be2285f6a1fbe895cff5b82494e1478599aced
+pass 1024 0 2 full replay - next - peak - snap ad7add75ecbd82797b2adad2d7be2285f6a1fbe895cff5b82494e1478599aced
+pass 1024 0 2 0 keep - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 2 0 replay - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 4 full keep - next - peak - snap d99e113f95f5457812e6a949ae5400a20d4655c7f4b64d46405bed04281abdf8
+pass 1024 0 4 full replay - next - peak - snap d99e113f95f5457812e6a949ae5400a20d4655c7f4b64d46405bed04281abdf8
+pass 1024 0 4 0 keep - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 4 0 replay - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 4 1 keep - next - peak - snap ad7add75ecbd82797b2adad2d7be2285f6a1fbe895cff5b82494e1478599aced
+pass 1024 0 4 1 replay - next - peak - snap ad7add75ecbd82797b2adad2d7be2285f6a1fbe895cff5b82494e1478599aced
+pass 1024 0 8 full keep - next - peak - snap e5dda119058ea8ab338efc8437c5a05a93d1a63c23a81706b2582e611819d215
+pass 1024 0 8 full replay - next - peak - snap e5dda119058ea8ab338efc8437c5a05a93d1a63c23a81706b2582e611819d215
+pass 1024 0 8 0 keep - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 8 0 replay - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 8 3 keep - next - peak - snap d99e113f95f5457812e6a949ae5400a20d4655c7f4b64d46405bed04281abdf8
+pass 1024 0 8 3 replay - next - peak - snap d99e113f95f5457812e6a949ae5400a20d4655c7f4b64d46405bed04281abdf8
+pass 1024 0 16 full keep - next - peak - snap b46a59d25ff209d1d8bb3e417eda3735bf307b3de1305a0f0d247ac318ec111c
+pass 1024 0 16 full replay - next - peak - snap b46a59d25ff209d1d8bb3e417eda3735bf307b3de1305a0f0d247ac318ec111c
+pass 1024 0 16 0 keep - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 16 0 replay - next - peak - snap 6bfed9000dbeae7433952871528d7125f9b7fa0b683bd4a3e2a7f4287d6f7f97
+pass 1024 0 16 7 keep - next - peak - snap e5dda119058ea8ab338efc8437c5a05a93d1a63c23a81706b2582e611819d215
+pass 1024 0 16 7 replay - next - peak - snap e5dda119058ea8ab338efc8437c5a05a93d1a63c23a81706b2582e611819d215
+kernel_answer off 77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9
+solo off 128 0 0 -
+solo off 128 0 1 -
+solo off 128 0 2 -
+solo off 128 0 3 -
+solo off 128 0 4 -
+solo off 128 0 5 -
+solo off 128 0 6 -
+solo off 128 0 7 -
+solo off 128 0 8 -
+solo off 128 0 9 -
+solo off 128 0 10 -
+solo off 128 0 11 -
+solo off 128 0 12 -
+solo off 128 0 13 -
+solo off 128 0 14 -
+solo off 128 0 15 -
+solo off 512 0 0 -
+solo off 512 0 1 -
+solo off 512 0 2 -
+solo off 512 0 3 -
+solo off 512 0 4 -
+solo off 512 0 5 -
+solo off 512 0 6 -
+solo off 512 0 7 -
+solo off 512 0 8 -
+solo off 512 0 9 -
+solo off 512 0 10 -
+solo off 512 0 11 -
+solo off 512 0 12 -
+solo off 512 0 13 -
+solo off 512 0 14 -
+solo off 512 0 15 -
+solo off 1024 0 0 -
+solo off 1024 0 1 -
+solo off 1024 0 2 -
+solo off 1024 0 3 -
+solo off 1024 0 4 -
+solo off 1024 0 5 -
+solo off 1024 0 6 -
+solo off 1024 0 7 -
+solo off 1024 0 8 -
+solo off 1024 0 9 -
+solo off 1024 0 10 -
+solo off 1024 0 11 -
+solo off 1024 0 12 -
+solo off 1024 0 13 -
+solo off 1024 0 14 -
+solo off 1024 0 15 -
+end 66

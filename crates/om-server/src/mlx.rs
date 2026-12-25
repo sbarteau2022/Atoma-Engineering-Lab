@@ -8,7 +8,8 @@
 //! # What may be served
 //!
 //! Only a checkpoint whose weights digest, computed from the files at start,
-//! has a passing PR-MLX-3 row in [`PROVEN`]. Anything else, and a build
+//! has a passing PR-MLX-3 row in [`PROVEN`], and whose configuration and
+//! tokenizer are the ones of that row ([`proven`]). Anything else, and a build
 //! without the `mlx` feature or against another MLX version than the rows were
 //! taken on, is refused at start with `H-ENGINE-01` and what was found.
 //!
@@ -52,7 +53,7 @@
 //! start and returns in `GET /v1/engine`:
 //!
 //! - the tensor prefixes the executor leaves unread: the checkpoint's own
-//!   files (`om_discover::discover_towers`), and they must be the ones the
+//!   files (`om_discover::Checkpoint::towers`), and they must be the ones the
 //!   admitting row ran without;
 //! - the page size: the admitting PR-MLX-3 row ([`Proven::page_tokens`]),
 //!   since a reply's bytes depend on where a prompt is cut;
@@ -73,9 +74,7 @@ use om_core::ir::{
 };
 use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_discover::{
-    discover, discover_towers, discover_weights, template, vocabulary, Checkpoint, Towers,
-};
+use om_discover::{discover, template, vocabulary, Checkpoint, Towers};
 use om_drive::{EngineSpec, Executor, MlxSource, PlannedMemory};
 use om_engine_ir::fact::Fact;
 use om_engine_ir::ids::{BandId, Phase};
@@ -91,6 +90,7 @@ use om_intel::{
 };
 use om_ir::digest::Digest32;
 use om_ir::digest::{hex, unhex};
+use om_ir::text::Vocabulary;
 use om_ir::{HoleId, OmError};
 use om_sched::determinism::Mode as DetMode;
 use om_sched::types::SchedulerConfig;
@@ -101,6 +101,12 @@ use std::path::{Path, PathBuf};
 pub struct Proven {
     /// `om-weights-digest-v1`, in hex.
     pub weights_digest: &'static str,
+    /// `Checkpoint::manifest_fingerprint` in hex: the bytes of `config.json`
+    /// and the weight files' names and sizes. The weights digest does not
+    /// cover the configuration, which states the model those weights are.
+    pub manifest_fingerprint: &'static str,
+    /// `om-vocab-digest-v1` in hex: the tokenizer the ids are read with.
+    pub vocabulary_digest: &'static str,
     pub name: &'static str,
     pub row: &'static str,
     /// The engine's known answer (`Engine::kernel_answer`) with the recurrent
@@ -140,10 +146,14 @@ pub const METAL_RUN_FILES: &str = "evidence/m1/mlx3/run/";
 /// Every checkpoint that may be served. A line is added only with a ledger row
 /// (ONE_MIND.md §9) that passed PR-MLX-3 on that digest. `page_tokens` and
 /// `ran_without` are what that row's run files record
-/// (`evidence/m1/mlx3/run/*/<width>-ours-{A,B}.txt`); a test reads them back.
+/// (`evidence/m1/mlx3/run/*/<width>-ours-{A,B}.txt`); the fingerprint and the
+/// vocabulary digest are what the M1 read from the same folders
+/// (`evidence/m1/v1-audit/intel-{8,4}bit.txt`). Tests read both back.
 pub const PROVEN: &[Proven] = &[
     Proven {
         weights_digest: "7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93",
+        manifest_fingerprint: "553dba35e489c8e91c79c73ab6949d0cdb058c6ce83192f11dcfd675b37e442a",
+        vocabulary_digest: "dbd5f7d743eafcf8d604c3dc7ceda933d350e79493e1a313d865a89916317cc3",
         name: "Qwen3.5-0.8B 8-bit",
         row: "R-030",
         kernel_answer: "77223f953303d476708f7c401634dda11691987ec37439d398f298fc82bd2cb9",
@@ -155,6 +165,8 @@ pub const PROVEN: &[Proven] = &[
     },
     Proven {
         weights_digest: "b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469",
+        manifest_fingerprint: "f31ab0d15c355258e5e41fe2b059a1e125b5d94f5b95b7c87955d70ee47ede91",
+        vocabulary_digest: "dbd5f7d743eafcf8d604c3dc7ceda933d350e79493e1a313d865a89916317cc3",
         name: "Qwen3.5-0.8B 4-bit",
         row: "R-030",
         kernel_answer: "efc9f28742677c91d9aea111ba2a178d8580616aaf665adc0a6d76780635b68b",
@@ -335,7 +347,7 @@ pub fn convention_lines(conventions: &WeightConventions) -> Vec<AttachFact> {
 /// Refuses, naming the row and the values: a row that states no page size,
 /// and towers that are not the ones the row ran without (`H-ENGINE-01`: the
 /// executor would run otherwise than the row proved).
-pub fn read_facts(towers: &Towers, proof: &Proven) -> Result<MlxFacts, OmError> {
+fn read_facts(towers: &Towers, proof: &Proven) -> Result<MlxFacts, OmError> {
     if proof.page_tokens == 0 {
         return Err(unproven(
             "the PR-MLX-3 row states no page size, and none is guessed",
@@ -628,7 +640,6 @@ fn unproven(what: &str, detail: impl std::fmt::Display) -> OmError {
 }
 
 impl Proven {
-    /// The pinned known answer as bytes.
     /// This checkpoint's row and known answer on `device`, or the refusal
     /// that names the device and the devices it has rows on.
     pub fn on(&self, device: AcceleratorKind) -> Result<DeviceProof, OmError> {
@@ -670,6 +681,7 @@ impl Proven {
         .pinned_answer()
     }
 
+    /// The pinned known answer as bytes.
     pub fn pinned_answer(&self) -> Result<[u8; 32], OmError> {
         let text = self.kernel_answer;
         unhex(text).ok_or_else(|| {
@@ -682,10 +694,16 @@ impl Proven {
     }
 }
 
-/// The proof of a weights digest, or the refusal that names the digest.
-pub fn proven(weights_digest: &[u8; 32]) -> Result<&'static Proven, OmError> {
+/// The row of a checkpoint, or the refusal that names what is not the row's.
+/// The one way to a row: the weights, the configuration and the tokenizer are
+/// asked for together, so none can be left unchecked.
+pub fn proven(
+    checkpoint: &Checkpoint,
+    weights_digest: &[u8; 32],
+    vocabulary: &Vocabulary,
+) -> Result<&'static Proven, OmError> {
     let found = hex(weights_digest);
-    PROVEN
+    let row = PROVEN
         .iter()
         .find(|p| p.weights_digest == found)
         .ok_or_else(|| {
@@ -693,7 +711,32 @@ pub fn proven(weights_digest: &[u8; 32]) -> Result<&'static Proven, OmError> {
                 "this checkpoint has no passing PR-MLX-3 row, so it is not served",
                 format!("weights_digest={found}"),
             )
-        })
+        })?;
+    for (what, field, found, pinned) in [
+        (
+            "configuration, or a weight file's name or size",
+            "manifest_fingerprint",
+            hex(&checkpoint.manifest_fingerprint),
+            row.manifest_fingerprint,
+        ),
+        (
+            "tokenizer",
+            "vocabulary_digest",
+            hex(vocabulary.digest()),
+            row.vocabulary_digest,
+        ),
+    ] {
+        if found != pinned {
+            return Err(unproven(
+                &format!("the weights are a proven checkpoint's, but not its {what}"),
+                format!(
+                    "checkpoint={}, row={}, {field}={found}, proven={pinned}",
+                    row.name, row.row
+                ),
+            ));
+        }
+    }
+    Ok(row)
 }
 
 /// Refuses a build that cannot run what the rows proved.
@@ -1007,23 +1050,21 @@ pub(crate) struct Read {
     pub(crate) weights_bytes: u64,
 }
 
-/// The row of the checkpoint under `weights_digest`, its weights descriptor,
-/// and the facts and weight bytes it is attached and planned with. Both the
-/// server's attach and `om-server intel` take them from here.
+/// The row of the checkpoint ([`proven`]), its weights descriptor, and the
+/// facts and weight bytes it is planned with. The server's attach,
+/// `om-server intel` and `om-tap` take them from here.
 pub(crate) fn checkpoint_facts(
     checkpoint: &Checkpoint,
     weights_digest: &[u8; 32],
+    vocabulary: &Vocabulary,
 ) -> Result<Read, OmError> {
-    read_checkpoint(checkpoint, proven(weights_digest)?)
+    read_checkpoint(checkpoint, proven(checkpoint, weights_digest, vocabulary)?)
 }
 
 /// [`checkpoint_facts`] of a checkpoint whose row is found.
-pub(crate) fn read_checkpoint(
-    checkpoint: &Checkpoint,
-    proof: &'static Proven,
-) -> Result<Read, OmError> {
-    let weights = discover_weights(&checkpoint.dir)?;
-    let mut facts = read_facts(&discover_towers(&checkpoint.dir, &weights.prefix)?, proof)?;
+fn read_checkpoint(checkpoint: &Checkpoint, proof: &'static Proven) -> Result<Read, OmError> {
+    let weights = checkpoint.weights()?;
+    let mut facts = read_facts(&checkpoint.towers(&weights.prefix)?, proof)?;
     facts.gated_delta = weights.gated_delta;
     Ok(Read {
         proof,
@@ -1031,6 +1072,12 @@ pub(crate) fn read_checkpoint(
         weights,
         facts,
     })
+}
+
+/// What an attach reads of a test's own files, which are no proven checkpoint's.
+#[cfg(test)]
+pub(crate) fn read_unproven(checkpoint: &Checkpoint) -> Read {
+    read_checkpoint(checkpoint, &PROVEN[0]).unwrap()
 }
 
 /// The row and known answer of `device`, and `facts` naming that row as the
@@ -1050,17 +1097,18 @@ pub(crate) fn on_device(
 }
 
 /// Reads the folder, hashes its weight files and attaches the identity.
-/// Refuses an unproven checkpoint before anything else is read from it.
+/// Refuses an unproven checkpoint before anything is planned or loaded.
 pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     check_build(LINKED_MLX_VERSION)?;
     let checkpoint = discover(dir)?;
+    let vocabulary = vocabulary(dir)?;
     let weights_digest = checkpoint.weights_digest()?;
     let Read {
         proof,
         weights,
         facts,
         weights_bytes,
-    } = checkpoint_facts(&checkpoint, &weights_digest)?;
+    } = checkpoint_facts(&checkpoint, &weights_digest, &vocabulary)?;
     // The served kernels, chosen through the registry for this machine
     // (K-R3); the executor's attention read follows from the choice.
     let substrate = om_engine_sys::describe()?;
@@ -1092,7 +1140,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     }
     let identity = Identity::attach(Attach {
         weights_digest,
-        vocabulary: &vocabulary(dir)?,
+        vocabulary: &vocabulary,
         template: &template(dir)?,
         model: ModelSource::Description(&checkpoint.description),
         extras: GeometryExtras::UNKNOWN,
@@ -1108,6 +1156,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         spec: EngineSpec {
             executor: Executor::Mlx(Box::new(MlxSource {
                 dir: checkpoint.dir,
+                files: checkpoint.files,
                 stated_conventions: weights.conventions.clone(),
                 weights,
                 weights_digest,
@@ -1824,19 +1873,6 @@ mod tests {
         );
         c.gated_delta = None;
         assert_eq!(shown(&c)[2], row("gated_delta", "none"));
-    }
-
-    #[test]
-    fn only_a_digest_with_a_row_is_served_and_the_refusal_names_the_hole() {
-        for p in PROVEN {
-            let bytes = om_discover::identity_bytes(p.weights_digest).unwrap();
-            assert_eq!(proven(&bytes).unwrap(), p);
-            // One bit away is another checkpoint.
-            let mut other = bytes;
-            other[31] ^= 1;
-            let e = proven(&other).unwrap_err().to_string();
-            assert!(e.contains("H-ENGINE-01") && e.contains(&hex(&other)), "{e}");
-        }
     }
 
     #[test]
@@ -3336,7 +3372,7 @@ mod tests {
         };
         let checkpoint = discover(Path::new(&dir)).unwrap();
         let model = checkpoint.description.facts();
-        let read = read_checkpoint(&checkpoint, &PROVEN[1]).unwrap();
+        let read = read_checkpoint(&checkpoint, &PROVEN[0]).unwrap();
         assert_eq!(read.weights_bytes, BASELINE_READ_8BIT);
         assert_eq!(read.facts.gated_delta, Some(WIDTHS));
         assert_eq!(

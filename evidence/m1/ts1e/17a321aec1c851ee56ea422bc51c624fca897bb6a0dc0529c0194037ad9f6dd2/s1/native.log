@@ -1,0 +1,37 @@
+== 2026-12-22T01:33:11Z BEFORE
+vm.swapusage: total = 4096.00M  used = 3264.06M  free = 831.94M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2
+== cmd: native/rt/tests/run_tests.sh test_qmv_rows test_mlx_model_executor
+=== test_qmv_rows
+8-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+4-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+=== test_mlx_model_executor
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+
+=== summary: 2 passed, 0 failed
+  PASS test_qmv_rows
+  PASS test_mlx_model_executor
+== exit 0
+== 2026-12-22T01:34:04Z AFTER
+vm.swapusage: total = 4096.00M  used = 3767.00M  free = 329.00M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

@@ -13,7 +13,7 @@ mod common;
 use common::process::{listen_addr, run_env, Server, BIN};
 use common::serve::{start, Running, WAIT};
 use common::tls::*;
-use common::{parse_sse, principals_file, BOTH};
+use common::{checkpoint, parse_sse, principals_file, BOTH};
 use http_body_util::BodyExt;
 use hyper::body::{Bytes, Incoming};
 use hyper::{Response, StatusCode, Version};
@@ -794,16 +794,20 @@ fn tls_binary_serves_https_and_reads_the_files_again_on_sighup() {
 }
 
 /// Loading a model takes minutes and a certificate may be renewed in them. The
-/// tokenizer is a pipe here to which nothing is written, so the program stays
-/// where it loads.
+/// checkpoint here names one weight file of a 16 MB header 4,000 times, and
+/// each is read, so the program stays where it loads.
 #[test]
 fn tls_binary_takes_a_sighup_while_it_loads() {
     let (dir, cert, key) = files("one");
-    let model = dir.file("model");
-    std::fs::create_dir(&model).unwrap();
-    let pipe = model.join("tokenizer.json");
-    let made = Command::new("mkfifo").arg(&pipe).status();
-    assert!(made.unwrap().success());
+    let model = checkpoint("tls-loads", 260);
+    let run_dir = dir.file("run");
+    let header = format!(r#"{{"__metadata__":{{"a":"{}"}}}}"#, "a".repeat(16 << 20));
+    let mut file = (header.len() as u64).to_le_bytes().to_vec();
+    file.extend_from_slice(header.as_bytes());
+    std::fs::write(model.file("long"), file).unwrap();
+    for i in 0..4000 {
+        std::os::unix::fs::symlink("long", model.file(&format!("{i}.safetensors"))).unwrap();
+    }
     let mut srv = Server::start(&[
         "--listen",
         "127.0.0.1:0",
@@ -811,15 +815,14 @@ fn tls_binary_takes_a_sighup_while_it_loads() {
         as_str(&cert),
         "--tls-key",
         as_str(&key),
-        "--tokenizer-dir",
-        as_str(&model),
+        "--engine",
+        "reference",
+        "--model",
+        as_str(&model.0),
+        "--run-dir",
+        as_str(&run_dir),
     ]);
-    // Opening a pipe to write waits for who reads it.
-    let (opened, reads) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = opened.send(std::fs::OpenOptions::new().write(true).open(pipe));
-    });
-    let held = reads.recv_timeout(WAIT).expect("it loads").unwrap();
+    srv.wait_for("om-server: reading ");
     lay("two.pem", &cert, 0o644);
     lay("two.key", &key, 0o600);
     let fresh = TlsEdge::load(&cert, &key).unwrap().certificate();
@@ -827,7 +830,6 @@ fn tls_binary_takes_a_sighup_while_it_loads() {
     let said = srv.wait_for("tls: files read again");
     assert!(said.contains(&fresh.to_string()), "{said}");
     assert!(srv.child.try_wait().unwrap().is_none(), "it still loads");
-    drop(held);
 }
 
 /// A process that does not outlive the test, passed or failed.

@@ -1,0 +1,5 @@
+om-server: run verified (dir=/tmp/gdb-run-4bit-2-NEW, manifest=ea95c6cdc2eb9c340f38dc9c728442ead03eeded5f1dc098a687f3d7d58ff14b)
+  inputs=1643 plans_rerun=818 plans_failed_as_logged=0 decisions=1778 core_entries=1635 regulator_receipts=1644
+  regulator_mode=Shadow identity=b7bab6a72cdd0de4689a33a7ec60e68a4c903e3f5191694172c98fd8c580c2e0
+  pipeline_depth=1 no_step_ahead=recurrent_layers
+  the replay ran every plan again on a fresh MLX engine over /Users/alexbutkovich/models/Qwen3.5-0.8B-4bit

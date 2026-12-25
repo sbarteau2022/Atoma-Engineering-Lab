@@ -1,0 +1,46 @@
+/Users/alexbutkovich/baselines/mlx-lm/lib/python3.12/site-packages/mlx_lm/server.py:1894: UserWarning: mlx_lm.server is not recommended for production as it only implements basic security checks.
+  warnings.warn(
+2026-12-22 17:12:50,118 - INFO - Starting httpd at 127.0.0.1 on port 4881...
+2026-12-22 17:12:51,429 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 17:12:51,429 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 17:12:51,429 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 17:12:51,429 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 17:12:51] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 17:12:52,516 - INFO - Prompt processing progress: 997/998
+2026-12-22 17:12:52,540 - INFO - Prompt processing progress: 998/998
+2026-12-22 17:12:55,633 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 17:12:55,633 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 17:12:55,633 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 17:12:55,633 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 17:12:55] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 17:12:56,831 - INFO - Prompt processing progress: 1092/1093
+2026-12-22 17:12:56,845 - INFO - Prompt processing progress: 1093/1093
+2026-12-22 17:12:59,950 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,950 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,950 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,951 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 17:12:59] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 17:12:59,952 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,952 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,952 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,952 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 17:12:59] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 17:12:59,953 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,953 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,953 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,953 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 17:12:59] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 17:12:59,955 - INFO - Prompt Cache: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,955 - INFO - - assistant: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,955 - INFO - - user: 0 sequences, 0.00 GB
+2026-12-22 17:12:59,955 - INFO - - system: 0 sequences, 0.00 GB
+127.0.0.1 - - [22/Dec/2026 17:12:59] "POST /v1/completions HTTP/1.1" 200 -
+2026-12-22 17:13:04,545 - INFO - Prompt processing progress: 986/987
+2026-12-22 17:13:04,545 - INFO - Prompt processing progress: 1092/1093
+2026-12-22 17:13:04,545 - INFO - Prompt processing progress: 997/998
+2026-12-22 17:13:04,545 - INFO - Prompt processing progress: 952/953
+2026-12-22 17:13:04,572 - INFO - Prompt processing progress: 987/987
+2026-12-22 17:13:04,572 - INFO - Prompt processing progress: 998/998
+2026-12-22 17:13:04,572 - INFO - Prompt processing progress: 1093/1093
+2026-12-22 17:13:04,572 - INFO - Prompt processing progress: 953/953
+RT_SHARE part=rotation computed_again=9252

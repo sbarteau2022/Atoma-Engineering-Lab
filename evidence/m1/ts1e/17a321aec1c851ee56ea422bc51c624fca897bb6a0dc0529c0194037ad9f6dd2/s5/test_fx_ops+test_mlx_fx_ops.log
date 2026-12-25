@@ -1,0 +1,56 @@
+== 2026-12-22T02:42:53Z BEFORE
+vm.swapusage: total = 5120.00M  used = 3604.75M  free = 1515.25M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-mfix head 17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2
+== cmd: native/rt/tests/run_tests.sh test_fx_ops test_mlx_fx_ops
+=== test_fx_ops
+PASS the_128_bit_multiply_and_rounded_division_meet_their_definitions
+  sigmoid worst |error| 2.02e-11 (bound 2^-34 = 5.82e-11)
+PASS the_sigmoid_is_within_2_to_the_minus_34_and_monotone
+  87752 far-spread cases checked
+PASS the_rounded_sum_is_one_rounding_of_the_exact_sum
+PASS the_residual_add_keeps_its_rule
+  norms: worst error beyond half a step 4.31e-10 relative; worst 0.840 steps
+PASS the_norms_are_within_half_a_step_and_their_stated_error
+  swiglu: worst error beyond half a step 1.95e-11 of |g u| (sigmoid bound 2^-34 = 5.82e-11)
+PASS swiglu_is_within_half_a_step_and_the_sigmoid_error
+PASS no_float_type_appears_in_the_shared_text
+  digest 1115d253a30a20bf
+PASS the_digest_of_the_fixed_cases
+8 tests, 0 failures
+=== test_mlx_fx_ops
+  device: gpu (Metal kernels)
+  150 cases, 1225560 output elements, all equal
+PASS device_equals_the_twin_bit_for_bit
+PASS an_infinite_weight_makes_every_vector_bad
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  refused: rt fx norm: eps (float32 bits 3045472189) is not a positive normal float32
+  refused: rt fx norm: eps (float32 bits 0) is not a positive normal float32
+  refused: rt fx norm: eps (float32 bits 2139095040) is not a positive normal float32
+  refused: rt fx norm: x is not int64 [..., n] with n > 0
+  refused: rt fx norm: x has n = 65536, outside the twin's domain [1, 65536)
+  refused: rt fx norm: x's exponents are not one int32 exponent a vector
+  refused: rt fx norm: x's exponents are not one int32 exponent a vector
+  refused: rt fx norm: the weight is not bfloat16 [64]
+  refused: rt fx norm: the weight is not bfloat16 [64]
+  refused: rt fx swiglu: the gate and the up projection differ in shape
+  refused: rt fx swiglu: the gate is not int32 [..., n] with n > 0
+  refused: rt fx swiglu: the up projection's exponents are not one int32 exponent a vector
+  refused: rt fx residual: the residual and the delta differ in shape
+  refused: rt fx residual: the residual is not int64 [..., n] with n > 0
+  refused: rt fx residual: the delta is not int32 [..., n] with n > 0
+  refused: rt fx residual: the residual's exponents are not one int32 exponent a vector
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+
+=== summary: 2 passed, 0 failed
+  PASS test_fx_ops
+  PASS test_mlx_fx_ops
+== exit 0
+== 2026-12-22T02:43:20Z AFTER
+vm.swapusage: total = 5120.00M  used = 3604.75M  free = 1515.25M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

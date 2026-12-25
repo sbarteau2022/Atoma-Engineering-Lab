@@ -1,0 +1,15 @@
+8bit 4000 warmup: client rc=0
+8bit 4000 1: client rc=0
+8bit 4000 2: client rc=0
+8bit 4000 4: client rc=0
+~/dev/inf1-evidence/gpubusy-2026-12-22/src/gpubusy.sh: line 40: 52896 Terminated: 15          gpu_sampler > $O/gpu_util.tsv
+8bit prof server exit=0
+vm.swapusage: total = 2048.00M  used = 1008.25M  free = 1039.75M  (encrypted)
+8bit plain 4000 warmup: client rc=0
+8bit plain 4000 1: client rc=0
+8bit plain 4000 2: client rc=0
+8bit plain 4000 4: client rc=0
+8bit plain server exit=0
+gpubusy done
+Tue Dec 22 17:10:43 UTC 2026
+vm.swapusage: total = 2048.00M  used = 1008.25M  free = 1039.75M  (encrypted)
