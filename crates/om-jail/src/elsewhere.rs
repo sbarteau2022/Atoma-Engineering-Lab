@@ -30,6 +30,10 @@ pub fn closes(_jail: &Jail) -> Vec<&'static str> {
     Vec::new()
 }
 
+pub fn keeps() -> Result<(), String> {
+    Err("there is no jail here".to_string())
+}
+
 pub fn hold(_jail: &Jail, _working_dir: &Path) -> Result<Held, String> {
     ready().and_then(|_| Err("no jail is made on this system".to_string()))
 }

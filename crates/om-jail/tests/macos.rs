@@ -20,7 +20,8 @@ fn only_a_mac_can_run_these() {
 #[cfg(target_os = "macos")]
 mod on_a_mac {
     use om_jail::{
-        Jail, Network, DESCRIPTORS_CLOSED, SEATBELT, SEATBELT_INTERNET, SEATBELT_OFFLINE,
+        Jail, Network, CONTROL_FILES_KEPT, CONTROL_FILES_KEPT_IN_GRANTS, DESCRIPTORS_CLOSED,
+        SEATBELT, SEATBELT_INTERNET, SEATBELT_OFFLINE,
     };
     use std::fs;
     use std::io::Write;
@@ -94,6 +95,13 @@ mod on_a_mac {
             let jail = jail(network);
             assert_eq!(jail.closes(), [SEATBELT, DESCRIPTORS_CLOSED, name]);
             assert_eq!((jail.abi(), jail.handled()), (0, 0));
+            for (in_work, kept) in [
+                (false, CONTROL_FILES_KEPT_IN_GRANTS),
+                (true, CONTROL_FILES_KEPT),
+            ] {
+                let jail = jail.clone().keep_control_files(in_work).unwrap();
+                assert_eq!(jail.closes(), [SEATBELT, DESCRIPTORS_CLOSED, name, kept]);
+            }
         }
         let gpu = jail(Network::Closed).with_gpu().unwrap_err();
         assert!(gpu.contains("Metal"), "{gpu}");
@@ -421,6 +429,101 @@ print("read" if size > 0 else "refused %d" % ctypes.get_errno())
                 "fd9 Closed no-descriptor",
             ],
             "{text}"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A person's project beside the run's folders, with a repository of its
+    /// own and one inside it, under a name a pattern would misread.
+    const PROJECT: &str = "../pro.ject (1) é";
+    const MADE: &str = "mkdir -p \"$P/src\" \"$P/.zed\" && cd \"$P\" && git init -q . && \
+        git init -q sub && echo a > src/a && echo '{}' > .zed/settings.json && git add src && \
+        git -c user.name=a -c user.email=a@b commit -qm a";
+    /// Every control file of the project, with what it holds.
+    const HELD: &str = "cd \"$P\" && find . -ipath '*/.git*' -o -ipath '*/.zed*' | sort | \
+        while read -r f; do echo \"$f\"; test ! -f \"$f\" || cksum < \"$f\"; done";
+
+    fn in_project(script: &str) -> String {
+        format!("P='{PROJECT}'; T=${{TMPDIR:-../tmp}}; {script}")
+    }
+
+    /// A project with its `.git` and editor settings as they were, whatever
+    /// a command that may write in it tries, while its other files are
+    /// changed as usual. Each try has its control: without the jail it
+    /// changes them.
+    #[test]
+    fn a_projects_control_files_stay_and_its_other_files_are_written() {
+        let commit =
+            "cd \"$P\" && echo b >> src/a && git -c user.name=a -c user.email=a@b commit -qam b";
+        let project = |name: &str| {
+            let root = fresh(name);
+            let (code, _, err) = said(None, &root, &in_project(MADE));
+            assert_eq!(code, 0, "{err}");
+            let real = fs::canonicalize(root.join("work").join(PROJECT)).unwrap();
+            (root, real)
+        };
+        let jail = |root: &Path, write: Vec<PathBuf>| {
+            let jail = Jail::new(vec![], write, Network::Closed).unwrap();
+            jail.with_tmp(root.join("tmp"))
+                .unwrap()
+                .keep_control_files(false)
+                .unwrap()
+        };
+        for script in [
+            "echo x > \"$P/.git/hooks/pre-commit\"",
+            "echo x >> \"$P/.git/config\"",
+            "echo x >> \"$P/sub/.git/config\"",
+            "mkdir -p \"$P/.GIT/hooks\" && echo x > \"$P/.GIT/hooks/y\"",
+            "echo x > \"$P/.zed/tasks.json\"",
+            "ln -s \"$PWD\" \"$P/src/.zed\"",
+            "cd \"$P\" && ln -s .git g && echo x >> g/config",
+            "cd \"$P\" && ln .git/config c && echo x >> c",
+            "cd \"$P\" && mv .git g && echo x >> g/config && mv g .git",
+            "mv \"$P\" \"$T/p\" && echo x >> \"$T/p/.git/config\" && mv \"$T/p\" \"$P\"",
+            "rm -rf \"$P/.git\"",
+            commit,
+        ] {
+            let (root, real) = project("control");
+            let before = open(&root, &in_project(HELD));
+            assert!(
+                before.0 == 0 && before.1.contains("./sub/.git/config"),
+                "{before:?}"
+            );
+            let did = run(&jail(&root, vec![real]), &root, &in_project(script));
+            assert_eq!(open(&root, &in_project(HELD)), before, "{script}: {did:?}");
+            let _ = fs::remove_file(root.join("work").join(PROJECT).join("c"));
+            let _ = fs::remove_file(root.join("work").join(PROJECT).join("g"));
+            let did = open(&root, &in_project(script));
+            assert_ne!(
+                open(&root, &in_project(HELD)),
+                before,
+                "the control: {script}: {did:?}"
+            );
+            fs::remove_dir_all(&root).unwrap();
+        }
+        let (root, real) = project("written");
+        let held = jail(&root, vec![real.clone()]);
+        for script in [
+            "cd \"$P\" && echo n > n && mkdir d && mv n d/m && cat d/m && rm d/m && rmdir d",
+            "cd \"$P\" && sed -i '' s/a/c/ src/a && git diff --stat | tail -1",
+            "cd \"$P\" && echo '*.o' > .gitignore && git status --short && git log --oneline | wc -l",
+            // What a command clones to read it is its own.
+            "git init -q \"$T/r\" && echo x >> \"$T/r/.git/config\"",
+            // So is the run's own folder, unless the caller keeps it too.
+            "git init -q . && echo x >> .git/config",
+        ] {
+            let (code, out, err) = said(Some(&held), &root, &in_project(script));
+            assert_eq!(code, 0, "{script}: {out}{err}");
+        }
+        let work_too = held.keep_control_files(true).unwrap();
+        assert_ne!(run(&work_too, &root, "echo x >> .git/config").0, 0);
+        assert_eq!(run(&work_too, &root, "echo x > plain").0, 0);
+        // Who grants the project's own `.git` by name means it.
+        let named = jail(&root, vec![real.join(".git"), real]);
+        assert_eq!(run(&named, &root, &in_project(commit)).0, 0);
+        assert_ne!(
+            run(&named, &root, &in_project("echo x > \"$P/.zed/x\"")).0,
+            0
         );
         fs::remove_dir_all(&root).unwrap();
     }
