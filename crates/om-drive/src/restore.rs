@@ -16,14 +16,11 @@
 //! so no two runs share it, and removes the earlier run's files. Everything
 //! removed can be computed again from tokens.
 //!
-//! Revision 3 (page runs, 2026-12-22): a restore point is the checkpoint at
-//! a block's end AND the K/V pages of its chain. The M1 dry run at 6cd7de00
-//! showed why: under the served sizing the scheduler runs short of pages
-//! long before snapshot slots, and a page eviction threw the run and its
-//! checkpoint away, so nothing was ever spilled. An evicted page worth
-//! keeping is written here too, as `<dir>/<block hash hex>.page`, indexed
-//! in its own table (`restore_pages`, same columns) so a block's page and
-//! checkpoint never share a row.
+//! A restore point is the checkpoint at a block's end and the K/V pages of
+//! its chain, because the scheduler runs short of pages long before
+//! snapshot slots. An evicted page worth keeping is written here too, as
+//! `<dir>/<block hash hex>.page`, indexed in its own table
+//! (`restore_pages`, same columns).
 //!
 //! A restore checks the bytes against the digest this store took when it
 //! wrote them. A file that no longer holds them is refused by name: the
@@ -167,9 +164,8 @@ impl Drop for Locked {
     }
 }
 
-/// Whether `name` is a file this store writes: a block hash in lower-case
-/// hex and one of its endings, or the temporary name of a write that a crash
-/// cut short.
+/// Whether this store writes files of that name: a block hash in lower-case
+/// hex and one of its endings, then `.tmp` if a crash cut the write short.
 fn is_ours(name: &str) -> bool {
     let name = name.strip_suffix(".tmp").unwrap_or(name);
     Kind::ALL.iter().any(|k| {
@@ -214,9 +210,9 @@ fn clear(dir: &Path) -> Result<(u64, u64), OmError> {
 }
 
 impl RestoreStore {
-    /// Opens (creating it) the store in `dir`, empty. Refused by name while
-    /// another run holds the folder. The files an earlier run's store left
-    /// are removed and counted; every other file there is left alone.
+    /// Opens (creating it) the store in `dir`, empty: files an earlier run's
+    /// store left are removed and counted, every other file stays. Refused by
+    /// name while another run holds the folder.
     pub fn open(dir: &Path) -> Result<RestoreStore, OmError> {
         std::fs::create_dir_all(dir).map_err(|e| {
             refuse(
@@ -558,11 +554,9 @@ mod tests {
         want.sort();
         assert_eq!(left, want);
         // No row and no digest of the earlier run is left either.
-        assert_eq!(s.rows().unwrap().len(), 0);
-        let pages: i64 =
-            s.db.query_row("SELECT COUNT(*) FROM restore_pages", [], |r| r.get(0))
-                .unwrap();
-        assert_eq!(pages, 0);
+        let rows = "SELECT (SELECT COUNT(*) FROM restore_points) + COUNT(*) FROM restore_pages";
+        let rows: i64 = s.db.query_row(rows, [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 0);
         for e in [s.restore(&[1; 32], 64), s.restore_page(&[2; 32], 100)] {
             let e = e.unwrap_err().to_string();
             assert!(e.contains("no restore point was written"), "{e}");
@@ -591,13 +585,11 @@ mod tests {
             .db
             .query_row("SELECT written_ms FROM restore_points", [], |r| r.get(0))
             .unwrap();
-        // 2026-01-01 at the earliest: a real clock, not a constant.
         assert!(before > 1_767_225_600_000 && at >= before, "{at}");
         let e = RestoreStore::open(&dir).err().unwrap().to_string();
         assert!(e.contains("in use by another run"), "{e}");
         assert_eq!(first.restore(&[1; 32], 64).unwrap(), vec![1u8; 64]);
-        // What a child process started meanwhile holds: a second handle on
-        // the same open file. The folder is free all the same.
+        // A child process started meanwhile holds the same open file.
         let childs = first._lock.0.try_clone().unwrap();
         drop(first);
         assert_eq!(RestoreStore::open(&dir).unwrap().stats.cleared, 1);
