@@ -736,16 +736,15 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     // Second review, finding HV2-8: each run holds the credential the
     // template names, and each run's own warning goes to a file under OUT.
-    // It is said once here, where the operator reads, for what the cells
-    // that run add to the template: a gate with a task set, work plans in
-    // the W cells.
-    let mut reach = crate::record_lines::Reach::of_template(&template.child_args());
+    // It is said once here, where the operator reads, with what the cells
+    // that run change of the template: a gate with a task set, and no shell
+    // tool in the W cells.
+    let mut reach = crate::record_lines::Reach::of_template(&template.args);
     let plans = |c: &Cell| matches!(c.arm, Arm::W0 | Arm::W1);
     let run: Vec<Cell> = (req.cells.iter().copied())
         .filter(|c| not_run(*c).is_none())
         .collect();
     reach.gate = set.is_some();
-    reach.plans |= run.iter().any(plans);
     reach.shell &= run.iter().any(|c| !plans(c));
     let credentials = reach.variables();
     let reach = crate::record_lines::children_s_reach("arms", &reach);
@@ -793,7 +792,7 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
         let runs: Vec<(String, Vec<String>)> = names
             .iter()
             .map(|n| {
-                let mut args = template.child_args();
+                let mut args = template.args.clone();
                 args.extend(["--out".to_string(), format!("{cname}/{n}")]);
                 if let Some(st) = started.iter().find(|st| &st.name == n) {
                     args.extend([

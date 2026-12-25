@@ -281,6 +281,7 @@ fn mlx_engine(
         identity,
         om_core::mlx::MlxCheckpoint {
             dir: &source.dir,
+            files: &source.files,
             description: &spec.model,
             weights: &source.weights,
             stated_conventions: &source.stated_conventions,

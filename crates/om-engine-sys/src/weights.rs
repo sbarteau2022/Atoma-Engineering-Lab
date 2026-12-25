@@ -5,41 +5,65 @@
 //! in `sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`,
 //! `src/rt/discover.rs`; intake record IR-A-ADAPT-01 (ONE_MIND.md §4.6).
 //!
-//! What changed from the source (audit findings D10, D14):
+//! Its rules (audit findings D10, D14):
 //!
 //! - Geometry that belongs to a layer kind exists only when the checkpoint
-//!   has it ([`MoeGeometry`], [`GatedDeltaGeometry`]). The source held flat
-//!   integers and wrote zero for a value the configuration did not state.
+//!   has it ([`MoeGeometry`], [`GatedDeltaGeometry`]).
 //! - Every value the checkpoint did not state carries that fact
 //!   ([`Supplied`]).
 //! - The header's own rules ("every geometry field > 0 when the
 //!   corresponding layer kind / mlp kind is present", the allowed
 //!   quantization widths) are checked against the model here
-//!   ([`WeightsDesc::check_against`]). The source left them to the engine.
-//!
-//! No executor in this repository reads weights yet, so nothing consumes the
-//! C form; it is built and tested so that the attach path (packet P2-06) has
-//! one checked way to make it.
+//!   ([`WeightsDesc::check_against`]).
 
 use crate::abi;
+use crate::raw::{c_text, path_bytes};
 use om_engine_ir::model::{FfnKind, LayerKind, ModelDescription, Supplied};
 use om_ir::OmError;
 use std::ffi::{c_char, CString};
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// A checkpoint file as it stood when discovery opened it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSeen {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// Change time in seconds and nanoseconds, inode, device. A program can
+    /// set a file's modification time, not its change time, which a write or, on
+    /// the usual Linux file systems, a rename moves on. A write through a shared
+    /// mapping moves it only when the kernel writes the page back, so a process
+    /// that already holds the file open for writing can go unseen.
+    stamp: (i64, i64, u64, u64),
+}
+
+impl FileSeen {
+    pub fn of(path: &Path, m: &std::fs::Metadata) -> FileSeen {
+        FileSeen {
+            path: path.to_path_buf(),
+            bytes: m.len(),
+            stamp: (m.ctime(), m.ctime_nsec(), m.ino(), m.dev()),
+        }
+    }
+
+    /// Refuses when the path no longer leads to the file that was read.
+    pub fn check_unchanged(&self) -> Result<(), OmError> {
+        let now = std::fs::metadata(&self.path).map(|m| FileSeen::of(&self.path, &m));
+        if now.as_ref().is_ok_and(|now| now == self) {
+            return Ok(());
+        }
+        Err(OmError::Refused(format!(
+            "engine.files: a file of the checkpoint changed after it was read (read={self:?}, found={now:?})"
+        )))
+    }
+}
 
 /// How tensors are named inside the shards (`RT_TENSORS_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum TensorNaming {
     /// The standard safetensors hybrid-MoE layout described in `rt_abi.h`.
-    SafetensorsV1,
-}
-
-impl TensorNaming {
-    pub const fn code(self) -> u32 {
-        match self {
-            TensorNaming::SafetensorsV1 => abi::RT_TENSORS_SAFETENSORS_V1,
-        }
-    }
+    SafetensorsV1 = abi::RT_TENSORS_SAFETENSORS_V1,
 }
 
 /// A per-module quantization override (`rt_quant_rule`).
@@ -77,18 +101,13 @@ pub struct GatedDeltaGeometry {
 
 /// An elementwise activation (`RT_ACT_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum Activation {
     /// `x * sigmoid(x)`.
-    Silu,
+    Silu = abi::RT_ACT_SILU,
 }
 
 impl Activation {
-    pub const fn code(self) -> u32 {
-        match self {
-            Activation::Silu => abi::RT_ACT_SILU,
-        }
-    }
-
     pub const fn name(self) -> &'static str {
         match self {
             Activation::Silu => "silu",
@@ -98,21 +117,15 @@ impl Activation {
 
 /// How a gated-delta `conv1d.weight` is stored (`RT_CONV_LAYOUT_*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u32)]
 pub enum ConvLayout {
     /// `[channels, kernel, 1]`, read as stored.
-    ChannelKernel,
+    ChannelKernel = abi::RT_CONV_LAYOUT_CHANNEL_KERNEL,
     /// `[channels, 1, kernel]`, the axes moved at load.
-    ChannelOneKernel,
+    ChannelOneKernel = abi::RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL,
 }
 
 impl ConvLayout {
-    pub const fn code(self) -> u32 {
-        match self {
-            ConvLayout::ChannelKernel => abi::RT_CONV_LAYOUT_CHANNEL_KERNEL,
-            ConvLayout::ChannelOneKernel => abi::RT_CONV_LAYOUT_CHANNEL_ONE_KERNEL,
-        }
-    }
-
     pub const fn name(self) -> &'static str {
         match self {
             ConvLayout::ChannelKernel => "channel_kernel",
@@ -167,8 +180,7 @@ pub struct GatedDeltaConventions {
 }
 
 /// Facts of a family's reference code that the configuration does not carry
-/// and the executor used to hold as literals (packet MC-1). Formed by
-/// discovery; `source` names where each came from, for the attach report.
+/// (packet MC-1). Formed by discovery; `source` names where each came from, for the attach report.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeightConventions {
     /// `f` in `down(f(gate(x)) * up(x))`.
@@ -295,23 +307,20 @@ impl WeightsDesc {
                      states no expert geometry (moe_layers={moe_layers})"
                 )));
             };
-            if moe.experts == 0 || moe.top_k == 0 || moe.top_k > moe.experts {
+            if !(1..=moe.experts).contains(&moe.top_k) {
                 return Err(OmError::Refused(format!(
                     "weights.moe: the experts chosen per token must be between 1 and the expert \
                      count (experts={}, top_k={})",
                     moe.experts, moe.top_k
                 )));
             }
-            match moe.intermediate {
-                Some(width) if width > 0 => {}
-                other => {
-                    return Err(OmError::Refused(format!(
-                        "weights.moe.intermediate: the model has mixture-of-experts layers and \
-                         the checkpoint does not state the width of an expert \
-                         (moe_intermediate_size={}, moe_layers={moe_layers})",
-                        other.map_or("not stated".to_string(), |w| w.to_string())
-                    )))
-                }
+            if matches!(moe.intermediate, None | Some(0)) {
+                return Err(OmError::Refused(format!(
+                    "weights.moe.intermediate: the model has mixture-of-experts layers and the \
+                     checkpoint does not state the width of an expert \
+                     (moe_intermediate_size={}, moe_layers={moe_layers})",
+                    moe.intermediate.map_or("not stated", |_| "0")
+                )));
             }
         }
         let gd_layers = model
@@ -326,11 +335,14 @@ impl WeightsDesc {
                      states no geometry for them (gated_delta_layers={gd_layers})"
                 )));
             };
-            if g.key_heads == 0
-                || g.value_heads == 0
-                || g.key_dim == 0
-                || g.value_dim == 0
-                || g.conv_kernel == 0
+            if [
+                g.key_heads,
+                g.value_heads,
+                g.key_dim,
+                g.value_dim,
+                g.conv_kernel,
+            ]
+            .contains(&0)
             {
                 return Err(OmError::Refused(format!(
                     "weights.gated_delta: every geometry value must be above zero \
@@ -401,42 +413,17 @@ impl WeightsDesc {
     /// Build the C form. Geometry of a layer kind the checkpoint does not
     /// have is written as zero, which is how the header spells "absent".
     pub fn to_raw(&self) -> Result<RawWeights, OmError> {
-        let cstring = |site: &str, bytes: Vec<u8>| -> Result<CString, OmError> {
-            CString::new(bytes).map_err(|e| {
-                OmError::Refused(format!(
-                    "weights.{site}: the text contains a NUL byte, which would end it early in C \
-                     (nul_at_byte={})",
-                    e.nul_position()
-                ))
-            })
-        };
         let mut strings = Vec::with_capacity(self.shards.len() + self.quant_rules.len() + 1);
         let mut shards: Vec<*const c_char> = Vec::with_capacity(self.shards.len());
         for (i, path) in self.shards.iter().enumerate() {
-            #[cfg(unix)]
-            let bytes: Vec<u8> = {
-                use std::os::unix::ffi::OsStrExt;
-                path.as_os_str().as_bytes().to_vec()
-            };
-            #[cfg(not(unix))]
-            let bytes: Vec<u8> = path
-                .to_str()
-                .ok_or_else(|| {
-                    OmError::Refused(format!(
-                        "weights.shards[{i}]: the path is not UTF-8 and this platform has no \
-                         byte form for it (path={path:?})"
-                    ))
-                })?
-                .as_bytes()
-                .to_vec();
-            let s = cstring(&format!("shards[{i}]"), bytes)?;
+            let s = path_bytes(&format!("weights.shards[{i}]"), path)?;
             shards.push(s.as_ptr());
             strings.push(s);
         }
         let mut rules = Vec::with_capacity(self.quant_rules.len());
         for (i, r) in self.quant_rules.iter().enumerate() {
-            let s = cstring(
-                &format!("quant_rules[{i}].module"),
+            let s = c_text(
+                &format!("weights.quant_rules[{i}].module"),
                 r.module.clone().into_bytes(),
             )?;
             rules.push(abi::rt_quant_rule {
@@ -446,7 +433,7 @@ impl WeightsDesc {
             });
             strings.push(s);
         }
-        let prefix = cstring("prefix", self.prefix.clone().into_bytes())?;
+        let prefix = c_text("weights.prefix", self.prefix.clone().into_bytes())?;
         let prefix_ptr = prefix.as_ptr();
         strings.push(prefix);
         let count = |what: &str, n: usize| -> Result<u32, OmError> {
@@ -460,7 +447,7 @@ impl WeightsDesc {
         let gd = self.gated_delta.as_ref();
         let desc = abi::rt_weights_desc {
             abi_version: abi::RT_ABI_VERSION,
-            tensor_naming: self.naming.code(),
+            tensor_naming: self.naming as u32,
             shard_count: count("shard_count", shards.len())?,
             quant_rule_count: count("quant_rule_count", rules.len())?,
             shards: if shards.is_empty() {
@@ -495,10 +482,10 @@ impl WeightsDesc {
         let cgd = c.gated_delta.as_ref();
         let conventions = abi::rt_weight_conventions {
             abi_version: abi::RT_ABI_VERSION,
-            ffn_activation: c.ffn_activation.code(),
-            gd_conv_activation: cgd.map_or(0, |g| g.conv_activation.code()),
-            gd_gate_activation: cgd.map_or(0, |g| g.gate_activation.code()),
-            gd_conv_layout: cgd.map_or(0, |g| g.conv_layout.code()),
+            ffn_activation: c.ffn_activation as u32,
+            gd_conv_activation: cgd.map_or(0, |g| g.conv_activation as u32),
+            gd_gate_activation: cgd.map_or(0, |g| g.gate_activation as u32),
+            gd_conv_layout: cgd.map_or(0, |g| g.conv_layout as u32),
             gd_l2_eps: cgd.map_or(0.0, |g| g.l2_eps),
             norm_offset: c.norm_offsets.as_array(),
         };
@@ -852,6 +839,13 @@ mod tests {
         let model = hybrid_moe();
         desc().check_against(&model).unwrap();
 
+        // A dense model needs no expert geometry.
+        let mut dense = hybrid_moe();
+        dense.layers[0].ffn = FfnKind::Dense;
+        let mut w = desc();
+        w.moe = None;
+        w.check_against(&dense).unwrap();
+
         let mut w = desc();
         w.moe.as_mut().unwrap().intermediate = None;
         assert_eq!(
@@ -867,6 +861,21 @@ mod tests {
             w.check_against(&model).unwrap_err().to_string(),
             "weights.moe: the experts chosen per token must be between 1 and the expert count \
              (experts=256, top_k=300)"
+        );
+
+        // Every token may go to every expert; to none it may not.
+        let mut w = desc();
+        w.moe.as_mut().unwrap().top_k = 256;
+        w.check_against(&model).unwrap();
+        w.moe.as_mut().unwrap().top_k = 0;
+        w.check_against(&model).unwrap_err();
+
+        let mut w = desc();
+        w.gated_delta.as_mut().unwrap().conv_kernel = 0;
+        assert_eq!(
+            w.check_against(&model).unwrap_err().to_string(),
+            "weights.gated_delta: every geometry value must be above zero (key_heads=16, \
+             value_heads=32, key_dim=128, value_dim=128, conv_kernel=0)"
         );
 
         let mut w = desc();

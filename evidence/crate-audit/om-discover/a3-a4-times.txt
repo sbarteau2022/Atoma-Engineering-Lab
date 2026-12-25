@@ -1,0 +1,11 @@
+tree 76535810, release build, 4 CPUs, nothing else running
+round 0: vocabulary 1.115949053s (248077 ids, [db, d5, f7, d7]), digest v1 1.080579104s, by parts 235.988528ms ([40, b7, de, cf])
+round 1: vocabulary 1.068458691s (248077 ids, [db, d5, f7, d7]), digest v1 876.709529ms, by parts 224.950601ms ([40, b7, de, cf])
+round 2: vocabulary 1.034744261s (248077 ids, [db, d5, f7, d7]), digest v1 858.835137ms, by parts 227.976375ms ([40, b7, de, cf])
+again: round 0: vocabulary 779.256127ms (248077 ids, [db, d5, f7, d7]), digest v1 831.003772ms, by parts 225.791948ms ([40, b7, de, cf])
+again: round 1: vocabulary 934.869153ms (248077 ids, [db, d5, f7, d7]), digest v1 849.245084ms, by parts 218.657138ms ([40, b7, de, cf])
+again: round 2: vocabulary 907.984092ms (248077 ids, [db, d5, f7, d7]), digest v1 850.063396ms, by parts 224.950041ms ([40, b7, de, cf])
+the same tree with the vocabulary reader changed (a table for the alphabet, a hash map for the pieces, no text built for an error that does not happen)
+round 0: vocabulary 370.915598ms (248077 ids, [db, d5, f7, d7]), digest v1 830.93859ms, by parts 211.255764ms ([40, b7, de, cf])
+round 1: vocabulary 377.71687ms (248077 ids, [db, d5, f7, d7]), digest v1 804.930569ms, by parts 216.886787ms ([40, b7, de, cf])
+round 2: vocabulary 381.264953ms (248077 ids, [db, d5, f7, d7]), digest v1 828.122402ms, by parts 209.115985ms ([40, b7, de, cf])

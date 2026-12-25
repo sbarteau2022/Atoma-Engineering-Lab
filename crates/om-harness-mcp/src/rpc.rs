@@ -134,26 +134,6 @@ pub fn check_arguments(arguments: &[u8]) -> Result<(), OmError> {
     Ok(())
 }
 
-/// The canonical compact form of a JSON document that is an object, for a
-/// plan author who has the arguments as ordinary JSON text.
-pub fn canonical_object(text: &[u8]) -> Result<Vec<u8>, OmError> {
-    let node = json::parse(text).map_err(|e| {
-        refuse(
-            "the document is not JSON",
-            format!("{}, offset={}", e.what, e.offset),
-        )
-    })?;
-    if !node.is_object() {
-        return Err(refuse(
-            "the document is not a JSON object",
-            format!("kind={}", node.kind()),
-        ));
-    }
-    let mut out = Vec::with_capacity(text.len());
-    json::canonical(&node, text, &mut out);
-    Ok(out)
-}
-
 /// What the server sent on one line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
@@ -474,13 +454,5 @@ mod tests {
             .expect_err("refused")
             .to_string()
             .contains("longer than the bound"));
-    }
-
-    #[test]
-    fn canonical_object_rewrites_ordinary_json() {
-        let out = canonical_object(b" { \"b\" : 1 , \"a\" : \"x\" } ").unwrap();
-        assert_eq!(out, br#"{"a":"x","b":1}"#);
-        assert!(check_arguments(&out).is_ok());
-        assert!(canonical_object(b"[]").is_err());
     }
 }

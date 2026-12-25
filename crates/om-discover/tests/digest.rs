@@ -175,7 +175,7 @@ fn a_weight_file_replaced_after_discovery_is_refused() {
 }
 
 #[test]
-fn a_header_edited_in_place_is_refused_and_a_changed_byte_is_not() {
+fn a_file_written_after_discovery_is_refused_and_a_new_reading_follows_its_bytes() {
     // "F16" and "I16" are names of one length and elements of one width, so
     // the file size, the header length and every byte range stay valid (a
     // retype to another width is refused earlier, by the size check of
@@ -203,12 +203,13 @@ fn a_header_edited_in_place_is_refused_and_a_changed_byte_is_not() {
     assert!(e.contains("header_matches=false"), "{e}");
 
     // The same header with one data byte changed is a different set of
-    // weights, and the digest follows the bytes now in the file.
+    // weights: the old reading refuses it, a new one has another digest.
     let mut data = original;
     *data.last_mut().unwrap() ^= 0xff;
     dir.write("model.safetensors", &data);
-    let changed = ck.weights_digest().unwrap();
-    assert_ne!(changed, before);
+    let e = ck.weights_digest().unwrap_err().to_string();
+    assert!(e.contains("header_matches=true, same_file=false"), "{e}");
+    assert_ne!(discover(&dir.0).unwrap().weights_digest().unwrap(), before);
 }
 
 #[test]

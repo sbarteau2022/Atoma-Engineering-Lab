@@ -316,6 +316,9 @@ enum Link {
 pub struct EngineHandle {
     link: Link,
     next_id: Arc<AtomicU64>,
+    /// The working memory the engine has needed beside its plan (packet
+    /// AIN-8). `None`: the backend was started with no memory plan.
+    memory: Option<Arc<om_drive::MemoryWatch>>,
 }
 
 impl EngineHandle {
@@ -324,6 +327,7 @@ impl EngineHandle {
         Self {
             link: Link::Unlinked,
             next_id: Arc::new(AtomicU64::new(1)),
+            memory: None,
         }
     }
 
@@ -335,6 +339,7 @@ impl EngineHandle {
             Self {
                 link: Link::Linked(tx),
                 next_id: Arc::new(AtomicU64::new(1)),
+                memory: None,
             },
             rx,
         )
@@ -349,9 +354,21 @@ impl EngineHandle {
             Self {
                 link: Link::Driven(tx, Arc::new(info)),
                 next_id: Arc::new(AtomicU64::new(1)),
+                memory: None,
             },
             rx,
         )
+    }
+
+    /// This handle, reporting the working memory `memory` follows.
+    pub fn with_memory(self, memory: Option<Arc<om_drive::MemoryWatch>>) -> Self {
+        Self { memory, ..self }
+    }
+
+    /// The working memory the engine has needed beside its plan, when it was
+    /// started with one.
+    pub fn memory(&self) -> Option<&om_drive::MemoryWatch> {
+        self.memory.as_deref()
     }
 
     pub fn is_linked(&self) -> bool {
@@ -372,25 +389,11 @@ impl EngineHandle {
         }
     }
 
-    /// Queue a request without waiting. Returns its sequence number and the
-    /// event stream. `event_buffer` bounds how far the engine may run ahead
-    /// of a slow client before its `send` waits.
-    pub fn try_submit(
-        &self,
-        request: GenerateRequest,
-        event_buffer: usize,
-    ) -> Result<(u64, mpsc::Receiver<Event>), OmError> {
-        let asked = Asked {
-            body: Digest32::ZERO,
-            gated: Gated::NoGate,
-        };
-        self.try_submit_body(request, event_buffer, asked)
-            .map(|(id, rx, _)| (id, rx))
-    }
-
-    /// As [`EngineHandle::try_submit`], stating the body the request was
-    /// read from and the decision that let it in, and returning where the driver's ticket
-    /// will be once the request is admitted (packet SEAL).
+    /// Queue a request without waiting, stating the body the request was
+    /// read from and the decision that let it in. Returns its sequence
+    /// number, the event stream, and where the driver's ticket will be once
+    /// the request is admitted (packet SEAL). `event_buffer` bounds how far
+    /// the engine may run ahead of a slow client before its `send` waits.
     pub fn try_submit_body(
         &self,
         request: GenerateRequest,

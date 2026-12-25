@@ -1,0 +1,36 @@
+ROWS mlx 0.32.5 Device(gpu, 0)
+ROWS language_model.model.norm (1024,): 0.074 0.074 0.074 0.073 0.074 0.077 0.079 0.072 0.073 | 8 over 4: 1.0
+ROWS language_model.model.layers.23.mlp.up_proj (3584, 256): 0.195 0.272 0.353 0.437 0.502 0.576 0.652 6.759 3.784 | 8 over 4: 15.5
+ROWS language_model.model.layers.23.mlp.down_proj (1024, 896): 0.160 0.189 0.216 0.239 0.274 0.311 0.379 3.170 3.261 | 8 over 4: 13.3
+ROWS language_model.model.layers.23.self_attn.k_norm (256,): 0.054 0.053 0.051 0.058 0.053 0.054 0.057 0.051 0.053 | 8 over 4: 0.9
+ROWS language_model.model.layers.23.self_attn.o_proj (1024, 512): 0.102 0.145 0.169 0.189 0.202 0.220 0.226 1.864 1.948 | 8 over 4: 9.9
+ROWS language_model.model.layers.23.self_attn.v_proj (512, 256): 0.056 0.058 0.061 0.084 0.088 0.112 0.119 0.770 0.760 | 8 over 4: 9.2
+ROWS language_model.model.layers.23.self_attn.q_proj (4096, 256): 0.125 0.186 0.216 0.239 0.273 0.321 0.387 3.456 3.547 | 8 over 4: 14.4
+ROWS language_model.model.layers.22.linear_attn.in_proj_a (16, 256): 0.052 0.053 0.052 0.050 0.051 0.051 0.052 0.777 0.754 | 8 over 4: 15.5
+ROWS language_model.model.layers.22.linear_attn.in_proj_z (2048, 256): 0.088 0.152 0.159 0.182 0.195 0.211 0.226 2.009 2.121 | 8 over 4: 11.0
+ROWS language_model.model.layers.22.linear_attn.in_proj_qkv (6144, 256): 0.170 0.217 0.264 0.328 0.396 0.461 0.551 4.810 5.180 | 8 over 4: 14.7
+ROWS language_model.model.layers.22.linear_attn.conv1d (6144, 4, 1): 0.203 0.218 0.214 0.226 0.249 0.265 0.296 0.304 0.339 | 8 over 4: 1.3
+ROWS language_model.model.embed_tokens as head (248320, 256): 2.607 6.090 9.169 12.220 15.417 18.523 21.797 177.299 201.660 | 8 over 4: 14.5
+ROWS layer language_model.model.layers.23 ('input_layernorm', 'mlp', 'post_attention_layernorm', 'self_attn'): 0.996 1.360 1.722 1.994 2.289 2.657 1.736 14.347 15.703 | 8 over 4: 7.2
+ROWS layer language_model.model.layers.22 ('input_layernorm', 'linear_attn', 'mlp', 'post_attention_layernorm'): 1.322 1.856 2.297 2.297 2.708 2.191 2.392 17.560 19.209 | 8 over 4: 7.6
+ROWS model rows=1 ms=18.17
+ROWS model rows=2 ms=22.74
+ROWS model rows=3 ms=32.02
+ROWS model rows=4 ms=40.51
+ROWS model rows=5 ms=51.57
+ROWS model rows=6 ms=60.96
+ROWS model rows=7 ms=71.03
+ROWS model rows=8 ms=608.18
+ROWS model rows=9 ms=701.62
+WAIT wait-off-r0 streams=1 steps=128 share_pct=72.77 step_ms=25.42 gap_ms=1.609 build_ms=1.240 encode_ms=15.408 ahead_used=0
+WAIT wait-off-r0 streams=4 steps=126 share_pct=77.66 step_ms=77.43 gap_ms=7.179 build_ms=2.384 encode_ms=50.050 ahead_used=0
+WAIT wait-on-r0 streams=1 steps=128 share_pct=68.92 step_ms=24.52 gap_ms=1.973 build_ms=-0.029 encode_ms=15.123 ahead_used=0
+WAIT wait-on-r0 streams=4 steps=126 share_pct=79.62 step_ms=75.14 gap_ms=7.491 build_ms=0.024 encode_ms=52.588 ahead_used=125
+WAIT wait-on-r1 streams=1 steps=128 share_pct=69.41 step_ms=25.38 gap_ms=1.681 build_ms=-0.028 encode_ms=15.875 ahead_used=0
+WAIT wait-on-r1 streams=4 steps=126 share_pct=79.68 step_ms=77.67 gap_ms=7.460 build_ms=0.032 encode_ms=54.837 ahead_used=125
+WAIT wait-off-r1 streams=1 steps=128 share_pct=73.42 step_ms=26.46 gap_ms=1.728 build_ms=1.476 encode_ms=16.176 ahead_used=0
+WAIT wait-off-r1 streams=4 steps=126 share_pct=78.14 step_ms=83.48 gap_ms=7.608 build_ms=3.452 encode_ms=53.007 ahead_used=0
+WAIT wait-off-r2 streams=1 steps=128 share_pct=71.99 step_ms=25.91 gap_ms=1.631 build_ms=1.365 encode_ms=15.447 ahead_used=0
+WAIT wait-off-r2 streams=4 steps=126 share_pct=77.44 step_ms=79.31 gap_ms=7.115 build_ms=2.904 encode_ms=50.867 ahead_used=0
+WAIT wait-on-r2 streams=1 steps=128 share_pct=68.90 step_ms=24.54 gap_ms=1.578 build_ms=-0.030 encode_ms=15.240 ahead_used=0
+WAIT wait-on-r2 streams=4 steps=126 share_pct=78.60 step_ms=74.86 gap_ms=7.303 build_ms=0.022 encode_ms=51.331 ahead_used=125

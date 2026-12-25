@@ -11,11 +11,11 @@ use om_core::ir::{
 };
 use om_core::mlx::MlxCheckpoint;
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-use om_discover::{discover, discover_weights, Checkpoint};
+use om_discover::{discover, Checkpoint};
 use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{AttnRead, MlxSettings, MoePath, PAGED_DECODE_BUILT};
 use om_engine_sys::weights::WeightsDesc;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const PROFILE: NumericProfile = NumericProfile {
     kernel_family: KernelFamily::MlxGeneric,
@@ -53,19 +53,26 @@ pub fn real(variable: &str) -> Option<Real> {
         println!("not run ({variable} unset)");
         return None;
     };
+    Some(attached(variable, &dir))
+}
+
+/// The folder `dir`, read and attached.
+pub fn attached(variable: &str, dir: &Path) -> Real {
     let fail = |what: &str, e: &dyn std::fmt::Display| -> ! {
         panic!(
             "{variable}={} is not a usable checkpoint: {what}: {e}",
             dir.display()
         )
     };
-    let ck = discover(&dir).unwrap_or_else(|e| fail("discovery", &e));
-    let weights = discover_weights(&dir).unwrap_or_else(|e| fail("the weights descriptor", &e));
+    let ck = discover(dir).unwrap_or_else(|e| fail("discovery", &e));
+    let weights = ck
+        .weights()
+        .unwrap_or_else(|e| fail("the weights descriptor", &e));
     let digest = ck
         .weights_digest()
         .unwrap_or_else(|e| fail("the weights digest", &e));
-    let vocabulary = om_discover::vocabulary(&dir).unwrap_or_else(|e| fail("the vocabulary", &e));
-    let template = om_discover::template(&dir).unwrap_or_else(|e| fail("the template", &e));
+    let vocabulary = om_discover::vocabulary(dir).unwrap_or_else(|e| fail("the vocabulary", &e));
+    let template = om_discover::template(dir).unwrap_or_else(|e| fail("the template", &e));
     let facts = ck.description.facts();
     let identity = Identity::attach(Attach {
         weights_digest: digest,
@@ -78,18 +85,19 @@ pub fn real(variable: &str) -> Option<Real> {
         adapter: AdapterDigest::NONE,
     })
     .unwrap_or_else(|e| fail("the identity", &e));
-    Some(Real {
+    Real {
         ck,
         weights,
         digest,
         identity,
-    })
+    }
 }
 
 impl Real {
     pub fn checkpoint(&self) -> MlxCheckpoint<'_> {
         MlxCheckpoint {
             dir: &self.ck.dir,
+            files: &self.ck.files,
             description: &self.ck.description,
             weights: &self.weights,
             stated_conventions: &self.weights.conventions,

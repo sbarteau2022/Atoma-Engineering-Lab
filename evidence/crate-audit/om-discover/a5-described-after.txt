@@ -1,0 +1,77 @@
+om-discover: what the closed list of keys changes, configuration by configuration (packet DIS-2). Measured 2026-12-25.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+Inputs: the 60 configurations of a5-configs.tsv, the six of crates/om-discover/testdata that were there before, and the
+config.json of the 8-bit Qwen3.5-0.8B checkpoint (q8). Compared: the whole Debug text of ModelDescription and FamilyNote,
+before (4facffbf) and after. The two numbers of a described one are the first 16 digits of the SHA-256 of that text.
+described before, refused now: 2
+described, the same text: 40
+refused, another text: 7
+refused, the same text: 18
+
+Cactus-Compute__needle3	refused, another text	discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=["NeedleForToolCalling"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+HuggingFaceTB__SmolLM2-135M-Instruct	described, the same text	before 449e0fec7943b9d9 after 449e0fec7943b9d9
+HuggingFaceTB__SmolLM2-135M	described, the same text	before 449e0fec7943b9d9 after 449e0fec7943b9d9
+Qwen__Qwen2.5-0.5B-Instruct	described, the same text	before 603aefb132d74a08 after 603aefb132d74a08
+Qwen__Qwen2.5-0.5B	described, the same text	before 603aefb132d74a08 after 603aefb132d74a08
+Qwen__Qwen2.5-1.5B-Instruct	described, the same text	before 44368dc4aa90c37c after 44368dc4aa90c37c
+Qwen__Qwen2.5-3B-Instruct	described, the same text	before 613f2f570225832c after 613f2f570225832c
+Qwen__Qwen2.5-7B-Instruct-AWQ	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="awq")
+Qwen__Qwen2.5-7B-Instruct	described, the same text	before 6db6cd472c52431e after 6db6cd472c52431e
+Qwen__Qwen2.5-Coder-14B-Instruct	described, the same text	before dd6b8de06f908e6c after dd6b8de06f908e6c
+Qwen__Qwen3-0.6B	described, the same text	before 327a1b80c2191f75 after 327a1b80c2191f75
+Qwen__Qwen3-1.7B-Base	described, the same text	before 7c8d93dc6d256a24 after 7c8d93dc6d256a24
+Qwen__Qwen3-1.7B	described, the same text	before 7c8d93dc6d256a24 after 7c8d93dc6d256a24
+Qwen__Qwen3-14B-AWQ	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="awq")
+Qwen__Qwen3-14B-FP8	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-14B	described, the same text	before 0c5df27c9e40bb96 after 0c5df27c9e40bb96
+Qwen__Qwen3-30B-A3B-Instruct-2507-FP8	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-30B-A3B	described, the same text	before 70a6723b6f4ca15a after 70a6723b6f4ca15a
+Qwen__Qwen3-32B	described, the same text	before b074b0b00c7766ee after b074b0b00c7766ee
+Qwen__Qwen3-4B-Base	described, the same text	before c202fb0fb454e384 after c202fb0fb454e384
+Qwen__Qwen3-4B-Instruct-2507-FP8	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-4B-Instruct-2507	described, the same text	before d728ae0f905044d4 after d728ae0f905044d4
+Qwen__Qwen3-4B	described, the same text	before c202fb0fb454e384 after c202fb0fb454e384
+Qwen__Qwen3-8B-Base	described, the same text	before e95f7861533246b8 after e95f7861533246b8
+Qwen__Qwen3-8B	described, the same text	before e95f7861533246b8 after e95f7861533246b8
+Qwen__Qwen3-Coder-30B-A3B-Instruct-FP8	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="fp8")
+Qwen__Qwen3-Coder-30B-A3B-Instruct	described, the same text	before 65ce9e87c9cd0b28 after 65ce9e87c9cd0b28
+TinyLlama__TinyLlama-1.1B-Chat-v1.0	described, the same text	before 6c6087a2d544588b after 6c6087a2d544588b
+bigscience__bloomz-560m	refused, the same text	discover.num_hidden_layers: required, and the configuration does not state it (looked_in=text_config,root)
+deepseek-ai__DeepSeek-R1-Distill-Qwen-32B	described, the same text	before a948397642ef65af after a948397642ef65af
+deepseek-ai__DeepSeek-R1	refused, the same text	discover.rope_scaling.type: a rotary variant this build cannot represent (type="yarn", known=default|mrope|proportional, layer=0)
+deepseek-ai__DeepSeek-V3.2	refused, the same text	discover.rope_scaling.type: a rotary variant this build cannot represent (type="yarn", known=default|mrope|proportional, layer=0)
+deepseek-ai__DeepSeek-V3	refused, the same text	discover.rope_scaling.type: a rotary variant this build cannot represent (type="yarn", known=default|mrope|proportional, layer=0)
+distilbert__distilgpt2	refused, another text	discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+dphn__dolphin-2.9.1-yi-1.5-34b	described, the same text	before 419e8c5b91452773 after 419e8c5b91452773
+erwanf__gpt2-mini	refused, another text	discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+facebook__opt-125m	refused, the same text	discover.position: an attention layer has no stated rotary field, so its position scheme is not known (layer=0, layer_type=full_attention, looked_for=rope_parameters|rope_scaling|rope_theta|partial_rotary_factor)
+hugging-quants__gemma-2-9b-it-AWQ-INT4	refused, the same text	discover.sliding_window: a window is stated without an explicit per-layer pattern, so which layers slide is unknown (sliding_window=4096, looked_for=layer_types)
+kindlingai__glm-5.3-exlr8-k2-k3-k4	described before, refused now	discover.ep_size: is stated and nothing here reads it, so what it changes is not known (ep_size=1, all_such=ep_size|first_k_dense_replace|index_head_dim|index_n_heads|index_share_for_mtp_iteration|index_skip_topk_offset|index_topk|index_topk_freq|indexer_rope_interleave|indexer_types|kv_lora_rank|mlp_layer_types|moe_layer_freq|moe_router_dtype|n_group|n_shared_experts|norm_topk_prob|num_nextn_predict_layers|q_lora_rank|qk_head_dim|qk_nope_head_dim|qk_rope_head_dim|rope_interleave|routed_scaling_factor|scoring_func|topk_group|topk_method|v_head_dim)
+mistralai__Mistral-7B-Instruct-v0.2	described, the same text	before 5e4474c53bfda5ae after 5e4474c53bfda5ae
+nvidia__Gemma-4-26B-A4B-NVFP4	refused, the same text	discover.attention_k_eq_v: keys reused as values are not representable (attention_k_eq_v=true)
+nvidia__Qwen3.6-35B-A3B-NVFP4	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="modelopt")
+openai-community__gpt2-large	refused, another text	discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+openai-community__gpt2	refused, another text	discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+openai__gpt-oss-120b	refused, the same text	discover.rope_scaling.rope_type: a rotary variant this build cannot represent (rope_type="yarn", known=default|mrope|proportional, layer=0)
+openai__gpt-oss-20b	refused, the same text	discover.rope_scaling.rope_type: a rotary variant this build cannot represent (rope_type="yarn", known=default|mrope|proportional, layer=0)
+openbmb__MiniCPM5-2B	described, the same text	before 427fc1a0b13d8812 after 427fc1a0b13d8812
+ornith-ai__Ornith-1.0-35B	described, the same text	before fc91650a06d215ad after fc91650a06d215ad
+ornith-ai__Ornith-1.0-9B	described, the same text	before 8c70a75db67b1aa9 after 8c70a75db67b1aa9
+ornith-ai__Ornith-1.5-35B-A3B-NVFP4	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="modelopt")
+ornith-ai__Ornith-1.5-9B-NVFP4	refused, the same text	discover.quantization_config.quant_method: a quantization method other than the affine blocks of mlx-lm is not readable (quant_method="modelopt")
+prism-ml__Bonsai-27B-mlx-1bit	described, the same text	before 8d1380b172736f33 after 8d1380b172736f33
+prism-ml__Ternary-Bonsai-27B-mlx-2bit	described, the same text	before 8d1380b172736f33 after 8d1380b172736f33
+sshleifer__tiny-gpt2	refused, another text	discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=["GPT2LMHeadModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+trl-internal-testing__tiny-Qwen2ForCausalLM-2.5	described, the same text	before cf239e1db3c7b8bb after cf239e1db3c7b8bb
+trl-internal-testing__tiny-Qwen3ForCausalLM	described, the same text	before a3ad27db02d57ca9 after a3ad27db02d57ca9
+trl-internal-testing__tiny-Qwen3MoeForCausalLM	described, the same text	before 0bc42192f390eaaf after 0bc42192f390eaaf
+unsloth__Qwen3-1.7B-GGUF	described, the same text	before 7c8d93dc6d256a24 after 7c8d93dc6d256a24
+unsloth__Qwen3-4B-GGUF	described, the same text	before c202fb0fb454e384 after c202fb0fb454e384
+zai-org__GLM-5.2	described before, refused now	discover.ep_size: is stated and nothing here reads it, so what it changes is not known (ep_size=1, all_such=ep_size|first_k_dense_replace|index_head_dim|index_n_heads|index_share_for_mtp_iteration|index_skip_topk_offset|index_topk|index_topk_freq|indexer_rope_interleave|indexer_types|kv_lora_rank|mlp_layer_types|moe_layer_freq|moe_router_dtype|n_group|n_shared_experts|norm_topk_prob|num_nextn_predict_layers|q_lora_rank|qk_head_dim|qk_nope_head_dim|qk_rope_head_dim|rope_interleave|routed_scaling_factor|scoring_func|topk_group|topk_method|v_head_dim)
+q8	described, the same text	before 89a134866bdf874f after 89a134866bdf874f
+bge_m3_encoder	refused, another text	discover.architectures: no name has an ending this build reads as a causal decoder, so whether the model is one is not known (architectures=["XLMRobertaModel"], accepted_endings=ForCausalLM|ForConditionalGeneration)
+gemma4_e4b	described, the same text	before 0824428f2ab42a08 after 0824428f2ab42a08
+muse_glimmer	described, the same text	before ee92b71460c4ef32 after ee92b71460c4ef32
+nemotron_h_30b_a3b	described, the same text	before 1d3a0d9a86f2d8cd after 1d3a0d9a86f2d8cd
+qwen3_6_moe_text_config	described, the same text	before 1d063fa267954934 after 1d063fa267954934
+qwq_32b_qwen2	described, the same text	before 06abf5fef113fad2 after 06abf5fef113fad2
