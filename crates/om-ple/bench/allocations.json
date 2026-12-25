@@ -1,0 +1,57 @@
+{
+  "every": {
+    "needs": [
+      {"what": "shell", "command": "sh", "for": "running every check"},
+      {"what": "python", "command": "python3", "for": "the readers, the workbook, the contract"},
+      {"what": "archive writer", "module": "zipfile", "for": "the package as handed in"}
+    ],
+    "harness": ["bash", "read_file", "write_file", "edit_file"],
+    "never": ["a web tool", "a provider's search or hosted code tool", "any host but the model's own"]
+  },
+  "structural": {
+    "needs": [
+      {"what": "PDF text and tables", "command": "pdftotext", "for": "criteria, reports, marked-up sheets"},
+      {"what": "PDF page to picture", "command": "pdftoppm", "for": "scans and drawings a text layer does not hold"},
+      {"what": "PDF annotations", "module": "fitz", "for": "review comments and clouds"},
+      {"what": "workbook reader and writer", "module": "openpyxl", "for": "schedules, calculation books"},
+      {"what": "DXF reader and writer", "module": "ezdxf", "for": "plans and diaphragm drawings"},
+      {"what": "linear algebra", "module": "numpy", "for": "a frame solved a second way"},
+      {"what": "exact search", "module": "scipy", "for": "the cheapest compliant member or sequence"}
+    ],
+    "harness": ["view_image"]
+  },
+  "civil": {
+    "needs": [
+      {"what": "PDF text and tables", "command": "pdftotext", "for": "geotechnical reports, specifications, plan sets"},
+      {"what": "PDF page to picture", "command": "pdftoppm", "for": "boring logs, plan sheets, seals and signatures"},
+      {"what": "workbook reader and writer", "module": "openpyxl", "for": "test logs, unit prices, quantity tables"},
+      {"what": "Word reader and writer", "module": "docx", "for": "the record on the house template"},
+      {"what": "DXF reader", "module": "ezdxf", "for": "site plans"},
+      {"what": "root finding", "module": "scipy", "for": "normal depth, settlement by layers, slope search"}
+    ],
+    "harness": ["view_image"]
+  },
+  "electrical": {
+    "needs": [
+      {"what": "PDF text and tables", "command": "pdftotext", "for": "ampacity tables, cut sheets, program standards"},
+      {"what": "PDF page to picture", "command": "pdftoppm", "for": "single-line diagrams, device plans, scans"},
+      {"what": "workbook reader and writer", "module": "openpyxl", "for": "interval load data, schedules, stored or live workbooks"},
+      {"what": "Word reader and writer", "module": "docx", "for": "letters, memos, specification sections"},
+      {"what": "DXF reader", "module": "ezdxf", "for": "lengths and layers of the drawing sheets"},
+      {"what": "XML reader", "module": "xml.etree.ElementTree", "for": "coordination models and guide specifications"}
+    ],
+    "harness": ["view_image", "mcp_find and mcp_call where the task has applications"]
+  },
+  "mechanical": {
+    "needs": [
+      {"what": "PDF text and tables", "command": "pdftotext", "for": "specifications, test reports, pump and tower data"},
+      {"what": "PDF page to picture", "command": "pdftoppm", "for": "scans, sheets, stamped certificates"},
+      {"what": "workbook reader and writer", "module": "openpyxl", "for": "equipment schedules, probe records"},
+      {"what": "Word reader and writer", "module": "docx", "for": "technical notes on the firm's template"},
+      {"what": "DXF reader", "module": "ezdxf", "for": "piping plans and roof plans"},
+      {"what": "fluid properties", "module": "CoolProp", "for": "density and viscosity at the stated temperature"},
+      {"what": "arrays and fits", "module": "numpy", "for": "residual histories, convergence orders"}
+    ],
+    "harness": ["view_image"]
+  }
+}
