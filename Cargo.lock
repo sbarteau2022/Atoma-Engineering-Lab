@@ -3518,6 +3518,9 @@ dependencies = [
 name = "om-ares"
 version = "0.1.0"
 dependencies = [
+ "om-coord",
+ "om-harness",
+ "om-ir",
  "om-json",
  "om-private",
  "sha2 0.10.9",
@@ -3672,6 +3675,7 @@ dependencies = [
 name = "om-harness-model"
 version = "0.1.0"
 dependencies = [
+ "om-ares",
  "om-code",
  "om-coord",
  "om-discover",

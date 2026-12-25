@@ -181,7 +181,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                         agent: "child-1".into(),
                         text: "Check the edge case at zero.".into(),
                     },
-                    principal: "stewart".into(),
+                    principal: d(7),
                 },
             ),
         ),
