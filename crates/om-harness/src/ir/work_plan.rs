@@ -1141,7 +1141,7 @@ fn count(r: &mut Reader<'_>, field: &str, max: usize) -> Result<usize, OmError> 
 
 fn read_text(r: &mut Reader<'_>, field: &'static str, max: usize) -> Result<String, OmError> {
     let at = r.at();
-    let bytes = r.bytes(field, max, None)?;
+    let bytes = r.bytes(field, max)?;
     String::from_utf8(bytes)
         .map_err(|e| r.refuse_at(at, &format!("a {field} field is not UTF-8"), e.utf8_error()))
 }

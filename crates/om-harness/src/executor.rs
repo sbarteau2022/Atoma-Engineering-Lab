@@ -1,4 +1,4 @@
-//! Executors: what actually runs a packet's command.
+//! Executors: what actually runs a command or a tool call.
 //!
 //! Provenance: written in this repository (packet P5-05, ONE_MIND.md §3.6).
 //! The research-grade harness
@@ -7,14 +7,13 @@
 //! `evidence/intake/harness/AUDIT.txt`) met neither G-HAR-1 nor G-HAR-2, and
 //! no code of it is carried.
 //!
-//! The trait is sealed. An engine's Pass receipt says "an executor ran this
-//! command and the judges accepted what came back"; that is only worth
+//! The trait is sealed. A receipt that says a call ran is only worth
 //! something if every executor really runs the command. The old harness
 //! accepted any process that answered one well-formed line (audit finding
 //! X1). Here the executors are the ones in this crate, each tested against
 //! real programs.
 //!
-//! [`ProcessExecutor`] is the one real implementation. It spawns the packet's
+//! [`ProcessExecutor`] is the one real implementation. It spawns the command's
 //! program with its arguments directly (`std::process::Command`, never a
 //! shell string), with a cleared environment plus exactly the variables it was
 //! configured with, no stdin and no stderr, and reads stdout.
@@ -157,8 +156,8 @@ pub enum ExecutorKind {
     Tools,
 }
 
-/// The bounds one tool call runs under: the least of what the packet and the
-/// capability allow. The engine computes them; the executor enforces them.
+/// The bounds one tool call runs under: the least of what the run and the
+/// capability allow. The loop computes them; the executor enforces them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallLimits {
     /// The call is abandoned (and the executor's session ended) at this
@@ -168,7 +167,7 @@ pub struct CallLimits {
     pub max_output_bytes: u64,
 }
 
-/// Something that runs a packet's action. Sealed; see the module docs.
+/// Something that runs a command or a tool call. Sealed; see the module docs.
 pub trait Executor: Sealed {
     /// A digest of everything about this executor that can change a result.
     /// Never all zero: that value is how a receipt says no executor ran.
@@ -214,7 +213,7 @@ pub struct ProcessConfig {
     pub max_output_bytes: u64,
 }
 
-/// Runs a packet's command as a child process.
+/// Runs a command as a child process.
 #[derive(Debug)]
 pub struct ProcessExecutor {
     config: ProcessConfig,

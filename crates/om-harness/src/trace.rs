@@ -94,7 +94,6 @@ use crate::ir::trace::{
     check_entries, GapRecord, OutcomeClass, TokenEntry, TokenSource, TraceStep, Vocab,
     MAX_STEP_TOKENS, MAX_TOKEN_STEP_BODY_BYTES,
 };
-use crate::receipt::MAX_BODY_BYTES;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::RefCell;
@@ -755,6 +754,9 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Proposed { .. } => OutcomeClass::Recalled,
     }
 }
+
+/// The longest step body of a version 1 file (module documentation).
+const MAX_BODY_BYTES: usize = 4096;
 
 /// The longest body a file of this kind may hold.
 fn body_limit(vocab: Option<Vocab>) -> usize {

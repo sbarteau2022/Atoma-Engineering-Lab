@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The agentic harness core: a fail-closed engine over typed plans, chained receipts and replay. No lanes, missions or agent loop yet."
+description = "The agentic harness core: the agent loop behind a capability gate, its process and tool executors, chained receipts, replay and the trace."
 
 [lints]
 workspace = true

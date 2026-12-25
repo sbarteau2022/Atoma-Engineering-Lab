@@ -34,7 +34,7 @@ GONE   a_prior_pass_for_a_packet_is_not_carried_ahead_of_its_dependency
 GONE   a_prior_failure_is_simply_run_again_and_not_reported_as_not_carried
          no resume in the loop; a log of a finished run is replayed, never continued
 
-== crates/om-harness/tests/suite/replay.rs (25: 13 gone, 8 have, 4 moved)
+== crates/om-harness/tests/suite/replay.rs (25: 13 gone, 7 have, 5 moved)
 MOVED  replay_of_a_real_run_is_identical
          agent_gate::g_har_2_replay_reaches_the_same_typed_decisions_and_the_same_deliverable_hashes
 HAVE   flipping_one_byte_in_a_stored_deliverable_is_refused_on_read_and_reported_by_replay
@@ -51,8 +51,8 @@ HAVE   dropping_a_receipt_from_the_middle_is_refused
          agent_replay::an_entry_taken_from_another_run_breaks_the_link_of_the_entry_after_it
 MOVED  a_rebuilt_log_that_changes_an_outcome_is_caught_by_replay_and_the_cascade_is_shown
          agent_gate::replay_refuses_every_forged_field_of_a_process_call
-HAVE   a_rebuilt_log_that_flips_a_verdict_is_caught_with_the_judge_that_differs
-         agent_finish::a_failing_finish_continues_is_receipted_and_replays
+MOVED  a_rebuilt_log_that_flips_a_verdict_is_caught_with_the_judge_that_differs
+         agent_gate::a_forged_chain_that_agrees_with_itself_verifies_only_against_its_own_head
 HAVE   replaying_against_another_plan_says_every_receipt_is_for_a_different_plan
          agent_replay::replay_refuses_a_log_of_another_plan
 GONE   a_rebuilt_log_naming_a_packet_the_plan_lacks_is_caught
@@ -370,4 +370,4 @@ GONE   every_refusal_kind_and_termination_tag_round_trips
 MOVED  dispatch_refusals_name_the_tag_and_the_zero_ordinal_and_the_zero_executor
          ir::harness::dispatch_refusals_name_the_tag_and_the_zero_ordinal
 
-Total 166: 86 gone, 30 have, 4 kept, 46 moved
+Total 166: 86 gone, 29 have, 4 kept, 47 moved
