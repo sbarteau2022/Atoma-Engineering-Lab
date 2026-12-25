@@ -8602,6 +8602,7 @@ Two passes of one task are a smoke test of the edge, not a measure of the model 
 ```json
 "agent_servers": {
   "Atoma harness": {
+    "type": "custom",
     "command": "/path/to/atoma-engineering-lab/target/release/om-loop",
     "args": ["acp", "--sessions", "/path/to/acp-sessions",
              "--endpoint", "http://127.0.0.1:18432", "--model", "nvidia/nemotron-3.5-super-vl-120b-a12b",
@@ -8610,7 +8611,7 @@ Two passes of one task are a smoke test of the edge, not a measure of the model 
 }
 ```
 
-The endpoint is a relay (`om-server relay ... --api-key-env VAR`, the key in that variable) or a local `om-server`. The sessions folder must not be inside the project.
+Format checked against zed.dev/docs/ai/external-agents on 2026-12-25 (custom agents need `"type": "custom"`; `dev: open acp logs` shows the messages). The endpoint is a relay (`om-server relay ... --api-key-env VAR`, the key in that variable) or a local `om-server`. The sessions folder must not be inside the project.
 
 **Not done.** `session/load`; streaming; images; the editor's MCP servers; read-only control files inside the jail (security thread); F-A2, F-A3; a run in Zed itself.
 
