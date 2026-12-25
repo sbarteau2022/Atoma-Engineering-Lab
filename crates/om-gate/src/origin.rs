@@ -1,8 +1,8 @@
 //! Where a request says it is going, and where it came from (packet HARDEN-1,
 //! ONE_MIND.md §8.4.48; the check XPORT-1 named as owed, XPORT-4).
 //!
-//! Provenance: written in this repository (2026-12-24, packet HARDEN-1). No
-//! code from other repositories.
+//! Provenance: written in this repository (2026-12-24, packet HARDEN-1; moved
+//! here from `om-server` by packet GATE). No code from other repositories.
 //!
 //! A server on loopback is not out of reach of the network: any web page open
 //! in a browser on the same machine can make that browser send it a request.
@@ -23,13 +23,13 @@
 //!   than `none` or `same-origin`, is refused.
 //!
 //! A refusal is an answer of the transport, like the parser's 400: it is made
-//! before the gate, so it is no decision of [`crate::auth`] and has no frame.
+//! before the gate, so it is no decision of [`crate::Gate`] and has no frame.
 //!
 //! # What this does not do
 //!
 //! - It is no authentication. A program on the machine that is not a browser
 //!   writes any `Host` it likes and sends no `Origin`; only a token
-//!   ([`crate::auth`]) tells it from the operator.
+//!   ([`crate::Gate`]) tells it from the operator.
 //! - A browser older than `Sec-Fetch-Site` and a cross-site `GET` that sends
 //!   no `Origin` are stopped by the name alone.
 //! - A page that *should* be a client (a local interface in a browser) cannot
@@ -39,7 +39,7 @@
 //!   field. A client that follows the RFC sends the same name twice, so the
 //!   refusal meets no such client, and two names for one request are what a
 //!   disagreement between two servers on the way is made of.
-//! - A listener that speaks TLS ([`crate::tls`]) takes `https` targets alone
+//! - A listener that speaks TLS ([`Seen::tls`]) takes `https` targets alone
 //!   and one in clear text takes `http` (421 for the other, RFC 9110, 7.4),
 //!   but for one case: in clear text an `https` target is refused over
 //!   HTTP/1.1 and taken over HTTP/2. Every request there carries a scheme, and

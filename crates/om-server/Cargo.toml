@@ -33,6 +33,8 @@ om-drive = { path = "../om-drive" }
 om-sched = { path = "../om-sched" }
 om-torus = { path = "../om-torus" }
 om-regulator = { path = "../om-regulator" }
+# The sign-in gate and the host and origin rule, shared with the other edges.
+om-gate = { path = "../om-gate" }
 # The one rule, shared with the harness, for a directory or file that no
 # other account of the machine reaches.
 om-private = { path = "../om-private" }

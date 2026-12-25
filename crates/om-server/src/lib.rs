@@ -30,9 +30,10 @@
 //! model and every exchange is recorded and chained (see [`relay`]).
 //!
 //! With a gate configured, every route is behind one typed, recorded decision
-//! about who is asking (see [`auth`]). On every server a request sent to a
-//! name that is not this machine's, or made by a web page, is refused before
-//! that (see [`origin`]).
+//! about who is asking (see [`auth`] and, for the gate it shares with other
+//! edges, [`om_gate`]). On every server a request sent to a name that is not
+//! this machine's, or made by a web page, is refused before that (see
+//! [`om_gate::origin`]).
 
 pub mod atom_store;
 pub mod auth;
@@ -46,7 +47,6 @@ mod intake;
 pub mod intel;
 pub mod limits;
 pub mod mlx;
-pub mod origin;
 pub mod private;
 pub mod reference;
 pub mod relay;
