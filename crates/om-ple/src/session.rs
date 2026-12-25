@@ -80,9 +80,10 @@ impl Task {
     /// Reads the task message. A required member that is missing or of the
     /// wrong kind is refused by name. `limits.agent_timeout_sec` left out or
     /// null is no time limit; the other limits left out take defaults (600 s a
-    /// command, 100,000 bytes of output, 10,000,000 bytes a write). An MCP
-    /// server with a transport other than `streamable-http` is refused,
-    /// because no call could reach it.
+    /// command, 100,000 bytes of output, 10,000,000 bytes a write).
+    /// `mcp_servers` left out is no server; present, it is an array, or the
+    /// task is refused. An MCP server with a transport other than
+    /// `streamable-http` is refused, because no call could reach it.
     pub fn parse(frame: &[u8]) -> Result<Task, String> {
         let root =
             om_json::parse(frame).map_err(|e| format!("the task is not strict JSON: {e}"))?;
@@ -119,7 +120,13 @@ impl Task {
             Some(_) => Some(count("agent_timeout_sec", 1)?),
         };
         let mut mcp_servers = Vec::new();
-        if let Some(list) = root.get("mcp_servers").and_then(|m| m.value.as_array()) {
+        if let Some(m) = root.get("mcp_servers") {
+            let list = m.value.as_array().ok_or_else(|| {
+                format!(
+                    "the task's `mcp_servers` is a {}, not an array",
+                    m.value.kind()
+                )
+            })?;
             for server in list {
                 let name = text(server, "name")?;
                 let transport = text(server, "transport")?;
@@ -628,4 +635,38 @@ fn idle(e: &tungstenite::Error) -> bool {
         io.kind(),
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Task;
+
+    fn task(servers: &str) -> String {
+        format!(
+            r#"{{"type": "task", "protocol": 1, "session": "s", "instruction": "i",
+            "workdir": "/app", "limits": {{}}{servers}}}"#
+        )
+    }
+
+    #[test]
+    fn mcp_servers_of_another_kind_than_an_array_is_refused_by_name() {
+        assert!(Task::parse(task("").as_bytes())
+            .unwrap()
+            .mcp_servers
+            .is_empty());
+        let one = r#", "mcp_servers": [{"name": "a", "transport": "streamable-http", "url": "http://a"}]"#;
+        assert_eq!(
+            Task::parse(task(one).as_bytes()).unwrap().mcp_servers.len(),
+            1
+        );
+        for (servers, kind) in [
+            (r#", "mcp_servers": {"name": "a"}"#, "object"),
+            (r#", "mcp_servers": "a""#, "string"),
+            (r#", "mcp_servers": 3"#, "integer"),
+            (r#", "mcp_servers": null"#, "null"),
+        ] {
+            let e = Task::parse(task(servers).as_bytes()).unwrap_err();
+            assert!(e.contains("`mcp_servers` is a") && e.contains(kind), "{e}");
+        }
+    }
 }
