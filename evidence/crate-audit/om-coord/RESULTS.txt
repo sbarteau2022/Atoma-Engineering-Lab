@@ -125,3 +125,4 @@ A FINDING OF ANOTHER THREAD, in TEAM-STEP: a_team_goes_on_from_every_turn_of_eve
    1.6 to 2.2 s had packet-b answered first and broke the test in another of its lines, 4 of 4. The exact message was not made to come in a whole run. The
    test had only a sleep of 1.5 s for the order. Now packet-b waits for a file that packet-a writes once it has its answer. The one place where the
    order stays open, a run started from a run, asks for a turn that fits either order.
+   After it, eight copies of the TEAM-STEP tests at once on four cores, twice: 16 of 16 pass.
