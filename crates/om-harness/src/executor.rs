@@ -82,6 +82,8 @@
 //! Unsupervised, a process the command started and left running is not
 //! killed. Such a process can hold stdout open, so the call returns at the
 //! deadline without waiting for the pipe, and the output is what had arrived.
+//! The thread that read the pipe then ends with the next byte or when that
+//! process closes it, not before; supervised calls leave no such thread.
 //!
 //! Supervised, the command leads its own process group, and its tree (the
 //! group and every descendant seen, see `om_jail::tree`) is killed and checked
@@ -103,7 +105,7 @@ use std::io::Read;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -125,6 +127,38 @@ pub const PROCESS_EXECUTOR_TREE_SCHEME: &str = "om-harness-process-executor-tree
 
 /// How often a supervised call records the command's descendants.
 const OBSERVE_EVERY: Duration = Duration::from_millis(25);
+
+/// The most bytes one read of a command's stdout takes.
+const CHUNK_BYTES: usize = 8192;
+
+/// How many chunks may wait between the thread that reads a command's stdout
+/// and the call that keeps them: 512 KiB. When they wait, the reading stops,
+/// the pipe fills and the command waits to write, so output that will be cut
+/// at the limit never piles up in memory.
+const QUEUE_CHUNKS: usize = 64;
+
+/// Hands on what `from` yields, chunk by chunk, until it ends or fails or
+/// nobody listens any more. A full queue holds it at `send`, and the end of
+/// the listening call, which drops the receiver, always frees it from there.
+fn forward(mut from: impl Read, to: &SyncSender<std::io::Result<Vec<u8>>>) {
+    let mut buf = [0u8; CHUNK_BYTES];
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if to.send(Ok(buf[..n].to_vec())).is_err() {
+                    break;
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                // If nobody is listening the run is already over.
+                to.send(Err(e)).ok();
+                break;
+            }
+        }
+    }
+}
 
 /// The most output bytes a process executor may be configured to keep.
 pub const MAX_OUTPUT_LIMIT: u64 = 1 << 30;
@@ -560,7 +594,7 @@ impl Executor for ProcessExecutor {
             child,
             observed: started,
         };
-        let Some(mut stdout) = running.child.stdout.take() else {
+        let Some(stdout) = running.child.stdout.take() else {
             running.end(program, false)?;
             return Err(refuse(
                 "the process has no stdout pipe",
@@ -568,26 +602,8 @@ impl Executor for ProcessExecutor {
             ));
         };
 
-        let (tx, rx) = mpsc::channel::<std::io::Result<Vec<u8>>>();
-        let reader = thread::Builder::new().spawn(move || {
-            let mut buf = [0u8; 8192];
-            loop {
-                match stdout.read(&mut buf) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if tx.send(Ok(buf[..n].to_vec())).is_err() {
-                            break;
-                        }
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                    Err(e) => {
-                        // If nobody is listening the run is already over.
-                        tx.send(Err(e)).ok();
-                        break;
-                    }
-                }
-            }
-        });
+        let (tx, rx) = mpsc::sync_channel(QUEUE_CHUNKS);
+        let reader = thread::Builder::new().spawn(move || forward(stdout, &tx));
         if let Err(e) = reader {
             running.end(program, false)?;
             return Err(refuse(
@@ -665,5 +681,63 @@ impl Executor for ProcessExecutor {
             }
         };
         Ok(Execution { ended, output })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// Counts what is read through it.
+    struct Counted<R>(R, Arc<AtomicUsize>);
+
+    impl<R: Read> Read for Counted<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.0.read(buf)?;
+            self.1.fetch_add(n, Ordering::SeqCst);
+            Ok(n)
+        }
+    }
+
+    /// A real command that writes without end, and a call that does not take
+    /// what was read: the reading stops at the bound, and ends when the call
+    /// does.
+    #[test]
+    fn a_reader_nobody_drains_stops_at_the_bound_and_ends_with_the_call() {
+        let mut child = std::process::Command::new("/bin/cat")
+            .arg("/dev/zero")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let read = Arc::new(AtomicUsize::new(0));
+        let from = Counted(child.stdout.take().unwrap(), read.clone());
+        let (tx, rx) = mpsc::sync_channel(QUEUE_CHUNKS);
+        let reader = thread::spawn(move || forward(from, &tx));
+        let settled = || {
+            let mut last = usize::MAX;
+            loop {
+                let now = read.load(Ordering::SeqCst);
+                if now == last && now > 0 {
+                    return now;
+                }
+                last = now;
+                thread::sleep(Duration::from_millis(200));
+                assert!(now < 1 << 30, "the reading does not stop: {now} bytes");
+            }
+        };
+        // The queue, and the one chunk the reader holds in its hand.
+        let bound = (64 + 1) * 8192;
+        assert_eq!(settled(), bound);
+        // One chunk taken lets one more in.
+        assert_eq!(rx.recv().unwrap().unwrap().len(), CHUNK_BYTES);
+        assert_eq!(settled(), bound + CHUNK_BYTES);
+        // The call is over; the command still lives and still writes.
+        drop(rx);
+        reader.join().unwrap();
+        assert!(child.try_wait().unwrap().is_none());
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 }
