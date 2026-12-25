@@ -3886,6 +3886,7 @@ dependencies = [
  "om-dag",
  "om-discover",
  "om-ir",
+ "om-sched",
  "om-server",
  "om-telemetry",
  "om-transduce",

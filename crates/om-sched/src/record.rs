@@ -362,6 +362,8 @@ pub enum Decision {
         stop: EvictStop,
     },
     /// Cached recurrent snapshots dropped to free slots.
+    /// `need` slots were wanted; 0 where a request gave back checkpoints it
+    /// need not leave (`few_checkpoints`).
     SnapshotsEvicted { need: u32, evicted: Vec<[u8; 32]> },
     /// Pages granted to a sequence, lazily.
     Granted { seq: u64, pages: Vec<PageRef> },
@@ -539,7 +541,8 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     match c.checkpoint_stride {
         None => w.u8(0x01),
         Some(s) => {
-            w.u8(0x02);
+            // Packet MEM-4: 0x03 is a stride with few checkpoints kept.
+            w.u8(if c.few_checkpoints { 0x03 } else { 0x02 });
             w.u32(s);
         }
     }
@@ -1298,6 +1301,13 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         0x03 => (false, true),
         tag => return Err(r.unknown_tag("persistence", at, tag)),
     };
+    let at = r.at();
+    let (checkpoint_stride, few_checkpoints) = match r.u8("checkpoint_stride")? {
+        0x01 => (None, false),
+        0x02 => (Some(r.u32("checkpoint_stride")?), false),
+        0x03 => (Some(r.u32("checkpoint_stride")?), true),
+        tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
+    };
     Ok(SchedulerConfig {
         page_tokens,
         page_count,
@@ -1313,14 +1323,8 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         max_waiting,
         persist,
         spill_snapshots,
-        checkpoint_stride: {
-            let at = r.at();
-            match r.u8("checkpoint_stride")? {
-                0x01 => None,
-                0x02 => Some(r.u32("checkpoint_stride")?),
-                tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
-            }
-        },
+        checkpoint_stride,
+        few_checkpoints,
         prefix_index: {
             let at = r.at();
             let raw = r.u8("prefix_index")?;
