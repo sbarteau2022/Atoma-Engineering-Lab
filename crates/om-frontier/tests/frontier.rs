@@ -142,10 +142,18 @@ struct Peer {
     repeat: bool,
     /// The reviewer answers this way.
     review: Option<bool>,
+    /// What the preregistration stage preregisters.
+    prereg: Prereg,
+    /// The gates of every order.
+    order_gates: Vec<Gate>,
     /// Seen by the stage seats: (stage, attempt, feedback).
     feedback: Vec<(Stage, u8, Option<Vec<u8>>)>,
     /// Seen by the orchestrator: gate names of each report.
     reports: Vec<Vec<Vec<u8>>>,
+    /// Seen by the workers: the contract, and the names of the order's gates.
+    contracts: Vec<Vec<u8>>,
+    gates_shown: Vec<Vec<Vec<u8>>>,
+    /// Seen by the redesigner.
     lessons: Vec<Vec<u8>>,
 }
 
@@ -157,6 +165,10 @@ impl Peer {
             kill: None,
             repeat: false,
             review: Some(true),
+            prereg: prereg(),
+            order_gates: vec![gate("nonempty", "checks/nonempty.sh", None, None, false)],
+            contracts: Vec::new(),
+            gates_shown: Vec::new(),
             feedback: Vec::new(),
             reports: Vec::new(),
             lessons: Vec::new(),
@@ -227,7 +239,7 @@ impl FrontierPorts for Peer {
             text,
             sources,
             skills_loaded: loaded,
-            prereg: (req.stage == Stage::Preregistration).then(prereg),
+            prereg: (req.stage == Stage::Preregistration).then(|| self.prereg.clone()),
             usage: usage(),
         })
     }
@@ -268,7 +280,7 @@ impl FrontierPorts for Peer {
                 id: format!("o{}", req.round).into_bytes(),
                 objective: objective.into_bytes(),
                 allowed_paths: vec![b"src/score".to_vec()],
-                gates: vec![gate("nonempty", "checks/nonempty.sh", None, None, false)],
+                gates: self.order_gates.clone(),
             }],
             usage: usage(),
         })
@@ -278,6 +290,9 @@ impl FrontierPorts for Peer {
         self.trip("work")?;
         assert!(copy.join(CONTRACT_FILE).is_file());
         assert_eq!(fs::read(copy.join(CONTRACT_FILE)).unwrap(), req.contract);
+        self.contracts.push(req.contract.to_vec());
+        self.gates_shown
+            .push(req.order.gates.iter().map(|g| g.name.clone()).collect());
         let w = self.work_of(req.round);
         match w {
             Work::Set(n) | Work::Tamper(n) | Work::Outside(n) => {
@@ -516,11 +531,63 @@ fn a_gate_regression_rolls_back_and_a_holdout_vetoes_a_merge() {
     assert!(kinds(&target).contains(&"redesign"));
     assert_eq!(peer.lessons.len(), 2);
     assert!(String::from_utf8_lossy(&peer.lessons[0]).contains("metric fell"));
-    assert!(
-        String::from_utf8_lossy(&peer.lessons[1]).contains("gate hidden went from pass to fail")
+    // The second was the holdout's veto. The owner's log says so; the
+    // redesigner, a model, hears neither its name nor its values (C90 a).
+    assert_eq!(
+        String::from_utf8_lossy(&peer.lessons[1]),
+        "order o2: rolled back: none of the gates shown regressed"
     );
+    let log = fs::read_to_string(loop_dir(&target).join("LOG.md")).unwrap();
+    assert!(log.contains("gate hidden went from pass to fail"), "{log}");
     let design = fs::read_to_string(loop_dir(&target).join("DESIGN.md")).unwrap();
     assert!(design.contains("## Amendment, round 3"), "{design}");
+}
+
+#[test]
+fn a_visible_regression_is_the_lesson_when_a_holdout_regressed_before_it() {
+    let (_root, target, skills) = world("both");
+    let mut peer = Peer::new(vec![Work::Set(0), Work::Set(0), Work::Set(3)]);
+    // The holdout reads the same score and stands first, so the log's reason
+    // is the holdout's.
+    peer.prereg.gates = vec![
+        gate("hidden", "checks/score.sh", Some("score"), None, true),
+        gate("score", "checks/score.sh", Some("score"), Some(3.0), false),
+    ];
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    assert_eq!(peer.lessons.len(), 2);
+    assert_eq!(
+        String::from_utf8_lossy(&peer.lessons[0]),
+        "order o1: rolled back: gate score metric fell from 1 to 0, noise 0"
+    );
+    let log = fs::read_to_string(loop_dir(&target).join("LOG.md")).unwrap();
+    assert!(log.contains("gate hidden metric fell from 1 to 0"), "{log}");
+}
+
+#[test]
+fn an_order_gate_marked_holdout_is_named_to_no_model() {
+    let (_root, target, skills) = world("order-holdout");
+    // Seven fails the holdout, twice; then three passes both.
+    let mut peer = Peer::new(vec![Work::Set(7), Work::Set(7), Work::Set(3)]);
+    peer.order_gates
+        .push(gate("secret", "checks/holdout.sh", None, None, true));
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    let v = verdicts(&target);
+    assert_eq!(v[0], OrderVerdict::GateFailed(b"secret".to_vec()));
+    assert_eq!(peer.contracts.len(), 3);
+    assert_eq!(peer.gates_shown, vec![vec![b"nonempty".to_vec()]; 3]);
+    for c in &peer.contracts {
+        let c = String::from_utf8_lossy(c);
+        assert!(c.contains("- nonempty"), "{c}");
+        assert!(!c.contains("secret"), "{c}");
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&peer.lessons[0]),
+        "order o1: failed: order gate: none of the gates its contract names failed"
+    );
 }
 
 #[test]

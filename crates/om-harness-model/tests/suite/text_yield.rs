@@ -134,20 +134,6 @@ fn outcome(log: &LoopLog) -> LoopOutcome {
     }
 }
 
-pub(super) fn indexed(dir: &TempDir, out: &Path) {
-    let db = dir.path().join("telemetry.db");
-    for flags in [&[][..], &["--verify"][..]] {
-        let done = Command::new(recorder_path())
-            .arg("index")
-            .args(flags)
-            .arg(&db)
-            .arg(out)
-            .output()
-            .unwrap();
-        ok(&done);
-    }
-}
-
 /// The MCP server and its pinned digest.
 pub(super) fn server() -> (String, String) {
     let path = mcp_server_path();

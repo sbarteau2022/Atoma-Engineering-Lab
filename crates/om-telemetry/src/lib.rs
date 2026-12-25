@@ -50,6 +50,7 @@ mod project;
 mod query;
 mod rows;
 pub mod schema;
+mod words;
 
 pub use index::{index, index_all, verify, Indexed, Verified};
 pub use project::project_folder;
@@ -59,3 +60,4 @@ pub use rows::{
     ToolCallRow, TurnRow,
 };
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION};
+pub use words::{is_outcome, DISPOSITIONS, FAILURES, OUTCOMES, STOPS};

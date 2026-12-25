@@ -18,7 +18,7 @@
 
 use super::common::*;
 use super::text_yield::{
-    indexed, ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
+    ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
     turns_script, SECOND, TASK,
 };
 use om_harness::ir::harness::RefusalKind;
