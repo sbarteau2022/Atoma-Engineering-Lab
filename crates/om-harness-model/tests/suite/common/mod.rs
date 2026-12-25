@@ -488,6 +488,9 @@ pub fn as_built_before_typed_calls(plan: &LoopPlan) -> LoopPlan {
     let mut parts = plan.parts().clone();
     parts.policy.typed_calls = false;
     parts.policy.lean_reset = false;
+    // Packet TAP-ON: every run reads the run control after each attempt
+    // and tool since the tap became the default; the build before did not.
+    parts.policy.hooks = false;
     for tool in &mut parts.tools {
         if tool.offer.name == b"restate" {
             for param in &mut tool.offer.params {

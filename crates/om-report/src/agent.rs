@@ -440,7 +440,16 @@ pub fn tool_name(t: &ToolCallRow) -> String {
 
 /// The digests of the requests of a run's transcript, in order.
 fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
-    let digest = |p: &std::path::PathBuf| std::fs::read(p).map(|b| om_harness::sha256(&b));
+    // Only a regular file is read: a named pipe left where an exchange
+    // belongs would hold the compile, and with it the run, forever.
+    let digest = |p: &std::path::PathBuf| {
+        let kind = std::fs::symlink_metadata(p)?.file_type();
+        if !kind.is_file() {
+            let what = format!("{} is not a regular file", p.display());
+            return Err(std::io::Error::other(what));
+        }
+        std::fs::read(p).map(|b| om_harness::sha256(&b))
+    };
     let files = om_seal::requests(dir).map_err(|e| e.to_string())?;
     let all: Result<_, std::io::Error> = files.iter().map(digest).collect();
     all.map_err(|e| fault("cannot read the transcript", e))
