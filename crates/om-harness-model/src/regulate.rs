@@ -27,14 +27,14 @@
 //! [`ActingRegulator`] (packet GOV-ACT, §8.4.57) is the governor that acts:
 //! om-regulator in Acting mode, asked once, at the first turn of a version 23
 //! plan, at what size of the request the loop resets. Each option is priced
-//! by [`PastRuns::price`], the mean input cost of the accepted past runs under
-//! that trigger, and the least one runs. Those runs are copied into the run
+//! by [`PastRuns::prices`], what an accepted past run cost under that trigger,
+//! and the least one runs. Those runs are copied into the run
 //! folder, so [`verify_acting`] prices every option again from them.
 //!
 //! Nothing here reaches the worker: the verdicts are in the regulator log and
 //! in `Governed` entries, which no request, reset report or recall renders.
 
-use crate::past_runs::{PastRuns, ResetCost, MIN_RUNS};
+use crate::past_runs::{PastRuns, ResetCost, Rule};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -203,8 +203,10 @@ pub struct ActingRegulator {
 
 impl ActingRegulator {
     /// Opens the acting regulator of a new run in `run_dir`, with the past
-    /// runs it chooses from, which it copies there. Refuses fewer than
-    /// [`MIN_RUNS`]: a governor with no history has nothing to act on.
+    /// runs it chooses from, which it copies there. Refuses a file of the
+    /// paper rule, and past runs too few to price the plan's options
+    /// ([`PastRuns::prices`]): a governor that has not seen what a reset costs
+    /// has nothing to act on.
     /// Refuses past runs that are not the ones the plan names.
     pub fn create(
         run_dir: &Path,
@@ -213,20 +215,18 @@ impl ActingRegulator {
         past: PastRuns,
     ) -> Result<ActingRegulator, OmError> {
         named_by(plan, &past)?;
-        if past.runs.len() < MIN_RUNS {
+        if past.rule == Rule::Paper {
             return Err(refuse(
-                "too few accepted past runs to act on (run without the governor, then name the accepted runs with om-loop past-runs)",
-                format!("runs={}, needed={MIN_RUNS}", past.runs.len()),
+                "the past runs are of version 1, whose price leaves out the turns a reset adds (make the file again with om-loop past-runs)",
+                format!("sha256={}", past.digest()),
             ));
         }
+        let reset = ResetCost::of(plan, window);
+        priced(&past, reset, &trigger_options(plan, window))?;
         let inner = ShadowRegulator::open(run_dir, policy(Mode::Acting)?)?;
         past.write_new(&run_dir.join(PAST_RUNS))
             .map_err(OmError::Refused)?;
-        Ok(ActingRegulator {
-            inner,
-            past,
-            reset: ResetCost::of(plan, window),
-        })
+        Ok(ActingRegulator { inner, past, reset })
     }
 }
 
@@ -247,15 +247,15 @@ fn priced(
     reset: ResetCost,
     options: &[LoopOption],
 ) -> Result<Vec<LoopOption>, OmError> {
-    options
+    let prices = past.prices(options, reset).map_err(OmError::Refused)?;
+    Ok(options
         .iter()
-        .map(|o| {
-            Ok(LoopOption {
-                value: o.value,
-                tokens: past.price(o.tokens, reset).map_err(OmError::Refused)?,
-            })
+        .zip(prices)
+        .map(|(o, tokens)| LoopOption {
+            value: o.value,
+            tokens,
         })
-        .collect()
+        .collect())
 }
 
 impl RegulatorPort for ActingRegulator {

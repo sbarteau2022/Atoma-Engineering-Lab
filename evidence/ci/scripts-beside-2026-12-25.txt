@@ -1,0 +1,193 @@
+The checks that build no Rust, in the gate job and beside it, for ONE_MIND §3.3.1, Result 15. 2026-12-25.
+
+GitHub's side: the runs of the workflow `gate` created from 2026-12-25T15:43Z (the repository public again, four processors) to 17:11Z that ran
+the gate job and passed at the first attempt, 19 scoped ones; and the seven full runs created from then on that had passed by 17:55Z. This side:
+the container of the session.
+
+1. The gate job, step by step, in the 19 scoped runs (seconds, median and range; a step that takes whole seconds only)
+
+  The steps that moved:
+    fold_log.py tests                                  2     1 to 2
+    README block editor tests                          1     0 to 1
+    edge_table.py tests                                0     0 to 1
+    PR-HAR-1 adapter tests (no suite)                  7     6 to 8
+    PR-AI-1 runner and reader tests                    0     0 to 1
+    README and ONE_MIND index current                  0     0 to 1
+    SPEC-S1 reader: tests and mutants                  2     2 to 3    (no mutants in these runs)
+    GDN-REPLAY reader: tests                           1     0 to 1
+    PR-REG-LEARN-1, -VOI-1 and -MINT-1 reader: tests   0     0 to 1    (three steps, the last one in 3 of the runs)
+    OFF reader (PR-OFF-1): tests                       2     1 to 3
+    PR-INF-1-M1, -M1b and -M1c runner order, readers  21    16 to 33
+    Reproduction kit (rows that need no M1)            5     4 to 7
+    The CI's own scripts: tests                       33    26 to 45
+  The largest of the others: the tests of the crates 186 (22 to 291, 15 runs), clippy 29 (20 to 42) and 11 (6 to 17), the checkout 9,
+  the toolchain 9.
+
+2. The wait from the end of the scope job to the end of the last job, by the script below
+
+  Columns: the run; replayed or measured; what kind of run; the wait with the checks in the gate job; with the checks in the job beside it;
+  the difference; what the checks took; the longest job as it was.
+
+    51818877398  replayed  crates      353    291     62     62  fmt / clippy / test / freeze
+    51818359931  replayed  crates      442    373     69     69  fmt / clippy / test / freeze
+    51815447664  replayed  crates      233    232      1     61  fmt / clippy / test / freeze
+    51815445077  replayed  crates      400    335     65     65  fmt / clippy / test / freeze
+    51815416794  replayed  crates      351    286     65     65  fmt / clippy / test / freeze
+    51815015712  replayed  crates      329    237     92     92  fmt / clippy / test / freeze
+    51813104289  replayed  no crate    155    115     40     94  fmt / clippy / test / freeze
+    51812474725  replayed  crates      182    112     70     70  fmt / clippy / test / freeze
+    51812474015  replayed  crates      244    212     32     88  fmt / clippy / test / freeze
+    51812474041  replayed  crates      462    370     92     92  fmt / clippy / test / freeze
+    51812474674  replayed  crates      287    225     62     62  fmt / clippy / test / freeze
+    51812472733  replayed  no crate    154    107     47     89  fmt / clippy / test / freeze
+    51812473773  replayed  crates      389    389      0     63  MLX executor on the CPU back
+    51812471934  replayed  crates      468    381     87     87  fmt / clippy / test / freeze
+    51812471422  replayed  crates      517    413    104    104  fmt / clippy / test / freeze
+    51810930144  replayed  crates      370    294     76     76  fmt / clippy / test / freeze
+    51809914864  replayed  no crate    227    182     45     78  fmt / clippy / test / freeze
+    51809903399  replayed  no crate    209    165     44     88  fmt / clippy / test / freeze
+    51809826178  replayed  crates      610    610      0     66  om-memory with the edge feat
+    scoped: 19 runs; medians: together 351, apart 286, won 62, checks 76; of all the waiting 16.5%
+    scoped, a crate tested: 15 runs; medians: together 370, apart 294, won 65, checks 69; of all the waiting 15.6%
+
+  With the five second attempts of older runs that started after 15:43Z, ran the gate job and had passed by 15:54Z (51808014268, 51785901681,
+  51761524987, 51756783363, 51755823883): 24 runs, 340 to 268 s, 62 s won at the median; the 19 that test a crate 65 s. (All their jobs had
+  run again. The script refuses second attempts since: where one job alone is repeated, the time between the attempts would count as waiting.) Two more scoped runs of
+  the window had no gate job (51812957733, 51816263993).
+
+  Runs of everything, and two runs the script refuses:
+
+    51823108076  replayed  full        938    938      0     95  native engine suites (MLX CP
+    51822068714  replayed  full        919    919      0     67  native engine suites (MLX CP
+    51821076501  replayed  full        921    921      0     68  native engine suites (MLX CP
+    51819006857  replayed  full        987    987      0    100  native engine suites (MLX CP
+    51816931415  replayed  full        755    755      0     63  native engine suites (portab
+    51813514581  replayed  full       1143   1143      0     69  native engine suites (MLX CP
+    51810975593  replayed  full        868    868      0     77  native engine suites (MLX CP
+    51812957733  not read: no gate job, a job that did not pass, or not the first attempt
+    51809689387  not read: no gate job, a job that did not pass, or not the first attempt
+    full: 7 runs; medians: together 921, apart 921, won 0, checks 69; of all the waiting 0.0%
+
+  The gate job of these seven ended 152, 435, 276, 220, 180, 497 and 267 s before the longest job.
+
+  In the four runs that test no crate the gate job without the checks ends 61, 65, 149 and 121 s after the scope job and the new job
+  after 115, 107, 182 and 165 (51813104289, 51812472733, 51809914864, 51809903399): there the new job is the one waited for.
+
+  What the replay leaves out: GitHub runs at most 20 jobs at a time for this repository, and the new job takes one of those places. In four of
+  the 19 runs the gate job had waited 64, 90, 98 and 153 s for a machine. Two rough models of that queue, made by the reviewers, put the
+  median of the 19 at 40 to 54 s in place of 62, and that of the 15 that test a crate at 62 to 65.
+
+  Of the 3,003 ways to choose five of the 15 runs that test a crate, 231 (7.7%) have a median under 40 s won.
+
+  Minutes GitHub would bill for the 19 if the repository were private, each job rounded up to a whole one: 104 for the gate job as it was,
+  115 for the gate job and the new one.
+
+  The script. For a run that has the new job, "together" is what the run would have been with the checks back in the gate job. This is the
+  script that decides the kill line, from the runs it prints as "measured" and "crates"; the kit's step also fetches numpy since the move, 3 s
+  here, and those count as won.
+
+    import json, statistics, subprocess, sys
+    from datetime import datetime
+    CHECKS = ("fold_log.py tests", "README ", "edge_table.py tests", "PR-HAR-1 adapter", "PR-AI-1 runner", "SPEC-S1 reader", "GDN-REPLAY reader",
+              "PR-REG-", "OFF reader", "PR-INF-1-M1", "Reproduction kit", "The CI's own scripts")
+    at = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    took = lambda x: at(x["completed_at"]) - at(x["started_at"])
+    won = []
+    for run in sys.argv[1:]:
+        r = subprocess.run(["gh", "api", f"repos/sbarteau2022/atoma-engineering-lab/actions/runs/{run}/jobs?per_page=100"], capture_output=True, text=True, check=True)
+        every = json.loads(r.stdout)["jobs"]
+        jobs = {j["name"]: j for j in every if j["conclusion"] == "success"}
+        if "fmt / clippy / test / freeze" not in jobs or any(j["conclusion"] not in ("success", "skipped") or j["run_attempt"] > 1 for j in every):
+            print(run, "not read: no gate job, a job that did not pass, or not the first attempt", sep="  ")
+            continue
+        gate, beside = jobs["fmt / clippy / test / freeze"], jobs.get("scripts and readers")
+        start = at(jobs["scope"]["completed_at"])
+        ends = {name: at(j["completed_at"]) - start for name, j in jobs.items() if name != "scope"}
+        done = {s["name"]: took(s) for s in (beside or gate)["steps"] if s["conclusion"] == "success"}
+        # The reader's test takes 2 to 3 s; what its step takes beyond 5 is the mutants, and they never count as won.
+        checks = sum(min(t, 5) if name.startswith("SPEC-S1") else t for name, t in done.items() if name.startswith(CHECKS))
+        if beside:  # measured; "together" is with the checks back in the gate job
+            apart, together = max(ends.values()), max([t for name, t in ends.items() if name != beside["name"]] + [ends[gate["name"]] + checks])
+        else:  # a replay with the checks in a job that starts when the gate job does, needs as long to be set up, and 2 s to end
+            setup = done["Set up job"] + done["Check out the full history"] + 2
+            together = max(ends.values())
+            apart = max([t for name, t in ends.items() if name != gate["name"]]
+                        + [ends[gate["name"]] - checks, at(gate["started_at"]) - start + setup + checks])
+        crates = any(s["name"] == "Tests of the crates in scope" and s["conclusion"] == "success" for s in gate["steps"])
+        kind = "crates" if crates else "no crate"
+        if all(j["conclusion"] == "success" for j in every):
+            kind = "full"
+        print(run, "measured" if beside else "replayed", f"{kind:8}", *(f"{x:5.0f}" for x in (together, apart, together - apart, checks)), max(ends, key=ends.get)[:28], sep="  ")
+        won.append((kind, together - apart, together, apart, checks))
+    for title, kinds in (("scoped", ("crates", "no crate")), ("scoped, a crate tested", ("crates",)), ("full", ("full",))):
+        rows = [w for w in won if w[0] in kinds]
+        if rows:
+            m = [statistics.median(w[k] for w in rows) for k in (2, 3, 1, 4)]
+            print(f"{title}: {len(rows)} runs; medians: together {m[0]:.0f}, apart {m[1]:.0f}, won {m[2]:.0f}, checks {m[3]:.0f}; "
+                  f"of all the waiting {1 - sum(w[3] for w in rows) / sum(w[2] for w in rows):.1%}")
+
+  Lint in the replay too: the format check and the clippy steps in the same new job 20.3% of all the waiting, in a third job 22.3%,
+  where the checks alone are 16.5%. No cold cache was counted.
+
+3. The same checks, where nothing is built
+
+  A fresh clone of the tree with this change, no `target`; in front of cargo, rustc, rustup and rustdoc a program that writes the call down
+  and fails, but for `cargo metadata`. Each step of the job `scripts` was run with bash, -e and pipefail (GitHub runs it with -e alone), and its lines,
+  sorted, compared with those of the same step in the gate job of run 51819006857 (the full run of pull request 253, so with the
+  mutants). Left out: times, paths of temporary folders, digests and commit ids, ports. The MINT-1 reader came to main after that run and
+  is compared with run 51822342912.
+
+    fold_log.py tests                     9 lines, the same     GDN-REPLAY reader                    20 lines, the same
+    README block editor tests             4 lines, the same     PR-REG-LEARN-1 reader                 4 lines, the same
+    edge_table.py tests                   4 lines, the same     PR-REG-VOI-1 reader                   4 lines, the same
+    PR-HAR-1 adapter tests               12 lines, the same     PR-REG-MINT-1 reader                  4 lines, the same
+    PR-AI-1 runner and reader             4 lines, the same     OFF reader                           42 lines, the same
+    README and ONE_MIND index             2 lines, the same     PR-INF-1 order and readers           75 lines, the same
+    SPEC-S1 reader and mutants           94 lines, the same
+    Reproduction kit                     78 lines, three of them other (section 4)
+    The CI's own scripts                 20 lines, the same but for 80 tests in place of 79 (81 since the review)
+
+  Calls of a Rust program: `cargo metadata --no-deps --offline` twice (the tests compare the hand-read manifests with it), `rustc --version`
+  once, whose failure changed nothing.
+
+4. The three verdicts of the reproduction kit
+
+  In the gate job (21 logs from 2026-12-16 to 12-25 read by a reviewer, every one):
+    OK R-022 verdict reader NOT RUN (no numpy) on gather-sdpa,paged-decode; hashes checked, 196 absent
+    OK R-030 verdict reader NOT RUN (no numpy) on gather-sdpa,paged-decode; hashes checked, 276 absent
+    OK R-034 verdict reader NOT RUN (no numpy); hashes and served ids checked, 138 absent
+  The new step, here, CPython 3.14.6 without numpy but for the one it fetches (the runner has 3.14.4), 6.9 s in all:
+    OK R-022 verdict FAIL on both reads (logits absent: 196 hashes not checked)
+    OK R-030 verdict PASS on both reads (logits absent: 276 hashes not checked)
+    OK R-034 verdict PASS and 26 of 26 cases fed the served ids (logits absent: 138 hashes not checked)
+  R-022's recorded verdict is FAIL, so that is the right answer.
+
+    fault                                              the old step     the new step
+    pr_mlx3_judge.py says PASS for FAIL and FAIL for PASS   passes      fails: R-030 and R-034 (the judgements name the judge's digest)
+    pr_mlx2.py says PASS for FAIL and FAIL for PASS         passes      fails: R-022, R-030 and R-034
+    another digest in requirements.txt                      -           fails before the kit starts
+    `import numpy` fails for the judges                     passes      fails: R-022, R-030 and R-034 (--verdicts; scripts/repro/test_all.sh)
+  All of these were tried here, none on GitHub. The judge reads the result words of the committed judgements; it does not judge the logits again,
+  which are not in the tree. A comment added to pr_mlx3_judge.py, pr_mlx2.py or pr_mlx3.py also fails R-030 and R-034, by the digest.
+
+5. Faults in the job and its rule, each alone, against `python3 -I -B scripts/ci/tests/test_scope.py`
+
+  gate.yml   the job asks for the gate job's name; has no condition; has another job's; waits for the gate job
+             the mutants ask for the gate job's text; do not ask for the job's text; run at night alone
+             a check runs at night alone
+             a check runs only when a crate is tested                                                   NOT NOTICED at first
+  scope.py   the job runs only when a crate changed; only when none did; only when its text changed; has no rule; stands in
+             another order; is left out of a full run
+             a change of the job makes the gate job run whole; is not taken for one
+
+  Sixteen of the seventeen made a test fail. For the other one a test was added (no condition and no `continue-on-error` in the job but the
+  job's own), and with it four faults of that kind are noticed: a check that runs only with a crate, the same with its `if` written first,
+  a check that may fail, the job that may fail.
+
+  After the review, twelve more, all noticed: a check that ends in `|| true`; a shell without -e for the job; a check that leaves by `exit 0`
+  when no crate is tested, or by day; a check of the gate job that may fail; the kit without --verdicts; every change of the scripts job
+  bringing the mutants, none bringing them, only one below them, all but the step changed itself; a change of the gate job that tests no
+  crate, any change of it that tests all.
+
+  After the second look, five more, all noticed: a check behind `case` that runs at night alone; one whose failure a pipe hides; one left behind
+  with `&`; one in a loop on the branch; the job without `needs: scope`. The earlier ones of the scripts job were put in again: all noticed.

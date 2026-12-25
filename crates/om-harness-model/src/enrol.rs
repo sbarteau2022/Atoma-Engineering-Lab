@@ -592,16 +592,38 @@ pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolme
     derive(&plan, &log, &store, accept)
 }
 
-/// The plan, chain and store of a run [`enrol`] takes: it replays and was
-/// accepted. The same refusals, for a caller that wants the run and not its
-/// atoms (packet GOV-ACT).
-pub fn accepted(
+/// What is known of how a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judged {
+    /// [`enrol`] takes it.
+    Accepted,
+    /// Its acceptance record holds a failed check, or a limit of its own plan
+    /// ended it before an accepted finish.
+    Failed,
+    /// Nobody said: no verifier and no record, a chain cut short, a run its
+    /// caller cancelled or whose model could not be reached.
+    Unjudged,
+}
+
+/// The plan, chain and store of a run that replays, and how it was judged:
+/// for a caller that wants the run and not its atoms (packet GOV-ACT).
+pub fn judged(
     run_dir: &Path,
     accept: Option<&[u8]>,
-) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
-    let (plan, log, store) = replayed(run_dir)?;
-    derive(&plan, &log, &store, accept)?;
-    Ok((plan, log, store))
+) -> Result<(LoopPlan, LoopLog, DirStore, Judged), String> {
+    let (plan, log, store) = replayed(run_dir).map_err(|r| r.to_string())?;
+    let failed_check =
+        accept.is_some_and(|r| r.split(|b| *b == b'\n').any(|l| l.starts_with(b"FAIL ")));
+    let verdict = match log.closed() {
+        None | Some(LoopOutcome::Cancelled | LoopOutcome::ModelFailed(_)) => Judged::Unjudged,
+        Some(LoopOutcome::Finished) if !failed_check => match derive(&plan, &log, &store, accept) {
+            Ok(_) => Judged::Accepted,
+            Err(Refusal::NotKnowledge(_)) => Judged::Unjudged,
+            Err(Refusal::Fault(why)) => return Err(why),
+        },
+        Some(_) => Judged::Failed,
+    };
+    Ok((plan, log, store, verdict))
 }
 
 /// Reads a run folder, checks its chain and replays it.
