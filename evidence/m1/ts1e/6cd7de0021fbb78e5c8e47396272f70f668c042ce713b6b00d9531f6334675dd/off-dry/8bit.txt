@@ -1,0 +1,23 @@
+PR-OFF-1 dry
+checkpoint_label 8bit
+weights_digest 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+commit 6cd7de0021fbb78e5c8e47396272f70f668c042ce713b6b00d9531f6334675dd
+server_sha256 1c3b72b8255cc9797c197b795fb99bf95c4d5a53764c2a5bd0dd60940e644627
+ids_sha256 6ec4228365b877366cfb121c125a43f81806f3240884381f06afc97b216daeea
+rounds 0
+max_running 2
+context 1280
+loads 4
+load_tokens 1024
+suffix 16
+new 16
+round 128 0 R ttft_ns - hit 0 tokens 1558,4706,11,1558,15977,11,1558,22449,11,1558,42903,11,1558,22449,11,1558 verify ok points_bytes 12288 spill_ns - restore_ns - decisions P128-r0-R.decisions.txt
+round 128 0 C ttft_ns - hit 0 tokens 1558,4706,11,1558,15977,11,1558,22449,11,1558,42903,11,1558,22449,11,1558 verify - points_bytes 0 spill_ns - restore_ns - decisions P128-r0-C.decisions.txt
+round 512 0 R ttft_ns - hit 0 tokens 91,220,16,15,735,58428,735,28833,1132,735,198,91,220,16,16,735 verify ok points_bytes 12288 spill_ns - restore_ns - decisions P512-r0-R.decisions.txt
+round 512 0 C ttft_ns - hit 0 tokens 91,220,16,15,735,58428,735,28833,1132,735,198,91,220,16,16,735 verify - points_bytes 0 spill_ns - restore_ns - decisions P512-r0-C.decisions.txt
+round 1024 0 R ttft_ns - hit 0 tokens 1132,364,5138,7262,13,271,4277,271,550,220,16,13,38622,321,2397,19319 verify ok points_bytes 12288 spill_ns - restore_ns - decisions P1024-r0-R.decisions.txt
+round 1024 0 C ttft_ns - hit 0 tokens 1132,364,5138,7262,13,271,4277,271,550,220,16,13,38622,321,2397,19319 verify - points_bytes 0 spill_ns - restore_ns - decisions P1024-r0-C.decisions.txt
+noreuse 128 tokens 1558,4706,11,1558,15977,11,1558,22449,11,1558,42903,11,1558,22449,11,1558
+noreuse 512 tokens 91,220,16,15,735,58428,735,28833,1132,735,198,91,220,16,16,735
+noreuse 1024 tokens 1132,364,5138,7262,13,271,4277,271,550,220,16,13,38622,321,2397,19319
+end 9

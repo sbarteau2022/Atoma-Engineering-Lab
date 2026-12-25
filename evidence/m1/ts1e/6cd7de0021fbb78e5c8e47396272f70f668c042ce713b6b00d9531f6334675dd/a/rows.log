@@ -1,0 +1,30 @@
+== 2026-12-22T14:15:31Z BEFORE
+vm.swapusage: total = 2048.00M  used = 1050.31M  free = 997.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-117 head 6cd7de0021fbb78e5c8e47396272f70f668c042ce713b6b00d9531f6334675dd
+== cmd: cargo test --release --offline --locked -p om-server --features mlx --test rows -- --nocapture --test-threads 1
+   Compiling futures-task v0.3.34
+   Compiling sync_wrapper v1.0.3
+   Compiling tower-service v0.3.3
+   Compiling futures-util v0.3.34
+   Compiling hyper-util v0.1.22
+   Compiling om-server v0.1.0 (~/Atoma Engineering Lab Unified Repo/wt-117/crates/om-server)
+    Finished `release` profile [optimized] target(s) in 7.69s
+     Running tests/rows.rs (~/dev/targets/ts1e-6cd/release/build/om-server/27e09c61b5892533/out/rows-27e09c61b5892533)
+
+running 2 tests
+test at_4bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_4BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+test at_8bit_a_pass_of_several_sequences_gives_each_the_bits_it_has_alone ... OM_MLX_MODEL_8BIT: 200 sequence steps in 42 passes equal the same steps alone
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.97s
+
+== exit 0
+== 2026-12-22T14:16:11Z AFTER
+vm.swapusage: total = 2048.00M  used = 1050.31M  free = 997.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

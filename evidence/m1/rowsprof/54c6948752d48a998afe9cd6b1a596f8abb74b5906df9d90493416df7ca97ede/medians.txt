@@ -1,0 +1,36 @@
+== 8bit
+cell | width | lines | prefill L>1 | build_ms | encode_ms | wait_ms | eval_ms | writeback_ms | graph_nodes   (width 1, run_seq decode)
+4000 x1 | 1 | 255 | 18 | 0.011 | 16.788 | 0.011 | 17.137 | 1.121 | 0.000
+4000 x2 | 1 | 2 | 34 | 0.329 | 13.799 | 5.828 | 23.850 | 0.895 | 923.000
+4000 x2 | 2 | 254 | - | build_ms=0.690 | encode_ms=13.946 | wait_ms=9.930 | writeback_ms=1.373 | host_cpu_ms=4.427 | graph_nodes=1794.000
+4000 x4 | 1 | 3 | 65 | 0.011 | 17.517 | 0.011 | 17.867 | 1.137 | 0.000
+4000 x4 | 2 | 4 | - | build_ms=0.707 | encode_ms=13.757 | wait_ms=10.239 | writeback_ms=1.460 | host_cpu_ms=4.540 | graph_nodes=1794.000
+4000 x4 | 3 | 3 | - | build_ms=0.810 | encode_ms=19.405 | wait_ms=9.487 | writeback_ms=2.234 | host_cpu_ms=5.402 | graph_nodes=2120.000
+4000 x4 | 4 | 250 | - | build_ms=0.892 | encode_ms=23.348 | wait_ms=11.139 | writeback_ms=2.864 | host_cpu_ms=6.014 | graph_nodes=2446.000
+16000 x1 | 1 | 255 | 63 | 0.012 | 18.124 | 0.012 | 18.558 | 1.188 | 0.000
+16000 x2 | 1 | 4 | 127 | 0.384 | 16.904 | 6.209 | 25.562 | 1.102 | 923.000
+16000 x2 | 2 | 253 | - | build_ms=0.872 | encode_ms=15.384 | wait_ms=10.772 | writeback_ms=1.386 | host_cpu_ms=5.409 | graph_nodes=1830.000
+16000 x4 | 1 | 0 | 256 | nan | nan | nan | nan | nan | nan
+16000 x4 | 2 | 2 | - | build_ms=1.431 | encode_ms=16.338 | wait_ms=11.568 | writeback_ms=1.461 | host_cpu_ms=9.168 | graph_nodes=1812.000
+16000 x4 | 4 | 254 | - | build_ms=1.411 | encode_ms=27.562 | wait_ms=12.009 | writeback_ms=3.024 | host_cpu_ms=9.384 | graph_nodes=2518.000
+ALL width 1: steps 519; build_ms 0.011; encode_ms 17.376; wait_ms 0.012; eval_ms 17.812; writeback_ms 1.157; graph_nodes 0.000
+ALL width 2: steps 513; build_ms 0.772; encode_ms 14.868; wait_ms 10.420; writeback_ms 1.380; host_cpu_ms 5.143; graph_nodes 1794.000
+ALL width 4: steps 504; build_ms 1.257; encode_ms 26.698; wait_ms 11.729; writeback_ms 2.961; host_cpu_ms 8.680; graph_nodes 2464.000
+== 4bit
+cell | width | lines | prefill L>1 | build_ms | encode_ms | wait_ms | eval_ms | writeback_ms | graph_nodes   (width 1, run_seq decode)
+4000 x1 | 1 | 255 | 18 | 0.017 | 5.423 | 0.003 | 5.962 | 1.155 | 0.000
+4000 x2 | 1 | 6 | 34 | 0.879 | 10.276 | 1.661 | 15.104 | 0.940 | 923.000
+4000 x2 | 2 | 252 | - | build_ms=1.056 | encode_ms=12.125 | wait_ms=8.398 | writeback_ms=1.443 | host_cpu_ms=6.532 | graph_nodes=1794.000
+4000 x4 | 1 | 3 | 65 | 0.020 | 9.783 | 0.014 | 10.320 | 1.126 | 0.000
+4000 x4 | 2 | 4 | - | build_ms=1.538 | encode_ms=12.630 | wait_ms=8.312 | writeback_ms=1.453 | host_cpu_ms=10.155 | graph_nodes=1794.000
+4000 x4 | 3 | 3 | - | build_ms=1.123 | encode_ms=20.125 | wait_ms=9.582 | writeback_ms=2.301 | host_cpu_ms=12.472 | graph_nodes=2120.000
+4000 x4 | 4 | 250 | - | build_ms=1.160 | encode_ms=23.857 | wait_ms=11.719 | writeback_ms=2.957 | host_cpu_ms=7.928 | graph_nodes=2446.000
+16000 x1 | 1 | 255 | 63 | 0.018 | 5.960 | 0.003 | 6.616 | 1.098 | 0.000
+16000 x2 | 1 | 4 | 127 | 0.918 | 12.925 | 1.700 | 17.660 | 1.000 | 923.000
+16000 x2 | 2 | 253 | - | build_ms=1.278 | encode_ms=13.582 | wait_ms=9.037 | writeback_ms=1.453 | host_cpu_ms=7.721 | graph_nodes=1830.000
+16000 x4 | 1 | 0 | 256 | nan | nan | nan | nan | nan | nan
+16000 x4 | 2 | 2 | - | build_ms=1.938 | encode_ms=19.839 | wait_ms=9.187 | writeback_ms=1.756 | host_cpu_ms=12.316 | graph_nodes=1812.000
+16000 x4 | 4 | 254 | - | build_ms=1.540 | encode_ms=27.397 | wait_ms=12.413 | writeback_ms=2.983 | host_cpu_ms=9.727 | graph_nodes=2518.000
+ALL width 1: steps 523; build_ms 0.018; encode_ms 5.706; wait_ms 0.003; eval_ms 6.324; writeback_ms 1.134; graph_nodes 0.000
+ALL width 2: steps 511; build_ms 1.173; encode_ms 13.381; wait_ms 8.787; writeback_ms 1.450; host_cpu_ms 7.230; graph_nodes 1794.000
+ALL width 4: steps 504; build_ms 1.389; encode_ms 27.102; wait_ms 12.290; writeback_ms 2.970; host_cpu_ms 9.072; graph_nodes 2464.000

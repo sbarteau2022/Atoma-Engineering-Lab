@@ -1,0 +1,131 @@
+Adversarial run of PR 208's block state at order 1 (head 469dd96d, crates/om-torus/src/block.rs), Linux x86_64 (cloud), release build with
+overflow checks, 2026-12-24. A scratch crate depending on om-torus by path; its source follows the output.
+
+T1. The fault cases of main (equal keys 0.7, total weight 1.5, eps 1e-3, read at reversal), Q32.31, b = 1, P = 1.
+n= 2 N=   1000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n= 2 N=  10000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n= 2 N= 100000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n= 2 N=1000000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n= 8 N=   1000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n= 8 N=  10000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n= 8 N= 100000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n= 8 N=1000000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=24 N=   1000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=24 N=  10000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=24 N= 100000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=24 N=1000000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=30 N=   1000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=30 N=  10000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=30 N= 100000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+n=30 N=1000000 push None | at reversal Ok(0.6999999997206032) | at own phase Ok(0.6999999997206032)
+
+T2. Random attack. Each trial: n in 1..=30, P = 1, b = 1, eps 1e-3; keys clustered within a jitter of one phase,
+weights log-uniform from 2^-31 to 1, values in a random interval, zero-weight keys mixed in, a random leak;
+queries at reversal of the cluster (exact and nudged) and at random. Fail = a returned value further than
+2^-28 max(1,|v|) outside [min v, max v] of the keys of positive weight.
+trials 20000, values read 159888, FAILS 0, worst distance outside the hull 2.2710516800472647e-10 (2^-28 = 3.725290298461914e-9)
+  refusal readout Empty: 112
+
+T3. Order. Leak 0, n = 8, 300 keys pushed in 200 seeded orders: are the sums the same words?
+orders whose state differs from the first: 0 of 199
+
+---- source (src/main.rs) ----
+// Adversarial run of PR 208's block state (head 469dd96d) at order 1: the code the R22 card recommends.
+use om_torus::block::{BlockKernel, Refuse};
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 { // splitmix64
+        self.0 = self.0.wrapping_add(0x9E3779B97F4A7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+        z ^ (z >> 31)
+    }
+    fn unit(&mut self) -> f64 { (self.next() >> 11) as f64 / (1u64 << 53) as f64 }
+    fn range(&mut self, a: f64, b: f64) -> f64 { a + (b - a) * self.unit() }
+    fn below(&mut self, n: u64) -> u64 { self.next() % n }
+}
+const TOL: f64 = 1.0 / (1u64 << 28) as f64;
+
+fn main() {
+    println!("T1. The fault cases of main (equal keys 0.7, total weight 1.5, eps 1e-3, read at reversal), Q32.31, b = 1, P = 1.");
+    for n in [2u32, 8, 24, 30] {
+        for count in [1_000u32, 10_000, 100_000, 1_000_000] {
+            let k = BlockKernel::new(n, 1, 1, 1e-3, 0.0).unwrap();
+            let mut st = match k.start_q() { Ok(s) => s, Err(e) => { println!("n={n:2} start_q refused {e:?}"); break; } };
+            let w = 1.5 / count as f64;
+            let mut refused = None;
+            for _ in 0..count { if let Err(e) = st.push(k, w, &[1.0], 0.7) { refused = Some(e); break; } }
+            let at = st.readout(k, &[1.0 + PI]);
+            let own = st.readout(k, &[1.0]);
+            println!("n={n:2} N={count:7} push {:?} | at reversal {:?} | at own phase {:?}", refused, at, own);
+        }
+    }
+    println!();
+    println!("T2. Random attack. Each trial: n in 1..=30, P = 1, b = 1, eps 1e-3; keys clustered within a jitter of one phase,");
+    println!("weights log-uniform from 2^-31 to 1, values in a random interval, zero-weight keys mixed in, a random leak;");
+    println!("queries at reversal of the cluster (exact and nudged) and at random. Fail = a returned value further than");
+    println!("2^-28 max(1,|v|) outside [min v, max v] of the keys of positive weight.");
+    let mut rng = Rng(20261224);
+    let (mut trials, mut reads, mut fails, mut worst) = (0u64, 0u64, 0u64, 0.0f64);
+    let mut refusals: BTreeMap<String, u64> = BTreeMap::new();
+    let leaks = [0.0, 1.0 / 4096.0, 1.0 / 65536.0, 0.5, 0.999, 1e-9];
+    for _ in 0..20_000 {
+        trials += 1;
+        let n = 1 + rng.below(30) as u32;
+        let leak = leaks[rng.below(leaks.len() as u64) as usize];
+        let k = match BlockKernel::new(n, 1, 1, 1e-3, leak) { Ok(k) => k, Err(e) => { *refusals.entry(format!("new {e:?}")).or_default() += 1; continue; } };
+        let mut st = match k.start_q() { Ok(s) => s, Err(e) => { *refusals.entry(format!("start_q {e:?}")).or_default() += 1; continue; } };
+        let centre = rng.range(-10.0, 10.0);
+        let jitter = [0.0, 1e-9, 1e-6, 1e-3, 0.3, PI][rng.below(6) as usize];
+        let (a, b) = (rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
+        let (lo_v, hi_v) = (a.min(b), a.max(b));
+        let keys = 1 + rng.below(400);
+        let (mut lo, mut hi, mut any) = (f64::INFINITY, f64::NEG_INFINITY, false);
+        for _ in 0..keys {
+            let w = if rng.below(4) == 0 { 0.0 } else { (2.0f64).powf(rng.range(-31.0, 0.0)) };
+            let v = rng.range(lo_v, hi_v);
+            let th = centre + rng.range(-jitter, jitter);
+            match st.push(k, w, &[th], v) {
+                Ok(()) => if w > 0.0 {
+                    // the stored value is the Q32.31 word of v; widen the hull by one unit for that.
+                    lo = lo.min(v); hi = hi.max(v); any = true;
+                },
+                Err(e) => { *refusals.entry(format!("push {e:?}")).or_default() += 1; }
+            }
+        }
+        for qi in 0..8 {
+            let q = match qi { 0 => centre + PI, 1 => centre - PI, 2 => centre + PI + 1e-9, 3 => centre + PI - 1e-7, 4 => centre + PI + rng.range(-jitter, jitter), _ => rng.range(-20.0, 20.0) };
+            match st.readout(k, &[q]) {
+                Ok(r) => {
+                    reads += 1;
+                    if !any { fails += 1; println!("FAIL value from an empty state"); continue; }
+                    let unit = 1.0 / (1u64 << 31) as f64;
+                    let out = (lo - unit - r).max(r - hi - unit).max(0.0);
+                    worst = worst.max(out);
+                    if out > TOL * hi.abs().max(lo.abs()).max(1.0) { fails += 1; if fails <= 10 { println!("FAIL n={n} leak={leak} keys={keys} jitter={jitter} q#{qi} read {r} hull [{lo},{hi}]"); } }
+                }
+                Err(e) => { *refusals.entry(format!("readout {e:?}")).or_default() += 1; }
+            }
+        }
+    }
+    println!("trials {trials}, values read {reads}, FAILS {fails}, worst distance outside the hull {worst:e} (2^-28 = {TOL:e})");
+    for (k, v) in &refusals { println!("  refusal {k}: {v}"); }
+    println!();
+    println!("T3. Order. Leak 0, n = 8, 300 keys pushed in 200 seeded orders: are the sums the same words?");
+    let k = BlockKernel::new(8, 1, 1, 1e-3, 0.0).unwrap();
+    let mut keys: Vec<(f64, f64, f64)> = (0..300).map(|_| ((2.0f64).powf(rng.range(-20.0, 0.0)), rng.range(-10.0, 10.0), rng.range(-1.0, 1.0))).collect();
+    let mut first: Option<(Vec<i128>, Vec<i128>, (i128, i128))> = None;
+    let mut differ = 0;
+    for _ in 0..200 {
+        for i in (1..keys.len()).rev() { let j = rng.below(i as u64 + 1) as usize; keys.swap(i, j); }
+        let mut st = k.start_q().unwrap();
+        for (w, th, v) in &keys { st.push(k, *w, &[*th], *v).unwrap(); }
+        let now = (st.z().to_vec(), st.s().to_vec(), st.floor_sums());
+        match &first { None => first = Some(now), Some(f) => if *f != now { differ += 1; } }
+    }
+    println!("orders whose state differs from the first: {differ} of 199");
+}

@@ -1,0 +1,15 @@
+== 2026-12-22T16:31:29Z BEFORE
+vm.swapusage: total = 2048.00M  used = 890.31M  free = 1157.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded
+== cwd ~/Atoma Engineering Lab Unified Repo/wt-117 head 6cd7de0021fbb78e5c8e47396272f70f668c042ce713b6b00d9531f6334675dd
+== cmd: python3 -I scripts/bench/gdn_replay_read.py ~/wdo-mtest/ts1e-17a321a/gdn-replay-dry/17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2/8bit.txt ~/wdo-mtest/ts1e-17a321a/gdn-replay-dry/17a321aec1c851ee56ea422bc51c624fca897bb6a0dc0529c0194037ad9f6dd2/4bit.txt
+8bit: dry record whole: 33 cells x 2 modes, every commit equal (H-GR-0 on the dry round)
+4bit: dry record whole: 33 cells x 2 modes, every commit equal (H-GR-0 on the dry round)
+== exit 0
+== 2026-12-22T16:31:29Z AFTER
+vm.swapusage: total = 2048.00M  used = 890.31M  free = 1157.69M  (encrypted)
+Note: No thermal warning level has been recorded
+Note: No performance warning level has been recorded
+Note: No CPU power status has been recorded

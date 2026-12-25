@@ -1,0 +1,37 @@
+build rc=0
+8bit-1-OFF 4000 warmup: client rc=0
+8bit-1-OFF 4000 1: client rc=0
+8bit-1-OFF 4000 4: client rc=0
+8bit-1-OFF server exit=0
+8bit-2-ON 4000 warmup: client rc=0
+8bit-2-ON 4000 1: client rc=0
+8bit-2-ON 4000 4: client rc=0
+8bit-2-ON server exit=0
+8bit-2-ON verify-run rc=0
+8bit-3-ON 4000 warmup: client rc=0
+8bit-3-ON 4000 1: client rc=0
+8bit-3-ON 4000 4: client rc=0
+8bit-3-ON server exit=0
+8bit-4-OFF 4000 warmup: client rc=0
+8bit-4-OFF 4000 1: client rc=0
+8bit-4-OFF 4000 4: client rc=0
+8bit-4-OFF server exit=0
+4bit-1-OFF 4000 warmup: client rc=0
+4bit-1-OFF 4000 1: client rc=0
+4bit-1-OFF 4000 4: client rc=0
+4bit-1-OFF server exit=0
+4bit-2-ON 4000 warmup: client rc=0
+4bit-2-ON 4000 1: client rc=0
+4bit-2-ON 4000 4: client rc=0
+4bit-2-ON server exit=0
+4bit-2-ON verify-run rc=0
+4bit-3-ON 4000 warmup: client rc=0
+4bit-3-ON 4000 1: client rc=0
+4bit-3-ON 4000 4: client rc=0
+4bit-3-ON server exit=0
+4bit-4-OFF 4000 warmup: client rc=0
+4bit-4-OFF 4000 1: client rc=0
+4bit-4-OFF 4000 4: client rc=0
+4bit-4-OFF server exit=0
+partb done Tue Dec 22 19:25:33 UTC 2026
+vm.swapusage: total = 2048.00M  used = 1240.06M  free = 807.94M  (encrypted)

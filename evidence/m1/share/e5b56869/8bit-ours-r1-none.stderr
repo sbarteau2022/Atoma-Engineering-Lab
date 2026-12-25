@@ -1,0 +1,18 @@
+om-server: tokenizer and chat template loaded from /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit
+om-server: reading /Users/alexbutkovich/models/Qwen3.5-0.8B-8bit and hashing its weight files (om-weights-digest-v1)
+om-server: machine os=macos arch=arm64 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=reference+mlx cpu="Apple M1"
+om-server: accelerator kind=metal unified_memory=yes working_set_bytes=5726633984 max_buffer_bytes=4294967296 name="Apple M1"
+om-server: edge_threads=6 [AI-T1 designed]
+om-server: listening on 127.0.0.1:4881 (HTTP/1.1 and h2c); engine: MLX executor, Qwen3.5-0.8B 8-bit (weights_digest=7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93, proven by R-030); driven through om-drive (regulator=shadow, pages=512, page_tokens=64, max_running=4, token_budget=256, max_waiting=128, ingress=64, pipeline_depth=1); run record -> /var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.c17ULqr6hy/run-8bit-ours-r1-none at shutdown
+om-server: attached with page_tokens=64 (source: PR-MLX-3 row R-030: page_tokens in its run files (evidence/m1/mlx3/run/))
+om-server: attached with kv_dtype=bf16 (source: executor requirement: rt_mlx_model_executor.cpp S4 and S14 refuse any other; drive.open checks the engine's report)
+om-server: attached with state_dtype=f32 (source: executor requirement: rt_mlx_model_executor.cpp S4 and S14 refuse any other; drive.open checks the engine's report)
+om-server: attached with ignored_prefixes=vision_tower. (source: checkpoint config.json: vision_config declared; tensor names outside the text prefix "language_model." in the weight headers)
+om-server: attached with max_running=4 (source: operator: --max-running)
+RT_SHARE part=none arrays computed again in the first decode step: 0
+om-server: run record written to /var/folders/nh/w9g0wqr92v5gnd2mbq4xj7rr0000gn/T/tmp.c17ULqr6hy/run-8bit-ours-r1-none (MLX executor, Qwen3.5-0.8B 8-bit (weights_digest=7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93, proven by R-030))
+om-server: manifest digest 2e22aaef08eb413e18f51b5e162089b179e4976a7661d70baefcd6c49c9c6044
+om-server: run: steps=818 steps_failed=0 tokens_out=1536 submitted=6 refused=0 ended=6
+om-server: steps enqueued ahead: overlap=on enqueued=1525 used=1516 dropped=9
+om-server: recurrent states: kept_as_arrays=1629 written_to_the_pool_later=8 digested_in_place=1629
+om-server: several sequences in one pass: passes=256 rows=1019

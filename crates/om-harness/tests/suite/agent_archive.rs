@@ -523,3 +523,126 @@ fn paired_the_same_replies_stop_without_a_policy_and_finish_with_one() {
         archives(&run_b).len()
     );
 }
+
+// ------------------------------------------------------------- PIN-1 (C65)
+
+/// The archive plan with a memory whose commit tool takes `pin`.
+fn pinning_parts() -> LoopPlanParts {
+    let mut p = super::agent_policy::with_memory(archive_parts(600, 2));
+    let commit = p
+        .tools
+        .iter_mut()
+        .find(|t| matches!(t.target, ToolTarget::MemoryCommit))
+        .unwrap();
+    commit.offer.params.insert(
+        0,
+        ParamDecl {
+            name: b"pin".to_vec(),
+            ty: ParamType::Bool,
+            description: b"keep it in view".to_vec(),
+            required: false,
+            default: None,
+            format: None,
+        },
+    );
+    p
+}
+
+fn pinned_commit(id: &str, summary: &str, pin: bool) -> om_harness::ir::harness_loop::NativeCall {
+    use om_harness::ir::harness_loop::ArgValue;
+    native(
+        id,
+        "memory_commit",
+        &[
+            ("pin", ArgValue::Bool(pin)),
+            ("summary", ArgValue::Str(summary.as_bytes().to_vec())),
+        ],
+    )
+}
+
+fn core_of(messages: &[Message]) -> Vec<(usize, String)> {
+    messages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| match m {
+            Message::Notice {
+                role: NoticeRole::Core,
+                text,
+            } => Some((i, String::from_utf8(text.clone()).unwrap())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The model pins an entry; nothing changes until the archive step, which
+/// puts the core view before the first pointer, in the pinned head; an
+/// unpinned commit stays out of it; and the run replays from its log.
+#[test]
+fn a_pinned_entry_joins_the_core_view_at_the_archive_step_and_replays() {
+    use om_harness::{run_loop_ports, EnginePort, LoopPorts, MemoryPort};
+    let mut rig = Rig::new("pin-core-view");
+    let plan = plan(pinning_parts());
+    let mut m = model(vec![
+        calling_with(
+            vec![pinned_commit("m1", "the answer key is 42", true)],
+            usage(100, 5),
+        ),
+        calling_with(
+            vec![pinned_commit("m2", "a passing remark", false)],
+            usage(150, 5),
+        ),
+        calling_with(vec![echo("e3", "gamma")], usage(200, 5)),
+        calling_with(vec![echo("e4", "delta")], usage(500, 5)),
+        calling_with(vec![echo("e5", "epsilon")], usage(300, 5)),
+        calling_with(vec![finish("f", "done")], usage(320, 5)),
+    ]);
+    let mut notebook = super::agent_policy::Notebook::new();
+    let run = {
+        let mut tools = EnginePort::new(&rig.engine);
+        let ports = LoopPorts {
+            library: None,
+            code: None,
+            verifier: None,
+            memory: Some(&mut notebook as &mut dyn MemoryPort),
+            workspace: None,
+            turns: None,
+            bus: None,
+            regulator: None,
+        };
+        run_loop_ports(
+            &plan,
+            &mut m,
+            &mut tools,
+            &mut Clock::ticking(10),
+            &mut rig.store,
+            ports,
+        )
+        .unwrap_or_else(|e| panic!("the run aborted: {e}"))
+    };
+    assert_eq!(run.outcome, LoopOutcome::Finished);
+    assert_eq!(archives(&run).len(), 1, "{:?}", archives(&run));
+    // Before the archive step no request holds a core view.
+    for r in &m.requests[..4] {
+        assert!(core_of(&r.messages).is_empty());
+    }
+    // After it: one core view, at index 2, before the pointer, naming the
+    // pinned entry only.
+    let after = &m.requests[4].messages;
+    let core = core_of(after);
+    assert_eq!(core.len(), 1, "{core:?}");
+    assert_eq!(core[0].0, 2);
+    assert!(core[0].1.starts_with("[core memory]"), "{}", core[0].1);
+    assert!(core[0].1.contains("the answer key is 42"));
+    assert!(!core[0].1.contains("a passing remark"));
+    assert!(matches!(
+        after[3],
+        Message::Notice {
+            role: NoticeRole::Archived(1),
+            ..
+        }
+    ));
+    // It stays in the pinned head on the next turn.
+    assert_eq!(core_of(&m.requests[5].messages), core);
+    drop(notebook);
+    replays(&mut rig, &plan, &run);
+}

@@ -1,0 +1,11 @@
+X-8bit: client=1 server=0; TypeError: 'NoneType' object is not iterable; om-server: step program: mode=compiled programs=4 steps=2348 traces=4 stacked=0
+X-8bit verify-run --step-program compiled --math exact: rc=0 om-server: run verified (dir=~/dev/targets/ts1e-6cd/runs/X-8bit, manifest=b8791b7f27fa89ef840783c9b74942a6316ea3e147a1dc5e17e3fc432ccd8844)
+P-8bit: client=1 server=0; replies compared: 313; differing: 101 [('solo', 6), ('solo', 9), ('solo', 13), ('solo', 15), ('solo', 24), ('solo', 25), ('solo', 26), ('solo', 30), ('solo', 33), ('solo', 36), ('solo', 40), ('solo', 41), ('solo', 46), ('solo', 49), ('solo', 51), ('solo', 55), ('solo', 59), ('solo', 60), ('solo', 61), ('solo', 70)]; om-server: step program: mode=compiled programs=7 steps=2748 traces=7 stacked=0
+P-8bit verify-run --step-program compiled --math pinned: rc=0 om-server: run verified (dir=~/dev/targets/ts1e-6cd/runs/P-8bit, manifest=122886c2828d93873847750aa00a7adc0c6afc19efb6a0c0f1ba86b576a71579)
+b 8bit exact vs pinned: Traceback (most recent call last):   File "~/dev/inf1-evidence/bin/diverge.py", line 4, in <module>     b,d=rd(sys.argv[1]),rd(sys.argv[2]); out={} 
+X-4bit: client=1 server=0; TypeError: 'NoneType' object is not iterable; om-server: step program: mode=compiled programs=4 steps=2344 traces=4 stacked=0
+X-4bit verify-run --step-program compiled --math exact: rc=0 om-server: run verified (dir=~/dev/targets/ts1e-6cd/runs/X-4bit, manifest=cab7e31929088fc286e3d116dbf720c3fb85a6e6ce4ec355bf1e9d77abc10989)
+P-4bit: client=1 server=0; replies compared: 313; differing: 75 [('solo', 2), ('solo', 4), ('solo', 5), ('solo', 7), ('solo', 10), ('solo', 13), ('solo', 14), ('solo', 18), ('solo', 20), ('solo', 23), ('solo', 24), ('solo', 25), ('solo', 33), ('solo', 34), ('solo', 35), ('solo', 38), ('solo', 41), ('solo', 45), ('solo', 56), ('solo', 60)]; om-server: step program: mode=compiled programs=7 steps=2748 traces=7 stacked=0
+P-4bit verify-run --step-program compiled --math pinned: rc=0 om-server: run verified (dir=~/dev/targets/ts1e-6cd/runs/P-4bit, manifest=feb911f8db6b9c8de925aab967c69bddd10171a784dcf0b0d7432de0336787e2)
+b 4bit exact vs pinned: Traceback (most recent call last):   File "~/dev/inf1-evidence/bin/diverge.py", line 4, in <module>     b,d=rd(sys.argv[1]),rd(sys.argv[2]); out={} 
+b done

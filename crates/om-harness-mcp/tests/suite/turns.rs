@@ -9,7 +9,7 @@
 use crate::common::*;
 use om_harness::agent::{TurnAnswer, TurnPort};
 use om_harness::{ToolTransport, TransportReply};
-use om_harness_mcp::{split, McpConfig, McpStdio, TURNS_END};
+use om_harness_mcp::{split, McpClient, McpConfig, TURNS_END};
 use om_ir::OmError;
 
 /// A rig whose server serves `lines` from `next_turn`, with `extra`
@@ -29,7 +29,7 @@ fn port_for(
     config: McpConfig,
     wall_millis: u64,
 ) -> (om_harness_mcp::McpShared, om_harness_mcp::McpTurnPort) {
-    let server = McpStdio::start(config).unwrap();
+    let server = McpClient::start(config).unwrap();
     let (shared, port) = split(server, Some("next_turn"), limits(wall_millis, 1 << 20)).unwrap();
     (shared, port.expect("a turn tool was named"))
 }
@@ -80,7 +80,7 @@ fn the_turn_tool_serves_turns_and_the_end_and_is_hidden_from_the_tools() {
 #[test]
 fn the_turn_tool_cannot_be_called_through_the_shared_transport() {
     let (_rig, config) = scripted("turns-hidden", &["end"], &[]);
-    let server = McpStdio::start(config).unwrap();
+    let server = McpClient::start(config).unwrap();
     let id = server.tool_id_of("next_turn").expect("the server lists it");
     let (mut shared, _port) = split(server, Some("next_turn"), easy()).unwrap();
     assert!(!shared.tools().contains(&id));
@@ -149,7 +149,7 @@ fn a_missing_turn_tool_and_zero_limits_are_refused() {
         "{e}"
     );
     let (_rig, config) = scripted("turns-zero", &["end"], &[]);
-    let server = McpStdio::start(config).unwrap();
+    let server = McpClient::start(config).unwrap();
     let e = words(
         split(server, Some("next_turn"), limits(0, 1))
             .err()
@@ -173,7 +173,7 @@ fn the_port_identity_binds_the_server_the_tool_and_the_limits() {
     // either limit changed is another port on the same server.
     let (_rig, config) = scripted("turns-limits", &["end"], &[]);
     let ported = |wall: u64, output: u64| {
-        let server = McpStdio::start(config.clone()).unwrap();
+        let server = McpClient::start(config.clone()).unwrap();
         let (shared, port) = split(server, Some("next_turn"), limits(wall, output)).unwrap();
         (port.unwrap().identity(), shared.identity())
     };
@@ -191,7 +191,7 @@ fn the_port_identity_binds_the_server_the_tool_and_the_limits() {
     // The shared transport has the server's own identity, and no turn tool
     // leaves the server as it was.
     let (_rig, config) = scripted("turns-none", &["end"], &[]);
-    let server = McpStdio::start(config).unwrap();
+    let server = McpClient::start(config).unwrap();
     let own = server.identity();
     let all = server.tools();
     let (shared, port) = split(server, None, easy()).unwrap();

@@ -1,0 +1,18 @@
+== 2026-12-22T17:20:50Z BEFORE
+vm.swapusage: total = 2048.00M  used = 840.25M  free = 1207.75M  (encrypted)
+== cwd ~/dev/atoma-ts1e-816 head 816d54abe31a80cd279d255b6e9f54c8074c8f272b7b05b4a2243b722b23d1d5
+== OM_MLX_ROOT=~/baselines/mlx-lm/lib/python3.12/site-packages/mlx  OUT_DIR=~/dev/targets/ts1e-816/rt-tests
+== cmd: native/rt/tests/run_tests.sh test_mlx_step_program
+=== test_mlx_step_program
+  step program: programs=20 steps=80 traces=20 stacked=4
+  pinned: program vs lazy 0 state floats differ; pinned nodes lazy=420 compiled=120 fused=120; vs library math: 24 of 84 tokens differ, 4 of 4 states differ
+rt_step_driver: seq 1 status 7 token_count 0: ticket 1 plan 1 seq[0] seq_id=1: mlx executor: MLX raised while running a sequence (seq_id=1, sequences_in_pass=1, mlx=[metal::Device] Unable to build metal library from source
+mlx/backend/metal/kernels/utils.h:586:11: error: C-style cast from 'const c...
+PASS the_program_replays_itself_and_keeps_the_lazy_tokens
+PASS pinned_math_makes_the_program_and_the_lazy_step_bit_equal
+
+=== summary: 0 passed, 1 failed
+  FAIL test_mlx_step_program (run)
+== exit 1
+== 2026-12-22T17:21:13Z AFTER
+vm.swapusage: total = 2048.00M  used = 840.25M  free = 1207.75M  (encrypted)
