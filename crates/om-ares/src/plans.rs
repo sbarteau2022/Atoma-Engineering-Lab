@@ -34,6 +34,8 @@ pub struct Plan {
     pub bytes: Vec<u8>,
     /// How long a run of it may take before it is stopped from outside.
     pub wall: Duration,
+    /// It has a coordinator, whose chain a run of it is followed by.
+    pub coordinated: bool,
     /// A person can act on a run of it while it goes on.
     pub seat: bool,
 }
@@ -93,12 +95,12 @@ pub fn keep_out(c: &mut Command, paths: &[PathBuf]) {
 }
 
 /// Asks the program what it says of the plan in `file`: the digest of what it
-/// read, the wall, and whether a run of it has a seat.
+/// read, the wall, and what it says of its coordinator.
 fn asked(
     program: &Path,
     file: &Path,
     keep: &[PathBuf],
-) -> Result<(String, Duration, bool), String> {
+) -> Result<(String, Duration, Option<bool>), String> {
     let mut c = command(program);
     c.args(["template", "check"]).arg(file);
     keep_out(&mut c, keep);
@@ -119,9 +121,9 @@ fn asked(
     }
     let said = String::from_utf8_lossy(&out.stdout);
     let (digest, wall, seat) = match said.trim_end().split(' ').collect::<Vec<_>>()[..] {
-        ["template", digest, "wall-seconds", wall] => (digest, wall, false),
-        ["coordinated", digest, "wall-seconds", wall, "seat", "on"] => (digest, wall, true),
-        ["coordinated", digest, "wall-seconds", wall, "seat", "off"] => (digest, wall, false),
+        ["template", digest, "wall-seconds", wall] => (digest, wall, None),
+        ["coordinated", digest, "wall-seconds", wall, "seat", "on"] => (digest, wall, Some(true)),
+        ["coordinated", digest, "wall-seconds", wall, "seat", "off"] => (digest, wall, Some(false)),
         _ => return Err(refused("it does not answer as om-loop template check does")),
     };
     match wall.parse() {
@@ -161,7 +163,7 @@ impl Library {
             };
             let bytes = om_private::read_own(&file, MAX_PLAN_BYTES)?;
             let digest = Digest(crate::sha256(&[&bytes]));
-            let (read, wall, seat) = asked(&program, &file, &keep_out)?;
+            let (read, wall, coordinated) = asked(&program, &file, &keep_out)?;
             if read != digest.to_string() {
                 return Err(at("a plan changed while it was read", file.display()));
             }
@@ -176,7 +178,8 @@ impl Library {
                 digest,
                 bytes,
                 wall,
-                seat,
+                coordinated: coordinated.is_some(),
+                seat: coordinated == Some(true),
             });
             if plans.len() > MAX_PLANS {
                 return Err(at("too many plans", format!("at most {MAX_PLANS}")));
@@ -234,5 +237,46 @@ impl Library {
             ));
         }
         Ok((&self.program, now))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plan without a seat has its coordinator all the same.
+    #[test]
+    fn what_the_program_says_of_a_plan_s_coordinator_is_kept() {
+        let d = std::env::temp_dir().join(format!("om-ares-plans-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        om_private::keep(&d).unwrap();
+        om_private::keep(&d.join("plans")).unwrap();
+        let program = d.join("program");
+        // It answers with the plan's own words, the digest put in.
+        let sh = "#!/bin/sh\nread -r a b < \"$3\"\nset -- $(sha256sum \"$3\")\necho \"$a $1 $b\"\n";
+        std::fs::write(&program, sh).unwrap();
+        let may = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700);
+        std::fs::set_permissions(&program, may).unwrap();
+        for (name, says) in [
+            ("off", "coordinated wall-seconds 5 seat off"),
+            ("on", "coordinated wall-seconds 5 seat on"),
+            ("plain", "template wall-seconds 5"),
+        ] {
+            let file = d.join("plans").join(format!("{name}.txt"));
+            let mut o = std::fs::OpenOptions::new();
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            let mut f = o.write(true).create_new(true).open(file).unwrap();
+            std::io::Write::write_all(&mut f, format!("{says}\n").as_bytes()).unwrap();
+        }
+        let library = Library::open(&d.join("plans"), &program, &[]).unwrap();
+        let of = |p: &Plan| (p.name.clone(), p.coordinated, p.seat);
+        let want = [
+            ("off", true, false),
+            ("on", true, true),
+            ("plain", false, false),
+        ];
+        let got: Vec<_> = library.plans.iter().map(of).collect();
+        assert_eq!(got, want.map(|(n, c, s)| (n.to_string(), c, s)));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

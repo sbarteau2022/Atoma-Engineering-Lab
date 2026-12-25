@@ -60,16 +60,22 @@ pub(crate) fn folder(root: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The run `act` added, read and verified now.
-pub fn load(root: &Path, act: &Added) -> Result<Loaded, String> {
-    let dir = folder(root, &act.folder)?;
-    let record = read(&dir)?;
+/// `record` is the one `act` named when it was written down.
+pub(crate) fn is_the_one(record: &Record, act: &Added) -> Result<(), String> {
     if record.head != act.head || record.plan != act.plan {
         return Err(at(
             "the folder holds another run than the one that was added",
             format!("head={}, added={}", record.head, act.head),
         ));
     }
+    Ok(())
+}
+
+/// The run `act` added, read and verified now.
+pub fn load(root: &Path, act: &Added) -> Result<Loaded, String> {
+    let dir = folder(root, &act.folder)?;
+    let record = read(&dir)?;
+    is_the_one(&record, act)?;
     let checked = check_against(&dir, &record)?;
     if checked.missing > 0 || checked.log.end.is_none() {
         return Err(at(

@@ -551,6 +551,37 @@ record!(AgentStatus {
     entries
 });
 
+/// A proposal its coordinator has not answered: what a person's `answer`
+/// names. The texts are the agent's own words, for a person to read; they
+/// prove nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OpenProposal {
+    pub agent: String,
+    pub proposal: Digest,
+    pub why: String,
+    pub approach: String,
+    /// What it asks the coordinator, when it asks something.
+    pub ask: Option<String>,
+}
+record!(OpenProposal {
+    agent,
+    proposal,
+    why,
+    approach,
+    ask
+});
+
+/// A nudge an agent was sent: what a person's `order` names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SentNudge {
+    pub agent: String,
+    pub nudge: Digest,
+    pub text: String,
+}
+record!(SentNudge { agent, nudge, text });
+
 /// One run's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -562,12 +593,18 @@ pub struct RunStatus {
     pub events_head: u64,
     /// Whether the run's coordinator reads a seat queue.
     pub seat: bool,
+    /// Both only while a person can act on the run, oldest first; of the
+    /// nudges the newest [`MAX_NUDGES`](crate::seat::MAX_NUDGES).
+    pub proposals: Vec<OpenProposal>,
+    pub nudges: Vec<SentNudge>,
 }
 record!(RunStatus {
     summary,
     agents,
     events_head,
-    seat
+    seat,
+    proposals,
+    nudges
 });
 
 /// A page of runs in start order; `next` is the id to ask after, or `null`

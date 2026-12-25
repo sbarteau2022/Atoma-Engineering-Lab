@@ -52,10 +52,11 @@ use tokio::sync::Semaphore;
 
 use crate::acts::{Acts, Added, How, NewStart, Replayed, Started, MAX_SEAT_ACTS};
 use crate::events::after;
+use crate::live::{Feed, Follower, Following};
 use crate::plans::{Library, Plan};
-use crate::record::Record;
+use crate::record::{check_against, Record};
 use crate::replay::{replay, verdict};
-use crate::root::{load, Loaded, EDGE_LOG, RUNS};
+use crate::root::{folder, load, Loaded, EDGE_LOG, RUNS};
 use crate::routes::{limits, rows, MAX_RUNS_PAGE};
 use crate::seat::{self, Taken};
 use crate::start::{attend, left, refill, whole};
@@ -87,7 +88,7 @@ pub const BODY_TIME: Duration = Duration::from_secs(10);
 /// How long open answers may take to finish once the edge is told to stop.
 pub const DRAIN: Duration = Duration::from_secs(5);
 const HOLE_FACTS: &str = "H-FACTS-01";
-/// A run that has not closed is not followed.
+/// A run that writes its record when it closes cannot be followed.
 const HOLE_LIVE: &str = "H-EDGE-LIVE-01";
 /// The largest facts sheet.
 const MAX_FACTS_BYTES: usize = 1024 * 1024;
@@ -220,6 +221,11 @@ pub enum Answer {
         /// Given back when the stream ends or its connection does.
         _place: Place,
     },
+    /// The events of a run under way, each once it stands in its log.
+    Live {
+        rest: Following,
+        _place: Place,
+    },
 }
 
 /// `id:` is the event's seq and `data:` its bytes in the events log, which
@@ -237,15 +243,19 @@ impl Body for Answer {
 
     fn poll_frame(
         self: Pin<&mut Self>,
-        _: &mut Context<'_>,
+        cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
         let this = self.get_mut();
         let next = match this {
             Answer::Empty => None,
             Answer::Whole(b) => Some(std::mem::take(b)),
             Answer::Events { rest, .. } => rest.next().as_ref().map(sse),
+            Answer::Live { rest, .. } => match rest.poll_next(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(e) => e.as_ref().map(sse),
+            },
         };
-        if !matches!(this, Answer::Events { .. }) || next.is_none() {
+        if !matches!(this, Answer::Events { .. } | Answer::Live { .. }) || next.is_none() {
             *this = Answer::Empty;
         }
         Poll::Ready(next.map(|b| Ok(Frame::data(b))))
@@ -259,7 +269,7 @@ impl Body for Answer {
         match self {
             Answer::Empty => SizeHint::with_exact(0),
             Answer::Whole(b) => SizeHint::with_exact(b.len() as u64),
-            Answer::Events { .. } => SizeHint::default(),
+            Answer::Events { .. } | Answer::Live { .. } => SizeHint::default(),
         }
     }
 }
@@ -354,10 +364,17 @@ struct Run {
 enum Stand {
     /// Its record is whole.
     Whole(Added),
-    /// Started here, and nothing says it ended. The folder it writes.
-    Open(String),
+    /// Started here, and nothing says it ended.
+    Open(UnderWay),
     /// Ended without a whole record.
     Not(How),
+}
+
+#[derive(Clone, Debug)]
+struct UnderWay {
+    /// The folder it writes.
+    folder: String,
+    feed: Arc<Feed>,
 }
 
 impl From<Added> for Run {
@@ -384,7 +401,10 @@ impl From<&Started> for Run {
             stand: match (s.added(), s.ended) {
                 (Some(a), _) => Stand::Whole(a),
                 (None, Some(how)) => Stand::Not(how),
-                (None, None) => Stand::Open(s.folder()),
+                (None, None) => Stand::Open(UnderWay {
+                    folder: s.folder(),
+                    feed: Arc::default(),
+                }),
             },
         }
     }
@@ -398,9 +418,8 @@ impl Run {
             Stand::Open(_) => Err(Failed::new(
                 StatusCode::CONFLICT,
                 "not_closed",
-                "the run is under way; it is shown once it has closed",
-            )
-            .hole(HOLE_LIVE)),
+                "the run is under way, and this is of a run that has closed",
+            )),
             Stand::Not(_) => Err(Failed::new(
                 StatusCode::CONFLICT,
                 "not_closed",
@@ -554,7 +573,16 @@ impl Edge {
             // A run that closed here and whose events log could not be filled
             // then is filled now.
             let read = load(&root, act).or_else(|why| match run.library {
-                Some(_) => refill(&root, &act.folder).and_then(|()| load(&root, act)),
+                Some(_) => refill(&root, act).and_then(|f| {
+                    said.push(format!(
+                        "run {}: its events log was not finished ({why}); it held {} of the \
+                         run's events and {} were added",
+                        Digest(act.run.0),
+                        f.held,
+                        f.added
+                    ));
+                    load(&root, act)
+                }),
                 None => Err(why),
             });
             match read {
@@ -625,13 +653,46 @@ impl Edge {
         }
     }
 
+    /// Starts no more runs, asks those under way to close, and ends the
+    /// streams that follow one: a client asks again from its last event once
+    /// an edge serves again.
+    pub fn stopping(&self) {
+        self.live().stopping = true;
+        for run in self.all().iter() {
+            if let Stand::Open(o) = &run.stand {
+                o.feed.end();
+            }
+        }
+    }
+
     /// What the thread of a started run does. `n` is the run's place.
-    fn see_through(&self, n: usize, plan: &Plan, program: &Path, run: &Started, task: &str) {
-        let stop = || self.live().stopping;
+    fn see_through(
+        &self,
+        (n, feed): (usize, &Feed),
+        plan: &Plan,
+        program: &Path,
+        run: &Started,
+        task: &str,
+    ) {
+        let mut follower = Follower::new(self.root.join(RUNS).join(run.folder()), feed);
+        let look = || {
+            follower.look();
+            self.live().stopping
+        };
         let keep = self.library.as_ref().map_or(&[][..], Library::keep_out);
-        let (how, why) = attend(&self.root, (program, keep), plan, run, task, stop);
+        let (how, why) = attend(&self.root, (program, keep), plan, run, task, look);
+        drop(follower);
+        let mut events = Vec::new();
         let (how, record) = match whole(&self.root, run) {
             Ok((record, unfilled)) => {
+                if let Some(why) = why {
+                    eprintln!("om-ares: run {} closed, and {why}", run.folder());
+                }
+                let shown =
+                    folder(&self.root, &run.folder()).and_then(|dir| check_against(&dir, &record));
+                if let Ok(c) = shown {
+                    events = c.log.events;
+                }
                 if let Some(why) = unfilled {
                     eprintln!(
                         "om-ares: run {} closed and its events log is not finished; the next \
@@ -654,13 +715,18 @@ impl Edge {
             Ok(done) => done,
             // It is shown as under way until the edge starts again, which
             // then writes its end.
-            Err(why) => return eprintln!("om-ares: run {}: {why}", run.folder()),
+            Err(why) => {
+                feed.end();
+                return eprintln!("om-ares: run {}: {why}", run.folder());
+            }
         };
         if let Some(record) = record {
             let mut entries = self.entries.write().unwrap_or_else(PoisonError::into_inner);
             note(&mut entries, n, &record);
         }
         self.runs.write().unwrap_or_else(PoisonError::into_inner)[n] = Run::from(&done);
+        // Last: whoever reads the end and asks finds the run closed.
+        feed.close(events);
     }
 
     /// Gives `act` its number, writes it down, and puts it in the seat's queue
@@ -692,7 +758,13 @@ impl Edge {
         let seq = acts
             .seat(who, run.id, act.seq, digest)
             .map_err(|why| unrecorded(self, why))?;
-        queue.write(&act).map_err(|e| undelivered(e.to_string()))?;
+        queue.write(&act).map_err(|e| {
+            undelivered(format!(
+                "the act may or may not be in the seat's queue, so look before it is sent \
+                 again; {}: {e}",
+                named_act(seq, &digest)
+            ))
+        })?;
         Ok((seq, digest))
     }
 
@@ -750,15 +822,25 @@ impl Edge {
 
     /// A person can act on `run` now, or once its coordinator is there.
     fn has_seat(&self, run: &Run) -> bool {
+        matches!(run.stand, Stand::Open(_)) && self.of_plan(run, |p| p.seat)
+    }
+
+    /// What the plan `run` was started of says; a plan that is not there says
+    /// no.
+    fn of_plan(&self, run: &Run, says: impl Fn(&Plan) -> bool) -> bool {
         let plan = run.library.as_ref().zip(self.library.as_ref());
-        matches!(run.stand, Stand::Open(_))
-            && plan.is_some_and(|(d, l)| l.plan(d).is_some_and(|p| p.seat))
+        plan.is_some_and(|(d, l)| l.plan(d).is_some_and(says))
     }
 
     async fn loaded(self: &Arc<Self>, act: Added) -> Result<Loaded, Failed> {
         self.reading(move |edge| load(&edge.root, &act).map_err(|why| edge.unverified(&why)))
             .await?
     }
+}
+
+/// By what an act whose fate is not known is found again.
+fn named_act(seq: u64, digest: &Digest) -> String {
+    format!("it is entry {seq} of the edge's log, and its events will name it {digest}")
 }
 
 fn closed_as(record: &Record) -> How {
@@ -891,8 +973,8 @@ fn page(named: Named<'_>, query: Option<&str>) -> Result<Page, Failed> {
 fn unclosed(root: &Path, stand: &Stand) -> RunState {
     let hole = |word: &str| RunState::Failed { hole: word.into() };
     match stand {
-        Stand::Open(folder) => {
-            let dir = root.join(RUNS).join(folder);
+        Stand::Open(o) => {
+            let dir = root.join(RUNS).join(&o.folder);
             match ["plan.bin", "coord/coord.log"]
                 .iter()
                 .any(|f| dir.join(f).exists())
@@ -1031,23 +1113,32 @@ async fn status(edge: &Arc<Edge>, id: Option<&str>) -> Result<Response<Answer>, 
         agents: l.record.agents,
         // A run that has closed reads no seat queue.
         seat: false,
+        proposals: Vec::new(),
+        nudges: Vec::new(),
     }))
 }
 
 /// The status of a run with no whole record: where it is, and of one with a
 /// coordinator the agents its chain names, verified as far as it is written.
 fn under_way(edge: &Edge, run: &Run) -> Result<RunStatus, Failed> {
-    let log = match &run.stand {
-        Stand::Open(folder) => {
-            seat::journal(&edge.root, folder).map_err(|why| edge.unverified(&why))?
+    let no = |why: String| edge.unverified(&why);
+    let seat = edge.has_seat(run);
+    let (mut log, mut events_head) = (None, 0);
+    let (mut proposals, mut nudges) = Default::default();
+    if let Stand::Open(o) = &run.stand {
+        log = seat::journal(&edge.root, &o.folder).map_err(no)?;
+        events_head = o.feed.head();
+        if let (true, Some(log)) = (seat, &log) {
+            (proposals, nudges) = seat::asks(&edge.root, &o.folder, log).map_err(no)?;
         }
-        _ => None,
-    };
+    }
     Ok(RunStatus {
         summary: run.summary(unclosed(&edge.root, &run.stand)),
-        events_head: 0,
+        events_head,
         agents: log.as_ref().map(seat::agents).unwrap_or_default(),
-        seat: edge.has_seat(run),
+        seat,
+        proposals,
+        nudges,
     })
 }
 
@@ -1068,7 +1159,22 @@ async fn events<B>(
     id: Option<&str>,
     req: &Admitted<Class, Request<B>>,
 ) -> Result<Response<Answer>, Failed> {
-    let act = edge.run_of(id)?.whole()?;
+    let run = edge.run_of(id)?;
+    let live = match &run.stand {
+        Stand::Open(_) if !edge.of_plan(&run, |p| p.coordinated) => {
+            return Err(Failed::new(
+                StatusCode::CONFLICT,
+                "not_closed",
+                "a run without a coordinator writes its record when it closes, and is shown \
+                 then; one of a coordinated plan, of one slice too, can be followed",
+            )
+            .hole(HOLE_LIVE))
+        }
+        // Followed from its start: a stream that is open waits for the first.
+        Stand::Open(o) => Some(o.feed.clone()),
+        _ => None,
+    };
+    let act = live.is_none().then(|| run.whole()).transpose()?;
     let place = edge.streams.take(caller(req)?.credential().digest().0)?;
     let not_an_event = || {
         Failed::new(
@@ -1082,12 +1188,21 @@ async fn events<B>(
         Field::One(v) => Some(std::str::from_utf8(v).map_err(|_| not_an_event())?),
         Field::Many => return Err(not_an_event()),
     };
-    let mut all = edge.loaded(act).await?.events;
-    let left = after(&all, last).map_err(|_| not_an_event())?.len();
-    let rest = all.split_off(all.len() - left).into_iter();
-    let mut resp = Response::new(Answer::Events {
-        rest,
-        _place: place,
+    let mut all = match (&live, act) {
+        (Some(feed), _) => feed.events(),
+        (None, Some(act)) => edge.loaded(act).await?.events,
+        (None, None) => Vec::new(),
+    };
+    let next = all.len() - after(&all, last).map_err(|_| not_an_event())?.len();
+    let mut resp = Response::new(match live {
+        Some(feed) => Answer::Live {
+            rest: feed.follow(next),
+            _place: place,
+        },
+        None => Answer::Events {
+            rest: all.split_off(next).into_iter(),
+            _place: place,
+        },
     });
     let h = resp.headers_mut();
     for (name, value) in [
@@ -1328,19 +1443,29 @@ fn begin(
     };
     // The log is held until the run has its place, so that both have one
     // order.
-    let (act, run, n) = {
+    let (act, run, n, feed) = {
         let mut acts = edge.acts();
         let act = acts.start(new).map_err(|why| unrecorded(&edge, why))?;
         let run = Run::from(&act);
+        let Stand::Open(o) = &run.stand else {
+            unreachable!("a run that was just written down has no end")
+        };
+        let feed = o.feed.clone();
         let mut runs = edge.runs.write().unwrap_or_else(PoisonError::into_inner);
         runs.push(run.clone());
-        (act, run, runs.len() - 1)
+        (act, run, runs.len() - 1, feed)
     };
+    // Told to stop meanwhile, `stopping` may have looked before it was there.
+    if edge.live().stopping {
+        feed.end();
+    }
     let thread = std::thread::Builder::new().name("om-ares run".into());
     let folder = act.folder();
     let spawned = thread.spawn(move || {
         let _held = (place, &counted);
-        counted.0.see_through(n, &plan, &program, &act, &task);
+        counted
+            .0
+            .see_through((n, &feed), &plan, &program, &act, &task);
     });
     if let Err(e) = spawned {
         // It stands as under way until the next start settles it.
@@ -1377,7 +1502,7 @@ async fn seated<B: Body>(
     let act = seat::act(&ask, principal, 1).map_err(bad)?;
     let conflict = |code, detail: &str| Failed::new(StatusCode::CONFLICT, code, detail);
     let over = "the run is not under way, so nothing of it can be asked for";
-    let Stand::Open(folder) = run.stand.clone() else {
+    let Stand::Open(UnderWay { folder, .. }) = run.stand.clone() else {
         return Err(conflict("not_under_way", over));
     };
     if !edge.has_seat(&run) {
@@ -1401,7 +1526,27 @@ async fn seated<B: Body>(
             ));
         }
         let (edge_seq, digest) = edge.put(&run, &folder, (Digest(principal), name), act)?;
-        match seat::taken(&edge.root, &folder, &digest, seat::TAKEN_WITHIN).map_err(unverified)? {
+        // It is written down and queued: whatever is not known from here on is
+        // not an act that was refused.
+        let unknown = |why: String| {
+            let name = named_act(edge_seq, &digest);
+            Failed::new(
+                StatusCode::GATEWAY_TIMEOUT,
+                "not_taken",
+                format!(
+                    "the act is in the seat's queue, and {why}; the coordinator may still take \
+                     it, so do not send it again: {name}"
+                ),
+            )
+        };
+        let taken =
+            seat::taken(&edge.root, &folder, &digest, seat::TAKEN_WITHIN).map_err(|why| {
+                unknown(format!(
+                    "the coordinator's chain does not read: {}",
+                    edge.told(&why)
+                ))
+            })?;
+        match taken {
             Taken::Sent { entry, message } => Ok(SeatReceipt {
                 edge_seq,
                 message,
@@ -1412,15 +1557,10 @@ async fn seated<B: Body>(
                 "not_under_way",
                 "the run's coordinator closed before it took the act; nothing was sent",
             )),
-            Taken::NotYet => Err(Failed::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "not_taken",
-                format!(
-                    "the act is in the seat's queue and the coordinator did not take it within \
-                     {:?}; it may still, so do not send it again",
-                    seat::TAKEN_WITHIN
-                ),
-            )),
+            Taken::NotYet => Err(unknown(format!(
+                "the coordinator did not take it within {:?}",
+                seat::TAKEN_WITHIN
+            ))),
         }
     });
     let mut resp = json(&done.await??);
@@ -1529,6 +1669,7 @@ pub async fn serve(
         },
     )
     .await;
+    edge.stopping();
     tokio::time::timeout(DRAIN, graceful.shutdown())
         .await
         .map_err(|_| format!("connections were still open {DRAIN:?} after the stop"))

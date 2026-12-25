@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use om_coord::{CoordLog, SeatKind, SeatWriter};
+use om_harness::ir::harness_loop::bus::{BusBody, BusMessage};
 use om_harness::ir::harness_loop::bus::{CoordKind, SeatRefusal, Verdict};
+use om_harness::{DeliverableStore, DirStore};
 use om_ir::digest::Digest32;
 
 use crate::root::RUNS;
-use crate::view::{AgentStatus, Digest, SeatAct, SeatVerdict};
+use crate::view::{AgentStatus, Digest, OpenProposal, SeatAct, SeatVerdict, SentNudge};
 
 /// How long an act may take to stand in the coordinator's chain before the
 /// answer is that it is not known.
@@ -120,6 +122,105 @@ fn agents_of(entries: &Entries<'_>) -> Vec<AgentStatus> {
     all
 }
 
+/// The most nudges a status shows. An order may name an older one too.
+pub const MAX_NUDGES: usize = 64;
+
+/// The tags of three bodies of a [`BusMessage`].
+const PROPOSAL: u8 = 0x01;
+const NUDGE: u8 = 0x11;
+const ANSWER: u8 = 0x13;
+
+/// The messages that say what a person's answer or order can name now, in the
+/// order of the chain, each with its agent: the proposals that came up, and
+/// the nudges and answers that went down. The rule is the coordinator's own
+/// (`om_coord::Coordinator`): a proposal is open from its `Took` to the
+/// answer that names it.
+fn named<'a>(entries: &Entries<'a>) -> Vec<(&'a [u8], Digest32)> {
+    let of = |(_, kind): &(Digest, &'a CoordKind)| match kind {
+        CoordKind::Took {
+            agent,
+            message,
+            body: PROPOSAL,
+            ..
+        }
+        | CoordKind::Sent {
+            agent,
+            message,
+            body: NUDGE | ANSWER,
+            ..
+        } => Some((&agent[..], *message)),
+        _ => None,
+    };
+    entries.iter().filter_map(of).collect()
+}
+
+/// What a person can answer and order in the run in `folder`, of whose
+/// coordinator `log` is the chain. The words are the agents' own.
+pub(crate) fn asks(
+    root: &Path,
+    folder: &str,
+    log: &CoordLog,
+) -> Result<(Vec<OpenProposal>, Vec<SentNudge>), String> {
+    let named = named(&entries(log));
+    if named.is_empty() {
+        return Ok(Default::default());
+    }
+    let store = store_of(&root.join(RUNS).join(folder))?;
+    let mut said = Vec::new();
+    for (agent, message) in named {
+        let bytes = store
+            .get(&message)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| {
+                format!("edge.seat: a message is not in the coordinator's store ({message})")
+            })?;
+        let body = BusMessage::decode(&bytes).map_err(|e| e.to_string())?.body;
+        said.push((words(agent), message, body));
+    }
+    Ok(open_of(said))
+}
+
+/// The coordinator's store. It stands since the coordinator opened, and
+/// opening would make one that is missing.
+fn store_of(run: &Path) -> Result<DirStore, String> {
+    let store = run.join("coord/store");
+    if !store.is_dir() {
+        return Err("edge.seat: the coordinator's store is not there".into());
+    }
+    DirStore::open(store).map_err(|e| e.to_string())
+}
+
+fn words(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// The proposals no answer names, and the newest nudges, of messages in the
+/// order of the chain, each with its agent.
+fn open_of(said: Vec<(String, Digest32, BusBody)>) -> (Vec<OpenProposal>, Vec<SentNudge>) {
+    let mut open: Vec<OpenProposal> = Vec::new();
+    let mut nudges = Vec::new();
+    for (agent, message, body) in said {
+        match body {
+            BusBody::Proposal(p) => open.push(OpenProposal {
+                agent,
+                proposal: Digest(message.0),
+                why: words(&p.why),
+                approach: words(&p.approach),
+                ask: p.ask.map(|a| words(&a.text)),
+            }),
+            BusBody::Answer { proposal, .. } => open.retain(|o| o.proposal.0 != proposal.0),
+            BusBody::Nudge { text, .. } => nudges.push(SentNudge {
+                agent,
+                nudge: Digest(message.0),
+                text: words(&text),
+            }),
+            _ => {}
+        }
+    }
+    let old = nudges.len().saturating_sub(MAX_NUDGES);
+    (open, nudges.split_off(old))
+}
+
 /// The end of the seat's queue of the run in `folder`.
 pub(crate) fn queue(root: &Path, folder: &str) -> Result<SeatWriter, String> {
     let spool: PathBuf = root.join(RUNS).join(folder).join("spool");
@@ -219,6 +320,60 @@ mod tests {
         all.extend_from_slice(more);
         let of = |(i, k)| (Digest([100 + i as u8; 32]), k);
         ask(&all.iter().enumerate().map(of).collect());
+    }
+
+    #[test]
+    fn an_answer_closes_its_own_proposal_and_the_newest_nudges_are_shown() {
+        use om_harness::ir::harness_loop::bus::{Proposal, Signal, Trigger};
+        let d = |n| Digest32([n; 32]);
+        let of = |n: u8, body| ("a".to_string(), d(n), body);
+        let ask = |n| {
+            let p = Proposal {
+                goal: d(0),
+                number: 1,
+                trigger: Trigger::StallLimit { stalled: 1 },
+                tried: vec![],
+                findings: vec![],
+                failed_calls: vec![],
+                known: vec![],
+                why: vec![b'w', n],
+                approach: b"by hand".to_vec(),
+                research: None,
+                hypothesis: None,
+                ask: None,
+            };
+            of(n, BusBody::Proposal(Box::new(p)))
+        };
+        let answer = BusBody::Answer {
+            proposal: d(1),
+            verdict: Verdict::Approve,
+        };
+        let mut said = vec![ask(1), ask(2), of(3, answer)];
+        for n in 100..101 + MAX_NUDGES as u8 {
+            let nudge = BusBody::Nudge {
+                signal: Signal::Seat,
+                evidence: vec![],
+                text: vec![b'n'],
+            };
+            said.push(of(n, nudge));
+        }
+        let (open, nudges) = open_of(said);
+        assert_eq!(
+            open.iter().map(|o| o.proposal.0[0]).collect::<Vec<_>>(),
+            [2]
+        );
+        assert_eq!(nudges.len(), MAX_NUDGES);
+        let ends = (nudges[0].nudge.0[0], nudges[MAX_NUDGES - 1].nudge.0[0]);
+        assert_eq!(ends, (101, 100 + MAX_NUDGES as u8));
+    }
+
+    #[test]
+    fn a_store_that_is_not_there_is_not_made_by_looking() {
+        let run = std::env::temp_dir().join(format!("om-ares-no-store-{}", std::process::id()));
+        std::fs::create_dir_all(&run).unwrap();
+        assert!(store_of(&run).err().unwrap().contains("is not there"));
+        assert!(!run.join("coord").exists());
+        std::fs::remove_dir(&run).unwrap();
     }
 
     fn seat(n: u8, seq: u32) -> CoordKind {

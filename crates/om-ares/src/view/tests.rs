@@ -92,6 +92,27 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                 }],
                 events_head: 12,
                 seat: true,
+                proposals: vec![
+                    OpenProposal {
+                        agent: "child-1".into(),
+                        proposal: d(5),
+                        why: "w".into(),
+                        approach: "a".into(),
+                        ask: None,
+                    },
+                    OpenProposal {
+                        agent: "child-1".into(),
+                        proposal: d(6),
+                        why: "w".into(),
+                        approach: "a".into(),
+                        ask: Some("which?".into()),
+                    },
+                ],
+                nudges: vec![SentNudge {
+                    agent: "child-1".into(),
+                    nudge: d(7),
+                    text: "look".into(),
+                }],
             },
         ),
         case(
@@ -383,6 +404,8 @@ fn the_typescript_is_generated_from_these_types() {
         RunState::decl(&cfg),
         StopBy::decl(&cfg),
         AgentStatus::decl(&cfg),
+        OpenProposal::decl(&cfg),
+        SentNudge::decl(&cfg),
         RunStatus::decl(&cfg),
         RunList::decl(&cfg),
         StartRun::decl(&cfg),

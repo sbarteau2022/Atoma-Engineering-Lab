@@ -24,10 +24,10 @@ use std::time::{Duration, Instant};
 use om_jail::tree;
 use om_private::NotKept;
 
-use crate::acts::{How, Started};
+use crate::acts::{Added, How, Started};
 use crate::plans::{command, keep_out, Plan};
-use crate::record::{fill, read, Record};
-use crate::root::{folder, RUNS};
+use crate::record::{dispatch_finished, fill_from, read, Filled, Record};
+use crate::root::{folder, is_the_one, RUNS};
 
 pub const STARTS: &str = "starts";
 /// How long a run that was asked to close may take before it is stopped.
@@ -103,16 +103,16 @@ fn spawn(
 }
 
 /// Runs `run` to its end on this thread, and says what ended it when it was
-/// not the run itself. `stop` is asked at every look. At its wall, and when
-/// the edge stops, it is asked to close; what is there [`GRACE`] later is
-/// ended.
+/// not the run itself. `look` is called each time it is looked at, and says
+/// whether the edge stops. Then, and at its wall, it is asked to close; what
+/// is there [`GRACE`] later is ended.
 pub(crate) fn attend(
     root: &Path,
     program: (&Path, &[PathBuf]),
     plan: &Plan,
     run: &Started,
     task: &str,
-    stop: impl Fn() -> bool,
+    mut look: impl FnMut() -> bool,
 ) -> (How, Option<String>) {
     let mut child = match spawn(root, program, plan, run, task) {
         Ok(child) => child,
@@ -123,6 +123,7 @@ pub(crate) fn attend(
     let mut asked: Option<(Instant, How)> = None;
     let mut why = None;
     let how = loop {
+        let stop = look();
         all.observe();
         match child.try_wait() {
             Ok(None) => {}
@@ -143,7 +144,7 @@ pub(crate) fn attend(
             Some(_) => {}
             None => {
                 let now = Instant::now();
-                let how = match (now >= wall, stop()) {
+                let how = match (now >= wall, stop) {
                     (true, _) => Some(How::Wall),
                     (_, true) => Some(How::EdgeStopped),
                     _ => None,
@@ -161,19 +162,26 @@ pub(crate) fn attend(
     (how, why.or(ended.err()))
 }
 
-/// The run's record, and its events log filled: what makes it a run like one
-/// that was added. A log that could not be filled does not undo the record:
-/// the run closed, and the next edge that starts fills it ([`refill`]). What
-/// went wrong is given beside it.
+/// The run's record, and its events log filled; a coordinated run whose
+/// dispatch did not finish has none, whatever its coordinator wrote. It is
+/// what makes it a run like one that was added. A log that could not be
+/// filled does not undo the record: the run closed, and the next edge that
+/// starts fills it ([`refill`]). What went wrong is given beside it.
 pub(crate) fn whole(root: &Path, run: &Started) -> Result<(Record, Option<String>), String> {
     let dir = folder(root, &run.folder())?;
     let record = read(&dir)?;
-    Ok((record, fill(&dir).err()))
+    dispatch_finished(&dir)?;
+    let unfilled = fill_from(&dir, &record.events).err();
+    Ok((record, unfilled))
 }
 
-/// Fills the events log of a started run whose record is whole.
-pub(crate) fn refill(root: &Path, name: &str) -> Result<(), String> {
-    fill(&folder(root, name)?).map(drop)
+/// Finishes the events log of a started run whose record is still the one
+/// `act` names; another's is not written to.
+pub(crate) fn refill(root: &Path, act: &Added) -> Result<Filled, String> {
+    let dir = folder(root, &act.folder)?;
+    let record = read(&dir)?;
+    is_the_one(&record, act)?;
+    fill_from(&dir, &record.events)
 }
 
 /// What ended a run whose edge is gone, when its record does not say: found
@@ -230,6 +238,7 @@ mod tests {
             digest: Digest([2; 32]),
             bytes: b"a plan".to_vec(),
             wall: Duration::from_secs(30),
+            coordinated: false,
             seat: false,
         }
     }

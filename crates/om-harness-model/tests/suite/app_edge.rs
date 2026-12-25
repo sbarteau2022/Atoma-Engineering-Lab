@@ -97,6 +97,17 @@ impl Home {
     /// A coordinated plan of one slice, whose person's seat is on. Its run
     /// works in the repository `repo` of this home.
     fn coordinated(&self, name: &str, peer: &RoutedPeer, wall: u64) -> &Home {
+        self.coordinated_with(name, peer, wall, &[])
+    }
+
+    /// The same, with these words of its policy replaced.
+    fn coordinated_with(
+        &self,
+        name: &str,
+        peer: &RoutedPeer,
+        wall: u64,
+        policy: &[(&str, &str)],
+    ) -> &Home {
         let dir = self.dir.path();
         let root = dir.join("repo");
         let root = if root.exists() { root } else { repo(dir) };
@@ -109,7 +120,12 @@ impl Home {
             task.len()
         );
         write(dir, "template.txt", &template);
-        write(dir, "coord.txt", "om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 9\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 0\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges on\ngoverned off\nseat on\n");
+        let mut coord = String::from("om-loop dispatch coord v1\nrepeat-window 16\nrepeat-count 9\nfailing-streak 16\ngrace-turns 8\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 0\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges on\ngoverned off\nseat on\n");
+        for (from, to) in policy {
+            assert!(coord.contains(from));
+            coord = coord.replace(from, to);
+        }
+        write(dir, "coord.txt", &coord);
         let o = Command::new(recorder_path())
             .args(["template", "coordinated", "--workspace"])
             .arg(&root)
@@ -232,6 +248,28 @@ impl Edge {
         (head[9..12].parse().unwrap(), body.to_string())
     }
 
+    /// Follows the events of `id` from `last` on.
+    fn follow(&self, who: &str, id: &str, last: Option<&str>) -> Stream {
+        let token = self.tokens[who].trim_end();
+        let mut s = TcpStream::connect(&self.at).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        let last = last.map_or(String::new(), |l| format!("last-event-id: {l}\r\n"));
+        let head = format!(
+            "GET /v1/runs/{id}/events HTTP/1.1\r\nhost: {}\r\nauthorization: Bearer {token}\r\nconnection: close\r\n{last}\r\n",
+            self.at
+        );
+        s.write_all(head.as_bytes()).unwrap();
+        let mut from = BufReader::new(s);
+        let mut line = String::new();
+        from.read_line(&mut line).unwrap();
+        let status = line[9..12].parse().unwrap();
+        while line != "\r\n" {
+            line.clear();
+            from.read_line(&mut line).unwrap();
+        }
+        Stream { status, from }
+    }
+
     fn get<T: View>(&self, path: &str) -> T {
         let (status, body) = self.ask(VIEWER, &format!("GET {path}"), "", b"");
         assert_eq!(status, 200, "{body}");
@@ -320,6 +358,45 @@ impl Edge {
         assert!(Command::new("kill").arg(&pid).status().unwrap().success());
         assert!(self.child.wait().unwrap().success());
     }
+}
+
+/// A run's events as they come over the socket, in chunks of HTTP/1.1.
+struct Stream {
+    status: u16,
+    from: BufReader<TcpStream>,
+}
+
+impl Stream {
+    /// The next event as it was sent; `None` once the stream has ended, and
+    /// ended as it should.
+    fn next(&mut self) -> Option<String> {
+        let mut line = String::new();
+        self.from.read_line(&mut line).unwrap();
+        let long = usize::from_str_radix(line.trim_end(), 16).unwrap();
+        let mut chunk = vec![0; long + 2];
+        self.from.read_exact(&mut chunk).unwrap();
+        assert!(chunk.ends_with(b"\r\n"));
+        chunk.truncate(long);
+        (long > 0).then(|| String::from_utf8(chunk).unwrap())
+    }
+
+    /// The events up to the first that holds `word`, which is the last.
+    fn to(&mut self, word: &str) -> String {
+        let mut all = String::new();
+        loop {
+            let e = self.next().unwrap_or_else(|| panic!("no {word}: {all}"));
+            all += &e;
+            if e.contains(word) {
+                return all;
+            }
+        }
+    }
+}
+
+/// The number of the last event in `events`.
+fn last_id(events: &str) -> &str {
+    let last = events.rsplit("id: ").next().unwrap();
+    last.lines().next().unwrap()
 }
 
 fn ask(plan: &Digest, task: &str) -> String {
@@ -568,16 +645,15 @@ fn a_run_ends_at_its_wall_or_with_its_edge_and_no_more_than_four_are_open() {
     );
     let more = refused(s.post(ANN, &ask(&s.plan("long"), "x")));
     assert_eq!((more.0, more.1.as_str()), (429, "runs"));
-    // What is under way is not shown and not replayed, and another may start.
-    for (who, line) in [
-        (VIEWER, format!("GET /v1/runs/{}/events", long[0])),
-        (ANN, format!("POST /v1/runs/{}/replay", long[0])),
+    // What is under way is not replayed, and of one agent alone not followed;
+    // and another may start.
+    let hole = Some("H-EDGE-LIVE-01".to_string());
+    for (who, line, hole) in [
+        (VIEWER, format!("GET /v1/runs/{}/events", long[0]), hole),
+        (ANN, format!("POST /v1/runs/{}/replay", long[0]), None),
     ] {
         let got = refused(s.ask(who, &line, "", b""));
-        assert_eq!(
-            got,
-            (409, "not_closed".into(), Some("H-EDGE-LIVE-01".into()))
-        );
+        assert_eq!(got, (409, "not_closed".into(), hole));
     }
     s.start(BOB, "long");
     assert_eq!(s.over(&wall), RunState::Stopped { by: StopBy::Wall });
@@ -724,6 +800,24 @@ pub(super) fn the_edge_gives_receipts_of_each_chain(out: &Path, coord: &CoordLog
         }
     }
     s.stop();
+
+    // At every length of the coordinator's chain, whole entries or not, what
+    // is shown of the run is the start of what is shown once it has closed.
+    let whole = om_ares::record::events_of(out).unwrap();
+    let copy = home.dir.path().join("grows");
+    copy_tree(out, &copy);
+    let chain = copy.join("coord/coord.log");
+    let bytes = std::fs::read(&chain).unwrap();
+    let mut lengths = std::collections::BTreeSet::new();
+    for upto in (0..=bytes.len()).step_by(37).chain([bytes.len()]) {
+        std::fs::write(&chain, &bytes[..upto]).unwrap();
+        let shown = om_ares::record::so_far(&copy).unwrap();
+        let shown = shown.map_or(Vec::new(), |(events, _)| events);
+        assert_eq!(shown, whole[..shown.len()], "{upto}");
+        assert!(shown.len() < whole.len(), "the end is the closed run's");
+        lengths.insert(shown.len());
+    }
+    assert!(lengths.len() > 5, "{lengths:?}");
 }
 
 fn receipt(got: (u16, String)) -> SeatReceipt {
@@ -910,6 +1004,130 @@ fn a_person_starts_a_coordinated_run_and_steers_it_from_the_app() {
     assert_eq!(logged, in_chain);
 }
 
+/// A person follows a run as it goes on, reads in its status what its agent
+/// asks, answers that, and sees what came of it: the events are the ones the
+/// closed run has, however often the stream was lost.
+#[test]
+fn a_person_follows_a_run_and_answers_what_its_agent_asks() {
+    let shell = |id: &str, script: &str| {
+        let args = serde_json::json!({ "script": script });
+        format!("call\t{id}\tshell\t{args}")
+    };
+    let propose = serde_json::json!({"approach": "edit a() by hand", "why": "the module is new"});
+    let lines = vec![
+        shell("c1", "echo one"),
+        "slow\t3000".to_string(),
+        shell("c2", "echo two"),
+        format!("call\tp1\tpropose\t{propose}"),
+        shell("c3", A_SCRIPT),
+        "finish-call".to_string(),
+    ];
+    let mut waits = vec![shell("c1", "echo one")];
+    waits.extend(vec!["stall\t600000".to_string(); 4]);
+    let (peer, stalls) = (
+        RoutedPeer::start(&[(ALPHA, lines)]),
+        RoutedPeer::start(&[(ALPHA, waits)]),
+    );
+    let home = Home::new("app-follow");
+    let answered = [
+        ("answerer rule", "answerer seat"),
+        ("wait-ms 0", "wait-ms 60000"),
+    ];
+    home.coordinated_with("pair.txt", &peer, 120, &answered)
+        .coordinated("long.txt", &stalls, 600);
+    let s = home.serve();
+    let id = s.start_seated(ANN, "pair");
+    let at = format!("/v1/runs/{id}");
+    let status = || s.get::<RunStatus>(&at);
+
+    let mut stream = s.follow(VIEWER, &id, None);
+    assert_eq!(stream.status, 200);
+    let mut seen = stream.to(r#""kind":"loop_entry""#);
+    assert!(status().proposals.is_empty() && status().nudges.is_empty());
+    let nudged = receipt(s.seat(ANN, &id, NUDGE));
+    let nudges = status().nudges;
+    let [nudge] = &nudges[..] else {
+        panic!("{nudges:?}")
+    };
+    assert_eq!(nudge.nudge, nudged.message);
+    assert!(nudge.agent == "packet-a" && nudge.text.contains("check the empty input first"));
+    // Ordered to think again, the agent proposes, and waits for the answer.
+    let order = format!(
+        r#"{{"kind":"order","agent":"packet-a","nudge":"{}"}}"#,
+        nudge.nudge
+    );
+    receipt(s.seat(ANN, &id, &order));
+    seen += &stream.to(r#""entry":"took""#);
+    assert!(!seen.contains(r#""kind":"end""#));
+    // What stands in the run's own log is what was sent, and no less.
+    let log = std::fs::read(home.run(&id).join("edge/events.log")).unwrap();
+    let held = om_ares::events::verify(&log).unwrap();
+    assert!(held.end.is_none() && held.events.len() as u64 > last_id(&seen).parse().unwrap());
+    let now = status();
+    assert_eq!(now.summary.state, RunState::Running);
+    assert!(now.events_head >= last_id(&seen).parse().unwrap());
+    let [open] = &now.proposals[..] else {
+        panic!("{now:?}")
+    };
+    let words = (&*open.agent, &*open.why, &*open.approach, &open.ask);
+    let want = ("packet-a", "the module is new", "edit a() by hand", &None);
+    assert_eq!(words, want);
+    // The stream is lost, and nothing of the run with it.
+    drop(stream);
+    let past = (now.events_head + 1000).to_string();
+    assert_eq!(s.follow(VIEWER, &id, Some(&past)).status, 400);
+    let mut stream = s.follow(BOB, &id, Some(last_id(&seen)));
+
+    let answer = format!(
+        r#"{{"kind":"answer","agent":"packet-a","proposal":"{}","verdict":{{"kind":"amend","text":"keep the old name"}}}}"#,
+        open.proposal
+    );
+    assert_eq!(refused(s.seat(BOB, &id, &answer)).0, 403);
+    receipt(s.seat(ANN, &id, &answer));
+    assert_eq!(status().proposals, []);
+    // The same answer names a proposal that is no longer open.
+    let (code, word, _) = refused(s.seat(ANN, &id, &answer));
+    assert!([(409, "seat_refused"), (409, "not_under_way")].contains(&(code, &*word)));
+
+    seen += &stream.to(r#""kind":"end""#);
+    assert_eq!(stream.next(), None);
+    // Whoever has read the end finds the run closed.
+    let now = status();
+    assert!(matches!(now.summary.state, RunState::Closed { .. }));
+    assert!(now.nudges.is_empty() && !now.seat);
+    assert_eq!(now.events_head.to_string(), last_id(&seen));
+    let mut stream = s.follow(OLGA, &id, None);
+    assert_eq!(stream.to(r#""kind":"end""#), seen);
+    let requests: String = std::fs::read_dir(home.run(&id).join("slices/packet-a/run/transcript"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap_or_default())
+        .collect();
+    assert!(requests.contains("keep the old name"));
+    assert!(verified(&home.run(&id)).contains("sent"));
+
+    // The edge stops: the stream ends, without an end, and the next edge has
+    // the rest of the same events.
+    let id = s.start_seated(ANN, "long");
+    let mut stream = s.follow(VIEWER, &id, None);
+    let mut seen = stream.to(r#""kind":"loop_entry""#);
+    let since = Instant::now();
+    std::thread::scope(|t| {
+        t.spawn(|| s.stop());
+        while let Some(e) = stream.next() {
+            seen += &e;
+        }
+    });
+    assert!(since.elapsed() < Duration::from_secs(30));
+    assert!(!seen.contains(r#""kind":"end""#));
+    let s = home.serve();
+    assert!(matches!(s.state(&id), RunState::Closed { .. }));
+    let whole = s.follow(VIEWER, &id, None).to(r#""kind":"end""#);
+    let rest = s
+        .follow(VIEWER, &id, Some(last_id(&seen)))
+        .to(r#""kind":"end""#);
+    assert_eq!(seen + &rest, whole);
+}
+
 /// A person cancels one, its wall ends one and the edge's stop one: each has
 /// its record, whole.
 #[test]
@@ -1052,6 +1270,11 @@ fn a_plan_that_no_run_could_be_made_of_is_refused_before_it_is_served() {
             assert!(!passed && said.contains("--keep-out"), "{flag} {d}: {said}");
         }
     }
+    // What every command may read is closed to none of them.
+    for keep in ["/etc/om-ares/principals", "/usr/share/x", "/proc", "/"] {
+        let (passed, said) = of(&base, &[], &[keep.as_ref()]);
+        assert!(!passed && said.contains("what every jail reads"), "{said}");
+    }
     // The edge closes each of its own files and folders.
     let serve = |grant: &str| {
         home.plan("small.txt", &peer, 60, &["--shell-write", &path(grant)]);
@@ -1106,7 +1329,24 @@ fn a_closed_run_whose_events_could_not_be_written_is_filled_by_the_next_edge() {
         assert_eq!(refused(got).0, 409);
     }
     s.stop();
+    // Another run's record in its place is not written to.
+    let (run, away) = (home.run(&id), home.dir.path().join("away"));
+    std::fs::rename(&run, &away).unwrap();
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../evidence/m1/harness");
+    copy_tree(&from.join("three-step"), &run);
     let s = home.serve();
+    assert!(
+        s.said.iter().any(|l| l.contains("another run")),
+        "{:?}",
+        s.said
+    );
+    assert!(!run.join("edge").exists());
+    s.stop();
+    std::fs::remove_dir_all(&run).unwrap();
+    std::fs::rename(&away, &run).unwrap();
+    let s = home.serve();
+    let filled = |l: &String| l.contains(&id) && l.contains("was not finished");
+    assert!(s.said.iter().any(filled), "{:?}", s.said);
     let state = s.state(&id);
     assert!(matches!(state, RunState::Closed { .. }), "{state:?}");
     let (code, body) = s.ask(VIEWER, &events, "", b"");

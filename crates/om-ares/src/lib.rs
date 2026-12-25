@@ -10,14 +10,15 @@
 //! `om-gate` (§8.4.55), with route classes of its own and no form without a
 //! gate; the replay of one of those runs ([`replay`]), the start of one from the
 //! plan library ([`start`], [`plans`]) and a person's acts on the seat of one
-//! under way ([`seat`], all EDGE-5). What is not: following a run while it
-//! runs.
+//! under way ([`seat`]), and the events of one while it goes on ([`live`],
+//! all EDGE-5).
 //!
 //! Provenance: written in this repository (packet EDGE-6, 2026-12-24). No
 //! source file is carried.
 
 pub mod acts;
 pub mod events;
+pub mod live;
 pub mod plans;
 pub mod record;
 pub mod replay;

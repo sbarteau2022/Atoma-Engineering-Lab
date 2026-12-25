@@ -33,8 +33,9 @@
 //! rewritten, by someone who may write it, reads as another whole run: only a
 //! signature made outside the folder shows that (`om-seal`). Nothing is
 //! replayed here (`om-loop replay`, `dispatch verify` do that). A run that has
-//! not closed is refused. `engine_call` events are not written: their facts
-//! come from the run's seal, which is made after the run closed.
+//! not closed is refused, but by [`so_far`], which gives the first events of a
+//! coordinated run while it goes on. `engine_call` events are not written:
+//! their facts come from the run's seal, which is made after the run closed.
 //!
 //! Provenance: written in this repository (packet EDGE-3, 2026-12-25). No
 //! source file is carried.
@@ -127,6 +128,26 @@ fn end(source: EventSource, head: Digest) -> Shown {
         receipt: head,
         body: EventBody::End { head },
     }
+}
+
+/// Whether the run in `run`, when it is a coordinated one, was seen to its end
+/// by its dispatch, which writes its own record after the coordinator closed
+/// and the slices were merged or were not. Only that the record's head stands
+/// is looked at: what it says is `om-loop dispatch verify`'s to check. A
+/// record that `om-loop dispatch recover-coord` closed has none, and is a
+/// record all the same.
+pub(crate) fn dispatch_finished(run: &Path) -> Result<(), String> {
+    if std::fs::symlink_metadata(run.join("coord")).is_err() {
+        return Ok(());
+    }
+    head_file(&run.join("dispatch.head"))
+        .map(drop)
+        .map_err(|e| {
+            at(
+                "the dispatch ended before it wrote what became of its slices",
+                e,
+            )
+        })
 }
 
 /// The digest in a head file: 64 lowercase hex digits and a newline or none.
@@ -303,16 +324,22 @@ fn same_as_own_log(run: &Path, agent: &[u8], tap: &LoopLog) -> Result<(), String
     Ok(())
 }
 
-fn of_coordinated(run: &Path) -> Result<Record, String> {
-    let head = head_file(&run.join("coord/coord.head"))?;
-    let log = CoordLog::read_verified(&run.join("coord/coord.log"), Digest32(head.0))
-        .map_err(|e| e.to_string())?;
-    if !log.closed() {
-        return Err(at(
-            "the coordinator's chain has no close entry",
-            format!("entries={}", log.len()),
-        ));
-    }
+/// What the coordinator's chain shows, entry by entry.
+struct Walk {
+    events: Vec<Shown>,
+    plan: Digest,
+    /// In the order its `open` names them.
+    agents: Vec<Vec<u8>>,
+    /// The tap of each agent that has one, and how many entries are shown.
+    taps: BTreeMap<Vec<u8>, (LoopLog, usize)>,
+}
+
+/// `closed` holds each tap against the head its agent's own run left.
+///
+/// `log` must have been read before this is called: the coordinator reads an
+/// entry of a tap only after it stands there, so the taps then hold all that
+/// `log` names.
+fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
     // `DirStore::open` makes a folder that is missing; reading makes nothing.
     let store_dir = run.join("coord/store");
     if !store_dir.is_dir() {
@@ -337,7 +364,9 @@ fn of_coordinated(run: &Path) -> Result<Record, String> {
                 plan = Some(Digest(policy.0));
                 for agent in named {
                     if let Some(tap) = read_tap_chain(&spool, agent).map_err(|e| e.to_string())? {
-                        same_as_own_log(run, agent, &tap)?;
+                        if closed {
+                            same_as_own_log(run, agent, &tap)?;
+                        }
                         taps.insert(agent.clone(), (tap, 0));
                     }
                 }
@@ -413,6 +442,50 @@ fn of_coordinated(run: &Path) -> Result<Record, String> {
             },
         });
     }
+    let plan = plan.ok_or_else(|| at("the coordinator's chain has no open entry", ""))?;
+    Ok(Walk {
+        events: out,
+        plan,
+        agents,
+        taps,
+    })
+}
+
+/// The events of a coordinated run that may not have closed, as far as its
+/// coordinator's chain stands, and that chain; `None` before the chain has an
+/// entry. They are the first events of the run's whole list, whenever this is
+/// read: what an agent wrote and the coordinator has not read is left out,
+/// since its place is not fixed yet, and so is the `end`. Every chain is
+/// verified from its first entry; that none was cut at its end is not known
+/// before the run closes. Reads only.
+pub fn so_far(run: &Path) -> Result<Option<(Vec<Shown>, CoordLog)>, String> {
+    let path = run.join("coord/coord.log");
+    if std::fs::symlink_metadata(&path).is_err() {
+        return Ok(None);
+    }
+    let log = CoordLog::read_so_far(&path).map_err(|e| e.to_string())?;
+    if log.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some((walk(run, &log, false)?.events, log)))
+}
+
+fn of_coordinated(run: &Path) -> Result<Record, String> {
+    let head = head_file(&run.join("coord/coord.head"))?;
+    let log = CoordLog::read_verified(&run.join("coord/coord.log"), Digest32(head.0))
+        .map_err(|e| e.to_string())?;
+    if !log.closed() {
+        return Err(at(
+            "the coordinator's chain has no close entry",
+            format!("entries={}", log.len()),
+        ));
+    }
+    let Walk {
+        events: mut out,
+        plan,
+        agents,
+        taps,
+    } = walk(run, &log, true)?;
     for agent in &agents {
         if let Some((tap, shown)) = taps.get(agent) {
             let of = agent_name(agent);
@@ -422,7 +495,6 @@ fn of_coordinated(run: &Path) -> Result<Record, String> {
         }
     }
     out.push(end(EventSource::Coord, head));
-    let plan = plan.ok_or_else(|| at("the coordinator's chain has no open entry", ""))?;
     let own = log.entries().iter().map(|e| Digest(e.digest().0)).collect();
     let mut chains = vec![(LogName::Coord, own)];
     let mut status = Vec::new();
@@ -468,7 +540,7 @@ pub fn read(run: &Path) -> Result<Record, String> {
 
 /// How many events of the record `events` shows, each checked against the
 /// record at its place. The log's own `cut` events are passed over.
-fn stands(events: &[RunEvent], record: &[Shown]) -> Result<usize, String> {
+pub(crate) fn stands(events: &[RunEvent], record: &[Shown]) -> Result<usize, String> {
     let mut n = 0;
     for e in events {
         if matches!(e.body, EventBody::Cut { .. }) {
@@ -515,13 +587,17 @@ fn record_end(record: &[Shown]) -> Digest {
 /// is still cut, as every open of the log cuts it). Filling a finished log
 /// again checks it and adds nothing.
 pub fn fill(run: &Path) -> Result<Filled, String> {
-    let record = events_of(run)?;
+    fill_from(run, &events_of(run)?)
+}
+
+/// [`fill`] for a caller that has read the record.
+pub(crate) fn fill_from(run: &Path, record: &[Shown]) -> Result<Filled, String> {
     let path = run.join(EVENTS_LOG);
     om_private::keep(path.parent().expect("the log stands in a folder"))?;
     let (mut log, held) = match std::fs::symlink_metadata(&path) {
         Ok(_) => {
             let (log, v) = EventsLog::open(&path).map_err(|e| e.to_string())?;
-            (log, stands(&v.events, &record)?)
+            (log, stands(&v.events, record)?)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             (EventsLog::create(&path).map_err(|e| e.to_string())?, 0)
@@ -540,7 +616,7 @@ pub fn fill(run: &Path) -> Result<Filled, String> {
     Ok(Filled {
         held,
         added: record.len() - held,
-        end: record_end(&record),
+        end: record_end(record),
     })
 }
 

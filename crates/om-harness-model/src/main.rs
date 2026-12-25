@@ -4258,6 +4258,10 @@ fn template_result(words: &[String]) -> Result<ExitCode, String> {
     // has of the template is read here as it will read it.
     let one = parse_args(one.into_iter())?;
     template_refusals(&one, coordinated.is_some())?;
+    // Read by every command, whatever the plan says.
+    for dir in om_jail::SYSTEM_READ {
+        keep_out("what every jail reads,", Path::new(dir), &keep)?;
+    }
     for (what, paths) in [
         ("--shell-read", &one.shell_read),
         ("--shell-write", &one.shell_write),

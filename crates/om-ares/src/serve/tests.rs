@@ -337,6 +337,7 @@ fn library(program: &Path, seat: bool) -> (Library, String) {
         digest,
         bytes,
         wall: Duration::from_secs(30),
+        coordinated: seat,
         seat,
     };
     let ask = format!(r#"{{"plan":"{digest}","task":"x","seat":false}}"#);
@@ -452,6 +453,119 @@ fn coordinator(run: &Path) -> (Coordinator, om_coord::SpoolCoordinator) {
     (c, spool)
 }
 
+/// A run under way is followed from its coordinator's chain; its stream ends
+/// with the edge, and with a run that leaves no record, and gives no `end`.
+#[test]
+fn a_run_is_followed_as_its_chain_grows_and_its_stream_ends_without_an_end() {
+    let program = std::env::temp_dir().join(format!("om-ares-goes-{}", std::process::id()));
+    std::fs::write(
+        &program,
+        "#!/bin/sh\nmkdir \"$5\"\nwhile [ ! -e \"$7\" ] && [ ! -e \"$5/over\" ]; do sleep 0.05; done\n",
+    )
+    .unwrap();
+    let may = <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700);
+    std::fs::set_permissions(&program, may).unwrap();
+    let (library, ask) = library(&program, true);
+    let ask = ask.replace("false", "true");
+    let (edge, dir) = edge_with("live", Some(library));
+    let start = || {
+        let (status, body) = now(ask_start(&edge, &ask));
+        assert_eq!(status, 202, "{body:?}");
+        Digest(edge.all().last().unwrap().id.0).to_string()
+    };
+    let follow = |id: &str, last: Option<&str>| {
+        let mut req = Request::get(format!("/v1/runs/{id}/events"))
+            .header("host", "127.0.0.1")
+            .header("authorization", format!("Bearer {ANN}"));
+        if let Some(last) = last {
+            req = req.header("last-event-id", last);
+        }
+        let req = req.body(String::new()).unwrap();
+        let resp = now(served(&edge, req)).unwrap_or_else(Response::from);
+        (resp.status().as_u16(), resp.into_body())
+    };
+    let no = |id: &str, last: Option<&str>| match follow(id, last) {
+        (status, Answer::Whole(body)) => (status, code(&body)),
+        _ => panic!("a stream"),
+    };
+    // The next event of a stream, waited for; `None` at its end.
+    let next = |a: &mut Answer| {
+        let mut a = Pin::new(a);
+        let frame = now(async {
+            let frame = std::future::poll_fn(|cx| a.as_mut().poll_frame(cx));
+            tokio::time::timeout(Duration::from_secs(20), frame).await
+        });
+        frame.unwrap().map(|f| {
+            let data = f.unwrap().into_data().unwrap();
+            String::from_utf8(data.to_vec()).unwrap()
+        })
+    };
+    let one = start();
+    let of = |id: &str| dir.join("root/runs").join(id);
+    // Opened before there is anything to show, and no place to go on from.
+    let (status, mut stream) = follow(&one, None);
+    assert_eq!(status, 200);
+    assert_eq!(no(&one, Some("0")), (400, "last_event_id".into()));
+    let (mut c, mut spool) = coordinator(&of(&one));
+    let first = next(&mut stream).unwrap();
+    assert!(first.starts_with("id: 0\n") && first.contains(r#""entry":"open""#));
+    for bad in ["1", "x", "00"] {
+        assert_eq!(no(&one, Some(bad)), (400, "last_event_id".into()), "{bad}");
+    }
+    // What the coordinator writes comes while one waits, and it stands in the
+    // run's log before.
+    let body = r#"{"kind":"cancel","agent":"a"}"#;
+    let path = format!("/v1/runs/{one}/seat");
+    std::thread::scope(|s| {
+        let caller = s.spawn(|| now(ask_act(&edge, &path, body)).0);
+        while c.seat_taken() < 1 {
+            c.pump(&mut spool).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(caller.join().unwrap(), 409);
+    });
+    for word in [r#""kind":"seat_act""#, r#""entry":"seat_refused""#] {
+        let e = next(&mut stream).unwrap();
+        assert!(e.contains(word), "{e}");
+        let log = std::fs::read(of(&one).join(crate::record::EVENTS_LOG)).unwrap();
+        let held = crate::events::verify(&log).unwrap().events;
+        assert!(held.iter().any(|h| e.as_bytes() == &sse(h)[..]));
+    }
+    // From the last that was read.
+    let (_, mut again) = follow(&one, Some("1"));
+    assert!(next(&mut again).unwrap().starts_with("id: 2\n"));
+    assert_eq!(edge.streams.open.lock().unwrap().values().sum::<usize>(), 2);
+    // Its coordinator closed, and its dispatch wrote no record of its own, so
+    // the run has none: its streams end, and it is no longer followed.
+    let head = c.close().unwrap().log.head();
+    std::fs::write(of(&one).join("coord/coord.head"), format!("{head}\n")).unwrap();
+    std::fs::write(of(&one).join("over"), "").unwrap();
+    for stream in [&mut stream, &mut again] {
+        while let Some(e) = next(stream) {
+            assert!(!e.contains(r#""kind":"end""#), "{e}");
+        }
+    }
+    assert!(crate::record::read(&of(&one)).is_ok());
+    assert!(edge.streams.open.lock().unwrap().is_empty());
+    assert_eq!(no(&one, None), (409, "not_closed".into()));
+
+    // An edge that is told to stop ends the streams before the runs.
+    let two = start();
+    let _held = coordinator(&of(&two));
+    let (_, mut stream) = follow(&two, None);
+    assert!(next(&mut stream).is_some());
+    edge.stopping();
+    assert_eq!(next(&mut stream), None);
+    let (status, body) = now(ask_start(&edge, &ask));
+    assert_eq!((status, code(&body)), (503, "stopping".into()));
+    if let (200, mut late) = follow(&two, Some("0")) {
+        assert_eq!(next(&mut late), None);
+    }
+    edge.end_runs();
+    std::fs::remove_file(program).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What a real run is too quick, or too well, to show: an act before there is
 /// a coordinator, one that nobody takes, too many, and one that cannot be
 /// written down.
@@ -500,7 +614,13 @@ fn an_act_that_is_not_taken_in_says_so_and_is_written_down_first() {
             ask_act(&edge, &path, body).await
         })
     });
-    assert_eq!((one.0, code(&one.1)), (503, "not_taken".into()));
+    assert_eq!((one.0, code(&one.1)), (504, "not_taken".into()));
+    // By what it is found again.
+    let said = from_json::<EdgeError>(&one.1).unwrap().detail;
+    let act_of = edge.acts().seated()[0].clone();
+    for name in [format!("entry {} ", act_of.seq), act_of.act.to_string()] {
+        assert!(said.contains(&name), "{said}");
+    }
     assert_eq!((other.0, code(&other.1)), (429, "seat acts".into()));
     let queued = |of: &Path| {
         let of = of.join("spool/.seat/in");
@@ -535,12 +655,53 @@ fn an_act_that_is_not_taken_in_says_so_and_is_written_down_first() {
     }
     assert_eq!(act(&path, "a"), (429, "seat_acts".into()));
     assert_eq!(edge.acts().seated().len(), MAX_SEAT_ACTS as usize);
+    let one_folder = folder;
     let (_, path, folder) = start();
     let of = dir.join("root/runs").join(folder);
     let _held = coordinator(&of);
+    // One that is written down and cannot be put in the queue: the same act as
+    // the first of the other run, so its file has the same name.
+    let first = std::fs::read_dir(
+        dir.join("root/runs")
+            .join(&one_folder)
+            .join("spool/.seat/in"),
+    );
+    let name = |e: std::fs::DirEntry| e.file_name().into_string().unwrap();
+    let mut names: Vec<_> = first.unwrap().map(|e| name(e.unwrap())).collect();
+    names.sort();
+    let stop = of.join("spool/.seat/in").join(format!(".tmp-{}", names[0]));
+    std::fs::create_dir(&stop).unwrap();
+    let cancel = r#"{"kind":"cancel","agent":"a"}"#;
+    let (status, body) = now(ask_act(&edge, &path, cancel));
+    assert_eq!((status, code(&body)), (503, "not_delivered".into()));
+    let said = from_json::<EdgeError>(&body).unwrap().detail;
+    let act_of = edge.acts().seated().last().unwrap().clone();
+    for name in [format!("entry {} ", act_of.seq), act_of.act.to_string()] {
+        assert!(said.contains(&name), "{said}");
+    }
+    std::fs::remove_dir(&stop).unwrap();
+    // One that is queued while the coordinator's chain stops reading: it may
+    // be taken, so it is not an act that was refused.
+    let journal = of.join("coord/coord.log");
+    let whole = std::fs::read(&journal).unwrap();
+    let (status, body) = std::thread::scope(|s| {
+        let caller = s.spawn(|| now(ask_act(&edge, &path, cancel)));
+        while queued(&of) == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut bad = whole.clone();
+        bad[0] ^= 1;
+        std::fs::write(&journal, bad).unwrap();
+        caller.join().unwrap()
+    });
+    assert_eq!((status, code(&body)), (504, "not_taken".into()));
+    let said = from_json::<EdgeError>(&body).unwrap().detail;
+    assert!(said.contains("does not read"), "{said}");
+    assert!(!said.contains(dir.to_str().unwrap()), "{said}");
+    std::fs::write(&journal, whole).unwrap();
     edge.acts().unwritable(&dir.join("root/edge.log"));
     assert_eq!(act(&path, "a"), (503, "not_recorded".into()));
-    assert_eq!(queued(&of), 0);
+    assert_eq!(queued(&of), 1);
     edge.end_runs();
     last(&edge);
     std::fs::remove_file(program).unwrap();

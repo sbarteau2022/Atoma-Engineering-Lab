@@ -21,6 +21,12 @@ started_seq: string, state: RunState, };
 export type RunState = { "kind": "starting" } | { "kind": "running" } | { "kind": "closed", head: Digest, outcome: string, } | { "kind": "stopped", by: StopBy, } | { "kind": "failed", hole: string, };
 export type StopBy = "coordinator" | "seat" | "edge" | "wall";
 export type AgentStatus = { name: string, chain_head: Digest, entries: string, };
+export type OpenProposal = { agent: string, proposal: Digest, why: string, approach: string, 
+/**
+ * What it asks the coordinator, when it asks something.
+ */
+ask: string | null, };
+export type SentNudge = { agent: string, nudge: Digest, text: string, };
 export type RunStatus = { summary: RunSummary, agents: Array<AgentStatus>, 
 /**
  * The `seq` of the last entry of the run's `events.log`.
@@ -29,7 +35,12 @@ events_head: string,
 /**
  * Whether the run's coordinator reads a seat queue.
  */
-seat: boolean, };
+seat: boolean, 
+/**
+ * Both only while a person can act on the run, oldest first; of the
+ * nudges the newest [`MAX_NUDGES`](crate::seat::MAX_NUDGES).
+ */
+proposals: Array<OpenProposal>, nudges: Array<SentNudge>, };
 export type RunList = { runs: Array<RunSummary>, next: RunId | null, };
 export type StartRun = { plan: Digest, 
 /**
