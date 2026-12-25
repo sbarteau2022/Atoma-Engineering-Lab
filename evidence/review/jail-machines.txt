@@ -60,15 +60,15 @@ The shell's jail on the machines it is for (packet JAIL-2, ONE_MIND.md 8.4.58)
    - (machine): a command without a jail does not open /dev/tty here either
      (errno 6)
    - (machine): this process runs under a call filter of its container
-   - (machine): a command without a jail does not get a user namespace by
+   - (machine): a command without a jail gets no a user namespace by
      unshare here either
-   - (machine): a command without a jail does not get a user namespace by
+   - (machine): a command without a jail gets no a user namespace by
      clone here either
-   - (machine): a command without a jail does not get the user keyring here
+   - (machine): a command without a jail gets no the user keyring here
      either
-   - (machine): a command without a jail does not get a key of its own here
+   - (machine): a command without a jail gets no a key of its own here
      either
-   - (machine): a command without a jail does not get a search of its keyrings
+   - (machine): a command without a jail gets no a search of its keyrings
      here either
    - (not root): a working directory root's command could not use is refused
    - (not root): as root a working directory of another user is refused
@@ -162,3 +162,21 @@ The shell's jail on the machines it is for (packet JAIL-2, ONE_MIND.md 8.4.58)
    passed on; --shell-gpu read and dropped; a version 1 template taken.
    At first --shell-gpu could be lost without a test failing. Two tests came
    from that.
+
+6. The read. Five readers who wrote none of this read the change on
+   2026-12-25 (one of them another packet's listener) and three more checked
+   what they found: a plain read for correctness, no attack on the jail. For
+   this change 31 points were upheld in whole and 3 in part: 2 high, 5
+   medium, the rest low. High: the gate's root step would have failed on
+   every Linux run, because tests/macos.rs held no test there; and with a
+   full Xcode selected git, python3 and cc would not have started in the
+   Mac's jail, because the record of the accepted licence was closed. Medium:
+   details of the user's other processes were left open on a Mac
+   (process-info*, which the first rule of a profile does not reach);
+   Python's ProcessPoolExecutor did not start there; the check before the
+   first jail tried only the closed network's profile; a missing
+   /dev/nvidia-uvm was refused with a wrong cause; a gate row still asked for
+   the two old sign-in logs. All are mended or stated as limits.
+   The Mac's points rest on published profiles and reports, not on a run.
+   Since commit 957a50d0 no rule of the Linux jail changed, only the words of
+   two refusals, so sections 1, 2 and 4 stand for it.

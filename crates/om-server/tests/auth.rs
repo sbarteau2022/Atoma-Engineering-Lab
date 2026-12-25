@@ -1737,7 +1737,14 @@ fn auth_binary_issues_the_tokens_its_server_takes() {
 #[test]
 fn auth_binary_repeats_no_secret_given_to_an_unknown_flag() {
     let glued = format!("--auth-token={TOKEN}");
-    for before in [&[][..], &["relay"], &["auth-verify", "/a"], &["relay-load"]] {
+    for before in [
+        &[][..],
+        &["relay"],
+        &["auth-verify", "/a"],
+        &["relay-load"],
+        &["relay-verify"],
+        &["relay-report"],
+    ] {
         for flag in [&["--auth-token", TOKEN][..], &[&glued]] {
             let (code, out, err) = ended(&[before, flag].concat());
             assert_eq!((code, out.as_str()), (2, ""), "{err}");

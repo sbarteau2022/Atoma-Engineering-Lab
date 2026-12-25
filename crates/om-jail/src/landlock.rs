@@ -149,25 +149,34 @@
 //! the other. With the internet open a command could still connect to a
 //! service of this machine that listens on a sequenced-packet socket with a
 //! name; on a system run by systemd those are the control socket of udev
-//! and the one core dumps are sent to, both of which only root may open.
-//! With the network closed `connect(2)` fails with ENOENT, what a machine
-//! without the sharing daemon answers, so the socket reaches nobody.
+//! and the one core dumps are sent to, both root's with mode 0600 (systemd's
+//! units of v255 to v260). With the network closed `connect(2)` fails with
+//! ENOENT, what a machine without the sharing daemon answers, so the socket
+//! reaches nobody by itself. It can still listen under a name in the work
+//! folder, and a program outside the jail that connects to that name talks
+//! with the command.
 //!
 //! CUDA also names a thread of its own by writing `/proc/self/task/<id>/comm`
 //! and gives the same error when it may not (same machine and day). Landlock
 //! has no rule for "the processes of this jail", whose folders do not exist
 //! when the jail is made, so the grant is the contents of the files that
 //! stand under `/proc`, each still behind its own mode. For an ordinary user
-//! those are the files of the user's own processes. The kernel keeps a
-//! process outside the jail from being read or changed through them
-//! (`mem`, `environ` and the like ask what `ptrace` asks, which Landlock
-//! refuses); what is left is small: a command can make another process of
-//! the same user the first to be ended when memory runs out
-//! (`oom_score_adj`), or choose what its core dump holds. For root they
+//! those are the files of the user's own processes and the few that anybody
+//! may write (`/proc/pressure/*`, by which a process asks to be told of
+//! pressure). The kernel keeps a process outside the jail from being read or
+//! changed through them (`mem`, `environ` and the like ask what `ptrace`
+//! asks, which Landlock refuses). What is left is small: for another process
+//! of the same user a command can choose that it is the first to be ended
+//! when memory runs out (`oom_score_adj`), its session's share of the
+//! processor (`autogroup`) and what its core dump holds. For root they
 //! are the machine's settings too, which go by mode and ask for no
 //! capability. So as root the option is refused unless the parts of
 //! [`SETTINGS`] that exist are mounted read-only, as container engines do.
-//! Even there root may write the driver's own `/proc/driver/nvidia/registry`.
+//! Even there root may write what lies outside those parts: the driver's own
+//! `/proc/driver/nvidia/registry` and `/proc/dynamic_debug/control`, which
+//! turns the kernel's debug messages on and off. And the check asks about
+//! each part and not about a mount inside it: where a container puts a
+//! writable `/proc/sys/net` over a read-only `/proc/sys`, that one is open.
 //!
 //! The names [`DEVICES_CLOSED_BUT_GPU`] and [`OTHER_SOCKETS_CLOSED_BUT_GPU`]
 //! or [`NETWORK_CLOSED_BUT_GPU`] stand in the place of the ones without, so
@@ -314,8 +323,12 @@ pub fn ready() -> Result<u32, String> {
             format!("{why}; give --unjailed-shell to run unconfined, as before 2026-12-23"),
         )
     })?;
-    can_drop_capabilities()
-        .map_err(|why| refuse("the command's capabilities cannot be dropped", why))?;
+    can_drop_capabilities().map_err(|why| {
+        refuse(
+            "the command's capabilities cannot be dropped",
+            format!("{why}; give --unjailed-shell to run unconfined"),
+        )
+    })?;
     can_filter().map_err(|why| {
         refuse(
             "the jail's call filter cannot be installed",
@@ -393,9 +406,7 @@ pub fn command(held: &Held, program: &OsStr) -> Command {
 /// What a CUDA program opens for writing: the driver's control file, its
 /// shared memory manager, one file for each GPU, and `/proc`
 /// ([`thread_names`]). Refuses where one of the three device files is
-/// missing, naming it. The driver's helper that makes a missing file is
-/// setuid root, which does nothing in a jail, so the files have to stand
-/// before.
+/// missing, naming it ([`missing`]).
 pub fn gpu_files() -> Result<Vec<PathBuf>, String> {
     let dir = Path::new(DEVICE_DIR);
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -403,11 +414,8 @@ pub fn gpu_files() -> Result<Vec<PathBuf>, String> {
         .iter()
         .map(|name| dir.join(name))
         .collect();
-    if let Some(missing) = files.iter().find(|p| !is_char_device(p)) {
-        return Err(format!(
-            "{} is not there, so this machine has no NVIDIA GPU whose driver is loaded",
-            missing.display()
-        ));
+    if let Some(at) = files.iter().position(|p| !is_char_device(p)) {
+        return Err(missing(at, &files[at]));
     }
     let mut gpus: Vec<PathBuf> = entries
         .filter_map(|e| e.ok())
@@ -422,6 +430,21 @@ pub fn gpu_files() -> Result<Vec<PathBuf>, String> {
     files.extend(gpus);
     files.push(thread_names()?);
     Ok(files)
+}
+
+/// Why the shared device file `path` is not there: the first of the two
+/// (`at` 0) comes with the driver, the second only with the first CUDA
+/// program after a boot, made by a helper of the driver that is setuid root
+/// and so does nothing inside a jail.
+fn missing(at: usize, path: &Path) -> String {
+    let why = match at {
+        0 => "this machine has no NVIDIA GPU, or its driver is not loaded",
+        _ => {
+            "the driver makes it when the first CUDA program starts, which cannot happen inside \
+             a jail. Start one outside it once (or `nvidia-modprobe -u -c=0`), then start again"
+        }
+    };
+    format!("{} is not there: {why}", path.display())
 }
 
 /// The parts of `/proc` that hold the machine's settings, which root may
@@ -1600,6 +1623,24 @@ hold.set()
         );
         assert_eq!(said[1], "refused 13\nFalse\nmem closed\nenviron closed\n");
         assert_eq!(said[2], "True\nmem closed\nenviron closed\n");
+    }
+
+    /// Each of the two shared device files is missing for a reason of its
+    /// own, and the refusal gives that one and what to do.
+    #[test]
+    fn a_missing_device_file_is_refused_with_its_own_reason() {
+        let driver = missing(0, Path::new("/dev/nvidiactl"));
+        assert!(
+            driver.starts_with("/dev/nvidiactl is not there: this machine has no NVIDIA GPU"),
+            "{driver}"
+        );
+        let memory = missing(1, Path::new("/dev/nvidia-uvm"));
+        assert!(
+            memory.starts_with("/dev/nvidia-uvm is not there: the driver makes it when the first")
+                && memory.contains("Start one outside it once")
+                && !memory.contains("no NVIDIA GPU"),
+            "{memory}"
+        );
     }
 
     /// Root is given `/proc` only where the machine's settings under it are

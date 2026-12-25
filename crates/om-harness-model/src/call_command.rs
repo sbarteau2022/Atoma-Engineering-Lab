@@ -3,8 +3,8 @@
 //!
 //! # The rule of a run
 //!
-//! Every plan `om-loop` builds is version 20 (`RunPolicy::typed_calls`). A call that does not pass its
-//! type is not a call: a name no tool has, arguments that are not one strict
+//! Every plan `om-loop` builds has typed calls (`RunPolicy::typed_calls`, since version 20). A call that
+//! does not pass its type is not a call: a name no tool has, arguments that are not one strict
 //! JSON object, a member that is missing, unknown, of the wrong type or out
 //! of range. It is not run and not counted, no later request holds it or a
 //! result of it, and after the reply's results the model is told which call

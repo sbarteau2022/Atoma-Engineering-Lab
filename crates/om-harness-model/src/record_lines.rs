@@ -692,9 +692,9 @@ pub struct Reach {
 
 impl Reach {
     /// The reach of a run started with a dispatch template's arguments
-    /// (`crate::dispatch::Template::child_args`), by the user and from the
-    /// kind of process this one is. A template gives no gate and no MCP
-    /// server; the arms runner sets `gate` for what it adds.
+    /// (its `args`), by the user and from the kind of process this one is. A
+    /// template gives no gate and no MCP server; the arms runner and the kit
+    /// trial set `gate` for what they add.
     ///
     /// Finding H4-7: the names are listed as the child lists them
     /// ([`credentials_named`]), whatever their order in the template; an

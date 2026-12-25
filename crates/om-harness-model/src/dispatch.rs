@@ -61,8 +61,9 @@
 //! 2026-12-24, whose children ran in the jail of 2026-12-23 (HARDEN-1
 //! finding H-7). That jail is gone (2026-12-25), so a version 1 template is
 //! refused by name: its runs cannot be repeated as they were registered.
-//! Records made with one verify as before, since a record holds its
-//! approach digests and no check makes them again from a template.
+//! A record made with one still verifies: a record holds its approach
+//! digests, and verifying compares the template's bytes with their digest
+//! and never reads them as a template.
 //!
 //! # What a child is
 //!

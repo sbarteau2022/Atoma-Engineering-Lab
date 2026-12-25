@@ -3,12 +3,16 @@
 //! in the run's paths. Text only, so it is built and tested on every machine
 //! the tests run on; `macos.rs` hands it to the system.
 //!
-//! How a profile is read: `(deny default)` refuses every operation, each
-//! `(allow OPERATION FILTER...)` after it opens one where a filter fits, and
-//! a path is given as `(param "NAME")`, whose value is passed beside the
-//! text and never read as part of it, so no path can add a rule. The kernel
-//! compares paths as it names them itself, with links followed: the caller
-//! passes them so.
+//! How a profile is read: `(deny default)` refuses the operations, but not
+//! all of them. WebKit's and Firefox's profiles say of `process-info*`, and
+//! Firefox's of `nvram*`, `iokit-get-properties` and `file-map-executable`,
+//! that it does not reach them, so the first three are refused by name. The
+//! fourth is left: a file has to be opened for reading before it is mapped.
+//! Then each `(allow OPERATION FILTER...)` opens an operation where a filter
+//! fits, and the last line that fits decides. A path is given as
+//! `(param "NAME")`, whose value is passed beside the text and never read as
+//! part of it, so no path can add a rule. The kernel compares paths as it
+//! names them itself, with links followed: the caller passes them so.
 //!
 //! What is open, beside what [`Jail`](super::Jail) grants:
 //! - starting programs, only from the paths that may be read;
@@ -18,6 +22,11 @@
 //! - signals and process details within the jail. Another process's
 //!   arguments and environment are not among the system values a command may
 //!   ask for;
+//! - semaphores by name (POSIX), which Python's process pools need. One that
+//!   another program of the user made can be taken or removed by a command
+//!   that knows its name;
+//! - Homebrew's whole folder but its `var`, where its services keep their
+//!   data. Its `etc` is read, and so is a password a service keeps there;
 //! - `/dev/null`, `/dev/zero`, `/dev/random`, `/dev/urandom` and the
 //!   command's own open files, no terminal;
 //! - one service, which turns user ids into names;
@@ -26,18 +35,26 @@
 //!   network's settings. No other Unix socket by name (a container engine,
 //!   an ssh agent) and not the keychain.
 //!
-//! Everything else is closed by the first rule, what a later macOS adds
-//! included: another application by Apple events, the window server, the
-//! clipboard, the GPU, preferences, a terminal.
+//! Everything else is closed by the first rule: another application by Apple
+//! events, the window server, the clipboard, the GPU, preferences, a
+//! terminal. So is an operation a later macOS adds, unless that system too
+//! leaves it out of the first rule.
 //!
 //! Provenance: written in this repository (2026-12-25). No source file is
 //! carried. The operations and filters are ones that published profiles for
 //! current macOS use: OpenAI's description of the Codex sandbox
 //! (openai.com/index/inside-the-codex-sandbox, 2026-11-18) and the profiles
 //! derived from it in the crate zerobox-sandboxing 0.3.0 (the list of system
-//! values is the one there, less what names a user's processes), the crate
+//! values began as the one there: less what names a user's processes, and
+//! with every value about the hardware where it names some), the crate
 //! birdcage 0.8.1, and the owner's own profile of 2026-11-17
 //! (SemDag-IR-BM25, Tools/seatbelt/no_network.sb, tested on macOS 27.0.1).
+//! Read on 2026-12-25 for single rules: WebKit's com.apple.WebProcess.sb.in
+//! and Firefox's SandboxPolicyContent.h and SandboxPolicyUtility.h (what the
+//! first rule does not reach), Codex's seatbelt_base_policy.sbpl
+//! (`kern.sysv.semmns`), and two reports of what a jailed tool lacked:
+//! mschulkind-oss/yolo-jail pull request 61 (Xcode's licence record) and
+//! anthropics/claude-code issue 116328 (the `sysctl.` names).
 
 use super::Network;
 use std::ffi::OsString;
@@ -75,6 +92,10 @@ pub const DEVICE_FILES: &[&str] = &["/dev/null", "/dev/zero", "/dev/random", "/d
 const BASE: &[&str] = &[
     "(version 1)",
     "(deny default)",
+    // The operations the first rule does not reach (module text).
+    "(deny process-info*)",
+    "(deny nvram*)",
+    "(deny iokit-get-properties)",
     "(allow process-fork)",
     "(allow signal (target same-sandbox))",
     "(allow process-info* (target same-sandbox))",
@@ -82,10 +103,14 @@ const BASE: &[&str] = &[
     "(allow file-read-metadata file-test-existence)",
     // Programs open the root directory to find where they are.
     r#"(allow file-read* (literal "/"))"#,
+    // With Xcode selected, `git`, `python3`, `cc` and `make` in /usr/bin
+    // first look here whether its licence was accepted, and end with 69
+    // when they cannot.
+    r#"(allow file-read* (literal "/Library/Preferences/com.apple.dt.Xcode.plist"))"#,
     r#"(allow file-read* file-write-data (subpath "/dev/fd"))"#,
     // The C library asks this service for a user's name and home.
     r#"(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))"#,
-    // The locks of Python's multiprocessing.
+    // The locks of Python's process pools.
     "(allow ipc-posix-sem)",
 ];
 
@@ -104,12 +129,19 @@ const VALUES: &[&str] = &[
     "kern.osvariant_status",
     "kern.osversion",
     "kern.secure_kernel",
+    // How many semaphores there may be: Python's ProcessPoolExecutor asks.
+    "kern.sysv.semmns",
     "kern.usrstack64",
     "kern.version",
-    "sysctl.proc_cputype",
     "vm.loadavg",
 ];
-const VALUE_STARTS: &[&str] = &["hw.", "machdep.cpu."];
+/// `sysctl.` is how a value's name is turned into its number and its form,
+/// which the program `sysctl` asks before the value itself.
+const VALUE_STARTS: &[&str] = &["hw.", "machdep.cpu.", "sysctl."];
+
+/// Under the system directories, and not the system's: the data of the
+/// services Homebrew runs (its folder is /usr/local on an Intel Mac).
+const NOT_READ: &[&str] = &["/opt/homebrew/var", "/usr/local/var"];
 
 /// What the open network adds. An address is not looked at: Seatbelt knows
 /// only `localhost` and any.
@@ -172,6 +204,11 @@ pub fn profile(full: &[PathBuf], read: &[PathBuf], network: Network) -> Profile 
         quoted("sysctl-name-prefix", VALUE_STARTS)
     ));
     lines.push(format!("(allow {READ}{})", quoted("subpath", SYSTEM_READ)));
+    // Before the run's own paths, so a grant inside one of these holds.
+    lines.push(format!(
+        "(deny file-read-data{})",
+        quoted("subpath", NOT_READ)
+    ));
     let mut params = Vec::new();
     for (kind, operations, paths) in [
         ("FULL", format!("{READ} file-write*"), full),
@@ -221,12 +258,12 @@ mod tests {
             (
                 Network::Closed,
                 crate::SEATBELT_OFFLINE,
-                18_289_771_225_392_327_237,
+                13_487_572_712_816_496_251,
             ),
             (
                 Network::Internet,
                 crate::SEATBELT_INTERNET,
-                17_101_253_870_446_460_371,
+                17_677_777_176_281_894_013,
             ),
         ] {
             assert_eq!(
@@ -255,14 +292,25 @@ mod tests {
         assert_eq!(made.text.matches("(param ").count(), made.params.len());
     }
 
-    /// Closed first, and every rule after it only allows: the parentheses
+    /// Closed first, and every rule after it only allows, but for the one
+    /// that takes back what lies under a system directory and is not the
+    /// system's, which comes before the run's own paths. The parentheses
     /// close on each line, outside of quotes.
     #[test]
     fn every_line_is_one_whole_rule_and_the_first_closes_everything() {
         for network in [Network::Closed, Network::Internet] {
             let text = sample(network).text;
             let lines: Vec<&str> = text.lines().collect();
-            assert_eq!(lines[..2], ["(version 1)", "(deny default)"]);
+            assert_eq!(
+                lines[..5],
+                [
+                    "(version 1)",
+                    "(deny default)",
+                    "(deny process-info*)",
+                    "(deny nvram*)",
+                    "(deny iokit-get-properties)",
+                ]
+            );
             for line in &lines {
                 let (mut depth, mut in_quotes) = (0i32, false);
                 for (at, c) in line.char_indices() {
@@ -276,10 +324,18 @@ mod tests {
                 }
                 assert!(depth == 0 && !in_quotes, "{line}");
             }
-            assert!(
-                lines[2..].iter().all(|l| l.starts_with("(allow ")),
-                "{text}"
+            let denied: Vec<usize> = (5..lines.len())
+                .filter(|at| !lines[*at].starts_with("(allow "))
+                .collect();
+            let [taken_back] = denied[..] else {
+                panic!("{text}")
+            };
+            assert_eq!(
+                lines[taken_back],
+                r#"(deny file-read-data (subpath "/opt/homebrew/var") (subpath "/usr/local/var"))"#
             );
+            let first_grant = lines.iter().position(|l| l.contains("(param ")).unwrap();
+            assert!(taken_back < first_grant, "{text}");
         }
     }
 
@@ -308,7 +364,9 @@ mod tests {
                 "appleevent",
                 "/dev/tty",
                 "/dev/ptmx",
-                "iokit",
+                "(allow iokit",
+                "(allow nvram",
+                "(allow process-info* (target others",
                 "job-creation",
                 "(allow default",
                 "/System/Volumes/Data",

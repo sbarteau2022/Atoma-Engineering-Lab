@@ -41,7 +41,9 @@
 
 use om_jail::{
     access, scope, Jail, Network, CAPABILITIES_DROPPED, DESCRIPTORS_CLOSED, DEVICES_CLOSED,
-    DEVICE_FILES, KEYRINGS_CLOSED, NAMESPACES_CLOSED, NETWORK_CLOSED, OTHER_SOCKETS_CLOSED, SCOPED,
+    DEVICES_CLOSED_BUT_GPU, DEVICE_FILES, KEYRINGS_CLOSED, NAMESPACES_CLOSED, NETWORK_CLOSED,
+    NETWORK_CLOSED_BUT_GPU, OTHER_SOCKETS_CLOSED, OTHER_SOCKETS_CLOSED_BUT_GPU, SCOPED, SEATBELT,
+    SEATBELT_INTERNET, SEATBELT_OFFLINE,
 };
 use std::fs;
 use std::io::Read;
@@ -217,6 +219,32 @@ fn the_names_of_what_a_jail_closes() {
         .iter()
         .all(|n| n.starts_with("om-jail-") && n.contains("-v")));
     assert_ne!(open, closed);
+}
+
+/// The names a machine of the gate does not bind, written out: one that
+/// changes changes the identity of every run under it, and this is where
+/// that shows (those it binds are written out in om-harness's executor
+/// test).
+#[test]
+fn the_names_of_the_other_machines_are_what_they_were() {
+    assert_eq!(
+        [
+            DEVICES_CLOSED_BUT_GPU,
+            NETWORK_CLOSED_BUT_GPU,
+            OTHER_SOCKETS_CLOSED_BUT_GPU,
+            SEATBELT,
+            SEATBELT_OFFLINE,
+            SEATBELT_INTERNET,
+        ],
+        [
+            "om-jail-devices-closed-but-nvidia-v1",
+            "om-jail-network-closed-but-cuda-sockets-v1",
+            "om-jail-other-than-internet-and-cuda-sockets-closed-v1",
+            "om-jail-seatbelt-v1",
+            "om-jail-seatbelt-no-network-v1",
+            "om-jail-seatbelt-internet-v1",
+        ]
+    );
 }
 
 #[test]
@@ -635,7 +663,8 @@ fn root_with_an_empty_bounding_set_still_makes_a_jail() {
         refused.starts_with("caps refused: ")
             && refused.contains("without CAP_SETPCAP")
             && refused.contains("capabilities left in its bounding set")
-            && refused.contains("run it as a user that is not root"),
+            && refused.contains("run it as a user that is not root")
+            && refused.contains("--unjailed-shell"),
         "{refused}"
     );
     fs::remove_dir_all(&root_dir).unwrap();

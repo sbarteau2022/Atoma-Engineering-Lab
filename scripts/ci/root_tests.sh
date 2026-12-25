@@ -8,7 +8,8 @@
 # still prints that line.
 #
 # What it runs, for each of these crates that is in scope:
-#   om-jail           every test (unit, closes, escape, gpu): as root the jail has capabilities to drop
+#   om-jail           every test (unit, closes, escape, gpu; macos says that only a Mac runs it): as root the jail has
+#                     capabilities to drop
 #   om-private        every test: a folder or file of another account is a case only root can make
 #   om-gate           every test: a sign-in log of another account is a case only root can make (the same case of a
 #                     principals file is om-private's, whose rule it is)

@@ -129,7 +129,7 @@ fn only_the_mcp_tools_are_offered_and_a_finish_call_is_refused_as_unknown() {
     // Packet HAR-WALL-END: the rule of a model failure, on its own line
     // after the tool list's.
     assert!(
-        text.contains("declared=echo,cwd\nmodel_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed\n"),
+        text.contains("declared=echo,cwd\nmodel_end: the run control is read before a model failure closes the run (since plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed\n"),
         "{text}"
     );
     // Every request, the first included, offers exactly the two MCP tools.

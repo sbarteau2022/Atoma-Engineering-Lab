@@ -1985,9 +1985,14 @@ fn parse_relay_verify(mut args: impl Iterator<Item = String>) -> Result<Command,
         .next()
         .ok_or("relay-verify needs DIR (a relay record)")?;
     if dir.starts_with("--") {
-        return Err(format!("relay-verify: unknown argument {dir}"));
+        return Err(format!("relay-verify: unknown argument {}", flag_of(&dir)));
     }
     if let Some(extra) = args.next() {
+        // A second path is named; of a flag, its name alone.
+        let extra = match extra.starts_with('-') {
+            true => flag_of(&extra),
+            false => &extra,
+        };
         return Err(format!("relay-verify: unknown argument {extra}"));
     }
     Ok(Command::RelayVerify {
@@ -2012,7 +2017,7 @@ fn parse_relay_report(mut args: impl Iterator<Item = String>) -> Result<Command,
             }
             "--harness-run" => harness_run = Some(PathBuf::from(value("an om-loop run folder")?)),
             other if other.starts_with("--") => {
-                return Err(format!("relay-report: unknown argument {other}"))
+                return Err(format!("relay-report: unknown argument {}", flag_of(other)))
             }
             other => {
                 if run_dir.is_some() {

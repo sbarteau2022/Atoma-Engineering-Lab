@@ -430,7 +430,7 @@
 //!     never closes `Finished`.
 //!   - `run.txt` says so on a `builtin_tools:` line.
 //!   - **A model failure at the wall (packet HAR-WALL-END).** Not opt-in
-//!     under this flag: the plan is version 18, and the loop reads the run
+//!     under this flag (a policy since version 18): the loop reads the run
 //!     control once more after a failed model attempt that no retry follows
 //!     (the attempts are spent, or the failure is not retryable). A cancel
 //!     read there closes the run `Cancelled`; a spent wall read there
@@ -473,14 +473,12 @@
 //! tool chain every request is the request before it with messages added at
 //! its end; nothing earlier is rewritten, and no user message is added:
 //!
-//! - A call whose arguments are not one strict JSON object is refused as
-//!   before, and stays a native call in the history with its arguments
-//!   replaced by `{}`; its tool result states the arguments' length,
-//!   whether they were UTF-8, their SHA-256 and at most their first 512
-//!   bytes, quoted, then the refusal. Every later request is then one that
-//!   any chat backend reads, this repository's own `om-server` included,
-//!   which refuses a history whose earlier call has arguments that are not
-//!   a JSON object.
+//! - A call that does not pass its type is on no later request (`# Typed
+//!   calls` below), so every request is one that any chat backend reads,
+//!   this repository's own `om-server` included, which refuses a history
+//!   whose earlier call has arguments that are not a JSON object. (Under a
+//!   plan before version 20 such a call stayed, its arguments replaced by
+//!   `{}` and its result quoting them.)
 //! - A notice (time warning, time up, scheduled, repeat, truncated) that
 //!   follows a reply whose tool results no request has carried yet rides at
 //!   the end of that reply's last tool result as one framed line, instead of
@@ -543,9 +541,12 @@
 //!
 //! # Typed calls and work plans (packet KIT-3)
 //!
-//! Every plan this command builds is version 20: a call that does not pass
-//! its type is not run and not kept ([`om_harness_model::call_command`]
-//! states the rule). A run recorded under an older version still replays;
+//! Every plan this command builds is version 20, with `--seal` 21 and with
+//! `--governed` 22, and in all three a call that does not pass its type is
+//! not run and not kept ([`om_harness_model::call_command`] states the
+//! rule). A version named beside an option above is the first that had the
+//! option's policy, not the number a plan of today carries. A run recorded
+//! under an older version still replays;
 //! no option of this command makes a new one (2026-12-25: the options that
 //! did, for experiments that are done, are gone). `--work-plans` offers the tool `work` in the place of `shell`
 //! ([`om_harness_model::work_tool`]).
@@ -1134,7 +1135,8 @@ fn digest_hex(name: &str, text: &str) -> Result<Digest32, String> {
 fn usage(why: &str) -> ExitCode {
     eprintln!("om-loop: {why}");
     eprintln!(
-        "usage: om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
+        "usage (a plan version named beside an option is the first that had it): \
+         om-loop --endpoint URL --model NAME --out DIR (--token-ceiling N | --tokens-unlimited) \
          [--context-window N] [--api-key-env VAR] [--max-turns N] [--max-tool-calls N] [--wall-seconds N] [--shell-seconds N] \
          [--model-call-seconds N] [--max-output-tokens N] [--temperature-milli N] [--seed N] \
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
@@ -3045,14 +3047,14 @@ fn builtin_lines(args: &Args, plan: &LoopPlan, engine: &Engine) -> String {
 }
 
 /// Packet HAR-WALL-END: the `run.txt` line of a run whose plan reads the
-/// run control before a model failure closes the run (plan version 18),
+/// run control before a model failure closes the run (since plan version 18),
 /// read from the plan. Empty for every other plan, so such a run's
 /// `run.txt` is the build before's.
 fn model_end_lines(plan: &LoopPlan) -> String {
     if !plan.parts().policy.live.is_some_and(|l| l.read_before_end) {
         return String::new();
     }
-    "model_end: the run control is read before a model failure closes the run (plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed\n"
+    "model_end: the run control is read before a model failure closes the run (since plan version 18): a cancel read there closes the run cancelled and a spent wall read there closes it at the wall after the summary turn, as when the wall falls on an earlier attempt; otherwise the run closes model_failed\n"
         .to_string()
 }
 

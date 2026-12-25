@@ -20,10 +20,10 @@
 //! - A program that cannot be started ends the call with `sandbox-exec`'s
 //!   own status, where on Linux the start itself fails.
 //!
-//! [`ready`] does not take the profile on trust: before the first jail of a
-//! process it starts a command under one and checks that it runs, and that a
-//! directory it may list without the jail cannot be listed inside it. A
-//! machine where either fails is refused, naming `--unjailed-shell`.
+//! [`ready`] does not take the profiles on trust: before the first jail of a
+//! process it starts a command under each network's and checks that it runs,
+//! and that a directory it may list without the jail cannot be listed inside
+//! it. A machine where either fails is refused, naming `--unjailed-shell`.
 //!
 //! Provenance: written in this repository (2026-12-25). No source file is
 //! carried. The command line is the one OpenAI describes for Codex
@@ -80,13 +80,6 @@ fn check() -> Result<(), String> {
         let words = String::from_utf8_lossy(&out.stderr).trim().to_string();
         Ok((out.status.success(), format!("{}: {words}", out.status)))
     };
-    let held = Held(profile(&[], &[], Network::Closed));
-    let (runs, words) = said(command(&held, OsStr::new("/usr/bin/true")))?;
-    if !runs {
-        return Err(format!(
-            "/usr/bin/true does not run in the jail ({words}); if the harness is itself inside a sandbox, none can be made in it"
-        ));
-    }
     let list = |mut command: Command| {
         command.arg("/Users");
         said(command)
@@ -97,9 +90,22 @@ fn check() -> Result<(), String> {
             "/bin/ls /Users fails without a jail ({words}), so whether the jail holds cannot be checked"
         ));
     }
-    let (reached, _) = list(command(&held, OsStr::new("/bin/ls")))?;
-    if reached {
-        return Err("/bin/ls /Users succeeds inside the jail, so it does not hold".to_string());
+    // Both, since each has rules the other has not, and a system that does
+    // not take one of them starts no command at all.
+    for network in [Network::Closed, Network::Internet] {
+        let held = Held(profile(&[], &[], network));
+        let (runs, words) = said(command(&held, OsStr::new("/usr/bin/true")))?;
+        if !runs {
+            return Err(format!(
+                "/usr/bin/true does not run in the jail with {network:?} ({words}); if the harness is itself inside a sandbox, none can be made in it"
+            ));
+        }
+        let (reached, _) = list(command(&held, OsStr::new("/bin/ls")))?;
+        if reached {
+            return Err(format!(
+                "/bin/ls /Users succeeds inside the jail with {network:?}, so it does not hold"
+            ));
+        }
     }
     Ok(())
 }
