@@ -121,7 +121,7 @@ pub struct DecisionBody {
 }
 
 impl DecisionBody {
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(MAX_DECISION_BYTES);
         out.extend(DECISION_MAGIC);
         out.extend(DECISION_VERSION.to_le_bytes());
