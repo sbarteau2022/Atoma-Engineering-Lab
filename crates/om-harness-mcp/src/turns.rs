@@ -42,7 +42,7 @@
 //!
 //! - Each call has the deadline and the output bound in the [`CallLimits`]
 //!   given to [`split`]; at the deadline the server is killed, as for every
-//!   call ([`McpStdio`]'s stated limits: no restart).
+//!   call ([`McpClient`]'s stated limits: no restart).
 //! - The server's line bound ([`crate::McpConfig::max_line_bytes`]) bounds
 //!   the whole answer line. With a line bound of 1 MiB a turn is less than
 //!   1 MiB by the JSON framing and escaping around it.
@@ -61,7 +61,7 @@
 //! grants name the server is the plan of a run without a turn tool.
 
 use crate::json::{self, Value};
-use crate::stdio::McpStdio;
+use crate::stdio::McpClient;
 use om_harness::agent::{TurnAnswer, TurnPort};
 use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{CallLimits, ToolTransport, TransportReply};
@@ -93,7 +93,7 @@ fn put(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update(bytes);
 }
 
-fn lock(server: &Mutex<McpStdio>) -> Result<std::sync::MutexGuard<'_, McpStdio>, OmError> {
+fn lock(server: &Mutex<McpClient>) -> Result<std::sync::MutexGuard<'_, McpClient>, OmError> {
     server.lock().map_err(|_| {
         refuse(
             "the shared server's lock is poisoned (a call panicked while it held it)",
@@ -105,7 +105,7 @@ fn lock(server: &Mutex<McpStdio>) -> Result<std::sync::MutexGuard<'_, McpStdio>,
 /// The server as the tool executor sees it: every listed tool but the turn
 /// tool, with the server's own identity.
 pub struct McpShared {
-    server: Arc<Mutex<McpStdio>>,
+    server: Arc<Mutex<McpClient>>,
     identity: Digest32,
     tools: Vec<ToolId>,
 }
@@ -137,7 +137,7 @@ impl ToolTransport for McpShared {
 
 /// The turn source a tool of the shared server serves.
 pub struct McpTurnPort {
-    server: Arc<Mutex<McpStdio>>,
+    server: Arc<Mutex<McpClient>>,
     name: String,
     tool: ToolId,
     limits: CallLimits,
@@ -160,7 +160,7 @@ impl McpTurnPort {
 /// tool, a turn port served by that tool. The tool must be listed; it is
 /// left out of the transport's tools. `limits` are each turn call's.
 pub fn split(
-    server: McpStdio,
+    server: McpClient,
     turns_tool: Option<&str>,
     limits: CallLimits,
 ) -> Result<(McpShared, Option<McpTurnPort>), OmError> {

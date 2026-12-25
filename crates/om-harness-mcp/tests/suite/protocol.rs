@@ -9,13 +9,13 @@
 
 use crate::common::*;
 use om_harness::TransportReply;
-use om_harness_mcp::{McpConfig, McpStdio};
+use om_harness_mcp::{McpClient, McpConfig};
 use om_ir::OmError;
 use std::time::{Duration, Instant};
 
 struct Run {
     rig: Rig,
-    transport: McpStdio,
+    transport: McpClient,
     result: Result<TransportReply, OmError>,
 }
 
@@ -37,7 +37,7 @@ fn run_with(mode: &str, edit: impl FnOnce(&mut McpConfig)) -> Run {
     let rig = Rig::new(mode);
     let mut config = rig.config(mode);
     edit(&mut config);
-    let mut transport = McpStdio::start(config).unwrap();
+    let mut transport = McpClient::start(config).unwrap();
     let result = call(&mut transport, "echo", r#"{"text":"hi"}"#, &easy());
     Run {
         rig,
@@ -161,7 +161,7 @@ fn a_line_exactly_at_the_bound_is_accepted_and_one_past_it_is_not() {
             config
                 .args
                 .extend(["--oversize".to_string(), "10".to_string()]);
-            let mut t = McpStdio::start(config).unwrap();
+            let mut t = McpClient::start(config).unwrap();
             call(&mut t, "echo", r#"{"text":"x"}"#, &easy()).unwrap();
             rig.tee_lines()[2].len()
         };
@@ -169,7 +169,7 @@ fn a_line_exactly_at_the_bound_is_accepted_and_one_past_it_is_not() {
         config
             .args
             .extend(["--oversize".to_string(), size.to_string()]);
-        let mut transport = McpStdio::start(config).unwrap();
+        let mut transport = McpClient::start(config).unwrap();
         let result = call(&mut transport, "echo", r#"{"text":"x"}"#, &easy());
         assert_eq!(rig.tee_lines()[2].len(), 4096 + extra);
         assert_eq!(result.is_ok(), accepted, "{result:?}");
@@ -417,7 +417,7 @@ fn the_output_bound_is_enforced_while_reading_not_after() {
     let rig = Rig::new("bound");
     let mut config = rig.config("big");
     config.max_line_bytes = 1 << 20;
-    let mut transport = McpStdio::start(config).unwrap();
+    let mut transport = McpClient::start(config).unwrap();
     let reply = call(
         &mut transport,
         "echo",
@@ -523,7 +523,7 @@ fn an_endless_line_is_cut_at_the_output_bound_and_at_the_line_bound_whichever_is
     let rig = Rig::new("endless-line");
     let mut config = rig.config("endless");
     config.max_line_bytes = 4096;
-    let mut transport = McpStdio::start(config).unwrap();
+    let mut transport = McpClient::start(config).unwrap();
     let text = message(
         call(
             &mut transport,

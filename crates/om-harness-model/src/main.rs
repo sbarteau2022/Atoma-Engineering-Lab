@@ -23,7 +23,7 @@
 //!                 [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...]
 //!                 [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
-//!                [--judge NAME...] [--campaign NAME]
+//!                [--mcp-url URL [--mcp-key-env VAR] --mcp-tool NAME...] [--judge NAME...] [--campaign NAME]
 //!                [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
@@ -108,7 +108,7 @@
 //!   model otherwise. The loop is `run_loop_verified`. It is the one checker
 //!   built; any other name is refused.
 //! - `--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME...`: tools of
-//!   an MCP stdio server (`om_harness_mcp::McpStdio`). The program is pinned by
+//!   an MCP stdio server (`om_harness_mcp::McpClient`). The program is pinned by
 //!   the SHA-256 of its file and runs in `DIR/work` with only `PATH` in its
 //!   environment (but see `--mcp-env` below). Each named tool must be in its
 //!   `tools/list`; it is offered under that name with parameters read from its
@@ -119,7 +119,7 @@
 //!   version 13, packet HAR-OFFER), and granted `--max-tool-calls` calls, 30
 //!   seconds (or the wall budget, if less) and 1 MiB of output a call. With
 //!   `--no-executor` the server is still asked for its listing, so the plan is
-//!   the same, and nothing is attached.
+//!   the same, and nothing is attached. `--mcp-url URL`: [`om_harness_model::mcp_http`].
 //! - `--judge NAME` (repeatable) and `--campaign NAME`: after the run, the
 //!   campaign judges of packet PH-2 are asked of the run's campaign receipt,
 //!   built from its record ([`om_harness_model::campaign`] says which field
@@ -665,8 +665,8 @@ use om_harness::{
     ProcessConfig, ProcessExecutor, ToolExecutor, VerifierPort, FILE_FROM,
 };
 use om_harness_mcp::{
-    file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, EnvFrom, McpConfig,
-    McpShared, McpStdio, McpTurnPort,
+    file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, EnvFrom, McpClient,
+    McpConfig, McpHttpConfig, McpShared, McpTurnPort,
 };
 use om_harness_model::campaign::{campaign_receipt, Judge, RunFacts};
 use om_harness_model::code_command::{code_command, graph_lines, linked_workspace};
@@ -676,6 +676,7 @@ use om_harness_model::gate::{
     gate_line, parse_gate, ready, Gate, ReadyGate, TestCommandVerifier, TEST_COMMAND,
 };
 use om_harness_model::http::Url;
+use om_harness_model::mcp_http::HostedPost;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
     WORKSPACE_NAME,
@@ -845,8 +846,8 @@ const DEFAULT_GRAPH_FILE_BUDGET_PERMILLE: u16 = 200;
 /// `--mcp-server`, its digest, its arguments and environment, the tools
 /// asked of it and the tool that serves the user turns.
 struct McpArgs {
-    program: PathBuf,
-    sha256: Digest32,
+    /// `--mcp-server` and its digest, or `--mcp-url` (packet MCP-HTTP).
+    server: McpServerArg,
     tools: Vec<String>,
     /// `--mcp-arg`, in order.
     args: Vec<String>,
@@ -860,6 +861,18 @@ struct McpArgs {
     /// `--mcp-tool-from-turn NAME=N` (packet HAR-LATE), sorted by name:
     /// tools of the server offered from user turn N on.
     later: Vec<(String, u32)>,
+}
+
+/// Where the MCP server is.
+enum McpServerArg {
+    /// A program on this machine, pinned by the SHA-256 of its file.
+    Program { program: PathBuf, sha256: Digest32 },
+    /// A Streamable HTTP endpoint (C32), the one URL its tools may reach
+    /// (C33), with the variable its bearer key is read from.
+    Url {
+        url: String,
+        key_env: Option<String>,
+    },
 }
 
 /// `--mcp-tool-from-turn NAME=N`: NAME is the text before the last `=`,
@@ -1235,6 +1248,8 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut gate_file: Option<PathBuf> = None;
     let mut mcp_server: Option<PathBuf> = None;
     let mut mcp_sha256 = None;
+    let mut mcp_url: Option<String> = None;
+    let mut mcp_key_env: Option<String> = None;
     let mut mcp_tools: Vec<String> = Vec::new();
     let mut mcp_args: Vec<String> = Vec::new();
     let mut mcp_env: Vec<(String, String)> = Vec::new();
@@ -1262,6 +1277,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut summary_grace_seconds: Option<u64> = None;
     let mut build_tools: Vec<String> = Vec::new();
     let mut kit: Option<PathBuf> = None;
+    let mut packs: Vec<String> = Vec::new();
     let mut work_plans = false;
     let mut work_seconds: Option<u64> = None;
     let mut rerun_checks = false;
@@ -1357,6 +1373,8 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--gate" => gate_file = Some(PathBuf::from(value("--gate")?)),
             "--mcp-server" => mcp_server = Some(PathBuf::from(value("--mcp-server")?)),
+            "--mcp-url" => mcp_url = Some(value("--mcp-url")?),
+            "--mcp-key-env" => mcp_key_env = Some(value("--mcp-key-env")?),
             "--mcp-server-sha256" => {
                 mcp_sha256 = Some(digest_hex(
                     "--mcp-server-sha256",
@@ -1454,6 +1472,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 )?)
             }
             "--kit" => kit = Some(PathBuf::from(value("--kit")?)),
+            "--pack" => packs.push(value("--pack")?),
             "--work-plans" => work_plans = true,
             "--work-seconds" => {
                 let n = num("--work-seconds", value("--work-seconds")?)?;
@@ -1560,7 +1579,29 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             return Err("--archive-keep-turns needs --archive-trigger-permille".to_string())
         }
     };
-    if mcp_server.is_none() {
+    if mcp_url.is_some() {
+        if mcp_server.is_some() || mcp_sha256.is_some() {
+            return Err(
+                "--mcp-url and --mcp-server: the MCP tools come from one server; give one"
+                    .to_string(),
+            );
+        }
+        let program_only = [
+            (!mcp_args.is_empty(), "--mcp-arg"),
+            (!mcp_env.is_empty(), "--mcp-env"),
+            (!mcp_env_from.is_empty(), "--mcp-env-from"),
+        ];
+        if let Some((_, flag)) = program_only.iter().find(|(given, _)| *given) {
+            return Err(format!(
+                "{flag} is of an MCP server's process; --mcp-url names an endpoint"
+            ));
+        }
+    } else if mcp_key_env.is_some() {
+        return Err(
+            "--mcp-key-env needs --mcp-url: it is the bearer key of that endpoint".to_string(),
+        );
+    }
+    if mcp_server.is_none() && mcp_url.is_none() {
         let without = [
             (!mcp_args.is_empty(), "--mcp-arg"),
             (!mcp_env.is_empty(), "--mcp-env"),
@@ -1609,14 +1650,43 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     }
     // Sorted by name: the plan names its later tools in ascending order.
     later.sort();
+    // Packet PACK-1: the kit is read before the MCP tools are settled, so
+    // the MCP tools of the chosen packs join the `--mcp-tool`s.
+    let kit = match kit {
+        None if !packs.is_empty() => return Err("--pack needs --kit".to_string()),
+        None => None,
+        Some(path) => Some(om_harness_model::kit::RunKit::open(&path, &packs)?),
+    };
+    if let Some(k) = &kit {
+        let from_packs = k.pack_mcp();
+        if !from_packs.is_empty() && mcp_server.is_none() && mcp_url.is_none() {
+            return Err(format!(
+                "--pack names MCP tools {from_packs:?}; give the server with --mcp-server or --mcp-url"
+            ));
+        }
+        for n in from_packs {
+            if !mcp_tools.contains(&n) {
+                mcp_tools.push(n);
+            }
+        }
+    }
+    let asked = !mcp_tools.is_empty() || turns_tool.is_some() || !later.is_empty();
     let mcp = match (mcp_server, mcp_sha256) {
-        (None, None) if mcp_tools.is_empty() => None,
-        (Some(program), Some(sha256))
-            if !mcp_tools.is_empty() || turns_tool.is_some() || !later.is_empty() =>
-        {
+        (None, None) if mcp_url.is_some() => {
+            if !asked {
+                return Err("--mcp-url needs at least one --mcp-tool or a --turns-tool".to_string());
+            }
+            // The egress rule (C33) and the endpoint's TLS rule, before
+            // anything is written.
+            let url = mcp_url.as_deref().unwrap_or_default();
+            om_harness_mcp::check_url(url).map_err(|e| format!("--mcp-url {url}: {e}"))?;
+            om_hosted::endpoint::Endpoint::parse(url, "--mcp-url")
+                .map_err(|e| format!("--mcp-url {url}: {e}"))?;
             Some(McpArgs {
-                program,
-                sha256,
+                server: McpServerArg::Url {
+                    url: mcp_url.take().unwrap_or_default(),
+                    key_env: mcp_key_env.take(),
+                },
                 tools: mcp_tools,
                 args: mcp_args,
                 env: mcp_env,
@@ -1625,6 +1695,16 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 later,
             })
         }
+        (None, None) if mcp_tools.is_empty() => None,
+        (Some(program), Some(sha256)) if asked => Some(McpArgs {
+            server: McpServerArg::Program { program, sha256 },
+            tools: mcp_tools,
+            args: mcp_args,
+            env: mcp_env,
+            env_from: mcp_env_from,
+            turns_tool,
+            later,
+        }),
         (Some(_), Some(_)) => {
             return Err("--mcp-server needs at least one --mcp-tool or a --turns-tool".to_string())
         }
@@ -1634,7 +1714,11 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                     .to_string(),
             )
         }
-        (None, _) => return Err("--mcp-server-sha256 and --mcp-tool need --mcp-server".to_string()),
+        (None, _) => {
+            return Err(
+                "--mcp-server-sha256 and --mcp-tool need --mcp-server (or --mcp-url)".to_string(),
+            )
+        }
     };
     // Packet COORD-4: the test command needs its gate file and the
     // workspace it runs in; a gate file needs that verifier.
@@ -1896,10 +1980,6 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         no_builtin_tools,
         unjailed_shell,
     })?;
-    let kit = match kit {
-        None => None,
-        Some(path) => Some(om_harness_model::kit::RunKit::open(&path)?),
-    };
     let from = match (from, from_turn) {
         (None, None) => None,
         (Some(run), Some(turn)) => Some((run, turn)),
@@ -2439,8 +2519,19 @@ fn plan_for(
         tools.push(ToolDecl {
             offer: ToolOffer {
                 name: b"memory_commit".to_vec(),
-                description: b"Keep a summary in the short-term memory, admitted by this run's record so far and covering the research records it holds.".to_vec(),
-                params: vec![str_param(b"summary", 65536, b"The summary to keep.")],
+                description: b"Keep a summary in the short-term memory, admitted by this run's record so far and covering the research records it holds. With pin=true it also stays in view as core memory: what you must not lose when older turns are archived.".to_vec(),
+                // Packet PIN-1 (C65): the model decides what stays in view.
+                params: vec![
+                    ParamDecl {
+                        name: b"pin".to_vec(),
+                        ty: ParamType::Bool,
+                        description: b"Keep this entry in view, in the core memory, for the rest of the run.".to_vec(),
+                        required: false,
+                        default: None,
+                        format: None,
+                    },
+                    str_param(b"summary", 65536, b"The summary to keep."),
+                ],
             },
             target: ToolTarget::MemoryCommit,
         });
@@ -2768,21 +2859,30 @@ fn mcp_tools(
     work: &Path,
     args: &Args,
 ) -> Result<(McpTools, ToolExecutor<McpShared>, Option<McpTurnPort>), String> {
-    let program = fs::canonicalize(&mcp.program)
-        .map_err(|e| format!("cannot find the MCP server {}: {e}", mcp.program.display()))?;
-    let found = file_sha256(&program).map_err(|e| e.to_string())?;
-    if found != mcp.sha256 {
-        return Err(format!(
-            "the MCP server {} has SHA-256 {found}, not the {} --mcp-server-sha256 names",
-            program.display(),
-            mcp.sha256
-        ));
-    }
-    let mut config = McpConfig::new(program, mcp.sha256, work.to_path_buf());
-    config.args = mcp.args.clone();
-    config.env = mcp_child_env(mcp);
-    config.env_from = env_from;
-    let server = McpStdio::start(config).map_err(|e| e.to_string())?;
+    let server = match &mcp.server {
+        McpServerArg::Program { program, sha256 } => {
+            let program = fs::canonicalize(program)
+                .map_err(|e| format!("cannot find the MCP server {}: {e}", program.display()))?;
+            let found = file_sha256(&program).map_err(|e| e.to_string())?;
+            if found != *sha256 {
+                return Err(format!(
+                    "the MCP server {} has SHA-256 {found}, not the {sha256} --mcp-server-sha256 names",
+                    program.display()
+                ));
+            }
+            let mut config = McpConfig::new(program, *sha256, work.to_path_buf());
+            config.args = mcp.args.clone();
+            config.env = mcp_child_env(mcp);
+            config.env_from = env_from;
+            McpClient::start(config).map_err(|e| e.to_string())?
+        }
+        McpServerArg::Url { url, key_env } => {
+            let poster = HostedPost::new(url, key_env.as_deref(), None)
+                .map_err(|e| format!("--mcp-url {url}: {e}"))?;
+            McpClient::connect_http(McpHttpConfig::new(url.clone()), Box::new(poster))
+                .map_err(|e| format!("--mcp-url {url}: {e}"))?
+        }
+    };
     let mut decls = Vec::new();
     let mut picked = Vec::new();
     let later = mcp.later.iter().map(|(name, _)| name);
@@ -2864,10 +2964,22 @@ fn mcp_lines(args: &Args, turn_port: Option<&McpTurnPort>) -> String {
     };
     // Review finding JW-6: the server is a process of its own, with no jail,
     // and the record of a run that started one says so beside the shell's.
-    text.push_str(&record_lines::mcp_confinement(
-        !args.no_executor && !args.no_builtin_tools && !args.work_plans,
-        args.unjailed_shell,
-    ));
+    match &mcp.server {
+        McpServerArg::Program { .. } => text.push_str(&record_lines::mcp_confinement(
+            !args.no_executor && !args.no_builtin_tools && !args.work_plans,
+            args.unjailed_shell,
+        )),
+        // An endpoint runs nothing on this machine.
+        McpServerArg::Url { .. } => text.push_str(record_lines::MCP_REMOTE),
+    }
+    if let McpServerArg::Url { url, key_env } = &mcp.server {
+        // Packet MCP-HTTP: the one URL the MCP tools could reach (C33), and
+        // the name of the variable the key came from, never its value.
+        text.push_str(&format!("mcp_url: {url:?}\n"));
+        if let Some(var) = key_env {
+            text.push_str(&format!("mcp_key_env: {var:?} (value not recorded)\n"));
+        }
+    }
     for arg in &mcp.args {
         text.push_str(&format!("mcp_arg: {arg:?}\n"));
     }
@@ -3716,7 +3828,12 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             let (mut read, mut write) = (args.shell_read.clone(), args.shell_write.clone());
             if let Some((kit, draft)) = &kit_dirs {
                 // The report of a kit tool's call names files of its record.
-                read.extend([kit.clone(), out.join("plan")]);
+                read.extend([
+                    kit.clone(),
+                    out.join("plan"),
+                    fs::canonicalize(out.join(om_harness_model::kit_pack::RUN_PACKS))
+                        .map_err(|e| format!("cannot resolve the kit's packs: {e}"))?,
+                ]);
                 write.push(draft.clone());
             }
             let jail = commands_jail(read, write, Some(shell_tmp), args.shell_jail)?;

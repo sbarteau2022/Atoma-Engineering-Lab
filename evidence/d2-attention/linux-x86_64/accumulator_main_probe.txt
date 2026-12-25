@@ -1,0 +1,72 @@
+PROBE: om-torus kernel::Running and RunningQ on main c400cf2, equal keys of value 0.7, total weight 1.5, eps 1e-3.
+Built 2026-12-24 on Linux x86_64 (cloud), release. A stand-alone program depending on crates/om-torus by path.
+Columns: degree, keys, f64 error at reversal, Q32.31 readout at reversal, Q32.31 readout at the keys' phase.
+
+n= 1 N=     100 f64@pi err=2.95e-14  Q@pi=0.700000  Q@0=0.699999984
+n= 1 N=    1000 f64@pi err=2.95e-14  Q@pi=0.700000  Q@0=0.699999845
+n= 1 N=   10000 f64@pi err=1.49e-14  Q@pi=0.700000  Q@0=0.699999689
+n= 1 N=  100000 f64@pi err=2.81e-13  Q@pi=0.699988  Q@0=0.699987582
+n= 1 N= 1000000 f64@pi err=9.10e-12  Q@pi=0.699783  Q@0=0.699782676
+n= 2 N=     100 f64@pi err=6.96e-13  Q@pi=0.700007  Q@0=0.699999982
+n= 2 N=    1000 f64@pi err=2.59e-11  Q@pi=0.699772  Q@0=0.699999943
+n= 2 N=   10000 f64@pi err=3.83e-10  Q@pi=0.696623  Q@0=0.699999155
+n= 2 N=  100000 f64@pi err=6.49e-10  Q@pi=0.688772  Q@0=0.699979628
+n= 2 N= 1000000 f64@pi err=3.11e-10  Q@pi=0.234431  Q@0=0.699819641
+n= 4 N=     100 f64@pi err=1.24e-11  Q@pi=0.700016  Q@0=0.699999994
+n= 4 N=    1000 f64@pi err=4.31e-11  Q@pi=0.699775  Q@0=0.699999966
+n= 4 N=   10000 f64@pi err=7.57e-10  Q@pi=0.701669  Q@0=0.699999141
+n= 4 N=  100000 f64@pi err=1.23e-9  Q@pi=0.750356  Q@0=0.699993530
+n= 4 N= 1000000 f64@pi err=2.19e-7  Q@pi=0.555254  Q@0=0.699891669
+n= 8 N=     100 f64@pi err=2.34e-10  Q@pi=0.699795  Q@0=0.699999997
+n= 8 N=    1000 f64@pi err=3.59e-9  Q@pi=0.696498  Q@0=0.699999982
+n= 8 N=   10000 f64@pi err=2.16e-8  Q@pi=0.712476  Q@0=0.699999790
+n= 8 N=  100000 f64@pi err=2.02e-7  Q@pi=0.589263  Q@0=0.699997878
+n= 8 N= 1000000 f64@pi err=6.35e-7  Q@pi=0.102946  Q@0=0.699983762
+n=16 N=     100 f64@pi err=6.89e-9  Q@pi=0.700993  Q@0=0.700000000
+n=16 N=    1000 f64@pi err=3.64e-7  Q@pi=0.647918  Q@0=0.699999999
+n=16 N=   10000 f64@pi err=6.21e-7  Q@pi=0.802554  Q@0=0.699999978
+n=16 N=  100000 f64@pi err=1.86e-5  Q@pi=0.550102  Q@0=0.699999864
+n=16 N= 1000000 f64@pi err=5.72e-4  Q@pi=Empty  Q@0=0.699998142
+n=24 N=     100 f64@pi err=6.95e-6  Q@pi=0.744582  Q@0=0.700000000
+n=24 N=    1000 f64@pi err=8.75e-6  Q@pi=1.232346  Q@0=0.700000000
+n=24 N=   10000 f64@pi err=6.95e-4  Q@pi=Empty  Q@0=0.699999999
+n=24 N=  100000 f64@pi err=8.57e-3  Q@pi=Empty  Q@0=0.699999994
+n=24 N= 1000000 f64@pi err=3.21e-2  Q@pi=Empty  Q@0=0.699999926
+n=32 N=     100 f64@pi err=2.70e-4  Q@pi=0.766540  Q@0=Overflow
+n=32 N=    1000 f64@pi err=1.21e-2  Q@pi=Empty  Q@0=Overflow
+n=32 N=   10000 f64@pi err=1.51e-1  Q@pi=Empty  Q@0=Overflow
+n=32 N=  100000 f64@pi err=1.68e0  Q@pi=-0.068327  Q@0=Overflow
+n=32 N= 1000000 f64@pi err=1.01e0  Q@pi=Empty  Q@0=Overflow
+n=24 1000 keys w=1: @pi Ok(0.6995580694638193) @0 Err(Overflow) wsum 1000
+n=32 1000 keys w=1: @pi Err(Overflow) @0 Err(Overflow) wsum 1000
+leak 2.44e-4: Q@0.3 Ok(0.6999996537342668) Q@0.3+pi Ok(0.7004370796494186) f64 Ok(0.6999999999127705)
+leak 1.53e-5: Q@0.3 Ok(0.6999997231177986) Q@0.3+pi Ok(0.7004686794243753) f64 Ok(0.6999999897809552)
+
+---- program (src/main.rs) ----
+use om_torus::kernel::Kernel;
+use std::f64::consts::PI;
+fn main(){
+  // equal keys value 0.7, total weight 1.5, eps 1e-3, read at phase reversal
+  for n in [1u32,2,4,8,16,24,32]{
+    for big_n in [100usize,1_000,10_000,100_000,1_000_000]{
+      let k=Kernel::new(n,1e-3,0.0).unwrap();
+      let w=1.5/big_n as f64;
+      let mut f=k.start(); let mut q=k.start_q();
+      let mut qerr=None;
+      for _ in 0..big_n{ f.push(k,w,0.0,0.7).unwrap(); if qerr.is_none(){ if let Err(e)=q.push(k,w,0.0,0.7){qerr=Some(e);} } }
+      let rf=f.readout(k,PI).unwrap();
+      let rq=match qerr{Some(e)=>format!("push {:?}",e),None=>match q.readout(k,PI){Ok(v)=>format!("{:.6}",v),Err(e)=>format!("{:?}",e)}};
+      // same phase read (no reversal)
+      let rq0=match q.readout(k,0.0){Ok(v)=>format!("{:.9}",v),Err(e)=>format!("{:?}",e)};
+      println!("n={n:2} N={big_n:8} f64@pi err={:.2e}  Q@pi={rq}  Q@0={rq0}", (rf-0.7).abs());
+    }
+  }
+  // weight 1 keys, n=24
+  for n in [24u32,32]{ let k=Kernel::new(n,1e-3,0.0).unwrap(); let mut q=k.start_q();
+    for i in 0..1000{ if let Err(e)=q.push(k,1.0,0.0,0.7){println!("n={n} push {i} {:?}",e);break;} }
+    println!("n={n} 1000 keys w=1: @pi {:?} @0 {:?} wsum {}", q.readout(k,PI), q.readout(k,0.0), q.weight_sum().to_f64()); }
+  // leak case
+  for leak in [1.0/4096.0, 1.0/65536.0]{ let k=Kernel::new(2,1e-3,leak).unwrap(); let mut q=k.start_q(); let mut f=k.start();
+    for _ in 0..200_000{ q.push(k,1e-3,0.3,0.7).unwrap(); f.push(k,1e-3,0.3,0.7).unwrap(); }
+    println!("leak {leak:.2e}: Q@0.3 {:?} Q@0.3+pi {:?} f64 {:?}", q.readout(k,0.3), q.readout(k,0.3+PI), f.readout(k,0.3+PI)); }
+}

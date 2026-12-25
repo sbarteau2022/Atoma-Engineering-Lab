@@ -7,7 +7,7 @@
 
 use crate::common::*;
 use om_harness::{ToolTransport, TransportReply};
-use om_harness_mcp::{file_sha256, EnvFrom, McpConfig, McpStdio};
+use om_harness_mcp::{file_sha256, EnvFrom, McpClient, McpConfig};
 use om_ir::digest::Digest32;
 use std::os::unix::fs::PermissionsExt;
 
@@ -31,7 +31,7 @@ fn a_program_that_is_not_the_pinned_one_is_refused_before_it_is_started() {
     let rig = Rig::new("pin");
     let mut config = rig.config("honest");
     config.program_sha256 = Digest32([7u8; 32]);
-    let text = message(McpStdio::start(config).err().expect("refused"));
+    let text = message(McpClient::start(config).err().expect("refused"));
     assert!(text.contains("not the pinned program"), "{text}");
     assert!(
         text.contains(
@@ -65,7 +65,7 @@ fn a_copy_with_one_more_byte_is_refused_although_it_is_executable() {
     std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut config = rig.config("honest");
     config.program = copy;
-    let text = message(McpStdio::start(config).err().expect("refused"));
+    let text = message(McpClient::start(config).err().expect("refused"));
     assert!(text.contains("not the pinned program"), "{text}");
     assert!(!rig.pidfile.exists());
 }
@@ -79,7 +79,7 @@ fn a_copy_with_the_same_bytes_at_another_path_is_accepted_and_has_another_identi
     let original = rig.start("honest");
     let mut config = rig.config("honest");
     config.program = copy;
-    let other = McpStdio::start(config).unwrap();
+    let other = McpClient::start(config).unwrap();
     assert_ne!(original.identity(), other.identity());
 }
 
@@ -90,7 +90,7 @@ fn a_symlink_to_the_pinned_program_is_refused() {
     std::os::unix::fs::symlink(server_path(), &link).unwrap();
     let mut config = rig.config("honest");
     config.program = link;
-    let text = message(McpStdio::start(config).err().expect("refused"));
+    let text = message(McpClient::start(config).err().expect("refused"));
     assert!(text.contains("is a symlink"), "{text}");
     assert!(!rig.pidfile.exists());
 }
@@ -100,11 +100,11 @@ fn a_relative_program_path_a_directory_and_a_file_without_execute_are_refused() 
     let rig = Rig::new("shape");
     let mut config = rig.config("honest");
     config.program = "om-mcp-test-server".into();
-    assert!(message(McpStdio::start(config).err().unwrap()).contains("not absolute"));
+    assert!(message(McpClient::start(config).err().unwrap()).contains("not absolute"));
 
     let mut config = rig.config("honest");
     config.program = rig.dir.path().to_path_buf();
-    assert!(message(McpStdio::start(config).err().unwrap()).contains("not a regular file"));
+    assert!(message(McpClient::start(config).err().unwrap()).contains("not a regular file"));
 
     let plain = rig.dir.path().join("plain");
     std::fs::write(&plain, b"data").unwrap();
@@ -112,11 +112,11 @@ fn a_relative_program_path_a_directory_and_a_file_without_execute_are_refused() 
     let mut config = rig.config("honest");
     config.program = plain.clone();
     config.program_sha256 = file_sha256(&plain).unwrap();
-    assert!(message(McpStdio::start(config).err().unwrap()).contains("no execute bit"));
+    assert!(message(McpClient::start(config).err().unwrap()).contains("no execute bit"));
 
     let mut config = rig.config("honest");
     config.working_dir = "relative".into();
-    assert!(message(McpStdio::start(config).err().unwrap())
+    assert!(message(McpClient::start(config).err().unwrap())
         .contains("working directory is not absolute"));
 }
 
@@ -161,7 +161,7 @@ fn a_configuration_outside_its_bounds_is_refused() {
     ] {
         let mut config = rig.config("honest");
         edit(&mut config);
-        let text = message(McpStdio::start(config).err().expect(what));
+        let text = message(McpClient::start(config).err().expect(what));
         assert!(text.contains(what), "{what}: {text}");
     }
     assert!(!rig.pidfile.exists());
@@ -177,7 +177,7 @@ fn the_environment_is_cleared_and_holds_exactly_the_given_pairs() {
         ("ZED".to_string(), "last".to_string()),
         ("ALPHA".to_string(), "a b=c".to_string()),
     ];
-    let mut transport = McpStdio::start(config).unwrap();
+    let mut transport = McpClient::start(config).unwrap();
     let text = text_of(call(&mut transport, "env", "{}", &easy()).unwrap());
     assert_eq!(text, "ALPHA=a b=c\nZED=last");
     assert!(!text.contains("PATH") && !text.contains("LEAK"));
@@ -202,7 +202,7 @@ fn a_variable_given_by_name_reaches_the_child_and_its_value_nothing_else() {
             debug.contains(from) && !debug.contains("the-value"),
             "{debug}"
         );
-        McpStdio::start(config).unwrap()
+        McpClient::start(config).unwrap()
     };
     let mut one = start("TOKEN", "OM_MCP_TEST_FROM_A");
     assert_eq!(
@@ -213,10 +213,10 @@ fn a_variable_given_by_name_reaches_the_child_and_its_value_nothing_else() {
     // The names are in the identity: the child's, and this process's.
     let mut pair = rig.config("honest");
     pair.env = vec![("ALPHA".to_string(), "1".to_string())];
-    let without = McpStdio::start(pair.clone()).unwrap().identity();
+    let without = McpClient::start(pair.clone()).unwrap().identity();
     pair.env
         .push(("TOKEN".to_string(), "the-value-one".to_string()));
-    let as_a_pair = McpStdio::start(pair).unwrap().identity();
+    let as_a_pair = McpClient::start(pair).unwrap().identity();
     let other_key = start("TOKEN2", "OM_MCP_TEST_FROM_A").identity();
     let other_name = start("TOKEN", "OM_MCP_TEST_FROM_B").identity();
     let all = [
@@ -265,7 +265,7 @@ fn a_variable_given_by_name_reaches_the_child_and_its_value_nothing_else() {
             EnvFrom::read("TOKEN", "OM_MCP_TEST_FROM_A").unwrap(),
             EnvFrom::read(key, "OM_MCP_TEST_FROM_B").unwrap(),
         ];
-        let text = message(McpStdio::start(config).err().expect(key));
+        let text = message(McpClient::start(config).err().expect(key));
         assert!(
             text.contains(want) && !text.contains("the-value"),
             "{key}: {text}"
@@ -278,7 +278,7 @@ fn the_working_directory_and_arguments_are_the_configured_ones() {
     let rig = Rig::new("cwd");
     let mut config = rig.config("honest");
     config.args.push("--unknown-extra".to_string());
-    let mut transport = McpStdio::start(config).unwrap();
+    let mut transport = McpClient::start(config).unwrap();
     assert_eq!(
         text_of(call(&mut transport, "cwd", "{}", &easy()).unwrap()),
         std::fs::canonicalize(rig.dir.path())
@@ -302,7 +302,7 @@ fn the_identity_is_the_same_for_the_same_pins_and_changes_with_each_one() {
     let mut check = |label: &str, edit: &dyn Fn(&mut McpConfig), mode: &str| {
         let mut config = rig.config(mode);
         edit(&mut config);
-        let identity = McpStdio::start(config).unwrap().identity();
+        let identity = McpClient::start(config).unwrap().identity();
         assert!(
             !seen.contains(&identity),
             "{label} did not change the identity"
@@ -344,7 +344,7 @@ fn the_identity_covers_what_the_server_says_about_itself_and_nothing_in_the_comm
         std::fs::write(&mode_file, mode).unwrap();
         let mut config = rig.config("honest");
         config.args = vec!["--mode-file".to_string(), mode_file.display().to_string()];
-        McpStdio::start(config).unwrap()
+        McpClient::start(config).unwrap()
     };
     let base = started("honest");
     assert_eq!(started("honest").identity(), base.identity());

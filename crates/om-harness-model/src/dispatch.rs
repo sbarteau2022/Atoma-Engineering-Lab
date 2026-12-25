@@ -459,6 +459,8 @@ const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--mcp-arg", "an MCP server is not built for a dispatch"),
     ("--mcp-env", "an MCP server is not built for a dispatch"),
     ("--mcp-env-from", "an MCP server is not built for a dispatch"),
+    ("--mcp-url", "an MCP server is not built for a dispatch"),
+    ("--mcp-key-env", "an MCP server is not built for a dispatch"),
     ("--coord-agent", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-spool", "the dispatcher gives each child its coordination from --coord"),
     ("--coord-wait-ms", "the dispatcher gives each child its coordination from --coord"),

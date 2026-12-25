@@ -193,6 +193,13 @@ pub fn mcp_server_path() -> PathBuf {
         .clone()
 }
 
+/// The MCP test server over Streamable HTTP (packet MCP-HTTP).
+pub fn mcp_http_server_path() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_example("om-harness-mcp", "om-mcp-http-test-server"))
+        .clone()
+}
+
 pub fn recorder_path() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_om-loop"))
 }

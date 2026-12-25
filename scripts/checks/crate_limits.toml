@@ -44,7 +44,7 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # 58000 to 53150, 2026-12-24: the code graph's records and their links (4,810 lines) left for om-code, which alone reads
 # them (Result 9). The room left is about what it was before the cut.
 [om-harness]
-src_lines = 54000
+src_lines = 54150
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
@@ -53,6 +53,8 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # 53350 -> 53450, packet EDGE-5, 2026-12-25: the coordinator chain's SeatRefused entry (tag 0x0a) and its reasons.
 # 53450 -> 54000, packet STEP (ONE_MIND.md §8.4.66), 2026-12-25: starting a run from a recorded turn. It reads the chain with
 # the loop's own replay and goes on in the loop itself, so it cannot sit in om-harness-model.
+# Main's packet PIN-1, 2026-12-24 (C65), 150 lines, joined 2026-12-25: the core view the model pins with
+# memory_commit(pin=true), rewritten only by an archive step and kept through a reset (NoticeRole::Core, tag 0x0f).
 
 # 24 to 25 dependents, 2026-12-24: om-coord, cut out of om-harness, which was one already. Its errors and digests are
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,
@@ -185,3 +187,9 @@ dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 src_lines = 950
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-drive", "om-harness-model", "om-report", "om-seal"]
+
+# Packet MCP-HTTP, 2026-12-24: first entry at 3 dependents. om-harness-mcp only as a dev-dependency: its Streamable HTTP
+# tests post through om-hosted's client (try_exchange), the transport om-loop --mcp-url uses.
+[om-hosted]
+src_lines = 5800
+dependents = ["om-harness-mcp", "om-harness-model", "om-ple"]

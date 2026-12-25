@@ -3691,6 +3691,7 @@ name = "om-harness-mcp"
 version = "0.1.0"
 dependencies = [
  "om-harness",
+ "om-hosted",
  "om-ir",
  "om-json",
  "serde_json",

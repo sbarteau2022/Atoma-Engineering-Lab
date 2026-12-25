@@ -1,0 +1,33 @@
+listening 8931 mode=sse
+POST sid=6c3ec33c-8ff8-4784-8da9-173e80947c6d proto=2025-11-25 accept=application/json, text/event-stream tools/call
+DELETE sid=6c3ec33c-8ff8-4784-8da9-173e80947c6d proto=2025-11-25 accept=application/json 
+deletes=1
+POST sid=- proto=- accept=application/json, text/event-stream initialize
+POST sid=7536ffc6-1ffc-45f9-9de5-2269e92c0d47 proto=2025-11-25 accept=application/json, text/event-stream notifications/initialized
+POST sid=7536ffc6-1ffc-45f9-9de5-2269e92c0d47 proto=2025-11-25 accept=application/json, text/event-stream tools/list
+POST sid=7536ffc6-1ffc-45f9-9de5-2269e92c0d47 proto=2025-11-25 accept=application/json, text/event-stream tools/call
+POST sid=7536ffc6-1ffc-45f9-9de5-2269e92c0d47 proto=2025-11-25 accept=application/json, text/event-stream tools/call
+DELETE sid=7536ffc6-1ffc-45f9-9de5-2269e92c0d47 proto=2025-11-25 accept=application/json 
+deletes=2
+POST sid=- proto=- accept=application/json, text/event-stream initialize
+POST sid=42e2a802-6ebb-4875-8eee-31b3b4a8da3c proto=2025-11-25 accept=application/json, text/event-stream notifications/initialized
+POST sid=42e2a802-6ebb-4875-8eee-31b3b4a8da3c proto=2025-11-25 accept=application/json, text/event-stream tools/list
+POST sid=42e2a802-6ebb-4875-8eee-31b3b4a8da3c proto=2025-11-25 accept=application/json, text/event-stream tools/call
+POST sid=42e2a802-6ebb-4875-8eee-31b3b4a8da3c proto=2025-11-25 accept=application/json, text/event-stream tools/call
+DELETE sid=42e2a802-6ebb-4875-8eee-31b3b4a8da3c proto=2025-11-25 accept=application/json 
+deletes=3
+listening 8932 mode=json
+POST sid=- proto=- accept=application/json, text/event-stream initialize
+POST sid=b85b2018-d71c-467c-9bb5-6e94bad9d4ca proto=2025-11-25 accept=application/json, text/event-stream notifications/initialized
+POST sid=b85b2018-d71c-467c-9bb5-6e94bad9d4ca proto=2025-11-25 accept=application/json, text/event-stream tools/list
+POST sid=b85b2018-d71c-467c-9bb5-6e94bad9d4ca proto=2025-11-25 accept=application/json, text/event-stream tools/call
+POST sid=b85b2018-d71c-467c-9bb5-6e94bad9d4ca proto=2025-11-25 accept=application/json, text/event-stream tools/call
+DELETE sid=b85b2018-d71c-467c-9bb5-6e94bad9d4ca proto=2025-11-25 accept=application/json 
+deletes=1
+POST sid=- proto=- accept=application/json, text/event-stream initialize
+POST sid=a933147f-90ea-43bf-b11b-f6d6690e3678 proto=2025-11-25 accept=application/json, text/event-stream notifications/initialized
+POST sid=a933147f-90ea-43bf-b11b-f6d6690e3678 proto=2025-11-25 accept=application/json, text/event-stream tools/list
+POST sid=a933147f-90ea-43bf-b11b-f6d6690e3678 proto=2025-11-25 accept=application/json, text/event-stream tools/call
+POST sid=a933147f-90ea-43bf-b11b-f6d6690e3678 proto=2025-11-25 accept=application/json, text/event-stream tools/call
+DELETE sid=a933147f-90ea-43bf-b11b-f6d6690e3678 proto=2025-11-25 accept=application/json 
+deletes=2
