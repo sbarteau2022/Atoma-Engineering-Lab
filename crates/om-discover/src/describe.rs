@@ -330,6 +330,18 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
         ));
     }
 
+    if let Some((a, b)) = obj.and_then(|o| Some((present(o, "rope_type")?, present(o, "type")?))) {
+        // On text `mrope` is `default` (all three positions are equal), and
+        // transformers writes the pair when it converts the older name.
+        let same = |v: &Value| v == "default" || v == "mrope";
+        if a != b && !(same(a) && same(b)) {
+            return Err(refuse(
+                &format!("{name}.type"),
+                "states another variant than rope_type, a second name of the same fact",
+                format!("type={}, rope_type={}", show(b), show(a)),
+            ));
+        }
+    }
     let stated_type = match obj {
         Some(o) => match present(o, "rope_type") {
             Some(v) => Some(("rope_type", as_str(&format!("{name}.rope_type"), v)?)),
@@ -453,8 +465,16 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
     }
     if let Some(section) = obj.and_then(|o| present(o, "mrope_section")) {
         let field = format!("{name}.mrope_section");
+        let section = as_array(&field, section)?;
+        if section.len() != 3 {
+            return Err(refuse(
+                &field,
+                "needs the three position components: time, height and width",
+                format!("entries={}, layer={index}", section.len()),
+            ));
+        }
         let mut total: u64 = 0;
-        for (i, v) in as_array(&field, section)?.iter().enumerate() {
+        for (i, v) in section.iter().enumerate() {
             let part = v.as_u64().ok_or_else(|| {
                 refuse(
                     &format!("{field}[{i}]"),
@@ -493,7 +513,6 @@ fn rotary(c: &Cfg, block: Block, index: usize, head_dim: u32) -> Result<(Positio
             fraction: f32_bits("partial_rotary_factor", fraction)?.value(),
             origin: RopeOrigin {
                 scheme: origin(stated_type.is_some()),
-                theta: Origin::Stated,
                 fraction: origin(stated_fraction.is_some()),
             },
         },
@@ -685,13 +704,6 @@ fn reject_unrepresentable(c: &Cfg) -> Result<(), OmError> {
             format!(
                 "architectures={archs:?}, accepted_endings=ForCausalLM|ForConditionalGeneration"
             ),
-        ));
-    }
-    if c.bool_opt("is_decoder")? == Some(false) {
-        return Err(refuse(
-            "is_decoder",
-            "an encoder is not representable",
-            "is_decoder=false",
         ));
     }
     if c.bool_opt("is_encoder_decoder")? == Some(true) {
@@ -1064,7 +1076,11 @@ fn silent_defaults(
     root_type: Option<&str>,
     layers: &[LayerDescription],
 ) -> Result<(), OmError> {
-    let absent = |key: &str| !c.text.contains_key(key) && !c.root.contains_key(key);
+    let absent = |key: &str, null_is_ours: bool| {
+        [c.text, c.root]
+            .iter()
+            .all(|o| o.get(key).is_none_or(|v| v.is_null() && !null_is_ours))
+    };
     // The rotated fraction may be stated in any rotary block, so it is asked
     // of the layers that were read.
     let whole_head = layers.iter().any(|l| {
@@ -1075,7 +1091,7 @@ fn silent_defaults(
         let unstated = if d.keys == ["partial_rotary_factor"] {
             whole_head
         } else {
-            d.keys.iter().all(|k| absent(k))
+            d.keys.iter().all(|k| absent(k, d.null_is_ours))
         };
         if unstated {
             return Err(refuse(
@@ -1197,6 +1213,7 @@ pub(crate) fn describe(root: &Value) -> Result<Described, OmError> {
     conventions.extend(stated.conventions);
 
     silent_defaults(&c, model_type, root_type, &layers)?;
+    crate::keys::foreign(&c, model_type, root_type, &layers)?;
     crate::keys::closed(&c, model_type, root_type)?;
 
     let description = ModelDescription {

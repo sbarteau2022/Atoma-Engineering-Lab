@@ -148,7 +148,12 @@ fn d7_a_position_free_marker_is_0_1_true_or_false() {
     marks[0] = json!(0);
     marks[1] = json!(false);
     marks[2] = json!(true);
-    let m = from_config_json(&edited(QWQ, |v| v["no_rope_layers"] = json!(marks))).unwrap();
+    // No family whose reference was read has the marker and this pattern.
+    let m = from_config_json(&edited(QWQ, |v| {
+        v["model_type"] = json!("unlisted");
+        v["no_rope_layers"] = json!(marks);
+    }))
+    .unwrap();
     let free: Vec<bool> = m
         .layers
         .iter()
@@ -242,8 +247,13 @@ fn d22_a_per_layer_rotary_base_is_position_free_at_zero_and_otherwise_must_agree
     );
     let mut theta = vec![json!(1_000_000.0); 64];
     theta[0] = json!(0.0);
-    let m = from_config_json(&edited(QWQ, |v| v["layer_rope_theta"] = json!(theta))).unwrap();
-    let plain = from_config_json(QWQ).unwrap();
+    let unlisted = |v: &mut Value| v["model_type"] = json!("unlisted");
+    let m = from_config_json(&edited(QWQ, |v| {
+        unlisted(v);
+        v["layer_rope_theta"] = json!(theta);
+    }))
+    .unwrap();
+    let plain = from_config_json(&edited(QWQ, unlisted)).unwrap();
     assert!(matches!(m.layers[0].mixer, Mixer::Attention(a) if a.position == Position::None));
     assert_eq!(m.layers[1..], plain.layers[1..]);
 }

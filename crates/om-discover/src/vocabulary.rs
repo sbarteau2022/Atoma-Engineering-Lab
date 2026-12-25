@@ -554,12 +554,10 @@ pub fn vocabulary_from_json(tokenizer: &str, config: &str) -> Result<Vocabulary,
         "add_prefix_space",
         &Value::from(false),
     )?;
-    must_be(
-        cfg,
-        "tokenizer_config",
-        "split_special_tokens",
-        &Value::from(false),
-    )?;
+    // The last two would add a token around every text, which nothing here does.
+    for key in ["split_special_tokens", "add_bos_token", "add_eos_token"] {
+        must_be(cfg, "tokenizer_config", key, &Value::from(false))?;
+    }
 
     let parts = VocabularyParts {
         piece_bytes: pieces.bytes,

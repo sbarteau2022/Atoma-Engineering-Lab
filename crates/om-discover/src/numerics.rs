@@ -368,10 +368,6 @@ fn dtype_of(name: &str) -> Option<Dtype> {
     }
 }
 
-fn weights_refusal(field: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
-    refuse(field, what, detail)
-}
-
 /// The digest of the modules whose quantization differs from the block's:
 /// `om-quant-overrides-v1`. The preimage is, with every integer a
 /// little-endian `u64` and every text length-prefixed (`u64`) then its
@@ -405,7 +401,7 @@ fn weight_format(
     let Some(q) = q else {
         // Unquantized: every weight matrix in one element type.
         if let Some(name) = tensors.keys().find(|n| n.ends_with(".scales")) {
-            return Err(weights_refusal(
+            return Err(refuse(
                 "quantization",
                 "the weight files hold quantization scales and the configuration states no \
                  quantization",
@@ -418,7 +414,7 @@ fn weight_format(
                 continue;
             }
             let Some(d) = dtype_of(&t.dtype) else {
-                return Err(weights_refusal(
+                return Err(refuse(
                     "safetensors.dtype",
                     "a weight matrix of an element type this build cannot record",
                     format!("tensor={name:?}, dtype={}, known=F32|BF16|F16", t.dtype),
@@ -427,7 +423,7 @@ fn weight_format(
             match found {
                 None => found = Some((d, name)),
                 Some((first, first_name)) if first != d => {
-                    return Err(weights_refusal(
+                    return Err(refuse(
                         "safetensors.dtype",
                         "the weight matrices are not all one element type",
                         format!(
@@ -460,21 +456,21 @@ fn weight_format(
         let wname = format!("{module}.weight");
         let bname = format!("{module}.biases");
         let Some(weight) = tensors.get(wname.as_str()) else {
-            return Err(weights_refusal(
+            return Err(refuse(
                 "safetensors.tensors",
                 "a quantized module has scales and no weight tensor",
                 format!("tensor={name:?}, missing={wname:?}"),
             ));
         };
         let Some(biases) = tensors.get(bname.as_str()) else {
-            return Err(weights_refusal(
+            return Err(refuse(
                 "safetensors.tensors",
                 "an affine quantized module has scales and no biases tensor",
                 format!("tensor={name:?}, missing={bname:?}"),
             ));
         };
         if weight.dtype != "U32" {
-            return Err(weights_refusal(
+            return Err(refuse(
                 "safetensors.dtype",
                 "a quantized weight must be packed in U32 words",
                 format!("tensor={wname:?}, dtype={}", weight.dtype),
@@ -485,7 +481,7 @@ fn weight_format(
             ("biases", biases, &mut bias),
         ] {
             let Some(d) = dtype_of(&t.dtype) else {
-                return Err(weights_refusal(
+                return Err(refuse(
                     "safetensors.dtype",
                     &format!("quantization {what} of an element type this build cannot record"),
                     format!("tensor={:?}, dtype={}, known=F32|BF16|F16", t.name, t.dtype),
@@ -494,7 +490,7 @@ fn weight_format(
             match *slot {
                 None => *slot = Some((d, &t.name)),
                 Some((first, first_name)) if first != d => {
-                    return Err(weights_refusal(
+                    return Err(refuse(
                         "safetensors.dtype",
                         &format!("the quantization {what} are not all one element type"),
                         format!(
@@ -511,7 +507,7 @@ fn weight_format(
         let (bits, group) = match q.modules.get(module) {
             Some(ModuleQuant::Format { bits, group_size }) => (*bits, *group_size),
             Some(ModuleQuant::Unquantized) => {
-                return Err(weights_refusal(
+                return Err(refuse(
                     &module_field(module),
                     "the configuration says the module is not quantized and the weight files \
                      hold its scales",
@@ -532,7 +528,7 @@ fn weight_format(
                     * u128::from(group)
                     * u128::from(bits);
         if !shape_ok {
-            return Err(weights_refusal(
+            return Err(refuse(
                 "safetensors.shape",
                 "the tensor shapes of a quantized module do not agree with the bits and group \
                  size the configuration states for it",
@@ -548,7 +544,7 @@ fn weight_format(
         }
     }
     if seen.is_empty() {
-        return Err(weights_refusal(
+        return Err(refuse(
             "quantization",
             "the configuration states quantization and no weight tensor has scales",
             format!("key={}, tensors={}", q.key, tensors.len()),
@@ -557,7 +553,7 @@ fn weight_format(
     for module in q.modules.keys() {
         if !seen.contains(module.as_str()) && !matches!(q.modules[module], ModuleQuant::Unquantized)
         {
-            return Err(weights_refusal(
+            return Err(refuse(
                 &module_field(module),
                 "the configuration names a quantized module and no weight tensor of it has scales",
                 format!("module={module:?}"),
@@ -568,7 +564,7 @@ fn weight_format(
         if t.dtype == "U32" {
             if let Some(module) = name.strip_suffix(".weight") {
                 if !seen.contains(module) {
-                    return Err(weights_refusal(
+                    return Err(refuse(
                         "safetensors.tensors",
                         "a packed U32 weight has no scales tensor",
                         format!("tensor={name:?}"),
@@ -578,7 +574,7 @@ fn weight_format(
         }
     }
     let bits = u8::try_from(q.bits).map_err(|_| {
-        weights_refusal(
+        refuse(
             &field("bits"),
             "bits do not fit one byte",
             format!("bits={}", q.bits),
@@ -627,7 +623,7 @@ pub(crate) fn apply_headers(
     let mut by_name: BTreeMap<&str, &Tensor> = BTreeMap::new();
     for t in tensors {
         if by_name.insert(t.name.as_str(), t).is_some() {
-            return Err(weights_refusal(
+            return Err(refuse(
                 "safetensors.tensors",
                 "a tensor name occurs in two weight files",
                 format!("tensor={:?}", t.name),
@@ -638,7 +634,7 @@ pub(crate) fn apply_headers(
     let has_head = by_name.keys().any(|n| is_head(n));
     match stated_tie {
         Some(false) if !has_head => {
-            return Err(weights_refusal(
+            return Err(refuse(
                 "tie_word_embeddings",
                 "the configuration states a separate output head and the weight files hold none",
                 "tie_word_embeddings=false, lm_head_tensor=absent",

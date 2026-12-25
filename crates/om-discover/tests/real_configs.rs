@@ -76,7 +76,6 @@ fn qwen3_6_is_a_gated_delta_hybrid_with_sparse_experts() {
                         theta: 1e7,
                         origin: RopeOrigin {
                             scheme: Origin::Stated,
-                            theta: Origin::Stated,
                             fraction: Origin::Stated,
                         },
                     },
@@ -189,7 +188,6 @@ fn gemma4_has_per_layer_geometry_shared_pages_and_proportional_rotation() {
                     theta: 1e6,
                     origin: RopeOrigin {
                         scheme: Origin::Stated,
-                        theta: Origin::Stated,
                         fraction: Origin::Stated,
                     },
                 }
@@ -206,7 +204,6 @@ fn gemma4_has_per_layer_geometry_shared_pages_and_proportional_rotation() {
                     theta: 1e4,
                     origin: RopeOrigin {
                         scheme: Origin::Stated,
-                        theta: Origin::Stated,
                         // The sliding entry states no fraction: every dimension rotates.
                         fraction: Origin::ReferenceDefault,
                     },
@@ -265,7 +262,6 @@ fn muse_glimmer_has_position_free_global_layers_a_stated_query_scale_and_no_stat
                         theta: 500_000.0,
                         origin: RopeOrigin {
                             scheme: Origin::ReferenceDefault,
-                            theta: Origin::Stated,
                             fraction: Origin::ReferenceDefault,
                         },
                     }
@@ -314,7 +310,6 @@ fn qwq_is_a_dense_stack_whose_family_is_not_listed() {
                     theta: 1e6,
                     origin: RopeOrigin {
                         scheme: Origin::ReferenceDefault,
-                        theta: Origin::Stated,
                         fraction: Origin::ReferenceDefault,
                     },
                 },

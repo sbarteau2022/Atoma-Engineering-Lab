@@ -134,6 +134,58 @@ fn one_reading_gives_all_and_a_file_changed_after_it_is_refused() {
     assert!(ck.files[0].check_unchanged().is_err());
 }
 
+/// DIS-11. A link turned between two looks: what is hashed and what is loaded
+/// is the file that was read, wherever the link leads by then.
+#[test]
+fn a_link_turned_after_the_reading_leads_nobody_elsewhere() {
+    let dir = Dir::new("link");
+    let link = dir.at("model.safetensors");
+    let own = fs::read(&link).unwrap();
+    let mut altered = own.clone();
+    *altered.last_mut().unwrap() ^= 1;
+    dir.write("own", &own);
+    dir.write("altered", &altered);
+    let turn = |to: &str| {
+        let _ = fs::remove_file(&link);
+        symlink(dir.at(to), &link).unwrap();
+    };
+    turn("own");
+    let of_own = discover(&dir.0).unwrap().weights_digest().unwrap();
+    turn("altered");
+    let ck = discover(&dir.0).unwrap();
+    turn("own");
+    assert_ne!(ck.weights_digest().unwrap(), of_own);
+    assert_eq!(ck.weights().unwrap().shards, [dir.at("altered")]);
+    turn("altered");
+
+    // An index that is a link to nothing is an index that cannot be read.
+    symlink(dir.at("nowhere"), dir.at(INDEX)).unwrap();
+    let e = discover(&dir.0).unwrap_err().to_string();
+    assert!(
+        e.contains("model.safetensors.index.json: cannot be read"),
+        "{e}"
+    );
+}
+
+/// DIS-16. The number of values is limited, not only the bytes; and a file of
+/// exactly the largest size is read.
+#[test]
+fn a_small_file_of_very_many_values_is_refused_and_the_largest_size_is_read() {
+    let dir = Dir::new("values");
+    let config = fs::read_to_string(dir.at("config.json")).unwrap();
+    let largest = 8 << 20;
+    let mut text = config.clone();
+    text.push_str(&" ".repeat(largest - config.len()));
+    dir.write("config.json", &text);
+    discover(&dir.0).unwrap();
+    dir.write("config.json", text + " ");
+    let e = discover(&dir.0).unwrap_err().to_string();
+    assert!(e.contains("larger than any such file"), "{e}");
+    dir.write("config.json", format!("[{}0]", "0,".repeat(4_000_000)));
+    let e = discover(&dir.0).unwrap_err().to_string();
+    assert!(e.contains("it holds more than 4000000 values"), "{e}");
+}
+
 /// DIS-4. Only regular files are opened, links followed, and no text file is
 /// read past its stated size.
 #[test]

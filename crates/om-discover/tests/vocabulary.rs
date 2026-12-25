@@ -161,6 +161,8 @@ fn what_the_reader_does_not_implement_is_refused_by_name() {
         ("/eos_token", json!("<no>"), "eos_token: names a token that is not an added token (got=<no>)"),
         ("/pretokenize_regex", json!("x"), "pretokenize_regex: differs from the split rule of tokenizer.json (got=x)"),
         ("/add_prefix_space", json!(true), "add_prefix_space: has a value this build does not implement (got=true, implemented=false)"),
+        ("/add_bos_token", json!(true), "add_bos_token: has a value this build does not implement (got=true, implemented=false)"),
+        ("/add_eos_token", json!(true), "add_eos_token: has a value this build does not implement (got=true, implemented=false)"),
         ("/split_special_tokens", json!(true), "split_special_tokens: has a value this build does not implement (got=true, implemented=false)"),
     ];
     for (path, value, want) in cases {

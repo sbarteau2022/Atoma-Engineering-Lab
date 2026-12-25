@@ -411,7 +411,7 @@ impl Checkpoint {
             .iter()
             .flat_map(|s| s.header.tensors.iter().map(|t| (&*t.name, &*t.shape)))
             .collect();
-        let shards = self.shards.iter().map(|s| self.dir.join(&s.name)).collect();
+        let shards = self.shards.iter().map(|s| s.seen.path.clone()).collect();
         descriptor(&Cfg::of(&self.config)?, &tensors, shards)
     }
 }

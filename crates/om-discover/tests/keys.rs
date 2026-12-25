@@ -317,7 +317,8 @@ fn a_silent_default_of_the_family_is_refused() {
         &refusal(&typed("qwen3_moe")),
         "discover.num_experts: not stated",
     );
-    // A family with no such default says nothing, and null is a statement.
+    // A family with no such default says nothing, and null is what the
+    // reference reads as this reader does.
     let plain = edited(&typed("llama"), |v| {
         for key in ["head_dim", "num_key_value_heads", "sliding_window"] {
             v.as_object_mut().unwrap().remove(key);
@@ -346,6 +347,271 @@ fn a_silent_default_of_the_family_is_refused() {
         &without(&["partial_rotary_factor", "mrope_section"]),
         "discover.partial_rotary_factor: not stated, and the family's reference code gives it a value this reader would not (looked_for=partial_rotary_factor, reference=0.25,",
     );
+}
+
+/// One line a row of the table and not taken from it, so that a row that is
+/// lost is noticed. Null is absent, except in the rows that say otherwise.
+#[test]
+fn every_row_of_the_silent_defaults_refuses_absent_and_null() {
+    let qwen35 = [
+        "qwen3_5",
+        "qwen3_5_text",
+        "qwen3_5_moe",
+        "qwen3_5_moe_text",
+        "qwen3_next",
+    ];
+    let mut rows: Vec<(&str, &str, &[&str], bool)> = vec![
+        (QWQ, "mistral", &["sliding_window"], true),
+        (QWQ, "mistral", &["num_key_value_heads"], true),
+        (QWQ, "qwen2", &["num_key_value_heads"], true),
+        (QWQ, "qwen3", &["num_key_value_heads"], true),
+        (QWQ, "qwen3", &["head_dim"], false),
+        (QWQ, "qwen3_moe", &["num_key_value_heads"], false),
+        (QWQ, "qwen3_moe", &["num_experts"], false),
+        (GEMMA4, "gemma4_text", &["num_key_value_heads"], false),
+        (GEMMA4, "gemma4_text", &["head_dim"], false),
+        (GEMMA4, "gemma4_text", &["global_head_dim"], false),
+        (GEMMA4, "gemma4_text", &["layer_types"], false),
+        (NEMOTRON_H, "nemotron_h", &["num_key_value_heads"], false),
+        (NEMOTRON_H, "nemotron_h", &["head_dim"], false),
+        (
+            NEMOTRON_H,
+            "nemotron_h",
+            &["hybrid_override_pattern", "layers_block_type"],
+            false,
+        ),
+        (MUSE, "muse_glimmer_text", &["num_key_value_heads"], false),
+        (MUSE, "muse_glimmer_text", &["head_dim"], false),
+        (MUSE, "muse_glimmer_text", &["layer_types"], false),
+        (
+            MUSE,
+            "muse_glimmer_text",
+            &["no_rope_layers", "layer_rope_theta"],
+            false,
+        ),
+        (QWEN36, "qwen3_next", &["norm_topk_prob"], false),
+    ];
+    for t in qwen35 {
+        rows.push((QWEN36, t, &["num_key_value_heads"], false));
+        rows.push((QWEN36, t, &["head_dim"], false));
+        rows.push((
+            QWEN36,
+            t,
+            &["layer_types", "full_attention_interval"],
+            false,
+        ));
+    }
+    for (json, family, keys, null_is_ours) in rows {
+        let with = |null: bool| {
+            edited(json, |v| {
+                let nested = v.get("text_config").is_some();
+                let text = if nested { &mut v["text_config"] } else { v };
+                text["model_type"] = json!(family);
+                if keys == ["layer_types"] {
+                    // Stated, it is refused sooner: nothing says who slides.
+                    text["sliding_window"] = Value::Null;
+                }
+                if json == QWQ {
+                    text["sliding_window"] = Value::Null;
+                    text["head_dim"] = json!(128);
+                    text["num_experts"] = json!(0);
+                }
+                if keys == ["head_dim"] && json == QWEN36 {
+                    text["rope_parameters"]["mrope_section"] = Value::Null;
+                }
+                for key in keys {
+                    text.as_object_mut().unwrap().remove(*key);
+                    if null {
+                        text[*key] = Value::Null;
+                    }
+                }
+            })
+        };
+        let want = format!(
+            "discover.{}: not stated, and the family's reference code",
+            keys[0]
+        );
+        starts(&refusal(&with(false)), &want);
+        if null_is_ours {
+            from_config_json(&with(true)).unwrap();
+        } else if keys != ["num_experts"] {
+            starts(&refusal(&with(true)), &want);
+        }
+    }
+}
+
+/// DIS-14: what one family reads is not applied to another.
+#[test]
+fn a_key_of_another_family_is_refused_unless_it_asks_for_nothing() {
+    let typed = |t: &'static str, edits: Value| {
+        edited(QWQ, |v| {
+            v["model_type"] = json!(t);
+            v["head_dim"] = json!(128);
+            v["num_experts"] = json!(0);
+            v["sliding_window"] = Value::Null;
+            v["use_sliding_window"] = Value::Null;
+            for (k, value) in edits.as_object().unwrap() {
+                v[k] = value.clone();
+            }
+        })
+    };
+    let slides = json!(vec!["sliding_attention"; 64]);
+    let full = json!(vec!["full_attention"; 64]);
+    let another = "belongs to another family";
+    for (t, edits, key, what) in [
+        (
+            "llama",
+            json!({"partial_rotary_factor": 0.5}),
+            "partial_rotary_factor",
+            another,
+        ),
+        (
+            "llama",
+            json!({"rope_theta": null, "rope_parameters": {"rope_theta": 1e4, "partial_rotary_factor": 0.5}}),
+            "partial_rotary_factor",
+            another,
+        ),
+        (
+            "llama",
+            json!({"global_head_dim": 64}),
+            "global_head_dim",
+            another,
+        ),
+        (
+            "qwen2",
+            json!({"num_kv_shared_layers": 2}),
+            "num_kv_shared_layers",
+            another,
+        ),
+        (
+            "llama",
+            json!({"num_local_experts": 8, "num_experts": null}),
+            "num_local_experts",
+            another,
+        ),
+        (
+            "qwen3",
+            json!({"mlp_only_layers": [3]}),
+            "mlp_only_layers",
+            another,
+        ),
+        (
+            "llama",
+            json!({"layer_types": slides, "sliding_window": 9}),
+            "sliding_window",
+            "the layer pattern has sliding layers, and transformers has none",
+        ),
+        (
+            "qwen3",
+            json!({"layer_types": slides, "sliding_window": 9}),
+            "sliding_window",
+            "the layer pattern has sliding layers and use_sliding_window is not",
+        ),
+        (
+            "mistral",
+            json!({"layer_types": full, "sliding_window": 9}),
+            "sliding_window",
+            "the layer pattern has full-attention layers, and transformers slides",
+        ),
+        (
+            "qwen3_moe",
+            json!({"layer_types": full, "sliding_window": 9, "use_sliding_window": true}),
+            "sliding_window",
+            "the layer pattern has full-attention layers, and transformers slides",
+        ),
+    ] {
+        starts(
+            &refusal(&typed(t, edits)),
+            &format!("discover.{key}: {what}"),
+        );
+    }
+    for (t, edits) in [
+        (
+            "llama",
+            json!({"partial_rotary_factor": 1.0, "num_kv_shared_layers": 0, "mlp_only_layers": []}),
+        ),
+        (
+            "mistral",
+            json!({"layer_types": slides, "sliding_window": 9}),
+        ),
+        (
+            "qwen3",
+            json!({"layer_types": slides, "sliding_window": 9, "use_sliding_window": true}),
+        ),
+        (
+            "qwen3_moe",
+            json!({"layer_types": full, "sliding_window": 9}),
+        ),
+        (
+            "qwen3_moe",
+            json!({"use_qk_norm": true, "qkv_bias": false, "shared_expert_intermediate_size": 0}),
+        ),
+        (
+            "llama",
+            json!({"is_decoder": false, "temperature": 0.7, "unsloth_version": "2025.1.8"}),
+        ),
+    ] {
+        from_config_json(&typed(t, edits.clone())).unwrap_or_else(|e| panic!("{t} {edits}: {e}"));
+    }
+}
+
+/// DIS-13: the reference reads the computation's keys in `text_config` only.
+#[test]
+fn a_key_of_the_computation_at_the_root_alone_is_refused() {
+    for key in [
+        "norm_topk_prob",
+        "moe_intermediate_size",
+        "shared_expert_intermediate_size",
+    ] {
+        let json = edited(QWEN36, |v| {
+            v["text_config"].as_object_mut().unwrap().remove(key);
+            v[key] = json!(1);
+        });
+        starts(&refusal(&json), &format!("discover.{key}: {NOT_READ}"));
+    }
+    for (json, path, value) in [
+        (
+            QWEN36,
+            "/architectures",
+            json!(["Qwen3_5MoeForConditionalGeneration"]),
+        ),
+        (QWEN36, "/temperature", json!(0.6)),
+    ] {
+        from_config_json(&edited(json, set(path, value))).unwrap();
+    }
+    // The same key in the nested object must say the same.
+    let nested = edited(QWEN36, |v| {
+        v["text_config"]["architectures"] = json!(["SomethingElse"])
+    });
+    starts(
+        &refusal(&nested),
+        &format!("discover.architectures: {NOT_READ}"),
+    );
+    let other_family = edited(QWQ, |v| v["mamba_ssm_dtype"] = json!("float32"));
+    starts(
+        &refusal(&other_family),
+        &format!("discover.mamba_ssm_dtype: {NOT_READ}"),
+    );
+}
+
+/// DIS-16 and DIS-17: a section list is three long, and the two names of the
+/// rotary variant agree, but for the pair that means one thing on text.
+#[test]
+fn a_rotary_block_has_three_sections_and_one_variant() {
+    let block = |b: Value| edited(QWQ, |v| v["rope_scaling"] = b);
+    starts(
+        &refusal(&block(
+            json!({"type": "mrope", "mrope_section": [8, 8, 8, 8]}),
+        )),
+        "discover.rope_scaling.mrope_section: needs the three position components",
+    );
+    starts(
+        &refusal(&block(
+            json!({"rope_type": "default", "type": "proportional"}),
+        )),
+        "discover.rope_scaling.type: states another variant than rope_type",
+    );
+    from_config_json(&block(json!({"rope_type": "default", "type": "mrope"}))).unwrap();
 }
 
 #[test]

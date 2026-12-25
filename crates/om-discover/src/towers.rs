@@ -80,7 +80,7 @@ fn towers<'a>(
         }
     }
     // An empty text prefix starts every name, so it leaves none outside.
-    let mut prefixes: Vec<String> = Vec::new();
+    let mut prefixes = std::collections::BTreeSet::new();
     for name in tensor_names.filter(|n| !n.starts_with(text_prefix)) {
         let Some(dot) = name.find('.') else {
             return Err(refuse(
@@ -90,11 +90,11 @@ fn towers<'a>(
             ));
         };
         let prefix = &name[..=dot];
-        if !prefixes.iter().any(|p| p == prefix) {
-            prefixes.push(prefix.to_string());
+        if !prefixes.contains(prefix) {
+            prefixes.insert(prefix.to_string());
         }
     }
-    prefixes.sort();
+    let prefixes: Vec<String> = prefixes.into_iter().collect();
     if !prefixes.is_empty() && declared.is_empty() {
         return Err(refuse(
             "towers",

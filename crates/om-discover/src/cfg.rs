@@ -14,7 +14,7 @@ use om_ir::OmError;
 use serde::de::{DeserializeSeed, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::map::Entry;
 use serde_json::{Map, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::fmt::Display;
 
@@ -159,27 +159,39 @@ pub(crate) fn not_stated(key: &str) -> OmError {
     )
 }
 
+/// Most values one JSON file may hold. The size of a file does not bound what
+/// it costs: 7 bytes of `{"":0},` take some 450 of memory. The tokenizer of the
+/// checkpoints served holds 991,111 values, for 248,000 pieces.
+const MAX_VALUES: u32 = 4_000_000;
+
 /// Parse the JSON text of the file `field` names. A key that occurs twice in
-/// one object, at any depth, is refused: `serde_json` would keep the last.
+/// one object, at any depth, is refused: `serde_json` would keep the last. So is
+/// a text of more than [`MAX_VALUES`] values.
 pub(crate) fn parse(field: &str, json: &str) -> Result<Value, OmError> {
     let mut d = serde_json::Deserializer::from_str(json);
-    Unrepeated
+    Unrepeated(&Cell::new(MAX_VALUES))
         .deserialize(&mut d)
         .and_then(|v| d.end().map(|()| v))
         .map_err(|e| refuse(field, "not valid JSON", format!("error=\"{e}\"")))
 }
 
 /// Reads a [`Value`] as `serde_json` does, and refuses a repeated key.
-struct Unrepeated;
+#[derive(Clone, Copy)]
+struct Unrepeated<'a>(&'a Cell<u32>);
 
-impl<'de> DeserializeSeed<'de> for Unrepeated {
+impl<'de> DeserializeSeed<'de> for Unrepeated<'_> {
     type Value = Value;
     fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        let left =
+            self.0.get().checked_sub(1).ok_or_else(|| {
+                D::Error::custom(format!("it holds more than {MAX_VALUES} values"))
+            })?;
+        self.0.set(left);
         d.deserialize_any(self)
     }
 }
 
-impl<'de> Visitor<'de> for Unrepeated {
+impl<'de> Visitor<'de> for Unrepeated<'_> {
     type Value = Value;
     fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("a JSON value")
@@ -204,7 +216,7 @@ impl<'de> Visitor<'de> for Unrepeated {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut out = Vec::new();
-        while let Some(v) = seq.next_element_seed(Unrepeated)? {
+        while let Some(v) = seq.next_element_seed(self)? {
             out.push(v);
         }
         Ok(Value::Array(out))
@@ -213,7 +225,7 @@ impl<'de> Visitor<'de> for Unrepeated {
         let mut out = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             match out.entry(key) {
-                Entry::Vacant(slot) => slot.insert(map.next_value_seed(Unrepeated)?),
+                Entry::Vacant(slot) => slot.insert(map.next_value_seed(self)?),
                 Entry::Occupied(seen) => {
                     return Err(A::Error::custom(format!(
                         "the key {:?} occurs twice",

@@ -43,6 +43,8 @@ use std::path::{Path, PathBuf};
 /// One weight file of a checkpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shard {
+    /// The file itself, by its real path: what is hashed and what is loaded.
+    pub seen: FileSeen,
     /// File name inside the checkpoint directory.
     pub name: String,
     pub file_bytes: u64,
@@ -163,7 +165,8 @@ const fn text_file(name: &'static str, mebibytes: u64) -> TextFile {
 
 /// Opens a regular file, through symbolic links (the Hugging Face cache is
 /// made of them). Anything else is refused before it is opened: opening a
-/// pipe waits for a writer, and a device may never end.
+/// pipe waits for a writer, and a device may never end. The path kept is the
+/// real one, so a link turned later leads nobody elsewhere.
 pub(crate) fn open_file(field: &str, path: &Path) -> Result<(File, FileSeen), OmError> {
     let io = |e: std::io::Error| {
         refuse(
@@ -189,9 +192,10 @@ pub(crate) fn open_file(field: &str, path: &Path) -> Result<(File, FileSeen), Om
             format!("path={}, found={found}", path.display()),
         ))
     };
-    regular(std::fs::metadata(path).map_err(io)?)?;
-    let file = File::open(path).map_err(io)?;
-    let seen = FileSeen::of(path, &regular(file.metadata().map_err(io)?)?);
+    let real = std::fs::canonicalize(path).map_err(io)?;
+    regular(std::fs::metadata(&real).map_err(io)?)?;
+    let file = File::open(&real).map_err(io)?;
+    let seen = FileSeen::of(&real, &regular(file.metadata().map_err(io)?)?);
     Ok((file, seen))
 }
 
@@ -334,6 +338,7 @@ pub fn discover(dir: &Path) -> Result<Checkpoint, OmError> {
         let (_, header, seen) = open_shard(&dir.join(&name))?;
         listed.push((name.clone(), seen.bytes));
         shards.push(Shard {
+            seen: seen.clone(),
             name,
             file_bytes: seen.bytes,
             header,

@@ -15,14 +15,23 @@
 //!
 //! The reasons were read on 2026-12-25 in the configuration and modelling
 //! files of transformers 5.27.1 and mlx-lm 0.32.2 for the types llama,
-//! mistral, qwen2, qwen3, qwen3_moe, qwen3_next, qwen3_5 and qwen3_5_moe.
+//! mistral, qwen2, qwen3, qwen3_moe, qwen3_next, qwen3_5 and qwen3_5_moe. For
+//! another type a row for every type says what the key means in those; the
+//! description marks such a model as unlisted ([`FamilyNote`]), and no engine
+//! here loads it.
 //!
-//! Provenance: written in this repository (packet DIS-2,
+//! [`foreign`] is the other direction: a key this reader reads for one family
+//! and that the reference of the family named does not read.
+//!
+//! [`FamilyNote`]: crate::FamilyNote
+//!
+//! Provenance: written in this repository (packets DIS-2 and DIS-13 to DIS-15,
 //! `evidence/crate-audit/om-discover/PREREG-FIX.txt`).
 
 use crate::cfg::{as_object, present, refuse, show, Cfg, Obj};
 use crate::family::WEIGHTS_FAMILY_TYPES;
 use crate::towers::TOWER_KEYS;
+use om_engine_ir::model::{Attention, LayerDescription, Mixer, Position, Span};
 use om_ir::OmError;
 use serde_json::Value;
 
@@ -41,6 +50,7 @@ struct Unread {
 enum Only {
     True,
     False,
+    Zero,
     One,
     Text(&'static str),
 }
@@ -50,6 +60,7 @@ impl Only {
         match self {
             Only::True => v.as_bool() == Some(true),
             Only::False => v.as_bool() == Some(false),
+            Only::Zero => v.as_f64() == Some(0.0),
             Only::One => v.as_f64() == Some(1.0),
             Only::Text(t) => v.as_str() == Some(t),
         }
@@ -58,14 +69,24 @@ impl Only {
 
 const ANY: &[&str] = &[];
 
+/// Keys about the file, its training or its caller: they may stand anywhere.
 #[rustfmt::skip] // one group a row, so the table reads as a table
-const UNREAD: &[Unread] = &[
-    Unread { keys: &["_name_or_path", "transformers_version", "transformers.js_config", "unsloth_fixed", "is_llama_config"],
+const NOTES: &[Unread] = &[
+    Unread { keys: &["_name_or_path", "transformers_version", "transformers.js_config", "unsloth_fixed", "unsloth_version",
+        "is_llama_config", "model_name", "library_name", "mlx-sanitized", "_attn_implementation_autoset"],
         model_types: ANY, only: None, why: "a note on where the file comes from; no reference model reads it" },
     Unread { keys: &["attention_dropout", "initializer_range", "router_aux_loss_coef"],
         model_types: ANY, only: None, why: "training only" },
     Unread { keys: &["bos_token_id", "eos_token_id", "pad_token_id", "use_cache", "output_router_logits"],
         model_types: ANY, only: None, why: "what a caller feeds, stops at, keeps or is handed; not how a token is computed" },
+    Unread { keys: &["do_sample", "temperature", "top_k", "top_p", "generation_config"],
+        model_types: ANY, only: None, why: "how a caller picks a token; a request here states its own" },
+    Unread { keys: &["is_decoder"],
+        model_types: ANY, only: None, why: "false is the reference's default for a causal decoder too; the architecture's name says which it is" },
+];
+
+#[rustfmt::skip]
+const UNREAD: &[Unread] = &[
     Unread { keys: &["max_position_embeddings"],
         model_types: ANY, only: None, why: "a length limit; it enters the frequencies of scaled rotary variants only, which are refused" },
     Unread { keys: &["max_window_layers"],
@@ -85,6 +106,12 @@ const UNREAD: &[Unread] = &[
     Unread { keys: &["norm_topk_prob"],
         model_types: &["qwen3_moe", "qwen3_next", "qwen3_5_moe", "qwen3_5_moe_text"], only: None,
         why: "read by the weights descriptor, without which no engine loads the model; the description has no field for it" },
+    Unread { keys: &["shared_expert_intermediate_size"],
+        model_types: &["qwen3_moe"], only: Some(Only::Zero), why: "the family has no shared expert" },
+    Unread { keys: &["qkv_bias", "use_grouped_mm"],
+        model_types: &["qwen3", "qwen3_moe"], only: Some(Only::False), why: "no reference reads it; true would claim biases, or another product" },
+    Unread { keys: &["use_qk_norm"],
+        model_types: &["qwen3", "qwen3_moe"], only: Some(Only::True), why: "no reference reads it: the family always normalizes both" },
     Unread { keys: &["shared_expert_intermediate_size"],
         model_types: &["qwen3_next", "qwen3_5_moe", "qwen3_5_moe_text"], only: None,
         why: "a width: these families always have the one shared expert" },
@@ -181,6 +208,106 @@ fn unknown(prefix: &str, obj: &Obj, keys: &[&str]) -> Result<(), OmError> {
     ))
 }
 
+/// The types with one kind of attention, rotated over the whole head.
+const PLAIN: &[&str] = &["llama", "mistral", "qwen2", "qwen3", "qwen3_moe"];
+/// Of those, the ones that slide only when `use_sliding_window` is true, which
+/// is false when it is not stated (`configuration_qwen3.py`, `__post_init__`).
+const SLIDE_BY_SWITCH: &[&str] = &["qwen2", "qwen3", "qwen3_moe"];
+/// The ones whose window, once in force, is every layer's whatever
+/// `layer_types` says (`modeling_mistral.py` line 355, `modeling_qwen3_moe.py`
+/// line 473). mlx-lm goes by `layer_types` for mistral.
+const SLIDE_WHOLE: &[&str] = &["mistral", "qwen3_moe"];
+
+/// Keys this reader reads and the reference of these types does not.
+#[rustfmt::skip]
+const FOREIGN: &[(&[&str], &[&str])] = &[
+    (PLAIN, &["global_head_dim", "num_kv_shared_layers", "no_rope_layers", "layer_rope_theta", "hybrid_override_pattern",
+        "layers_block_type", "full_attention_interval", "n_routed_experts"]),
+    (&["llama", "mistral", "qwen2", "qwen3"], &["num_experts", "num_local_experts", "num_experts_per_tok", "mlp_only_layers"]),
+    (WEIGHTS_FAMILY_TYPES, &["global_head_dim", "num_kv_shared_layers", "no_rope_layers", "layer_rope_theta",
+        "hybrid_override_pattern", "layers_block_type", "n_routed_experts"]),
+];
+
+/// Refuses what this reader took from a key that the named family's reference
+/// does not read. Zero, false and an empty list ask for nothing.
+pub(crate) fn foreign(
+    c: &Cfg,
+    text_type: Option<&str>,
+    root_type: Option<&str>,
+    layers: &[LayerDescription],
+) -> Result<(), OmError> {
+    let is = |types: &[&str]| {
+        [text_type, root_type]
+            .iter()
+            .flatten()
+            .any(|t| types.contains(t))
+    };
+    let named = text_type.unwrap_or("");
+    let nothing = |v: &Value| {
+        v.as_f64() == Some(0.0)
+            || v == &Value::Bool(false)
+            || v.as_array().is_some_and(Vec::is_empty)
+    };
+    for (types, keys) in FOREIGN {
+        for key in keys.iter().filter(|_| is(types)) {
+            if let Some(v) = c.get(key).filter(|v| !nothing(v)) {
+                return Err(refuse(
+                    key,
+                    "belongs to another family: the reference code of this one does not read it",
+                    format!("{key}={}, model_type={named}", show(v)),
+                ));
+            }
+        }
+    }
+    let attentions = || {
+        layers.iter().filter_map(|l| match &l.mixer {
+            Mixer::Attention(a) => Some(a),
+            _ => None,
+        })
+    };
+    let part = attentions().find_map(|a| match a.position {
+        Position::Rope { fraction, .. } if fraction != 1.0 => Some(fraction),
+        _ => None,
+    });
+    if let Some(fraction) = part.filter(|_| is(PLAIN)) {
+        return Err(refuse(
+            "partial_rotary_factor",
+            "belongs to another family: the reference code of this one rotates the whole head",
+            format!("partial_rotary_factor={fraction}, model_type={named}"),
+        ));
+    }
+    let slides = |a: &Attention| matches!(a.span, Span::Sliding { .. });
+    let on = c.bool_opt("use_sliding_window")? == Some(true);
+    let window = c.u32_opt("sliding_window")?.unwrap_or(0);
+    let wrong = if attentions().any(slides) {
+        if is(&["llama"]) {
+            Some("the layer pattern has sliding layers, and transformers has none in this family")
+        } else if is(SLIDE_BY_SWITCH) && !on {
+            Some(
+                "the layer pattern has sliding layers and use_sliding_window is not stated as true",
+            )
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let in_force = window > 0 && (on || !is(SLIDE_BY_SWITCH));
+    let wrong = wrong.or_else(|| {
+        (is(SLIDE_WHOLE) && in_force && !attentions().all(slides)).then_some(
+            "the layer pattern has full-attention layers, and transformers slides every layer of \
+             this family",
+        )
+    });
+    wrong.map_or(Ok(()), |what| {
+        Err(refuse(
+            "sliding_window",
+            what,
+            format!("sliding_window={window}, model_type={named}"),
+        ))
+    })
+}
+
 /// Refuses a configuration that states a key the description neither read
 /// nor may leave alone. Runs after everything else has read `c`.
 pub(crate) fn closed(
@@ -192,9 +319,9 @@ pub(crate) fn closed(
     let nested = !std::ptr::eq(c.root, c.text);
     let asked = c.asked.borrow();
     let text_tables: &[&[Unread]] = if nested {
-        &[UNREAD]
+        &[NOTES, UNREAD]
     } else {
-        &[UNREAD, UNREAD_ROOT]
+        &[NOTES, UNREAD, UNREAD_ROOT]
     };
     let mut left = Vec::new();
     for (key, value) in stated(c.text) {
@@ -213,7 +340,7 @@ pub(crate) fn closed(
         for (key, value) in stated(c.root) {
             if key == "text_config"
                 || ROOT_ONLY.contains(&key)
-                || listed(&[UNREAD, UNREAD_ROOT], types, key, value)?
+                || listed(&[NOTES, UNREAD_ROOT], types, key, value)?
             {
                 continue;
             }

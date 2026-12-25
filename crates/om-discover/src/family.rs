@@ -455,14 +455,15 @@ pub(crate) fn numeric_family(
 /// for an absent key contradicts (hidden_size / num_attention_heads for
 /// `head_dim`, the query heads for `num_key_value_heads`, full attention
 /// everywhere for the pattern, the whole head for the rotated fraction, no
-/// window, no experts). Such a configuration is refused. A key stated as null is
-/// stated.
+/// window, no experts). Such a configuration is refused. Null is absent, unless
+/// the row says that the reference reads null as this reader does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SilentDefault {
     pub model_types: &'static [&'static str],
     /// One of these must be stated.
     pub keys: &'static [&'static str],
     pub reference: &'static str,
+    pub null_is_ours: bool,
     /// File and line, at the transformers commit
     /// [`NumericFamily`] cites, read 2026-12-25.
     pub read_from: &'static str,
@@ -473,54 +474,56 @@ const MUSE: &[&str] = &["muse_glimmer", "muse_glimmer_text"];
 
 #[rustfmt::skip] // one row a line pair, so the table reads as a table
 const SILENT_DEFAULTS: &[SilentDefault] = &[
-    SilentDefault { model_types: &["mistral"], keys: &["sliding_window"], reference: "4096",
+    SilentDefault { model_types: &["mistral"], keys: &["sliding_window"], reference: "4096", null_is_ours: true,
         read_from: "configuration_mistral.py line 79, sha256 fee84e78b9025aa792d31cdc01d20a6ad7d2d7a5de2cd22a26e8c51f67e7554f" },
-    SilentDefault { model_types: &["mistral"], keys: &["num_key_value_heads"], reference: "8",
+    SilentDefault { model_types: &["mistral"], keys: &["num_key_value_heads"], reference: "8", null_is_ours: true,
         read_from: "configuration_mistral.py line 67, sha256 fee84e78b9025aa792d31cdc01d20a6ad7d2d7a5de2cd22a26e8c51f67e7554f" },
-    SilentDefault { model_types: &["qwen2"], keys: &["num_key_value_heads"], reference: "32",
+    SilentDefault { model_types: &["qwen2"], keys: &["num_key_value_heads"], reference: "32", null_is_ours: true,
         read_from: "configuration_qwen2.py line 65, sha256 ed455fd63d9f6eb17026537421347be6471fc6b84387aecb9e9a03162c004d11" },
-    SilentDefault { model_types: &["qwen3"], keys: &["num_key_value_heads"], reference: "32",
+    SilentDefault { model_types: &["qwen3"], keys: &["num_key_value_heads"], reference: "32", null_is_ours: true,
         read_from: "configuration_qwen3.py line 66, sha256 cef3a33e45532134d1c7919d9f9106d37b139d9622951e92ee48487dfe7cea97" },
-    SilentDefault { model_types: &["qwen3"], keys: &["head_dim"], reference: "128",
+    SilentDefault { model_types: &["qwen3"], keys: &["head_dim"], reference: "128", null_is_ours: false,
         read_from: "configuration_qwen3.py line 67, sha256 cef3a33e45532134d1c7919d9f9106d37b139d9622951e92ee48487dfe7cea97" },
-    SilentDefault { model_types: &["qwen3_moe"], keys: &["num_key_value_heads"], reference: "4",
+    SilentDefault { model_types: &["qwen3_moe"], keys: &["num_key_value_heads"], reference: "4", null_is_ours: false,
         read_from: "configuration_qwen3_moe.py line 82, sha256 326413eb40c00616fdce0ed0c92f2ca4b16b6aeab506e125570165343914ab51" },
-    SilentDefault { model_types: &["qwen3_moe"], keys: &["num_experts"], reference: "128",
+    SilentDefault { model_types: &["qwen3_moe"], keys: &["num_experts"], reference: "128", null_is_ours: false,
         read_from: "configuration_qwen3_moe.py line 97, sha256 326413eb40c00616fdce0ed0c92f2ca4b16b6aeab506e125570165343914ab51" },
-    SilentDefault { model_types: &["qwen3_5", "qwen3_5_text"], keys: &["num_key_value_heads"], reference: "4",
+    SilentDefault { model_types: &["qwen3_5", "qwen3_5_text"], keys: &["num_key_value_heads"], reference: "4", null_is_ours: false,
         read_from: "configuration_qwen3_5.py line 86, sha256 8124bf8c60552159339ea35d6f1e5ca46743473e83bd68a4311684c9e4f68178" },
-    SilentDefault { model_types: &["qwen3_5_moe", "qwen3_5_moe_text"], keys: &["num_key_value_heads"], reference: "2",
+    SilentDefault { model_types: &["qwen3_5_moe", "qwen3_5_moe_text"], keys: &["num_key_value_heads"], reference: "2", null_is_ours: false,
         read_from: "configuration_qwen3_5_moe.py line 89, sha256 7fefc25d42b8b3f702c6fb2eafe9d7da550fd945f0e709bce18f060a2ac537c3" },
-    SilentDefault { model_types: &["qwen3_next"], keys: &["num_key_value_heads"], reference: "2",
+    SilentDefault { model_types: &["qwen3_next"], keys: &["num_key_value_heads"], reference: "2", null_is_ours: false,
         read_from: "configuration_qwen3_next.py line 93, sha256 ade88e12552545a416581f165ef82f9ae5e0c6dfaed917bff9f9c16aaa26ddac" },
-    SilentDefault { model_types: WEIGHTS_FAMILY_TYPES, keys: &["head_dim"], reference: "256",
+    SilentDefault { model_types: WEIGHTS_FAMILY_TYPES, keys: &["head_dim"], reference: "256", null_is_ours: false,
         read_from: "configuration_qwen3_5.py line 96, sha256 8124bf8c60552159339ea35d6f1e5ca46743473e83bd68a4311684c9e4f68178" },
-    SilentDefault { model_types: WEIGHTS_FAMILY_TYPES, keys: &["layer_types", "full_attention_interval"], reference: "full attention every 4th layer",
+    SilentDefault { model_types: WEIGHTS_FAMILY_TYPES, keys: &["layer_types", "full_attention_interval"], reference: "full attention every 4th layer", null_is_ours: false,
         read_from: "configuration_qwen3_5.py lines 111-116, sha256 8124bf8c60552159339ea35d6f1e5ca46743473e83bd68a4311684c9e4f68178" },
-    SilentDefault { model_types: WEIGHTS_FAMILY_TYPES, keys: &["partial_rotary_factor"], reference: "0.25",
+    SilentDefault { model_types: WEIGHTS_FAMILY_TYPES, keys: &["partial_rotary_factor"], reference: "0.25", null_is_ours: false,
         read_from: "configuration_qwen3_5.py line 110, sha256 8124bf8c60552159339ea35d6f1e5ca46743473e83bd68a4311684c9e4f68178" },
-    SilentDefault { model_types: GEMMA4, keys: &["num_key_value_heads"], reference: "4",
+    SilentDefault { model_types: GEMMA4, keys: &["num_key_value_heads"], reference: "4", null_is_ours: false,
         read_from: "configuration_gemma4.py line 152, sha256 24d9279592571e22b9d3377dede8d08dcfa78505d7ef18e26bbf344618f48c2a" },
-    SilentDefault { model_types: GEMMA4, keys: &["head_dim"], reference: "256",
+    SilentDefault { model_types: GEMMA4, keys: &["head_dim"], reference: "256", null_is_ours: false,
         read_from: "configuration_gemma4.py line 153, sha256 24d9279592571e22b9d3377dede8d08dcfa78505d7ef18e26bbf344618f48c2a" },
-    SilentDefault { model_types: GEMMA4, keys: &["global_head_dim"], reference: "512",
+    SilentDefault { model_types: GEMMA4, keys: &["global_head_dim"], reference: "512", null_is_ours: false,
         read_from: "configuration_gemma4.py line 205, sha256 24d9279592571e22b9d3377dede8d08dcfa78505d7ef18e26bbf344618f48c2a" },
-    SilentDefault { model_types: GEMMA4, keys: &["layer_types"], reference: "full attention every 6th layer, the others sliding",
+    SilentDefault { model_types: GEMMA4, keys: &["layer_types"], reference: "full attention every 6th layer, the others sliding", null_is_ours: false,
         read_from: "configuration_gemma4.py line 186, sha256 24d9279592571e22b9d3377dede8d08dcfa78505d7ef18e26bbf344618f48c2a" },
-    SilentDefault { model_types: &["nemotron_h"], keys: &["num_key_value_heads"], reference: "8",
+    SilentDefault { model_types: &["nemotron_h"], keys: &["num_key_value_heads"], reference: "8", null_is_ours: false,
         read_from: "configuration_nemotron_h.py line 108, sha256 9ef5d8329720aedc02956e180d1c131fffe7e1390ef4606de508f6275324f532" },
-    SilentDefault { model_types: &["nemotron_h"], keys: &["head_dim"], reference: "128",
+    SilentDefault { model_types: &["nemotron_h"], keys: &["head_dim"], reference: "128", null_is_ours: false,
         read_from: "configuration_nemotron_h.py line 109, sha256 9ef5d8329720aedc02956e180d1c131fffe7e1390ef4606de508f6275324f532" },
-    SilentDefault { model_types: &["nemotron_h"], keys: &["hybrid_override_pattern", "layers_block_type"], reference: "linear_attention|moe|full_attention|mlp",
+    SilentDefault { model_types: &["nemotron_h"], keys: &["hybrid_override_pattern", "layers_block_type"], reference: "linear_attention|moe|full_attention|mlp", null_is_ours: false,
         read_from: "configuration_nemotron_h.py line 177, sha256 9ef5d8329720aedc02956e180d1c131fffe7e1390ef4606de508f6275324f532" },
-    SilentDefault { model_types: MUSE, keys: &["num_key_value_heads"], reference: "2",
+    SilentDefault { model_types: MUSE, keys: &["num_key_value_heads"], reference: "2", null_is_ours: false,
         read_from: "configuration_muse_glimmer.py line 120, sha256 bbd28a7d861a73ecb738bb248d382e33d7006586bd077e3d1e5bf6d47980456c" },
-    SilentDefault { model_types: MUSE, keys: &["head_dim"], reference: "128",
+    SilentDefault { model_types: MUSE, keys: &["head_dim"], reference: "128", null_is_ours: false,
         read_from: "configuration_muse_glimmer.py line 121, sha256 bbd28a7d861a73ecb738bb248d382e33d7006586bd077e3d1e5bf6d47980456c" },
-    SilentDefault { model_types: MUSE, keys: &["layer_types"], reference: "full attention every 4th layer from the last, the others sliding",
+    SilentDefault { model_types: MUSE, keys: &["layer_types"], reference: "full attention every 4th layer from the last, the others sliding", null_is_ours: false,
         read_from: "configuration_muse_glimmer.py lines 147-151, sha256 bbd28a7d861a73ecb738bb248d382e33d7006586bd077e3d1e5bf6d47980456c" },
-    SilentDefault { model_types: MUSE, keys: &["no_rope_layers", "layer_rope_theta"], reference: "no rotation every 4th layer from the last",
+    SilentDefault { model_types: MUSE, keys: &["no_rope_layers", "layer_rope_theta"], reference: "no rotation every 4th layer from the last", null_is_ours: false,
         read_from: "configuration_muse_glimmer.py lines 156-160, sha256 bbd28a7d861a73ecb738bb248d382e33d7006586bd077e3d1e5bf6d47980456c" },
+    SilentDefault { model_types: &["qwen3_next"], keys: &["norm_topk_prob"], reference: "true, and false in mlx-lm", null_is_ours: false,
+        read_from: "configuration_qwen3_next.py line 114, sha256 ade88e12552545a416581f165ef82f9ae5e0c6dfaed917bff9f9c16aaa26ddac" },
 ];
 
 /// The rows of `SILENT_DEFAULTS` for a configuration's model types.

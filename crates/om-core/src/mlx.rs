@@ -134,6 +134,13 @@ pub fn mlx_engine(
             format!("convention={field}, handed={handed}, stated={stated}"),
         ));
     }
+    let seen = |path: &std::path::PathBuf| checkpoint.files.iter().any(|f| f.path == *path);
+    if let Some(path) = checkpoint.weights.shards.iter().find(|p| !seen(p)) {
+        return Err(refuse(
+            "a weight file is to be loaded and `files` does not say how it was when it was read",
+            format!("path={}", path.display()),
+        ));
+    }
     let engine = Engine::mlx(
         checkpoint.description,
         checkpoint.weights,

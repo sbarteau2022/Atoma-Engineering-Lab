@@ -110,25 +110,26 @@ impl Checkpoint {
     }
 
     /// Open every weight file and check that it is still the file discovery
-    /// read: same size, and a header that parses to the stored one.
+    /// read: the same file by [`FileSeen`](om_engine_sys::weights::FileSeen),
+    /// and a header that parses to the stored one.
     fn verified_shard_files(&self) -> Result<Vec<(File, String)>, OmError> {
         let mut files = Vec::with_capacity(self.shards.len());
         for shard in &self.shards {
-            let path = self.dir.join(&shard.name);
-            let shown = path.display().to_string();
-            let (file, header, seen) = open_shard(&path)?;
-            if seen.bytes != shard.file_bytes || header != shard.header {
+            let shown = shard.seen.path.display().to_string();
+            let (file, header, seen) = open_shard(&shard.seen.path)?;
+            if seen != shard.seen || header != shard.header {
                 return Err(refuse(
                     "weights_digest",
                     "a weight file is not the file whose header discovery read",
                     format!(
                         "path={shown}, file_bytes={}, discovered_file_bytes={}, header_bytes={}, \
-                         discovered_header_bytes={}, header_matches={}",
+                         discovered_header_bytes={}, header_matches={}, same_file={}",
                         seen.bytes,
                         shard.file_bytes,
                         header.header_bytes,
                         shard.header.header_bytes,
-                        header == shard.header
+                        header == shard.header,
+                        seen == shard.seen
                     ),
                 ));
             }

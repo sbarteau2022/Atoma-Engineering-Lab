@@ -24,6 +24,7 @@ use om_core::mlx::mlx_engine;
 use om_engine_sys::engine::{
     AttnRead, Engine, PoolConfig, Sample, SeqPlan, StepPlan, PAGED_DECODE_BUILT,
 };
+use om_engine_sys::weights::FileSeen;
 use std::path::PathBuf;
 use support::{attached, real, served_read, settings, Real};
 
@@ -325,8 +326,11 @@ fn a_tensor_under_the_text_prefix_that_the_forward_does_not_read_is_refused() {
     std::fs::write(&path, file).unwrap();
     let mut weights = real.weights.clone();
     weights.shards.push(path.clone());
+    let mut files = real.ck.files.clone();
+    files.push(FileSeen::of(&path, &std::fs::metadata(&path).unwrap()));
     let mut checkpoint = real.checkpoint();
     checkpoint.weights = &weights;
+    checkpoint.files = &files;
     let text = refusal(mlx_engine(
         &real.identity,
         checkpoint,
@@ -383,6 +387,23 @@ fn a_file_changed_after_the_reading_is_refused_once_the_engine_opened_it() {
         e.starts_with("engine.files: a file of the checkpoint changed after it was read (read=")
             && e.contains("config.json"),
         "{e}"
+    );
+}
+
+/// DIS-11. The engine compares the files it is told of, so a weight file that
+/// is loaded and not told of is refused before it is loaded.
+#[test]
+fn a_weight_file_without_its_state_at_the_reading_is_refused() {
+    let Some(real) = real("OM_MLX_MODEL_8BIT") else {
+        return;
+    };
+    let mut checkpoint = real.checkpoint();
+    checkpoint.files = &[];
+    let read = settings(AttnRead::GatherSdpa);
+    let text = refusal(mlx_engine(&real.identity, checkpoint, &read, POOL));
+    assert!(
+        text.starts_with("core.mlx: a weight file is to be loaded and `files` does not say"),
+        "{text}"
     );
 }
 

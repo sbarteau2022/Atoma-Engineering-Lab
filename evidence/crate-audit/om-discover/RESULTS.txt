@@ -27,3 +27,17 @@ DIS-8  q8, release, three builds in turn, 12 readings each, load about 2: 801 to
        same digest. With the machine busier (load 3 to 4) 423 to 560 ms against 1,014 to 1,365 ms.
 DIS-10 cargo-mutants on the files of these packets: 3 of 347 pass unnoticed, two without effect and one that needs a
        model type nobody has published.
+
+What the second round showed (2026-12-25, DIS-11 to DIS-18, after review-1.txt).
+
+DIS-11 The review's steps are a test in crates/om-discover/tests/reading.rs: the shard list holds the real path of the
+       altered file and the digest is the altered file's; a file written after the reading is refused by the digest.
+DIS-15 review-1-public.txt: 357 of 576 public configurations are described, 322 at the review and 369 before the audit; all
+       357 with the whole text unchanged. 12 are refused that were not; each names a value of its own.
+       The first comparison of this kind looked at the first 1,400 characters only and was done again over all of it.
+DIS-16 The review's three files, built again: 133 MB of tokenizer.json refused in 0.8 s at 1,000 MB; 0.4 million entries in
+       mrope_section refused in 0.03 s; 150,000 tensors read and sorted into towers in 0.18 s.
+       The proven tokenizer takes 0.3 s and 183 MB as before.
+DIS-18 Every row of the table of silent defaults is held by a line of its own in tests/keys.rs. Left without a test: the
+       second look at a file's kind (a race between two system calls), and inode and device, which the change time covers.
+Not measured: Metal, CUDA.
