@@ -119,14 +119,44 @@ mod tests {
     /// the code, byte for byte, once its backticks are taken out; no other
     /// markdown is read. The label column is not compared: a label belongs to
     /// a value, and one rule can give values of two labels.
+    ///
+    /// The table read must be the one a reader sees and the only one: a second
+    /// header, a rule's row anywhere else, and a table inside a code fence or
+    /// an HTML comment are differences too.
     fn differences(doc: &str) -> Vec<String> {
-        let mut lines = doc.lines().skip_while(|l| *l != HEADER).skip(1);
-        if lines.next() != Some("|---|---|---|") {
-            return vec![format!("the document has no table under {HEADER:?}")];
-        }
+        let lines: Vec<&str> = doc.lines().collect();
+        let headers: Vec<usize> = (0..lines.len())
+            .filter(|i| cells(lines[*i]) == cells(HEADER))
+            .collect();
+        let start = match headers[..] {
+            [at] if lines[at] == HEADER && lines.get(at + 1) == Some(&"|---|---|---|") => at + 2,
+            [] | [_] => return vec![format!("the document has no table under {HEADER:?}")],
+            _ => {
+                let at: Vec<usize> = headers.iter().map(|i| i + 1).collect();
+                return vec![format!(
+                    "the document has more than one rule table (lines {at:?})"
+                )];
+            }
+        };
         let mut found = Vec::new();
+        if let Some(inside) = hidden(&lines[..start]) {
+            found.push(format!("the rule table is inside {inside}"));
+        }
+        let length = lines[start..]
+            .iter()
+            .take_while(|l| l.starts_with('|'))
+            .count();
+        let table = start..start + length;
+        for (i, line) in lines.iter().enumerate() {
+            if !table.contains(&i) && line.contains('|') && cells(line)[0].starts_with("AI-") {
+                found.push(format!(
+                    "line {}: a rule's row outside the rule table: {line}",
+                    i + 1
+                ));
+            }
+        }
         let mut rows = BTreeMap::new();
-        for line in lines.take_while(|l| l.starts_with('|')) {
+        for line in &lines[table] {
             let cells: Option<Vec<&str>> = line
                 .strip_prefix("| ")
                 .and_then(|l| l.strip_suffix(" |"))
@@ -154,6 +184,52 @@ mod tests {
                 .map(|id| format!("{id}: the table has a row and the code no rule")),
         );
         found
+    }
+
+    /// The cells of a line, without the quote marks and the pipe it may begin
+    /// with, the pipe it may end with, and emphasis.
+    fn cells(line: &str) -> Vec<&str> {
+        let bare = line.trim_start_matches([' ', '\t', '>']).trim_end();
+        let bare = bare.strip_prefix('|').unwrap_or(bare);
+        bare.strip_suffix('|')
+            .unwrap_or(bare)
+            .split('|')
+            .map(|c| c.trim_matches([' ', '\t', '*', '_', '`']))
+            .collect()
+    }
+
+    /// What the line after `before` is inside of, where a reader of the
+    /// document sees no table: a code fence, or an HTML comment.
+    fn hidden(before: &[&str]) -> Option<&'static str> {
+        let mut fence: Option<&str> = None;
+        let mut comment = false;
+        for line in before {
+            let text = line.trim_start_matches([' ', '>']);
+            let mark = &text[..text.len() - text.trim_start_matches(['`', '~']).len()];
+            match fence {
+                Some(open) => {
+                    if mark.starts_with(open) && text.trim_end() == mark {
+                        fence = None;
+                    }
+                }
+                // Text after the marks that holds one again is code in a line.
+                None if !comment && mark.len() >= 3 && !text[mark.len()..].contains('`') => {
+                    fence = Some(mark);
+                }
+                None => {
+                    let mut rest = *line;
+                    while let Some(at) = rest.find(if comment { "-->" } else { "<!--" }) {
+                        rest = &rest[at + 3..];
+                        comment = !comment;
+                    }
+                }
+            }
+        }
+        match (fence, comment) {
+            (Some(_), _) => Some("a code fence"),
+            (None, true) => Some("an HTML comment"),
+            (None, false) => None,
+        }
     }
 
     /// A document whose table is right, with the backticks a writer would add.
@@ -220,6 +296,67 @@ mod tests {
             cut,
             ["a row does not have three cells: | AI-Z9 | A rule. |"]
         );
+    }
+
+    /// A right table does not cover for another one, or for rows a reader
+    /// takes for rules, and is itself one a reader sees.
+    #[test]
+    fn a_second_table_a_loose_row_and_a_hidden_table_are_each_named() {
+        let doc = right();
+        let named = |doc: &str, what: &str| {
+            let found = differences(doc);
+            assert!(found.iter().any(|f| f.contains(what)), "{found:?}\n{doc}");
+        };
+        let table = &doc[doc.find(HEADER).unwrap()..doc.find("\nmore").unwrap()];
+
+        // The right copy in a comment above a table with other columns.
+        let reshaped = "| Id | Label | Text |\n|---|---|---|\n| AI-S1 | derived | Other. |\n";
+        let stale = format!("<!--\n{table}-->\n\n{reshaped}");
+        named(&stale, "inside an HTML comment");
+        named(
+            &stale,
+            "outside the rule table: | AI-S1 | derived | Other. |",
+        );
+        for (open, close) in [("```", "```"), ("~~~~ text", "~~~~"), ("> ```", "> ```")] {
+            named(&format!("{open}\n{table}{close}\n"), "inside a code fence");
+        }
+        // What was closed before the table hides nothing.
+        for closed in [
+            "```\nx\n```\n",
+            "<!-- x -->\n",
+            "<!--\n```\n-->\n",
+            "```x```\n",
+        ] {
+            assert_eq!(differences(&format!("{closed}{doc}")), Vec::<String>::new());
+        }
+
+        // Another table, before or after, in the same header or one respaced.
+        for header in [
+            HEADER,
+            "|Rule|Statement|Label of the value|",
+            "> | **Rule** | Statement | Label of the value |",
+        ] {
+            let other = format!("{header}\n|---|---|---|\n| AI-S1 | Other. | derived |\n");
+            named(&format!("{doc}\n{other}"), "more than one rule table");
+            named(&format!("{other}\n{doc}"), "more than one rule table");
+        }
+
+        // A row after the blank line that ends the table, however written.
+        for row in [
+            "| AI-S1 | Other. | derived |",
+            "  |AI-S1| Other. |",
+            "> | `AI-S1` | Other. |",
+            "**AI-S1** | Other.",
+        ] {
+            named(
+                &format!("{doc}\n{row}\n"),
+                "a rule's row outside the rule table",
+            );
+            named(
+                &format!("{row}\n\n{doc}"),
+                "a rule's row outside the rule table",
+            );
+        }
     }
 
     #[test]

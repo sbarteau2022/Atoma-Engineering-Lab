@@ -390,13 +390,68 @@ pub fn device_budget(
     Ok(DeviceBudget { bytes, evidence })
 }
 
+/// Bytes of one unit of each pool, for an executor that does not keep the
+/// model's elements one by one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolUnits {
+    /// A page of [`PAGE_TOKENS`] tokens.
+    pub page_bytes: u64,
+    /// One sequence's recurrent state.
+    pub snapshot_bytes: u64,
+}
+
+/// How the executor lays its two pools out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoolLayout {
+    /// The model's elements, each in the type the kernels keep (rule AI-M1).
+    Elements(Storage),
+    /// Units of the executor's own layout, stated by the caller.
+    Units(PoolUnits),
+}
+
+impl From<Storage> for PoolLayout {
+    fn from(storage: Storage) -> Self {
+        PoolLayout::Elements(storage)
+    }
+}
+
+impl From<PoolUnits> for PoolLayout {
+    fn from(units: PoolUnits) -> Self {
+        PoolLayout::Units(units)
+    }
+}
+
+impl PoolLayout {
+    fn units(self, model: &ModelFacts) -> Result<PoolUnits, OmError> {
+        let storage = match self {
+            PoolLayout::Units(units) => return Ok(units),
+            PoolLayout::Elements(storage) => storage,
+        };
+        Ok(PoolUnits {
+            page_bytes: match storage.kv {
+                Some(kv) => page_bytes(model, kv),
+                None if model.kv_elems_per_token() == 0 => 0,
+                None => return Err(unstored("K/V pages", "storage.kv")),
+            },
+            snapshot_bytes: match storage.state {
+                Some(state) => model
+                    .state_elems_per_sequence()
+                    .saturating_mul(state.bytes()),
+                None if model.state_elems_per_sequence() == 0 => 0,
+                None => return Err(unstored("recurrent state", "storage.state")),
+            },
+        })
+    }
+}
+
 /// Rules AI-M1 to AI-M4, AI-P1 to AI-P5, AI-Q1 to AI-Q3 and AI-V1.
-/// `storage` is the two element types of the chosen kernels (AI-K3). `model` is
+/// `layout` is the two element types of the chosen kernels (AI-K3), or the
+/// units of an executor that lays its pools out otherwise. `model` is
 /// validated here: its fields are public, and the bound on its element counts
 /// is what keeps the byte counts below from wrapping.
 pub fn size_memory(
     model: &ModelFacts,
-    storage: Storage,
+    layout: impl Into<PoolLayout>,
     op: &Operator,
 ) -> Result<MemoryPlan, OmError> {
     model.validate()?;
@@ -437,18 +492,10 @@ pub fn size_memory(
     }
     let usable = budget - fixed;
 
-    let page_bytes = match storage.kv {
-        Some(kv) => page_bytes(model, kv),
-        None if model.kv_elems_per_token() == 0 => 0,
-        None => return Err(unstored("K/V pages", "storage.kv")),
-    };
-    let snapshot_bytes = match storage.state {
-        Some(state) => model
-            .state_elems_per_sequence()
-            .saturating_mul(state.bytes()),
-        None if model.state_elems_per_sequence() == 0 => 0,
-        None => return Err(unstored("recurrent state", "storage.state")),
-    };
+    let PoolUnits {
+        page_bytes,
+        snapshot_bytes,
+    } = layout.into().units(model)?;
     // Packet SV-2, ONE_MIND.md §8.4.9. After the holes, so a missing budget
     // is still that hole. A recurrent model with no stride refuses by name.
     if let (false, Some(s)) = (op.prefix_reuse, op.checkpoint_stride) {

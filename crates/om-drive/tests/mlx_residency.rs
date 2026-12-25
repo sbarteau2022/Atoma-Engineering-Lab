@@ -738,8 +738,62 @@ fn the_8bit_run_reports_the_working_memory_it_needed() {
     assert_eq!(none, None);
     assert_eq!((plain.len(), &watched), (6, &plain));
     let seen = report.unwrap().seen.unwrap();
-    let need = plan.need(seen.peak_active_bytes, seen.kept_bytes);
+    let need = plan.need(seen.peak_active_bytes);
     println!("needed {need} bytes, {seen:?}");
     assert!(seen.peak_active_bytes > opened);
     assert!(plan.passes_reserve(need), "{need}");
+}
+
+/// Packet AIN-11, on the engine it is for: the pools a real open allocates in
+/// each math, which are the bytes om-server plans with
+/// (`each_math_is_planned_with_the_pools_the_engine_allocates`), and a plan
+/// of the float pools refused by an engine opened in fixed point.
+#[test]
+fn the_8bit_engine_reports_the_pools_of_each_math() {
+    let Some(dir) = std::env::var_os("OM_MLX_MODEL_8BIT") else {
+        println!("not run: OM_MLX_MODEL_8BIT is unset");
+        return;
+    };
+    const FLOAT: (u64, u64) = (786_432, 20_201_472);
+    const FIXED: (u64, u64) = (1_579_008, 39_077_208);
+    let (spec, identity) = attach(Path::new(&dir));
+    let open = |math, (page, state): (u64, u64)| {
+        let mut spec = spec.clone();
+        let Executor::Mlx(source) = &mut spec.executor else {
+            unreachable!()
+        };
+        source.math = math;
+        let options = SpawnOptions {
+            memory: Some(PlannedMemory {
+                weights_bytes: 0,
+                page_pool_bytes: 3 * page,
+                snapshot_store_bytes: 2 * state,
+                states_outside_pool_bytes: 0,
+                working_reserve_bytes: u64::MAX,
+            }),
+            ..Default::default()
+        };
+        let config = config(sched(&spec, 64, 3, 2, 1));
+        Service::spawn_with(config, spec, identity.clone(), 4, options)
+    };
+    for (math, pools) in [
+        (Math::Library, FLOAT),
+        (Math::Pinned, FLOAT),
+        (Math::Exact, FLOAT),
+        (Math::Fixed, FIXED),
+    ] {
+        let service = open(math, pools).unwrap_or_else(|e| panic!("{math:?}: {e}"));
+        service.shutdown(ShutdownMode::Drain, None).unwrap();
+    }
+    for (math, wrong) in [
+        (Math::Fixed, FLOAT),
+        (Math::Fixed, (FIXED.0, FLOAT.1)),
+        (Math::Library, FIXED),
+    ] {
+        let Err(e) = open(math, wrong) else {
+            panic!("{math:?} was served with a plan of {wrong:?}");
+        };
+        println!("{math:?} planned as {wrong:?}: {e}");
+        assert!(e.to_string().contains("drive.open: the memory plan"), "{e}");
+    }
 }

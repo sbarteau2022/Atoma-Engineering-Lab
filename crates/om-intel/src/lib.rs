@@ -60,8 +60,8 @@ pub use registry::{
 pub use resolve::{
     choice_values, device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints,
     select_kernels, served_bands, size_memory, thread_plan, Activation, DeviceBudget, KernelPlan,
-    MemoryPlan, Note, Operator, Purpose, Style, ThreadPlan, Value, ValueKind, PAGE_TOKENS,
-    PREFILL_CHUNK,
+    MemoryPlan, Note, Operator, PoolLayout, PoolUnits, Purpose, Style, ThreadPlan, Value,
+    ValueKind, PAGE_TOKENS, PREFILL_CHUNK,
 };
 pub use rule::{Evidence, RuleId};
 pub use tokenizer::{tokenizer_plan, TokenizerClass, TokenizerPlan};

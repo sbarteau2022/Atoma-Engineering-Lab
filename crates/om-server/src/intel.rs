@@ -645,9 +645,8 @@ fn model_report_on(
                     Some(d) => d,
                     None => checkpoint.weights_digest()?,
                 };
-                let (proof, _, mlx_facts) = mlx::checkpoint_facts(&request.dir, &digest)?;
-                let read = checkpoint.read_bytes(&mlx_facts.ignored_prefixes.value);
-                Ok((proof, mlx_facts, read))
+                let read = mlx::checkpoint_facts(&checkpoint, &digest)?;
+                Ok((read.proof, read.facts, read.weights_bytes))
             };
             write_served(&mut out, &machine, arch, &facts, attach, &cfg);
         }
@@ -1633,6 +1632,13 @@ mod tests {
             text.contains(" weights_bytes=96 (tensor bytes the executor reads)"),
             "{text}"
         );
+        // What the attach and the served plan of `intel` are both given.
+        let checkpoint = om_discover::discover(&dir.0).unwrap();
+        let read = mlx::read_checkpoint(&checkpoint, &mlx::PROVEN[0]).unwrap();
+        assert_eq!(read.weights_bytes, 96);
+        // The widths `--math fixed` is sized from come with them.
+        assert!(read.weights.gated_delta.is_some());
+        assert_eq!(read.facts.gated_delta, read.weights.gated_delta);
     }
 
     #[test]

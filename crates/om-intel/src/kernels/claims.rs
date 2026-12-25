@@ -147,3 +147,53 @@ fn an_entry_that_keeps_pages_or_state_on_a_device_needs_shared_memory() {
         );
     }
 }
+
+/// A layer asks an operation of its mixer only of its own kind ([`needs`]), so
+/// an entry claims no kind whose layers never ask one of its operations.
+#[test]
+fn an_entry_claims_only_layer_kinds_that_ask_for_its_operations() {
+    let asked_by = |o: Operation, kind: LayerKind| match o {
+        Operation::AttentionPaged => kind == LayerKind::FullAttention,
+        Operation::AttentionSliding => kind == LayerKind::SlidingAttention,
+        Operation::Position => kind.is_attention(),
+        Operation::GatedDeltaUpdate => kind == LayerKind::GatedDelta,
+        Operation::Mamba2Update => kind == LayerKind::Mamba2,
+        Operation::Embed | Operation::Head | Operation::Sample => false,
+        // Of the projections, the feed-forward part or the block itself.
+        Operation::Norm
+        | Operation::Linear
+        | Operation::MoeRoute
+        | Operation::MoeExperts
+        | Operation::Activation => true,
+    };
+    for e in VARIANTS {
+        for kind in LayerKind::ALL {
+            assert!(
+                !e.layer_kinds.contains(*kind) || e.operations.iter().any(|o| asked_by(*o, *kind)),
+                "{} for {}",
+                e.variant,
+                kind.name()
+            );
+        }
+    }
+}
+
+/// The executor refuses a layer that is neither full attention nor
+/// gated-delta, so nothing that serves is claimed for another kind.
+#[test]
+fn a_serving_entry_claims_only_layer_kinds_the_executor_runs() {
+    assert!(EXECUTOR.contains(r#".kv("implemented", "1=FULL_ATTENTION,2=GATED_DELTA")"#));
+    for e in VARIANTS
+        .iter()
+        .filter(|e| e.class == KernelClass::Throughput)
+    {
+        for kind in LayerKind::ALL {
+            assert!(
+                !e.layer_kinds.contains(*kind) || ATTN_AND_GD.contains(*kind),
+                "{} for {}",
+                e.variant,
+                kind.name()
+            );
+        }
+    }
+}

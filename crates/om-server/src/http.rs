@@ -700,7 +700,7 @@ fn memory_json(watch: Option<&MemoryWatch>, may_read: bool) -> serde_json::Value
     match r.seen {
         Err(why) => shown["unread"] = why.into(),
         Ok(seen) => {
-            let need = p.need(seen.peak_active_bytes, seen.kept_bytes);
+            let need = p.need(seen.peak_active_bytes);
             // Out of JSON's integers only past 2^63: then its digits.
             shown["needed_bytes"] = serde_json::Number::from_i128(need)
                 .map_or_else(|| need.to_string().into(), serde_json::Value::Number);
@@ -714,8 +714,10 @@ fn memory_json(watch: Option<&MemoryWatch>, may_read: bool) -> serde_json::Value
 }
 
 /// What `needed_bytes` is, beside it in the answer.
-const MEMORY_MEASURED: &str = "the whole process's peak of active bytes plus the most kept buffers \
-     seen, read after each step, less the four planned parts; below zero while those were not all in use";
+const MEMORY_MEASURED: &str =
+    "the whole process's peak of active bytes, less the four planned parts; \
+     below zero while those were not all in use. kept_bytes is beside it and not in it: the most \
+     freed buffers seen held for reuse, read after each step";
 
 fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
     let c = &state.cfg;
@@ -1636,7 +1638,7 @@ mod tests {
             page_pool_bytes: 126 * 786_432,
             snapshot_store_bytes: 2 * 20_201_472,
             states_outside_pool_bytes: 3 * 20_201_472,
-            working_reserve_bytes: 150_155_219,
+            working_reserve_bytes: 116_601_440,
         };
         let read = |peak| {
             let watch = MemoryWatch::new(planned);
@@ -1649,13 +1651,13 @@ mod tests {
             memory_json(Some(&watch), true)
         };
         let at = read(1_116_585_320);
-        assert_eq!(at["needed_bytes"], 210_759_635 - 3 * 20_201_472);
-        assert_eq!(at["reserve_bytes"], 150_155_219);
+        assert_eq!(at["needed_bytes"], 116_601_440);
+        assert_eq!(at["reserve_bytes"], 116_601_440);
         assert_eq!(at["reserve_passed"], false, "a need at the reserve");
         assert_eq!(at["peak_active_bytes"], 1_116_585_320);
         assert_eq!(at["kept_bytes"], 33_553_779);
         assert_eq!(read(1_116_585_321)["reserve_passed"], true);
-        assert_eq!(read(0)["needed_bytes"], 150_155_219_i64 - 1_116_585_320);
+        assert_eq!(read(0)["needed_bytes"], 116_601_440_i64 - 1_116_585_320);
 
         let watch = MemoryWatch::new(planned);
         watch.note(Err(OmError::Refused("engine.memory: (UNSUPPORTED)".into())));

@@ -1156,7 +1156,7 @@ async fn auth_the_working_memory_is_told_to_an_owner_alone() {
             let mut c = Conn::open(v, srv.addr).await;
             for (token, owner) in [(WALL, false), (BENCH, false), (TOKEN, true)] {
                 let mut answers = Vec::new();
-                for peak in [140, 176] {
+                for peak in [140, 181] {
                     watch.note(reading(peak));
                     let a = c
                         .ask(Method::GET, "/v1/engine", &[&bearer(token)], b"")
@@ -1165,7 +1165,7 @@ async fn auth_the_working_memory_is_told_to_an_owner_alone() {
                 }
                 let last = &answers[1];
                 if owner || !held {
-                    assert_eq!(last["needed_bytes"], 176 + 5 - 130, "{v:?}");
+                    assert_eq!(last["needed_bytes"], 181 - 130, "{v:?}");
                     assert_eq!(last["reserve_bytes"], 50);
                     assert_eq!(last["reserve_passed"], true);
                 } else {
