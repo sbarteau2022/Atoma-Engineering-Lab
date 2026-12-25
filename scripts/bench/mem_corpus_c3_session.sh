@@ -22,7 +22,8 @@
 # records a pilot.
 #
 # Usage: mem_corpus_c3_session.sh SESSION_DIR PORT UPSTREAM_URL MODEL_ID WORKSPACE COMMIT
-#   SESSION_DIR holds task.txt, turns.txt and focus.txt (mem_corpus_c3_gen.py).
+#   SESSION_DIR holds task.txt, turns.txt and focus.txt (mem_corpus_c3_gen.py), and may hold
+#   flags.txt, one line of further om-loop flags.
 set -euo pipefail
 dir="$(cd "$1" && pwd)"; port="$2"; url="$3"; model="$4"; ws="$5"; commit="$6"
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -41,6 +42,9 @@ rm -rf "$rec" "$run" "$dir/scratch" "$dir/out" "$dir/upper" "$dir/ovwork" "$dir/
 install -d -o rlrun -g rlrun "$dir/scratch" "$dir/out" "$dir/upper" "$dir/ovwork"
 install -d -m 1777 "$dir/tmp"
 chown root:root "$dir/focus.txt"; chmod 600 "$dir/focus.txt"; chmod 644 "$dir/task.txt" "$dir/turns.txt"
+# Flags this session's om-loop gets beside the corpus's (scripts/bench/gov2_prepare.py), readable by root only.
+extra=()
+if [ -f "$dir/flags.txt" ]; then chown root:root "$dir/flags.txt"; chmod 600 "$dir/flags.txt"; read -r -a extra < "$dir/flags.txt"; fi
 # What the session must not see: the base it is overlaid on, every other session, this checkout.
 masks="$(dirname "$base") $(dirname "$(dirname "$dir")") $root"
 for m in $masks; do case "$ws/" in "$m"/*) echo "the workspace $ws is under the hidden $m" >&2; exit 2;; esac; done
@@ -50,7 +54,9 @@ case "$url" in
   *nvidia*) export RL_KEY_PLACEHOLDER='nvapi-placeholder-not-a-key';;
   *) export RL_KEY_PLACEHOLDER='placeholder-not-a-key';;
 esac
-"$server" relay --listen "127.0.0.1:$port" --edge-threads 2 --upstream-url "$url" \
+# No token on the relay, which must be said: the key here is a placeholder, and the session reaches
+# nothing but this port.
+"$server" relay --listen "127.0.0.1:$port" --edge-threads 2 --unauthenticated-listen --upstream-url "$url" \
   --upstream-model "$model" --context-window "$window" --run-dir "$rec" \
   --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds 400 2> "$dir/relay.err" &
 relay_pid=$!
@@ -63,6 +69,8 @@ rm -f "$dir/bridge.sock"
 trap 'kill -TERM $relay_pid $bridge_pid 2>/dev/null || true' EXIT
 for _ in $(seq 1 50); do [ -S "$dir/bridge.sock" ] && break; sleep 0.1; done
 [ -S "$dir/bridge.sock" ] || { echo "the bridge did not start" >&2; exit 1; }
+# The shell's own jail (om-loop's default since the corpus) is widened to the clone and the toolchain;
+# the run's folder, where the loop keeps its record, stays closed to it.
 start=$(date -u +%FT%TZ)
 set +e
 C3_PORT="$port" "$ns" "$base" "$dir" sh -c 'cd /c3s/scratch && exec "$@"' sh \
@@ -70,7 +78,7 @@ C3_PORT="$port" "$ns" "$base" "$dir" sh -c 'cd /c3s/scratch && exec "$@"' sh \
     --token-ceiling "$tokens" --max-turns 160 --max-tool-calls 160 --wall-seconds "$wall" \
     --model-call-seconds 300 --shell-seconds 600 --max-output-tokens 32768 --hooks \
     --workspace "$ws" --workspace-commit "$commit" --code \
-    --turns /c3s/turns.txt /c3s/task.txt > "$dir/loop.out" 2>&1 9>&-
+    --shell-write /c3 --shell-read /opt/c3tool "${extra[@]}" --turns /c3s/turns.txt /c3s/task.txt > "$dir/loop.out" 2>&1 9>&-
 rc=$?
 end=$(date -u +%FT%TZ)
 kill -TERM $relay_pid $bridge_pid; wait $relay_pid
@@ -105,6 +113,7 @@ mv "$dir/out/run" "$run"; rmdir "$dir/out" 2>/dev/null || true
   echo "session $(basename "$dir") model=$model window=$window workspace_commit=$commit"
   echo "limits token_ceiling=$tokens max_turns=160 max_tool_calls=160 wall_seconds=$wall model_call_seconds=300 shell_seconds=600 max_output_tokens=32768"
   echo "focus $(cat "$dir/focus.txt")"
+  [ -z "${extra[*]}" ] || echo "flags ${extra[*]}"
   echo "commit $(git -C "$root" rev-parse --short HEAD) om-loop sha256 $(sha256sum "$loop" | cut -c1-16) om-server sha256 $(sha256sum "$server" | cut -c1-16)"
   echo "start $start end $end om-loop exit $rc verify exit $vrc"
 } > "$dir/RUN.txt"

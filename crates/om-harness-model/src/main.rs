@@ -3236,6 +3236,26 @@ fn later_lines(plan: &LoopPlan, log: &LoopLog) -> String {
     text
 }
 
+/// Packet GOV-ACT: how many resets the run had, then one line for each, as
+/// the chain records them. Only for a plan with a reset policy.
+fn reset_lines(plan: &LoopPlan, log: &LoopLog) -> String {
+    if plan.parts().policy.reset.is_none() {
+        return String::new();
+    }
+    let mut lines = String::new();
+    let mut resets = 0u32;
+    for e in log.entries() {
+        if let EntryKind::Reset(r) = &e.body().kind {
+            resets += 1;
+            lines.push_str(&format!(
+                "reset: number={} turn={} report_bytes={} budget_bytes={} cuts={}\n",
+                r.number, r.turn, r.text_len, r.budget_bytes, r.cuts
+            ));
+        }
+    }
+    format!("resets: {resets}\n{lines}")
+}
+
 /// Packet CODE-PIN: one `run.txt` line for each file a reset handed in
 /// under a symbol pin rule, saying which rule pinned it and the bytes it
 /// saved against the whole file, then one total line for each such reset,
@@ -3916,6 +3936,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     text.push_str(&format!("turns: {}\n", run.turns));
     text.push_str(&format!("tool_calls: {}\n", run.tool_calls));
     text.push_str(&untyped_line(&plan, &run.log));
+    text.push_str(&reset_lines(&plan, &run.log));
     text.push_str(&format!("tokens_reported: {}\n", run.tokens));
     text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
     text.push_str(&format!("log_head: {head}\n"));
@@ -3948,8 +3969,11 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         let kinds: Vec<_> = run.log.entries().iter().map(|e| &e.body().kind).collect();
         let chosen = kinds.iter().find_map(|k| match k {
             EntryKind::Governed {
-                default, proposed, ..
-            } => Some((*default, *proposed)),
+                default,
+                proposed,
+                receipt,
+                ..
+            } => Some((*default, *proposed, *receipt)),
             _ => None,
         });
         text.push_str(
@@ -3957,8 +3981,8 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
                 om_harness_model::regulate::verify_acting(&out, &plan, &kinds),
                 chosen,
             ) {
-                (Ok(_), Some((plans, ran))) => format!(
-                    "governor: acted, reset_trigger_permille={ran} (the plan's: {plans}), priced again from past-runs.txt\n"
+                (Ok(_), Some((plans, ran, receipt))) => format!(
+                    "governor: acted, reset_trigger_permille={ran} (the plan's: {plans}), priced again from past-runs.txt, receipt={receipt}\n"
                 ),
                 (Ok(_), None) => {
                     verdicts_refused = true;
