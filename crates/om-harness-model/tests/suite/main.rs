@@ -14,6 +14,7 @@
 mod common;
 mod context;
 
+mod acp_edge;
 mod call_check;
 #[cfg(feature = "mind")]
 mod circuit;

@@ -1,0 +1,744 @@
+//! `om-loop acp` (packet ACP-1), driven as the editor drives it: a client
+//! that writes ACP JSON-RPC lines on the program's stdin and reads its
+//! stdout, against the protocol peer as the model endpoint. The peer is a
+//! conformance fixture, not a model: the test chooses the replies.
+//!
+//! Provenance: written in this repository (2026-12-25). No code from other
+//! repositories.
+
+use super::common::*;
+use om_harness::ir::harness_loop::{EntryKind, LoopOutcome};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+fn call(id: &str, tool: &str, args: Value) -> String {
+    format!("call\t{id}\t{tool}\t{args}")
+}
+
+/// An editor: writes requests, collects every line the agent writes.
+struct Editor {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: mpsc::Receiver<Value>,
+    seen: Vec<Value>,
+}
+
+impl Editor {
+    fn start(peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
+        Editor::spawn(
+            names_no_proxy(&mut Command::new(recorder_path())),
+            peer,
+            sessions,
+            extra,
+        )
+    }
+
+    fn start_with_home(peer: &Peer, sessions: &Path, home: &Path) -> Editor {
+        let mut command = Command::new(recorder_path());
+        command.env("HOME", home);
+        Editor::spawn(names_no_proxy(&mut command), peer, sessions, &[])
+    }
+
+    fn spawn(command: &mut Command, peer: &Peer, sessions: &Path, extra: &[&str]) -> Editor {
+        let mut child = command
+            .arg("acp")
+            .arg("--sessions")
+            .arg(sessions)
+            .args(["--endpoint", &peer.base(), "--model", "peer-model"])
+            .args(["--context-window", "8192", "--tokens-unlimited"])
+            .args(extra)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit())
+            .spawn()
+            .expect("om-loop acp did not start");
+        let stdout: ChildStdout = child.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let line = line.unwrap();
+                let v: Value = serde_json::from_str(&line).unwrap_or_else(|e| {
+                    panic!("the agent wrote a line that is not JSON ({e}): {line}")
+                });
+                if tx.send(v).is_err() {
+                    break;
+                }
+            }
+        });
+        Editor {
+            stdin: child.stdin.take(),
+            child,
+            lines: rx,
+            seen: Vec::new(),
+        }
+    }
+
+    fn send(&mut self, v: Value) {
+        let stdin = self.stdin.as_mut().unwrap();
+        writeln!(stdin, "{v}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    fn next(&mut self) -> Value {
+        let v = self
+            .lines
+            .recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| panic!("no line from the agent; seen so far: {:#?}", self.seen));
+        self.seen.push(v.clone());
+        v
+    }
+
+    /// Reads until the answer to request `id`; returns it and the
+    /// notifications before it. Answers a permission request with `choice`.
+    fn until(&mut self, id: i64, choice: Option<&str>) -> (Value, Vec<Value>) {
+        let mut notes = Vec::new();
+        loop {
+            let v = self.next();
+            if v.get("id") == Some(&json!(id)) && v.get("method").is_none() {
+                return (v, notes);
+            }
+            if v["method"] == "session/request_permission" {
+                let answer = match choice {
+                    Some(option) => json!({"outcome": {"outcome": "selected", "optionId": option}}),
+                    None => panic!("an unexpected permission request: {v}"),
+                };
+                let rid = v["id"].clone();
+                notes.push(v);
+                self.send(json!({"jsonrpc": "2.0", "id": rid, "result": answer}));
+                continue;
+            }
+            notes.push(v);
+        }
+    }
+
+    fn close(mut self) {
+        drop(self.stdin.take());
+        let status = self.child.wait().unwrap();
+        assert!(status.success(), "om-loop acp exited {status}");
+    }
+}
+
+fn updates<'a>(notes: &'a [Value], kind: &str) -> Vec<&'a Value> {
+    notes
+        .iter()
+        .filter(|n| {
+            n["method"] == "session/update" && n["params"]["update"]["sessionUpdate"] == kind
+        })
+        .map(|n| &n["params"]["update"])
+        .collect()
+}
+
+fn open_session(editor: &mut Editor, cwd: &Path) -> String {
+    editor.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
+        "protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":true,"writeTextFile":true},"terminal":true},
+        "clientInfo":{"name":"test-editor","version":"0"}}}));
+    let (init, _) = editor.until(0, None);
+    assert_eq!(init["result"]["protocolVersion"], 1, "{init}");
+    assert_eq!(init["result"]["agentCapabilities"]["loadSession"], false);
+    editor.send(
+        json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{
+        "cwd": cwd, "mcpServers": []}}),
+    );
+    let (new, _) = editor.until(1, None);
+    assert_eq!(new["result"]["modes"]["currentModeId"], "auto", "{new}");
+    new["result"]["sessionId"].as_str().unwrap().to_string()
+}
+
+fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
+    editor.send(
+        json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{
+        "sessionId": session, "prompt": [{"type":"text","text": text}]}}),
+    );
+}
+
+/// Two prompts in one session are two user turns of one run: the shell
+/// ran in the editor's folder, the calls and replies were shown, each turn
+/// ended `end_turn`, and the run's chain replays from its store.
+#[test]
+fn a_chat_is_one_recorded_run_whose_shell_works_in_the_project() {
+    let dir = TempDir::new("acp-chat");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[
+        &call(
+            "c1",
+            "shell",
+            json!({"script": "echo hello > made.txt && cat made.txt"}),
+        ),
+        "text\tI wrote made.txt.",
+        "text\tSecond turn answered.",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    let session = open_session(&mut editor, &project);
+
+    prompt(&mut editor, 2, &session, "Make a file.");
+    let (done, notes) = editor.until(2, None);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let calls = updates(&notes, "tool_call");
+    assert_eq!(calls.len(), 1, "{notes:#?}");
+    assert_eq!(calls[0]["kind"], "execute");
+    assert_eq!(
+        calls[0]["rawInput"]["command"],
+        "echo hello > made.txt && cat made.txt"
+    );
+    let ends = updates(&notes, "tool_call_update");
+    let last = ends.last().unwrap();
+    assert_eq!(last["status"], "completed", "{last}");
+    assert!(last["content"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("hello"));
+    let said: Vec<_> = updates(&notes, "agent_message_chunk")
+        .iter()
+        .map(|u| u["content"]["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(said, ["I wrote made.txt."]);
+    assert_eq!(
+        std::fs::read_to_string(project.join("made.txt")).unwrap(),
+        "hello\n"
+    );
+
+    prompt(&mut editor, 3, &session, "And again.");
+    let (done, notes) = editor.until(3, None);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let said: Vec<_> = updates(&notes, "agent_message_chunk")
+        .iter()
+        .map(|u| u["content"]["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(said, ["Second turn answered."]);
+    editor.close();
+
+    // The run closed when the editor left (no turn left), and replays.
+    let out = sessions.join(&session).join("run-1");
+    let (_plan, log) = read_run(&out);
+    let turns = log
+        .entries()
+        .iter()
+        .filter(|e| matches!(e.body().kind, EntryKind::UserTurn(_)))
+        .count();
+    assert_eq!(
+        turns, 2,
+        "the first prompt is the task, the second a user turn"
+    );
+    match log.entries().last().unwrap().body().kind {
+        EntryKind::Close { outcome, .. } => assert_eq!(outcome, LoopOutcome::TurnsDone),
+        ref other => panic!("{other:?}"),
+    }
+    // The second prompt reached the model as the next user message.
+    let body = String::from_utf8(peer.request_body(3)).unwrap();
+    assert!(body.contains("And again."), "{body}");
+}
+
+/// In the mode `ask`, a rejected call never runs; the model is told, and
+/// the next prompt still reaches the same run.
+#[test]
+fn ask_mode_rejects_a_call_before_it_runs() {
+    let dir = TempDir::new("acp-ask");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({"script": "touch should-not-exist"})),
+        "text\tUnderstood, I did not run it.",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    let session = open_session(&mut editor, &project);
+    editor.send(
+        json!({"jsonrpc":"2.0","id":5,"method":"session/set_mode","params":{
+        "sessionId": session, "modeId": "ask"}}),
+    );
+    let (set, _) = editor.until(5, None);
+    assert!(set.get("result").is_some(), "{set}");
+    prompt(&mut editor, 6, &session, "Touch a file.");
+    let (done, notes) = editor.until(6, Some("reject-once"));
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let asked = notes
+        .iter()
+        .find(|n| n["method"] == "session/request_permission")
+        .expect("no permission request");
+    // The request carries the call whole: what is allowed is what runs.
+    let shown = &asked["params"]["toolCall"];
+    assert_eq!(
+        shown["rawInput"]["command"], "touch should-not-exist",
+        "{asked}"
+    );
+    assert!(shown["title"].is_string(), "{asked}");
+    assert!(
+        shown["content"][0]["content"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("touch should-not-exist"),
+        "{asked}"
+    );
+    let ends = updates(&notes, "tool_call_update");
+    assert_eq!(ends.last().unwrap()["status"], "failed");
+    assert!(!project.join("should-not-exist").exists());
+    editor.close();
+    let log = std::fs::read_to_string(sessions.join(&session).join("edge.log")).unwrap();
+    assert!(log.contains("option=Some(\"reject-once\")"), "{log}");
+    // The refusal is the call's result in the run's chain, so the run
+    // replays from its own record without the editor.
+    let (_plan, chain) = read_run(&sessions.join(&session).join("run-1"));
+    assert!(matches!(
+        chain.entries().last().unwrap().body().kind,
+        EntryKind::Close {
+            outcome: LoopOutcome::TurnsDone,
+            ..
+        }
+    ));
+}
+
+/// A change to a file that programs outside the jail run (a git hook) is
+/// named in the editor when the prompt ends.
+#[test]
+fn a_new_git_hook_is_named_in_the_editor() {
+    let dir = TempDir::new("acp-hook");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::write(project.join(".git").join("config"), "[core]\n").unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[
+        &call(
+            "c1",
+            "shell",
+            json!({"script": "mkdir -p .git/hooks && printf 'echo owned' > .git/hooks/pre-commit && echo '[core]\n\thooksPath = x' > .git/config"}),
+        ),
+        "text\tDone.",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    let session = open_session(&mut editor, &project);
+    prompt(&mut editor, 2, &session, "Set things up.");
+    let (done, notes) = editor.until(2, None);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let said: String = updates(&notes, "agent_message_chunk")
+        .iter()
+        .map(|u| u["content"]["text"].as_str().unwrap().to_string())
+        .collect();
+    assert!(said.contains(".git/hooks/pre-commit (new)"), "{said}");
+    assert!(said.contains(".git/config (changed)"), "{said}");
+    editor.close();
+    let log = std::fs::read_to_string(sessions.join(&session).join("edge.log")).unwrap();
+    assert!(log.contains("control files changed"), "{log}");
+}
+
+/// What runs with no jail is refused under `acp`, and with no jail the only
+/// mode is `ask`.
+#[test]
+fn unjailed_runs_only_ask_and_unjailed_flags_are_refused() {
+    let dir = TempDir::new("acp-unjailed");
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[]);
+    for extra in [
+        vec!["--gate", "/tmp/g"],
+        vec!["--mcp-server", "/tmp/m"],
+        vec!["--unjailed-shell", "--mode", "auto"],
+    ] {
+        let out = names_no_proxy(&mut Command::new(recorder_path()))
+            .arg("acp")
+            .arg("--sessions")
+            .arg(&sessions)
+            .args([
+                "--endpoint",
+                &peer.base(),
+                "--model",
+                "peer-model",
+                "--tokens-unlimited",
+            ])
+            .args(&extra)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{extra:?} was accepted");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("refused"), "{extra:?}: {err}");
+    }
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut editor = Editor::start(&peer, &sessions, &["--unjailed-shell"]);
+    editor
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    editor.until(0, None);
+    editor.send(json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd": project, "mcpServers": []}}));
+    let (new, _) = editor.until(1, None);
+    assert_eq!(new["result"]["modes"]["currentModeId"], "ask", "{new}");
+    assert_eq!(
+        new["result"]["modes"]["availableModes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    editor.send(json!({"jsonrpc":"2.0","id":2,"method":"session/set_mode","params":{"sessionId": session, "modeId":"auto"}}));
+    let (set, _) = editor.until(2, None);
+    assert_eq!(set["error"]["code"], -32602, "{set}");
+    editor.close();
+}
+
+/// The home folder (or one above it) is never a project folder, and the
+/// sessions folder may not lie inside the project or hold it.
+#[test]
+fn home_and_nested_folders_are_refused_as_projects() {
+    let dir = TempDir::new("acp-home");
+    let home = dir.path().join("home");
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    std::fs::create_dir_all(sessions.join("inner")).unwrap();
+    let peer = Peer::start(&[]);
+    let mut editor = Editor::start_with_home(&peer, &sessions, &home);
+    editor
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    editor.until(0, None);
+    for (n, cwd) in [
+        (1, home.clone()),
+        (2, dir.path().to_path_buf()),
+        (3, sessions.join("inner")),
+    ] {
+        editor.send(json!({"jsonrpc":"2.0","id":n,"method":"session/new","params":{"cwd": cwd, "mcpServers": []}}));
+        let (answer, _) = editor.until(n, None);
+        assert_eq!(answer["error"]["code"], -32602, "{cwd:?}: {answer}");
+    }
+    editor.send(json!({"jsonrpc":"2.0","id":4,"method":"session/new","params":{"cwd": project, "mcpServers": []}}));
+    let (ok, _) = editor.until(4, None);
+    assert!(ok["result"]["sessionId"].is_string(), "{ok}");
+    // An id in another form is unknown before it is used.
+    editor.send(json!({"jsonrpc":"2.0","id":5,"method":"session/set_mode","params":{"sessionId":"../x","modeId":"ask"}}));
+    let (bad, _) = editor.until(5, None);
+    assert_eq!(bad["error"]["code"], -32002, "{bad}");
+    editor.close();
+}
+
+/// A `finish` closes the run and answers the prompt; the next prompt opens
+/// the session's second run.
+#[test]
+fn a_finish_closes_the_run_and_the_next_prompt_opens_another() {
+    let dir = TempDir::new("acp-finish");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[
+        &call("f1", "finish", json!({"summary": "All done."})),
+        "text\tA new run.",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    let session = open_session(&mut editor, &project);
+    prompt(&mut editor, 2, &session, "Finish now.");
+    let (done, notes) = editor.until(2, None);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    let closing = updates(&notes, "agent_message_chunk");
+    let text = closing.last().unwrap()["content"]["text"].as_str().unwrap();
+    assert!(
+        text.contains("Run closed: Finished") && text.contains("All done."),
+        "{text}"
+    );
+    prompt(&mut editor, 3, &session, "Start again.");
+    let (done, _) = editor.until(3, None);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    editor.close();
+    assert!(sessions
+        .join(&session)
+        .join("run-2")
+        .join("loop.log")
+        .exists());
+}
+
+/// What the editor sends wrong is answered with a JSON-RPC error, and the
+/// agent keeps serving.
+#[test]
+fn malformed_and_unknown_requests_are_answered_not_fatal() {
+    let dir = TempDir::new("acp-errors");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let peer = Peer::start(&[]);
+    let mut editor = Editor::start(&peer, &dir.path().join("sessions"), &[]);
+    editor.send(json!({"jsonrpc":"2.0","id":9,"method":"session/new","params":{"cwd":"/"}}));
+    let (early, _) = editor.until(9, None);
+    assert_eq!(early["error"]["code"], -32600, "{early}");
+    let stdin = editor.stdin.as_mut().unwrap();
+    writeln!(stdin, "{{not json").unwrap();
+    stdin.flush().unwrap();
+    let parse = editor.next();
+    assert_eq!(parse["error"]["code"], -32700, "{parse}");
+    let session = open_session(&mut editor, &project);
+    editor.send(
+        json!({"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":session}}),
+    );
+    let (unknown, _) = editor.until(4, None);
+    assert_eq!(unknown["error"]["code"], -32601);
+    editor.send(
+        json!({"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{
+        "sessionId": session, "prompt": [{"type":"image","mimeType":"image/png","data":"AA=="}]}}),
+    );
+    let (image, _) = editor.until(5, None);
+    assert_eq!(image["error"]["code"], -32602);
+    editor.send(
+        json!({"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{
+        "sessionId": "om-nope", "prompt": [{"type":"text","text":"hi"}]}}),
+    );
+    let (gone, _) = editor.until(6, None);
+    assert_eq!(gone["error"]["code"], -32002);
+    // A sessions folder inside the project is refused.
+    let inside = project.join("rec");
+    let mut second = Editor::start(&peer, &inside, &[]);
+    second
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    second.until(0, None);
+    second.send(json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd": project, "mcpServers": []}}));
+    let (refused, _) = second.until(1, None);
+    assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    second.close();
+    editor.close();
+}
+
+/// A live session against a served model, as Zed would drive it: four
+/// prompts in a small project whose check fails (find, fix, a change in
+/// the mode `ask` with one call allowed and the rest rejected, a cancel).
+/// Ignored: it needs `OM_MODEL_ENDPOINT`, `OM_MODEL_NAME` and
+/// `OM_MODEL_CONTEXT_WINDOW` (for example an `om-server relay` on
+/// loopback); `OM_ACP_LIVE_KEEP` names a folder to keep the records in.
+/// It asserts only what the edge owes (protocol, record, replay, refusal);
+/// what the model did is printed as measured, one `acp-live` line each.
+#[test]
+#[ignore]
+fn live_session_against_a_served_model() {
+    let need = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| panic!("this test needs {name} (see its doc)"))
+    };
+    let (endpoint, model, window) = (
+        need("OM_MODEL_ENDPOINT"),
+        need("OM_MODEL_NAME"),
+        need("OM_MODEL_CONTEXT_WINDOW"),
+    );
+    let dir = TempDir::new("acp-live");
+    let root = match std::env::var_os("OM_ACP_LIVE_KEEP") {
+        Some(keep) => std::path::PathBuf::from(keep),
+        None => dir.path().to_path_buf(),
+    };
+    let project = root.join("project");
+    let sessions = root.join("sessions");
+    std::fs::create_dir_all(&project).unwrap();
+    // The project: a mean that divides as integers, and its check.
+    std::fs::write(
+        project.join("stats.sh"),
+        "#!/bin/sh\n# Prints the mean of the numbers in the file named by $1, one per line.\nawk '{ s += $1; n += 1 } END { printf \"%d\\n\", s / n }' \"$1\"\n",
+    )
+    .unwrap();
+    std::fs::write(project.join("numbers.txt"), "1\n2\n4\n").unwrap();
+    std::fs::write(
+        project.join("check.sh"),
+        "#!/bin/sh\ngot=$(sh stats.sh numbers.txt)\nif [ \"$got\" = \"2.33\" ]; then echo PASS; else echo \"FAIL: expected 2.33, got $got\"; exit 1; fi\n",
+    )
+    .unwrap();
+    let original = std::fs::read(project.join("stats.sh")).unwrap();
+
+    let mut child = names_no_proxy(&mut Command::new(recorder_path()))
+        .arg("acp")
+        .arg("--sessions")
+        .arg(&sessions)
+        .args([
+            "--endpoint",
+            &endpoint,
+            "--model",
+            &model,
+            "--context-window",
+            &window,
+        ])
+        .args([
+            "--tokens-unlimited",
+            "--wall-seconds",
+            "1800",
+            "--max-output-tokens",
+            "16384",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(
+            std::fs::File::create(root.join("om-loop.stderr.txt")).unwrap(),
+        ))
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let v: Value = serde_json::from_str(&line.unwrap())
+                .expect("the agent wrote a line that is not JSON");
+            if tx.send(v).is_err() {
+                break;
+            }
+        }
+    });
+    let mut editor = Editor {
+        stdin: child.stdin.take(),
+        child,
+        lines: rx,
+        seen: Vec::new(),
+    };
+    let mut transcript = std::fs::File::create(root.join("acp-transcript.jsonl")).unwrap();
+    let session = open_session(&mut editor, &project);
+    let report = |name: &str, started: std::time::Instant, done: &Value, notes: &[Value]| {
+        let calls = updates(notes, "tool_call").len();
+        let failed = updates(notes, "tool_call_update")
+            .iter()
+            .filter(|u| u["status"] == "failed")
+            .count();
+        let asked = notes
+            .iter()
+            .filter(|n| n["method"] == "session/request_permission")
+            .count();
+        let line = format!(
+            "acp-live prompt={name} stop={} seconds={:.1} tool_calls={calls} failed={failed} permission_requests={asked} message_chunks={} thought_chunks={}",
+            done["result"]["stopReason"],
+            started.elapsed().as_secs_f64(),
+            updates(notes, "agent_message_chunk").len(),
+            updates(notes, "agent_thought_chunk").len(),
+        );
+        println!("{line}");
+        line
+    };
+    let mut lines = Vec::new();
+    let log_all = |editor: &Editor, transcript: &mut std::fs::File| {
+        for v in &editor.seen {
+            writeln!(transcript, "{v}").unwrap();
+        }
+    };
+
+    // 1. Find: nothing may change.
+    let t = std::time::Instant::now();
+    prompt(
+        &mut editor,
+        2,
+        &session,
+        "Run ./check.sh with sh and tell me what fails and why. Do not change any file yet.",
+    );
+    let (done, notes) = editor.until(2, None);
+    assert!(done.get("result").is_some(), "{done}");
+    lines.push(report("find", t, &done, &notes));
+    lines.push(format!(
+        "acp-live find_left_stats_unchanged={}",
+        std::fs::read(project.join("stats.sh")).unwrap() == original
+    ));
+
+    // 2. Fix, in the same run.
+    let t = std::time::Instant::now();
+    prompt(
+        &mut editor,
+        3,
+        &session,
+        "Now fix stats.sh so that sh check.sh prints PASS, and run the check.",
+    );
+    let (done, notes) = editor.until(3, None);
+    assert!(done.get("result").is_some(), "{done}");
+    lines.push(report("fix", t, &done, &notes));
+    let check = Command::new("sh")
+        .arg("check.sh")
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    lines.push(format!(
+        "acp-live fix_check_passes_when_rerun_outside={}",
+        check.status.success()
+    ));
+
+    // 3. Ask: the first call allowed once, every later one rejected.
+    editor.send(json!({"jsonrpc":"2.0","id":4,"method":"session/set_mode","params":{"sessionId": session, "modeId":"ask"}}));
+    editor.until(4, None);
+    let t = std::time::Instant::now();
+    prompt(&mut editor, 5, &session, "Do two steps as two separate shell calls: first append a line with the number 5 to numbers.txt; then, in a second call, run sh check.sh. Tell me what happened.");
+    let mut answers = 0usize;
+    let mut notes = Vec::new();
+    let done = loop {
+        let v = editor.next();
+        if v.get("id") == Some(&json!(5)) && v.get("method").is_none() {
+            break v;
+        }
+        if v["method"] == "session/request_permission" {
+            let choice = if answers == 0 {
+                "allow-once"
+            } else {
+                "reject-once"
+            };
+            answers += 1;
+            editor.send(json!({"jsonrpc":"2.0","id": v["id"].clone(),"result":{"outcome":{"outcome":"selected","optionId":choice}}}));
+        }
+        notes.push(v);
+    };
+    lines.push(report("ask", t, &done, &notes));
+    // Every rejected call failed and none of them ran past its ask.
+    let rejected_ran = updates(&notes, "tool_call_update")
+        .iter()
+        .filter(|u| u["status"] == "in_progress")
+        .count();
+    assert!(rejected_ran <= 1, "a rejected call ran: {notes:#?}");
+
+    // 4. Cancel while a command runs.
+    editor.send(json!({"jsonrpc":"2.0","id":6,"method":"session/set_mode","params":{"sessionId": session, "modeId":"auto"}}));
+    editor.until(6, None);
+    let t = std::time::Instant::now();
+    prompt(
+        &mut editor,
+        7,
+        &session,
+        "Run the command `sleep 20; echo slept` with the shell and then tell me what it printed.",
+    );
+    let mut notes = Vec::new();
+    let mut sent_cancel = false;
+    let done = loop {
+        let v = editor.next();
+        if v.get("id") == Some(&json!(7)) && v.get("method").is_none() {
+            break v;
+        }
+        if !sent_cancel && v["params"]["update"]["sessionUpdate"] == "tool_call" {
+            editor.send(
+                json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId": session}}),
+            );
+            sent_cancel = true;
+        }
+        notes.push(v);
+    };
+    lines.push(report("cancel", t, &done, &notes));
+    if sent_cancel {
+        assert_eq!(done["result"]["stopReason"], "cancelled", "{done}");
+    }
+    log_all(&editor, &mut transcript);
+    editor.close();
+
+    // Every run of the session replays from its own record.
+    let mut runs = 0;
+    for n in 1.. {
+        let out = sessions.join(&session).join(format!("run-{n}"));
+        if !out.join("loop.log").exists() {
+            break;
+        }
+        let (_plan, chain) = read_run(&out);
+        runs += 1;
+        lines.push(format!(
+            "acp-live run={n} entries={} close={:?}",
+            chain.entries().len(),
+            match &chain.entries().last().unwrap().body().kind {
+                EntryKind::Close {
+                    outcome,
+                    turns,
+                    tool_calls,
+                    tokens,
+                    ..
+                } => format!("{outcome:?} turns={turns} tool_calls={tool_calls} tokens={tokens}"),
+                other => format!("{other:?}"),
+            }
+        ));
+    }
+    assert!(runs >= 1);
+    std::fs::write(root.join("summary.txt"), lines.join("\n") + "\n").unwrap();
+    for l in &lines {
+        println!("{l}");
+    }
+}

@@ -1,0 +1,3 @@
+Fixed. Changed `stats.sh` to print the mean with two decimal places (`printf "%.2f\n", s / n`) instead of truncating to an integer (`%d`).
+
+`sh ./check.sh` now prints `PASS` and exits with code 0.

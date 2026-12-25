@@ -1,0 +1,7 @@
+acp-live prompt=find stop="end_turn" seconds=6.5 tool_calls=2 failed=0 permission_requests=0 message_chunks=1 thought_chunks=3
+acp-live find_left_stats_unchanged=true
+acp-live prompt=fix stop="end_turn" seconds=3.6 tool_calls=1 failed=0 permission_requests=0 message_chunks=1 thought_chunks=2
+acp-live fix_check_passes_when_rerun_outside=true
+acp-live prompt=ask stop="end_turn" seconds=12.1 tool_calls=5 failed=4 permission_requests=5 message_chunks=1 thought_chunks=6
+acp-live prompt=cancel stop="cancelled" seconds=22.7 tool_calls=1 failed=0 permission_requests=0 message_chunks=1 thought_chunks=1
+acp-live run=1 entries=52 close="Cancelled turns=12 tool_calls=9 tokens=19917"
