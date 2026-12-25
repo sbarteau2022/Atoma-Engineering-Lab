@@ -431,6 +431,8 @@ pub const FLAG_OPTIONS: &[&str] = &[
     "--no-executor",
     "--no-lane",
     "--hooks",
+    "--tap",
+    "--whole-replies",
     "--legacy-history",
     "--pre-live-plan",
     "--pre-typed-calls",

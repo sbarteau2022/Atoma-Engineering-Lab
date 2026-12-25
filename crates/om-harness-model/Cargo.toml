@@ -41,6 +41,7 @@ om-code = { path = "../om-code" }
 # and the OTLP export of the SQLite store of record. Off the network unless a
 # flag names an endpoint; TLS behind the feature `hosted-tls` below.
 om-hosted = { path = "../om-hosted" }
+om-times = { path = "../om-times" }
 # `om-loop mind`: the persistent embedded mind (MIND-1, PH-4). Its engine
 # (SurrealDB with SurrealKV) is behind its feature `surreal`, forwarded below;
 # without it every `om-loop mind` subcommand is refused by name.

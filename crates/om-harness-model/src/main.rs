@@ -24,7 +24,7 @@
 //!                 [--turns-tool NAME]
 //!                 [--mcp-tool-from-turn NAME=N...]]
 //!                [--judge NAME...] [--campaign NAME]
-//!                [--hooks] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
+//!                [--hooks] [--tap [--whole-replies]] [--seal] [--governed] [--build-tool NAME...] [--stall-limit N]
 //!                [--memory DIR [--memory-recall-k N]]
 //!                [--reset-trigger-permille N [--reset-budget-permille N]
 //!                 [--readback-limit N]]
@@ -44,9 +44,8 @@
 //!
 //! `TASKFILE` is the task text (UTF-8), message 1 of the run. With no plan
 //! option the plan this recorder builds is fixed and small: the tool
-//! `finish` and one tool, `shell`, which runs
-//! `/bin/bash -o pipefail -c <script>` (`om_harness_model::shell` says why) with only `PATH`, `TMPDIR`
-//! and what `--shell-env` names set, in a scratch directory (`DIR/work`). It is confined in two layers
+//! `finish` and one tool, `shell`, which runs `/bin/bash -o pipefail -c
+//! <script>` (`om_harness_model::shell` says why) with only `PATH`, `TMPDIR` and what `--shell-env` names set, in a scratch directory (`DIR/work`). It is confined in two layers
 //! (finding H-05; `executor_lines` says each, and `run.txt` states both), so
 //! run the recorder only where a model with such a shell is acceptable. The token
 //! ceiling must be stated, a number or explicitly unlimited (C50 b). The
@@ -54,10 +53,9 @@
 //! endpoint's `/v1/models`, where `om-server` reports it; the run does not
 //! open without one (C103 a).
 //!
-//! What it asks when not told otherwise is what `om-server` serves:
-//! temperature 0, the only one served until sampled replies exist, and replies
-//! of at most a quarter of the context window or 2048 tokens, whichever is
-//! less, so that the window also holds the task and the turns.
+//! What it asks when not told otherwise: temperature 0, and replies of at most
+//! a quarter of the context window or 2048 tokens, whichever is less, so that
+//! the window also holds the task and the turns.
 //!
 //! Every call is sent in a lane (packet SC-3, `om_harness_model::run_lane`):
 //! interactive, with the run's workflow id taken from the plan digest. This
@@ -145,6 +143,8 @@
 //!   after each tool returns (the readings give the latencies `om-loop index`
 //!   projects) and records `om-server`'s `x-om-request-id` when an answer
 //!   carries one.
+//! - `--tap` (packet TAP; gives `--hooks`): replies are streams, timed in
+//!   `DIR/times.log`; `--whole-replies` if the endpoint takes no `stream`.
 //! - `--seal` (packet SEAL, plan version 21): every model attempt records what
 //!   served it: `x-om-request-id`, and om-server's `x-om-record` and
 //!   `x-om-ticket` when the driver admitted the request (recorded as absent
@@ -714,6 +714,7 @@ use om_harness_model::slice_command::{
     WORKSPACE_NAME,
 };
 use om_harness_model::turns_file::parse_turns;
+use om_harness_model::wire::Asked;
 use om_harness_model::work_run::{WorkConfig, MAX_COPY};
 use om_harness_model::work_tool::{self, Offered, WorkTool};
 use om_harness_model::{
@@ -769,6 +770,8 @@ struct Args {
     judges: Vec<Judge>,
     campaign: Option<String>,
     hooks: bool,
+    /// Packet TAP: how replies are asked for in a timed run.
+    tap: Option<Asked>,
     seal: bool,
     governed: bool,
     /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
@@ -1196,7 +1199,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--seal] [--governed] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--seal] [--governed] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1291,6 +1294,8 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
     let mut hooks = false;
+    let mut tap = false;
+    let mut whole_replies = false;
     let mut seal = false;
     let mut governed = false;
     let mut enrol_mind: Option<PathBuf> = None;
@@ -1460,6 +1465,8 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--campaign" => campaign = Some(value("--campaign")?),
             "--hooks" => hooks = true,
+            "--tap" => tap = true,
+            "--whole-replies" => whole_replies = true,
             "--seal" => seal = true,
             "--governed" => governed = true,
             "--enrol-mind" => {
@@ -2022,7 +2029,15 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         mcp,
         judges,
         campaign,
-        hooks,
+        hooks: hooks || tap,
+        tap: match (tap, whole_replies) {
+            (false, true) => {
+                return Err("--whole-replies says how a timed run asks; it needs --tap".into())
+            }
+            (false, false) => None,
+            (true, true) => Some(Asked::Whole),
+            (true, false) => Some(Asked::Streamed),
+        },
         seal,
         governed,
         enrol_mind,
@@ -3505,6 +3520,7 @@ fn endpoint_config(
     // plan sends it back.
     config.reasoning = args.live_grace_millis.is_some();
     config.typed_calls = args.typed_calls;
+    config.reply = args.tap.unwrap_or_default();
     config.checked_base().map_err(|e| e.to_string())?;
     Ok(config)
 }
@@ -3801,6 +3817,11 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
         port.set_lane(lane);
         println!("lane: {}", lane_text(&lane));
     }
+    if args.tap.is_some() {
+        let log = om_times::Writer::create(&out, om_times::Side::Harness, sha256(&plan.encode()))
+            .map_err(|e| e.to_string())?;
+        port.set_times(log);
+    }
 
     let engine = if args.no_executor || args.work_plans {
         match mcp_executor {
@@ -3951,6 +3972,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     // before the loop's own result is looked at, so a loop that could not
     // run still leaves what was sent and received.
     let exchanges = port.take_exchanges();
+    let times = port.close_times();
     let mut sums = String::new();
     for (i, ex) in exchanges.iter().enumerate() {
         let n = i + 1;
@@ -4056,6 +4078,11 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     text.push_str(&format!("tokens_reported: {}\n", run.tokens));
     text.push_str(&format!("http_exchanges: {}\n", exchanges.len()));
     text.push_str(&format!("log_head: {head}\n"));
+    match times {
+        None => {}
+        Some(Ok(head)) => text.push_str(&format!("times_head: {head}\n")),
+        Some(Err(e)) => text.push_str(&format!("times: not whole: {e}\n")),
+    }
     text.push_str(&format!("plan_digest: {}\n", sha256(&plan.encode())));
     // Only a run that sent a lane says so: a `--no-lane` run's run.txt is
     // the build before's.

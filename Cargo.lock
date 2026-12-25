@@ -3609,6 +3609,7 @@ dependencies = [
  "om-ir",
  "om-regulator",
  "om-sched",
+ "om-times",
  "om-torus",
  "rusqlite",
  "sha2 0.10.9",
@@ -3720,6 +3721,7 @@ dependencies = [
  "om-seal",
  "om-server",
  "om-telemetry",
+ "om-times",
  "om-torus",
  "om-transduce",
  "serde_json",
@@ -3870,6 +3872,7 @@ dependencies = [
  "om-ir",
  "om-sched",
  "om-server",
+ "om-times",
  "sha2 0.10.9",
 ]
 
@@ -3911,6 +3914,15 @@ dependencies = [
  "om-harness",
  "om-ir",
  "rusqlite",
+]
+
+[[package]]
+name = "om-times"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "om-private",
+ "sha2 0.10.9",
 ]
 
 [[package]]

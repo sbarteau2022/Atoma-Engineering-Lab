@@ -56,7 +56,7 @@ NEVER = {
     "another window": r"\bwindow\s*\.\s*open\b|\bpostMessage\b|\btarget\s*=",
     "an address elsewhere": r"https?:|wss?:|[\"'(`]//",
     # The page policy stops a request to another address, not a visit there.
-    "leaving the page": r"\blocation\b[\"'\]]*\s*(\.\s*(?!hash\b)\w+\s*)?=(?!=)|\blocation\s*\.\s*(assign|replace)\b"
+    "leaving the page": r"\blocation\b[\"'\]]*\s*(\.\s*(?!hash\b)\w+\s*)?=(?!=)|\blocation\s*\[|\blocation\s*\.\s*(assign|replace)\b"
                         r"|\[\s*[\"'`]location",
     "a handler in markup": r"<[^>]*\son[a-z]+\s*=",
     "a form": r"<form\b|[\"']form[\"']",

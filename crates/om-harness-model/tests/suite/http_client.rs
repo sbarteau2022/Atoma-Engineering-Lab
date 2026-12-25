@@ -24,7 +24,7 @@ fn token(var: &str, value: &str) -> Secret {
     Secret::from_env(var).unwrap()
 }
 
-fn request() -> ModelRequest {
+pub(crate) fn request() -> ModelRequest {
     ModelRequest {
         messages: vec![
             Message::System(b"be brief".to_vec()),

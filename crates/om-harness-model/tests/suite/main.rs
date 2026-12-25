@@ -47,6 +47,7 @@ mod relay_e2e;
 mod run_folder;
 mod seal_e2e;
 mod shell_jail;
+mod streamed;
 mod symbol_pins_options;
 mod system_gate;
 mod text_yield;

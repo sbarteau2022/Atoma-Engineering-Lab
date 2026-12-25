@@ -45,8 +45,9 @@
 //!   hosted API. The `#[ignore]`d tests in `tests/suite/real_endpoint.rs` and
 //!   the recorder are how that is done.
 //! - No TLS, no redirects, no proxies, no keep-alive (see [`http`]).
-//! - Non-streaming only. A server that ignores `"stream": false` and streams
-//!   would answer with a content type the port refuses.
+//! - A reply is asked for whole, or as a stream under `--tap` ([`stream`]).
+//!   A server that streams although it was asked for a whole reply answers
+//!   with a content type the port refuses.
 //! - The reply reader accepts the documented OpenAI shape and is lenient in
 //!   one place (an absent `content` is null); everything else it does not
 //!   know is ignored, and everything it needs and cannot read is a typed
@@ -71,6 +72,7 @@ pub mod record_lines;
 pub mod regulate;
 pub mod shell;
 pub mod slice_command;
+pub mod stream;
 pub mod task_set;
 pub mod tree;
 pub mod turns_file;
