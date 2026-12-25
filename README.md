@@ -1,7 +1,7 @@
 # Atoma-Engineering-Lab
 
 <!-- block:intro -->
-One home for the unified Atoma system: an agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine (Rust and Tokio scheduler, C++/Metal core). The engine is built to be model-agnostic; today the served path admits only the two Qwen3.5-0.8B checkpoints (4-bit, 8-bit) that passed PR-MLX-3. The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake.
+One home for the unified Atoma system: an agentic harness with replay as a first-class ability, and a deterministic, persistent inference engine (a sans-IO Rust scheduler and driver, C++ core with an MLX executor). The engine is built to be model-agnostic; today the served path admits only the two Qwen3.5-0.8B checkpoints (4-bit, 8-bit) that passed PR-MLX-3. The twelve earlier Atoma repositories are read-only sources, brought in through an audited intake.
 
 **The plan is one file: [ONE_MIND.md](ONE_MIND.md).** Design, rules, gates, preregistrations, packets, results ledger and lessons live there; if it is not there, it is not decided. [FRONTIER.md](FRONTIER.md) holds summaries of other people's published work only. ONE_MIND §8.8 is the inventory of every implementation, §8.9 the deletion register.
 
@@ -49,9 +49,9 @@ The five edges between the engine and the harness, and what closes each (generat
 
 | Edge | Connects | Closed by | State | Receipts |
 |---|---|---|---|---|
-| 1 | Loop log and the server's run logs | Run seal | Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed. | [seal_e2e.rs](crates/om-harness-model/tests/suite/seal_e2e.rs) |
+| 1 | Loop log and the server's run logs | Run seal | Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. `om-seal sign` signs a seal and `verify --require` holds it to named keys; where a side keeps a `times.log`, the seal binds its head. | [seal_e2e.rs](crates/om-harness-model/tests/suite/seal_e2e.rs) |
 | 2 | Agent loop to step loop | System gate | Built on the reference oracle (proves the path, not a model): recorded sessions served by our engine with replies forced; `om-loop --seal` against a server process killed mid-request, restarted, every log replayed, four planted faults refused. Nightly in CI. Not run: two-slice `dispatch --coord`; the M1 leg (held, no-Mac order). | [relay_load.rs](crates/om-server/tests/relay_load.rs), [system_gate.rs](crates/om-harness-model/tests/suite/system_gate.rs) |
-| 3 | Regulator to agent loop | One governor | Built, recording only: under `om-loop --governed` the regulator is asked at each reset, recall count and nudge, and its verdict is a chained entry that verifies. It does not act yet. | [coord_runs.rs](crates/om-harness-model/tests/suite/coord_runs.rs) |
+| 3 | Regulator to agent loop | One governor | Built: under `om-loop --governed` the regulator is asked at each reset, recall count and nudge, and its verdict is a chained entry that verifies. Under `om-loop --governor-acts FILE` it chooses the reset trigger from measured past runs and the run follows it; every other point still only records. | [coord_runs.rs](crates/om-harness-model/tests/suite/coord_runs.rs), [past_runs.rs](crates/om-harness-model/tests/suite/past_runs.rs) |
 | 4 | Finished run to mind to a later step | First circuit | Built on the reference oracle (proves the path, not a model): a verified run's knowledge becomes atoms, the atoms a recall store, the store a later run's drafts, each hop bound by digest. The run against a real model (PR-CIRC-1) is owed. | [circuit.rs](crates/om-harness-model/tests/suite/circuit.rs) |
 | 5 | App and site to the agent loop | Typed edge | Half built: `om-ares serve` shows closed runs, their events and receipts behind the sign-in gate, each verified before it is shown, replays one from its files, starts runs of the plans its deployer gives it, and lets a person follow and steer a coordinated one as it goes on; and with `--app` it serves the page a person does that in (`apps/ares`), worked in a real browser by a test. Owed: TLS, a budget over several runs, a second reader of the page (R15). | [serve.rs](crates/om-ares/tests/serve.rs) |
 <!-- edge-table:end -->
@@ -69,7 +69,7 @@ flowchart LR
     S --> SCH[om-sched + om-drive<br/>plans, run record]
     SCH --> R[om-regulator<br/>shadow mode]
     SCH --> E[native/rt engine<br/>C ABI]
-    E --> X[MLX executor<br/>feature mlx, Mac only]
+    E --> X[MLX executor<br/>feature mlx: Metal, CPU or CUDA]
     I[om-intel + om-discover<br/>machine and model to plan] --> SCH
     D[om-dag<br/>typed context reuse] --> SCH
     E --> K[om-core<br/>chained receipts, replay]
@@ -89,20 +89,68 @@ native/rt/tests/run_tests.sh          # native suites under ASan + UBSan
 python3 -I -B scripts/docs/check_readme.py   # this README against the repo
 ```
 
-Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokenizer`; the MLX paths need a Mac. Exact commands per measurement are in the ledger's Reproduce column.
+Tokenizer fixtures for the ignored tests live on branch `fixtures/qwen35-tokenizer`; the MLX paths need the `mlx` feature (Metal on macOS; elsewhere `OM_MLX_DEVICE=cpu` or `cuda`). Exact commands per measurement are in the ledger's Reproduce column.
 <!-- /block:build -->
 
 ## Repository map
 
 <!-- block:map -->
+Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73): replaced, not added to. Certified comprehensive and current by an independent reviewer ([docs-1-R15.txt](evidence/review/docs-1-R15.txt)). Each crate in full: ONE_MIND §3.3; each implementation: §8.8.
+
 | Path | Holds |
 |---|---|
-| `crates/` | 41 Rust crates (`om-*`): edge, times log, task report, what every edge shares, app edge, sign-in gate, run seal, pinned math, engineering calculator, scheduler, intel, harness, brigade coordinator, subagent contract, competition entry, shell jail, private record folders, code facts, telemetry, hosted library, memory, embedded mind, regulator, DAG, transducer, gates |
-| `native/rt/` | C++ engine core, C ABI, CPU oracle, MLX executor behind a feature |
+| `crates/` | 41 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
+| `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
+| `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
 | `sandbox/` | Unchanged source copies at pinned commits, never built |
 | `evidence/` | Receipts per ledger row; `review/` holds one independent review per subject |
-| `scripts/` | Measurement, verification and docs scripts named by the ledger |
+| `scripts/` | Measurement, verification, CI and docs scripts |
 | `adjustment-log/` | One ONE_MIND §11 row per pull request, folded into §11 after merge |
+
+| Crate | Part | What it does |
+|---|---|---|
+| `om-edge` | base | what every HTTP listener does before a route: transport limits, accept loop, framing, host and origin rule |
+| `om-gate` | base | the sign-in gate: principals and roles, route classes, the chained decision log and its check |
+| `om-ir` | base | what every crate shares: errors and holes, the digest, Q32.31 words, lanes, tokenizer and chat types |
+| `om-private` | base | record folders and files only the owner's account can reach; hiding a process from the user's others |
+| `om-times` | base | the chained `times.log` beside a record |
+| `om-core` | engine | model identity, sealed step and request receipts, replay |
+| `om-dag` | engine | typed context DAG: what cached state may be reused and what to evict |
+| `om-discover` | engine | reads a checkpoint's own files into a typed model description |
+| `om-drive` | engine | runs scheduler plans on the reference or MLX engine with the regulator; five logs that replay |
+| `om-engine-ir` | engine | types and encodings of a model, a machine and a kernel |
+| `om-engine-sys` | engine | the binding to `native/rt` over the C ABI |
+| `om-fixed` | engine | Q32.31 arithmetic and CORDIC |
+| `om-intel` | engine | hardware, model facts and operator statement to an activation; kernel registry and selection |
+| `om-pmath` | engine | pinned float32 math, twin of `native/rt/rt_pmath.h` |
+| `om-regulator` | engine | the free-energy regulator outside the model: shadow or acting decisions as chained receipts |
+| `om-sched` | engine | deterministic scheduler core: three policies, chained decision records |
+| `om-server` | engine | the process edge: HTTP/1.1, h2c, TLS 1.3, token and OpenAI-shaped routes, relay to an API model |
+| `om-torus` | engine | D-2 toroidal kernels, clock, ledger, hold, and the recall store draft lane R reads |
+| `om-transduce` | engine | boundary transducer: one tokenizer program per vocabulary, typed hashed spans |
+| `om-ares` | harness | the app edge and its page (`apps/ares`): closed runs, starting and steering runs |
+| `om-calc` | harness | the engineering calculator: exact rationals with units, a rechecked workbook |
+| `om-code` | harness | code facts of Rust and C-family files, the linked code graph, seams, subagent contracts |
+| `om-contract` | harness | contract, handback and bound report between an orchestrator and a subagent |
+| `om-coord` | harness | the brigade coordinator: monitor, nudges, redesign answers, sealed chain, spool bus |
+| `om-frontier` | harness | skills pinned by digest and the frontier loop under owner approval |
+| `om-harness` | harness | the agent loop over ports: receipts, replay, sealed executors, the content store |
+| `om-harness-mcp` | harness | MCP client over stdio and Streamable HTTP |
+| `om-harness-model` | harness | `om-loop`: the model edge, runs, replay, dispatch, governance, kit, ACP |
+| `om-hosted` | harness | hosted research library client and the telemetry export |
+| `om-jail` | harness | the shell jail: Landlock and a call filter on Linux, Seatbelt on macOS |
+| `om-json` | harness | strict std-only JSON reader and writer |
+| `om-memory` | harness | short-term memory in an embedded Qdrant Edge shard |
+| `om-mind` | harness | the persistent mind in an embedded SurrealDB copy |
+| `om-ple` | harness | the harness as a Physical-Engineering's Last Exam entry |
+| `om-prereg` | harness | the frozen preregistration format |
+| `om-telemetry` | harness | SQLite projection of run folders' receipt chains |
+| `om-bench` | tools | graph geometry measurements (PR-MEM-3, PR-SIG-1, PR-DIM-1) |
+| `om-freeze` | tools | preregistration freezer and the document and code gates |
+| `om-report` | tools | the report of a finished run, checked byte for byte |
+| `om-reuse` | tools | memory reuse, lookup and geometry analyses over recorded sessions |
+| `om-seal` | tools | the run seal binding a loop run to the server runs that served it |
 
 Where each kind of file goes: ONE_MIND §3.3.
 <!-- /block:map -->
