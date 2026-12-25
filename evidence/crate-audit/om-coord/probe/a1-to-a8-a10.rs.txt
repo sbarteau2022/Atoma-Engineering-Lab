@@ -1,0 +1,405 @@
+// Provenance: written in this repository (crate audit, om-coord); the probes of PREREG.txt A1 to A7 and A10.
+use super::*;
+use om_harness::ir::harness_loop::bus::CoordEntryBody;
+use crate::log::{read_journal, Journal};
+use crate::{SpoolCoordinator, SpoolEndpoint};
+use std::time::Instant;
+
+fn rss_peak_kb() -> u64 {
+    let s = std::fs::read_to_string("/proc/self/status").unwrap();
+    s.lines().find(|l| l.starts_with("VmHWM")).unwrap().split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+/// A journal of a coordinator that nudged, ordered and took proposals.
+fn journal(tag: &str) -> (Dir, PathBuf, usize) {
+    let (dir, s) = store(tag);
+    let path = dir.0.join("coord.log");
+    let policy = CoordinatorPolicy::with_defaults(50);
+    let mut bus = MemBus::new(&agents()).unwrap();
+    let mut a = bus.endpoint(b"a").unwrap();
+    let mut c = Coordinator::open_journaled(policy, &agents(), s, None, &path).unwrap();
+    let la = repeats();
+    let run = la.entries()[0].digest();
+    a.publish(&la).unwrap();
+    c.pump(&mut bus).unwrap();
+    for n in 1..=8 {
+        let p = up(b"a", run, n, BusBody::Proposal(Box::new(proposal(9, n, &format!("way {n}")))));
+        a.send(&p).unwrap();
+        c.pump(&mut bus).unwrap();
+    }
+    let n = c.log().len();
+    (dir, path, n)
+}
+
+#[test]
+fn a1() {
+    let (dir, path, n) = journal("a1");
+    let whole = std::fs::read(&path).unwrap();
+    let mut at = 14;
+    let mut frames = vec![];
+    while at < whole.len() {
+        frames.push(at);
+        at += 36 + u32::from_le_bytes(whole[at..at + 4].try_into().unwrap()) as usize;
+    }
+    assert_eq!(frames.len(), n);
+    let (mut edits, mut taken, mut lost) = (0, 0, 0);
+    for (i, f) in frames[..n - 1].iter().enumerate() {
+        for b in 0..4 {
+            for x in [1u8, 0x10, 0x80] {
+                let mut bytes = whole.clone();
+                bytes[f + b] ^= x;
+                let p = dir.0.join("damaged.log");
+                std::fs::write(&p, &bytes).unwrap();
+                edits += 1;
+                if let Ok(r) = read_journal(&p) {
+                    taken += 1;
+                    lost += n - r.log.len();
+                    assert_eq!(r.log.len(), i);
+                    assert_eq!(std::fs::metadata(&p).unwrap().len() as usize, *f);
+                }
+            }
+        }
+    }
+    println!("A1 entries {n} edits {edits} taken for a torn end {taken}, entries cut off in all {lost}");
+}
+
+#[test]
+fn a2() {
+    let (dir, s) = store("a2");
+    let path = dir.0.join("coord.log");
+    let policy = CoordinatorPolicy::with_defaults(4);
+    let mut bus = MemBus::new(&agents()).unwrap();
+    let la = repeats();
+    let mut c = Coordinator::open_journaled(policy, &agents(), s, None, &path).unwrap();
+    c.step(&mut bus, b"a", &frames(&la, 0..1)).unwrap();
+    let second = Coordinator::recover(&path, policy, &agents(), DirStore::open(&dir.0).unwrap(), None, &[(b"a", &la)]);
+    println!("A2 recover beside a live one: {:?}", second.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+    if let Ok((r, _)) = second {
+        println!("A2 it closes: {}", r.close().is_ok());
+    }
+    println!("A2 the first goes on: {:?}", c.step(&mut bus, b"a", &frames(&la, 1..)).map(|v| v.len()).map_err(|e| e.to_string()));
+    println!("A2 the file after: {:?}", read_journal(&path).map(|r| r.log.len()).map_err(|e| e.to_string()));
+}
+
+/// A chain of `n` entries: turns of one call, each another.
+fn long(n: usize) -> LoopLog {
+    let mut k = vec![open()];
+    let mut t = 1u32;
+    while k.len() < n {
+        k.push(start(t));
+        k.push(turn(t, &[C((t % 250) as u8 + 1, (t / 250 % 250) as u8 + 1, false)], u64::from(t) * 10));
+        t += 1;
+    }
+    loop_log(k)
+}
+
+#[test]
+fn a3() {
+    for n in [1_000, 10_000, 50_000] {
+        let (dir, _s) = store("a3");
+        let root = dir.0.join("spool");
+        let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+        let tap = root.join("a/tap");
+        for i in 1..=n {
+            let b = format!("frame {i}");
+            std::fs::write(tap.join(crate::spool::file_name(i, &sha256(b.as_bytes()))), b).unwrap();
+        }
+        assert_eq!(side.tap(b"a").unwrap().len() as u64, n);
+        let mut t: Vec<_> = (0..21).map(|_| { let s = Instant::now(); assert!(side.tap(b"a").unwrap().is_empty()); s.elapsed() }).collect();
+        t.sort();
+        println!("A3 {n} taken: a look that finds nothing {:?} (median of 21)", t[10]);
+    }
+}
+
+#[test]
+fn a4() {
+    for n in [1_000usize, 4_000, 16_000] {
+        let log = long(n);
+        let (_d, s) = store("a4");
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut c = Coordinator::open(CoordinatorPolicy::with_defaults(4), &agents(), s, None).unwrap();
+        let f = frames(&log, 0..);
+        let t = Instant::now();
+        for one in &f {
+            c.step(&mut bus, b"a", std::slice::from_ref(one)).unwrap();
+        }
+        println!("A4 {n} entries one at a time: {:?}", t.elapsed());
+    }
+}
+
+/// An agent opens and speaks after the coordinator looked at the taps.
+struct Overtaking { inner: MemBus, frame: Option<Vec<u8>>, message: Option<Vec<u8>> }
+impl CoordinatorBus for Overtaking {
+    fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> { self.inner.send_down(a, s, m) }
+    fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> { Ok(if a == b"a" { self.message.take().into_iter().collect() } else { vec![] }) }
+    fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+        // Sealed right after this look, before the message.
+        if a == b"a" && self.message.is_none() { return Ok(self.frame.take().into_iter().collect()); }
+        Ok(vec![])
+    }
+    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> { Ok(vec![]) }
+}
+
+#[test]
+fn a5() {
+    let (_d, s) = store("a5");
+    let la = repeats();
+    let m = up(b"a", la.entries()[0].digest(), 1, BusBody::Proposal(Box::new(proposal(9, 1, "x"))));
+    let mut bus = Overtaking { inner: MemBus::new(&agents()).unwrap(), frame: Some(tap_frame(&la.entries()[0])), message: Some(m) };
+    let mut c = Coordinator::open(CoordinatorPolicy::with_defaults(4), &agents(), s, None).unwrap();
+    println!("A5 {:?}", c.pump(&mut bus).map_err(|e| e.to_string()));
+}
+
+#[test]
+fn a6() {
+    let (dir, s) = store("a6");
+    let root = dir.0.join("spool");
+    let policy = CoordinatorPolicy::with_defaults(4);
+    let up_of = |r: &Path| r.join("a/up");
+    // a link
+    let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+    let secret = dir.0.join("elsewhere");
+    std::fs::write(&secret, b"elsewhere").unwrap();
+    std::os::unix::fs::symlink(&secret, up_of(&root).join(crate::spool::file_name(1, &sha256(b"elsewhere")))).unwrap();
+    println!("A6 link: {:?}", side.take_up(b"a").map(|v| v.len()).map_err(|e| e.to_string()));
+    // a wrong message of one agent, the other's work after it
+    let root = dir.0.join("spool2");
+    let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+    let mut a = SpoolEndpoint::open(&root, b"a").unwrap();
+    let mut b = SpoolEndpoint::open(&root, b"b").unwrap();
+    let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+    let lb = repeats();
+    for e in lb.entries() { b.sealed(e).unwrap(); }
+    a.send(b"not a message").unwrap();
+    println!("A6 wrong message: {:?}", c.pump(&mut side).map_err(|e| e.to_string()));
+    println!("A6 the next look: {:?}", c.pump(&mut side).map_err(|e| e.to_string()));
+    // 2 GB of zeros
+    let root = dir.0.join("spool3");
+    let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+    let f = std::fs::File::create(up_of(&root).join(crate::spool::file_name(1, &Digest32([7; 32])))).unwrap();
+    f.set_len(2 << 30).unwrap();
+    let before = rss_peak_kb();
+    println!("A6 2 GB: {:?}, peak {} -> {} MB", side.take_up(b"a").map(|v| v.len()).map_err(|e| e.to_string()), before / 1024, rss_peak_kb() / 1024);
+    // a pipe
+    let root = dir.0.join("spool4");
+    let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+    let p = up_of(&root).join(crate::spool::file_name(1, &sha256(b"x")));
+    assert!(std::process::Command::new("mkfifo").arg(&p).status().unwrap().success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(side.take_up(b"a").map(|v| v.len()).map_err(|e| e.to_string())));
+    println!("A6 pipe: {:?}", rx.recv_timeout(std::time::Duration::from_secs(5)));
+}
+
+#[test]
+fn a7() {
+    let (_d, s) = store("a7");
+    let mut bus = MemBus::new(&agents()).unwrap();
+    let mut c = Coordinator::open(CoordinatorPolicy::with_defaults(4), &agents(), s, None).unwrap();
+    let la = loop_log(vec![open(), start(1), turn(1, &[C(1, 1, true); 10].map(|x| x), 10)]);
+    c.step(&mut bus, b"a", &frames(&la, 0..1)).unwrap();
+    let m = up(b"a", la.entries()[0].digest(), 1, BusBody::Done { head: d(77), entries: 9999 });
+    println!("A7 a done of another chain: {:?}", c.take(&mut bus, b"a", &m).map_err(|e| e.to_string()));
+    println!("A7 ten failing calls after it: sent {:?}", c.step(&mut bus, b"a", &frames(&la, 1..)).map(|v| v.len()).map_err(|e| e.to_string()));
+}
+
+#[test]
+fn a10() {
+    let (dir, _s) = store("a10");
+    let log = long(2_000);
+    let f = frames(&log, 0..);
+    let bytes: usize = f.iter().map(Vec::len).sum();
+    for round in 0..3 {
+        let mut a = SpoolEndpoint::open(&dir.0.join(format!("spool{round}")), b"a").unwrap();
+        let t = Instant::now();
+        for e in log.entries() { a.sealed(e).unwrap(); }
+        let spool = t.elapsed();
+        let mut file = std::fs::File::create(dir.0.join(format!("one{round}"))).unwrap();
+        let t = Instant::now();
+        for one in &f { use std::io::Write; file.write_all(one).unwrap(); file.sync_data().unwrap(); }
+        println!("A10 {} entries, {} bytes: spool {spool:?}, one file {:?}", f.len(), bytes, t.elapsed());
+    }
+    let _ = Journal::create;
+}
+
+type Rec = (&'static str, CoordinatorPolicy, Vec<CoordKind>, std::collections::BTreeMap<Digest32, Vec<u8>>, Vec<(Vec<u8>, LoopLog)>);
+
+fn keep(what: &'static str, policy: CoordinatorPolicy, dir: &Path, log: &CoordLog, chains: Vec<(Vec<u8>, LoopLog)>) -> Rec {
+    let mut m = std::collections::BTreeMap::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(p) = todo.pop() {
+        for e in std::fs::read_dir(p).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() { todo.push(p) } else { let b = std::fs::read(p).unwrap(); m.insert(sha256(&b), b); }
+        }
+    }
+    (what, policy, log.entries().iter().map(|e| e.body().kind.clone()).collect(), m, chains)
+}
+
+fn records() -> Vec<Rec> {
+    let mut out = vec![];
+    { // the rule: nudge, taken in, order, eight proposals in epochs
+        let (dir, s) = store("r1");
+        let policy = CoordinatorPolicy::with_defaults(50);
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let first = repeats();
+        let nudge = c.step(&mut bus, b"a", &frames(&first, 0..)).unwrap()[0];
+        let la = loop_log(vec![open(), start(1), turn(1, &[C(1, 1, false), C(1, 1, false), C(1, 1, false)], 10), start(2), taken(nudge, 1), turn(2, &[C(1, 1, false)], 20)]);
+        c.step(&mut bus, b"a", &frames(&la, 3..)).unwrap();
+        let lb = loop_log(vec![opened(2)]);
+        c.step(&mut bus, b"b", &frames(&lb, 0..)).unwrap();
+        let mut ea = bus.endpoint(b"a").unwrap();
+        let mut eb = bus.endpoint(b"b").unwrap();
+        for n in 1..=4 {
+            ea.send(&up(b"a", la.entries()[0].digest(), n, BusBody::Proposal(Box::new(proposal(9, n, &format!("way {n}")))))).unwrap();
+            eb.send(&up(b"b", lb.entries()[0].digest(), n, BusBody::Proposal(Box::new(proposal(9, n, &format!("way {n}")))))).unwrap();
+            c.pump(&mut bus).unwrap();
+        }
+        let closed = c.close().unwrap();
+        out.push(keep("rule", policy, &dir.0, &closed.log, vec![(b"a".to_vec(), la), (b"b".to_vec(), lb)]));
+    }
+    { // the seat
+        let (dir, s) = store("r2");
+        let policy = CoordinatorPolicy { answerer: AnswererPolicy::Seat, seat: true, ..CoordinatorPolicy::with_defaults(3) };
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut ea = bus.endpoint(b"a").unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let la = loop_log(vec![opened(1)]);
+        c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
+        c.seat(&mut bus, &seat_act(1, b"a", SeatKind::Nudge { text: b"check the empty input first".to_vec() })).unwrap().unwrap();
+        let nudge = sha256(&ea.poll().unwrap()[0]);
+        c.seat(&mut bus, &seat_act(2, b"a", SeatKind::Order { nudge })).unwrap().unwrap();
+        let p = up(b"a", la.entries()[0].digest(), 1, BusBody::Proposal(Box::new(proposal(9, 1, "X"))));
+        c.take(&mut bus, b"a", &p).unwrap();
+        c.seat(&mut bus, &seat_act(3, b"a", SeatKind::Answer { proposal: sha256(&p), verdict: Verdict::Amend(b"keep it".to_vec()) })).unwrap().unwrap();
+        assert!(c.seat(&mut bus, &seat_act(4, b"z", SeatKind::Cancel)).unwrap().is_err());
+        c.take(&mut bus, b"a", &up(b"a", la.entries()[0].digest(), 2, BusBody::Done { head: d(77), entries: 9 })).unwrap();
+        assert!(c.seat(&mut bus, &seat_act(5, b"a", SeatKind::Cancel)).unwrap().is_err());
+        let closed = c.close().unwrap();
+        out.push(keep("seat", policy, &dir.0, &closed.log, vec![(b"a".to_vec(), la)]));
+    }
+    { // a model
+        let (dir, s) = store("r3");
+        let policy = CoordinatorPolicy { answerer: AnswererPolicy::Model { identity: d(7) }, ..CoordinatorPolicy::with_defaults(8) };
+        let mut model = HandBuilt { identity: d(7), script: VecDeque::from(vec![Ok(said("Check the empty input first.", false)), Err(ModelError::new(ModelFailureKind::TimedOut, "no answer in time")), Ok(said("cut", true))]), requests: vec![] };
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let la = loop_log(vec![opened(1)]);
+        let mut c = Coordinator::open(policy, &agents(), s, Some(ModelAnswerer::new(&mut model, sampling(), 5_000))).unwrap();
+        c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
+        for n in 1..=3 {
+            c.take(&mut bus, b"a", &up(b"a", la.entries()[0].digest(), n, BusBody::Proposal(Box::new(proposal(9, n, &format!("way {n}")))))).unwrap();
+        }
+        let closed = c.close().unwrap();
+        out.push(keep("model", policy, &dir.0, &closed.log, vec![(b"a".to_vec(), la)]));
+    }
+    out
+}
+
+fn chained(kinds: &[CoordKind]) -> Option<CoordLog> {
+    let mut bytes = b"om-coord-log".to_vec();
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    let mut prev = Digest32::ZERO;
+    for (seq, kind) in kinds.iter().enumerate() {
+        let b = CoordEntryBody { prev, seq: seq as u64, kind: kind.clone() }.encode().ok()?;
+        prev = sha256(&b);
+        bytes.extend_from_slice(&(b.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&b);
+        bytes.extend_from_slice(&prev.0);
+    }
+    CoordLog::decode_verified(&bytes, prev).ok()
+}
+
+#[test]
+fn b8() {
+    let n: u64 = std::env::var("PROBE_N").ok().map_or(20_000, |s| s.parse().unwrap());
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut r = move |m: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x % m.max(1) as u64) as usize };
+    let recs = records();
+    let mut tally = std::collections::BTreeMap::<String, u64>::new();
+    let mut shown = std::collections::BTreeMap::<String, String>::new();
+    let nudge_words = |b: &mut Vec<u8>, r: &mut dyn FnMut(usize) -> usize| { if b.is_empty() { return } let i = r(b.len()); match r(4) { 0 => b[i] ^= 1 << r(8), 1 => b[i] = b[i].wrapping_add(1), 2 => { b.remove(i); } _ => b[i] = [0, 1, 2, 0x7f, 0xff][r(5)] } };
+    let root = std::path::PathBuf::from("/dev/shm/coordprobe");
+    std::fs::remove_dir_all(&root).ok();
+    for (what, policy, kinds, st, chains) in &recs {
+        let views: Vec<_> = chains.iter().map(|(a, l)| (a.as_slice(), l)).collect();
+        let dir = root.join(what);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (d, b) in st { std::fs::write(dir.join(d.to_string()), b).unwrap(); }
+        let s = DirStore::open(&dir).unwrap();
+        replay_coordinator(&chained(kinds).unwrap(), policy, &s, &views).unwrap();
+        println!("A8 record {what}: {} entries, {} stored", kinds.len(), st.len());
+    }
+    for case in 0..n {
+        let (what, policy, kinds, st, chains) = &recs[(case % 3) as usize];
+        let (mut k, mut m, mut ch) = (kinds.clone(), st.clone(), chains.clone());
+        let how = r(7);
+        let i = r(k.len());
+        let label = match how {
+            0 | 1 => { // a field of an entry
+                let b = CoordEntryBody { prev: Digest32::ZERO, seq: 0, kind: k[i].clone() }.encode().unwrap();
+                let mut e = b.clone();
+                nudge_words(&mut e, &mut r);
+                match CoordEntryBody::decode(&e) { Ok(b) => { k[i] = b.kind; "entry" } Err(_) => "entry does not decode" }
+            }
+            2 => { match r(3) { 0 => { k.remove(i); } 1 => { let c = k[i].clone(); k.insert(i, c); } _ => { let j = r(k.len()); k.swap(i, j); } } "order" }
+            3 => { k.truncate(i.max(1)); "cut" }
+            4 => { let key = *m.keys().nth(r(m.len())).unwrap(); if r(2) == 0 { m.remove(&key); "store: gone" } else { nudge_words(m.get_mut(&key).unwrap(), &mut r); "store: damaged under its name" } }
+            5 => { // a stored text changed and named anew everywhere in the chain
+                let key = *m.keys().nth(r(m.len())).unwrap();
+                let mut v = m.remove(&key).unwrap();
+                nudge_words(&mut v, &mut r);
+                let new = sha256(&v);
+                m.insert(new, v);
+                for one in &mut k {
+                    let mut b = CoordEntryBody { prev: Digest32::ZERO, seq: 0, kind: one.clone() }.encode().unwrap();
+                    let mut at = 0;
+                    while at + 32 <= b.len() { if b[at..at + 32] == key.0 { b[at..at + 32].copy_from_slice(&new.0); } at += 1; }
+                    *one = CoordEntryBody::decode(&b).unwrap().kind;
+                }
+                "store: changed and named anew"
+            }
+            _ => { // the agent's chain
+                let c = r(ch.len());
+                let mut kk: Vec<_> = ch[c].1.entries().iter().map(|e| e.body().kind.clone()).collect();
+                let j = r(kk.len());
+                let mut b = LoopEntryBody { prev: Digest32::ZERO, seq: 0, kind: kk[j].clone() }.encode();
+                nudge_words(&mut b, &mut r);
+                match LoopEntryBody::decode(&b, 0) {
+                    Ok(b) => { kk[j] = b.kind; match std::panic::catch_unwind(|| loop_log(kk)) { Ok(l) => { ch[c].1 = l; "agent's chain" } Err(_) => "agent's chain is no chain" } }
+                    Err(_) => "agent's chain does not decode",
+                }
+            }
+        };
+        let same = k == *kinds && m == *st && ch.iter().zip(chains).all(|(a, b)| a.1.head() == b.1.head());
+        let end = if same { "no change".into() } else {
+            match chained(&k) {
+                None => "refused by the reader".to_string(),
+                Some(log) => {
+                    let dir = root.join(what);
+                    let touched: Vec<_> = st.keys().chain(m.keys()).filter(|d| st.get(d) != m.get(d)).collect();
+                    let put = |of: &std::collections::BTreeMap<Digest32, Vec<u8>>| for d in &touched {
+                        let p = dir.join(d.to_string());
+                        match of.get(d) { Some(b) => std::fs::write(p, b).unwrap(), None => { std::fs::remove_file(p).ok(); } }
+                    };
+                    put(&m);
+                    let s = DirStore::open(&dir).unwrap();
+                    let views: Vec<_> = ch.iter().map(|(a, l)| (a.as_slice(), l)).collect();
+                    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| replay_coordinator(&log, policy, &s, &views)));
+                    put(st);
+                    match got {
+                        Err(_) => "PANIC".into(),
+                        Ok(Err(_)) => "refused by the replay".into(),
+                        Ok(Ok(_)) => {
+                            let diff: Vec<String> = k.iter().zip(kinds).filter(|(a, b)| a != b).map(|(a, _)| format!("{a:?}").split([' ', '{']).next().unwrap().to_string()).collect();
+                            format!("ACCEPTED {what}: changed entries {diff:?}, {} of {}", k.len(), kinds.len())
+                        }
+                    }
+                }
+            }
+        };
+        let key = format!("{label}: {end}");
+        shown.entry(key.clone()).or_insert_with(|| format!("case {case}"));
+        *tally.entry(key).or_default() += 1;
+    }
+    for (k, v) in &tally { println!("A8 {v:6} {k} ({})", shown[k]); }
+}

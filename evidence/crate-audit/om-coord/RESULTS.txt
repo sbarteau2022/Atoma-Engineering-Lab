@@ -1,0 +1,29 @@
+om-coord: what the predictions became.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Code 84c8987e, probes in probe/, release build,
+cloud machine of 4 CPUs with other work running (times are read as ratios).
+
+A1  HOLDS. 27 entries, 312 edits of length bytes before the last entry: 209 (67 %) taken for a torn end, 3,018 entries cut off
+    the file in all. The line was a third.
+A2  HOLDS in its main part, WRONG in one. Recovery beside a live coordinator is accepted, the recovered one closes, and the
+    first goes on writing: nothing refused. The file still reads afterwards (4 entries, the recovered one's), so it is not
+    broken as predicted: it is worse to notice. What the first wrote stands behind the close as a torn end and was cut off by the read.
+A3  HOLDS. A look that finds nothing: 0.76 ms at 1,000 entries taken, 7.6 ms at 10,000, 37.6 ms at 50,000. The dispatcher
+    looks every 10 ms.
+A4  HOLDS. 1,000 entries 5.3 ms, 4,000 68 ms (13 times), 16,000 2,195 ms (32 times).
+A5  HOLDS. The pump fails, and the message is gone from the queue.
+A6  HOLDS in three of four; the amount of the fourth is WRONG. The pipe hangs the coordinator (ended after 5 s). The file of 2 GB is read whole before it is refused
+    (peak memory from 4 to 1,618 MB; predicted was over 2,048). The link is followed. An agent's
+    wrong message fails the pump, and the dispatcher then ends every agent's process.
+A7  HOLDS. A done of another head and 9,999 entries is taken after the first entry of the chain; ten equal failing calls after
+    it are answered with nothing.
+A8  HOLDS. 20,000 edits of three records (rule, seat, model): no crash. Accepted were: a record cut at the end of an operation with
+    its head made anew; the names of agents that were never read; what came from outside (an act, a message, a refused
+    model answer) and the order it came in. No decision the rules did not make. One thing to say out loud: a record cut before its
+    close replays, and the answer does not say that it was not closed.
+A9  HOLDS by its letter, WRONG in its sense. On the spool 58 of 59 tests pass. The one that fails gives seat acts partly by hand
+    and partly by the bus, which only a test does. The buses behave alike.
+A10 HOLDS. 2,001 entries of 238 bytes: 640, 603 and 608 ms on the spool, 204, 203 and 221 ms in one file: 3.1, 3.0 and 2.8 times.
+
+Seen while reading for the fixes: a reading that fails on its second file has already counted the first as taken, and drops it. A
+batch of more than about 655 messages makes an entry longer than an entry may be, and is refused for ever after. A journal
+that failed in the middle of a write takes the next entry after the broken one.
