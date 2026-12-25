@@ -18,6 +18,7 @@
 pub mod h2raw;
 pub mod process;
 pub mod serve;
+pub mod tls;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -441,7 +442,9 @@ pub const BOTH: [Version; 2] = [Version::HTTP_11, Version::HTTP_2];
 pub fn parse_sse(body: &[u8]) -> Vec<(String, serde_json::Value)> {
     let text = std::str::from_utf8(body).unwrap();
     text.split("\n\n")
-        .filter(|chunk| !chunk.is_empty())
+        // A line that starts with a colon is a comment: a stream that has
+        // nothing to send says one now and then.
+        .filter(|chunk| !chunk.is_empty() && !chunk.starts_with(':'))
         .map(|chunk| {
             let mut name = None;
             let mut data = None;

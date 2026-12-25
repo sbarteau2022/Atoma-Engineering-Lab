@@ -6,9 +6,8 @@
 //! `Last-Event-ID` and the replay viewer a year later read the same bytes:
 //! there is no retention window and no gap to report. What is built here is
 //! the log: its encoding, the one appender, the verified reader and the
-//! resume rule. What fills it from a run's own logs (loop entries, the
-//! coordinator's chain and taps, engine calls through the seal) comes with
-//! the listener.
+//! resume rule. [`crate::record`] fills it from a closed run's own logs;
+//! following a run while it runs comes with the listener.
 //!
 //! ```text
 //! file   = magic "om-ares-events" version:u16 (1) frame*
@@ -35,13 +34,15 @@
 //! follow it, and [`Verified::end`] is `None` for every log without one. A
 //! reader must show such a log as not closed, never as finished. What this
 //! does not show: that the head named is the run's real one, or that an
-//! event's receipt stands in its source log. That is checked against the
-//! source logs, and comes with what fills this log. A crash after the torn
+//! event's receipt stands in its source log. [`crate::record`] fills the log
+//! from the run's own record and checks it against that record. A crash after the torn
 //! frame is removed and before its `cut` event is on disk loses the trace.
 //!
 //! The file is opened by `om_private::append_own`: made 0600, and refused
 //! when it is a link, not a regular file, another account's or has a second
 //! name. The folder it stands in is the caller's to keep (`om_private::keep`).
+//! The appender holds the file's lock while it lives, so a second one is
+//! refused rather than writing between the first one's frames.
 //!
 //! Provenance: written in this repository (packet EDGE-3, 2026-12-24). No
 //! source file is carried.
@@ -60,9 +61,10 @@ pub const EVENTS_VERSION: u16 = 1;
 const DOMAIN: &[u8] = b"om-ares-events-v1";
 const CUT_DOMAIN: &[u8] = b"om-ares-events-cut-v1";
 const HEADER: usize = 16;
-/// The largest event a frame holds: a seat nudge is at most 4 KiB of text
-/// (the coordinator's bound), so this leaves room for every view and no more.
-pub const MAX_EVENT_BYTES: usize = 64 * 1024;
+/// The largest event a frame holds. The longest is a seat act that answers
+/// with 16 KiB of text (`om_harness`'s bound for a bus text), which JSON can
+/// write in six bytes for one, so 96 KiB and the event around it.
+pub const MAX_EVENT_BYTES: usize = 128 * 1024;
 
 /// Why a log was refused: the entry (when one is at fault), the byte offset
 /// of what could not be accepted, and what.
@@ -305,6 +307,18 @@ fn own(path: &Path) -> Result<(File, Kept), EventsError> {
     om_private::append_own(path).map_err(|e| refused(None, 0, e))
 }
 
+/// Takes the file's lock, or refuses: another appender has the log.
+fn alone(file: &File, path: &Path) -> Result<(), EventsError> {
+    file.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => refused(
+            None,
+            0,
+            format!("another appender holds {}", path.display()),
+        ),
+        std::fs::TryLockError::Error(e) => io(path, "cannot lock", e),
+    })
+}
+
 fn sync_dir(path: &Path) -> Result<(), EventsError> {
     let dir = path.parent().unwrap_or(Path::new("."));
     File::open(dir)
@@ -330,6 +344,7 @@ impl EventsLog {
                 format!("{} was made by something else meanwhile", path.display()),
             ));
         }
+        alone(&file, path)?;
         let mut header = EVENTS_MAGIC.to_vec();
         header.extend_from_slice(&EVENTS_VERSION.to_le_bytes());
         file.write_all(&header)
@@ -350,8 +365,11 @@ impl EventsLog {
     /// What is returned holds that event, with `torn` the bytes removed.
     pub fn open(path: &Path) -> Result<(EventsLog, Verified), EventsError> {
         // `append_own` makes what is missing, and a missing log is refused.
-        let bytes = std::fs::read(path).map_err(|e| io(path, "cannot read", e))?;
+        std::fs::symlink_metadata(path).map_err(|e| io(path, "cannot read", e))?;
         let (file, _) = own(path)?;
+        // Read under the lock: what is checked is what is appended to.
+        alone(&file, path)?;
+        let bytes = std::fs::read(path).map_err(|e| io(path, "cannot read", e))?;
         let mut v = verify(&bytes)?;
         if v.torn > 0 {
             file.set_len(v.whole)
@@ -487,7 +505,7 @@ mod tests {
                     act: SeatAct::Cancel {
                         agent: "child-1".into(),
                     },
-                    principal: "stewart".into(),
+                    principal: d(7),
                 },
             )
             .unwrap(),
@@ -575,6 +593,7 @@ mod tests {
         let (mut log, _) = EventsLog::open(&p).unwrap();
         let e = log.append(EventSource::Coord, d(4), entry()).unwrap_err();
         assert!(e.what.contains("has its end event"), "{e}");
+        drop(log);
         // One byte after the end is refused, not cut away as a torn append.
         let mut more = whole.clone();
         more.push(0);
@@ -619,6 +638,20 @@ mod tests {
         assert!(e.what.contains("cannot append"), "{e}");
         let e = log.append(EventSource::Coord, d(4), entry()).unwrap_err();
         assert!(e.what.contains("open the log again"), "{e}");
+    }
+
+    #[test]
+    fn a_second_appender_is_refused_while_the_first_lives() {
+        let p = dir().join("events.log");
+        let mut log = EventsLog::create(&p).unwrap();
+        let e = EventsLog::open(&p).err().unwrap();
+        assert!(e.what.contains("another appender holds"), "{e}");
+        let entry = EventBody::CoordEntry {
+            entry: "open".into(),
+        };
+        log.append(EventSource::Coord, d(4), entry).unwrap();
+        drop(log);
+        assert_eq!(EventsLog::open(&p).unwrap().1.events.len(), 1);
     }
 
     #[test]

@@ -39,11 +39,13 @@
 //!   field. A client that follows the RFC sends the same name twice, so the
 //!   refusal meets no such client, and two names for one request are what a
 //!   disagreement between two servers on the way is made of.
-//! - An `https` target is refused over HTTP/1.1 (421) and taken over HTTP/2:
-//!   every request there carries a scheme, and a front that ends TLS and
-//!   speaks clear HTTP/2 to this server passes on the `https` it was asked
-//!   for. This listener speaks no TLS, so whether there was any on the way is
-//!   the front's to know.
+//! - A listener that speaks TLS ([`crate::tls`]) takes `https` targets alone
+//!   and one in clear text takes `http` (421 for the other, RFC 9110, 7.4),
+//!   but for one case: in clear text an `https` target is refused over
+//!   HTTP/1.1 and taken over HTTP/2. Every request there carries a scheme, and
+//!   a front that ends TLS and speaks clear HTTP/2 to this server passes on
+//!   the `https` it was asked for; whether there was any on the way is the
+//!   front's to know.
 //! - The port in `Host` is not compared with the listener's: behind a
 //!   forwarded port the two differ, and a name is what rebinding needs.
 
@@ -146,8 +148,10 @@ pub struct Seen<'a> {
     /// Whether the protocol asks for a `Host` field whatever the target says:
     /// HTTP/1.1 does (RFC 9112, 3.2), and a request without one is refused.
     pub host_required: bool,
+    /// Whether this listener speaks TLS, and so `https` and nothing else.
+    pub tls: bool,
     /// The scheme the target asks for, where it is one to judge: `None` for a
-    /// target without one, and for `https` over HTTP/2.
+    /// target without one, and for `https` over HTTP/2 in clear text.
     pub scheme: Option<&'a str>,
     /// The authority of the request target: `:authority` on HTTP/2, the
     /// absolute form on HTTP/1.1. `None` for the usual HTTP/1.1 target.
@@ -162,8 +166,9 @@ pub struct Seen<'a> {
 pub enum Refusal {
     /// Neither `Host` nor an authority, or no `Host` where one is required.
     NoHost,
-    /// The target asks for another scheme than the one this listener speaks.
-    OtherScheme,
+    /// The target asks for another scheme than the one this listener speaks,
+    /// which is `https` where it speaks TLS.
+    OtherScheme { tls: bool },
     /// More than one `Host` field.
     ManyHosts,
     /// `Host` and the target's authority name different places.
@@ -186,7 +191,7 @@ impl Refusal {
         match self {
             Refusal::NoHost | Refusal::ManyHosts | Refusal::HostsDiffer => "host_invalid",
             Refusal::HostUnreadable => "host_invalid",
-            Refusal::OtherScheme => "scheme_not_served",
+            Refusal::OtherScheme { .. } => "scheme_not_served",
             Refusal::HostNotServed(_) => "host_not_served",
             Refusal::CrossOrigin | Refusal::CrossSite => "cross_origin",
         }
@@ -197,9 +202,13 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Refusal::NoHost => f.write_str("edge.origin: the request has no Host field"),
-            Refusal::OtherScheme => f.write_str(
+            Refusal::OtherScheme { tls: false } => f.write_str(
                 "edge.origin: the request target asks for a scheme other than http, and this \
                  listener speaks plain HTTP",
+            ),
+            Refusal::OtherScheme { tls: true } => f.write_str(
+                "edge.origin: the request target asks for a scheme other than https, and this \
+                 listener speaks HTTP over TLS alone",
             ),
             Refusal::ManyHosts => {
                 f.write_str("edge.origin: the request has more than one Host field")
@@ -278,8 +287,9 @@ pub fn judge(policy: &HostPolicy, seen: &Seen<'_>) -> Result<(), Refusal> {
         (Some(a), Some(h)) if !a.eq_ignore_ascii_case(h) => return Err(Refusal::HostsDiffer),
         (Some(v), _) | (None, Some(v)) => v,
     };
-    if seen.scheme.is_some_and(|s| !s.eq_ignore_ascii_case("http")) {
-        return Err(Refusal::OtherScheme);
+    let own = if seen.tls { "https" } else { "http" };
+    if seen.scheme.is_some_and(|s| !s.eq_ignore_ascii_case(own)) {
+        return Err(Refusal::OtherScheme { tls: seen.tls });
     }
     match host_of(named).ok_or(Refusal::HostUnreadable)? {
         Host::Address => {}
@@ -303,6 +313,7 @@ mod tests {
     fn plain(host: &'static str) -> Seen<'static> {
         Seen {
             host_required: true,
+            tls: false,
             scheme: None,
             authority: None,
             host: Field::One(host.as_bytes()),
@@ -419,6 +430,7 @@ mod tests {
         // HTTP/2 and HTTP/1.0, which ask for no Host field.
         let seen = |authority: Option<&'static str>, host| Seen {
             host_required: false,
+            tls: false,
             scheme: None,
             authority: authority.map(str::as_bytes),
             host,
@@ -487,18 +499,29 @@ mod tests {
     #[test]
     fn origin_a_target_of_another_scheme_is_refused_whatever_host_it_names() {
         let local = HostPolicy::local();
-        for (scheme, want) in [
-            (None, Ok(())),
-            (Some("http"), Ok(())),
-            (Some("HTTP"), Ok(())),
-            (Some("https"), Err(Refusal::OtherScheme)),
-            (Some("ftp"), Err(Refusal::OtherScheme)),
+        for (tls, scheme, taken) in [
+            (false, None, true),
+            (false, Some("http"), true),
+            (false, Some("HTTP"), true),
+            (false, Some("https"), false),
+            (false, Some("ftp"), false),
+            (true, None, true),
+            (true, Some("https"), true),
+            (true, Some("HTTPS"), true),
+            (true, Some("http"), false),
+            (true, Some("ftp"), false),
         ] {
             let seen = Seen {
+                tls,
                 scheme,
                 ..plain("127.0.0.1:4800")
             };
-            assert_eq!(judge(&local, &seen), want, "{scheme:?}");
+            let want = if taken {
+                Ok(())
+            } else {
+                Err(Refusal::OtherScheme { tls })
+            };
+            assert_eq!(judge(&local, &seen), want, "tls {tls} {scheme:?}");
         }
     }
 
@@ -559,7 +582,8 @@ mod tests {
     fn origin_every_refusal_has_a_code_and_words() {
         for r in [
             Refusal::NoHost,
-            Refusal::OtherScheme,
+            Refusal::OtherScheme { tls: false },
+            Refusal::OtherScheme { tls: true },
             Refusal::ManyHosts,
             Refusal::HostsDiffer,
             Refusal::HostUnreadable,

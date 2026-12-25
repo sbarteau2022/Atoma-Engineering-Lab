@@ -252,6 +252,11 @@ impl FinishReason {
 /// as [`OmError::EngineGone`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
+    /// The engine took the request and its [`Ticket`] is set: what can still
+    /// go wrong is a fault of the engine and no longer an answer about the
+    /// request. A streamed reply opens on it, before the first token exists.
+    /// An engine that never says it opens the reply with its first token.
+    Admitted,
     Token(u32),
     Done {
         reason: FinishReason,

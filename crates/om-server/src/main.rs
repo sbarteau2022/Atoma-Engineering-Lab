@@ -27,6 +27,7 @@ use om_server::mlx::{self, MlxConfig};
 use om_server::reference::{self, ReferenceConfig};
 use om_server::relay::{Mode as RelayMode, Relay, RelayConfig, UpstreamKey, UpstreamUrl};
 use om_server::tap::{self, TapArgs};
+use om_server::tls::TlsEdge;
 use om_server::{intel, serve, EngineHandle, ServerConfig, TextEdge, REFERENCE_LABEL};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ use tokio::net::TcpListener;
 const USAGE: &str =
     "usage: om-server [--listen ADDR:PORT] [--edge-threads auto|N] [--tokenizer-dir DIR]
                  [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--tls-cert FILE --tls-key FILE | --clear-text-listen]
                  [--allow-host NAME]...
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
@@ -64,6 +66,7 @@ const USAGE: &str =
                  [--api-key-env VAR] [--timeout-seconds S]
                  [--listen ADDR:PORT] [--edge-threads auto|N]
                  [--auth-token-env NAME] [--auth-log FILE] [--unauthenticated-listen]
+                 [--tls-cert FILE --tls-key FILE | --clear-text-listen]
                  [--allow-host NAME]...
        om-server auth-verify FILE [--auth-token-env NAME] [--head HEX | --without-head]
        om-server relay-verify DIR
@@ -82,7 +85,9 @@ const USAGE: &str =
                        [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
   --listen        address to serve on (default 127.0.0.1:4800). One that is
                   not loopback is refused unless a token is asked for
-                  (--auth-token-env) or --unauthenticated-listen is said.
+                  (--auth-token-env) or --unauthenticated-listen is said, and
+                  unless it speaks TLS (--tls-cert) or --clear-text-listen is
+                  said.
   --auth-token-env NAME
                   on serve and relay: every path but /healthz answers 401,
                   its body unread, unless the request carries
@@ -90,9 +95,8 @@ const USAGE: &str =
                   variable NAME (32 to 512 printable ASCII characters).
                   /healthz is answered without the token (GET and HEAD;
                   other methods get 405). The token is read once, kept as a
-                  digest and written nowhere. Needs --auth-log. The listener
-                  is clear text: off loopback the token can be read on the
-                  path.
+                  digest and written nowhere. Needs --auth-log. In clear text
+                  the token can be read on the path: see --tls-cert.
   --auth-log FILE on serve and relay: one chained record for every decision,
                   written before the answer; what cannot be recorded is not
                   served (503). Refusals that come faster than a stated rate
@@ -110,6 +114,23 @@ const USAGE: &str =
                   that must be said: a --listen address that is not loopback
                   (from 2026-12-23), and a relay that holds an upstream key,
                   on loopback too (from 2026-12-24)
+  --tls-cert FILE --tls-key FILE
+                  on serve and relay, both or neither: speak TLS 1.3 on the
+                  listener, with HTTP/2 or HTTP/1.1 inside it as the client
+                  asks by ALPN, and nothing in clear text. FILE is PEM: the
+                  chain, this server's own certificate first, and its one
+                  private key, not encrypted. Another account may have no
+                  right on the key file: it is refused unless it is this
+                  account's with mode 600 or less, or, for a server that does
+                  not run as root, root's with 640 or less. On SIGHUP both
+                  are read again, for a certificate that was renewed; a pair
+                  that is refused then changes nothing. A client older than
+                  TLS 1.3 is refused. The names clients use are given with
+                  --allow-host too
+  --clear-text-listen
+                  speak clear text where that must be said: a --listen
+                  address that is not loopback (from 2026-12-25). For a
+                  proxy in front that ends TLS, on a network you trust
   --allow-host NAME
                   on serve and relay, any number of times: also answer
                   requests sent to this host name. Without it a request is
@@ -401,7 +422,8 @@ const USAGE: &str =
                   machine and model have one
                   BYTES is a whole number, or one followed by MiB or GiB";
 
-/// Who may ask (packet SEC-1): the same three flags on serve and on relay.
+/// Who may ask, and how it travels: the same flags on serve and on relay
+/// (packets SEC-1, HARDEN-1 and XPORT-3).
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AuthArgs {
     /// The NAME of the environment variable that holds the token.
@@ -411,10 +433,52 @@ struct AuthArgs {
     /// The host names, beside addresses and localhost, requests may be sent
     /// to (packet HARDEN-1).
     hosts: om_server::origin::HostPolicy,
+    tls: TlsArgs,
+}
+
+/// How what is asked and answered travels (packet XPORT-3).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct TlsArgs {
+    cert: Option<PathBuf>,
+    key: Option<PathBuf>,
+    /// `--clear-text-listen`: clear text where other machines reach it.
+    clear_text: bool,
+}
+
+impl TlsArgs {
+    fn checked(&self) -> Result<(), String> {
+        let given = (self.cert.is_some(), self.key.is_some());
+        if given.0 != given.1 {
+            return Err("--tls-cert and --tls-key go together: one was given".into());
+        }
+        if given.0 && self.clear_text {
+            return Err(
+                "--clear-text-listen and --tls-cert were both given: a listener \
+                        speaks one of them; one only"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Reads the two files, where they are named, and says on stderr whose
+    /// certificate it is.
+    fn open(&self) -> Result<Option<Arc<TlsEdge>>, String> {
+        let (Some(cert), Some(key)) = (&self.cert, &self.key) else {
+            return Ok(None);
+        };
+        let tls = TlsEdge::load(cert, key).map_err(|e| e.to_string())?;
+        eprintln!(
+            "om-server: tls: 1.3 only; certificate sha256 {} from {}",
+            tls.certificate(),
+            cert.display()
+        );
+        Ok(Some(Arc::new(tls)))
+    }
 }
 
 impl AuthArgs {
-    /// Takes `flag`, and its value from `args`, if it is one of the three.
+    /// Takes `flag`, and its value from `args`, if it is one of them.
     fn take(
         &mut self,
         flag: &str,
@@ -427,6 +491,15 @@ impl AuthArgs {
                 self.log = Some(PathBuf::from(v));
             }
             "--unauthenticated-listen" => self.unauthenticated_listen = true,
+            "--tls-cert" => {
+                let v = args.next().ok_or("--tls-cert needs a file")?;
+                self.tls.cert = Some(PathBuf::from(v));
+            }
+            "--tls-key" => {
+                let v = args.next().ok_or("--tls-key needs a file")?;
+                self.tls.key = Some(PathBuf::from(v));
+            }
+            "--clear-text-listen" => self.tls.clear_text = true,
             "--allow-host" => {
                 let v = args.next().ok_or("--allow-host needs a host name")?;
                 self.hosts
@@ -438,8 +511,9 @@ impl AuthArgs {
         Ok(true)
     }
 
-    /// The three read together, and with the run directory beside them.
+    /// The flags read together, and with the run directory beside them.
     fn checked(self, run_dir: Option<&Path>) -> Result<AuthArgs, String> {
+        self.tls.checked()?;
         if self.token_env.is_some() && self.log.is_none() {
             return Err(
                 "--auth-token-env needs --auth-log FILE: no decision is made without a record"
@@ -529,17 +603,29 @@ fn flag_of(arg: &str) -> &str {
     arg.split('=').next().unwrap_or(arg)
 }
 
-/// An address other machines can reach is served only with a token, or by a
-/// named choice.
-fn check_listen(listen: SocketAddr, token: bool, waived: bool) -> Result<(), String> {
-    if listen.ip().is_loopback() || token || waived {
+/// An address other machines can reach is served only with a token and over
+/// TLS, or without either by a named choice.
+fn check_listen(listen: SocketAddr, auth: &AuthArgs) -> Result<(), String> {
+    if listen.ip().is_loopback() {
         return Ok(());
     }
-    Err(format!(
-        "--listen {listen}: not a loopback address, and no token is asked for. Whoever reaches it \
-         could run the engine, or on a relay spend the upstream key, and read GET /v1/engine. \
-         Give --auth-token-env NAME with --auth-log FILE, or say --unauthenticated-listen"
-    ))
+    if auth.token_env.is_none() && !auth.unauthenticated_listen {
+        return Err(format!(
+            "--listen {listen}: not a loopback address, and no token is asked for. Whoever reaches \
+             it could run the engine, or on a relay spend the upstream key, and read GET \
+             /v1/engine. Give --auth-token-env NAME with --auth-log FILE, or say \
+             --unauthenticated-listen"
+        ));
+    }
+    if auth.tls.cert.is_none() && !auth.tls.clear_text {
+        return Err(format!(
+            "--listen {listen}: not a loopback address, and it would speak clear text. Whoever is \
+             on the way could read every prompt, answer and token, and change them. Give \
+             --tls-cert FILE and --tls-key FILE, or say --clear-text-listen (for a proxy in front \
+             that ends TLS, on a network you trust)"
+        ));
+    }
+    Ok(())
 }
 
 /// A relay that holds the upstream's key asks for a token on loopback too,
@@ -1068,7 +1154,8 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             Command::Serve { auth, .. } if *auth != AuthArgs::default() => {
                 return Err(
                     "relay-load listens on nothing, so --auth-token-env, --auth-log, \
-                            --unauthenticated-listen and --allow-host have no place on it"
+                            --unauthenticated-listen, --tls-cert, --tls-key, \
+                            --clear-text-listen and --allow-host have no place on it"
                         .into(),
                 )
             }
@@ -2543,12 +2630,19 @@ fn main() -> ExitCode {
         Command::Serve { auth, .. } | Command::Relay(RelayArgs { auth, .. }) => auth.hosts.clone(),
         _ => om_server::origin::HostPolicy::local(),
     };
+    let mut tls = None;
     let gate = match &command {
         Command::Serve { listen, auth, .. } | Command::Relay(RelayArgs { listen, auth, .. }) => {
-            let token = auth.token_env.is_some();
-            if let Err(e) = check_listen(*listen, token, auth.unauthenticated_listen) {
+            if let Err(e) = check_listen(*listen, auth) {
                 eprintln!("om-server: {e}");
                 return ExitCode::from(2);
+            }
+            match auth.tls.open() {
+                Ok(t) => tls = t,
+                Err(e) => {
+                    eprintln!("om-server: {e}");
+                    return ExitCode::FAILURE;
+                }
             }
             match auth.open() {
                 Ok(g) => g,
@@ -2642,6 +2736,31 @@ fn main() -> ExitCode {
             _ => unreachable!("parse_args gives relay-load a server"),
         },
     };
+    let (threads, source) = match edge_threads {
+        EdgeThreads::Auto => (
+            thread_plan(&machine, ENGINE_COMPLETION).edge_threads,
+            format!("{} {}", RuleId::T1, Evidence::Designed.name()),
+        ),
+        EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),
+    };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(threads as usize)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            eprintln!("om-server: cannot start the edge runtime (edge_threads={threads}): {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // Before the loading, which can take minutes: until a handler stands, the
+    // signal that says a certificate was renewed ends the process.
+    #[cfg(unix)]
+    if let Some(tls) = tls.clone() {
+        let _in = runtime.enter();
+        read_again_on_sighup(tls);
+    }
     // The tokenizer and the chat template are read before anything listens: a
     // checkpoint this build cannot tokenize stops the start, naming why.
     let text = match &tokenizer_dir {
@@ -2682,27 +2801,9 @@ fn main() -> ExitCode {
             }
         },
     };
-    let (threads, source) = match edge_threads {
-        EdgeThreads::Auto => (
-            thread_plan(&machine, ENGINE_COMPLETION).edge_threads,
-            format!("{} {}", RuleId::T1, Evidence::Designed.name()),
-        ),
-        EdgeThreads::Fixed(n) => (n, "--edge-threads".to_string()),
-    };
     eprintln!("om-server: machine {machine}");
     eprintln!("om-server: accelerator {accelerator}");
     eprintln!("om-server: edge_threads={threads} [{source}]");
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(threads as usize)
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(e) => {
-            eprintln!("om-server: cannot start the edge runtime (edge_threads={threads}): {e}");
-            return ExitCode::FAILURE;
-        }
-    };
     if let Some(record) = relay_load {
         return runtime.block_on(run_relay_load(record, accelerator, text, engine));
     }
@@ -2713,7 +2814,7 @@ fn main() -> ExitCode {
         text,
         engine,
         relay,
-        (gate, hosts),
+        (gate, hosts, tls),
     ))
 }
 
@@ -2976,13 +3077,27 @@ fn start(
     }
 }
 
+/// The protocols of the start line.
+fn spoken(tls: bool) -> &'static str {
+    if tls {
+        "TLS 1.3 only: HTTP/1.1 and h2"
+    } else {
+        "HTTP/1.1 and h2c"
+    }
+}
+
 /// What `om-server` prints on stderr once its engine is up, in order: the
 /// start line; the note that the depth asked is not the depth served, when
 /// it is not (packet F3-CAPTURE; a run asked 1 under a reason gets no note,
 /// and `GET /v1/engine` names the reason either way); the MLX attach facts.
-fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Vec<String> {
+fn start_lines(
+    bound: SocketAddr,
+    spoken: &str,
+    label: &str,
+    i: &om_server::BackendInfo,
+) -> Vec<String> {
     let mut lines = vec![format!(
-        "om-server: listening on {bound} (HTTP/1.1 and h2c); engine: {label}; \
+        "om-server: listening on {bound} ({spoken}); engine: {label}; \
          driven through om-drive (regulator={}, pages={}, page_tokens={}, max_running={}, \
          token_budget={}, max_waiting={}, ingress={}, pipeline_depth={}); run record -> {} at shutdown; activation={}",
         i.regulator,
@@ -3022,6 +3137,39 @@ fn start_lines(bound: SocketAddr, label: &str, i: &om_server::BackendInfo) -> Ve
     lines
 }
 
+/// A certificate is renewed every few weeks and a server that holds a model
+/// is not started again for it: on SIGHUP the two files are read again. A
+/// pair that is not taken leaves the old one in use and is said so.
+#[cfg(unix)]
+fn read_again_on_sighup(tls: Arc<TlsEdge>) {
+    use std::io::Write;
+    use tokio::signal::unix::{signal, SignalKind};
+    let mut hangup = match signal(SignalKind::hangup()) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("om-server: cannot install the SIGHUP handler: {e}; a renewed certificate needs a restart");
+            return;
+        }
+    };
+    tokio::spawn(async move {
+        while hangup.recv().await.is_some() {
+            let said = match tls.reload() {
+                Ok(()) => format!(
+                    "tls: files read again; certificate sha256 {}",
+                    tls.certificate()
+                ),
+                Err(e) => format!(
+                    "{e}; the certificate in use stays (sha256 {})",
+                    tls.certificate()
+                ),
+            };
+            // `eprintln!` panics where the error stream is gone, and this task
+            // would end with it.
+            let _ = writeln!(std::io::stderr(), "om-server: {said}");
+        }
+    });
+}
+
 async fn run(
     listen: SocketAddr,
     machine: om_engine_ir::substrate::Substrate,
@@ -3029,7 +3177,11 @@ async fn run(
     text: Option<Arc<TextEdge>>,
     engine: Option<(PathBuf, AttachedEngine)>,
     relay: Option<Arc<Relay>>,
-    (gate, hosts): (Option<Arc<Gate>>, om_server::origin::HostPolicy),
+    (gate, hosts, tls): (
+        Option<Arc<Gate>>,
+        om_server::origin::HostPolicy,
+        Option<Arc<TlsEdge>>,
+    ),
 ) -> ExitCode {
     let listener = match TcpListener::bind(listen).await {
         Ok(l) => l,
@@ -3038,6 +3190,7 @@ async fn run(
             return ExitCode::FAILURE;
         }
     };
+    let spoken = spoken(tls.is_some());
     let (engine, label, backend, start_lines) = match engine {
         None if relay.is_some() => {
             let r = relay.as_ref().expect("checked by the guard");
@@ -3059,7 +3212,7 @@ async fn run(
                 }
             };
             let line = format!(
-                "om-server: listening on {bound} (HTTP/1.1 and h2c); no engine in this process; \
+                "om-server: listening on {bound} ({spoken}); no engine in this process; \
                  relay: {source}; model {}; context_window {}; record -> {}",
                 c.model,
                 c.context_window,
@@ -3070,7 +3223,7 @@ async fn run(
         None => {
             let bound = listener.local_addr().unwrap_or(listen);
             let line = format!(
-                "om-server: listening on {bound} (HTTP/1.1 and h2c); engine not linked (hole H-ENGINE-01)"
+                "om-server: listening on {bound} ({spoken}); engine not linked (hole H-ENGINE-01)"
             );
             (EngineHandle::unlinked(), String::new(), None, vec![line])
         }
@@ -3090,7 +3243,7 @@ async fn run(
             let bound = listener.local_addr().unwrap_or(listen);
             let lines = engine
                 .backend_info()
-                .map_or(Vec::new(), |i| start_lines(bound, &label, i));
+                .map_or(Vec::new(), |i| start_lines(bound, spoken, &label, i));
             (engine, label, Some(backend), lines)
         }
     };
@@ -3135,6 +3288,7 @@ async fn run(
         relay: relay.clone(),
         auth: gate.clone(),
         origin: hosts,
+        tls,
         ..ServerConfig::default()
     };
     let served = serve(listener, engine, cfg, shutdown).await;
@@ -3656,7 +3810,7 @@ mod tests {
             record: None,
         };
         let bound: SocketAddr = "127.0.0.1:9".parse().unwrap();
-        let lines = start_lines(bound, "L", &info(2, 1, Some("draft_lane")));
+        let lines = start_lines(bound, spoken(false), "L", &info(2, 1, Some("draft_lane")));
         assert_eq!(lines.len(), 2, "{lines:#?}");
         assert!(
             lines[0]
@@ -3673,9 +3827,10 @@ mod tests {
         );
         // Served as asked: no note, with a reason (asked 1) or without.
         for (asked, served, why) in [(1, 1, Some("recurrent_layers")), (2, 2, None), (1, 1, None)] {
-            let lines = start_lines(bound, "L", &info(asked, served, why));
+            let lines = start_lines(bound, spoken(true), "L", &info(asked, served, why));
             assert_eq!(lines.len(), 1, "{lines:#?}");
             assert!(lines[0].contains(&format!("pipeline_depth={served})")));
+            assert!(lines[0].contains(" (TLS 1.3 only: HTTP/1.1 and h2); "));
         }
     }
 
@@ -4319,7 +4474,7 @@ mod tests {
                     token_env: Some("OM_TOKEN".into()),
                     log: Some("/a.log".into()),
                     unauthenticated_listen: false,
-                    hosts: Default::default(),
+                    ..AuthArgs::default()
                 })
             );
             // A log alone records an open server; the waiver stands alone.
@@ -4329,7 +4484,18 @@ mod tests {
                     token_env: None,
                     log: Some("/a.log".into()),
                     unauthenticated_listen: true,
-                    hosts: Default::default(),
+                    ..AuthArgs::default()
+                })
+            );
+            assert_eq!(
+                with(&["--tls-cert", "/c.pem", "--tls-key", "/k.pem"]),
+                Ok(AuthArgs {
+                    tls: TlsArgs {
+                        cert: Some("/c.pem".into()),
+                        key: Some("/k.pem".into()),
+                        clear_text: false,
+                    },
+                    ..AuthArgs::default()
                 })
             );
             // A host name is taken on both commands, any number of times.
@@ -4356,6 +4522,14 @@ mod tests {
                     "were both given",
                 ),
                 (&["--auth-log"], "--auth-log needs a file"),
+                (&["--tls-cert"], "--tls-cert needs a file"),
+                (&["--tls-key"], "--tls-key needs a file"),
+                (&["--tls-cert", "/c"], "go together: one was given"),
+                (&["--tls-key", "/k"], "go together: one was given"),
+                (
+                    &["--tls-key", "/k", "--clear-text-listen", "--tls-cert", "/c"],
+                    "a listener speaks one of them",
+                ),
                 (&["--auth-token-env"], "--auth-token-env needs the NAME"),
                 (&["--auth-token"], "unknown argument --auth-token"),
                 (
@@ -4459,7 +4633,17 @@ mod tests {
     }
 
     #[test]
-    fn auth_listens_to_other_machines_only_with_a_token_or_by_name() {
+    fn auth_listens_to_other_machines_only_with_a_token_and_tls_or_by_name() {
+        let with = |token: bool, waived: bool, tls: bool, clear_text: bool| AuthArgs {
+            token_env: token.then(|| "T".into()),
+            unauthenticated_listen: waived,
+            tls: TlsArgs {
+                cert: tls.then(|| "/c".into()),
+                key: tls.then(|| "/k".into()),
+                clear_text,
+            },
+            ..AuthArgs::default()
+        };
         for (listen, loopback) in [
             ("127.0.0.1:4800", true),
             ("127.9.9.9:1", true),
@@ -4470,9 +4654,26 @@ mod tests {
             ("[::ffff:192.168.1.20]:4800", false),
         ] {
             let at: SocketAddr = listen.parse().unwrap();
-            assert_eq!(check_listen(at, true, false), Ok(()), "{listen}");
-            assert_eq!(check_listen(at, false, true), Ok(()), "{listen}");
-            let bare = check_listen(at, false, false);
+            for (token, waived) in [(true, false), (false, true)] {
+                for (tls, clear) in [(true, false), (false, true)] {
+                    let auth = with(token, waived, tls, clear);
+                    assert_eq!(check_listen(at, &auth), Ok(()), "{listen} {auth:?}");
+                }
+                let open = check_listen(at, &with(token, waived, false, false));
+                assert_eq!(open.is_ok(), loopback, "{listen}");
+                if let Err(e) = open {
+                    for words in [
+                        listen,
+                        "clear text",
+                        "--tls-cert FILE and --tls-key FILE",
+                        "--clear-text-listen",
+                    ] {
+                        assert!(e.contains(words), "{words}: {e}");
+                    }
+                }
+            }
+            // TLS says nothing about who may ask.
+            let bare = check_listen(at, &with(false, false, true, false));
             assert_eq!(bare.is_ok(), loopback, "{listen}");
             if let Err(e) = bare {
                 for words in [
