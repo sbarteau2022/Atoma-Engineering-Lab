@@ -24,6 +24,9 @@
 //! a right on it. A directory it makes is made closed. [`own`] holds a name
 //! inside such a directory to the same rules before it is used, and
 //! [`append_own`] opens a file of this account's own for appending.
+//! [`read_own`] reads a file others may have no right on, such as a list of
+//! who may sign in; [`new_own`] makes one, and [`random_32`] draws a secret
+//! to put in it (packet GATE).
 //!
 //! The second review (2026-12-24, findings SP-1 and SP-2) showed the fourth
 //! thing: where the directory stands. An account that can write a directory
@@ -322,6 +325,57 @@ pub fn own(path: &Path) -> Result<(), String> {
 /// ([`Kept::Made`]).
 pub fn append_own(path: &Path) -> Result<(std::fs::File, Kept), String> {
     imp::append_own(&plain(path))
+}
+
+/// Reads `path`, at most `max` bytes, as a file nobody else could have
+/// written or can read: a regular file and no link, this account's own, with
+/// no second name and no right for group or others. Unlike [`append_own`] it
+/// closes nothing: a file that stood open may have been read or changed
+/// already, and only the person who left it open can say. The bytes are read
+/// into one buffer that never moves, so a caller that overwrites it leaves no
+/// other copy of them.
+pub fn read_own(path: &Path, max: usize) -> Result<Vec<u8>, String> {
+    let path = plain(path);
+    let say =
+        |what: &str, why: &dyn std::fmt::Display| format!("{}: {what} ({why})", path.display());
+    let mut file = imp::open_own(&path)?;
+    let mut bytes = vec![0; max.saturating_add(1)];
+    let mut len = 0;
+    while len < bytes.len() {
+        match std::io::Read::read(&mut file, &mut bytes[len..]) {
+            Ok(0) => break,
+            Ok(n) => len += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                bytes.fill(0);
+                return Err(say("cannot read the file", &e));
+            }
+        }
+    }
+    if len > max {
+        bytes.fill(0);
+        return Err(say(
+            "the file is too long to be what is asked for",
+            &format_args!("more than {max} bytes"),
+        ));
+    }
+    bytes.truncate(len);
+    Ok(bytes)
+}
+
+/// Makes the file `path`, closed to every other account from the start
+/// ([`OWNER_FILE`]), to write what is not meant for them. Refused if anything
+/// stands at the name, a link too.
+pub fn new_own(path: &Path) -> std::io::Result<std::fs::File> {
+    imp::new_own(&plain(path))
+}
+
+/// 32 bytes of the operating system's random source (`/dev/urandom`, which
+/// must open as a character device: a plain file put at that name would give
+/// a secret somebody chose). Where there is none it is an error, and nothing
+/// is made up.
+pub fn random_32() -> Result<[u8; 32], String> {
+    imp::random_32()
 }
 
 /// Makes this process's memory and environment unreadable to other
@@ -938,6 +992,79 @@ mod imp {
         Ok(())
     }
 
+    pub fn random_32() -> Result<[u8; 32], String> {
+        use std::os::unix::fs::FileTypeExt;
+        let cannot = |e| format!("cannot read 32 bytes of /dev/urandom ({e}); none are invented");
+        let mut source = File::open("/dev/urandom").map_err(cannot)?;
+        let kind = source.metadata().map_err(cannot)?.file_type();
+        if !kind.is_char_device() {
+            return Err(format!(
+                "/dev/urandom is not a character device ({kind:?}); nothing is drawn from it"
+            ));
+        }
+        let mut drawn = [0; 32];
+        std::io::Read::read_exact(&mut source, &mut drawn).map_err(cannot)?;
+        Ok(drawn)
+    }
+
+    pub fn new_own(path: &Path) -> std::io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(OWNER_FILE)
+            .open(path)
+    }
+
+    /// Opens a file for [`super::read_own`]. The descriptor decides: no link
+    /// is followed at the name, and a pipe there does not hold the open.
+    pub fn open_own(path: &Path) -> Result<File, String> {
+        let say =
+            |what: &str, why: &dyn std::fmt::Display| format!("{}: {what} ({why})", path.display());
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|e| {
+                if e.raw_os_error() == Some(libc::ELOOP) {
+                    say(
+                        "the name is a link, and a link is not followed",
+                        &"name the file",
+                    )
+                } else {
+                    say("cannot open the file", &e)
+                }
+            })?;
+        let found = file
+            .metadata()
+            .map_err(|e| say("cannot read the file's owner and mode", &e))?;
+        if !found.is_file() {
+            return Err(say(
+                "not a regular file",
+                &"a directory, a pipe or a device",
+            ));
+        }
+        if found.uid() != euid() {
+            return Err(say(
+                "the file belongs to another account, which can change what it says",
+                &format_args!("owner uid {}, this process uid {}", found.uid(), euid()),
+            ));
+        }
+        if others(found.mode()) != 0 {
+            return Err(say(
+                "other accounts have a right on the file; see who could read or change it, \
+                 then close it (chmod 600)",
+                &format_args!("mode {:o}", found.mode() & 0o7777),
+            ));
+        }
+        if found.nlink() != 1 {
+            return Err(say(
+                "the file has a second name, by which it can be changed or kept",
+                &format_args!("{} names", found.nlink()),
+            ));
+        }
+        Ok(file)
+    }
+
     pub fn append_own(path: &Path) -> Result<(File, Kept), String> {
         let say = |what: &str, why: &dyn std::fmt::Display| {
             format!("{}: {what} ({why}); {WHY_FILE}", path.display())
@@ -1075,6 +1202,18 @@ mod imp {
 
     pub fn own(_path: &Path) -> Result<(), String> {
         Ok(())
+    }
+
+    pub fn open_own(path: &Path) -> Result<File, String> {
+        File::open(path).map_err(|e| format!("{}: cannot open the file ({e})", path.display()))
+    }
+
+    pub fn new_own(path: &Path) -> std::io::Result<File> {
+        OpenOptions::new().write(true).create_new(true).open(path)
+    }
+
+    pub fn random_32() -> Result<[u8; 32], String> {
+        Err("this system has no /dev/urandom; nothing is made up in its place".to_string())
     }
 
     pub fn append_own(path: &Path) -> Result<(File, Kept), String> {

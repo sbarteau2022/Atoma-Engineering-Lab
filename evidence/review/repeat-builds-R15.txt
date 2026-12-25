@@ -1,0 +1,505 @@
+Independent review of the change that stops a test suite from building the engine twice (ONE_MIND §3.3.1, Result 12), 2026-12-25
+
+What was reviewed: commit f0876658, pull request 238 as first pushed (gate.yml, scope.py and its tests, the manifests of the
+workspace and of om-engine-sys, ONE_MIND.md §3.3.1, evidence/ci/repeat-builds-2026-12-25.txt, the adjustment log row).
+By whom: four agents with no part in the work and no sight of each other, each with one subject and its own clone and build
+folder, asked to find what is wrong; then for each of them another agent, asked to refute every finding.
+Result: 14 findings, none refuted. The verifiers rate two of them medium (the lock files, the stop line of om-code's suite) and
+twelve low. No result of the change was wrong: the engine's bytes, the unit counts, the shares, the medians and the replays all
+came out the same when done again. The author fixed all 14 in the commit that brings this file; that commit was not itself read
+by another agent at the time of writing.
+Paths under a session's scratch folder are left as the reviewers wrote them.
+
+1. The rule for the caches of main (scope.py) and its tests
+
+  Checked:
+    I read scope.py (old and new), the workflow's cached jobs and all optional dependencies and feature lists of the
+    workspace. The full test_scope.py passes: 60 tests, 91 s.
+    Claims that hold:
+    - Over the last 60 merges of main, the old rule asks for new caches in 9 and the new one in 8. The one that leaves is
+    PR 233.
+    - cargo tree before and after PR 233 shows no package and no feature added in gate, memory, mind, code-c-family or
+    mlx-cpu, so its 25-minute run on main was waste. The system job was not checked: its commands are in a script.
+    Edits where the new rule still names the same jobs as the old: renamed dependency (`package = "..."`) with `dep:`,
+    implicit feature, `default-features = false`, `path = "."` with features, `./../om-` spelling, `{ workspace = true,
+    optional = true }`, and `optional` dropped from a crates.io dependency.
+    Edits where only the old rule names jobs: optional workspace crate plus `dep:`, loss of `optional`, weak `?/` feature,
+    and the same in a target table. All are in the first finding.
+    I also ran 17 mutations of the new lines and one timed build of the missed packages. Other reviewers were building on
+    the machine at the same time, so the 68 s is approximate. Scratch clones and the build are deleted, and
+    /home/user/atoma-engineering-lab is unchanged. The small scripts are left in /tmp/claude-0/review-cache (188 KB).
+
+  Finding 1 (reviewer: low, verifier: low)
+    A workspace crate behind "optional"/"dep:" brings its own crates.io packages into a job, and the new rule then names
+    no job; the old one did
+    Where:
+      /home/user/atoma-engineering-lab/scripts/ci/scope.py:411-416 (the comment on 411-412 and the filter `asked`)
+    Why:
+      The comment says only the features asked of a workspace crate can reach outside. That is not so: the crate's own
+      dependencies come with it. When a feature a job builds gains `dep:om-x`, or `optional = true` goes from such a
+      dependency, packages that main's cache of that job does not hold get built, and main does not renew the cache. The
+      spec's "features" stay in the set, but whether the dependency is on does not, so an already written `features =
+      ["edge"]` or weak `om-x?/edge` can come alive unseen. The cost is minutes in each run of that job, until a run on
+      main saves a new cache; no check is lost. A plain, non-optional `om-x = { path = ... }` was missed by the old rule
+      too, so the change moves the optional case into a gap that was already there.
+    Verifier:
+      Reproduced on a scratch clone with both versions of scope.py and `cargo tree --offline`.
+      Case A (om-ple optional in om-server, turned on by `dep:om-ple` in `mlx`):
+      - Old rule names gate, memory, system, mind, code-c-family and mlx-cpu. New rule names [].
+      - The mlx-cpu package set goes from 69 to 96 external packages. The 27 new ones include aws-lc-sys, aws-lc-rs,
+      rustls and tungstenite.
+      - The workspace set used by the default gate commands stays at 100, so five of the old rule's six jobs were indeed
+      waste here.
+      Other cases:
+      - D (drop `optional = true` from an om-memory dependency with `edge`): old [gate, mind], new []. The workspace goes
+      from 100 to 353 external packages.
+      - E (weak feature `om-memory?/edge` made live by `dep:om-memory`): same answers and the same 253 packages.
+      - I (case A in a `[target.'cfg(unix)'.dependencies]` table): old names six jobs, new []. The finding says five; the
+      point is unchanged.
+      - A2 (plain, non-optional om-ple): old [] and new [], so the gap for plain dependencies was there before.
+      The comment at scope.py:411-412, "only the features asked of it can reach outside", is therefore false. The sentence
+      in ONE_MIND.md:698 only says what the rule leaves out and keeps, so it is incomplete rather than wrong.
+      It matters little:
+      - The docstring of caches_to_renew already accepts that being wrong costs minutes until the nightly run saves, never
+      a check.
+      - D and E need manifests that do not exist today.
+      - I replayed the last 60 merges with old and new: 9 against 8. The only one lost is PR 233, where no crate's locked
+      set of crates.io packages changed, so nothing real was missed.
+      - The lock-closure variant gives 12 of 60, as reported.
+      Correcting the comment is enough. I did not repeat the 68 s build timing or the per-job count for code-c-family.
+    Done:
+      Comment of built_outside() and ONE_MIND §3.3.1 now say so; the rule stays as it is: such a job builds a few packages
+      until main next saves its cache.
+
+  Finding 2 (reviewer: low, verifier: low)
+    The tests do not notice three mutations of the new rule that would lose real cache changes
+    Where:
+      /home/user/atoma-engineering-lab/scripts/ci/tests/test_scope.py:762-775
+    Why:
+      Each of these edits makes the rule blinder than it is meant to be and leaves the tests green. (a) `default-features`
+      of a workspace dependency is dropped as well. (b) A feature list entry that is the bare name of an optional
+      workspace dependency (its implicit feature) is dropped like `dep:`. (c) Target tables are no longer read. The first
+      two are properties of the new lines that hold today (scenarios F and G) only because nobody has changed them. The
+      third gap concerns an older line: no test of the cache rule uses a target table.
+    Verifier:
+      Reproduced. With each of the three mutations in scope.py, `test_scope.py -k tested` (5 tests) and the whole file (60
+      tests) stay green. A control mutation that drops `features` from the spec fails, so the harness does detect changes.
+      Each mutated rule also loses a real edit that the shipped rule catches. The shipped rule answers [gate, mind] and
+      the mutant [] in all three:
+      - (a) `default-features` dropped: om-mind's dependency on om-memory loses `default-features = false` while om-memory
+      has `default = ["edge"]`. om-mind goes from 9 to 307 external packages.
+      - (b) bare name dropped: `default = ["om-memory"]` added for an optional om-memory with `edge`. Again 9 to 307.
+      - (c) target tables not read: a feature added to a crates.io dependency under `[target.'cfg(unix)'.dependencies]`.
+      This is a gap in test cover, not a defect. The shipped rule is right in all three cases, and a slip would cost only
+      cache minutes. No manifest uses any of the three today:
+      - There is no `[target` table in crates/*/Cargo.toml.
+      - The only `default` feature list is an empty one in om-code.
+      - No workspace dependency sets `default-features`.
+      Gap (c) concerns a line that was there before this commit. Losing (b) is the same kind of loss the rule already
+      accepts for `dep:`. The value is three cheap rows in an existing loop; nothing blocks the change.
+    Done:
+      Three rows and one test added. Five edits of the rule (these three among them) each fail a test.
+
+4. The gate's step for upstream-tls
+
+  Checked:
+    Read: gate.yml, all of scope.py, relay.rs around the feature and its imports, the feature-gated tests in
+    tests/relay.rs, workspace-crate uses in tests/common, the manifests of om-server, om-drive, om-regulator and
+    om-engine-sys, the root manifest, ONE_MIND Result 12, and evidence sections 4 to 6.
+    Ran in a scratch clone (now deleted; the repository is untouched): the step's clippy on the unchanged tree and on a
+    probe, every other clippy call that pull request would make, scope.py on three probes, and cargo tree feature
+    comparisons. I did not run the relay tests or any test suite; that they pass or only warn on the probe is reasoning
+    from the missing `-D warnings`.
+    What holds:
+    - The cfg'd code names no workspace crate. It fixes its provider and key exchange groups itself, so rustls provider
+    features cannot make it ambiguous.
+    - No workspace dependency of om-server names rustls, tokio or hyper. Adding one changes that crate's lock entry, and
+    om-server is then touched (probe: rustls with ring in om-private gives touched including om-server).
+    - A root manifest change other than added members (lints, profiles, resolver) selects everything. By scope.py's rules
+    a new rust-toolchain, .cargo or clippy.toml file does too, as does a change of scope.py; an edit of the step itself or
+    of the toolchain step above it sets whole=gate.
+    - om-server's other files are linted without the feature by the workspace clippy step whenever om-server is in
+    `crates`, and the relay tests run without the feature in the same runs. Resolved features of external packages do not
+    differ between om-server alone and the workspace, apart from proc-macro2; the only other differences are the test-seam
+    features of om-drive and om-regulator.
+    - The nightly run and manual full runs still run the step.
+
+  Finding 3 (reviewer: medium, verifier: low)
+    A change of om-drive alone can break the upstream-tls step and is no longer seen: that step was the only lint in the
+    pull request run of om-drive without its `test-seam` feature
+    Where:
+      .github/workflows/gate.yml:228 (condition crates -> touched); the reason given at gate.yml:223-226 and in
+      ONE_MIND.md §3.3.1 Result 12 ("What changed" and "Parity")
+    Why:
+      The code behind `upstream-tls` names no workspace crate. That claim holds: relay.rs:1186-1233 and
+      tests/relay.rs:1762-1890 use only tokio-rustls, rustls-native-certs and om-server's own items. But the step also
+      lints om-server's path dependencies, and it builds them with `--package om-server` alone. That is a different
+      feature set from every other clippy call the run makes.
+      om-drive turns on `test-seam` for itself through a self dev-dependency (crates/om-drive/Cargo.toml:39). Every
+      `--all-targets` clippy call that selects om-drive therefore builds its library with the seam on: `--workspace`, the
+      mlx type check, and the mlx-cpu job. Only the upstream-tls step linted the library as it ships, seam off. run.rs has
+      seven `#[cfg(feature = "test-seam")]` lines on or around imports (run.rs:90-121) and a `cfg(not(test-seam))` import
+      at line 92 that no other clippy call in such a run compiles.
+      So a forgotten gate on an import, or a private helper used only by seam code, now merges green. The fault then shows
+      in the nightly run (full, so `touched` holds every crate), or in the next pull request that touches om-server, whose
+      author did not cause it. The sentence "No test, lint or check is gone" is not true for this case. It is also the
+      event named in Result 12's kill line 3.
+      What else in CI would catch it: nothing in the pull request run and nothing in main's run after the merge. `cargo
+      test $PACKAGES`, the system gate and om-harness-model's build of om-server compile without `-D warnings`, so they
+      print a warning at most. The memory, mind and code-c-family jobs are not in the job list for this change.
+    Verifier:
+      I tried to refute this and could not. It reproduces in a clone at f0876658 with cargo/clippy 1.101.0.
+      **Probe:** one commit to crates/om-drive/src/journal.rs, a private fn used only by a `#[cfg(feature = "test-seam")]`
+      pub fn.
+      **Scope:** `scope.py --base HEAD^1` gives crates=[om-drive, om-harness-model, om-seal, om-server],
+      touched=[om-drive], jobs=[gate, system, mlx-cpu], whole=[], full=false. The old condition (crates has om-server) is
+      true. The new one at gate.yml:228 (touched has om-server) is false.
+      **Lints:**
+      - The removed step, `cargo clippy --package om-server --features upstream-tls --all-targets -- -D warnings`, fails
+      with "function `per_checkpoint` is never used ... could not compile `om-drive` (lib)". On the unchanged tree it
+      exits 0.
+      - The clippy calls that remain in that run all exit 0 on the probe: `--workspace --all-targets --locked`, the gate
+      job's mlx type check, and the mlx-cpu job's call (run here with OM_MLX_RUST_CHECK_ONLY=1).
+      **A more natural slip:** dropping the cfg gate on `use om_sched::Completion` in run.rs gives an unused-import error
+      with the seam off and exit 0 with the seam on.
+      **Nothing else in the run denies it:** the workflows set no RUSTFLAGS or `-D warnings` outside clippy. `cargo check
+      -p om-server` prints the unused import only as a warning and exits 0. The cause is the self dev-dependency at
+      crates/om-drive/Cargo.toml:39. So "No test, lint or check is gone" (ONE_MIND.md:706) is false for this case, and the
+      reason in the comment at gate.yml:223-226 is incomplete.
+      **Why low, not medium:**
+      1. Only warnings of the seam-off build escape (dead code, unused imports, clippy lints). A hard error with the seam
+      off is still caught, because the same run builds om-server normally. I planted one: the seam-on lint passed and
+      `cargo check -p om-server` failed with E0425.
+      2. The nightly full run still runs the step, and kill line 3 of Result 12 already names this event and restores the
+      old condition after one occurrence.
+      3. The 19 of 400 commits figure is right, but it counts every om-drive-only change. Only four commits ever changed a
+      `test-seam` line in om-drive/src (5496fa1d, 0afcd1ca, 3a6c94ff, e9ce1b6f). Three also touched om-server and the
+      first touched the root manifest or lock, so the new condition would have run the step for all four.
+      **The proposed fix works and is cheap:** `cargo clippy --package om-drive --lib --locked -- -D warnings` fails on
+      the probe and passes on the clean tree in 1.3 s with a warm target directory. It is worth adding, along with
+      correcting the sentence at ONE_MIND.md:706 and the workflow comment.
+    Done:
+      The workspace lint reads the crates that have `test-seam` once more without it. The probe of this finding stops it.
+      Comment and sentence corrected.
+
+6. The feature of cc, the profile entries, the lock files
+
+  Checked:
+    Release and bench builds: clean. `cargo build --release --locked -p om-engine-sys` at base and at HEAD in the same
+    folder gives the same SHA-256 for libom_abi_layout.a, libom_rt_engine.a, libom_rt_substrate.a and engine_build.rs
+    (ENGINE_BUILD). The unit graphs of `build --release --workspace` and `bench --workspace` are the same. Only the
+    release build of om-server alone gains cc's parallel, jobserver and libc, all host side.
+    cc 1.14.0 source: `parallel` changes only how compile_objects runs its commands, when there is more than one file. It
+    takes Cargo's jobserver and falls back to one inside the process when none is given. aws-lc-sys already uses this
+    path. macOS was not run.
+    Root lock: unchanged, and the root --locked commands resolve. jobserver was already in it. The repository has no
+    cargo-deny file and no vendored build of the workspace. scripts/ple/pack.py packs at both commits, and its packed copy
+    passes --locked.
+    Profile entries: no warning or failure in any cargo command of the gate, memory, system, mind, code-c-family and
+    mlx-cpu jobs that I put through the unit graph. `cargo run -p om-freeze` could not be put through it. They have no
+    effect in the sandbox workspaces, which are roots of their own.
+    Claim `15 of 110 before, 0 of 111 after`: right with units.py for `test -p om-code -p om-harness-model` and `test -p
+    om-harness-model`. When om-server is itself in the list it is 16 and 1, and in a full run 14 and 3 (hyper-util,
+    om-server). None of those rebuilds the engine.
+    Not checked: the 30 s cost of a run without a cache, and the suite times. No files were changed in either checkout; my
+    scratch folder is deleted.
+
+  Finding 4 (reviewer: medium, verifier: medium)
+    cc's new feature leaves nine tracked Cargo.lock files stale, so the M1 sitting scripts change the tree they check
+    Where:
+      crates/om-engine-sys/Cargo.toml:39. Stale locks (each in Cargo.lock of): sandbox/mlx-executor/parity,
+      sandbox/discover/parity, sandbox/tokenizer/parity, sandbox/crate-audit/om-engine-ir/describe,
+      scripts/quant/iex_pack, scripts/bench/{lane_rules,recall_store,update_rule,update_rule_diag}
+    Why:
+      These nine workspaces reach om-engine-sys by path. Their locks record cc without jobserver and libc. Any build with
+      --locked there now fails. Any build without it rewrites the tracked lock and adds jobserver, getrandom and r-efi.
+      - gdn_replay.sh:47, spec_s1.sh:47, verify_m_sitting.sh:44 and k11_arms.sh:20 demand a clean tree and then run `cargo
+      build --release --offline` in the parity folder. The first three then write `commit <sha> and changes` into their
+      own record, so the record no longer names a clean commit.
+      - The next run of any script that asks for a clean tree is refused. iex_step3_dev.sh:21-22 and iex_step4_dev.sh:15
+      check the parity folder the same way.
+      - The mlx-cpu job (gate.yml:760) builds parity without --locked. It resolves the three new packages afresh in each
+      run, and no tracked lock pins them.
+      No CI step reads these locks, so nothing turned red. Commit bde3b927 updated seven of them when om-ir was split, so
+      the repository does keep them in step.
+    Verifier:
+      Reproduced in clones of both commits; I could not refute it.
+      **All nine locks are stale at HEAD.** `cargo metadata --offline --locked`:
+      - `sandbox/mlx-executor/parity`, `sandbox/discover/parity`, `scripts/quant/iex_pack`: rc 0 at 365bcd40, rc 101 at
+      f0876658 ("cannot update the lock file").
+      - `describe`, `lane_rules`, `update_rule`, `update_rule_diag`: the same lock error at HEAD. At base they get past
+      the lock check and stop only on the uncached cc 1.15.0 download.
+      - `tokenizer/parity`, `recall_store`: not resolvable offline, so I used `cargo update --workspace --dry-run` with
+      the network and my own CARGO_HOME. Base: "Locking 0 packages". HEAD: 1 package (jobserver only) and 3 packages. So
+      the reviewer's two unresolved cases are stale too.
+      **The scripts dirty the tree they check.** I ran their own line, `cargo build --release --offline`, in the parity
+      folder of a clean HEAD clone. The build stopped on the missing MLX library, but afterwards `git status --porcelain`
+      showed ` M sandbox/mlx-executor/parity/Cargo.lock` (before: empty). The scripts' state line, evaluated after a
+      resolve, printed `commit f0876658 and changes` at HEAD and a clean `commit 365bcd40` at base. The clean-tree checks
+      and builds are where the finding says: gdn_replay.sh:39,47,52; spec_s1.sh:39,47,52; verify_m_sitting.sh:32,44,48;
+      k11_arms.sh:12,20; iex_step3_dev.sh:21-22; iex_step4_dev.sh:15. gate.yml:760 builds parity without --locked.
+      **Why medium.** The GDN-REPLAY sitting is still ahead (ONE_MIND.md:4929 is DRAFT, no evidence/m1 record). Its record
+      would say "and changes", and its dry run would make the next real run refuse. Restoring the lock does not help,
+      because the next build changes it again until refreshed locks are committed. **Why not high.** Nothing in CI breaks,
+      no reader script voids a record over that note, the spec-s1, k11 and verify-m sittings are already done, and the fix
+      is mechanical.
+    Done:
+      The nine locks are refreshed: only jobserver, getrandom, r-efi and the lists that name them were added, no version
+      moved. The parity runner is built with --locked in the CI. The manifest says which locks to look after.
+
+  Finding 5 (reviewer: low, verifier: low)
+    The engine is still compiled at least twice in every job that runs clippy and tests, and units.py cannot see it
+    Where:
+      ONE_MIND.md:704 (`so every command agrees on one build`); crates/om-engine-sys/Cargo.toml:35 (`so that every command
+      builds the same cc`); units.py in evidence/ci/repeat-builds-2026-12-25.txt section 7
+    Why:
+      cargo clippy sets RUSTC_WORKSPACE_WRAPPER. Cargo then builds the build script of a workspace crate as a separate
+      unit, so the C++ engine is compiled once for clippy and once for test. The unit graph does not carry the wrapper, so
+      units.py counts the two as one.
+      What the change removes is the build of the engine inside the harness suite. Engine builds per job, before and
+      after:
+      - gate: 4 to 3 (clippy, clippy with mlx, test)
+      - memory, mind and code-c-family: 3 to 2
+      - mlx-cpu: 2 to 2, and this is the dearest one, with the MLX files
+      - system: 3 to 2, which are the needed release and dev builds
+      cc also still exists in two forms. `test -p om-telemetry` and `build --bin om-loop` name neither om-engine-sys nor
+      aws-lc-sys and take cc without `parallel`. SQLite is therefore compiled a second time there when the cache does not
+      hold it (7.0 s on two processors). For om-telemetry alone that is new with this change.
+      The record as written tells the next reader that this cost is gone.
+    Verifier:
+      Reproduced with a real build and with my own unit-graph count.
+      **Real build at HEAD** (two processors, empty target): `cargo clippy -p om-engine-sys --all-targets`, then `cargo
+      test --no-run -p om-engine-sys`. Both print `Compiling om-engine-sys`. Two folders then hold libom_rt_engine.a
+      (0e06ae5d13362e53 and 42ac2982286eeb85) with identical bytes. The second build took 14.0 s of clock. A following
+      `cargo check` added no third.
+      **Counts per job**, with the clippy wrapper in the key of workspace crates, base to HEAD: gate 4 to 3, memory 3 to
+      2, mind 3 to 2, code-c-family 3 to 2, mlx-cpu 2 to 2, system 3 to 2. These match the finding exactly. Without the
+      wrapper in the key, as in units.py, HEAD shows 2, 1, 1, 1, 1 and 2, so the script does miss it. gate220.log has the
+      three `Compiling om-engine-sys` lines at 603, 655 and 709.
+      **cc still has two forms at HEAD.** `test -p om-telemetry` after the clippy steps builds cc, the libsqlite3-sys
+      build script and its run again; at base it did not. The record admits this for om-loop (evidence section 2) but not
+      for om-telemetry.
+      **Why low.** The change's measured claim holds: the om-server build inside the suite goes from 15 units to 0, and
+      the heading speaks only of a test suite. What is wrong is the wording: `so every command agrees on one build`
+      (ONE_MIND.md:704) and `every command builds the same cc` (om-engine-sys/Cargo.toml:35). The remaining clippy build
+      existed before this change. One limit: `every job` assumes the engine is in the test scope; a gate run scoped to a
+      crate that does not reach it compiles it only in the clippy steps.
+    Done:
+      Sentences corrected in ONE_MIND, the manifest and the evidence file, with the counts of this finding.
+
+  Finding 6 (reviewer: low, verifier: low)
+    The saving of `42 s each` for a skipped upstream-tls step counts work that the test step then does itself
+    Where:
+      evidence/ci/repeat-builds-2026-12-25.txt:83, section 4
+    Why:
+      In the 46 runs that skip the step, om-server is still in scope, so `cargo test $PACKAGES` compiles the same engine,
+      om-core, om-drive and third-party units that the step used to build first. The step's 42 s is therefore not what a
+      run saves. ONE_MIND.md:704 states only the 46 of 121 runs, which this does not touch.
+    Verifier:
+      Reproduced in two rounds at HEAD on two processors. Workspace crates were cleaned, crates.io units kept, and
+      workspace clippy run first in each arm, with the reviewer's package list.
+      - **Step in:** its test build cost 37.8 and 41.4 CPU s, then the test step's build 107.7 and 120.3.
+      - **Step out:** the test step's build alone cost 145.7 and 145.0 CPU s, and it compiles om-engine-sys itself.
+      - **Moved, not saved:** 38.1 of 37.8 CPU s in round 0 (all of it) and 24.7 of 41.4 in round 1. The reviewer's 29.1
+      of 42.6 lies in that range.
+      - **Clock:** the test step's build grows by 19.6 and 15.6 s when the step is left out. The step itself is about 34 s
+      here (clippy 8, build 21 to 23, relay tests about 4 s from the CI log), so the net saving is about half its length.
+      The cause is structural: the 46 runs have om-server in `crates` but not in `touched`, so `cargo test $PACKAGES`
+      still builds the engine, om-core, om-drive and om-server.
+      **Why low.** It is one line, evidence/ci/repeat-builds-2026-12-25.txt:83. That line gives the step's median length
+      and never uses the word saving, though it reads as one. ONE_MIND.md:704 and the adjustment log state no seconds, no
+      kill line rests on the figure, and leaving the step out still saves time.
+    Done:
+      Section 4 of the evidence file corrected.
+
+10. The numbers and sentences of Result 12
+
+  Checked:
+    Read ONE_MIND 3.3.1 (Results 1 to 12, First readings, Next cuts), the evidence file, the log row, the diff, gate.yml's
+    gate job and the kept r11/r12 data.
+    These held when recomputed:
+    - **Gate jobs:** 53 jobs, medians 467 and 259 s (the test step ran in 48 of the 53), 9,499 s in test programs, the
+    ten-row table, both full lists of runs, and 41%. The upstream-tls step's figures (27 jobs; 29, 42, 57 and 1,146 s)
+    hold too.
+    - **Rounds and expectations:** medians 58.8 to 37.8, 54.9 to 38.0, and 40.7 to 41.6 s. The 41, 46, 53 and 56 s follow
+    from the ratios.
+    - **opts.py's own output:** 202.2 s, 18 of 120, 8.3 s.
+    - **scope.py replayed again on all 141 merges with HEAD's script:** 16 full, 121 tested, 75 touched, 46 runs left,
+    also with the `whole` condition counted.
+    - **Cache rule on the last 60 merges:** 9 before, 8 after; pull request 233 is the one that leaves.
+    - **Unit graph:** 15 of 110 units before, 0 of 111 after.
+    - **First readings:** pull request 235's own run at 65 minutes. Pull request 220's gate.yml edit lies below the test
+    step, so the 40-minute run counts for line (1).
+    - **Parser share:** a gdb sample of om-code's suite, built with the parser unoptimised, gave syn and proc-macro2 about
+    51% of samples, so the Cargo.toml comment 'most of that time' holds.
+    - **Feature code:** the code behind upstream-tls names no workspace crate.
+    - **test_scope.py:** 60 tests pass.
+    I also timed the build of om-server's test programs (one build folder, since deleted). Not checked: the byte identity
+    of the engine archives, the 'tried and left out' timings, the 19 s of the next row, and anything that needs GitHub.
+
+  Finding 7 (reviewer: medium, verifier: low)
+    The withdrawn cut's price (18 of 120 merges, 8.3 s, 4%) contradicts Results 3 and 7: with om-server's tests as they
+    are it saves 0 merges
+    Where:
+      ONE_MIND.md:700; evidence/ci/repeat-builds-2026-12-25.txt:87-90; adjustment-log/2026-12-25-repeat-builds.row
+    Why:
+      opts.py assumes om-server can drop its direct link to eight engine crates. Its own tests name items of all eight.
+      Result 7 (ONE_MIND.md:624) already says the om-regulator link would stay as a dev-dependency and that an
+      om-regulator edit 'would select the same four crates'. The scope counts dev-dependencies, and crate_map.py refuses
+      names reached through a re-export, 'tests included' (scripts/checks/crate_map.py:593). So om-server would not leave
+      those runs. The decision to withdraw is right, and stronger than written. But 'saves 4%' is not a fair reading, and
+      'drops the end-to-end test' describes something that would not happen.
+    Verifier:
+      Reproduced. I reran opts.py on the same merges.json and deps.json: all eight links dropped = 18 merges, 8.3 s;
+      om-regulator kept = 11 merges, 5.1 s. A grep of crates/om-server/tests finds om_core, om_discover, om_engine_ir,
+      om_engine_sys, om_intel, om_regulator, om_sched and om_transduce all named there. om_engine_ir is named only in
+      common/device.rs, which only the mlx test programs include, and dropping that link alone frees 0 merges. scope.py
+      workspace() counts dev-dependencies, and crate_map.py hidden_edges() refuses a name reached only through a
+      re-export, tests included. So with the tests as they are, all eight stay as dev-dependencies and no merge leaves.
+      Result 7's om-server to om-regulator row already says this for one of the eight, which alone accounts for 7 of the
+      18 merges. In the text's favour: it is worded as a condition ('With om-server behind om-drive'), and the evidence
+      says 'depending on om-drive alone', so 18 and 8.3 s are a correct upper bound. Only the label is wrong. I rate it
+      low, not medium, because no code depends on the number and the decision to withdraw only gets stronger. It is worth
+      one sentence in ONE_MIND.md, the evidence file and the log row.
+    Done:
+      The price is given as an upper bound, with the reason why the cut saves nothing as the tests stand. The variants
+      were run again by the author: 18, 11, 24 and 39 merges.
+
+  Finding 8 (reviewer: medium, verifier: medium)
+    Kill line (2) for om-code's suite mostly reads the speed of the runner; about 1 reading in 5 keeps a change that did
+    nothing
+    Where:
+      ONE_MIND.md:708, kill line (2)
+    Why:
+      The suite's time on GitHub varies 2.25 times between runners with no change (41.1 to 92.5 s, 21 runs). A raw median
+      of five against 56 s therefore cannot separate 66.8 from 46 s reliably. Kill line (1) does not have this problem.
+    Verifier:
+      Reproduced from r12/rows.json. The 21 om-code times run from 41.15 to 92.46 s, median 66.84. Over 200,000 medians of
+      five, a change with no gain comes out at 56 s or less in 21.2% of draws (18.1% without replacement). A change with
+      the full gain (x 38.0/54.9) comes out over 56 s in 14.5% (11.4% without replacement). For the om-harness-model line
+      at 53 s the two errors are 1.0% and 0.4%. In the 13 jobs that ran both programs, om-code's suite divided by
+      acting_cost is 1.62 to 1.89, median 1.75, so the spread is the runner's speed and a ratio line near 1.48 would
+      separate the two cases. This matters because the line is pre-registered and decides whether the two profile entries
+      stay. The likelier harm is removing a change that works, about 1 time in 7, since the local rounds show the gain is
+      real. Limit of the proposed fix: only 13 of the 21 jobs that ran om-code's suite also ran acting_cost, so the first
+      five runs would have to be the first five that ran both. It has to be restated before the first reading.
+    Done:
+      The line is now the ratio to acting_cost in the same job, 1.48 at the median of the first five later runs that have
+      both. Drawn again by the author: 21% and 15% wrong before, none now.
+
+  Finding 9 (reviewer: medium, verifier: low)
+    The next row names the wrong programs: relay_load and reference do not start the om-server program, and auth, binary
+    and lane do
+    Where:
+      ONE_MIND.md:716 (table 'Next cuts'); evidence/ci/repeat-builds-2026-12-25.txt:95-96
+    Why:
+      The row is a work order: 'the four test programs that start om-server (limits_attack, relay_load, reference,
+      relay)'. The description fits only two of the four and misses three others. The four are not the slowest in the test
+      step either: lane (3.7 s) and auth (3.7 s) take longer than relay (3.0 s).
+    Verifier:
+      The facts hold, but the title overstates them. `grep -c 'Server::start'` gives auth 6, binary 5, limits_attack 2,
+      mlx_server 1, relay 9, and none for relay_load or reference. Those two call om_server::reference::start or serve()
+      inside the test process (relay_load.rs line 19, reference.rs). lane.rs:127 does run the om-server program, but only
+      its `readout` subcommand, not a server. So 'the four test programs that start om-server' is a wrong description
+      under either reading: auth and binary also start one, and several others also serve in process. Median times also
+      match the finding: lane 3.74 s and auth 3.72 s against relay 2.96 s, though the row never says its four are the
+      slowest. I rate it low because the row lists its four programs by name and they are the four that were tried, so
+      whoever does the work merges the right ones. Only the phrase giving the reason is wrong.
+    Done:
+      The row and the evidence file name the four and say why these four.
+
+  Finding 10 (reviewer: low, verifier: low)
+    The price counts only test seconds, though the text says it was priced by what a pull request 'builds or reruns'
+    Where:
+      ONE_MIND.md:700; evidence/ci/repeat-builds-2026-12-25.txt:87-89
+    Why:
+      For each merge om-server leaves, the job would also skip building om-server and its test programs. Under the
+      condition in force when the row was priced, it would also skip the upstream-tls step. The evidence also says
+      'depending on om-drive alone', but opts.py keeps om-torus, om-fixed, om-private and om-ir, and only om-fixed is
+      explained. None of this turns the decision (still about 5 to 7% at the assumed 18 merges), but the sentence claims
+      more than was priced. Clippy is rightly left out, because it always runs over the whole workspace.
+    Verifier:
+      Partly holds. Against it: Result 7's rule says builds OR reruns, and both texts label the figure 'of tests a merge',
+      so the unit is not hidden. For it: the build is left out without a word and is not small. On two processors, with -p
+      om-core -p om-drive -p om-engine-sys built, that command takes 0.2 s. Adding -p om-server after cleaning only that
+      crate took 30.6 s and 30.5 s (54 to 55 s of processor time, on a loaded machine). That is about 4 s a merge at 18 of
+      140, half as much again as the 8.3 s. The second part is plainly wrong in the evidence file: 'depending on om-drive
+      alone' is not what opts.py computes. It drops eight links and keeps om-torus, om-fixed, om-private and om-ir, and
+      nothing says why om-torus stays. Dropping om-torus as well gives 24 merges and 11.0 s; keeping only om-drive gives
+      39 and 17.9 s. The decision does not change. Naming the links removed and writing 'builds not counted' is enough.
+    Done:
+      The eight links are named, the builds are given beside the price, and so are the variants.
+
+  Finding 11 (reviewer: low, verifier: low)
+    'What those 18 would no longer run is the server's end-to-end test' does not hold for 8 of the 18
+    Where:
+      ONE_MIND.md:700; evidence/ci/repeat-builds-2026-12-25.txt:89-90; adjustment-log/2026-12-25-repeat-builds.row
+    Why:
+      8 of the 18 merges also select om-harness-model through its own links. Its suite serves om-server over the CPU
+      reference executor, end to end, in two tests. The loss of cover is therefore overstated, and the nightly run, which
+      Result 5 relies on for the same kind of narrowing, is not mentioned.
+    Verifier:
+      Reproduced on the text's own basis (today's graph): after the eight links are dropped, 8 of the 18 merges still
+      select om-harness-model. Its seal_e2e.rs and system_gate.rs serve om_server's reference engine over HTTP, and both
+      tests show 'ok' in the log of run 51689239689. Read strictly the sentence is true of om-server's own tests, but
+      calling it 'the test that sees an integration break' overstates the loss. The finding undercounts too, and its
+      proposed '10 of them' is wrong. Merges 379df70e3 and 6e0013252 touch om-sched, which starts the `system` job under
+      scope.py's JOBS rule. That job runs scripts/ci/system_gate.sh, which includes om-server's relay_load and both
+      harness tests. So 10 of the 18 keep an end-to-end test over the server and 8 do not. Prose about a cut that was
+      withdrawn, so low.
+    Done:
+      Corrected with the verifier's count: 10 keep another end-to-end test over the server, 8 do not.
+
+  Finding 12 (reviewer: low, verifier: low)
+    Result 7 still says the om-drive row stands 'below' and will get a number before work starts
+    Where:
+      ONE_MIND.md:626
+    Why:
+      The change removes that row and withdraws the cut, so this paragraph now points at a row that does not exist and
+      promises something already settled.
+    Verifier:
+      Confirmed at HEAD. ONE_MIND.md:626 still reads 'The row `om-server` through `om-drive` below was written before this
+      reading and still counts the direct dependencies of `om-server` (12 today); it gets such a number before work on it
+      starts.' This commit replaced that row in the table, and lines 700 and 718 say it is withdrawn. The commit did
+      update the matching sentence in the paragraph under the table but missed this one. It is a stale pointer in a living
+      document, fixed with one sentence.
+    Done:
+      Sentence corrected.
+
+  Finding 13 (reviewer: low, verifier: low)
+    The reason given for 140 merges against 141 is wrong: opts.py's list predates pull request 233
+    Where:
+      evidence/ci/repeat-builds-2026-12-25.txt:87; ONE_MIND.md:700 (140) and 704 (141)
+    Why:
+      The evidence says 'the same merges, 140 with a crate that still exists'. The missing merge is not one whose crate is
+      gone. It is the merge of pull request 233, made after merges.json and deps.json were written. 'Today's graph' is
+      therefore also one merge old, without om-private under om-ares and om-mind. ONE_MIND gives both totals and does not
+      explain the difference.
+    Verifier:
+      Reproduced by comparing the sets. replay.json has 141 merges and opts.py's rows have 140; the only difference is
+      c6d6cbe1, 'Merge pull request #233', whose crates (om-ares, om-harness-model, om-mind, om-seal) all exist.
+      merges.json starts at e9a4009f, the merge just before it. No merge that touches a crate was dropped because the
+      crate is gone, so the evidence file's phrase '140 with a crate that still exists' gives a wrong cause. deps.json
+      also differs from the manifests at 365bcd40 in exactly two crates, om-ares and om-mind, each missing om-private. One
+      merge in 141 moves no conclusion.
+    Done:
+      Corrected in both files.
+
+  Finding 14 (reviewer: low, verifier: low)
+    'Every command agrees on one build' of cc is not true for the gate job's build of om-loop
+    Where:
+      ONE_MIND.md:704; crates/om-engine-sys/Cargo.toml:35
+    Why:
+      Both texts say every command now builds the same cc. A command without om-engine-sys still gets cc without
+      `parallel`, so it builds cc and SQLite a second time. The change caused that in the TypeScript step, and the
+      evidence file says so at line 53. The statement holds for the engine, not for every command.
+    Verifier:
+      Reproduced with the evidence file's units.py on the unit graph. `cargo build --package om-harness-model --bin
+      om-loop` after the two earlier commands rebuilds 6 units at 365bcd40 and 10 at f0876658. The new ones are cc and
+      libsqlite3-sys with its build script. `cargo tree -p om-harness-model -e normal,build` shows cc without `parallel`,
+      and `-p om-server` shows it with `parallel`. So the comment in crates/om-engine-sys/Cargo.toml, 'so that every
+      command builds the same `cc`', is false for that gate step. ONE_MIND.md:704 is true only if 'one build' means the
+      engine's. Section 2 of the evidence file states the exception openly, and the cost is two crates.io packages that
+      the job's cache keeps. A wording fix, 'every command that builds the engine', covers both places.
+    Done:
+      Corrected in both places; the exceptions are named in the evidence file.

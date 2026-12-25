@@ -126,6 +126,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         (v.calls, v.served, v.closed),
         (seal.body.calls.len(), served, served)
     );
+    assert_eq!(v.unclaimed, 0, "this run was the server's only client");
     let lines = steps(&seal.body, &servers, 1);
     assert!(lines[0].contains("steps="), "{lines:?}");
 
@@ -240,9 +241,20 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         Requirement::Unsigned,
     ));
     assert!(e.contains("ends inside a field"), "{e}");
-    // An edited admission log on the server side.
+    // An admission log cut before anything sealed it: its chain still holds,
+    // so only the input log can say a frame is gone. At a frame's edge, then
+    // inside a frame.
     let edge = run_dir.join(om_server::edge_log::FILE_EDGE_LOG);
     let mut log = std::fs::read(&edge).unwrap();
+    let frame = om_server::edge_log::EDGE_FRAME_LEN;
+    std::fs::write(&edge, &log[..log.len() - frame]).unwrap();
+    om_server::edge_log::read_edge_log(&run_dir).expect("the shorter chain verifies");
+    let e = refused(ServerRun::open(&run_dir).map(|_| ()));
+    assert!(e.contains("a frame was lost or cut"), "{e}");
+    std::fs::write(&edge, &log[..log.len() - 5]).unwrap();
+    let e = refused(ServerRun::open(&run_dir).map(|_| ()));
+    assert!(e.contains("ends inside a frame"), "{e}");
+    // An edited admission log on the server side.
     let at = om_server::edge_log::EDGE_HEADER_LEN + 20;
     log[at] ^= 1;
     std::fs::write(&edge, &log).unwrap();

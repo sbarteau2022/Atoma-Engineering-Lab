@@ -666,7 +666,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     let Submission {
         request,
         events,
-        body,
+        asked,
         ticket,
         id,
     } = sub;
@@ -718,7 +718,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
     // (dropping its stream cancels it): a reply the record cannot place is
     // not served.
     let appended = match b.edge.lock() {
-        Ok(mut w) => w.append(id, stream.ticket(), body, &prompt),
+        Ok(mut w) => w.append(id, stream.ticket(), asked, &prompt),
         Err(_) => Err(OmError::Refused(
             "server.edge_log: the edge log's lock was poisoned by a panic".to_string(),
         )),
@@ -728,8 +728,11 @@ async fn submit_one(b: &Bridge, sub: Submission) {
         tell(&events, Event::EngineFault(e.to_string()), &b.faults).await;
         return;
     }
-    // Set once, here; the edge reads it only after the first event.
+    // Set once, here; the edge reads it only after the first event, which is
+    // the next line. The channel is new and holds at least one, so it is not
+    // full; a client that has left is the follower's to settle.
     let _ = ticket.set(stream.ticket());
+    let _ = events.try_send(Event::Admitted);
     tokio::spawn(follow(
         b.handle.clone(),
         stream,

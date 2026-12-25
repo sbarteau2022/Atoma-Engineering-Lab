@@ -18,6 +18,7 @@
 pub mod h2raw;
 pub mod process;
 pub mod serve;
+pub mod tls;
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
@@ -81,6 +82,30 @@ impl Drop for Dir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// The file of a gate's principals: a role, a name and a token each.
+pub fn principals_text(all: &[(&str, &str, &str)]) -> String {
+    let mut text = format!("{}\n", om_gate::FILE_HEADER);
+    for (role, name, token) in all {
+        let digest = om_gate::CredentialDigest::of(token.as_bytes()).digest();
+        text += &format!("{role} {name} {digest}\n");
+    }
+    text
+}
+
+/// One operator, called `ci`, who holds `token`.
+pub fn one_principal(token: &str) -> om_gate::Principals {
+    let text = principals_text(&[("operator", "ci", token)]);
+    om_gate::Principals::parse(text.as_bytes()).unwrap()
+}
+
+/// That file at `path`, this account's own.
+pub fn principals_file(path: &Path, all: &[(&str, &str, &str)]) -> PathBuf {
+    use std::io::Write;
+    let mut out = om_private::new_own(path).unwrap();
+    out.write_all(principals_text(all).as_bytes()).unwrap();
+    path.to_path_buf()
 }
 
 /// `config.json` of a small dense model: three full-attention layers, hidden
@@ -441,7 +466,9 @@ pub const BOTH: [Version; 2] = [Version::HTTP_11, Version::HTTP_2];
 pub fn parse_sse(body: &[u8]) -> Vec<(String, serde_json::Value)> {
     let text = std::str::from_utf8(body).unwrap();
     text.split("\n\n")
-        .filter(|chunk| !chunk.is_empty())
+        // A line that starts with a colon is a comment: a stream that has
+        // nothing to send says one now and then.
+        .filter(|chunk| !chunk.is_empty() && !chunk.starts_with(':'))
         .map(|chunk| {
             let mut name = None;
             let mut data = None;
