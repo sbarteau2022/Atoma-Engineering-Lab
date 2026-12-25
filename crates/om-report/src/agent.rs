@@ -644,7 +644,7 @@ impl Agent {
                     ),
                     ("redesigns", r.count(DecisionKind::Redesign, None).into()),
                     ("findings", Json::Absent(TASK_LEVEL.into())),
-                    ("rollbacks", not_built("rollback is")),
+                    ("rollbacks", Json::Absent(TASK_LEVEL.into())),
                 ]),
             ),
             ("engineering_decisions", Json::Absent(TASK_LEVEL.into())),
