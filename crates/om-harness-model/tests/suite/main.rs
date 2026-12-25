@@ -14,6 +14,7 @@
 mod common;
 mod context;
 
+mod acp_edge;
 mod app_edge;
 mod app_page;
 mod call_check;

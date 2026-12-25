@@ -1,0 +1,1 @@
+Run ./check.sh with sh and tell me what fails and why. Do not change any file yet.

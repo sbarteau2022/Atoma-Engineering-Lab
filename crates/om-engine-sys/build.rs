@@ -390,6 +390,14 @@ fn main() {
             "-ftrivial-auto-var-init=zero",
             "-fstrict-flex-arrays=3",
         ] {
+            // Apple's clang takes -fstack-clash-protection when probed but ignores it for arm64 and
+            // says so as a warning, which -Werror turns into a failed build (seen on the owner's M1,
+            // 2026-12-25): the probe cannot tell, so it is left out on Apple's targets.
+            if flag == "-fstack-clash-protection"
+                && std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple")
+            {
+                continue;
+            }
             build.flag_if_supported(flag);
         }
         // glibc's checked C functions, which need optimization. Apple's headers have their own on. GCC
