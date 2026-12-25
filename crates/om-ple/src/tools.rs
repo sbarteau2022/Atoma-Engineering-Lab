@@ -27,6 +27,7 @@
 //! prints can put a picture in a request that the shelf does not hold.
 
 use crate::delegate::{absolute, delegate, Packet};
+use crate::deliverables::Watch;
 use crate::mcp::{McpClient, Part};
 use crate::plan::Desk;
 use crate::session::{Fault, Limits, Session};
@@ -115,6 +116,7 @@ enum Kind {
     McpFind,
     McpCall,
     Delegate,
+    Calc,
 }
 
 fn param(name: &str, ty: ParamType, required: bool, description: &str) -> ParamDecl {
@@ -179,6 +181,39 @@ fn offer(kind: Kind, limits: &Limits, subagents: u32) -> ToolOffer {
                 param("new", text(LONG), true, "The text to put in its place."),
                 param("old", text(LONG), true, "The exact text to replace, without line numbers."),
                 param("path", text(4096), true, PATH),
+            ],
+        ),
+        Kind::Calc => (
+            "calc",
+            "The calculator: every number you hand in is worked here, never in your head. It keeps a workbook file whose lines never change. \
+Each of `lines` is a given (a value read from a document, with its source), a line (a formula over earlier names; its only bare numbers are 0, 1, 2 and whole powers, so any other number is a given with a source) or a recheck (the same quantity by another formula; it must agree, or give `within`, a fraction, with `because`). \
+Arithmetic is exact and units are carried and must agree; `unit` converts the result. sqrt, exp, ln, log10, sin, cos, abs, min, max, floor, ceil and pi are known; ** is a power. \
+A line is computed until a recheck agrees, then recomputed. Run open before you hand in: it lists what has no second route yet. A correction is a new line under a new name.",
+            vec![
+                param("action", ParamType::StrEnum { values: vec![b"run".to_vec(), b"show".to_vec(), b"open".to_vec()] }, true, "run adds lines; show prints lines with value, unit, state and formula or source; open lists what may not be used yet."),
+                param("book", text(4096), true, "The workbook file, for example notes/workbook.jsonl; made on the first run. Keep one per task and hand it in if a workbook is asked for."),
+                param(
+                    "lines",
+                    ParamType::Array {
+                        items: Box::new(ParamType::UncheckedObject),
+                        items_description: b"One given, line or recheck. Units: m mm cm km ft in yd mi sf sy cf cy gal L s min hr day gpm cfm cfs fps kg lbm N kN lb lbf kip Pa kPa MPa GPa psf psi ksi pcf W kW MW VA kVA MVA J kWh A kA V kV ohm rad deg pct, joined with * / ^ (lb/ft, m^4); another name is a unit of its own kind.".to_vec(),
+                        min_items: 0,
+                        max_items: 200,
+                    },
+                    false,
+                    "For run, in order; the first refused stops the run, those before it stay. Forms: {\"given\":\"q\",\"value\":\"250\",\"unit\":\"psf\",\"source\":\"loads.csv line 2\"}, {\"line\":\"P\",\"formula\":\"(q + f) * s**2\",\"unit\":\"lb\",\"why\":\"load on one post\"}, {\"recheck\":\"P\",\"formula\":\"q*s*s + f*s*s\"}.",
+                ),
+                param(
+                    "names",
+                    ParamType::Array {
+                        items: Box::new(text(128)),
+                        items_description: b"A line's name.".to_vec(),
+                        min_items: 0,
+                        max_items: 200,
+                    },
+                    false,
+                    "For show: the lines to show; all when left out.",
+                ),
             ],
         ),
         Kind::View => (
@@ -257,6 +292,8 @@ pub struct Seat {
     pub packet: Option<Packet>,
     /// Held by a lead that may give work out.
     pub desk: Option<Arc<Desk>>,
+    /// The lead's watch over the deliverables (packet DELIV-1).
+    pub watch: Option<Watch>,
 }
 
 pub struct PleTools {
@@ -272,6 +309,7 @@ pub struct PleTools {
     packet: Option<Packet>,
     /// Held by a lead that may give work out.
     desk: Option<Arc<Desk>>,
+    watch: Option<Watch>,
 }
 
 impl PleTools {
@@ -287,9 +325,10 @@ impl PleTools {
             ends,
             packet,
             desk,
+            watch,
         } = seat;
         let subagents = desk.as_ref().map_or(0, |d| d.settings.subagents);
-        let mut kinds = vec![Kind::Bash, Kind::Read, Kind::Write, Kind::Edit];
+        let mut kinds = vec![Kind::Bash, Kind::Read, Kind::Write, Kind::Edit, Kind::Calc];
         if images {
             kinds.push(Kind::View);
         }
@@ -317,6 +356,7 @@ impl PleTools {
             ends,
             packet,
             desk,
+            watch,
         })
     }
 
@@ -438,6 +478,64 @@ impl PleTools {
             .write_file(path, content.as_bytes())
             .map_err(words)?;
         Ok(format!("wrote {} bytes to {path}", content.len()))
+    }
+
+    /// One call of the calculator (packet CALC-1) over a workbook file in
+    /// the task's container. The numbers are worked here, in om-calc.
+    fn calc(&self, action: &str, book: &str, args: &Node, bytes: &[u8]) -> Result<String, String> {
+        let action = match action {
+            "run" => om_calc::Action::Run,
+            "show" => om_calc::Action::Show,
+            _ => om_calc::Action::Open,
+        };
+        let list = |key: &str| {
+            args.get(key)
+                .and_then(|m| m.value.as_array())
+                .unwrap_or(&[])
+        };
+        let entries = list("lines")
+            .iter()
+            .map(|n| om_calc::Entry::from_json(n, bytes))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("refused: {e}"))?;
+        let names: Vec<String> = list("names")
+            .iter()
+            .filter_map(|n| n.as_str().map(str::to_string))
+            .collect();
+        if action == om_calc::Action::Run && entries.is_empty() {
+            return Err("run needs lines".to_string());
+        }
+        let text = match self.session.read_file(book) {
+            Ok(file) if file.truncated => {
+                return Err(format!(
+                    "the workbook {book} is over the read bound; start a new one"
+                ))
+            }
+            Ok(file) => String::from_utf8(file.bytes)
+                .map_err(|_| format!("the workbook {book} is not UTF-8 text"))?,
+            Err(Fault::Refused(why)) => {
+                let probe = format!(
+                    "[ -e '{}' ] && echo yes || echo no",
+                    book.replace('\'', "'\\''")
+                );
+                match self.session.exec(&probe, 30).map_err(words)?.output.trim() {
+                    "no" if action == om_calc::Action::Run => String::new(),
+                    "no" => return Err(format!("there is no workbook {book} yet")),
+                    _ => return Err(format!("the workbook {book} cannot be read: {why}")),
+                }
+            }
+            Err(e) => return Err(words(e)),
+        };
+        let (after, report) =
+            om_calc::call(&text, action, &entries, &names).map_err(|e| format!("refused: {e}"))?;
+        if after != text {
+            self.write(book, &after)?;
+        }
+        if report.contains("refused: ") {
+            Err(report)
+        } else {
+            Ok(report)
+        }
     }
 
     fn edit(&self, path: &str, old: &str, new: &str) -> Result<String, String> {
@@ -577,6 +675,7 @@ impl PleTools {
             Kind::Edit => self.edit(text("path")?, text("old")?, text("new")?),
             Kind::View => self.view(text("path")?),
             Kind::McpFind => self.mcp_find(text("query")?),
+            Kind::Calc => self.calc(text("action")?, text("book")?, args, bytes),
             Kind::Delegate => match &self.desk {
                 Some(desk) => delegate(desk, args, self.ends),
                 None => Err("this run may not give work out".to_string()),
@@ -651,10 +750,13 @@ impl ToolTransport for PleTools {
             .ok_or_else(|| refuse("the tool is not one of these".to_string()))?;
         let args = om_json::parse(arguments)
             .map_err(|e| refuse(format!("the arguments are not strict JSON: {e}")))?;
-        let (failed, text) = match self.dispatch(kind, &args, arguments) {
+        let (failed, mut text) = match self.dispatch(kind, &args, arguments) {
             Ok(text) => (false, text),
             Err(text) => (true, text),
         };
+        if let Some(notice) = self.watch.as_mut().and_then(|w| w.notice(&self.session)) {
+            text.push_str(&notice);
+        }
         if text.len() as u64 > limits.max_output_bytes {
             return Ok(TransportReply::OutputLimit);
         }

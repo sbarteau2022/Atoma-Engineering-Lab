@@ -135,7 +135,7 @@ def main():
     crates = closure("om-ple")
     for name, manifest in crates.items():
         crate = LAB / "crates" / name
-        ignore = shutil.ignore_patterns("target", "tests", "examples", "benches", "entry")
+        ignore = shutil.ignore_patterns("target", "tests", "examples", "benches", "entry", "__pycache__")
         shutil.copytree(crate, out / "crates" / name, ignore=ignore)
         (out / "crates" / name / "Cargo.toml").write_text(manifest, encoding="utf-8")
     shutil.copytree(LAB / "third_party", out / "third_party")

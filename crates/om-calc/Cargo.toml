@@ -1,0 +1,16 @@
+[package]
+name = "om-calc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The engineering calculator of the harness (CALC-1): a workbook of givens with sources and computed lines, worked in exact rationals with units carried, functions in fixed point, rechecks by a second route. No float anywhere."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-json = { path = "../om-json" }
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"

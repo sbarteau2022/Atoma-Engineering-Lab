@@ -27,3 +27,22 @@ CARGO_NET_RETRY=8 CARGO_TARGET_DIR="$work/target" \
   cargo build --release --locked -p om-ple
 mkdir -p "$out"
 install -m 0755 "$work/target/release/om-ple" "$out/om-ple"
+
+# Document readers (crates/om-ple/readers/om_read): their own Python 3.12 and
+# hash-pinned libraries, so a run does not depend on what a task image has.
+# Run as /opt/harness/venv/bin/python -m om_read FILE (PYTHONPATH below).
+uv_version=0.11.32
+curl --proto '=https' --tlsv1.2 --retry 5 -sSfL "https://astral.sh/uv/$uv_version/install.sh" -o "$work/uv-install.sh"
+UV_INSTALL_DIR="$work/uv" UV_NO_MODIFY_PATH=1 sh "$work/uv-install.sh"
+prefix="${OM_PLE_PREFIX:-/opt/harness}"
+export UV_PYTHON_INSTALL_DIR="$prefix/python" UV_CACHE_DIR="$work/uv-cache"
+"$work/uv/uv" venv --managed-python --python 3.12.13 "$prefix/venv"
+"$work/uv/uv" pip install --python "$prefix/venv/bin/python" --require-hashes --no-deps \
+  -r "$src/crates/om-ple/readers/requirements.txt"
+rm -rf "$prefix/readers"
+mkdir -p "$prefix/readers"
+cp -r "$src/crates/om-ple/readers/om_read" "$prefix/readers/om_read"
+find "$prefix/readers" -name __pycache__ -prune -exec rm -rf {} +
+# The readers must import before the entry counts as installed.
+PYTHONPATH="$prefix/readers" "$prefix/venv/bin/python" -I -c \
+  "import sys; sys.path.insert(0, '$prefix/readers'); import om_read, pymupdf, docx, ezdxf, matplotlib"
