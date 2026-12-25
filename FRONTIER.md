@@ -8198,3 +8198,21 @@ All six read as abstracts only.
 | LIT-C-HAR-140 | Bias in the Loop: Auditing LLM-as-a-Judge for Software Engineering, arXiv:2604.16790 | Judges of code change their verdict with the prompt while the code stays the same. |
 
 **What §8.4.54 takes.** Separate readings (135, 136), need by undoing and not by size (136), the next task as the lasting test because static metrics miss it (137), which-of-two in both orders for the one judged reading, and that reading kept out of every verdict until checked against a person (139, 140).
+
+### C-HAR.5 When to reset a context, and what it costs (2026-12-25)
+
+Two searches of the arXiv index on 2026-12-25 (from 2026-01-01, 12 results each). Read as marked; "passages" means the passages the index returned for a question, not the whole paper.
+
+| Id | Source | What it reports | Read |
+|---|---|---|---|
+| LIT-C-HAR-141 | Mark Now, Sweep Later (LazySweep), arXiv:2612.28038 | Removing old results is rent or buy: a dead token pays a cached read at each call, a sweep pays to recompute what it keeps. Sweeping once the rent reaches the price stays within 6.8% of the optimum over 7,215 sessions; a fixed schedule tuned to each price ratio is up to 13.5% off. In live runs it solved as many issues as eager and overflow-only sweeping to within 2 points; eager paid 1.6 to 2.3 times as much for input. | passages |
+| LIT-C-HAR-142 | Bud ContextCompact 2.0, arXiv:2610.25516 | On long sessions of a 27B model compaction raised the resolve rate from 41% to 53%. In a threshold study of 50 sessions a point the lead was at the lowest trigger, 24K of a 56K window; no single difference was significant. The gain vanished under a 45-minute limit. | passages |
+| LIT-C-HAR-143 | Beyond Token Savings, arXiv:2609.32961 | Nearly 35,000 runs: policies with a third of the tokens can take 20 to 80% longer, and the same policy differs widely between models. | abstract |
+| LIT-C-HAR-144 | The Physical Cost of Context, arXiv:2610.34763 | Keeping only the last five observations cut prompt volume by 33.3% and raised uncached prefill by 608.5%, and missed the quality gate. | abstract |
+| LIT-C-HAR-145 | Does an Agent's History Tell You When Compaction Will Hurt?, arXiv:2610.08722 | Recent behaviour predicts harm after a compaction only weakly: AUROC 0.66 at best over 590 boundaries. | abstract |
+| LIT-C-HAR-146 | AutoCompact, arXiv:2610.02163 | A model trained to choose when to compact gained 9.2 and 5.0 points of pass rate. | abstract |
+| LIT-C-HAR-147 | CTXAgent, arXiv:2610.34425 | Most of the strongest models manage their own context without a significant drop in score; some compact so often that other costs rise. | abstract |
+
+**What §8.4.57 takes.** The cost counts the cache (141, 144). The rule of 141 is scored beside ours on the same runs. The turn at which to reset is not guessed from recent behaviour (145). Success is measured live and not inferred from tokens (142, 143).
+
+**Not found.** A reset trigger learned from a system's own accepted runs, with the choice receipted and replayed. Two searches found none; that is not evidence that none exists.

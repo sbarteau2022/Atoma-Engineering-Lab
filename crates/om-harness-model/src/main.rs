@@ -150,17 +150,9 @@
 //!   `x-om-ticket` when the driver admitted the request (recorded as absent
 //!   otherwise). `om-seal` joins these to the server's run record. With
 //!   `--hooks` it replaces the request id `--hooks` alone records.
-//! - `--governed` (packet GOV, plan version 22): at each loop decision point
-//!   the plan has (reset or continue; the recall count) the Shadow regulator
-//!   of `om_harness_model::regulate` decides and writes its receipt to
-//!   `DIR/regulator.log`. The plan's default always runs; the verdict is a
-//!   `Governed` entry no request shows, and `run.txt` counts them.
-//! - `--governor-acts FILE` (packet GOV-ACT, plan version 23): the regulator
-//!   chooses at what size of the request the run resets, at most
-//!   `--reset-trigger-permille`, from the accepted past runs in `FILE`
-//!   (written by `om-loop past-runs`), and the loop resets there. Its receipt
-//!   is `DIR/regulator.log`, the runs it chose from `DIR/past-runs.txt`. In
-//!   place of `--governed`; needs a reset trigger. No request shows it.
+//! - `--governed` (packet GOV) or `--governor-acts FILE` (packet GOV-ACT,
+//!   needs a reset trigger): [`om_harness_model::regulate`]. The first only
+//!   records its verdicts; the second picks the run's reset trigger and acts.
 //! - `--enrol-mind MIND` (packet CIRC-1): once the run is written and replays,
 //!   [`om_harness_model::enrol::enrol_at_close`]: when it ended in an accepted
 //!   finish its own verifier passed, its text atoms go to `DIR/enrol/` and are
