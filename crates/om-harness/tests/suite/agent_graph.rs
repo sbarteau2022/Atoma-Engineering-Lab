@@ -214,6 +214,7 @@ pub(super) fn run_ws(
         turns: None,
         bus: None,
         regulator: None,
+        journal: None,
     };
     run_loop_ports(
         plan,
@@ -341,6 +342,7 @@ fn h_gr_1_a_plan_without_the_new_policy_keeps_its_bytes() {
             turns: None,
             bus: None,
             regulator: None,
+            journal: None,
         },
     )
     .unwrap();
@@ -1112,6 +1114,7 @@ fn h_gr_7_path_refusals_are_receipted() {
             turns: None,
             bus: None,
             regulator: None,
+            journal: None,
         },
     ) {
         Ok(_) => panic!("a workspace plan ran without its port"),

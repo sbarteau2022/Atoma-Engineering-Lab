@@ -247,12 +247,13 @@
 //!   option. The loop does not guess what a program takes for an option: the
 //!   plan's author ends the fixed arguments with `--` where the program
 //!   honours it, or names what to refuse in the deny list.
-//! - The log is built in memory and handed back when the run ends. An
-//!   `Intent` entry is minted before its call is made, which fixes the order
-//!   in the chain; it is not on disk before the call, so a process that dies
-//!   mid-run leaves no log. Writing each entry out as it is minted is the
-//!   caller's to add and is not built. A run that ends in an error (not a
-//!   dead process) does hand back what it had: see [`LoopAbort`].
+//! - The log is built in memory and handed back when the run ends. With a
+//!   [`JournalPort`] in the ports (packet LOOP-WAL) each entry is handed to
+//!   it as it is minted, before the loop acts on it and before a bus sees
+//!   it, so an `Intent` is durable before the call it authorizes; a journal
+//!   that refuses stops the run as an error before that call. Without one,
+//!   a process that dies mid-run leaves no log. A run that ends in an error
+//!   (not a dead process) hands back what it had: see [`LoopAbort`].
 //! - The words of a failure (a model port's detail, an executor's error) are
 //!   in [`LoopRun::faults`], beside the chain and not in it.
 //! - After an archive step the next request is smaller but its size in
@@ -272,9 +273,9 @@ use super::code::{self, CodePort, CodeRefusal};
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
-    trigger_options, BusPort, Dispatched, LibraryError, LibraryPort, LoopOption, LoopPorts,
-    MemoryPort, ModelPort, RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort,
-    VerifyAnswer,
+    trigger_options, BusPort, Dispatched, JournalPort, LibraryError, LibraryPort, LoopOption,
+    LoopPorts, MemoryPort, ModelPort, RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort,
+    VerifierPort, VerifyAnswer,
 };
 use super::shown;
 use super::sitrep::{self, Shown, SitrepFacts};
@@ -458,6 +459,8 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     control: &'a mut dyn RunControl,
     store: &'a mut S,
     log: LoopLog,
+    /// Where each entry is made durable as it is minted (packet LOOP-WAL).
+    journal: Option<&'a mut dyn JournalPort>,
     messages: Vec<Message>,
     window: u32,
     /// Turns that have a receipt. The turn in progress is `completed + 1`.
@@ -756,6 +759,7 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
         library: None,
         bus: None,
         regulator: None,
+        journal: None,
     };
     open(plan, model, tools, control, store, ports)?.run()
 }
@@ -793,6 +797,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         library,
         bus,
         regulator,
+        mut journal,
     } = ports;
     let parts = plan.parts();
     // Packet GOV: a governed plan shows its loop points to a regulator; a
@@ -997,6 +1002,14 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         model: identity,
         window,
     });
+    journal_last(&mut journal, &log).map_err(|error| {
+        Box::new(LoopAbort {
+            error,
+            log: log.clone(),
+            turns: 0,
+            faults: Vec::new(),
+        })
+    })?;
     let run_id = log.entries()[opened].digest();
     let coord = bus.map(|(bus, policy)| Coord {
         bus,
@@ -1044,6 +1057,14 @@ fn open<'a, S: DeliverableStore + ?Sized>(
                 text_len: parts.task.len() as u64,
                 from: TurnFrom::Plan,
             }));
+            if let Err(error) = journal_last(&mut journal, &log) {
+                return Err(Box::new(LoopAbort {
+                    error,
+                    log,
+                    turns: 0,
+                    faults: Vec::new(),
+                }));
+            }
             1
         }
     };
@@ -1054,6 +1075,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         control,
         store,
         log,
+        journal,
         pinned_len: head.len(),
         core: Vec::new(),
         messages: head,
@@ -1109,6 +1131,14 @@ fn open<'a, S: DeliverableStore + ?Sized>(
     })
 }
 
+/// Hands the log's last entry to the journal, if there is one.
+fn journal_last(journal: &mut Option<&mut dyn JournalPort>, log: &LoopLog) -> Result<(), OmError> {
+    match (journal.as_mut(), log.entries().last()) {
+        (Some(j), Some(last)) => j.append(last),
+        _ => Ok(()),
+    }
+}
+
 impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     fn run(mut self) -> Result<LoopRun, Box<LoopAbort>> {
         match self.drive() {
@@ -1146,7 +1176,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             tool_calls: self.tool_calls,
             tokens: self.tokens,
             summary,
-        });
+        })?;
         self.send_done();
         Ok(outcome)
     }
@@ -1155,10 +1185,15 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// not yet handed to the bus's tap (packet COORD-3): the first mint
     /// after the run opened hands the `Open` entry (and the `UserTurn`
     /// minted with it) too.
-    fn mint(&mut self, kind: EntryKind) -> usize {
+    ///
+    /// Packet LOOP-WAL: with a journal the entry is handed to it first, and
+    /// a journal that refuses stops the run here, before anything acts on
+    /// the entry; the bus is handed only what the journal holds.
+    fn mint(&mut self, kind: EntryKind) -> Result<usize, OmError> {
         let index = self.log.mint(kind);
+        journal_last(&mut self.journal, &self.log)?;
         self.tap();
-        index
+        Ok(index)
     }
 
     /// Hands the entries not yet handed to the tap, in order. The first
@@ -1230,17 +1265,18 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     }
 
     /// One reading of the run control, recorded before it is acted on.
-    fn read(&mut self, point: InputPoint) {
+    fn read(&mut self, point: InputPoint) -> Result<(), OmError> {
         let reading = self.control.read();
         self.mint(EntryKind::Input {
             turn: self.turn_number(),
             point,
             elapsed_millis: reading.elapsed_millis,
             cancelled: reading.cancelled,
-        });
+        })?;
         self.elapsed = self.elapsed.max(reading.elapsed_millis);
         self.cancelled |= reading.cancelled;
         self.out_of_time = self.elapsed >= self.plan.parts().budget.wall_millis;
+        Ok(())
     }
 
     /// The plan's live policy (packet HAR-LIVE, plan version 11), if any.
@@ -1256,10 +1292,10 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
 
     /// The reading after model attempt `attempt` returned, and the server's
     /// request id for it when the port has one. Hooks only.
-    fn after_model(&mut self, attempt: u32) {
+    fn after_model(&mut self, attempt: u32) -> Result<(), OmError> {
         let sealed = self.plan.parts().policy.sealed;
         if self.hooks() {
-            self.read(InputPoint::AfterModel(attempt));
+            self.read(InputPoint::AfterModel(attempt))?;
         }
         if sealed {
             // Packet SEAL: every attempt, answered or not, says what served
@@ -1269,25 +1305,26 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 attempt,
                 request_id: self.model.served_id(),
                 at: self.model.served_at(),
-            });
-            return;
+            })?;
+            return Ok(());
         }
         if !self.hooks() {
-            return;
+            return Ok(());
         }
         if let Some(request_id) = self.model.served_id() {
             self.mint(EntryKind::Served {
                 turn: self.turn_number(),
                 attempt,
                 request_id,
-            });
+            })?;
         }
+        Ok(())
     }
 
     /// The reading after call `index` returned from a port. Hooks only.
     fn after_tool(&mut self, index: u32) -> Result<(), OmError> {
         if self.hooks() {
-            self.read(InputPoint::AfterTool(index));
+            self.read(InputPoint::AfterTool(index))?;
             self.poll_bus()?;
         }
         Ok(())
@@ -1329,7 +1366,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if let Some(outcome) = self.pause()? {
             return Ok(After::Stop(outcome));
         }
-        self.read(InputPoint::TurnStart);
+        self.read(InputPoint::TurnStart)?;
         self.poll_bus()?;
         if self.cancelled {
             return Ok(After::Stop(LoopOutcome::Cancelled));
@@ -1546,7 +1583,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             span_len: bytes.len() as u64,
             messages: span.len() as u32,
             pinned: self.pinned,
-        });
+        })?;
         Ok(true)
     }
 
@@ -1587,7 +1624,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             default,
             proposed: verdict.proposed,
             receipt: verdict.receipt,
-        });
+        })?;
         Ok(Some(verdict.proposed))
     }
 
@@ -1710,7 +1747,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             dropped_last: dropped.len() as u32,
             dropped: dropped_digest,
             memory,
-        }));
+        }))?;
         self.messages.truncate(1);
         self.rider_open = false;
         if let Some(h) = &handing {
@@ -1724,7 +1761,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 handed: h.pinned.iter().map(|(k, _)| *k).collect(),
                 cut: h.cut.clone(),
                 pins: h.pins.clone(),
-            }));
+            }))?;
             for (i, (_, pinned)) in h.pinned.iter().enumerate() {
                 self.messages.push(Message::Notice {
                     role: NoticeRole::Pinned(i as u32 + 1),
@@ -1865,7 +1902,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 (Some(live), false) => call_wall.min(live.summary_grace_millis),
             };
             let answered = self.model.complete(request, wall);
-            self.after_model(failures.len() as u32 + 1);
+            self.after_model(failures.len() as u32 + 1)?;
             let (kind, why) = match answered {
                 Ok(mut reply) => {
                     if self.live().is_none() {
@@ -1892,7 +1929,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             self.fault(FaultSite::ModelCall { attempt: tried }, why);
             if !kind.retryable() || tried >= attempts.min(policy.max_attempts) {
                 if bound_by_run && self.live().is_some_and(|l| l.read_before_end) {
-                    self.read(InputPoint::BeforeEnd(tried));
+                    self.read(InputPoint::BeforeEnd(tried))?;
                     if self.cancelled || self.out_of_time {
                         return Ok(CallEnd::Interrupted);
                     }
@@ -1905,7 +1942,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 .saturating_mul(1u64 << shift)
                 .min(policy.max_wait_millis);
             let wait = if self.live().is_some() {
-                self.read(InputPoint::BeforeWait(tried));
+                self.read(InputPoint::BeforeWait(tried))?;
                 if self.cancelled || self.out_of_time {
                     return Ok(CallEnd::Interrupted);
                 }
@@ -1914,7 +1951,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 wait
             };
             self.control.pause(wait);
-            self.read(InputPoint::AfterWait(tried));
+            self.read(InputPoint::AfterWait(tried))?;
             if self.cancelled || self.out_of_time {
                 return Ok(CallEnd::Interrupted);
             }
@@ -1961,7 +1998,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     }
 
     fn mint_turn(&mut self, body: TurnBody) -> Result<(), OmError> {
-        let index = self.mint(EntryKind::Turn(body));
+        let index = self.mint(EntryKind::Turn(body))?;
         crate::trace::record_turn(&self.log, index)?;
         self.completed += 1;
         Ok(())
@@ -2177,7 +2214,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     continue;
                 }
                 if !self.cancelled && !self.out_of_time {
-                    self.read(InputPoint::BeforeCall(index as u32));
+                    self.read(InputPoint::BeforeCall(index as u32))?;
                 }
                 if self.cancelled {
                     self.refuse_call(
@@ -3819,7 +3856,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     executor,
                     dispatch,
                     args: argv_digest,
-                });
+                })?;
                 self.process_calls[tool_index] += 1;
                 self.tool_calls += 1;
                 let wall = process.wall_millis.min(self.remaining()).max(1);
@@ -3904,7 +3941,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     executor,
                     dispatch,
                     args: digest,
-                });
+                })?;
                 self.grant_calls[grant_index] += 1;
                 self.tool_calls += 1;
                 let wall = grant.max_wall_millis.min(self.remaining()).max(1);
@@ -4054,7 +4091,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     text: digest,
                     text_len: text.len() as u64,
                     from,
-                }));
+                }))?;
                 self.user_turn = asked;
                 self.phase_mark = (self.research.len(), self.hypotheses.len());
                 self.pending_user = Some(text);
@@ -4101,7 +4138,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             reply: reply_digest,
             reply_len: reply.text.len() as u64,
             next,
-        }));
+        }))?;
         let taken = self.take_turn_answer(current + 1, answer, FaultSite::TextYield)?;
         if taken != next {
             return Err(refuse(
@@ -4214,7 +4251,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 message: digest,
                 body: message.body.tag(),
                 seq,
-            });
+            })?;
             taken.push((digest, message));
         }
         Ok(taken)
@@ -4238,7 +4275,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             }
             BusBody::Order { .. } => {
                 if self.coord.as_ref().is_some_and(|c| c.due.is_none()) {
-                    self.hard_trigger(Trigger::Ordered { order: digest });
+                    self.hard_trigger(Trigger::Ordered { order: digest })?;
                 }
                 Ok(())
             }
@@ -4303,7 +4340,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             return Ok(None);
         };
         let raw = self.bus_take(Some(wait))?;
-        self.read(InputPoint::AwaitAnswer(number));
+        self.read(InputPoint::AwaitAnswer(number))?;
         let mut verdict = None;
         for (digest, message) in self.take_in(raw)? {
             match message.body {
@@ -4375,18 +4412,18 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// unless the plan's redesigns are spent, which closes the run
     /// `Stalled`. A trigger while a redesign is already in progress (an
     /// order taken after a tool earlier in the turn) is that redesign's.
-    fn hard_trigger(&mut self, trigger: Trigger) {
+    fn hard_trigger(&mut self, trigger: Trigger) -> Result<(), OmError> {
         let marks = (self.research.len(), self.hypotheses.len());
         let propose = self.propose_name();
         let Some(c) = self.coord.as_mut() else {
-            return;
+            return Ok(());
         };
         if c.due.is_some() {
-            return;
+            return Ok(());
         }
         if c.redesigns >= c.policy.max_redesigns {
             c.exhausted = true;
-            return;
+            return Ok(());
         }
         c.redesigns += 1;
         let number = c.redesigns;
@@ -4399,7 +4436,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             NoticeRole::Redesign(number),
             shown::redesign_text(number, &trigger, propose).into_bytes(),
         ));
-        self.mint(EntryKind::Redesign { number, trigger });
+        self.mint(EntryKind::Redesign { number, trigger })?;
+        Ok(())
     }
 
     /// A same-approach refusal at the gate: counted since the last answered
@@ -4430,13 +4468,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 message,
                 body: 0x01,
                 seq,
-            });
+            })?;
         }
         if !matches!(after, After::Continue) {
             return Ok(after);
         }
         if let Some(trigger) = trigger {
-            self.hard_trigger(trigger);
+            self.hard_trigger(trigger)?;
         }
         if self.coord.as_ref().is_some_and(|c| c.exhausted) {
             return Ok(After::Stop(LoopOutcome::Stalled));
@@ -4774,7 +4812,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             moved,
             stalled,
             stalled_total: self.stalled_total,
-        }));
+        }))?;
         self.attempts.push(AttemptMark {
             receipt: self.log.entries()[at].digest(),
             approach: terms.approach,

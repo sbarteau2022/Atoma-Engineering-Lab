@@ -158,6 +158,7 @@ fn try_run(
         turns: turns.map(|t| t as &mut dyn TurnPort),
         bus: None,
         regulator: None,
+        journal: None,
     };
     run_loop_ports(
         plan,
@@ -1302,6 +1303,7 @@ fn run_turns_ws(
         turns: None,
         bus: None,
         regulator: None,
+        journal: None,
     };
     run_loop_ports(
         plan,

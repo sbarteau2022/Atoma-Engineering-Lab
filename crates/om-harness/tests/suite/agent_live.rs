@@ -95,6 +95,7 @@ fn run_over(
         turns: None,
         bus: None,
         regulator: None,
+        journal: None,
     };
     run_loop_ports(p, model, tools, clock, &mut rig.store, ports)
         .unwrap_or_else(|e| panic!("the run aborted: {e}"))

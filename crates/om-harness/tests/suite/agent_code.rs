@@ -144,6 +144,7 @@ fn try_run(
         turns: None,
         bus: None,
         regulator: None,
+        journal: None,
     };
     run_loop_ports(
         plan,

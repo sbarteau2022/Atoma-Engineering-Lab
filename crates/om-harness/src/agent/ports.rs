@@ -412,6 +412,21 @@ pub struct LoopPorts<'a> {
     /// The regulator, for a governed plan (packet GOV). Required by one,
     /// refused beside any other.
     pub regulator: Option<&'a mut dyn RegulatorPort>,
+    /// Where each entry is made durable as it is minted (packet LOOP-WAL).
+    /// Any plan may be given one; the chain is the same with or without.
+    pub journal: Option<&'a mut dyn JournalPort>,
+}
+
+/// Takes each entry of the chain as the loop mints it, before the loop acts
+/// on it (packet LOOP-WAL): an `Intent` is handed here before the call it
+/// authorizes is made, and before a coordinator's bus is handed it. Entries
+/// come in chain order, each once, the `Open` entry first.
+///
+/// An error stops the run there, as an error and not an outcome: the call
+/// the entry would have authorized is not made. A port that answers `Ok`
+/// must have the entry where a crash of this process cannot take it.
+pub trait JournalPort {
+    fn append(&mut self, receipt: &super::log::LoopReceipt) -> Result<(), OmError>;
 }
 
 /// The tools of an [`Engine`]: its process executor and its tool executors.

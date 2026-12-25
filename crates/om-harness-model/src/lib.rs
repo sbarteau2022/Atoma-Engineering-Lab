@@ -69,6 +69,7 @@ pub mod gate;
 pub mod govern;
 pub mod handback;
 pub mod http;
+pub mod journal;
 pub mod kit;
 pub mod kit_pack;
 pub mod kit_trial;
