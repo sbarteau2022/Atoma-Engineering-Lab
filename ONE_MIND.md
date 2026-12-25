@@ -7425,7 +7425,7 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 2. *Feasibility.* The state asked about can exist: below collapse, above zero, inside the material's range.
 3. *Second route.* The same quantity by a different formula, by a balance (forces, energy, mass), or by putting the answer back. Running the same line again is replay and does not count. Where no second route is known, that is written down and rung 5 is required.
 4. *Edges.* The value at every corner of its inputs' tolerances and at each design event below. The worst corner is what meets the threshold, not the nominal value.
-5. *Attack.* A fresh reader who sees the question, the clean derivation and the sources, and neither the author's thinking nor any other verdict, tries to break it. Always for a safety threshold, for a result within 5% of any limit, and where rung 3 had no second route.
+5. *Attack.* A fresh reader who sees the question, the clean derivation and the sources, and neither the author's thinking nor any other verdict, tries to break it. Always for a safety threshold, where rung 3 had no second route, and for a result near a limit. *Near* is measured by the work itself: the margin is smaller than the spread found at rung 4, or than the tolerance the brief states for that quantity. Only where neither exists is it 5%. An exact count has no near: it always needs its second route.
 
 *The math olympiad plugin.* It exists: `math-olympiad` in Anthropic's official plugin list, Apache 2.0, so it can be carried with its notice. Taken: the clean derivation without the thinking, fresh and mutually blind verifiers, attacks by named pattern, 4 of 5 to confirm and 2 to refute, "no confident solution" as an honest end, and a second look when one step fails twice. Changed: it forbids computation to its solvers and verifiers, which is right for a proof and wrong for engineering. Here an attacker may use the calculator and still may not do arithmetic itself. Added patterns: wrong unit, wrong governing clause, superseded document, load case left out, factor used twice or not at all, formula outside its range, rounding between steps. Its own claimed results were not checked by us.
 
@@ -7492,7 +7492,7 @@ RUN/
   deliverable/            the last good version, never empty after the first complete draft
 ```
 
-Work happens in a workspace of its own for each packet: a copy, as `om-loop dispatch` makes today, inside the jail, outside the main tree. It is a copy and not a git worktree for the reasons in `dispatch.rs`. A packet that came back is kept until the run is sealed.
+Work happens in a workspace of its own for each packet: a copy, as `om-loop dispatch` makes today, inside the jail, outside the main tree. How many are open at once is bounded by the machine and the model's limit on requests, read in phase 0 (a competition container has 2 CPUs, 4 GB and 8 requests). It is a copy and not a git worktree for the reasons in `dispatch.rs`. A packet that came back is kept until the run is sealed.
 
 **Security and compliance, as of 2026-12-25.** This applies to the harness, to code it writes, and to a deliverable that is itself such a system. An engineering calculation is not given a NIST section it does not need. It is an engineering checklist, not legal advice.
 
@@ -7542,7 +7542,7 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 3. *Feasibility asked alone* turns down at least 95% of planted impossible cases, against less than 80% inside a full answer.
 4. *Parallel calls* save under 1% of the time of a run without packets and at least 25% of one with three or more. If the second fails, they stay off.
 5. *A clean restart* from a checkpoint passes more often than going on in the same context after two failed approaches, at no more tokens to an accepted result.
-6. *The whole policy* costs at least 1.5 times the tokens of a plain run on the same briefs. If the graded quality does not rise by at least 10 points for it, the phases that did not earn their cost are cut, one at a time, each measured.
+6. *The whole policy* costs at least 1.5 times the tokens of a plain run on the same briefs. If the graded quality does not rise by at least 10 points for it, the phases that did not earn their cost are cut, one at a time, each measured. Plain and policy runs are made side by side, and for the competition the policy is kept only if it stands on the frontier of score against cost.
 
 **Order of building, after the crates.** CALC-1 with the workbook, since nothing else can certify without it and it needs no model. Then givens and feasibility, the ladder, and ids in deliverables. Then the engineering map with invalidation, the wider checkpoint, phases and SITREP. Parallel calls, effort by phase and allowances come last: they change what a run costs, and the parts before them what it gets right.
 
