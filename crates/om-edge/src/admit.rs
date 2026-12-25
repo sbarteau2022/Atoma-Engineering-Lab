@@ -48,7 +48,7 @@ impl Denied {
     /// for a host that cannot be read. The body of the request is not read.
     fn misdirected(refusal: &Refusal) -> Denied {
         let status = match refusal {
-            Refusal::CrossOrigin | Refusal::CrossSite => StatusCode::FORBIDDEN,
+            Refusal::CrossOrigin { .. } | Refusal::CrossSite => StatusCode::FORBIDDEN,
             Refusal::HostNotServed(_) | Refusal::OtherScheme { .. } => {
                 StatusCode::MISDIRECTED_REQUEST
             }

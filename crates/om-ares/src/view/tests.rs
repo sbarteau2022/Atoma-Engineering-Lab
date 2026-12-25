@@ -95,6 +95,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                 proposals: vec![
                     OpenProposal {
                         agent: "child-1".into(),
+                        entry: d(8),
                         proposal: d(5),
                         why: "w".into(),
                         approach: "a".into(),
@@ -102,6 +103,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                     },
                     OpenProposal {
                         agent: "child-1".into(),
+                        entry: d(8),
                         proposal: d(6),
                         why: "w".into(),
                         approach: "a".into(),
@@ -110,6 +112,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                 ],
                 nudges: vec![SentNudge {
                     agent: "child-1".into(),
+                    entry: d(9),
                     nudge: d(7),
                     text: "look".into(),
                 }],
@@ -324,6 +327,7 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                 digest: d(6),
                 seat: true,
             }],
+            app: None,
         },
     ));
     out.push(case(

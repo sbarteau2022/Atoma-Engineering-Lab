@@ -8,15 +8,18 @@
 //! Provenance: written in this repository (packet EDGE-5, 2026-12-25). No
 //! source file is carried.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use om_coord::{CoordLog, SeatKind, SeatWriter};
-use om_harness::ir::harness_loop::bus::{BusBody, BusMessage};
+use om_coord::{read_tap_chain, CoordLog, SeatKind, SeatWriter};
+use om_harness::ir::harness_loop::bus::{AnswererPolicy, BusBody, BusMessage};
 use om_harness::ir::harness_loop::bus::{CoordKind, SeatRefusal, Verdict};
+use om_harness::ir::harness_loop::EntryKind;
 use om_harness::{DeliverableStore, DirStore};
 use om_ir::digest::Digest32;
 
+use crate::replay::policy_of;
 use crate::root::RUNS;
 use crate::view::{AgentStatus, Digest, OpenProposal, SeatAct, SeatVerdict, SentNudge};
 
@@ -125,59 +128,110 @@ fn agents_of(entries: &Entries<'_>) -> Vec<AgentStatus> {
 /// The most nudges a status shows. An order may name an older one too.
 pub const MAX_NUDGES: usize = 64;
 
-/// The tags of three bodies of a [`BusMessage`].
+/// The tags of four bodies of a [`BusMessage`].
 const PROPOSAL: u8 = 0x01;
+const DONE: u8 = 0x02;
 const NUDGE: u8 = 0x11;
 const ANSWER: u8 = 0x13;
 
+/// A message an entry of the chain took from an agent or sent it.
+struct Named<'a> {
+    agent: &'a [u8],
+    entry: Digest,
+    message: Digest32,
+}
+
 /// The messages that say what a person's answer or order can name now, in the
-/// order of the chain, each with its agent: the proposals that came up, and
-/// the nudges and answers that went down. The rule is the coordinator's own
+/// order of the chain: the proposals that came up, and the nudges and answers
+/// that went down. The rule is the coordinator's own
 /// (`om_coord::Coordinator`): a proposal is open from its `Took` to the
-/// answer that names it.
-fn named<'a>(entries: &Entries<'a>) -> Vec<(&'a [u8], Digest32)> {
-    let of = |(_, kind): &(Digest, &'a CoordKind)| match kind {
-        CoordKind::Took {
-            agent,
-            message,
-            body: PROPOSAL,
-            ..
+/// answer that names it, and nothing reaches an agent that has sent `Done`.
+fn named<'a>(entries: &Entries<'a>) -> Vec<Named<'a>> {
+    let mut all: Vec<Named<'a>> = Vec::new();
+    for &(entry, kind) in entries {
+        match kind {
+            CoordKind::Took {
+                agent, body: DONE, ..
+            } => all.retain(|n| n.agent != agent),
+            CoordKind::Took {
+                agent,
+                message,
+                body: PROPOSAL,
+                ..
+            }
+            | CoordKind::Sent {
+                agent,
+                message,
+                body: NUDGE | ANSWER,
+                ..
+            } => all.push(Named {
+                agent,
+                entry,
+                message: *message,
+            }),
+            _ => {}
         }
-        | CoordKind::Sent {
-            agent,
-            message,
-            body: NUDGE | ANSWER,
-            ..
-        } => Some((&agent[..], *message)),
+    }
+    all
+}
+
+/// Whether the coordinator has read the close of `agent`'s chain: such an
+/// agent takes no act any more, though it never sent `Done`.
+fn read_to_its_close(spool: &Path, entries: &Entries<'_>, agent: &[u8]) -> Result<bool, String> {
+    let last = entries.iter().rev().find_map(|(_, kind)| match kind {
+        CoordKind::Read { agent: a, upto, .. } if a == agent => Some(*upto),
         _ => None,
+    });
+    let Some(upto) = last.and_then(|n| usize::try_from(n).ok()) else {
+        return Ok(false);
     };
-    entries.iter().filter_map(of).collect()
+    let tap = read_tap_chain(spool, agent).map_err(|e| e.to_string())?;
+    let at = tap.as_ref().and_then(|t| t.entries().get(upto));
+    Ok(at.is_some_and(|e| matches!(e.body().kind, EntryKind::Close { .. })))
 }
 
 /// What a person can answer and order in the run in `folder`, of whose
-/// coordinator `log` is the chain. The words are the agents' own.
+/// coordinator `log` is the chain. The words are the agents' own. Where the
+/// plan has something else answer proposals there are none to answer.
 pub(crate) fn asks(
     root: &Path,
     folder: &str,
     log: &CoordLog,
 ) -> Result<(Vec<OpenProposal>, Vec<SentNudge>), String> {
-    let named = named(&entries(log));
+    let entries = entries(log);
+    let mut named = named(&entries);
     if named.is_empty() {
         return Ok(Default::default());
     }
-    let store = store_of(&root.join(RUNS).join(folder))?;
+    let run = root.join(RUNS).join(folder);
+    let mut over = BTreeMap::new();
+    for n in &named {
+        if !over.contains_key(n.agent) {
+            let is = read_to_its_close(&run.join("spool"), &entries, n.agent)?;
+            over.insert(n.agent, is);
+        }
+    }
+    named.retain(|n| !over[n.agent]);
+    let store = store_of(&run)?;
     let mut said = Vec::new();
-    for (agent, message) in named {
+    for n in named {
         let bytes = store
-            .get(&message)
+            .get(&n.message)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| {
-                format!("edge.seat: a message is not in the coordinator's store ({message})")
+                format!(
+                    "edge.seat: a message is not in the coordinator's store ({})",
+                    n.message
+                )
             })?;
         let body = BusMessage::decode(&bytes).map_err(|e| e.to_string())?.body;
-        said.push((words(agent), message, body));
+        said.push((words(n.agent), n.entry, n.message, body));
     }
-    Ok(open_of(said))
+    let (mut open, nudges) = open_of(said);
+    if policy_of(log, &store)?.answerer != AnswererPolicy::Seat {
+        open.clear();
+    }
+    Ok((open, nudges))
 }
 
 /// The coordinator's store. It stands since the coordinator opened, and
@@ -195,14 +249,15 @@ fn words(bytes: &[u8]) -> String {
 }
 
 /// The proposals no answer names, and the newest nudges, of messages in the
-/// order of the chain, each with its agent.
-fn open_of(said: Vec<(String, Digest32, BusBody)>) -> (Vec<OpenProposal>, Vec<SentNudge>) {
+/// order of the chain, each with its agent and its entry.
+fn open_of(said: Vec<(String, Digest, Digest32, BusBody)>) -> (Vec<OpenProposal>, Vec<SentNudge>) {
     let mut open: Vec<OpenProposal> = Vec::new();
     let mut nudges = Vec::new();
-    for (agent, message, body) in said {
+    for (agent, entry, message, body) in said {
         match body {
             BusBody::Proposal(p) => open.push(OpenProposal {
                 agent,
+                entry,
                 proposal: Digest(message.0),
                 why: words(&p.why),
                 approach: words(&p.approach),
@@ -211,6 +266,7 @@ fn open_of(said: Vec<(String, Digest32, BusBody)>) -> (Vec<OpenProposal>, Vec<Se
             BusBody::Answer { proposal, .. } => open.retain(|o| o.proposal.0 != proposal.0),
             BusBody::Nudge { text, .. } => nudges.push(SentNudge {
                 agent,
+                entry,
                 nudge: Digest(message.0),
                 text: words(&text),
             }),
@@ -326,7 +382,7 @@ mod tests {
     fn an_answer_closes_its_own_proposal_and_the_newest_nudges_are_shown() {
         use om_harness::ir::harness_loop::bus::{Proposal, Signal, Trigger};
         let d = |n| Digest32([n; 32]);
-        let of = |n: u8, body| ("a".to_string(), d(n), body);
+        let of = |n: u8, body| ("a".to_string(), Digest([n + 1; 32]), d(n), body);
         let ask = |n| {
             let p = Proposal {
                 goal: d(0),
@@ -362,6 +418,7 @@ mod tests {
             open.iter().map(|o| o.proposal.0[0]).collect::<Vec<_>>(),
             [2]
         );
+        assert_eq!((open[0].entry.0[0], nudges[0].entry.0[0]), (3, 102));
         assert_eq!(nudges.len(), MAX_NUDGES);
         let ends = (nudges[0].nudge.0[0], nudges[MAX_NUDGES - 1].nudge.0[0]);
         assert_eq!(ends, (101, 100 + MAX_NUDGES as u8));
@@ -391,6 +448,30 @@ mod tests {
             body: 0x11,
             seq,
         }
+    }
+
+    #[test]
+    fn nothing_of_an_agent_that_is_done_can_be_named() {
+        let took = |agent: &[u8], n, body| CoordKind::Took {
+            agent: agent.to_vec(),
+            message: Digest32([n; 32]),
+            body,
+            seq: 1,
+        };
+        let all = [
+            took(b"a", 5, PROPOSAL),
+            took(b"b", 6, PROPOSAL),
+            sent(7, 1),
+            took(b"a", 8, DONE),
+        ];
+        let of = |e: &Entries<'_>| {
+            let named = named(e);
+            let of = |n: &Named<'_>| (n.agent[0], n.message.0[0], n.entry.0[0]);
+            named.iter().map(of).collect::<Vec<_>>()
+        };
+        let before = [(b'a', 5, 102), (b'b', 6, 103), (b'a', 7, 104)];
+        with(&all[..3], |e| assert_eq!(of(e), before));
+        with(&all, |e| assert_eq!(of(e), before[1..2]));
     }
 
     #[test]

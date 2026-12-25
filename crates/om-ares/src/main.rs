@@ -9,8 +9,10 @@
 //!                            adds the closed run in ROOT/runs/FOLDER to ROOT/edge.log
 //! om-ares serve --listen ADDR --root ROOT --principals FILE --auth-log FILE
 //!               [--allow-host NAME]... [--facts FILE] [--plans DIR --om-loop PROGRAM]
+//!               [--app DIR]
 //!                            shows the runs of ROOT, replays them, and starts runs of the plans
-//!                            in DIR with PROGRAM, until SIGTERM or ctrl-c
+//!                            in DIR with PROGRAM, until SIGTERM or ctrl-c; --app serves the page
+//!                            scripts/checks/ares_app.py made in its DIR
 //! ```
 //!
 //! `RUN` is an `om-loop` run folder or an `om-loop dispatch --coord` folder.
@@ -29,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use om_ares::app::App;
 use om_ares::plans::Library;
 use om_ares::record::{check, fill, EVENTS_LOG};
 use om_ares::root;
@@ -40,7 +43,8 @@ use om_gate::Principals;
 const USAGE: &str = "usage: om-ares events fill RUN | om-ares events check RUN\n\
        om-ares runs add --root ROOT --principals FILE --as NAME FOLDER\n\
        om-ares serve --listen ADDR --root ROOT --principals FILE --auth-log FILE\n\
-                     [--allow-host NAME]... [--facts FILE] [--plans DIR --om-loop PROGRAM]";
+                     [--allow-host NAME]... [--facts FILE] [--plans DIR --om-loop PROGRAM]\n\
+                     [--app DIR]";
 
 /// Why a command ended without doing what it was asked.
 enum Stop {
@@ -156,7 +160,7 @@ fn runs(args: &[OsString]) -> Result<String, Stop> {
 }
 
 fn served(args: &[OsString]) -> Result<String, Stop> {
-    let ([listen, dir, principals, log, hosts, facts, plans, program], rest) = flags(
+    let ([listen, dir, principals, log, hosts, facts, plans, program, app], rest) = flags(
         args,
         [
             "--listen",
@@ -167,6 +171,7 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
             "--facts",
             "--plans",
             "--om-loop",
+            "--app",
         ],
     )?;
     if !rest.is_empty() {
@@ -185,6 +190,7 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
     let principals = PathBuf::from(need("--principals", principals)?);
     let log = PathBuf::from(need("--auth-log", log)?);
     let facts = once("--facts", facts)?.map(PathBuf::from);
+    let app = once("--app", app)?.map(PathBuf::from);
     let library = match (once("--plans", plans)?, once("--om-loop", program)?) {
         (None, None) => None,
         (Some(dir), Some(program)) => Some((PathBuf::from(dir), PathBuf::from(program))),
@@ -200,9 +206,13 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
     if !om_private::hide_from_other_processes()? {
         eprintln!("om-ares: this system has no way to hide a process's memory from its account");
     }
+    let mut keep: Vec<&Path> = vec![&root, &principals, &log];
+    keep.extend(app.as_deref());
     let library = library
-        .map(|(dir, program)| Library::open(&dir, &program, &[&root, &principals, &log]))
+        .map(|(dir, program)| Library::open(&dir, &program, &keep))
         .transpose()?;
+    // After the plans, which no run may use to change it.
+    let app = app.map(|dir| App::read(&dir)).transpose()?;
     let principals = Principals::read(&principals).map_err(|e| e.to_string())?;
     // Taken first: an address in use is a start refused, and leaves no log.
     let listener = std::net::TcpListener::bind(listen)
@@ -215,6 +225,7 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
         hosts: allowed,
         facts,
         library,
+        app,
     })?;
     said.iter().for_each(|line| eprintln!("om-ares: {line}"));
     let edge = Arc::new(edge);
@@ -248,10 +259,14 @@ async fn listen_until_told(listener: std::net::TcpListener, edge: Arc<Edge>) -> 
         tokio::net::TcpListener::from_std(listener).map_err(|e| format!("cannot listen: {e}"))?;
     let at = listener.local_addr().map_err(|e| e.to_string())?;
     eprintln!(
-        "om-ares: listening on http://{at} (clear text, loopback), {} runs, {} plans, policy {:.16}, log \
-         -> {}",
+        "om-ares: listening on http://{at} (clear text, loopback), {} runs, {} plans, {}, policy \
+         {:.16}, log -> {}",
         edge.runs(),
         edge.plans(),
+        match edge.app() {
+            Some(digest) => format!("page {digest}"),
+            None => "no page".into(),
+        },
         edge.gate().policy_digest().to_string(),
         edge.gate().path().display()
     );

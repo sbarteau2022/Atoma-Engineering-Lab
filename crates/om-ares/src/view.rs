@@ -551,13 +551,14 @@ record!(AgentStatus {
     entries
 });
 
-/// A proposal its coordinator has not answered: what a person's `answer`
-/// names. The texts are the agent's own words, for a person to read; they
+/// A proposal that waits for a person's `answer`, which names it. The texts are the agent's own words, for a person to read; they
 /// prove nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct OpenProposal {
     pub agent: String,
+    /// The coordinator's entry that took it in: its receipt.
+    pub entry: Digest,
     pub proposal: Digest,
     pub why: String,
     pub approach: String,
@@ -566,6 +567,7 @@ pub struct OpenProposal {
 }
 record!(OpenProposal {
     agent,
+    entry,
     proposal,
     why,
     approach,
@@ -577,10 +579,17 @@ record!(OpenProposal {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SentNudge {
     pub agent: String,
+    /// The coordinator's entry that sent it: its receipt.
+    pub entry: Digest,
     pub nudge: Digest,
     pub text: String,
 }
-record!(SentNudge { agent, nudge, text });
+record!(SentNudge {
+    agent,
+    entry,
+    nudge,
+    text
+});
 
 /// One run's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1210,7 +1219,7 @@ pub struct PlanRow {
 record!(PlanRow { name, digest, seat });
 
 /// `GET /v1/edge`: the route table (API9), the limits, the plans a run can be
-/// started of (none when the edge starts no runs), the edge's version.
+/// started of (none when the edge starts no runs), the edge's version and its page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EdgeInfo {
@@ -1218,12 +1227,15 @@ pub struct EdgeInfo {
     pub routes: Vec<RouteRow>,
     pub limits: Limits,
     pub plans: Vec<PlanRow>,
+    /// The page the edge serves: the digest of its manifest.
+    pub app: Option<Digest>,
 }
 record!(EdgeInfo {
     version,
     routes,
     limits,
-    plans
+    plans,
+    app
 });
 
 /// Every refusal: the status, one stable word per cause, the hole's name

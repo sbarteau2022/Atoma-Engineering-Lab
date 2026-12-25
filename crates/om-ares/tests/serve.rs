@@ -14,6 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use om_ares::acts::Acts;
+use om_ares::app::{PAGE_POLICY, POLICY};
 use om_ares::events::verify;
 use om_ares::record::EVENTS_LOG;
 use om_ares::view::{
@@ -293,6 +294,7 @@ fn every_role_on_every_route() {
     let entry = status.agents[0].chain_head.to_string();
     for (method, pattern, class) in ROUTES {
         let path = pattern.replace("{run}", &id).replace("{digest}", &entry);
+        let path = path.replace("{file}", "main.js");
         let line = format!("{} {path}", method.word().to_uppercase());
         // What a role that may is answered: no facts file and no plans were
         // given, and a request with no body is none for a seat.
@@ -304,6 +306,7 @@ fn every_role_on_every_route() {
                 404
             }
             (_, "/v1/runs/{run}/seat") => 415,
+            (_, "/" | "/app/{file}") => 404,
             _ => 200,
         };
         let viewer = if *class == RouteClass::Act {
@@ -321,10 +324,16 @@ fn every_role_on_every_route() {
             assert_eq!(got.field("x-content-type-options"), Some("nosniff"));
             assert!(got.field("cache-control").unwrap().starts_with("no-store"));
             assert!(got.field("x-om-auth-seq").is_some(), "{line}: not recorded");
+            assert_eq!(got.field("content-security-policy"), Some(POLICY));
+            assert_eq!(
+                got.field("cross-origin-resource-policy"),
+                Some("same-origin")
+            );
             if want == 404 {
                 let e: EdgeError = got.view();
                 let want = match *class {
                     RouteClass::Act => ("no_plans", None),
+                    RouteClass::Public => ("no_app", None),
                     _ => ("no_facts", Some("H-FACTS-01")),
                 };
                 assert_eq!((e.code.as_str(), e.hole.as_deref()), want);
@@ -333,7 +342,8 @@ fn every_role_on_every_route() {
         for who in [None, Some("a-token-nobody-was-ever-given-0123456789")] {
             let got = s.ask(who, &line, "");
             if *class == RouteClass::Public {
-                assert_eq!((got.status, got.body.len()), (200, 0));
+                let empty = *pattern == "/healthz";
+                assert_eq!((got.status, got.body.is_empty()), (served, empty));
                 continue;
             }
             assert_eq!(
@@ -429,6 +439,118 @@ fn what_is_refused_before_the_gate_costs_it_no_frame_and_is_not_repeated() {
     let log = std::fs::read(home.0.join("auth.log")).unwrap();
     let there = |what: &str| log.windows(what.len()).any(|w| w == what.as_bytes());
     assert!(!there(secret) && !there(OWNER) && !there(VIEWER) && there("vic"));
+}
+
+/// The page's own requests are served and no other page's; its files are the
+/// ones its manifest names; and without `--app` no page is a client.
+#[test]
+fn the_page_is_a_client_and_no_other_page_is() {
+    let home = Home::full("page");
+    let dir = home.0.join("page");
+    om_private::keep(&dir).unwrap();
+    let digest = |b: &[u8]| {
+        use sha2::Digest as _;
+        Digest(sha2::Sha256::digest(b).into())
+    };
+    let put = |name: &str, bytes: &[u8]| {
+        let file = dir.join(name);
+        std::fs::write(&file, bytes).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        format!("file {} {name}\n", digest(bytes))
+    };
+    let view = include_bytes!("../../../bindings/ares/view.ts");
+    let (index, main) = (&b"<!doctype html>"[..], &b"export {};"[..]);
+    let manifest = [
+        format!("om-ares app v1\nview {}\n", digest(view)),
+        put("index.html", index),
+        put("main.js", main),
+    ]
+    .concat();
+    put("notes.js", b"not in the manifest");
+    put("MANIFEST", manifest.as_bytes());
+
+    let s = home.serve(&["--app", "page"]);
+    let name = digest(manifest.as_bytes());
+    assert!(s.said.contains(&format!("page {name}")), "{}", s.said);
+    let edge: EdgeInfo = s.get("/v1/edge").view();
+    assert_eq!(edge.app, Some(name));
+    for (path, media, bytes) in [
+        ("/", "text/html; charset=utf-8", index),
+        ("/app/index.html", "text/html; charset=utf-8", index),
+        ("/app/main.js", "text/javascript; charset=utf-8", main),
+    ] {
+        let got = s.ask(None, &format!("GET {path}"), "");
+        assert_eq!((got.status, &got.body[..]), (200, bytes), "{path}");
+        for (name, value) in [
+            ("content-type", media),
+            ("content-security-policy", PAGE_POLICY),
+            ("x-content-type-options", "nosniff"),
+            ("cache-control", "no-store"),
+            ("referrer-policy", "no-referrer"),
+            ("cross-origin-opener-policy", "same-origin"),
+            ("cross-origin-resource-policy", "same-origin"),
+        ] {
+            assert_eq!(got.field(name), Some(value), "{path}");
+        }
+        assert_eq!(got.head.matches("content-security-policy").count(), 1);
+    }
+    for path in ["notes.js", "MANIFEST", "%2e%2e", "main.js%00"] {
+        let got = s.ask(None, &format!("GET /app/{path}"), "");
+        assert_eq!((got.status, got.code()), (404, "no_such_file".into()));
+    }
+    // What it holds is what it read when it started.
+    put("main.js", b"changed");
+    let got = s.ask(None, "GET /app/main.js", "");
+    assert_eq!(got.body, main);
+
+    let same = format!("origin: http://{}\r\nsec-fetch-site: same-origin\r\n", s.at);
+    let port = s.at.rsplit_once(':').unwrap().1;
+    let ask = |s: &Served, more: &str| s.ask(Some(VIEWER), "GET /v1/edge", more).status;
+    assert_eq!(ask(&s, &same), 200);
+    // Being the page is no credential.
+    assert_eq!(s.ask(None, "GET /v1/edge", &same).status, 401);
+    for other in [
+        format!("origin: http://localhost:{port}\r\n"),
+        format!("origin: https://{}\r\n", s.at),
+        "origin: null\r\n".into(),
+        same.replace("same-origin", "same-site"),
+        same.replace("same-origin", "none"),
+        format!("{same}origin: http://{}\r\n", s.at),
+    ] {
+        assert_eq!(ask(&s, &other), 403, "{other}");
+    }
+    // A name pointed here, whose page would agree with itself.
+    let rebound = format!(
+        "host: evil.example:{port}\r\norigin: http://evil.example:{port}\r\nauthorization: Bearer {VIEWER}\r\n"
+    );
+    assert_eq!(s.raw("GET /v1/edge", &rebound).status, 421);
+    s.stop();
+
+    // It does not start on the changed file, and leaves no log of that start.
+    let args = [
+        "serve",
+        "--listen",
+        "127.0.0.1:0",
+        "--root",
+        "root",
+        "--principals",
+        "principals",
+        "--auth-log",
+        "b.log",
+        "--app",
+        "page",
+    ];
+    let (code, said) = home.om_ares(&args);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("not the one in its manifest"), "{said}");
+    assert!(!home.0.join("b.log").exists());
+
+    std::fs::remove_file(home.0.join("auth.log")).unwrap();
+    let _ = std::fs::remove_file(home.0.join("auth.log.head"));
+    let s = home.serve(&[]);
+    assert!(s.said.contains("no page"), "{}", s.said);
+    let same = format!("origin: http://{}\r\nsec-fetch-site: same-origin\r\n", s.at);
+    assert_eq!((ask(&s, ""), ask(&s, &same)), (200, 403));
 }
 
 #[test]

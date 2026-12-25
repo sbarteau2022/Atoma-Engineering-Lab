@@ -8,8 +8,8 @@
 //! [`crate::ROUTES`]; then the handler. There is no way to open this edge
 //! without a gate: [`Class`]'s `NoGate` has no value.
 //!
-//! Every answer but a stream and `/healthz`, which is empty, is one JSON view
-//! type. A run is read from its
+//! Every answer but a stream, `/healthz`, which is empty, and the files of the
+//! page ([`crate::app`]) is one JSON view type. A run is read from its
 //! folder and verified for every request ([`crate::root::load`]), at most
 //! [`MAX_LOADS`] at once; one that does not verify is 409 and is never
 //! shown. A replay reads outside that count, at most [`MAX_REPLAYS`] at once.
@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use hyper::body::{Body, Buf, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{
-    HeaderName, HeaderValue, ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, RETRY_AFTER,
-    X_CONTENT_TYPE_OPTIONS,
+    HeaderName, HeaderValue, ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY,
+    CONTENT_TYPE, REFERRER_POLICY, RETRY_AFTER, X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -51,6 +51,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
 use crate::acts::{Acts, Added, How, NewStart, Replayed, Started, MAX_SEAT_ACTS};
+use crate::app::{App, File, INDEX, PAGE_POLICY, POLICY};
 use crate::events::after;
 use crate::live::{Feed, Follower, Following};
 use crate::plans::{Library, Plan};
@@ -347,6 +348,8 @@ pub struct Config {
     pub facts: Option<PathBuf>,
     /// The plans a run can be started of; none, and no run is started.
     pub library: Option<Library>,
+    /// The page served to a person's browser; none, and no page is a client.
+    pub app: Option<App>,
 }
 
 /// One run of the root, as `edge.log` has it.
@@ -483,6 +486,7 @@ pub struct Edge {
     streams: Places,
     replays: Places,
     library: Option<Library>,
+    app: Option<App>,
     started: Places,
     seated: Places,
     live: Mutex<Live>,
@@ -593,9 +597,13 @@ impl Edge {
                 }
             }
         }
+        let mut hosts = cfg.hosts;
+        if cfg.app.is_some() {
+            hosts.serve_a_page();
+        }
         let edge = Edge {
             gate,
-            hosts: cfg.hosts,
+            hosts,
             root,
             runs: RwLock::new(runs),
             acts: Mutex::new(acts),
@@ -606,6 +614,7 @@ impl Edge {
             streams: Places::new("streams", MAX_STREAMS_EACH, MAX_STREAMS),
             replays: Places::new("replays", MAX_REPLAYS_EACH, MAX_REPLAYS),
             library: cfg.library,
+            app: cfg.app,
             started: Places::new("runs", MAX_STARTED_EACH, MAX_STARTED),
             seated: Places::new("seat acts", MAX_SEATED_EACH, MAX_SEATED),
             live: Mutex::default(),
@@ -625,6 +634,11 @@ impl Edge {
     /// The plans a run can be started of.
     pub fn plans(&self) -> usize {
         self.library.as_ref().map_or(0, |l| l.rows().len())
+    }
+
+    /// The digest of the page it serves.
+    pub fn app(&self) -> Option<Digest> {
+        self.app.as_ref().map(|a| a.digest)
     }
 
     fn all(&self) -> std::sync::RwLockReadGuard<'_, Vec<Run>> {
@@ -1030,7 +1044,10 @@ async fn answer<B: Body>(
             routes: rows(),
             limits: limits(),
             plans: edge.library.as_ref().map(Library::rows).unwrap_or_default(),
+            app: edge.app(),
         })),
+        (Method::Get, "/") => page_file(edge, INDEX),
+        (Method::Get, "/app/{file}") => page_file(edge, var.unwrap_or_default()),
         (Method::Get, "/v1/runs") => list(edge, page).await,
         (Method::Post, "/v1/runs") => started(edge, req).await,
         (Method::Get, "/v1/runs/{run}") => status(edge, var).await,
@@ -1060,6 +1077,34 @@ async fn answer<B: Body>(
             ),
         )),
     }
+}
+
+/// A file of the page, with what the browser is to hold it to.
+fn page_file(edge: &Edge, name: &str) -> Result<Response<Answer>, Failed> {
+    let none = |code, detail: &str| Failed::new(StatusCode::NOT_FOUND, code, detail);
+    let Some(app) = &edge.app else {
+        return Err(none(
+            "no_app",
+            "the edge was started without --app DIR and serves no page",
+        ));
+    };
+    let Some(File { media, bytes, .. }) = app.file(name) else {
+        return Err(none("no_such_file", "the page has no file of that name"));
+    };
+    let mut resp = Response::new(Answer::Whole(bytes.clone()));
+    let h = resp.headers_mut();
+    for (name, value) in [
+        (CONTENT_TYPE, *media),
+        (CONTENT_SECURITY_POLICY, PAGE_POLICY),
+        (REFERRER_POLICY, "no-referrer"),
+        (
+            HeaderName::from_static("cross-origin-opener-policy"),
+            "same-origin",
+        ),
+    ] {
+        h.insert(name, HeaderValue::from_static(value));
+    }
+    Ok(resp)
 }
 
 async fn list(edge: &Arc<Edge>, page: Page) -> Result<Response<Answer>, Failed> {
@@ -1411,6 +1456,15 @@ impl Drop for Counted {
     }
 }
 
+/// Ends the streams of a run that nobody reads any more.
+struct Ends(Arc<Feed>);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
 fn begin(
     edge: Arc<Edge>,
     place: Place,
@@ -1461,11 +1515,13 @@ fn begin(
     }
     let thread = std::thread::Builder::new().name("om-ares run".into());
     let folder = act.folder();
+    // With the thread, whether it ends, panics or is never there.
+    let ends = Ends(feed);
     let spawned = thread.spawn(move || {
         let _held = (place, &counted);
         counted
             .0
-            .see_through((n, &feed), &plan, &program, &act, &task);
+            .see_through((n, &ends.0), &plan, &program, &act, &task);
     });
     if let Err(e) = spawned {
         // It stands as under way until the next start settles it.
@@ -1615,6 +1671,14 @@ async fn route(edge: Arc<Edge>, req: Request<Incoming>) -> Result<Response<Answe
     h.entry(CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
     h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    // Every answer has the page's origin, so none may be read as a page or
+    // by another site.
+    h.entry(CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(POLICY));
+    h.insert(
+        HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
     let read = resp.extensions_mut().remove::<BodyRead>().is_some();
     Ok(framing.finish(resp, read))
 }

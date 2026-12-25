@@ -130,21 +130,29 @@ fn beside(record: &Record, source: &EventSource, name: &str) -> Vec<ReplayLeg> {
     legs
 }
 
-fn coordinated(run: &Path, head: Digest32, agents: &[AgentStatus]) -> Result<(), String> {
-    let dir = run.join("coord");
-    let log = CoordLog::read_verified(&dir.join("coord.log"), head).map_err(|e| e.to_string())?;
-    let store = store(&dir.join("store"))?;
+/// The policy the coordinator of `log` opened with, out of its store.
+pub(crate) fn policy_of(
+    log: &CoordLog,
+    store: &dyn DeliverableStore,
+) -> Result<CoordinatorPolicy, String> {
     let Some(CoordKind::Open { policy, .. }) = log.entries().first().map(|e| &e.body().kind) else {
         return Err(at(
             "the coordinator's chain does not start with its open",
             "",
         ));
     };
-    let policy = store
+    let bytes = store
         .get(policy)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| at("the policy is not in the coordinator's store", policy))?;
-    let policy = CoordinatorPolicy::decode(&policy).map_err(|e| e.to_string())?;
+    CoordinatorPolicy::decode(&bytes).map_err(|e| e.to_string())
+}
+
+fn coordinated(run: &Path, head: Digest32, agents: &[AgentStatus]) -> Result<(), String> {
+    let dir = run.join("coord");
+    let log = CoordLog::read_verified(&dir.join("coord.log"), head).map_err(|e| e.to_string())?;
+    let store = store(&dir.join("store"))?;
+    let policy = policy_of(&log, &store)?;
     let mut taps = Vec::new();
     for agent in agents {
         let name = agent.name.as_bytes();

@@ -30,8 +30,8 @@ fn a_path_has_the_class_of_its_row_and_everything_else_is_unknown() {
     );
     for p in [
         "",
-        "/",
         "*",
+        "/app",
         "/V1/runs",
         "/v1//runs",
         "/v1/runs/%2e%2e/events/x",
@@ -159,6 +159,7 @@ fn edge_with(tag: &str, library: Option<Library>) -> (Arc<Edge>, PathBuf) {
         hosts: HostPolicy::local(),
         facts: None,
         library,
+        app: None,
     })
     .unwrap();
     assert_eq!(said, Vec::<String>::new());
@@ -453,6 +454,138 @@ fn coordinator(run: &Path) -> (Coordinator, om_coord::SpoolCoordinator) {
     (c, spool)
 }
 
+/// A model that gives no reply, so that a proposal it is asked about stays
+/// without an answer.
+struct NoReply;
+
+impl om_harness::agent::ports::ModelPort for NoReply {
+    fn identity(&self) -> om_ir::digest::Digest32 {
+        om_ir::digest::Digest32([9; 32])
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        None
+    }
+
+    fn complete(
+        &mut self,
+        _: &om_harness::ir::harness_loop::ModelRequest,
+        _: u64,
+    ) -> Result<om_harness::ir::harness_loop::ModelReply, om_harness::agent::ports::ModelError>
+    {
+        Err(om_harness::agent::ports::ModelError {
+            kind: om_harness::ir::harness_loop::ModelFailureKind::Connection,
+            detail: "no reply".into(),
+        })
+    }
+}
+
+/// A proposal is shown while a person can answer it: not once its agent's
+/// chain has closed, and not where a model answers in a person's place.
+#[test]
+fn only_what_a_person_can_answer_is_shown_as_open() {
+    use om_harness::agent::ports::BusPort;
+    use om_harness::ir::harness_loop::bus::{
+        AnswererPolicy, BusBody, BusMessage, CoordinatorPolicy, Proposal, Trigger,
+    };
+    use om_harness::ir::harness_loop::Sampling;
+    use om_ir::digest::Digest32;
+    let (edge, dir) = edge("asks");
+    let one = dir.join("root/runs/one");
+    let head = std::fs::read_to_string(one.join("loop.head")).unwrap();
+    let head = Digest32(
+        from_json::<Digest>(format!("{:?}", head.trim()).as_bytes())
+            .unwrap()
+            .0,
+    );
+    let log = om_harness::LoopLog::read_verified(&one.join("loop.log"), head).unwrap();
+    let whole = log.entries().len();
+    let agents = [b"a".to_vec()];
+    for (folder, seat) in [("seat", true), ("model", false)] {
+        let run = dir.join("root/runs").join(folder);
+        std::fs::create_dir_all(run.join("coord")).unwrap();
+        let mut model = NoReply;
+        let policy = CoordinatorPolicy {
+            seat,
+            answerer: match seat {
+                true => AnswererPolicy::Seat,
+                false => AnswererPolicy::Model {
+                    identity: Digest32([9; 32]),
+                },
+            },
+            ..CoordinatorPolicy::with_defaults(3)
+        };
+        let sampling = Sampling {
+            temperature_milli: 0,
+            top_p_milli: 1000,
+            max_output_tokens: 64,
+            seed: None,
+        };
+        let ask = om_coord::ModelAnswerer::new(&mut model, sampling, 10);
+        let mut spool = om_coord::SpoolCoordinator::open(&run.join("spool"), &agents).unwrap();
+        if seat {
+            spool = spool.with_seat().unwrap();
+        }
+        let mut a = om_coord::SpoolEndpoint::open(&run.join("spool"), b"a").unwrap();
+        let store = om_harness::DirStore::open(run.join("coord/store")).unwrap();
+        let journal = run.join("coord/coord.log");
+        let mut c = om_coord::Coordinator::open_journaled(
+            policy,
+            &agents,
+            store,
+            (!seat).then_some(ask),
+            &journal,
+        )
+        .unwrap();
+        for e in &log.entries()[..whole - 1] {
+            a.sealed(e).unwrap();
+        }
+        let digest = |n| Digest32([n; 32]);
+        let proposal = BusMessage {
+            agent: b"a".to_vec(),
+            run: log.entries()[0].digest(),
+            seq: 1,
+            body: BusBody::Proposal(Box::new(Proposal {
+                goal: digest(1),
+                number: 1,
+                trigger: Trigger::StallLimit { stalled: 2 },
+                tried: vec![(1, digest(3))],
+                findings: vec![digest(4)],
+                failed_calls: vec![],
+                known: vec![],
+                why: b"why".to_vec(),
+                approach: b"approach".to_vec(),
+                research: None,
+                hypothesis: None,
+                ask: None,
+            })),
+        };
+        a.send(&proposal.encode().unwrap()).unwrap();
+        c.pump(&mut spool).unwrap();
+        let open = || {
+            let log = crate::seat::journal(&edge.root, folder).unwrap().unwrap();
+            crate::seat::asks(&edge.root, folder, &log).unwrap().0
+        };
+        let shown = open();
+        assert_eq!(shown.len(), usize::from(seat), "{folder}");
+        if let [p] = &shown[..] {
+            // Its receipt is the entry that took it.
+            let took = c.log().entries().iter().find(|e| {
+                matches!(
+                    e.body().kind,
+                    om_harness::ir::harness_loop::bus::CoordKind::Took { .. }
+                )
+            });
+            assert_eq!(p.entry.0, took.unwrap().digest().0);
+        }
+        a.sealed(&log.entries()[whole - 1]).unwrap();
+        assert_eq!(open().len(), usize::from(seat), "{folder}: not read yet");
+        c.pump(&mut spool).unwrap();
+        assert_eq!(open(), [], "{folder}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A run under way is followed from its coordinator's chain; its stream ends
 /// with the edge, and with a run that leaves no record, and gives no `end`.
 #[test]
@@ -548,6 +681,19 @@ fn a_run_is_followed_as_its_chain_grows_and_its_stream_ends_without_an_end() {
     assert!(crate::record::read(&of(&one)).is_ok());
     assert!(edge.streams.open.lock().unwrap().is_empty());
     assert_eq!(no(&one, None), (409, "not_closed".into()));
+
+    // Nor does one stay open when the run's thread goes wrong or never is.
+    let feed = Arc::new(Feed::default());
+    let mut follows = feed.follow(0);
+    let ends = Ends(feed);
+    std::thread::spawn(move || {
+        let _held = ends;
+        std::panic::resume_unwind(Box::new(()));
+    })
+    .join()
+    .unwrap_err();
+    let ended = now(std::future::poll_fn(|cx| follows.poll_next(cx)));
+    assert!(ended.is_none());
 
     // An edge that is told to stop ends the streams before the runs.
     let two = start();

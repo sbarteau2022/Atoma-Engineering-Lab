@@ -133,7 +133,7 @@ pub(crate) struct Follower<'a> {
     /// How long the coordinator's chain was when it was last read well.
     read: u64,
     next: Instant,
-    /// A reading failed, and that was said.
+    /// The last reading failed, and that was said.
     said: bool,
 }
 
@@ -150,8 +150,8 @@ impl<'a> Follower<'a> {
     }
 
     /// Reads what is new, when something is and the last reading is long
-    /// enough ago. A reading that fails ends nothing: it is said once and
-    /// tried again, and the closed record decides.
+    /// enough ago. A reading that fails ends nothing: it is said, once until one
+    /// succeeds, and tried again, and the closed record decides.
     pub(crate) fn look(&mut self) {
         let since = Instant::now();
         if since < self.next {
@@ -164,7 +164,7 @@ impl<'a> Follower<'a> {
             return;
         }
         match self.take() {
-            Ok(()) => self.read = long,
+            Ok(()) => (self.read, self.said) = (long, false),
             Err(why) if !self.said => {
                 self.said = true;
                 eprintln!(

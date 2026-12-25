@@ -93,3 +93,28 @@ fn a_feed_that_is_ended_gives_what_it_holds_and_no_more() {
     feed.close(vec![event(0), event(1)]);
     assert_eq!(drain(&mut feed.follow(0), &told), (vec![0, 1], true));
 }
+
+#[test]
+fn a_reading_that_fails_is_said_again_once_one_has_succeeded() {
+    let run = std::env::temp_dir().join(format!("om-ares-said-{}", std::process::id()));
+    std::fs::create_dir_all(run.join("coord")).unwrap();
+    let chain = run.join("coord/coord.log");
+    let feed = Feed::default();
+    let mut f = Follower::new(run.clone(), &feed);
+    let look = |f: &mut Follower<'_>, bytes: Option<&[u8]>| {
+        match bytes {
+            Some(bytes) => std::fs::write(&chain, bytes).unwrap(),
+            None => std::fs::remove_file(&chain).unwrap(),
+        }
+        f.next = Instant::now();
+        f.look();
+        f.said
+    };
+    assert!(look(&mut f, Some(&[7; 100])));
+    assert!(look(&mut f, Some(&[8; 200])));
+    // A run whose chain is not there yet reads well, as nothing.
+    f.read = 1;
+    assert!(!look(&mut f, None));
+    assert!(look(&mut f, Some(&[7; 100])));
+    std::fs::remove_dir_all(&run).unwrap();
+}

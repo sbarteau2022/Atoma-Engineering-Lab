@@ -11,12 +11,13 @@
 //! gate; the replay of one of those runs ([`replay`]), the start of one from the
 //! plan library ([`start`], [`plans`]) and a person's acts on the seat of one
 //! under way ([`seat`]), and the events of one while it goes on ([`live`],
-//! all EDGE-5).
+//! all EDGE-5); and the page a person's browser is served ([`app`], EDGE-7).
 //!
 //! Provenance: written in this repository (packet EDGE-6, 2026-12-24). No
 //! source file is carried.
 
 pub mod acts;
+pub mod app;
 pub mod events;
 pub mod live;
 pub mod plans;
