@@ -1,1 +1,0 @@
-| 2026-12-25 | AGG-2: `om-report index ROOT` lists every report in a folder, each held to its record (§8.4.72) | One view across runs, computed from the folder so parallel runs never race on a shared file |

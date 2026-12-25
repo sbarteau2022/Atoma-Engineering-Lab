@@ -1,1 +1,0 @@
-| 2026-12-25 | DEC-1: the report reads the governed record as the task's decision log (`task.json` `decisions`), and `govern review`/`integrate` compile it again (§8.4.72) | The owner asked for decision-log tracking with automatic aggregation (19:35Z); the governed record already chains decisions and findings, so a second log would repeat it |
