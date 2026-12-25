@@ -211,7 +211,8 @@ fn class_of(named: Named<'_>) -> Class {
     }
 }
 
-/// An answer's body: one JSON document, or a run's events one by one.
+/// An answer's body: nothing, bytes sent whole (a JSON document or a file of
+/// the page), or a run's events one by one.
 #[derive(Default)]
 pub enum Answer {
     #[default]
@@ -339,6 +340,7 @@ impl Drop for Place {
 
 /// What the edge is started with.
 pub struct Config {
+    /// `ARES_ROOT`: made when it is not there, and kept to this account.
     pub root: PathBuf,
     /// Who may sign in, and the new file every decision is written to.
     pub principals: Principals,

@@ -1,7 +1,6 @@
 //! Keeping a file's bytes out of the OS page cache (stage OFF, ONE_MIND.md
-//! §3.4.5.6, PR-OFF-1). It lives here because it is a foreign call and this
-//! crate is where the workspace's unsafe code is allowed; `om-drive` forbids
-//! unsafe code.
+//! §3.4.5.6, PR-OFF-1). It lives here because it is a foreign call, which this
+//! crate already makes, and `om-drive`, which uses it, forbids unsafe code.
 //!
 //! Provenance: written in this repository for stage OFF, 2026-12-22.
 

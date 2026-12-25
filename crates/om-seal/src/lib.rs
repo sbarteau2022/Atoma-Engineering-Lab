@@ -6,8 +6,8 @@
 //!
 //! # What it binds
 //!
-//! A run made with `om-loop --seal` (loop plan version 21) records, for every
-//! model attempt, a `Sealed` entry: the edge's request id and, when the
+//! A run made with `om-loop --seal` (the plan's sealed option, loop plan
+//! version 21 or later) records, for every model attempt, a `Sealed` entry: the edge's request id and, when the
 //! driver admitted the request, the server's record id and the driver's
 //! ticket (`x-om-record`, `x-om-ticket`). The server's run directory holds
 //! `record-id.bin` and `edge.log` (crates/om-server/src/edge_log.rs) beside
@@ -39,10 +39,12 @@
 //!
 //! [`verify`] rebuilds the seal body from the two sides and compares it with
 //! the stored body field by field, naming the first field that differs. The
-//! loop side is replayed (`replay_loop` gives the same chain). The server
-//! side's logs are checked against the manifest's heads (each chain is
-//! whole and ends where the manifest says); recomputing the engine's steps is
-//! `om-server verify`, which needs the model, and is named, not done, here.
+//! loop side is replayed (`replay_loop` gives the same chain). Of the server
+//! side, the core log and the input log are checked against the manifest's
+//! heads (each chain is whole and ends where the manifest says) and
+//! `edge.log` against its own chain; the other logs are not read. Recomputing
+//! the engine's steps is `om-server verify`, which needs the model, and is
+//! named, not done, here.
 //!
 //! # Authentication (from the security packet, 2026-12-24)
 //!
@@ -66,6 +68,10 @@
 //!
 //! # Stated limits
 //!
+//! - **Typed submits are not matched.** The joins above read plain `Submit`
+//!   inputs only. A request a server took as `SubmitTyped` (the typed-DAG
+//!   prefix index, `--prefix dag`, with spans) has an admission frame and no
+//!   match, so such a run is refused.
 //! - **An unclosed run may lack its last admissions.** A kill can fall between
 //!   the scheduler's admission and the frame's sync, so the check above is for
 //!   closed runs only: on an unclosed one a cut tail and a crash look alike.

@@ -98,15 +98,12 @@ fn wide_lt(a: i128, b: i128, c: i128, d: i128) -> bool {
     }
 }
 
-/// The admissible option with the least F. Ties break to the lowest index.
-/// `None` when no option is admissible.
-///
-/// This is what `Regulator::decide` calls. Its options carry no cost bound,
-/// information gain or quality, so it keeps the lowest index and every
-/// receipt already recorded verifies unchanged; [`argmin_bounded`] is the
-/// tie-break of §3.7.7 for a caller that holds those bounds.
-/// The admissible option with the least `g`, ties to the lowest index.
-/// Every term is a version-2 rational. A product that does not fit is a refusal.
+/// The admissible option with the least `g`, ties to the lowest index; `None`
+/// when no option is admissible. `Regulator::decide` calls it for a decision
+/// that carries `β`. Every admissible term must be an objective rational
+/// (version 2 or later): a version-1 term is refused, and so is a denominator
+/// that is not positive when two terms are compared. The comparison is exact
+/// in 256 bits.
 pub fn argmin_g(terms: &[OptionTerms]) -> Result<Option<usize>, OmError> {
     let mut best: Option<usize> = None;
     for (i, t) in terms.iter().enumerate() {
@@ -146,7 +143,13 @@ pub fn argmin_g(terms: &[OptionTerms]) -> Result<Option<usize>, OmError> {
 }
 
 /// The admissible option with the least F. Ties break to the lowest index.
-/// `None` when no option is admissible. Version-1 decisions only.
+/// `None` when no option is admissible.
+///
+/// This is what `Regulator::decide` calls for a version-1 decision (no `β`).
+/// Its options carry no cost bound, information gain or quality, so it keeps
+/// the lowest index and every receipt already recorded verifies unchanged;
+/// [`argmin_bounded`] is the tie-break of §3.7.7 for a caller that holds those
+/// bounds.
 pub fn argmin(terms: &[OptionTerms]) -> Option<usize> {
     let mut best: Option<usize> = None;
     for (i, t) in terms.iter().enumerate() {

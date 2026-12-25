@@ -21,9 +21,9 @@
 //! ENDPOINT OPTIONS: [--key-env NAME] [--ca FILE] [--timeout-ms N]
 //! ```
 //!
-//! Nothing leaves the machine unless a command names an endpoint: there is no
-//! default host, and `om-loop` without these subcommands sends nothing to
-//! either. `--url` follows the TLS rule of [`crate::endpoint`]. `--key-env`
+//! These subcommands send nothing unless a command names an endpoint: there
+//! is no default host. Outside them, an `om-loop` run queries the library only
+//! when given `--library` (see [`crate::port`]). `--url` follows the TLS rule of [`crate::endpoint`]. `--key-env`
 //! names the environment variable holding the key (the library's `api-key`
 //! header; the export's `--key-header`, `authorization` by default); the value
 //! is never printed. `--ca` adds a PEM file of trust roots for a self-hosted

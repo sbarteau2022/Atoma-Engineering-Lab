@@ -5,7 +5,7 @@
 //! rebuilt, not carried; it answers the audit findings of
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
-//! [`Recorder`] turns what the scheduler planned and what the engine
+//! `Recorder` turns what the scheduler planned and what the engine
 //! returned into `om_core` receipts, for plans that a scheduler built (it
 //! replaced the adapter `om_core::reference::ReferenceCore`, removed by
 //! DEL-3): the same reads of the context pages before the step
@@ -35,20 +35,20 @@
 //! |---|---|
 //! | `input_tokens`, `position_start`, `plan_id` | the scheduler's plan |
 //! | `phase` | `Decode` when `position_start` is at or after the attempt's prompt length, else `PrefillChunk` |
-//! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`); earlier rows `Unused` |
+//! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`), a verify step also giving one per accepted draft in the rows after it; other rows `Unused` |
 //! | `engine_receipt` | `receipt_sha256` of the report |
-//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read |
-//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read) |
-//! | `state_after` | the plan's `snapshot_out`, copied after the step and digested by the writer's thread; `Value(None)` without one |
+//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read. At pipeline depth 2 the digest is the one taken from the step capture that last wrote the page |
+//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read; at pipeline depth 2 from the step's capture) |
+//! | `state_after` | the plan's `snapshot_out` as the step left it (leased from the engine, else a copy, at pipeline depth 2 from the step's capture), digested on the writer's threads; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
-//! | `band` | for a run that binds kernels ([`StepKernels`]), the band of the executor pass the sequence ran in ([`PassRule`]); else `NotReported(NoKernelRegistry)` |
+//! | `band` | for a run that binds kernels (`StepKernels`), the band of the executor pass the sequence ran in (`PassRule`); else `NotReported(NoKernelRegistry)` |
 //! | `kernels` | the bound variants of that band, filled by the log (K-R3); a run that binds none writes version 1 steps, as before |
 //! | `launches`, `weight_bytes_read` | `NotReported(NoPerKernelCounters)` (no executor counts them) |
 //! | `store_calls`, `compiles`, `graph_builds` | `NotReported(NoStoreCounter)`, `NotReported(NoBuildCounters)` |
 //! | measured `wall_ns`, `encode_ns` | the engine's timeline (`done_ns - submit_ns`) and the report's `encode_ns` |
 //! | measured `gpu_ns`, `launch_times` | `NotReported(NoGpuTimer)`, `NotReported(NoPerKernelCounters)` |
 //! | `time_budget_ms` | `(deadline - now) * ms_per_tick` at admission; `u32::MAX` for a request with no deadline (the field has no "none") |
-//! | `SamplingRule` | the request's own (a seeded request's base seed; the plans carry seeds derived per step) |
+//! | `SamplingRule` | the request's own (a seeded request's base seed; the plans carry seeds derived per step); a forced request records greedy |
 //!
 //! A step the engine refused (the whole step or this sequence) writes no step
 //! receipt: the core log has no shape for a refused step that the scheduler
@@ -999,8 +999,8 @@ impl Recorder {
 // cause (and hole when one applies). An offered set of fewer than two
 // options is `NoChoice`; one larger than `MAX_OPTIONS` (e.g. 17: 16 drafts
 // and the default) is `TooManyToAsk` with its count and digest; 2..=16
-// options is `Ask` with the regulator's proposal and the default taken by
-// Shadow. The plan is not in this log.
+// options is `Ask` with the regulator's proposal and the default taken.
+// The plan is not in this log.
 
 /// File magic of the forward log.
 pub const FORWARD_MAGIC: &[u8; 16] = b"om-drive-forward";
@@ -1015,8 +1015,8 @@ const HEADER_LEN: usize = 16 + 2 + 1;
 // hole(2), cause_tag(1).
 const FIXED_BODY_LEN: usize = 21 + 2 + 8 + 32 + 8 + 8 + 1 + 1 + 1 + 32 + 2 + 2 + 2 + 1;
 /// The longest cause text, in bytes, a forward record can carry. A longer
-/// cause is refused at [`ForwardLog::push`] / [`ForwardLog::from_records`]
-/// with [`CAUSE_TOO_LONG`]; it is never shortened.
+/// cause is refused with [`CAUSE_TOO_LONG`] when a record is added to a
+/// [`ForwardLog`] ([`ForwardLog::from_records`] too); it is never shortened.
 pub const MAX_CAUSE_BYTES: usize = 16_384;
 /// The refusal text, as the `what` of the `drive.forward` site, for a
 /// forward record whose cause is longer than [`MAX_CAUSE_BYTES`], on write
@@ -1040,8 +1040,9 @@ pub enum ForwardRecordClass {
     /// default): recorded with its count and digest, not handed to
     /// `Decision`, both answers absent.
     TooManyToAsk,
-    /// Two to `MAX_OPTIONS` options: eligible to consult the regulator in
-    /// `Shadow` (and refused in `Acting`).
+    /// Two to `MAX_OPTIONS` options. The regulator is consulted (`Shadow`,
+    /// or `Acting` where every option passes the lossless gate) once it has
+    /// measured costs; until then both answers are absent.
     Ask,
 }
 
@@ -1060,7 +1061,7 @@ pub struct ForwardRecord {
     /// Absent when no decision was handed to the regulator.
     pub regulator_answer: Option<u8>,
     /// Absent when no decision was handed to the regulator. When present
-    /// it is the default index Shadow took, not an option that was run.
+    /// it is the default index (in `Acting` a non-default choice is refused).
     pub taken_answer: Option<u8>,
     pub hole: Option<HoleId>,
     /// Present when `class == ForwardRecordClass::Refused`: the error or

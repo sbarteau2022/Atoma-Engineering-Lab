@@ -12,6 +12,7 @@
 //! | `edit_file` | `read_file`, one exact replacement, `write_file` |
 //! | `view_image` | `read_file`; the picture goes to the model (only when it takes images) |
 //! | `mcp_find`, `mcp_call` | the task's applications (only when it has any) |
+//! | `calc` | `read_file` and `write_file` of its workbook (`exec` to ask whether a workbook that cannot be read is there); the numbers are worked here, in `om-calc` |
 //! | `delegate` | nothing itself: it runs subagents ([`crate::delegate`]; only when the settings allow any, and only for the lead) |
 //!
 //! A command that ran and failed is a result, with its exit code. A call that
@@ -21,7 +22,7 @@
 //! # Images
 //!
 //! The loop's messages are text. A picture is put on the [`ImageShelf`] under
-//! its SHA-256 and the result carries the line [`image_line`] writes; the
+//! its SHA-256 and the result carries the line `image_line` writes; the
 //! model port turns that line into the picture when it writes the request.
 //! A line that names nothing on the shelf is only text, so nothing a command
 //! prints can put a picture in a request that the shelf does not hold.

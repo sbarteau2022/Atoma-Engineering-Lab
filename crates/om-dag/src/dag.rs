@@ -13,6 +13,8 @@ use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+/// The number of span kinds: the length of the per-kind count arrays,
+/// indexed by `SpanKind::index`.
 pub const KINDS: usize = SpanKind::ALL.len();
 
 /// Who wrote a node's stored state.

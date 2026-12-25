@@ -46,7 +46,7 @@ pub struct Span {
     pub nth: u32,
 }
 
-/// How a tool call ended, as packet TEL-1 divides them. `Rule` is this
+/// How a tool call ended, as packet TEL-1 divides them. `RefusedRule` is this
 /// build's: the loop's own rules (a budget, a readback that is due) refuse
 /// calls that are neither malformed nor forbidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -180,6 +180,8 @@ pub struct Recorded {
     pub times: Option<Times>,
     /// The run and the turn this one was started from, if from another.
     pub origin: Option<Origin>,
+    /// What a server's record says of a call, by (turn, attempt). Empty when
+    /// no `--record` was given.
     pub served: BTreeMap<(u32, u32), Served>,
     /// The digest of the seal's body for this run and the server records
     /// given (a signed seal of the same run has the same one), or why none
@@ -191,6 +193,8 @@ pub struct Recorded {
 }
 
 pub struct Agent {
+    /// The slice's name in a dispatch, `loop` for a single run. The agent's
+    /// log is `agents/NAME.json`.
     pub name: String,
     /// The record, or why there is none.
     pub record: Had<Recorded>,
@@ -237,7 +241,14 @@ impl Recorded {
     /// The times log is this run's: its calls are the transcript's requests in
     /// order, and there is one for each model attempt of the chain, but for
     /// the last ones when the loop could not ask. A run that ended in an
-    /// error may have made one call more than its chain could record.
+    /// error may have made a call more than its chain could record, so extra
+    /// calls are refused only in a run that closed.
+    ///
+    /// A run killed before its end has no transcript (it is written at the
+    /// end; `om-loop recover` keeps the chain and `store/`), so for a run that
+    /// did not close and whose transcript holds no request the requests are
+    /// not compared;
+    /// the count against the chain's attempts below still holds.
     fn hold_times(&self, dir: &Path) -> Result<(), String> {
         let Some(t) = &self.times else {
             return Ok(());
@@ -253,7 +264,12 @@ impl Recorded {
             .map(|(_, c)| c.request)
             .filter(|d| *d != Digest32::ZERO)
             .collect();
-        let sent = transcript(dir)?;
+        let died = !self.finished() && transcript(dir).map_or(true, |s| s.is_empty());
+        let sent = if died {
+            timed.clone()
+        } else {
+            transcript(dir)?
+        };
         if timed != sent {
             return Err(fault(
                 "the calls of times.log are not the transcript's requests, in order",
@@ -440,7 +456,16 @@ pub fn tool_name(t: &ToolCallRow) -> String {
 
 /// The digests of the requests of a run's transcript, in order.
 fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
-    let digest = |p: &std::path::PathBuf| std::fs::read(p).map(|b| om_harness::sha256(&b));
+    // Only a regular file is read: a named pipe left where an exchange
+    // belongs would hold the compile, and with it the run, forever.
+    let digest = |p: &std::path::PathBuf| {
+        let kind = std::fs::symlink_metadata(p)?.file_type();
+        if !kind.is_file() {
+            let what = format!("{} is not a regular file", p.display());
+            return Err(std::io::Error::other(what));
+        }
+        std::fs::read(p).map(|b| om_harness::sha256(&b))
+    };
     let files = om_seal::requests(dir).map_err(|e| e.to_string())?;
     let all: Result<_, std::io::Error> = files.iter().map(digest).collect();
     all.map_err(|e| fault("cannot read the transcript", e))
@@ -635,7 +660,7 @@ impl Agent {
                     ),
                     ("redesigns", r.count(DecisionKind::Redesign, None).into()),
                     ("findings", Json::Absent(TASK_LEVEL.into())),
-                    ("rollbacks", not_built("rollback is")),
+                    ("rollbacks", Json::Absent(TASK_LEVEL.into())),
                 ]),
             ),
             ("engineering_decisions", Json::Absent(TASK_LEVEL.into())),

@@ -99,7 +99,9 @@ fn sha(parts: &[&[u8]]) -> Digest32 {
 /// Who wrote a log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
+    /// `om-drive`: admitted, step and ended frames.
     Server,
+    /// `om-harness-model`: call frames.
     Harness,
 }
 
@@ -157,8 +159,10 @@ pub struct Call {
     pub pieces: Vec<u64>,
 }
 
+/// What one frame says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
+    /// The server admitted a request.
     Admitted {
         ticket: u64,
     },
@@ -171,18 +175,23 @@ pub enum What {
         /// Each request that got tokens in this step, and how many.
         tokens: Vec<(u64, u32)>,
     },
+    /// A request ended.
     Ended {
         ticket: u64,
     },
     Call(Call),
+    /// The last frame of a log that was closed.
     Closed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frame {
+    /// 1, 2, ... in the log.
     pub seq: u64,
+    /// Nanoseconds since the log was opened.
     pub at: u64,
     pub what: What,
+    /// What the next frame names as its `prev`.
     pub digest: Digest32,
 }
 

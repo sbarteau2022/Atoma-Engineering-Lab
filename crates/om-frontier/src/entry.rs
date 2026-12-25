@@ -2,7 +2,7 @@
 //! path of PH-3).
 //!
 //! Provenance: written in this repository for packet PH-3 (ONE_MIND.md
-//! §8.4.8, "Entry"). Read from a closed loop log only:
+//! §8.4.8). Read from a closed loop log only:
 //! - the run closed without a finish after the PH-2 checker refused a
 //!   `finish` at least once: [`EntryReason::CheckerPastBudget`];
 //! - the run closed without a finish after a repeat warning was shown:
@@ -10,13 +10,15 @@
 //! - otherwise none. A finished run, a cancelled run and a model failure open
 //!   no goal, and neither does a session that ended because no user turn
 //!   was left or its turn source failed (packet HAR-TURN). The agent loop has no typed BLOCKED finish yet (C87 a is ruled,
-//!   not built in the loop), so [`EntryReason::Blocked`] comes only from a
-//!   frontier step itself or from the owner.
+//!   not built in the loop), so this module never returns
+//!   [`EntryReason::Blocked`]; only a caller's `GoalSpec` can name it.
 
 use crate::types::EntryReason;
 use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopOutcome, NoticeRole};
 use om_harness::LoopLog;
 
+/// `None` for a log that is not closed, and for the closures the module text
+/// names as opening no goal.
 pub fn entry_reason(log: &LoopLog) -> Option<EntryReason> {
     let outcome = log.closed()?;
     match outcome {

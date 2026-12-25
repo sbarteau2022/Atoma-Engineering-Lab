@@ -35,15 +35,17 @@ pub struct IngressReceipt {
     /// Bytes after the normalizer, added tokens included. Equal to `bytes_in`
     /// when the normalizer changed nothing.
     pub bytes_normalized: usize,
-    /// How many places the normalizer changed. A place is one base character
-    /// with the marks that follow it.
+    /// How many places the normalizer changed. A place starts at a character
+    /// that never combines with what precedes it (every ASCII character, for
+    /// one) and runs up to the next such character.
     pub normalizer_changes: usize,
     pub words: usize,
     /// The added tokens matched in the input. The transducer inserts no token
     /// of its own.
     pub added: Vec<AddedMatch>,
-    /// How many times the text of an added token stood in a request's content
-    /// and was read as ordinary text (packet GUARD-1). Always 0 for
+    /// How many times the text of an added token stood in, or ran into, a
+    /// request's content and was read as ordinary text (packet GUARD-1).
+    /// Always 0 for
     /// [`TransducerProgram::ingress`], which knows no content.
     pub held: usize,
     pub ids_out: usize,

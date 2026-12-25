@@ -100,7 +100,7 @@ impl O {
 }
 #[test]
 fn fuzz() {
-    fuzz_run(false);
+    fuzz_run(false, false);
 }
 
 /// Stage OFF revision 3 (page runs): the same workloads on the recurrent
@@ -109,10 +109,127 @@ fn fuzz() {
 /// what this request's own prompt would have written, like any other reuse.
 #[test]
 fn fuzz_with_page_runs_on_disk() {
-    fuzz_run(true);
+    fuzz_run(true, false);
 }
 
-fn fuzz_run(spill: bool) {
+/// Packet MEM-2: the same with a disk budget that changes at random. The
+/// folder holds exactly the files the scheduler counts, a dropped file is one
+/// that is there, and no reuse reads bytes that were dropped.
+#[test]
+fn fuzz_with_a_disk_budget_that_moves() {
+    fuzz_run(true, true);
+}
+
+/// Checks the page files dropped by the inputs since entry `read` of the
+/// decision log: while a checkpoint is left to drop, a page goes only when
+/// nothing needs it, or its page is still cached or just being written again.
+/// Answers where it stopped.
+fn drops_are_unneeded(s: &Session, read: usize) -> usize {
+    let c = &s.core;
+    let log = s.decision_log().receipts();
+    for r in &log[read..] {
+        let Decision::SpilledDropped {
+            hash,
+            file: DiskFile::Page,
+        } = &r.body().decision
+        else {
+            continue;
+        };
+        let needed = c.spilled.contains(hash)
+            || c.spill_pending.contains_key(hash)
+            || c.spilled_children.contains_key(hash)
+            || c.cached_children.contains_key(hash);
+        assert!(
+            !needed
+                || c.spilled.is_empty()
+                || c.hash_page.contains_key(hash)
+                || c.page_spill_pending.contains_key(hash),
+            "a page file that is needed was dropped"
+        );
+    }
+    log.len()
+}
+
+/// The blocks in the cache before an input: how deep each is and how many
+/// children were cached under it. After it, [`UnderChildren::after`] finds the
+/// victims that had some, which only the last resort of a request running
+/// alone may take, the deepest first.
+struct UnderChildren {
+    blocks: BTreeMap<BlockHash, (u32, u32, Option<BlockHash>)>,
+    /// Those no request uses.
+    idle: BTreeSet<BlockHash>,
+    running: usize,
+    read: usize,
+}
+
+impl UnderChildren {
+    fn before(s: &Session) -> UnderChildren {
+        let depth: BTreeMap<_, _> = s
+            .core
+            .meta
+            .values()
+            .map(|m| (m.hash, m.prefix_depth))
+            .collect();
+        let blocks = s
+            .core
+            .blocks_info
+            .iter()
+            .filter_map(|(h, b)| Some((*h, (*depth.get(h)?, b.children, b.parent))));
+        UnderChildren {
+            blocks: blocks.collect(),
+            idle: s
+                .core
+                .blocks
+                .evictable()
+                .iter()
+                .filter_map(|e| e.0)
+                .collect(),
+            running: s.core.running.len(),
+            read: s.decision_log().receipts().len(),
+        }
+    }
+
+    fn after(mut self, s: &Session) -> usize {
+        let mut taken = 0;
+        for d in &s.decision_log().receipts()[self.read..] {
+            let victims = match &d.body().decision {
+                Decision::Admitted { .. } => {
+                    self.running += 1;
+                    continue;
+                }
+                Decision::Preempted { .. } => {
+                    self.running -= 1;
+                    continue;
+                }
+                Decision::Evicted { victims, .. } => victims,
+                _ => continue,
+            };
+            for v in victims {
+                let Some((depth, children, parent)) = self.blocks.remove(&v.hash) else {
+                    continue;
+                };
+                if let Some(p) = parent.and_then(|p| self.blocks.get_mut(&p)) {
+                    p.1 = p.1.saturating_sub(1);
+                }
+                if children > 0 {
+                    assert_eq!(self.running, 1, "taken beside another request");
+                    let idle = self.blocks.iter().filter(|(h, _)| self.idle.contains(*h));
+                    let deepest = idle.map(|(_, b)| b.0).max();
+                    assert!(deepest.is_none_or(|d| depth >= d), "{deepest:?} stays");
+                    taken += 1;
+                }
+            }
+        }
+        taken
+    }
+}
+
+fn fuzz_run(spill: bool, budget: bool) {
+    /// What a page and a checkpoint weigh in the budget.
+    const PAGE: u64 = 3;
+    const SNAP: u64 = 10;
+    let mut drops = 0u64;
+    let mut lone = 0usize;
     let seeds: u64 = std::env::var("SEEDS")
         .ok()
         .and_then(|x| x.parse().ok())
@@ -157,6 +274,11 @@ fn fuzz_run(spill: bool) {
         };
         let mut s = session(c);
         let mut o = O::default();
+        // From a folder that holds nothing to one that holds most of a run.
+        let limit = 1 + r.n(400);
+        if budget {
+            s.disk_budget(r.n(limit), PAGE, SNAP).unwrap();
+        }
         // The "disk": what the oracle knew of a spilled page's positions and
         // a spilled checkpoint, by block hash.
         let mut disk_page: BTreeMap<BlockHash, Vec<Option<Vec<u32>>>> = BTreeMap::new();
@@ -167,6 +289,7 @@ fn fuzz_run(spill: bool) {
         // Spill confirms the fuzz holds back one step (a driver whose write
         // finishes after the core has planned on): page (true) or checkpoint.
         let mut late: Vec<(bool, BlockHash)> = vec![];
+        let mut read = 0;
         for round in 0..6 {
             for _ in 0..1 + r.n(5) {
                 id += 1;
@@ -215,11 +338,19 @@ fn fuzz_run(spill: bool) {
                 for (page, h) in std::mem::take(&mut late) {
                     if page {
                         s.page_spilled(h).unwrap();
+                        read = drops_are_unneeded(&s, read);
                     } else {
                         s.spilled(h).unwrap();
+                        read = drops_are_unneeded(&s, read);
                     }
                 }
-                let plan = match s.next_step().unwrap() {
+                let under = budget.then(|| UnderChildren::before(&s));
+                let first = s.next_step().unwrap();
+                read = drops_are_unneeded(&s, read);
+                if let Some(u) = under {
+                    lone += u.after(&s);
+                }
+                let plan = match first {
                     Some(p) => p,
                     None if s.is_idle() => break,
                     None => {
@@ -230,45 +361,75 @@ fn fuzz_run(spill: bool) {
                         }
                     }
                 };
-                for a in s.take_io() {
-                    match a {
-                        IoAction::SpillPage { hash, page } => {
-                            let v = (0..4)
-                                .map(|k| o.page.get(&(page.index, k)).cloned())
-                                .collect();
-                            disk_page.insert(hash, v);
-                            if r.n(3) == 0 {
-                                late.push((true, hash));
-                            } else {
-                                s.page_spilled(hash).unwrap();
+                let mut todo = s.take_io();
+                while !todo.is_empty() {
+                    for a in std::mem::take(&mut todo) {
+                        match a {
+                            IoAction::SpillPage { hash, page } => {
+                                let v = (0..4)
+                                    .map(|k| o.page.get(&(page.index, k)).cloned())
+                                    .collect();
+                                disk_page.insert(hash, v);
+                                if r.n(3) == 0 {
+                                    late.push((true, hash));
+                                } else {
+                                    s.page_spilled(hash).unwrap();
+                                    read = drops_are_unneeded(&s, read);
+                                }
+                                page_spills += 1;
                             }
-                            page_spills += 1;
-                        }
-                        IoAction::RestorePage { hash, page } => {
-                            for (k, v) in disk_page[&hash].clone().into_iter().enumerate() {
-                                match v {
-                                    Some(v) => o.page.insert((page.index, k as u32), v),
-                                    None => o.page.remove(&(page.index, k as u32)),
+                            IoAction::RestorePage { hash, page } => {
+                                for (k, v) in disk_page[&hash].clone().into_iter().enumerate() {
+                                    match v {
+                                        Some(v) => o.page.insert((page.index, k as u32), v),
+                                        None => o.page.remove(&(page.index, k as u32)),
+                                    };
+                                }
+                                page_restores += 1;
+                            }
+                            IoAction::SpillSnapshot { hash, snap } => {
+                                disk_snap.insert(hash, o.snap.get(&snap.index).cloned());
+                                if r.n(3) == 0 {
+                                    late.push((false, hash));
+                                } else {
+                                    s.spilled(hash).unwrap();
+                                    read = drops_are_unneeded(&s, read);
+                                }
+                            }
+                            IoAction::RestoreSnapshot { hash, snap } => {
+                                match disk_snap[&hash].clone() {
+                                    Some(v) => o.snap.insert(snap.index, v),
+                                    None => o.snap.remove(&snap.index),
                                 };
+                                snap_restores += 1;
                             }
-                            page_restores += 1;
-                        }
-                        IoAction::SpillSnapshot { hash, snap } => {
-                            disk_snap.insert(hash, o.snap.get(&snap.index).cloned());
-                            if r.n(3) == 0 {
-                                late.push((false, hash));
-                            } else {
-                                s.spilled(hash).unwrap();
+                            IoAction::DropSpilled { hash, file } => {
+                                let there = match file {
+                                    DiskFile::Page => disk_page.remove(&hash).is_some(),
+                                    DiskFile::Snapshot => disk_snap.remove(&hash).is_some(),
+                                };
+                                assert!(
+                                    there,
+                                    "seed {seed}: dropped a {file:?} that is not on disk"
+                                );
+                                drops += 1;
                             }
+                            other => panic!("unexpected io {other:?}"),
                         }
-                        IoAction::RestoreSnapshot { hash, snap } => {
-                            match disk_snap[&hash].clone() {
-                                Some(v) => o.snap.insert(snap.index, v),
-                                None => o.snap.remove(&snap.index),
-                            };
-                            snap_restores += 1;
-                        }
-                        other => panic!("unexpected io {other:?}"),
+                    }
+                    todo = s.take_io();
+                }
+                if budget {
+                    s.core.check_disk();
+                    // Every file is one the scheduler counts, and the reverse.
+                    assert_eq!(
+                        PAGE * disk_page.len() as u64 + SNAP * disk_snap.len() as u64,
+                        s.core.disk_bytes(),
+                        "seed {seed}: the folder and the count of it differ"
+                    );
+                    if r.n(6) == 0 {
+                        s.disk_budget(r.n(limit), PAGE, SNAP).unwrap();
+                        read = drops_are_unneeded(&s, read);
                     }
                 }
                 if !pages_index {
@@ -281,7 +442,9 @@ fn fuzz_run(spill: bool) {
                 } else {
                     vec![]
                 };
+                read = drops_are_unneeded(&s, read);
                 done.extend(s.complete_step(result_of(&plan, &a)).unwrap());
+                read = drops_are_unneeded(&s, read);
                 done.extend(s.take_stray_completions());
                 s.check_conservation().unwrap();
                 if let Some(t) = s.core.typed.as_ref() {
@@ -307,8 +470,10 @@ fn fuzz_run(spill: bool) {
             for (page, h) in std::mem::take(&mut late) {
                 if page {
                     s.page_spilled(h).unwrap();
+                    read = drops_are_unneeded(&s, read);
                 } else {
                     s.spilled(h).unwrap();
+                    read = drops_are_unneeded(&s, read);
                 }
             }
             if !s.is_idle() {
@@ -331,6 +496,7 @@ fn fuzz_run(spill: bool) {
                         if s.adopt_block(parent, b, b"test", rec).is_err() {
                             break;
                         }
+                        read = drops_are_unneeded(&s, read);
                         let p = s.core.hash_page[&h];
                         for k in 0..4 {
                             o.page.insert((p.index, k), vec![9999]);
@@ -379,7 +545,9 @@ fn fuzz_run(spill: bool) {
     println!("FUZZ seeds {seeds} bad {bad} stalls {stalls} asked-again {again}; reused ids {}, readmitted {}, adopted {}, cancels {}, preempted {}, pages evicted {}, snapshots evicted {}", tot[0], tot[1], tot[2], tot[3], tot[4], tot[5], tot[6]);
     println!("FUZZ reuses by (stride, live sequences): {cover:?}; blocks taken from a sibling's listing {from_sibling}");
     if spill {
-        println!("FUZZ page runs: pages spilled {page_spills}, pages restored {page_restores}, checkpoints restored {snap_restores}");
+        println!("FUZZ page runs: pages spilled {page_spills}, pages restored {page_restores}, checkpoints restored {snap_restores}, files dropped {drops}");
+        assert_eq!(budget, drops > 0);
+        assert_eq!(budget, lone > 0, "the last resort of a lone request");
         assert!(
             page_restores > 0 && snap_restores > 0,
             "fuzz: spill on and nothing came back from disk"

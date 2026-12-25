@@ -25,7 +25,8 @@
 //! ever (the map is increasing in both arguments and fixes both ends), so the
 //! lock cannot slip. A slip is refused by name as a fault and is not a signal.
 //!
-//! No `f64` is held in a state or a reading. The push crosses
+//! No `f64` evolves in a state or is held in a reading; the clock's
+//! arguments are `f64` and never change. The push crosses
 //! [`StateQ::advance`] as an `f64` that carries its Q32.31 bits exactly.
 
 use crate::clock::{self, Advance, Clock, StateQ};
@@ -44,12 +45,12 @@ pub const MAX_SAMPLE: i64 = 1 << 40;
 /// Why a call was refused. The name is the cause.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refuse {
-    /// `K` not finite, not in `(0, 1)`, or zero in Q32.31.
+    /// `K` not finite, not in `(0, 1)`, or 0 or 1 in Q32.31.
     Coupling,
     /// `beta` not finite, not in `(0, 1)`, or `beta K` is zero or equals `K`
     /// in Q32.31.
     Margin,
-    /// `s0` not finite, not positive, or zero in Q32.31.
+    /// `s0` not finite, not positive, zero in Q32.31, or past its range.
     Scale,
     /// Window length outside `MIN_WINDOW..=MAX_WINDOW`.
     Window,

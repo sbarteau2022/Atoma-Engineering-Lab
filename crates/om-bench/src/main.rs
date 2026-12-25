@@ -1,12 +1,14 @@
-//! `om-bench` binary. Subcommands: `mem3 measure`, `controls`, `extract-code`,
-//! `run` and `read`.
+//! `om-bench` binary. Subcommands: `mem3 measure`, `mem3 controls`,
+//! `mem3 extract-code`, `mem3 run`, `mem3 read`, `sig run`, `sig read`,
+//! `dim run` and `dim read`.
 //!
-//! Provenance: written in this repository (packets P8-01, P8-02, P8-03 and
-//! P8-05, ONE_MIND.md §6 PR-MEM-3 and §8.4.4). No source file is carried.
+//! Provenance: written in this repository (the `mem3` commands: packets
+//! P8-01, P8-02, P8-03 and P8-05, ONE_MIND.md §6 PR-MEM-3 and §8.4.4; `sig`:
+//! PR-SIG-1; `dim`: PR-DIM-1). No source file is carried.
 //!
-//! Consumer of [`om_bench`] (packets P8-01, P8-02, P8-03, P8-05, ONE_MIND.md
-//! §6, §8.4.4). Every refusal exits non-zero with the cause named on stderr.
-//! A successful run writes its text to stdout and exits zero.
+//! Consumer of [`om_bench`]. A refusal exits 1, a usage or file-read error
+//! exits 2, each with the cause on stderr. A successful run writes its text
+//! to stdout and exits zero.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

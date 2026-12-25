@@ -8,7 +8,7 @@
 //!
 //! A [`LoopReceipt`] is a [`LoopEntryBody`] and its SHA-256 in a sealed
 //! wrapper: private fields, no public constructor. The one function that turns
-//! a body into a receipt ([`LoopLog::mint`]) is private to the crate and the
+//! a body into a receipt (`LoopLog::mint`) is private to the crate and the
 //! loop is its only caller; the other door is [`LoopLog::decode_verified`],
 //! which hands back receipts minted elsewhere only if every digest matches its
 //! bytes, the chain is unbroken, the entries are in the order a run makes
@@ -27,8 +27,10 @@
 //!
 //! # The order of a run
 //!
-//! `Open`, then for each turn `1, 2, ...` its `Input` and `Intent` entries
-//! and then its `Turn` receipt, then at most one `Close`, last. A log without
+//! `Open`, then for each turn `1, 2, ...` the entries made while it is in
+//! progress (its `Input` and `Intent` entries, and others a plan asks for; see
+//! [`LoopLog::decode_verified`]) and then its `Turn` receipt, then at most one
+//! `Close`, last. A log without
 //! a `Close` is a run that was cut off; it is a log, not a refusal, and
 //! [`LoopLog::closed`] says it has no outcome.
 //!
@@ -238,11 +240,20 @@ impl LoopLog {
     /// - every body decodes, its `seq` is its index and its `prev` is the
     ///   digest of the entry before it (zero for the first);
     /// - the entries are in the order of a run: `Open` first and only first,
-    ///   `Close` only last, turn numbers of `Input`, `Intent` and `Turn`
-    ///   entries never going back, each `Turn` receipt being the next turn;
-    /// - a `Reset` belongs to the turn in progress, is the next reset, and comes
-    ///   right after that turn's `TurnStart` reading; a `Restated` disposition
-    ///   names the latest reset and is its only readback (packet CTX-1b);
+    ///   nothing after a `Close`, each `Turn` receipt the next turn;
+    /// - `Input`, `Intent`, `Attempt`, `Governed`, `Served`, `Sealed`,
+    ///   `Reset`, `Archive` and `TextYield` entries belong to the turn in
+    ///   progress;
+    /// - resets, archive steps, redesigns, user turns and the bus messages
+    ///   each way (`Outbox`, `Inbox`) are each numbered from 1 without a gap;
+    /// - a `Reset` comes right after its turn's `TurnStart` reading, and a
+    ///   `Handed` entry right after the reset of its number, over the entries
+    ///   before that reset;
+    /// - a `Restated` disposition names the latest reset and is its only
+    ///   readback (packet CTX-1b);
+    /// - user turn 1 comes right after `Open` and a later one in the turn in
+    ///   progress (packet HAR-TURN); a text yield answers the user turn
+    ///   received last, once per model turn (packet HAR-YIELD);
     /// - the last digest equals `expected_head`.
     pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<LoopLog, OmError> {
         let header = LOOP_LOG_MAGIC.len() + 2;

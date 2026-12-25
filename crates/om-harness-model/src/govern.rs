@@ -9,10 +9,16 @@
 //! ```text
 //! om-loop govern check --root DIR ID
 //! om-loop dispatch ... --prereg ID --prereg-root DIR --author NAME
+//! om-loop govern show OUT
 //! om-loop govern review OUT FILE
 //! om-loop govern integrate OUT --into DIR
+//! om-loop govern rollback OUT FILE --into DIR
 //! om-loop govern verify OUT [--root DIR]
 //! ```
+//!
+//! `show` prints each slice's handback beside its contract and the points
+//! an accept has to rule on. After `review` and `integrate` the dispatch's
+//! report is compiled again ([`crate::aggregate::after_govern`]).
 //!
 //! # The four stages
 //!
@@ -25,18 +31,24 @@
 //!    changed since it was frozen, or not of that shape is refused before
 //!    anything is written. Otherwise the first entry of OUT/govern's record
 //!    (the claim) is written before any copy or child: the block's digest,
-//!    each prediction's row digest, and the authors.
-//! 2. **Build.** The dispatch runs as it always does. Its head and outcome
-//!    are the record's second entry.
+//!    each prediction's row digest, the author, the children's models and
+//!    slice agents, and the digest of the contract each slice is issued
+//!    (packet GOVERN-2, [`crate::handback`]).
+//! 2. **Build.** The dispatch runs; each child's `finish` is its handback.
+//!    The dispatch's head and outcome, every handback taken, the points they
+//!    leave to rule on and the bounds that go on are the record's second
+//!    entry.
 //! 3. **Challenge.** `govern review` takes a review file written by the
 //!    challenger ([`parse_review`]): a verdict, one outcome per prediction,
 //!    at least one attempt to break the work, and findings with their
-//!    disposition, each line citing an evidence file. The reviewer may not
+//!    disposition, and a ruling on points (`settled` or `open`), each line
+//!    citing an evidence file. The reviewer may not
 //!    be an author: not the dispatch's `--author`, not a slice agent
 //!    (`slice:NAME`), and its model may not be a model the template gave
 //!    the children. An `accept` needs every prediction decided (held or
-//!    failed, not untested), an attempt, no blocking finding left open, and
-//!    a dispatch that merged. The review file and every evidence file are
+//!    failed, not untested), an attempt, no blocking finding left open,
+//!    every point ruled settled, and a dispatch that merged. The review file
+//!    and every evidence file are
 //!    copied into OUT/govern by content digest and bound in the entry.
 //! 4. **Integrate.** `govern integrate` is the only path from OUT/merged
 //!    into a workspace: it needs the latest review to be an independent
@@ -44,7 +56,16 @@
 //!    the dispatch's base. It writes an `integrating` entry, applies the
 //!    merge (the files that differ, the files removed), checks the live
 //!    manifest is the merged one, and writes `integrated`. Killed between
-//!    the two, a second call finds the intent and finishes it.
+//!    the two, a second call finds the intent and finishes it. The
+//!    `integrated` entry names the bounds that go on.
+//! 5. **Roll back** (packet DEC-2). `govern rollback OUT FILE --into DIR`
+//!    undoes an integration. FILE says who (`by`), why in one word
+//!    (`cause`: regression, finding, owner or other) and cites an evidence
+//!    file; both are copied in by digest. DIR must still be the integrated
+//!    tree, or nothing is written. A `rolling-back` entry, the base written
+//!    back from OUT/base, the base checked, and a `rolled-back` entry;
+//!    killed between, a second call finishes it. It ends the record: work
+//!    rolled back is dispatched again, not integrated again.
 //!
 //! # The record
 //!
@@ -52,18 +73,21 @@
 //! layout with its own header and domain:
 //!
 //! ```text
-//! record = "om-govern record v1" LF entry+
+//! record = "om-govern record v2" LF entry+
 //! entry  = "entry " n " " prev-hex " " len LF body LF
-//! digest = SHA-256("om-govern-entry-v1" 0 n:u32le prev:32 len:u32le body)
+//! digest = SHA-256("om-govern-entry-v2" 0 n:u32le prev:32 len:u32le body)
 //! ```
+//!
+//! A `v1` record (packet GOVERN-1, no contracts) is refused by name.
 //!
 //! Each write replaces the file through a synced temporary file and a
 //! rename, and syncs the directory. `govern verify` proves the chain, the
 //! stored block and its shape, the dispatch (the whole of `dispatch
-//! verify`) against the recorded head, every stored review and evidence
-//! file by digest, the independence rules again, and an integration's
-//! digests; with `--root`, that the block is still frozen there with the
-//! same digest.
+//! verify`) against the recorded head, every handback again from the trees
+//! against its stored contract, every stored review and evidence file by
+//! digest, the review rules again, and an integration's digests; with
+//! `--root`, that the block is still frozen there with the same digest. A
+//! record that ends at its claim is reported as a dispatch not finished.
 //!
 //! # The frontier, read 2026-12-23, and what is taken
 //!
@@ -494,10 +518,14 @@ fn kind(body: &str) -> Result<&str, String> {
 #[derive(Clone, Debug)]
 pub struct Claim {
     pub id: String,
+    /// The preregistration block's own text.
     pub block: String,
     pub governed: Governed,
     pub author: String,
+    /// The template's `--model` values, each once: the models that built the
+    /// work, which no reviewer may run on.
     pub models: Vec<String>,
+    /// `slice:NAME` for each slice; none of them may review.
     pub agents: Vec<String>,
     /// Each slice with the digest of the contract it was issued (packet
     /// GOVERN-2), by name.
@@ -1233,7 +1261,7 @@ fn claim_and_dispatch(out: &Path, bodies: &[String]) -> Result<Work, String> {
     })
 }
 
-/// `govern review OUT FILE`: the challenge, held to [`judge`], recorded
+/// `govern review OUT FILE`: the challenge, held to the review rules, recorded
 /// with the review file and its evidence copied in by digest.
 pub fn review(out: &Path, file: &Path) -> Result<String, String> {
     let bodies = read_bodies(out)?;
@@ -1360,8 +1388,11 @@ fn authorizing(out: &Path, bodies: &[String], work: &Work) -> Result<usize, Stri
     Ok(last)
 }
 
+/// Writes `into` from tree `base` to tree `merged`, the bytes taken from
+/// `source`, which holds `merged` (OUT/merged to integrate, OUT/base to roll
+/// back, packet DEC-2).
 fn apply(
-    out: &Path,
+    source: &Path,
     into: &Path,
     base: &om_harness::agent::slice::Manifest,
     merged: &om_harness::agent::slice::Manifest,
@@ -1383,7 +1414,7 @@ fn apply(
         if base.get(&e.path).map(|b| b.key) == Some(e.key) {
             continue;
         }
-        let from = out.join("merged").join(rel(&e.path));
+        let from = source.join(rel(&e.path));
         let to = into.join(rel(&e.path));
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent)
@@ -1391,7 +1422,10 @@ fn apply(
         }
         let bytes = fs::read(&from).map_err(|x| format!("cannot read {}: {x}", from.display()))?;
         if sha256(&bytes) != e.content {
-            return Err(format!("{} is not the merged bytes", from.display()));
+            return Err(format!(
+                "{} is not the bytes its tree names",
+                from.display()
+            ));
         }
         fs::write(&to, &bytes).map_err(|x| format!("cannot write {}: {x}", to.display()))?;
         let mode = fs::metadata(&from)
@@ -1435,6 +1469,14 @@ pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
     {
         return Err("this work is already integrated".to_string());
     }
+    if bodies
+        .iter()
+        .any(|b| kind(b).is_ok_and(|k| k == "rolling-back" || k == "rolled-back"))
+    {
+        return Err(
+            "this work was rolled back; it is dispatched again, not integrated again".to_string(),
+        );
+    }
     let l = &work.landing;
     let merged = l
         .merged
@@ -1461,7 +1503,7 @@ pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
     let resumed = if pending && between(&live, &l.base, merged) {
         // An interrupted integration: every file is its base or its merged
         // version, so finishing the same writes is safe.
-        apply(out, into, &l.base, merged)?;
+        apply(&out.join("merged"), into, &l.base, merged)?;
         true
     } else if live.digest() == l.base.digest() {
         if !pending {
@@ -1475,7 +1517,7 @@ pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
                 ),
             )?;
         }
-        apply(out, into, &l.base, merged)?;
+        apply(&out.join("merged"), into, &l.base, merged)?;
         false
     } else {
         return Err(format!(
@@ -1516,6 +1558,210 @@ pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {
     ))
 }
 
+// --------------------------------------------------------------- rollback
+
+/// The first line of a rollback file (packet DEC-2).
+pub const ROLLBACK_HEADER: &str = "om-govern rollback v1";
+/// Why a rollback was made: one word, so the decision log says why without
+/// any text of the work.
+pub const CAUSES: [&str; 4] = ["regression", "finding", "owner", "other"];
+
+/// A rollback file: who undid the integration, why in one word, and the
+/// evidence file that shows it.
+///
+/// ```text
+/// om-govern rollback v1
+/// by NAME
+/// cause regression|finding|owner|other
+/// evidence PATH
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rollback {
+    pub by: String,
+    pub cause: String,
+    pub evidence: String,
+}
+
+/// Reads a rollback file, naming the first line that is not its form.
+pub fn parse_rollback(text: &str) -> Result<Rollback, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let [head, by, cause, evidence] = lines.as_slice() else {
+        return Err(format!(
+            "a rollback file has four lines ({ROLLBACK_HEADER}, by, cause, evidence); this one has {}",
+            lines.len()
+        ));
+    };
+    if *head != ROLLBACK_HEADER {
+        return Err(format!(
+            "the rollback file does not start {ROLLBACK_HEADER:?}"
+        ));
+    }
+    let value = |line: &str, key: &str| -> Result<String, String> {
+        match line.strip_prefix(key).and_then(|v| v.strip_prefix(' ')) {
+            Some(v) if !v.trim().is_empty() && v.trim() == v => Ok(v.to_string()),
+            _ => Err(format!(
+                "the rollback's line {line:?} should be `{key} ...`"
+            )),
+        }
+    };
+    let r = Rollback {
+        by: value(by, "by")?,
+        cause: value(cause, "cause")?,
+        evidence: value(evidence, "evidence")?,
+    };
+    if !CAUSES.contains(&r.cause.as_str()) {
+        return Err(format!(
+            "{:?} is not a cause of a rollback ({})",
+            r.cause,
+            CAUSES.join(", ")
+        ));
+    }
+    evidence_path(&r.evidence)?;
+    Ok(r)
+}
+
+fn rolling_back_body(
+    integrated: usize,
+    file: Digest32,
+    evidence: Digest32,
+    l: &Landing,
+    merged: &om_harness::agent::slice::Manifest,
+) -> String {
+    format!(
+        "kind rolling-back\nintegrated {integrated}\nrollback-file {file}\nevidence {evidence}\nmerged {}\nbase {}",
+        merged.digest(),
+        l.base.digest()
+    )
+}
+
+/// Re-reads a recorded rollback: its stored file and evidence, by digest,
+/// and that the entry is the one they give.
+fn stored_rollback(out: &Path, body: &str, l: &Landing) -> Result<Rollback, String> {
+    let digest = |key: &str| {
+        digest_from_hex(one(body, key)?)
+            .ok_or_else(|| format!("a rolling-back entry's {key} is not a digest"))
+    };
+    let (fd, ed) = (digest("rollback-file")?, digest("evidence")?);
+    let bytes = read_bounded(&gdir(out).join("rollbacks").join(fd.to_string()))?;
+    if sha256(&bytes) != fd {
+        return Err(format!(
+            "the stored rollback {fd} is not the bytes it is named by"
+        ));
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| format!("the stored rollback {fd} is not UTF-8"))?;
+    let r = parse_rollback(&text)?;
+    let ev = read_bounded(&gdir(out).join("evidence").join(ed.to_string()))?;
+    if sha256(&ev) != ed {
+        return Err(format!(
+            "the stored evidence {ed} is not the bytes it is named by"
+        ));
+    }
+    let merged = l
+        .merged
+        .as_ref()
+        .ok_or_else(|| "a rollback is recorded for a dispatch that did not merge".to_string())?;
+    let n: usize = one(body, "integrated")?
+        .parse()
+        .map_err(|_| "the rolling-back entry's integrated is not a number".to_string())?;
+    if rolling_back_body(n, fd, ed, l, merged) != body {
+        return Err(
+            "the rolling-back entry is not what its stored file and the dispatch give again"
+                .to_string(),
+        );
+    }
+    Ok(r)
+}
+
+/// `govern rollback OUT FILE --into DIR` (packet DEC-2): undoes an
+/// integration. DIR must still be the integrated tree (or, after a killed
+/// rollback, between it and the base); the base is written back from
+/// OUT/base and checked, between a `rolling-back` entry that binds the
+/// rollback file and its evidence and a `rolled-back` entry. It ends the
+/// record: work rolled back is dispatched again, not integrated again.
+pub fn rollback(out: &Path, file: &Path, into: &Path) -> Result<String, String> {
+    let bodies = read_bodies(out)?;
+    let work = claim_and_dispatch(out, &bodies)?;
+    let l = &work.landing;
+    let last = bodies.last().map(|b| kind(b)).transpose()?.unwrap_or("");
+    let merged = l.merged.as_ref().ok_or_else(|| {
+        format!(
+            "the dispatch did not merge ({}); nothing was integrated",
+            l.merge
+        )
+    })?;
+    let live = l.live(into)?;
+    let resumed = match last {
+        "integrated" => {
+            let bytes = read_bounded(file)?;
+            let text = String::from_utf8(bytes.clone())
+                .map_err(|_| format!("{} is not UTF-8", file.display()))?;
+            let r = parse_rollback(&text)?;
+            if live.digest() != merged.digest() {
+                return Err(format!(
+                    "{} is not the integrated tree (its manifest is {}, the merge {}); it changed since the integration, so nothing was written",
+                    into.display(),
+                    live.digest(),
+                    merged.digest()
+                ));
+            }
+            let base = file.parent().unwrap_or(Path::new("."));
+            let ev = read_bounded(&base.join(&r.evidence))
+                .map_err(|e| format!("the evidence {}: {e}", r.evidence))?;
+            let ed = sha256(&ev);
+            write_durable(&gdir(out).join("evidence").join(ed.to_string()), &ev)?;
+            let fd = sha256(&bytes);
+            write_durable(&gdir(out).join("rollbacks").join(fd.to_string()), &bytes)?;
+            append(out, rolling_back_body(bodies.len(), fd, ed, l, merged))?;
+            false
+        }
+        "rolling-back" => {
+            stored_rollback(out, bodies.last().map(String::as_str).unwrap_or(""), l)?;
+            if !between(&live, merged, &l.base) {
+                return Err(format!(
+                    "{} is neither the integrated tree, the base, nor between them (its manifest is {}); nothing was written",
+                    into.display(),
+                    live.digest()
+                ));
+            }
+            true
+        }
+        "rolled-back" => return Err("this work is already rolled back".to_string()),
+        _ => return Err(
+            "nothing is integrated, so there is nothing to roll back (om-loop govern integrate)"
+                .to_string(),
+        ),
+    };
+    apply(&out.join("base"), into, merged, &l.base)?;
+    let after = l.live(into)?;
+    if after.digest() != l.base.digest() {
+        return Err(format!(
+            "after the rollback {} is {}, not the base {}",
+            into.display(),
+            after.digest(),
+            l.base.digest()
+        ));
+    }
+    let n = read_bodies(out)?.len();
+    let gh = append(
+        out,
+        format!(
+            "kind rolled-back\nrolling-back {n}\ntree {}",
+            after.digest()
+        ),
+    )?;
+    Ok(format!(
+        "rolled back{}: {} is the base {} again, on the rollback in entry {n}; governed head {gh}\n",
+        if resumed {
+            " (finished an interrupted rollback)"
+        } else {
+            ""
+        },
+        into.display(),
+        after.digest()
+    ))
+}
+
 // ---------------------------------------------------------------- verify
 
 /// What `govern verify` found.
@@ -1524,10 +1770,12 @@ pub struct Verified {
     pub head: Digest32,
     pub prereg: String,
     pub predictions: usize,
+    /// False when the record ends at its claim: the dispatch did not finish.
     pub dispatched: bool,
     /// Handbacks taken again from the trees, and what they leave to rule on.
     pub handbacks: usize,
     pub points: Vec<Point>,
+    /// Each review's reviewer and whether it accepts, in record order.
     pub reviews: Vec<(String, bool)>,
     pub integrated: bool,
     /// The claimed predictions' ids, in the block's order (packet DEC-1:
@@ -1535,6 +1783,18 @@ pub struct Verified {
     pub claimed: Vec<String>,
     /// Each recorded review whole, held to the rules again, in order.
     pub reviewed: Vec<Review>,
+    /// The rollback of the integration, if one is recorded (packet DEC-2).
+    pub rollback: Option<RolledBack>,
+}
+
+/// A recorded rollback, as `govern verify` proved it.
+#[derive(Clone, Debug)]
+pub struct RolledBack {
+    /// The entry (from 1) that started it.
+    pub entry: usize,
+    pub file: Rollback,
+    /// Whether the `rolled-back` entry that ends it is written.
+    pub finished: bool,
 }
 
 /// Proves a governed dispatch again (module docs). With `root`, the block is
@@ -1570,6 +1830,7 @@ pub fn verify_governed(out: &Path, root: Option<&Path>) -> Result<Verified, Stri
             .map(|p| p.id.clone())
             .collect(),
         reviewed: Vec::new(),
+        rollback: None,
     };
     if bodies.len() == 1 {
         return Ok(v);
@@ -1619,11 +1880,43 @@ pub fn verify_governed(out: &Path, root: Option<&Path>) -> Result<Verified, Stri
                     if Some(one(b, "tree")?.to_string()) != merged {
                         return Err(format!("entry {}: the integrated tree is not the merge", i + 2));
                     }
-                    if i + 2 != bodies.len() {
-                        return Err("the governed record goes on after the integration".to_string());
-                    }
                     v.integrated = true;
                     i += 1;
+                    if let Some(b) = bodies.get(i + 1) {
+                        // Packet DEC-2: only a rollback may follow.
+                        if kind(b)? != "rolling-back" || one(b, "integrated")? != (i + 1).to_string()
+                        {
+                            return Err(
+                                "the governed record goes on after the integration with something other than its rollback"
+                                    .to_string(),
+                            );
+                        }
+                        let file = stored_rollback(out, b, &work.landing)
+                            .map_err(|e| format!("entry {}: {e}", i + 2))?;
+                        let mut r = RolledBack {
+                            entry: i + 2,
+                            file,
+                            finished: false,
+                        };
+                        if let Some(c) = bodies.get(i + 2) {
+                            if kind(c)? != "rolled-back"
+                                || one(c, "rolling-back")? != (i + 2).to_string()
+                                || one(c, "tree")? != work.landing.base.digest().to_string()
+                            {
+                                return Err(format!(
+                                    "entry {}: a rolling-back entry is followed by something other than its rolled-back entry to the base",
+                                    i + 3
+                                ));
+                            }
+                            r.finished = true;
+                            v.integrated = false;
+                        }
+                        if bodies.len() != i + 2 + usize::from(r.finished) {
+                            return Err("the governed record goes on after the rollback".to_string());
+                        }
+                        v.rollback = Some(r);
+                        i = bodies.len();
+                    }
                 }
             }
             other => {
@@ -1696,7 +1989,7 @@ pub fn show(out: &Path) -> Result<String, String> {
 fn usage(why: &str) -> ExitCode {
     eprintln!("om-loop govern: {why}");
     eprintln!(
-        "usage: om-loop govern check --root DIR ID\n       om-loop govern show OUT\n       om-loop govern review OUT FILE\n       om-loop govern integrate OUT --into DIR\n       om-loop govern verify OUT [--root DIR]"
+        "usage: om-loop govern check --root DIR ID\n       om-loop govern show OUT\n       om-loop govern review OUT FILE\n       om-loop govern integrate OUT --into DIR\n       om-loop govern rollback OUT FILE --into DIR\n       om-loop govern verify OUT [--root DIR]"
     );
     ExitCode::from(2)
 }
@@ -1749,6 +2042,11 @@ pub fn govern_command(args: &[String]) -> ExitCode {
                 .and_then(|t| crate::aggregate::after_govern(Path::new(out), t)),
             "integrate",
         ),
+        ["rollback", out, file, "--into", dir] => finish(
+            rollback(Path::new(out), Path::new(file), Path::new(dir))
+                .and_then(|t| crate::aggregate::after_govern(Path::new(out), t)),
+            "rollback",
+        ),
         ["verify", out] | ["verify", out, "--root", _] => {
             let root = a.get(3).map(Path::new);
             finish(
@@ -1780,6 +2078,15 @@ pub fn govern_command(args: &[String]) -> ExitCode {
                     } else {
                         "integrated: no\n"
                     });
+                    if let Some(r) = &v.rollback {
+                        s.push_str(&format!(
+                            "rollback: entry {} by {} ({}){}\n",
+                            r.entry,
+                            r.file.by,
+                            r.file.cause,
+                            if r.finished { "" } else { ", not finished" }
+                        ));
+                    }
                     s
                 }),
                 "verify",
@@ -1794,6 +2101,35 @@ mod tests {
     use super::*;
 
     const BLOCK: &str = "\n**Design.** Two slices raise a() and b().\n\n**Predictions.**\n\n| Id | Prediction | Falsified if |\n|---|---|---|\n| P1 | a() returns 10 | a() returns anything else |\n| P2 | b() returns 20 | b() returns anything else |\n\nText after the table.\n";
+
+    /// Packet DEC-2: a rollback file has its four lines, a known cause and a
+    /// plain relative evidence path; each other form is refused by name.
+    #[test]
+    fn a_rollback_file_is_read_and_each_wrong_line_is_named() {
+        let ok = "om-govern rollback v1\nby owner\ncause finding\nevidence ev/why.txt\n";
+        assert_eq!(
+            parse_rollback(ok).unwrap(),
+            Rollback {
+                by: "owner".into(),
+                cause: "finding".into(),
+                evidence: "ev/why.txt".into()
+            }
+        );
+        for (text, says) in [
+            (
+                "om-govern rollback v1\nby owner\ncause finding\n",
+                "four lines",
+            ),
+            (&ok.replace("v1", "v2")[..], "does not start"),
+            (&ok.replace("by owner", "by ")[..], "should be `by ...`"),
+            (&ok.replace("finding", "whim")[..], "is not a cause"),
+            (&ok.replace("ev/why.txt", "../why.txt")[..], "plain names"),
+            (&ok.replace("ev/why.txt", "/why.txt")[..], "plain names"),
+        ] {
+            let e = parse_rollback(text).unwrap_err();
+            assert!(e.contains(says), "{text:?}: {e}");
+        }
+    }
 
     #[test]
     fn a_governed_block_is_read_and_each_missing_part_is_named() {

@@ -56,8 +56,8 @@
 //! - **Unix only.** Programs and arguments are raw bytes handed to
 //!   `std::process::Command`.
 //! - **Elsewhere:** the model port and the command line are the edge crate
-//!   `om-harness-model`; the MCP stdio transport and the
-//!   `engineering_verify` tool are the edge crate `om-harness-mcp`.
+//!   `om-harness-model`; the MCP transports (stdio and Streamable HTTP) and
+//!   the `engineering_verify` tool are the edge crate `om-harness-mcp`.
 //!
 //! # Stated decision: no FlatBuffers yet
 //!
@@ -70,8 +70,9 @@
 //! # G-HAR-1, in one place
 //!
 //! "With no live executor no PASS receipt can be minted." With no executor
-//! attached the loop's gate refuses every call (`Disposition::Gated`) and no
-//! `Ran` entry exists; a finish is a claim (`pass: None`) unless a verifier
+//! attached the loop's gate refuses every call that needs one
+//! (`Disposition::Gated`) and no `Ran` entry exists. Calls the loop answers
+//! itself (notes and recalls, for example) need no executor. A finish is a claim (`pass: None`) unless a verifier
 //! the plan names passed it. A [`LoopReceipt`] has no public constructor and
 //! private fields, and a [`LoopLog`] cannot be edited: the `compile_fail`
 //! examples on both show it. The one door left is

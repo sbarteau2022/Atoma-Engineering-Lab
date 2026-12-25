@@ -1,5 +1,6 @@
 //! The benefit term of a draft option in Shadow (ONE_MIND.md §3.6, "The
-//! benefit of a draft, derived", packet J-5).
+//! benefit of a draft, derived", packet J-5), and the objective `g` of a
+//! decision that carries `β` (packet J-10a, [`objective`]).
 //!
 //! Provenance: ours, written in this repository from the derivation in
 //! §3.6. No code was ported.
@@ -29,7 +30,8 @@
 //! - **Shadow only.** [`crate::Regulator::score_drafts`] is a read-only
 //!   report: it writes no receipt and changes no state, and
 //!   `Regulator::decide` does not read it, so no receipt recorded before
-//!   this packet changes a byte and Acting chooses on F alone as before.
+//!   this packet changes a byte. A decision without `β` is still chosen on F
+//!   alone; one with `β` is chosen on [`objective`]'s `g`.
 //! - **POSTULATE G (geometric acceptance):** each drafted position is
 //!   accepted independently with one probability `a`, given the ones before
 //!   it were. Not forced; it is what makes `E[N]` a closed sum.
@@ -316,6 +318,7 @@ impl DraftScores {
     pub fn default_index(&self) -> usize {
         usize::from(self.default)
     }
+    /// F, the benefit and F per token, in option order, raw Q32.31.
     pub fn f(&self) -> &[i64] {
         &self.f[..self.len()]
     }

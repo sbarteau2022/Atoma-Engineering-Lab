@@ -22,6 +22,8 @@ pub struct WallClock {
 }
 
 impl WallClock {
+    /// The clock starts here. The run is cancelled while `cancel_file`
+    /// exists; with `None` it is never cancelled.
     pub fn new(cancel_file: Option<PathBuf>) -> WallClock {
         WallClock {
             started: Instant::now(),

@@ -1,0 +1,8 @@
+MEM-2 B3 Pages snapshot=1 1/4: hit tokens no budget 664740, room for all 664740, by cost 660868, oldest first 662504; written 51519 against 50965; by cost ahead on 2 of 20; most ids in the index 0 0 0
+MEM-2 B3 Pages snapshot=10 1/4: hit tokens no budget 664740, room for all 664740, by cost 663144, oldest first 663292; written 277106 against 276732; by cost ahead on 6 of 20; most ids in the index 0 0 0
+MEM-2 B3 Pages snapshot=100 1/4: hit tokens no budget 664740, room for all 664740, by cost 663276, oldest first 663420; written 2537332 against 2535110; by cost ahead on 5 of 20; most ids in the index 0 0 0
+MEM-2 B3 Pages snapshot=10 1/16: hit tokens no budget 664740, room for all 664740, by cost 604696, oldest first 564820; written 428504 against 475061; by cost ahead on 20 of 20; most ids in the index 0 0 0
+MEM-2 B3 Dag snapshot=1 1/4: hit tokens no budget 552172, room for all 649320, by cost 645620, oldest first 647144; written 58307 against 57869; by cost ahead on 1 of 20; most ids in the index 9870 37957 12164
+MEM-2 B3 Dag snapshot=10 1/4: hit tokens no budget 552172, room for all 649320, by cost 647240, oldest first 647864; written 316241 against 314888; by cost ahead on 3 of 20; most ids in the index 9870 37957 15070
+MEM-2 B3 Dag snapshot=100 1/4: hit tokens no budget 552172, room for all 649320, by cost 647436, oldest first 648056; written 2895183 against 2883770; by cost ahead on 2 of 20; most ids in the index 9870 37957 15677
+MEM-2 B3 Dag snapshot=10 1/16: hit tokens no budget 552172, room for all 649320, by cost 592012, oldest first 559364; written 457708 against 494024; by cost ahead on 20 of 20; most ids in the index 9870 37957 4387

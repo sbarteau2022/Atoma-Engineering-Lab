@@ -1,6 +1,7 @@
 //! What the loop is handed: a model, tools and a run control. The loop owns no
 //! I/O and reads no clock; everything it learns from outside comes through
-//! these three traits.
+//! these three traits, the optional ports of [`LoopPorts`] and the store it
+//! is given.
 //!
 //! Provenance: written in this repository (the agent loop, 2026-12-13,
 //! ONE_MIND.md §3.6 and the §11 log), against the 110 rules of
@@ -8,8 +9,9 @@
 //! the loop of `sbarteau2022/PLE-Harness` at `8dc2ff0b39`). The rules are
 //! carried as a contract; no code of that loop is carried.
 //!
-//! - [`ModelPort`]: typed request in, typed reply out. The one real
-//!   implementation is the HTTP edge crate `om-harness-model`.
+//! - [`ModelPort`]: typed request in, typed reply out. The implementations
+//!   that reach a model are outside this crate: `om-harness-model` (the HTTP
+//!   edge) and `om-ple` (its stream port).
 //! - [`ToolPort`]: dispatches the calls the loop has already validated and
 //!   gated. [`EnginePort`] sends them to the executors of an [`Engine`] (the
 //!   process executor, and tool executors such as the MCP stdio one); replay
@@ -316,9 +318,10 @@ impl std::error::Error for LibraryError {}
 /// ([`LibraryAnswer::encode`]) and the receipt names that digest, so replay
 /// reads the stored answer and never asks a library.
 ///
-/// The implementation is the hosted client of `om-harness-model` (Qdrant
-/// REST through `om-hosted`); this crate's tests have a second one, which
-/// holds its entries in memory (`tests/suite/shelf_library.rs`).
+/// The client of a real library is `HostedLibrary` of `om-hosted` (Qdrant
+/// REST), which `om-loop` of `om-harness-model` opens. Replay answers from
+/// the record, and this crate's tests have one that holds its entries in
+/// memory (`tests/suite/shelf_library.rs`).
 pub trait LibraryPort {
     /// A digest of what this library is (where it is reached and what it
     /// holds entries as; never a key). Not zero. It must be the plan's

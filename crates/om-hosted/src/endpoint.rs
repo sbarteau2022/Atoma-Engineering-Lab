@@ -20,8 +20,10 @@
 //! A key is read from the environment variable whose *name* a flag gives
 //! ([`Secret::from_env`]). The value is held in a [`Secret`], which has no
 //! `Display`, whose `Debug` prints the variable's name and never the value,
-//! and which only [`crate::http`] reads, to write the one header (the model
-//! edge writes the same header through [`Secret::bearer_header`]). Every error
+//! and whose value is read in two places: [`crate::http`] writes it into the
+//! one header (the model edge writes the same header through
+//! [`Secret::bearer_header`]), and `om-loop library submit` screens the entry
+//! text so that it does not hold the key. Every error
 //! text this crate builds while a key is in play passes through
 //! [`Secret::scrub`], and no error carries a request's bytes.
 
@@ -35,6 +37,7 @@ pub struct Endpoint {
     pub tls: bool,
     /// The host as written (an IPv6 literal without its brackets).
     pub host: String,
+    /// The port written, else 443 for `https` and 80 for `http`.
     pub port: u16,
     /// The path before every request path, without a trailing `/` (empty for
     /// none).
@@ -261,7 +264,8 @@ impl Secret {
         &self.env
     }
 
-    /// The value, for the one header line [`crate::http`] writes.
+    /// The value, for the header line [`crate::http`] writes and for the
+    /// screen of `om-loop library submit`.
     pub(crate) fn value(&self) -> &str {
         &self.value
     }
@@ -269,9 +273,9 @@ impl Secret {
     /// The `Authorization` header that carries this key as a bearer token
     /// (packet HARDEN-1): its name and its value. For the client of the model
     /// edge (`om-harness-model`), which writes its own request head and
-    /// holds its token in this type so that the harness has one. Besides
-    /// [`crate::http`] this is the only reader of the value; the caller
-    /// writes it into a request head and nowhere else.
+    /// holds its token in this type so that the harness has one. It is the
+    /// only public way to the value; the caller writes it into a request head
+    /// and nowhere else.
     pub fn bearer_header(&self) -> (String, String) {
         (
             "Authorization".to_string(),

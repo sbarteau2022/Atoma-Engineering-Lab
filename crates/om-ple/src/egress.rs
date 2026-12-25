@@ -8,7 +8,8 @@
 //! TLS inside the tunnel against the platform's roots, or directly when no
 //! proxy is set. An `http` endpoint is reached by an absolute-form request
 //! to `HTTP_PROXY`; with no proxy only a loopback one is allowed, because
-//! the request carries the key.
+//! the request carries the key. A loopback host, and a host `NO_PROXY`
+//! names, is never sent through a proxy.
 
 use om_hosted::http1::{read_response, write_all, Deadline, HttpError, Response, Wire};
 use rustls::pki_types::ServerName;
@@ -93,6 +94,8 @@ impl Address {
 /// The proxies and exceptions of an environment.
 #[derive(Clone, Debug, Default)]
 pub struct Proxies {
+    /// `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` (or lower case). `none_for`
+    /// is a comma list of hosts or domain suffixes; `*` is every host.
     pub https: Option<String>,
     pub http: Option<String>,
     pub none_for: Option<String>,

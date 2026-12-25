@@ -103,6 +103,9 @@ enum Lex {
     },
 }
 
+/// The state after the bytes fed so far; `default` is the state before the
+/// first byte. Open scopes are all kept; [`Tracker::path`] reports only the
+/// innermost ones.
 #[derive(Clone, Debug)]
 pub struct Tracker {
     lex: Lex,

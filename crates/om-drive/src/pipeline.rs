@@ -8,7 +8,8 @@
 //! [`Pipeline`] owns the scheduler core (with the regulated policy), the
 //! engine, the core-log recorder, the regulator, and the scheduler's two logs.
 //! Every input goes through [`Pipeline::apply`]; every plan goes through
-//! [`Pipeline::execute`] and [`Pipeline::conclude`]. The live driver calls
+//! [`Pipeline::submit`], [`Pipeline::finish`] and [`Pipeline::conclude`]
+//! (a replayed failed step through [`Pipeline::submit_as_failed`]). The live driver calls
 //! them as requests arrive; [`crate::run::verify_run`] calls the same
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
@@ -54,7 +55,7 @@ use std::sync::{Arc, Mutex};
 
 /// How many whole-step failures the pipeline remembers the text of. More
 /// would grow with the run; the ones that fall out are counted
-/// ([`Pipeline::failures_lost`]), never silently forgotten.
+/// ([`crate::Driver::failures_lost`]), never silently forgotten.
 pub const MAX_FAILURES_KEPT: usize = 64;
 
 /// One plan the engine refused as a whole: which plan, the engine's status,
@@ -145,9 +146,10 @@ pub(crate) struct Pipeline {
     lane_key: Option<ProposerKey>,
     regulated: BTreeSet<u64>,
     forward: ForwardLog,
-    /// Built in [`Pipeline::execute`] and written in [`Pipeline::conclude`].
-    /// A replay of a step the engine refused does not call `execute`, so
-    /// `conclude` builds the records itself when this is empty.
+    /// Built at submit ([`Pipeline::submit`], or
+    /// [`Pipeline::submit_as_failed`] in a replay) and written in
+    /// [`Pipeline::conclude`], which builds the records itself when none is
+    /// pending.
     /// Keyed by plan id, in plan order: at depth 2 the step ahead's
     /// decision is made at its submit, before the step in flight concludes.
     pending_forward: VecDeque<(u64, Vec<ForwardRecord>)>,
@@ -171,6 +173,12 @@ pub(crate) struct Pipeline {
     /// Stage OFF. Where evicted checkpoints are spilled and restored from,
     /// once attached ([`Pipeline::attach_restore_points`]).
     restore: Option<crate::restore::RestoreStore>,
+    /// Packet MEM-2. How much the disk of the restore points has left. None
+    /// in a replay, whose budgets come from the log.
+    room: Option<crate::restore::Room>,
+    /// The disk budget the scheduler has, and the files dropped when it was
+    /// given.
+    budget: Option<(u64, u64)>,
     /// Packet WAL-1. The run's journal, once attached
     /// ([`Pipeline::attach_journal`]).
     journal: Option<Arc<Mutex<Journal>>>,
@@ -314,7 +322,8 @@ fn mlx_engine(
     ))
 }
 
-/// Packet ASYNC-1. The steps in flight the scheduler can hold.
+/// Packet ASYNC-1. Refuses a `pipeline_depth` the scheduler cannot hold, and
+/// `length_history` in-run outside an acting regulator over `fcfs-lazy-lru`.
 fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
     if !(1..=om_sched::machine::MAX_IN_FLIGHT as u32).contains(&cfg.pipeline_depth) {
         return Err(refuse(
@@ -611,6 +620,8 @@ impl Pipeline {
             failures_lost: 0,
             dead: None,
             restore: None,
+            room: None,
+            budget: None,
             journal: None,
         };
         p.keep(&applied)?;
@@ -657,6 +668,13 @@ impl Pipeline {
             InputEvent::SubmitTyped { request, .. } => Some(request.clone()),
             _ => None,
         };
+        if self.budget.is_none() {
+            // Not when the store is attached: a journal starts at the Open.
+            if let Err(e) = self.measure_disk() {
+                self.kill(&e.to_string());
+                return Err(e);
+            }
+        }
         let applied = self.core.apply(event);
         let out = self.after(applied, submitted);
         if let Err(e) = &out {
@@ -755,6 +773,73 @@ impl Pipeline {
             ));
         }
         self.restore = Some(crate::restore::RestoreStore::open(dir)?);
+        self.room = Some(Box::new(crate::restore::free_bytes));
+        Ok(())
+    }
+
+    /// Packet MEM-2. Replaces the measure of the disk's room; None measures
+    /// nothing, for a replay.
+    pub(crate) fn set_room(&mut self, room: Option<crate::restore::Room>) {
+        self.room = room;
+    }
+
+    /// Packet MEM-2. Measures what the folder of restore points may hold and
+    /// tells the scheduler: at first, when it fell, and when it rose after a
+    /// file was dropped for the last one.
+    fn measure_disk(&mut self) -> Result<(), OmError> {
+        let (Some(room), Some(store)) = (self.room.as_mut(), self.restore.as_ref()) else {
+            return Ok(());
+        };
+        let caps = self.engine.caps();
+        let (page_bytes, snapshot_bytes) = (caps.page_bytes, caps.snapshot_bytes);
+        let free = room(store.dir())?;
+        let bytes = crate::restore::half_of_the_room(
+            store.held_bytes(),
+            store.index_bytes()?,
+            free,
+            page_bytes.saturating_add(snapshot_bytes),
+        );
+        let dropped = store.stats.dropped;
+        let news = match self.budget {
+            None => true,
+            Some((had, at)) => bytes < had || (bytes > had && dropped > at),
+        };
+        if !news {
+            return Ok(());
+        }
+        let applied = self.core.apply(InputEvent::DiskBudget {
+            bytes,
+            page_bytes,
+            snapshot_bytes,
+        });
+        self.keep(&applied)?;
+        if !matches!(applied.output, Output::DiskBudget) {
+            return Err(refuse(
+                "drive.apply",
+                "the scheduler did not take the disk budget",
+                format!("output={:?}", applied.output),
+            ));
+        }
+        self.budget = Some((bytes, dropped));
+        self.drop_files(&applied.io)
+    }
+
+    /// The scheduler's answer to a confirm or a budget: files to delete.
+    fn drop_files(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
+        for a in io {
+            match (a, self.restore.as_mut()) {
+                (om_sched::types::IoAction::DropSpilled { hash, file }, Some(store)) => {
+                    store.remove((*file).into(), hash)?;
+                }
+                _ => {
+                    return Err(refuse(
+                        "drive.apply",
+                        "the scheduler asked for more than deletes where only deletes can follow",
+                        format!("action={a:?}"),
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -945,16 +1030,19 @@ impl Pipeline {
                     self.engine.write_page(page_id(page), &bytes)?;
                     (false, Kind::Page)
                 }
+                IoAction::DropSpilled { hash, file } => {
+                    store.remove((*file).into(), hash)?;
+                    continue;
+                }
                 IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
                     return Err(persist());
                 }
             };
             // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.
             let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            store
-                .times
-                .push(crate::restore::IoTime { spill, kind, nanos });
+            store.note_time(crate::restore::IoTime { spill, kind, nanos });
         }
+        let spilled = !confirmed.is_empty();
         for (kind, hash) in confirmed {
             let applied = match kind {
                 Kind::Snapshot => self.core.apply(InputEvent::Spilled { hash }),
@@ -965,13 +1053,20 @@ impl Pipeline {
                 Kind::Snapshot => matches!(applied.output, Output::Spilled),
                 Kind::Page => matches!(applied.output, Output::PageSpilled),
             };
-            if !ok || !applied.io.is_empty() {
+            if !ok {
                 return Err(refuse(
                     "drive.apply",
                     "the scheduler did not take a spill it asked for",
                     format!("output={:?}", applied.output),
                 ));
             }
+            self.drop_files(&applied.io)?;
+        }
+        if spilled {
+            self.measure_disk()?;
+        }
+        if let Some(store) = self.restore.as_mut() {
+            store.settled();
         }
         Ok(())
     }
@@ -1196,15 +1291,15 @@ impl Pipeline {
         }
     }
 
-    /// Runs `plan` on the engine and derives the scheduler's result. Nothing
-    /// is recorded yet. An `Err` is a broken engine contract. Depth 1 only:
     /// A replay digests states as the recorded core log did, whatever new
     /// logs use. Refused once a request has begun.
     pub(crate) fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
         self.rec.record_states_as(states)
     }
 
-    /// [`Pipeline::submit`] then [`Pipeline::finish`]. The test seam's
+    /// [`Pipeline::submit`] then [`Pipeline::finish`]: runs `plan` and
+    /// derives the scheduler's result, recording nothing yet. Refused by
+    /// `finish` while an earlier step is in flight. The test seam's
     /// fault-injected runs use it.
     #[cfg(feature = "test-seam")]
     pub fn execute(&mut self, plan: &StepPlan) -> Result<Executed, OmError> {
@@ -1950,8 +2045,9 @@ fn pass_of(plan: &StepPlan, index: usize) -> Result<Pass, OmError> {
         other_context = other_context.max(end);
     }
     Ok(Pass {
-        // The reference executor is the oracle. Serving would ask for a
-        // throughput kernel, and this build has none.
+        // The reference executor is the oracle, and verify binds oracle
+        // entries only. The served MLX kernels are throughput entries, bound
+        // at attach and not here.
         purpose: Purpose::Verify,
         context_tokens: seqs[index].context_len,
         other_rows,

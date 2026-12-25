@@ -12,8 +12,8 @@
 //! not dropped; the one thing left out is a file that writes a touched name
 //! and that no chain of links ties to what it names, and those are counted
 //! in the contract. *Dependencies* are the definitions in other files that
-//! the touched symbols name, by proven links alone: a name the link step
-//! could not resolve is not issued, and is counted there too.
+//! the touched symbols name, by proven links alone: a claimed link inside a
+//! touched symbol issues nothing, and is counted there too.
 //!
 //! What the graph does not hold has no place: a document, a script, a
 //! manifest, a C-family file in a build without its parser. A change to one
@@ -515,10 +515,11 @@ pub fn seen(
     out
 }
 
-/// Every symbol of `base` whose bytes are not the same in `sent`, a removed
-/// one included: the innermost ones, so a changed method is named and not its
-/// `impl` and its module with it. A symbol only `sent` has is not here; its
-/// file is in [`Seen::also`].
+/// Every symbol of `base` with no symbol of the same name, kind and body
+/// digest in `sent`, a removed one included. The body digest is over tokens,
+/// so a change of comments or layout alone does not count. The innermost
+/// ones, so a changed method is named and not its `impl` and its module with
+/// it. A symbol only `sent` has is not here; its file is in [`Seen::also`].
 pub fn moved(base: &LinkedCode, sent: &LinkedCode) -> Vec<(String, String)> {
     let mut out: BTreeSet<(String, String)> = BTreeSet::new();
     for path in base.paths() {

@@ -112,7 +112,8 @@
 //!                pages_read:page_refs  pages_appended:page_refs
 //!                state_after:reported<(0x01 | 0x02 digest)>
 //!                logits:reported<digest>  store_calls compiles graph_builds:reported<u32>
-//!                refusal:(0x01 | 0x02 hole:bytes operation:(0x01 | 0x02 u16))  prev:digest
+//!                refusal:(0x01 | refusal)  prev:digest
+//! refusal      = 0x02 hole_len:u8 hole_code operation:(0x01 | 0x02 u16)
 //! launch       = operation:u16 variant:u16 layer:u16 rows:u16 bytes_read:u64 bytes_written:u64
 //! kernel       = operation:u16 variant:u16 bytes_read:reported<u64>
 //!
@@ -173,7 +174,8 @@ pub const STEP_TIME_MAGIC: &[u8; 17] = b"om-core-step-time";
 pub const REQUEST_MAGIC: &[u8; 15] = b"om-core-request";
 /// First bytes of a request's measured part.
 pub const REQUEST_TIME_MAGIC: &[u8; 20] = b"om-core-request-time";
-/// The encoding version of every record in this module.
+/// The encoding version of every record in this module, except a step that
+/// carries its kernels ([`STEP_KERNELS_VERSION`]).
 pub const CORE_VERSION: u16 = 1;
 /// The step encoding version that carries the kernels chosen for the step
 /// (K-R3). Written only for a step whose kernels are anything but "no

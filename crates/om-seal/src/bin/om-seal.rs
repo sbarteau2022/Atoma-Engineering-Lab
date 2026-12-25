@@ -14,7 +14,8 @@
 //! ```
 //!
 //! `--unclosed-server` names a server run that did not close (packet SYS):
-//! it is read to its last whole checkpoint. Servers are matched to calls by
+//! it is read to its last whole checkpoint. `sign`, `verify` and `steps` take
+//! it as `seal` does. Servers are matched to calls by
 //! record id, so the order of the two lists does not matter.
 //!
 //! Signatures use the algorithm numbers of ONE_MIND.md §8.4.48.1: 1 ECDSA
@@ -26,7 +27,10 @@
 //! read from files only, never from the environment, and `keygen` refuses to
 //! write into an existing file.
 //!
-//! Exit 0 on success, 1 on a refusal (named on standard error), 2 on usage.
+//! Exit 0 on success. 2 on an unknown subcommand or a command line that does
+//! not parse. 1 on everything else that fails, named on standard error: a
+//! refusal, an unreadable file, or an option the subcommand needs and did not
+//! get.
 
 use om_seal::auth::{alg_name, keygen, ALG_HMAC_SHA256};
 use om_seal::{

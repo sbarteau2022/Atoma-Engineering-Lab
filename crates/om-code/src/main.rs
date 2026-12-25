@@ -35,7 +35,9 @@
 //!
 //! `index` reads a file of repository-relative paths, one per line (the
 //! output of `git ls-files`), refuses a path that breaks the workspace path
-//! rule or appears twice, parses every path ending in `.rs` under `root`,
+//! rule or appears twice, parses every path ending in `.rs` under `root`
+//! (and, with the cargo feature `c-family`, every C-family path, which is
+//! treated like an `.rs` path below),
 //! writes each one's encoded facts to `<dir>/<path>.facts`, prints every
 //! refusal and the totals, and the index digest: SHA-256 of
 //! `"om-code-index-v1" 0x00` and the facts digests of the `.rs` paths in
@@ -43,24 +45,26 @@
 //!
 //! `link` (packet CODE-2) reads the same list, the workspace's manifests
 //! (`Cargo.toml` at the root and in each member, by the strict reader of
-//! [`om_code::manifest`]) and every `.rs` file, links them
+//! [`om_code::manifest`]) and every `.rs` file (and C-family file, with
+//! `c-family`), links them
 //! ([`om_code::link`]), writes the graph's canonical encoding to the out
 //! file, and prints the graph digest and its counts: units by standing,
 //! crates, symbols, links by kind and standing, the share of path
-//! references by standing (hypothesis H-PARSE-4) and every hole that is not
-//! a macro call. A `.rs` file outside every member is listed, not linked.
+//! references by standing (hypothesis H-PARSE-4) and every hole that is
+//! neither a macro call nor an unplaced file; unplaced files are listed as
+//! `unplaced <path>`. A `.rs` file outside every member is listed, not linked.
 //!
 //! `seams` reads a graph and prints, one line per site, the seams of an
 //! enum that gained a variant (`--enum`) or of a changed symbol
 //! (`--symbol`), named `<crate root>::<qualified path>` (for example
-//! `om-harness::ir::harness_loop::EntryKind`): `hard`, `soft`, `use` and `file`
-//! lines as [`om_code::seams`] defines them, then the counts.
+//! `om-harness::ir::harness_loop::EntryKind`): `hard`, `soft`, `use`, `abi`
+//! and `file` lines as [`om_code::seams`] defines them, then the counts.
 //!
 //! `edges` (packet WHY-1) reads a graph and prints its proven links between
 //! files, one line for each pair and kind: `FROM TO KIND COUNT`, tab
 //! separated, where FROM holds the site and TO defines what it names. Links
-//! inside one file, and module and containment links, are left out: they say
-//! where a thing is, not who depends on it.
+//! inside one file, and module, containment and same-symbol links, are left
+//! out: they say where a thing is, not who depends on it.
 //!
 //! The commit goes into each file key as declared (empty when not given);
 //! nothing checks it against the files, as with a plan's workspace commit.

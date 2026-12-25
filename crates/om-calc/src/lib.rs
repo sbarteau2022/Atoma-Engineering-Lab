@@ -4,7 +4,8 @@
 //! Provenance: written in this repository (packet CALC-1, 2026-12-25). No
 //! source file is carried. It replaces the Python stand-in
 //! `crates/om-ple/bench/calc.py` of PR 230 and keeps its rules and its book
-//! format; the requirement is ONE_MIND.md §8.4.59, "The calculator".
+//! format; the packet is ONE_MIND.md §8.4.63. That script, and the §8.4.59
+//! that states the requirement, are PR 230's and are not in this tree.
 //!
 //! Why not `om-fixed`: Q32.31 ends at about 4.29e9 with steps of 4.7e-10,
 //! so the stiffness of steel in pascals (about 2e11) does not fit, and it

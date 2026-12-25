@@ -444,7 +444,7 @@ pub fn evaluate(
     Ok((q, used))
 }
 
-/// Whether a unit power is whole (for messages).
+/// Whether a unit power is whole.
 pub fn whole(p: i64) -> bool {
     p % PART == 0
 }

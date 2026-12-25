@@ -17,8 +17,8 @@
 use crate::session::Session;
 use std::time::{Duration, Instant};
 
-/// At most this many paths are watched; a task naming more is read as
-/// naming inputs too.
+/// At most this many paths are watched; the first ones named are kept and the
+/// rest are ignored.
 const MAX_PATHS: usize = 20;
 /// How long the check of the files may take.
 const CHECK_SEC: u64 = 30;
@@ -80,7 +80,8 @@ fn has_word(lower: &str, word: &str) -> bool {
 }
 
 /// Tokens that look like a file path: in backticks, or bare and absolute,
-/// with an extension of 1 to 8 letters or digits after the last dot.
+/// with an extension of 1 to 8 letters or digits, one of them a letter, after
+/// the last dot.
 fn candidates(sentence: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut quoted = sentence.split('`');

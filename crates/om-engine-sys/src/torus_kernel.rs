@@ -1,9 +1,10 @@
 //! Provenance: packet T-K1, ONE_MIND.md §8.4.12.
 //!
 //! C entry points of `native/rt/rt_torus_kernel.h`. Compiled only with
-//! `--features torus-kernel`, which is not a default feature. The caller is
-//! the feature gate in `lib.rs`. A default `cargo test -p om-engine-sys`
-//! does not build this module and does not need the Metal shader.
+//! `--features torus-kernel`, which is not a default feature. `lib.rs`
+//! declares the module behind that feature; no Rust code in the workspace
+//! calls these functions. A default `cargo test -p om-engine-sys` does not
+//! build this module and does not need the Metal shader.
 
 use std::ffi::{c_char, c_void};
 

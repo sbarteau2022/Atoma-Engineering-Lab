@@ -1,7 +1,9 @@
 //! Calibration store (ONE_MIND.md §3.4.4, §8.4.9 SV-8 (a), hole
 //! `H-CALIB-01`): the measured costs of this device's kernel variants, kept
-//! between runs. The in-motion controller (`om_regulator::selection`) reads a
-//! record as a candidate's seed cost.
+//! between runs. A kernel record is shaped to be a candidate's seed cost in
+//! the in-motion controller (`om_regulator::selection`); no program calls
+//! [`in_motion`] or files a kernel record yet. `om-server --width-costs` reads
+//! and writes the width records.
 //!
 //! Provenance: written in this repository (2026-12-15), rewritten 2026-12-18
 //! after `evidence/review/kernel-policy-R15.txt`, and keyed by the model and
@@ -43,8 +45,9 @@
 //!
 //! The encoding is canonical: one set of records has one byte string, and
 //! `decode_for` refuses any other byte string (unknown id, a record out of
-//! order or filed twice, a trailing byte). Durable replacement of the file
-//! (checksum, atomic swap) is packet SV-9's.
+//! order or filed twice, a trailing byte). The encoding holds no checksum.
+//! `om-server` replaces the file whole (a synced temporary file renamed over
+//! it, then the directory synced; no lock).
 
 use crate::kernels::{bands_within, Choices, Entry, Registry};
 use om_engine_ir::ids::{BandId, OperationId, VariantId};

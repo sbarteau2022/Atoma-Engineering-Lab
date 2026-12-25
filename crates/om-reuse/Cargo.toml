@@ -18,6 +18,7 @@ om-ir = { path = "../om-ir" }
 om-dag = { path = "../om-dag" }
 om-transduce = { path = "../om-transduce" }
 om-discover = { path = "../om-discover" }
+om-sched = { path = "../om-sched" }
 om-server = { path = "../om-server" }
 om-telemetry = { path = "../om-telemetry" }
 om-bench = { path = "../om-bench" }
