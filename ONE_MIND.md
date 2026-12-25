@@ -9820,6 +9820,7 @@ What changed and why, kept for the preprint. A pull request does not edit this t
 | 2026-12-25 | AGG-2: `om-report index ROOT` lists every report in a folder, each held to its record (§8.4.72) | One view across runs, computed from the folder so parallel runs never race on a shared file |
 | 2026-12-25 | DEC-1: the report reads the governed record as the task's decision log (`task.json` `decisions`), and `govern review`/`integrate` compile it again (§8.4.72) | The owner asked for decision-log tracking with automatic aggregation (19:35Z); the governed record already chains decisions and findings, so a second log would repeat it |
 | 2026-12-25 | TAP-ON: every `om-loop` run is timed (`times.log`, hooks) with no off switch; whole replies stay the default and `--tap` asks for a stream; `om-report` refuses a transcript entry that is not a regular file (§8.4.72) | The owner (20:09Z): telemetry to aggregate and trust cannot hang on a flag; the relay and Zed path must keep sending what it sent; a pipe in a transcript hung the automatic report |
+| 2026-12-25 | DEC-2: `om-loop govern rollback` undoes a governed integration (who, a one-word cause, evidence by digest), ends the record, and the report's decision log holds it (§8.4.72) | Rollbacks were the decision log's last absent field; Stewart asked for checkpoints with auto-rollback (04:59Z) and decision-log tracking (19:35Z point 7) |
 
 ---
 
