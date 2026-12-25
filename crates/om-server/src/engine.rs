@@ -26,6 +26,8 @@
 //! [`REFERENCE_LABEL`]); one from the MLX executor ([`crate::mlx`]) is a
 //! model's output and carries no label.
 
+use crate::edge_log::Gated;
+use om_ir::digest::Digest32;
 use om_ir::lane::Lane;
 use om_ir::text::Span;
 use om_ir::{HoleId, OmError};
@@ -272,6 +274,16 @@ pub enum Event {
     EngineFault(String),
 }
 
+/// What the edge knows of a request that the engine does not need, for its
+/// log ([`crate::edge_log`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Asked {
+    /// SHA-256 of the HTTP body the request was read from (packet SEAL).
+    pub body: Digest32,
+    /// The sign-in decision that let it in.
+    pub gated: Gated,
+}
+
 /// A request on its way to the engine.
 #[derive(Debug)]
 pub struct Submission {
@@ -279,9 +291,8 @@ pub struct Submission {
     pub id: u64,
     pub request: GenerateRequest,
     pub events: mpsc::Sender<Event>,
-    /// SHA-256 of the HTTP body the request was read from (packet SEAL):
-    /// what the edge log states beside the ticket.
-    pub body: om_ir::digest::Digest32,
+    /// What the edge log states beside the ticket.
+    pub asked: Asked,
     /// Set by the backend to the driver's ticket once the driver admitted
     /// the request, before its first event is sent (packet SEAL).
     pub ticket: Ticket,
@@ -369,18 +380,22 @@ impl EngineHandle {
         request: GenerateRequest,
         event_buffer: usize,
     ) -> Result<(u64, mpsc::Receiver<Event>), OmError> {
-        self.try_submit_body(request, event_buffer, om_ir::digest::Digest32::ZERO)
+        let asked = Asked {
+            body: Digest32::ZERO,
+            gated: Gated::NoGate,
+        };
+        self.try_submit_body(request, event_buffer, asked)
             .map(|(id, rx, _)| (id, rx))
     }
 
-    /// As [`EngineHandle::try_submit`], stating the digest of the HTTP body
-    /// the request was read from, and returning where the driver's ticket
+    /// As [`EngineHandle::try_submit`], stating the body the request was
+    /// read from and the decision that let it in, and returning where the driver's ticket
     /// will be once the request is admitted (packet SEAL).
     pub fn try_submit_body(
         &self,
         request: GenerateRequest,
         event_buffer: usize,
-        body: om_ir::digest::Digest32,
+        asked: Asked,
     ) -> Result<(u64, mpsc::Receiver<Event>, Ticket), OmError> {
         let tx = match &self.link {
             Link::Unlinked => return Err(OmError::hole(HoleId::Engine01)),
@@ -400,7 +415,7 @@ impl EngineHandle {
             id,
             request,
             events,
-            body,
+            asked,
             ticket: Arc::clone(&ticket),
         });
         Ok((id, rx, ticket))

@@ -65,6 +65,19 @@ pub fn verify_log(
 /// frame and the byte. A log cut at the end of a frame passes: only a head
 /// from elsewhere shows that.
 pub fn verify_frames(bytes: &[u8], given: Option<&Principals>) -> Result<Verified, OmError> {
+    visit_frames(bytes, given, |_, _| {})
+}
+
+/// [`verify_frames`], showing `visit` each decision and the digest of its
+/// frame, in order. What it was shown counts only if this returns `Ok`: a
+/// later frame can still be refused, and the principals are held to `given`
+/// apart from the frames. The word of a decision's class and the name of its
+/// principal are in [`Verified::policy`].
+pub fn visit_frames(
+    bytes: &[u8],
+    given: Option<&Principals>,
+    mut visit: impl FnMut(&DecisionBody, Digest32),
+) -> Result<Verified, OmError> {
     let mut r = Reader::new(bytes, 0);
     r.magic(LOG_MAGIC, "log")?;
     let version = r.version(&[OLD, LOG_VERSION], "log")?;
@@ -105,6 +118,7 @@ pub fn verify_frames(bytes: &[u8], given: Option<&Principals>) -> Result<Verifie
             if crate::decide(policy, d.route, &d.shown) != d.verdict {
                 return bad("its verdict is not what the policy decides");
             }
+            visit(&d, named);
             last = named;
             frames += 1;
         }
