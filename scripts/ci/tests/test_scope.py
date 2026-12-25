@@ -683,7 +683,7 @@ class Workflow(Scratch):
                     found.add(name)
                     todo.extend(crates[name][1])
             return found
-        # The system gate's first leg is a test of the server, and a change that can reach the server brings it.
+        # Two legs of the system gate are tests of the server, and a change that can reach the server brings them.
         for crate in ("om-harness-model", "om-seal"):
             self.assertNotIn(crate, built_from("om-server"))
         for crate in crates:
@@ -705,12 +705,34 @@ class Workflow(Scratch):
         legs = [re.fullmatch(r"test --locked (--release )?-p (\S+) --test (\w+) -- (--ignored )?--exact (\S+)(?: --nocapture)?", line)
                 for line in by_hand]
         self.assertEqual([(leg[1] or "", leg[2], leg[3], leg[4] or "") for leg in legs],
-                         [first, (*first[:3], "--ignored "), *[("", "om-harness-model", "suite", "")] * 2])
+                         [first, (*first[:3], "--ignored "), (*first[:2], "limits_attack", "--ignored "),
+                          *[("", "om-harness-model", "suite", "")] * 2])
         for leg in legs:  # with --exact a name that no test has is no failure
             file, _, test = leg[5].rpartition("::")
             path = f"crates/{leg[2]}/tests/" + (f"suite/{file}.rs" if file else f"{leg[3]}.rs")
             ignored = r"#\[ignore.*\]\n" if leg[4] else ""
             self.assertRegex((ROOT / path).read_text(), rf"(?m)^#\[test\]\n{ignored}fn {test}\(")
+
+    def test_a_leg_that_fails_or_runs_no_test_fails_the_system_gate_and_the_step_that_runs_it(self):
+        script = "scripts/ci/system_gate.sh"
+        legs = [line.split("--exact ")[1].split()[0] for line in self.calls("cargo", script)]
+        self.assertEqual(len(set(legs)), 4)
+        self.put(script, (ROOT / script).read_text())
+        (self.root / script).chmod(0o755)
+        self.put("bin/cargo", """#!/bin/sh
+case "$*" in *"$LEG"*) echo "test result: $SAID"; exit "$STATUS" ;; esac
+echo "test result: ok. 1 passed; 0 failed"
+""")
+        (self.root / "bin/cargo").chmod(0o755)
+        good = ("ok. 1 passed; 0 failed", "0")
+        bad = (("FAILED. 0 passed; 1 failed", "101"), ("ok. 1 passed; 0 failed", "101"), ("ok. 0 passed; 0 failed; 11 filtered out", "0"))
+        for command in (script, self.step("system", "System gate")[0]):
+            for leg, (said, status) in [(legs[0], good), *((leg, answer) for leg in legs for answer in bad)]:
+                r = subprocess.run(["bash", "-e", "-c", command], cwd=self.root, capture_output=True, text=True,
+                                   env=os.environ | {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "LEG": leg, "SAID": said,
+                                                     "STATUS": status, "GITHUB_STEP_SUMMARY": "/dev/null"})
+                self.assertEqual((r.returncode, r.stdout.count("\nFAIL  "), r.stdout.count("\npass  ")),
+                                 (0, 0, 4) if (said, status) == good else (1, 1, 3), (command, leg, said, r.stdout + r.stderr))
 
     def value(self, expression, outputs, main=False):
         """What GitHub makes of one of this workflow's expressions, from the scope job's outputs."""
@@ -846,7 +868,7 @@ class Workflow(Scratch):
 
     def calls(self, program, script, **env):
         """The arguments of each call of a program that a script makes in this repository, the program itself left out."""
-        self.put(f"bin/{program}", '#!/bin/sh\necho "$@" >> "$CALLS"\n')
+        self.put(f"bin/{program}", '#!/bin/sh\necho "$@" >> "$CALLS"\necho "test result: ok. 1 passed; 0 failed"\n')
         (self.root / f"bin/{program}").chmod(0o755)
         self.put("calls", "")
         r = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, capture_output=True, text=True,

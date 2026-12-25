@@ -96,9 +96,10 @@ JOBS = {
     "gate": lambda s: True,
     "native": lambda s: s["native_suites"],
     "memory": lambda s: s["crates"] & {"om-memory"} or s["touched"] & {"om-harness-model"},
-    # Leg 1 of the system gate, a test of om-server, is the one test here of a release build, which is what ships. The
-    # other legs are tests of om-harness-model that the gate job runs too. So a change of om-harness-model or om-seal
-    # alone does not bring this job: om-server is built from neither (ONE_MIND §3.3.1, Result 13).
+    # Two legs of the system gate are tests of om-server's release build, which is what ships: the recorded load, and
+    # the 30 s a body is given, which no other job waits out. The other legs are tests of om-harness-model that the gate
+    # job runs too. So a change of om-harness-model or om-seal alone does not bring this job: om-server is built from
+    # neither (ONE_MIND §3.3.1, Results 13 and 14).
     "system": lambda s: s["touched"] & {"om-server", "om-sched", "om-drive"},
     "mind": lambda s: s["crates"] & {"om-mind", "om-hosted"} or s["touched"] & {"om-harness-model"},
     "code-c-family": lambda s: s["crates"] & {"om-code"} or s["touched"] & {"om-harness-model"},

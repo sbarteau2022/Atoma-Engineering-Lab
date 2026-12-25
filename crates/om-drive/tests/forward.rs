@@ -27,7 +27,7 @@ use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass, Refusal};
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
-use om_regulator::ir::regulator::{Mode, PlanAction};
+use om_regulator::ir::regulator::{Mode, PlanAction, VictimRule};
 use om_sched::record::InputEvent;
 use std::fs;
 
@@ -944,4 +944,36 @@ fn a_probe_failure_text_over_the_limit_refuses_the_run_instead_of_being_cut() {
         "{err}"
     );
     assert!(err.contains("max=16384"), "{err}");
+}
+
+/// Receipts name an option set by this digest, so each action's bytes stay
+/// what they were when a stored receipt was written, every kind of action.
+#[test]
+fn an_option_set_of_every_action_keeps_its_digest() {
+    let digest = option_set_digest(&[
+        PlanAction::Admit { requests: 0x0102 },
+        PlanAction::StepBudget {
+            tokens: 0x0304_0506,
+        },
+        PlanAction::Pages {
+            keep: 0x0708_090a,
+            spill: 0x0b0c_0d0e,
+        },
+        PlanAction::Speculate {
+            draft_len: 0x0f,
+            lanes: 0x10,
+        },
+        PlanAction::Evict {
+            rule: VictimRule::ReuseOrder,
+            count: 0x1112_1314,
+        },
+        PlanAction::Reset { reset: true },
+        PlanAction::Recall { count: 0x1516 },
+        PlanAction::Nudge { nudge: false },
+        PlanAction::Trigger { permille: 0x0317 },
+    ]);
+    assert_eq!(
+        digest.to_string(),
+        "e71c7ec7755d56d3d9a117684fd9f592bf1e8145838d441d96319c91656af53a"
+    );
 }

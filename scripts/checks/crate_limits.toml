@@ -134,8 +134,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # the crate that holds the engine and the run can see. PR 248 merged without this line while CI was refused.
 [om-drive]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
-# With both, 17300. 17350, 2026-12-25: main's crate audit (PR 252, om-drive +60 lines: restore.rs) joined with it.
-src_lines = 17350
+# With both, 17300.
+src_lines = 17300
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
