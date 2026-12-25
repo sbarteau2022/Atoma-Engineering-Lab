@@ -146,6 +146,9 @@ struct Peer {
     prereg: Prereg,
     /// The gates of every order.
     order_gates: Vec<Gate>,
+    /// Fail every stage's first attempt with the check the frontier makes
+    /// itself: two sources, a changed target, a short document, no skill.
+    fall_short: bool,
     /// Seen by the stage seats: (stage, attempt, feedback).
     feedback: Vec<(Stage, u8, Option<Vec<u8>>)>,
     /// Seen by the orchestrator: gate names of each report.
@@ -169,6 +172,7 @@ impl Peer {
             order_gates: vec![gate("nonempty", "checks/nonempty.sh", None, None, false)],
             contracts: Vec::new(),
             gates_shown: Vec::new(),
+            fall_short: false,
             feedback: Vec::new(),
             reports: Vec::new(),
             lessons: Vec::new(),
@@ -214,22 +218,32 @@ impl FrontierPorts for Peer {
             Stage::Design | Stage::Preregistration => Some("math"),
             Stage::Audit => None,
         };
+        let short = self.fall_short && req.attempt == 1;
         let mut loaded = Vec::new();
-        if let Some(n) = need {
+        if let Some(n) = need.filter(|_| !(short && req.stage == Stage::Preregistration)) {
             if req.skills.load(n).is_ok() {
                 loaded.push(n.to_string());
             }
         }
         let mut sources = Vec::new();
         if req.stage == Stage::Research {
-            for f in ["src/score", "checks/score.sh", "checks/holdout.sh"] {
+            let named: &[&str] = if short {
+                &["src/score", "checks/score.sh"]
+            } else {
+                &["src/score", "checks/score.sh", "checks/holdout.sh"]
+            };
+            for f in named {
                 sources.push(SourceReceipt {
                     locator: f.as_bytes().to_vec(),
                     content: sha256(&fs::read(req.target.join(f)).unwrap()),
                 });
             }
         }
+        if short && req.stage == Stage::Audit {
+            fs::write(req.target.join("src/score"), "5").unwrap();
+        }
         let text = match req.stage {
+            Stage::Design if short => b"Design: too short.".to_vec(),
             Stage::Research => b"Research: the score lives in src/score.".to_vec(),
             Stage::Audit => b"Audit: one file decides the score.".to_vec(),
             Stage::Design => long(&format!("Design, attempt {}", req.attempt)),
@@ -481,6 +495,46 @@ fn a_goal_runs_through_every_stage_to_complete() {
     // Usage is summed from the ports' reports: 4 stages, 2 plans, 2 works, 2 reviews.
     let goal = fs::read_to_string(dir.join("GOAL.md")).unwrap();
     assert!(goal.contains("1000"), "{goal}");
+}
+
+#[test]
+fn a_failed_check_tells_the_next_attempt_why_and_names_no_holdout() {
+    let (_root, target, skills) = world("why");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.fall_short = true;
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    assert_eq!(score(&target), "3");
+    let retry = |stage: Stage| -> String {
+        let seen: Vec<_> = peer
+            .feedback
+            .iter()
+            .filter(|(s, _, _)| *s == stage)
+            .collect();
+        assert_eq!(seen.len(), 2, "{stage:?}");
+        assert_eq!(seen[0].2, None);
+        String::from_utf8(seen[1].2.clone().expect("the retry is told why")).unwrap()
+    };
+    let research = retry(Stage::Research);
+    assert!(
+        research.contains("2 distinct sources") && research.contains("at least 3"),
+        "{research}"
+    );
+    let design = retry(Stage::Design);
+    assert!(
+        design.contains("18 bytes") && design.contains("at least 200"),
+        "{design}"
+    );
+    let prereg = retry(Stage::Preregistration);
+    assert!(prereg.contains("`math`"), "{prereg}");
+    let audit = retry(Stage::Audit);
+    assert!(audit.contains("changed a file of the target"), "{audit}");
+    // The preregistered holdout gate is named in no text a retry receives.
+    for (_, _, f) in &peer.feedback {
+        let f = String::from_utf8_lossy(f.as_deref().unwrap_or_default());
+        assert!(!f.contains("hidden") && !f.contains("holdout"), "{f}");
+    }
 }
 
 #[test]
