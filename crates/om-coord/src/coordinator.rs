@@ -96,6 +96,17 @@
 //! and nothing that call said was acted on). [`Coordinator::delivery`] says
 //! which state each message reached.
 //!
+//! # An agent that is lost (2026-12-25)
+//!
+//! All an agent writes, and its folder, are untrusted. What is wrong with
+//! them (a tap that is no run's chain, a message out of its rules, a down
+//! queue that takes no message) ends the watch over that agent alone, and a
+//! `Lost` entry says so and why, right after the operation it was found in.
+//! From then on nothing of that agent is read or taken, and the record needs
+//! its tap only up to the last `Read` entry
+//! ([`super::spool::read_recorded_tap`]). A record made before that day has
+//! no such entry and replays as it did.
+//!
 //! What a recovery cannot know: whether an agent read a message it has not
 //! yet acknowledged in its chain. That message is Delivered, and stays so.
 
@@ -106,9 +117,9 @@ use super::answer::{
 use super::log::{CoordLog, Journal, JournalRead};
 use super::monitor::{fired, nudge_text, ChainReader, Grace, Planned};
 use super::seat::{SeatAct, SeatKind};
-use om_harness::agent::LoopLog;
-use om_harness::agent::LoopReceipt;
-use om_harness::agent::{LoopOption, RegulatorPort};
+use om_harness::agent::{
+    ChainOrder, LoopLog, LoopOption, LoopReceipt, RegulatorPort, MAX_ENTRY_BYTES,
+};
 use om_harness::digest::sha256;
 use om_harness::ir::harness_loop::bus::{
     AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, SeatRefusal, Verdict,
@@ -128,6 +139,15 @@ use std::path::{Path, PathBuf};
 /// ([`super::log::MAX_COORD_ENTRY_BYTES`]). More are taken in further epochs.
 const EPOCH_MEMBERS: usize = 512;
 
+/// What a bus hands over of one agent at once: this many entries of its tap
+/// or bytes of them (and the frame that reaches it), and this many messages.
+/// [`Coordinator::pump`] takes a tap's entries at most twice and then turns
+/// to the next agent, so an agent that never stops writing holds up the
+/// others for no longer than that.
+pub const LOOK_FRAMES: usize = 512;
+pub const LOOK_BYTES: u64 = 512 * 1024;
+pub const LOOK_MESSAGES: usize = 16;
+
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.coord: {what} ({detail})"))
 }
@@ -137,17 +157,24 @@ fn name(agent: &[u8]) -> String {
 }
 
 /// How a down message reached its agent's queue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Delivery {
     /// The message was written at its place now.
     Written,
     /// Its place already held these bytes: it was delivered before.
     AlreadyThere,
+    /// The agent's queue does not take it, and why. That is the agent's
+    /// fault, or its folder's, and never ends the watch over the others.
+    Undeliverable(String),
 }
 
 /// The coordinator's side of a bus: it sends down to an agent, takes the
 /// agent's up messages and reads the agent's tap (its newly sealed chain
-/// entries). Each answers in arrival order and never twice.
+/// entries). Each answers in arrival order and never twice, and a bus others
+/// write while it is read hands over at most a share at once ([`LOOK_FRAMES`],
+/// [`LOOK_MESSAGES`]) and keeps the rest: an empty tap is one read to its end.
+/// An error of `take_up` and `tap` is the agent's; one of `send_down` is the
+/// bus's own and ends the run.
 ///
 /// `send_down` delivers message `seq` at place `seq` of the agent's down
 /// queue: a place that already holds the same bytes answers
@@ -161,6 +188,10 @@ pub trait CoordinatorBus {
     /// Packet EDGE-4: the seat queue's new acts, in order, each once. Asked
     /// only by a coordinator whose policy has the seat on.
     fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError>;
+    /// The agents are done: what is written from now on is not handed over
+    /// ([`Coordinator::pump_rest`]). Nothing to do for a bus no other process
+    /// writes.
+    fn no_more(&mut self) {}
 }
 
 /// The tap frame of one sealed entry: `body_len:u32 body digest:32`.
@@ -186,6 +217,12 @@ fn read_frame(frame: &[u8]) -> Result<(LoopEntryBody, Digest32), OmError> {
         return Err(refuse(
             "a tap frame's length is not its body's",
             format!("frame_len={}, body_len={len}", frame.len()),
+        ));
+    }
+    if len > MAX_ENTRY_BYTES {
+        return Err(refuse(
+            "a tap frame's length is longer than any entry",
+            format!("len={len}, max={MAX_ENTRY_BYTES}"),
         ));
     }
     let body = &frame[4..4 + len];
@@ -220,10 +257,18 @@ fn reborrow<'a>(
 struct Agent {
     /// The entries of its chain read so far, and what they say.
     read: u64,
+    order: ChainOrder,
     chain: ChainReader,
+    /// Up messages handed over and not looked at yet: its tap was not read
+    /// to its end since.
+    waiting: Vec<Vec<u8>>,
     /// Something of this agent's own was wrong: it is not looked at any
     /// more, and the others are.
     lost: bool,
+    /// What was wrong, until the entry that says so can be made.
+    wrong: Option<String>,
+    /// Its down queue did not take a message: no other is sent to it.
+    unsent: bool,
     head: Digest32,
     run: Option<Digest32>,
     grace: Grace,
@@ -242,8 +287,12 @@ impl Agent {
     fn new() -> Agent {
         Agent {
             read: 0,
+            order: ChainOrder::default(),
             chain: ChainReader::default(),
+            waiting: Vec::new(),
             lost: false,
+            wrong: None,
+            unsent: false,
             head: Digest32::ZERO,
             run: None,
             grace: Grace::default(),
@@ -255,6 +304,12 @@ impl Agent {
             open_proposals: Vec::new(),
         }
     }
+}
+
+/// Entries that continue an agent's chain, and its order after them.
+struct Checked {
+    read: Vec<(LoopEntryBody, Digest32)>,
+    order: ChainOrder,
 }
 
 /// A model answer recorded in a chain, for replay.
@@ -275,12 +330,13 @@ enum Answers<'m> {
 }
 
 /// Where an agent's bus reading stands, by its chain: the agent's chain
-/// entries read and the up messages taken.
+/// entries read, the up messages taken, and whether it is lost.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BusPosition {
     pub agent: Vec<u8>,
     pub tap_read: u64,
     pub up_taken: u32,
+    pub lost: bool,
 }
 
 /// What [`Coordinator::recover`] found and did.
@@ -550,7 +606,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
 
     /// Rebuilds a journaled coordinator that died from its journal at
     /// `journal`, its store and the agents' chains as their taps hold them
-    /// (`chains`, each at least as far as the journal read it), and finishes
+    /// (`chains`, each at least as far as the journal read it:
+    /// [`super::spool::read_recorded_tap`]), and finishes
     /// the operation the dead process began (module text, "Delivery and
     /// recovery"). `policy`, `agents` and `model` are the dead process's:
     /// the journal's `Open` must name this policy and these agents. A
@@ -694,7 +751,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     /// Sends at its place every message the chain holds a `Sent` entry for
     /// whose place is empty (the bus delivers by place: a delivered message
     /// is never sent twice). Its bytes come from the store; a message the
-    /// store does not hold is refused.
+    /// store does not hold is refused, and an agent whose queue does not take
+    /// one is lost.
     pub fn reconcile(&mut self, bus: &mut dyn CoordinatorBus) -> Result<Reconciled, OmError> {
         let mut done = Reconciled::default();
         let sent: Vec<(Vec<u8>, Digest32, u32)> = self
@@ -718,11 +776,13 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                     format!("agent={}, seq={seq}, message={message}", name(&agent)),
                 )
             })?;
-            match bus.send_down(&agent, seq, &bytes)? {
-                Delivery::Written => done.sent_again += 1,
-                Delivery::AlreadyThere => done.already_there += 1,
+            match self.send(bus, &agent, seq, &bytes)? {
+                Some(Delivery::Written) => done.sent_again += 1,
+                Some(Delivery::AlreadyThere) => done.already_there += 1,
+                Some(Delivery::Undeliverable(_)) | None => {}
             }
         }
+        self.settle_all()?;
         Ok(done)
     }
 
@@ -741,6 +801,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 agent: n.clone(),
                 tap_read: a.read,
                 up_taken: a.up,
+                lost: a.lost,
             })
             .collect()
     }
@@ -873,16 +934,13 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         self.read_in(bus, agent, read)
     }
 
-    /// Decodes `frames` and checks that they continue the agent's chain.
+    /// Decodes `frames` and checks that they continue the agent's chain, by
+    /// every rule by which a whole one is read ([`LoopLog::decode_verified`]).
     /// Nothing is kept.
-    fn check_frames(
-        &self,
-        agent: &[u8],
-        frames: &[Vec<u8>],
-    ) -> Result<Vec<(LoopEntryBody, Digest32)>, OmError> {
+    fn check_frames(&self, agent: &[u8], frames: &[Vec<u8>]) -> Result<Checked, OmError> {
         let a = self.agent(agent)?;
         let mut head = a.head;
-        let mut closed = a.closed.is_some();
+        let mut order = a.order.clone();
         let mut read = Vec::with_capacity(frames.len());
         for (next, (i, frame)) in (a.read..).zip(frames.iter().enumerate()) {
             let (body, digest) = read_frame(frame).map_err(|cause| {
@@ -902,18 +960,17 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                     ),
                 ));
             }
-            if (next == 0) != matches!(body.kind, EntryKind::Open { .. }) || closed {
-                return Err(refuse(
-                    "an agent's chain does not begin with its open entry, opens twice or goes \
-                     on after its close",
-                    format!("agent={}, seq={next}", name(agent)),
-                ));
-            }
-            closed = matches!(body.kind, EntryKind::Close { .. });
+            order.admit(&body.kind).map_err(|rule| {
+                refuse(
+                    "an agent's chain does not go as a run does, from its open entry to nothing after its \
+                     close",
+                    format!("agent={}, seq={next}, rule=\"{rule}\"", name(agent)),
+                )
+            })?;
             head = digest;
             read.push((body, digest));
         }
-        Ok(read)
+        Ok(Checked { read, order })
     }
 
     /// Takes in entries [`Coordinator::check_frames`] passed (one or more),
@@ -922,10 +979,11 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         &mut self,
         mut bus: Option<&mut dyn CoordinatorBus>,
         agent: &[u8],
-        read: Vec<(LoopEntryBody, Digest32)>,
+        checked: Checked,
     ) -> Result<Vec<Digest32>, OmError> {
         let a = self.agent_mut(agent)?;
-        for (body, digest) in read {
+        a.order = checked.order;
+        for (body, digest) in checked.read {
             if body.seq == 0 {
                 a.run = Some(digest);
             }
@@ -1111,9 +1169,30 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         }
         self.sent += 1;
         if let Some(bus) = bus {
-            bus.send_down(agent, seq, &bytes)?;
+            self.send(bus, agent, seq, &bytes)?;
         }
         Ok(digest)
+    }
+
+    /// Sends one message whose `Sent` entry is made. A queue that does not
+    /// take it is what is wrong with its agent, to which nothing is sent any
+    /// more (`None`): a later message would find its place's one before empty.
+    fn send(
+        &mut self,
+        bus: &mut dyn CoordinatorBus,
+        agent: &[u8],
+        seq: u32,
+        message: &[u8],
+    ) -> Result<Option<Delivery>, OmError> {
+        if self.agent(agent)?.unsent {
+            return Ok(None);
+        }
+        let sent = bus.send_down(agent, seq, message)?;
+        if let Delivery::Undeliverable(why) = &sent {
+            self.agent_mut(agent)?.unsent = true;
+            self.wrong(agent, format!("message {seq} cannot be sent to it: {why}"))?;
+        }
+        Ok(Some(sent))
     }
 
     /// Takes one up message from `agent`. Returns the digest of the answer
@@ -1403,53 +1482,41 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
     /// before it sends, so the chain a message rests on is then there to be
     /// read, and the chain is read in first.
     ///
+    /// Of each agent a share is taken ([`LOOK_FRAMES`]) and what is left waits
+    /// for the next call, the messages until the tap was read to its end.
+    ///
     /// What is wrong with an agent's own tap or messages is found before
     /// anything of it enters the chain. That agent is then not watched any
-    /// more, [`Coordinator::faults`] says why, and the others go on. An error
-    /// here is the coordinator's own: its store, its journal or a send.
+    /// more, a `Lost` entry and [`Coordinator::faults`] say why, and the
+    /// others go on. An error here is the coordinator's own: its store, its
+    /// journal or its bus.
     pub fn pump(&mut self, bus: &mut dyn CoordinatorBus) -> Result<Pumped, OmError> {
         let names: Vec<Vec<u8>> = self.agents.keys().cloned().collect();
         let mut done = Pumped::default();
-        let mut arrived = Vec::new();
-        for agent in names {
-            if self.agent(&agent)?.lost {
+        for agent in &names {
+            let a = self.agent_mut(agent)?;
+            if a.lost || !a.waiting.is_empty() {
                 continue;
             }
-            match bus.take_up(&agent) {
-                Ok(messages) => arrived.push((agent, messages)),
-                Err(e) => self.lose(&agent, &e)?,
-            }
-        }
-        for (agent, _) in &arrived {
-            // A bus may hand over a long chain in parts: a message is only
-            // looked at once all that was there before it is read.
-            loop {
-                let frames = bus.tap(agent);
-                match frames.and_then(|f| self.check_frames(agent, &f)) {
-                    Ok(read) if read.is_empty() => break,
-                    Ok(read) => {
-                        done.sent += self.read_in(Some(&mut *bus), agent, read)?.len() as u32;
-                        done.read += 1;
-                    }
-                    Err(e) => {
-                        self.lose(agent, &e)?;
-                        break;
-                    }
-                }
+            match bus.take_up(agent) {
+                Ok(messages) => a.waiting = messages,
+                Err(e) => self.lose(agent, &e)?,
             }
         }
         let mut batch: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-        for (agent, messages) in arrived {
-            if self.agent(&agent)?.lost {
+        for agent in names {
+            if self.agent(&agent)?.lost || !self.read_share(bus, &agent, &mut done)? {
                 continue;
             }
-            let next = self.agent(&agent)?.up + 1;
-            for (seq, bytes) in (next..).zip(messages) {
+            let a = self.agent_mut(&agent)?;
+            let (next, waiting) = (a.up + 1, std::mem::take(&mut a.waiting));
+            for (seq, bytes) in (next..).zip(waiting) {
                 let checked = self
                     .check_up(&agent, &bytes, seq)
                     .and_then(|m| self.check_done(&agent, &m));
                 if let Err(e) = checked {
-                    self.lose(&agent, &e)?;
+                    // The ones before it are taken first.
+                    self.wrong(&agent, e.to_string())?;
                     break;
                 }
                 batch.push((agent.clone(), bytes));
@@ -1464,6 +1531,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 }
             }
         }
+        self.settle_all()?;
         // Packet EDGE-4: the seat's acts, after the agents' messages, only
         // under a policy with the seat on (a bus is not asked otherwise).
         if self.policy.seat && !self.seat_lost {
@@ -1476,6 +1544,7 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                         }
                         done.seat += 1;
                         done.sent += u32::from(self.seat(bus, &act)?.is_ok());
+                        self.settle_all()?;
                     }
                 }
                 Err(e) => self.lose_seat(&e),
@@ -1484,14 +1553,102 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         Ok(done)
     }
 
+    /// The last look, once no agent writes any more: calls
+    /// [`Coordinator::pump`] until nothing is left of what was there when
+    /// this began. It ends though a process that outlived its agent writes on.
+    pub fn pump_rest(&mut self, bus: &mut dyn CoordinatorBus) -> Result<Pumped, OmError> {
+        bus.no_more();
+        let mut all = Pumped::default();
+        loop {
+            let p = self.pump(bus)?;
+            if p.read + p.took + p.seat == 0 {
+                return Ok(all);
+            }
+            all.read += p.read;
+            all.took += p.took;
+            all.sent += p.sent;
+            all.seat += p.seat;
+        }
+    }
+
+    /// Reads `agent`'s tap on: to its end (`true`), or until its share of
+    /// this look is taken or the agent is lost.
+    fn read_share(
+        &mut self,
+        bus: &mut dyn CoordinatorBus,
+        agent: &[u8],
+        done: &mut Pumped,
+    ) -> Result<bool, OmError> {
+        let (mut parts, mut entries, mut bytes) = (0, 0, 0u64);
+        loop {
+            let frames = match bus.tap(agent) {
+                Ok(frames) => frames,
+                Err(e) => return self.lose(agent, &e).map(|()| false),
+            };
+            if frames.is_empty() {
+                return Ok(true);
+            }
+            parts += 1;
+            entries += frames.len();
+            bytes += frames.iter().map(|f| f.len() as u64).sum::<u64>();
+            match self.check_frames(agent, &frames) {
+                Ok(checked) => {
+                    done.sent += self.read_in(Some(&mut *bus), agent, checked)?.len() as u32;
+                    done.read += 1;
+                }
+                Err(e) => return self.lose(agent, &e).map(|()| false),
+            }
+            self.settle(agent)?;
+            if self.agent(agent)?.lost {
+                return Ok(false);
+            }
+            // A bus that hands over all at once has shown its end by then.
+            if parts >= 2 && (entries >= LOOK_FRAMES || bytes >= LOOK_BYTES) {
+                return Ok(false);
+            }
+        }
+    }
+
+    /// Notes what is wrong with `agent`; the first fault counts.
+    fn wrong(&mut self, agent: &[u8], why: String) -> Result<(), OmError> {
+        self.agent_mut(agent)?.wrong.get_or_insert(why);
+        Ok(())
+    }
+
+    /// Stops watching `agent` when something was found wrong with it: the
+    /// `Lost` entry is made between two operations. An agent lost before is
+    /// only named again, and so is one of a chain that is closed.
+    fn settle(&mut self, agent: &[u8]) -> Result<(), OmError> {
+        let a = self.agent_mut(agent)?;
+        let Some(why) = a.wrong.take() else {
+            return Ok(());
+        };
+        let again = std::mem::replace(&mut a.lost, true);
+        a.waiting = Vec::new();
+        let lost = CoordKind::lost(agent, &why);
+        if let CoordKind::Lost { why, .. } = &lost {
+            self.faults.push(format!(
+                "agent {}: not watched any more: {}",
+                name(agent),
+                String::from_utf8_lossy(why)
+            ));
+        }
+        if again || self.log.closed() {
+            return Ok(());
+        }
+        self.commit(lost)
+    }
+
+    fn settle_all(&mut self) -> Result<(), OmError> {
+        let wrong = |(n, a): (&Vec<u8>, &Agent)| a.wrong.is_some().then(|| n.clone());
+        let names: Vec<Vec<u8>> = self.agents.iter().filter_map(wrong).collect();
+        names.iter().try_for_each(|n| self.settle(n))
+    }
+
     /// Stops watching `agent` and says why.
     fn lose(&mut self, agent: &[u8], why: &OmError) -> Result<(), OmError> {
-        self.agent_mut(agent)?.lost = true;
-        self.faults.push(format!(
-            "agent {}: not watched any more: {why}",
-            name(agent)
-        ));
-        Ok(())
+        self.wrong(agent, why.to_string())?;
+        self.settle(agent)
     }
 
     /// Takes no act of the seat any more and says why; the agents go on.
@@ -1835,6 +1992,10 @@ fn drive<S: DeliverableStore>(
                 // What it decided is the entry it minted, compared below.
                 let _ = coord.seat_inner(None, &bytes).map_err(at)?;
             }
+            CoordKind::Lost { agent, why } => coord
+                .wrong(agent, String::from_utf8_lossy(why).into_owned())
+                .and_then(|()| coord.settle(agent))
+                .map_err(at)?,
             CoordKind::Close { .. } => coord.mint_close().map_err(at)?,
             other => {
                 return Err(refuse(

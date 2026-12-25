@@ -53,7 +53,9 @@ pub mod slice;
 pub mod workspace;
 
 pub use crate::digest::argv_digest;
-pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
+pub use log::{
+    ChainOrder, LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES,
+};
 pub use ports::{
     trigger_options, trigger_steps, BusPort, Dispatched, EnginePort, LibraryError, LibraryPort,
     LoopOption, LoopPorts, LoopVerdict, MemoryPort, ModelError, ModelPort, Reading, RegulatorPort,

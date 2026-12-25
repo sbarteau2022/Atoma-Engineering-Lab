@@ -66,6 +66,7 @@
 //!       | 0x05 close sent:u32 took:u32
 //!       | 0x06 asked agent:bytes proposal:digest (not zero) request:digest (not zero)
 //!              reply:opt-digest                     (packet COORD-2, the model answerer)
+//!       | 0x0b lost agent:bytes why:bytes (1 ..= 1024 UTF-8)          (2026-12-25)
 //! ```
 //!
 //! `read` records that the coordinator has read the subagent's chain up to
@@ -986,6 +987,29 @@ pub enum CoordKind {
         seq: u32,
         why: SeatRefusal,
     },
+    /// 2026-12-25: the coordinator does not watch `agent` any more, because
+    /// of `why` ([`CoordKind::lost`]): its tap or a message was wrong, or
+    /// nothing could be written into its down queue. Nothing more is read or
+    /// taken of it, and what its tap holds past the last `Read` entry is not
+    /// part of the record. No chain made before that day holds one.
+    Lost { agent: Vec<u8>, why: Vec<u8> },
+}
+
+impl CoordKind {
+    /// The `Lost` entry of `agent`: `why` with its control characters made
+    /// blanks, cut to [`MAX_LOST_WHY_BYTES`]. It is always one that encodes.
+    pub fn lost(agent: &[u8], why: &str) -> CoordKind {
+        let blank = |c: char| if c.is_control() { ' ' } else { c };
+        let mut why: String = why.chars().map(blank).collect();
+        why.truncate(why.floor_char_boundary(MAX_LOST_WHY_BYTES));
+        if why.is_empty() {
+            why.push('?');
+        }
+        CoordKind::Lost {
+            agent: agent.to_vec(),
+            why: why.into_bytes(),
+        }
+    }
 }
 
 /// Why a seat's act was not acted on: it came too late, or names what is
@@ -1018,6 +1042,8 @@ impl SeatRefusal {
     }
 }
 
+/// The longest words of a `Lost` entry.
+pub const MAX_LOST_WHY_BYTES: usize = 1024;
 /// Most messages one `Accept` entry may name.
 pub const MAX_EPOCH_MEMBERS: usize = 4096;
 
@@ -1150,6 +1176,10 @@ impl CoordEntryBody {
                     ));
                 }
             }
+            CoordKind::Lost { agent, why } => {
+                check_agent(agent)?;
+                check_text("why", why, MAX_LOST_WHY_BYTES)?;
+            }
         }
         Ok(())
     }
@@ -1262,6 +1292,11 @@ impl CoordEntryBody {
                 put_digest(&mut out, act);
                 out.extend_from_slice(&seq.to_le_bytes());
                 put_u8(&mut out, why.tag());
+            }
+            CoordKind::Lost { agent, why } => {
+                put_u8(&mut out, 0x0b);
+                put_bytes(&mut out, agent);
+                put_bytes(&mut out, why);
             }
         }
         Ok(out)
@@ -1416,6 +1451,10 @@ impl CoordEntryBody {
                     }
                 }
             }
+            0x0b => CoordKind::Lost {
+                agent: read_agent(&mut r)?,
+                why: r.text("why", 1, MAX_LOST_WHY_BYTES)?,
+            },
             other => return Err(r.unknown_tag("coordinator entry kind", tat, other)),
         };
         r.finish("coordinator entry")?;
@@ -2055,6 +2094,10 @@ mod tests {
                 act: d(9),
                 seq: 1,
             },
+            CoordKind::lost(b"a", "its tap (file=x)"),
+            // Whatever the words are, the entry is one that encodes.
+            CoordKind::lost(b"a", ""),
+            CoordKind::lost(b"a", &format!("x\n{}", "\u{20ac}".repeat(1000))),
         ];
         let refused = SeatRefusal::ALL.map(|why| CoordKind::SeatRefused {
             agent: b"a".to_vec(),

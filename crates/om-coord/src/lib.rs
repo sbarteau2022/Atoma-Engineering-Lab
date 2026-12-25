@@ -61,5 +61,6 @@ pub use log::{
 pub use membus::{MemBus, MemEndpoint};
 pub use seat::{SeatAct, SeatKind, SEAT_ACT_MAGIC, SEAT_ACT_VERSION};
 pub use spool::{
-    read_tap, read_tap_chain, SeatWriter, SpoolCoordinator, SpoolEndpoint, TapRead, SEAT_DIR,
+    read_recorded_tap, read_tap, read_tap_chain, SeatWriter, SpoolCoordinator, SpoolEndpoint,
+    TapRead, SEAT_DIR,
 };

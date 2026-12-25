@@ -238,10 +238,14 @@ pub struct Fired {
     pub detail: FiredDetail,
 }
 
-fn newest(mut calls: Vec<CallAt>) -> Vec<CallAt> {
-    if calls.len() > MAX_EVIDENCE {
-        calls.drain(..calls.len() - MAX_EVIDENCE);
-    }
+/// The one maker of a signal's evidence: the newest calls, in order, each
+/// once, no more than a message may name. `calls` are given newest first. It
+/// changes nothing on a chain in the order of a run, which is all that comes
+/// here; a message made of it encodes whatever came.
+fn evidence(calls: impl Iterator<Item = CallAt>) -> Vec<CallAt> {
+    let mut calls: Vec<CallAt> = calls.filter(|c| c.turn > 0).take(MAX_EVIDENCE).collect();
+    calls.sort_unstable();
+    calls.dedup();
     calls
 }
 
@@ -274,7 +278,7 @@ pub fn fired(facts: &ChainFacts, policy: &CoordinatorPolicy) -> Vec<Fired> {
                 count: hits.len() as u32,
                 window: window.len() as u32,
             },
-            evidence: newest(hits),
+            evidence: evidence(hits.into_iter().rev()),
         });
     }
 
@@ -285,23 +289,21 @@ pub fn fired(facts: &ChainFacts, policy: &CoordinatorPolicy) -> Vec<Fired> {
             detail: FiredDetail::Failing {
                 streak: streak as u32,
             },
-            evidence: calls[calls.len() - streak.min(MAX_EVIDENCE)..]
-                .iter()
-                .map(|c| c.at)
-                .collect(),
+            evidence: evidence(calls.iter().rev().take(streak).map(|c| c.at)),
         });
     }
 
     if let Some(envelope) = &policy.envelope {
         if facts.spend_since > envelope.tokens {
-            let mut after: Vec<CallAt> = calls
-                .iter()
-                .rev()
-                .filter(|c| facts.moved_turn.is_none_or(|t| c.at.turn > t))
-                .take(MAX_EVIDENCE)
-                .map(|c| c.at)
-                .collect();
-            after.reverse();
+            // Turns only go up, so the first call that is not after the move
+            // ends the search.
+            let after = evidence(
+                calls
+                    .iter()
+                    .rev()
+                    .take_while(|c| facts.moved_turn.is_none_or(|t| c.at.turn > t))
+                    .map(|c| c.at),
+            );
             if !after.is_empty() {
                 out.push(Fired {
                     signal: Signal::SpendWithoutMovement,

@@ -322,7 +322,7 @@ use om_code::contract::{issue, Tree};
 use om_code::port::LinkedCode;
 use om_contract::Contract;
 use om_coord::{
-    read_tap, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState, Journal,
+    read_recorded_tap, replay_coordinator, CoordLog, Coordinator, DeliveryState, Journal,
     SpoolCoordinator,
 };
 use om_harness::agent::code::CodePort;
@@ -2215,7 +2215,7 @@ fn dispatch_in(
             }
             let folder = kept.at_the_end();
             // What the last children sealed after the last look.
-            coordinator.pump(&mut side).map_err(coord_err)?;
+            coordinator.pump_rest(&mut side).map_err(coord_err)?;
             let closed = coordinator.close().map_err(coord_err)?;
             // The journal is the chain's log file: every entry, `Close`
             // last, is on disk.
@@ -2919,10 +2919,19 @@ fn verify_coordinator(
         .map_err(|e| at(format!("cannot open {COORD_STORE}: {e}")))?;
     let spool = dir.join(DISPATCH_SPOOL);
     let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
+    let mut lost = String::new();
     for agent in entry.all("agent") {
-        let tapped = read_tap_chain(&spool, agent.as_bytes())
-            .map_err(|e| at(format!("agent {agent}: {e}")))?;
-        let lh = loop_heads.iter().find(|(n, _)| n == agent).map(|(_, h)| *h);
+        let tapped = read_recorded_tap(&spool, agent.as_bytes(), &log)
+            .map_err(|e| at(format!("agent {agent}: {e}")))?
+            .chain;
+        // The tap of an agent that was lost is read as far as the coordinator
+        // read it, which need not be the end of its run.
+        let why = log.lost(agent.as_bytes());
+        let lh = loop_heads.iter().find(|(n, _)| n == agent && why.is_none());
+        let lh = lh.map(|(_, h)| *h);
+        if let Some(why) = why {
+            lost.push_str(&format!(", agent {agent} not watched to its end: {why}"));
+        }
         match (&tapped, lh) {
             (Some(t), Some(h)) if t.head() != h => {
                 return Err(at(format!(
@@ -2967,6 +2976,7 @@ fn verify_coordinator(
         "replayed to {head}, entries {}, sent {}, took {}",
         replayed.entries, replayed.sent, replayed.took
     );
+    said.push_str(&lost);
     if dc.governed {
         let kinds: Vec<_> = log.entries().iter().map(|e| &e.body().kind).collect();
         let g = verify_coord_governed(&dir.join(COORD_DIR), &kinds)
@@ -3096,7 +3106,9 @@ fn earlier(prev: &Path) -> Result<Start, String> {
 /// its agent's down queue is empty is written there, none twice; the chain
 /// is closed and its head written to `coord/coord.head`. `coord/recovery.txt`
 /// says what was found and the state each message reached (persisted,
-/// delivered, acknowledged by the agent's chain). Refused when the head file
+/// delivered, acknowledged by the agent's chain). The tap of an agent the
+/// journal says is lost is read as far as the journal read it, and its fault
+/// named; a broken tap of any other agent is refused. Refused when the head file
 /// exists: that coordinator closed.
 fn recover_coord(out: &Path) -> Result<String, String> {
     let at = |why: String| format!("recover-coord: {why}");
@@ -3132,7 +3144,7 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     // An agent that died writing an entry left the start of a frame.
     let mut left_over = String::new();
     for a in &agents {
-        let tap = read_tap(&spool, a).map_err(|e| at(e.to_string()))?;
+        let tap = read_recorded_tap(&spool, a, &held.1.log).map_err(|e| at(e.to_string()))?;
         if tap.left_over > 0 {
             left_over.push_str(&format!(
                 "tap_left_over {} {}\n",
@@ -3210,6 +3222,9 @@ fn recover_coord(out: &Path) -> Result<String, String> {
         ));
     }
     report.push_str(&left_over);
+    for fault in &closed.faults {
+        report.push_str(&format!("fault {fault}\n"));
+    }
     write(&out.join("coord/recovery.txt"), report.as_bytes())?;
     write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
     Ok(report)

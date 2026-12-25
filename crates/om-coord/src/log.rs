@@ -35,9 +35,13 @@
 //! A torn end is only what one interrupted append leaves: the start of one
 //! frame, a last frame of its stated length whose digest is wrong, or zeros
 //! where one frame would be (a power loss can keep a file's new length and
-//! lose its bytes). It is refused as damage, and nothing is written, when
+//! lose its bytes), or a last frame whose first bytes are zeros up to a
+//! boundary of [`SECTOR`] bytes of the file (a disk writes whole sectors,
+//! and one of them may not have reached it). It is refused as damage, and nothing is written, when
 //! the length is one no entry can have, when a whole frame lies further on,
 //! or when the rest is a whole frame but for its length (finding COO-1).
+//! What this cannot tell from a torn last frame: zeros that swallow a whole
+//! entry and reach into the last one. The bytes cut off are kept, as always.
 //!
 //! The writer holds an exclusive lock on the open file until it is dropped or
 //! its process dies, and [`Journal::recover`] takes it before it reads
@@ -50,7 +54,9 @@
 //! lists; per agent, the `Sent` sequence numbers run 1, 2, ... without a gap,
 //! and so do the `Took` ones; per agent, every `Read` names the same run and
 //! reads further than the one before; an `Asked` entry comes right after the
-//! `Took` of the proposal it names, from the same agent. What this detects is
+//! `Took` of the proposal it names, from the same agent; a `Lost` entry names
+//! an agent once, and after it nothing is read, accepted or taken of that
+//! agent, and only the seat sends to it. What this detects is
 //! what the loop log detects: an edit, a truncation or a reordering relative
 //! to a head the caller holds.
 
@@ -60,7 +66,7 @@ use om_harness::ir::harness_loop::bus::{
 };
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -127,6 +133,8 @@ struct Order {
     /// must be a send to it), and the seat acts named so far.
     seat: Option<Vec<u8>>,
     seat_acts: u32,
+    /// The agents named by a `Lost` entry.
+    lost: BTreeSet<Vec<u8>>,
 }
 
 impl Order {
@@ -150,6 +158,7 @@ impl Order {
                     | CoordKind::Close { .. }
                     | CoordKind::Seat { .. }
                     | CoordKind::SeatRefused { .. }
+                    | CoordKind::Lost { .. }
             )
         {
             return Err(out(
@@ -181,6 +190,21 @@ impl Order {
                     ))
                 }
             }
+        }
+        let of_a_lost_agent = match &body.kind {
+            CoordKind::Read { agent, .. }
+            | CoordKind::Took { agent, .. }
+            | CoordKind::Governed { agent, .. }
+            | CoordKind::Lost { agent, .. } => self.lost.contains(agent),
+            CoordKind::Accept { members, .. } => members.iter().any(|(a, _)| self.lost.contains(a)),
+            CoordKind::Sent { agent, .. } => after_seat.is_none() && self.lost.contains(agent),
+            _ => false,
+        };
+        if of_a_lost_agent {
+            return Err(out(
+                "an entry goes on with an agent that is not watched any more",
+                String::new(),
+            ));
         }
         // A seat's nudge is the person's, not the monitor's: it is counted
         // neither governed nor plain.
@@ -328,6 +352,15 @@ impl Order {
                 self.epochs = *epoch;
                 self.pending = members.iter().cloned().collect();
             }
+            CoordKind::Lost { agent, .. } => {
+                if !known(&self.agents, agent) {
+                    return Err(out(
+                        "a lost entry names an agent the open did not",
+                        String::new(),
+                    ));
+                }
+                self.lost.insert(agent.clone());
+            }
             CoordKind::Close { sent, took } => {
                 if *sent != self.sent_total || *took != self.took_total {
                     return Err(out(
@@ -406,6 +439,30 @@ impl CoordLog {
             self.entries.last().map(|e| &e.body.kind),
             Some(CoordKind::Close { .. })
         )
+    }
+
+    /// Why `agent` is not watched any more, when a `Lost` entry says so.
+    pub fn lost(&self, agent: &[u8]) -> Option<String> {
+        self.entries.iter().find_map(|e| match &e.body.kind {
+            CoordKind::Lost { agent: a, why } if a == agent => {
+                Some(String::from_utf8_lossy(why).into_owned())
+            }
+            _ => None,
+        })
+    }
+
+    /// How many entries of `agent`'s chain the coordinator read, and the
+    /// digest of the last one.
+    pub fn read_of(&self, agent: &[u8]) -> Option<(u64, Digest32)> {
+        self.entries.iter().rev().find_map(|e| match &e.body.kind {
+            CoordKind::Read {
+                agent: a,
+                upto,
+                head,
+                ..
+            } if a == agent => Some((upto.saturating_add(1), *head)),
+            _ => None,
+        })
     }
 
     /// The log file bytes. Every body was encoded when it was minted, so
@@ -500,7 +557,7 @@ impl CoordLog {
             })();
             let (body_at, len, body_bytes, digest) = match frame {
                 Ok(f) => f,
-                Err(_) if torn_tail && torn_end(&bytes[pos..]) => break,
+                Err(_) if torn_tail && torn_end(&bytes[pos..], pos) => break,
                 Err(e) if torn_tail => {
                     return Err(refuse(
                         "the log is damaged, not cut short by an unfinished write",
@@ -564,7 +621,7 @@ impl CoordLog {
                 format!("path={}, error=\"{e}\"", path.display()),
             )
         })?;
-        if header_bytes().starts_with(&bytes) {
+        if header_bytes().starts_with(&bytes) || torn_header(&bytes) {
             return Ok(CoordLog::default());
         }
         CoordLog::parse(&bytes, true).map(|(log, _)| log)
@@ -584,11 +641,20 @@ impl CoordLog {
 
 /// The most bytes one append writes.
 const MAX_FRAME_BYTES: usize = 4 + MAX_COORD_ENTRY_BYTES + 32;
+/// The smallest part of a file a disk writes or does not write as a whole.
+const SECTOR: usize = 512;
 
-/// Whether `rest`, the bytes from the first frame that does not verify to
-/// the end of the file, is what one interrupted append can leave (module
-/// text).
-fn torn_end(rest: &[u8]) -> bool {
+/// Whether a file of these bytes was cut short while its header was made: it
+/// has a length and none of its bytes arrived. No entry can follow a header
+/// that was not synced.
+fn torn_header(bytes: &[u8]) -> bool {
+    bytes.len() <= header_bytes().len() && bytes.iter().all(|b| *b == 0)
+}
+
+/// Whether `rest`, the bytes from the first frame that does not verify (at
+/// `offset` of the file) to its end, is what one interrupted append can leave
+/// (module text).
+fn torn_end(rest: &[u8], offset: usize) -> bool {
     let Some(len) = stated_len(rest) else {
         return true;
     };
@@ -596,13 +662,19 @@ fn torn_end(rest: &[u8]) -> bool {
     if rest.len() <= MAX_FRAME_BYTES && rest.iter().all(|b| *b == 0) {
         return true;
     }
-    if len > MAX_COORD_ENTRY_BYTES || 4 + len + 32 < rest.len() {
-        return false;
-    }
     let whole_but_its_length = rest[4..]
         .split_last_chunk::<32>()
         .is_some_and(|(body, digest)| sha256(body).0 == *digest);
-    !whole_but_its_length && !(1..rest.len()).any(|at| starts_whole_frame(&rest[at..]))
+    if whole_but_its_length || (1..rest.len()).any(|at| starts_whole_frame(&rest[at..])) {
+        return false;
+    }
+    // The frame's first sectors never reached the disk, and later ones did.
+    let zeros = rest.iter().take_while(|b| **b == 0).count();
+    let hole = (offset + zeros) / SECTOR > offset / SECTOR;
+    if hole && rest.len() <= MAX_FRAME_BYTES {
+        return true;
+    }
+    len <= MAX_COORD_ENTRY_BYTES && 4 + len + 32 >= rest.len()
 }
 
 fn stated_len(frame: &[u8]) -> Option<usize> {
@@ -691,12 +763,18 @@ impl Journal {
             )
         })?;
         let header = header_bytes();
-        if bytes.len() < header.len() && header.starts_with(&bytes) {
-            journal.begin(bytes.len())?;
+        let cut_short = bytes.len() < header.len() && header.starts_with(&bytes);
+        if cut_short || torn_header(&bytes) {
+            let mut torn_kept = None;
+            if !cut_short {
+                torn_kept = Some(keep_torn(path, &bytes)?);
+                journal.cut(0)?;
+            }
+            journal.begin(if cut_short { bytes.len() } else { 0 })?;
             let read = JournalRead {
                 log: CoordLog::default(),
                 torn_bytes: bytes.len(),
-                torn_kept: None,
+                torn_kept,
                 no_header: true,
             };
             return Ok((journal, read));
@@ -706,16 +784,7 @@ impl Journal {
         let mut torn_kept = None;
         if !torn.is_empty() {
             torn_kept = Some(keep_torn(path, torn)?);
-            journal
-                .file
-                .set_len(good as u64)
-                .and_then(|()| journal.file.sync_all())
-                .map_err(|e| {
-                    refuse(
-                        "cannot cut a torn frame off the coordinator journal",
-                        format!("path={}, error=\"{e}\"", path.display()),
-                    )
-                })?;
+            journal.cut(good)?;
         }
         journal.written = log.len();
         let read = JournalRead {
@@ -725,6 +794,19 @@ impl Journal {
             no_header: false,
         };
         Ok((journal, read))
+    }
+
+    /// Cuts the file back to `len` bytes and syncs it.
+    fn cut(&mut self, len: usize) -> Result<(), OmError> {
+        self.file
+            .set_len(len as u64)
+            .and_then(|()| self.file.sync_all())
+            .map_err(|e| {
+                refuse(
+                    "cannot cut a torn frame off the coordinator journal",
+                    format!("path={}, error=\"{e}\"", self.path.display()),
+                )
+            })
     }
 
     /// Opens the file to read and append, and locks it.

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use om_coord::{read_tap_chain, CoordLog, SeatKind, SeatWriter};
+use om_coord::{read_recorded_tap, CoordLog, SeatKind, SeatWriter};
 use om_harness::ir::harness_loop::bus::{AnswererPolicy, BusBody, BusMessage};
 use om_harness::ir::harness_loop::bus::{CoordKind, SeatRefusal, Verdict};
 use om_harness::ir::harness_loop::EntryKind;
@@ -177,16 +177,13 @@ fn named<'a>(entries: &Entries<'a>) -> Vec<Named<'a>> {
 
 /// Whether the coordinator has read the close of `agent`'s chain: such an
 /// agent takes no act any more, though it never sent `Done`.
-fn read_to_its_close(spool: &Path, entries: &Entries<'_>, agent: &[u8]) -> Result<bool, String> {
-    let last = entries.iter().rev().find_map(|(_, kind)| match kind {
-        CoordKind::Read { agent: a, upto, .. } if a == agent => Some(*upto),
-        _ => None,
-    });
-    let Some(upto) = last.and_then(|n| usize::try_from(n).ok()) else {
+fn read_to_its_close(spool: &Path, log: &CoordLog, agent: &[u8]) -> Result<bool, String> {
+    let Some((read, _)) = log.read_of(agent) else {
         return Ok(false);
     };
-    let tap = read_tap_chain(spool, agent).map_err(|e| e.to_string())?;
-    let at = tap.as_ref().and_then(|t| t.entries().get(upto));
+    let tap = read_recorded_tap(spool, agent, log).map_err(|e| e.to_string())?;
+    let last = usize::try_from(read).ok().and_then(|n| n.checked_sub(1));
+    let at = tap.chain.as_ref().and_then(|t| t.entries().get(last?));
     Ok(at.is_some_and(|e| matches!(e.body().kind, EntryKind::Close { .. })))
 }
 
@@ -207,7 +204,7 @@ pub(crate) fn asks(
     let mut over = BTreeMap::new();
     for n in &named {
         if !over.contains_key(n.agent) {
-            let is = read_to_its_close(&run.join("spool"), &entries, n.agent)?;
+            let is = read_to_its_close(&run.join("spool"), log, n.agent)?;
             over.insert(n.agent, is);
         }
     }

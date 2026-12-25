@@ -30,8 +30,9 @@
 //! (and after each tool under `--hooks`); without it they are taken in only
 //! during a pause.
 //!
-//! The spool of NAME is `DIR/NAME/up`, `down` and `tap`, each file named by
-//! its place and the SHA-256 of its bytes. The loop writes every chain entry
+//! The spool of NAME is the queues `DIR/NAME/up` and `down`, each file named
+//! by its place and the SHA-256 of its bytes, and the one file
+//! `DIR/NAME/tap.log`. The loop writes every chain entry
 //! to `tap.log` as it is minted, sends its proposals and its done message to
 //! `up/`, and reads the coordinator's nudges, orders, answers and cancels
 //! from `down/`. A hard trigger (the stall limit, same-approach refusals, or

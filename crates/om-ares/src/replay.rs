@@ -24,7 +24,7 @@
 
 use std::path::Path;
 
-use om_coord::{read_tap_chain, replay_coordinator, CoordLog};
+use om_coord::{read_recorded_tap, replay_coordinator, CoordLog};
 use om_harness::agent::LoopLog;
 use om_harness::ir::harness_loop::bus::{CoordKind, CoordinatorPolicy};
 use om_harness::ir::harness_loop::LoopPlan;
@@ -154,8 +154,8 @@ fn coordinated(run: &Path, head: Digest32, agents: &[AgentStatus]) -> Result<(),
     let mut taps = Vec::new();
     for agent in agents {
         let name = agent.name.as_bytes();
-        let tap = read_tap_chain(&run.join("spool"), name).map_err(|e| e.to_string())?;
-        taps.extend(tap.map(|t| (name, t)));
+        let tap = read_recorded_tap(&run.join("spool"), name, &log).map_err(|e| e.to_string())?;
+        taps.extend(tap.chain.map(|t| (name, t)));
     }
     let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, t)| (*a, t)).collect();
     let again = replay_coordinator(&log, &policy, &store, &chains).map_err(|e| e.to_string())?;

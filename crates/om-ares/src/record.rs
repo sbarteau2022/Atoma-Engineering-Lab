@@ -43,7 +43,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use om_coord::{read_tap_chain, CoordLog, SeatKind};
+use om_coord::{read_recorded_tap, CoordLog, SeatKind};
 use om_harness::agent::{LoopLog, LoopReceipt};
 use om_harness::ir::harness_loop::bus::{CoordKind, Verdict};
 use om_harness::ir::harness_loop::{EntryKind, LoopOutcome, ModelFailureKind};
@@ -108,6 +108,7 @@ pub fn coord_word(kind: &CoordKind) -> &'static str {
         CoordKind::Governed { .. } => "governed",
         CoordKind::Seat { .. } => "seat",
         CoordKind::SeatRefused { .. } => "seat_refused",
+        CoordKind::Lost { .. } => "lost",
     }
 }
 
@@ -363,8 +364,11 @@ fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
             } => {
                 plan = Some(Digest(policy.0));
                 for agent in named {
-                    if let Some(tap) = read_tap_chain(&spool, agent).map_err(|e| e.to_string())? {
-                        if closed {
+                    let tap = read_recorded_tap(&spool, agent, log).map_err(|e| e.to_string())?;
+                    if let Some(tap) = tap.chain {
+                        // Of a lost agent the tap is read as far as the
+                        // coordinator read it, not to the end of its run.
+                        if closed && log.lost(agent).is_none() {
                             same_as_own_log(run, agent, &tap)?;
                         }
                         taps.insert(agent.clone(), (tap, 0));
@@ -432,7 +436,8 @@ fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
             | CoordKind::Close { .. }
             | CoordKind::Asked { .. }
             | CoordKind::Accept { .. }
-            | CoordKind::Governed { .. } => {}
+            | CoordKind::Governed { .. }
+            | CoordKind::Lost { .. } => {}
         }
         out.push(Shown {
             source: EventSource::Coord,

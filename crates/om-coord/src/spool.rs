@@ -46,6 +46,14 @@
 //! or a longer file is refused by name. A reading that fails takes nothing:
 //! the next one begins at the same file.
 //!
+//! What a look costs the coordinator: it takes at most
+//! [`super::coordinator::LOOK_MESSAGES`] messages of an agent and keeps the
+//! other names it saw for the next look, so a file is listed once and not
+//! once a look. When none is left it asks for the folder's times, and lists
+//! only if they changed; as a file system's clock may be coarse, times are
+//! trusted once a listing began [`SETTLED`] after they were first seen. A
+//! folder of more than [`MAX_QUEUE_NAMES`] names is refused.
+//!
 //! # The tap
 //!
 //! The endpoint makes `tap.log` with its first entry, for its owner alone,
@@ -55,8 +63,9 @@
 //! finds nothing asks for the file's length and no more. An unfinished last
 //! frame is not there yet. A length past `MAX_ENTRY_BYTES`, a wrong digest
 //! and a file shorter than what was read are refused, naming the file and
-//! the offset. One look stops after the frame that brings it to
-//! [`MAX_LOOK_BYTES`]; the next goes on from there.
+//! the offset. One look stops after [`super::coordinator::LOOK_FRAMES`] frames
+//! or the frame that brings it to [`super::coordinator::LOOK_BYTES`]; the next
+//! goes on from there.
 //!
 //! Until 2026-12-25 a tap was a queue like the others, `ROOT/AGENT/tap/`,
 //! one file an entry. It is not written any more; [`read_tap`] and
@@ -78,6 +87,11 @@
 //! after a crash can neither duplicate it nor put another in its place.
 //! Each new name is made durable by syncing the directory after the link.
 //!
+//! The folder lies in the agent's reach. One that is gone, that is not the
+//! folder the side was opened with (a link to another agent's is not), or
+//! that cannot be written into is that agent's loss alone
+//! ([`Delivery::Undeliverable`]).
+//!
 //! # The wait
 //!
 //! [`SpoolEndpoint`]'s `wait` polls `down/` and, while nothing has come and
@@ -85,7 +99,10 @@
 //! [`WAIT_STEP_MILLIS`]. The loop never sleeps itself; its port may, and
 //! this one does: the coordinator is another process.
 
-use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
+use super::coordinator::{
+    tap_frame, CoordinatorBus, Delivery, LOOK_BYTES, LOOK_FRAMES, LOOK_MESSAGES,
+};
+use super::log::CoordLog;
 use super::seat::SEAT_ACT_MAGIC;
 use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
@@ -99,7 +116,7 @@ use om_ir::OmError;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -124,10 +141,15 @@ pub const MAX_SEAT_ACT_BYTES: usize =
     (SEAT_ACT_MAGIC.len() + 2 + 32 + 4 + (4 + 64)) + (1 + 32 + 1 + 4 + MAX_BUS_TEXT_BYTES);
 /// A tap frame's length field and digest.
 const FRAME_REST: usize = 4 + 32;
-/// One look at a tap stops after the frame that brings it to this many
-/// bytes, 64 MiB (a thousand of the longest frames). Far more than an agent
-/// appends between two looks: only a coordinator that was away finds it.
-pub const MAX_LOOK_BYTES: u64 = 64 << 20;
+/// The most names, temporary ones too, a queue's folder may hold. An agent
+/// that proposes as often as the loop lets it writes about ten.
+pub const MAX_QUEUE_NAMES: usize = 65_536;
+/// How long a folder's times must have stood before a listing that finds
+/// nothing new under them is the last one: the coarsest clock of a file
+/// system in use counts in steps of 2 s.
+pub const SETTLED: Duration = Duration::from_secs(2);
+/// Below this place a write lists its queue each time, which is cheap.
+const SHORT_QUEUE: u64 = 256;
 /// What is read of a tap at once.
 const PIECE: u64 = 64 * 1024;
 /// The prefix of a file being written.
@@ -173,6 +195,31 @@ struct Queue {
     dir: PathBuf,
     next: u64,
     largest: usize,
+    /// The most names its folder may hold.
+    names: usize,
+    /// The files a listing gave that are not taken yet, from `next` on.
+    found: Listed,
+    /// The folder's times when it was last listed.
+    times: Option<Times>,
+    /// No file named from now on is looked at ([`Queue::seal`]).
+    sealed: bool,
+    fault: Option<OmError>,
+    /// The folder's times after the last write at a place, and that place.
+    written: Option<(Stamp, u64)>,
+    /// The folder's device and number, when it must stay the same one.
+    home: Option<(u64, u64)>,
+}
+
+/// A folder's device, number and time of change: a file named in it or
+/// taken out of it changes the last.
+type Stamp = (u64, u64, i64, i64);
+
+#[derive(Debug)]
+struct Times {
+    stamp: Stamp,
+    since: Instant,
+    /// The listing under them began when they had stood for [`SETTLED`].
+    settled: bool,
 }
 
 /// The files of a queue by place, each with the digest its name holds.
@@ -198,11 +245,58 @@ impl Queue {
 
     /// A queue read from its first file, with no check that it is empty.
     fn reader(dir: PathBuf, largest: usize) -> Queue {
+        Queue::from_place(dir, 1, largest)
+    }
+
+    fn from_place(dir: PathBuf, next: u64, largest: usize) -> Queue {
         Queue {
             dir,
-            next: 1,
+            next,
             largest,
+            names: MAX_QUEUE_NAMES,
+            found: Listed::new(),
+            times: None,
+            sealed: false,
+            fault: None,
+            written: None,
+            home: None,
         }
+    }
+
+    /// From now on nothing is written but into the folder that is here now,
+    /// which must be a real one in a real one. Otherwise every write is
+    /// refused.
+    fn keep_home(&mut self) {
+        let real = |p: &Path| fs::symlink_metadata(p).ok().filter(|m| m.is_dir());
+        let own = self.dir.parent().and_then(real).and(real(&self.dir));
+        // No folder has the number 0.
+        self.home = Some(own.map_or((0, 0), |m| (m.dev(), m.ino())));
+    }
+
+    fn stamp(&self) -> Result<Stamp, OmError> {
+        let m = fs::metadata(&self.dir).map_err(|e| self.unlisted(e))?;
+        Ok((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+    }
+
+    fn unlisted(&self, e: std::io::Error) -> OmError {
+        refuse(
+            "cannot list a spool queue",
+            format!("{}: {e}", self.dir.display()),
+        )
+    }
+
+    /// The names in the folder, [`MAX_QUEUE_NAMES`] at most.
+    fn entries(&self) -> Result<impl Iterator<Item = Result<fs::DirEntry, OmError>> + '_, OmError> {
+        let listing = fs::read_dir(&self.dir).map_err(|e| self.unlisted(e))?;
+        Ok(listing.enumerate().map(|(n, entry)| {
+            if n >= self.names {
+                return Err(refuse(
+                    "a spool queue's folder holds more names than any run gives it",
+                    format!("dir={}, max={}", self.dir.display(), self.names),
+                ));
+            }
+            entry.map_err(|e| self.unlisted(e))
+        }))
     }
 
     /// The bytes of the queue's file at `path`, which must have `digest`.
@@ -238,20 +332,22 @@ impl Queue {
     /// place"). The queue's own reading place is not moved.
     fn write_at(&mut self, seq: u64, bytes: &[u8]) -> Result<Delivery, OmError> {
         let digest = sha256(bytes);
-        let mut held_before = seq == 1;
-        let listing = fs::read_dir(&self.dir).map_err(|e| {
-            refuse(
-                "cannot list a spool queue",
-                format!("{}: {e}", self.dir.display()),
-            )
-        })?;
-        for entry in listing {
-            let entry = entry.map_err(|e| {
-                refuse(
-                    "cannot list a spool queue",
-                    format!("{}: {e}", self.dir.display()),
-                )
-            })?;
+        let now = self.stamp()?;
+        if self.home.is_some_and(|home| home != (now.0, now.1)) {
+            return Err(refuse(
+                "a spool queue's folder is not the one it was",
+                format!("dir={}", self.dir.display()),
+            ));
+        }
+        // A long queue in which nothing changed since this writer's last
+        // write is not listed again. What another put there within the same
+        // tick of the clock is not seen, and spoils its own reader's queue
+        // alone: a link never replaces a file.
+        let after_own = seq > SHORT_QUEUE && self.written == Some((now, seq - 1));
+        let mut held_before = seq == 1 || after_own;
+        let listing = (!after_own).then(|| self.entries()).transpose()?;
+        for entry in listing.into_iter().flatten() {
+            let entry = entry?;
             let file = entry.file_name();
             let Some((place, held)) = file.to_str().and_then(parse_name) else {
                 continue;
@@ -289,6 +385,7 @@ impl Queue {
             }
         }
         self.write_file(seq, bytes)?;
+        self.written = Some((self.stamp()?, seq));
         Ok(Delivery::Written)
     }
 
@@ -338,53 +435,71 @@ impl Queue {
         Ok(digest)
     }
 
-    /// Removes the `.tmp-` files of this queue (its writer died).
-    fn remove_stale(&self) -> Result<u32, OmError> {
-        let mut n = 0;
-        let listing = fs::read_dir(&self.dir).map_err(|e| {
-            refuse(
-                "cannot list a spool queue",
-                format!("{}: {e}", self.dir.display()),
-            )
-        })?;
-        for entry in listing.flatten() {
-            if entry.file_name().to_string_lossy().starts_with(TMP) {
-                fs::remove_file(entry.path()).map_err(|e| {
-                    refuse(
-                        "cannot remove a temporary spool file a dead writer left",
-                        format!("file={}, cause={e}", entry.path().display()),
-                    )
-                })?;
-                n += 1;
-            }
-        }
-        Ok(n)
+    /// Removes the `.tmp-` files of this queue (its writer died). One that
+    /// cannot be removed is named by the write that finds it in its way.
+    fn remove_stale(&self) -> u32 {
+        let removed = |entry: &fs::DirEntry| {
+            entry.file_name().to_string_lossy().starts_with(TMP)
+                && fs::remove_file(entry.path()).is_ok()
+        };
+        let listing = fs::read_dir(&self.dir).into_iter().flatten().flatten();
+        listing.filter(removed).count() as u32
     }
 
     /// Every whole file from the next place on, in order, each checked.
     fn read_new(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
-        self.read_listed(Queue::list)
+        self.read_some(usize::MAX)
+    }
+
+    /// At most `most` of them; the rest are left for the next reading.
+    fn read_some(&mut self, most: usize) -> Result<Vec<Vec<u8>>, OmError> {
+        if let Some(e) = self.fault.take() {
+            return Err(e);
+        }
+        if self.found.is_empty() {
+            if self.sealed || self.unchanged()? {
+                return Ok(Vec::new());
+            }
+            self.refill(Queue::list)?;
+        }
+        self.take_found(most)
+    }
+
+    /// Whether nothing was named here since a listing that can be trusted.
+    /// When not, a listing must follow.
+    fn unchanged(&mut self) -> Result<bool, OmError> {
+        let stamp = self.stamp()?;
+        match &mut self.times {
+            Some(t) if t.stamp == stamp => {
+                if t.settled {
+                    return Ok(true);
+                }
+                t.settled = t.since.elapsed() >= SETTLED;
+            }
+            other => {
+                *other = Some(Times {
+                    stamp,
+                    since: Instant::now(),
+                    settled: false,
+                });
+            }
+        }
+        Ok(false)
+    }
+
+    /// Lists the folder a last time: what is named after it is not looked at.
+    fn seal(&mut self) {
+        if !self.sealed {
+            self.fault = self.refill(Queue::list).err();
+            self.sealed = true;
+        }
     }
 
     /// The files from the next place on, by place, as one listing gives them.
     fn list(&self) -> Result<Listed, OmError> {
-        let listing = match fs::read_dir(&self.dir) {
-            Ok(l) => l,
-            Err(e) => {
-                return Err(refuse(
-                    "cannot list a spool queue",
-                    format!("{}: {e}", self.dir.display()),
-                ))
-            }
-        };
         let mut found = Listed::new();
-        for entry in listing {
-            let entry = entry.map_err(|e| {
-                refuse(
-                    "cannot list a spool queue",
-                    format!("{}: {e}", self.dir.display()),
-                )
-            })?;
+        for entry in self.entries()? {
+            let entry = entry?;
             let path = entry.path();
             let file = entry.file_name();
             let Some(text) = file.to_str() else {
@@ -421,10 +536,13 @@ impl Queue {
     /// never taken back, so a listing that begins now has every place before
     /// the last one seen. A place missing there too is a gap, and what the
     /// second listing has past that last one is left for the next reading.
-    fn read_listed(
+    fn refill(
         &mut self,
         mut list: impl FnMut(&Queue) -> Result<Listed, OmError>,
-    ) -> Result<Vec<Vec<u8>>, OmError> {
+    ) -> Result<(), OmError> {
+        self.found.clear();
+        // Trusted again only once this listing is known to be good.
+        let times = self.times.take();
         let mut found = list(self)?;
         if let Some((&last, _)) = found.last_key_value() {
             if found.len() as u64 != last - self.next + 1 {
@@ -432,22 +550,42 @@ impl Queue {
                 found.retain(|seq, _| *seq <= last);
             }
         }
-        let mut out = Vec::with_capacity(found.len());
-        // The place moves once all are read: a file that is refused does not
-        // take the ones before it along.
-        let mut next = self.next;
-        for (seq, (digest, path)) in found {
-            if seq != next {
+        for (next, (seq, (_, path))) in (self.next..).zip(&found) {
+            if *seq != next {
                 return Err(refuse(
                     "a spool queue has a gap: a file is past the next place while the next is missing",
                     format!("file={}, next={next}", path.display()),
                 ));
             }
-            out.push(self.read_file(&path, &digest)?);
-            next += 1;
         }
-        self.next = next;
-        Ok(out)
+        (self.found, self.times) = (found, times);
+        Ok(())
+    }
+
+    /// Reads `most` of the files found. The place moves once all are read: a
+    /// file that is refused does not take the ones before it along, and the
+    /// folder is then listed anew.
+    fn take_found(&mut self, most: usize) -> Result<Vec<Vec<u8>>, OmError> {
+        let files = self.found.values().take(most);
+        let read: Result<Vec<_>, _> = files.map(|(d, path)| self.read_file(path, d)).collect();
+        match &read {
+            Ok(taken) => {
+                self.next += taken.len() as u64;
+                self.found = self.found.split_off(&self.next);
+            }
+            Err(_) => (self.found, self.times) = (Listed::new(), None),
+        }
+        read
+    }
+
+    /// One listing by `list` (two if it seems to have a gap), all it gives.
+    #[cfg(test)]
+    fn read_listed(
+        &mut self,
+        list: impl FnMut(&Queue) -> Result<Listed, OmError>,
+    ) -> Result<Vec<Vec<u8>>, OmError> {
+        self.refill(list)?;
+        self.take_found(usize::MAX)
     }
 }
 
@@ -553,6 +691,10 @@ struct TapReader {
     at: u64,
     /// The frames before `at`.
     frames: u64,
+    /// Nothing is read past the length the file has at the next look, which
+    /// is `end`.
+    sealed: bool,
+    end: Option<u64>,
 }
 
 impl TapReader {
@@ -562,6 +704,8 @@ impl TapReader {
             file: None,
             at: 0,
             frames: 0,
+            sealed: false,
+            end: None,
         }
     }
 
@@ -579,7 +723,10 @@ impl TapReader {
             // A tap as a whole has no bound: each of its frames has.
             none => match open_to_read(&self.path, u64::MAX) {
                 Ok(f) => none.insert(f),
-                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    self.end = self.sealed.then_some(0);
+                    return Ok(0);
+                }
                 Err(e) => return Err(io(e)),
             },
         };
@@ -590,6 +737,10 @@ impl TapReader {
                 format!("len={len}, read={}", self.at),
             ));
         }
+        if self.sealed {
+            self.end = self.end.or(Some(len));
+        }
+        let len = len.min(self.end.unwrap_or(len));
         let (mut at, mut frames) = (self.at, self.frames);
         // `held[used..]` are the file's bytes from `at` on.
         let (mut held, mut used) = (Vec::new(), 0);
@@ -647,14 +798,14 @@ impl TapReader {
         Ok(len - at)
     }
 
-    /// The whole frames not yet taken, up to the one that brings them to
-    /// `most` bytes.
+    /// The whole frames not yet taken, up to [`LOOK_FRAMES`] of them or the
+    /// one that brings them to `most` bytes.
     fn look(&mut self, most: u64) -> Result<Vec<Vec<u8>>, OmError> {
         let (mut out, mut bytes) = (Vec::new(), 0);
         self.read_on(|frame| {
             out.push(frame.to_vec());
             bytes += frame.len() as u64;
-            bytes < most
+            bytes < most && out.len() < LOOK_FRAMES
         })?;
         Ok(out)
     }
@@ -681,10 +832,10 @@ impl Tap {
                 format!("dir={}", dir.display()),
             ));
         }
-        Ok(Tap::Folder(Queue::reader(
-            folder,
-            FRAME_REST + MAX_ENTRY_BYTES,
-        )))
+        let mut q = Queue::reader(folder, FRAME_REST + MAX_ENTRY_BYTES);
+        // It holds a file an entry, and only a record made before is read.
+        q.names = usize::MAX;
+        Ok(Tap::Folder(q))
     }
 
     /// The tap in `dir`, to be read from the entry after the first `read`.
@@ -712,8 +863,16 @@ impl Tap {
 
     fn look(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
         match self {
-            Tap::Log(t) => t.look(MAX_LOOK_BYTES),
-            Tap::Folder(q) => q.read_new(),
+            Tap::Log(t) => t.look(LOOK_BYTES),
+            Tap::Folder(q) => q.read_some(LOOK_FRAMES),
+        }
+    }
+
+    /// What is written from now on is not looked at.
+    fn seal(&mut self) {
+        match self {
+            Tap::Log(t) => t.sealed = true,
+            Tap::Folder(q) => q.seal(),
         }
     }
 }
@@ -853,11 +1012,12 @@ impl SpoolCoordinator {
             let dir = agent_dir(root, a)?;
             let whose = format!("agent={}", name(a));
             no_tap(&dir, &whose)?;
-            let q = AgentQueues {
+            let mut q = AgentQueues {
                 up: Queue::open_empty(dir.join("up"), MAX_MESSAGE_BYTES, &whose)?,
                 down: Queue::open_empty(dir.join("down"), MAX_MESSAGE_BYTES, &whose)?,
                 tap: Tap::Log(TapReader::new(dir.join(TAP_LOG))),
             };
+            q.down.keep_home();
             if map.insert(a.clone(), q).is_some() {
                 return Err(refuse("a spool names an agent twice", whose));
             }
@@ -892,11 +1052,8 @@ impl SpoolCoordinator {
                 format!("dir={}", dir.display()),
             ));
         }
-        self.seat = Some(Queue {
-            dir,
-            next: u64::from(taken) + 1,
-            largest: MAX_SEAT_ACT_BYTES,
-        });
+        let next = u64::from(taken) + 1;
+        self.seat = Some(Queue::from_place(dir, next, MAX_SEAT_ACT_BYTES));
         Ok(self)
     }
 
@@ -905,7 +1062,10 @@ impl SpoolCoordinator {
     /// entries its chain says were read, its up queue from the message
     /// after the `up_taken` ones, and the `.tmp-` files the dead coordinator
     /// left in the down queues are removed (it is their only writer). Every
-    /// queue must exist, and the tap hold what was read of it. Returns the side and the count of files removed.
+    /// agent's folder must exist, and its tap hold what was read of it; not
+    /// so for an agent the chain says is lost, at which nothing is looked any
+    /// more. A queue that is gone is named when it is used. Returns the side
+    /// and the count of files removed.
     pub fn reopen(
         root: &Path,
         positions: &[super::coordinator::BusPosition],
@@ -917,24 +1077,25 @@ impl SpoolCoordinator {
         let mut removed = 0;
         for p in positions {
             let dir = agent_dir(root, &p.agent)?;
-            for q in ["up", "down"] {
-                if !dir.join(q).is_dir() {
-                    return Err(refuse(
-                        "a spool reopened after a crash lacks a queue",
-                        format!("agent={}, dir={}", name(&p.agent), dir.join(q).display()),
-                    ));
-                }
+            if !p.lost && !dir.is_dir() {
+                return Err(refuse(
+                    "a spool reopened after a crash lacks an agent",
+                    format!("agent={}, dir={}", name(&p.agent), dir.display()),
+                ));
             }
-            let q = AgentQueues {
-                up: Queue {
-                    dir: dir.join("up"),
-                    next: u64::from(p.up_taken) + 1,
-                    largest: MAX_MESSAGE_BYTES,
-                },
+            let next = u64::from(p.up_taken) + 1;
+            let mut q = AgentQueues {
+                up: Queue::from_place(dir.join("up"), next, MAX_MESSAGE_BYTES),
                 down: Queue::reader(dir.join("down"), MAX_MESSAGE_BYTES),
-                tap: Tap::after(&dir, p.tap_read)?,
+                tap: match p.lost {
+                    true => Tap::Log(TapReader::new(dir.join(TAP_LOG))),
+                    false => Tap::after(&dir, p.tap_read)?,
+                },
             };
-            removed += q.down.remove_stale()?;
+            q.down.keep_home();
+            if q.down.home != Some((0, 0)) {
+                removed += q.down.remove_stale();
+            }
             if map.insert(p.agent.clone(), q).is_some() {
                 return Err(refuse(
                     "a spool names an agent twice",
@@ -968,15 +1129,27 @@ impl SpoolCoordinator {
 
 impl CoordinatorBus for SpoolCoordinator {
     fn send_down(&mut self, agent: &[u8], seq: u32, message: &[u8]) -> Result<Delivery, OmError> {
-        self.queues(agent)?.down.write_at(u64::from(seq), message)
+        let sent = self.queues(agent)?.down.write_at(u64::from(seq), message);
+        Ok(sent.unwrap_or_else(|e| Delivery::Undeliverable(e.to_string())))
     }
 
     fn take_up(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
-        self.queues(agent)?.up.read_new()
+        self.queues(agent)?.up.read_some(LOOK_MESSAGES)
     }
 
     fn tap(&mut self, agent: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
         self.queues(agent)?.tap.look()
+    }
+
+    fn no_more(&mut self) {
+        for q in self.agents.values_mut() {
+            // The messages first: what one rests on is then in the tap.
+            q.up.seal();
+            q.tap.seal();
+        }
+        if let Some(q) = &mut self.seat {
+            q.seal();
+        }
     }
 
     fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
@@ -1023,11 +1196,7 @@ impl SeatWriter {
             }
         }
         Ok(SeatWriter {
-            queue: Queue {
-                dir,
-                next: held.len() as u64 + 1,
-                largest: MAX_SEAT_ACT_BYTES,
-            },
+            queue: Queue::from_place(dir, held.len() as u64 + 1, MAX_SEAT_ACT_BYTES),
         })
     }
 
@@ -1065,6 +1234,34 @@ pub struct TapRead {
 /// as a loop log (every frame's digest, `seq` and `prev`, the order of a
 /// run) against the digest its last whole frame carries.
 pub fn read_tap(root: &Path, agent: &[u8]) -> Result<TapRead, OmError> {
+    read_tap_to(root, agent, None)
+}
+
+/// An agent's tap as the coordinator's chain `log` has it. Of an agent that
+/// a `Lost` entry names, the entries that were read, which must be there and
+/// end at the digest the last `Read` entry names: what comes after them may
+/// be what lost it. Of every other agent, [`read_tap`].
+pub fn read_recorded_tap(root: &Path, agent: &[u8], log: &CoordLog) -> Result<TapRead, OmError> {
+    if log.lost(agent).is_none() {
+        return read_tap(root, agent);
+    }
+    match log.read_of(agent) {
+        read @ Some(_) => read_tap_to(root, agent, read),
+        None => Ok(TapRead {
+            chain: None,
+            left_over: 0,
+        }),
+    }
+}
+
+/// The whole tap, or the first entries of it, as many as `read` says, the
+/// last of the digest it says.
+fn read_tap_to(
+    root: &Path,
+    agent: &[u8],
+    read: Option<(u64, Digest32)>,
+) -> Result<TapRead, OmError> {
+    let most = read.map_or(u64::MAX, |(entries, _)| entries);
     let dir = agent_dir(root, agent)?;
     if !dir.is_dir() {
         return Err(refuse(
@@ -1075,18 +1272,30 @@ pub fn read_tap(root: &Path, agent: &[u8]) -> Result<TapRead, OmError> {
     let mut bytes = LOOP_LOG_MAGIC.to_vec();
     bytes.extend_from_slice(&LOOP_LOG_VERSION.to_le_bytes());
     let header = bytes.len();
-    let left_over = match Tap::find(&dir)? {
+    let mut entries = 0;
+    let mut left_over = match Tap::find(&dir)? {
         Tap::Log(mut t) => t.read_on(|frame| {
             bytes.extend_from_slice(frame);
-            true
+            entries += 1;
+            entries < most
         })?,
         Tap::Folder(mut q) => {
-            for frame in q.read_new()? {
+            for frame in q.read_some(usize::try_from(most).unwrap_or(usize::MAX))? {
                 bytes.extend_from_slice(&frame);
+                entries += 1;
             }
             0
         }
     };
+    if let Some((want, _)) = read {
+        if entries < want {
+            return Err(refuse(
+                "an agent's tap holds fewer entries than were read of it",
+                format!("dir={}, entries={entries}, read={want}", dir.display()),
+            ));
+        }
+        left_over = 0;
+    }
     if bytes.len() == header {
         return Ok(TapRead {
             chain: None,
@@ -1099,7 +1308,8 @@ pub fn read_tap(root: &Path, agent: &[u8]) -> Result<TapRead, OmError> {
             format!("dir={}", dir.display()),
         ));
     };
-    let chain = LoopLog::decode_verified(&bytes, Digest32(head)).map_err(|e| {
+    let head = read.map_or(Digest32(head), |(_, head)| head);
+    let chain = LoopLog::decode_verified(&bytes, head).map_err(|e| {
         refuse(
             "an agent's tap is not a verified chain",
             format!("agent={}, dir={}, cause={e}", name(agent), dir.display()),
@@ -1186,6 +1396,7 @@ mod tests {
                 agent,
                 tap_read: 0,
                 up_taken: 0,
+                lost: false,
             })
             .collect();
         let (re, _) = SpoolCoordinator::reopen(&root.0, &positions).unwrap();
@@ -1408,9 +1619,13 @@ mod tests {
         // refused.
         let taken = down.join(file_name(2, &sha256(b"again")));
         fs::write(&taken, b"again").unwrap();
-        let e = c.send_down(b"a", 2, b"other").unwrap_err().to_string();
+        let mut undelivered = |seq, message: &[u8]| match c.send_down(b"a", seq, message).unwrap() {
+            Delivery::Undeliverable(why) => why,
+            other => panic!("{other:?}"),
+        };
+        let e = undelivered(2, b"other");
         assert!(e.contains("another message holds"), "{e}");
-        let e = c.send_down(b"a", 9, b"far").unwrap_err().to_string();
+        let e = undelivered(9, b"far");
         assert!(e.contains("past the next"), "{e}");
     }
 
@@ -1435,6 +1650,7 @@ mod tests {
             agent: agent.to_vec(),
             tap_read: 0,
             up_taken,
+            lost: false,
         };
         let (mut c, removed) =
             SpoolCoordinator::reopen(&root.0, &[pos(b"a", 1), pos(b"b", 0)]).unwrap();
@@ -1481,6 +1697,7 @@ mod tests {
             agent: agent.to_vec(),
             tap_read,
             up_taken: 0,
+            lost: false,
         }
     }
 

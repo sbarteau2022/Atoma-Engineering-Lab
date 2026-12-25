@@ -114,7 +114,7 @@ use crate::record_lines::CommandFolder;
 use crate::regulate::{verify_coord_governed, ShadowRegulator};
 use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskSet};
 use crate::work_recall::checks_of;
-use om_coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
+use om_coord::{read_recorded_tap, replay_coordinator, Coordinator, SpoolCoordinator};
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan, OnSilence,
 };
@@ -863,7 +863,7 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
                         Some(&mut pump),
                     )?
                 };
-                c.pump(&mut side).map_err(err)?;
+                c.pump_rest(&mut side).map_err(err)?;
                 let closed = c.close().map_err(err)?;
                 let head = closed.log.head();
                 let head_file = out.join(&cname).join("coord/coord.head");
@@ -873,7 +873,8 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
                 // names it.
                 let mut taps = Vec::new();
                 for a in &agents {
-                    if let Some(t) = read_tap_chain(&spool, a).map_err(err)? {
+                    let tap = read_recorded_tap(&spool, a, &closed.log).map_err(err)?;
+                    if let Some(t) = tap.chain {
                         taps.push((a.clone(), t));
                     }
                 }
