@@ -10,4 +10,8 @@ check.txt      om-loop past-runs --check: each run from the fifth on, under the 
                cost_permille_of_plans: its input cost against the plan's trigger of 800 permille, in thousandths. No recorded run is long enough to reset at that
                trigger (rules.txt, line 2), so every line compares resetting with never resetting.
 rules.txt      scripts/verify/governor_acting_rules.py: the same nine lines from separate code, then other rules over seeded splits.
+Scored again the same day for the lean reset of loop plan version 24: a reset waits until the context holds twice what the last one
+dropped. past-runs.txt is unchanged, byte for byte; check.txt and rules.txt are new. The two rules asked at every turn have no such bar.
 Tokens used again are a lower bound: a file read before and read again. What a run remembered without reading again is not in them.
+
+Since the measured rule (2026-12-25) `om-loop past-runs` writes version 2 unless asked for --paper; governor_acting.sh asks for it.

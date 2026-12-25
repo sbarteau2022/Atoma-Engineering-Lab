@@ -21,7 +21,7 @@ use super::agent_reset::{
 };
 use super::agent_slice::{sliced_plan, sliced_workspace};
 use om_harness::agent::graph::{self, LinkKind, Node};
-use om_harness::agent::sitrep::{self, facts, recall_section_with, render};
+use om_harness::agent::sitrep::{self, facts, recall_section_with, render, Shown};
 use om_harness::agent::{TurnAnswer, TurnPort};
 use om_harness::ir::harness_loop::{
     AttemptPolicy, CallRefusal, Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan,
@@ -828,12 +828,43 @@ fn h_turn_5_a_reset_mid_session_keeps_the_turns() {
     let f = sound(&mut rig, &plan2, &run2);
     assert_eq!(f.user_turns.len(), 3);
     // Directly from the facts: the earlier turns of the final facts.
-    let text = recall_section_with(&f, None, "user_turns", 0, 1).unwrap();
+    let text = recall_section_with(&f, None, "user_turns", 0, 1, Shown::Everything).unwrap();
     assert!(
         text.contains("user turn 2 after model turn 1, from the plan"),
         "{text}"
     );
     assert!(text.contains("\"the second message\""), "{text}");
+}
+
+/// A lean report holds what the worker answered the earlier turns, which a
+/// later turn builds on ("carry out your plan") and the reset dropped.
+#[test]
+fn a_lean_report_holds_the_worker_s_own_answers() {
+    for lean in [true, false] {
+        let mut rig = Rig::new("turn-lean");
+        let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["the second message"]);
+        p.policy.lean_reset = lean;
+        let plan = plan(p);
+        let mut model = HandBuilt::replies(vec![
+            calling(vec![yielding("y1", "my plan:\n1. \"split\"")]),
+            big(vec![echo("e1", "x")]),
+            calling(vec![restate("r1", GOAL, "", "")]),
+            calling(vec![yielding("y2", "done two")]),
+        ]);
+        let first = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(first.outcome, LoopOutcome::TurnsDone, "{:?}", first.faults);
+        let report = String::from_utf8(get(&rig, &resets_of(&first)[0].text)).unwrap();
+        for held in [
+            "newest first (1)\n  user turn 1, answered in turn 1: \"my plan:\\n1. \\\"split\\\"\"\n",
+            "== current user turn 2 of 2 received\n  \"the second message\"\n",
+            "for them. Call \"restate\" first; other calls may follow",
+        ] {
+            assert_eq!(report.contains(held), lean, "{held}\n{report}");
+        }
+        let f = sound(&mut rig, &plan, &first);
+        let said: Vec<&[u8]> = f.answers.iter().map(|a| a.text.as_slice()).collect();
+        assert_eq!(said, [b"my plan:\n1. \"split\"".as_slice(), b"done two"]);
+    }
 }
 
 // ------------------------------------------------------------- H-TURN-6
