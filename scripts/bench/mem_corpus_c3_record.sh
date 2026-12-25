@@ -73,7 +73,8 @@ elif [ -e "$out/excluded.txt" ] || ls "$out"/sessions/*/RUN.txt >/dev/null 2>&1 
   echo "corpus c3 is recorded once: $out already holds a recording" >&2; exit 2
 fi
 # Preflight: the one recording is not spent on a setup fault.
-[ -x "$root/target/release/om-server" ] && [ -x "$root/target/release/om-loop" ] || { echo "build om-server and om-loop (release) first" >&2; exit 2; }
+# om-loop compiles its own report at close and needs om-report beside it (packet AGG-1); without it every session exits 4.
+for b in om-server om-loop om-report; do [ -x "$root/target/release/$b" ] || { echo "build $b (release) first" >&2; exit 2; }; done
 help="$("$root/target/release/om-loop" --help 2>&1 || true)"; case "$help" in *--shell-seconds*) ;; *) false;; esac || { echo "om-loop is older than --shell-seconds" >&2; exit 2; }
 [ -d "$ws" ] || { echo "workspace $ws is missing" >&2; exit 2; }
 case "$ws" in /srv/*/*) echo "WORKSPACE must be /srv/NAME" >&2; exit 2;; /srv/?*) ;; *) echo "WORKSPACE must be /srv/NAME" >&2; exit 2;; esac
@@ -85,10 +86,10 @@ rm -f "$out/.tree.want" "$out/.tree.got" "$out/.tree.paths"
 grep -q 'unshare -m -n -p -i -f --mount-proc' /opt/c3tool/bin/c3ns && grep -q C3_WS /opt/c3tool/bin/c3ns && [ -d /c3w ] && [ -x /opt/c3tool/bin/c3bridge ] && [ -d /c3s ] || { echo "c3ns is older than the session sandbox: run mem_corpus_c3_setup.sh" >&2; exit 2; }
 # The binaries every session runs: copied once (not again on a resume), hashes in each RUN.txt.
 if [ -n "$resume" ]; then
-  sha256sum -c --quiet "$out/BINARIES" || { echo "the installed om-loop or om-server is not the one this recording started with" >&2; exit 2; }
+  sha256sum -c --quiet "$out/BINARIES" || { echo "an installed om-loop, om-server or om-report is not the one this recording started with" >&2; exit 2; }
 else
-  install -m 755 "$root/target/release/om-loop" "$root/target/release/om-server" /opt/c3tool/bin/
-  sha256sum /opt/c3tool/bin/om-loop /opt/c3tool/bin/om-server > "$out/BINARIES"
+  install -m 755 "$root"/target/release/om-{loop,server,report} /opt/c3tool/bin/
+  sha256sum /opt/c3tool/bin/om-{loop,server,report} > "$out/BINARIES"
 fi
 for p in 18079 $(seq 18080 $((18079 + jobs))) $(seq 18090 $((18089 + jobs))); do
   ! python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1])))' "$p" 2>/dev/null && { echo "port $p is in use" >&2; exit 2; }
@@ -135,6 +136,7 @@ probe() {
     -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the word ok.\"}],\"max_tokens\":64}" \
     "http://127.0.0.1:$pport/v1/chat/completions" || true)"
   kill -TERM $ppid 2>/dev/null || true; wait $ppid 2>/dev/null || true
+  [ "$code" = 200 ] || { tail -n 3 "$pd/relay.err"; head -c 400 "$pd/out.json" 2>/dev/null; echo; } >&2
   rm -rf "$pd"
   [ "$code" = 200 ]
 }
