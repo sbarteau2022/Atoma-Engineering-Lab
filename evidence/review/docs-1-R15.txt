@@ -238,3 +238,35 @@ Checks run at 7cd80a60: `python3 -I -B scripts/docs/check_readme.py`: "edge tabl
 
 Open: finding 14 (medium), findings 13, 15, 16 (low).
 REJECTED at 7cd80a60cb776cd524806126de57b6d2ccf07d995bba5fbecf6e1648ecff092c
+
+==== Part 4 ====
+Range: 7cd80a60cb776cd524806126de57b6d2ccf07d995bba5fbecf6e1648ecff092c..de8ba67b7a5f1e04bc6f761bab8da18cd51c116bf7e4a7c36bdf05ecc96c89b1
+Date: 2026-12-25. Reviewer: R15 (independent; wrote none of the reviewed change).
+
+Delta (`git diff --stat 7cd80a60..de8ba67b`): ONE_MIND.md 2 lines (1 changed), crates/om-harness-model/src/enrol.rs
+3 lines (the revert), and this review file. Nothing else changed.
+
+14. CLOSED. crates/om-harness-model/src/enrol.rs:746 is back to its pre-DOCS-1 text. `git diff 84c8987e..HEAD --
+    crates/om-harness-model/src/enrol.rs | wc -l` prints 0. `git diff --stat 84c8987e..HEAD` over every file on the held list
+    (BRIEF.md:19, 27 files) prints nothing. So §8.4.73 "Files held by open pull requests (listed above) were read, not edited"
+    is now true of the change. The stale wording at enrol.rs:746 (`om-loop run --enrol-mind MIND`, where om-loop has no `run`
+    subcommand) is pre-existing in a held file; it belongs to that file's pull request, as part 1 finding 6 already said.
+    `grep -rn 'om-loop run --enrol-mind' crates` finds only that line.
+
+15. CLOSED. The §8.4.73 status now reads "(part 1 rejected four medium findings and later parts one more; all fixed; its last
+    part's verdict is the certificate)". It no longer names a part's verdict and stays true as parts are added. "Later parts one
+    more" matches the record: finding 14 is the only medium finding raised after part 1.
+
+16. LOW, open by decision. The owner is already named in that row and across §11; the brief's item 8 is not breached by a
+    name that was there before DOCS-1. No change asked.
+
+13. LOW, open. om-freeze/src/doc.rs ALLOWED_ROOT_DIRS still lists schema and prereg. Held file, a known code change, not a
+    documentation defect.
+
+No new findings in this delta. No private details (local paths, emails, other personal names) or competition text added.
+
+Checks run at de8ba67b: `python3 -I -B scripts/docs/check_readme.py`: "edge table OK", "README OK". Working tree clean
+before this part was appended.
+
+Open: findings 13 and 16 (low). No high or medium finding is open.
+CERTIFIABLE at de8ba67b7a5f1e04bc6f761bab8da18cd51c116bf7e4a7c36bdf05ecc96c89b1
