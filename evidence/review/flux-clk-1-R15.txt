@@ -1,0 +1,290 @@
+REVIEW (R15): packet FLUX-CLK-1, commit b4cb1fb0 (ONE_MIND 3.7.12, 8.4.38; om-torus::flux)
+Reviewer: an agent that wrote none of the change, the card, the packet or the audit.
+Reviewed: git diff submit/helix-0-stage-a..b4cb1fb0 in /home/claude/review/flux (14 files,
+2,316 insertions). Nothing in that worktree was edited, formatted, committed or pushed. Faults
+were planted only in my own clone. No mark in ONE_MIND was changed; the certifier applies any.
+Nothing here trains a model, reads a run log or measures quality.
+
+VERDICT: ACCEPT WITH FINDINGS
+
+Counts. 13 findings: 0 blocking, 6 should fix, 7 notes. FX-1 to FX-4 are true as mathematics.
+One mark claims more than its test shows (F2), one test block shows less than its comment
+says (F7), and one sentence claims more than its theorem gives (F1). The code has one refusal
+that its own comment says cannot happen and that accepted arguments reach (F3), and one
+invariant that belongs to the wrong object (F4). All gates I ran are green. The documents
+are honest that half the packet is unbuilt and that no run log was read.
+
+-------------------------------------------------------------------------------------------
+PART 1  THE MATHEMATICS OF 3.7.12 AGAINST CARD 4.1 TO 4.7
+
+FX-1 (no slip; DERIVED, CHECKED). Holds, proof complete.
+f(psi, D) = psi + D - K sin psi. df/dpsi = 1 - K cos psi >= 1 - K > 0, df/dD = 1. With
+a = asin(beta): f(0, 0) = 0 and f(a, beta K) = a + beta K - K beta = a. So for psi in [0, a]
+and D in [0, beta K], 0 = f(0,0) <= f(psi, D) <= f(a, beta K) = a. Induction from psi = 0.
+a < pi/2 < pi, and the nearest whole turn changes at pi, so the lock cannot slip.
+Tried to break it in f64 (fx1_break.py): 13 K from 1e-6 to 1 - 1e-12, 11 beta from 1e-6 to
+1 - 1e-12, 7 push sequences, 4,000 steps, 1,001 cases. psi never below 0. psi above asin(beta)
+in 33 cases, by at most 2.2e-16 rad (one ulp). Largest psi 1.570298. Stalls of 2,000,000
+steps never fall and never pass asin(beta). Card 4.2's last sentence (beta = 1) also holds:
+pi/2 - psi = 6.249e-05 against 2/(K w) = 6.250e-05 at K = 0.16, w = 200,000.
+In Q32.31 (my probe C, own clone): 133 (K, beta) pairs that Flux::new accepts, K from 2e-9 to
+0.9999999999, 5 sequences of 6,000 steps: no refusal, offset never below 0, never above
+from_f64(asin(beta)) by more than 5 units of 2^-31. The mark is earned for the lock at
+K = 0.16 and step 0.1, the only values the named test uses (F9). It says nothing about the
+sampling gate, which the code folds into the same refusal (F3).
+
+FX-2 (inclusion; DERIVED, function claim CHECKED). Holds as written in its bold sentence.
+psi_w = F(psi_0, K; D_1..D_w), so any stopping rule on psi is a stopping rule on the pushes,
+and the push is a function of s. The best rule on the series is therefore never later than
+any rule on psi. This is a statement about what can be known, and it is nearly empty as a
+ranking: "run the clock and read its variance" is itself a rule on the series, so inclusion
+can never place a reading of psi below any other NAMED rule. See F1. The CHECKED mark is
+earned by the first half of the named test (400 receipts replayed through a bare clock,
+bit-equal). The second half compares two steps (F7).
+
+FX-3 (linear regime; DERIVED). Algebra holds; the quoted range needs a qualifier (F5).
+var(lam^) = (1 - lam^2)/n = mu(2 - mu)/n (Bartlett, large n, white pushes). D = sqrt(K^2 -
+(1 - lam)^2) gives dD/dlam = mu/D, so var = mu^3 (2 - mu)/(D^2 n). Against s^2/n:
+R = s^2 D^2/(mu^3 (2 - mu)). With sd_psi^2 = s^2/(mu(2 - mu)) and tan psi* = D/mu this is
+(sd_psi tan psi*)^2 = 4 eps^2. Recomputed (fx3_numbers.py) at sd_psi = 0.2 rad:
+  D/K 0.50 0.75 0.90 0.95 -> R 0.0133 0.0514 0.1705 0.3703; 1/R 75.0 19.4 5.86 2.70;
+  eps 0.058 0.113 0.206 0.304.  "0.013 to 0.37" and "3 to 75" are right as formula values.
+Card table T1 (4.3) recomputed, all 7 rows agree to the digits printed. DERIVED is the right
+mark: nothing in the repository checks it.
+
+FX-4 (level ties; DERIVED, CHECKED to first order). Holds; the CHECKED mark is not earned (F2).
+f(psi* + x, Dbar + d) = psi* + x + Dbar + d - K (sin psi* + x cos psi* - x^2 sin psi*/2 + ..)
+= psi* + (1 - K cos psi*) x + d + (Dbar/2) x^2 + O(x^3), since K sin psi* = Dbar. So
+x' = lam x + d with lam = 1 - K cos psi* = 1 - sqrt(K^2 - Dbar^2). x is the exponentially
+weighted SUM of the push deviations, the EWMA scaled by 1/mu; "mean" is loose but harmless.
+
+P-FLUX as coded matches P-FLUX as written, except that the text lists three arguments and
+Flux::new takes four (the clock's step). The fourth is the one F3 turns on.
+
+-------------------------------------------------------------------------------------------
+PART 2  FINDINGS
+
+F1  should fix.  ONE_MIND.md:2409 ("What is closed"), title at :2399;
+    evidence/review/flux-prereg-draft.txt:25.
+    Wrong: "W6's proposed reading, as a predictor that beats a level detector on the same
+    series, is closed by FX-2 before any run." FX-2 bounds a reading of psi by the BEST
+    reading of the series. It says nothing about a level detector. Against a level detector
+    the support is FX-3 (linear regime, white pushes, a change of mean) and an unlogged
+    simulation: a prediction. The card says so itself (4.7: "only (i) is a theorem").
+    How I know: (a) logic, under FX-2 above. (b) A counterexample inside P-FLUX's range
+    (fx2_level_vs_best.py; SIMULATION, f64, 600 runs per set, thresholds at 5% per run):
+    at step 200 the push starts to alternate above and below its mean, mean and marginal
+    law unchanged (a loop of period two). Fired after onset / median delay:
+      offset AC1, low side           97.7%   49      raw push AC1, low side (C1)  98.0%  24
+      window mean of push (n = 32)    0.2%           EWMA of push                  0.0%
+      CUSUM on push                   0.0%           offset variance, high side    0.0%
+    A reading of the offset beats every level detector, and the raw series beats the offset.
+    FX-2 stands; the sentence does not. (c) The card's own race (4.9): on ramps 400 and 1000
+    the level of psi (117, 236) is ahead of the CUSUM on the push (134, 281).
+    README, the adjustment row, 8.4.38 and the commit message state the bound correctly.
+    Smallest fix: in :2409 write "that beats the best reading of the same series", and add
+    that against a level detector the loss is predicted (FX-3, card 4.9), not proved, and
+    only for a change of mean. Same edit in the draft's question paragraph.
+
+F2  should fix.  crates/om-torus/tests/flux.rs:333-348; ONE_MIND.md:2408.
+    Wrong: the bound `worst < 2e-4` cannot tell lam = 1 - K cos psi* from other values, so
+    FX-4's "CHECKED to first order" rests on a test that a wrong formula passes.
+    How I know (probe E in Q32.31, fx4_tolerance.py in f64): with the test's own loop,
+      lam = 1 - K cos psi* = 0.857115   worst 4.49e-07   (peak |x| 2.12e-03)
+      lam = 1 - K          = 0.840000   worst 1.07e-04   passes
+      lam = 0.83                        worst 1.67e-04   passes
+      lam = 0.88                        worst 1.56e-04   passes
+    Any mu in [0.114, 0.176] passes against the true 0.1429: 20% below to 23% above. The
+    bound is 450 times the residual.
+    Smallest fix: `assert!(worst < 5e-6, ..)`. Then mu must lie within about 1% and
+    lam = 1 - K fails by a factor of 20.
+
+F3  should fix (before any caller passes a step).  crates/om-torus/src/flux.rs:64-66,
+    86-114, 217-220; flux-audit.txt:27 (D-3); ONE_MIND.md:2403, 2405.
+    Wrong: `Refuse::Slip` says "The lock or the sampling gate slipped .. With the push
+    inside [0, beta K] this cannot happen: a fault." For the gate it can, with arguments
+    `Flux::new` accepts. The gate trips when |step + D - K sin psi| >= pi, and D - K sin psi
+    ranges over [-beta K, beta K]; `Flux::new` checks only |step| < pi (through the clock).
+    How I know (probe A): Flux::new(2.99, 0.16, 0.95, 0.5) is Ok; the first stalled step
+    returns Err(Slip { position: 0 }) and so do all 300 stalled steps; none is counted.
+    With step = -3.0 the 300 stalls pass and then every step that retires much is refused
+    at position 300 with the offset left at 1.2532. The stream is stuck on its data.
+    FX-1 is about the lock and is untouched; the comment and D-3 widened it without proof.
+    My mutant R-4 (the gate's slip swallowed) passes every test: that arm is untested.
+    Smallest fix: in `Flux::new` refuse by name unless |step| + K < pi; one test at
+    step 2.99; or narrow the comment and D-3 to the lock and say the gate depends on step.
+
+F4  should fix.  crates/om-torus/src/flux.rs:185-189, 196, 213-215.
+    Wrong: the bound and the scale live in `Flux`, the offset in `FluxState`, and `step`
+    takes any `&Flux`. The clock refuses another K or step; nothing refuses another beta or
+    s0. "The offset stays in [0, asin(beta)]" is then false for the state's own beta.
+    How I know (probe B): a state started by Flux(0.1, 0.16, 0.5, 0.5) stepped by
+    Flux(0.1, 0.16, 0.99, 2.0) returns Ok; after 2,000 such stalls the offset is 1.429257
+    against asin(0.5) = 0.523599. A flux with K = 0.17 is refused (Clock(Clock)).
+    Smallest fix: keep `bound` and `scale` in `FluxState` and refuse a mismatch by name, or
+    let the state own its `Flux` and drop the parameter. One test.
+
+F5  should fix (wording).  ONE_MIND.md:2407; evidence/review/flux-r22.txt:32, 386, 436.
+    Wrong: "At a hover of 0.2 rad R is 0.013 to 0.37" reads as a range the instrument has.
+    (a) "hover" here is sd_psi = 0.2 rad; card 4.4 (d) uses the same budget as |psi*| <=
+    0.2. (b) At K = 0.16, the only K in the card's tables and in the tests, P-FLUX cannot
+    reach it: the push lies in [0, beta K], so its sd is under sqrt(D (K - D)), and the
+    linear formula then gives sd_psi <= 0.158, 0.155, 0.131, 0.112 at D/K = 0.5, 0.75, 0.9,
+    0.95. A hover of 0.2 needs K >= 0.25, 0.26, 0.36, 0.49. (c) The upper end has eps =
+    0.30; the card's own regime is eps <= 0.1, where R <= 0.04. The sentence opens "Where
+    W6's formula holds". (d) The formula is asymptotic. In the card's simulation at n = 256
+    (flux-headroom-sim.out.txt part 3) the rows are 4.9, 1.3, 0.39, 0.26 and 0.20 times the
+    prediction; card 4.9 reports them as two overlapping ranges. My own run of the nonlinear
+    map agrees in kind (0.2 to 1.5 times). Every simulated R, the card's and mine, is
+    under 0.005.
+    All four points make the clock's reading worse or leave the conclusion alone. None
+    weakens the kill; the figure is still not one P-FLUX at K = 0.16 can produce.
+    Smallest fix: "by the formula, at an offset sd of 0.2 rad (not reachable at K = 0.16;
+    eps up to 0.30) R would be 0.013 to 0.37; inside eps <= 0.1 it is at most 0.04".
+
+F6  should fix.  crates/om-torus/src/flux.rs:140-152; flux-audit.txt:22 (D-2).
+    Wrong: the packet forbids a clamp. D-2 keeps one because the CORDIC "can round a few
+    units of 2^-31 past either end" of [0, 1]. I found no argument where it does.
+    How I know (probe D): exp_neg over 4,200,671 arguments >= 0 (0 to 200,000 densely, a
+    geometric sweep to 2^60 with neighbours, powers of two, i64::MAX, 4,000,000 random up
+    to 2^37): minimum 0, maximum exactly ONE at 0, none above ONE, none below 0. For u > 0
+    the result is 2^60 e^(-z) shifted down, which passes ONE only on an error of 2^29 at
+    the 60-bit scale. My mutant R-2 (clamp removed) passes every test. So the clamp acts
+    only if exp_neg is broken, and then it turns the fault into a legal push of 0 or
+    beta K: the thing the packet's rule exists to stop.
+    Smallest fix: drop `.clamp(..)` and have `FluxState::step` refuse a push outside
+    [0, bound] by name; or keep it and correct the comment and D-2 to "no argument is
+    known on which it acts".
+
+F7  note.  crates/om-torus/tests/flux.rs:327-332.
+    "Where the two runs pushed the same bits" covers 2 of 400 steps: `same` is 2 (probe E;
+    the pushes then differ by up to 85 units because 0.001 and 0.3 round differently).
+    `assert!(same >= 1)` cannot fail: step 0 is ratio(p, p) in both runs. The block is true
+    by determinism. The replay above it carries the claim.
+    Smallest fix: delete the block, or build the second run from the first run's retired
+    bits and assert `same == 400`.
+
+F8  note.  crates/om-torus/src/flux.rs:197, 288-297, 330; tests/flux.rs:64-71, 165-242.
+    Three behaviours the comments promise have no test; each mutant passes all 8 tests.
+    R-1  mean by `/` instead of `div_euclid`: every tested sum is >= 0 or divisible. The
+         code is right: [-1, -1, -1, 0] reads -1 (probe G).
+    R-3  a refused sample first drops the oldest of a FULL window: the refusal is tested
+         on a window holding 2 of 4. The code is right (probe G).
+    R-14 the step count wraps: no test builds `Refuse::Count`.
+    Smallest fix: three assertions (a negative sum; a refusal on a full window; one inline
+    case with `steps` at u64::MAX).
+
+F9  note.  crates/om-torus/tests/flux.rs:246-289; ONE_MIND.md:2405.
+    flux_offset_stays_inside_the_lock_range runs K = 0.16 and step 0.1 only; FX-1's line
+    names the betas and not the K. Its bounds are far from what happens: the edge allows
+    2,048 units where I saw at most 5 over 133 pairs; the lock point allows 1e-3 rad where
+    the stalls end 2, -6 and -3 units from asin(beta), so a bound wrong by 0.014% to 0.17%
+    passes here (another test pins the bound to 2^-30). `r.offset.0 >= last.0` holds at
+    K = 0.16 only: over my grid a stalled offset fell in 35,964 of 798,000 steps, by at
+    most 3 units, as it settles. The mixed run never pushes 0 from a high offset.
+    Smallest fix: edge + 16 units, lock point within 16 units, one more K, and "at K =
+    0.16" in 2405.
+
+F10 note.  crates/om-torus/src/flux.rs:96-107, 150; crates/om-fixed/src/cordic.rs:134, 151.
+    Saturation the module leans on without saying. `from_f64` saturates: s0 = 5e9 and
+    s0 = 1e300 both build and both hold i64::MAX (about 4.29e9), two arguments, one
+    instrument, no refusal. `div` clamps s/s0 to i64::MAX when s0 is a few units (2^37
+    over 1 unit); exp_neg then returns 0, the right limit, by luck of the clamp. K =
+    0.9999999999 is 1.0 in Q32.31 and is accepted, while a margin that makes beta K = K
+    is refused. Probabilities above 1 are taken (retired(2.0 -> 1000.0) = 6.21 nats), as
+    feed.rs also takes them. No slip follows from any of these.
+    Smallest fix: refuse `scale` where `from_f64` saturates (my R-15 shows no test needs
+    it), refuse K that is ONE in Q32.31, and one sentence on `div`.
+
+F11 note.  crates/om-torus/src/flux.rs:28-29; ONE_MIND.md:6036 ("no f64 held").
+    `FluxState` holds a `StateQ`, which holds the `Clock`: four f64. They are arguments
+    and never change, and `advance` converts them with `from_f64` on each step.
+    Smallest fix: "no f64 evolves in a state".
+
+F12 note.  scripts/checks/crate_limits.toml:43-44.
+    The reason says flux.rs "drives the clock .. through a state only this crate can
+    step". flux.rs uses only public items (Clock::new, start_q, StateQ::advance, offset_q),
+    and tests/flux.rs:319-326 steps that state from outside the crate. The limit and the
+    count are right (8,651 lines under 8,700).
+    Smallest fix: give the true reason (the packet placed it beside feed.rs).
+
+F13 note.  ONE_MIND.md:5907; evidence/review/flux-audit.txt:1-2.
+    Both name evidence/review/flux-clk-1-R15.txt. No such file is in the commit. This
+    review is at /home/claude/staging/flux/flux-clk-1-R15.txt and is for the certifier to
+    file, with this verdict and not a cleaner one.
+
+Areas with nothing found. Unchecked arithmetic in flux.rs: none; counts use checked_add and
+the i128 sums are bounded (below). A refused `step` leaves state and counts as they were:
+every write follows the last `?`, and R-10 is caught (as is the audit's M-5). `push` is always in
+[0, bound]: a floor of a non-negative product with a factor <= ONE. The f64 crossing is
+exact: every push has raw < 2^31, raw / 2^31 is exact and `from_f64` returns the same bits.
+`Window::stats`: with |x| < 2^40 and n <= 1024, |e| < 2^51 and den < 2^112; my port to
+unbounded integers (window_rule.py, 8,748 windows, 774 with k > 0) saw no magnitude at or above
+2^126, the shifted quotient equal to the exact floor every time, and |ac1| at most
+2,145,386,758 < 2^31. |ac1| <= 1 cannot fail: |num| <= cos(pi/(n + 1)) den, and den >> k
+is at least 2^94 when k > 0. `div_euclid` floors for a negative numerator; den / n^3 is the
+population variance exactly. Provenance line in both new files. No stub, no canned return.
+The 8.7 row, the 8.8 row, the README row and the index are present and say "tests only".
+Counts in 8.4.38 and the commit message match what I measured: 8 tests (1 inline, 7),
+flux.rs 385 lines, tests 349, limit 8,300 to 8,700. A literal stall reads Flat on the
+offset window (probe H): it gives no autocorrelation at all, as card 4.8 says.
+
+-------------------------------------------------------------------------------------------
+PART 3  WHAT I RAN (CARGO_TARGET_DIR=/home/claude/target-review-flux, --locked)
+
+In the worktree, read-only:
+  cargo test -p om-torus                    12 result lines, 175 passed, 0 failed, 1 ignored
+  cargo test -p om-torus flux               8 passed (1 inline, 7 in tests/flux.rs)
+  cargo clippy -p om-torus --all-targets -- -D warnings      exit 0
+  cargo fmt --all -- --check                                 exit 0
+  om-freeze check wiring | holes | boundary | doc | prov syn each "ok", exit 0
+  scripts/docs/gen_index.py --check         exit 0
+  scripts/docs/check_readme.py              "README OK"
+  scripts/checks/check_crate_limits.py      "crate limits OK"
+  git status --short afterwards             empty
+The card's simulation, copied out and run again (numpy 2.5.3): the output equals
+evidence/review/flux-headroom-sim.out.txt byte for byte below its 3-line header, and the
+script's SHA-256 is the one that header names. The card's 4.9 table copies it correctly.
+In my clone /home/claude/staging/flux/review-scratch: tests/zz_review_probe.rs, probes A to
+H, quoted above. In /home/claude/staging/flux/review-scratch-py (standard library):
+fx1_break.py, fx3_numbers.py, fx4_tolerance.py, fx2_level_vs_best.py, window_rule.py,
+mutants.py with mutants.out.
+
+-------------------------------------------------------------------------------------------
+PART 4  MY MUTANTS (one at a time in my clone, `cargo test -p om-torus --no-fail-fast flux`,
+restored by git checkout; none is among the audit's eleven)
+
+  R-1   mean truncates instead of flooring              SURVIVED (F8)
+  R-2   clamp on the exponential's factor removed       SURVIVED (F6)
+  R-3   refused sample drops the oldest of a full ring  SURVIVED (F8)
+  R-4   sampling-gate slip swallowed                    SURVIVED (F3)
+  R-5   retired with its sign swapped                   caught: push_reads_the_change,
+        negative_retirement, offset_stays_inside
+  R-6   s * s0 for s / s0                               caught: push_reads_the_change,
+        offset_stays_inside
+  R-7   ac1 truncates instead of flooring               caught: window_equals_a_recount
+  R-8   receipt carries the offset before the step      caught: offset_is_a_function only
+  R-9   ratio_steps not written back                    caught: slip, held_steps, stays_inside
+  R-10  refused slip leaves the clock advanced          caught: slip_is_refused_by_name
+  R-11  shift before the division never taken           caught: window_equals_a_recount
+  R-12  variance shifted by 30                          caught: window_equals_a_recount
+  R-13  held step not counted                           caught: held_steps
+  R-14  step count wraps instead of refusing            SURVIVED (F8)
+9 of 14 caught. The five survivors are four untested promises and one dead guard; none
+shows a wrong reading at the settings the tests use.
+
+-------------------------------------------------------------------------------------------
+PART 5  WHAT I DID NOT CHECK
+
+- The audit's eleven planted faults were not planted again.
+- om-drive, om-regulator and om-server were not built or tested; no workspace-wide clippy.
+- Card part 3: none of the 15 external sources was opened. The CUSUM optimality theorem of
+  4.7 (ii) is taken as cited. Card 4.4, 4.5 and table T8 were read, not recomputed, beyond
+  4.4 (a) and (d) and the 86 steps of 4.2, which agree by hand.
+- The accuracy of the CORDIC sine, ln and exp_neg, beyond the range probe of F6.
+- The exp_neg range over all 2^63 arguments: sampled, with an argument, not proved.
+- The prereg draft beyond its question paragraph; it is a draft and not a block.
+- The T-M1 run the packet records as owed; everything here is Linux x86-64, 2 cores.
+- crates/om-torus/tests/platform_math.rs does not scan flux.rs (nor feed.rs, block.rs). I
+  read flux.rs: outside its test it calls no platform math. Nothing enforces that.
+- No run log, no model, no weights: nothing in this review is MEASURED.

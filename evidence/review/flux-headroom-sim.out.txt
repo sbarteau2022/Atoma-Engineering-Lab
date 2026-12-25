@@ -1,0 +1,152 @@
+flux R22 card, supporting file. Output of headroom_sim.py (SHA-256 of the script: 87c9fecf340b886943dbbcc79b09e31a739f74e7eae206aa16acc14bcb037ef3).
+SIMULATION, labelled: power / headroom analysis only (ONE_MIND 0.4 item 3). Nothing here is MEASURED.
+
+PART 1  closed forms: lag-1 AC = 1 - sqrt(K^2 - D^2), var = s^2 / (1 - lam^2); 4 runs of 200000 steps
+ D/K   sigma/K  lam_pred  ac1_sim   var_pred    var_sim   max psi  asin(Dmax/K)  m=(2mu/D)/sd
+ 0.00   0.250   0.8400   0.8386  5.435e-03  5.394e-03   0.290   0.448          inf
+ 0.50   0.250   0.8614   0.8620  6.203e-03  6.228e-03   0.859   1.203         44.0
+ 0.75   0.140   0.8942   0.8945  2.503e-03  2.514e-03   1.062   1.448         35.3
+ 0.90   0.050   0.9303   0.9306  4.754e-04  4.785e-04   1.219   1.407         44.4
+ 0.95   0.028   0.9500   0.9504  2.060e-04  2.074e-04   1.318   1.516         45.8
+ 0.95   0.010   0.9500   0.9498  2.628e-05  2.609e-05   1.276   1.314        128.2
+
+PART 2  window estimator of lag-1 AC on psi over 20000 windows (D/K = 0.5, sigma = 0.25 K)
+   n   lam     mean_est  bias_sim  -(1+3lam)/n   sd_sim   sqrt((1-lam^2)/n)
+   32  0.8614   0.7028   -0.1586    -0.1120     0.1320    0.0898
+   64  0.8614   0.7850   -0.0764    -0.0560     0.0833    0.0635
+  128  0.8614   0.8248   -0.0367    -0.0280     0.0528    0.0449
+  256  0.8614   0.8440   -0.0174    -0.0140     0.0347    0.0317
+  512  0.8614   0.8535   -0.0080    -0.0070     0.0235    0.0224
+
+PART 3  precision on the mean push: window mean of the push vs AC1 of psi (delta method), n = 256, 20000 windows
+        R = var(mean route)/var(AC1 route); closed form s^2 D^2 / (mu^3 (2-mu)), mu = sqrt(K^2-D^2)
+ D/K   sigma/K    R_pred     R_sim    1/R_pred   bound (2/m)^2
+ 0.30  0.250     0.00056    0.00272    1781.9     0.00056
+ 0.50  0.250     0.00207    0.00260     483.6     0.00207
+ 0.75  0.140     0.00322    0.00124     310.7     0.00322
+ 0.90  0.050     0.00203    0.00053     493.4     0.00203
+ 0.95  0.028     0.00191    0.00039     524.4     0.00191
+
+PART 4  detection race at equal per-run false-alarm rate (threshold = 95th percentile of the run maximum on
+        4000 healthy runs of 2000 steps, steps 200 on). surprise retired s ~ Exponential(mean m);
+        push D = beta K exp(-s/s0), beta 0.95, s0 0.5; healthy m 0.5, stall m 0.02; onset at step 600;
+        ramp of m geometric over T steps (T = 0 is a step change). 2000 test runs per row.
+  window n=64, ramp T=0: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=64)                  119 (  103..  153)  hit 1.000  FA 0.009
+    psi variance (n=64)              12 (    9..   14)  hit 1.000  FA 0.013
+    psi level (last value)            6 (    4..    7)  hit 1.000  FA 0.010
+    raw s AC1 (n=64)                 52 (   35..   62)  hit 0.945  FA 0.011
+    raw s variance low (n=64)        52 (   41..   59)  hit 1.000  FA 0.012
+    raw push mean (n=64)             17 (   11..   22)  hit 1.000  FA 0.011
+    raw push mean (n=16)              9 (    6..   11)  hit 1.000  FA 0.015
+    raw push CUSUM                    5 (    4..    5)  hit 1.000  FA 0.015
+  window n=64, ramp T=100: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=64)                  188 (  170..  223)  hit 1.000  FA 0.007
+    psi variance (n=64)              49 (   36..   67)  hit 0.814  FA 0.013
+    psi level (last value)           40 (   31..   49)  hit 1.000  FA 0.013
+    raw s AC1 (n=64)                 82 (   58..  120)  hit 0.587  FA 0.010
+    raw s variance low (n=64)        62 (   50..   72)  hit 1.000  FA 0.011
+    raw push mean (n=64)             46 (   37..   53)  hit 1.000  FA 0.013
+    raw push mean (n=16)             41 (   31..   50)  hit 1.000  FA 0.012
+    raw push CUSUM                   45 (   34..   53)  hit 1.000  FA 0.017
+  window n=64, ramp T=400: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=64)                  437 (  255..  484)  hit 1.000  FA 0.011
+    psi variance (n=64)              70 (   35..  117)  hit 0.022  FA 0.013
+    psi level (last value)          117 (   81..  143)  hit 1.000  FA 0.013
+    raw s AC1 (n=64)                276 (   94..  806)  hit 0.102  FA 0.013
+    raw s variance low (n=64)       108 (   80..  134)  hit 1.000  FA 0.010
+    raw push mean (n=64)             94 (   72..  114)  hit 1.000  FA 0.018
+    raw push mean (n=16)            121 (   84..  148)  hit 1.000  FA 0.011
+    raw push CUSUM                  134 (   99..  162)  hit 1.000  FA 0.015
+  window n=64, ramp T=1000: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=64)                  443 (  288..  593)  hit 1.000  FA 0.015
+    psi variance (n=64)              98 (   39..  187)  hit 0.013  FA 0.015
+    psi level (last value)          236 (  163..  297)  hit 1.000  FA 0.012
+    raw s AC1 (n=64)                574 (  132.. 1026)  hit 0.067  FA 0.015
+    raw s variance low (n=64)       195 (  135..  246)  hit 1.000  FA 0.011
+    raw push mean (n=64)            171 (  120..  216)  hit 1.000  FA 0.013
+    raw push mean (n=16)            245 (  166..  306)  hit 1.000  FA 0.011
+    raw push CUSUM                  281 (  196..  343)  hit 1.000  FA 0.013
+  window n=128, ramp T=0: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=128)                 184 (  167..  219)  hit 1.000  FA 0.009
+    psi variance (n=128)             13 (   10..   15)  hit 1.000  FA 0.014
+    psi level (last value)            6 (    4..    7)  hit 1.000  FA 0.013
+    raw s AC1 (n=128)                63 (   36..  103)  hit 0.998  FA 0.014
+    raw s variance low (n=128)       93 (   70..  110)  hit 1.000  FA 0.009
+    raw push mean (n=128)            23 (   15..   31)  hit 1.000  FA 0.009
+    raw push mean (n=16)              9 (    6..   11)  hit 1.000  FA 0.009
+    raw push CUSUM                    5 (    4..    5)  hit 1.000  FA 0.013
+  window n=128, ramp T=100: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=128)                 251 (  233..  290)  hit 1.000  FA 0.015
+    psi variance (n=128)             48 (   38..   58)  hit 1.000  FA 0.015
+    psi level (last value)           40 (   31..   49)  hit 1.000  FA 0.006
+    raw s AC1 (n=128)               100 (   71..  131)  hit 0.996  FA 0.016
+    raw s variance low (n=128)      102 (   75..  119)  hit 1.000  FA 0.015
+    raw push mean (n=128)            54 (   43..   64)  hit 1.000  FA 0.013
+    raw push mean (n=16)             41 (   31..   50)  hit 1.000  FA 0.011
+    raw push CUSUM                   45 (   35..   54)  hit 1.000  FA 0.008
+  window n=128, ramp T=400: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=128)                 523 (  490..  562)  hit 1.000  FA 0.011
+    psi variance (n=128)            121 (   81..  177)  hit 0.382  FA 0.013
+    psi level (last value)          117 (   82..  146)  hit 1.000  FA 0.013
+    raw s AC1 (n=128)               252 (  123..  415)  hit 0.413  FA 0.010
+    raw s variance low (n=128)      128 (  100..  152)  hit 1.000  FA 0.009
+    raw push mean (n=128)           105 (   83..  122)  hit 1.000  FA 0.014
+    raw push mean (n=16)            120 (   83..  149)  hit 1.000  FA 0.015
+    raw push CUSUM                  137 (  100..  165)  hit 1.000  FA 0.011
+  window n=128, ramp T=1000: first alarm, steps after onset: median (10%..90%); hit rate; false alarms before onset
+    psi AC1 (n=128)                 645 (  424..  909)  hit 1.000  FA 0.013
+    psi variance (n=128)            145 (   81..  254)  hit 0.028  FA 0.009
+    psi level (last value)          237 (  164..  296)  hit 1.000  FA 0.009
+    raw s AC1 (n=128)               597 (  171.. 1064)  hit 0.139  FA 0.011
+    raw s variance low (n=128)      191 (  142..  239)  hit 1.000  FA 0.013
+    raw push mean (n=128)           167 (  127..  203)  hit 1.000  FA 0.013
+    raw push mean (n=16)            246 (  162..  307)  hit 1.000  FA 0.015
+    raw push CUSUM                  283 (  199..  345)  hit 1.000  FA 0.008
+
+push means: healthy 0.475 K; stall 0.9135 K
+  lam at the mean push for m = 0.5 : 0.8592
+  lam at the mean push for m = 0.02 : 0.9349
+
+PART 5  closed-form tables (no simulation)
+T1  D/K, psi*, mu=sqrt(K^2-D^2), lam=1-mu, var/sigma^2=1/(mu(2-mu)), sd ratio, tan psi*
+  0.0000  0.0000  0.16000  0.84000     3.397   1.843    0.000
+  0.3125  0.3178  0.15199  0.84801     3.560   1.887    0.329
+  0.5000  0.5236  0.13856  0.86144     3.877   1.969    0.577
+  0.7500  0.8481  0.10583  0.89417     4.989   2.234    1.134
+  0.9000  1.1198  0.06974  0.93026     7.428   2.725    2.065
+  0.9500  1.2532  0.04996  0.95004    10.264   3.204    3.042
+  0.9900  1.4293  0.02257  0.97743    22.405   4.733    7.018
+T2  lead: alarm level lam_a -> D_a = sqrt(K^2-(1-lam_a)^2); remaining gap (K-D_a)/K = share of a 0->K linear ramp
+  lam_a 0.87: D_a/K 0.5830  share of ramp left 0.4170  near-edge approx (1-lam_a)^2/(2K^2) 0.3301
+  lam_a 0.90: D_a/K 0.7806  share of ramp left 0.2194  near-edge approx (1-lam_a)^2/(2K^2) 0.1953
+  lam_a 0.93: D_a/K 0.8992  share of ramp left 0.1008  near-edge approx (1-lam_a)^2/(2K^2) 0.0957
+  lam_a 0.95: D_a/K 0.9499  share of ramp left 0.0501  near-edge approx (1-lam_a)^2/(2K^2) 0.0488
+  lam_a 0.97: D_a/K 0.9823  share of ramp left 0.0177  near-edge approx (1-lam_a)^2/(2K^2) 0.0176
+T3  window: n >= ((z_a sqrt(1-l0^2) + z_b sqrt(1-l1^2)) / (l1-l0))^2, Bartlett; l0 = lam at healthy push
+  l0 0.8400 l1 0.9000: n(5% FA, 80% power)   440.6   n(2.3%,2.3%)  1063.8   n for standard error 0.02 at l1   475.0
+  l0 0.8400 l1 0.9300: n(5% FA, 80% power)   178.3   n(2.3%,2.3%)   409.1   n for standard error 0.02 at l1   337.7
+  l0 0.8400 l1 0.9500: n(5% FA, 80% power)   110.3   n(2.3%,2.3%)   241.6   n for standard error 0.02 at l1   243.8
+  l0 0.8592 l1 0.9349: n(5% FA, 80% power)   226.9   n(2.3%,2.3%)   524.2   n for standard error 0.02 at l1   314.9
+T4  kernel hover budget 0.2 rad (F-9): D = K sin 0.2, lam there, change from lam(0)
+  D/K 0.1987  lam 0.84319  minus lam(0)  0.00319
+T5  overdrive D > K (outside the idea's bound): steps per slip 2 pi / sqrt(D^2 - K^2)
+  D/K 1.01:    277.0 steps
+  D/K 1.05:    122.7 steps
+  D/K 1.10:     85.7 steps
+  D/K 1.25:     52.4 steps
+T6  R = (sd_psi * tan psi*)^2 at sd_psi = 0.2 rad (the F-9 budget) and 0.1 rad
+  D/K 0.50: tan  0.577  R(0.2)  0.0133  R(0.1)  0.0033  quadratic/linear at one sd (0.2):  0.058
+  D/K 0.75: tan  1.134  R(0.2)  0.0514  R(0.1)  0.0129  quadratic/linear at one sd (0.2):  0.113
+  D/K 0.90: tan  2.065  R(0.2)  0.1705  R(0.1)  0.0426  quadratic/linear at one sd (0.2):  0.206
+  D/K 0.95: tan  3.042  R(0.2)  0.3703  R(0.1)  0.0926  quadratic/linear at one sd (0.2):  0.304
+T7  variance route vs AC1 route for D: var ratio (1+lam^2)/(2 lam^2)
+  lam 0.84:  1.209
+  lam 0.90:  1.117
+  lam 0.95:  1.054
+T8  Lorden floor ln(gamma)/KL for a Gaussian mean shift d with sd s: KL = d^2/(2 s^2); gamma = 2000 steps
+  shift/sd 0.5: KL  0.125 nats/step  floor    60.8 steps
+  shift/sd 1.0: KL  0.500 nats/step  floor    15.2 steps
+  shift/sd 2.0: KL  2.000 nats/step  floor     3.8 steps
+  shift/sd 4.0: KL  8.000 nats/step  floor     1.0 steps
+T9  bias -(1+3 lam)/n at lam 0.93: [(64, -0.0592), (128, -0.0296), (256, -0.0148)]

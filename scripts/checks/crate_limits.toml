@@ -146,8 +146,10 @@ dependents = ["om-harness-model", "om-hosted", "om-reuse"]
 # (the read rule and store parameters lane R serves run B with).
 # 9500 since BLOCK-1c (2026-12-23): block.rs is 2,173 lines, 1,235 of them its unit tests, kept beside the code
 # because they need its private fields, as kernel.rs keeps its own. No dependent was added.
+# 10000 since packet FLUX-CLK-1 (2026-12-23): flux.rs adds about 470 lines. The packet placed it beside feed.rs and
+# clock.rs, whose public state it steps. No dependent was added.
 [om-torus]
-src_lines = 9500
+src_lines = 10000
 dependents = ["om-drive", "om-harness-model", "om-regulator", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small

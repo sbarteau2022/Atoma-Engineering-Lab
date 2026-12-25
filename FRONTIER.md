@@ -8311,12 +8311,12 @@ Two searches of the arXiv index on 2026-12-25 (from 2026-01-01, 12 results each)
 
 ### C-HAR.6 Addendum (2026-12-23): the stage of the work as a memory key (for ONE_MIND §3.5.7, PR-MEM-2E)
 
-(This was C-HAR.2 with entries LIT-C-HAR-35 to 38 on its branch until 2026-12-25, when main took those numbers. The reviews of packet HELIX-0 cite the old ones.)
+(This was C-HAR.2 with entries LIT-C-HAR-35 to 38 on its branch until 2026-12-25, when main took those numbers, and 116 to 119 until main took those too. The reviews of packet HELIX-0 cite the old ones.)
 
 Search record: opened on 2026-12-23 by an R22 research agent of the cloud session, through a fetch tool that summarises pages; the four entries below are the ones PR-MEM-2E's grounding rests on. The agent's card (`evidence/review/helix-r22.txt`, part 3) holds these and ten more (recency in repeat consumption, periodic time features, the power-of-cosine density, circular and helical codes inside language models, grid and lap cells), with what each was opened as. The session that built packet HELIX-0 checked by web search that the two 2026 records exist under these numbers and where they were published; it rechecked no figure. Every figure below should be read against the PDF before it carries a decision.
 
 ```text
-id            LIT-C-HAR-116
+id            LIT-C-HAR-148
 aspect        C-HAR, B-DAG
 title         Structurally Aligned Subtask-Level Memory for Software Engineering Agents
 authors       Kangning Shen, Jingyuan Zhang, Chenxi Sun, Wencong Zeng, Yang Yue
@@ -8333,7 +8333,7 @@ read_by       R22 research agent of the cloud session for Stewart, 2026-12-23 (s
 ```
 
 ```text
-id            LIT-C-HAR-117
+id            LIT-C-HAR-149
 aspect        C-HAR, B-DAG
 title         REM: What to Store, When to Recall, What to Forget in Experience Memory for Coding Agents
 authors       Chen and 8 others (Yale, Amazon), as the agent read them; not verified
@@ -8345,12 +8345,12 @@ claims        Each finished trajectory is stored as a document in four phases (l
 value_to_us   The timing signal that paid was an event in the work cycle (the first failed check), not a continuous phase, and forgetting after one pass was kept. Memory can cost a strong agent: PR-MEM-2E's recall of re-read files says nothing about that cost, and the block says so.
 disposition   design input (recall at a phase boundary; evict after one exposure); warning on what recall does not show
 repro         not reproduced by us
-conflicts     better retrieval with no significant task gain; read with LIT-C-HAR-116, which reports task gains
+conflicts     better retrieval with no significant task gain; read with LIT-C-HAR-148, which reports task gains
 read_by       R22 research agent of the cloud session for Stewart, 2026-12-23 (summarising fetch); existence checked by web search the same day
 ```
 
 ```text
-id            LIT-C-HAR-118
+id            LIT-C-HAR-150
 aspect        C-HAR, B-DAG
 title         Agent Workflow Memory
 authors       Zora Zhiruo Wang, Jiayuan Mao, Daniel Fried, Graham Neubig
@@ -8367,7 +8367,7 @@ read_by       R22 research agent of the cloud session for Stewart, 2026-12-23 (s
 ```
 
 ```text
-id            LIT-C-HAR-119
+id            LIT-C-HAR-151
 aspect        C-HAR, B-DAG
 title         Memp: Exploring Agent Procedural Memory
 authors       Fang and 8 others, as the agent read them; not verified

@@ -560,6 +560,11 @@ impl StateQ {
         self.offset_raw().map(|raw| Q32_31(raw).to_f64())
     }
 
+    /// The offset as Q32.31. The same refusal as [`StateQ::offset`].
+    pub fn offset_q(&self) -> Result<Q32_31, Refuse> {
+        self.offset_raw().map(Q32_31)
+    }
+
     pub fn wind_fast(&self) -> i64 {
         self.fast.wind
     }
