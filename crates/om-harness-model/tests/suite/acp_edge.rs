@@ -932,7 +932,9 @@ fn the_record_is_private_and_names_the_project() {
         ".Claude/settings.json",
         ".mcp.json",
     ] {
-        named_or_kept(&said, &project, name, name);
+        // Quoted as the warning quotes names: its header names `.mcp.json`
+        // as a kind of file, which is not a change.
+        named_or_kept(&said, &project, &format!("{name:?}"), name);
     }
     editor.close();
     let at = sessions.join(&session);
