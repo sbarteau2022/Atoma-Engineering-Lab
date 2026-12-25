@@ -23,6 +23,8 @@ pub(crate) fn fault(what: &str, detail: impl std::fmt::Display) -> String {
 const NO_READING: &str =
     "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)";
 const NO_TAP: &str = "the run was not timed (run om-loop with --tap)";
+const UNWRITTEN: &str =
+    "the run did not close and wrote no transcript; om-loop recover keeps the chain and store only";
 const NOT_ASKED: &str = "the loop could not ask the model, so nothing was sent";
 const BEFORE: &str = "it was made by the run this one was started from, whose times.log has it";
 
@@ -190,6 +192,9 @@ pub struct Recorded {
     /// Every entry of the chain: its kind's word and its digest.
     pub chain: Vec<(&'static str, Digest32)>,
     pub spans: Vec<Span>,
+    /// Whether the times log's requests were held to the transcript's, or
+    /// why they were not.
+    pub requests_checked: Had<bool>,
 }
 
 pub struct Agent {
@@ -214,7 +219,7 @@ impl Recorded {
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
         let origin = Origin::read(dir, &log).map_err(|e| e.to_string())?;
         let word = |e: &LoopReceipt| (om_ares::record::loop_word(&e.body().kind), e.digest());
-        let r = Recorded {
+        let mut r = Recorded {
             chain: log.entries().iter().map(word).collect(),
             spans: spans(&rows)?,
             rows,
@@ -223,8 +228,9 @@ impl Recorded {
             origin,
             served: BTreeMap::new(),
             seal: Err("no server record was given".into()),
+            requests_checked: Err(NO_TAP.into()),
         };
-        r.hold_times(dir)?;
+        r.requests_checked = r.hold_times(dir)?;
         r.tools().iter().try_for_each(|t| ending(t).map(drop))?;
         Ok(r)
     }
@@ -246,12 +252,15 @@ impl Recorded {
     ///
     /// A run killed before its end has no transcript (it is written at the
     /// end; `om-loop recover` keeps the chain and `store/`), so for a run that
-    /// did not close and whose transcript holds no request the requests are
-    /// not compared;
-    /// the count against the chain's attempts below still holds.
-    fn hold_times(&self, dir: &Path) -> Result<(), String> {
+    /// did not close and whose transcript is absent or lists no request the
+    /// requests are not compared, and the report says so; the count against
+    /// the chain's attempts below still holds. A transcript that cannot be
+    /// read stays an error.
+    ///
+    /// Returns whether the requests were compared, or why not.
+    fn hold_times(&self, dir: &Path) -> Result<Had<bool>, String> {
         let Some(t) = &self.times else {
-            return Ok(());
+            return Ok(Err(NO_TAP.into()));
         };
         if self.finished() && !t.closed {
             return Err(fault(
@@ -264,13 +273,13 @@ impl Recorded {
             .map(|(_, c)| c.request)
             .filter(|d| *d != Digest32::ZERO)
             .collect();
-        let died = !self.finished() && transcript(dir).map_or(true, |s| s.is_empty());
-        let sent = if died {
-            timed.clone()
+        let sent = transcript(dir)?;
+        let checked = if sent.is_empty() && !self.finished() {
+            Err(UNWRITTEN.to_string())
         } else {
-            transcript(dir)?
+            Ok(true)
         };
-        if timed != sent {
+        if checked.is_ok() && timed != sent {
             return Err(fault(
                 "the calls of times.log are not the transcript's requests, in order",
                 format!("calls={}, requests={}", timed.len(), sent.len()),
@@ -285,7 +294,7 @@ impl Recorded {
                 format!("calls={had}, attempts={want}"),
             ));
         }
-        Ok(())
+        Ok(checked)
     }
 
     /// The model attempts of the chain that another run made.
@@ -466,6 +475,10 @@ fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
         }
         std::fs::read(p).map(|b| om_harness::sha256(&b))
     };
+    // A run killed before its end has no transcript folder: no request.
+    if !dir.join("transcript").exists() {
+        return Ok(Vec::new());
+    }
     let files = om_seal::requests(dir).map_err(|e| e.to_string())?;
     let all: Result<_, std::io::Error> = files.iter().map(digest).collect();
     all.map_err(|e| fault("cannot read the transcript", e))
@@ -592,6 +605,7 @@ impl Agent {
                             .ok_or_else(|| NO_TAP.to_string())
                             .into(),
                     ),
+                    ("requests_checked", r.requests_checked.clone().into()),
                     ("seal_body", r.seal.clone().into()),
                     (
                         "started_from",

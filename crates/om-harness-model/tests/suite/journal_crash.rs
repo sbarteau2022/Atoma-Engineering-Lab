@@ -108,6 +108,15 @@ fn a_run_killed_during_a_call_is_recovered_with_that_call_in_flight() {
         "{}",
         String::from_utf8_lossy(&r.stderr)
     );
+    // A killed run wrote no transcript, so its timed requests were not
+    // compared with one, and its log says so rather than passing quietly.
+    let agent = std::fs::read_to_string(report.join("agents/loop.json")).unwrap();
+    assert!(
+        agent.contains(
+            "\"requests_checked\": {\"absent\": \"the run did not close and wrote no transcript"
+        ),
+        "{agent}"
+    );
     // The partial log is the journal's whole frames, byte for byte, and
     // verifies against the head written beside it.
     let partial = std::fs::read(out.join("loop.partial.log")).unwrap();
