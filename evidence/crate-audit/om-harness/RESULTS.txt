@@ -59,6 +59,6 @@ HAR-4  HOLDS. With the draining side held still the writer stops at 64 chunks (a
 HAR-5  HOLDS. The manifest of 242 KB with 165 states and 200 connections: 7 ms, 2,600 to 3,000 before. The old walk stays in the
        tests and gives the same report on 20,000 generated manifests.
 HAR-6  HOLDS. har6-tests.txt names each removed test and where its check lives; the reviewer compared all names in nine crates.
-       53,334 lines before, FINAL_COUNT now.
+       53,334 lines before, 50,668 now, the tests of the review's misses included.
 HAR-7  HOLDS. The names of a8-unused-public.txt are gone or in the tests; the path search reads a text once; om-frontier's gate
        commands run supervised; a zero identity is refused by the way in that can meet one.

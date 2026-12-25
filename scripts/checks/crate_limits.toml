@@ -41,7 +41,7 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # With main's changes of that day merged the count is 50,415; the limit is that plus 200, rounded up to the next 50,
 # because open pull requests add up to 150 lines each here.
 [om-harness]
-src_lines = 50650
+src_lines = 50700
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
 # + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.

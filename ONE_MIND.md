@@ -948,6 +948,36 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 | A weight file's header | the format's limit of 100 MB, here for all files of a folder together, three keys an entry, at most 64 dimensions, ranges that cover the data exactly | the engine reads the header again by itself | names and sizes that are well formed: 40 MB of header took 147 MB of memory |
 | A key or a value this build does not know | refused by name | nothing | a key on the list whose reason is wrong |
 
+**6. `om-harness` (audited on main `d89adf2d`).** 53,334 lines, no `unsafe`, 10 dependents. It runs the agent loop: it asks the model, gates and runs the calls, records each step in a chained log, and replays the log with no model and no executor.
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| HAR-1 | high | A record with one edited count made the checker take 152 bytes a unit: 1.5 GB at 10 million, about 650 GB at the largest (arithmetic) | the count has a largest value; the loop, the reader and replay hold it |
+| HAR-2 | high | Replay stored what it rebuilt, so a store with bytes missing passed and was whole afterwards: 3,442 of 5,840 deletions unnoticed | replay reads the store and never writes to it; missing bytes are refused by digest and entry |
+| HAR-3 | medium | Writers of the same bytes in one process refused each other: 1,375 of 2,000 | a name of its own for each unfinished file, folders and files for their owner alone, and only regular files up to a bound are read |
+| HAR-4 | medium | A command's output was bounded where it is kept, not where it waits | a queue of 64 chunks; when it is full the command waits |
+| HAR-5 | medium | An engineering manifest of 243 KB held a tool for 2.6 to 3.0 s | each connection is looked up once |
+| HAR-6 | medium | The packet-plan engine, 4,000 lines with a second copy of the capability gate, ran in no shipped program | retired; its checks moved to the agent loop's port |
+| HAR-7 | low | 19 public functions only tests call; gate commands of `om-frontier` ran without the supervisor; texts of an earlier state | gone or in the tests; supervised; corrected |
+| HAR-8 | low | A long run stores the square of its length: 229 MB for 2,000 short turns | waits for the next plan version, or for a recorded run over 1 GB: it changes the record's rule |
+
+*Predictions checked* (`evidence/crate-audit/om-harness/`, preregistered). Memory in proportion to an edited count: holds. No edited record gets through or does harm: wrong as worded, none of 800,000 edits made replay panic or run on, but 65,127 passed, all of them edits of what a run takes from outside (a clock reading, a reply, the digest of a verifier's pass). Replay cannot tell an invented input from a real one, since the chain has no key; a sealed run (`om-seal`) is what does. Deletions unnoticed, storage as the square of the length, writers refusing each other, output waiting without a bound, the slow manifest and the unused functions: hold.
+
+*One crate or two.* One. The coordinator left on 2026-12-24 (`om-coord`); what stays shares the record's types, and the limit of the crate went down with HAR-6.
+
+*Result, 2026-12-25* (`RESULTS.txt`). Every fix meets its line. The edited count is refused before any memory is taken. Of 5,911 deletions 5,032 are refused and nothing is put back; the 879 others are bytes the loop never stored for that run. Four writers of the same bytes: none of 2,000 refused; one writer alone is 1.00 to 1.07 times as slow. 256 MB of output takes 129 ms, before 142; the manifest 7 ms. An independent review planted 36 faults and 9 passed unnoticed; eight are caught now, and the ninth, no sync before a rename, shows only at a power cut. Writing those tests found one more hole: a pipe made after a store's file was removed could be given the file's number on the disk and pass for it, so the kind and the length of the opened file are looked at too.
+
+*Trust boundary (R23).* The model's text, the output of commands and tools, and the files of a recorded run are not trusted. The operator's plan is.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A call the model asks for | the loop's gate: the tool offered, the grant, its uses, the time and the output left | the executor's own jail and limits, and the supervisor that ends its children | whatever the plan grants |
+| Output without end | the limit on what is kept, and a queue of 512 KB | the wall clock of the call | up to the limit, at most 1 GB |
+| An edited or shortened record | the chain and its head | replay, which decides again from the recorded inputs | invented inputs under a new head, unless the run is sealed |
+| A record's store with bytes missing or changed | each file's digest | replay's refusal by digest and entry | nothing the run stored |
+| A pipe, a link or a huge file in a store's place | the kind and length of the file, at the look and once more on the opened file | the reader stops one byte past the bound | a folder's owner can replace the whole record |
+| Another account on the machine | folders 0700 and files 0600 where this crate makes them | none | root, and a parent folder others may write |
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
@@ -3651,7 +3681,7 @@ The regulator follows the same ladder: L1 is G-REG-1 to G-REG-4, L3 is PR-REG-2 
 | G-REG-3 | Regulator cost per step is bounded and never blocks the decode path |
 | G-REG-4 | Confidence changes only on an external verifier receipt |
 | G-REG-5 | For every exact plan, the engine's output is byte-identical whether the regulator is off, in shadow mode or acting; the regulator's only outputs are plan choices from a typed, enumerated set |
-| G-HAR-1 | The default executor is fail-closed: with no live executor no PASS receipt can be minted |
+| G-HAR-1 | The default executor is fail-closed: with no executor attached no call is made, no `Ran` entry exists and a finish is a claim. The only pass there can be is from a verifier the plan names, which is asked with or without an executor |
 | G-HAR-2 | Replay from receipts reaches the same typed decisions and the same deliverable hashes |
 | G-HAR-3 | A `finish` submitted beside another tool call is refused |
 | G-HAR-4 | Every model call, tool call, memory write and self-improvement change appears in the audit export, and the export alone is enough to reconstruct the run |
