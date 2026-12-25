@@ -21,7 +21,12 @@ use std::sync::Arc;
 
 /// Serves the reference executor on 127.0.0.1 until `om-loop` ends, then
 /// drains and closes the run record. Returns `om-loop`'s output.
-fn sealed_run(model_dir: &Path, run_dir: &Path, out: &Path, task: &Path) -> std::process::Output {
+pub(super) fn sealed_run(
+    model_dir: &Path,
+    run_dir: &Path,
+    out: &Path,
+    task: &Path,
+) -> std::process::Output {
     write_model(model_dir);
     let (identity, spec) = attach(
         om_discover::discover(model_dir).unwrap(),
@@ -68,6 +73,7 @@ fn sealed_run(model_dir: &Path, run_dir: &Path, out: &Path, task: &Path) -> std:
             "--max-turns",
             "2",
             "--seal",
+            "--tap",
             "--tokens-unlimited",
         ])
         .arg(task)
@@ -241,6 +247,63 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         Requirement::Unsigned,
     ));
     assert!(e.contains("ends inside a field"), "{e}");
+    // Packet TAP: both sides were timed and their logs join by the ticket.
+    // The reference executor's stream is token ids and no text, so the call
+    // has no piece; `streamed.rs` has the server's text form.
+    use om_times::{How, What, FILE_TIMES};
+    let (ours, theirs) = (run.times.as_ref().unwrap(), servers[0].times.as_ref());
+    let theirs = theirs.unwrap();
+    assert!(ours.closed && theirs.closed);
+    assert_eq!(seal.body.times, Some(ours.head));
+    assert_eq!(seal.body.records[0].times, Some(theirs.head));
+    let tickets = seal.body.calls.iter().filter_map(|c| c.at.as_ref());
+    for ((_, call), at) in ours.calls().zip(tickets) {
+        assert_eq!(call.how, How::Streamed);
+        let tokens: u32 = theirs
+            .frames
+            .iter()
+            .filter_map(|f| match &f.what {
+                What::Step { tokens, .. } => Some(tokens),
+                _ => None,
+            })
+            .flatten()
+            .filter(|(ticket, _)| *ticket == at.ticket)
+            .map(|(_, n)| n)
+            .sum();
+        assert!(tokens > 0 && call.pieces.is_empty());
+    }
+    // An edited time, a cut one, and another run's log.
+    for (side, dir) in [("run", &out), ("server", &run_dir)] {
+        let path = dir.join(FILE_TIMES);
+        let whole = std::fs::read(&path).unwrap();
+        // The side that changed is opened again, and the other as it was.
+        let open = || {
+            if side == "run" {
+                let run = LoopRun::open(&out)?;
+                return verify(&bytes, &run, &servers, Requirement::Unsigned);
+            }
+            let servers = [ServerRun::open(&run_dir)?];
+            verify(&bytes, &run, &servers, Requirement::Unsigned)
+        };
+        let mut edited = whole.clone();
+        let mid = edited.len() / 2;
+        edited[mid] ^= 1;
+        std::fs::write(&path, &edited).unwrap();
+        let e = refused(open());
+        assert!(e.contains("times"), "{side}: {e}");
+        std::fs::write(&path, &whole[..whole.len() - 4]).unwrap();
+        let e = refused(open());
+        assert!(e.contains("times"), "{side}: {e}");
+        std::fs::remove_file(&path).unwrap();
+        let e = refused(open());
+        assert!(e.contains("times"), "{side}: {e}");
+        let other = [&out, &run_dir][usize::from(side == "run")];
+        std::fs::copy(other.join(FILE_TIMES), &path).unwrap();
+        let e = refused(open());
+        assert!(e.contains("beside another record"), "{side}: {e}");
+        std::fs::write(&path, &whole).unwrap();
+    }
+
     // A second spelling of the same head: a digest has one, in lowercase.
     let head = std::fs::read_to_string(out.join("loop.head")).unwrap();
     std::fs::write(out.join("loop.head"), head.to_ascii_uppercase()).unwrap();

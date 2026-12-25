@@ -1,0 +1,89 @@
+//! `om-report`: compile or check the report of a finished task (packet
+//! REPORT; see the crate docs).
+//!
+//! ```text
+//! om-report compile RUN --out DIR [--record SERVER_DIR]...
+//! om-report check   RUN --out DIR [--record SERVER_DIR]...
+//! ```
+//!
+//! RUN is the folder of a finished `om-loop` run or `om-loop dispatch`.
+//! `--record` names the record of one of our own servers that answered it
+//! (the run must have been made with `--seal`); it adds each call's steps
+//! and the digest of the seal's body. Exit 0 and one line on standard output,
+//! the digest of the report's SHA256SUMS; 1 on a refusal, named on standard
+//! error; 2 on usage.
+//!
+//! Provenance: written in this repository (packet REPORT, 2026-12-25).
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]...\n       om-report check   RUN --out DIR [--record SERVER_DIR]...";
+
+struct Args {
+    check: bool,
+    run: PathBuf,
+    out: PathBuf,
+    records: Vec<PathBuf>,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let (verb, rest) = args.split_first().ok_or("a command is needed")?;
+    let check = match verb.as_str() {
+        "compile" => false,
+        "check" => true,
+        other => return Err(format!("no command {other}")),
+    };
+    let (mut run, mut out, mut records) = (None, None, Vec::new());
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        let mut val = || {
+            let v = it.next().ok_or(format!("{a} needs a value"))?;
+            Ok::<_, String>(PathBuf::from(v))
+        };
+        let twice = match a.as_str() {
+            "--out" => out.replace(val()?).is_some(),
+            "--record" => {
+                records.push(val()?);
+                false
+            }
+            flag if flag.starts_with("--") => return Err(format!("no option {flag}")),
+            dir => run.replace(PathBuf::from(dir)).is_some(),
+        };
+        if twice {
+            return Err(format!("{a} is given twice"));
+        }
+    }
+    Ok(Args {
+        check,
+        run: run.ok_or("RUN is needed")?,
+        out: out.ok_or("--out is needed")?,
+        records,
+    })
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let a = match parse(&args) {
+        Ok(a) => a,
+        Err(why) => {
+            eprintln!("om-report: {why}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let (did, done) = if a.check {
+        ("holds", om_report::check(&a.run, &a.records, &a.out))
+    } else {
+        ("compiled", om_report::compile(&a.run, &a.records, &a.out))
+    };
+    match done {
+        Ok(sums) => {
+            println!("{did}: {sums}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("om-report: {why}");
+            ExitCode::from(1)
+        }
+    }
+}

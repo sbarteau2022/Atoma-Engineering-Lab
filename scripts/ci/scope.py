@@ -67,7 +67,7 @@ other job. A file under scripts/ci/ counts as a change of the steps that name it
 own test included: the tests are the gate job's last step, so a script no other step runs costs nothing. What reaches every
 job still selects everything: the lines above `jobs:`, the scope job down to that step, a script no step names or that
 a script elsewhere names, a job that has no rule, a layout this file cannot read. A file of bindings/ (types written out by a crate's test)
-touches the crates that read it; it too used to select everything.
+or of apps/ (a page a crate's test works) touches the crates that read it; it too used to select everything.
 
 Provenance: written in this repository (2026-12-22).
 """
@@ -500,7 +500,7 @@ def scope(root, changed, base=None):
             package = package_of(root, path)
             patched |= {package}
             why = why or (path if package is None else None)
-        elif path.startswith("bindings/"):
+        elif path.startswith(("bindings/", "apps/")):
             users = readers(root, crates, [path])
             touched |= users
             why = why or (None if users else path)

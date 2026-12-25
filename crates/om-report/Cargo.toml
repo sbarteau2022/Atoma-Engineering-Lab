@@ -1,0 +1,33 @@
+[package]
+name = "om-report"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The report of a finished task (packet REPORT): one deterministic log for each agent, a summary and a page, compiled from closed, verified records and never from anything else."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-json = { path = "../om-json" }
+om-times = { path = "../om-times" }
+# The folder the report is written to is this account's own.
+om-private = { path = "../om-private" }
+# A run's verified chain as rows: calls, tools, decisions, readings.
+om-telemetry = { path = "../om-telemetry" }
+# The order of a coordinated run as its coordinator saw it, and the words of
+# its entries.
+om-ares = { path = "../om-ares" }
+om-coord = { path = "../om-coord" }
+om-harness = { path = "../om-harness" }
+# `dispatch verify`: a dispatch is proven before anything of it is reported.
+om-harness-model = { path = "../om-harness-model" }
+# The join of a sealed call to the step of the server that answered it.
+om-seal = { path = "../om-seal" }
+sha2 = "0.10.9"
+
+[[bin]]
+name = "om-report"
+path = "src/main.rs"

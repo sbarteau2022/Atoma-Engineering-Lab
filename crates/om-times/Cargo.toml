@@ -1,0 +1,15 @@
+[package]
+name = "om-times"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "The one format of a times log: clock readings that stand beside a record and never in it, written by the server's driver and by the harness's model edge, chained, and read back whole or refused."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-private = { path = "../om-private" }
+sha2 = "0.10.9"

@@ -111,8 +111,8 @@ use om_harness::agent::LoopReceipt;
 use om_harness::agent::{LoopOption, RegulatorPort};
 use om_harness::digest::sha256;
 use om_harness::ir::harness_loop::bus::{
-    AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, Verdict, MAX_AGENTS,
-    MAX_EPOCH_MEMBERS,
+    AnswererPolicy, BusBody, BusMessage, CoordKind, CoordinatorPolicy, SeatRefusal, Verdict,
+    MAX_AGENTS, MAX_EPOCH_MEMBERS,
 };
 use om_harness::ir::harness_loop::{
     EntryKind, LoopEntryBody, LoopPoint, ModelReply, ENTRY_MAGIC, REPORT_BYTES_PER_TOKEN,
@@ -1362,35 +1362,55 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
         // under a policy with the seat on (a bus is not asked otherwise).
         if self.policy.seat {
             for act in bus.take_seat()? {
-                self.seat(bus, &act)?;
                 done.seat += 1;
-                done.sent += 1;
+                done.sent += u32::from(self.seat(bus, &act)?.is_ok());
             }
         }
         Ok(done)
     }
 
     /// Takes in one act of the seat (packet EDGE-4, [`super::seat`]): it
-    /// must be the seat's next, under a policy with the seat on, for an
-    /// agent whose chain was read and that has not closed or sent `Done`;
-    /// an order must follow a nudge sent to that agent, an answer must
-    /// answer one of its open proposals under a policy whose seat answers.
-    /// The act is stored, a `Seat` entry names it, and the message it
-    /// causes is sent like the coordinator's own. Returns the message's
-    /// digest.
+    /// must be the seat's next, under a policy with the seat on. The act is
+    /// stored, a `Seat` entry names it, and the message it causes is sent
+    /// like the coordinator's own. Returns the message's digest.
+    ///
+    /// A person acts on a run that goes on meanwhile. An act for an agent
+    /// that is not there, was not read yet, has closed or sent `Done`, an
+    /// order after no nudge, and an answer to no open proposal or under a
+    /// policy whose seat does not answer, is stored and named by a
+    /// `SeatRefused` entry, sends nothing, and leaves the run as it was
+    /// (packet EDGE-5).
     pub fn seat(
         &mut self,
         bus: &mut dyn CoordinatorBus,
         bytes: &[u8],
-    ) -> Result<Digest32, OmError> {
+    ) -> Result<Result<Digest32, SeatRefusal>, OmError> {
         self.seat_inner(Some(bus), bytes)
+    }
+
+    /// Whether `act` can be acted on as things stand.
+    fn seat_fits(&self, act: &SeatAct) -> Result<(), SeatRefusal> {
+        let a = self.agents.get(&act.agent).ok_or(SeatRefusal::NoAgent)?;
+        if a.run.is_none() || a.done || a.closed.is_some() {
+            return Err(SeatRefusal::AgentNotOpen);
+        }
+        match &act.kind {
+            SeatKind::Order { nudge } if !a.nudges.contains(nudge) => Err(SeatRefusal::NoNudge),
+            SeatKind::Answer { .. } if !matches!(self.answers, Answers::Seat) => {
+                Err(SeatRefusal::NotTheAnswerer)
+            }
+            SeatKind::Answer { proposal, .. } if !a.open_proposals.contains(proposal) => {
+                Err(SeatRefusal::NoProposal)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn seat_inner(
         &mut self,
         bus: Option<&mut dyn CoordinatorBus>,
         bytes: &[u8],
-    ) -> Result<Digest32, OmError> {
+    ) -> Result<Result<Digest32, SeatRefusal>, OmError> {
         self.no_open_epoch("seat")?;
         if !self.policy.seat {
             return Err(refuse(
@@ -1405,49 +1425,27 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
                 format!("seq={}, expected={}", act.seq, self.seat_acts + 1),
             ));
         }
-        let a = self.agent(&act.agent)?;
-        if a.run.is_none() || a.done || a.closed.is_some() {
-            return Err(refuse(
-                "a seat act names an agent whose chain was not read, or that has closed or sent done",
-                format!(
-                    "agent={}, read={}, done={}, closed={}",
-                    name(&act.agent),
-                    a.run.is_some(),
-                    a.done,
-                    a.closed.is_some()
-                ),
-            ));
-        }
-        match &act.kind {
-            SeatKind::Order { nudge } if !a.nudges.contains(nudge) => {
-                return Err(refuse(
-                    "a seat order names no nudge this coordinator sent to the agent",
-                    format!("agent={}, nudge={nudge}", name(&act.agent)),
-                ))
-            }
-            SeatKind::Answer { .. } if !matches!(self.answers, Answers::Seat) => {
-                return Err(refuse(
-                    "a seat answer came to a coordinator whose policy's answerer is not the seat",
-                    format!("agent={}", name(&act.agent)),
-                ))
-            }
-            SeatKind::Answer { proposal, .. } if !a.open_proposals.contains(proposal) => {
-                return Err(refuse(
-                    "a seat answer names no open proposal of the agent",
-                    format!("agent={}, proposal={proposal}", name(&act.agent)),
-                ))
-            }
-            _ => {}
-        }
-        let body = act.body();
+        let fits = self.seat_fits(&act);
         let digest = self.store.put(bytes)?;
-        self.commit(CoordKind::Seat {
-            agent: act.agent.clone(),
-            act: digest,
-            seq: act.seq,
+        let (agent, seq) = (act.agent.clone(), act.seq);
+        self.commit(match fits {
+            Ok(()) => CoordKind::Seat {
+                agent,
+                act: digest,
+                seq,
+            },
+            Err(why) => CoordKind::SeatRefused {
+                agent,
+                act: digest,
+                seq,
+                why,
+            },
         })?;
-        self.seat_acts = act.seq;
-        self.emit(bus, &act.agent, body)
+        self.seat_acts = seq;
+        match fits {
+            Ok(()) => self.emit(bus, &act.agent, act.body()).map(Ok),
+            Err(why) => Ok(Err(why)),
+        }
     }
 
     /// Opens an epoch over `batch` (agents in name order, each agent's
@@ -1681,14 +1679,15 @@ fn drive<S: DeliverableStore>(
                 }
                 coord.accept(&batch).map_err(at)?;
             }
-            CoordKind::Seat { act, .. } => {
+            CoordKind::Seat { act, .. } | CoordKind::SeatRefused { act, .. } => {
                 let bytes = coord.store.get(act)?.ok_or_else(|| {
                     refuse(
                         "the store does not hold a seat act the record took",
                         format!("entry={i}, act={act}"),
                     )
                 })?;
-                coord.seat_inner(None, &bytes).map_err(at)?;
+                // What it decided is the entry it minted, compared below.
+                let _ = coord.seat_inner(None, &bytes).map_err(at)?;
             }
             CoordKind::Close { .. } => coord.mint_close().map_err(at)?,
             other => {
@@ -2202,15 +2201,14 @@ mod tests {
         }
 
         // An order must follow a nudge sent to that agent.
-        let e = c
-            .seat(
-                &mut bus,
-                &seat_act(2, b"a", SeatKind::Order { nudge: d(9) }),
-            )
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("names no nudge this coordinator sent"), "{e}");
-        c.seat(&mut bus, &seat_act(2, b"a", SeatKind::Order { nudge }))
+        let no = c.seat(
+            &mut bus,
+            &seat_act(2, b"a", SeatKind::Order { nudge: d(9) }),
+        );
+        assert_eq!(no.unwrap(), Err(SeatRefusal::NoNudge));
+        assert!(ea.poll().unwrap().is_empty());
+        c.seat(&mut bus, &seat_act(3, b"a", SeatKind::Order { nudge }))
+            .unwrap()
             .unwrap();
         assert!(matches!(
             decode_down(&ea.poll().unwrap()[0]).body,
@@ -2235,7 +2233,7 @@ mod tests {
         c.seat(
             &mut bus,
             &seat_act(
-                3,
+                4,
                 b"a",
                 SeatKind::Answer {
                     proposal: d1,
@@ -2243,41 +2241,44 @@ mod tests {
                 },
             ),
         )
+        .unwrap()
         .unwrap();
         assert_eq!(verdict_of(&ea.poll().unwrap()[0], d1), amend);
-        let e = c
-            .seat(
-                &mut bus,
-                &seat_act(
-                    4,
-                    b"a",
-                    SeatKind::Answer {
-                        proposal: d1,
-                        verdict: Verdict::Approve,
-                    },
-                ),
-            )
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("names no open proposal"), "{e}");
+        let answer = SeatKind::Answer {
+            proposal: d1,
+            verdict: Verdict::Approve,
+        };
+        let no = c.seat(&mut bus, &seat_act(5, b"a", answer));
+        assert_eq!(no.unwrap(), Err(SeatRefusal::NoProposal));
+        assert!(ea.poll().unwrap().is_empty());
 
-        // Out of its sequence, or to an agent not watched: refused.
+        // Out of its sequence it is no act of the seat's; to an agent not
+        // watched it is refused, and the run goes on.
         let e = c
             .seat(&mut bus, &seat_act(9, b"b", SeatKind::Cancel))
             .unwrap_err()
             .to_string();
         assert!(e.contains("not the seat's next"), "{e}");
-        let e = c
-            .seat(&mut bus, &seat_act(4, b"z", SeatKind::Cancel))
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("does not watch"), "{e}");
-        c.seat(&mut bus, &seat_act(4, b"b", SeatKind::Cancel))
+        let no = c.seat(&mut bus, &seat_act(6, b"z", SeatKind::Cancel));
+        assert_eq!(no.unwrap(), Err(SeatRefusal::NoAgent));
+        c.seat(&mut bus, &seat_act(7, b"b", SeatKind::Cancel))
+            .unwrap()
             .unwrap();
         assert!(matches!(
             decode_down(&eb.poll().unwrap()[0]).body,
             BusBody::Cancel
         ));
+        // Too late: it came after the agent said that it was done.
+        let done = BusBody::Done {
+            head: d(77),
+            entries: 9,
+        };
+        c.take(&mut bus, b"a", &up(b"a", ra, 2, done)).unwrap();
+        bus.put_seat(&seat_act(8, b"a", SeatKind::Cancel));
+        let p = c.pump(&mut bus).unwrap();
+        assert_eq!((p.seat, p.sent), (1, 0));
+        assert!(ea.poll().unwrap().is_empty());
+        assert_eq!(c.seat_taken(), 8);
 
         let closed = c.close().unwrap();
         let seats = closed
@@ -2299,6 +2300,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.head, closed.log.head());
+        // The refusal is the rule's and not the record's word: under another
+        // reason the same act is not what the coordinator made.
+        let mut other = CoordLog::default();
+        for e in closed.log.entries() {
+            let mut kind = e.body().kind.clone();
+            if let CoordKind::SeatRefused { seq: 8, why, .. } = &mut kind {
+                *why = SeatRefusal::NoNudge;
+            }
+            other.mint(kind).unwrap();
+        }
+        let e = replay_coordinator(&other, &policy, &closed.store, &[(b"a", &la), (b"b", &lb)]);
+        assert!(e.unwrap_err().to_string().contains("entry="));
     }
 
     #[test]
@@ -2322,21 +2335,15 @@ mod tests {
         };
         let mut c = Coordinator::open(policy, &agents(), s2, None).unwrap();
         c.step(&mut bus, b"a", &frames(&la, 0..)).unwrap();
-        let e = c
-            .seat(
-                &mut bus,
-                &seat_act(
-                    1,
-                    b"a",
-                    SeatKind::Answer {
-                        proposal: d(5),
-                        verdict: Verdict::Approve,
-                    },
-                ),
-            )
-            .unwrap_err()
-            .to_string();
-        assert!(e.contains("answerer is not the seat"), "{e}");
+        let answer = SeatKind::Answer {
+            proposal: d(5),
+            verdict: Verdict::Approve,
+        };
+        let no = c.seat(&mut bus, &seat_act(1, b"a", answer));
+        assert_eq!(no.unwrap(), Err(SeatRefusal::NotTheAnswerer));
+        // An agent whose chain was not read yet has no run to be nudged in.
+        let no = c.seat(&mut bus, &seat_act(2, b"b", SeatKind::Cancel));
+        assert_eq!(no.unwrap(), Err(SeatRefusal::AgentNotOpen));
         // The seat as the answerer with the seat off is not a policy.
         let bad = CoordinatorPolicy {
             answerer: AnswererPolicy::Seat,

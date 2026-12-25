@@ -339,6 +339,10 @@ fn sampling_rule(s: &RequestSampling) -> Result<SamplingRule, OmError> {
 }
 
 impl Recorder {
+    pub(crate) fn identity_digest(&self) -> Digest32 {
+        self.identity.digest()
+    }
+
     pub fn new(
         identity: Identity,
         page_tokens: u32,
