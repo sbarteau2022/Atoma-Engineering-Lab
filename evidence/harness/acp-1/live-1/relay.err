@@ -1,0 +1,7 @@
+om-server: auth: open
+om-server: machine os=linux arch=x86_64 logical_cores=4 perf_cores=not-reported memory_bytes=16868495360 page_bytes=4096 backends=reference cpu="Intel(R) Xeon(R) Processor @ 2.30GHz"
+om-server: accelerator not read: hole H-ACCEL-01: specified in ONE_MIND.md section 3.4.4, not built
+om-server: edge_threads=2 [--edge-threads]
+om-server: listening on 127.0.0.1:18431 (HTTP/1.1 and h2c); no engine in this process; relay: live -> https://integrate.api.nvidia.com:443/v1 (timeout 600 s, bearer token set); model nvidia/nemotron-3.5-super-vl-120b-a12b; context_window 262144; record -> evidence/harness/acp-1/live-1/relay
+om-server: relay record: exchanges=8 head=05764829fac6d16871bb04dbf1687e5644c5d9f37bbe808c1df544f535ed982d dir=evidence/harness/acp-1/live-1/relay
+om-server: check it with: om-server relay-verify evidence/harness/acp-1/live-1/relay
