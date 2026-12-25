@@ -11,8 +11,8 @@
 //! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended |
 //! | `GET /v1/engine` | whether an engine is linked, the limits this server applies, and the working memory the engine needed beside its reserve |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
-//! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see [`crate::reply`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
-//! | `GET /v1/models` | the one model served by name, or an empty list when the server has no tokenizer loaded |
+//! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see the private module `reply`); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded. On a relay the chat route is forwarded to the upstream instead (see [`crate::relay`]) |
+//! | `GET /v1/models` | the one model served by name, or an empty list when the server has no tokenizer loaded; on a relay, the upstream model it was started with |
 //!
 //! Every generation body (`/v1/generate` and both text routes) may carry a
 //! `lane` object: the request's priority class (0 interactive, 1 background,
@@ -706,7 +706,8 @@ fn gated(req: &Admitted<Request<Incoming>>) -> Gated {
 }
 
 /// The request body, or the response that refuses it: not JSON by its type,
-/// coded, too large, unreadable, or not a JSON object.
+/// coded, too large, no room left in the body budget, too slow to arrive,
+/// unreadable, or not a JSON object.
 async fn read_body(
     state: &State,
     req: Admitted<Request<Incoming>>,
@@ -758,11 +759,13 @@ async fn read_body(
 }
 
 /// `GET /v1/models`: the model the text routes serve, by the name a request
-/// may ask for. A server with no tokenizer loaded serves no model by name and
-/// answers an empty list. `context_length` is the most positions one request
+/// may ask for. A relay lists its upstream model and the context window it
+/// was started with. Any other server with no tokenizer loaded serves no model
+/// by name and answers an empty list. `context_length` is the most positions one request
 /// may take, prompt and reply together, when the engine states it
 /// ([`BackendInfo::max_positions`]); a server whose engine states none says
-/// nothing, and a harness then refuses to open a run.
+/// nothing, and a harness whose operator states no window either then refuses
+/// to open a run.
 fn models(state: &State) -> Response<Body> {
     if let Some(relay) = &state.cfg.relay {
         let c = relay.config();

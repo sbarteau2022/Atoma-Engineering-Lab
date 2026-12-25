@@ -42,7 +42,9 @@ pub enum Refuse {
     Disturbance,
     /// A disturbance, an offset or a step was not finite, or a count overflowed.
     Input,
-    /// `|D| > K`, or `K = 0`, so the offset has no contracting fixed point.
+    /// No fixed point to lock to: `K = 0` or `|D| > K`. From
+    /// [`Clock::contraction`] and what calls it, also a fixed point that does
+    /// not contract: `|D| = K`, or `√(K² − D²) ≥ 2`.
     Unlocked,
     /// The clock passed to the step is not the one that started this state.
     Clock,
@@ -240,6 +242,8 @@ impl Clock {
     /// math library: `atan2(x, √(1 − x²))` with `x = D/K`, where the division
     /// and the root are exact IEEE operations and the arctangent is the
     /// CORDIC of [`om_fixed`]. The bits are the same on every machine.
+    /// Refused as [`Self::contraction`] is, so `|D| = K` is refused here and
+    /// not by [`Self::start_locked`].
     pub fn start_locked_q(self) -> Result<StateQ, Refuse> {
         self.contraction()?;
         let x = self.detuning / self.coupling;

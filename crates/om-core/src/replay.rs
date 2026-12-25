@@ -15,7 +15,8 @@
 //! Two logs under different identities, or different numeric profiles, are
 //! not compared: a different model or a different kernel family is a refusal
 //! naming the component, because equal or unequal tokens from them say
-//! nothing about replay.
+//! nothing about replay. Two logs that digest their states differently
+//! ([`crate::StateScheme`]) are refused too.
 
 use crate::ir::{RequestField, StepField};
 use crate::log::CoreLog;
@@ -97,7 +98,8 @@ fn join<'a>(names: impl Iterator<Item = &'a str>) -> String {
 /// The result of comparing two logs under the same identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
-    /// Entries of the shorter log, each compared.
+    /// Entries compared, in order, up to and including the first that
+    /// differs; with no such entry, the length of the shorter log.
     pub entries_compared: usize,
     /// Entries (up to the first difference or the end) whose measured part
     /// differs. They are never a difference.
@@ -117,7 +119,8 @@ impl Report {
 /// Compares `recorded` with `recomputed`.
 ///
 /// Refuses, naming the identity component, when the two logs were not made
-/// under the same identity (this includes the numeric profile).
+/// under the same identity (this includes the numeric profile), or digest
+/// their states under different schemes.
 pub fn compare(recorded: &CoreLog, recomputed: &CoreLog) -> Result<Report, OmError> {
     recorded
         .identity()

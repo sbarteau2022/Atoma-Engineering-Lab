@@ -20,7 +20,7 @@ pub enum RouteClass {
     Read,
     /// An operator on its own runs, an owner on any.
     Act,
-    /// The owner only.
+    /// The owner only. No route of [`ROUTES`] has it.
     Own,
 }
 

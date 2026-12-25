@@ -38,10 +38,12 @@
 //! (nothing a transport says about a digest is used) and mints the receipt.
 //!
 //! What this does not give: a transport may return canned bytes. The executor
-//! identity in the receipt names which transport answered (for MCP: the
-//! pinned program digest, its arguments and environment, the server's name
-//! and version, the digest of its tool list); that the work behind the bytes
-//! was done is not something any client-side check establishes.
+//! identity in the receipt names which transport answered (for MCP over
+//! stdio: the pinned program digest, its arguments and environment, the
+//! server's name and version, the digest of its tool list; over HTTP: the
+//! URL, the protocol version, the server's name and version, the digest of its
+//! tool list and the message size bound); that the work behind the bytes was
+//! done is not something any client-side check establishes.
 
 pub use crate::digest::argv_digest;
 use crate::digest::sha256;

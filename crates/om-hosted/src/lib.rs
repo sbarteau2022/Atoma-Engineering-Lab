@@ -1,4 +1,6 @@
-//! The hosted edge of the harness: everything that leaves the machine.
+//! The hosted edge of the harness: the hosted research library and the
+//! telemetry export. (The model client and the MCP HTTP transport, which also
+//! send off the machine, are in `om-harness-model` and `om-harness-mcp`.)
 //!
 //! Provenance: written in this repository (2026-12-20) for packets LIB-H and
 //! OBS-3 of the R22 card `evidence/review/harness-r22.txt` (sections 4.2, 7,
@@ -10,15 +12,18 @@
 //! record is the SQLite projection (`om-telemetry`); the hosted copy is fed
 //! from it, never the reverse. No hosted endpoint exists today (the owner's
 //! earlier ones were on a machine he no longer has), so nothing here names
-//! a host: every call goes where a command's flags say, and `om-loop` sends
-//! nothing to either unless `om-loop library` or `om-loop export` is run.
+//! a host: every call goes where a command's flags say. `om-loop` sends
+//! nothing to either unless `om-loop library` or `om-loop export` is run, or
+//! a run is given `--library` (with `--library-collection`), which lets the
+//! model query the library.
 //!
 //! - [`endpoint`]: the TLS rule (https, or plain http to loopback only) and
 //!   the key, read from a variable whose name a flag gives, never shown.
 //! - [`http`]: a blocking HTTP/1.1 client, TLS by rustls behind the feature
 //!   `tls` (off by default, as `om-server`'s `upstream-tls`).
 //! - [`http1`]: the one HTTP/1.1 response reader of the harness's edges
-//!   (this crate's client and `om-harness-model`'s model client).
+//!   (this crate's client, `om-harness-model`'s model client and `om-ple`'s
+//!   egress).
 //! - [`entry`]: what may be written to the library (public-source research
 //!   with source, date read and pull receipt) and how a point read back is
 //!   checked.

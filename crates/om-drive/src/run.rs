@@ -56,7 +56,7 @@
 //! against the head the manifest binds, then does the work again:
 //!
 //! 1. the scheduler's input log is replayed through the same
-//!    [`Pipeline`] that ran it, on a fresh engine and a regulator replaying
+//!    `Pipeline` that ran it, on a fresh engine and a regulator replaying
 //!    the logged tape; every input must reproduce its logged receipt, every
 //!    plan the scheduler builds is run again on the fresh engine and its
 //!    tokens, per-sequence statuses and engine receipt must equal the logged
@@ -164,7 +164,7 @@ pub struct RunCounts {
     pub forward_records: u64,
 }
 
-/// What binds the four logs of a run together.
+/// What binds the five logs of a run together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunManifest {
     /// [`MANIFEST_VERSION`] in a run this build writes; [`MANIFEST_VERSION_2`]
@@ -1395,6 +1395,8 @@ fn verify_run_inner(
         let _ = std::fs::remove_dir_all(&d);
         pipe.attach_restore_points(&d)
             .map_err(|e| named("restore", e))?;
+        // The run's disk budgets are in its log; this disk's room is not asked.
+        pipe.set_room(None);
         Some(TempDir(d))
     } else {
         None

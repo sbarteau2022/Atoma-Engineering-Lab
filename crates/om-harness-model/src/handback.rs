@@ -29,10 +29,11 @@
 //!
 //! # What nobody here believes
 //!
-//! The child's word. [`answer`] is called by the child's own checker, by the
-//! dispatcher when the child has ended, and again by `om-loop govern` before a
-//! review, an integration and a verification, each time from the trees and
-//! from the text the child's sealed log holds ([`of_run`]). A file of a tree
+//! The child's word. [`answer`] is called by the child's own checker, on the
+//! summary of its `finish`; by the dispatcher when the child has ended; and
+//! again by `om-loop govern` (`show`, `review`, `integrate`, `verify`). Each
+//! call reads the trees; the dispatcher and `govern` take the text from the
+//! child's sealed log ([`of_run`]). A file of a tree
 //! is read only as its manifest has it ([`HeldTree`]): one that changed since
 //! is no file.
 //!
@@ -97,6 +98,9 @@ pub struct HeldTree {
 }
 
 impl HeldTree {
+    /// Refused when a path is not UTF-8, or a file the graph reads is not
+    /// what the manifest holds. A tree the graph does not read opens, with
+    /// [`HeldTree::no_graph`] saying why.
     pub fn open(dir: &Path, manifest: Manifest) -> Result<HeldTree, String> {
         let mut paths = BTreeSet::new();
         for e in &manifest.entries {
@@ -209,6 +213,8 @@ pub enum Answered {
     Refused {
         wrong: Vec<String>,
         contract: Contract,
+        /// The first place, counted from 1, of the contract table shown with
+        /// the findings; `None` shows no table.
         show_from: Option<usize>,
     },
 }

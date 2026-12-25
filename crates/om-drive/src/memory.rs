@@ -94,6 +94,7 @@ impl PlannedMemory {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MemorySeen {
     pub peak_active_bytes: u64,
+    /// The largest `cache_bytes` of any reading: what MLX keeps for reuse.
     pub kept_bytes: u64,
 }
 

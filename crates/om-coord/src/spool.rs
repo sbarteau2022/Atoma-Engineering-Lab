@@ -16,10 +16,12 @@
 //!                   answer, cancel)
 //! ROOT/AGENT/tap/   the agent's sealed chain entries, one tap frame each
 //!                   (`coordinator::tap_frame`: body_len:u32 body digest:32)
+//! ROOT/.seat/in/    the seat's acts (packet EDGE-4), only when the seat is
+//!                   on
 //! ```
 //!
 //! Each queue has one writer: the agent writes `up/` and `tap/`, the
-//! coordinator `down/`. Every message or frame is one file named
+//! coordinator `down/`, the edge's [`SeatWriter`] `.seat/in/`. Every message or frame is one file named
 //!
 //! ```text
 //! name = seq "-" hex
@@ -36,7 +38,7 @@
 //! taken, and refuse, naming the file: a name of any other form, a
 //! sequence number of 0, two files of one place, a gap (a file whose place
 //! is past the next while the next is missing, in a second listing too: see
-//! [`Queue::read_listed`]), and bytes whose SHA-256 is not the name's.
+//! `Queue::read_listed`), and bytes whose SHA-256 is not the name's.
 //!
 //! An agent's spool must be empty when its endpoint opens: files already
 //! there belong to another run. The coordinator's side creates the agents'
@@ -729,9 +731,9 @@ impl CoordinatorBus for SpoolCoordinator {
 }
 
 /// The edge's end of a spool's seat queue (packet EDGE-4): the queue's one
-/// writer. It writes each act at the place its `seq` names, so an act
-/// written again after a crash is [`Delivery::AlreadyThere`] and never a
-/// second act.
+/// writer. It writes each act at the place its `seq` names, which must be
+/// the next, so an act already in the queue is refused and no place ever
+/// holds a second act.
 pub struct SeatWriter {
     queue: Queue,
 }

@@ -64,13 +64,15 @@
 //!
 //! # The verdict
 //!
-//! Pass: the process exited with status 0 within the wall and the kept
-//! output (its last 8 KiB) holds every `expect-output` text. An expected
+//! Pass: the process exited with status 0 within the wall, the kept
+//! output (its last 8 KiB) holds every `expect-output` text, and every
+//! `protect` file still had its digest before the command ran. An expected
 //! text guards a test filter that matches nothing (a test runner exits 0
-//! having run no test) and a test renamed away. Anything else is Fail, whose findings
-//! (shown to the model) begin `exit=` with the status (`exit=1`,
+//! having run no test) and a test renamed away. Anything else is Fail, whose
+//! findings (shown to the model) begin `exit=` with the status (`exit=1`,
 //! `exit=signal 9`, `exit=wall 600s`), name any expected text that is
-//! missing, and end with the last 8 KiB of combined output. A program that
+//! missing and any protected file that is changed or missing, and end with
+//! the last 8 KiB of combined output. A program that
 //! cannot be started is an error of the port, not a verdict: the run fails
 //! loud.
 //!
@@ -86,7 +88,7 @@
 //!
 //! Replay never runs the gate: the loop stores every verifier answer by
 //! digest and the replay's verifier reads them back in order
-//! (`om_harness::replay`'s recorded verifier).
+//! (the recorded verifier of `om_harness::agent::replay`).
 
 use om_harness::{sha256, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
@@ -133,6 +135,7 @@ pub struct Gate {
     /// The `program` line, as written.
     pub program: String,
     pub args: Vec<String>,
+    /// 1 to [`MAX_GATE_WALL_SECONDS`].
     pub wall_seconds: u64,
     /// `env` lines, in order.
     pub env: Vec<(String, String)>,
@@ -384,7 +387,7 @@ pub struct GateRun {
 
 impl GateRun {
     /// Whether the gate passed: status 0, within the wall, every expected
-    /// text present.
+    /// text present, every protected file unchanged.
     pub fn passed(&self) -> bool {
         self.exit == GateExit::Code(0) && self.missing.is_empty() && self.changed.is_empty()
     }

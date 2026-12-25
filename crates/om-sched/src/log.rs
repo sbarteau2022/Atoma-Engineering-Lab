@@ -69,7 +69,8 @@ pub const INPUT_LOG_MAGIC: &[u8; 18] = b"om-sched-input-log";
 pub const DECISION_LOG_MAGIC: &[u8; 21] = b"om-sched-decision-log";
 /// The log file version this build writes and reads.
 pub const LOG_VERSION: u16 = 1;
-/// The longest body a log frame may hold. A prompt may be 16 Mi tokens, 64 MiB.
+/// The longest body a log frame may hold; [`Log::decode_verified`] refuses a
+/// longer one. A prompt may be 16 Mi tokens, 64 MiB.
 pub const MAX_BODY_BYTES: usize = 1 << 28;
 
 /// SHA-256 of `bytes`.

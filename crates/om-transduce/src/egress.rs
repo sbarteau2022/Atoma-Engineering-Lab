@@ -26,9 +26,9 @@ pub struct EgressReceipt {
 }
 
 /// The state of an incremental egress, without a borrow of the program: what
-/// a long-lived reader (a response stream) keeps between ids. Every call takes
-/// the program; giving a different program between calls is the caller's
-/// error and is not detected.
+/// a long-lived reader (a response stream) keeps between ids.
+/// [`EgressState::push`] takes the program; giving a different program between
+/// calls is the caller's error and is not detected.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EgressState {
     held: Vec<u8>,

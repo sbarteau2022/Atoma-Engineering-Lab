@@ -13,10 +13,13 @@
 //! X1). Here the executors are the ones in this crate, each tested against
 //! real programs.
 //!
-//! [`ProcessExecutor`] is the one real implementation. It spawns the command's
-//! program with its arguments directly (`std::process::Command`, never a
-//! shell string), with a cleared environment plus exactly the variables it was
-//! configured with, no stdin and no stderr, and reads stdout.
+//! [`ProcessExecutor`] is the one implementation that runs a process. It
+//! spawns the command's program with its arguments directly
+//! (`std::process::Command`, never a shell string), with a cleared environment
+//! plus exactly the variables it was configured with (and `TMPDIR` where its
+//! jail gives one), no stdin and no stderr, and reads stdout. The other
+//! implementation, [`crate::tool::ToolExecutor`], makes tool calls over a
+//! transport an edge crate supplies and runs no command.
 //!
 //! # Identity, scheme `om-harness-process-executor-v1`
 //!

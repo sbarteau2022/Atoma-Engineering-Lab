@@ -44,10 +44,16 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
 /// What an export did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExportReport {
+    /// Runs entered in the cursor by this call (a dry run counts too).
     pub runs_sent: usize,
+    /// Spans the endpoint said it rejected. Their runs are still entered in
+    /// the cursor.
     pub spans_rejected: u64,
+    /// Runs the cursor already listed.
     pub already_sent: usize,
+    /// Runs with no close receipt, left for a later export.
     pub not_closed: usize,
+    /// Body bytes handed to the target.
     pub bytes_sent: usize,
 }
 

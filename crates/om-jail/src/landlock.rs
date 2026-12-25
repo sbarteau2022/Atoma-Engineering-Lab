@@ -19,8 +19,9 @@
 //!
 //! Changing directory is not controlled, but a directory the jail does not
 //! allow cannot be listed or read once there. Each right Landlock lacks on
-//! the running kernel (removing a file across directories before version 2,
-//! truncation before version 3) is not handled, so it stays allowed; the
+//! the running kernel is not handled. Truncation before version 3 therefore
+//! stays allowed. Linking or renaming a file into another directory is the
+//! exception: before version 2 the kernel refuses it in any jail. The
 //! identity binds the handled rights, so two runs whose kernels differ there
 //! have two identities.
 //!

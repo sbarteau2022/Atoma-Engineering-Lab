@@ -12,8 +12,10 @@
 //!
 //! What is enforced and what is only reported: `write_file` and `edit_file`
 //! refuse a path outside the packet's own. A command can still write
-//! anywhere, so after a group ends the files that changed are listed from
-//! the container itself, and those nobody owned are named to the lead.
+//! anywhere, so after a group ends the files of the working directory that
+//! changed are listed from the container itself (at most 2000), and those
+//! nobody owned are named to the lead. A change outside the working directory
+//! is not listed.
 //!
 //! A child sees the whole task and its packet, never the lead's history. Its
 //! model calls are reported to the evaluator like the lead's, so a run's cost

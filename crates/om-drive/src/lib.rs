@@ -5,28 +5,31 @@
 //! rebuilt, not carried; it answers the audit findings of
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
-//! One loop runs the planning core ([`om_sched`]) against the CPU reference
-//! engine ([`om_engine_sys`]) with the regulator ([`om_regulator`]) attached
-//! at the scheduler's four decision points, and writes one set of receipts:
-//! the scheduler's input log and decision log, the persistent core's step and
-//! request log ([`om_core`]), and the regulator's log, bound by one
+//! One loop runs the planning core ([`om_sched`]) against an engine of
+//! [`om_engine_sys`] (the CPU reference executor, or MLX) with the regulator
+//! ([`om_regulator`]) attached at the scheduler's four decision points, and
+//! writes one set of receipts in five logs: the scheduler's input log and
+//! decision log, the persistent core's step and request log ([`om_core`]), the
+//! regulator's log and the forward log ([`record`]), bound by one
 //! [`run::RunManifest`] that [`run::verify_run`] checks.
 //!
 //! # What this proves, and what it does not
 //!
-//! The executor behind the engine is the CPU **reference executor**: a
-//! stand-in that proves the machinery (the ABI mapping, the logs, the replay,
-//! the isolation of failures), not a model's numbers. Its tokens are the
-//! reference executor's tokens for a small synthetic model. Nothing here says
-//! how a trained model, a GPU executor or a real workload would behave, how
-//! fast it would run, or what any regulator option would save. The timings
-//! the driver records are of the reference executor on whatever CPU ran the
-//! test.
+//! A run picks its executor ([`config::Executor`]). The CPU **reference
+//! executor** loads no weights: it is a stand-in that proves the machinery
+//! (the ABI mapping, the logs, the replay, the isolation of failures), not a
+//! model's numbers. Nothing run on it says how a trained model, a GPU executor
+//! or a real workload would behave, how fast it would run, or what any
+//! regulator option would save. The MLX executor (cargo feature `mlx`) runs a
+//! checkpoint's own files; this crate states no throughput for it. The timings
+//! the driver records are of the executor on whatever machine ran it.
 //!
-//! The regulator observes nothing about speculation here: the reference
-//! engine plans and reports no drafts, so every observation is a `Skip` with
-//! the typed reason `NoDrafts`, carrying no acceptance rate. Its decisions
-//! are real, over the options the scheduler would accept (see [`policy`]).
+//! The pooled proposer key drafts nothing, so each observation on it is a
+//! `Skip` with a typed reason (`NoDrafts`, or `EngineError` for a failed
+//! sequence), carrying no acceptance rate. Only the draft lane ([`lane`]: off
+//! unless asked, reference executor only) drafts, and its own key observes the
+//! engine's drafted and accepted counts. The regulator's decisions are over the
+//! options the scheduler would accept (see [`policy`]).
 //!
 //! # Map
 //!
@@ -35,12 +38,20 @@
 //! - [`driver`]: [`driver::Driver`], the synchronous loop.
 //! - [`front`]: [`front::Service`], the thread front: std threads and bounded
 //!   std channels, no runtime.
+//! - [`journal`]: the run written as it goes, with checkpoints.
+//! - [`lane`]: the draft lane (session suffix lookup, or recall).
+//! - [`ledger`]: the amplitude ledger and holding governor, read back from a
+//!   run's regulator log.
 //! - [`map`]: the ABI mapping, field by field.
 //! - [`memory`]: the working memory a run has needed, beside its reserve.
 //! - [`policy`]: the regulated policy, and every decision point's options.
 //! - [`record`]: how steps become `om_core` receipts. They are digested and
 //!   appended on a thread of their own (`writer`), off the step's path.
+//! - [`recall_source`]: what each admitted recall draft came from, read back
+//!   from a run's record.
+//! - [`restore`]: restore points on disk for evicted checkpoints and pages.
 //! - [`run`]: the run directory, the manifest, [`run::verify_run`].
+//! - [`width`]: the width controller as a scheduler decision.
 //!
 //! # Stated limits
 //!
@@ -51,12 +62,14 @@
 //!   layers, the typed prefix index or the draft lane, which run at depth 1.
 //!   Ingress, planning, the engine wait and delivery share the one driver
 //!   thread; only the record writer ([`record`]) runs on a thread of its own.
-//! - **No async, no store.** Pages are never restored from a store; a prefix
-//!   hit is read as context. A configuration with `persist` is refused at
-//!   open: the persistence work the scheduler would ask for has nowhere to
-//!   go. A step refused by the engine writes no core step receipt (the core
-//!   log has no shape for it); the engine's text for it is kept in
-//!   [`driver::Driver::failures`], at most [`MAX_FAILURES_KEPT`] of them.
+//! - **No async; no restart persistence.** A configuration with `persist` is
+//!   refused at open: the persistence work the scheduler would ask for has
+//!   nowhere to go. The one store is the restore points ([`restore`],
+//!   [`driver::Driver::attach_restore_points`]), which a scheduler with
+//!   `spill_snapshots` on spills to and restores from. A step refused by the
+//!   engine writes no core step receipt (the core log has no shape for it);
+//!   the engine's text for it is kept in [`driver::Driver::failures`], at most
+//!   [`MAX_FAILURES_KEPT`] of them.
 //! - **Without a journal, logs are kept in memory and written at the end**
 //!   ([`driver::Driver::finish`]); a crash before it loses the run. With one
 //!   ([`driver::Driver::attach_journal`], [`front::SpawnOptions::journal`],

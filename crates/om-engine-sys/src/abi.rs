@@ -12,8 +12,9 @@
 //! (`native/abi_layout.cpp`), and `tests/abi_header.rs` compares constants,
 //! field types and call signatures with the header's text.
 //!
-//! Only `#[repr(C)]` types and constants live here. [`crate::raw`] and
-//! [`crate::weights`] build them from the typed forms.
+//! Beside the `#[repr(C)]` types and constants there is only the layout check
+//! ([`verify_layout`] and what it compares). [`crate::raw`] and
+//! [`crate::weights`] build the types from the typed forms.
 #![allow(non_camel_case_types)]
 
 use om_ir::OmError;

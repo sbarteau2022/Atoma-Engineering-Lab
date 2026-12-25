@@ -66,6 +66,7 @@ impl Named {
 pub struct Ran {
     pub exit: i32,
     /// What it changed or removed of what was in its copy, in scope or not.
+    /// Looked at only when `exit` is 0; empty otherwise.
     pub changed: Vec<Vec<u8>>,
     /// The digest of its output.
     pub output: Digest32,

@@ -1,0 +1,41 @@
+H: the same bytes for every arm, a corpus not looked at before.
+Program: `om-reuse mem4-sched` of commit 8256fa74712c7b402f220ce0896a35442eae1b7e3ad6431f0de08b22ef5d2168, which still holds the rule of few states
+("few"). It was taken out of the code after these runs, so on today's code only the rows "every" can be made again.
+Tokens "resumed" are prompt tokens less prompt tokens computed; below zero means more was computed again after preemptions than was saved.
+Corpus c3 (evidence/mem/corpus-c3) as converted, sha256 96054391216052236a3cfe2d45c5a931bb71114651b352f4d41abcd1ab045efb. Sessions 1 to 24.
+Command: om-reuse mem4-sched --corpus c3-24.txt --budget-gb N --in-turn 12 --from-stride 8 (32 at 2 GB: below it the pool preempts without end).
+
+held: 24 sessions, 12 in turn, 17047614 prompt tokens, context of 656 pages, 4 running
+  2000000000 bytes, every (a slot for 32 pages): pages 1296 slots 48: resumed -190654 preempted 482
+  2000000000 bytes, every (a slot for 64 pages): pages 1668 slots 34: resumed 1009153 preempted 35
+  2000000000 bytes, every (a slot for 128 pages): pages 1946 slots 23: resumed 49075 preempted 7
+  2000000000 bytes, few (a slot for 32 pages): pages 1296 slots 48: resumed 384232 preempted 164
+  2000000000 bytes, few (a slot for 64 pages): pages 1668 slots 34: resumed 1712331 preempted 33
+  2000000000 bytes, few (a slot for 128 pages): pages 1946 slots 23: resumed 1275535 preempted 4
+exit 0
+
+held: 24 sessions, 12 in turn, 17047614 prompt tokens, context of 656 pages, 4 running
+  4000000000 bytes, every (a slot for 8 pages): pages 1159 slots 152: resumed -2633884 preempted 953
+  4000000000 bytes, every (a slot for 16 pages): pages 1873 slots 125: resumed 1411939 preempted 4
+  4000000000 bytes, every (a slot for 32 pages): pages 2707 slots 92: resumed 2242560 preempted 0
+  4000000000 bytes, every (a slot for 64 pages): pages 3482 slots 62: resumed 3739648 preempted 0
+  4000000000 bytes, every (a slot for 128 pages): pages 4064 slots 39: resumed 1916928 preempted 0
+  4000000000 bytes, few (a slot for 8 pages): pages 1159 slots 152: resumed -1542347 preempted 460
+  4000000000 bytes, few (a slot for 16 pages): pages 1873 slots 125: resumed 397781 preempted 9
+  4000000000 bytes, few (a slot for 32 pages): pages 2707 slots 92: resumed 1564992 preempted 0
+  4000000000 bytes, few (a slot for 64 pages): pages 3482 slots 62: resumed 4547648 preempted 0
+  4000000000 bytes, few (a slot for 128 pages): pages 4064 slots 39: resumed 3884672 preempted 0
+exit 0
+
+held: 24 sessions, 12 in turn, 17047614 prompt tokens, context of 656 pages, 4 running
+  8000000000 bytes, every (a slot for 8 pages): pages 2366 slots 303: resumed 1344296 preempted 1
+  8000000000 bytes, every (a slot for 16 pages): pages 3825 slots 247: resumed 5202944 preempted 0
+  8000000000 bytes, every (a slot for 32 pages): pages 5528 slots 180: resumed 4644864 preempted 0
+  8000000000 bytes, every (a slot for 64 pages): pages 7112 slots 119: resumed 6012928 preempted 0
+  8000000000 bytes, every (a slot for 128 pages): pages 8301 slots 72: resumed 2392064 preempted 0
+  8000000000 bytes, few (a slot for 8 pages): pages 2366 slots 303: resumed 5079040 preempted 0
+  8000000000 bytes, few (a slot for 16 pages): pages 3825 slots 247: resumed 4526336 preempted 0
+  8000000000 bytes, few (a slot for 32 pages): pages 5528 slots 180: resumed 5528896 preempted 0
+  8000000000 bytes, few (a slot for 64 pages): pages 7112 slots 119: resumed 7122304 preempted 0
+  8000000000 bytes, few (a slot for 128 pages): pages 8301 slots 72: resumed 8267968 preempted 0
+exit 0

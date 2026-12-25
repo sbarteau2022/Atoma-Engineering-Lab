@@ -13,7 +13,7 @@
 //!
 //! A line never changes; a correction is a new line under a new name. A
 //! computed line is `computed` until a recheck by another formula reaches the
-//! same value (exactly, or within 1e-30 of it when either is not exact, or
+//! same value (exactly, or within a fraction 1e-30 of it when either is not exact, or
 //! within its `within`, a fraction, which needs a `because`); then it is
 //! `recomputed`. The book file holds one entry per line with what it showed
 //! and used; when it is read back every line is worked again, and a line that
@@ -35,11 +35,14 @@ pub struct Entry {
     pub name: String,
     /// The value of a given, as written.
     pub value: Option<String>,
+    /// Unit of a given's value, or the unit asked for the result.
     pub unit: Option<String>,
     pub source: Option<String>,
     pub formula: Option<String>,
     pub why: Option<String>,
+    /// Tolerance of a recheck, as a fraction of the value checked against.
     pub within: Option<String>,
+    /// Why `within` is allowed; required when it is not zero.
     pub because: Option<String>,
 }
 
@@ -80,7 +83,9 @@ impl State {
 /// What adding an entry gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shown {
+    /// The entry's value as printed.
     pub shows: String,
+    /// Names of the entries its formula reads.
     pub uses: Vec<String>,
 }
 

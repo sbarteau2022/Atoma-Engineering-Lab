@@ -13,7 +13,7 @@
 //! - what the operator states ([`Operator`]: purpose, context length, memory
 //!   budget).
 //!
-//! For verifying, one typed [`Activation`] comes out ([`resolve`]): the kernel
+//! For verifying, one typed [`Activation`] comes out ([`resolve()`]): the kernel
 //! set bound to each layer kind, the thread plan, and every engine value (page count, snapshot
 //! count, running sequences, step budget). Each value names the rule that
 //! produced it ([`RuleId`]) and where the rule's inputs came from
@@ -21,7 +21,7 @@
 //!
 //! Three properties are held by construction:
 //!
-//! - **Pure.** [`resolve`] reads its arguments and nothing else: no clock, no
+//! - **Pure.** [`resolve()`] reads its arguments and nothing else: no clock, no
 //!   environment, no file. The same inputs give the same activation.
 //! - **Nothing guessed.** An input nobody has supplied is a hole or a
 //!   refusal that names it; no default is invented to keep going.

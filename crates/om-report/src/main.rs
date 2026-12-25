@@ -13,9 +13,9 @@
 //! RUN is the folder of a finished `om-loop` run or `om-loop dispatch`.
 //! `--record` names the record of one of our own servers that answered it
 //! (the run must have been made with `--seal`); it adds each call's steps
-//! and the digest of the seal's body. Exit 0 and one line on standard output,
-//! the digest of the report's SHA256SUMS; 1 on a refusal, named on standard
-//! error; 2 on usage.
+//! and the digest of the seal's body. `compile` and `check` exit 0 with one
+//! line on standard output, the digest of the report's SHA256SUMS; `index`
+//! prints its table. 1 on a refusal, named on standard error; 2 on usage.
 //!
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 

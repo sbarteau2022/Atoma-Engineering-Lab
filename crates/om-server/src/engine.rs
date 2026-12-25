@@ -140,9 +140,13 @@ pub struct BackendInfo {
     pub activation: String,
     /// Where the run record is written at shutdown.
     pub run_dir: String,
+    /// Pages in the K/V page pool.
     pub pages: u32,
+    /// Tokens one page holds.
     pub page_tokens: u32,
+    /// Sequences the scheduler runs at once, at most.
     pub max_running: u32,
+    /// Requests that may wait for a place to run, at most.
     pub max_waiting: u32,
     /// Query tokens per step plan, prefill chunks and decode rows together.
     pub token_budget: u32,
@@ -163,6 +167,7 @@ pub struct BackendInfo {
     pub no_step_ahead: Option<&'static str>,
     /// The scheduler policy's name (packet SC-7, `--sched-policy`).
     pub sched_policy: &'static str,
+    /// Messages the driver's ingress holds before a submit is refused.
     pub ingress: usize,
     pub faults: Arc<Faults>,
     /// Whether the driver thread still runs, and why it ended if not
@@ -207,7 +212,8 @@ impl std::fmt::Debug for Liveness {
     }
 }
 
-/// One generation request in token space. Text is a separate, unbuilt layer.
+/// One generation request in token space. The text routes turn text into one
+/// ([`crate::text`]); `/v1/generate` takes ids as they are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GenerateRequest {
     pub prompt_tokens: Vec<u32>,
@@ -220,9 +226,10 @@ pub struct GenerateRequest {
     /// spans name nothing in a page index.
     pub spans: Option<Vec<Span>>,
     /// Packet SC-3. The request's class, agent and workflow, from the body's
-    /// `lane` member ([`crate::text::lane_of`]); interactive with no agent
+    /// `lane` member (read by `text::lane_of`); interactive with no agent
     /// and no workflow when the body names none. The driven backend records
-    /// it with the submit; nothing schedules by it yet.
+    /// it with the submit. The `fcfs-lane` policies (`--sched-policy`)
+    /// schedule by the class; nothing schedules by the agent or workflow id.
     pub lane: Lane,
     /// Packet SYS-1 (RELAY-2): a recorded reply to commit token by token
     /// (teacher forcing, [`om_sched::RequestSampling::Forced`]). `None` on
@@ -232,6 +239,7 @@ pub struct GenerateRequest {
     pub forced: Option<Vec<u32>>,
 }
 
+/// Why a reply ended without a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FinishReason {
     /// `max_new_tokens` reached.
@@ -241,6 +249,7 @@ pub enum FinishReason {
 }
 
 impl FinishReason {
+    /// The word on the wire: `length` or `stop`.
     pub const fn as_str(self) -> &'static str {
         match self {
             FinishReason::Length => "length",

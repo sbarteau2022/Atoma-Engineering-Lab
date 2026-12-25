@@ -8,9 +8,14 @@
 //! What is bound: create and destroy an engine, describe it, allocate and
 //! free pages and recurrent-state snapshots, copy a page or a snapshot out
 //! (and in), submit a step plan and collect its result with the step
-//! timeline. What is not: host spill and restore, the completion modes and the engine timing and fault calls. A plan with embeds
+//! timeline; the step settings (content check, overlapped step, state
+//! residency and leases, step program, math, gated-delta verify, step
+//! capture, MLX cache limit, completion relay) and the counters and answers
+//! read back from them. What is not: host spill and restore
+//! (`rt_page_copy`), the float page and snapshot reads, the engine timing
+//! statistics, the K/V slot reads and the fault calls. A plan with embeds
 //! cannot be built from the types here. Drafts go in beside a plan of one
-//! sequence, by [`Engine::run_drafted`] alone (packet U-1).
+//! sequence, by [`Engine::run_drafted`] or [`Engine::submit`] (packet U-1).
 //!
 //! The C++ is compiled by `build.rs` from `native/rt` unchanged, without
 //! `RT_TESTING`. The engine runs its own worker
@@ -34,10 +39,10 @@
 //! - The reference executor is a hash-based toy (see its header in
 //!   `native/rt/rt_reference_executor.cpp`): its pages, states and tokens
 //!   are deterministic functions of the plan and not of any weight bytes.
-//! - The engine's receipt, the step timeline and the page and snapshot bytes
-//!   are all this binding reads. The engine reports no kernel, variant,
-//!   per-kernel byte, compile, graph-build or store counter; nothing here
-//!   invents one.
+//! - The engine reports no kernel, variant, per-kernel byte or store counter,
+//!   and nothing here invents one. The counts read here are the engine's own
+//!   (overlap, state residency, step program, math, verify and memory
+//!   statistics).
 
 use crate::abi;
 use crate::ffi::{blank, text};
@@ -68,10 +73,11 @@ pub const COLLECT_DEADLINE: Duration = Duration::from_secs(60);
 #[cfg(any(om_mlx_cpu, om_mlx_cuda))]
 pub const COLLECT_DEADLINE: Duration = Duration::from_secs(1800);
 
-/// Whether this build holds the paged decode kernel (`AttnRead::PagedDecode`).
-/// It is Metal only: on MLX's CPU or CUDA backend (packets PORT-0, PORT-2) the
-/// executor refuses that read by name at construction, and
-/// `AttnRead::GatherSdpa` is the read.
+/// False when this build is for MLX's CPU or CUDA backend (packets PORT-0,
+/// PORT-2), where the executor refuses the paged decode kernel
+/// (`AttnRead::PagedDecode`) by name at construction and
+/// `AttnRead::GatherSdpa` is the read. The kernel is Metal only. True in
+/// every other build, also one without the `mlx` feature.
 pub const PAGED_DECODE_BUILT: bool = cfg!(not(any(om_mlx_cpu, om_mlx_cuda)));
 
 const LATE: &str = "a step was not done in time";
@@ -509,8 +515,8 @@ pub struct SeqReport {
     /// draft, then the token after the last); empty when `status` is not
     /// `RT_OK`.
     pub tokens: Vec<u32>,
-    /// `rt_seq_result::accepted_drafts`. 0 unless the step came from
-    /// [`Engine::run_drafted`].
+    /// `rt_seq_result::accepted_drafts`. 0 unless drafts went in with the
+    /// plan ([`Engine::run_drafted`], or [`Engine::submit`] with drafts).
     pub accepted_drafts: u32,
     pub snapshot_out: Option<SnapshotId>,
 }
@@ -1643,7 +1649,7 @@ impl Engine {
     /// `checkpoint` is the directory the shards of `weights` were found in;
     /// `fingerprint` goes into `rt_model_desc.weights_sha256` and so into
     /// every engine receipt. This call does not prove the fingerprint is that
-    /// of the files: `om_core::mlx_engine` is the entry that checks an
+    /// of the files: `om_core::mlx::mlx_engine` is the entry that checks an
     /// attached identity against them first.
     ///
     /// Refuses, naming the cause: a weights descriptor that breaks the
@@ -1787,7 +1793,8 @@ impl Engine {
 
     /// Turns the content check of pages and recurrent snapshots on or off
     /// (`rt_engine_set_content_check`, packet SV-7b). The engine refuses with
-    /// `BUSY` once a step has been submitted.
+    /// `BUSY` once a step has been submitted, and refuses to turn it on while
+    /// the overlapped step is on.
     pub fn set_content_check(&mut self, on: bool) -> Result<(), OmError> {
         self.call("set_content_check", |h, err| {
             sys::set_content_check(h, on, err)
@@ -1795,9 +1802,9 @@ impl Engine {
     }
 
     /// Turns the overlapped step on or off (`rt_engine_set_overlap`, packet
-    /// S-7b). The engine refuses with `BUSY` once a step has been submitted or
-    /// with the content check on, and with `UNSUPPORTED` on an executor that
-    /// has no such step.
+    /// S-7b). The engine refuses with `BUSY` once a step has been submitted,
+    /// and with the content check or the step program on, and with
+    /// `UNSUPPORTED` on an executor that has no such step.
     pub fn set_overlap(&mut self, on: bool) -> Result<(), OmError> {
         self.call("set_overlap", |h, err| sys::set_overlap(h, on, err))
     }
@@ -1812,6 +1819,7 @@ impl Engine {
         })
     }
 
+    /// The state residency counters (`rt_engine_state_get`, packet RES).
     pub fn state_counts(&self) -> Result<StateCounts, OmError> {
         let mut out = StateCounts::default();
         self.call("state_counts", |h, err| sys::state_get(h, &mut out, err))?;
@@ -1819,12 +1827,15 @@ impl Engine {
     }
 
     /// Says that a sequence takes no more steps (`rt_engine_end_sequence`). A
-    /// pass enqueued ahead with it is discarded and no longer reads its pages,
-    /// so this comes before the pages are used for anything else.
+    /// pass enqueued ahead with it is discarded whole. The device may still be
+    /// reading its pages on return; what it reads goes nowhere, so the pages
+    /// may be reused at once. The engine refuses with `BUSY` while a step that
+    /// names the sequence is queued or running.
     pub fn end_sequence(&mut self, seq_id: u64) -> Result<(), OmError> {
         self.call("end_sequence", |h, err| sys::end_sequence(h, seq_id, err))
     }
 
+    /// The counts of the overlapped step so far; see [`OverlapStats`].
     pub fn overlap_stats(&self) -> Result<OverlapStats, OmError> {
         let mut raw: abi::rt_overlap_stats = blank();
         self.call("overlap_stats", |h, err| sys::overlap_get(h, &mut raw, err))?;
@@ -1869,7 +1880,8 @@ impl Engine {
     }
 
     /// Bounds the freed buffers MLX keeps for reuse on this engine's behalf
-    /// (`rt_engine_set_cache_limit`, packet MEM-1). Before the first step.
+    /// (`rt_engine_set_cache_limit`, packet MEM-1). Before the first step; 0
+    /// bytes is refused.
     pub fn set_cache_limit(&mut self, bytes: u64) -> Result<(), OmError> {
         self.call("set_cache_limit", |h, err| {
             sys::set_cache_limit(h, bytes, err)
@@ -1904,7 +1916,10 @@ impl Engine {
     /// Sets the math of the executor's transcendental ops
     /// (`rt_engine_set_math`, packet T-S1c). The engine refuses with `BUSY`
     /// once a step has been submitted, and with `UNSUPPORTED` on an executor
-    /// that has no pinned math.
+    /// that has no pinned math. [`Math::Fixed`] is chosen at creation
+    /// ([`MlxSettings::math`]): asking for it on another engine is refused as
+    /// an invalid argument, and an engine created with it refuses every other
+    /// mode as `UNSUPPORTED`.
     pub fn set_math(&mut self, mode: Math) -> Result<(), OmError> {
         self.call("set_math", |h, err| sys::set_math(h, mode as u32, err))
     }
@@ -1986,6 +2001,7 @@ impl Engine {
         Ok(out)
     }
 
+    /// What the engine reported about itself when it was created.
     pub fn caps(&self) -> Caps {
         self.caps
     }

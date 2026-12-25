@@ -4,10 +4,10 @@
 //! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
 //! source file is carried. The loop is `om_harness::run_loop`, unchanged.
 //!
-//! The run stops [`margin`] before the evaluator would stop it: the loop
-//! then asks for a summary, which has until [`CLOSING`] before the end. What
-//! the task leaves in its container counts whatever `done` says; `done`
-//! always says something.
+//! The run stops `margin` before the evaluator would stop it: the loop
+//! then asks for a summary, which has until `CLOSING` before the end (a
+//! twentieth of the limit, where that is less). What the task leaves in its
+//! container counts whatever `done` says.
 
 use crate::delegate::Packet;
 use crate::deliverables::{self, Watch};

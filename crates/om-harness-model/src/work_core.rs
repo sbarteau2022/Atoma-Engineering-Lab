@@ -1,8 +1,9 @@
 //! The scheduler of a work plan (packet KIT-3, ONE_MIND.md §8.4.43): which
 //! steps may run now, and what came of the plan.
 //!
-//! [`WorkCore`] has two calls. [`WorkCore::start`] gives the steps that may
-//! start now; [`WorkCore::done`] takes how one of them ended. It runs
+//! [`WorkCore::start`] gives the steps that may start now;
+//! [`WorkCore::done`] takes how one of them ended; [`WorkCore::outcome`]
+//! reads what came of the plan once nothing runs. [`WorkCore`] runs
 //! nothing, reads no clock and holds no thread: a step that ran out of time
 //! reaches it as [`End::TimedOut`]. So the same ends give the same outcome in
 //! whatever order they arrive, which the test below shows for every order of
@@ -15,12 +16,13 @@
 //! - Before a solution of a change plan starts, its last checks have run on
 //!   the untouched workspace, once for all the solutions that share them. If
 //!   they all pass there, they prove nothing and the solution does not run.
-//!   If one runs out of time there, nothing says how it ends on that
-//!   workspace, and the solution does not run either.
+//!   If one runs out of time or over its output limit there, nothing says
+//!   how it ends on that workspace, and the solution does not run either.
 //! - One at a time, a solution starts when the one before it has ended, and
 //!   none starts after one that passed. In parallel all start; when all have
-//!   ended, the last checks of the first that passed run again, alone, and it
-//!   is kept if they pass. If not, the next that passed is tried.
+//!   ended, the first that passed is kept. If more than one ran side by
+//!   side, its last checks first run again, alone, and it is kept if they
+//!   pass. If not, the next that passed is tried.
 //! - In a plan that only looks every solution runs and none is kept.
 //! - Every step started ends exactly once, and there is no outcome while one
 //!   is running.
@@ -61,7 +63,7 @@ pub enum Fate {
     /// Every step passed, and this is the one to put in place.
     Kept,
     /// The step it stopped at. For one of its last checks on the untouched
-    /// workspace that ran out of time, none of its own steps ran.
+    /// workspace that ran out of time or was cut, none of its own steps ran.
     Stopped(StepId, End),
     /// Its last checks pass on the untouched workspace.
     ProvesNothing,
@@ -103,6 +105,8 @@ struct Solution {
     again: Seq,
 }
 
+/// The state of one plan's run: what has ended and what is running. It runs
+/// nothing itself.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct WorkCore {
     /// Whether its solutions run side by side.

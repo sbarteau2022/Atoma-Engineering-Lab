@@ -7,8 +7,8 @@
 //! its plan with ports that answer from the record up to the start of the
 //! turn asked for and are the live ones from there on. The new run mints its
 //! own chain, whose entries before that turn are the finished run's, digest
-//! for digest; that is checked again at its end. Nothing before the turn is
-//! asked or done a second time.
+//! for digest; that is checked again when the new run closes. Nothing before
+//! the turn is asked or done a second time.
 //!
 //! What a port holds outside the chain (files, for one) is for the caller to
 //! put back first. A plan that names a memory, a turn port or a regulator is
@@ -120,7 +120,9 @@ pub fn run_facts(dir: &Path) -> Result<Vec<String>, OmError> {
 pub struct Origin {
     /// The head of that run's chain.
     pub run: Digest32,
+    /// The turn of that run the new one started at, from 1.
     pub turn: u32,
+    /// Where that turn begins in that run's chain, and so in the new one.
     pub start: TurnStart,
 }
 
@@ -465,8 +467,10 @@ pub fn may_start_from(plan: &LoopPlan) -> Result<(), OmError> {
 
 /// Runs `plan` from the start of `turn` of the finished run `log`, whose
 /// bytes are in `kept`; nothing is written there. The ports are as for
-/// [`run_loop_ports`]; `control`'s time goes on from the last reading before
-/// the turn. The model must be the one the run asked.
+/// [`run_loop_ports`], except that only the verifier, the workspace, the
+/// library and the code graph are taken from `ports`: a plan that names
+/// another of them is refused. `control`'s time goes on from the last reading
+/// before the turn. The model must be the one the run asked.
 #[allow(clippy::too_many_arguments)] // Those of a run, and the run it is from.
 pub fn run_loop_from<K, S>(
     log: &LoopLog,

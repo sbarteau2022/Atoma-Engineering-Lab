@@ -10,7 +10,8 @@
 //! three typed values: the [`Policy`], the class of the route ([`Route`],
 //! which each edge names for itself) and what the request [`Presented`]. The
 //! verdict is appended to a chained log before anything acts on it: always for
-//! a principal, and for anyone else up to the rate below. Only an admission, or
+//! a principal and under an open policy, and for anyone else up to the rate
+//! below. Only an admission, or
 //! an edge that says it has no gate, yields an [`Admitted`] request. An edge
 //! whose handlers take `Admitted<C, Request>` and nothing else has no handler
 //! that reads a body before the gate was asked: it would not compile.

@@ -22,9 +22,11 @@
 //!   `om_harness::ir::harness_loop::bus::CoordEntryBody` entries, and its journal:
 //!   the same file appended and synced entry by entry (findings H-01, H-03).
 //! - [`answer`]: the rule answerer (default) and the model answerer (opt-in).
+//!   Under the third answerer, the seat (packet EDGE-4), a person answers.
 //! - [`coordinator`]: [`Coordinator`] (open, step, take, pump, close; and
-//!   open journaled, recover, reconcile, delivery), the [`CoordinatorBus`]
-//!   it talks through (delivery by place), and [`replay_coordinator`].
+//!   open journaled, recover, reconcile, delivery, the seat's acts and the
+//!   regulator of [`Coordinator::govern`]), the [`CoordinatorBus`] it talks
+//!   through (delivery by place), and [`replay_coordinator`].
 //! - [`line`](mod@line): where a finished team stands when one agent is put
 //!   back to a turn.
 //! - [`membus`]: [`MemBus`], the in-process bus: a [`MemEndpoint`] per
@@ -35,6 +37,9 @@
 //!   [`SpoolEndpoint`] per agent (the loop's `BusPort`, which also writes
 //!   each sealed chain entry to the tap) and [`SpoolCoordinator`] (the
 //!   coordinator's side).
+//! - [`seat`]: a person's act on a run ([`SeatAct`], packet EDGE-4), its
+//!   encoding and the bus message it causes. On a spool the edge writes it
+//!   through a [`SeatWriter`].
 //!
 //! The policy and the messages are `om_harness::ir::harness_loop::bus`
 //! (`CoordinatorPolicy`, `BusMessage`).

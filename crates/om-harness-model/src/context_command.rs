@@ -12,8 +12,9 @@
 //! its chain against its head, builds the graph, walks it from the goal and
 //! from what the run left open (the seeds of a reset) to depth N (default 4),
 //! and prints one `context` line for each node reached: the lines
-//! `om-code contract issue --context` takes, `RUN:` in front of the node's own
-//! reference so that two runs do not share a name. What the record proves is
+//! `om-code contract issue --context` takes, the run's chain head (written
+//! `RUN:` here) in front of the node's own reference so that two runs do not
+//! share a name. What the record proves is
 //! unfinished and has no node of its own (the run was cut short, a finish was
 //! not accepted, a call has no result) gets a `context` line too, `RUN:open:`
 //! and what it is. Calls and file versions are counted and not listed: a call

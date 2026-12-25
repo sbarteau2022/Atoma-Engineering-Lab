@@ -19,7 +19,8 @@
 //! ([`PastRuns::prices`]).
 //!
 //! `--check` of a paper file says what the governor would have done over the
-//! file itself: run by run in the file's order, the trigger is chosen from the
+//! file itself: run by run in the file's order from the fifth on
+//! ([`MIN_RUNS`]), the trigger is chosen from the
 //! runs before it and its cost there is set against the plan's own trigger's.
 //! Of a measured file it says what was measured, each trigger's price and the
 //! choice.
@@ -37,8 +38,10 @@
 //! Of each turn the file keeps three numbers: the prompt and completion
 //! tokens the endpoint reported, and how much of what the run had already
 //! read it used again from that turn on. That last one is an estimate: a
-//! tool result counts when a later call names a file the result's call named,
-//! at the harness's bytes per token and at most the plan's clip.
+//! tool result of an earlier turn counts while this turn or a later one has a
+//! call naming a file the result's call named, at the harness's bytes per
+//! token and at most the plan's clip. A result under 100 tokens never counts,
+//! and of those about one file only the latest does.
 //!
 //! [`PastRuns::price`] is the paper rule. For one trigger it runs every
 //! past run again on paper, with its own turns and its own growth, resetting
@@ -76,9 +79,10 @@ const MEASURED: &str = "om-past-runs 2";
 /// take 36 KiB.
 pub const MAX_PAST_RUNS_BYTES: u64 = 16 << 20;
 
-/// Fewest past runs a governor may act on: of the measured rule, at the plan's
-/// trigger or above it, and as many below it. On the 69 accepted sessions of
-/// corpus c3 a trigger learned from 4 runs cost held-out runs at most 1.7
+/// Fewest past runs a governor may act on: of the measured rule, this many at
+/// the plan's trigger or above it (or with no reset policy) and as many below
+/// it, with one accepted on each side. On the 69 accepted sessions of
+/// corpus c3 a trigger learned from 4 runs cost held-out runs at most 1.5
 /// points more than one learned from 34 (evidence/harness/governor-acting,
 /// rules.txt).
 pub const MIN_RUNS: usize = 4;
@@ -90,6 +94,7 @@ pub const DEFAULT_CACHED_PRICE_PERMILLE: u16 = 100;
 /// One turn of a past run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PastTurn {
+    /// Prompt and completion tokens as the endpoint reported them.
     pub prompt: u32,
     pub completion: u32,
     /// Tokens read before this turn that the run used at it or later.
@@ -119,7 +124,11 @@ pub enum Rule {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastRuns {
     pub rule: Rule,
+    /// A cached prompt token's price in thousandths of one read anew,
+    /// 0 ..= 1000.
     pub cached_price_permille: u16,
+    /// In the order the caller gave them; `--check` of a paper file learns
+    /// from each run's predecessors in this order.
     pub runs: Vec<PastRun>,
 }
 
@@ -219,14 +228,16 @@ impl PastRun {
 
 /// What the runs of a measured file say against a plan's own trigger.
 struct Measured<'a> {
-    /// Runs at the plan's trigger or above it: their turns are what the task
-    /// takes without an early reset. The paper replays them.
+    /// Runs at the plan's trigger or above it, or with no reset policy: their
+    /// turns are what the task takes without an early reset. The paper replays
+    /// them.
     kept: Vec<&'a PastRun>,
     /// Runs under a lower trigger, whether or not one reached it.
     early: Vec<&'a PastRun>,
-    /// Of `early`: what an accepted run cost, in thousandths of a token, what
-    /// the paper says it should have, and the paper's resets of a run, each
-    /// as a mean over the runs' own triggers.
+    /// Of `early`: what an accepted run cost, in thousandths of a token (all
+    /// their spending over the accepted ones); what the paper says it should
+    /// have, and the paper's resets of a run, both as means over the runs' own
+    /// triggers.
     cost: u128,
     paper: u128,
     resets: u128,
@@ -258,7 +269,8 @@ impl PastRuns {
     /// prediction-powered inference as in arXiv:2510.04354; ours is the
     /// unpaired form without its interval.) A difference in favour of resetting
     /// is not extended past the resets it was measured at. Refuses fewer than
-    /// [`MIN_RUNS`] runs on either side, and a side with none accepted.
+    /// [`MIN_RUNS`] runs on either side, a side with none accepted, and lower
+    /// triggers at which the paper counts no more resets than at the plan's.
     pub fn prices(&self, options: &[LoopOption], reset: ResetCost) -> Result<Vec<u64>, String> {
         if self.rule == Rule::Paper {
             return options
@@ -472,6 +484,7 @@ impl PastRuns {
         Ok(me)
     }
 
+    /// [`PastRuns::decode`] of a file, refused past [`MAX_PAST_RUNS_BYTES`].
     pub fn read(path: &Path) -> Result<PastRuns, String> {
         let bad = |e: std::io::Error| format!("past runs: {e} (file={})", path.display());
         let mut text = String::new();
@@ -501,8 +514,9 @@ impl PastRuns {
     }
 }
 
-/// The file names in a call's text: runs of name characters that end in a
-/// source or text extension, from the workspace root when the text says so.
+/// The file names in a call's text: runs of name characters that end in one
+/// of a fixed list of source and text extensions. A name holding `/repo/` is
+/// cut to what follows it, and a leading `./` is dropped.
 fn files(text: &str, into: &mut BTreeSet<String>) {
     const ENDS: [&str; 10] = [
         "rs", "toml", "md", "py", "sh", "txt", "json", "metal", "cpp", "h",
@@ -622,7 +636,8 @@ fn trigger_of(plan: &LoopPlan, log: &LoopLog) -> Result<Option<u64>, String> {
 }
 
 /// Reads one run folder for a file of `rule`. `Ok(None)` for a run the rule
-/// leaves out: one nobody judged, and by the paper rule one that failed.
+/// leaves out: one nobody judged, by the paper rule one that failed, and a
+/// failed one the model never answered.
 /// The measured rule refuses a run that reset in the way of before plan
 /// version 24: what that cost says nothing of a lean reset.
 pub fn past_run(

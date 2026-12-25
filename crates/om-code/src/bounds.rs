@@ -44,15 +44,15 @@
 //! `tree-sitter` does not parse by recursive descent, and every walk of
 //! its tree in [`crate::c_family`] is a loop, so no stack depth depends on
 //! the input there. The bounds below keep the work bounded instead, and
-//! give hostile nesting a typed outcome: a file past one of them is kept
-//! at the file floor with the reason `nesting_bound`.
+//! give hostile nesting a typed outcome: a file past one of the nesting
+//! bounds is kept at the file floor with the reason `nesting_bound`.
 //!
 //! - [`MAX_C_UNIT_BYTES`]: a file the parser is handed is at most this
 //!   long (a longer one is refused). This is the work bound: the parser's
 //!   time was measured linear in the length on every shape tried, with a
 //!   constant about ten times that of plain declarations on text that
 //!   keeps two readings alive (the evidence file of H-PARSE-7 has the
-//!   table). The longest C-family file tracked here is about a ninth of
+//!   table). The longest C-family file tracked here is about a fifth of
 //!   the bound.
 //! - [`MAX_C_BRACKET_DEPTH`], checked on the raw bytes before the parser
 //!   runs ([`bracket_depth`]): `(`, `[` and `{` open, `)`, `]` and `}`
@@ -157,8 +157,10 @@ pub const MAX_CHAIN: usize = 4096;
 /// (1-based) of the first token that reached it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Reach {
+    /// Deepest delimiter nesting.
     pub depth: usize,
     pub depth_line: usize,
+    /// Longest chain (the module documentation).
     pub chain: usize,
     pub chain_line: usize,
 }

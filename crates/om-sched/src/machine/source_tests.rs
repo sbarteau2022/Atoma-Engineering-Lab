@@ -13,6 +13,10 @@
 //! equivalent. The scripted engine is input data for a pure state machine,
 //! not evidence about any engine.
 //!
+//! Two tests here are not the source's (packet SV-2, the checkpoint stride):
+//! `a_recurrent_plan_without_a_checkpoint_stride_is_refused` and
+//! `a_model_without_recurrent_layers_does_not_need_a_stride`.
+//!
 //! # Disposition of the 47 source tests
 //!
 //! Ported, 28, here: `b4_srpt_off_and_ties_keep_admission_order` (the

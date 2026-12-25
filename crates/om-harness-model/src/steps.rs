@@ -471,6 +471,7 @@ pub struct Steps {
     readings: BTreeMap<u32, Result<Step, String>>,
     /// The last link.
     pub head: Digest32,
+    /// Whether the log has its `end` line.
     pub ended: bool,
 }
 

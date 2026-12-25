@@ -4,9 +4,9 @@
 //! A coordinated run's coordinator writes its chain entry by entry, and what
 //! stands of it fixes the first events of the run's whole list
 //! ([`crate::record::so_far`]). The run's own thread reads it again when it
-//! has grown ([`Follower`]), holds the events already given against it, and
+//! has grown (`Follower`), holds the events already given against it, and
 //! appends the new ones to the run's `edge/events.log`; only what stands
-//! there, synced, is given to whoever follows ([`Feed`]). So the events of a
+//! there, synced, is given to whoever follows (`Feed`). So the events of a
 //! run that was followed are the ones its closed record fixes, with the same
 //! numbers, and a client that lost its stream asks again from the last it
 //! read.
@@ -30,8 +30,9 @@ use crate::record::{so_far, stands, EVENTS_LOG};
 use crate::view::RunEvent;
 
 /// A reading takes the whole of the chains, so the next one waits this many
-/// times as long as the last one took: following a run takes at most one
-/// part in eleven of its thread's time, however long its chains are.
+/// times as long as the last one took, and at most 60 s: while that cap is not
+/// reached, following a run takes at most one part in eleven of its thread's
+/// time.
 const REST: u32 = 10;
 
 #[derive(Debug, Default)]
@@ -96,7 +97,7 @@ impl Feed {
     }
 }
 
-/// One stream of a [`Feed`].
+/// One stream of a run's `Feed`.
 pub struct Following {
     feed: Arc<Feed>,
     next: usize,

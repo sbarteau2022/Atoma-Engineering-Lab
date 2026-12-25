@@ -10,10 +10,13 @@
 //!
 //! [`Ledger::step`] takes the gain the check script supplies. A regulator
 //! receipt's gain is `p' / p` (postulate P-S). [`LedgerQ::from_regulator`]
-//! is that step, and it is the only production caller of the receipt field.
+//! is that step for one receipt. Outside tests the receipts arrive through
+//! [`crate::feed::step`] (from `om_drive::ledger`), which shares
+//! [`crate::feed::apply`] with it.
 //!
-//! The balance is f64, so checks F3, P3, L3, L6 and X4 can match the
-//! script's tolerance. There is one account: the balance that leaks.
+//! [`Ledger`] keeps the balance in f64, so checks F3, P3, L3, L6 and X4 can
+//! match the script's tolerance. [`LedgerQ`] keeps it in Q32.31. There is one
+//! account: the balance that leaks.
 //! After a step, `u + shifts · U` is the log of that balance before the
 //! shifts. This module trains nothing and measures no quality.
 
@@ -31,7 +34,9 @@ pub enum Refuse {
     Drive,
     /// The amplitude threshold was not finite and strictly positive.
     Threshold,
-    /// `U` was not finite and strictly positive, or subtracting it did not move `u`.
+    /// `U` was not finite and strictly positive, or subtracting it did not
+    /// move `u`; in [`LedgerQ`], `e^{−U}` was not inside `(0, 1)` in Q32.31,
+    /// or one step needed more than [`MAX_SHIFTS`] shifts.
     Octave,
     /// An amplitude was not finite and strictly positive.
     Amplitude,
@@ -39,7 +44,8 @@ pub enum Refuse {
     Gain,
     /// `ρ = 0`, so `c / ρ` is not defined.
     Undefined,
-    /// A Q32.31 sum overflowed. The crossing identity would not be exact.
+    /// A value or sum left the Q32.31 range, or a count of shifts or
+    /// crossings did not fit.
     Overflow,
 }
 
