@@ -70,9 +70,9 @@
 //!   is measured by this crate's journal test, not assumed.
 
 use om_harness::agent::header_bytes;
-use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody};
 use om_harness::agent::MAX_ENTRY_BYTES;
 use om_harness::ir::harness::Digest32;
+use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody};
 use om_harness::{JournalPort, LoopLog, LoopReceipt};
 use om_ir::OmError;
 use std::fs::File;
@@ -136,9 +136,11 @@ impl FileJournal {
     }
 
     /// Checks that the journal holds exactly `log` (the same entries, the
-    /// same bytes) and syncs it once more. Returns the head. The caller
-    /// then renames the file; it is never rewritten.
-    pub fn finish(self, log: &LoopLog) -> Result<Digest32, OmError> {
+    /// same bytes) and syncs it once more. Returns the head. `at` is where
+    /// the file is now: the run's folder may have been moved during the run
+    /// (the recorder then reaches it by the way it holds, not by its name).
+    /// The caller then renames the file; it is never rewritten.
+    pub fn finish(self, log: &LoopLog, at: &Path) -> Result<Digest32, OmError> {
         if self.written != log.len() as u64 || self.head != log.head() {
             return Err(refuse(
                 "the journal does not hold the run's log",
@@ -158,12 +160,12 @@ impl FileJournal {
                 format!("path={}, error=\"{e}\"", self.path.display()),
             )
         })?;
-        let bytes = om_private::read_own(&self.path, MAX_JOURNAL_BYTES)
+        let bytes = om_private::read_own(at, MAX_JOURNAL_BYTES)
             .map_err(|e| refuse("cannot read the journal back", e))?;
         if bytes != log.encode() {
             return Err(refuse(
                 "the journal's bytes are not the log's bytes",
-                format!("path={}, head={}", self.path.display(), log.head()),
+                format!("path={}, head={}", at.display(), log.head()),
             ));
         }
         Ok(self.head)
@@ -325,8 +327,13 @@ pub fn stopped(log: &LoopLog) -> Stopped {
 /// The lines `run.txt` and the command print for a recovered run.
 pub fn recovered_lines(r: &Recovered, s: &Stopped) -> String {
     let mut t = String::new();
-    t.push_str("outcome: none (the process died before the run ended; recovered from loop.journal)\n");
-    t.push_str(&format!("turns_with_a_receipt: {}\n", s.turns_with_a_receipt));
+    t.push_str(
+        "outcome: none (the process died before the run ended; recovered from loop.journal)\n",
+    );
+    t.push_str(&format!(
+        "turns_with_a_receipt: {}\n",
+        s.turns_with_a_receipt
+    ));
     t.push_str(&format!("entries_minted: {}\n", r.log.len()));
     t.push_str(&format!("journal_whole_bytes: {}\n", r.whole_len));
     t.push_str(&format!(
@@ -386,7 +393,10 @@ pub fn recover(dir: &Path) -> Result<String, String> {
             .map_err(|e| format!("cannot write {}: {e}", path.display()))
     };
     put("loop.partial.log", &bytes[..r.whole_len])?;
-    put("loop.partial.head", format!("{}\n", r.log.head()).as_bytes())?;
+    put(
+        "loop.partial.head",
+        format!("{}\n", r.log.head()).as_bytes(),
+    )?;
     put("run.txt", text.as_bytes())?;
     File::open(dir)
         .and_then(|d| d.sync_all())

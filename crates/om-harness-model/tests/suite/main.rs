@@ -37,6 +37,7 @@ mod har_live;
 mod http_client;
 mod hw1_options;
 mod index_command;
+mod journal_crash;
 mod kit;
 mod later_tools;
 mod library_tool;
