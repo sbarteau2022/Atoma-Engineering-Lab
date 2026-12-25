@@ -30,7 +30,9 @@
 //! Packet MEM-2: a file goes when the scheduler drops its block from the disk
 //! ([`RestoreStore::remove`]), which it does to stay within the budget the
 //! driver measures ([`half_of_the_room`]). The index is of use to this run
-//! only, so SQLite does not wait for the disk when it writes it.
+//! only: a start makes it anew, SQLite does not wait for the disk when it
+//! writes it, and its own size counts against the budget. It holds one row
+//! for each file, so it is bounded as the files are.
 //!
 //! Provenance: written in this repository for stage OFF, 2026-12-21. The
 //! SQLite crate is the one `om-telemetry` pins (`rusqlite` =0.44.0,
@@ -42,7 +44,7 @@ use om_ir::OmError;
 use om_sched::types::DiskFile;
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::TryLockError;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -71,13 +73,6 @@ impl Kind {
         match self {
             Kind::Snapshot => "restore_points",
             Kind::Page => "restore_pages",
-        }
-    }
-
-    fn code(self) -> i64 {
-        match self {
-            Kind::Snapshot => 0,
-            Kind::Page => 1,
         }
     }
 
@@ -113,11 +108,13 @@ pub fn free_bytes(dir: &Path) -> Result<u64, OmError> {
     Ok(s.f_bavail.saturating_mul(s.f_frsize))
 }
 
-/// What a folder that holds `held` bytes on a disk with `free` bytes left may
-/// hold: never more than it leaves free. In whole multiples of `unit`, so
-/// that a few blocks written elsewhere on the disk are not a new budget.
-pub fn half_of_the_room(held: u64, free: u64, unit: u64) -> u64 {
-    let half = held.saturating_add(free) / 2;
+/// What the files of a folder may take that hold `held` bytes, beside an index
+/// of `index` bytes, on a disk with `free` bytes left: with the index never
+/// more than they leave free. In whole multiples of `unit`, so that a few
+/// blocks written elsewhere on the disk are not a new budget.
+pub fn half_of_the_room(held: u64, index: u64, free: u64, unit: u64) -> u64 {
+    let half = held.saturating_add(index).saturating_add(free) / 2;
+    let half = half.saturating_sub(index);
     half - half % unit.max(1)
 }
 
@@ -133,9 +130,17 @@ pub struct RestoreStore {
     files: BTreeMap<(Kind, [u8; 32]), ([u8; 32], u64)>,
     /// The bytes of those files.
     held: u64,
+    /// The wall times of the last spills and restores ([`TIMES_KEPT`]).
+    times: VecDeque<IoTime>,
     /// Files written and read, and bytes moved, since open.
     pub stats: RestoreStats,
 }
+
+/// How many wall times a store keeps: the last ones. They are a readout for a
+/// measuring run, whose log has all of them when it did no more than these; a
+/// server that runs for months keeps no more (the counts are in
+/// [`RestoreStats`]). About 100 KB.
+pub const TIMES_KEPT: usize = 4096;
 
 /// One spill or restore as the driver timed it: for a spill, the read of the
 /// slot from the engine and the file's write, sync and rename; for a restore,
@@ -258,6 +263,14 @@ fn clear(dir: &Path) -> Result<(u64, u64), OmError> {
     Ok((files, bytes))
 }
 
+/// A removal, done also when there is nothing left to remove.
+fn gone(removed: std::io::Result<()>) -> std::io::Result<()> {
+    match removed {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
 impl RestoreStore {
     /// Opens (creating it) the store in `dir`, empty: files an earlier run's
     /// store left are removed and counted, every other file stays. Refused by
@@ -272,13 +285,27 @@ impl RestoreStore {
         })?;
         let lock = Locked::take(dir)?;
         let (cleared, cleared_bytes) = clear(dir)?;
+        // The earlier run's index says nothing this run may use, and one that
+        // a crash or a full disk damaged must not stop this start.
+        for name in ["index.sqlite", "index.sqlite-journal"] {
+            let path = dir.join(name);
+            gone(std::fs::remove_file(&path)).map_err(|e| {
+                refuse(
+                    SITE,
+                    "cannot remove an earlier run's restore index",
+                    format!("{}: {e}", path.display()),
+                )
+            })?;
+        }
         let db = Connection::open(dir.join("index.sqlite"))
             .map_err(|e| sql(e, "cannot open the restore index"))?;
-        db.pragma_update(None, "synchronous", "OFF")
-            .map_err(|e| sql(e, "cannot open the restore index"))?;
+        for (name, value) in [("synchronous", "OFF"), ("journal_mode", "MEMORY")] {
+            db.pragma_update(None, name, value)
+                .map_err(|e| sql(e, "cannot open the restore index"))?;
+        }
         for kind in Kind::ALL {
             db.execute_batch(&format!(
-                "CREATE TABLE IF NOT EXISTS {0} (
+                "CREATE TABLE {} (
                      block_hash TEXT PRIMARY KEY,
                      sha256 TEXT NOT NULL,
                      path TEXT NOT NULL,
@@ -286,27 +313,18 @@ impl RestoreStore {
                      written_ms INTEGER NOT NULL,
                      restored_ms INTEGER,
                      restores INTEGER NOT NULL DEFAULT 0
-                 );
-                 DELETE FROM {0};",
+                 );",
                 kind.table()
             ))
             .map_err(|e| sql(e, "cannot create the restore index"))?;
         }
-        db.execute_batch(
-            "CREATE TABLE IF NOT EXISTS restore_times (
-                 kind INTEGER NOT NULL,
-                 spill INTEGER NOT NULL,
-                 ns INTEGER NOT NULL
-             );
-             DELETE FROM restore_times;",
-        )
-        .map_err(|e| sql(e, "cannot create the restore index"))?;
         Ok(RestoreStore {
             dir: dir.to_path_buf(),
             _lock: lock,
             db,
             files: BTreeMap::new(),
             held: 0,
+            times: VecDeque::new(),
             stats: RestoreStats {
                 cleared,
                 cleared_bytes,
@@ -476,7 +494,8 @@ impl RestoreStore {
 
     /// Packet MEM-2. Deletes the file written for block `hash`, and its row.
     /// Refused by name when this run wrote none: the folder is not asked what
-    /// it holds, and nothing else in it is touched.
+    /// it holds, and nothing else in it is touched. A file somebody removed
+    /// already is as gone as it was to be.
     pub fn remove(&mut self, kind: Kind, hash: &[u8; 32]) -> Result<(), OmError> {
         let key = hex(hash);
         let (_, len) = self.files.remove(&(kind, *hash)).ok_or_else(|| {
@@ -487,7 +506,7 @@ impl RestoreStore {
             )
         })?;
         let path = self.path_of(kind, hash);
-        std::fs::remove_file(&path).map_err(|e| {
+        gone(std::fs::remove_file(&path)).map_err(|e| {
             refuse(
                 SITE,
                 "cannot remove a restore point",
@@ -516,40 +535,29 @@ impl RestoreStore {
         self.stats.peak_bytes = self.stats.peak_bytes.max(self.held);
     }
 
-    /// Notes the driver's wall time of one spill or restore. Measurement
-    /// only: it stays in the index and never enters the run record.
-    pub fn note_time(&mut self, t: IoTime) -> Result<(), OmError> {
-        self.db
-            .execute(
-                "INSERT INTO restore_times (kind, spill, ns) VALUES (?1, ?2, ?3)",
-                params![t.kind.code(), t.spill, t.nanos.min(i64::MAX as u64) as i64],
-            )
-            .map_err(|e| sql(e, "cannot write the restore index"))?;
-        Ok(())
+    /// The bytes of the index.
+    pub fn index_bytes(&self) -> Result<u64, OmError> {
+        let ask = |name| {
+            self.db
+                .pragma_query_value(None, name, |r| r.get::<_, i64>(0))
+                .map_err(|e| sql(e, "cannot read the restore index"))
+        };
+        Ok(ask("page_count")? as u64 * ask("page_size")? as u64)
     }
 
-    /// The driver's wall time of each spill and restore, in order (PR-OFF-1's
-    /// H-OFF-2 reads the spills).
-    pub fn times(&self) -> Result<Vec<IoTime>, OmError> {
-        let bad = |e| sql(e, "cannot read the restore index");
-        let mut q = self
-            .db
-            .prepare("SELECT kind, spill, ns FROM restore_times ORDER BY rowid")
-            .map_err(bad)?;
-        let it = q
-            .query_map([], |r| {
-                Ok(IoTime {
-                    kind: if r.get::<_, i64>(0)? == Kind::Page.code() {
-                        Kind::Page
-                    } else {
-                        Kind::Snapshot
-                    },
-                    spill: r.get(1)?,
-                    nanos: r.get::<_, i64>(2)? as u64,
-                })
-            })
-            .map_err(bad)?;
-        it.collect::<Result<_, _>>().map_err(bad)
+    /// Notes the driver's wall time of one spill or restore. Measurement
+    /// only: it never enters the run record.
+    pub fn note_time(&mut self, t: IoTime) {
+        if self.times.len() == TIMES_KEPT {
+            self.times.pop_front();
+        }
+        self.times.push_back(t);
+    }
+
+    /// The driver's wall times of the last [`TIMES_KEPT`] spills and
+    /// restores, in order (PR-OFF-1's H-OFF-2 reads the spills).
+    pub fn times(&self) -> Vec<IoTime> {
+        self.times.iter().copied().collect()
     }
 
     /// The index rows, for a readout: (block hash, sha256, bytes, restores).
@@ -644,7 +652,15 @@ mod tests {
         s.spill(&[3; 32], &[9; 256]).unwrap();
         s.spill(&[3; 32], &[9; 128]).unwrap();
         assert_eq!(s.held_bytes(), 228, "a file written over counts once");
-        std::fs::remove_file(dir.join(format!("{}.snap", hex(&[3; 32])))).unwrap();
+        // Somebody else's removal is no reason to stop; a file that is there
+        // and cannot be removed is.
+        let path = dir.join(format!("{}.snap", hex(&[3; 32])));
+        std::fs::remove_file(&path).unwrap();
+        s.remove(Kind::Snapshot, &[3; 32]).unwrap();
+        assert_eq!(s.held_bytes(), 100);
+        s.spill(&[3; 32], &[9; 128]).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
         let e = s.remove(Kind::Snapshot, &[3; 32]).unwrap_err().to_string();
         assert!(e.contains("cannot remove a restore point"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -652,53 +668,98 @@ mod tests {
 
     #[test]
     fn the_folder_may_hold_half_of_what_it_and_the_free_space_make() {
-        assert_eq!(half_of_the_room(0, 1000, 1), 500);
-        assert_eq!(
-            half_of_the_room(500, 500, 1),
-            500,
-            "at the balance it stays"
-        );
-        assert_eq!(
-            half_of_the_room(500, 100, 1),
-            300,
-            "another program filled the disk"
-        );
-        assert_eq!(half_of_the_room(0, 1000, 64), 448);
-        assert_eq!(half_of_the_room(0, 60, 64), 0);
-        assert_eq!(half_of_the_room(u64::MAX, 9, 0), u64::MAX / 2);
+        assert_eq!(half_of_the_room(0, 0, 1000, 1), 500);
+        assert_eq!(half_of_the_room(500, 0, 500, 1), 500, "at the balance");
+        assert_eq!(half_of_the_room(500, 0, 100, 1), 300, "a disk filled up");
+        assert_eq!(half_of_the_room(400, 100, 500, 1), 400, "beside its index");
+        assert_eq!(half_of_the_room(0, 100, 50, 1), 0, "the index is over");
+        assert_eq!(half_of_the_room(0, 0, 1000, 64), 448);
+        assert_eq!(half_of_the_room(0, 0, 60, 64), 0);
+        assert_eq!(half_of_the_room(u64::MAX, 9, 9, 0), u64::MAX / 2 - 9);
         let e = free_bytes(Path::new("/no/such/folder"))
             .unwrap_err()
             .to_string();
         assert!(e.contains("cannot read how much room"), "{e}");
     }
 
+    /// What `df` says a user may still write, to within what other programs
+    /// write meanwhile.
     #[test]
-    fn the_times_come_back_in_order() {
+    fn the_free_bytes_are_those_df_reports() {
+        let dir = std::env::temp_dir();
+        let df = std::process::Command::new("df")
+            .args(["-k", "-P"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(df.stdout).unwrap();
+        let line = text.lines().last().unwrap();
+        let kb: u64 = line.split_whitespace().nth(3).unwrap().parse().unwrap();
+        let free = free_bytes(&dir).unwrap();
+        assert!(
+            free.abs_diff(kb * 1024) < 256 << 20,
+            "{free} against {kb} KB"
+        );
+    }
+
+    #[test]
+    fn the_last_times_come_back_in_order_and_take_no_room_on_disk() {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
-        let t = [
-            (Kind::Page, true, 5),
-            (Kind::Snapshot, false, u64::MAX),
-            (Kind::Page, false, 0),
-        ]
-        .map(|(kind, spill, nanos)| IoTime { kind, spill, nanos });
-        for x in t {
-            s.note_time(x).unwrap();
-        }
-        let back: Vec<_> = s
-            .times()
-            .unwrap()
-            .iter()
-            .map(|x| (x.kind, x.spill, x.nanos))
-            .collect();
+        let index = s.index_bytes().unwrap();
         assert_eq!(
-            back,
-            [
-                (Kind::Page, true, 5),
-                (Kind::Snapshot, false, i64::MAX as u64),
-                (Kind::Page, false, 0)
-            ]
+            index,
+            std::fs::metadata(dir.join("index.sqlite")).unwrap().len()
         );
+        for nanos in 0..TIMES_KEPT as u64 + 3 {
+            s.note_time(IoTime {
+                kind: Kind::Page,
+                spill: nanos % 2 == 0,
+                nanos,
+            });
+        }
+        let t = s.times();
+        assert_eq!(t.len(), TIMES_KEPT);
+        assert!(t.iter().map(|t| t.nanos).eq(3..TIMES_KEPT as u64 + 3));
+        assert_eq!(s.index_bytes().unwrap(), index);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The index grows with the files at hand, not with the files written.
+    #[test]
+    fn the_index_stays_as_small_as_the_files_are_few() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        let name = |i: u32| -> [u8; 32] { Sha256::digest(i.to_le_bytes()).into() };
+        let mut early = 0;
+        for i in 0..4000u32 {
+            s.spill_page(&name(i), &[1; 8]).unwrap();
+            if i >= 50 {
+                s.remove(Kind::Page, &name(i - 50)).unwrap();
+            }
+            if i == 400 {
+                early = s.index_bytes().unwrap();
+            }
+        }
+        let end = s.index_bytes().unwrap();
+        assert!(end <= early + early / 4, "{early} bytes, then {end}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_index_does_not_stop_a_start() {
+        let dir = tmp();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("index.sqlite"), vec![7u8; 9000]).unwrap();
+        std::fs::write(dir.join("index.sqlite-journal"), b"half").unwrap();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        s.spill(&[1; 32], &[1; 64]).unwrap();
+        assert_eq!(s.rows().unwrap().len(), 1);
+        drop(s);
+        std::fs::remove_file(dir.join("index.sqlite")).unwrap();
+        std::fs::create_dir(dir.join("index.sqlite")).unwrap();
+        let e = RestoreStore::open(&dir).err().unwrap().to_string();
+        assert!(e.contains("earlier run's restore index"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

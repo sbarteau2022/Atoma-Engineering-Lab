@@ -792,6 +792,7 @@ impl Pipeline {
         let free = room(store.dir())?;
         let bytes = crate::restore::half_of_the_room(
             store.held_bytes(),
+            store.index_bytes()?,
             free,
             page_bytes.saturating_add(snapshot_bytes),
         );
@@ -1036,7 +1037,7 @@ impl Pipeline {
             };
             // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.
             let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            store.note_time(crate::restore::IoTime { spill, kind, nanos })?;
+            store.note_time(crate::restore::IoTime { spill, kind, nanos });
         }
         let spilled = !confirmed.is_empty();
         for (kind, hash) in confirmed {

@@ -577,3 +577,78 @@ fn a_run_that_spills_holds_its_memory() {
         );
     }
 }
+
+/// The budgets a run was told, in order.
+fn budgets(d: &Driver) -> Vec<u64> {
+    let log = d.input_log().unwrap();
+    log.receipts()
+        .iter()
+        .filter_map(|r| match r.body().event {
+            om_sched::InputEvent::DiskBudget { bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Packet MEM-2, rule 4: the files and their index may take half of a disk
+/// that holds nothing else, however many of them are there already. The
+/// budget falls when the disk loses room and rises when it gets room again.
+#[test]
+fn the_budget_is_half_the_disk_and_moves_both_ways() {
+    let f = Fixture::new(true);
+    let dir = Dir::new("budget-moves");
+    let points = dir.file("points");
+    let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    d.attach_restore_points(&points).unwrap();
+    let size = std::rc::Rc::new(std::cell::Cell::new(1u64 << 18));
+    let now = size.clone();
+    d.set_disk_room(Box::new(move |dir| {
+        let index = std::fs::metadata(dir.join("index.sqlite")).unwrap().len();
+        Ok(now.get().saturating_sub(bytes_in(dir) + index))
+    }));
+    let mut id = 0;
+    let mut told = 0;
+    for bytes in [1u64 << 18, 1 << 17, 1 << 18] {
+        size.set(bytes);
+        for _ in 0..60 {
+            id += 1;
+            let p = (0..17u64)
+                .map(|i| 1 + ((id * 31 + i * i * (id % 13 + 1) + id / 7) % 200) as u32)
+                .collect();
+            d.submit(request(id, p, 6)).unwrap();
+            d.run_until_idle().unwrap();
+        }
+        let all = budgets(&d);
+        let last = *all.last().unwrap();
+        let index = std::fs::metadata(points.join("index.sqlite"))
+            .unwrap()
+            .len();
+        let caps = d.engine_mut().caps();
+        let unit = caps.page_bytes + caps.snapshot_bytes;
+        let half = bytes / 2 - index;
+        // Told again on a rise only once a file was dropped for the last one.
+        assert!(last <= half && last + 2 * unit > half, "{all:?} of {half}");
+        assert!(all.len() > told, "{all:?}");
+        // And on a fall, of which the growing index makes a few.
+        assert!(all.len() < told + 16, "a new budget for nothing: {all:?}");
+        told = all.len();
+        assert!(d.restore_stats().unwrap().dropped > 0);
+    }
+}
+
+/// With nothing said about the disk, the driver asks the file system.
+#[test]
+fn a_run_asks_the_file_system_how_much_room_there_is() {
+    let f = Fixture::new(true);
+    let dir = Dir::new("budget-asked");
+    let points = dir.file("points");
+    let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    d.attach_restore_points(&points).unwrap();
+    d.submit(request(1, prompt(3, 17), 2)).unwrap();
+    d.run_until_idle().unwrap();
+    let free = om_drive::restore::free_bytes(&points).unwrap();
+    let told = budgets(&d)[0];
+    assert!(told.abs_diff(free / 2) < 256 << 20, "{told} of {free}");
+}

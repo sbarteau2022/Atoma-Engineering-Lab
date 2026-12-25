@@ -1767,6 +1767,7 @@ impl SchedulerCore {
         self.hash_page.remove(&hash);
         let info = self.blocks_info.remove(&hash);
         let spill = self.cfg.spill_snapshots
+            && self.disk_takes_one()
             && info.is_some()
             && (self.spilled_pages.contains_key(&hash)
                 || self.snap_cache.contains_key(&hash)
@@ -1927,6 +1928,7 @@ impl SchedulerCore {
             self.free_snaps.insert(skey(c.snap));
             self.stats.evicted_snapshots += 1;
             if self.cfg.spill_snapshots
+                && self.disk_takes_one()
                 && !self.spilled.contains(&h)
                 && !self.spill_pending.contains_key(&h)
             {
@@ -2706,15 +2708,22 @@ impl SchedulerCore {
                         }
                     }
                 }
-                if self.free_pages.len() < missing && chosen.is_empty() && self.running.len() == 1 {
+                // Only under a disk budget: records older than the budget
+                // hold such an ending, and must replay with it.
+                if self.free_pages.len() < missing
+                    && chosen.is_empty()
+                    && self.running.len() == 1
+                    && self.has_disk_budget()
+                {
                     self.evict_under_children(missing - self.free_pages.len())?;
                 }
                 if self.free_pages.len() < missing {
                     if chosen.is_empty() && self.running.len() == 1 {
                         // Finding F2: the source returned an error for the
                         // whole core here. The submit bound makes this
-                        // unreachable, now that idle pages with children go
-                        // too; if it is reached, only this request ends.
+                        // unreachable under a disk budget, where idle pages
+                        // with children go too. Without one it is reached
+                        // (`evict_under_children`); only this request ends.
                         let done = self.finish(i, FinishReason::PoolExhausted)?;
                         self.finished.push(done);
                         self.check_conservation()?;
