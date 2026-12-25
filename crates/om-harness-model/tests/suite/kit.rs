@@ -860,7 +860,7 @@ fn a_pack_lands_like_a_tool_and_one_call_loads_it_whole() {
         "agent-a",
     ]));
     let p = line_value(&proposed, "proposal: ");
-    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy", 1);
+    let receipt = worthy_trial(dir.path(), &k, &p, "trial-worthy", false);
     let name = receipt.file_name().unwrap().to_str().unwrap().to_string();
     std::fs::write(dir.path().join("evidence.txt"), "ran greet\n").unwrap();
     let f = review_citing(dir.path(), "accept.txt", &p, &name);
