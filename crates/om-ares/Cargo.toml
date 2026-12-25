@@ -14,6 +14,7 @@ workspace = true
 # log, the coordinator's chain, the taps and the seat's acts (EDGE-3).
 om-coord = { path = "../om-coord" }
 om-harness = { path = "../om-harness" }
+om-ir = { path = "../om-ir" }
 om-json = { path = "../om-json" }
 om-private = { path = "../om-private" }
 sha2 = "0.10.9"

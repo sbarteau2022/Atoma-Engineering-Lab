@@ -45,9 +45,10 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,
 # the competition entry (packet PLE-1), which main gained the same day: this list is the two lists joined. 27 with
 # om-seal (packet SEAL, a tool crate): its refusals and digests are om-ir's and it names them.
+# 28 with om-ares (packet EDGE-3, 2026-12-25): it reads the harness's logs, whose digests are om-ir's, and names them.
 [om-ir]
 src_lines = 1900
-dependents = ["om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
 
 # Packet HARDEN-1 (ONE_MIND.md §8.4.48) took it from 2500 to 3100 lines while the folder rule stood in it. The rule left
 # for om-private, a crate of the base, and the limit follows the crate down: 1993 lines. From 2100 to 2250 on

@@ -44,10 +44,10 @@ use std::path::Path;
 
 use om_coord::{read_tap_chain, CoordLog, SeatKind};
 use om_harness::agent::{LoopLog, LoopReceipt};
-use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::bus::{CoordKind, Verdict};
 use om_harness::ir::harness_loop::EntryKind;
 use om_harness::{DeliverableStore, DirStore};
+use om_ir::digest::Digest32;
 
 use crate::events::{verify, EventsLog, Verified};
 use crate::view::{from_json, Digest, EventBody, EventSource, RunEvent, SeatAct, SeatVerdict};
