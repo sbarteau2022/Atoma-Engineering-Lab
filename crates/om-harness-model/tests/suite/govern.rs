@@ -438,6 +438,105 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         "{table}"
     );
 
+    // Packet DEC-2: a rollback undoes the integration and is the decision
+    // log's rollback. Refused while the tree moved since the integration, or
+    // with a cause that is not one of the four.
+    let rb = |name: &str, cause: &str| {
+        let f = revs.join(name);
+        std::fs::write(revs.join("why-back.txt"), "the merge broke the build\n").unwrap();
+        std::fs::write(
+            &f,
+            format!("om-govern rollback v1\nby owner\ncause {cause}\nevidence why-back.txt\n"),
+        )
+        .unwrap();
+        f
+    };
+    let o = om_loop(&[
+        "govern",
+        "rollback",
+        s(&out),
+        s(&rb("bad", "boredom")),
+        "--into",
+        s(&root),
+    ]);
+    assert!(
+        err(&o).contains("is not a cause of a rollback"),
+        "{}",
+        shown(&o)
+    );
+    let b_now = std::fs::read_to_string(root.join("src/b.rs")).unwrap();
+    std::fs::write(root.join("src/b.rs"), "edited after\n").unwrap();
+    let file = rb("rollback", "regression");
+    let o = om_loop(&["govern", "rollback", s(&out), s(&file), "--into", s(&root)]);
+    assert!(
+        err(&o).contains("changed since the integration"),
+        "{}",
+        shown(&o)
+    );
+    std::fs::write(root.join("src/b.rs"), &b_now).unwrap();
+    let o = om_loop(&["govern", "rollback", s(&out), s(&file), "--into", s(&root)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/a.rs")).unwrap(),
+        before
+    );
+    assert!(!root.join("src/a/extra.rs").exists());
+    let v = verify_governed(&out, Some(&plan)).unwrap();
+    let r = v.rollback.as_ref().unwrap();
+    assert!(!v.integrated && r.finished && r.entry == 7, "{v:?}");
+    assert_eq!(
+        (r.file.by.as_str(), r.file.cause.as_str()),
+        ("owner", "regression")
+    );
+    let o = om_loop(&["govern", "verify", s(&out)]);
+    assert!(String::from_utf8_lossy(&o.stdout)
+        .contains("integrated: no\nrollback: entry 7 by owner (regression)\n"));
+    let back = decisions(".govern-8");
+    assert_eq!(back["integrated"], false, "{back}");
+    let rolled = &back["rollbacks"][0];
+    assert_eq!(rolled["entry"], 7, "{back}");
+    assert_eq!(rolled["by"], "owner");
+    assert_eq!(rolled["cause"], "regression");
+    assert_eq!(rolled["finished"], true);
+    assert!(!back.to_string().contains("broke the build"));
+    for again in [
+        &["govern", "rollback", s(&out), s(&file), "--into", s(&root)][..],
+        &["govern", "integrate", s(&out), "--into", s(&root)][..],
+    ] {
+        let o = om_loop(again);
+        assert!(err(&o).contains("rolled back"), "{}", shown(&o));
+    }
+    // A rollback killed after its intent and one file finishes on the next
+    // call: the record without its last entry, the tree half way.
+    let mut cut = parse_record(&std::fs::read(out.join("govern/govern.record")).unwrap())
+        .unwrap()
+        .0;
+    cut.pop();
+    let (text, gh) = record_text(&cut);
+    std::fs::write(out.join("govern/govern.record"), text).unwrap();
+    std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
+    std::fs::copy(out.join("merged/src/b.rs"), root.join("src/b.rs")).unwrap();
+    std::fs::remove_dir_all(dir.path().join("governed.report.govern-8")).unwrap();
+    let o = om_loop(&["govern", "rollback", s(&out), s(&file), "--into", s(&root)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("finished an interrupted rollback"));
+    assert!(
+        verify_governed(&out, None)
+            .unwrap()
+            .rollback
+            .unwrap()
+            .finished
+    );
+    let o = Command::new(report_path_beside(&recorder_path()))
+        .args(["index", s(dir.path())])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .any(|l| l.starts_with("governed.report.govern-8\t")
+            && l.contains("\tholds sums=")
+            && l.contains("integrated=no rolled_back=yes")));
+
     // G5: stored evidence, a stored review and the bound block are proven
     // again by digest; a forged accept by the author is refused even with a
     // valid chain.
@@ -472,7 +571,8 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
     assert!(verify_governed(&out, None).is_err());
     let _ = std::fs::remove_dir_all(&moved);
-    assert_ne!(
+    // The rollback left the base in place.
+    assert_eq!(
         before,
         std::fs::read_to_string(root.join("src/a.rs")).unwrap()
     );
