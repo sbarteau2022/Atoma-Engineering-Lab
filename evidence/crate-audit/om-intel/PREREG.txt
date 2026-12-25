@@ -66,3 +66,9 @@ B3  Choice becomes a search with a receipt.                                     
     they hold for, and are refused elsewhere, by 31 Dec 2028.
 
 Not measured anywhere here: Metal, CUDA.
+
+Amended 2026-12-25, before any of the four was measured. One trial load (1 sequence, 64 prompt tokens, 8 new) showed
+that this CPU backend takes 0.75 s for a prompt token and 1.15 s for a decode pass. A3 and A4 as written would take
+over three hours of a quiet machine. Changed: 48 decode passes a width instead of 128, so A3 compares passes 5 to 12
+with passes 13 to 48; prompts of 16 tokens. Widths, rounds, thresholds and A1 and A2 are unchanged.
+The probe is `plan_cost` in crates/om-drive/tests/mlx_residency.rs.

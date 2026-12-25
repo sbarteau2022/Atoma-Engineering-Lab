@@ -588,3 +588,74 @@ fn step_stream() {
         }
     }
 }
+
+/// What a load holds and what each pass takes (A1 to A4 of
+/// evidence/crate-audit/om-intel/PREREG.txt). `OM_PLAN_LOAD` is
+/// `streams,prompt tokens,new tokens`; pages and chunks are the server's 64
+/// tokens. One load a process: MLX has one allocator and Linux one high mark.
+#[test]
+#[ignore = "prints memory and times"]
+fn plan_cost() {
+    const PAGE: u32 = 64;
+    let load = std::env::var("OM_PLAN_LOAD").expect("OM_PLAN_LOAD=streams,prompt,new");
+    let [streams, prompt, new] = load
+        .split(',')
+        .map(|n| n.parse::<u32>().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("three numbers");
+    let resident = |key: &str| -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let line = status.lines().find(|l| l.starts_with(key)).unwrap();
+        line.split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            * 1024
+    };
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (spec, identity) = attach(&dir);
+    let before = resident("VmRSS:");
+    let mut spec = spec;
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let (pages, snapshots) = (streams * (prompt + new).div_ceil(PAGE), 2 * streams);
+    let mut driver = Driver::open(
+        config(sched(&spec, PAGE, pages, snapshots, streams)),
+        &spec,
+        identity,
+    )
+    .unwrap();
+    let opened = driver.engine_mut().memory().unwrap();
+    let (page_bytes, snapshot_bytes) = {
+        let caps = driver.engine_mut().caps();
+        (caps.page_bytes, caps.snapshot_bytes)
+    };
+    let text = held("held-c.u32", 0, 512);
+    for i in 0..streams as usize {
+        let ids = text.iter().copied().cycle().skip(200 * i);
+        driver
+            .submit(request(i, ids.take(prompt as usize).collect(), new))
+            .unwrap();
+    }
+    let (mut steps, mut produced, mut kept) = (Vec::new(), Vec::new(), 0);
+    while !driver.core().is_idle() {
+        let start = std::time::Instant::now();
+        driver.step().unwrap();
+        steps.push(start.elapsed().as_nanos());
+        produced.push(driver.take_produced().len());
+        let m = driver.engine_mut().memory().unwrap();
+        kept = kept.max(m.active_bytes + m.cache_bytes);
+    }
+    let end = driver.engine_mut().memory().unwrap();
+    println!(
+        "\nPLAN {{\"load\": \"{load}\", \"pages\": {pages}, \"snapshots\": {snapshots}, \
+         \"page_bytes\": {page_bytes}, \"snapshot_bytes\": {snapshot_bytes}, \
+         \"rss_before\": {before}, \"rss_high\": {}, \"opened\": \"{opened:?}\", \"end\": \"{end:?}\", \
+         \"active_and_cache_most\": {kept}, \"step_ns\": {steps:?}, \"produced\": {produced:?}}}",
+        resident("VmHWM:")
+    );
+}
