@@ -7452,20 +7452,36 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 **Safety, tolerances and edge cases.** For each threshold the SITREP holds: the limit and its clause, the governing case, demand, capacity, the margin, and what was varied.
 
-The owner's four categories (06:07Z). "Code" is read as software; a clause of a building code is a threshold and stands in the table of thresholds.
+The owner's four categories (06:07Z), and which of them apply (06:15Z): software cases where programming is required, with the ways the chosen language itself fails; where the work is physical engineering alone, the physical ones, such as extreme weather, weight put on the wrong part, fire, high wind shear and tornado. So the audit sets a branch for each requirement: *physical*, *software*, or both. A branch that does not apply is closed with that reason and nobody spends time on it. A workbook handed in with live formulas, and a script that builds a model, are programming. A clause of a building code is a threshold and stands in the table of thresholds.
 
 | Category | Class | What is varied | Taken from |
 |---|---|---|---|
 | Environmental | climate and site | heat, cold, pressure, moisture, corrosion, dust, altitude, soil, groundwater, noise | the site data, else the governing code |
 | Traditional | wear and tear | fatigue, creep, abrasion, ageing, a missed service | the design life and the maintenance stated |
 | | making and fitting | dimensional tolerance, stack-up, fit, order of assembly, access | the drawings and the process |
+| | load in the wrong place | weight assigned to the wrong part, heavier than listed, off centre, moved later, stacked during construction, ponding; the path the load then takes | the load schedule against the drawings; the weights of the parts as chosen |
 | | use | overload, misuse, wrong order, start, stop, a power cut | the brief; the category's list |
 | | failure of a part | each single part out, and what it takes with it | the engineering map |
 | | between disciplines | weight, heat, current, space or access that one passes to another | the engineering map's edges |
 | Code | input | empty, missing, twice, out of range, wrong unit, wrong encoding, hostile text | the input's schema |
 | | number | overflow, zero, sign, rounding between steps, a limit met exactly | the calculator's stated ranges |
 | | running | two at once, out of order, stopped half way, run twice, no disk, no network, no time | the machine's limits from phase 0 |
-| Acts of God | extreme events | wind, earthquake, flood, snow, ice, lightning, wildfire | the design event the governing code sets for the structure's risk class. An event past it is named, with what fails first |
+| | the language | its own points of failure, from the table below | the language and its version, named in the audit |
+| Acts of God | extreme events | high wind and wind shear, tornado, hurricane, earthquake, flood, snow, ice, lightning, fire (strength lost with heat, and what stands after a given time) | the design event the governing code sets for the structure's risk class. An event past it, or one the adopted edition does not cover (tornado loads are in some editions and for some risk classes only), is named, with what fails first |
+
+*Together, not only one by one.* Each extreme event is also taken with the worst ordinary case that can stand beside it: fire with a part already lost, wind on a half-built frame, snow on a load in the wrong place. Which go together, and with what factors, comes from the governing code's combinations; where it is silent, the pair is named and the senior engineer rules on it with a reason.
+
+*The languages' own points of failure.* A list for each language a pack allows, kept in the pack, each with a check that has been seen to fail. A language without a list may not be used for a deliverable. To start with:
+
+| Language | Points of failure to be answered |
+|---|---|
+| Python | binary fractions in money and dimensions; `round` goes to the even neighbour; floor division of negatives; a default argument that is shared between calls; a type hint that checks nothing; an exception caught and dropped |
+| Rust | integer overflow that panics in a debug build and wraps in a release one; `as` that cuts or clamps without a word; `unwrap` and indexing that panic; a future dropped half way; everything inside `unsafe` |
+| TypeScript, JavaScript | every plain number is a double, exact only to 2^53; types are gone at run time, so input is unchecked; `==` converts; a promise nobody waits for |
+| C and C++ | signed overflow, reads out of bounds, use after free, uninitialised values, data races: undefined, so a passing test proves little |
+| SQL | NULL in comparisons and sums; what two transactions see of each other; text joined into a query |
+| Shell | spaces in names; an unset variable; a failure inside a pipe that is not seen |
+| Workbook formulas | a number held as text; a stored value that is out of date; a range that misses the last row; 15 significant digits; dates as numbers |
 
 *Designed in, not tested in.* The register of edge cases is filled in phase 1 and dealt out in the packages, so that an engineer has its cases before it chooses a method. Each entry says how the design meets the case, in this order of preference: the case cannot arise; margin covers it; a guard stops it; it is detected and fails safe; a person is warned. It also names the check that shows it and the workbook line that proves it. A warning alone is not accepted for a safety threshold.
 
@@ -7912,6 +7928,7 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 - EP26. The scripts run twice on one sealed record, on two machines, give the same bytes; every number in a log is found again by an independent count of the chain.
 - EP27. No request of any agent names the telemetry process, its files or its numbers; a command that looks for it from inside the jail finds nothing; killing it stops the run by name.
 - EP28. Each of the four categories has an answer for every class in the register, and an entry for a safety threshold that rests on a warning alone is refused.
+- EP29. For each language with a list, a fault of every kind on it, planted in code, is caught by the check named for it. A requirement marked physical alone opens no software case, and one with a script or a live formula always does.
 
 **Predictions, with what would show each wrong.** Drafts: frozen as preregistrations before their runs.
 
@@ -7926,7 +7943,7 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 
 **Order of building, after the crates.** First what the most tasks need: `sources` and CALC-1 (29 of 29), then `office`, then the discipline packs, `cost` and `solve`, `drawings`, `bim`. Within the policy itself: CALC-1 with the workbook, since nothing else can certify without it and it needs no model; beside it TEL-1, since no prediction here can be judged without its numbers. Then givens and feasibility, the ladder, ids and addresses in deliverables, the package with its refusal, and the findings file. Then the engineering map with invalidation, the wider checkpoint, phases and SITREP. Parallel calls, effort by phase and allowances come last: they change what a run costs, and the parts before them what it gets right.
 
-**Open for the owner.** The eight rulings of the review are the principal's advice, not the owner's decision; each can be turned round. So are the parts marked proposed. Two readings are Claude's: "code" among the edge cases as software, and "re-derived" for a value that can only be read as a second reading at its source.
+**Open for the owner.** The eight rulings of the review are the principal's advice, not the owner's decision; each can be turned round. So are the parts marked proposed. One reading is Claude's: "re-derived" for a value that can only be read as a second reading at its source.
 
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
