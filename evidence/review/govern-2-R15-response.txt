@@ -28,6 +28,8 @@ crates/om-harness-model/tests/suite/govern_handback.rs (H).
 10 Said in ONE_MIND 8.4.69. The package at the root no longer takes the files of a directory with a manifest of its own
    that is no member. C `the_package_at_the_root_does_not_take_another_crates_files`. A member keeps what lies under it,
    as before, so no recorded graph changes by this.
-11 The dead branch for places left unread is gone. `--mcp-server` in a governed template is named in ONE_MIND 8.4.69.
+11 The dead branch for places left unread is gone. The other note does not hold:
+   every dispatch refuses `--mcp-server` and its options in a template (REFUSED_OPTIONS in dispatch.rs), and ONE_MIND
+   8.4.69 now says so.
 12 Main was joined again (c43e62aa) and the documentation checks run.
 13 Every line named is corrected.
