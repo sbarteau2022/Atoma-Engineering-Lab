@@ -320,7 +320,12 @@ fn answer(s: &mut TcpStream, wait: Duration) -> Option<String> {
     }
 }
 
+/// Thirty seconds of waiting: a leg of the system gate, whose job runs beside the
+/// gate job when this crate, `om-sched` or `om-drive` changes and in every full run
+/// (ONE_MIND.md §3.3.1, Result 14). `limits` holds a body to the time of its own
+/// field in every run, and the first test here reads the 30 s off the binary.
 #[test]
+#[ignore = "waits out the stated 30 s: a leg of scripts/ci/system_gate.sh"]
 fn a_body_that_stalls_is_answered_408_at_the_deadline() {
     let (srv, addr) = server();
     let began = Instant::now();

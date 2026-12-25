@@ -8,6 +8,9 @@
 #                     by the reference engine with its recorded replies forced token by token; every run replays.
 #                     The committed relay records always; the three archived PR-HAR-1-API passes (162 sessions,
 #                     prompts up to ~20k tokens on the CPU reference executor: hours) only with --archived.
+#   30 s on a body    the built server answers a request body that stops coming 408 at its stated 30 s, not
+#                     before and not 5 s later. It waits, so it is here and not in the gate job, which everyone
+#                     waits for (ONE_MIND.md §3.3.1, Result 14).
 #   2-4 harness, crash, verify
 #                     om-loop --seal (jailed shell, MCP test server) against the reference engine (regulator in
 #                     shadow) in its own process; the server is SIGKILLed mid-request, a second server takes the
@@ -54,6 +57,9 @@ else
         cargo test --locked --release -p om-server --test relay_load -- --ignored --exact \
         the_archived_sessions_are_served_with_their_replies_forced_and_replay --nocapture
 fi
+leg "30 s on a body that stalls, at the built server" \
+    cargo test --locked --release -p om-server --test limits_attack -- --ignored --exact \
+    a_body_that_stalls_is_answered_408_at_the_deadline
 leg "2-4 harness on the engine, server kill, every log verifies, planted faults refused" \
     cargo test --locked -p om-harness-model --test suite -- --exact \
     system_gate::the_system_gate_survives_a_server_kill_and_every_log_verifies --nocapture

@@ -698,7 +698,8 @@ class Workflow(Scratch):
         legs = [re.fullmatch(r"test --locked (--release )?-p (\S+) --test (\w+) -- (--ignored )?--exact (\S+)(?: --nocapture)?", line)
                 for line in by_hand]
         self.assertEqual([(leg[1] or "", leg[2], leg[3], leg[4] or "") for leg in legs],
-                         [first, (*first[:3], "--ignored "), *[("", "om-harness-model", "suite", "")] * 2])
+                         [first, (*first[:3], "--ignored "), (*first[:2], "limits_attack", "--ignored "),
+                          *[("", "om-harness-model", "suite", "")] * 2])
         for leg in legs:  # with --exact a name that no test has is no failure
             file, _, test = leg[5].rpartition("::")
             path = f"crates/{leg[2]}/tests/" + (f"suite/{file}.rs" if file else f"{leg[3]}.rs")

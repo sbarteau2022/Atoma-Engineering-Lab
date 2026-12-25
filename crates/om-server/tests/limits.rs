@@ -217,6 +217,36 @@ fn a_stalled_body_gives_its_share_back() {
     assert_eq!(status, "HTTP/1.1 400 Bad Request", "{body}");
 }
 
+/// A body has the time its own field gives, and no other clock's: every other
+/// one of the record is 7 s or more here. The binary's own 30 seconds are waited
+/// out in `limits_attack`, by the system gate.
+#[test]
+fn a_body_has_the_time_its_own_field_gives_and_the_answer_says_it() {
+    let given = Duration::from_secs(2);
+    let mut limits = small();
+    limits.h1_header_read_timeout = LONG;
+    limits.h2_keep_alive_timeout = LONG;
+    limits.body_read_timeout = given;
+    let own = LimitField::BodyReadTimeout;
+    for &field in LimitField::ALL.iter().filter(|f| f.name().ends_with("_ms")) {
+        assert!(field == own || limits.get(field) >= 7_000, "{field:?}");
+    }
+    let (_rt, srv, _asked) = serving(limits);
+    let began = std::time::Instant::now();
+    let head = format!("Content-Length: {BODY}\r\nConnection: close");
+    let mut s = send(srv.addr, "/v1/generate", &head, "{");
+    let mut said = String::new();
+    s.read_to_string(&mut said).unwrap();
+    let took = began.elapsed();
+    let (head, body) = said.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("HTTP/1.1 408 "), "{head}");
+    assert!(took >= given && took < 2 * given, "{took:?}");
+    let said: serde_json::Value = serde_json::from_str(body).unwrap();
+    let message = "the request body did not arrive in 2 s";
+    let error = serde_json::json!({"code": "body_timeout", "message": message});
+    assert_eq!(said["error"], error);
+}
+
 /// Review R15, planted fault 3: a byte now and then does not start the clock
 /// again.
 #[test]
