@@ -3,9 +3,13 @@ export type Digest = string;
 export type RunId = string;
 export type RunSummary = { id: RunId, 
 /**
- * The plan's digest in the plan library.
+ * The digest of the plan its record names; `null` until it has closed.
  */
-plan: Digest, 
+plan: Digest | null, 
+/**
+ * For a run started here, the plan's digest in the plan library.
+ */
+library: Digest | null, 
 /**
  * The name of the principal that started it (the token file's name).
  */
@@ -15,7 +19,7 @@ started_by: string,
  */
 started_seq: string, state: RunState, };
 export type RunState = { "kind": "starting" } | { "kind": "running" } | { "kind": "closed", head: Digest, outcome: string, } | { "kind": "stopped", by: StopBy, } | { "kind": "failed", hole: string, };
-export type StopBy = "coordinator" | "seat";
+export type StopBy = "coordinator" | "seat" | "edge" | "wall";
 export type AgentStatus = { name: string, chain_head: Digest, entries: string, };
 export type RunStatus = { summary: RunSummary, agents: Array<AgentStatus>, 
 /**
@@ -52,5 +56,6 @@ export type Method = "get" | "post";
 export type RouteClass = "public" | "read" | "act" | "own";
 export type RouteRow = { method: Method, path: string, class: RouteClass, };
 export type Limits = { runs_page: number, task_bytes: number, };
-export type EdgeInfo = { version: string, routes: Array<RouteRow>, limits: Limits, };
+export type PlanRow = { name: string, digest: Digest, };
+export type EdgeInfo = { version: string, routes: Array<RouteRow>, limits: Limits, plans: Array<PlanRow>, };
 export type EdgeError = { status: number, code: string, hole: string | null, detail: string, };

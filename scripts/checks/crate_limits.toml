@@ -71,9 +71,11 @@ dependents = ["om-ares", "om-server"]
 # for om-private, a crate of the base, and the limit follows the crate down: 1993 lines. From 2100 to 2250 on
 # 2026-12-24, when the internet became the default: the second filter, the rule for the file /etc/resolv.conf leads to
 # and their unit tests. 2125 lines, a quarter of them comment.
+# om-ares, packet EDGE-5, 2026-12-25: a run started from the app is ended with everything it started, by the one rule for
+# the end of a process tree (`tree`); a second copy of it is what this avoids.
 [om-jail]
 src_lines = 2250
-dependents = ["om-harness", "om-harness-model"]
+dependents = ["om-ares", "om-harness", "om-harness-model"]
 
 [om-json]
 src_lines = 900

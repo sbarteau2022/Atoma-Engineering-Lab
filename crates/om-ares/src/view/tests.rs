@@ -28,7 +28,8 @@ fn case<T: View + PartialEq + Debug>(name: &'static str, v: T) -> (&'static str,
 fn summary(state: RunState) -> RunSummary {
     RunSummary {
         id: id(1),
-        plan: d(2),
+        plan: matches!(state, RunState::Closed { .. }).then(|| d(2)),
+        library: Some(d(6)),
         started_by: "stewart".into(),
         started_seq: u64::MAX,
         state,
@@ -65,6 +66,14 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
         case(
             "RunSummary",
             summary(RunState::Stopped { by: StopBy::Seat }),
+        ),
+        case(
+            "RunSummary",
+            summary(RunState::Stopped { by: StopBy::Edge }),
+        ),
+        case(
+            "RunSummary",
+            summary(RunState::Stopped { by: StopBy::Wall }),
         ),
         case(
             "RunSummary",
@@ -289,6 +298,10 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
             version: env!("CARGO_PKG_VERSION").into(),
             routes: routes::rows(),
             limits: routes::limits(),
+            plans: vec![PlanRow {
+                name: "one-shell".into(),
+                digest: d(6),
+            }],
         },
     ));
     out.push(case(
@@ -388,6 +401,7 @@ fn the_typescript_is_generated_from_these_types() {
         RouteClass::decl(&cfg),
         RouteRow::decl(&cfg),
         Limits::decl(&cfg),
+        PlanRow::decl(&cfg),
         EdgeInfo::decl(&cfg),
         EdgeError::decl(&cfg),
     ] {

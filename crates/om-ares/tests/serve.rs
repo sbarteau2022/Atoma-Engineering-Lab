@@ -124,6 +124,14 @@ impl Home {
         home
     }
 
+    /// The acts, read from a copy: a process that another test starts may
+    /// hold for a moment what is open here, and with it the log's lock.
+    fn acts(&self) -> Acts {
+        let copy = self.0.join("edge-copy.log");
+        std::fs::copy(self.0.join("root/edge.log"), &copy).unwrap();
+        Acts::open(&copy).unwrap()
+    }
+
     fn serve(&self, more: &[&str]) -> Served {
         let mut args = vec![
             "serve",
@@ -286,12 +294,16 @@ fn every_role_on_every_route() {
     for (method, pattern, class) in ROUTES {
         let path = pattern.replace("{run}", &id).replace("{digest}", &entry);
         let line = format!("{} {path}", method.word().to_uppercase());
-        // What a role that may is answered: no facts file was given, and of
-        // the routes that act only the replay is built.
+        // What a role that may is answered: no facts file and no plans were
+        // given, and the seat is not built.
         let served = match (class, *pattern) {
             (_, "/v1/runs/{run}/replay") => 200,
+            (_, "/v1/facts" | "/v1/runs")
+                if *class == RouteClass::Act || *pattern == "/v1/facts" =>
+            {
+                404
+            }
             (RouteClass::Act, _) => 501,
-            (_, "/v1/facts") => 404,
             _ => 200,
         };
         let viewer = if *class == RouteClass::Act {
@@ -311,7 +323,11 @@ fn every_role_on_every_route() {
             assert!(got.field("x-om-auth-seq").is_some(), "{line}: not recorded");
             if want == 404 {
                 let e: EdgeError = got.view();
-                assert_eq!(e.hole.as_deref(), Some("H-FACTS-01"));
+                let want = match *class {
+                    RouteClass::Act => ("no_plans", None),
+                    _ => ("no_facts", Some("H-FACTS-01")),
+                };
+                assert_eq!((e.code.as_str(), e.hole.as_deref()), want);
             }
             if want == 501 {
                 let e: EdgeError = got.view();
@@ -340,11 +356,11 @@ fn every_role_on_every_route() {
     for (who, want) in [(Some(OWNER), 404), (Some(VIEWER), 403), (None, 401)] {
         assert_eq!(s.ask(who, "GET /v1/nothing", "").status, want);
     }
-    // No route reads a body: the answer to a request that has one says that
-    // the connection ends, before a byte of it was sent.
+    // A body no route reads: the answer says that the connection ends, before
+    // a byte of it was sent.
     let auth = format!("host: {}\r\nauthorization: Bearer {OWNER}\r\n", s.at);
     let got = s.sent("POST /v1/runs", &format!("{auth}content-length: 5\r\n"));
-    assert_eq!((got.status, got.field("connection")), (501, Some("close")));
+    assert_eq!((got.status, got.field("connection")), (404, Some("close")));
     let line = format!("POST /v1/runs/{id}/replay");
     let got = s.sent(&line, &format!("{auth}content-length: 5\r\n"));
     assert_eq!((got.status, got.field("connection")), (400, Some("close")));
@@ -737,7 +753,7 @@ fn a_replay_is_for_its_own_operator_or_an_owner_and_is_written_down() {
     s.stop();
     assert_eq!(tree(&home.0.join("root/runs")), before);
     // What was refused is in the gate's log or nowhere; what was done is here.
-    let acts = Acts::open(&home.0.join("root/edge.log")).unwrap();
+    let acts = home.acts();
     assert_eq!(acts.replays().len(), said.len());
     for (r, (v, body, who)) in acts.replays().iter().zip(&said) {
         assert_eq!((r.seq, r.run, r.verdict), (v.edge_seq, v.run, v.verdict));
@@ -866,6 +882,17 @@ fn it_does_not_start_open_to_a_network_without_a_gate_or_with_its_log_in_the_roo
         assert_eq!(got, Some(code), "{said}");
         assert!(said.contains(why) && !said.contains("a-secret"), "{said}");
     }
-    // Every one of these was refused before the gate's log was made.
-    assert!(!home.0.join("b.log").exists());
+    // A log is written once, so a start that is refused makes none: here also
+    // with the address taken, and with the edge's own log held by another.
+    let s = home.serve(&[]);
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at: &'static str = taken.local_addr().unwrap().to_string().leak();
+    for listen in [at, "127.0.0.1:0"] {
+        let (got, said) = home.om_ares(&base(listen, "b.log"));
+        assert_eq!(got, Some(1), "{said}");
+    }
+    s.stop();
+    for log in ["a.log", "b.log", "root/auth.log"] {
+        assert!(!home.0.join(log).exists(), "{log}");
+    }
 }

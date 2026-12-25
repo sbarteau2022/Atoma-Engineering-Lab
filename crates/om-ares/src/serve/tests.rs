@@ -118,6 +118,10 @@ fn a_query_is_the_run_lists_alone_and_exact() {
 /// An edge over a root of its own with one committed run in it, and the
 /// folder all of it is in.
 fn edge(tag: &str) -> (Arc<Edge>, PathBuf) {
+    edge_with(tag, None)
+}
+
+fn edge_with(tag: &str, library: Option<Library>) -> (Arc<Edge>, PathBuf) {
     let dir = std::env::temp_dir().join(format!("om-ares-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     om_private::keep(&dir).unwrap();
@@ -150,9 +154,11 @@ fn edge(tag: &str) -> (Arc<Edge>, PathBuf) {
     crate::root::add(&root, &principals, "ann", "one").unwrap();
     let (edge, said) = Edge::open(Config {
         root,
-        gate: Gate::open(&principals, &dir.join("auth.log")).unwrap(),
+        principals,
+        log: dir.join("auth.log"),
         hosts: HostPolicy::local(),
         facts: None,
+        library,
     })
     .unwrap();
     assert_eq!(said, Vec::<String>::new());
@@ -163,7 +169,7 @@ const ANN: &str = "an-operator-of-the-app-edge-0123456789ab";
 const OLGA: &str = "an-owner-of-the-app-edge-0123456789abcde";
 
 async fn ask_replay(edge: &Arc<Edge>, token: &str) -> (u16, Bytes) {
-    let id = Digest(edge.runs[0].run.0);
+    let id = Digest(edge.all()[0].id.0);
     let req = Request::post(format!("/v1/runs/{id}/replay"))
         .header("host", "127.0.0.1")
         .header("authorization", format!("Bearer {token}"))
@@ -233,6 +239,37 @@ fn a_replay_whose_caller_is_gone_keeps_its_place_and_is_written_down() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Entries were cut under the running edge, and the record still verifies.
+#[test]
+fn a_receipt_is_not_given_for_a_place_that_holds_another_entry() {
+    let (edge, dir) = edge("moved");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (entry, at) = {
+        let all = edge.entries.read().unwrap();
+        let (d, at) = all.iter().find(|(_, at)| at.2 == 1).unwrap();
+        (Digest(*d), *at)
+    };
+    let ask = || runtime.block_on(receipt(&edge, Some(&entry.to_string())));
+    assert!(ask().is_ok());
+    for place in [0, 2, 10_000] {
+        edge.entries
+            .write()
+            .unwrap()
+            .insert(entry.0, (at.0, at.1, place));
+        let Err(e) = ask() else {
+            panic!("a receipt at {place}")
+        };
+        assert_eq!(
+            (e.status, e.code),
+            (StatusCode::CONFLICT, "record_does_not_verify")
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_verdict_that_cannot_be_written_down_is_not_given() {
     let (edge, dir) = edge("unwritten");
@@ -287,5 +324,100 @@ fn a_socket_that_is_not_loopback_is_not_served() {
         serve(any, edge, std::future::ready(())).await
     });
     assert!(e.unwrap_err().contains("not a loopback address"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A library whose one plan is run by `program`, which is no `om-loop`: it
+/// shows what the edge does when the program does not do its work.
+fn library(program: &Path) -> (Library, String) {
+    let bytes = b"a plan".to_vec();
+    let digest = Digest(crate::sha256(&[&bytes]));
+    let plan = Plan {
+        name: "one".into(),
+        digest,
+        bytes,
+        wall: Duration::from_secs(30),
+    };
+    let ask = format!(r#"{{"plan":"{digest}","task":"x","seat":false}}"#);
+    (Library::of(program, vec![plan]), ask)
+}
+
+async fn ask_start(edge: &Arc<Edge>, body: &str) -> (u16, Bytes) {
+    let req = Request::post("/v1/runs")
+        .header("host", "127.0.0.1")
+        .header("authorization", format!("Bearer {ANN}"))
+        .header("content-type", "application/json; charset=utf-8")
+        .body(body.to_string())
+        .unwrap();
+    let resp = served(edge, req).await.unwrap_or_else(Response::from);
+    let status = resp.status().as_u16();
+    let Answer::Whole(body) = resp.into_body() else {
+        panic!("not one document")
+    };
+    (status, body)
+}
+
+/// What the edge says of its last run once that is over.
+fn last(edge: &Edge) -> RunState {
+    while edge.live().count > 0 {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let runs = edge.all();
+    unclosed(&edge.root, &runs.last().unwrap().stand)
+}
+
+fn now<T>(work: impl Future<Output = T>) -> T {
+    let mut runtime = tokio::runtime::Builder::new_current_thread();
+    runtime.enable_all().build().unwrap().block_on(work)
+}
+
+#[test]
+fn a_program_that_does_not_run_or_leaves_no_record_failed() {
+    let failed = |hole: &str| RunState::Failed { hole: hole.into() };
+    let cannot = std::env::temp_dir().join(format!("om-ares-program-{}", std::process::id()));
+    std::fs::write(&cannot, "no program").unwrap();
+    for (tag, program, want) in [
+        ("false", Path::new("/bin/false"), "not_closed"),
+        ("true", Path::new("/bin/true"), "not_closed"),
+        ("cannot", &cannot, "not_started"),
+    ] {
+        let (library, ask) = library(program);
+        let (edge, dir) = edge_with(tag, Some(library));
+        let (status, body) = now(ask_start(&edge, &ask));
+        assert_eq!(status, 202, "{body:?}");
+        assert_eq!(last(&edge), failed(want));
+        assert!(edge.started.open.lock().unwrap().is_empty());
+        // The run is there, by the entry and by its id.
+        assert_eq!(edge.runs(), 2);
+        let ended = edge.acts().started()[0].ended.unwrap();
+        assert_eq!(ended == How::NotStarted, want == "not_started");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    std::fs::remove_file(cannot).unwrap();
+}
+
+#[test]
+fn nothing_is_started_that_could_not_be_written_down_or_ended() {
+    let (library, ask) = library(Path::new("/bin/true"));
+    let (edge, dir) = edge_with("unstarted", Some(library));
+    // All of the edge's places are taken, by others.
+    let taken: Vec<_> = (0..16)
+        .map(|n| edge.started.take([n; 32]).unwrap())
+        .collect();
+    let (status, body) = now(ask_start(&edge, &ask));
+    assert_eq!((status, code(&body)), (429, "runs".into()));
+    drop(taken);
+    let log = dir.join("root/edge.log");
+    edge.acts().unwritable(&log);
+    for _ in 0..2 {
+        let (status, body) = now(ask_start(&edge, &ask));
+        assert_eq!((status, code(&body)), (503, "not_recorded".into()));
+    }
+    edge.end_runs();
+    let (status, body) = now(ask_start(&edge, &ask));
+    assert_eq!((status, code(&body)), (503, "stopping".into()));
+    assert_eq!((edge.runs(), edge.live().count), (1, 0));
+    assert!(edge.started.open.lock().unwrap().is_empty());
+    assert!(!dir.join("root/starts").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }

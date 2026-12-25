@@ -3525,6 +3525,7 @@ dependencies = [
  "om-gate",
  "om-harness",
  "om-ir",
+ "om-jail",
  "om-json",
  "om-private",
  "sha2 0.10.9",

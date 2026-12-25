@@ -429,8 +429,10 @@ macro_rules! record {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RunSummary {
     pub id: RunId,
-    /// The plan's digest in the plan library.
-    pub plan: Digest,
+    /// The digest of the plan its record names; `null` until it has closed.
+    pub plan: Option<Digest>,
+    /// For a run started here, the plan's digest in the plan library.
+    pub library: Option<Digest>,
     /// The name of the principal that started it (the token file's name).
     pub started_by: String,
     /// The `edge.log` place of the start act.
@@ -441,6 +443,7 @@ pub struct RunSummary {
 record!(RunSummary {
     id,
     plan,
+    library,
     started_by,
     started_seq,
     state
@@ -526,8 +529,12 @@ impl View for RunState {
 pub enum StopBy {
     Coordinator,
     Seat,
+    /// The edge that started it was stopped.
+    Edge,
+    /// The wall its plan gives.
+    Wall,
 }
-words!(StopBy { Coordinator => "coordinator", Seat => "seat" });
+words!(StopBy { Coordinator => "coordinator", Seat => "seat", Edge => "edge", Wall => "wall" });
 
 /// One agent of a run: the head of its chain and how many entries it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1154,23 +1161,36 @@ record!(Limits {
     task_bytes
 });
 
-/// `GET /v1/edge`: the route table (API9), the limits, the edge's version.
+/// A plan of the plan library: what `StartRun.plan` may be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PlanRow {
+    pub name: String,
+    pub digest: Digest,
+}
+record!(PlanRow { name, digest });
+
+/// `GET /v1/edge`: the route table (API9), the limits, the plans a run can be
+/// started of (none when the edge starts no runs), the edge's version.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EdgeInfo {
     pub version: String,
     pub routes: Vec<RouteRow>,
     pub limits: Limits,
+    pub plans: Vec<PlanRow>,
 }
 record!(EdgeInfo {
     version,
     routes,
-    limits
+    limits,
+    plans
 });
 
 /// Every refusal: the status, one stable word per cause, the hole's name
 /// when the cause is one, and words for the developer that never echo a
-/// token, a path outside the run root or a request byte.
+/// token, a path outside the run root or a request byte (a
+/// 421 names the host that is not served).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EdgeError {

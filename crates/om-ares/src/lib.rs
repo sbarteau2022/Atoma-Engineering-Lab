@@ -17,11 +17,13 @@
 
 pub mod acts;
 pub mod events;
+pub mod plans;
 pub mod record;
 pub mod replay;
 pub mod root;
 pub mod routes;
 pub mod serve;
+pub mod start;
 pub mod view;
 
 pub use routes::{RouteClass, ROUTES};

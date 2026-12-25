@@ -8,8 +8,9 @@
 //! om-ares runs add --root ROOT --principals FILE --as NAME FOLDER
 //!                            adds the closed run in ROOT/runs/FOLDER to ROOT/edge.log
 //! om-ares serve --listen ADDR --root ROOT --principals FILE --auth-log FILE
-//!               [--allow-host NAME]... [--facts FILE]
-//!                            shows the runs of ROOT, and replays them, until SIGTERM or ctrl-c
+//!               [--allow-host NAME]... [--facts FILE] [--plans DIR --om-loop PROGRAM]
+//!                            shows the runs of ROOT, replays them, and starts runs of the plans
+//!                            in DIR with PROGRAM, until SIGTERM or ctrl-c
 //! ```
 //!
 //! `RUN` is an `om-loop` run folder or an `om-loop dispatch --coord` folder.
@@ -28,17 +29,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use om_ares::plans::Library;
 use om_ares::record::{check, fill, EVENTS_LOG};
 use om_ares::root;
 use om_ares::serve::{serve, Config, Edge};
 use om_ares::view::Digest;
 use om_gate::origin::HostPolicy;
-use om_gate::{Gate, Principals};
+use om_gate::Principals;
 
 const USAGE: &str = "usage: om-ares events fill RUN | om-ares events check RUN\n\
        om-ares runs add --root ROOT --principals FILE --as NAME FOLDER\n\
        om-ares serve --listen ADDR --root ROOT --principals FILE --auth-log FILE\n\
-                     [--allow-host NAME]... [--facts FILE]";
+                     [--allow-host NAME]... [--facts FILE] [--plans DIR --om-loop PROGRAM]";
 
 /// Why a command ended without doing what it was asked.
 enum Stop {
@@ -154,7 +156,7 @@ fn runs(args: &[OsString]) -> Result<String, Stop> {
 }
 
 fn served(args: &[OsString]) -> Result<String, Stop> {
-    let ([listen, dir, principals, log, hosts, facts], rest) = flags(
+    let ([listen, dir, principals, log, hosts, facts, plans, program], rest) = flags(
         args,
         [
             "--listen",
@@ -163,6 +165,8 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
             "--auth-log",
             "--allow-host",
             "--facts",
+            "--plans",
+            "--om-loop",
         ],
     )?;
     if !rest.is_empty() {
@@ -181,6 +185,11 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
     let principals = PathBuf::from(need("--principals", principals)?);
     let log = PathBuf::from(need("--auth-log", log)?);
     let facts = once("--facts", facts)?.map(PathBuf::from);
+    let library = match (once("--plans", plans)?, once("--om-loop", program)?) {
+        (None, None) => None,
+        (Some(dir), Some(program)) => Some((PathBuf::from(dir), PathBuf::from(program))),
+        _ => return Err(Stop::Usage("--plans and --om-loop go together".into())),
+    };
     let mut allowed = HostPolicy::local();
     for host in hosts {
         allowed
@@ -191,13 +200,21 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
     if !om_private::hide_from_other_processes()? {
         eprintln!("om-ares: this system has no way to hide a process's memory from its account");
     }
+    let library = library
+        .map(|(dir, program)| Library::open(&dir, &program))
+        .transpose()?;
     let principals = Principals::read(&principals).map_err(|e| e.to_string())?;
-    let gate = Gate::open(&principals, &log).map_err(|e| e.to_string())?;
+    // Taken first: an address in use is a start refused, and leaves no log.
+    let listener = std::net::TcpListener::bind(listen)
+        .and_then(|l| l.set_nonblocking(true).map(|()| l))
+        .map_err(|e| format!("--listen {listen}: {e}"))?;
     let (edge, said) = Edge::open(Config {
         root,
-        gate,
+        principals,
+        log,
         hosts: allowed,
         facts,
+        library,
     })?;
     said.iter().for_each(|line| eprintln!("om-ares: {line}"));
     let edge = Arc::new(edge);
@@ -206,10 +223,12 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
         .enable_all()
         .build()
         .map_err(|e| format!("cannot start the runtime: {e}"))?;
-    let ended = runtime.block_on(listen_until_told(listen, edge.clone()));
+    let ended = runtime.block_on(listen_until_told(listener, edge.clone()));
     // A replay whose caller is gone does not hold up the end: it is not
     // written down, and part of an entry is cut at the next opening.
     runtime.shutdown_background();
+    // The runs it started end with it, each written down.
+    edge.end_runs();
     // Whatever ended it, the log gets its head.
     let (decisions, head) = edge.gate().finish().map_err(|e| e.to_string())?;
     ended?;
@@ -219,20 +238,20 @@ fn served(args: &[OsString]) -> Result<String, Stop> {
     ))
 }
 
-async fn listen_until_told(listen: SocketAddr, edge: Arc<Edge>) -> Result<(), String> {
+async fn listen_until_told(listener: std::net::TcpListener, edge: Arc<Edge>) -> Result<(), String> {
     use tokio::signal::unix::{signal, SignalKind};
     let cannot = |e| format!("cannot wait for a stop signal: {e}");
     // Taken before anything is said: a stop that comes at once is a stop.
     let mut term = signal(SignalKind::terminate()).map_err(cannot)?;
     let mut int = signal(SignalKind::interrupt()).map_err(cannot)?;
-    let listener = tokio::net::TcpListener::bind(listen)
-        .await
-        .map_err(|e| format!("--listen {listen}: {e}"))?;
+    let listener =
+        tokio::net::TcpListener::from_std(listener).map_err(|e| format!("cannot listen: {e}"))?;
     let at = listener.local_addr().map_err(|e| e.to_string())?;
     eprintln!(
-        "om-ares: listening on http://{at} (clear text, loopback), {} runs, policy {:.16}, log \
+        "om-ares: listening on http://{at} (clear text, loopback), {} runs, {} plans, policy {:.16}, log \
          -> {}",
         edge.runs(),
+        edge.plans(),
         edge.gate().policy_digest().to_string(),
         edge.gate().path().display()
     );

@@ -567,6 +567,43 @@ pub fn parse_template_settings(bytes: &[u8]) -> Result<Template, String> {
     parse_template_of(bytes, false)
 }
 
+/// What a template run alone may not give, beside [`REFUSED_OPTIONS`]
+/// (packet EDGE-5): whoever asks for such a run is not the person who starts
+/// it, so it is handed nothing of that person's account.
+const REFUSED_ALONE: &[(&str, &str)] = &[
+    (
+        "--api-key-env",
+        "the run would be given a variable of whoever starts it",
+    ),
+    (
+        "--key-env",
+        "the run would be given a variable of whoever starts it",
+    ),
+    (
+        "--shell-env",
+        "a command would be given a variable of whoever starts it",
+    ),
+    (
+        "--unjailed-shell",
+        "a command would have all that the account of whoever starts it has",
+    ),
+];
+
+/// Reads a template that is run alone, with no dispatch around it (`om-loop
+/// template`): settings and no task, of version 2, and none of
+/// [`REFUSED_ALONE`].
+pub fn parse_template_alone(bytes: &[u8]) -> Result<Template, String> {
+    let template = parse_template_settings(bytes)?;
+    if template.version != 2 {
+        return Err(template_fault("a template run alone is of version 2", 0));
+    }
+    let gives = |o: &str| template.args.iter().any(|a| a == o);
+    match REFUSED_ALONE.iter().find(|(o, _)| gives(o)) {
+        Some((o, why)) => Err(format!("a run template run alone may not give {o}: {why}")),
+        None => Ok(template),
+    }
+}
+
 fn parse_template_of(bytes: &[u8], tasks_here: bool) -> Result<Template, String> {
     let version = if bytes.starts_with(TEMPLATE_HEADER) {
         1

@@ -1243,13 +1243,15 @@ fn usage(why: &str) -> ExitCode {
          --coord-spool DIR          the bus's directory, made or closed as this account's own (mode 0700) before it is used; a link, another account's directory and a shared one are refused\n  \
          --memory DIR               the short-term memory the run recalls from and commits to; the folder is made at the umask, so it belongs under a directory of the operator's own\n\
          \n\
+         om-loop template check FILE | om-loop template run FILE --out DIR --cancel-file PATH TASKFILE  one run on the \
+         settings of a version 2 run template with no task (EDGE-5)\n\
          om-loop mind open|mint|withdraw|write-behind|show --dir DIR ...  the persistent embedded mind \
          (MIND-1; the engine needs the feature `mind`; `om-loop mind` alone prints its usage)"
     );
     ExitCode::from(2)
 }
 
-fn parse_args() -> Result<Args, String> {
+fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut endpoint = None;
     let mut model = None;
     let mut out = None;
@@ -1332,7 +1334,6 @@ fn parse_args() -> Result<Args, String> {
     let mut library_bytes: Option<u32> = None;
     let mut library_timeout: Option<u64> = None;
     let mut coord_flags = CoordFlags::default();
-    let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         let mut value = |name: &str| it.next().ok_or_else(|| format!("{name} needs a value"));
         fn num<T: std::str::FromStr>(name: &str, v: String) -> Result<T, String> {
@@ -4126,6 +4127,56 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     Ok(())
 }
 
+/// `om-loop template check FILE` and `om-loop template run FILE --out DIR
+/// --cancel-file PATH TASKFILE` (packet EDGE-5, ONE_MIND.md §3.4.2.1): one
+/// run on the settings of a dispatch's run template. `check` holds FILE to
+/// every rule `run` does before anything is written, and says its digest and
+/// its wall, which whoever starts the run enforces.
+fn template_command(args: &[String]) -> ExitCode {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (file, rest) = match words[..] {
+        ["check", file] => (file, None),
+        ["run", file, "--out", out, "--cancel-file", cancel, task] => {
+            (file, Some([out, cancel, task]))
+        }
+        _ => {
+            eprintln!(
+                "usage: om-loop template check FILE\n       \
+                 om-loop template run FILE --out DIR --cancel-file PATH TASKFILE"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    let done = (|| {
+        let bytes = fs::read(file).map_err(|e| format!("cannot read {file}: {e}"))?;
+        let template = om_harness_model::dispatch::parse_template_alone(&bytes)?;
+        let [out, cancel, task] = rest.unwrap_or(["run", "cancel", "task"]);
+        let mut args = template.args;
+        // The plan's digest does not follow from where the run's folder is.
+        if !args.iter().any(|a| a == "--no-executor") {
+            args.extend(["--executor-label".into(), "run/work".into()]);
+        }
+        args.extend(["--out", out, "--cancel-file", cancel, task].map(String::from));
+        let args = parse_args(args.into_iter())?;
+        if rest.is_some() {
+            return run(args);
+        }
+        println!(
+            "template {} wall-seconds {}",
+            sha256(&bytes),
+            template.wall_seconds
+        );
+        Ok(())
+    })();
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("om-loop template: {why}");
+            ExitCode::from(1)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // Review finding HC-3: before anything else, this process's memory and
     // environment are closed to the other processes of its user. A run
@@ -4213,9 +4264,14 @@ fn main() -> ExitCode {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::dispatch::dispatch_command(&rest);
         }
+        // Packet EDGE-5: a run template run alone, as the app edge starts one.
+        Some("template") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return template_command(&rest);
+        }
         Some(_) | None => {}
     }
-    let args = match parse_args() {
+    let args = match parse_args(std::env::args().skip(1)) {
         Ok(a) => a,
         Err(why) => return usage(&why),
     };

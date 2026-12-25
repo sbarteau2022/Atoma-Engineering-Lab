@@ -1,10 +1,13 @@
 //! `ARES_ROOT/edge.log`: what was done at the edge, one chained entry per act
 //! (packet EDGE-2, ONE_MIND.md §3.4.2.1).
 //!
-//! There are two acts. A closed run added to the root: it fixes the run's id,
-//! its folder, the plan it ran under and the head its record had, so a folder
-//! that is changed or exchanged later is no longer that run. And a run
+//! There are four acts. A closed run added to the root: it fixes the run's
+//! id, its folder, the plan it ran under and the head its record had, so a
+//! folder that is changed or exchanged later is no longer that run. A run
 //! replayed: who asked, which run, the verdict and the digest of the answer.
+//! A run started: who asked, for which plan of the library, the digest of the
+//! request and the program's; its folder is named by its id. And that run
+//! ended: the head and the plan of its record, or why it has none.
 //!
 //! ```text
 //! header  "om-ares-edge-acts" u16 version
@@ -13,13 +16,17 @@
 //!         | u8 len, name | run:32 | what the kind has
 //! kind 1  added     head:32 | plan:32 | u8 len, folder
 //! kind 2  replayed  verdict:u8 (1 pass, 2 fail, 3 not run) | answer:32
+//! kind 3  started   library:32 | request:32 | program:32
+//! kind 4  ended     u8 how: 1 closed, then head:32 | plan:32; 2 not started,
+//!                   3 not closed, 4 its wall, 5 the edge stopped
 //! ```
 //!
 //! Little-endian. `prev` is the frame before, the header's digest for the
 //! first. `principal` is the digest of the credential the principals file
 //! gives for `name`. Who added a run is what the person at the keyboard said
 //! (`--as`): nobody showed a token, so it is claimed and not proven. Who asked
-//! for a replay showed theirs at the gate. Whoever may write the root may
+//! for a replay or a start showed theirs at the gate; the end of a run stands
+//! under the one who started it. Whoever may write the root may
 //! write this file whole again; it is not signed.
 //!
 //! Provenance: written in this repository (packet EDGE-2, 2026-12-25). No
@@ -39,15 +46,18 @@ const VERSION: u16 = 1;
 const HEADER: usize = MAGIC.len() + 2;
 const DOMAIN: &[u8] = b"om-ares-edge-act-v1";
 const RUN_DOMAIN: &[u8] = b"om-ares-run-v1";
+const START_DOMAIN: &[u8] = b"om-ares-started-run-v1";
 const ADDED: u8 = 1;
 const REPLAYED: u8 = 2;
+const STARTED: u8 = 3;
+const ENDED: u8 = 4;
 /// The longest name of a run's folder.
 pub const MAX_FOLDER_BYTES: usize = 128;
 /// What every body has, and the least a kind adds to it.
 const COMMON: usize = 8 + 32 + 1 + 32 + 1 + 32;
-const MIN_BODY: usize = COMMON + 1 + 32;
+const MIN_BODY: usize = COMMON + 1;
 /// A text's length is one byte.
-const MAX_BODY: usize = COMMON + 32 + 32 + 1 + 2 * u8::MAX as usize;
+const MAX_BODY: usize = COMMON + 3 * 32 + 2 * u8::MAX as usize;
 
 /// A closed run added to the root.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,11 +96,98 @@ pub struct Replayed {
     pub answer: Digest,
 }
 
+/// What [`Acts::start`] is told.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewStart {
+    pub principal: Digest,
+    pub name: String,
+    /// The plan's digest in the plan library.
+    pub library: Digest,
+    /// The digest of the request's body, as it came.
+    pub request: Digest,
+    /// The digest of the program that runs it.
+    pub program: Digest,
+}
+
+/// A run started here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Started {
+    pub seq: u64,
+    pub principal: Digest,
+    pub name: String,
+    pub run: RunId,
+    pub library: Digest,
+    pub request: Digest,
+    pub program: Digest,
+    /// `None`: nothing says that it ended.
+    pub ended: Option<How>,
+}
+
+/// How a started run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// Its record is whole: the head and the plan it holds.
+    Closed { head: Digest, plan: Digest },
+    /// The program was not started.
+    NotStarted,
+    /// The program ended and left no record that is closed and verifies.
+    NotClosed,
+    /// Stopped at the wall its plan gives, with no closed record.
+    Wall,
+    /// Stopped with the edge, or found without an end when the edge started
+    /// again, with no closed record.
+    EdgeStopped,
+}
+
+impl Started {
+    /// The run's folder under `ARES_ROOT/runs`.
+    pub fn folder(&self) -> String {
+        Digest(self.run.0).to_string()
+    }
+
+    /// The run as one that was added, once its record is whole.
+    pub fn added(&self) -> Option<Added> {
+        let Some(How::Closed { head, plan }) = self.ended else {
+            return None;
+        };
+        Some(Added {
+            seq: self.seq,
+            principal: self.principal,
+            name: self.name.clone(),
+            run: self.run,
+            head,
+            plan,
+            folder: self.folder(),
+        })
+    }
+}
+
+/// The end of the started run `run`, under the one who started it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Ended {
+    seq: u64,
+    principal: Digest,
+    name: String,
+    run: RunId,
+    how: How,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Act {
     Added(Added),
     Replayed(Replayed),
+    Started(Started),
+    Ended(Ended),
 }
+
+/// The ends that have no more than their byte.
+const HOWS: [(u8, How); 4] = [
+    (2, How::NotStarted),
+    (3, How::NotClosed),
+    (4, How::Wall),
+    (5, How::EdgeStopped),
+];
+const CLOSED: u8 = 1;
 
 const VERDICTS: [(u8, LegVerdict); 3] = [
     (1, LegVerdict::Pass),
@@ -106,6 +203,19 @@ fn at(what: &str, detail: impl std::fmt::Display) -> String {
 fn run_id(seq: u64, principal: &Digest, plan: &Digest, head: &Digest) -> RunId {
     let seq = seq.to_le_bytes();
     RunId(sha(&[RUN_DOMAIN, &seq, &principal.0, &plan.0, &head.0]))
+}
+
+/// The id of a started run, which stands before there is anything of it.
+fn start_id(seq: u64, new: &NewStart) -> RunId {
+    let seq = seq.to_le_bytes();
+    RunId(sha(&[
+        START_DOMAIN,
+        &seq,
+        &new.principal.0,
+        &new.library.0,
+        &new.request.0,
+        &new.program.0,
+    ]))
 }
 
 /// A folder's name that can be nothing but one: letters, digits, `.`, `_`
@@ -131,6 +241,8 @@ fn encode(act: &Act, prev: &[u8; 32]) -> Vec<u8> {
     let (kind, seq, principal, name, run) = match act {
         Act::Added(a) => (ADDED, a.seq, &a.principal, &a.name, &a.run),
         Act::Replayed(r) => (REPLAYED, r.seq, &r.principal, &r.name, &r.run),
+        Act::Started(s) => (STARTED, s.seq, &s.principal, &s.name, &s.run),
+        Act::Ended(e) => (ENDED, e.seq, &e.principal, &e.name, &e.run),
     };
     let mut b = Vec::with_capacity(MAX_BODY);
     b.extend_from_slice(&seq.to_le_bytes());
@@ -152,6 +264,22 @@ fn encode(act: &Act, prev: &[u8; 32]) -> Vec<u8> {
             b.push(byte.expect("every verdict has its byte").0);
             b.extend_from_slice(&r.answer.0);
         }
+        Act::Started(s) => {
+            b.extend_from_slice(&s.library.0);
+            b.extend_from_slice(&s.request.0);
+            b.extend_from_slice(&s.program.0);
+        }
+        Act::Ended(e) => match e.how {
+            How::Closed { head, plan } => {
+                b.push(CLOSED);
+                b.extend_from_slice(&head.0);
+                b.extend_from_slice(&plan.0);
+            }
+            how => {
+                let byte = HOWS.iter().find(|h| h.1 == how);
+                b.push(byte.expect("every end has its byte").0);
+            }
+        },
     }
     b
 }
@@ -222,6 +350,38 @@ fn decode(body: &[u8], seq: u64, prev: &[u8; 32]) -> Result<Act, &'static str> {
                 answer: Digest(c.digest()?),
             })
         }
+        STARTED => {
+            let new = NewStart {
+                principal,
+                name,
+                library: Digest(c.digest()?),
+                request: Digest(c.digest()?),
+                program: Digest(c.digest()?),
+            };
+            if run != start_id(seq, &new) {
+                return Err("the run's id is not the one its entry gives");
+            }
+            Act::Started(started(seq, run, new))
+        }
+        ENDED => {
+            let how = match c.take(1)?[0] {
+                CLOSED => How::Closed {
+                    head: Digest(c.digest()?),
+                    plan: Digest(c.digest()?),
+                },
+                byte => {
+                    let how = HOWS.iter().find(|h| h.0 == byte);
+                    how.ok_or("an unknown end")?.1
+                }
+            };
+            Act::Ended(Ended {
+                seq,
+                principal,
+                name,
+                run,
+                how,
+            })
+        }
         _ => return Err("an unknown kind"),
     };
     if !c.0.is_empty() {
@@ -230,10 +390,25 @@ fn decode(body: &[u8], seq: u64, prev: &[u8; 32]) -> Result<Act, &'static str> {
     Ok(act)
 }
 
+fn started(seq: u64, run: RunId, new: NewStart) -> Started {
+    Started {
+        seq,
+        principal: new.principal,
+        name: new.name,
+        run,
+        library: new.library,
+        request: new.request,
+        program: new.program,
+        ended: None,
+    }
+}
+
 #[derive(Debug)]
 struct Read {
     added: Vec<Added>,
     replayed: Vec<Replayed>,
+    started: Vec<Started>,
+    entries: u64,
     head: [u8; 32],
     /// Bytes of whole frames, the header's among them.
     whole: usize,
@@ -248,6 +423,8 @@ fn verify(bytes: &[u8]) -> Result<Read, String> {
     let mut read = Read {
         added: Vec::new(),
         replayed: Vec::new(),
+        started: Vec::new(),
+        entries: 0,
         head: sha(&[&header()]),
         whole: HEADER,
     };
@@ -257,7 +434,7 @@ fn verify(bytes: &[u8]) -> Result<Read, String> {
             return Ok(read);
         };
         let len = u32::from_le_bytes(*len) as usize;
-        let seq = read.next();
+        let seq = read.entries;
         let whole = read.whole;
         let fault = |what: &str| at(what, format!("entry={seq}, offset={whole}"));
         if !(MIN_BODY..=MAX_BODY).contains(&len) {
@@ -271,30 +448,67 @@ fn verify(bytes: &[u8]) -> Result<Read, String> {
         if digest != named {
             return Err(fault("the entry's digest does not match it"));
         }
-        match decode(body, seq, &read.head).map_err(fault)? {
-            Act::Added(act) => {
-                let same = |a: &Added| a.folder == act.folder || a.head == act.head;
-                if read.added.iter().any(same) {
-                    return Err(fault("a run that was added before"));
-                }
-                read.added.push(act);
-            }
-            Act::Replayed(act) => {
-                if !read.added.iter().any(|a| a.run == act.run) {
-                    return Err(fault("a replay of a run that was not added before it"));
-                }
-                read.replayed.push(act);
-            }
-        }
+        let act = decode(body, seq, &read.head).map_err(fault)?;
+        read.fits(&act).map_err(fault)?;
+        read.take(act);
         read.head = digest;
         read.whole += 4 + len + 32;
     }
 }
 
 impl Read {
-    /// The seq of the next entry.
-    fn next(&self) -> u64 {
-        (self.added.len() + self.replayed.len()) as u64
+    /// The runs that can be read: added, or started and closed.
+    fn whole_runs(&self) -> impl Iterator<Item = Added> + '_ {
+        let started = self.started.iter().filter_map(Started::added);
+        self.added.iter().cloned().chain(started)
+    }
+
+    /// The run whose folder or record this is. The folder of a run that was
+    /// started is its own whatever became of it.
+    fn taken(&self, folder: &str, head: &Digest) -> Option<RunId> {
+        let started = self.started.iter().find(|s| s.folder() == folder);
+        let same = |a: &Added| a.folder == folder || a.head == *head;
+        started
+            .map(|s| s.run)
+            .or_else(|| self.whole_runs().find(same).map(|a| a.run))
+    }
+
+    /// Whether `act` may follow what is here. The one rule for what is read
+    /// and what is written.
+    fn fits(&self, act: &Act) -> Result<(), &'static str> {
+        match act {
+            Act::Added(act) => match self.taken(&act.folder, &act.head) {
+                Some(_) => Err("a run that was added before"),
+                None => Ok(()),
+            },
+            Act::Replayed(act) => match self.whole_runs().any(|a| a.run == act.run) {
+                true => Ok(()),
+                false => Err("a replay of a run that was not whole before it"),
+            },
+            // Its id holds its place, so no other has it.
+            Act::Started(_) => Ok(()),
+            Act::Ended(e) => match self.started.iter().find(|s| s.run == e.run) {
+                None => Err("the end of a run that was not started before it"),
+                Some(s) if s.ended.is_some() => Err("a second end of one run"),
+                Some(s) if (s.principal, &s.name) != (e.principal, &e.name) => {
+                    Err("an end under another than the one who started the run")
+                }
+                Some(_) => Ok(()),
+            },
+        }
+    }
+
+    fn take(&mut self, act: Act) {
+        self.entries += 1;
+        match act {
+            Act::Added(a) => self.added.push(a),
+            Act::Replayed(r) => self.replayed.push(r),
+            Act::Started(s) => self.started.push(s),
+            Act::Ended(e) => {
+                let of = self.started.iter_mut().find(|s| s.run == e.run);
+                of.expect("fits() found it").ended = Some(e.how);
+            }
+        }
     }
 }
 
@@ -359,6 +573,11 @@ impl Acts {
         &self.read.replayed
     }
 
+    /// The runs started here, in order, each with its end.
+    pub fn started(&self) -> &[Started] {
+        &self.read.started
+    }
+
     pub fn torn(&self) -> usize {
         self.torn
     }
@@ -366,7 +585,7 @@ impl Acts {
     /// The seq the next act gets, or why there is none.
     pub fn next(&self) -> Result<u64, String> {
         match self.broken {
-            false => Ok(self.read.next()),
+            false => Ok(self.read.entries),
             true => Err(at(
                 "an entry could not be written before",
                 "no act is taken",
@@ -377,16 +596,11 @@ impl Acts {
     /// Whether `run` can still be added: neither its folder nor its record
     /// is there already.
     pub fn is_new(&self, folder: &str, head: &Digest) -> Result<(), String> {
-        match self
-            .read
-            .added
-            .iter()
-            .find(|a| a.folder == folder || a.head == *head)
-        {
+        match self.read.taken(folder, head) {
             None => Ok(()),
-            Some(a) => Err(at(
+            Some(run) => Err(at(
                 "this run, or another in its folder, was added before",
-                format!("run={}, folder={}", Digest(a.run.0), a.folder),
+                format!("run={}", Digest(run.0)),
             )),
         }
     }
@@ -407,21 +621,45 @@ impl Acts {
             plan: new.plan,
             folder: new.folder,
         };
-        self.append(&Act::Added(act.clone()))?;
-        self.read.added.push(act.clone());
+        self.append(Act::Added(act.clone()))?;
         Ok(act)
+    }
+
+    /// Writes down that a run is started, and syncs it: before there is
+    /// anything of the run.
+    pub fn start(&mut self, new: NewStart) -> Result<Started, String> {
+        if !plain_principal(&new.name) {
+            return Err(at("a name the log does not take", "field=name"));
+        }
+        let seq = self.next()?;
+        let act = started(seq, start_id(seq, &new), new);
+        self.append(Act::Started(act.clone()))?;
+        Ok(act)
+    }
+
+    /// Writes down how a started run ended, and syncs it.
+    pub fn end(&mut self, run: &Started, how: How) -> Result<Started, String> {
+        self.append(Act::Ended(Ended {
+            seq: self.next()?,
+            principal: run.principal,
+            name: run.name.clone(),
+            run: run.run,
+            how,
+        }))?;
+        Ok(Started {
+            ended: Some(how),
+            ..run.clone()
+        })
     }
 
     /// Writes down that a run of the root was replayed, and syncs it. Its seq
     /// is the caller's, from [`Acts::next`], because the answer whose digest
     /// it holds says it too.
     pub fn replayed(&mut self, act: Replayed) -> Result<(), String> {
-        if act.seq != self.next()? || !self.read.added.iter().any(|a| a.run == act.run) {
+        if act.seq != self.next()? {
             return Err(at("a replay out of its place", format!("seq={}", act.seq)));
         }
-        self.append(&Act::Replayed(act.clone()))?;
-        self.read.replayed.push(act);
-        Ok(())
+        self.append(Act::Replayed(act))
     }
 
     /// Takes the log's writer away, so that the next append fails.
@@ -430,8 +668,12 @@ impl Acts {
         self.file = File::open(path).unwrap();
     }
 
-    fn append(&mut self, act: &Act) -> Result<(), String> {
-        let body = encode(act, &self.read.head);
+    fn append(&mut self, act: Act) -> Result<(), String> {
+        let seq = self.next()?;
+        self.read
+            .fits(&act)
+            .map_err(|why| at(why, format!("entry={seq}")))?;
+        let body = encode(&act, &self.read.head);
         let digest = sha(&[DOMAIN, &body]);
         let frame = [&(body.len() as u32).to_le_bytes()[..], &body, &digest].concat();
         self.broken = true;
@@ -440,6 +682,7 @@ impl Acts {
             .and_then(|()| self.file.sync_all())
             .map_err(|e| at("cannot write the entry", e))?;
         self.broken = false;
+        self.read.take(act);
         self.read.head = digest;
         self.read.whole += frame.len();
         Ok(())
@@ -538,7 +781,7 @@ mod tests {
                 bad[at] ^= 1 << bit;
                 if let Ok(r) = verify(&bad) {
                     assert!(
-                        r.next() < 3 && r.added == all[..r.added.len()],
+                        r.entries < 3 && r.added == all[..r.added.len()],
                         "{at}.{bit}"
                     );
                     assert!(r.whole < bad.len(), "{at}.{bit}: nothing says it was cut");
@@ -586,7 +829,7 @@ mod tests {
             let mut kind = encode(&good, &genesis);
             assert_eq!(decode(&kind, 0, &genesis).unwrap(), good);
             assert!(decode(&[&kind[..], &[0]].concat(), 0, &genesis).is_err());
-            for other in [0, 3] {
+            for other in [0, 5] {
                 kind[40] = other;
                 assert_eq!(decode(&kind, 0, &genesis), Err("an unknown kind"));
             }
@@ -595,7 +838,7 @@ mod tests {
         let body = encode(&Act::Replayed(replay(0, act.run)), &genesis);
         let len = (body.len() as u32).to_le_bytes();
         let log = [&header(), &len[..], &body, &sha(&[DOMAIN, &body])].concat();
-        assert!(verify(&log).unwrap_err().contains("not added before it"));
+        assert!(verify(&log).unwrap_err().contains("not whole before it"));
         let mut verdict = body;
         let at = verdict.len() - 33;
         verdict[at] = 4;
@@ -626,6 +869,113 @@ mod tests {
             let link = p.with_file_name("link.log");
             std::os::unix::fs::symlink(&p, &link).unwrap();
             assert!(Acts::open(&link).is_err());
+        }
+    }
+
+    fn start(n: u8) -> NewStart {
+        NewStart {
+            principal: Digest([9; 32]),
+            name: "ann".into(),
+            library: Digest([n; 32]),
+            request: Digest([2; 32]),
+            program: Digest([3; 32]),
+        }
+    }
+
+    const WHOLE: How = How::Closed {
+        head: Digest([1; 32]),
+        plan: Digest([7; 32]),
+    };
+
+    #[test]
+    fn a_started_run_ends_once_and_is_like_an_added_one_when_it_is_whole() {
+        let p = log("started");
+        let mut acts = Acts::open(&p).unwrap();
+        let all: Vec<_> = (0..6).map(|_| acts.start(start(4)).unwrap()).collect();
+        // The same asked for twice is two runs.
+        assert_ne!(all[0].run, all[1].run);
+        assert!(acts.replayed(replay(6, all[0].run)).is_err());
+        let hows = [WHOLE, HOWS[0].1, HOWS[1].1, HOWS[2].1, HOWS[3].1];
+        let done: Vec<_> = all
+            .iter()
+            .zip(hows)
+            .map(|(s, how)| acts.end(s, how).unwrap())
+            .collect();
+        for (s, how) in all.iter().zip(hows).chain([(&done[0], How::Wall)]) {
+            assert!(acts.end(s, how).unwrap_err().contains("a second end"));
+        }
+        let other = Started {
+            name: "bob".into(),
+            ..all[5].clone()
+        };
+        assert!(acts.end(&other, WHOLE).unwrap_err().contains("another"));
+        let none = Started {
+            run: RunId([0; 32]),
+            ..all[5].clone()
+        };
+        assert!(acts.end(&none, WHOLE).unwrap_err().contains("not started"));
+        // What was refused left nothing, and all of it is read back.
+        drop(acts);
+        let mut acts = Acts::open(&p).unwrap();
+        assert_eq!(acts.next(), Ok(11));
+        assert_eq!(acts.started(), [&done[..], &all[5..]].concat());
+        let whole = done[0].added().unwrap();
+        assert_eq!((whole.run, whole.folder), (all[0].run, all[0].folder()));
+        assert!(done[1..].iter().all(|s| s.added().is_none()));
+        acts.replayed(replay(11, all[0].run)).unwrap();
+        assert!(acts.replayed(replay(12, all[1].run)).is_err());
+        // Neither its record nor the folder of any started run is added.
+        assert!(acts.add(new(1)).unwrap_err().contains("added before"));
+        let there = NewRun {
+            folder: all[5].folder(),
+            ..new(8)
+        };
+        assert!(acts.add(there).unwrap_err().contains("added before"));
+        acts.add(new(2)).unwrap();
+    }
+
+    #[test]
+    fn a_forged_start_or_end_is_refused_by_what_it_says() {
+        let p = log("forged-start");
+        let act = Acts::open(&p).unwrap().start(start(4)).unwrap();
+        let genesis = sha(&[&header()]);
+        type Bend = fn(&mut Started);
+        let bends: [Bend; 6] = [
+            |s| s.principal = Digest([0; 32]),
+            |s| s.library = Digest([0; 32]),
+            |s| s.request = Digest([0; 32]),
+            |s| s.program = Digest([0; 32]),
+            |s| s.run = RunId([0; 32]),
+            |s| s.name = "Ann".into(),
+        ];
+        for bend in bends {
+            let mut bad = act.clone();
+            bend(&mut bad);
+            assert!(decode(&encode(&Act::Started(bad), &genesis), 0, &genesis).is_err());
+        }
+        let end = |how| {
+            Act::Ended(Ended {
+                seq: 0,
+                principal: act.principal,
+                name: act.name.clone(),
+                run: act.run,
+                how,
+            })
+        };
+        let hows = HOWS.map(|h| h.1);
+        for good in [Act::Started(act.clone()), end(WHOLE)]
+            .into_iter()
+            .chain(hows.map(end))
+        {
+            let body = encode(&good, &genesis);
+            assert_eq!(decode(&body, 0, &genesis).unwrap(), good);
+            assert!(decode(&[&body[..], &[0]].concat(), 0, &genesis).is_err());
+            assert!(decode(&body[..body.len() - 1], 0, &genesis).is_err());
+        }
+        let mut body = encode(&end(How::Wall), &genesis);
+        for byte in [0, 6] {
+            *body.last_mut().unwrap() = byte;
+            assert_eq!(decode(&body, 0, &genesis), Err("an unknown end"));
         }
     }
 }

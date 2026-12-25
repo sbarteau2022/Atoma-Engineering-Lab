@@ -744,6 +744,7 @@ fn the_app_edge_shows_the_run(out: &Path, clog: &CoordLog, act: Digest32) {
     }
 
     the_app_edge_replays_the_run(out, clog.head(), &[]);
+    super::app_edge::the_edge_gives_receipts_of_each_chain(out, clog, &child);
     // The dispatch still verifies with the edge's folder in it.
     verify(out).unwrap();
     // The stored act changed, then the newest tap entry gone.
@@ -933,7 +934,7 @@ fn a_governed_coordinator_shows_its_nudge_to_the_regulator_first() {
 }
 
 /// A copy of a directory tree.
-fn copy_tree(from: &Path, to: &Path) {
+pub(super) fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();

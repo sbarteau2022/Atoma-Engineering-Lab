@@ -39,5 +39,5 @@ receipts = ["crates/om-harness-model/tests/suite/circuit.rs::a_verified_run_feed
 n = 5
 connects = "App and site to the agent loop"
 closed_by = "Typed edge"
-state = "Half built: `om-ares serve` shows closed runs, their events and receipts behind the sign-in gate, each verified before it is shown, and replays one from its files; the front end's types are generated. Starting and following a run over it, the seat's route and the front end are owed."
+state = "Half built: `om-ares serve` shows closed runs, their events and receipts behind the sign-in gate, each verified before it is shown, replays one from its files, and starts runs of the plans its deployer gives it; the front end's types are generated. Following a run that has not closed, the seat's route and the front end are owed."
 receipts = ["crates/om-ares/tests/serve.rs::every_role_on_every_route"]

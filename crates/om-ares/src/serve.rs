@@ -8,12 +8,15 @@
 //! [`crate::ROUTES`]; then the handler. There is no way to open this edge
 //! without a gate: [`Class`]'s `NoGate` has no value.
 //!
-//! Every answer but a stream is one JSON view type. A run is read from its
+//! Every answer but a stream and `/healthz`, which is empty, is one JSON view
+//! type. A run is read from its
 //! folder and verified for every request ([`crate::root::load`]), at most
 //! [`MAX_LOADS`] at once; one that does not verify is 409 and is never
-//! shown. Of the routes that act, a replay is built ([`crate::replay`]): it
-//! stands in `edge.log` before its verdict is sent, and a verdict that could
-//! not be written down is not given. The others answer 501 with their hole.
+//! shown. A replay reads outside that count, at most [`MAX_REPLAYS`] at once.
+//! Of the routes that act, a replay ([`crate::replay`]) stands in
+//! `edge.log` before its verdict is sent, and a verdict that could not be
+//! written down is not given; a start ([`crate::start`]) stands there before
+//! there is a process. The seat's route answers 501 with its hole.
 //!
 //! Provenance: written in this repository (packet EDGE-2, 2026-12-25). No
 //! source file is carried.
@@ -23,13 +26,13 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, RwLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
+use hyper::body::{Body, Buf, Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{
-    HeaderName, HeaderValue, ALLOW, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER,
+    HeaderName, HeaderValue, ALLOW, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, RETRY_AFTER,
     X_CONTENT_TYPE_OPTIONS,
 };
 use hyper::service::service_fn;
@@ -42,18 +45,22 @@ use om_edge::limits::EdgeLimits;
 use om_edge::listen::{accept, Framing};
 use om_edge::request::field;
 use om_gate::origin::{Field, HostPolicy};
-use om_gate::{Admitted, Gate, Principal, Role, Route};
+use om_gate::{Admitted, Gate, Principal, Principals, Role, Route};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
-use crate::acts::{Acts, Added, Replayed};
+use crate::acts::{Acts, Added, How, NewStart, Replayed, Started};
 use crate::events::after;
+use crate::plans::{Library, Plan};
+use crate::record::Record;
 use crate::replay::{replay, verdict};
-use crate::root::{load, Loaded, EDGE_LOG};
+use crate::root::{load, Loaded, EDGE_LOG, RUNS};
 use crate::routes::{limits, rows, MAX_RUNS_PAGE};
+use crate::start::{attend, left, whole};
 use crate::view::{
     from_json, to_json, Digest, EdgeError, EdgeInfo, FactsSheet, LogName, Method, ReceiptView,
-    ReplayVerdict, RunEvent, RunId, RunList, RunState, RunStatus, RunSummary, View,
+    ReplayVerdict, RunEvent, RunId, RunList, RunState, RunStatus, RunSummary, StartRun, StopBy,
+    View,
 };
 use crate::{RouteClass, ROUTES};
 
@@ -65,11 +72,21 @@ pub const MAX_STREAMS: usize = 64;
 /// Replays under way at once for one principal, and in all.
 pub const MAX_REPLAYS_EACH: usize = 1;
 pub const MAX_REPLAYS: usize = 2;
+/// Runs under way at once that one principal started, and in all.
+pub const MAX_STARTED_EACH: usize = 4;
+pub const MAX_STARTED: usize = 16;
+/// The most bytes of a request's body, and how long it may take to come.
+pub const MAX_BODY_BYTES: usize = 64 * 1024;
+pub const BODY_TIME: Duration = Duration::from_secs(10);
 /// How long open answers may take to finish once the edge is told to stop.
 pub const DRAIN: Duration = Duration::from_secs(5);
-/// The routes that act and are not built: start and seat.
+/// The route that acts and is not built: the seat.
 const HOLE_ACTS: &str = "H-EDGE-ACTS-01";
 const HOLE_FACTS: &str = "H-FACTS-01";
+/// A run that has not closed is not followed.
+const HOLE_LIVE: &str = "H-EDGE-LIVE-01";
+/// The plan library holds no coordinated plan.
+const HOLE_COORD: &str = "H-EDGE-COORD-01";
 /// The largest facts sheet.
 const MAX_FACTS_BYTES: usize = 1024 * 1024;
 
@@ -310,10 +327,120 @@ impl Drop for Place {
 /// What the edge is started with.
 pub struct Config {
     pub root: PathBuf,
-    pub gate: Gate<Class>,
+    /// Who may sign in, and the new file every decision is written to.
+    pub principals: Principals,
+    pub log: PathBuf,
     pub hosts: HostPolicy,
     /// The file `scripts/release/facts.sh` wrote.
     pub facts: Option<PathBuf>,
+    /// The plans a run can be started of; none, and no run is started.
+    pub library: Option<Library>,
+}
+
+/// One run of the root, as `edge.log` has it.
+#[derive(Clone, Debug)]
+struct Run {
+    seq: u64,
+    id: RunId,
+    principal: Digest,
+    name: String,
+    library: Option<Digest>,
+    stand: Stand,
+}
+
+#[derive(Clone, Debug)]
+enum Stand {
+    /// Its record is whole.
+    Whole(Added),
+    /// Started here, and nothing says it ended. The folder it writes.
+    Open(String),
+    /// Ended without a whole record.
+    Not(How),
+}
+
+impl From<Added> for Run {
+    fn from(a: Added) -> Run {
+        Run {
+            seq: a.seq,
+            id: a.run,
+            principal: a.principal,
+            name: a.name.clone(),
+            library: None,
+            stand: Stand::Whole(a),
+        }
+    }
+}
+
+impl From<&Started> for Run {
+    fn from(s: &Started) -> Run {
+        Run {
+            seq: s.seq,
+            id: s.run,
+            principal: s.principal,
+            name: s.name.clone(),
+            library: Some(s.library),
+            stand: match (s.added(), s.ended) {
+                (Some(a), _) => Stand::Whole(a),
+                (None, Some(how)) => Stand::Not(how),
+                (None, None) => Stand::Open(s.folder()),
+            },
+        }
+    }
+}
+
+impl Run {
+    /// The run as one that can be read.
+    fn whole(&self) -> Result<Added, Failed> {
+        match &self.stand {
+            Stand::Whole(a) => Ok(a.clone()),
+            Stand::Open(_) => Err(Failed::new(
+                StatusCode::CONFLICT,
+                "not_closed",
+                "the run is under way; it is shown once it has closed",
+            )
+            .hole(HOLE_LIVE)),
+            Stand::Not(_) => Err(Failed::new(
+                StatusCode::CONFLICT,
+                "not_closed",
+                "the run ended without a closed record, so there is none to show",
+            )),
+        }
+    }
+
+    fn summary(&self, state: RunState) -> RunSummary {
+        RunSummary {
+            id: self.id,
+            plan: match (&self.stand, &state) {
+                (Stand::Whole(a), _) => Some(a.plan),
+                _ => None,
+            },
+            library: self.library,
+            started_by: self.name.clone(),
+            started_seq: self.seq,
+            state,
+        }
+    }
+}
+
+/// Where a chain's entry stands: the run's place, the chain's in its record,
+/// the entry's in the chain.
+type Entries = HashMap<[u8; 32], (usize, usize, usize)>;
+
+/// Two runs of one opening share its entries: the first answers.
+fn note(entries: &mut Entries, run: usize, record: &Record) {
+    for (c, (_, chain)) in record.chains.iter().enumerate() {
+        for (i, d) in chain.iter().enumerate() {
+            entries.entry(d.0).or_insert((run, c, i));
+        }
+    }
+}
+
+/// The runs under way that this edge started.
+#[derive(Default)]
+struct Live {
+    count: usize,
+    /// No run is started any more, and those under way are asked to close.
+    stopping: bool,
 }
 
 /// The edge's state: the root it serves, whose `edge.log` it holds against
@@ -322,13 +449,11 @@ pub struct Edge {
     gate: Gate<Class>,
     hosts: HostPolicy,
     root: PathBuf,
-    /// The runs, as `acts` had them at the start: none is added while this
-    /// holds the log.
-    runs: Vec<Added>,
+    /// The runs in the order of their entries. One is added at the end and
+    /// none is taken away, so a run's place stays.
+    runs: RwLock<Vec<Run>>,
     acts: Mutex<Acts>,
-    /// Where an entry of that digest stands: the run's place in `runs`, the
-    /// chain's in its record, the entry's in the chain.
-    entries: HashMap<[u8; 32], (usize, usize, usize)>,
+    entries: RwLock<Entries>,
     /// Runs that did not verify at the start, so `entries` has none of
     /// theirs.
     unread: usize,
@@ -336,6 +461,11 @@ pub struct Edge {
     loads: Arc<Semaphore>,
     streams: Places,
     replays: Places,
+    library: Option<Library>,
+    started: Places,
+    live: Mutex<Live>,
+    /// Told when a run under way ends.
+    ended: Condvar,
 }
 
 /// A facts sheet as `om-freeze facts` writes it: it names the commit it was
@@ -363,14 +493,15 @@ fn facts_sheet(path: &Path) -> Result<FactsSheet, String> {
 }
 
 impl Edge {
-    /// Reads and verifies every run of the root once. A run that does not
+    /// Settles the runs an earlier edge left without an end, then reads and
+    /// verifies every run of the root once. A run that does not
     /// verify does not stop the edge: it is named in what is returned beside
     /// it, listed as failed, and answered 409.
     pub fn open(cfg: Config) -> Result<(Edge, Vec<String>), String> {
         om_private::keep(&cfg.root)?;
         let root = std::fs::canonicalize(&cfg.root)
             .map_err(|e| format!("--root {}: {e}", cfg.root.display()))?;
-        if cfg.gate.path().parent().is_some_and(|p| {
+        if cfg.log.parent().is_some_and(|p| {
             std::fs::canonicalize(if p.as_os_str().is_empty() {
                 Path::new(".")
             } else {
@@ -385,7 +516,7 @@ impl Edge {
             );
         }
         let facts = cfg.facts.as_deref().map(facts_sheet).transpose()?;
-        let acts = Acts::open(&root.join(EDGE_LOG))?;
+        let mut acts = Acts::open(&root.join(EDGE_LOG))?;
         let mut said = Vec::new();
         if acts.torn() > 0 {
             said.push(format!(
@@ -393,20 +524,32 @@ impl Edge {
                 acts.torn()
             ));
         }
-        let runs = acts.added().to_vec();
+        let open = acts.started().iter().filter(|s| s.ended.is_none());
+        let open = open
+            .map(|run| Ok((run.clone(), left(&root, run)?)))
+            .collect::<Result<Vec<_>, String>>()?;
+        // The last thing that may refuse the start: a log of sign-ins is
+        // written once, so a start that is refused leaves none.
+        let gate = Gate::open(&cfg.principals, &cfg.log).map_err(|e| e.to_string())?;
+        for (run, how) in open {
+            let how = whole(&root, &run).map_or(how, |r| closed_as(&r));
+            acts.end(&run, how)?;
+            said.push(format!(
+                "run {} was left without an end by an earlier edge: {how:?}",
+                run.folder()
+            ));
+        }
+        let mut runs: Vec<Run> = acts.added().iter().cloned().map(Run::from).collect();
+        runs.extend(acts.started().iter().map(Run::from));
+        runs.sort_by_key(|r| r.seq);
         let mut entries = HashMap::new();
         let mut unread = 0;
-        for (r, act) in runs.iter().enumerate() {
+        for (r, run) in runs.iter().enumerate() {
+            let Stand::Whole(act) = &run.stand else {
+                continue;
+            };
             match load(&root, act) {
-                Ok(l) => {
-                    for (c, (_, chain)) in l.record.chains.iter().enumerate() {
-                        for (i, d) in chain.iter().enumerate() {
-                            // Two runs of one opening share its entries: the
-                            // first added answers.
-                            entries.entry(d.0).or_insert((r, c, i));
-                        }
-                    }
-                }
+                Ok(l) => note(&mut entries, r, &l.record),
                 Err(why) => {
                     unread += 1;
                     said.push(format!("run {} does not verify: {why}", Digest(act.run.0)));
@@ -414,17 +557,21 @@ impl Edge {
             }
         }
         let edge = Edge {
-            gate: cfg.gate,
+            gate,
             hosts: cfg.hosts,
             root,
-            runs,
+            runs: RwLock::new(runs),
             acts: Mutex::new(acts),
-            entries,
+            entries: RwLock::new(entries),
             unread,
             facts,
             loads: Arc::new(Semaphore::new(MAX_LOADS)),
             streams: Places::new("streams", MAX_STREAMS_EACH, MAX_STREAMS),
             replays: Places::new("replays", MAX_REPLAYS_EACH, MAX_REPLAYS),
+            library: cfg.library,
+            started: Places::new("runs", MAX_STARTED_EACH, MAX_STARTED),
+            live: Mutex::default(),
+            ended: Condvar::new(),
         };
         Ok((edge, said))
     }
@@ -434,7 +581,66 @@ impl Edge {
     }
 
     pub fn runs(&self) -> usize {
-        self.runs.len()
+        self.all().len()
+    }
+
+    /// The plans a run can be started of.
+    pub fn plans(&self) -> usize {
+        self.library.as_ref().map_or(0, |l| l.rows().len())
+    }
+
+    fn all(&self) -> std::sync::RwLockReadGuard<'_, Vec<Run>> {
+        self.runs.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn acts(&self) -> std::sync::MutexGuard<'_, Acts> {
+        self.acts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn live(&self) -> std::sync::MutexGuard<'_, Live> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts no more runs, asks those under way to close, and waits until
+    /// each is ended and written down. Each is held to
+    /// [`crate::start::GRACE`], so this ends.
+    pub fn end_runs(&self) {
+        let mut live = self.live();
+        live.stopping = true;
+        while live.count > 0 {
+            live = self
+                .ended
+                .wait(live)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// What the thread of a started run does. `n` is the run's place.
+    fn see_through(&self, n: usize, plan: &Plan, program: &Path, run: &Started, task: &str) {
+        let stop = || self.live().stopping;
+        let (how, why) = attend(&self.root, program, plan, run, task, stop);
+        let (how, record) = match whole(&self.root, run) {
+            Ok(record) => (closed_as(&record), Some(record)),
+            Err(unread) => {
+                let why = why.unwrap_or(unread);
+                eprintln!(
+                    "om-ares: run {} has no closed record, {how:?}: {why}",
+                    run.folder()
+                );
+                (how, None)
+            }
+        };
+        let done = match self.acts().end(run, how) {
+            Ok(done) => done,
+            // It is shown as under way until the edge starts again, which
+            // then writes its end.
+            Err(why) => return eprintln!("om-ares: run {}: {why}", run.folder()),
+        };
+        if let Some(record) = record {
+            let mut entries = self.entries.write().unwrap_or_else(PoisonError::into_inner);
+            note(&mut entries, n, &record);
+        }
+        self.runs.write().unwrap_or_else(PoisonError::into_inner)[n] = Run::from(&done);
     }
 
     /// `f` where blocking is allowed, one of [`MAX_LOADS`] at a time.
@@ -477,10 +683,9 @@ impl Edge {
         Failed::new(StatusCode::CONFLICT, "record_does_not_verify", detail)
     }
 
-    fn act_of(&self, id: Option<&str>) -> Result<Added, Failed> {
+    fn run_of(&self, id: Option<&str>) -> Result<Run, Failed> {
         let id: Option<RunId> = id.and_then(hex_id);
-        id.and_then(|id| self.runs.iter().find(|a| a.run == id))
-            .cloned()
+        id.and_then(|id| self.all().iter().find(|r| r.id == id).cloned())
             .ok_or_else(|| {
                 Failed::new(
                     StatusCode::NOT_FOUND,
@@ -493,6 +698,13 @@ impl Edge {
     async fn loaded(self: &Arc<Self>, act: Added) -> Result<Loaded, Failed> {
         self.reading(move |edge| load(&edge.root, &act).map_err(|why| edge.unverified(&why)))
             .await?
+    }
+}
+
+fn closed_as(record: &Record) -> How {
+    How::Closed {
+        head: record.head,
+        plan: record.plan,
     }
 }
 
@@ -615,13 +827,18 @@ fn page(named: Named<'_>, query: Option<&str>) -> Result<Page, Failed> {
     Ok(page)
 }
 
-fn summary(act: &Added, state: RunState) -> RunSummary {
-    RunSummary {
-        id: act.run,
-        plan: act.plan,
-        started_by: act.name.clone(),
-        started_seq: act.seq,
-        state,
+/// The state of a run with no whole record.
+fn unclosed(root: &Path, stand: &Stand) -> RunState {
+    let hole = |word: &str| RunState::Failed { hole: word.into() };
+    match stand {
+        Stand::Open(folder) => match root.join(RUNS).join(folder).join("plan.bin").exists() {
+            true => RunState::Running,
+            false => RunState::Starting,
+        },
+        Stand::Not(How::Wall) => RunState::Stopped { by: StopBy::Wall },
+        Stand::Not(How::EdgeStopped) => RunState::Stopped { by: StopBy::Edge },
+        Stand::Not(How::NotStarted) => hole("not_started"),
+        Stand::Not(How::NotClosed | How::Closed { .. }) | Stand::Whole(_) => hole("not_closed"),
     }
 }
 
@@ -637,8 +854,9 @@ async fn answer<B: Body>(
     edge: &Arc<Edge>,
     named: Named<'_>,
     page: Page,
-    req: &Admitted<Class, Request<B>>,
+    req: Admitted<Class, Request<B>>,
 ) -> Result<Response<Answer>, Failed> {
+    let of = &req;
     let (route, var) = match named {
         Named::Route(i, var) => (&ROUTES[i], var),
         Named::OtherMethod(allow) => {
@@ -663,12 +881,14 @@ async fn answer<B: Body>(
             version: env!("CARGO_PKG_VERSION").into(),
             routes: rows(),
             limits: limits(),
+            plans: edge.library.as_ref().map(Library::rows).unwrap_or_default(),
         })),
         (Method::Get, "/v1/runs") => list(edge, page).await,
+        (Method::Post, "/v1/runs") => started(edge, req).await,
         (Method::Get, "/v1/runs/{run}") => status(edge, var).await,
-        (Method::Get, "/v1/runs/{run}/events") => events(edge, var, req).await,
+        (Method::Get, "/v1/runs/{run}/events") => events(edge, var, of).await,
         (Method::Get, "/v1/receipts/{digest}") => receipt(edge, var).await,
-        (Method::Post, "/v1/runs/{run}/replay") => replayed(edge, var, req).await,
+        (Method::Post, "/v1/runs/{run}/replay") => replayed(edge, var, of).await,
         (Method::Get, "/v1/facts") => match &edge.facts {
             Some(sheet) => Ok(json(sheet)),
             None => Err(Failed::new(
@@ -692,10 +912,10 @@ async fn answer<B: Body>(
 }
 
 async fn list(edge: &Arc<Edge>, page: Page) -> Result<Response<Answer>, Failed> {
-    let all = &edge.runs;
+    let all = edge.all().clone();
     let from = match page.after {
         None => 0,
-        Some(id) => match all.iter().position(|a| a.run == id) {
+        Some(id) => match all.iter().position(|r| r.id == id) {
             Some(i) => i + 1,
             None => {
                 return Err(Failed::new(
@@ -707,36 +927,52 @@ async fn list(edge: &Arc<Edge>, page: Page) -> Result<Response<Answer>, Failed> 
         },
     };
     let to = all.len().min(from + page.limit);
+    let more = to < all.len();
     let runs = edge
         .reading(move |edge| {
-            let one = |act: &Added| {
-                let state = match load(&edge.root, act) {
-                    Ok(l) => closed(&l),
-                    Err(_) => RunState::Failed {
-                        hole: "record_does_not_verify".into(),
+            let one = |run: &Run| {
+                let state = match &run.stand {
+                    Stand::Whole(act) => match load(&edge.root, act) {
+                        Ok(l) => closed(&l),
+                        Err(_) => RunState::Failed {
+                            hole: "record_does_not_verify".into(),
+                        },
                     },
+                    other => unclosed(&edge.root, other),
                 };
-                summary(act, state)
+                run.summary(state)
             };
-            edge.runs[from..to].iter().map(one).collect::<Vec<_>>()
+            all[from..to].iter().map(one).collect::<Vec<_>>()
         })
         .await?;
-    let next = (to < all.len())
-        .then(|| runs.last().map(|r| r.id))
-        .flatten();
+    let next = more.then(|| runs.last().map(|r| r.id)).flatten();
     Ok(json(&RunList { runs, next }))
 }
 
 async fn status(edge: &Arc<Edge>, id: Option<&str>) -> Result<Response<Answer>, Failed> {
-    let act = edge.act_of(id)?;
+    let run = edge.run_of(id)?;
+    let Stand::Whole(act) = &run.stand else {
+        return Ok(json(&under_way(edge, &run)));
+    };
     let l = edge.loaded(act.clone()).await?;
     Ok(json(&RunStatus {
-        summary: summary(&act, closed(&l)),
+        summary: run.summary(closed(&l)),
         events_head: l.events.last().map_or(0, |e| e.seq),
         agents: l.record.agents,
         // A run that has closed reads no seat queue.
         seat: false,
     }))
+}
+
+/// The status of a run with no whole record: nothing of it is verified, so
+/// nothing of it is shown but where it is.
+fn under_way(edge: &Edge, run: &Run) -> RunStatus {
+    RunStatus {
+        summary: run.summary(unclosed(&edge.root, &run.stand)),
+        events_head: 0,
+        agents: Vec::new(),
+        seat: false,
+    }
 }
 
 /// Whom the gate let in. The table gives every route that asks this a class
@@ -756,7 +992,7 @@ async fn events<B>(
     id: Option<&str>,
     req: &Admitted<Class, Request<B>>,
 ) -> Result<Response<Answer>, Failed> {
-    let act = edge.act_of(id)?;
+    let act = edge.run_of(id)?.whole()?;
     let place = edge.streams.take(caller(req)?.credential().digest().0)?;
     let not_an_event = || {
         Failed::new(
@@ -797,14 +1033,14 @@ async fn replayed<B: Body>(
     id: Option<&str>,
     req: &Admitted<Class, Request<B>>,
 ) -> Result<Response<Answer>, Failed> {
-    let act = edge.act_of(id)?;
+    let run = edge.run_of(id)?;
     let who = caller(req)?;
     let (name, principal) = (who.name().to_string(), who.credential().digest().0);
-    if who.role() != Role::Owner && act.principal.0 != principal {
+    if who.role() != Role::Owner && run.principal.0 != principal {
         return Err(Failed::new(
             StatusCode::FORBIDDEN,
             "not_your_run",
-            "an operator replays the runs added under its own credential, an owner any",
+            "an operator replays the runs added or started under its own credential, an owner any",
         ));
     }
     if !req.request().body().is_end_stream() {
@@ -814,20 +1050,16 @@ async fn replayed<B: Body>(
             "this route takes no body",
         ));
     }
+    let act = run.whole()?;
     let place = edge.replays.take(principal)?;
-    let unrecorded = |edge: &Edge, why: String| {
-        let detail = edge.told(&why);
-        Failed::new(StatusCode::SERVICE_UNAVAILABLE, "not_recorded", detail)
-    };
     edge.working(place, move |edge| {
-        let acts = || edge.acts.lock().unwrap_or_else(PoisonError::into_inner);
         // Asked before the work: a log that takes no entry gives no verdict.
-        acts().next().map_err(|why| unrecorded(edge, why))?;
+        edge.acts().next().map_err(|why| unrecorded(edge, why))?;
         let mut legs = replay(&edge.root, &act);
         for leg in &mut legs {
             leg.first_fault = leg.first_fault.take().map(|why| edge.told(&why));
         }
-        let mut acts = acts();
+        let mut acts = edge.acts();
         let seq = acts.next().map_err(|why| unrecorded(edge, why))?;
         let view = ReplayVerdict {
             run: act.run,
@@ -849,6 +1081,202 @@ async fn replayed<B: Body>(
     .await?
 }
 
+fn unrecorded(edge: &Edge, why: String) -> Failed {
+    let detail = edge.told(&why);
+    Failed::new(StatusCode::SERVICE_UNAVAILABLE, "not_recorded", detail)
+}
+
+/// The request's body was read to its end.
+#[derive(Clone, Copy)]
+struct BodyRead;
+
+/// The body of a request that has one: JSON as it is, of at most
+/// [`MAX_BODY_BYTES`], within [`BODY_TIME`].
+async fn body_of<B: Body>(req: Request<B>) -> Result<Vec<u8>, Failed> {
+    let media = || {
+        Failed::new(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "media_type",
+            "the body is application/json, said so once, and in no content coding",
+        )
+    };
+    match field(&req, "content-type") {
+        Field::One(v) => {
+            let named = v.split(|&b| b == b';').next().unwrap_or(b"").trim_ascii();
+            if !named.eq_ignore_ascii_case(b"application/json") {
+                return Err(media());
+            }
+        }
+        _ => return Err(media()),
+    }
+    if req.headers().contains_key(CONTENT_ENCODING) {
+        return Err(media());
+    }
+    let too_large = || {
+        Failed::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "body",
+            format!("a request body is at most {MAX_BODY_BYTES} bytes"),
+        )
+    };
+    let mut body = std::pin::pin!(req.into_body());
+    if body.size_hint().lower() > MAX_BODY_BYTES as u64 {
+        return Err(too_large());
+    }
+    let read = async {
+        let mut held: Vec<u8> = Vec::new();
+        while let Some(frame) = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+            let broken = |_| {
+                Failed::new(
+                    StatusCode::BAD_REQUEST,
+                    "body",
+                    "the connection failed before the body's end",
+                )
+            };
+            let Ok(mut data) = frame.map_err(broken)?.into_data() else {
+                continue;
+            };
+            if held.len() + data.remaining() > MAX_BODY_BYTES {
+                return Err(too_large());
+            }
+            while data.has_remaining() {
+                let n = data.chunk().len();
+                held.extend_from_slice(data.chunk());
+                data.advance(n);
+            }
+        }
+        Ok(held)
+    };
+    tokio::time::timeout(BODY_TIME, read)
+        .await
+        .unwrap_or_else(|_| {
+            Err(Failed::new(
+                StatusCode::REQUEST_TIMEOUT,
+                "body",
+                format!("the body did not come within {BODY_TIME:?}"),
+            ))
+        })
+}
+
+/// Starts a run of a plan of the library: its entry, then its thread, then
+/// the answer. The caller gives a plan's digest and a task; nothing of who it
+/// is reaches the run.
+async fn started<B: Body>(
+    edge: &Arc<Edge>,
+    req: Admitted<Class, Request<B>>,
+) -> Result<Response<Answer>, Failed> {
+    let who = caller(&req)?;
+    let (name, principal) = (who.name().to_string(), who.credential().digest().0);
+    let no_plan = |code, detail: &str| Failed::new(StatusCode::NOT_FOUND, code, detail);
+    let Some(library) = &edge.library else {
+        return Err(no_plan(
+            "no_plans",
+            "the edge was started without --plans DIR and starts no runs",
+        ));
+    };
+    let body = body_of(req.into_request()).await?;
+    let bad = |detail: String| Failed::new(StatusCode::BAD_REQUEST, "body", detail);
+    let ask: StartRun = from_json(&body).map_err(|e| bad(e.to_string()))?;
+    let Some(plan) = library.plan(&ask.plan).cloned() else {
+        return Err(no_plan(
+            "no_such_plan",
+            "the plan library has no plan of that digest; GET /v1/edge lists them",
+        ));
+    };
+    if ask.seat {
+        return Err(bad(
+            "body.seat: a seat is a coordinated run's, and no plan of the library is one".into(),
+        )
+        .hole(HOLE_COORD));
+    }
+    let place = edge.started.take(principal)?;
+    let edge = edge.clone();
+    let made = edge.clone();
+    // The place goes on to the run: it is the run that is counted.
+    let run = made.working((), move |_| {
+        let new = NewStart {
+            principal: Digest(principal),
+            name,
+            library: plan.digest,
+            request: Digest(crate::sha256(&[&body])),
+            program: Digest([0; 32]),
+        };
+        begin(edge, place, plan, new, ask.task)
+    });
+    let status = under_way(&made, &run.await??);
+    let mut resp = json(&status);
+    *resp.status_mut() = StatusCode::ACCEPTED;
+    resp.extensions_mut().insert(BodyRead);
+    Ok(resp)
+}
+
+/// Counts a run out again, whatever became of its thread.
+struct Counted(Arc<Edge>);
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        self.0.live().count -= 1;
+        self.0.ended.notify_all();
+    }
+}
+
+fn begin(
+    edge: Arc<Edge>,
+    place: Place,
+    plan: Plan,
+    new: NewStart,
+    task: String,
+) -> Result<Run, Failed> {
+    let unavailable =
+        |code, detail: String| Failed::new(StatusCode::SERVICE_UNAVAILABLE, code, detail);
+    let library = edge.library.as_ref().expect("the plan is out of it");
+    let (program, program_digest) = library.program().map_err(|why| {
+        eprintln!("om-ares: {why}");
+        unavailable(
+            "program_changed",
+            "the program that runs a plan is not the one the edge was started with".into(),
+        )
+    })?;
+    let program = program.to_path_buf();
+    let counted = {
+        let mut live = edge.live();
+        if live.stopping {
+            return Err(unavailable("stopping", "the edge is being stopped".into()));
+        }
+        live.count += 1;
+        Counted(edge.clone())
+    };
+    let new = NewStart {
+        program: program_digest,
+        ..new
+    };
+    // The log is held until the run has its place, so that both have one
+    // order.
+    let (act, run, n) = {
+        let mut acts = edge.acts();
+        let act = acts.start(new).map_err(|why| unrecorded(&edge, why))?;
+        let run = Run::from(&act);
+        let mut runs = edge.runs.write().unwrap_or_else(PoisonError::into_inner);
+        runs.push(run.clone());
+        (act, run, runs.len() - 1)
+    };
+    let thread = std::thread::Builder::new().name("om-ares run".into());
+    let folder = act.folder();
+    let spawned = thread.spawn(move || {
+        let _held = (place, &counted);
+        counted.0.see_through(n, &plan, &program, &act, &task);
+    });
+    if let Err(e) = spawned {
+        // It stands as under way until the next start settles it.
+        eprintln!("om-ares: run {folder}: cannot start its thread: {e}");
+        return Err(unavailable(
+            "no_thread",
+            "the system gave no thread for the run".into(),
+        ));
+    }
+    Ok(run)
+}
+
 async fn receipt(edge: &Arc<Edge>, id: Option<&str>) -> Result<Response<Answer>, Failed> {
     let none = || {
         let detail = match edge.unread {
@@ -860,13 +1288,24 @@ async fn receipt(edge: &Arc<Edge>, id: Option<&str>) -> Result<Response<Answer>,
         Failed::new(StatusCode::NOT_FOUND, "no_such_receipt", detail)
     };
     let digest: Digest = id.and_then(hex_id).ok_or_else(none)?;
-    let &(r, c, i) = edge.entries.get(&digest.0).ok_or_else(none)?;
-    let act = edge.runs[r].clone();
+    let found = {
+        let entries = edge.entries.read().unwrap_or_else(PoisonError::into_inner);
+        entries.get(&digest.0).copied()
+    };
+    let (r, c, i) = found.ok_or_else(none)?;
+    let act = edge.all()[r].whole()?;
     let run = act.run;
-    // The head is the one read at the start (it stands in `edge.log`), so the
-    // chain is too.
     let mut record = edge.loaded(act).await?.record;
     let (log, mut chain): (LogName, Vec<Digest>) = record.chains.swap_remove(c);
+    // The place was found when the run was first read. What an agent without a
+    // head of its own wrote after the coordinator's last read can be cut since.
+    if chain.get(i) != Some(&digest) {
+        return Err(Failed::new(
+            StatusCode::CONFLICT,
+            "record_does_not_verify",
+            "the entry no longer stands where it was when the run was first read",
+        ));
+    }
     let path = chain.split_off(i);
     Ok(json(&ReceiptView {
         digest,
@@ -885,8 +1324,8 @@ async fn route(edge: Arc<Edge>, req: Request<Incoming>) -> Result<Response<Answe
     h.entry(CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
     h.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    // No route reads a body.
-    Ok(framing.finish(resp, false))
+    let read = resp.extensions_mut().remove::<BodyRead>().is_some();
+    Ok(framing.finish(resp, read))
 }
 
 async fn served<B: Body>(edge: &Arc<Edge>, req: Request<B>) -> Result<Response<Answer>, Failed> {
@@ -895,10 +1334,11 @@ async fn served<B: Body>(edge: &Arc<Edge>, req: Request<B>) -> Result<Response<A
     let named = named(req.method(), uri.path());
     let page = page(named, uri.query())?;
     let req = admit(&edge.gate, class_of(named), req).map_err(|d| *d)?;
-    let mut resp = answer(edge, named, page, &req)
+    let decision = req.decision();
+    let mut resp = answer(edge, named, page, req)
         .await
         .unwrap_or_else(Response::from);
-    if let Some((seq, _)) = req.decision() {
+    if let Some((seq, _)) = decision {
         resp.headers_mut().insert(AUTH_SEQ, HeaderValue::from(seq));
     }
     Ok(resp)
