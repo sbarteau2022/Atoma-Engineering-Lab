@@ -1,13 +1,14 @@
 //! The curvature signature of PR-SIG-1 (packet M-9, batch V4-2).
 //!
-//! Called by the `om-bench` binary (`sig run`, `sig read`) and by the crate
-//! tests. Outside the model boundary (§3.2): Rust, f64, one thread. Nothing
-//! here trains a model or scores quality; a distortion is not a quality score.
+//! Called by the `om-bench` binary (`sig run`, `sig read`), by
+//! [`crate::dims`], by `om-reuse` and by the crate tests. Outside the model
+//! boundary (§3.2): Rust, f64; a fit runs on one thread. Nothing here trains
+//! a model or scores quality; a distortion is not a quality score.
 //!
 //! Provenance: the frozen block PR-SIG-1 in ONE_MIND.md §6 (written and
 //! frozen before any fit). The space is the product of a hyperboloid of
 //! curvature `-1/s²` (`s = exp(σ)` fitted) and a Euclidean factor at total
-//! dimension 8, with the `l2` product distance of Gu et al., "Learning
+//! dimension 8 ([`TOTAL_DIM`]; [`fit`] and [`fit_until`] take any), with the `l2` product distance of Gu et al., "Learning
 //! Mixed-Curvature Representations in Product Spaces" (ICLR 2019). A
 //! hyperbolic point is held as free coordinates `x` and lifted to
 //! `(sqrt(1+|x|²), x)`, so radius and angle are fitted together by plain
@@ -75,8 +76,10 @@ pub fn fit_seed(edge_file_sha256: &[u8; 32], r: u64) -> u64 {
 /// `i < j`, ascending, with its graph distance.
 #[derive(Debug, Clone)]
 pub struct Pairs {
+    /// First node of each pair, a component-local index.
     pub i: Vec<u32>,
     pub j: Vec<u32>,
+    /// Graph distance of the pair, in edges.
     pub g: Vec<f64>,
 }
 
@@ -251,12 +254,18 @@ pub fn mean_distortion(
 /// One fit's record.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FitRecord {
+    /// Hyperbolic dimensions of the split fitted.
     pub a: usize,
+    /// Fit number; with the edge file's digest it gives the seed ([`fit_seed`]).
     pub r: u64,
     pub held_out_pairs: usize,
+    /// Training loss at [`CHECK_STEP`].
     pub loss_check: f64,
+    /// Training loss after the last step.
     pub loss_final: f64,
+    /// Fitted log scale: the curvature is `-1/exp(sigma)²`.
     pub sigma: f64,
+    /// Mean distortion on the held-out pairs.
     pub d_held: f64,
 }
 
@@ -335,7 +344,7 @@ pub fn run_bytes(bytes: &[u8]) -> Result<String, SigFail> {
 }
 
 /// The same fits and raw lines for any edge file, with no digest check: the
-/// caller's own frozen block names its graphs (PR-SIG-2 in `om-reuse`).
+/// caller's own frozen block names its graphs.
 /// PR-SIG-1's `sig run` and `sig read` still refuse every graph but theirs.
 pub fn fits_of(bytes: &[u8]) -> Result<String, SigFail> {
     let sha_hex = sha256_hex(bytes);
@@ -370,6 +379,7 @@ pub fn fits_of(bytes: &[u8]) -> Result<String, SigFail> {
 
 /// PR-SIG-2's stop (lesson L25): the window, the bound and the ceiling.
 pub const STOP_WINDOW: usize = 400;
+/// Most Adam steps a PR-SIG-2 or PR-DIM-1 fit takes before it is given up as not settled.
 pub const STOP_CEILING: usize = 20_000;
 /// A loss that moves by no more than this over a window has also settled
 /// (a relative bound alone never closes on a loss that tends to 0).
@@ -471,7 +481,8 @@ pub fn run_file(edges: &Path, out_dir: &Path) -> Result<(), SigFail> {
     fs::write(out_dir.join("raw.txt"), raw).map_err(SigFail::Io)
 }
 
-/// Why `sig run` or `sig read` refused. The name is the cause.
+/// Why a fit command or its reader (`sig`, `dim`) refused. The name is the
+/// cause.
 #[derive(Debug)]
 pub enum SigFail {
     /// The edge file is not the one the block names.
@@ -479,7 +490,7 @@ pub enum SigFail {
         found: String,
     },
     Graph(Refuse),
-    /// The raw lines are not the layout `sig run` writes.
+    /// The raw lines are not the layout `sig run` or `dim run` writes.
     Malformed(String),
     /// A split does not have exactly five fits, or a split outside the five.
     FitCount {
