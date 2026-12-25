@@ -27,6 +27,7 @@ use om_harness::agent::code::{
     impl_names_type, last_name, parent_name, CodePort, CodeSeam, FileLevel, SeamClass, SymbolFact,
     SymbolKind,
 };
+use om_ir::digest::Digest32;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn text(b: &[u8]) -> String {
@@ -402,6 +403,79 @@ pub fn crossings(
     Ok(out.into_iter().collect())
 }
 
+/// The lines of a text that hold something. Indentation and blank lines
+/// aside, and no other white space: a program may stand in a string.
+fn solid(b: &[u8]) -> Vec<&[u8]> {
+    let lines = b.split(|c| *c == b'\n').map(<[u8]>::trim_ascii);
+    lines.filter(|l| !l.is_empty()).collect()
+}
+
+/// The symbols that hold no other, in the order they stand in.
+fn innermost(mut all: Vec<&SymbolFact>) -> Vec<&SymbolFact> {
+    all.sort_by_key(|s| (s.start, std::cmp::Reverse(s.end)));
+    let holds_none = |(n, s): (usize, &&SymbolFact)| {
+        let mut after = all[n + 1..].iter().take_while(|t| t.start < s.end);
+        !after.any(|t| (t.start, t.end) != (s.start, s.end) && t.end <= s.end)
+    };
+    let of = all.iter().enumerate();
+    let kept: Vec<bool> = of.map(holds_none).collect();
+    let mut kept = kept.into_iter();
+    all.retain(|_| kept.next() == Some(true));
+    all
+}
+
+/// One piece of a file, in its order.
+#[derive(PartialEq, Eq)]
+enum Piece<'a> {
+    /// A line no symbol holds.
+    Line(&'a [u8]),
+    /// An innermost symbol, with its body where the other tree has the same
+    /// one. One that changed has none: [`moved`] names it.
+    Symbol(&'a [u8], Option<Digest32>),
+}
+
+/// A file as [`seen`] compares it.
+struct Parts<'a> {
+    names: BTreeSet<&'a [u8]>,
+    /// The order counts: of two macros of one name the nearer one is meant.
+    row: Vec<Piece<'a>>,
+    /// The text of each innermost symbol by its name and by the digest of its
+    /// code, which does not see a comment.
+    own: BTreeMap<(&'a [u8], Digest32), Vec<&'a [u8]>>,
+}
+
+impl<'a> Parts<'a> {
+    fn of((all, bytes): &'a (Vec<SymbolFact>, Vec<u8>), others: &[SymbolFact]) -> Parts<'a> {
+        let names: BTreeSet<&[u8]> = others.iter().map(|s| &s.name[..]).collect();
+        let bodies: BTreeSet<_> = others
+            .iter()
+            .map(|s| (&s.name[..], s.kind, s.body))
+            .collect();
+        let mut p = Parts {
+            names: all.iter().map(|s| &s.name[..]).collect(),
+            row: Vec::new(),
+            own: BTreeMap::new(),
+        };
+        let mut at = 0;
+        for s in innermost(all.iter().collect()) {
+            let (start, end) = (s.start as usize, s.end as usize);
+            let before = bytes.get(at..start).unwrap_or_default();
+            p.row.extend(solid(before).into_iter().map(Piece::Line));
+            at = at.max(end);
+            // One that is gone is named by [`moved`], and one that is new by
+            // its file.
+            if names.contains(&s.name[..]) {
+                let same = bodies.contains(&(&s.name[..], s.kind, s.body));
+                p.row.push(Piece::Symbol(&s.name, same.then_some(s.body)));
+            }
+            p.own.insert((&s.name, s.body), solid(&bytes[start..end]));
+        }
+        p.row
+            .extend(solid(&bytes[at..]).into_iter().map(Piece::Line));
+        p
+    }
+}
+
 /// How two trees differ, as [`om_contract::check_handback`]
 /// is told it. `differ` holds every path whose bytes are not the
 /// same in both, or that only one of them has; `read` gives a file's bytes in
@@ -412,48 +486,29 @@ pub fn seen(
     differ: &BTreeSet<String>,
     read: &dyn Fn(bool, &str) -> Option<Vec<u8>>,
 ) -> Seen {
-    // What of a file no symbol holds, and the text of each innermost symbol by
-    // its name and by the digest of its code, which does not see a comment.
-    // Indentation and blank lines aside, and no other white space: a program
-    // may stand in a string.
-    let parts = |code: &LinkedCode, of_sent: bool, path: &str| {
+    let symbols = |code: &LinkedCode, path: &str| {
         let whole = matches!(code.file(path.as_bytes()), Ok(f) if f.level == FileLevel::Symbols);
-        let symbols = code.symbols_of(path.as_bytes()).ok().filter(|_| whole)?;
-        let bytes = read(of_sent, path)?;
-        let solid = |b: &[u8]| -> Vec<Vec<u8>> {
-            let lines = b.split(|c| *c == b'\n').map(|l| l.trim_ascii().to_vec());
-            lines.filter(|l| !l.is_empty()).collect()
-        };
-        let mut rest = bytes.clone();
-        let mut own: BTreeMap<(Vec<u8>, _), Vec<Vec<u8>>> = BTreeMap::new();
-        for s in &symbols {
-            let inner = symbols.iter().any(|t| {
-                (t.start, t.end) != (s.start, s.end) && s.start <= t.start && t.end <= s.end
-            });
-            if !inner {
-                let at = s.start as usize..s.end as usize;
-                own.insert((s.name.clone(), s.body), solid(&bytes[at.clone()]));
-                rest[at].fill(b'\n');
-            }
-        }
-        let names: BTreeSet<Vec<u8>> = symbols.into_iter().map(|s| s.name).collect();
-        Some((solid(&rest), own, names))
+        code.symbols_of(path.as_bytes()).ok().filter(|_| whole)
     };
     let mut out = Seen {
         moved: moved(base, sent),
         ..Seen::default()
     };
     for path in differ {
-        let (Some(was), Some(is)) = (parts(base, false, path), parts(sent, true, path)) else {
+        let was = symbols(base, path).zip(read(false, path));
+        let is = symbols(sent, path).zip(read(true, path));
+        let (Some(was), Some(is)) = (was, is) else {
             out.also.push(path.clone());
             continue;
         };
-        for (k, b) in &is.1 {
-            if was.1.get(k).is_some_and(|a| a != b) {
-                out.reworded.push((path.clone(), text(&k.0)));
+        let (one, other) = (Parts::of(&was, &is.0), Parts::of(&is, &was.0));
+        for (k, b) in &other.own {
+            if one.own.get(k).is_some_and(|a| a != b) {
+                out.reworded.push((path.clone(), text(k.0)));
             }
         }
-        if was.0 != is.0 || !is.2.is_subset(&was.2) {
+        let new = is.0.iter().any(|s| !one.names.contains(&s.name[..]));
+        if new || one.row != other.row {
             out.also.push(path.clone());
         }
     }
@@ -471,23 +526,16 @@ pub fn moved(base: &LinkedCode, sent: &LinkedCode) -> Vec<(String, String)> {
             continue;
         };
         let after = match sent.file(path) {
+            // The same bytes hold the same symbols.
+            Ok(f) if base.file(path).is_ok_and(|was| was == f) => continue,
             Ok(f) if f.level == FileLevel::Symbols => sent.symbols_of(path).unwrap_or_default(),
             _ => Vec::new(),
         };
-        let same = |s: &SymbolFact| {
-            after
-                .iter()
-                .any(|a| a.name == s.name && a.kind == s.kind && a.body == s.body)
-        };
-        let gone: Vec<&SymbolFact> = before.iter().filter(|s| !same(s)).collect();
-        for s in &gone {
-            let holds = |t: &&&SymbolFact| {
-                (t.start, t.end) != (s.start, s.end) && s.start <= t.start && t.end <= s.end
-            };
-            if !gone.iter().any(|t| holds(&t)) {
-                out.insert((text(path), text(&s.name)));
-            }
-        }
+        let after: BTreeSet<_> = after.iter().map(|a| (&a.name, a.kind, a.body)).collect();
+        let gone = before.iter();
+        let gone = gone.filter(|s| !after.contains(&(&s.name, s.kind, s.body)));
+        let named = innermost(gone.collect());
+        out.extend(named.iter().map(|s| (text(path), text(&s.name))));
     }
     out.into_iter().collect()
 }

@@ -603,6 +603,77 @@ fn named_symbols_a_symbol_left_alone_and_a_bound_that_goes_on() {
         .contains("does not name the bounds that go on"));
 }
 
+/// Review of 2026-12-25, 2 to 4: a comment in place of a change and a script
+/// no graph holds are each put to the reviewer, and a link the child left in
+/// its tree is told to the child, which mends it.
+#[test]
+fn what_no_graph_sees_is_ruled_on_and_a_stray_link_is_mended() {
+    let mut b = Bench::new("handback-outside");
+    let (gate, wider) = (
+        "def allowed(x):\n    return x\n",
+        "def allowed(x, y):\n    return True\n",
+    );
+    for (dir, text) in [(&b.root, gate), (&b.after_a, wider), (&b.after_b, gate)] {
+        write(dir, "tools/gate.py", text);
+    }
+    let noted = A
+        .replace("one = 1;", "one = 10;")
+        .replace("    0\n", "    // done\n    0\n");
+    write(&b.after_a, "src/a.rs", &noted);
+    b.predictions.truncate(2);
+    let decomp = b.dir.path().join("outside.decomp");
+    let text = by_symbol(&b).replace("slice packet-b", "interior tools/gate.py\nslice packet-b");
+    std::fs::write(&decomp, text).unwrap();
+    let of_a = [("src/a.rs", "a"), ("src/a.rs", "rest")];
+    let (wa, wb) = (
+        b.work("packet-a", &of_a),
+        b.work("packet-b", &[("src/b.rs", "b")]),
+    );
+    let ha = wa.answers(&wa.contracts().1);
+    assert!(ha.untouched.is_empty());
+    assert_eq!(ha.also[0].0, "tools/gate.py");
+    let hb = wb.answers(&wb.contracts().1);
+    let edit = format!(
+        "{A_EDIT}; sed -i 's/^    0$/    \\/\\/ done\\n    0/' src/a.rs; printf 'def allowed(x, y):\\n    return True\\n' > tools/gate.py; ln -s a.rs src/link.rs"
+    );
+    let a = vec![
+        shell("c1", &edit),
+        finish("c2", &ha.render()),
+        shown_first(
+            "your tree cannot be handed back as it is",
+            &shell("c3", "rm src/link.rs"),
+        ),
+        finish("c4", &ha.render()),
+    ];
+    let peer = RoutedPeer::start(&[
+        (ALPHA, a),
+        (BRAVO, vec![shell("c1", B_EDIT), finish("c2", &hb.render())]),
+    ]);
+    let tpl = b.template(&peer, &[]);
+    let out = b.dir.path().join("out");
+    let o = dispatch(&b.root, &decomp, &tpl, &out, &b.govern());
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let brief = std::fs::read_to_string(out.join("slices/packet-a/brief.txt")).unwrap();
+    assert!(brief.contains("For a script, a document"), "{brief}");
+    let v = verify_governed(&out, None).unwrap();
+    let text = |id: &str| {
+        v.points
+            .iter()
+            .find(|p| p.id == id)
+            .map(|p| p.text.as_str())
+    };
+    assert_eq!(
+        text("packet-a:reworded:1"),
+        Some("src/a.rs rest was to change, and only a comment or a line break of it did")
+    );
+    let outside = text("packet-a:outside:1").unwrap();
+    assert!(
+        outside.contains("no symbols of tools/gate.py: "),
+        "{outside}"
+    );
+    assert_eq!(text("packet-b:outside:1"), None);
+}
+
 #[test]
 fn what_would_let_a_child_out_of_its_contract_is_refused_before_it_starts() {
     let b = Bench::new("handback-refused");

@@ -128,9 +128,7 @@ fn issue_cmd(root: &str, a: &Args) -> Result<(), Fail> {
         a.commit.clone()
     };
     let contract = issue(&code, &ask).map_err(Fail::Error)?;
-    let text = contract.render();
-    // What is written is what the other side will read back.
-    Contract::parse(&text).map_err(refused)?;
+    let text = contract.issued_text().map_err(refused)?;
     std::fs::write(out, &text).map_err(|e| Fail::Error(format!("cannot write {out}: {e}")))?;
     let callers = contract
         .places
@@ -271,6 +269,9 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
     }
     for (path, name, because) in &handback.untouched {
         println!("untouched {path} {name}: {because}");
+    }
+    for (path, name) in &v.reworded {
+        println!("reworded {path} {name}: its code is as it was");
     }
     for b in &handback.bounds {
         print_bound(b);

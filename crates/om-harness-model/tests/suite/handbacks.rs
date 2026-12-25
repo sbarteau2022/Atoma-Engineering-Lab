@@ -73,7 +73,7 @@ impl Work<'_> {
             untouched: c
                 .touched
                 .iter()
-                .filter(|t| !seen.moved.contains(t))
+                .filter(|t| !seen.moved.contains(t) && !seen.reworded.contains(t))
                 .map(|(p, n)| (p.clone(), n.clone(), "it needed no change here".to_string()))
                 .collect(),
             bounds: vec![],

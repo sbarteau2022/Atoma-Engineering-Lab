@@ -10,7 +10,7 @@ use om_code::contract::{Ask, Crossing, Tree};
 use om_code::port::LinkedCode;
 use om_contract::{
     check_handback, judge_bound, open_points, Answer, Bound, Contract, Ends, Handback, Place, Seen,
-    Side, Taken, Verdict,
+    Side, Taken, Verdict, MAX_EVIDENCE,
 };
 use om_ir::digest::Digest32;
 use sha2::{Digest, Sha256};
@@ -1007,6 +1007,160 @@ fn whatever_else_differs_is_named() {
     refused(&check(&c, &good(&c), &gone), "a/src/unit.rs round changed");
 }
 
+/// Review of 2026-12-25, 1: of two macros of one name the nearer one is meant,
+/// so the order of a file's symbols says something and a swap of them is named.
+#[test]
+fn an_order_that_changed_is_named() {
+    let pool = "a/src/pool.rs";
+    let limit = |n: u32| format!("macro_rules! limit {{\n    () => {{ {n} }};\n}}\n");
+    let two = |mut f: Files, a: u32, b: u32| {
+        let at = f.iter_mut().find(|f| f.0 == pool).unwrap();
+        at.1 = format!("{}{}\n{}", limit(a), limit(b), at.1);
+        f
+    };
+    let differs = |base: &Files, sent: &Files| {
+        let both = |of_sent: bool, p: &str| read(if of_sent { sent } else { base }, p);
+        seen(
+            &build(base),
+            &build(sent),
+            &[pool.to_string()].into(),
+            &both,
+        )
+    };
+    let base = two(tree(), 10, 1_000_000);
+    let push = (PUSH.0.to_string(), PUSH.1.to_string());
+    let honest = differs(&base, &two(sent(), 10, 1_000_000));
+    assert_eq!((honest.moved, honest.also), (vec![push.clone()], vec![]));
+    let swapped = differs(&base, &two(sent(), 1_000_000, 10));
+    assert_eq!(swapped.moved, std::slice::from_ref(&push));
+    assert_eq!(swapped.also, [pool]);
+    // One of them changed: it is named as a symbol, and nothing else is.
+    let one = differs(&base, &two(sent(), 10, 7));
+    assert_eq!(one.moved, [push.clone(), (pool.into(), "limit".into())]);
+    assert_eq!(one.also, [""; 0]);
+    // A third of the name, which is no change of the two.
+    let mut third = two(sent(), 10, 1_000_000);
+    third.iter_mut().find(|f| f.0 == pool).unwrap().1 += &limit(3);
+    let third = differs(&base, &third);
+    assert_eq!((third.moved, third.also), (vec![push], vec![pool.into()]));
+    // Two functions that changed places, and nothing else.
+    let unit = "a/src/unit.rs";
+    let (first, last) = UNIT.split_once("\n\n").unwrap();
+    let turned = with(tree(), unit, UNIT, &format!("{last}\n{first}\n"));
+    let base = tree();
+    let both = |of_sent: bool, p: &str| read(if of_sent { &turned } else { &base }, p);
+    let v = seen(
+        &build(&base),
+        &build(&turned),
+        &[unit.to_string()].into(),
+        &both,
+    );
+    assert_eq!((v.moved, v.also), (vec![], vec![unit.to_string()]));
+}
+
+/// Review of 2026-12-25, 2: a comment is an answer where it was the task, and
+/// the verdict says that it was no more than that.
+#[test]
+fn a_comment_alone_is_told_apart() {
+    let c = issued(&tree(), &[PUSH]);
+    let noted = with(
+        tree(),
+        PUSH.0,
+        "self.sum += round(x);",
+        "// done\n        self.sum += round(x);",
+    );
+    let v = check(&c, &good(&c), &noted);
+    assert_eq!(v.wrong, [""; 0]);
+    assert_eq!(v.reworded, [(PUSH.0.to_string(), PUSH.1.to_string())]);
+    assert_eq!(check(&c, &good(&c), &sent()).reworded, []);
+}
+
+/// Review of 2026-12-25, 5: a path is one word in every record, whatever it
+/// holds, and reads back as itself.
+#[test]
+fn a_path_with_a_space_reads_back_as_itself() {
+    let odd = "b/src/my 100% \u{200b}file.rs";
+    let mut files = tree();
+    files.push((
+        odd,
+        "use a::unit::round;\n\npub fn mine() -> u64 {\n    round(9)\n}\n".into(),
+    ));
+    let lib = files.iter_mut().find(|f| f.0 == "b/src/lib.rs").unwrap();
+    lib.1 += &format!("#[path = \"{}\"]\npub mod mine;\n", &odd["b/src/".len()..]);
+    let c = issued(&files, &[ROUND, (odd, "mine")]);
+    assert!(c.touched.iter().any(|t| t.0 == odd));
+    let from = issued(&files, &[ROUND]);
+    assert!(
+        from.places
+            .iter()
+            .any(|p| p.path == odd && p.within == "mine"),
+        "{from:?}"
+    );
+    for c in [&c, &from] {
+        let text = c.issued_text().unwrap();
+        assert!(
+            text.contains(" b/src/my%20100%25%20%E2%80%8Bfile.rs "),
+            "{text}"
+        );
+        assert_eq!(&Contract::parse(&text).unwrap(), c);
+    }
+    let mut h = good(&c);
+    h.also = vec![(odd.into(), "it is what the change needs".into())];
+    h.untouched = vec![(odd.into(), "mine".into(), "it needed no change".into())];
+    assert_eq!(Handback::parse(&h.render()), Ok(h.clone()));
+    let bad = |from: &str, to: &str| Handback::parse(&h.render().replace(from, to)).unwrap_err();
+    for (to, want) in [
+        ("%2", "no byte"),
+        ("%+1", "no byte"),
+        ("%FF", "no byte"),
+        ("%é", "no byte"),
+        ("%2f", "not the canonical form"),
+        ("%41", "not the canonical form"),
+    ] {
+        let e = bad("%25", to).to_string();
+        assert!(e.contains(want), "{to}: {e}");
+    }
+    // A name that no text can hold is refused by who issues it.
+    let split = Contract {
+        packet: "T\n1".into(),
+        ..c
+    };
+    assert!(split.issued_text().is_err());
+}
+
+/// Review of 2026-12-25, 6: a line that holds a tab or a character nobody sees
+/// can be quoted, and only as itself.
+#[test]
+fn a_line_with_a_tab_inside_can_be_quoted() {
+    let files = with(
+        tree(),
+        PUSH.0,
+        "self.sum += round(x);",
+        "self.sum +=\tround(x); // no\u{200b}te",
+    );
+    let c = issued(&files, &[ROUND]);
+    let at = c.places.iter().position(|p| p.within == PUSH.1).unwrap();
+    let said = |quote: &str| {
+        let mut h = Handback {
+            contract: c.digest(),
+            places: vec![Answer::Changed; c.places.len()],
+            ..good(&c)
+        };
+        h.places[at] = holds(quote, "it adds and asks nothing of parity");
+        let h = Handback::parse(&h.render()).map_err(|e| e.to_string())?;
+        let own = |p: &str| read(&files, p);
+        let v = check_handback(&c, &h, &own, &own, &Seen::default());
+        let place = format!("place {} ", at + 1);
+        Ok::<_, String>(v.wrong.iter().filter(|w| w.starts_with(&place)).count())
+    };
+    assert_eq!(said("self.sum +=\tround(x); // note"), Ok(0));
+    assert_eq!(said("self.sum += round(x); // note"), Ok(0));
+    assert_eq!(said("self.sum +=round(x); // note"), Ok(1));
+    assert!(said("self.sum +=\tround(x); // no\u{200b}te")
+        .unwrap_err()
+        .contains("needs plain text"));
+}
+
 /// Review F5: a caller that has only the trait names nothing of the type.
 #[test]
 fn a_caller_through_a_trait_is_a_place() {
@@ -1377,6 +1531,37 @@ fn judged(text: &str) -> Vec<String> {
 fn a_bound_that_was_pushed_on_stands() {
     assert_eq!(judged(&measured()), [""; 0]);
     assert_eq!(judged(&law()), [""; 0]);
+}
+
+/// Review of 2026-12-25, 7: an evidence file is named once and has a limit,
+/// and it is read once however many bounds rest on it.
+#[test]
+fn evidence_is_read_once_and_has_a_limit() {
+    let b = Bound::parse(&measured()).unwrap();
+    let mut twice = b.clone();
+    twice.evidence.push(b.evidence[0].clone());
+    assert_eq!(
+        judge_bound(&twice, &evidence),
+        ["bound step-phase: evidence run.txt is named twice"]
+    );
+    let big = |p: &str| match p {
+        "run.txt" => Some(vec![b'x'; usize::try_from(MAX_EVIDENCE).unwrap() + 1]),
+        _ => evidence(p),
+    };
+    let e = judge_bound(&b, &big);
+    assert_eq!(e.len(), 1);
+    assert!(e[0].contains("run.txt is over 67108864 bytes"), "{e:?}");
+    let c = issued(&tree(), &[PUSH]);
+    let mut h = good(&c);
+    h.bounds = vec![b; 40];
+    let reads = std::cell::Cell::new(0);
+    let sent = |p: &str| {
+        reads.set(reads.get() + usize::from(p == "run.txt"));
+        evidence(p).or_else(|| read(&tree(), p))
+    };
+    let v = check_handback(&c, &h, &|p| read(&tree(), p), &sent, &Seen::default());
+    assert!(!v.wrong.iter().any(|w| w.starts_with("bound")), "{v:?}");
+    assert_eq!(reads.get(), 1);
 }
 
 /// Each edit of a report that stands, and what the judge says of it.
@@ -1930,4 +2115,35 @@ fn a_whole_file_and_a_dependency_cross_too() {
     assert_eq!(merged("b/src/user.rs", "sum: 0", "sum: 2"), at(2));
     assert_eq!(merged(ROUND.0, "x - x % 2", "x"), at(3));
     assert_eq!(merged(ROUND.0, "    7", "    9"), []);
+}
+
+/// Review of 2026-12-25, 9: a place that holds other symbols has crossed when
+/// one of them changed on the line of its site, and not when one changed
+/// elsewhere in it.
+#[test]
+fn a_change_inside_a_place_crosses_on_its_own_line_alone() {
+    let user = "b/src/user.rs";
+    let more = "\npub trait Extra {\n    fn zero(&self) -> u64;\n    fn far(&self) -> u64;\n}\n\nimpl Extra for Pool { fn zero(&self) -> u64 { 0 }\n    fn far(&self) -> u64 {\n        1\n    }\n}\n";
+    let base = with(tree(), user, USER, &format!("{USER}{more}"));
+    let own = with(
+        base.clone(),
+        PUSH.0,
+        "pub sum: u64,",
+        "pub sum: u64,\n    pub n: u64,",
+    );
+    let c = issued(&base, &[(PUSH.0, "Pool")]);
+    let at = c
+        .places
+        .iter()
+        .position(|p| p.path == user && p.within.starts_with("<impl"));
+    let at = at.unwrap_or_else(|| panic!("{c:?}"));
+    assert!(!c.places[at].within.contains("::zero"), "{c:?}");
+    let crossed = |from: &str, to: &str| {
+        let both = held(with(own.clone(), user, from, to));
+        let found = crossings(&c, &held(base.clone()), &held(own.clone()), &both).unwrap();
+        let place = u32::try_from(at + 1).unwrap();
+        found.contains(&Crossing::Moved { place })
+    };
+    assert!(crossed("{ 0 }", "{ 2 }"));
+    assert!(!crossed("        1\n", "        2\n"));
 }

@@ -93,7 +93,8 @@
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 /// An instrument that cries on more than this share of empty worlds is broken.
@@ -383,7 +384,9 @@ impl<'a> Lines<'a> {
             .strip_prefix(key)
             .and_then(|r| r.strip_prefix(' '))
             .ok_or_else(|| bad(n, format_args!("need `{key} ...`, found {line:?}")))?;
-        if value.trim() != value || value.is_empty() || value.chars().any(unseen) {
+        // A quote is a line of the source, which may hold a tab.
+        let odd = |c: char| unseen(c) && !(key == "quote" && c == '\t');
+        if value.trim() != value || value.is_empty() || value.chars().any(odd) {
             return Err(bad(n, format_args!("`{key}` needs plain text on its line")));
         }
         self.at += 1;
@@ -413,6 +416,43 @@ fn unseen(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{ad}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// A source line as a quote is held against it: a tab is a space, and a
+/// character nobody sees is not there.
+fn legible(line: &str) -> String {
+    let tab = |c| if c == '\t' { ' ' } else { c };
+    let kept: String = line.chars().map(tab).filter(|c| !unseen(*c)).collect();
+    kept.trim().to_string()
+}
+
+/// A path as the records and the findings write it: one word. A space, a `%`
+/// and what cannot be seen stand as `%` and two hex digits a byte.
+pub fn path_word(path: &str) -> String {
+    let mut o = String::new();
+    for c in path.chars() {
+        if c == '%' || c.is_whitespace() || unseen(c) {
+            for b in c.encode_utf8(&mut [0; 4]).bytes() {
+                let _ = write!(o, "%{b:02X}");
+            }
+        } else {
+            o.push(c);
+        }
+    }
+    o
+}
+
+fn path_at(word: &str, line: usize) -> Result<String, OmError> {
+    let wrong = || bad(line, format_args!("{word:?} holds a `%` that is no byte"));
+    let mut parts = word.split('%');
+    let mut out = parts.next().unwrap_or("").as_bytes().to_vec();
+    for p in parts {
+        let hex = p.get(..2).filter(|h| !h.starts_with('+'));
+        let hex = hex.ok_or_else(wrong)?;
+        out.push(u8::from_str_radix(hex, 16).map_err(|_| wrong())?);
+        out.extend_from_slice(&p.as_bytes()[2..]);
+    }
+    String::from_utf8(out).map_err(|_| wrong())
 }
 
 fn number(s: &str, line: usize) -> Result<u32, OmError> {
@@ -474,7 +514,7 @@ impl Contract {
             self.packet, self.base, self.graph, self.may_leave, self.unresolved, self.untied
         );
         for (path, name) in &self.touched {
-            let _ = writeln!(o, "touch {path} {name}");
+            let _ = writeln!(o, "touch {} {name}", path_word(path));
         }
         for p in &self.places {
             let sites: Vec<String> = p
@@ -492,7 +532,7 @@ impl Contract {
                 "place {} {} {} {sites} {}",
                 p.side.name(),
                 p.class,
-                p.path,
+                path_word(&p.path),
                 p.within
             );
         }
@@ -527,7 +567,7 @@ impl Contract {
         };
         while let Some(v) = l.maybe("touch")? {
             let (path, name) = split(v, l.at, "touch PATH SYMBOL")?;
-            c.touched.push((path.to_string(), name.to_string()));
+            c.touched.push((path_at(path, l.at)?, name.to_string()));
         }
         while let Some(v) = l.maybe("place")? {
             let form = "place SIDE CLASS PATH SITES WITHIN";
@@ -552,7 +592,7 @@ impl Contract {
             c.places.push(Place {
                 side: Side::parse(side, l.at)?,
                 class: class.to_string(),
-                path: path.to_string(),
+                path: path_at(path, l.at)?,
                 within: within.to_string(),
                 sites,
                 writes,
@@ -564,6 +604,16 @@ impl Contract {
         l.end()?;
         canonical(text, &c.render())?;
         Ok(c)
+    }
+
+    /// The text the other side is given, once it was read back as this
+    /// record: an issuer that writes what nobody can read stops there.
+    pub fn issued_text(&self) -> Result<String, OmError> {
+        let text = self.render();
+        match Contract::parse(&text)? == *self {
+            true => Ok(text),
+            false => Err(bad(0, "the contract is another one when it is read back")),
+        }
     }
 
     pub fn digest(&self) -> Digest32 {
@@ -764,10 +814,10 @@ impl Handback {
             let _ = writeln!(o, "context {} {}\nbecause {because}", n + 1, taken.name());
         }
         for (path, because) in &self.also {
-            let _ = writeln!(o, "also {path}\nbecause {because}");
+            let _ = writeln!(o, "also {}\nbecause {because}", path_word(path));
         }
         for (path, name, because) in &self.untouched {
-            let _ = writeln!(o, "untouched {path} {name}\nbecause {because}");
+            let _ = writeln!(o, "untouched {} {name}\nbecause {because}", path_word(path));
         }
         for b in &self.bounds {
             o.push_str(&b.render());
@@ -815,11 +865,12 @@ impl Handback {
             h.context.push((taken, l.take("because")?.to_string()));
         }
         while let Some(v) = l.maybe("also")? {
-            h.also.push((v.to_string(), l.take("because")?.to_string()));
+            let path = path_at(v, l.at)?;
+            h.also.push((path, l.take("because")?.to_string()));
         }
         while let Some(v) = l.maybe("untouched")? {
             let (path, name) = split(v, l.at, "untouched PATH SYMBOL")?;
-            let (path, name) = (path.to_string(), name.to_string());
+            let (path, name) = (path_at(path, l.at)?, name.to_string());
             h.untouched
                 .push((path, name, l.take("because")?.to_string()));
         }
@@ -916,22 +967,39 @@ fn instrument_points(b: &Bound) -> Vec<String> {
 /// What is wrong with a bound report, every point of it, so that one round
 /// answers them all. Empty: it stands. `read` gives the evidence files.
 pub fn judge_bound(b: &Bound, read: ReadFile<'_>) -> Vec<String> {
+    judge(b, &|p| read(p).map(|bytes| size_and_digest(&bytes)))
+}
+
+/// What of an evidence file is judged. One over the limit is not hashed.
+type Weighed = (u64, Option<Digest32>);
+
+fn size_and_digest(bytes: &[u8]) -> Weighed {
+    let size = bytes.len() as u64;
+    (size, (size <= MAX_EVIDENCE).then(|| sha256(bytes)))
+}
+
+fn judge(b: &Bound, evidence: &dyn Fn(&str) -> Option<Weighed>) -> Vec<String> {
     let mut wrong: Vec<String> = Vec::new();
     let mut say = |s: String| wrong.push(format!("bound {}: {s}", b.name));
     if b.evidence.is_empty() {
         say("it names no evidence".into());
     }
+    let mut listed: BTreeSet<&str> = BTreeSet::new();
     for (path, digest) in &b.evidence {
-        match read(path) {
+        if !listed.insert(path) {
+            say(format!("evidence {path} is named twice"));
+            continue;
+        }
+        match evidence(path) {
             None => say(format!("evidence {path} is not a file of the tree")),
-            Some(bytes) if bytes.is_empty() => say(format!("evidence {path} is empty")),
-            Some(bytes) if sha256(&bytes) != *digest => {
+            Some((0, _)) => say(format!("evidence {path} is empty")),
+            Some((_, None)) => say(format!("evidence {path} is over {MAX_EVIDENCE} bytes")),
+            Some((_, Some(is))) if is != *digest => {
                 say(format!("evidence {path} is not the file it names"));
             }
             Some(_) => {}
         }
     }
-    let listed: BTreeSet<&str> = b.evidence.iter().map(|e| e.0.as_str()).collect();
     let states = b.redesigns.iter().filter_map(|r| match &r.state {
         State::Proposed => None,
         State::Kept(e) | State::Refuted(e) => Some(e.as_str()),
@@ -1116,6 +1184,9 @@ pub struct Verdict {
     pub reasons: usize,
     /// What was to be touched and was not.
     pub untouched: Vec<(String, String)>,
+    /// What was to be touched and differs in a comment or its line breaks
+    /// alone: done, where the comment was the task, and nothing a program sees.
+    pub reworded: Vec<(String, String)>,
 }
 
 /// The whole lines, without the white space around them, that hold the bytes
@@ -1186,7 +1257,8 @@ fn quotes_wrong(p: &Place, base: &[u8], quotes: &[String]) -> Option<String> {
         }
         for (s, q) in p.sites.iter().zip(quotes) {
             // A path over two lines is quoted by its first.
-            if lines_at(base, s.start as usize, s.end as usize).first() != Some(q) {
+            let is = lines_at(base, s.start as usize, s.end as usize);
+            if is.first().map(|l| legible(l)) != Some(legible(q)) {
                 return Some(format!("{q:?} is not the whole of line {}", s.line));
             }
         }
@@ -1214,14 +1286,13 @@ fn quotes_wrong(p: &Place, base: &[u8], quotes: &[String]) -> Option<String> {
     } else if p.sites.is_empty() && lines.iter().any(named) {
         lines.retain(named);
     }
+    let stands = |q: &str| lines.iter().any(|l| legible(l) == legible(q));
     match quotes {
-        [q] if !lines.contains(q) && !p.writes.is_empty() => Some(format!(
+        [q] if !stands(q) && !p.writes.is_empty() => Some(format!(
             "{q:?} is not a whole line of it that writes {}",
             p.writes.join(" or ")
         )),
-        [q] if !lines.contains(q) => {
-            Some(format!("{q:?} is not a whole line of it, or only names it"))
-        }
+        [q] if !stands(q) => Some(format!("{q:?} is not a whole line of it, or only names it")),
         [q] if !solid(q) && lines.iter().any(|l| solid(l)) => Some(format!(
             "{q:?} is a line of under {MIN_QUOTE} characters, and it has longer ones"
         )),
@@ -1273,10 +1344,15 @@ pub fn check_handback(
         !among(&seen.moved, &t.0, &t.1) && !among(&seen.reworded, &t.0, &t.1)
     };
     v.untouched = c.touched.iter().filter(still).cloned().collect();
+    let only = |t: &&(String, String)| {
+        !among(&seen.moved, &t.0, &t.1) && among(&seen.reworded, &t.0, &t.1)
+    };
+    v.reworded = c.touched.iter().filter(only).cloned().collect();
     for (path, name) in &v.untouched {
         match h.untouched.iter().find(|u| u.0 == *path && u.1 == *name) {
             None => v.wrong.push(format!(
-                "{path} {name} was to be changed and was not; say why in an `untouched` line"
+                "{} {name} was to be changed and was not; say why in an `untouched` line",
+                path_word(path)
             )),
             Some(u) if words(&u.2) < MIN_WORDS => v
                 .wrong
@@ -1365,7 +1441,8 @@ pub fn check_handback(
                 }
                 if whole {
                     let now = lines_of(after.as_deref().unwrap_or_default());
-                    if quotes.iter().any(|q| !now.contains(q)) {
+                    let now: BTreeSet<String> = now.iter().map(|l| legible(l)).collect();
+                    if quotes.iter().any(|q| !now.contains(&legible(q))) {
                         v.wrong
                             .push(format!("{at} is said to hold and its quote is gone"));
                     }
@@ -1411,7 +1488,8 @@ pub fn check_handback(
         .collect();
     for p in need.iter().filter(|p| !said.contains(p)) {
         v.wrong.push(format!(
-            "{p} differs in more than the touched symbols; say what and why in an `also` line"
+            "{} differs in more than the touched symbols; say what and why in an `also` line",
+            path_word(p)
         ));
     }
     for p in said.iter().filter(|p| !need.contains(p)) {
@@ -1434,8 +1512,15 @@ pub fn check_handback(
             v.unread, c.may_leave
         ));
     }
+    // Each file once, however many bounds rest on it.
+    let known: RefCell<BTreeMap<String, Option<Weighed>>> = RefCell::default();
+    let evidence = |p: &str| {
+        let mut known = known.borrow_mut();
+        let read = || sent(p).map(|bytes| size_and_digest(&bytes));
+        *known.entry(p.to_string()).or_insert_with(read)
+    };
     for b in &h.bounds {
-        v.wrong.extend(judge_bound(b, sent));
+        v.wrong.extend(judge(b, &evidence));
     }
     v
 }

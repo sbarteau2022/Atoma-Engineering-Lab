@@ -254,7 +254,7 @@ fn the_meter_counts_the_rows_each_read_touched() {
     assert_eq!(read_keyed(&[1.0], &ff, 4).unwrap().1, t(4, 2, 5));
 }
 
-/// The cost arithmetic on the served model's shapes (ONE_MIND line 798,
+/// The cost arithmetic on the served model's shapes (ONE_MIND §3.7.15,
 /// `evidence/m1/bytes/4bit-per-tensor.tsv`): hidden 1,024, 3,584 units, three
 /// matrices a block, 4-bit codes with 4 side bytes per 64 elements.
 #[test]

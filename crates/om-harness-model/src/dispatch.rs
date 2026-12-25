@@ -2394,6 +2394,7 @@ fn govern_slices(
             nodes,
         );
         let c = issue(tree.code(), &ask).map_err(at)?;
+        c.issued_text().map_err(|e| at(e.to_string()))?;
         briefs.push((
             n.clone(),
             brief(

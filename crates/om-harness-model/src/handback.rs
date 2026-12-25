@@ -56,7 +56,8 @@ use crate::slice_command::manifest_of;
 use crate::workspace::DirWorkspace;
 use om_code::contract::{ask_of, check, crossings, issue, issue_over, moved, Ask, Crossing, Tree};
 use om_code::port::LinkedCode;
-use om_contract::{open_points, Answer, Bound, Contract, Ends, Handback, Place, Side, Verdict};
+use om_contract::{open_points, path_word, Bound, Contract, Ends, Handback, Place, Side, Verdict};
+use om_harness::agent::code::{CodePort, FileFact, FileLevel};
 use om_harness::agent::sitrep;
 use om_harness::agent::slice::Manifest;
 use om_harness::ir::harness_loop::{Disposition, EntryKind, Exclusion, LoopPlan};
@@ -338,7 +339,7 @@ fn place_line(n: usize, p: &Place) -> String {
 pub fn table(c: &Contract, from: usize, room: usize) -> String {
     let mut o = format!("contract {}\n", c.digest());
     for (path, name) in &c.touched {
-        let _ = writeln!(o, "to change: {path} {name}");
+        let _ = writeln!(o, "to change: {} {name}", path_word(path));
     }
     let mut shown = from.saturating_sub(1);
     for (n, p) in c.places.iter().enumerate().skip(shown) {
@@ -392,7 +393,8 @@ end
   4's is written `because as 4`.
 - One `context` for every node: `uses`, `meets` (it speaks against the work) or `sets-aside`.
 - One `also` for every file that differs in anything but the symbols to change: a new file, a
-  document, a `use`, a comment elsewhere. In the order of their paths.
+  document, a `use`, a comment elsewhere, two items that changed places. In the order of their
+  paths. A space in a path is written `%20`.
 - One `untouched` for every symbol listed as `to change` that you did not change.
 - Leave out the lines you have nothing for. The orchestrator compares all of it with the two trees.
 
@@ -445,6 +447,13 @@ pub fn brief(
             "You are given whole files, so nothing is named to change yet. Before you change a \
              symbol, read who uses it and what it leans on. When you finish, the contract is \
              issued again over what you changed, and you answer that one.\n",
+        );
+    }
+    if no_graph.is_none() {
+        o.push_str(
+            "The graph holds symbols of the packages' source files alone. For a script, a document \
+             or a manifest you change, look yourself for what uses it, and say what you found in \
+             its `also` line. The reviewer rules on it.\n",
         );
     }
     let _ = write!(o, "\n# What was predicted ({id})\n\n{design}\n");
@@ -561,7 +570,17 @@ impl VerifierPort for HandbackVerifier {
                 String::from_utf8_lossy(name)
             )));
         }
-        let sent = HeldTree::now(&self.work, &self.commit, &self.exclusions).map_err(refuse)?;
+        if !self.work.is_dir() {
+            return Err(refuse(format!("{} is no folder", self.work.display())));
+        }
+        // What stands in the child's tree is the child's to mend.
+        let sent = match HeldTree::now(&self.work, &self.commit, &self.exclusions) {
+            Ok(sent) => sent,
+            Err(why) => {
+                let why = format!("your tree cannot be handed back as it is: {why}\n");
+                return Ok(VerifyAnswer::Fail(why.into_bytes()));
+            }
+        };
         let text = String::from_utf8_lossy(summary);
         Ok(
             match answer(&self.base, &self.contract, &sent, &text).map_err(refuse)? {
@@ -722,16 +741,6 @@ pub fn points(
                 format!("place {}, {} {} {}", n + 1, p.side.name(), p.path, p.within)
             })
     };
-    let answers = t.handback.places.iter().enumerate();
-    add(
-        "unread",
-        answers
-            .filter_map(|(n, a)| match a {
-                Answer::Unread { because } => Some(format!("{}: {because}", place(n))),
-                _ => None,
-            })
-            .collect(),
-    );
     let still = t.handback.untouched.iter();
     add(
         "untouched",
@@ -739,6 +748,15 @@ pub fn points(
             .map(|(p, n, because)| format!("{p} {n} was to change and did not: {because}"))
             .collect(),
     );
+    let said = t.verdict.reworded.iter();
+    add(
+        "reworded",
+        said.map(|(p, n)| {
+            format!("{p} {n} was to change, and only a comment or a line break of it did")
+        })
+        .collect(),
+    );
+    add("outside", outside(base, own));
     add("bound", t.handback.bounds.iter().map(bound_text).collect());
     let crossed = match merged.no_graph() {
         None => crossings(&t.contract, base, own, merged)?,
@@ -764,6 +782,30 @@ pub fn points(
             .collect(),
     );
     Ok(out)
+}
+
+/// The files a slice changed that the graph of its tree holds no symbols of,
+/// in one text: nobody was told what else uses them. None where the tree has
+/// no graph at all, which [`without_graph`] says.
+fn outside(base: &HeldTree, own: &HeldTree) -> Vec<String> {
+    if base.no_graph.is_some() {
+        return Vec::new();
+    }
+    let blind = |t: &HeldTree, p: &str| {
+        let level = |f: FileFact| f.level == FileLevel::Symbols;
+        t.paths.contains(p) && !t.code.file(p.as_bytes()).is_ok_and(level)
+    };
+    let of = |t: &HeldTree, p: &str| t.manifest.get(p.as_bytes()).map(|e| e.content);
+    let all = base.paths.union(&own.paths);
+    let changed = all.filter(|p| of(base, p) != of(own, p) && (blind(base, p) || blind(own, p)));
+    let named: Vec<&str> = changed.map(String::as_str).collect();
+    if named.is_empty() {
+        return Vec::new();
+    }
+    vec![format!(
+        "the graph holds no symbols of {}: no contract could say what else uses what changed there",
+        named.join(", ")
+    )]
 }
 
 /// What a dispatch leaves to rule on because a tree has no code graph: nobody
