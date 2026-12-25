@@ -11,6 +11,8 @@ use om_harness::ir::work_plan::{self, WorkForm, WorkPlan, TYPES};
 use om_harness::jail::Network;
 use om_harness::{CallLimits, ToolTransport, TransportReply};
 use om_harness_model::call_command::typecheck;
+use om_harness_model::kit::Tree;
+use om_harness_model::kit_flow::FlowBook;
 use om_harness_model::shell::JailChoice;
 use om_harness_model::task_set::tree_digest;
 use om_harness_model::wire::parse_arguments_typed;
@@ -55,6 +57,7 @@ fn config(out: &PathBuf, shared: &PathBuf) -> WorkConfig {
         kit: false,
         recall: true,
         tools: vec![(work_tool(), None)],
+        flows: None,
     }
 }
 
@@ -916,6 +919,35 @@ fn the_identity_is_what_the_scripts_run_under() {
         c.read.push("/usr".into());
     });
     assert_ne!(id(&a), id(&more));
+}
+
+/// Packet KIT-4: a workflow can change an answer, so it is in the identity.
+#[test]
+fn the_identity_holds_the_workflows() {
+    let book = |todo: &str| {
+        let look = r#"{"params":[],"plan":{"order":"one_at_a_time","scope":[],"solutions":[{"steps":[{"kind":"read","run":"ls"}]}]}}"#;
+        let flow = format!("---\nname: w\ndescription: D.\n---\n## A\n{todo}\ncheck: ok\n");
+        let tree = Tree {
+            files: vec![
+                ("tools/ok/plan.json".to_string(), look.into()),
+                ("workflows/w/WORKFLOW.md".to_string(), flow.into()),
+            ],
+            proposal: None,
+        };
+        FlowBook::of(&tree).unwrap().map(|(_, book)| book)
+    };
+    let id = |name: &str, todo: Option<&str>| {
+        let shared = Bench::with(name, |c| {
+            c.env.truncate(1);
+            c.write.clear();
+            c.flows = todo.and_then(book);
+        });
+        shared.runner.identity()
+    };
+    let (none, a) = (id("wr-flow-0", None), id("wr-flow-1", Some("Do a.")));
+    assert_ne!(none, a);
+    assert_eq!(a, id("wr-flow-2", Some("Do a.")));
+    assert_ne!(a, id("wr-flow-3", Some("Do b.")));
 }
 
 /// HARDEN-1 finding H-7: the jail is part of the identity, by what it

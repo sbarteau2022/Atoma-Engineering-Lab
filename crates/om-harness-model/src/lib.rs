@@ -64,6 +64,8 @@ pub mod gate;
 pub mod govern;
 pub mod http;
 pub mod kit;
+pub mod kit_flow;
+pub mod kit_hook;
 pub mod kit_pack;
 pub mod kit_trial;
 pub mod mcp_http;

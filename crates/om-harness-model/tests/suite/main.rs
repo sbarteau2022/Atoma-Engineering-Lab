@@ -32,6 +32,7 @@ mod http_client;
 mod hw1_options;
 mod index_command;
 mod kit;
+mod kit_flow;
 mod later_tools;
 mod library_tool;
 mod loop2_options;

@@ -45,6 +45,7 @@
 //! Provenance: written in this repository (2026-12-24). No source file is
 //! carried.
 
+use crate::kit_flow::FlowBook;
 use crate::tree::{self, at, Fault, Node, Tree};
 use crate::work_core::{check_lists, last_checks, End, Fate, StepId, WorkCore};
 use crate::work_recall::{Named, Ran, Results, NOT_RUN};
@@ -113,6 +114,9 @@ pub struct WorkConfig {
     /// The tools: the one whose calls are plans (no `KitTool`), and the
     /// kit's.
     pub tools: Vec<(ToolId, Option<KitTool>)>,
+    /// The kit's workflows (packet KIT-4): the calls of their tool are
+    /// answered from the book, and only their checks are plans.
+    pub flows: Option<FlowBook>,
 }
 
 pub struct WorkRunner {
@@ -190,6 +194,9 @@ fn identity(on: &WorkConfig) -> Result<Digest32, String> {
         put(&tool.name.0);
         put(&tool.schema.0);
     }
+    if let Some(book) = &on.flows {
+        put(&book.identity());
+    }
     // What the jail closes, by name.
     put(b"jail closes");
     jail.closes().iter().for_each(|name| put(name.as_bytes()));
@@ -215,15 +222,48 @@ impl ToolTransport for WorkRunner {
         let Some((_, kit)) = self.on.tools.iter().find(|(id, _)| id == tool) else {
             return Err(refuse(format!("no such tool (schema={})", tool.schema)));
         };
+        if let Some(mut book) = self.on.flows.take_if(|b| b.id == *tool) {
+            let given = decode_args(arguments)?;
+            let out = self.on.out.clone();
+            let said = book.call(&out, &given, &mut |check, parts| {
+                let wall = limits.wall_millis / parts;
+                let (passed, report) = self.run(&check.plan, &[], &[], wall)?;
+                Ok((passed, lossy(&report)))
+            });
+            self.on.flows = Some(book);
+            let (passed, text) = said?;
+            return Ok(match passed {
+                true => TransportReply::Returned(text.into_bytes()),
+                false => TransportReply::Failed(text.into_bytes()),
+            });
+        }
         let (plan, args) = match kit {
             None => (WorkPlan::decode(arguments)?, Vec::new()),
             Some(kit) => (kit.plan.clone(), decode_args(arguments)?),
         };
+        let (passed, report) = self.run(&plan, &args, arguments, limits.wall_millis)?;
+        Ok(match passed {
+            true => TransportReply::Returned(report),
+            false => TransportReply::Failed(report),
+        })
+    }
+}
+
+impl WorkRunner {
+    /// Runs one plan within `wall_millis`: whether it passed, and its report.
+    fn run(
+        &mut self,
+        plan: &WorkPlan,
+        args: &[(String, String)],
+        sent: &[u8],
+        wall_millis: u64,
+    ) -> Result<(bool, Vec<u8>), OmError> {
+        let refuse = |what: String| OmError::Refused(format!("harness.work: {what}"));
         let class = plan.check().map_err(|m| refuse(m.to_string()))?;
         self.calls += 1;
         let (lists, of) = match class {
             Class::Look => (Vec::new(), Vec::new()),
-            Class::Change => check_lists(&plan),
+            Class::Change => check_lists(plan),
         };
         let parts = match class {
             Class::Look => plan.solutions.len(),
@@ -235,19 +275,15 @@ impl ToolTransport for WorkRunner {
             number: self.calls,
             dir: self.on.out.join("plan").join(self.calls.to_string()),
             work: self.on.out.join("work"),
-            plan: &plan,
+            plan,
             class,
-            args: &args,
+            args,
             results: &self.results,
             lists,
             of,
-            share: Duration::from_millis(limits.wall_millis / parts as u64),
+            share: Duration::from_millis(wall_millis / parts as u64),
         };
-        let (passed, report) = call.run(arguments).map_err(|f| refuse(f.to_string()))?;
-        Ok(match passed {
-            true => TransportReply::Returned(report),
-            false => TransportReply::Failed(report),
-        })
+        call.run(sent).map_err(|f| refuse(f.to_string()))
     }
 }
 

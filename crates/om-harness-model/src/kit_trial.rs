@@ -61,7 +61,9 @@
 //! - **unworthy** otherwise.
 //!
 //! A change to a skill is counted as exercised by any passing call of
-//! `skill` (the call's argument is kept only as a digest).
+//! `skill` (the call's argument is kept only as a digest). A change to a
+//! workflow or a hook is counted from the run's `kit-events.txt`
+//! (`events_of`), since no call of the model carries it (packet KIT-4).
 //!
 //! # What it gates
 //!
@@ -162,8 +164,38 @@ pub struct Receipt {
     pub reason: String,
 }
 
-/// The entries the candidate adds or changes, as the names a call of them
-/// carries: each changed tool's name, and `skill` when a skill changed.
+/// The name under which an entry's use is counted: a tool's call carries its
+/// own, a skill's `skill`, a pack's `load_pack`. A workflow and a hook are
+/// counted from the run's events ([`events_of`]), under their kind and name.
+fn called(kind: &str, name: String) -> String {
+    match kind {
+        "skills" => "skill".to_string(),
+        "packs" => crate::kit_pack::LOAD_PACK.to_string(),
+        "workflows" => format!("workflow:{name}"),
+        "hooks" => format!("hook:{name}"),
+        _ => name,
+    }
+}
+
+/// How often a run used one of `names` through a workflow or a hook, from
+/// the lines of its `kit-events.txt` (packet KIT-4). A changed workflow
+/// counts when a step's check went from not passing to passing; a changed
+/// hook, and a changed tool that is the check of either, when it ran to an
+/// end.
+fn events_of(text: &str, names: &[String]) -> u32 {
+    let has = |n: &str| names.iter().any(|m| m == n);
+    let used = |line: &&str| match line.split(' ').collect::<Vec<_>>()[..] {
+        ["workflow", name, _, what, check] => {
+            what == "passed" && has(&format!("workflow:{name}")) || check != "-" && has(check)
+        }
+        ["hook", name, _, "passed" | "failed", check] => has(&format!("hook:{name}")) || has(check),
+        _ => false,
+    };
+    text.lines().filter(used).count() as u32
+}
+
+/// The entries the candidate adds or changes, as the names their use is
+/// counted under.
 pub fn changed_names(base: &Tree, cand: &Tree) -> Vec<String> {
     let folder = |path: &str| {
         let mut it = path.splitn(3, '/');
@@ -179,11 +211,7 @@ pub fn changed_names(base: &Tree, cand: &Tree) -> Vec<String> {
             continue;
         }
         if let Some((top, name)) = folder(path) {
-            let call = if top == "skills" {
-                "skill".to_string()
-            } else {
-                name
-            };
+            let call = called(&top, name);
             if !names.contains(&call) {
                 names.push(call);
             }
@@ -199,11 +227,7 @@ pub fn changed_names(base: &Tree, cand: &Tree) -> Vec<String> {
                 .files
                 .iter()
                 .any(|(p, _)| p.starts_with(&format!("{top}/{name}/")));
-            let call = if top == "skills" {
-                "skill".to_string()
-            } else {
-                name
-            };
+            let call = called(&top, name);
             if kept && !names.contains(&call) {
                 names.push(call);
             }
@@ -571,9 +595,16 @@ fn trial_in(
                 None,
             )?;
             for ((name, _), (st, exit)) in batch.iter().zip(started.iter().zip(exits)) {
-                let measured = read_run(&out.join(arm).join(name)).and_then(|log| {
+                let dir = out.join(arm).join(name);
+                let measured = read_run(&dir).and_then(|log| {
                     let m = measure(&log)?;
                     let (calls, changed_calls) = calls_of(&log, &changed);
+                    let events = match fs::read_to_string(dir.join(crate::kit_flow::EVENTS)) {
+                        Ok(text) => text,
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+                        Err(e) => return Err(format!("cannot read the run's kit events: {e}")),
+                    };
+                    let changed_calls = changed_calls + events_of(&events, &changed);
                     Ok(Measured {
                         head: log.head(),
                         passed: m.passed,
@@ -788,6 +819,21 @@ mod tests {
         }
     }
 
+    /// Packet KIT-4: what counts as a use of a workflow, a hook and a check.
+    #[test]
+    fn only_a_check_that_ran_to_an_end_is_a_use() {
+        let text = "workflow w 1 opened ok\nworkflow w 1 failed ok\nworkflow w 1 passed ok\n\
+                    workflow w 2 already done_ok\nworkflow w 2 idle done_ok\nworkflow w 2 complete -\n\
+                    hook h after no-time ok\nhook h finish fault ok\nhook h finish failed ok\nfinish refused 1\n";
+        let used = |n: &str| events_of(text, &[n.to_string()]);
+        assert_eq!(used("workflow:w"), 1);
+        assert_eq!(used("hook:h"), 1);
+        // The check itself: three times by the workflow, once by the hook.
+        assert_eq!(used("ok"), 4);
+        assert_eq!(used("done_ok"), 2);
+        assert_eq!((used("workflow:x"), used("w"), used("-")), (0, 0, 0));
+    }
+
     #[test]
     fn the_changed_entries_are_named_as_their_calls_are() {
         let base = tree(&[
@@ -805,6 +851,16 @@ mod tests {
             ("tools/new/run", "n"),
         ]);
         assert_eq!(changed_names(&base, &cand), ["new", "skill"]);
+        // Packet KIT-4: a workflow and a hook go by kind and name.
+        let more = tree(&[
+            ("hooks/h/HOOK.md", "h"),
+            ("packs/p/PACK.md", "p"),
+            ("workflows/w/WORKFLOW.md", "w"),
+        ]);
+        assert_eq!(
+            changed_names(&tree(&[]), &more),
+            ["hook:h", "load_pack", "workflow:w"]
+        );
         // Removing a tool only: nothing to call.
         let only_removed = tree(&[
             ("skills/a/SKILL.md", "x"),

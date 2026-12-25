@@ -175,12 +175,14 @@ pub fn utc(at: SystemTime) -> Option<String> {
 /// The receipt of one closed run, as the table in the module documentation
 /// says.
 pub fn campaign_receipt(facts: &RunFacts<'_>) -> CampaignReceipt {
+    // Packet KIT-4: the agent's own hooks are no judge.
     let verifier = facts
         .plan
         .parts()
         .verifier
         .as_ref()
-        .map(|v| String::from_utf8_lossy(&v.name).into_owned());
+        .map(|v| String::from_utf8_lossy(&v.name).into_owned())
+        .filter(|name| name != crate::kit_hook::KIT_HOOKS);
     let mut rows = Vec::new();
     let mut finish_refusals = 0i64;
     for entry in facts.log.entries() {

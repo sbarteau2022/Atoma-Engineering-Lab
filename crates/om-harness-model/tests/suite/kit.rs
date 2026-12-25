@@ -42,7 +42,7 @@ fn greet_plan(word: &str) -> String {
 /// The agent writes the tool `greet` and its proposal into the draft with the
 /// shell, and tries to write into the kit the run reads, which the jail
 /// refuses.
-fn write_tool() -> String {
+pub fn write_tool() -> String {
     let script = format!(
         "mkdir -p ../kit-draft/tools/greet && cd ../kit-draft && \
          printf '%s\\n' --- 'name: greet' 'description: Writes a greeting to the file greeted.' --- > tools/greet/TOOL.md && \
@@ -54,17 +54,17 @@ fn write_tool() -> String {
     call("c2", "shell", serde_json::json!({"script": script}))
 }
 
-fn plan_of(out: &Path) -> LoopPlan {
+pub fn plan_of(out: &Path) -> LoopPlan {
     LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap()
 }
 
-fn kit(args: &[&str]) -> std::process::Output {
+pub fn kit(args: &[&str]) -> std::process::Output {
     let mut all = vec!["kit"];
     all.extend_from_slice(args);
     om_loop_args(&all)
 }
 
-fn line_value(stdout: &str, key: &str) -> String {
+pub fn line_value(stdout: &str, key: &str) -> String {
     stdout
         .lines()
         .find_map(|l| l.strip_prefix(key))
@@ -97,7 +97,12 @@ fn review_file(
     path.to_string_lossy().into_owned()
 }
 
-fn run_with_kit(peer: &Peer, out: &Path, dir: &TempDir, kit_dir: &Path) -> std::process::Output {
+pub fn run_with_kit(
+    peer: &Peer,
+    out: &Path,
+    dir: &TempDir,
+    kit_dir: &Path,
+) -> std::process::Output {
     record(
         peer,
         out,
@@ -112,7 +117,7 @@ fn run_with_kit(peer: &Peer, out: &Path, dir: &TempDir, kit_dir: &Path) -> std::
     )
 }
 
-fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
+pub fn call(id: &str, tool: &str, args: serde_json::Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
 
@@ -235,7 +240,7 @@ fn trial(
 /// says in its own record that its folder stood under a directory every
 /// account could write when it ended, and the trial's look at that run's
 /// folder says the same: both are true of that moment.
-fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> PathBuf {
+pub fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let out = dir.join(name);
     let mut lines = match eventful {
@@ -412,7 +417,7 @@ fn jail_state(plans: &Path) -> String {
 }
 
 /// A review whose prediction cites the trial's receipt.
-fn review_citing(dir: &Path, name: &str, proposal: &str, receipt: &str) -> String {
+pub fn review_citing(dir: &Path, name: &str, proposal: &str, receipt: &str) -> String {
     let text = format!(
         "om-govern review v1\nreviewer reviewer-b\nreviewer-model other-model\ndispatch-head {proposal}\nverdict accept\nprediction P1 held {receipt}\nattempt evidence.txt ran greet with an input holding spaces and a quote\n"
     );

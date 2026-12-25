@@ -337,6 +337,15 @@ fn derive<S: DeliverableStore>(
         .ok_or("the chain is closed as finished and holds no finish")?;
     let evidence = match (record, pass) {
         (Some(r), _) => r.as_bytes().to_vec(),
+        // Packet KIT-4: the agent wrote its kit's hooks, so what they pass is
+        // its own word.
+        (None, Some(_))
+            if plan.parts().verifier.as_ref().is_some_and(|v| v.name == crate::kit_hook::KIT_HOOKS.as_bytes()) =>
+        {
+            return Err(Refusal::NotKnowledge(
+                "only the kit's own hooks passed this run, which verify nothing, and no acceptance record was given (--accept)".into(),
+            ))
+        }
         (None, Some(p)) => format!(
             "verifier {} pass {p}",
             plan.parts()

@@ -136,14 +136,22 @@ pub struct Offered {
 }
 
 /// Opens the runner of `tools` with `on`, whose own list of tools is filled
-/// in here, and grants each tool `max_calls` calls of `wall_millis`.
+/// in here, and grants each tool `max_calls` calls of `wall_millis`. The
+/// `quiet` tools have no declaration and no grant: the harness calls them (a
+/// kit's hooks, packet KIT-4), and the model cannot.
 pub fn offer(
     tools: &[WorkTool],
+    quiet: &[WorkTool],
     mut on: WorkConfig,
     max_calls: u32,
     wall_millis: u64,
 ) -> Result<Offered, String> {
     on.tools = tools.iter().map(|t| (t.id, t.kit.clone())).collect();
+    for t in quiet {
+        if !on.tools.iter().any(|(id, _)| *id == t.id) {
+            on.tools.push((t.id, t.kit.clone()));
+        }
+    }
     let executor = ToolExecutor::new(WorkRunner::open(on)?).map_err(|e| e.to_string())?;
     let grant = |t: &WorkTool| Capability {
         executor: executor.identity(),

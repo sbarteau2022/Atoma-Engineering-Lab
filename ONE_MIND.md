@@ -8212,6 +8212,31 @@ So the server has no internet at run time, and `allocations.json` gives no agent
 | KP3 | The trial as it was would have called every hook-only change unexercised | the old `changed_names` and `calls_of` count a hook |
 | KP4 | At least one planted fault gets past the first set of tests | every planted fault fails a test at once |
 
+**Results (2026-12-25).** All seven criteria hold. The runs are of `om-loop` against the protocol peer: the calls are scripted, so what is shown is the mechanism. No model has yet written a workflow or a hook of its own accord, and nobody but the author has reviewed the code.
+
+| Id | How it was checked |
+|---|---|
+| KW1 | Unit tests of `kit_flow`, `kit_hook` and `kit`: 7 forms of a hook, 9 of a workflow and 4 of a check or a tool named by one are refused with the file and the reason. |
+| KW2 | `a_workflow_and_hooks_the_agent_wrote_land_and_act_in_the_next_run`: the text of step 2 is in none of the requests before the check of step 1 passed; a step undone by a later one becomes the current step again. |
+| KW3 | The same test and `a_hook_has_only_the_time_its_call_left`: the hook after `greet` runs on it alone, the one after the shell on the shell alone; a check of 8 s in a call of 3 s is stopped, and a call that timed out has no hook. The byte bound is a unit test. |
+| KW4 | `a_hook_that_never_passes_refuses_three_finishes_and_no_more`, and `the_operators_checker_comes_first_and_a_pack_does_not_silence_a_hook`: no hook runs until the operator's checker has passed, and the receipt of the pass is the checker's. |
+| KW5 | The first of these two: enrolment gives nothing, and the judge `task_passed` is refused for lack of a judge. |
+| KW6 | The test of KW2: written in a run, proposed, tried, accepted, applied, used in the next run, and that run says `replay: the same chain`. |
+| KW7 | The binary of the commit before this packet's code and the one with it, on the same task, wrote the same `plan.bin`: SHA-256 `51c287c3...` without a checker, `8e1dc5b8...` with `engineering_verify`. |
+
+| Prediction | Outcome |
+|---|---|
+| KP1 | Held: nothing under `crates/om-harness` changed. |
+| KP2 | Held. |
+| KP3 | Held: with the events left out of the count, the trial of a change of one hook is unworthy (`a_change_of_a_hook_alone_is_tried_by_its_own_runs` fails). |
+| KP4 | Held, by more than expected: 27 faults were planted one at a time, and 10 got past the first tests. Among them: a hook given 60 s whatever its call had left, a hook run after a timed-out call, the operator's receipt replaced by the hooks' own word, checks not looked up when the kit is read, a trial that reads no events. Tests were added, and all 27 now fail one. |
+
+`om-harness-model`: 97 unit and 275 suite tests pass (3 ignored, as before).
+
+**What we learned.** The first tests followed one good run from end to end and pinned its events line by line, and that caught every fault in the order of steps. What it missed were the limits and the refusals, which a good run never meets.
+
+**Owed.** A real model that writes a workflow or a hook unprompted, tried against the kit of before. A review by someone else. `om-ple` loads no kit yet, so none of this is in the competition entry (§8.4.60).
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.
@@ -8371,6 +8396,7 @@ Taken 2026-12-17 at main `3b735b7` by three scoped read-only subagents (engine a
 | Telemetry export to OTLP (OBS-3) | `om-hosted::otlp` (`EXPORTED`, the vocabularies, `encode`), `om-hosted::export`, `om-loop export` | yes: `om-loop export --db FILE --cursor FILE` with `--url URL` or `--dry-run FILE` reads an `om-loop index` file | none (the live proof is the om-hosted library row's) | OTLP/HTTP JSON (spec 1.12.0, `https://opentelemetry.io/docs/specs/otlp/`, read 2026-12-20) to `/v1/traces`: per closed run one `invoke_agent` span with the decisions as `om.decision` events, one `chat` span per model call and one `execute_tool` span per tool call, under GenAI attribute names (`https://opentelemetry.io/docs/specs/semconv/registry/attributes/gen-ai/`, read 2026-12-20). Off unless a command is run. Every attribute is a row of the one allow-list table `EXPORTED` (33 keys: digests, counts, timings, decision kinds, token counts and closed words), a key outside it is a build fault, and a stored word outside its vocabulary refuses the export naming the column and the word's length and digest, never the word; tool names, summary labels, refusal details, decision choices and request ids are never read. A cursor file lists the runs sent; 429, 502, 503 and 504 leave it unmoved and a later export resumes; `partialSuccess.rejectedSpans` is counted. The export reads the store and writes nothing to a run folder: the folders and `loop.head` are byte-equal before and after (test). **hole**: span times are the anchor given at export plus the hooks' millisecond readings, not wall-clock times of the run; **hole**: tool and model names are not exported (only a tool name's digest); **hole**: tested against an OpenTelemetry Collector, not HyperDX | HyperDX as the target (OBS-3's named sink); the live sink |
 | Campaign judges, engineering checker | `om-harness::agent::judges`, `om-harness::engineering` | yes: `om-loop --judge` (six one-run judges; the three that compare two runs are refused) and `--verifier engineering_verify` (HW-1) | none | The receipt is projected from the run record; latency, memory, deliverables and mind are not recorded, so the judges that need them refuse by name | The missing receipt fields (latency: OBS-2); pair judges over two run folders |
 | MCP edge | `om-harness-mcp::{stdio, rpc, engineering, offer, turns}` | yes: `om-loop --mcp-server` (HW-1), with `--mcp-arg`, `--mcp-env` and `--turns-tool` since HAR-YIELD; typed parameters (numbers, enums, arrays, objects, defaults, formats) read from a tool's `inputSchema` since HAR-OFFER, the rest refused by name | none | Conformance against our own test server only | A third-party server |
+| Workflows and hooks of a kit (KIT-4, §8.4.67) | `om-harness-model` (`kit_flow`, `kit_hook`; joins in `kit`, `work_run`, `kit_trial`, `main`) | yes: `om-loop --kit`, when the live kit holds one | none: scripted runs only | A workflow's step opens when the check of the one before it passed; a hook runs its check after named tools or before a finish, which it refuses at most 3 times; `OUT/kit-events.txt` records each. Not in `om-ple` | A real model that writes one unprompted, tried against the kit of before |
 | Competition entry (PLE-1, PLE-2) | `om-ple::{session, egress, stream, model, mcp, tools, delegate, plan}`, `crates/om-ple/entry/`, `scripts/ple/` | yes: the binary `om-ple`, in no served path; the lead's `delegate` tool only under `OM_PLE_SUBAGENTS` | none (tests against a stand-in evaluator and model server; no scored task) | WebSocket and TLS client over rustls; up to 4 subagents at once, one level deep, each writing only inside its packet's paths through the file tools (a shell can write elsewhere, and the lead is told what changed) | The first scored run, solo and with subagents, beside the kit's reference harness |
 | Packet-plan engine | `om-harness` `Engine::run`, top-level `receipt`, `judge`, `replay` | partly (through `EnginePort`) | none | G-HAR-1/2 stated on it | Route packet plans through `om-loop`, or retire with a §11 line |
 | Frontier loop | `om-frontier` (all but `entry`) | no (§8.7) | none | Seats have no model (H-HARNESS-01) | A model behind the seats |

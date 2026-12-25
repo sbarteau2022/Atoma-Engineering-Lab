@@ -676,6 +676,8 @@ use om_harness_model::gate::{
     gate_line, parse_gate, ready, Gate, ReadyGate, TestCommandVerifier, TEST_COMMAND,
 };
 use om_harness_model::http::Url;
+use om_harness_model::kit_flow::FlowBook;
+use om_harness_model::kit_hook::{self, HookPort, HookVerifier, Hooks, KIT_HOOKS};
 use om_harness_model::mcp_http::HostedPost;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
@@ -2297,7 +2299,8 @@ fn plan_for(
     let wall = args.wall_seconds * 1000;
     // With a checker the finish wording says what the summary is and that it
     // is checked; without one the bytes are the ones the plan always had.
-    let (finish_description, summary_description): (&[u8], &[u8]) = match &args.verifier {
+    let verifier = plan_verifier(args);
+    let (finish_description, summary_description): (&[u8], &[u8]) = match &verifier {
         None => (
             b"End the task. Call it alone, after you have seen the results you need. Its summary is your claim about what you did; it is not checked here.",
             b"What you did and what you found.",
@@ -2307,6 +2310,11 @@ fn plan_for(
         Some(name) if name.as_slice() == TEST_COMMAND.as_bytes() => (
             b"End the task. Call it alone, after you have changed the workspace as the task asks. Before the run ends the task's test command is run in the workspace; if it fails you are shown its exit status and the end of its output, and the task goes on.",
             b"What you changed and why the test command should now pass. It is not what is checked: the test command is.",
+        ),
+        // Packet KIT-4: only the kit's own hooks run before the finish.
+        Some(name) if name.as_slice() == KIT_HOOKS.as_bytes() => (
+            b"End the task. Call it alone, after you have seen the results you need. Before the run ends your kit's hooks before finish are run; if one does not pass you are shown why and the task goes on.",
+            b"What you did and what you found.",
         ),
         Some(_) => (
             b"End the task. Call it alone, after you have seen the results you need. Its summary is checked before the run ends; if the check finds faults you are shown them and the task goes on.",
@@ -2761,10 +2769,7 @@ fn plan_for(
         result_clip_bytes: 16384,
         capabilities: mcp.capabilities,
         archive,
-        verifier: args
-            .verifier
-            .as_ref()
-            .map(|name| FinishVerifier { name: name.clone() }),
+        verifier: verifier.map(|name| FinishVerifier { name }),
         policy,
     })
     .map_err(|e| e.to_string())
@@ -3071,6 +3076,26 @@ fn commands_env(args: &Args) -> Vec<(Vec<u8>, Vec<u8>)> {
     env
 }
 
+/// The finish verifier the plan names: the operator's, else the kit's own
+/// hooks when one runs before the finish (packet KIT-4). A plan with no
+/// finish names none.
+fn plan_verifier(args: &Args) -> Option<Vec<u8>> {
+    let hooks = || {
+        let kit = args.kit.as_ref().filter(|_| !args.no_builtin_tools)?;
+        let any = kit_hook::hooks(&kit.tree).iter().any(|h| h.finish);
+        any.then(|| KIT_HOOKS.as_bytes().to_vec())
+    };
+    args.verifier.clone().or_else(hooks)
+}
+
+/// The `run.txt` lines of the run's kit (packets KIT-1, PACK-1 and KIT-4).
+fn kit_lines(args: &Args) -> String {
+    let Some(kit) = &args.kit else {
+        return String::new();
+    };
+    format!("{}{}", kit.line(), kit_hook::line(&kit.tree, &args.out))
+}
+
 /// Packet KIT-3: the `run.txt` lines of a run whose tools run work plans,
 /// with how many of its checks ran.
 fn work_lines(args: &Args) -> String {
@@ -3094,7 +3119,7 @@ fn work_lines(args: &Args) -> String {
 
 /// Packets KIT-1 and KIT-3: the runner of `work` and of the kit's tools,
 /// with what the plan declares and grants for them.
-fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
+fn work_tools(args: &Args, out: &Path) -> Result<Option<(Offered, Hooks)>, String> {
     let wall_millis = args.work_seconds.min(args.wall_seconds) * 1000;
     let mut tools = Vec::new();
     if args.work_plans {
@@ -3123,8 +3148,26 @@ fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
         kit: args.kit.is_some(),
         recall: !args.rerun_checks,
         tools: Vec::new(),
+        flows: match &args.kit {
+            Some(kit) => FlowBook::of(&kit.tree)?.map(|(_, book)| book),
+            None => None,
+        },
     };
-    work_tool::offer(&tools, on, args.max_tool_calls, wall_millis).map(Some)
+    let quiet = match &args.kit {
+        Some(kit) => kit.hook_checks()?,
+        None => Vec::new(),
+    };
+    let offered = work_tool::offer(&tools, &quiet, on, args.max_tool_calls, wall_millis)?;
+    // Packet KIT-4: a hook may name `work`, a tool of the kit the chosen
+    // packs do not offer (it is never called), or the shell.
+    let hooks = match &args.kit {
+        Some(kit) => {
+            tools.extend(quiet);
+            Hooks::of(&kit.tree, &tools, offered.executor.identity(), out)?
+        }
+        None => Hooks::default(),
+    };
+    Ok(Some((offered, hooks)))
 }
 
 /// Packet HAR-SUITE-TOOLS: the `run.txt` line of a run under
@@ -3602,13 +3645,13 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             return Err("--turns-tool and --turns: give one turn source".to_string())
         }
     };
-    let (work_decls, work_executor) = match work_tools(&args, &out)? {
-        None => (Vec::new(), None),
-        Some(offered) => {
+    let (work_decls, work_executor, hooks) = match work_tools(&args, &out)? {
+        None => (Vec::new(), None, Hooks::default()),
+        Some((offered, hooks)) => {
             let mut grants = mcp_tools.capabilities.grants().to_vec();
             grants.extend(offered.grants);
             mcp_tools.capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
-            (offered.decls, Some(offered.executor))
+            (offered.decls, Some(offered.executor), hooks)
         }
     };
     let plan = plan_for(
@@ -3713,15 +3756,20 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     };
     let mut store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
     let mut clock = WallClock::new(args.cancel_file.clone());
-    let mut tools = EnginePort::new(&engine);
+    let mut tools = HookPort::new(EnginePort::new(&engine), &hooks);
 
     let started = SystemTime::now();
     // The checker the plan names: the test command when a gate is given,
     // otherwise the one of packet PH-2.
-    let mut checker: Box<dyn VerifierPort> = match &gate {
+    let mut checker: Box<dyn VerifierPort + '_> = match &gate {
         Some(g) => Box::new(TestCommandVerifier { gate: g.clone() }),
         None => Box::new(EngineeringVerifier),
     };
+    if hooks.before_finish() && !args.no_builtin_tools {
+        let port = EnginePort::new(&engine);
+        let own = args.verifier.is_some().then_some(checker);
+        checker = Box::new(HookVerifier::new(own, port, &hooks));
+    }
     let mut regulator = if args.governed {
         Some(om_harness_model::regulate::ShadowRegulator::create(&out).map_err(|e| e.to_string())?)
     } else {
@@ -3826,7 +3874,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
             text.push_str(&executor_lines(&args));
             text.push_str(&grant_lines(&args));
             text.push_str(&reach);
-            text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
+            text.push_str(&kit_lines(&args));
             text.push_str(&work_lines(&args));
             text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
             text.push_str(&coord_lines(&args));
@@ -3915,7 +3963,7 @@ fn run_in(args: Args, end: &mut Option<record_lines::FolderEnd>) -> Result<(), S
     text.push_str(&executor_lines(&args));
     text.push_str(&grant_lines(&args));
     text.push_str(&reach);
-    text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
+    text.push_str(&kit_lines(&args));
     text.push_str(&work_lines(&args));
     text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
     text.push_str(&coord_lines(&args));

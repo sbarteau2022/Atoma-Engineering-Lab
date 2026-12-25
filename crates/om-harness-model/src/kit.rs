@@ -1,5 +1,5 @@
 //! `om-loop kit` (packet KIT-1, ONE_MIND.md §8.4.42): the agent's own
-//! skills and tools, which the agent writes, edits and updates, and which
+//! skills, tools, workflows and hooks, which the agent writes, edits and updates, and which
 //! change only on an independent accept.
 //!
 //! ```text
@@ -16,10 +16,12 @@
 //!
 //! # What a kit is
 //!
-//! A directory `KIT` whose `live/` holds `skills/NAME/SKILL.md` and
-//! `tools/NAME/TOOL.md` + `tools/NAME/plan.json`, and nothing else
-//! ([`read_tree`]). `SKILL.md` and `TOOL.md` open with the front matter of the
-//! Agent Skills format (`name:` equal to the folder, `description:`).
+//! A directory `KIT` whose `live/` holds `skills/NAME/SKILL.md`,
+//! `tools/NAME/TOOL.md` + `tools/NAME/plan.json`, `packs/`
+//! ([`crate::kit_pack`]), `workflows/` ([`crate::kit_flow`]) and `hooks/`
+//! ([`crate::kit_hook`]), and nothing else ([`read_tree`]).
+//! `SKILL.md` and `TOOL.md` open with the front matter of the Agent Skills
+//! format (`name:` equal to the folder, `description:`).
 //! `plan.json` is one [`KitTool`]: the tool's parameters and a typed work plan
 //! (packet KIT-3, ONE_MIND.md §8.4.43), read by the strict reader that reads a
 //! model's calls. A call runs the plan under the gates of
@@ -67,7 +69,7 @@
 //!
 //! # What the agent cannot change
 //!
-//! The kit holds skills and tool plans only. The jail, the run's flags,
+//! The kit holds texts and tool plans only. The jail, the run's flags,
 //! the gates and these checks are the harness's code and its command line;
 //! no file the agent can write reaches them. A kit tool's scripts run in a
 //! jail that grants no more than the `shell` tool's, so a tool the agent
@@ -101,6 +103,7 @@ use crate::govern::{
     check_name, evidence_paths, parse_governed_block, parse_record_in, parse_review, read_bounded,
     record_text_in, write_durable, Governed, Outcome, Review,
 };
+use crate::kit_flow::FlowBook;
 use crate::wire::parse_arguments_typed;
 use crate::work_tool::{class, types, WorkTool, RULES};
 use om_harness::ir::harness_loop::{check_offer, CallArgs};
@@ -130,7 +133,7 @@ pub const MAX_SKILLS: usize = 64;
 pub const MAX_TOOLS: usize = 32;
 pub const MAX_KIT_FILE: u64 = 64 << 10;
 /// The tool names a kit may not take: the loop's own and the kit's.
-pub const RESERVED_TOOLS: [&str; 5] = ["finish", "load_pack", "shell", "skill", "work"];
+pub const RESERVED_TOOLS: [&str; 6] = ["finish", "load_pack", "shell", "skill", "work", "workflow"];
 /// The file of a tool that says what it does.
 const PLAN_FILE: &str = "plan.json";
 
@@ -315,7 +318,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
     let mut proposal = None;
     for top in names_in(dir, "")? {
         match top.as_str() {
-            "skills" | "tools" | "packs" => {
+            "skills" | "tools" | "packs" | "workflows" | "hooks" => {
                 if !fs::symlink_metadata(dir.join(&top)).is_ok_and(|m| m.is_dir()) {
                     return Err(format!("the kit's {top} is not a directory"));
                 }
@@ -327,7 +330,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
             }
             other => {
                 return Err(format!(
-                    "the kit holds {other}; a kit holds only skills/, tools/ and packs/{}",
+                    "the kit holds {other}; a kit holds only skills/, tools/, workflows/, hooks/ and packs/{}",
                     if draft { " (and PROPOSAL.md)" } else { "" }
                 ))
             }
@@ -337,6 +340,12 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
         ("skills", &["SKILL.md"][..], MAX_SKILLS),
         ("tools", &["TOOL.md", PLAN_FILE][..], MAX_TOOLS),
         ("packs", &["PACK.md"][..], crate::kit_pack::MAX_PACKS),
+        (
+            "workflows",
+            &["WORKFLOW.md"][..],
+            crate::kit_flow::MAX_WORKFLOWS,
+        ),
+        ("hooks", &["HOOK.md"][..], crate::kit_hook::MAX_HOOKS),
     ] {
         let root = dir.join(kind);
         if !root.exists() {
@@ -350,18 +359,18 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
             ));
         }
         for name in names {
-            let ok = if kind == "skills" || kind == "packs" {
-                skill_name(&name)
-            } else {
+            let ok = if kind == "tools" {
                 tool_name(&name) && !RESERVED_TOOLS.contains(&name.as_str())
+            } else {
+                skill_name(&name)
             };
             if !ok {
                 return Err(format!(
                     "{kind}/{name}: {}",
-                    if kind == "skills" || kind == "packs" {
-                        "a skill's or pack's name is 1 to 64 bytes of [A-Za-z0-9._-]"
+                    if kind == "tools" {
+                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, load_pack, shell, skill, work or workflow"
                     } else {
-                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, shell, skill or work"
+                        "the name of a skill, pack, workflow or hook is 1 to 64 bytes of [A-Za-z0-9._-]"
                     }
                 ));
             }
@@ -390,10 +399,11 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
                 [text, plan] => drop(offered(&name, text, plan)?),
                 texts => {
                     for (rel, bytes) in texts {
-                        if kind == "packs" {
-                            crate::kit_pack::pack_of(rel, &name, bytes)?;
-                        } else {
-                            entry_of(rel, &name, bytes)?;
+                        match kind {
+                            "packs" => drop(crate::kit_pack::pack_of(rel, &name, bytes)?),
+                            "workflows" => drop(crate::kit_flow::flow_of(rel, &name, bytes)?),
+                            "hooks" => drop(crate::kit_hook::hook_of(rel, &name, bytes)?),
+                            _ => drop(entry_of(rel, &name, bytes)?),
                         }
                     }
                 }
@@ -402,6 +412,8 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
     }
     files.sort();
     crate::kit_pack::check_refs(&files)?;
+    crate::kit_flow::check_refs(&files)?;
+    crate::kit_hook::check_refs(&files)?;
     Ok(Tree { files, proposal })
 }
 
@@ -1486,6 +1498,7 @@ impl RunKit {
             let names = packs.iter().map(|p| p.entry.name.clone()).collect();
             WorkTool::of_kit(crate::kit_pack::LOAD_PACK, description.to_string(), pack_tool(names))
         });
+        let flow = FlowBook::of(&self.tree)?.map(|(tool, _)| tool);
         // Packet PACK-1: with packs chosen, their kit tools in place of all.
         let kept: Option<Vec<&String>> =
             (!self.chosen.is_empty()).then(|| self.chosen.iter().flat_map(|p| &p.tools).collect());
@@ -1493,19 +1506,33 @@ impl RunKit {
             .into_iter()
             .filter(|t| kept.as_ref().is_none_or(|k| k.contains(&&t.name)))
             .collect();
+        std::iter::once(Ok(skill))
+            .chain(load.map(Ok))
+            .chain(flow.map(Ok))
+            .chain(tools.iter().map(|t| self.tool(&t.name)))
+            .collect()
+    }
+
+    fn tool(&self, name: &str) -> Result<WorkTool, String> {
         let file = |path: String| {
             let found = self.tree.files.iter().find(|(p, _)| *p == path);
             found.ok_or_else(|| format!("--kit: the kit has no {path}"))
         };
-        let kit = tools.iter().map(|t| {
-            let text = file(format!("tools/{}/TOOL.md", t.name))?;
-            let plan = file(format!("tools/{}/{PLAN_FILE}", t.name))?;
-            offered(&t.name, text, plan)
-        });
-        std::iter::once(Ok(skill))
-            .chain(load.map(Ok))
-            .chain(kit)
-            .collect()
+        let text = file(format!("tools/{name}/TOOL.md"))?;
+        let plan = file(format!("tools/{name}/{PLAN_FILE}"))?;
+        offered(name, text, plan)
+    }
+
+    /// Packet KIT-4: the checks of the kit's hooks, which the run's executor
+    /// takes calls of whether a chosen pack offers them to the model or not.
+    pub fn hook_checks(&self) -> Result<Vec<WorkTool>, String> {
+        let mut names: Vec<String> = Vec::new();
+        for h in crate::kit_hook::hooks(&self.tree) {
+            if !names.contains(&h.check) {
+                names.push(h.check);
+            }
+        }
+        names.iter().map(|n| self.tool(n)).collect()
     }
 
     /// What the system message says of the kit: the skills there are, and
@@ -1542,6 +1569,30 @@ impl RunKit {
         }
         for s in &loose {
             text.push_str(&format!("\n- {}: {}", s.name, s.description));
+        }
+        let flows = crate::kit_flow::flows(&self.tree);
+        if !flows.is_empty() {
+            text.push_str(
+                "\n\nYour workflows, which the tool `workflow` takes you through step by step:",
+            );
+            for f in &flows {
+                text.push_str(&format!("\n- {}: {}", f.entry.name, f.entry.description));
+            }
+        }
+        let hooks = crate::kit_hook::hooks(&self.tree);
+        if !hooks.is_empty() {
+            text.push_str("\n\nYour hooks, checks that run by themselves:");
+            for h in &hooks {
+                let mut when = h.after.clone();
+                when.iter_mut().for_each(|t| t.insert_str(0, "after "));
+                when.extend(h.finish.then(|| "before finish".to_string()));
+                text.push_str(&format!(
+                    "\n- {}: {} ({})",
+                    h.entry.name,
+                    h.entry.description,
+                    when.join(", ")
+                ));
+            }
         }
         text.push_str("\n\n");
         text.push_str(&changing_it(beside_work));
@@ -1585,7 +1636,7 @@ fn changing_it(beside_work: bool) -> String {
         false => format!("{plan}\n\n{RULES}\n"),
     };
     format!(
-        "To add, change or remove a skill or a tool of your kit, change the copy at ../kit-draft: skills/NAME/SKILL.md, or tools/NAME/TOOL.md and tools/NAME/plan.json. Each .md opens with front matter `---`, `name: NAME`, `description: TEXT`, `---`. plan.json is one JSON object, a KitTool:\n\n{kit}\n\n{told}; its scripts read each parameter as $ARG_name. Try the steps of a new tool with your own tools first. Then write ../kit-draft/PROPOSAL.md: a line `**Design.** what the change is and why`, and a `**Predictions.**` table `| Id | Prediction | Falsified if |` with rows P1, P2, ... A change takes effect only after someone other than you tries it against the kit of now, reviews it and accepts it, in a later run."
+        "When you meet a kind of work your kit has no skill, tool, workflow or hook for, make one. To add, change or remove one, change the copy at ../kit-draft: skills/NAME/SKILL.md is advice; tools/NAME/TOOL.md and tools/NAME/plan.json are a tool; workflows/NAME/WORKFLOW.md is an order of steps, each a section `## STEP` that says what to do and ends with a line `check: TOOL`, and the next step opens only when that check passes; hooks/NAME/HOOK.md is a check that runs by itself, whose front matter also has `check: TOOL` and `after: shell, work or TOOL, ...` or `before: finish` or both, and whose body is advice for when it fails. A check is a tool of your kit that only looks and takes no parameters. Each .md opens with front matter `---`, `name: NAME`, `description: TEXT`, `---`. plan.json is one JSON object, a KitTool:\n\n{kit}\n\n{told}; its scripts read each parameter as $ARG_name. Try the steps of a new tool with your own tools first. Then write ../kit-draft/PROPOSAL.md: a line `**Design.** what the change is and why`, and a `**Predictions.**` table `| Id | Prediction | Falsified if |` with rows P1, P2, ... A change takes effect only after someone other than you tries it against the kit of now, reviews it and accepts it, in a later run."
     )
 }
 
@@ -1671,6 +1722,13 @@ pub fn kit_command(args: &[String]) -> ExitCode {
                 s.len(),
                 tl.len()
             );
+            let more = (
+                crate::kit_flow::flows(&t).len(),
+                crate::kit_hook::hooks(&t).len(),
+            );
+            if more != (0, 0) {
+                text.push_str(&format!(" workflows={} hooks={}", more.0, more.1));
+            }
             if let Some(p) = &t.proposal {
                 match parse_governed_block(&String::from_utf8_lossy(p)) {
                     Ok(g) => {
@@ -1919,7 +1977,7 @@ mod tests {
         w(&d, "tools/shell/plan.json", &greet("hi"));
         assert!(read_tree(&d, false)
             .unwrap_err()
-            .contains("not finish, shell, skill or work"));
+            .contains("not finish, load_pack, shell, skill, work or workflow"));
         fs::remove_dir_all(d.join("tools/shell")).unwrap();
 
         w(
@@ -1937,6 +1995,46 @@ mod tests {
         w(&d, "notes.txt", "x\n");
         assert!(read_tree(&d, true).unwrap_err().contains("notes.txt"));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Packet KIT-4: what a workflow or a hook names is looked up when the
+    /// kit is read, and the name of the harness's own tool is taken.
+    #[test]
+    fn a_workflow_or_a_hook_that_names_no_check_of_the_kit_is_refused() {
+        let ok = r#"{"params":[],"plan":{"order":"one_at_a_time","scope":[],"solutions":[{"steps":[{"kind":"read","run":"ls"}]}]}}"#;
+        let front =
+            |name: &str, more: &str| format!("---\nname: {name}\ndescription: D.\n{more}---\n");
+        let d = tmp("flow-refs");
+        w(&d, "tools/ok/TOOL.md", &front("ok", ""));
+        w(&d, "tools/ok/plan.json", ok);
+        let flow = |check: &str| front("f", "") + "## A\nDo a.\ncheck: " + check + "\n";
+        w(&d, "workflows/f/WORKFLOW.md", &flow("ok"));
+        w(&d, "hooks/h/HOOK.md", &front("h", "check: ok\nafter: ok\n"));
+        assert_eq!(read_tree(&d, false).unwrap().files.len(), 4);
+
+        w(&d, "workflows/f/WORKFLOW.md", &flow("gone"));
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(
+            e.contains("workflows/f/WORKFLOW.md: its check \"gone\" is no tool"),
+            "{e}"
+        );
+        w(&d, "workflows/f/WORKFLOW.md", &flow("ok"));
+        w(
+            &d,
+            "hooks/h/HOOK.md",
+            &front("h", "check: gone\nafter: ok\n"),
+        );
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(
+            e.contains("hooks/h/HOOK.md: its check \"gone\" is no tool"),
+            "{e}"
+        );
+        w(&d, "hooks/h/HOOK.md", &front("h", "check: ok\nafter: ok\n"));
+        w(&d, "tools/workflow/TOOL.md", &front("workflow", ""));
+        w(&d, "tools/workflow/plan.json", ok);
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(e.contains("work or workflow"), "{e}");
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
