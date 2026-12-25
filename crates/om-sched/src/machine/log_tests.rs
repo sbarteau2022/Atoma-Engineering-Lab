@@ -611,8 +611,8 @@ fn replay_reproduces_the_decision_log_byte_for_byte_and_the_state() {
 }
 
 // Every input is sealed before it is decided: the decision's `input` field is
-// the sequence number of the input receipt that caused it, in order, and
-// every input has at least its own decision or none for a no-op.
+// the sequence number of the input receipt that caused it, decisions come in
+// input order, and every receipt of both logs carries the policy digest.
 #[test]
 fn every_decision_names_the_input_that_caused_it() {
     let f = finished_run(0xBEE5, Shape::Recurrent, 400);
