@@ -47,6 +47,7 @@ def folder(d, arm="A", outcome="Finished", checks=("PASS",) * 4, usages=((1000, 
     for n, usage in enumerate(usages, start=1):
         log += f"seq={n}\trequest=0\tforwarded=0\toutcome={status}\tcontent_type=x\n"
         write(d, f"record/exchanges/{n:06d}.request.json", f"request {n}{extra if n == 2 else ''}")
+        write(d, f"record/exchanges/{n:06d}.forwarded.json", f"forwarded {n}")
         body = {"model": model, "choices": [{"message": {"tool_calls": [call]}}], "usage": {"prompt_tokens": 5}}
         if usage:
             body["usage"] = {"prompt_tokens": usage[0], "prompt_tokens_details": {"cached_tokens": usage[1]}}
@@ -117,6 +118,7 @@ class Sessions(unittest.TestCase):
         self.assertEqual((s["new"], s["cached"], s["resets"], s["reports"], s["turns"]), (600, 2400, 1, [800], 2))
         self.assertEqual((s["trigger"], s["rereads"], s["seconds"], s["accepted"]), (401, 1, 125, True))
         self.assertEqual((s["leaks"], s["outside"]), ([], 0))
+        self.assertEqual(s["first"], g.hashlib.sha256(b"forwarded 1").hexdigest())
         self.assertEqual(self.read(sent=1)["outside"], 1)
 
     def test_acceptance_needs_the_finish_and_all_four_checks(self):
@@ -135,10 +137,12 @@ class Sessions(unittest.TestCase):
         self.assertEqual(self.read(usages=((1000, 1001),))["unreported"], 1)
         self.assertEqual(self.read(usages=(None,), status="status:500")["unreported"], 0)
 
-    def test_a_request_that_names_the_receipt_or_the_run_folder_leaks(self):
+    def test_a_request_that_names_the_receipt_or_the_record_leaks(self):
         self.assertEqual(len(self.read(extra=RECEIPT)["leaks"]), 1)
         self.assertEqual(len(self.read(extra=" cat /c3s/out/run/past-runs.txt")["leaks"]), 1)
-        self.assertEqual(self.read(extra=" /c3s/scratch")["leaks"], [])
+        self.assertEqual(len(self.read(extra=" ls /c3s/out/run")["leaks"]), 1)
+        self.assertEqual(len(self.read(extra=" /c3s/out/run/works.txt")["leaks"]), 1)
+        self.assertEqual(self.read(extra=" /c3s/scratch /c3s/out/run/work /c3s/out/run/shell-tmp/a")["leaks"], [])
 
     def test_missing_reset_lines_or_requests_are_refused(self):
         with tempfile.TemporaryDirectory() as d:

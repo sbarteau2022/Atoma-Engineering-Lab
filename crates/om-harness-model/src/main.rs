@@ -2568,8 +2568,8 @@ fn plan_for(
                 name: b"restate".to_vec(),
                 description: b"Read back the situation report after a reset. It must be your first call after one; anything else is refused until it matches the report.".to_vec(),
                 params: vec![
-                    str_param(b"attempts", 65536, b"Each attempt of the report as <number>=pass|fail, with /stalled after a stalled one, comma separated; empty if none."),
-                    str_param(b"gates", 65536, b"Each gate verdict of the report as <attempt>=pass|fail|not_judged, comma separated; empty if none."),
+                    str_param(b"attempts", 65536, b"Each attempt of the report as <number>=pass|fail, with /stalled after a stalled one, comma separated; none if there is none."),
+                    str_param(b"gates", 65536, b"Each gate verdict of the report as <attempt>=pass|fail|not_judged, comma separated; none if there is none."),
                     str_param(b"goal", 65536, b"The goal: its text as the report gives it, or sha256=<hex> of it."),
                     str_param(b"next_step", 65536, b"What you will do next. Kept, not checked."),
                 ],
@@ -2738,7 +2738,7 @@ fn plan_for(
         governed: args.governed || args.governor_acts.is_some(),
         acting: args.governor_acts.as_ref().map(|past| past.digest()),
         // Owner's rule, 2026-12-24: the worker is not shown its budget.
-        budget_hidden: args.reset.is_some(),
+        lean_reset: args.reset.is_some(),
         library,
         hooks: args.hooks,
         phases,

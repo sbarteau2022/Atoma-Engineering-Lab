@@ -18,8 +18,9 @@
               95 % upper end is below 0; else holds when the one-sided lower end is minus 10 points or better;
               else open.
   P3          each A session: the chain replays, om-loop priced the governor's choice again, its first request
-              equals K's on the same task byte for byte, and no request holds the governor's receipt or names
-              the run's own folder. One failure falsifies it.
+              as the relay forwarded it equals K's on the same task byte for byte (om-loop's own request also
+              holds the relay's lane, a number of the run), and no request holds the governor's receipt or a
+              path in the session's record (its shell stands in run/work). One failure falsifies it.
   verdict     INCONCLUSIVE as above; FAIL when a line is falsified; PASS when all three hold; else INCONCLUSIVE.
 
 Intervals: paired bootstrap over tasks, 10,000 draws, SplitMix64 seeded 0x5EED0C57; an end at share a is the
@@ -44,7 +45,7 @@ DRAWS = 10_000
 MARGIN = 0.10
 MAX_LOST = 6
 MODEL = "Beam-1.0-501B-A23B"
-RUN_FOLDER = b"/c3s/out"
+RECORD = re.compile(rb"/c3s/out/(?!run/(?:work|shell-tmp)\b)[\w.]")
 PLAN = re.compile(r"^(s\d+) task (\d+) repeat (\d+) arm ([KA])$")
 STOPPED = re.compile(r"^outcome: ModelFailed\((RateLimited|ServerError|Connection|TimedOut|Auth)\)$", re.M)
 ACTED = re.compile(r"^governor: acted, reset_trigger_permille=(\d+) \(the plan's: 800\), "
@@ -114,10 +115,11 @@ def read_session(d):
         with open(path, "rb") as fh:
             body = fh.read()
         if s["first"] is None:
-            s["first"] = hashlib.sha256(body).hexdigest()
+            with open(path.replace(".request.json", ".forwarded.json"), "rb") as fh:
+                s["first"] = hashlib.sha256(fh.read()).hexdigest()
         name = os.path.basename(path)
-        if RUN_FOLDER in body:
-            s["leaks"].append(f"{name} names the run folder")
+        if RECORD.search(body):
+            s["leaks"].append(f"{name} names the session's record")
         if acted and acted[2].encode() in body:
             s["leaks"].append(f"{name} holds the governor's receipt")
         seq = int(name.split(".")[0])

@@ -877,7 +877,7 @@ const BUDGET_MARKS: [&str; 8] = [
     "call latencies",
 ];
 
-/// Under `budget_hidden` neither the report nor a recalled section tells the
+/// Under `lean_reset` neither the report nor a recalled section tells the
 /// model what the run used or has left; the stored facts still hold it, and
 /// the run replays. The same run without the rule shows every line.
 #[test]
@@ -886,7 +886,7 @@ fn a_report_that_hides_the_budget_holds_no_line_of_it_and_recalls_none() {
         let mut rig = Rig::new("budget-hidden");
         let mut p = with_reset(parts(), 500, 100, 2);
         p.policy.hooks = true;
-        p.policy.budget_hidden = hidden;
+        p.policy.lean_reset = hidden;
         let plan = plan(p);
         let start = || {
             vec![
@@ -949,13 +949,13 @@ fn a_report_that_hides_the_budget_holds_no_line_of_it_and_recalls_none() {
 /// The rule is plan version 24, whatever else the plan asks, and needs a
 /// reset policy.
 #[test]
-fn a_plan_that_hides_the_budget_is_version_24_and_resets() {
+fn a_plan_with_a_lean_reset_is_version_24_and_resets() {
     let past = sha256(b"the past runs");
     for (governed, acting) in [(false, None), (true, None), (true, Some(past))] {
         let mut p = with_reset(parts(), 500, 100, 2);
         p.policy.governed = governed;
         p.policy.acting = acting;
-        p.policy.budget_hidden = true;
+        p.policy.lean_reset = true;
         let bytes = plan(p.clone()).encode();
         assert_eq!(bytes[12], 24);
         let back = LoopPlan::decode(&bytes).unwrap();
@@ -963,7 +963,115 @@ fn a_plan_that_hides_the_budget_is_version_24_and_resets() {
         assert_eq!(back.encode(), bytes);
     }
     let mut p = parts();
-    p.policy.budget_hidden = true;
+    p.policy.lean_reset = true;
     let e = LoopPlan::new(p).unwrap_err().to_string();
-    assert!(e.contains("hides the budget"), "{e}");
+    assert!(e.contains("lean reset"), "{e}");
+}
+
+/// The words of `text` that are a digest.
+fn digests(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit()))
+        .collect()
+}
+
+/// A lean reset waits until the context holds twice what the last one dropped,
+/// takes `none` for an empty list, and its report holds the work and no
+/// proof of it: one digest, the goal's. The same replies under the reset of
+/// plans before version 24 reset again at once and show all of it.
+#[test]
+fn a_lean_reset_waits_for_a_doubled_context_and_reports_only_the_work() {
+    let start = |none: &str| {
+        vec![
+            // Reset 1 drops 30 010 tokens.
+            calling_with(vec![echo("e1", "one")], usage(30_000, 10)),
+            calling_with(
+                vec![echo("e0", "early"), restate("r0", GOAL, "1=pass", none)],
+                usage(10_000, 10),
+            ),
+            calling_with(vec![restate("r1", GOAL, none, none)], usage(10_100, 10)),
+            big(vec![echo("e2", "two")]),
+        ]
+    };
+    let end = |none: &str| {
+        vec![
+            calling(vec![restate("r2", GOAL, none, none)]),
+            calling(vec![finish("f1", "done")]),
+        ]
+    };
+    for lean in [true, false] {
+        let mut p = with_reset(parts(), 300, 100, 3);
+        p.policy.lean_reset = lean;
+        let plan = plan(p);
+        let mut rig = Rig::new("lean-reset");
+        let none = if lean { "none" } else { "" };
+        let mut script = start(none);
+        if lean {
+            // 60 010 tokens are not twice 30 010; 80 010 are.
+            script.push(calling_with(vec![echo("e3", "three")], usage(80_000, 10)));
+        }
+        script.extend(end(none));
+        let mut model = HandBuilt::replies(script);
+        let run = run_with(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(run.outcome, LoopOutcome::Finished, "{:?}", run.faults);
+        let resets = resets_of(&run);
+        let turns: Vec<u32> = resets.iter().map(|r| r.turn).collect();
+        assert_eq!(turns, if lean { [2, 6] } else { [2, 5] });
+        let report = String::from_utf8(get(&rig, &resets[1].text)).unwrap();
+        assert_eq!(resets[1].cuts, 0);
+        assert!(report.contains("== resets (1; restate tool"), "{report}");
+        assert!(
+            report.contains("  turn 4 call 0 \"echo\": ran: "),
+            "{report}"
+        );
+        for noise in [
+            "  reset 1 (turn 2)",
+            "readback_due",
+            "readback_wrong",
+            "\"restate\": ran",
+        ] {
+            assert_eq!(report.contains(noise), !lean, "{noise}\n{report}");
+        }
+        let goal = sha256(GOAL.as_bytes()).to_string();
+        assert_eq!(digests(&report) == [goal.as_str()], lean, "{report}");
+        replays(&mut rig, &plan, &run);
+    }
+    // `none` is a wrong list under a plan before version 24.
+    let mut rig = Rig::new("lean-reset-none");
+    let plan = plan(with_reset(parts(), 500, 100, 1));
+    let mut model = HandBuilt::replies(vec![
+        big(vec![echo("e1", "one")]),
+        calling(vec![restate("r1", GOAL, "none", "none")]),
+    ]);
+    let run = run_with(&mut rig, &plan, &mut model, None, None);
+    assert_eq!(run.outcome, LoopOutcome::ReadbackFailed);
+    replays(&mut rig, &plan, &run);
+}
+
+/// A lean reset does not wait when the next request would not fit: the run
+/// resets where it would have closed for want of room.
+#[test]
+fn a_lean_reset_waits_no_longer_than_the_window_lasts() {
+    let mut p = with_reset(parts(), 500, 100, 3);
+    p.policy.lean_reset = true;
+    let stop = 100_000 * u32::from(p.budget.window_stop_permille) / 1000;
+    let most = stop - p.sampling.max_output_tokens;
+    let plan = plan(p);
+    for (used, resets) in [(most, 1), (most + 1, 2)] {
+        let mut rig = Rig::new("lean-reset-stop");
+        let mut script = vec![
+            big(vec![echo("e1", "one")]),
+            calling_with(vec![restate("r1", GOAL, "none", "none")], usage(most, 0)),
+            calling_with(vec![echo("e2", "two")], usage(used, 0)),
+        ];
+        if resets == 2 {
+            script.push(calling(vec![restate("r2", GOAL, "none", "none")]));
+        }
+        script.push(calling(vec![finish("f1", "done")]));
+        let mut model = HandBuilt::replies(script);
+        let run = run_with(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(run.outcome, LoopOutcome::Finished, "{:?}", run.faults);
+        assert_eq!(resets_of(&run).len(), resets, "used={used}");
+        replays(&mut rig, &plan, &run);
+    }
 }

@@ -52,6 +52,7 @@ fn a_trigger_s_price_is_the_replayed_cost_of_the_past_runs() {
         report: 50,
         files: 0,
         output: 10,
+        lean: false,
     };
     let runs = past(
         4,
@@ -94,11 +95,34 @@ fn a_trigger_s_price_is_the_replayed_cost_of_the_past_runs() {
         twice.price(500, reset),
         Ok(100 + 10 + 1000 + (10 + 50) + (15 + 900) + (10 + 50) + 15)
     );
+    // A lean reset waits until the context holds twice what the last one
+    // dropped, 1110 before turn 3: before turn 4 it holds 260, or 1060.
+    let little = past(
+        1,
+        &[
+            turn(100, 10, 0),
+            turn(1100, 10, 0),
+            turn(2100, 10, 100),
+            turn(3100, 10, 0),
+        ],
+    );
+    let to_turn_3 = 100 + (10 + 1000) + (10 + 50) + (15 + 100);
+    assert_eq!(little.price(250, reset), Ok(to_turn_3 + (10 + 50) + 15));
+    let lean = ResetCost {
+        lean: true,
+        ..reset
+    };
+    assert_eq!(little.price(250, lean), Ok(to_turn_3 + 25 + 1000));
+    assert_eq!(
+        twice.price(500, lean),
+        Ok(100 + 10 + 1000 + (10 + 50) + (15 + 900) + (105 + 1000))
+    );
     // Counts no sum of 64 bits holds are refused, not wrapped.
     let full = ResetCost {
         report: u64::MAX,
         files: u64::MAX,
         output: u64::MAX,
+        lean: false,
     };
     let e = twice.price(0, full).unwrap_err();
     assert!(e.contains("past 64 bits"), "{e}");
@@ -448,6 +472,7 @@ fn the_governor_counts_the_files_a_graph_policy_pins() {
         report: 819,
         files: 1638,
         output: 1000,
+        lean: true,
     };
     assert_eq!(ResetCost::of(&plan, 8192), cost);
     let least = trigger_options(&plan, 8192).last().unwrap().tokens;

@@ -104,6 +104,10 @@ pub struct ResetCost {
     pub files: u64,
     /// The plan's output allowance, which the trigger counts.
     pub output: u64,
+    /// The plan's resets are lean: the next one waits until the context holds
+    /// twice what the last one dropped. (A lean reset the window's end forces before
+    /// that is not priced.)
+    pub lean: bool,
 }
 
 impl ResetCost {
@@ -116,6 +120,7 @@ impl ResetCost {
             report: of(report),
             files: of(files),
             output: u64::from(parts.sampling.max_output_tokens),
+            lean: parts.policy.lean_reset,
         }
     }
 }
@@ -133,6 +138,8 @@ impl PastRun {
         let base = u128::from(first.prompt);
         let filled = u128::from(reset.report) + u128::from(reset.files);
         let (mut context, mut cached, mut total) = (base, 0u128, 0u128);
+        // What the last reset dropped, 0 before the first.
+        let mut dropped = 0u128;
         let mut before: Option<&PastTurn> = None;
         for turn in &self.turns {
             if let Some(before) = before {
@@ -140,11 +147,13 @@ impl PastRun {
                 context += u128::from(turn.prompt.saturating_sub(before.prompt));
                 // The loop may reset once a turn after the last readback has
                 // completed. Every turn here is one, so none is left out.
-                if used + u128::from(reset.output) > u128::from(trigger) {
+                let grown = !reset.lean || used >= 2 * dropped;
+                if grown && used + u128::from(reset.output) > u128::from(trigger) {
                     // The turn that reads the report back, then this turn
                     // with the report and what the run still needed.
                     total += price * base + 1000 * filled;
                     cached = base + filled;
+                    dropped = used;
                     context = cached + u128::from(turn.again).min(context.saturating_sub(base));
                 }
             }
@@ -456,6 +465,7 @@ fn check(rest: &[String]) -> Result<Vec<String>, String> {
         report: u64::from(window) * u64::from(budget) / 1000,
         files: u64::from(window) * u64::from(files) / 1000,
         output: u64::from(output),
+        lean: true,
     };
     let price = past.cached_price_permille;
     let mut lines = Vec::new();

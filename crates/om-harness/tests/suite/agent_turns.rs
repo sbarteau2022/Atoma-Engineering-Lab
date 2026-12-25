@@ -836,6 +836,37 @@ fn h_turn_5_a_reset_mid_session_keeps_the_turns() {
     assert!(text.contains("\"the second message\""), "{text}");
 }
 
+/// A lean report holds what the worker answered the earlier turns, which a
+/// later turn builds on ("carry out your plan") and the reset dropped.
+#[test]
+fn a_lean_report_holds_the_worker_s_own_answers() {
+    for lean in [true, false] {
+        let mut rig = Rig::new("turn-lean");
+        let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["the second message"]);
+        p.policy.lean_reset = lean;
+        let plan = plan(p);
+        let mut model = HandBuilt::replies(vec![
+            calling(vec![yielding("y1", "my plan:\n1. \"split\"")]),
+            big(vec![echo("e1", "x")]),
+            calling(vec![restate("r1", GOAL, "", "")]),
+            calling(vec![yielding("y2", "done two")]),
+        ]);
+        let first = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(first.outcome, LoopOutcome::TurnsDone, "{:?}", first.faults);
+        let report = String::from_utf8(get(&rig, &resets_of(&first)[0].text)).unwrap();
+        for held in [
+            "newest first (1)\n  user turn 1, answered in turn 1: \"my plan:\\n1. \\\"split\\\"\"\n",
+            "== current user turn 2 of 2 received\n  \"the second message\"\n",
+            "for them. Call \"restate\" first; other calls may follow",
+        ] {
+            assert_eq!(report.contains(held), lean, "{held}\n{report}");
+        }
+        let f = sound(&mut rig, &plan, &first);
+        let said: Vec<&[u8]> = f.answers.iter().map(|a| a.text.as_slice()).collect();
+        assert_eq!(said, [b"my plan:\n1. \"split\"".as_slice(), b"done two"]);
+    }
+}
+
 // ------------------------------------------------------------- H-TURN-6
 
 /// H-TURN-6 (the source): a port that answers an empty text, refuses, or
