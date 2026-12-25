@@ -62,3 +62,23 @@ and the head is the leading spans of system and tools. So the rule is: the last 
 the prompt. At most three states a prompt, and two of the reply.
 E4  On the corpus this loses under 1 % on both splits and makes at most a tenth of the states of one at every page. 90 %.
 F2 and F3 are asked of this rule.
+
+F2 AND F3 READ, F1 NOT RUN (2026-12-25; `om-reuse mem4-sched`, the scheduler itself over the corpus, evidence/memory-audit/mem4-sched.txt).
+F2 is WRONG. With the MLX server's pools for 4 sequences and a state at every page, the rule resumes 868,032 tokens against 964,416
+(dev) and 497,856 against 504,576 (held). The kill line fires: the rule does not go into the scheduler on this ground.
+The prediction misread the server. It plans a slot for every state the pages can hold, so slots never run out before pages, and
+fewer states per request free nothing that anyone was short of. The rule resumed the same number at 2,248 slots and at 288.
+F3 holds against a state at every page (9.0 and 10.4 times fewer bytes), but a plain state at every 8th page already gives 6.5 times.
+
+THIRD HALF, a new question with its own kill line, written after the above was read and before anything below was run (2026-12-25).
+What the numbers do show is that the memory is in the slots nobody needs: with a state at every page 4 sequences of 560 pages are given 45.4 GB of
+states beside 1.8 GB of pages. The question that matters is what the same BYTES resume, and the rival is not a state at every page but the
+best plain stride, which costs no new rule at all.
+Pools: B = 2, 4 and 8 GB (10^9) for pages and states together, 4 running, no restore points; 8 slots for the running, then P pages and one slot for
+every s pages. Plain strides s = 1, 2, 4, 8, 16, 32, 64, 128. The rule of few states with one slot for every 32 pages (16 and 64 are shown, not judged).
+Measured: prompt tokens resumed on the same corpus, both splits.
+G1  At every budget and split the best plain stride resumes at least twice what a state at every page does. 75 %.
+G2  The best plain stride is 16 pages or more at 2 and 4 GB. 65 %.
+G3  The rule resumes at least 5 % more than the best plain stride in at least four of the six cases. 45 %.
+Kill line: G3 false: the rule is taken out of the code again, and what is built instead is a stride the server chooses from its
+budget (today the operator must state it).
