@@ -1,0 +1,25 @@
+Certification of the findings of crates 1 to 5, 2026-12-25.
+Provenance: written in this repository (ONE_MIND 3.3.2). Asked by the owner, 16:09Z: say of every finding of the crate audit
+whether it is fixed, say in one line what the fix is, and compute the result again.
+
+What was done: each finding's own check was run again on main (after PR 251), not copied from the pull request that fixed it.
+Where: 4-core Linux container, MLX on its CPU backend. Not measured on Metal.
+
+Verdict: 48 fixed, 7 not fixed.
+Not fixed: IR-2, ESY-7, ESY-8, AIN-8, DIS-7, DIS-9, DIS-22. Each keeps the reason given in its crate's folder here.
+
+What was run
+  Tests of om-ir, om-engine-ir, om-intel, om-discover, om-transduce        0 failed
+  om-engine-sys, plain and with the mlx feature                            66 passed, 0 failed
+  Native runtime under the thread sanitizer                                6 programs, 0 failed
+  template_parity 5, real_tokenizer 5, om-discover's ignored tests 8       all passed
+  om-drive's memory tests 7 and 2, om-server with mlx, library 65          all passed
+  A proven model's config.json with one edit at a time                     62 of 62 refused
+  Public model configurations read                                         357 of 576 described, the others refused by name
+  Sequences counted for the 8 GB machine's recorded figures                12, 18 and 19 (each step of crate 4's fix)
+
+Deliberate bugs (cargo-mutants 27.1.0), counted again on main
+  om-ir              143 that build, 140 caught, 3 not
+  om-engine-ir       383 that build, 375 caught, 8 not (the count after its fix was the same)
+  om-intel, om-discover: being counted when this was written; the numbers go to the audit document.
+  om-engine-sys: not counted again. Its last count is the one in om-engine-sys/.
