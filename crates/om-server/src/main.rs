@@ -237,7 +237,9 @@ const USAGE: &str =
                   reuse on: a recurrent checkpoint evicted from the snapshot
                   pool is written to DIR (one file each, indexed in
                   DIR/index.sqlite) instead of dropped, and read back when a
-                  later prompt reuses it. A file whose bytes differ from what
+                  later prompt reuses it. The files are this run's: a start
+                  removes the ones an earlier run left. A folder another run
+                  holds is refused, and so is one without file locks. A file whose bytes differ from what
                   was written stops the run by name. Never inside --run-dir,
                   nor --run-dir inside DIR (the two names are compared made
                   absolute from the current directory; `..` and links are
@@ -3567,8 +3569,8 @@ async fn run(
                     );
                     if let Some((st, times)) = &end.restore {
                         eprintln!(
-                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} dropped_rows={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={}",
-                            st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.dropped_rows,
+                            "om-server: restore points: spilled={} spilled_bytes={} restored={} restored_bytes={} cleared={} cleared_bytes={} spilled_pages={} spilled_page_bytes={} restored_pages={} restored_page_bytes={}",
+                            st.spilled, st.spilled_bytes, st.restored, st.restored_bytes, st.cleared, st.cleared_bytes,
                             st.spilled_pages, st.spilled_page_bytes, st.restored_pages, st.restored_page_bytes
                         );
                         // PR-OFF-1 H-OFF-2: one line per checkpoint spill and
