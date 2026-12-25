@@ -445,8 +445,7 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         .unwrap();
         let log = LoopLog::read_verified(&run.join("loop.log"), head).unwrap();
         let plan = LoopPlan::decode(&std::fs::read(run.join("plan.bin")).unwrap()).unwrap();
-        let again =
-            replay_loop(&plan, &log, &mut DirStore::open(run.join("store")).unwrap()).unwrap();
+        let again = replay_loop(&plan, &log, &DirStore::open(run.join("store")).unwrap()).unwrap();
         assert_eq!(again.log.head(), head);
         let _ = head;
     }

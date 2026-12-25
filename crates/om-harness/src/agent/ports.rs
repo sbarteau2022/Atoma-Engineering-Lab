@@ -316,9 +316,9 @@ impl std::error::Error for LibraryError {}
 /// ([`LibraryAnswer::encode`]) and the receipt names that digest, so replay
 /// reads the stored answer and never asks a library.
 ///
-/// The two implementations are the hosted client of `om-harness-model`
-/// (Qdrant REST through `om-hosted`) and [`super::library::ShelfLibrary`],
-/// which holds its entries in memory.
+/// The implementation is the hosted client of `om-harness-model` (Qdrant
+/// REST through `om-hosted`); this crate's tests have a second one, which
+/// holds its entries in memory (`tests/suite/shelf_library.rs`).
 pub trait LibraryPort {
     /// A digest of what this library is (where it is reached and what it
     /// holds entries as; never a key). Not zero. It must be the plan's

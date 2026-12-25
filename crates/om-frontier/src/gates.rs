@@ -5,7 +5,8 @@
 //! to C91 of `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`. Ruled here,
 //! recorded in ONE_MIND.md §8.4.8 PH-3 status:
 //! - a gate is a program and its arguments, never `bash -c` text; it runs in
-//!   the directory named, with only the environment the caller gives;
+//!   the directory named, with only the environment the caller gives, and
+//!   what it leaves running is ended with it (a supervised executor);
 //! - only `Exited(0)` can pass; a program that cannot be started is
 //!   `NotRun`, a metric gate whose output has no `<metric>=<number>` line is
 //!   `NoMetric`, both a fail (fail closed);
@@ -66,7 +67,9 @@ fn one_run(env: &[(Vec<u8>, Vec<u8>)], gate: &Gate, dir: &Path) -> (GateEnd, Vec
         working_dir: abs,
         env: env.to_vec(),
         max_output_bytes: GATE_OUTPUT_LIMIT,
-    }) {
+    })
+    .and_then(ProcessExecutor::supervised)
+    {
         Ok(e) => e,
         Err(_) => return (GateEnd::NotRun, Vec::new()),
     };

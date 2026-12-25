@@ -122,8 +122,8 @@ fn a_recorded_run_writes_the_transcript_the_log_and_the_store_and_they_agree() {
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
     assert_eq!(log.closed(), Some(LoopOutcome::Finished));
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    let mut store = DirStore::open(out.join("store")).unwrap();
-    let again = replay_loop(&plan, &log, &mut store).unwrap();
+    let store = DirStore::open(out.join("store")).unwrap();
+    let again = replay_loop(&plan, &log, &store).unwrap();
     assert_eq!(again.log.head(), head);
 
     // A log read against any other head is refused.

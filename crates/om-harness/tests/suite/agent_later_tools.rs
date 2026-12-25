@@ -156,6 +156,7 @@ fn sound(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) -> sitrep::SitrepFacts {
     let f = facts(&run.log, plan, &rig.store).unwrap_or_else(|e| panic!("no facts: {e}"));
     sitrep::verify(&f, &run.log, plan, &rig.store).unwrap();
     replays(rig, plan, run);
+    misses_every_file(rig, plan, run);
     f
 }
 
@@ -216,7 +217,7 @@ fn a_later_tool_is_refused_by_name_before_its_turn_and_offered_from_it() {
         e.contains("a not-yet-offered refusal of a tool the plan offers at this user turn, or naming another turn than the plan's"),
         "{e}"
     );
-    assert!(replay_loop(&plan, &forged, &mut rig.store).is_err());
+    assert!(replay_loop(&plan, &forged, &rig.store).is_err());
     // A chain in which the call before turn 2 went to the gate instead of
     // being refused (a disposition that needs no intent entry) is refused
     // by the facts.

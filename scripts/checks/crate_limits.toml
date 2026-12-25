@@ -37,8 +37,12 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # new dependent. The limit follows the crate down, so the room the cut made is spent only on purpose.
 # 58000 to 53150, 2026-12-24: the code graph's records and their links (4,810 lines) left for om-code, which alone reads
 # them (Result 9). The room left is about what it was before the cut.
+# 53600 to 50650, 2026-12-25: the packet-plan engine and the functions only tests called left (crate audit HAR-6 and HAR-7).
+# With main's changes of that day merged the count is 50,415; the limit is that plus 200, rounded up to the next 50,
+# because open pull requests add up to 150 lines each here. 50650 to 50700, same day: the tests of the faults the
+# review planted and no test had noticed; the count is 50,668.
 [om-harness]
-src_lines = 53600
+src_lines = 50700
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
 # + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.
@@ -81,7 +85,9 @@ dependents = ["om-harness", "om-harness-model"]
 
 [om-json]
 src_lines = 900
-dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+dependents = ["om-ares", "om-calc", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+# + om-calc, packet CALC-1, 2026-12-25: the calculator reads its entries and writes its workbook through the
+# strict reader and writer, so a number keeps the digits it was written with (never a float).
 # + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
 # strict reader and writer, as every other edge crate does (ONE_MIND.md §3.4.2.1).
 

@@ -4116,7 +4116,7 @@ fn run_in(
     if out != end.out.dir() {
         store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
     }
-    let replay = replay_loop(&plan, &read, &mut store);
+    let replay = replay_loop(&plan, &read, &store);
     let replay_text = match &replay {
         Ok(again) if again.log.head() == head => "replay: the same chain".to_string(),
         Ok(_) => "replay: a different head".to_string(),

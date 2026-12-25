@@ -45,7 +45,7 @@ fn files(run: &str) -> (LoopPlan, LoopLog, TempDir) {
 }
 
 fn replay(plan: &LoopPlan, log: &LoopLog, store: &Path) -> Result<Vec<TurnBody>, OmError> {
-    let again = replay_loop(plan, log, &mut DirStore::open(store).unwrap())?;
+    let again = replay_loop(plan, log, &DirStore::open(store).unwrap())?;
     assert_eq!(again.log.head(), log.head(), "another chain");
     assert_eq!(again.outcome, LoopOutcome::Finished);
     assert_eq!(again.summary.as_ref().unwrap().0, SummaryLabel::FinishClaim);
@@ -131,33 +131,27 @@ fn with_no_executor_the_models_call_was_refused_and_no_pass_was_recorded() {
         .any(|e| matches!(e.body().kind, EntryKind::Intent { .. })));
 }
 
-/// The record alone is enough, and no less is. A reply of the model or an
-/// output of a tool that is gone stops the replay. The requests and the
-/// summary are not read: the replay makes them again, to the same bytes. A
-/// changed file of either kind is never taken.
+/// The record alone is enough, and no less is. Every file the run stored is
+/// missed when it is gone: the replies and the outputs, which replay reads,
+/// and the requests and the summary, which it makes again and compares with
+/// the stored ones. No replay writes a file, and a changed one is never
+/// taken.
 #[test]
-fn replay_needs_the_replies_and_outputs_and_makes_the_rest_again() {
-    for (run, want) in [
-        ("three-step", (7, 5)),
-        ("finish-beside", (2, 3)),
-        ("no-executor", (2, 3)),
-    ] {
+fn replay_needs_every_file_of_the_store_and_writes_none() {
+    for (run, want) in [("three-step", 12), ("finish-beside", 5), ("no-executor", 5)] {
         let (plan, log, store) = files(run);
         let names: Vec<PathBuf> = fs::read_dir(store.path())
             .unwrap()
             .map(|f| f.unwrap().path())
             .collect();
-        let (mut needed, mut made_again) = (0, 0);
+        assert_eq!(names.len(), want, "{run}");
         for f in names {
             let bytes = fs::read(&f).unwrap();
             fs::remove_file(&f).unwrap();
-            match replay(&plan, &log, store.path()) {
-                Err(_) => needed += 1,
-                Ok(_) => {
-                    assert_eq!(fs::read(&f).unwrap(), bytes, "made again {f:?}");
-                    made_again += 1;
-                }
-            }
+            let refused = replay(&plan, &log, store.path()).unwrap_err().to_string();
+            let name = f.file_name().unwrap().to_str().unwrap();
+            assert!(refused.contains(name), "{f:?}: {refused}");
+            assert!(!f.exists(), "made again {f:?}");
             let mut changed = bytes.clone();
             match changed.last_mut() {
                 Some(b) => *b ^= 1,
@@ -167,7 +161,6 @@ fn replay_needs_the_replies_and_outputs_and_makes_the_rest_again() {
             assert!(replay(&plan, &log, store.path()).is_err(), "changed {f:?}");
             fs::write(&f, bytes).unwrap();
         }
-        assert_eq!((needed, made_again), want, "{run}");
         replay(&plan, &log, store.path()).unwrap();
     }
 }

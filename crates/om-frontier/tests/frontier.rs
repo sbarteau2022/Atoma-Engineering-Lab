@@ -832,3 +832,25 @@ fn entry_reasons_come_from_a_closed_agent_log() {
     }]);
     assert_eq!(entry_reason(&open), None);
 }
+
+/// A gate's program that leaves a writer behind (a real shell and a real
+/// `sleep`): the writer ends with the gate, so it cannot change the workspace
+/// after the gate was read, nor hold the gate open to its deadline.
+#[test]
+fn what_a_gate_leaves_running_ends_with_the_gate() {
+    let dir = fresh("gate-tree");
+    let script = dir.0.join("gate.sh");
+    std::fs::write(
+        &script,
+        "(sleep 1; echo late > late.txt) >/dev/null &\nsleep 30 &\necho score=1\n",
+    )
+    .unwrap();
+    let mut g = gate("left", "gate.sh", Some("score"), Some(1.0), false);
+    g.timeout_millis = 5_000;
+    let start = std::time::Instant::now();
+    let read = process_gates().run(&g, &dir.0).unwrap();
+    assert!(read.passed, "{read:?}");
+    assert!(start.elapsed().as_millis() < 3_000, "{:?}", start.elapsed());
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    assert!(!dir.0.join("late.txt").exists());
+}

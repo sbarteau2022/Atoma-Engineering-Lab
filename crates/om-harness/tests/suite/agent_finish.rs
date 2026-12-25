@@ -90,7 +90,8 @@ fn a_failing_finish_continues_is_receipted_and_replays() {
     assert_eq!(*summary, sha256(b"done"));
     assert_eq!(*pass_digest, sha256(&pass));
 
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
+    misses_every_file(&rig, &plan, &run);
     assert_eq!(again.log.encode(), run.log.encode());
     assert_eq!(again.outcome, run.outcome);
 }
