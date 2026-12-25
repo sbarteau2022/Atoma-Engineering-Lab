@@ -7542,8 +7542,8 @@ All five predictions held. A token is in the client's hands 0.10 to 0.22 ms afte
 
 | Pack | Must hold | Tasks | Seat | There |
 |---|---|---|---|---|
-| `sources` | readers for PDF text, tables and page pictures (some are scans), XLSX values and formulas, DOCX, EML, CSV, DXF, IFC, FCStd, PNG sheets; revision, date and clause of every fact; which document governs | 29 | senior, testing, principal | `read_file`, `view_image`, and `bash` for the rest |
-| calculator, workbook | CALC-1; units; tolerances; rounding once; the ladder | 29 | all but security | `om-fixed` only |
+| `sources` | readers for PDF text, tables and page pictures (some are scans), XLSX values and formulas, DOCX, EML, CSV, DXF, IFC, FCStd, PLY point clouds, XML, PNG sheets; revision, date and clause of every fact; which document governs | 29 | senior, testing, principal | `read_file`, `view_image`, and `bash` for the rest |
+| calculator, workbook | CALC-1, with logarithms, exponentials, roots and powers (noise sums, discounting, head loss, voltage drop); units; tolerances; rounding once; the ladder | 29 | all but security | `om-fixed` only |
 | `office` | Word from a house template with its sections kept; XLSX with stored values or live formulas as asked; CSV, JSON, Markdown; PDF annotations read; placeholders refused | 26 | software; senior for a memo | none |
 | `drawings` | DXF with exact layers and text; symbols counted against the legend, the unknown listed; sheets to coordinates | 6 | software | none |
 | `bim` | IFC4 read, written and checked; clash and clearance; a script that runs alone in the time given | 4 | software | none |
@@ -7566,22 +7566,26 @@ A pack holds methods, checks and where to look. It does not hold the text of a p
 |---|---|---|---|---|
 | Principal | core | `task-audit`, `split-and-assign`, `review-submission`, `certify`, `hand-over` | `dispatch`, `certify`, `rollback`, `integrate`; read of `sources`; calculator | the brief, its grading text, the document inventory, the three maps |
 | | an application must be written to | `one-hand-write-and-read-back` | `mcp_find`, `mcp_call` | the application's procedure in the task's records |
-| Senior | core | `read-and-cite`, `which-document-governs`, `calculation-in-ladder-form`, `edge-cases`, `decision-record` | `sources` readers, page to picture, calculator, workbook | the discipline's governing documents, the certified givens |
-| | electrical | `interconnection-screen`, `permission-and-witness-test`, `cable-sizing`, `pulling-tension`, `fault-and-generator-duty`, `lighting-photometry`, `specification-writing` | ampacity and drop tables from the task; interval-load reader; IES and SEC readers | utility program records, equipment list, vendor tables, specification master |
-| | structural | `load-combinations`, `diaphragm-and-chord`, `roof-deck`, `foundation-choice`, `temporary-works-stages`, `revision-control` | the second analysis route; PDF annotation reader; IFC reader | design criteria, reference manuals with the class of structure each covers |
+| Senior | core | `read-and-cite`, `which-document-governs`, `calculation-in-ladder-form`, `edge-cases`, `decision-record` | `sources` readers, page to picture for scans and sheets, calculator, workbook | the discipline's governing documents, the certified givens |
+| | electrical | `interconnection-screen`, `permission-and-witness-test`, `cable-sizing`, `pulling-tension`, `fault-and-generator-duty`, `lighting-photometry`, `specification-writing` | ampacity and drop tables from the task; interval-load reader; IES, SEC and coordination-model (XML) readers | utility program records, equipment list, vendor tables, specification master |
+| | structural | `load-combinations`, `diaphragm-and-chord`, `roof-deck`, `foundation-choice`, `temporary-works-stages`, `revision-control` | a linear frame and finite element solver as the second route; PDF annotation reader; IFC and point cloud readers | design criteria, reference manuals with the class of structure each covers |
 | | civil | `settlement`, `compaction-acceptance`, `shoring-and-groundwater`, `spillway-hydraulics`, `estimate-check`, `site-layout-and-noise` | plan quantity reader; EML reader | geotechnical report, project specification, drainage study, unit-price schedule |
-| | mechanical | `mep-coordination`, `flush-and-water-chemistry`, `cooling-plant-choice`, `sprinkler-clearance`, `fire-test-validation`, `simulation-convergence-and-mesh` | simulation log and record readers; scan reader | design criteria, project specification, the firm's simulation standards, test reports |
+| | mechanical | `mep-coordination`, `flush-and-water-chemistry`, `cooling-plant-choice`, `sprinkler-clearance`, `fire-test-validation`, `simulation-convergence-and-mesh` | readers for simulation logs, records and OpenFOAM-style case dictionaries | design criteria, project specification, the firm's simulation standards, test reports |
 | | the audit asks for a price, a life-cycle cost or a sequence | `takeoff-to-price`, `life-cycle-cost`, `construction-sequence` | `cost` | rate schedules, the escalation data in the task |
 | | the audit asks for the cheapest or best that complies | `exact-search-with-proof` | `solve` | the constraint register |
-| | the hand-in is one document | `memo-on-house-template`, `one-disposition` | Word writer, open-it-again check | the house template, the form the brief names |
+| | the hand-in is one document | `memo-on-house-template`, `one-disposition` | Word writer that edits a given file and keeps its text, open-it-again check | the house template, the form the brief names |
 | Software | core | `deliverable-contract`, `skeleton-first`, `values-by-id`, `same-bytes-twice` | shell in the jail, file edits, code graph, workbook (read) | the schema: every path, sheet, column, layer and unit in the brief |
 | | a workbook or data files | `workbook-stored-values`, `workbook-live-formulas`, `register` | XLSX, CSV and JSON writers; recalculation check; zip with exact names | the brief's own schema and worked example |
-| | drawings | `sheet-to-coordinates`, `symbols-against-legend`, `dxf-by-layer` | DXF reader and writer, sheet tiling and zoom | legend, sheet index, drawing standard |
-| | a model | `ifc4-by-script`, `ifc4-as-plain-text` | IFC writer and checker, clash and clearance, timed run alone | the IFC contract in the brief |
+| | specifications or another Word master to be edited | `edit-and-keep-the-master` | the same Word writer, comparison with the master | the master, with the text that may not be dropped |
+| | a reference program is given as the basis | `run-the-given-program` | build and run of the given source in the jail, without a network | the program's own worked cases |
+| | drawings | `sheet-to-coordinates`, `symbols-against-legend`, `dxf-by-layer` | DXF reader and writer, FreeCAD (as an application where the task has it), sheet tiling and zoom | legend, sheet index, drawing standard |
+| | a model | `ifc4-by-script`, `ifc4-as-plain-text` | IFC writer and checker, FCStd reader, clash and clearance, timed run alone | the IFC contract in the brief |
 | Security and compliance | core of the seat | `threat-list`, `code-security-review`, `dependency-review`, `data-and-privacy`, `ai-rules-by-date` | secret scan, dependency check, static analysis, attack on a copy | the levels below, the dated table of rules |
 | | a service or an account is involved | `identity-and-access`, `exposed-service` | rights and lease reader, request tester against a copy | ASVS 5.0.0, the service's own policy |
 | Testing | core | `checks-from-the-brief`, `attack-the-audit`, `second-route`, `corner-cases`, `plant-a-fault`, `attack-the-proof` | second readers, calculator, schema and format checks, clean-open check | the brief's grading text, its worked examples, the audit |
 | | the same additions as the engineer it tests | the discipline's skills, read for what can go wrong | recalculation, clash count, exact count, simulated grader where the brief gives its method | as the author's, read afresh |
+
+The exam thread checked this table against the 29 briefs and their file trees on 2026-12-25; eight gaps it found are in the rows above.
 
 *Reading is a seat of the senior engineer's kind.* A reader gets the core of that batch and a group of documents, and hands in facts with their page, revision and date. It gets no calculator: it reports what the page says.
 
