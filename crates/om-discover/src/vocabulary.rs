@@ -109,13 +109,13 @@ impl Alphabet {
         Self(table)
     }
 
-    /// The bytes `text` stands for, or its first character outside the alphabet.
-    fn bytes(&self, text: &str) -> Result<Vec<u8>, char> {
-        let mut bytes = Vec::with_capacity(text.len());
+    /// Appends the bytes `text` stands for to `out`. The error is the first
+    /// character outside the alphabet.
+    fn append(&self, text: &str, out: &mut Vec<u8>) -> Result<(), char> {
         for c in text.chars() {
-            bytes.push(self.0.get(c as usize).copied().flatten().ok_or(c)?);
+            out.push(self.0.get(c as usize).copied().flatten().ok_or(c)?);
         }
-        Ok(bytes)
+        Ok(())
     }
 }
 
@@ -225,88 +225,86 @@ fn require_byte_level(root: &Obj, name: &str) -> Result<(), OmError> {
     }
 }
 
-struct Pieces {
+struct Pieces<'a> {
     bytes: Vec<u8>,
     ends: Vec<u32>,
-    id_of: HashMap<Vec<u8>, TokenId>,
+    /// By the text of the file. Two texts never stand for the same bytes,
+    /// because every byte has one character.
+    id_of: HashMap<&'a str, TokenId>,
 }
 
-fn read_pieces(model: &Obj, alphabet: &Alphabet) -> Result<Pieces, OmError> {
+fn read_pieces<'a>(model: &'a Obj, alphabet: &Alphabet) -> Result<Pieces<'a>, OmError> {
     let field = "tokenizer.model.vocab";
     let vocab = as_object(field, key(model, field, "vocab")?)?;
-    let mut by_id: Vec<Option<Vec<u8>>> = vec![None; vocab.len()];
+    let mut by_id: Vec<Option<&str>> = vec![None; vocab.len()];
+    let mut id_of = HashMap::with_capacity(vocab.len());
     for (text, id) in vocab {
         // The field name is built only for a refusal: there are 250,000 pieces.
-        let id = match id.as_u64() {
-            Some(n) if n <= u64::from(u32::MAX) => n as usize,
-            _ => as_u32(&format!("{field}[{text}]"), id)? as usize,
+        let id = match id.as_u64().map(TokenId::try_from) {
+            Some(Ok(id)) => id,
+            _ => as_u32(&format!("{field}[{text}]"), id)?,
         };
-        let slot = by_id.get_mut(id).ok_or_else(|| {
+        let slot = by_id.get_mut(id as usize).ok_or_else(|| {
             refuse(
                 field,
                 "ids must run from 0 without a gap",
                 format!("id={id}, pieces={}", vocab.len()),
             )
         })?;
-        let bytes = alphabet.bytes(text).map_err(|c| {
+        if slot.replace(text).is_some() {
+            return Err(refuse(field, "two pieces share an id", format!("id={id}")));
+        }
+        id_of.insert(text.as_str(), id);
+    }
+    let mut bytes = Vec::new();
+    let mut ends = Vec::with_capacity(by_id.len());
+    for (id, text) in by_id.into_iter().enumerate() {
+        // Every slot is filled: there are as many ids as slots, each id is
+        // below that count, and no id was used twice.
+        let text = text.expect("each id below the piece count was assigned exactly once");
+        alphabet.append(text, &mut bytes).map_err(|c| {
             refuse(
                 field,
                 "a piece holds a character outside the byte-level alphabet",
                 format!("id={id}, character=U+{:04X}", c as u32),
             )
         })?;
-        if slot.replace(bytes).is_some() {
-            return Err(refuse(field, "two pieces share an id", format!("id={id}")));
-        }
+        ends.push(bytes.len() as u32);
     }
-    let mut out = Pieces {
-        bytes: Vec::new(),
-        ends: Vec::with_capacity(by_id.len()),
-        id_of: HashMap::with_capacity(by_id.len()),
-    };
-    for (id, bytes) in by_id.into_iter().enumerate() {
-        // Every slot is filled: the map has `len` distinct keys, each id is
-        // below `len`, and no id was used twice.
-        let bytes = bytes.expect("each id below the piece count was assigned exactly once");
-        out.bytes.extend_from_slice(&bytes);
-        out.ends.push(out.bytes.len() as u32);
-        if out.id_of.insert(bytes, id as TokenId).is_some() {
-            return Err(refuse(
-                field,
-                "two pieces stand for the same bytes",
-                format!("id={id}"),
-            ));
-        }
-    }
-    Ok(out)
+    Ok(Pieces { bytes, ends, id_of })
 }
 
-fn read_merges(model: &Obj, alphabet: &Alphabet, pieces: &Pieces) -> Result<Vec<Merge>, OmError> {
+fn read_merges<'a>(
+    model: &'a Obj,
+    alphabet: &Alphabet,
+    pieces: &Pieces,
+) -> Result<Vec<Merge>, OmError> {
     let field = "tokenizer.model.merges";
     let list = as_array(field, key(model, field, "merges")?)?;
-    let side = |rank: usize, v: &Value| -> Result<Vec<u8>, OmError> {
-        let text = match v {
-            Value::String(text) => text,
-            _ => as_str(&format!("{field}[{rank}]"), v)?,
-        };
-        alphabet.bytes(text).map_err(|c| {
-            refuse(
-                field,
-                "a merge holds a character outside the byte-level alphabet",
-                format!("rank={rank}, character=U+{:04X}", c as u32),
-            )
-        })
+    // The field name and the bytes are built only for a refusal.
+    let text = |rank: usize, v: &'a Value| match v {
+        Value::String(text) => Ok(text.as_str()),
+        _ => as_str(&format!("{field}[{rank}]"), v),
     };
-    let id = |rank: usize, bytes: &[u8]| -> Result<TokenId, OmError> {
-        pieces.id_of.get(bytes).copied().ok_or_else(|| {
-            refuse(
-                field,
-                "a merge names bytes that are not a piece",
-                format!("rank={rank}, bytes={bytes:02x?}"),
-            )
+    let id = |rank: usize, text: &str| -> Result<TokenId, OmError> {
+        pieces.id_of.get(text).copied().ok_or_else(|| {
+            let mut bytes = Vec::new();
+            match alphabet.append(text, &mut bytes) {
+                Err(c) => refuse(
+                    field,
+                    "a merge holds a character outside the byte-level alphabet",
+                    format!("rank={rank}, character=U+{:04X}", c as u32),
+                ),
+                Ok(()) => refuse(
+                    field,
+                    "a merge names bytes that are not a piece",
+                    format!("rank={rank}, bytes={bytes:02x?}"),
+                ),
+            }
         })
     };
     let mut merges = Vec::with_capacity(list.len());
+    let mut joined = String::new();
     for (rank, item) in list.iter().enumerate() {
         let pair =
             match item {
@@ -317,18 +315,20 @@ fn read_merges(model: &Obj, alphabet: &Alphabet, pieces: &Pieces) -> Result<Vec<
                     format!("rank={rank}, got={}", show(other)),
                 )),
             };
-        let (a, b) = (side(rank, &pair[0])?, side(rank, &pair[1])?);
-        let joined = [a.as_slice(), b.as_slice()].concat();
+        let (a, b) = (text(rank, &pair[0])?, text(rank, &pair[1])?);
+        joined.clear();
+        joined.push_str(a);
+        joined.push_str(b);
         merges.push(Merge {
-            first: id(rank, &a)?,
-            second: id(rank, &b)?,
+            first: id(rank, a)?,
+            second: id(rank, b)?,
             merged: id(rank, &joined)?,
         });
     }
     Ok(merges)
 }
 
-fn read_model(v: &Value) -> Result<(Pieces, Vec<Merge>), OmError> {
+fn read_model(v: &Value) -> Result<(Pieces<'_>, Vec<Merge>), OmError> {
     let field = "tokenizer.model";
     let model = as_object(field, v)?;
     match type_of(model, field)? {
@@ -603,12 +603,12 @@ mod tests {
         assert_eq!(bytes, (0..=255).collect::<Vec<u8>>());
         // The space, the line feed, the first and the last remapped byte (the
         // soft hyphen), and two that stand for themselves.
-        assert_eq!(
-            a.bytes("\u{120}\u{10a}\u{100}\u{143}!\u{ff}"),
-            Ok(vec![0x20, 0x0A, 0x00, 0xAD, 0x21, 0xFF])
-        );
+        let mut out = vec![7];
+        let text = "\u{120}\u{10a}\u{100}\u{143}!\u{ff}";
+        assert_eq!(a.append(text, &mut out), Ok(()));
+        assert_eq!(out, [7, 0x20, 0x0A, 0x00, 0xAD, 0x21, 0xFF]);
         for outside in [' ', '\u{7f}', '\u{ad}', '\u{144}'] {
-            assert_eq!(a.bytes(&format!("a{outside}")), Err(outside));
+            assert_eq!(a.append(&format!("a{outside}"), &mut out), Err(outside));
         }
     }
 
