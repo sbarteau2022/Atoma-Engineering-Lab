@@ -40,6 +40,8 @@ const WAIT: Duration = Duration::from_secs(10);
 const TOKEN: &str = "qT7~vK2>mX9?dR4wLz8+Hy3/Bn6_Js1-Gf5cPu0eWa.ViNoE";
 /// A viewer's, where a test has two people.
 const WALL: &str = "a-wall-screen-0123456789-0123456789-abcdef";
+/// An operator's.
+const BENCH: &str = "a-second-bench-0123456789-0123456789-abcdef";
 const GENERATE: [&str; 3] = ["/v1/generate", "/v1/completions", "/v1/chat/completions"];
 const ASK: &str = r#"{"prompt_tokens":[1,2],"max_new_tokens":4}"#;
 
@@ -1111,6 +1113,69 @@ async fn auth_public_health_does_not_say_why_the_engine_stopped() {
             .await;
         assert_eq!(a.json()["engine"]["stopped_why"], "/srv/run-7: disk full");
         srv.shutdown().await.unwrap();
+    }
+}
+
+/// Packet AIN-8. What the engine needed grows with everybody's sequences and
+/// tokens, so of the principals only an owner reads it; the others are told
+/// that it is withheld, whatever it is. A server that knows no principals
+/// shows it.
+#[tokio::test]
+async fn auth_the_working_memory_is_told_to_an_owner_alone() {
+    let text = principals_text(&[
+        ("viewer", "wall", WALL),
+        ("operator", "bench", BENCH),
+        ("owner", "stand-in", TOKEN),
+    ]);
+    let who = Principals::parse(text.as_bytes()).unwrap();
+    let watch = Arc::new(om_drive::MemoryWatch::new(om_drive::PlannedMemory {
+        weights_bytes: 100,
+        page_pool_bytes: 20,
+        snapshot_store_bytes: 3,
+        states_outside_pool_bytes: 7,
+        working_reserve_bytes: 50,
+    }));
+    let reading = |peak| {
+        Ok(om_engine_sys::engine::MemoryStats {
+            active_bytes: 0,
+            cache_bytes: 5,
+            peak_active_bytes: peak,
+            cache_limit_bytes: None,
+        })
+    };
+    for v in BOTH {
+        for held in [true, false] {
+            let dir = Dir::new("auth-memory");
+            let cfg = if held {
+                gated(&dir, &who).1
+            } else {
+                ServerConfig::default()
+            };
+            let (engine, _rx) = EngineHandle::driven_channel(1, stopped("x"));
+            let srv = start(engine.with_memory(Some(watch.clone())), cfg).await;
+            let mut c = Conn::open(v, srv.addr).await;
+            for (token, owner) in [(WALL, false), (BENCH, false), (TOKEN, true)] {
+                let mut answers = Vec::new();
+                for peak in [140, 176] {
+                    watch.note(reading(peak));
+                    let a = c
+                        .ask(Method::GET, "/v1/engine", &[&bearer(token)], b"")
+                        .await;
+                    answers.push(a.json()["engine"]["working_memory"].clone());
+                }
+                let last = &answers[1];
+                if owner || !held {
+                    assert_eq!(last["needed_bytes"], 176 + 5 - 130, "{v:?}");
+                    assert_eq!(last["reserve_bytes"], 50);
+                    assert_eq!(last["reserve_passed"], true);
+                } else {
+                    assert_eq!(answers[0], answers[1], "{v:?} {token}");
+                    let keys: Vec<&String> = last.as_object().unwrap().keys().collect();
+                    assert_eq!(keys, ["withheld"]);
+                }
+            }
+            srv.shutdown().await.unwrap();
+        }
     }
 }
 

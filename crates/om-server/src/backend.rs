@@ -170,6 +170,9 @@ pub struct BackendConfig {
     /// ([`om_drive::activation::logged_entries`]), the depth served, the
     /// draft lane and the position bound.
     pub planned: Vec<ActivationEntry>,
+    /// The memory plan the working memory is reported beside (packet AIN-8).
+    /// `None` for an engine that no such plan sizes: the reference executor.
+    pub memory: Option<om_drive::PlannedMemory>,
 }
 
 /// The entries of the attached part that every engine has: which engine, the
@@ -248,6 +251,7 @@ impl Backend {
             mut planned,
             restore_points,
             checkpoint_every,
+            memory,
         } = cfg;
         // Read and refused, if it must be, before anything is started.
         let width_file = match width_costs {
@@ -388,6 +392,7 @@ impl Backend {
             SpawnOptions {
                 restore: restore_points,
                 journal: Some((run_dir.to_path_buf(), checkpoint_every)),
+                memory,
             },
         )?;
         info.liveness = Liveness::watching(service.handle());
@@ -398,6 +403,7 @@ impl Backend {
         let edge = EdgeWriter::create(run_dir, record.record)?;
         info.record = Some(record.record);
         let (engine, submissions) = EngineHandle::driven_channel(queue, info);
+        let engine = engine.with_memory(service.handle().memory());
         let (stop, stopped) = oneshot::channel();
         let bridge = tokio::spawn(bridge(
             submissions,
