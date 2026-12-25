@@ -276,6 +276,84 @@ fn what_cannot_be_gone_on_from_is_refused_by_name() {
     says(&cut, root, "packet-a", 2, &out, &[], "does not verify");
 }
 
+/// An agent that was put to a turn and stopped before it made an entry of
+/// its own leaves a record that is as true as any other (found by the second
+/// reader).
+#[test]
+fn an_agent_stopped_before_its_first_new_entry_is_verified() {
+    let dir = TempDir::new("team-steps-early");
+    // A variable that is set here and not at the start again: the agents
+    // then refuse their options, before their runs begin.
+    let set = "CARGO_PKG_NAME";
+    let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
+    let more = ["--keep-steps", "--api-key-env", set];
+    let team = team(dir.path(), [redesigned(), late()], &more, Some(&policy));
+    let start = |name: &str, more: &[&str]| {
+        let out = dir.path().join(name);
+        let o = Command::new(recorder_path())
+            .args(["dispatch", "--from", s(&team.out), "--from-agent"])
+            .args(["packet-a", "--from-turn", "1", "--workspace"])
+            .args([s(&team.root), "--out", s(&out)])
+            .args(more)
+            .env_remove(set)
+            .output()
+            .unwrap();
+        assert_eq!(code(&o), 3, "{}", shown(&o));
+        ok(&verify(&out));
+        out
+    };
+    // Both refuse; and the first one's refusal keeps the other from starting.
+    start("both", &["--parallel", "2"]);
+    let one = start("one", &["--stop-on-failure"]);
+    assert!(text(&one.join("dispatch.record")).contains("status not-started"));
+    // Stopped once its run had said where it starts.
+    let whole = dir.path().join("whole");
+    assert_eq!(held(&team, "packet-a", 1, &whole), [Some(1), Some(4)]);
+    let run = "slices/packet-b/run";
+    std::fs::create_dir_all(one.join(run)).unwrap();
+    std::fs::copy(
+        whole.join(run).join("from.txt"),
+        one.join(run).join("from.txt"),
+    )
+    .unwrap();
+    ok(&verify(&one));
+    // What is said of such an agent is held to what was laid for it.
+    let was = text(&one.join("from.txt"));
+    let b = was
+        .lines()
+        .find(|l| l.starts_with("slice packet-b: "))
+        .unwrap();
+    let n = number(&was, "slice packet-b: ", "entry=").unwrap();
+    for with in [
+        b.replace("turn=4", "turn=3"),
+        b.replace(&format!("entry={n}"), &format!("entry={}", n - 1)),
+        b.replace(&format!("entry={n}"), "entry=99999"),
+        format!("{b}0"),
+    ] {
+        let e = shown(&forged(&one, &was.replace(b, &with)));
+        assert!(
+            e.contains("slice packet-b is not what the record holds"),
+            "{with}: {e}"
+        );
+    }
+    ok(&forged(&one, &was));
+}
+
+/// Writes `from.txt` of the dispatch in `out`, with a record forged to name
+/// it, and verifies.
+fn forged(out: &Path, from: &str) -> Output {
+    std::fs::write(out.join("from.txt"), from).unwrap();
+    let record = std::fs::read(out.join("dispatch.record")).unwrap();
+    let (coordinated, mut bodies, _) = parse_record_of(&record).unwrap();
+    let was = bodies[0].lines().find(|l| l.starts_with("from ")).unwrap();
+    let with = format!("from {}", om_harness::sha256(from.as_bytes()));
+    bodies[0] = bodies[0].replace(was, &with);
+    let (text, head) = record_text_of(coordinated, &bodies);
+    std::fs::write(out.join("dispatch.record"), text).unwrap();
+    std::fs::write(out.join("dispatch.head"), format!("{head}\n")).unwrap();
+    verify(out)
+}
+
 /// Hypothesis H-TEAM-4.
 #[test]
 fn an_edit_of_what_was_laid_is_refused() {
@@ -298,17 +376,7 @@ fn an_edit_of_what_was_laid_is_refused() {
     // With the plan's digest made to match: its lines are held to the
     // coordinator's chain, to each slice's arguments and to each agent's own
     // record.
-    let names = |text: &str| {
-        std::fs::write(&from, text).unwrap();
-        let (coordinated, mut bodies, _) = parse_record_of(&record[0]).unwrap();
-        let was = bodies[0].lines().find(|l| l.starts_with("from ")).unwrap();
-        let with = format!("from {}", om_harness::sha256(text.as_bytes()));
-        bodies[0] = bodies[0].replace(was, &with);
-        let (text, head) = record_text_of(coordinated, &bodies);
-        std::fs::write(out.join("dispatch.record"), text).unwrap();
-        std::fs::write(out.join("dispatch.head"), format!("{head}\n")).unwrap();
-        verify(&out)
-    };
+    let names = |text: &str| forged(&out, text);
     ok(&names(&was));
     let line = |start: &str| was.lines().find(|l| l.starts_with(start)).unwrap();
     let chain = coord_log(&out);

@@ -329,11 +329,37 @@ fn told(slice: &Body) -> Option<&str> {
     args.get(at + 1).copied()
 }
 
+/// Holds what is said of an agent that was put to `turn` and has no head to
+/// its tap: it was stopped or refused, perhaps before its first new entry or
+/// before it began at all, and its tap begins with the entries laid for it.
+/// The place, when they are what is said.
+fn laid(said: &str, turn: &str, tap: &LoopLog) -> Option<Place> {
+    let rest = said.strip_prefix(&format!("turn={turn} run="))?;
+    let n: usize = rest
+        .split(' ')
+        .nth(1)?
+        .strip_prefix("entry=")?
+        .parse()
+        .ok()?;
+    let before = tap.entries().get(..n)?;
+    let after = before.last()?.digest();
+    let next = tap.entries().get(n).map(|e| &e.body().kind);
+    let of_turn = match next {
+        None => true,
+        Some(EntryKind::Input { turn: t, .. }) => t.to_string() == turn,
+        Some(_) => false,
+    };
+    (of_turn && said.ends_with(&format!(" entry={n} after={after}")))
+        .then(|| Place::before(0, before))
+}
+
 /// Holds `from.txt` of the dispatch in `dir`, whose slices are `names`, to
 /// its plan's `from` line, to the coordinator's chain, to each slice's
 /// arguments and to each agent's own record. Not held, because only PREV can
 /// say it: PREV's head, that the coordinator kept no more than is said, and
-/// which of the agents that were put to no turn were kept and which are new.
+/// which of the agents that were put to no turn were kept and which are new;
+/// and of an agent that has no head, the run it went on from and, without a
+/// coordinator, the entry.
 pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<(), String> {
     let plan = Body::parse(&bodies[0]);
     let path = dir.join(FILE_FROM);
@@ -379,7 +405,8 @@ pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<()
         let run = dir.join("slices").join(&*name).join("run");
         // An agent that ended in an error has no head: its coordinator's tap
         // has its chain, and without one there is only the turn it was told.
-        let log = if run.join("loop.head").exists() {
+        let ended = run.join("loop.head").exists();
+        let log = if ended {
             let (head, _) = child_head(&run).map_err(at)?;
             Some(LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| at(words(e)))?)
         } else if coordinated {
@@ -388,6 +415,12 @@ pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<()
             None
         };
         let holds = match (told, &log) {
+            (Some(turn), Some(tap)) if !ended => {
+                let place = laid(said, turn, tap);
+                let holds = place.is_some();
+                places.extend(place.map(|p| (*bytes, p)));
+                holds
+            }
             (Some(turn), Some(log)) => {
                 let origin = Origin::read(&run, log).map_err(|e| at(words(e)))?;
                 if let Some(o) = &origin {
