@@ -16,7 +16,7 @@ crates = ["om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-en
 [harness]
 about = "The agent: plans, tools, receipts, replay, memory"
 may_use = ["base"]
-crates = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-jail", "om-json", "om-memory", "om-mind", "om-ple", "om-prereg", "om-telemetry"]
+crates = ["om-ares", "om-calc", "om-code", "om-coord", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-jail", "om-json", "om-memory", "om-mind", "om-ple", "om-prereg", "om-telemetry"]
 # Packet GOV (ONE_MIND §8.4.51, §3.3.1): one regulator governs the engine's points and the agent loop's.
 # `om-loop --governed` decides the loop's reset and recall points with om-regulator in Shadow; the
 # harness library (om-harness) still uses no engine crate, only its port.

@@ -34,6 +34,7 @@ members = [
     "crates/om-hosted",
     "crates/om-mind",
     "crates/om-ple",
+    "crates/om-calc",
     "crates/om-seal",
     "crates/om-ares",
 ]

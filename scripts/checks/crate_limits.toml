@@ -69,7 +69,9 @@ dependents = ["om-harness", "om-harness-model"]
 
 [om-json]
 src_lines = 900
-dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+dependents = ["om-ares", "om-calc", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple"]
+# + om-calc, packet CALC-1, 2026-12-25: the calculator reads its entries and writes its workbook through the
+# strict reader and writer, so a number keeps the digits it was written with (never a float).
 # + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
 # strict reader and writer, as every other edge crate does (ONE_MIND.md §3.4.2.1).
 

@@ -1,5 +1,8 @@
 """python -m om_read FILE [--render-dir DIR] [--lines] : prints the reading as JSON.
-Exit status 2 when nothing at all could be read."""
+Exit status 2 when nothing at all could be read.
+
+Provenance: written in this repository (PLE readers, READ-1, 2026-12-25).
+"""
 
 from __future__ import annotations
 

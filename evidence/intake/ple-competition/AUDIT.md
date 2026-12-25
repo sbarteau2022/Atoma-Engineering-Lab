@@ -186,7 +186,7 @@ Verdict words: **CAN** = the text allows it. **CANNOT** = the text forbids it, o
 
 | Question | Verdict |
 |---|---|
-| Ship our harness (om-ple and the Rust crates it builds from, readers, calculator) | **CAN** |
+| Ship our harness (om-ple and the Rust crates it builds from, readers, calculator) | **CAN** (the calculator, CALC-1, is not built yet) |
 | Ship om-server as the engine that serves the scored model | **CANNOT** |
 | Ship om-server code that is not model serving (fixed-point calc, regulator, DAG, scheduler logic) inside the harness | **CAN**, as harness code |
 | Run a second, local LLM in the bundle beside the declared model | **CANNOT** for a generating model; **UNSAID** for a small embedding model |
@@ -216,7 +216,7 @@ Verdict words: **CAN** = the text allows it. **CANNOT** = the text forbids it, o
 ### 11.3 Our harness: CAN ship, including our own native code
 
 - "Your harness calls its model and interacts with the task environment exclusively through the competition protocol" (agents spec, section 1). The harness itself is ours to write.
-- "install: ... runs once at build time as root with internet access"; "Only /opt/harness is archived into the runtime bundle (up to 2 GiB compressed / 8 GiB unpacked)"; "The serve container uses the same base image, so binaries built during install run identically at evaluation time." (agents spec, section 4). Rust binaries (om-ple), our Python readers and the fixed-point calculator all fit this. Our current install builds om-ple plus the readers' venv (355 MB measured).
+- "install: ... runs once at build time as root with internet access"; "Only /opt/harness is archived into the runtime bundle (up to 2 GiB compressed / 8 GiB unpacked)"; "The serve container uses the same base image, so binaries built during install run identically at evaluation time." (agents spec, section 4). Rust binaries (om-ple), our Python readers and a fixed-point calculator would all fit this. Correction (07:15Z): the calculator (CALC-1) is not built on any branch, and Q32.31 alone (largest value about 4.29e9) cannot hold steel's stiffness in pascals (about 2e11), so it needs scaled units or a wider number and must refuse on overflow. Our current install builds om-ple plus the readers' venv (355 MB measured).
 - Licence: "Apache 2.0 or MIT License (for the agent harness and software code)" (Rules, Open Source).
 - Cannot change: the protocol (`exec`, `read_file`, `write_file`, `http`, then `done`), the model, the 2 CPU / 4 GB / 6 h limits, "up to 8 concurrent requests", runtime downloads ("Runtime package downloads are blocked"), and the environment variables the evaluator owns: "PORT, HOME, USER, proxy variables ..., and the model variables" (agents spec, section 2).
 
