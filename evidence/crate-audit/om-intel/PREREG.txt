@@ -1,0 +1,68 @@
+om-intel: the predictions of the crate audit, in two lists, with what would drop each one.
+Written 2026-12-25, before any of the checks below was built or run. Audit section: the crate SITREP, crate 4.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+LIST A. From this repository as it stands. Checked now.
+
+A1  The hand-typed working reserve is wrong by at least a factor of two.                       (stated at 75%)
+    om-intel takes "working_reserve_bytes" from the operator; om-server's default is 1 GiB, a round number nobody
+    measured. It stands for everything the engine holds beside the weights and the two pools.
+    Idea from arXiv 2611.04032 (a few short measurements in place of a stated constant).
+    Measure: Qwen3.5-0.8B 8-bit, MLX CPU backend, the engine's own counters (rt_engine_memory_get). Need =
+    peak active + buffers MLX keeps, less the weights and the two pools. Two loads: (a) four sequences of 512 prompt
+    tokens and 64 new ones, (b) one sequence of 8,000 prompt tokens and 64 new ones. The larger need counts.
+    Holds if the need is under 512 MiB or over 2 GiB. Dropped otherwise.
+    Reported beside it: how many sequences of 8,192 tokens the 8 GB M1's working set (5,726,633,984 bytes) would hold
+    with the measured need in place of 1 GiB. That is arithmetic with this machine's figure, not a result on Metal.
+
+A2  The memory plan tells the truth: its total is within 10% of what the process holds.        (stated at 40%)
+    Plan total = weights + pages + snapshots, each as om-intel sizes them for the pools the run opens, + the need
+    of A1 for the same load. Held = the largest resident size of the process (VmHWM), less its size before the
+    engine is opened. Loads (a) and (b) of A1.
+    Dropped if either load is off by more than 10%.
+
+A3  A few passes are enough to know what a width costs.                                        (stated at 60%)
+    om-intel's width records are learned from the passes of a serving run. If a short timing at the start predicts
+    them, a server can choose its width before the first request (arXiv 2611.04032, 2610.00321).
+    Measure, same model and backend: widths 1, 2, 3, 4, 6 and 8, each 128 decode passes, three rounds with the order of
+    widths turned round. Per width and round: the median of passes 5 to 12 against the median of passes 13 to 128.
+    Dropped if any width is off by more than 10% in the middle one of its three rounds.
+
+A4  Four sequences at once is not the best width.                                              (stated at 45%)
+    om-server caps the width at 4 because that is the widest run ever recorded, not because 5 is worse.
+    Measure from the runs of A3: tokens per second in all, at each width, median of three rounds.
+    Holds if width 6 or 8 gives at least 1.15 times the tokens per second of width 4. Dropped otherwise.
+    A CPU result says nothing about a GPU. Read before writing this, so not a prediction: stock MLX on a T4 took
+    40.5 ms for 4 rows and 71.0 ms for 7 (evidence/crate-audit/om-engine-sys/s4-wait-t4.txt), the same time a row.
+
+Already answered by numbers we had read, so calculations and not predictions. They are worked out in RESULTS:
+    - whether splitting a row group by measured times beats the fixed pieces of seven (s4-wait-t4, esy11-sevens-t4);
+    - whether a short self-test on a sample of the judged positions could stand in for the whole judgement
+      (evidence/cloud/port1, evidence/kaggle/mlx3-t4-run2).
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+    The field-wide forecast is F1 to F5 of the project's frontier report (2026-12-24). These three sharpen its F5 and F4
+    for one question: how does an engine decide what to run on a chip it has never seen?
+
+B1  Engines certify themselves on arrival.                                                   (55%, by end of 2028)
+    Pattern: a cheap check unlocks automation. Kernel agents already gate on tests and batch invariance (2610.36623,
+    2610.05683); times and rounding do not carry between machines (2609.18123, 2612.11575). Not done yet: the check
+    ships inside the engine, runs on the user's chip at first start, and its verdict decides which kernels may serve.
+    Wrong if no major engine (vLLM, SGLang, llama.cpp, MLX, TensorRT-LLM) runs a numerical self-check of its kernels
+    on the user's device, by default or by a documented flag, that can refuse a kernel, by 31 Dec 2028.
+
+B2  The memory fraction goes away.                                                           (50%, by end of 2028)
+    Pattern: first fixed, then adaptive. Every engine still starts from a typed share of device memory. The step not
+    taken: each kernel states its largest working memory as a function of the step's shape, and the scheduler admits a
+    step by that contract.
+    Wrong if vLLM and SGLang both still need a static memory fraction, typed or defaulted, to size their K/V cache on
+    31 Dec 2028.
+
+B3  Choice becomes a search with a receipt.                                                  (45%, by end of 2028)
+    Pattern: the expensive thing becomes a lookup. Cost models now pick kernels (2604.10187) and widths (2610.00321)
+    one at a time. The step not taken: one plan over kernels, widths, depth and memory, searched per model and chip,
+    kept as a signed record another machine may use as a starting guess but not as proof.
+    Wrong if no public engine ships per-chip plan files that are produced by measurement, name the build and device
+    they hold for, and are refused elsewhere, by 31 Dec 2028.
+
+Not measured anywhere here: Metal, CUDA.
