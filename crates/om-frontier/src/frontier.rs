@@ -46,7 +46,7 @@
 //!   own. 0 means unlimited and is recorded as such in `Open`.
 
 use crate::codec::{refuse, sha};
-use crate::gates::{check_gates, check_readings, regressed, visible_pass, GateRunner};
+use crate::gates::{check_gates, check_readings, regressed, visible, visible_pass, GateRunner};
 use crate::log::{Blobs, FrontierLog};
 use crate::skills::SkillSet;
 use crate::tree::{self, LOOP_DIR};
@@ -148,7 +148,8 @@ pub enum PlanAnswer {
     Blocked { decision: Vec<u8>, usage: Usage },
 }
 
-/// What a worker is asked: the order and its pinned contract.
+/// What a worker is asked: the order without its holdout gates
+/// ([`Order::shown`]) and its pinned contract.
 pub struct OrderRequest<'a> {
     pub round: u32,
     pub order: &'a Order,
@@ -197,6 +198,12 @@ pub trait FrontierPorts {
     }
     fn plan(&mut self, req: &PlanRequest) -> Result<PlanAnswer, OmError>;
     /// Change files in `copy`, the order's isolated copy of the target.
+    ///
+    /// Whoever puts a model behind this must keep its tools inside `copy`.
+    /// The copy lies in the loop's own folder, where the log and the blobs
+    /// hold what every gate read, the holdouts too. And the copy is the whole
+    /// target: a holdout gate whose program must stay unseen has to keep it
+    /// outside the target.
     fn work(&mut self, req: &OrderRequest, copy: &Path) -> Result<WorkAnswer, OmError>;
     /// `Ok(None)` and `Err` are both "no usable verdict" (C95 a).
     fn review(&mut self, req: &ReviewRequest) -> Result<Option<ReviewVerdict>, OmError>;
@@ -244,13 +251,24 @@ pub struct Progress {
     pub kept_this_round: bool,
     pub failed_signatures: Vec<Digest32>,
     /// Every failed order so far, for the redesigner (C97).
-    pub lessons: Vec<(Vec<u8>, OrderVerdict)>,
+    pub lessons: Vec<Lesson>,
     /// The DESIGN.md amendments so far, by round and text digest.
     pub amendments: Vec<(u32, Digest32)>,
     /// A merge logged and not yet finished: round, order id, the target's
     /// snapshot and the order's usage.
     pub intent: Option<(u32, Vec<u8>, Digest32, Usage)>,
     pub closed: Option<Status>,
+}
+
+/// A failed order, for the redesigner.
+#[derive(Clone, Debug)]
+pub struct Lesson {
+    pub order: Vec<u8>,
+    pub verdict: OrderVerdict,
+    /// What the gates said, when a gate decided the verdict. It is read from
+    /// the visible readings alone: the verdict's own reason may name a
+    /// holdout gate and its values, which no model is shown (C90 a).
+    pub gates: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -448,7 +466,31 @@ impl Progress {
             self.reference = readings.to_vec();
         } else {
             self.failed_signatures.push(signature);
-            self.lessons.push((order.to_vec(), verdict.clone()));
+            self.lessons.push(Lesson {
+                order: order.to_vec(),
+                verdict: verdict.clone(),
+                gates: self.gate_lesson(verdict, readings),
+            });
+        }
+    }
+
+    /// What the visible gates say about a verdict a gate decided. When only a
+    /// holdout decided it, the text says that none of those shown did.
+    fn gate_lesson(&self, verdict: &OrderVerdict, readings: &[GateReading]) -> Option<String> {
+        let now = visible(readings);
+        match verdict {
+            OrderVerdict::RolledBack(_) => {
+                let baseline = self.baseline.as_deref().unwrap_or_default();
+                Some(
+                    regressed(&visible(&self.reference), &now, baseline)
+                        .unwrap_or_else(|| "none of the gates shown regressed".into()),
+                )
+            }
+            OrderVerdict::GateFailed(_) => Some(match now.iter().find(|r| !r.passed) {
+                Some(r) => String::from_utf8_lossy(&r.name).into_owned(),
+                None => "none of the gates its contract names failed".into(),
+            }),
+            _ => None,
         }
     }
 
@@ -696,14 +738,14 @@ fn step(
         // leaves the same file once it is redone.
         let design = design_text(cx, p, &[])?;
         let mut lessons = Vec::new();
-        for (order, verdict) in &p.lessons {
+        for lesson in &p.lessons {
             let mut l = format!(
                 "order {}: {}",
-                String::from_utf8_lossy(order),
-                verdict.label()
+                String::from_utf8_lossy(&lesson.order),
+                lesson.verdict.label()
             )
             .into_bytes();
-            if let Some(why) = verdict_reason(cx, verdict) {
+            if let Some(why) = lesson_reason(cx, lesson) {
                 l.extend_from_slice(b": ");
                 l.extend_from_slice(&why);
             }
@@ -738,7 +780,7 @@ fn step(
             round,
             attempt,
             goal: &cx.spec.goal,
-            report: p.reference.iter().filter(|r| !r.holdout).cloned().collect(),
+            report: visible(&p.reference),
             scope: &prereg.scope,
             failed_signatures: &p.failed_signatures,
             feedback,
@@ -792,14 +834,15 @@ fn step(
     Ok(None)
 }
 
-fn verdict_reason(cx: &Ctx, v: &OrderVerdict) -> Option<Vec<u8>> {
-    match v {
+fn lesson_reason(cx: &Ctx, l: &Lesson) -> Option<Vec<u8>> {
+    match &l.verdict {
         OrderVerdict::Blocked(d)
         | OrderVerdict::Failed(d)
         | OrderVerdict::VoidPaths(d)
-        | OrderVerdict::Rejected(d)
-        | OrderVerdict::RolledBack(d) => cx.blobs.get(d).ok(),
-        OrderVerdict::GateFailed(name) => Some(name.clone()),
+        | OrderVerdict::Rejected(d) => cx.blobs.get(d).ok(),
+        OrderVerdict::RolledBack(_) | OrderVerdict::GateFailed(_) => {
+            l.gates.clone().map(String::into_bytes)
+        }
         OrderVerdict::VoidContract | OrderVerdict::NoChange | OrderVerdict::Kept => None,
     }
 }
@@ -1125,13 +1168,14 @@ fn run_order(
     let base = tree::read_tree(&cx.target)?;
     tree::write_tree(&copy, &base)?;
     let pinned_doc = p.pinned.map(|x| x.0).unwrap_or(Digest32([0u8; 32]));
-    let contract = contract_text(&cx.spec.goal, round, order, &pinned_doc);
+    let shown = order.shown();
+    let contract = contract_text(&cx.spec.goal, round, &shown, &pinned_doc);
     let contract_digest = cx.blobs.put(&contract)?;
     fs::write(copy.join(CONTRACT_FILE), &contract)
         .map_err(|e| refuse("cannot write the contract", e))?;
     let req = OrderRequest {
         round,
-        order,
+        order: &shown,
         contract: &contract,
     };
     let answer = ports.work(&req, &copy)?;

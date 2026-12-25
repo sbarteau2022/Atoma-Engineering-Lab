@@ -366,6 +366,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
     let r3 = run_with_env(
         DriveConfig {
             sched: om_sched::types::SchedulerConfig {
+                prompt_end_states: false,
                 page_tokens: 4,
                 page_count: 24,
                 snapshot_count: 0,

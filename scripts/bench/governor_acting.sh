@@ -18,7 +18,11 @@ args=()
 # The recorded order is the order of the names (sessions.txt); failed first attempts are not sessions.
 for run in $(find "$work" -type d -path '*/s[0-9][0-9][0-9]/run' | sort); do
     args+=(--run "$run")
-    [ ! -f "${run%/run}/verify.txt" ] || args+=(--accept "${run%/run}/verify.txt")
+    # The record was made when only a session that called `finish` could be accepted. Since then `om-loop` takes
+    # the checks' word for one that did not, so such a session is given without its checks: left out, as it was.
+    if [ -f "${run%/run}/verify.txt" ] && grep -qx 'outcome: Finished' "${run%/run}/loop.out"; then
+        args+=(--accept "${run%/run}/verify.txt")
+    fi
 done
 "$loop" past-runs --paper --out "$out/past-runs.txt" "${args[@]}" | tee "$out/check.txt"
 for budget in 100 50 16; do

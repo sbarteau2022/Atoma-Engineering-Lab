@@ -972,6 +972,42 @@ fn a_turn_start_reset_that_does_not_fit_stops_nothing() {
     }
 }
 
+/// Where the policy's own trigger is due at the same user turn's start, the
+/// reset is that trigger's: it raises the bar, and one that does not fit
+/// stops the run, as both do without the lower trigger.
+#[test]
+fn a_reset_due_by_both_triggers_is_the_policy_s_own() {
+    for early in [None, Some(300)] {
+        for fits in [true, false] {
+            let mut rig = Rig::new("turn-both");
+            let second = if fits { "m".into() } else { "m".repeat(45_000) };
+            let mut p = with_listed(with_reset(parts(), 500, 100, 2), &[&second]);
+            p.policy.lean_reset = true;
+            p.policy.turn_start_reset = early;
+            let plan = plan(p);
+            let at = |tokens, calls| calling_with(calls, usage(tokens, 10));
+            let mut script = vec![at(80_000, vec![yielding("y1", "one")])];
+            if fits {
+                // 63,000 is past 500 permille and under twice 80,000.
+                script.push(at(63_000, vec![restate("r1", GOAL, "none", "none")]));
+                script.push(at(63_000, vec![echo("e1", "x")]));
+                script.push(at(63_000, vec![yielding("y2", "two")]));
+            }
+            let mut model = HandBuilt::replies(script);
+            let ran = run(&mut rig, &plan, &mut model, None, None);
+            let at: Vec<u32> = resets_of(&ran).iter().map(|r| r.turn).collect();
+            if fits {
+                assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+                assert_eq!(at, [2]);
+            } else {
+                assert_eq!(ran.outcome, LoopOutcome::ReportUnrenderable);
+                assert!(at.is_empty());
+            }
+            sound(&mut rig, &plan, &ran);
+        }
+    }
+}
+
 /// The trigger counts the output allowance, so one at or under the
 /// allowance's share would reset at every user turn.
 #[test]

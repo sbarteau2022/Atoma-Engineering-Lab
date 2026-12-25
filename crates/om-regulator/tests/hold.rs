@@ -528,3 +528,18 @@ fn receipts_round_trip_and_refuse_damage() {
     t.push(0);
     assert!(HoldReceipt::decode(&t).unwrap_err().contains("trailing"));
 }
+
+/// B22: no state of a request can be kept as an old copy and stepped again,
+/// so `Emitting` is not `Clone`. Should it become `Clone`, the call below is
+/// ambiguous between the two impls and this file does not compile.
+#[test]
+fn an_emitting_state_cannot_be_cloned() {
+    trait CloneIs<A> {
+        fn which() {}
+    }
+    impl<T> CloneIs<()> for T {}
+    #[allow(dead_code)]
+    struct IsClone;
+    impl<T: Clone> CloneIs<IsClone> for T {}
+    <Emitting as CloneIs<_>>::which();
+}

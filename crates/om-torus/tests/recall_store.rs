@@ -43,6 +43,11 @@ fn malformed_bytes_are_refused_by_name() {
         Store::decode(&v4).unwrap_err(),
         Refuse::Format("version 4".into())
     );
+    // B20: the message names every version this build reads.
+    assert_eq!(
+        Store::decode(&v4).unwrap_err().to_string(),
+        "not a recall store of version 1, 2 or 3: version 4"
+    );
     // Version 3 (packet CIRC-3) promises a byte table and then the stream
     // names: without them, refused.
     let mut v3 = bytes.clone();
@@ -308,7 +313,12 @@ fn a_byte_table_round_trips_is_bound_into_the_digest_and_leaves_old_digests_alon
     // An id the tokenizer has no bytes for is refused by number.
     assert_eq!(
         Pieces::from_fn(11, |id| PIECES.get(id as usize).copied()).unwrap_err(),
-        Refuse::Format("no bytes for id 10".into())
+        Refuse::Input("no bytes for id 10".into())
+    );
+    // B20: a build whose inputs do not fit is not called a bad store file.
+    assert_eq!(
+        Refuse::Input("no bytes for id 10".into()).to_string(),
+        "recall store inputs do not fit: no bytes for id 10"
     );
 }
 
@@ -492,7 +502,7 @@ fn a_named_store_names_the_atom_each_recalled_draft_came_from() {
 
     let e = Store::build_named(CARD_PARAMS, &streams, pieces(), vec![[1; 32]]).unwrap_err();
     assert!(
-        matches!(e, Refuse::Format(ref m) if m.contains("1 names for 2 streams")),
+        matches!(e, Refuse::Input(ref m) if m.contains("1 names for 2 streams")),
         "{e:?}"
     );
     // A decoded file whose name list is cut short is refused.

@@ -26,7 +26,7 @@
 //! | `judges` | one row for each answer of the finish checker (`--verifier`): its name, passed or not, its receipt digest; missing when the plan names no checker |
 //! | `tools.calls` | calls handed to an executor |
 //! | `tokens.max_context` | the context window the run used |
-//! | `memory.enabled` | false: the loop has no mind |
+//! | `memory.enabled` | whether the plan names a memory (`--memory`); the counts of its use are missing |
 //!
 //! Every other field is left **missing**, never filled with a stand-in. The
 //! record has no per-call latency, no resident memory, no cached-token
@@ -43,7 +43,7 @@ use om_harness::agent::judges::{
     AdmissionError, Calls, CampaignReceipt, ConfigValue, Exit, HarnessId, Latency, Memory, ModelId,
     NullOr, Process, Timing, Tokens, Tools,
 };
-use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopOutcome, LoopPlan};
+use om_harness::ir::harness_loop::{Disposition, EntryKind, LoopOutcome, LoopPlan, MemoryRef};
 use om_harness::LoopLog;
 use om_ir::digest::Digest32;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -163,6 +163,20 @@ pub fn utc(at: SystemTime) -> Option<String> {
     ))
 }
 
+/// The receipt's memory: enabled when the plan names one. The record keeps
+/// no count of recalls, atoms or trajectories, so those stay missing.
+fn memory_of(memory: Option<&MemoryRef>) -> Memory {
+    Memory {
+        enabled: Some(memory.is_some()),
+        recalls: None,
+        atom_reads: None,
+        minted_atoms: None,
+        trajectory_reads: None,
+        minted_trajectory: None,
+        causal_traces: None,
+    }
+}
+
 /// The receipt of one closed run, as the table in the module documentation
 /// says.
 pub fn campaign_receipt(facts: &RunFacts<'_>) -> CampaignReceipt {
@@ -280,15 +294,7 @@ pub fn campaign_receipt(facts: &RunFacts<'_>) -> CampaignReceipt {
             e2e_ms: None,
             decode_tokens_per_second: None,
         },
-        memory: Memory {
-            enabled: Some(false),
-            recalls: None,
-            atom_reads: None,
-            minted_atoms: None,
-            trajectory_reads: None,
-            minted_trajectory: None,
-            causal_traces: None,
-        },
+        memory: memory_of(facts.plan.parts().policy.memory.as_ref()),
         process: Process {
             peak_rss_bytes: None,
         },
@@ -329,6 +335,18 @@ mod tests {
         ] {
             assert_eq!(Judge::parse(j.name()).unwrap(), j);
         }
+    }
+
+    #[test]
+    fn memory_enabled_follows_the_plans_memory() {
+        let named = MemoryRef {
+            name: b"short_term".to_vec(),
+            recall_limit: 5,
+        };
+        let on = memory_of(Some(&named));
+        assert_eq!(on.enabled, Some(true));
+        assert!(on.recalls.is_none() && on.minted_atoms.is_none());
+        assert_eq!(memory_of(None).enabled, Some(false));
     }
 
     #[test]

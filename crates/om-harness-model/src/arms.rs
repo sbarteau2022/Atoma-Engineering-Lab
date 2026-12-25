@@ -120,9 +120,9 @@ use crate::task_set::{copy_tree, materialize, parse_task_set, read_pinned, TaskS
 use crate::work_recall::checks_of;
 use om_coord::{read_tap_chain, replay_coordinator, Coordinator, SpoolCoordinator};
 use om_harness::ir::harness_loop::{
-    Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan, OnSilence,
+    Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan, ModelReply, OnSilence, TurnBody,
 };
-use om_harness::{replay_loop, DirStore, LoopLog};
+use om_harness::{replay_loop, DeliverableStore, DirStore, LoopLog};
 use om_ir::digest::Digest32;
 use std::collections::VecDeque;
 use std::fs;
@@ -326,8 +326,9 @@ pub fn measure(log: &LoopLog) -> Result<RunMeasures, String> {
     Ok(m)
 }
 
-/// A run's chain read against its head and replayed from its store.
-pub(crate) fn read_run(dir: &Path) -> Result<LoopLog, String> {
+/// A run's chain read against its head and replayed from its store, and that
+/// store.
+pub(crate) fn read_run(dir: &Path) -> Result<(LoopLog, DirStore), String> {
     let head_text =
         fs::read_to_string(dir.join("loop.head")).map_err(|e| format!("no loop.head: {e}"))?;
     let head = crate::dispatch::digest_from_hex(head_text.trim())
@@ -338,7 +339,25 @@ pub(crate) fn read_run(dir: &Path) -> Result<LoopLog, String> {
         .map_err(|e| format!("plan.bin does not decode: {e}"))?;
     let store = DirStore::open_recorded(dir.join("store")).map_err(|e| e.to_string())?;
     replay_loop(&plan, &log, &store).map_err(|e| format!("the run does not replay: {e}"))?;
-    Ok(log)
+    Ok((log, store))
+}
+
+/// The reply of a turn as the run's store keeps it: the log has a call's
+/// name and arguments only as digests. `None` when the model gave none.
+pub(crate) fn reply_of<S: DeliverableStore>(
+    store: &S,
+    turn: &TurnBody,
+) -> Result<Option<ModelReply>, String> {
+    let Some(record) = &turn.reply else {
+        return Ok(None);
+    };
+    let bytes = store
+        .get(&record.digest)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("the store does not hold turn {}'s reply", turn.turn))?;
+    ModelReply::decode(&bytes)
+        .map(Some)
+        .map_err(|e| e.to_string())
 }
 
 /// One run's line of the table.
@@ -920,7 +939,7 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
             .map(|(n, exit)| RunRow {
                 task: n.clone(),
                 exit,
-                measured: read_run(&out.join(&cname).join(n)).and_then(|log| measure(&log)),
+                measured: read_run(&out.join(&cname).join(n)).and_then(|(log, _)| measure(&log)),
             })
             .collect();
         let t = totals(&rows);

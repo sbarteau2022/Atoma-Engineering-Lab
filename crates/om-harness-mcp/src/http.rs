@@ -60,6 +60,7 @@ use crate::stdio::{put, refuse, Answer, Exchange, McpClient, Wire, PROTOCOL_ACCE
 use om_harness::ir::harness::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
+use std::net::{IpAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 /// The identity scheme of an HTTP server's executor.
@@ -149,7 +150,9 @@ impl McpHttpConfig {
     }
 }
 
-/// The egress rule of C33 for a declared MCP URL (see the module docs).
+/// The egress rule of C33 for a declared MCP URL (see the module docs),
+/// the loopback rule of plain `http://` included, so a caller needs no other
+/// check to hold it.
 pub fn check_url(url: &str) -> Result<(), OmError> {
     let bad = |why: &str| refuse("the MCP server URL is refused", format!("rule={why}"));
     if url.is_empty() || url.len() > MAX_URL_BYTES {
@@ -158,10 +161,10 @@ pub fn check_url(url: &str) -> Result<(), OmError> {
     if !url.bytes().all(|b| (0x21..0x7f).contains(&b)) {
         return Err(bad("a byte that is not visible ASCII"));
     }
-    let rest = if let Some(r) = url.strip_prefix("https://") {
-        r
+    let (tls, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
     } else if let Some(r) = url.strip_prefix("http://") {
-        r
+        (false, r)
     } else {
         return Err(bad("the scheme is not https:// or http://"));
     };
@@ -185,7 +188,46 @@ pub fn check_url(url: &str) -> Result<(), OmError> {
     if path.split('/').any(|seg| seg == "." || seg == "..") {
         return Err(bad("a '.' or '..' path segment"));
     }
+    if !tls && !is_loopback(authority) {
+        return Err(bad(
+            "http:// to a host that is not loopback; a remote host needs https://",
+        ));
+    }
     Ok(())
+}
+
+/// Whether the authority `HOST[:PORT]` names a loopback host, as
+/// `om_hosted::endpoint` decides it: an IP literal in `127.0.0.0/8` or
+/// `[::1]`, or `localhost` when every address it resolves to is loopback.
+/// An authority whose port is not a number up to 65535 is not.
+fn is_loopback(authority: &str) -> bool {
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => match v6.split_once(']') {
+            Some((host, "")) => (host, None),
+            Some((host, rest)) => match rest.strip_prefix(':') {
+                Some(port) => (host, Some(port)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let port = match port.map(str::parse::<u16>) {
+        None => 80,
+        Some(Ok(port)) => port,
+        Some(Err(_)) => return false,
+    };
+    if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()) {
+        return true;
+    }
+    host.eq_ignore_ascii_case("localhost")
+        && (host, port).to_socket_addrs().is_ok_and(|addrs| {
+            let addrs: Vec<_> = addrs.collect();
+            !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())
+        })
 }
 
 fn session_id_ok(id: &str) -> bool {
@@ -639,6 +681,31 @@ mod tests {
         assert_eq!(at.len(), MAX_URL_BYTES);
         assert!(check_url(&at).is_ok());
         assert!(check_url(&format!("{at}a")).is_err());
+    }
+
+    #[test]
+    fn plain_http_is_allowed_to_a_loopback_host_only() {
+        for ok in [
+            "http://127.0.0.1:8080/mcp",
+            "http://127.3.4.5/mcp",
+            "http://[::1]:9/mcp",
+            "http://localhost:9/mcp",
+        ] {
+            assert!(check_url(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://example.com/mcp",
+            "http://10.0.0.2:8080/mcp",
+            "http://[::2]:9/mcp",
+            "http://127.0.0.1.example.com/mcp",
+            "http://127.0.0.1:99999/mcp",
+        ] {
+            let e = check_url(bad).unwrap_err().to_string();
+            assert!(
+                e.contains("http:// to a host that is not loopback"),
+                "{bad}: {e}"
+            );
+        }
     }
 
     #[test]

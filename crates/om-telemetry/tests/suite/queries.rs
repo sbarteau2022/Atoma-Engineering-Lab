@@ -107,3 +107,49 @@ fn a_value_given_by_a_caller_is_a_parameter_not_sql() {
     );
     assert_eq!(db.runs().unwrap().len(), 1, "no table was touched");
 }
+
+/// Two things of one role that one decision was chosen from (two files a
+/// reset handed in, two tools offered from one turn) are two rows, read back
+/// in the order of their digests. The runs that make such decisions are in
+/// `om-harness-model`'s suite.
+#[test]
+fn one_decision_can_name_several_digests_of_one_role() {
+    let root = TempDir::new("one-role");
+    let folders = all_folders(root.path());
+    let db_path = root.path().join("t.db");
+    let refs: Vec<&Path> = folders.iter().map(PathBuf::as_path).collect();
+    index_all(&refs, &db_path).unwrap();
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let before = Database::open(&db_path).unwrap().contents().unwrap();
+    let one = &before.decision_inputs[0];
+    let add = |byte: u8| {
+        conn.execute(
+            "INSERT INTO decision_input VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![
+                one.run_id.0.as_slice(),
+                one.entry_seq as i64,
+                one.ordinal,
+                one.role,
+                [byte; 32].as_slice()
+            ],
+        )
+    };
+    assert_eq!(add(0xff).unwrap(), 1);
+    assert_eq!(add(0).unwrap(), 1);
+    assert!(add(0).is_err(), "the same row twice");
+    let db = Database::open(&db_path).unwrap();
+    let mut of_role = db
+        .decision_digests(&one.run_id, one.entry_seq, one.ordinal)
+        .unwrap();
+    of_role.retain(|(role, _)| *role == one.role);
+    let digests: Vec<[u8; 32]> = of_role.iter().map(|(_, d)| d.0).collect();
+    assert_eq!(digests, [[0; 32], one.digest.0, [0xff; 32]]);
+    let after = db.contents().unwrap();
+    assert_eq!(
+        after.decision_inputs.len(),
+        before.decision_inputs.len() + 2
+    );
+    let mut sorted = after.clone();
+    sorted.normalize();
+    assert_eq!(after, sorted, "the file is not read in canonical order");
+}

@@ -18,7 +18,7 @@ RECEIPT = "ab" * 32
 
 
 def session(**over):
-    s = dict(accepted=True, outcome="Finished", replays=True, resets=1, reports=[900], turns=9, trigger=401, new=100, cached=1000,
+    s = dict(accepted=True, outcome="Finished", replays=True, resets=1, reports=[900], skipped=0, turns=9, trigger=401, new=100, cached=1000,
              unreported=0, models={g.MODEL}, rereads=0, outside=0, leaks=[], first="f", seconds=60)
     s.update(over)
     return s
@@ -153,6 +153,19 @@ class Sessions(unittest.TestCase):
         self.assertEqual(len(self.read(extra=" ls /c3s/out/run")["leaks"]), 1)
         self.assertEqual(len(self.read(extra=" /c3s/out/run/works.txt")["leaks"]), 1)
         self.assertEqual(self.read(extra=" /c3s/scratch /c3s/out/run/work /c3s/out/run/shell-tmp/a")["leaks"], [])
+
+    def test_a_reset_that_came_due_and_was_not_made_is_counted(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder(d)
+            self.assertEqual(g.read_session(d)["skipped"], 0)
+            loop = g.text(os.path.join(d, "loop.out"))
+            # Turn 2 has its reset, so its fault is the memory port's; turn 7 has none.
+            write(d, "loop.out", loop + "faults: 3\n"
+                  "fault: turn=2 site=Reset { number: 1 } text=the memory is full\n"
+                  "fault: turn=7 site=Reset { number: 2 } text=reset 2: the report cannot be rendered\n"
+                  "fault: turn=8 site=ModelCall { attempt: 1 } text=status=502\n")
+            s = g.read_session(d)
+            self.assertEqual((s["skipped"], s["resets"]), (1, 1))
 
     def test_missing_reset_lines_or_requests_are_refused(self):
         with tempfile.TemporaryDirectory() as d:

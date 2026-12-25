@@ -327,6 +327,45 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
     assert_eq!(graph_of(&out), g);
 }
 
+/// A reset that hands in two files: one decision names both, and the run can
+/// be indexed. The index refused such a run as a duplicate while the key of
+/// a decision's inputs was the role alone (telemetry schema version 10).
+#[test]
+fn a_reset_that_hands_in_two_files_is_indexed() {
+    let peer = Peer::start(&[
+        &json_call("c1", "file_read", serde_json::json!({"path": "src/a.rs"})),
+        &restate("r1"),
+        &(json_call("c2", "file_read", serde_json::json!({"path": "src/b.rs"})) + "\t100"),
+        &restate("r2"),
+        "finish-call",
+    ]);
+    let dir = TempDir::new("ctx2-two-files");
+    let root = workspace(&dir);
+    std::fs::write(root.join("src/b.rs"), "pub fn b() {}\n").unwrap();
+    let out = dir.path().join("run");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &[
+            "--reset-trigger-permille",
+            "200",
+            "--workspace",
+            root.to_str().unwrap(),
+            "--workspace-commit",
+            COMMIT,
+            "--graph-depth",
+            "2",
+            "--graph-file-budget-permille",
+            "50",
+        ],
+    ));
+    let (_, log) = read_run(&out);
+    let handed: Vec<usize> = handed(&log).iter().map(|h| h.handed.len()).collect();
+    assert_eq!(handed, [1, 2]);
+    indexed(&dir, &out);
+}
+
 /// Without the options the plan names no workspace and offers neither tool.
 #[test]
 fn without_the_workspace_options_the_plan_has_no_workspace() {

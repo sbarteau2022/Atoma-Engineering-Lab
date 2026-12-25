@@ -346,6 +346,8 @@ pub struct MemoryPlan {
 /// One checkpoint per stride boundary that fits in `context_tokens`, plus
 /// the prompt-end slab when the prompt length is not a multiple of the
 /// stride. LMCache unfull chunk: a rule, not a tuned constant.
+/// Since packet MEM-6 the scheduler keeps no prompt-end state: that slab is
+/// one more slot in the pool every request shares.
 /// `stride_pages` and `page_tokens` are required. Neither has a default.
 pub fn reuse_checkpoints(context_tokens: u32, stride_pages: u32, page_tokens: u32) -> u64 {
     let chunk = u64::from(stride_pages).saturating_mul(u64::from(page_tokens));

@@ -352,9 +352,13 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         "kind integrating\nreview {}\nbase {base_d}\nmerged {merged_d}",
         b2.len()
     ));
+    // The intent is in the record and not in the head yet, which is where a
+    // kill between the two writes leaves it: every command still reads the
+    // folder. It could not be read at all before (2026-12-25).
     let (text, gh) = record_text(&b2);
+    let head_before = std::fs::read(out.join("govern/govern.head")).unwrap();
+    assert_ne!(head_before, format!("{gh}\n").into_bytes());
     std::fs::write(out.join("govern/govern.record"), text).unwrap();
-    std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
     std::fs::copy(out.join("merged/src/a.rs"), root.join("src/a.rs")).unwrap();
     let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
     assert!(o.status.success(), "{}", shown(&o));
@@ -376,6 +380,32 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert!(o.status.success(), "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stdout)
         .contains("review: accept by challenger\nintegrated: yes"));
+
+    // A command stopped after its entry and before the head file: `verify`
+    // says it, and the next command sets the head right though it refuses.
+    let head = out.join("govern/govern.head");
+    let right = std::fs::read_to_string(&head).unwrap();
+    let all = parse_record(&std::fs::read(out.join("govern/govern.record")).unwrap()).unwrap();
+    std::fs::write(
+        &head,
+        format!("{}\n", record_text(&all.0[..all.0.len() - 1]).1),
+    )
+    .unwrap();
+    let o = om_loop(&["govern", "verify", s(&out)]);
+    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(
+        o.status.success() && said.contains("one entry behind the record"),
+        "{said}"
+    );
+    let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
+    assert!(err(&o).contains("already integrated"), "{}", shown(&o));
+    assert_eq!(std::fs::read_to_string(&head).unwrap(), right);
+    let o = om_loop(&["govern", "verify", s(&out)]);
+    assert!(
+        !String::from_utf8_lossy(&o.stdout).contains("behind"),
+        "{}",
+        shown(&o)
+    );
 
     // Packet DEC-1: the report made at close has the claim and no review;
     // each review and the integration compiled one of their own, whose

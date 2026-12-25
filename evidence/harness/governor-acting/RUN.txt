@@ -15,3 +15,6 @@ dropped. past-runs.txt is unchanged, byte for byte; check.txt and rules.txt are 
 Tokens used again are a lower bound: a file read before and read again. What a run remembered without reading again is not in them.
 
 Since the measured rule (2026-12-25) `om-loop past-runs` writes version 2 unless asked for --paper; governor_acting.sh asks for it.
+
+Since past-runs version 3 (2026-12-25) om-loop also accepts a session that ended without calling finish when its checks passed. This
+record is older, so governor_acting.sh gives om-loop no checks for such a session. Run again on 2ceba481: all three files the same.

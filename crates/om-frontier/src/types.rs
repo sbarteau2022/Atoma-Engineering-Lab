@@ -151,6 +151,14 @@ pub struct Order {
 }
 
 impl Order {
+    /// The order as the seat that works on it is shown it: without its
+    /// holdout gates, which no model is shown (C90 a).
+    pub fn shown(&self) -> Order {
+        let mut shown = self.clone();
+        shown.gates.retain(|g| !g.holdout);
+        shown
+    }
+
     /// The signature a failed order leaves, so the same order is not tried
     /// again (C92): SHA-256 of objective and allowed paths.
     pub fn signature(&self) -> Digest32 {
