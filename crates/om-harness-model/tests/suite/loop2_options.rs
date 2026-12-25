@@ -50,7 +50,7 @@ fn the_seal_option_records_the_record_and_ticket_of_every_model_attempt() {
     ok(&om_loop(&peer, &out, &task_file(&dir), &["--seal"]));
     assert!(run_txt(&out).contains("replay: the same chain"));
     let (plan, log) = read_run(&out);
-    assert!(plan.parts().policy.sealed && !plan.parts().policy.hooks);
+    assert!(plan.parts().policy.sealed && plan.parts().policy.hooks);
     assert_eq!(&plan.encode()[12..14], &[21, 0]);
     let sealed: Vec<_> = log
         .entries()
