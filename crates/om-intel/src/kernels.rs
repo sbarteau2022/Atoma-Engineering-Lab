@@ -1733,6 +1733,9 @@ pub fn bind_bands<'r>(
 }
 
 #[cfg(test)]
+mod claims;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use om_engine_ir::substrate::Backends;
@@ -2214,6 +2217,17 @@ mod tests {
             );
             assert_eq!(e.hole(), HoleId::Discover01, "{e}");
         }
+        // An entry on a device this machine does not have says nothing about
+        // what is missing here, unless every entry in the band is one.
+        let elsewhere = Entry {
+            variant: KernelVariant::ReferencePosition,
+            device: Device::Accelerator(AcceleratorKind::Metal),
+            ..decode
+        };
+        let e = chosen(&[decode, elsewhere], &s, &a).unwrap_err();
+        assert_eq!(e.hole(), HoleId::Discover01, "{e}");
+        let e = chosen(&[elsewhere], &s, &a).unwrap_err();
+        assert_eq!(e.hole(), HoleId::Kernel01, "{e}");
         // An in-band entry unfit for another reason is the kernel's hole.
         let oracle_only = Entry {
             variant: KernelVariant::ReferencePosition,
@@ -2724,6 +2738,24 @@ mod tests {
             assert_eq!(
                 refused(&[entry]),
                 format!("intel.kernel.registry: {what} (variant=reference-attention)")
+            );
+        }
+    }
+
+    /// A span whose ends are one value holds it; one whose ends are the wrong
+    /// way round holds nothing, in rows as in contexts.
+    #[test]
+    fn a_span_of_one_value_is_a_span_and_a_reversed_one_is_refused() {
+        let rows = |min, max| narrowed(RowSpan { min, max }, ContextSpan::ANY);
+        let context = |min, max| narrowed(RowSpan::ANY, ContextSpan { min, max });
+        for entry in [rows(4, 4), context(4, 4), context(0, 0)] {
+            assert_eq!(check(&[entry]), Ok(()));
+        }
+        for entry in [rows(5, 4), context(5, 4)] {
+            assert_eq!(
+                refused(&[entry]),
+                "intel.kernel.registry: an entry's row or context span is empty \
+                 (variant=reference-attention)"
             );
         }
     }

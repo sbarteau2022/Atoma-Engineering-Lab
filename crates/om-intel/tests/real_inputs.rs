@@ -346,6 +346,78 @@ fn a_sliding_model_reports_the_kv_it_keeps_past_the_window() {
         .any(|n| matches!(n, Note::SlidingKvRetained { .. })));
 }
 
+/// Each limit is the last value that passes: the page table a plan may carry,
+/// the sequences that fit, and a reserve that is the logits buffer alone.
+#[test]
+fn a_plan_at_exactly_a_limit_is_taken_and_one_past_it_is_refused() {
+    let (m, model) = (cloud_x86(), gemma4_e4b());
+    // 2^22 pages of 16 tokens (`kMaxBlockTableLen`), in a budget for one such
+    // sequence.
+    let longest = 1u32 << 26;
+    let one = per_sequence_bytes(longest, 1_835_008, 0, 0);
+    let plan = resolve(&m, &model, &verify(longest, GIB + one, GIB)).unwrap();
+    assert_eq!(
+        (plan.memory.max_running, plan.memory.page_count),
+        (1, 1 << 22)
+    );
+    let text = refused(resolve(&m, &model, &verify(longest + 1, 2 * one, GIB)));
+    assert!(text.contains("pages=4194305, max_pages=4194304"), "{text}");
+
+    // Four sequences fit (the test above).
+    let mut op = verify(32_768, 16_868_585_472, GIB);
+    op.max_running = Some(4);
+    assert_eq!(resolve(&m, &model, &op).unwrap().memory.max_running, 4);
+    op.max_running = Some(5);
+    let text = refused(resolve(&m, &model, &op));
+    assert!(text.contains("asked=5, fits=4"), "{text}");
+
+    // Three rows of logits over 248,320 tokens, 4 bytes each.
+    let logits = 3 * 248_320 * 4;
+    let mut op = verify(32_768, 7 * GIB + logits, logits);
+    op.checkpoint_stride = Some(256);
+    let plan = resolve(&m1(), &qwen36(), &op).unwrap();
+    assert_eq!(plan.memory.logits_bytes, logits);
+}
+
+/// What the operator reads for each note names what the plan carries.
+#[test]
+fn every_note_says_what_it_is_about() {
+    for (note, says) in [
+        (
+            Note::StorageDiffers {
+                model: Dtype::Bf16,
+                stored: ORACLE,
+            },
+            format!("the model is bf16 and this kernel set stores {ORACLE}"),
+        ),
+        (
+            Note::ModelDtypeUnstated { stored: ORACLE },
+            format!("the model states no element type: this kernel set stores {ORACLE}"),
+        ),
+        (
+            Note::SlidingKvRetained {
+                layers: 20,
+                dead_bytes_per_sequence: 2_642_411_520,
+                dead_per_mille: 703,
+            },
+            "20 sliding layers hold 2642411520 bytes per sequence more than a window behind its \
+             head, which that sequence never reads again (70.3% of its K/V)"
+                .into(),
+        ),
+        (
+            Note::NoBudgetMargin,
+            "no margin below the device budget".into(),
+        ),
+        (
+            Note::BufferLimitUnreported,
+            "the device reports no largest buffer".into(),
+        ),
+    ] {
+        let text = note.to_string();
+        assert!(text.contains(&says), "{text}");
+    }
+}
+
 #[test]
 fn a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers() {
     let mut op = verify(32_768, 16_868_585_472, GIB);
