@@ -107,3 +107,19 @@ Only if H1 and H2 both hold do F1 and the review follow with the rule in; if H1 
 Made smaller before any row of c3 was read (2026-12-25): the corpus is 96 sessions and 69 million prompt tokens, 30 times c1, hours for this grid.
 Read are its first 24 sessions by name, accepted or not (whether the work was accepted says nothing about reuse), and the strides 8 to 128:
 below 8 the pools of these budgets do not hold the longest prompt, or preempt without end. The predictions and kill lines stand.
+
+H READ (2026-12-25; mem4-bytes-c3.txt; the row of the rule at 2 GB and 128 pages was still running). H1 is WRONG: S resumes 77 % of the best plain
+stride at 8 GB (S = 32: 4,644,864 against 6,012,928 at 64) and 51 % at 4 GB (S = 128: 1,916,928 against 3,739,648 at 64). The server
+gets no automatic stride. H2, judged at 4 and 8 GB, points the other way than expected: at S the rule resumes 2.03 and 1.19 times the plain stride.
+By the line above the rule goes in only if H1 holds too, so it comes out of the scheduler now. H2 not being false, it is not dropped for good.
+What both corpora show for the rule at the SAME slots and pages, one slot for every 64 pages: ahead in all six cases read at 4 and 8 GB, by 14 to 34 %.
+
+FIFTH QUARTER, the last for this rule: 24 sessions nobody has looked at, written before they are cut out or run (2026-12-25).
+Sessions 25 to 48 of the same corpus c3 (sha256 96054391216052236a3cfe2d45c5a931bb71114651b352f4d41abcd1ab045efb of the converted file),
+12 in turn, 4 running, 4 and 8 GB, one slot for every 16, 32, 64 and 128 pages; the program of commit 8256fa74, unchanged. They come from
+the same project as the first 24, so this tests the choice of sessions and not of the kind of work; c1 is the other kind.
+I1  At one slot for 64 and for 128 pages the rule resumes at least 10 % more than the plain stride with the same slots and pages, at both
+    budgets (four cases, all four). 60 %.
+I2  The best row of the rule resumes at least 5 % more than the best plain row, at both budgets. 60 %.
+Kill line: I1 or I2 false: the rule is dropped for good. Both hold: it goes in as a choice the operator makes (off unless asked for),
+then F1 (tokens equal, runs replay) and an independent review decide whether it stays.
