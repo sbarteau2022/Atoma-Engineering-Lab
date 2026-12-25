@@ -122,7 +122,7 @@ fn left(d: &mut Driver, sched: &SchedulerConfig) -> Left {
         cached_snapshots: d.core().cached_snapshot_count(),
         pages,
         snapshots,
-        decisions: d.decision_log().encode(),
+        decisions: d.decision_log().unwrap().encode(),
     }
 }
 

@@ -96,9 +96,9 @@ fn serve(f: &Fixture, mode: Mode, name: &str) -> Served {
     let ended = d.take_ended();
     let stats = d.core().stats();
     let drive = d.stats();
-    let inputs = d.input_log().encode();
-    let decisions = d.decision_log().encode();
-    let regulator_receipts = d.regulator_log().unwrap().receipts().len();
+    let inputs = d.input_log().unwrap().encode();
+    let decisions = d.decision_log().unwrap().encode();
+    let regulator_receipts = d.regulator_log().unwrap().unwrap().receipts().len();
     let dir = Dir::new(name);
     let record = d.finish(&dir.file("run")).unwrap();
     Served {

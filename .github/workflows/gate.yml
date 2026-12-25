@@ -424,6 +424,9 @@ jobs:
       - name: "PR-REG-MINT-1 reader: tests"
         run: python3 -I -B scripts/verify/test_mint_store_read.py
 
+      - name: "PR-GOV-2 reader: tests"
+        run: python3 -I -B scripts/verify/test_gov2_read.py
+
       - name: "OFF reader (PR-OFF-1): tests"
         run: bash scripts/bench/tests/test_off_restore_read.sh
 

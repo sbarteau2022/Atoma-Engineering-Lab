@@ -66,6 +66,14 @@ fn journaled(f: &Fixture, depth: u32, dir: &Path, n: usize) -> Driver {
     d
 }
 
+/// Waits until the log writer has written every checkpoint queued so far: it
+/// answers for its log in the order it was asked. The answer itself is a
+/// refusal, since the checkpoints took the log's entries.
+fn written(d: &Driver) {
+    let e = d.core_log().map(|_| ()).unwrap_err();
+    assert!(e.to_string().contains("is not whole"), "{e}");
+}
+
 #[test]
 fn a_journaled_run_that_closes_verifies_and_its_last_checkpoint_is_its_manifest() {
     for (recurrent, depth) in [(false, 2), (false, 1), (true, 1)] {
@@ -80,8 +88,7 @@ fn a_journaled_run_that_closes_verifies_and_its_last_checkpoint_is_its_manifest(
         assert!(run.join(FILE_CHECKPOINTS).is_file());
         assert!(!run.join(FILE_INPUTS).exists());
         let open_copy = dir.file("open");
-        // Waits for the journal's writer, so that no record is half copied.
-        let _ = d.core_log();
+        written(&d);
         copy_dir(&run, &open_copy);
         let rec = d.finish(&run).unwrap();
         let v = verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
@@ -558,6 +565,138 @@ fn a_process_killed_mid_run_leaves_a_record_that_verifies_up_to_its_last_checkpo
         "killed: checkpoints={} torn_checkpoint_bytes={} inputs={} plans_rerun={}",
         u.checkpoints, u.torn_checkpoint_bytes, u.verified.inputs, u.verified.plans_rerun
     );
+}
+
+/// Packet MEM-5, from its independent review: refused submits and cancels are
+/// entries of the record too, and no step need follow them. They leave memory
+/// for the journal by their size, and the run closes and verifies.
+#[test]
+fn refused_requests_leave_memory_though_no_step_runs() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-idle");
+    let run = dir.file("run");
+    let mut d = journaled(&f, 1, &run, 0);
+    let file = run.join(FILE_CHECKPOINTS);
+    let opened = fs::metadata(&file).unwrap().len();
+    // Longer than the pool: 40,000 ids, 160 KB an entry.
+    for id in 1..=7 {
+        let e = d.submit(request(id, vec![1; 40_000], 4)).unwrap_err();
+        assert!(matches!(e, om_drive::DriveError::Refused(_)), "{e}");
+    }
+    // No step ran, so the core log is whole; asking waits for the writer.
+    let settle = |d: &Driver| assert!(d.core_log().is_ok());
+    let read = || read_checkpoints(&run).unwrap().starts.len();
+    settle(&d);
+    assert_eq!(read(), 2, "one at the start, one for the first megabyte");
+    assert!(fs::metadata(&file).unwrap().len() > opened + (1 << 20));
+    assert!(d.input_log().is_err(), "the entries left");
+    for _ in 0..2 * (1 << 20) / 512 {
+        d.cancel(99).unwrap_err();
+    }
+    settle(&d);
+    assert_eq!(read(), 4);
+    d.submit(request(8, prompt(3, 9), 4)).unwrap();
+    d.run_until_idle().unwrap();
+    d.shutdown(ShutdownMode::Drain).unwrap();
+    let rec = d.finish(&run).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
+}
+
+/// Packet MEM-5. After a checkpoint the logs hold nothing of what it took, so
+/// asking the driver for one is refused by name, not answered with a part.
+#[test]
+fn a_log_whose_entries_left_for_the_journal_is_refused_not_given_in_part() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-left");
+    let mut d = journaled(&f, 1, &dir.file("run"), 2);
+    d.step().unwrap();
+    for e in [
+        d.input_log().map(|_| ()).unwrap_err(),
+        d.decision_log().map(|_| ()).unwrap_err(),
+        d.core_log().map(|_| ()).unwrap_err(),
+        d.regulator_log().map(|_| ()).unwrap_err(),
+    ] {
+        assert!(e.to_string().contains("is not whole"), "{e}");
+    }
+}
+
+/// Packet MEM-5. The close writes the logs from the journal, so what it reads
+/// back must be what the journal wrote: a byte changed in the file under it,
+/// in each log's frames, in a length and in a header, and a file cut short,
+/// are refused by name and no manifest is written.
+#[test]
+fn a_journal_changed_before_the_close_is_refused_by_name() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-changed");
+    let ready = |name: &str| {
+        let run = dir.file(name);
+        let mut d = journaled(&f, 1, &run, 3);
+        d.run_until_idle().unwrap();
+        d.shutdown(ShutdownMode::Drain).unwrap();
+        written(&d);
+        (d, run)
+    };
+    // Each place is one byte of the first record that has frames of that log.
+    for (k, log) in om_drive::journal::LOG_FILES.iter().enumerate() {
+        let (d, run) = ready(log);
+        let path = run.join(FILE_CHECKPOINTS);
+        let cps = read_checkpoints(&run).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let len = |s: usize, j: usize| {
+            u64::from_le_bytes(bytes[s + 8 * j..s + 8 * j + 8].try_into().unwrap()) as usize
+        };
+        let start = cps
+            .starts
+            .iter()
+            .map(|s| *s as usize)
+            .find(|s| len(*s, k) > 0)
+            .unwrap();
+        let at = start + RECORD_PREFIX_LEN + (0..k).map(|j| len(start, j)).sum::<usize>();
+        put(&path, at, bytes[at] ^ 1);
+        let e = d.finish(&run).unwrap_err().to_string();
+        assert!(e.contains("does not read back") && e.contains(log), "{e}");
+        assert!(!run.join(FILE_MANIFEST).exists());
+        assert!(path.exists(), "the journal stays for the reader");
+    }
+    let (d, run) = ready("header");
+    put(&run.join(FILE_CHECKPOINTS), 24, 0xff);
+    let e = d.finish(&run).unwrap_err().to_string();
+    assert!(e.contains("drive.journal"), "{e}");
+    assert!(!run.join(FILE_MANIFEST).exists());
+
+    // The highest byte of a tail's length: the read ends at the file's end.
+    let (d, run) = ready("length");
+    let at = read_checkpoints(&run).unwrap().starts[1] as usize + 7;
+    put(&run.join(FILE_CHECKPOINTS), at, 0x7f);
+    let e = d.finish(&run).unwrap_err().to_string();
+    assert!(e.contains("cannot read the log back"), "{e}");
+    assert!(!run.join(FILE_MANIFEST).exists());
+
+    let (d, run) = ready("cut");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .open(run.join(FILE_CHECKPOINTS))
+        .unwrap();
+    file.set_len(file.metadata().unwrap().len() / 2).unwrap();
+    let e = d.finish(&run).unwrap_err().to_string();
+    assert!(e.contains("back"), "{e}");
+    assert!(!run.join(FILE_MANIFEST).exists());
+
+    // Another file under the journal's name is not the one the close reads.
+    let (d, run) = ready("swapped");
+    let path = run.join(FILE_CHECKPOINTS);
+    fs::rename(&path, dir.file("moved")).unwrap();
+    fs::write(&path, b"another file").unwrap();
+    let rec = d.finish(&run).unwrap();
+    verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
+}
+
+/// Writes one byte of `path` in place.
+fn put(path: &Path, at: usize, byte: u8) {
+    use std::io::{Seek, SeekFrom};
+    let mut f = fs::OpenOptions::new().write(true).open(path).unwrap();
+    f.seek(SeekFrom::Start(at as u64)).unwrap();
+    f.write_all(&[byte]).unwrap();
 }
 
 /// Packet TAP. The times log has every admission, every step and every end of

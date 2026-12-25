@@ -83,6 +83,11 @@ fn the_reset_options_reset_the_window_on_the_wire_and_gate_the_readback() {
     let r = resets(&log);
     assert_eq!(r.len(), 1);
     assert_eq!((r[0].budget_tokens, r[0].budget_bytes), (819, 3276));
+    let said = format!(
+        "resets: 1\nreset: number=1 turn={} report_bytes={} budget_bytes=3276 cuts={}\n",
+        r[0].turn, r[0].text_len, r[0].cuts
+    );
+    assert!(text.contains(&said), "{text}");
 
     // The request of turn 2, as the peer received it.
     let body: serde_json::Value = serde_json::from_slice(&peer.request_body(2)).unwrap();

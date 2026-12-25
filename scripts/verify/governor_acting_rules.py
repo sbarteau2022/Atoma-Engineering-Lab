@@ -37,15 +37,17 @@ def read(path):
 def cost(run, trigger, price, report, decide=None):
     """Input cost of a run in thousandths of a token; `decide` replaces the trigger."""
     base = run[0][0]
-    context, cached, total = base, 0, 0
+    context, cached, total, dropped = base, 0, 0, 0
     for i, (prompt, _, again) in enumerate(run):
         if i:
             used = context + run[i - 1][1]
             context += max(0, prompt - run[i - 1][0])
-            reset = decide(i, context, base) if decide else used + OUTPUT > trigger
-            # The loop may reset once a turn after the last readback has completed: every turn here is one.
+            reset = decide(i, context, base) if decide else used + OUTPUT > trigger and used >= 2 * dropped
+            # The loop may reset once a turn after the last readback has completed: every turn here is one. By its
+            # trigger it also waits until the context holds twice what the last reset dropped (plan version 24).
             if reset:
                 total += price * base + 1000 * report
+                dropped = used
                 cached = base + report
                 context = cached + min(again, max(0, context - base))
         hit = min(cached, context)

@@ -95,7 +95,7 @@ fn drive(
     let mut victims: BTreeMap<u64, (u64, u64)> = BTreeMap::new();
     let mut ahead = Vec::new();
     let mut admitted = Vec::new();
-    for r in d.decision_log().receipts() {
+    for r in d.decision_log().unwrap().receipts() {
         match &r.body().decision {
             Decision::Preempted {
                 victim, generated, ..
@@ -112,7 +112,7 @@ fn drive(
         }
     }
     let stats = d.core().stats();
-    let decisions = d.decision_log().encode();
+    let decisions = d.decision_log().unwrap().encode();
 
     let dir = Dir::new(name);
     let record = d.finish(&dir.file("run")).map_err(|e| e.to_string())?;

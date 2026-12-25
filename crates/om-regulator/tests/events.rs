@@ -1219,3 +1219,41 @@ fn the_loop_points_decide_in_shadow_replay_and_are_never_acted_on() {
         );
     }
 }
+
+/// Packet MEM-5. A log that gives its receipts away as it goes writes, piece
+/// by piece, the file a whole log writes, chains on from its head, and is
+/// refused where a whole log is needed.
+#[test]
+fn a_log_that_gives_its_frames_away_writes_the_same_file() {
+    let run = random_run(
+        policy(Mode::Acting, ThrottleRule::StrainedBand),
+        0x5EED_0300,
+        200,
+    );
+    let all = run.log.receipts();
+    for every in [1, 7] {
+        let mut log = RegulatorLog::new(*run.log.policy());
+        let mut file = log.encode_header();
+        for (k, r) in all.iter().enumerate() {
+            if k > 0 && k % every == 0 {
+                file.extend(log.take_frames());
+                assert!(log.receipts().is_empty());
+                let e = msg(log.whole());
+                assert!(e.contains(&format!("taken={k}, held=0")), "{e}");
+                // The chain's rules hold across the gap.
+                assert!(msg(log.append(all[k - 1].clone())).contains("sequence number"));
+            }
+            log.append(r.clone()).unwrap();
+            assert_eq!((log.len(), log.is_empty()), (k + 1, false));
+            assert_eq!(log.head(), r.digest());
+        }
+        file.extend(log.take_frames());
+        assert!(log.take_frames().is_empty());
+        assert_eq!(file, run.log.encode());
+        assert_eq!((log.len(), log.head()), (all.len(), run.log.head()));
+        assert!(!log.is_empty(), "it began, though it holds nothing");
+        let part = std::panic::AssertUnwindSafe(|| log.encode());
+        assert!(std::panic::catch_unwind(part).is_err(), "a part as a file");
+    }
+    assert!(run.log.whole().is_ok());
+}

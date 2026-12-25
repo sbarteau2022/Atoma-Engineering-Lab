@@ -48,7 +48,7 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # because open pull requests add up to 150 lines each here. 50650 to 50700, same day: the tests of the faults the
 # review planted and no test had noticed; the count is 50,668.
 [om-harness]
-src_lines = 51350
+src_lines = 52000
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
@@ -63,6 +63,9 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # options it is given and the audit of its choice (ONE_MIND.md §8.4.57). The loop, its replay and its checker decide with
 # them. How a choice is priced (past_runs.rs) sits in om-harness-model.
 # 54250 -> 51350, 2026-12-25: main's cut (HAR-6, HAR-7: 50,668 lines) and packet STEP joined, 51303 lines.
+# src_lines 50700 -> 51350, packet GOV-ACT, 2026-12-25: the lean reset of plan version 24 (lean.rs, the report's two
+# readers, what the worker answered earlier turns). The loop, replay and the audit all render that report. The count is
+# 51,122 before main's joined changes and 51,757 with them; the limit, 52000, is that plus 200, rounded up to the next 50.
 
 # 24 to 25 dependents, 2026-12-24: om-coord, cut out of om-harness, which was one already. Its errors and digests are
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,
@@ -142,10 +145,12 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # gate verifies the killed and the closed server runs by replay (`verify_unclosed`, `verify_run`).
 # Crate audit 4 (om-intel), 2026-12-25: 16700 -> 17200. memory.rs reads a run's own peak and working memory, which only
 # the crate that holds the engine and the run can see. PR 248 merged without this line while CI was refused.
+# 17300 -> 17500, packet MEM-5 (ONE_MIND.md 3.5.6), 2026-12-25: the close reads the journal back and refuses by name what
+# is not what was written, and a log whose entries went to the journal refuses to be read in part.
 [om-drive]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
 # With both, 17300.
-src_lines = 17300
+src_lines = 17500
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the

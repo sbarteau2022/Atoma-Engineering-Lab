@@ -55,7 +55,7 @@ fn drive(
     }
     let tokens = tokens_of(&d.take_ended());
     let mut victims: BTreeMap<u64, (u64, u64)> = BTreeMap::new();
-    for r in d.decision_log().receipts() {
+    for r in d.decision_log().unwrap().receipts() {
         if let Decision::Preempted {
             victim, generated, ..
         } = &r.body().decision
@@ -66,7 +66,7 @@ fn drive(
         }
     }
     let stats = d.core().stats();
-    let decisions = d.decision_log().encode();
+    let decisions = d.decision_log().unwrap().encode();
     let dir = Dir::new(name);
     let record = d.finish(&dir.file("run")).map_err(|e| e.to_string())?;
     Ok(Measured {

@@ -61,6 +61,7 @@ EXCLUDED_SPLIT = [
     ("crates/om-ir/src/code_graph.rs", "decode"),
     ("crates/om-harness-model/src/wire.rs", "render_request"),
 ]
+SEP = "\n---\n"  # between the turns of a listed session
 CLONE = "/c3/repo"
 CARGO = "/opt/c3tool/bin/cargo"
 PREFACE = (
@@ -271,6 +272,38 @@ def package(repo, crate_dir):
     return m.group(1)
 
 
+def write_session(repo, d, kind, item):
+    """The task, turns and focus files of one session, in the folder d; its focus and text."""
+    if kind == "split":
+        f, line, n, name = item
+        crate = package(repo, f.split("/")[1])
+        fill = dict(f=f, fn=name, line=line, n=n, crate=crate)
+        focus = f"split {crate} {name} {f} {line} {n}"
+        templates = TURNS
+    else:
+        crate_dir, name, n, files, bodies = item
+        crate = package(repo, crate_dir)
+        same = ("all with the same body" if bodies == 1 else
+                f"in {bodies} different bodies, each of them copied in two or more files")
+        fill = dict(fn=name, n=n, crate=crate, bodies=same)
+        focus = f"dedupe {crate} {name} " + " ".join(files)
+        templates = DEDUPE_TURNS
+    fill.update(clone=CLONE, cargo=CARGO, pin=PIN)
+    turns = [t.format(**fill) for t in templates]
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "task.txt"), "w") as fh:
+        fh.write(PREFACE.format(**fill) + "\n\n" + turns[0] + "\n")
+    body = "om-loop turns v1\n"
+    for t_n, t in enumerate(turns[1:], start=2):
+        body += f"turn {t_n} {len(t.encode()) + 1}\n{t}\n\n"
+    with open(os.path.join(d, "turns.txt"), "w") as fh:
+        fh.write(body)
+    with open(os.path.join(d, "focus.txt"), "w") as fh:
+        fh.write(focus + "\n")
+    text = SEP.join(turns) + "\n"
+    return focus, text
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ["--measure"]:
@@ -329,36 +362,9 @@ def main():
     split = [f"# {tag} has no dev sessions: nothing is fitted on it (PR-MEM-2D); c2 was the dev corpus\n"]
     for k, (kind, item) in enumerate(items[:sessions], start=1):
         sname = f"s{k:03d}"
-        if kind == "split":
-            f, line, n, name = item
-            crate = package(repo, f.split("/")[1])
-            fill = dict(f=f, fn=name, line=line, n=n, crate=crate)
-            focus = f"split {crate} {name} {f} {line} {n}"
-            templates = TURNS
-        else:
-            crate_dir, name, n, files, bodies = item
-            crate = package(repo, crate_dir)
-            same = ("all with the same body" if bodies == 1 else
-                    f"in {bodies} different bodies, each of them copied in two or more files")
-            fill = dict(fn=name, n=n, crate=crate, bodies=same)
-            focus = f"dedupe {crate} {name} " + " ".join(files)
-            templates = DEDUPE_TURNS
-        fill.update(clone=CLONE, cargo=CARGO, pin=PIN)
-        turns = [t.format(**fill) for t in templates]
-        d = os.path.join(out, "sessions", sname)
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "task.txt"), "w") as fh:
-            fh.write(PREFACE.format(**fill) + "\n\n" + turns[0] + "\n")
-        body = "om-loop turns v1\n"
-        for t_n, t in enumerate(turns[1:], start=2):
-            body += f"turn {t_n} {len(t.encode()) + 1}\n{t}\n\n"
-        with open(os.path.join(d, "turns.txt"), "w") as fh:
-            fh.write(body)
-        with open(os.path.join(d, "focus.txt"), "w") as fh:
-            fh.write(focus + "\n")
-        text = "\n---\n".join(turns) + "\n"
+        focus, text = write_session(repo, os.path.join(out, "sessions", sname), kind, item)
         listing.append(f"## {sname} {focus}\n{text}")
-        split.append(f"{sname} held {hashlib.sha256(text.encode()).hexdigest()} turns={len(turns)}\n")
+        split.append(f"{sname} held {hashlib.sha256(text.encode()).hexdigest()} turns={text.count(SEP) + 1}\n")
     with open(os.path.join(out, "sessions.txt"), "w") as fh:
         fh.write("".join(listing))
     with open(os.path.join(out, "split.txt"), "w") as fh:

@@ -83,6 +83,7 @@ pub mod record_lines;
 pub mod regulate;
 pub mod shell;
 pub mod slice_command;
+pub mod slice_plan;
 pub mod step_command;
 pub mod steps;
 pub mod stream;
