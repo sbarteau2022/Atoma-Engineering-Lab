@@ -8,7 +8,7 @@
 use om_engine_ir::model::{Dtype, ModelDescription};
 use om_engine_ir::substrate::Backend;
 use om_engine_sys::engine::{Math, MlxSettings, StepProgram};
-use om_engine_sys::weights::{WeightConventions, WeightsDesc};
+use om_engine_sys::weights::{FileSeen, WeightConventions, WeightsDesc};
 use om_ir::q32::Q32_31;
 use om_ir::OmError;
 use om_regulator::ir::regulator::{
@@ -64,6 +64,9 @@ impl Executor {
 #[derive(Clone, Debug)]
 pub struct MlxSource {
     pub dir: PathBuf,
+    /// The files as discovery read them. `om-core` refuses the engine when
+    /// one is another file once the engine has loaded its weights.
+    pub files: Vec<FileSeen>,
     pub weights: WeightsDesc,
     /// The weight conventions discovery stated, kept apart from `weights`,
     /// which the engine is handed (packet MC-1). `om-core` refuses an engine

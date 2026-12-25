@@ -597,3 +597,173 @@ fn a_deadline_is_a_tick_through_the_front_and_ends_the_request_typed() {
         svc.shutdown(ShutdownMode::Drain, None).unwrap();
     });
 }
+
+/// A plan of the pools `f`'s engine allocates in this shape.
+fn planned(f: &Fixture, shape: Shape) -> om_drive::PlannedMemory {
+    let cfg = drive_config(f, shape, Mode::Shadow);
+    let mut driver = om_drive::Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    let caps = driver.engine_mut().caps();
+    om_drive::PlannedMemory {
+        weights_bytes: 1,
+        page_pool_bytes: caps.page_bytes * u64::from(caps.page_count),
+        snapshot_store_bytes: caps.snapshot_bytes * u64::from(caps.snapshot_count),
+        states_outside_pool_bytes: 1,
+        working_reserve_bytes: 1,
+    }
+}
+
+/// Packet AIN-11, the second layer. An engine whose pools are not the size
+/// the plan divided the device by is not served, and both sizes are named.
+#[test]
+fn an_engine_with_other_pools_than_planned_is_refused() {
+    under_watchdog("planned-pools", || {
+        let f = Fixture::new(true);
+        let plan = planned(&f, big());
+        assert!(plan.page_pool_bytes > 0 && plan.snapshot_store_bytes > 0);
+        let open = |memory| {
+            Service::spawn_with(
+                drive_config(&f, big(), Mode::Shadow),
+                f.spec.clone(),
+                f.identity.clone(),
+                16,
+                om_drive::SpawnOptions {
+                    memory: Some(memory),
+                    ..Default::default()
+                },
+            )
+        };
+        let served = open(plan).unwrap();
+        assert_eq!(served.handle().memory().unwrap().readings(), 1);
+        served.shutdown(ShutdownMode::Drain, None).unwrap();
+        let mut pages = plan;
+        pages.page_pool_bytes += 1;
+        let mut states = plan;
+        states.snapshot_store_bytes /= 2;
+        for (wrong, pool, stated, engine) in [
+            (
+                pages,
+                "page_pool",
+                pages.page_pool_bytes,
+                plan.page_pool_bytes,
+            ),
+            (
+                states,
+                "snapshot_store",
+                states.snapshot_store_bytes,
+                plan.snapshot_store_bytes,
+            ),
+        ] {
+            let Err(e) = open(wrong) else {
+                panic!("served a {pool} of another size");
+            };
+            let e = e.to_string();
+            let both = format!("(pool={pool}, planned_bytes={stated}, engine_bytes={engine},");
+            assert!(e.contains(&both), "{e}");
+        }
+    });
+}
+
+/// Packet AIN-8. What the watch has to say reaches the process's stderr once.
+/// The run is made in a process of its own, whose stderr is read here.
+#[test]
+fn what_the_memory_watch_says_reaches_stderr() {
+    const CHILD: &str = "OM_DRIVE_TEST_MEMORY_WATCH_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let f = Fixture::new(false);
+        let svc = Service::spawn_with(
+            drive_config(&f, big(), Mode::Shadow),
+            f.spec.clone(),
+            f.identity.clone(),
+            16,
+            om_drive::SpawnOptions {
+                memory: Some(planned(&f, big())),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        svc.shutdown(ShutdownMode::Drain, None).unwrap();
+        // The line is written on a thread of its own: the parent ends this
+        // process once it has it.
+        std::thread::sleep(WATCHDOG);
+        return;
+    }
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "what_the_memory_watch_says_reaches_stderr",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::BufRead as _;
+        for line in std::io::BufReader::new(stderr)
+            .lines()
+            .map_while(Result::ok)
+        {
+            if line.starts_with("drive.memory: ") {
+                let _ = tx.send(line);
+            }
+        }
+    });
+    let said = rx.recv_timeout(std::time::Duration::from_secs(30));
+    let _ = child.kill();
+    child.wait().unwrap();
+    let said = said.expect("nothing was said");
+    assert!(said.contains("(UNSUPPORTED)"), "{said}");
+    assert!(rx.recv().is_err(), "said twice");
+}
+
+/// Packet AIN-8. A service given a memory plan reads its engine after each
+/// step. The reference engine does not allocate through MLX and says so: that
+/// stands in the report in the place of a figure, and no reply changes.
+#[test]
+fn the_memory_watch_changes_no_reply_and_names_an_engine_it_cannot_read() {
+    under_watchdog("memory-watch", || {
+        let plan = planned(&Fixture::new(false), big());
+        let serve = |memory| {
+            let f = Fixture::new(false);
+            let svc = Service::spawn_with(
+                drive_config(&f, big(), Mode::Shadow),
+                f.spec.clone(),
+                f.identity.clone(),
+                16,
+                om_drive::SpawnOptions {
+                    memory,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let h = svc.handle();
+            let replies: Vec<_> = (1..=4)
+                .map(|i| h.submit(spec(i, 9 + i, 6)).unwrap())
+                .map(|mut s| {
+                    (
+                        std::iter::from_fn(|| s.next_token()).collect::<Vec<_>>(),
+                        s.outcome(),
+                    )
+                })
+                .collect();
+            let watch = h.memory();
+            let end = svc.shutdown(ShutdownMode::Drain, None).unwrap();
+            if let Some(watch) = &watch {
+                // One at open, one a step, one at shutdown.
+                assert!(end.stats.steps > 1);
+                assert_eq!(watch.readings(), 2 + end.stats.steps);
+            }
+            (replies, watch.map(|m| m.report().seen))
+        };
+        let (plain, none) = serve(None);
+        let (watched, seen) = serve(Some(plan));
+        assert_eq!(none, None);
+        let why = seen.unwrap().unwrap_err();
+        assert!(why.contains("(UNSUPPORTED)"), "{why}");
+        assert_eq!(watched, plain);
+        assert!(plain.iter().all(|r| r.0.len() == 6));
+    });
+}

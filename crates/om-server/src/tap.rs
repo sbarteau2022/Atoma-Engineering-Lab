@@ -262,13 +262,13 @@ pub fn run(args: &TapArgs) -> Result<String, String> {
 #[cfg(feature = "mlx")]
 mod live {
     use super::*;
-    use crate::mlx::{check_build, proven, read_facts, settings, LINKED_MLX_VERSION};
+    use crate::mlx::{check_build, checkpoint_facts, settings, Read, LINKED_MLX_VERSION};
     use om_core::ir::{
         AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile,
     };
     use om_core::mlx::{mlx_engine, MlxCheckpoint};
     use om_core::{Attach, GeometryExtras, Identity, ModelSource};
-    use om_discover::{discover, discover_towers, discover_weights, template, vocabulary};
+    use om_discover::{discover, template, vocabulary};
     use om_engine_ir::model::Dtype;
     use om_engine_sys::engine::{
         AttnRead, Engine, MlxSettings, PoolConfig, Sample, SeqPlan, StepPlan, PAGED_DECODE_BUILT,
@@ -307,10 +307,12 @@ mod live {
         // that row's page size: the same admission as serving. The kernels
         // are not bound through the registry (this serves nobody); the read
         // is the build's and the receipt names it.
-        let proof = proven(&weights_digest).map_err(say)?;
-        let weights = discover_weights(dir).map_err(say)?;
-        let towers = discover_towers(dir, &weights.prefix).map_err(say)?;
-        let facts = read_facts(&towers, proof).map_err(say)?;
+        let Read {
+            proof,
+            weights,
+            facts,
+            ..
+        } = checkpoint_facts(&checkpoint, &weights_digest, &vocab).map_err(say)?;
         let mut elements = ElementTypes::for_model(
             &checkpoint.description.facts(),
             KernelTypes {
@@ -349,6 +351,7 @@ mod live {
             &identity,
             MlxCheckpoint {
                 dir: &checkpoint.dir,
+                files: &checkpoint.files,
                 description: &checkpoint.description,
                 weights: &weights,
                 stated_conventions: &weights.conventions,

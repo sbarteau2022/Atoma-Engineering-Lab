@@ -606,6 +606,15 @@ class Workflow(Scratch):
         self.assertGreater(conditions, 10)
         self.assertEqual(self.text.count("needs.scope.outputs.jobs"), len(ALL))
 
+    def test_the_rule_table_is_held_to_the_code_in_every_run(self):
+        # A change of ONE_MIND.md alone selects no crate, so G-AI-2 has a step of its own, with no condition and nothing
+        # that lets it fail: these two lines and no other.
+        steps = [[line.strip() for line in part.split("\n") if line.strip() and not line.strip().startswith("#")]
+                 for part in rules.workflow_jobs(self.text)["gate"][1:]]
+        self.assertEqual([step for step in steps if "G-AI-2" in step[0]],
+                         [["- name: G-AI-2, the rule table of ONE_MIND §3.4.4 is the code's",
+                           "run: cargo test --quiet --package om-intel --lib"]])
+
     def test_what_brings_each_job_into_a_run(self):
         nothing = {"crates": set(), "touched": set(), "native": False, "native_suites": False}
         for cause, jobs in ((None, []), (("crates", {"om-memory"}), ["memory"]), (("crates", {"om-mind"}), ["mind"]),
@@ -758,6 +767,31 @@ class Workflow(Scratch):
                            ("third_party/geo/src/lib.rs", "x\n")):
             self.put(path, text)
             self.assertEqual(self.answer(tested=True)["jobs"], mind, path)
+
+    def test_a_tested_change_that_asks_for_a_crate_of_the_workspace_in_a_feature_leaves_the_caches(self):
+        # Pull request 233 did this, and main ran six jobs again for it (51691230157, 25 minutes).
+        def manifest(crate, feature):
+            return ('[package]\nname = "om-mind"\n[dependencies]\nsurrealdb = { version = "2", optional = true }\n'
+                    f'{crate}\n[features]\nsurreal = [{feature}]\n')
+        self.put("crates/om-mind/Cargo.toml", manifest("", '"dep:surrealdb"'))
+        self.commit()
+        core = 'om-core = { path = "../om-core", optional = true }'
+        for crate, feature, jobs in ((core, '"dep:om-core", "dep:surrealdb"', []),
+                                     (core, '"dep:om-core"', ["gate", "mind"]),
+                                     (core, '"dep:om-core", "dep:surrealdb", "om-core/tls"', ["gate", "mind"]),
+                                     (core, '"om-core", "dep:surrealdb"', ["gate", "mind"]),
+                                     (core.replace("optional = true", 'features = ["tls"]'), '"dep:surrealdb"', ["gate", "mind"]),
+                                     (core.replace("optional = true", "default-features = false"), '"dep:surrealdb"', ["gate", "mind"])):
+            self.put("crates/om-mind/Cargo.toml", manifest(crate, feature))
+            self.assertEqual(self.answer(tested=True)["jobs"], jobs, (crate, feature))
+
+    def test_a_tested_change_of_a_dependency_for_one_platform_runs_the_jobs_that_keep_a_cache(self):
+        def manifest(rustix):
+            return f'[package]\nname = "om-mind"\n[dependencies]\nsurrealdb = "2"\n[target.\'cfg(unix)\'.dependencies]\nrustix = {rustix}\n'
+        self.put("crates/om-mind/Cargo.toml", manifest('"1"'))
+        self.commit()
+        self.put("crates/om-mind/Cargo.toml", manifest('{ version = "1", features = ["fs"] }'))
+        self.assertEqual(self.answer(tested=True)["jobs"], ["gate", "mind"])
 
     def test_a_tested_change_of_a_jobs_cache_key_runs_that_job(self):
         for old, new, jobs in (('      CARGO_PROFILE_DEV_DEBUG: "0"\n      # om-mind with', '      CARGO_PROFILE_DEV_DEBUG: "1"\n      # om-mind with', ["mind"]),

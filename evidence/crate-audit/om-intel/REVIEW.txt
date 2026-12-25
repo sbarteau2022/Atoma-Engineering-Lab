@@ -1,0 +1,231 @@
+om-intel crate audit: independent adversarial review.
+Provenance: written in this repository by a reviewer who wrote none of the change (2026-12-25).
+Reviewed: git diff 1ed7c1be..6f78d4ffe118 (branch local/c4-a). Machine: 4-core cloud processor, MLX CPU backend,
+Qwen3.5-0.8B 8-bit. No Metal, no CUDA. "Measured" below means run here; "read" means from the source only.
+
+VERDICT: NOT YET. Finding 1 lets the plan say half of what the engine allocates; before the change that run was refused.
+
+FINDINGS
+
+1. HIGH. With --math fixed the plan is about half of what the engine allocates (measured).
+   crates/om-server/src/mlx.rs:184 (EXECUTOR_POOLS: bf16 pages, f32 state, "whatever the model"), used by plan_sourced
+   (~1125) without reading cfg.math. native/rt/rt_internal.h:160-174 and rt_mlx_model_executor.cpp:2910-2943 keep
+   fixed-point words in both pools. `serve --math fixed --overlap off` is an accepted flag set (check_math, :1448).
+   Engine opened with Math::Fixed on the real checkpoint, caps():
+       a page of 64 tokens  1,579,008 bytes, planned   786,432
+       a snapshot          39,077,208 bytes, planned 20,201,472
+   plan_sourced on the M1 record (working set 5,726,633,984; largest buffer 4,294,967,296), overlap off:
+       8,192 tokens, defaults            pools planned   564,264,960   allocated 1,121,069,760
+       8,192 tokens, --max-running 21    pools planned 2,962,391,040   allocated 5,885,616,240   usable 3,853,006,656
+                                         main refused this (12 fit); now accepted
+       65,536 tokens, defaults           width 4 chosen; allocated 6,780,234,432, more than the whole working set, page
+                                         pool 6,467,616,768 above the largest buffer. main chose 2 (3,390,117,216, fits)
+       98,304 tokens, defaults           width 2 chosen; page pool 4,850,712,576 above the largest buffer. main refused
+   The snapshot half was wrong before; the page half was right by accident (f32 sizing) and AIN-1 removed that. Also
+   wrong in this mode: the buffer clause, the plan lines "as the executor allocates them", the four planned parts of
+   working_memory, and so needed_bytes.
+   Reproduce: open om-drive's Driver with MlxSource.math = Math::Fixed and print engine.caps(); call plan_sourced with
+   MlxConfig { math: Math::Fixed, overlap: false, context_tokens: 65_536 }.
+   Fix: take the pools' bytes from the math mode, or refuse the plan in that mode; a test comparing plan and caps() for
+   every Math value.
+
+2. MEDIUM. "19 fit" is true of the plan and false of the authors' own measurement.
+   ONE_MIND.md:838 ("now fits 19 sequences"), §3.4.4 ("where 19 fit") and the adjustment-log row. The line of AIN-8
+   (38.6 MB + 43.5 MB a sequence + 8,436 bytes a token) gives 2.18 GB of working memory for 19 sequences of 8,192, where
+   1.07 GB is reserved: about 6.8 GB in all against 5.73. By that line about 15 fit. main's 11 was inside it. So
+   --max-running 16 to 19 was refused and is now accepted where the only measurement says it runs out. The line is the
+   CPU backend's, as the text says. RESULTS.txt calls only the 22 unsafe; the same holds from 16. The default width of 4 is
+   not affected. The plan got smaller while the counterweight (the reserve) stayed a constant that does not grow with width.
+
+3. MEDIUM. On Metal, needed_bytes and the message can be a false alarm (read, not measured).
+   crates/om-drive/src/memory.rs (need, note), http.rs:710-718. The need adds the most freed buffers MLX ever kept. On
+   the CPU backend that is 32 MiB in every reading. ONE_MIND §8.4.22 says of Metal, the only served device, that the
+   kept buffers grow until active and kept near 0.95 of the working set, and H-MEM-1 expects more than 1 GiB. They are given
+   back on demand. The server sets no bound on them. The advice "state a larger reserve or run fewer sequences" is then wrong,
+   and it is said once, so a later true one is not said. The two highs also need not be of one moment (the text says so).
+
+4. MEDIUM. Nothing tests that the fixes AIN-8 and AIN-9 are connected in the server (measured, faults 6, 7, 38-41, 45-47).
+   Putting tensor_bytes() back at mlx.rs:990 or intel.rs:649 passes: the test of the 19 passes the figure in by hand.
+   Giving the service no plan (mlx.rs, backend.rs), dropping the watch before HTTP, never reading at open, after a step
+   or at shutdown, and never printing the message all pass. The real-model test of om-drive runs only where
+   OM_MLX_MODEL_8BIT is set, and it too passes with any one of the three readings gone or the message dropped.
+
+5. LOW. crates/om-drive/src/memory.rs, read: "A stderr nobody reads stops no run" is false for an open pipe that is
+   full: writeln! then blocks the driver thread (read). A closed pipe is safe. The line is said at most once from the need
+   and once from a refused reading. A refused reading never fails a step, but it ends the report for the process's life.
+
+6. LOW. G-AI-2 can be passed with the visible table wrong (measured, faults 30, 31). crates/om-intel/src/rule.rs:122 reads
+   the first header line only. A right copy inside a comment above a table that has lost AI-M3 passes; so does a second,
+   contradicting row AI-M3 after a blank line. Removing, changing or doubling a row in the first table is caught. Fix:
+   refuse a second header, and any other line that starts with "| AI-". The label column is not compared (documented).
+
+7. LOW. One false claim still passes the claim rules of AIN-5 (measured, fault 24): the gated-delta kernel stated to serve
+   Mamba2 layers. No model asks it so today.
+
+8. LOW. scripts/bench/rows_share.patch:58 quotes the native comment this change rewrote (om_intel::verify_cost), so
+   its third hunk no longer applies strictly. The first hunk already failed at the base. Users: scripts/bench/rows_share.sh:23,
+   scripts/kaggle/kaggle0.py:261.
+
+9. LOW. ONE_MIND.md still describes om_intel::verify_cost as present at 3831, 4491, 4999 and 5003 (5809 is corrected).
+   Where those lines are frozen text a note beside them is what is missing.
+
+10. LOW. ONE_MIND.md:838 "of 669 after the fixes 2 do" was not measured. mutants-after.txt has 8 of 669 at 267a2b8d, a tree
+   that still held verify_cost.rs. Five went with that file and one was fixed later (checked here: it is now caught), so
+   2 is right by arithmetic, but the 669 is of another tree. mutants-after.txt also still says of number 419 "Reported,
+   not pinned", which is no longer so.
+
+11. LOW. The headline "453 MiB for four sequences and 201 for one" (ONE_MIND.md:834, adjustment log "201 to 453 MiB")
+   counts twice the three states of each sequence that the plan sets apart itself. Against the reserve the figures are 221
+   and 143 MiB. RESULTS.txt says this; the two summaries do not.
+
+ANSWERS
+
+Q1. Re-derived: 786,432 a page and 20,201,472 a state (engine caps, float modes); weights 799,885,504 of 1,001,071,296
+   from the safetensors headers (tower 201,185,792), and 799,886,088 seen by the engine (584 bytes of widened constants);
+   12, 18, 19, 21 and main's 11; store limit 154 + 46,669 x 26 + 4 + 65,535 x 16 = 2,262,112; the line and its 9.4% and
+   2.2% from crate4_checks.py. "Differed in 17 places" holds: 15 statements and 2 missing rows at the base.
+   Every "Must show" holds in the float math modes; AIN-1's does not with --math fixed (finding 1). The preregistration
+   writes the line as 38.7 and 8,434 where the script gives 38.6 and 8,436: rounding.
+Q2. Float modes: no configuration found where the pools, states and weights come to more than planned. Read: prefix off and
+   dag, strides, overlap, residency (rt_engine.cpp:801 bounds the states held to those in flight), no recurrent or no
+   attention layers, shared K/V, towers (undeclared ones are refused; the text prefix is one segment or empty), pages of 16
+   against 64. Outside the plan, inside the reserve: the digest writer's leases off the step path (about four states) and the
+   widened constants. Fixed mode: finding 1. The working memory: finding 2.
+Q3. No wrap, panic or division by zero found. Measured: 18,720 combinations of context, width, stride, reserve and weight bytes
+   at 0, 1, 2^26, 2^32-1 and 2^64-1 through plan_sourced with prefix off (72 planned, 18,648 refused by name, and every
+   accepted plan within the working set). Read: header sums could overflow only with files of exabytes (as before).
+Q5. Viewer and operator see one sentence and no figure; the reference engine says null; before a reading the text says so; no
+   principals means everybody, as the text states. Several engines in a process and loading are in the peak, as stated.
+   Blocking: finding 5. A reading cost 360 ns against a shortest step of 1.08 s.
+Q6. Yes: scope.py on a commit that changes ONE_MIND.md alone gives jobs=["gate"], and the step has no condition. Nothing
+   notices the step's removal from gate.yml (fault 56). Reshaping: finding 6.
+Q7. No code uses verify_cost, NoRestorePoints or the detached completion. Served defaults are unchanged (width 4, 512
+   pages, 8 snapshots), so no token changes. Newly refused: a model that states f16 or f32 K/V, which the text says. Old
+   width-cost files are refused naming both digests (ENGINE_DIGEST_MISMATCH first, else REGISTRY_MISMATCH) and left alone.
+Q8. Findings 2, 9, 10 and 11.
+
+PLANTED FAULTS: 59 planted by hand one at a time, 44 caught, 15 not. Tests run: the crate changed and, where served, om-server
+--lib, --test auth, --test reference; om-drive --lib, --test threaded. Every fault was taken out again.
+Model test: om-drive --features mlx --test mlx_residency the_8bit_run_reports_the_working_memory_it_needed.
+
+ 1. server facts: kv and state types swapped  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::a_type_the_bound_kernels_do_not_store_is_refused_at_the_servers_binding, mlx::tests::the_m1_fits_the_sequences_its_page_type_and_read_weights_allow, mlx::tests::the_m1_plans_the_baseline_as_before_with_the_budg
+ 2. plan: pages sized by the state type  [crates/om-intel/src/resolve.rs]
+      caught: a_pool_the_model_does_not_keep_needs_no_stated_type, pages_and_state_are_sized_each_in_its_own_type
+ 3. plan: snapshot sized by the kv type  [crates/om-intel/src/resolve.rs]
+      caught: a_pool_the_model_does_not_keep_needs_no_stated_type, pages_and_state_are_sized_each_in_its_own_type
+ 4. tower rule: prefix found anywhere in the name  [crates/om-discover/src/checkpoint.rs]
+      caught: the_bytes_read_leave_out_the_towers_and_nothing_else
+ 5. tower rule: only the first prefix is left out  [crates/om-discover/src/checkpoint.rs]
+      NOT CAUGHT (every test has one tower at most)
+ 6. serve attaches with all tensor bytes again  [crates/om-server/src/mlx.rs]
+      NOT CAUGHT
+ 7. intel served plan uses all tensor bytes  [crates/om-server/src/intel.rs]
+      NOT CAUGHT
+ 8. reuse checkpoint dropped with reuse ON  [crates/om-intel/src/resolve.rs]
+      caught: a_mamba_hybrid_is_sized_from_its_state_and_its_few_attention_layers, a_plan_at_exactly_a_limit_is_taken_and_one_past_it_is_refused, an_operator_who_asks_for_fewer_sequences_gets_them_and_the_rest_becomes_pages, contradicti
+ 9. reuse unfull chunk not counted  [crates/om-intel/src/resolve.rs]
+      caught: a_recurrent_model_without_a_checkpoint_stride_is_refused_by_name
+10. server states prefix_reuse off under the DAG  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::each_proven_row_plans_as_main_did, mlx::tests::the_dag_keeps_its_checkpoints_and_the_page_index_is_refused, mlx::tests::the_snapshot_store_is_held_to_the_largest_buffer_too, mlx::tests::the_states_planned_are_t
+11. server states reuse on always (AIN-10 undone)  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::each_proven_row_plans_as_main_did, mlx::tests::every_fact_names_its_source, mlx::tests::intel_prints_the_plan_the_server_starts_with, mlx::tests::intel_reports_exactly_the_kernels_the_server_binds (+13)
+12. stride given in 64-token pages, not intel's  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::each_proven_row_plans_as_main_did, mlx::tests::the_dag_keeps_its_checkpoints_and_the_page_index_is_refused, mlx::tests::the_snapshot_store_is_held_to_the_largest_buffer_too, mlx::tests::the_states_planned_are_t
+13. states outside the pool: overlap not counted  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::the_m1_fits_the_sequences_its_page_type_and_read_weights_allow, mlx::tests::the_m1_plans_the_baseline_as_before_with_the_budget_rule_named, mlx::tests::the_plan_counts_the_states_kept_as_arrays
+14. page_count ignores states outside the pool  [crates/om-intel/src/resolve.rs]
+      caught: states_kept_outside_the_pool_are_counted_for_each_sequence
+15. width file: limit one byte less  [crates/om-server/src/width_store.rs]
+      caught: width_store::tests::a_file_longer_than_the_largest_store_is_refused_unread
+16. width file: over-long file read as an empty store  [crates/om-server/src/width_store.rs]
+      caught: width_store::tests::a_file_longer_than_the_largest_store_is_refused_unread
+17. max_len forgets the width count  [crates/om-intel/src/calibration.rs]
+      caught: the_largest_store_holds_a_record_for_every_site_and_every_width
+18. table: sdpa prefill 2-up claimed row invariant  [crates/om-intel/src/kernels.rs]
+      caught: kernels::claims::an_entry_for_prefill_chunks_of_several_rows_is_not_called_invariant, kernels::claims::an_invariant_reader_of_pages_says_how_a_row_finds_its_own, kernels::claims::the_joint_pass_is_evidence_only_for_an_entr
+19. table: dispatch entry widened to 1..=16 rows  [crates/om-intel/src/kernels.rs]
+      caught: a_device_no_certifying_row_was_read_on_is_refused_by_its_arch_id, every_served_band_selects_the_one_kernel_the_executor_runs_with_no_cost, in_motion::the_shipped_registry_offers_one_variant_per_served_site_so_nothing_is_ch
+20. table: qmm prefill claimed for decode too, evidence kept  [crates/om-intel/src/kernels.rs]
+      caught: a_device_no_certifying_row_was_read_on_is_refused_by_its_arch_id, every_served_band_selects_the_one_kernel_the_executor_runs_with_no_cost, kernels::claims::an_entry_that_decodes_is_shown_row_invariant, serving_refuses_a_mo
+21. table: argmax certified by the wider common receipts  [crates/om-intel/src/kernels.rs]
+      caught: the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows
+22. table: RtQmvRows certified as the common row  [crates/om-intel/src/kernels.rs]
+      caught: kernels::tests::the_shipped_registry_is_well_formed_and_holds_the_references_and_the_served_mlx_kernels, registry::arch_key_tests::every_arch_receipt_names_a_registered_set_and_a_valid_id, serving_selects_the_network_set_o
+23. table: paged decode certified as the common row  [crates/om-intel/src/kernels.rs]
+      caught: the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows
+24. table: gated delta widened to every layer kind  [crates/om-intel/src/kernels.rs]
+      NOT CAUGHT (no model asks the operation for another kind, so harmless today; the claim is still false)
+25. table: rt-qmv-rows weights widened to dense  [crates/om-intel/src/kernels.rs]
+      caught: a_device_no_certifying_row_was_read_on_is_refused_by_its_arch_id, a_record_is_kept_under_the_registrys_own_operation_band_and_variant, a_record_the_registry_does_not_hold_or_that_is_no_measurement_is_refused_by_name, a_sub
+26. table: gated delta state stated bf16  [crates/om-intel/src/kernels.rs]
+      caught: mlx::tests::a_type_the_bound_kernels_do_not_store_is_refused_at_the_servers_binding, mlx::tests::every_served_band_binds_the_kernel_the_executor_runs_and_the_receipt_names_it, mlx::tests::intel_prints_the_plan_the_server_s
+27. ONE_MIND row AI-M4 edited only  [ONE_MIND.md]
+      caught: rule::tests::the_rule_table_of_the_document_is_the_rules_of_the_code
+28. ONE_MIND row AI-P5 removed  [ONE_MIND.md]
+      caught: rule::tests::the_rule_table_of_the_document_is_the_rules_of_the_code
+29. rule statement edited in code only  [crates/om-intel/src/rule.rs]
+      caught: rule::tests::the_rule_table_of_the_document_is_the_rules_of_the_code
+30. a second, false row for a rule after a blank line  [ONE_MIND.md]
+      NOT CAUGHT (only the first table is read)
+31. a stale full copy: real table reshaped, right copy kept in a comment above  [ONE_MIND.md]
+      NOT CAUGHT (only the first table is read)
+32. label column: AI-M3 called probed  [ONE_MIND.md]
+      NOT CAUGHT (documented: the label is not compared)
+33. need from the momentary active figure  [crates/om-drive/src/memory.rs]
+      caught: auth_the_working_memory_is_told_to_an_owner_alone, http::tests::the_working_memory_is_shown_beside_the_reserve_it_was_planned_with, memory::tests::a_need_one_byte_above_the_reserve_is_said_once_and_one_at_it_is_not, memory
+34. need leaves out the kept buffers  [crates/om-drive/src/memory.rs]
+      caught: memory::tests::a_peak_below_the_parts_is_a_need_below_zero_and_no_input_wraps, memory::tests::the_recorded_loads_needed_221_and_143_mib
+35. kept figure is the last, not the most  [crates/om-drive/src/memory.rs]
+      caught: memory::tests::the_most_seen_of_each_counter_stands
+36. need at the reserve is a breach  [crates/om-drive/src/memory.rs]
+      caught: memory::tests::a_need_one_byte_above_the_reserve_is_said_once_and_one_at_it_is_not
+37. message at every reading  [crates/om-drive/src/memory.rs]
+      caught: memory::tests::a_need_one_byte_above_the_reserve_is_said_once_and_one_at_it_is_not
+38. message never printed (note result dropped)  [crates/om-drive/src/memory.rs]
+      NOT CAUGHT (nor by the model test below)
+39. no reading after a step  [crates/om-drive/src/front.rs]
+      NOT CAUGHT (nor by the model test below)
+40. no reading at shutdown  [crates/om-drive/src/front.rs]
+      NOT CAUGHT (nor by the model test below)
+41. no reading at open  [crates/om-drive/src/front.rs]
+      NOT CAUGHT (nor by the model test below)
+42. report shown to a viewer  [crates/om-server/src/http.rs]
+      caught: auth_the_working_memory_is_told_to_an_owner_alone
+43. report shown to an operator  [crates/om-server/src/http.rs]
+      caught: auth_the_working_memory_is_told_to_an_owner_alone
+44. reserve_passed always false  [crates/om-server/src/http.rs]
+      caught: auth_the_working_memory_is_told_to_an_owner_alone, http::tests::the_working_memory_is_shown_beside_the_reserve_it_was_planned_with
+45. server gives the driver no plan  [crates/om-server/src/mlx.rs]
+      NOT CAUGHT
+46. backend drops the plan  [crates/om-server/src/backend.rs]
+      NOT CAUGHT
+47. backend drops the handle's watch  [crates/om-server/src/backend.rs]
+      NOT CAUGHT
+48. reference engine reports a plan  [crates/om-server/src/backend.rs]
+      caught: every_response_carries_the_label_and_the_engine_report_says_what_was_asked
+49. stated f16 bound with a note again  [crates/om-intel/src/kernels.rs]
+      caught: serving_refuses_a_model_whose_stated_type_no_bound_kernel_stores
+50. server binding skips the stated type check  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::a_type_the_bound_kernels_do_not_store_is_refused_at_the_servers_binding
+51. buffer clause: page pool not held to one buffer  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::the_page_pool_counts_whole_pages_of_a_context, mlx::tests::the_page_pool_is_held_to_the_largest_buffer_in_the_bytes_allocated
+52. planned pools reported for one sequence  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::the_m1_plans_the_baseline_as_before_with_the_budget_rule_named, mlx::tests::the_page_pool_counts_whole_pages_of_a_context, mlx::tests::the_page_pool_is_held_to_the_largest_buffer_in_the_bytes_allocated
+53. planned states outside pool left out  [crates/om-server/src/mlx.rs]
+      caught: mlx::tests::the_m1_plans_the_baseline_as_before_with_the_budget_rule_named
+54. AI-T1 takes a thread more  [crates/om-intel/src/resolve.rs]
+      caught: a_sliding_model_reports_the_kv_it_keeps_past_the_window, the_m1_resolves_a_verify_plan_for_qwen36_with_every_value_ruled, the_plan_counts_one_engine_thread_for_the_engines_default_mode, threads_follow_the_core_count_and_ne
+55. logits reserve check off by one  [crates/om-intel/src/resolve.rs]
+      caught: a_plan_at_exactly_a_limit_is_taken_and_one_past_it_is_refused
+56. gate step removed from gate.yml  [.github/workflows/gate.yml]
+      NOT CAUGHT (nothing holds the step in gate.yml; its removal is visible in the diff only)
+57. mutant 419 of mutants-after: layer_kinds of the head's prefill row deleted  [crates/om-intel/src/kernels.rs]
+      caught: kernels::claims::an_entry_only_the_model_needs_serves_no_layer_kind
+58. evidence of a claim emptied of its subject  [crates/om-intel/src/kernels.rs]
+      caught: kernels::claims::an_invariant_reader_of_pages_says_how_a_row_finds_its_own
+59. registry digest leaves the stores out  [crates/om-intel/src/kernels.rs]
+      caught: the_registry_digest_covers_every_field_selection_reads
+NOT CHECKED
+Metal and CUDA; the 4-bit checkpoint on the engine; Math::Exact's pools; a real Mamba2 or all-attention model on the engine;
+the real run at 16 to 19 sequences; the plan's probes with prefix dag; the original mutation run.

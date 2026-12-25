@@ -39,8 +39,8 @@
 #![cfg(unix)]
 
 use om_private::{
-    append_own, hide_from_other_processes, hold, keep, keep_again, keep_empty, own, user,
-    would_keep, Again, Kept, Lost, NotKept,
+    append_own, hide_from_other_processes, hold, keep, keep_again, keep_empty, new_own, own,
+    random_32, read_own, user, would_keep, Again, Kept, Lost, NotKept,
 };
 use std::fs;
 use std::io::Write;
@@ -862,6 +862,98 @@ fn a_file_of_ones_own_is_made_closed_and_an_open_one_is_closed() {
         assert_eq!(mode(&log), 0o600, "from {open:o}");
     }
     fs::remove_dir_all(&top).unwrap();
+}
+
+/// A file whose word counts (who may sign in, a token): the reader closes
+/// nothing, since what stood open may have been changed already.
+#[test]
+fn a_file_that_is_only_ones_own_is_read_and_an_open_one_is_refused_and_left() {
+    let top = fresh("read-own");
+    let file = top.join("who");
+    fs::write(&file, b"12345").unwrap();
+    for closed in [0o600, 0o400, 0o700] {
+        set(&file, closed);
+        assert_eq!(read_own(&file, 5).unwrap(), b"12345", "from {closed:o}");
+    }
+    assert_eq!(read_own(&file, usize::MAX >> 32).unwrap(), b"12345");
+    let refused = read_own(&file, 4).unwrap_err();
+    assert!(
+        refused.contains("more than 4 bytes") && !refused.contains("1234"),
+        "{refused}"
+    );
+    for right in [0o040, 0o020, 0o010, 0o004, 0o002, 0o001] {
+        set(&file, 0o600 | right);
+        let refused = read_own(&file, 5).unwrap_err();
+        assert!(refused.contains("other accounts have a right"), "{refused}");
+        assert_eq!(mode(&file), 0o600 | right);
+    }
+    set(&file, 0o600);
+    let (link, second) = (top.join("link"), top.join("second"));
+    symlink(&file, &link).unwrap();
+    let refused = read_own(&link, 5).unwrap_err();
+    assert!(refused.contains("a link is not followed"), "{refused}");
+    fs::hard_link(&file, &second).unwrap();
+    for name in [&file, &second] {
+        let refused = read_own(name, 5).unwrap_err();
+        assert!(refused.contains("has a second name"), "{refused}");
+    }
+    let refused = read_own(&top, 5).unwrap_err();
+    assert!(refused.contains("not a regular file"), "{refused}");
+    // A pipe nobody writes to does not hold the call.
+    let pipe = top.join("pipe");
+    let made = Command::new("mkfifo").arg("-m600").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let refused = read_own(&pipe, 5).unwrap_err();
+    assert!(refused.contains("not a regular file"), "{refused}");
+    let refused = read_own(&top.join("none"), 5).unwrap_err();
+    assert!(refused.contains("cannot open the file"), "{refused}");
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_file_another_account_owns_is_not_read() {
+    if !only_root("a file of another account is refused by read_own") {
+        return;
+    }
+    let top = fresh("read-other");
+    let file = top.join("who");
+    fs::write(&file, b"theirs").unwrap();
+    set(&file, 0o600);
+    std::os::unix::fs::chown(&file, Some(OTHER), Some(OTHER)).unwrap();
+    let refused = read_own(&file, 9).unwrap_err();
+    assert!(
+        refused.contains("belongs to another account") && !refused.contains("theirs"),
+        "{refused}"
+    );
+    fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_new_file_is_closed_from_the_start_and_takes_no_name_that_stands() {
+    let top = fresh("new-own");
+    let file = top.join("token");
+    let mut out = new_own(&file).unwrap();
+    assert_eq!(mode(&file), 0o600);
+    out.write_all(b"one").unwrap();
+    let (dangling, target) = (top.join("dangling"), top.join("elsewhere"));
+    symlink(&target, &dangling).unwrap();
+    for name in [&file, &dangling, &top] {
+        let refused = new_own(name).unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AlreadyExists);
+    }
+    assert_eq!(fs::read(&file).unwrap(), b"one");
+    assert!(!target.exists());
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// What a source of random bytes gives cannot be shown right by looking at
+/// it; that it gives something else each time, and no run of zeros, can.
+#[test]
+fn drawn_bytes_are_never_drawn_twice() {
+    let drawn: std::collections::HashSet<_> = (0..64).map(|_| random_32().unwrap()).collect();
+    assert_eq!(drawn.len(), 64);
+    let half = |b: &[u8; 32], i: usize| b[i * 16..][..16].iter().all(|b| *b == 0);
+    assert!(drawn.iter().all(|b| !half(b, 0) && !half(b, 1)));
 }
 
 /// HARDEN-1 review, SE-4: the look at the name and the open are two calls,

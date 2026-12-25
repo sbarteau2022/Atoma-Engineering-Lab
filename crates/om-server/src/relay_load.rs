@@ -30,7 +30,8 @@
 //! digest, so the server's edge log (packet SEAL) binds each served request
 //! to the exchange it came from.
 
-use crate::engine::{EngineHandle, Event, GenerateRequest, Ticket};
+use crate::edge_log::Gated;
+use crate::engine::{Asked, EngineHandle, Event, GenerateRequest, Ticket};
 use crate::relay::verify;
 use crate::text::TextEdge;
 use om_ir::digest::{hex, Digest32};
@@ -153,7 +154,11 @@ pub async fn drive(record: &Path, text: &TextEdge, engine: &EngineHandle) -> Res
                 continue;
             }
         };
-        let body = Digest32(Sha256::digest(&x.request).into());
+        // Nothing listens here, so there is no gate to have decided.
+        let asked = Asked {
+            body: Digest32(Sha256::digest(&x.request).into()),
+            gated: Gated::NoGate,
+        };
         let request = GenerateRequest {
             prompt_tokens: forced.prompt.clone(),
             max_new_tokens: forced.reply.len() as u32,
@@ -163,7 +168,7 @@ pub async fn drive(record: &Path, text: &TextEdge, engine: &EngineHandle) -> Res
             forced: Some(forced.reply.clone()),
         };
         let (_, mut rx, ticket): (u64, _, Ticket) = engine
-            .try_submit_body(request, forced.reply.len().max(1), body)
+            .try_submit_body(request, forced.reply.len().max(1), asked)
             .map_err(|e| {
                 format!(
                     "relay-load: seq={}: the engine refused the submit: {e}",
@@ -173,6 +178,7 @@ pub async fn drive(record: &Path, text: &TextEdge, engine: &EngineHandle) -> Res
         let mut got = Vec::with_capacity(forced.reply.len());
         let hit = loop {
             match rx.recv().await {
+                Some(Event::Admitted) => {}
                 Some(Event::Token(t)) => got.push(t),
                 Some(Event::Done {
                     prefix_hit_tokens, ..
@@ -215,7 +221,7 @@ pub async fn drive(record: &Path, text: &TextEdge, engine: &EngineHandle) -> Res
         })?;
         load.served.push(Served {
             seq: x.seq,
-            body,
+            body: asked.body,
             prompt_tokens: forced.prompt.len() as u32,
             reply_tokens: forced.reply.len() as u32,
             prefix_hit_tokens: hit,

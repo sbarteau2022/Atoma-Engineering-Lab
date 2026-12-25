@@ -30,11 +30,9 @@ struct OwnedPlan {
     std::vector<uint32_t> cu_seqlens;
     std::vector<rt_page_ref> block_table;
     std::vector<uint32_t> draft_tokens;
-    std::vector<rt_embed_span> embed_spans;
 
     // Tokens of sequence i: tokens[cu_seqlens[i] .. cu_seqlens[i+1]).
     // Pages of sequence i: block_table[seqs[i].block_offset .. + block_count).
-    // Embed spans of sequence i: embed_spans[seqs[i].embed_offset .. + embed_count).
 };
 
 // Structural checks, then a deep copy. Throws Failure(RT_INVALID_ARGUMENT) on:

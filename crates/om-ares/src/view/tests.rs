@@ -181,13 +181,17 @@ fn samples() -> Vec<(&'static str, Vec<u8>)> {
                         agent: "child-1".into(),
                         text: "Check the edge case at zero.".into(),
                     },
-                    principal: "stewart".into(),
+                    principal: d(7),
                 },
             ),
         ),
         case(
             "RunEvent",
             event(6, EventSource::Loop, EventBody::End { head: d(8) }),
+        ),
+        case(
+            "RunEvent",
+            event(7, EventSource::Edge, EventBody::Cut { bytes: 77 }),
         ),
     ];
     for act in [

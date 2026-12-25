@@ -233,8 +233,8 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
             let v =
                 verify_trusting(&read(&path)?, &run, &servers, required, &trusted).map_err(e)?;
             println!(
-                "verified: calls={} served={} closed={} signatures={} body_digest={}",
-                v.calls, v.served, v.closed, v.signatures, v.body_digest
+                "verified: calls={} served={} closed={} unclaimed={} signatures={} body_digest={}",
+                v.calls, v.served, v.closed, v.unclaimed, v.signatures, v.body_digest
             );
             println!("not done here: recomputing the engine's steps (om-server verify, which needs the model)");
         }

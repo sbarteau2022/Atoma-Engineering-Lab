@@ -15,7 +15,7 @@ import os, pathlib, shutil, stat, subprocess, tempfile, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/ci/root_tests.sh"
-CRATES = ("om-jail", "om-private", "om-harness", "om-server", "om-harness-model")
+CRATES = ("om-jail", "om-private", "om-gate", "om-harness", "om-server", "om-harness-model")
 
 CARGO = r'''#!/usr/bin/env bash
 printf 'cargo' >>"$SI/cargo.log"; printf ' %q' "$@" >>"$SI/cargo.log"; printf '\n' >>"$SI/cargo.log"
@@ -77,7 +77,7 @@ exit 0
 '''
 
 # Every filter the script gives a crate's programs names one of these, so a plain run finds a test for each.
-LISTED = "private::a: test\nauth_log::b: test\nexecutor::the_second_jail_has_its_own_identity: test\n" \
+LISTED = "private::a: test\nexecutor::a_jailed_identity_names_what_is_closed: test\n" \
          "run_folder::c: test\nshell_jail::d: test\nwork_plans::a_step_of_a_plan: test\nkit::e: test\n"
 PASSED = "test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
 
@@ -133,7 +133,7 @@ class RootTests(unittest.TestCase):
     def test_a_run_where_every_program_passes_ends_well_and_leaves_no_file(self):
         code, out, err = self.go()
         self.assertEqual((code, err), (0, ""), out)
-        self.assertIn("5 test programs with 15 tests passed as root", out)
+        self.assertIn("6 test programs with 18 tests passed as root", out)
         self.assertEqual(len(self.log("ran.log").splitlines()), len(CRATES))
         self.assertEqual(self.left(), [])
         self.assertEqual(self.log("sudo.log"), "", "already root: sudo is not called")
@@ -190,7 +190,7 @@ class RootTests(unittest.TestCase):
         program.with_name(program.name + ".list").write_text("other::test: test\n")
         code, out, _ = self.go()
         self.assertEqual(code, 1)
-        self.assertIn("has no test for the filter executor::the_second_jail_has_its_own_identity", out)
+        self.assertIn("has no test for the filter executor::a_jailed_identity_names_what_is_closed", out)
         jail = self.programs["om-jail"]
         jail.with_name(jail.name + ".list").write_text("")
         code, out, _ = self.go(crates='["om-jail"]')
@@ -218,7 +218,7 @@ class RootTests(unittest.TestCase):
         self.assertIn("cargo built no test program", out)
 
     def test_the_programs_come_from_one_build_with_the_packages_the_caller_named(self):
-        # Targets of the five crates that the script does not run: a test file of another name, a binary's unit
+        # Targets of the six crates that the script does not run: a test file of another name, a binary's unit
         # tests, and the unit tests of a crate of which only one test file is run.
         for crate, kind, target in (("om-server", "test", "contract"), ("om-harness", "lib", "om_harness"),
                                     ("om-harness", "test", "other"), ("om-harness-model", "bin", "suite")):

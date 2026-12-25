@@ -578,16 +578,6 @@ fn every_misuse_of_the_library_options_is_refused_before_anything_is_written() {
             2,
             "--library is given twice; a run reads one library",
         ),
-        (
-            with(&["--legacy-history"]),
-            2,
-            "--library and --legacy-history: the library tool is of plan version 16, which --legacy-history does not build",
-        ),
-        (
-            with(&["--pre-live-plan"]),
-            2,
-            "--library and --pre-live-plan: the library tool is of plan version 16, which --pre-live-plan does not build",
-        ),
         (with(&["--library-hits", "0"]), 2, "--library-hits is outside 1 to 64 (given 0)"),
         (with(&["--library-hits", "65"]), 2, "--library-hits is outside 1 to 64 (given 65)"),
         (
