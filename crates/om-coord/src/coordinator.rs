@@ -1790,7 +1790,7 @@ fn compare(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::super::membus::MemBus;
     use super::super::monitor::tests::{open, start, turn, C};
     use super::*;
@@ -1824,7 +1824,7 @@ mod tests {
         (Dir(path), s)
     }
 
-    fn d(n: u8) -> Digest32 {
+    pub(crate) fn d(n: u8) -> Digest32 {
         Digest32([n; 32])
     }
 
@@ -1857,7 +1857,7 @@ mod tests {
         LoopLog::decode_verified(&bytes, head).unwrap()
     }
 
-    fn loop_log(kinds: Vec<EntryKind>) -> LoopLog {
+    pub(crate) fn loop_log(kinds: Vec<EntryKind>) -> LoopLog {
         let mut header = LOOP_LOG_MAGIC.to_vec();
         header.extend_from_slice(&LOOP_LOG_VERSION.to_le_bytes());
         let empty = LoopLog::decode_verified(&header, Digest32::ZERO).unwrap();
@@ -1969,7 +1969,7 @@ mod tests {
 
     /// The `Inbox` entry of down message `seq` of digest `message`, a
     /// nudge, as the loop mints it after the reading that took it in.
-    fn taken(message: Digest32, seq: u32) -> EntryKind {
+    pub(crate) fn taken(message: Digest32, seq: u32) -> EntryKind {
         EntryKind::Inbox {
             message,
             body: 0x11,
