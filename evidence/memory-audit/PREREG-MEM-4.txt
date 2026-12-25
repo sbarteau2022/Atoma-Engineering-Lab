@@ -82,3 +82,24 @@ G2  The best plain stride is 16 pages or more at 2 and 4 GB. 65 %.
 G3  The rule resumes at least 5 % more than the best plain stride in at least four of the six cases. 45 %.
 Kill line: G3 false: the rule is taken out of the code again, and what is built instead is a stride the server chooses from its
 budget (today the operator must state it).
+
+THE MEASURE CORRECTED while G1 to G3 were being read (2026-12-25). `prefix_hit_tokens` counts what a preempted request finds of its own work,
+so with small pools it rose to 7 times the tokens of all prompts. Read instead: prompt tokens less the tokens computed. Without a
+preemption the two are the same number, and those rows had been seen when this was written. The predictions and the kill line stand.
+
+G READ (2026-12-25; mem4-bytes-c1.txt). G1 holds, more strongly than asked: a state at every page cannot hold the longest prompt of the corpus at any
+of the three budgets, so it does not serve it at all. G2 holds: the best plain stride at 2 GB is 128 and at 4 GB 64. G3 is WRONG: at one slot
+for 32 pages the rule is behind the best plain stride at 2 GB and at 4 GB (held), and 1 to 5 % ahead elsewhere. The kill line stands: the rule comes out.
+Two things were learnt on this corpus, and are therefore only guesses until another one is read:
+- The best stride moves with the budget, and it was the smallest at which the page pool held about six contexts.
+- At the SAME stride the rule was ahead of the plain one in every case where neither preempted. One fixed slot for 32 pages was the wrong thing to fix.
+
+FOURTH QUARTER: a corpus not looked at for this packet, written before it was converted or read (2026-12-25).
+Corpus c3 (evidence/mem/corpus-c3, 69 accepted sessions of work on this repository), 12 sessions in turn, group after group in the corpus' order;
+the context is the longest prompt with its reply, as before; 4 running, no restore points, B = 2, 4 and 8 GB, strides 1 to 128.
+The server's choice S: the smallest stride of 1, 2, 4 ... 128 at which the page pool holds six contexts (one and a half times the four
+running), else 128. Nothing is fitted on c3.
+H1  At every budget S resumes at least 90 % of what the best plain stride does. 65 %.
+H2  At S the rule of few states resumes at least 5 % more than the plain stride S at all three budgets. 55 %.
+Kill lines: H1 false: no such choice is built, the operator goes on stating the stride. H2 false: the rule is dropped for good.
+Only if H1 and H2 both hold do F1 and the review follow with the rule in; if H1 alone holds, the choice of the stride is built without it.
