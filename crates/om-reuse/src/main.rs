@@ -54,7 +54,7 @@ fn die(e: OmError) -> ! {
 }
 
 fn usage(msg: &str) -> ! {
-    eprintln!("om-reuse: {msg}\nusage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...\n       om-reuse mem1 --corpus FILE [options, see sim.rs]\n       om-reuse mem4 --corpus FILE\n       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N]\n       om-reuse helix0 --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR]");
+    eprintln!("om-reuse: {msg}\nusage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...\n       om-reuse mem1 --corpus FILE [options, see sim.rs]\n       om-reuse mem4 --corpus FILE\n       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--disk]\n       om-reuse helix0 --sessions DIR --tokenizer DIR --code-repo REPO --code-commit HEX --split FILE [--excluded FILE] [--shell-root ROOT --pin-tree DIR]");
     std::process::exit(2)
 }
 

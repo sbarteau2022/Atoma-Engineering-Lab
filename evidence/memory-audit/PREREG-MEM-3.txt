@@ -33,3 +33,10 @@ Else it is dropped: fewer bytes that resume nothing more are not a gain.
 States: coded only if the restore of a state is no slower and N2's figure is reached with them; else pages only.
 
 ORDER. N1 and N3 first, in a bench beside the store with nothing wired. Only if both hold is the scheduler touched.
+
+HOW N5 IS READ (added 2026-12-25 before its first run; N1 and a first N3 were read by then, see mem3-code.txt)
+The scheduler takes the size of a page and of a state with its disk budget (MEM-2), so N5 needs nothing wired: the scheduler alone over the recorded
+sessions (om-reuse mem4-sched), pages and states of 4 GB, a state every 64 pages, a disk with room for all, whose writes are summed; then a disk of a
+tenth of that, once with raw sizes and once with pages 1.395 times smaller (states raw). c1 dev, c1 held, c3 1-24 (12 in turn), c3 25-48 (12 in turn).
+N5 holds if the sum over the four of the prompt tokens resumed is at least 10 % larger with coded pages. Also printed, and not N5: a fifth and
+a twentieth, and states 1.13 times smaller as well.

@@ -1,5 +1,5 @@
 //! `om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N]
-//! [--from-stride N]`: what the scheduler resumes when pages and recurrent
+//! [--from-stride N] [--disk]`: what the scheduler resumes when pages and recurrent
 //! states share N GB, for each distance between states (packet MEM-4,
 //! evidence/memory-audit/PREREG-MEM-4.txt).
 //!
@@ -15,7 +15,7 @@ use crate::opt;
 use om_ir::OmError;
 use om_sched::abi::{PageRef, SnapRef};
 use om_sched::determinism::Mode as DetMode;
-use om_sched::types::{Lane, SchedStats};
+use om_sched::types::{IoAction, Lane, SchedStats};
 use om_sched::{
     FcfsLazyLru, InputEvent, Output, PrefixIndex, Refusal, Request, RequestSampling,
     SchedulerConfig, SchedulerCore, StepResult,
@@ -37,20 +37,51 @@ fn resumed(prompt: usize, s: &SchedStats) -> i64 {
 const STATE_BYTES: u64 = 20_201_472;
 const PAGE_BYTES: u64 = 786_432;
 
+/// A folder of restore points: what it may hold and the bytes of a file.
+#[derive(Clone, Copy)]
+struct Disk {
+    budget: u64,
+    page: u64,
+    state: u64,
+}
+
 struct Arm {
     stride: u32,
     snapshots: u32,
     pages: u32,
 }
 
-fn apply(core: &mut SchedulerCore, event: InputEvent) -> Result<Output, OmError> {
-    match core.apply(event).output {
-        Output::Refused(r) => Err(r.into()),
-        output => Ok(output),
+/// The scheduler and the files it asked for: `written` counts pages and states.
+struct Alone {
+    core: SchedulerCore,
+    written: [u64; 2],
+}
+
+impl Alone {
+    /// One input, and each file it asks for confirmed as written.
+    fn apply(&mut self, event: InputEvent) -> Result<Output, OmError> {
+        let applied = self.core.apply(event);
+        for action in applied.io {
+            let (kind, event) = match action {
+                IoAction::SpillPage { hash, .. } => (0, InputEvent::PageSpilled { hash }),
+                IoAction::SpillSnapshot { hash, .. } => (1, InputEvent::Spilled { hash }),
+                _ => continue,
+            };
+            self.written[kind] += 1;
+            self.apply(event)?;
+        }
+        match applied.output {
+            Output::Refused(r) => Err(r.into()),
+            output => Ok(output),
+        }
     }
 }
 
-fn run(arm: &Arm, groups: &[&[&Session]]) -> Result<SchedStats, OmError> {
+fn run(
+    arm: &Arm,
+    disk: Option<Disk>,
+    groups: &[&[&Session]],
+) -> Result<(SchedStats, [u64; 2]), OmError> {
     let cfg = SchedulerConfig {
         prompt_end_states: false,
         page_tokens: PAGE,
@@ -66,16 +97,27 @@ fn run(arm: &Arm, groups: &[&[&Session]]) -> Result<SchedStats, OmError> {
         prefix_cache: true,
         max_waiting: 1024,
         persist: false,
-        spill_snapshots: false,
+        spill_snapshots: disk.is_some(),
         prefix_index: PrefixIndex::Dag,
         checkpoint_stride: Some(arm.stride),
     };
     let refs = |n: u32| (0..n).map(|index| (index, 1));
     let pages = refs(arm.pages).map(|(index, generation)| PageRef { index, generation });
     let snaps = refs(arm.snapshots).map(|(index, generation)| SnapRef { index, generation });
-    let (mut core, _) =
+    let (core, _) =
         SchedulerCore::open(cfg, pages.collect(), snaps.collect(), Box::new(FcfsLazyLru))
             .map_err(|r: Refusal| OmError::from(r))?;
+    let mut alone = Alone {
+        core,
+        written: [0; 2],
+    };
+    if let Some(d) = disk {
+        alone.apply(InputEvent::DiskBudget {
+            bytes: d.budget,
+            page_bytes: d.page,
+            snapshot_bytes: d.state,
+        })?;
+    }
     let mut id = 0u64;
     let rounds = groups.iter().flat_map(|g| {
         let n = g.iter().map(|s| s.requests.len()).max().unwrap_or(0);
@@ -95,10 +137,10 @@ fn run(arm: &Arm, groups: &[&[&Session]]) -> Result<SchedStats, OmError> {
                 lane: Lane::interactive(),
             };
             let spans = r.spans.clone();
-            apply(&mut core, InputEvent::SubmitTyped { request, spans })?;
+            alone.apply(InputEvent::SubmitTyped { request, spans })?;
         }
         loop {
-            match apply(&mut core, InputEvent::RequestStep)? {
+            match alone.apply(InputEvent::RequestStep)? {
                 Output::Plan { plan, .. } => {
                     let answers: Vec<(u64, i32, Vec<u32>)> = plan
                         .seqs()
@@ -109,14 +151,14 @@ fn run(arm: &Arm, groups: &[&[&Session]]) -> Result<SchedStats, OmError> {
                         })
                         .collect();
                     let result = StepResult::from_answers(plan.plan_id(), &answers);
-                    apply(&mut core, InputEvent::StepResult(result))?;
+                    alone.apply(InputEvent::StepResult(result))?;
                 }
-                _ if core.is_idle() => break,
+                _ if alone.core.is_idle() => break,
                 _ => return Err(OmError::Refused("om-reuse mem4-sched: stalled".into())),
             }
         }
     }
-    Ok(core.stats())
+    Ok((alone.core.stats(), alone.written))
 }
 
 /// What `budget` bytes hold with a state every `each` pages: one slot for
@@ -135,8 +177,8 @@ fn arm(budget: u64, each: u64) -> Arm {
 fn same_bytes(budget: u64, least: u64, prompt: usize, groups: &[&[&Session]]) {
     for each in STRIDES.into_iter().filter(|s| *s >= least) {
         let arm = arm(budget, each);
-        match run(&arm, groups) {
-            Ok(s) => println!(
+        match run(&arm, None, groups) {
+            Ok((s, _)) => println!(
                 "  {budget} bytes, a state every {each} pages: pages {} slots {}: resumed {} preempted {}",
                 arm.pages,
                 arm.snapshots,
@@ -147,6 +189,49 @@ fn same_bytes(budget: u64, least: u64, prompt: usize, groups: &[&[&Session]]) {
             Err(e) => println!("  {budget} bytes, a state every {each} pages: does not serve it: {e}"),
         }
     }
+}
+
+/// Packet MEM-3, prediction N5: the same pools with a folder of restore points
+/// that holds a part of what is written with room for all, its files raw or
+/// coded. A coded size is a number here: no byte is coded.
+fn on_disk(budget: u64, each: u64, prompt: usize, groups: &[&[&Session]]) -> Result<(), OmError> {
+    let arm = arm(budget, each);
+    let raw = Disk {
+        budget: u64::MAX / 4,
+        page: PAGE_BYTES,
+        state: STATE_BYTES,
+    };
+    let (s, [pages, states]) = run(&arm, Some(raw), groups)?;
+    let all = pages * PAGE_BYTES + states * STATE_BYTES;
+    println!(
+        "  a state every {each} pages, room for all: {pages} pages and {states} states written, {all} bytes: resumed {}",
+        resumed(prompt, &s)
+    );
+    for part in [5, 10, 20] {
+        for (name, page, state) in [
+            ("raw", PAGE_BYTES, STATE_BYTES),
+            ("pages coded", PAGE_BYTES * 1000 / 1395, STATE_BYTES),
+            (
+                "both coded",
+                PAGE_BYTES * 1000 / 1395,
+                STATE_BYTES * 100 / 113,
+            ),
+        ] {
+            let budget = all / part;
+            let disk = Disk {
+                budget,
+                page,
+                state,
+            };
+            let (s, _) = run(&arm, Some(disk), groups)?;
+            println!(
+                "    1/{part} of it, {name}: resumed {} preempted {}",
+                resumed(prompt, &s),
+                s.preemptions
+            );
+        }
+    }
+    Ok(())
 }
 
 pub fn cmd(args: &[String]) -> Result<(), OmError> {
@@ -185,7 +270,11 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
             split.name(),
             of.len()
         );
-        same_bytes(budget, least, prompt, &groups);
+        if args.iter().any(|a| a == "--disk") {
+            on_disk(budget, least, prompt, &groups)?;
+        } else {
+            same_bytes(budget, least, prompt, &groups);
+        }
     }
     Ok(())
 }
@@ -241,7 +330,7 @@ mod tests {
             snapshots: 12,
             pages: 20,
         };
-        let stats = run(&a, &[&[&s]]).unwrap();
+        let (stats, _) = run(&a, None, &[&[&s]]).unwrap();
         assert_eq!(resumed(260, &stats), 128);
         let twice = SchedStats {
             prefill_tokens: 300,
@@ -259,6 +348,6 @@ mod tests {
             snapshots: 12,
             pages: 2,
         };
-        assert!(run(&a, &[&[&s]]).is_err());
+        assert!(run(&a, None, &[&[&s]]).is_err());
     }
 }
