@@ -411,6 +411,32 @@ fn a_script_sees_its_own_copy_only() {
     assert_eq!(b.tree(), before);
 }
 
+/// A read sees the outputs of earlier steps, and nothing of another
+/// solution: the solutions of a look run side by side, so what one sees of
+/// another's files would depend on when it looked.
+#[test]
+fn a_read_sees_nothing_of_another_solution() {
+    let mut b = Bench::new("work-read-own");
+    let (passed, report) = b.call(plan(
+        "parallel",
+        &[],
+        vec![
+            vec![read("echo mine > $TMPDIR/mark; sleep 3; echo done")],
+            vec![read(
+                "for i in $(seq 25); do test -e $OUT/plan/1/solution-0/tmp/mark && break; sleep 0.1; done
+                 cat $OUT/plan/1/solution-0/tmp/mark && exit 3
+                 ls $OUT/plan/1 && exit 5
+                 echo hidden",
+            )],
+        ],
+    ));
+    assert!(passed, "{report}");
+    assert!(
+        report.contains("== solutions[1].steps[0] read: passed ==\n"),
+        "{report}"
+    );
+}
+
 /// W4: one plan run both ways keeps the same solution, leaves the same tree
 /// and gives the same report, but for the solutions that did not start.
 #[test]

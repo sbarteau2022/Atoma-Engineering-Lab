@@ -23,7 +23,7 @@
 //! used again together, up to the first that does not pass, or none is.
 //!
 //! The copies of a call are under `OUT/plan/N/`, are granted to no other
-//! step's jail and are removed when they are no longer needed. The draft of
+//! step's jail (a read sees only the files directly in each `OUT/plan/N/`) and are removed when they are no longer needed. The draft of
 //! the run's kit is copied with the workspace. The paths of `--shell-write`
 //! are not: every solution writes the same ones.
 //!
@@ -753,7 +753,8 @@ impl Call<'_> {
                 tree: Tree::default(),
             });
         }
-        let mut read = vec![self.work.clone(), self.on.out.join("plan")];
+        let mut read = vec![self.work.clone()];
+        read.extend(outputs(&self.on.out.join("plan"))?);
         read.extend(self.on.write.iter().cloned());
         if self.on.kit {
             read.push(self.on.out.join("kit-draft"));
@@ -1261,6 +1262,36 @@ fn word(end: End) -> &'static str {
         End::Cut => "wrote too much",
         End::TimedOut => "ran out of time",
     }
+}
+
+/// The files a read may see under `OUT/plan`: those directly in a call's
+/// folder (its plan, report, events and step outputs), and no folder in it,
+/// where the solutions' copies and temporary files are.
+fn outputs(plans: &Path) -> Result<Vec<PathBuf>, Fault> {
+    let list = |dir: &Path| {
+        fs::read_dir(dir)
+            .and_then(|it| {
+                it.map(|e| e.map(|e| e.path()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .map_err(|e| Fault::Io(format!("cannot list {}: {e}", dir.display())))
+    };
+    let kind = |p: &Path| {
+        fs::symlink_metadata(p)
+            .map(|m| m.file_type())
+            .map_err(|e| Fault::Io(format!("cannot read {}: {e}", p.display())))
+    };
+    let mut out = Vec::new();
+    for call in list(plans)? {
+        if kind(&call)?.is_dir() {
+            for file in list(&call)? {
+                if kind(&file)?.is_file() {
+                    out.push(file);
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Removes a copy. One that cannot be removed only takes room, so the call
