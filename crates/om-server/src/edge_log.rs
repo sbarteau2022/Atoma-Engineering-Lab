@@ -565,8 +565,7 @@ pub fn served_by(
                 at,
             ));
         }
-        let policy = log.policy.as_ref().map(|(_, policy)| policy);
-        let of = policy.filter(|p| p.edge() == RouteClass::EDGE);
+        let of = Some(&log.policy.1).filter(|p| p.edge() == RouteClass::EDGE);
         if of.and_then(|p| p.class(d.route)) != Some(RouteClass::Generate.word()) {
             return Err(refuse(
                 "the decision a served request names is for no route that generates",

@@ -14,7 +14,7 @@
 //! # The wire
 //!
 //! ```text
-//! HTTP request -> (transducer, text routes) -> EngineHandle::try_submit
+//! HTTP request -> (transducer, text routes) -> EngineHandle::try_submit_body
 //!   -> bounded seam channel -> bridge task -> om_drive::ServiceHandle::submit
 //!   -> om_drive::TokenStream -> follower task -> Event::Token ... Done | failure
 //!   -> HTTP response (collected ids, or a server-sent-event stream)
@@ -1072,7 +1072,7 @@ mod tests {
         // Another account's directory: as root one is made; an ordinary
         // user has the root directory's parent of everything, `/`, which
         // holds something and is refused for that first, so there the
-        // owner's rule is shown by om-jail's own tests.
+        // owner's rule is shown by om-private's own tests.
         if om_private::user() == Some(0) {
             let theirs = base.join("theirs");
             std::fs::create_dir(&theirs).unwrap();

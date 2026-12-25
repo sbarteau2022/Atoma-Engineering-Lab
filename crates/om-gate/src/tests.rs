@@ -3,7 +3,7 @@
 //! Provenance: written in this repository (2026-12-23, packet SEC-1; version 2
 //! and the roles 2026-12-25, packet GATE).
 
-use crate::decision::{presented, DecisionBody, DECISION_VERSION, MAX_DECISION_BYTES};
+use crate::decision::{presented, DecisionBody, MAX_DECISION_BYTES};
 use crate::testing::{bearer, one, people, Class, Said, OWNER, TOKEN, VIEWER};
 use crate::wire::sha256;
 use crate::*;
@@ -57,7 +57,7 @@ fn every_decision() -> Vec<DecisionBody> {
 }
 
 fn decode(bytes: &[u8]) -> Result<DecisionBody, OmError> {
-    DecisionBody::decode_at(bytes, 0, DECISION_VERSION, 4)
+    DecisionBody::decode_at(bytes, 0, 4)
 }
 
 fn read_policy(bytes: &[u8]) -> Result<Policy, OmError> {
@@ -129,7 +129,8 @@ fn auth_decoders_name_the_byte_they_refuse() {
     let d = |i, v| decode(&at(&decision, i, v));
     says(p(3, b'x'), "not a policy (offset=0)");
     for version in [0, 1, 3] {
-        says(p(14, version), "unknown policy version (offset=14)");
+        let words = format!("unknown policy version {version}, this build reads 2 (offset=14)");
+        says(p(14, version), &words);
     }
     says(p(16, 0), "no name for the edge (offset=16)");
     says(p(17, b'-'), "no name for the edge (offset=16)");
@@ -141,7 +142,8 @@ fn auth_decoders_name_the_byte_they_refuse() {
     says(p(66, b' '), "no name for a principal (offset=65)");
     says(d(0, b'x'), "not a decision (offset=0)");
     for version in [0, 1, 3] {
-        says(d(16, version), "unknown decision version (offset=16)");
+        let words = format!("unknown decision version {version}, this build reads 2 (offset=16)");
+        says(d(16, version), &words);
     }
     for tag in [0, 5, 255] {
         says(d(90, tag), "unknown route (offset=90)");
@@ -161,17 +163,11 @@ fn auth_decoders_name_the_byte_they_refuse() {
     admitted[92..94].copy_from_slice(&[1, 3]);
     says(decode(&admitted), "unknown principal (offset=93)");
     says(d(92, 1), "the input ends inside a field");
-    // Version 1 had no roles, so none could be refused.
-    let mut old = at(&decision, 16, 1);
-    old[93] = DenyCause::RoleMayNot as u8;
-    says(DecisionBody::decode_at(&old, 0, 1, 4), "unknown cause");
-    old[93] = DenyCause::WrongCredential as u8;
-    assert!(DecisionBody::decode_at(&old, 0, 1, 4).is_ok());
     // An edge of three classes has no fourth.
     let fourth = every_decision().pop().unwrap().encode();
     assert!(decode(&fourth).is_ok());
     says(
-        DecisionBody::decode_at(&fourth, 0, DECISION_VERSION, 3),
+        DecisionBody::decode_at(&fourth, 0, 3),
         "unknown route (offset=90)",
     );
 }

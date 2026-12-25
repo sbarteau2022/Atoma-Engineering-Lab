@@ -1174,19 +1174,19 @@ fn far_more_live_requests_than_blocking_threads_each_get_the_oracle_and_one_end(
         let mut live = Vec::with_capacity(LIVE);
         for i in 0..LIVE {
             let (p, max_new, _) = &shapes[i % SHAPES as usize];
-            let (_, rx) = engine
-                .try_submit(
-                    om_server::GenerateRequest {
-                        prompt_tokens: p.clone(),
-                        max_new_tokens: *max_new,
-                        stop_tokens: Vec::new(),
-                        spans: None,
-                        lane: om_ir::lane::Lane::interactive(),
-                        forced: None,
-                    },
-                    1,
-                )
-                .expect("the edge queue holds every submission");
+            let (_, rx) = submit(
+                &engine,
+                om_server::GenerateRequest {
+                    prompt_tokens: p.clone(),
+                    max_new_tokens: *max_new,
+                    stop_tokens: Vec::new(),
+                    spans: None,
+                    lane: om_ir::lane::Lane::interactive(),
+                    forced: None,
+                },
+                1,
+            )
+            .expect("the edge queue holds every submission");
             live.push(rx);
         }
         // Every request delivers its first token while no client has read
@@ -1302,19 +1302,19 @@ fn pump_live_load_measure() {
         let mut jobs = Vec::with_capacity(live);
         for i in 0..live {
             let (p, max_new, want) = shapes[i % shapes.len()].clone();
-            let (_, mut rx) = engine
-                .try_submit(
-                    om_server::GenerateRequest {
-                        prompt_tokens: p,
-                        max_new_tokens: max_new,
-                        stop_tokens: Vec::new(),
-                        spans: None,
-                        lane: om_ir::lane::Lane::interactive(),
-                        forced: None,
-                    },
-                    256,
-                )
-                .expect("the edge queue holds every submission");
+            let (_, mut rx) = submit(
+                &engine,
+                om_server::GenerateRequest {
+                    prompt_tokens: p,
+                    max_new_tokens: max_new,
+                    stop_tokens: Vec::new(),
+                    spans: None,
+                    lane: om_ir::lane::Lane::interactive(),
+                    forced: None,
+                },
+                256,
+            )
+            .expect("the edge queue holds every submission");
             jobs.push(tokio::spawn(async move {
                 let mut got = Vec::new();
                 loop {

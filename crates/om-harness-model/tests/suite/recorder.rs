@@ -433,35 +433,28 @@ fn shell_seconds_sets_the_shell_tools_wall_and_refuses_values_outside_its_range(
 }
 
 /// A check that fails and is piped into `tail`: the model is told its status
-/// (the second request holds it), the plan declares a shell enrolment reads
-/// as one that reports pipes, and `--pre-pipefail-shell` gives the shell of
-/// before, which says 0.
+/// (the second request holds it), and the plan declares a shell enrolment
+/// reads as one that reports pipes.
 #[test]
 fn a_failed_check_behind_a_pipe_is_shown_as_failed() {
-    for (flags, shown, pipefail) in [
-        (&[][..], "exit_code=101\\nno", true),
-        (&["--pre-pipefail-shell"][..], "exit_code=0\\nno", false),
-    ] {
-        let peer = Peer::start(&[
-            "call\tc1\tshell\t{\"script\":\"(echo no; exit 101) | tail -1\"}",
-            "finish-call",
-        ]);
-        let dir = TempDir::new("recorder-pipe");
-        let out = dir.path().join("run");
-        let mut args = vec!["--context-window", "8192", "--token-ceiling", "100000"];
-        args.extend_from_slice(flags);
-        let result = record(&peer, &out, &task_file(&dir), &args);
-        assert!(
-            result.status.success(),
-            "stderr={}",
-            String::from_utf8_lossy(&result.stderr)
-        );
-        let asked = String::from_utf8(peer.request_body(2)).unwrap();
-        assert!(asked.contains(shown), "{flags:?}: {asked}");
-        let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-        let ToolTarget::Process(tool) = &plan.tool(b"shell").unwrap().1.target else {
-            panic!("the shell is not a process tool");
-        };
-        assert_eq!(om_harness_model::shell::has_pipefail(tool), pipefail);
-    }
+    let peer = Peer::start(&[
+        "call\tc1\tshell\t{\"script\":\"(echo no; exit 101) | tail -1\"}",
+        "finish-call",
+    ]);
+    let dir = TempDir::new("recorder-pipe");
+    let out = dir.path().join("run");
+    let args = ["--context-window", "8192", "--token-ceiling", "100000"];
+    let result = record(&peer, &out, &task_file(&dir), &args);
+    assert!(
+        result.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let asked = String::from_utf8(peer.request_body(2)).unwrap();
+    assert!(asked.contains("exit_code=101\\nno"), "{asked}");
+    let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
+    let ToolTarget::Process(tool) = &plan.tool(b"shell").unwrap().1.target else {
+        panic!("the shell is not a process tool");
+    };
+    assert!(om_harness_model::shell::has_pipefail(tool));
 }

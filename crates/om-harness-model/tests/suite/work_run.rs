@@ -8,8 +8,10 @@ use super::common::*;
 use om_harness::ir::harness::ToolId;
 use om_harness::ir::harness_loop::{ArgValue, CallArgs};
 use om_harness::ir::work_plan::{self, WorkForm, WorkPlan, TYPES};
+use om_harness::jail::Network;
 use om_harness::{CallLimits, ToolTransport, TransportReply};
 use om_harness_model::call_command::typecheck;
+use om_harness_model::shell::JailChoice;
 use om_harness_model::task_set::tree_digest;
 use om_harness_model::wire::parse_arguments_typed;
 use om_harness_model::work_core::{check_lists, last_checks, End, Fate, StepId, WorkCore};
@@ -24,6 +26,14 @@ pub struct Bench {
     pub shared: PathBuf,
     runner: WorkRunner,
     calls: usize,
+}
+
+/// The run's jail with that network and no GPU.
+fn jail_with(network: Network) -> JailChoice {
+    JailChoice {
+        network,
+        gpu: false,
+    }
 }
 
 pub fn work_tool() -> ToolId {
@@ -41,7 +51,7 @@ fn config(out: &PathBuf, shared: &PathBuf) -> WorkConfig {
         out: out.clone(),
         read: Vec::new(),
         write: vec![shared.clone()],
-        jail: om_harness_model::shell::JailChoice::Internet,
+        jail: jail_with(Network::Internet),
         kit: false,
         recall: true,
         tools: vec![(work_tool(), None)],
@@ -909,44 +919,46 @@ fn the_identity_is_what_the_scripts_run_under() {
 }
 
 /// HARDEN-1 finding H-7: the jail is part of the identity, by what it
-/// closes. Under the first jail the runner has the identity it had before
-/// 2026-12-24, made here again by hand from the fields of then.
+/// closes: the identity is made here again by hand from the runner's fields.
 #[test]
-fn the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before() {
-    use om_harness_model::shell::JailChoice;
+fn the_identity_names_the_jail_by_what_it_closes() {
     use om_harness_model::work_run::{MAX_OUTPUT, RUNNER_SCHEME};
-    let under = |name: &str, jail: JailChoice| {
-        Bench::with(name, |c| {
+    let mut seen = Vec::new();
+    for (name, network) in [
+        ("work-jail-closed", Network::Closed),
+        ("work-jail-open", Network::Internet),
+    ] {
+        let identity = Bench::with(name, |c| {
             c.env.truncate(1);
             c.write.clear();
-            c.jail = jail;
+            c.jail = jail_with(network);
         })
         .runner
-        .identity()
-    };
-    let closed = under("work-jail-closed", JailChoice::Offline);
-    let open = under("work-jail-open", JailChoice::Internet);
-    let first = under("work-jail-first", JailChoice::First);
-    assert!(closed != open && open != first && closed != first);
+        .identity();
 
-    let mut h = RUNNER_SCHEME.as_bytes().to_vec();
-    h.push(0);
-    let mut put = |b: &[u8]| {
-        h.extend_from_slice(&(b.len() as u32).to_le_bytes());
-        h.extend_from_slice(b);
-    };
-    put(b"exec 2>&1\ncd -- \"$WORK\" || exit 126\n");
-    put(b"PATH");
-    put(b"/usr/bin:/bin");
-    put(b"no kit");
-    put(b"recall");
-    let handled = om_harness::Jail::new(vec![], vec![]).unwrap().handled();
-    for n in [handled, MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
-        put(&n.to_le_bytes());
+        let mut h = RUNNER_SCHEME.as_bytes().to_vec();
+        h.push(0);
+        let mut put = |b: &[u8]| {
+            h.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            h.extend_from_slice(b);
+        };
+        put(b"exec 2>&1\ncd -- \"$WORK\" || exit 126\n");
+        put(b"PATH");
+        put(b"/usr/bin:/bin");
+        put(b"no kit");
+        put(b"recall");
+        let jail = om_harness::Jail::new(vec![], vec![], network).unwrap();
+        for n in [jail.handled(), MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
+            put(&n.to_le_bytes());
+        }
+        put(&work_tool().name.0);
+        put(&work_tool().schema.0);
+        put(b"jail closes");
+        jail.closes().iter().for_each(|name| put(name.as_bytes()));
+        assert_eq!(identity, sha(&h), "{name}");
+        seen.push(identity);
     }
-    put(&work_tool().name.0);
-    put(&work_tool().schema.0);
-    assert_eq!(first, sha(&h));
+    assert_ne!(seen[0], seen[1]);
 }
 
 /// HARDEN-1 finding H-7: a step's command has no network under
@@ -954,7 +966,6 @@ fn the_identity_names_the_jail_and_the_first_jail_s_is_the_one_of_before() {
 /// which reaches the listener.
 #[test]
 fn a_step_of_an_offline_run_has_no_network() {
-    use om_harness_model::shell::JailChoice;
     use std::io::Read as _;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -968,13 +979,13 @@ fn a_step_of_an_offline_run_has_no_network() {
         )
     };
 
-    let mut closed = Bench::with("work-net-closed", |c| c.jail = JailChoice::Offline);
+    let mut closed = Bench::with("work-net-closed", |c| c.jail = jail_with(Network::Closed));
     let (passed, report) = closed.call(step());
     assert!(!passed && !report.contains("sent"), "{report}");
     assert!(report.contains("Permission denied"), "{report}");
     assert!(listener.accept().is_err(), "a closed step connected");
 
-    let mut open = Bench::with("work-net-open", |c| c.jail = JailChoice::Internet);
+    let mut open = Bench::with("work-net-open", |c| c.jail = jail_with(Network::Internet));
     let (passed, report) = open.call(step());
     assert!(passed && report.contains("sent"), "{report}");
     let (mut stream, _) = listener.accept().expect("the open step did not connect");

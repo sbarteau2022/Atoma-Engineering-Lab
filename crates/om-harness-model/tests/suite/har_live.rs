@@ -49,9 +49,8 @@ fn requiring_peer() -> Peer {
 /// F-L1 through the command. The endpoint returns reasoning with its first
 /// reply and requires it on every later request. By default `om-loop` sends
 /// it back verbatim on that message, on that message only, and the run
-/// finishes; every request is one our own chat edge reads. With
-/// `--pre-live-plan` the second request has no such member and the endpoint
-/// refuses it, which is what a live run found.
+/// finishes; every request is one our own chat edge reads. (A live run found
+/// that an endpoint refuses the request without it.)
 #[test]
 fn f_l1_reasoning_is_sent_back_to_an_endpoint_that_requires_it() {
     let dir = TempDir::new("har-live-reasoning");
@@ -80,48 +79,25 @@ fn f_l1_reasoning_is_sent_back_to_an_endpoint_that_requires_it() {
     assert_eq!(messages(&bodies[1])[..], m[..messages(&bodies[1]).len()]);
     let (plan, _) = read_run(&out);
     assert_eq!(&plan.encode()[12..14], &[20, 0]);
-
-    let peer = requiring_peer();
-    let old = dir.path().join("pre-live");
-    let result = om_loop(&peer, &old, &task, &["--pre-live-plan"]);
-    let text = std::fs::read_to_string(old.join("run.txt")).unwrap_or_else(|e| {
-        panic!(
-            "no run.txt: {e}: {}",
-            String::from_utf8_lossy(&result.stderr)
-        )
-    });
-    assert!(text.contains("outcome: ModelFailed(BadRequest)"), "{text}");
-    assert_eq!(count(&peer.request_body(2), b"reasoning_content"), 0);
-    let (plan, _) = read_run(&old);
-    assert_eq!(&plan.encode()[12..14], &[9, 0]);
 }
 
-/// A `reasoning_content` that is not a string is a malformed reply to the
-/// plan that keeps reasoning, and nothing at all to the plan of before,
-/// which reads the reply as it always did.
+/// A `reasoning_content` that is not a string is a malformed reply.
 #[test]
-fn f_l1_reasoning_of_another_kind_is_malformed_only_where_it_is_read() {
+fn f_l1_reasoning_of_another_kind_is_malformed() {
     let dir = TempDir::new("har-live-kind");
     let task = task(&dir);
-    for (name, flags, outcome) in [
-        ("live", &[][..], "outcome: ModelFailed(Malformed)"),
-        ("pre", &["--pre-live-plan"][..], "outcome: Finished"),
-        ("legacy", &["--legacy-history"][..], "outcome: Finished"),
-    ] {
-        let peer = Peer::start(&["reasoning-not-text"]);
-        let out = dir.path().join(name);
-        om_loop(&peer, &out, &task, flags);
-        let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
-        assert!(text.contains(outcome), "{name}: {text}");
-        assert!(text.contains("replay: the same chain"), "{name}: {text}");
-    }
+    let peer = Peer::start(&["reasoning-not-text"]);
+    let out = dir.path().join("run");
+    om_loop(&peer, &out, &task, &[]);
+    let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
+    assert!(text.contains("outcome: ModelFailed(Malformed)"), "{text}");
+    assert!(text.contains("replay: the same chain"), "{text}");
 }
 
-/// The plan `--pre-live-plan` builds is the default plan without the live
-/// policy, and the flags that cannot mean anything together are refused
-/// before anything is written.
+/// `run.txt` states the wall and the summary's limits, and a grace out of
+/// its range is refused before anything is written.
 #[test]
-fn the_pre_live_plan_is_the_default_plan_without_the_live_policy() {
+fn the_record_states_the_wall_and_the_summary_s_limits() {
     let dir = TempDir::new("har-live-plan");
     let task = task(&dir);
     let run = |name: &str, flags: &[&str]| {
@@ -134,7 +110,6 @@ fn the_pre_live_plan_is_the_default_plan_without_the_live_policy() {
         )
     };
     let (live, live_text) = run("live", &[]);
-    let (pre, pre_text) = run("pre", &["--pre-live-plan"]);
     let (graced, graced_text) = run(
         "graced",
         &[
@@ -147,15 +122,10 @@ fn the_pre_live_plan_is_the_default_plan_without_the_live_policy() {
         ],
     );
     assert_eq!(&live.encode()[12..14], &[20, 0]);
-    assert_eq!(&pre.encode()[12..14], &[9, 0]);
     assert_eq!(
         live.parts().policy.live.unwrap().summary_grace_millis,
         30_000
     );
-    let mut parts = live.parts().clone();
-    parts.policy.live = None;
-    parts.policy.typed_calls = false;
-    assert_eq!(LoopPlan::new(parts).unwrap().encode(), pre.encode());
     assert_eq!(
         graced.parts().policy.live.unwrap().summary_grace_millis,
         7_000
@@ -176,18 +146,8 @@ fn the_pre_live_plan_is_the_default_plan_without_the_live_policy() {
         live_text.contains("summary_grace_millis: 30000\n"),
         "{live_text}"
     );
-    assert!(!pre_text.contains("summary_grace_millis"), "{pre_text}");
-    assert!(!pre_text.contains("longest_run_millis"), "{pre_text}");
 
     for (n, (flags, words)) in [
-        (
-            &["--pre-live-plan", "--summary-grace-seconds", "5"][..],
-            "--summary-grace-seconds and --pre-live-plan",
-        ),
-        (
-            &["--legacy-history", "--summary-grace-seconds", "5"][..],
-            "--summary-grace-seconds and --legacy-history",
-        ),
         (
             &["--summary-grace-seconds", "0"][..],
             "--summary-grace-seconds is outside 1 to 86400 (given 0)",

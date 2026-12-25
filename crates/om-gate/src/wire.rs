@@ -85,14 +85,16 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// The version, which must be one of `known`.
-    pub(crate) fn version(&mut self, known: &[u16], what: &str) -> Result<u16, OmError> {
+    /// The version, which must be `known`. The refusal says both: a file of an
+    /// earlier version is read by the build that wrote it.
+    pub(crate) fn version(&mut self, known: u16, what: &str) -> Result<(), OmError> {
         let at = self.at;
         let found = self.u16()?;
-        if !known.contains(&found) {
-            return Err(self.bad(&format!("unknown {what} version"), at));
+        if found != known {
+            let words = format!("unknown {what} version {found}, this build reads {known}");
+            return Err(self.bad(&words, at));
         }
-        Ok(found)
+        Ok(())
     }
 
     pub(crate) fn done(&self) -> bool {
