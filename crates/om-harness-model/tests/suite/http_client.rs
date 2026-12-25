@@ -603,3 +603,25 @@ fn the_port_reads_the_request_id_of_each_answer_and_forgets_it_at_the_next_call(
     );
     assert_eq!(port.take_exchanges().len(), 5);
 }
+
+#[test]
+fn a_reply_names_its_record_and_ticket_only_when_both_are_well_formed() {
+    use om_harness_model::port::served_at_of;
+    let record = "0a".repeat(32);
+    let (at, ticket) = served_at_of(Some(&record), Some(" 7 ")).unwrap();
+    assert_eq!((at.0, ticket), ([10; 32], 7));
+    let signed = format!("+a{}", &record[2..]);
+    let zero = "0".repeat(64);
+    for bad in [
+        record.to_ascii_uppercase().as_str(),
+        &record[1..],
+        &signed,
+        &zero,
+        "",
+    ] {
+        assert_eq!(served_at_of(Some(bad), Some("7")), None, "{bad}");
+    }
+    assert_eq!(served_at_of(Some(&record), Some("7x")), None);
+    assert_eq!(served_at_of(Some(&record), None), None);
+    assert_eq!(served_at_of(None, Some("7")), None);
+}

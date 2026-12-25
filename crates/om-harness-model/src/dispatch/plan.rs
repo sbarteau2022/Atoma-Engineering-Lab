@@ -488,7 +488,7 @@ mod tests {
                 &["--workspace-exclude", "a\nparallel 9"],
                 "is one line",
             ),
-            ("value", &["--parallel"], "needs a value"),
+            ("bare", &["--parallel"], "needs a value"),
         ] {
             let said = made(
                 tag,

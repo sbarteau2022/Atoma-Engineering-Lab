@@ -48,6 +48,7 @@ mod tests {
         // The foreign call itself runs on every Unix: F_GETFD (1) on an open
         // descriptor succeeds.
         super::fcntl_int(&f, 1, 0).unwrap();
+        assert!(super::fcntl_int(&f, -1, 0).is_err(), "no such command");
         drop(f);
         let _ = std::fs::remove_file(&p);
     }
