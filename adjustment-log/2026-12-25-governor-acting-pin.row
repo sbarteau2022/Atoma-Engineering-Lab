@@ -1,0 +1,1 @@
+| 2026-12-25 | Packet GOV-ACT (§8.4.57): `governor_acting.sh` gives `om-loop past-runs` no checks for a session that did not call finish, so `evidence/harness/governor-acting` comes out byte for byte again. | Past-runs version 3 accepts such sessions at their checks' word, and the script then took 94 runs of corpus c3 where the record has 69. Found by the crate-refactor thread. |
