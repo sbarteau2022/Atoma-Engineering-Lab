@@ -602,7 +602,8 @@ pub enum Judged {
     /// ended it before an accepted finish.
     Failed,
     /// Nobody said: no verifier and no record, a chain cut short, a run its
-    /// caller cancelled or whose model could not be reached.
+    /// caller cancelled or whose model could not be reached, a session that
+    /// answered its last user turn and started no call with an effect.
     Unjudged,
 }
 
@@ -628,7 +629,14 @@ pub fn judged(
             None => Judged::Unjudged,
             Some(record) => {
                 accepted_checks(record.map_err(|e| format!("the acceptance record: {e}"))?)?;
-                Judged::Accepted
+                // Checks that pass on the tree as it was say nothing of a
+                // session that never started a call with an effect.
+                let mut entries = log.entries().iter();
+                if entries.any(|e| matches!(e.body().kind, EntryKind::Intent { .. })) {
+                    Judged::Accepted
+                } else {
+                    Judged::Unjudged
+                }
             }
         },
         Some(_) => Judged::Failed,

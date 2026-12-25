@@ -198,7 +198,9 @@
 //! - `--turn-start-reset-permille N` (below the trigger; needs `--turns`):
 //!   the trigger before the first request of a new user turn, where the
 //!   worker has just answered and a reset interrupts no work (plan version
-//!   25). Not beside `--governor-acts`.
+//!   25). It counts the output allowance, which alone may not reach it. When
+//!   its report does not fit, the run goes on without the reset. Not beside
+//!   `--governor-acts` or `--governed`.
 //! - `--reset-budget-permille N` (default 100, 1 ..< the trigger): the share
 //!   of the window the report may take, in tokens; the report's bytes are at
 //!   most 4 per token of it (`om_harness::ir::harness_loop::REPORT_BYTES_PER_TOKEN`).
@@ -1894,9 +1896,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 .to_string(),
         );
     }
-    if turn_start_reset.is_some() && (reset.is_none() || governor_acts.is_some()) {
+    if turn_start_reset.is_some() && (reset.is_none() || governor_acts.is_some() || governed) {
         return Err(
-            "--turn-start-reset-permille needs --reset-trigger-permille and stands without --governor-acts"
+            "--turn-start-reset-permille needs --reset-trigger-permille and stands without --governor-acts and --governed"
                 .to_string(),
         );
     }

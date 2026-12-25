@@ -45,12 +45,12 @@ def steps_of(session):
 
 
 def past_runs(path):
-    """[(trigger tokens, [(prompt, completion, again)])] of a version 2 file."""
+    """[(trigger tokens, [(prompt, completion, again)])] of a version 3 file."""
     runs = []
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
-    if lines[0] != "om-past-runs 2":
-        sys.exit("turn_start_paper: not a version 2 past-runs file")
+    if lines[0] != "om-past-runs 3":
+        sys.exit("turn_start_paper: not a version 3 past-runs file")
     for line in lines[2:]:
         if line.startswith("run "):
             runs.append((int(line.split()[4]), []))
@@ -73,9 +73,12 @@ def cost(turns, steps, trigger, where, extra):
             early = here and (used + OUTPUT) * 1000 > trigger * WINDOW
             if where == "any":
                 early = early and used >= 2 * dropped
-            if early or ((used + OUTPUT) * 1000 > PLAN * WINDOW and used >= 2 * dropped):
+            due = (used + OUTPUT) * 1000 > PLAN * WINDOW and used >= 2 * dropped
+            if early or due:
                 total += CACHED * base + 1000 * REPORT
-                cached, dropped, resets = base + REPORT, used, resets + 1
+                cached, resets = base + REPORT, resets + 1
+                # A reset only a step's start asked for leaves the bar inside a step as it was.
+                dropped = used if due or where == "any" else dropped
                 ctx = cached + min(again, ctx - base)
                 total += 0 if new_task else extra * CACHED * ctx
         held = min(cached, ctx)

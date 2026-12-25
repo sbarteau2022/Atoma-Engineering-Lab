@@ -14,9 +14,10 @@
 //! not: a worker takes more turns after its context was dropped, and the
 //! trigger that rule chose cost more than never resetting
 //! (evidence/harness/governor-live). Runs made under it still replay; no new
-//! run is governed by it. The *measured* rule (version 2) puts the paper
+//! run is governed by it. The *measured* rule (version 3) puts the paper
 //! price right by what runs that did reset early really cost
-//! ([`PastRuns::prices`]).
+//! ([`PastRuns::prices`]). A file of version 2, the measured rule while a
+//! trigger nobody ran could still be the cheapest, is refused: make it again.
 //!
 //! `--check` of a paper file says what the governor would have done over the
 //! file itself: run by run in the file's order from the fifth on
@@ -73,7 +74,7 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: om-loop past-runs --out FILE [--paper] [--cached-price-permille N] --run DIR [--accept FILE] [--run DIR ...]\n       om-loop past-runs --check FILE --window N --trigger-permille N --budget-permille N --max-output-tokens N [--file-budget-permille N] [--cached-price-permille N]";
 const PAPER: &str = "om-past-runs 1";
-const MEASURED: &str = "om-past-runs 2";
+const MEASURED: &str = "om-past-runs 3";
 
 /// The most bytes of a past-runs file that are read. The 69 runs of corpus c3
 /// take 36 KiB.
@@ -268,9 +269,9 @@ impl PastRuns {
     /// resets no more often. (A few real runs that put a cheap simulation right:
     /// prediction-powered inference as in arXiv:2510.04354; ours is the
     /// unpaired form without its interval.) A difference in favour of resetting
-    /// is not extended past the resets it was measured at. And a trigger nobody
-    /// ran ([`tried`]) is never the cheapest: its price is a guess from few runs,
-    /// so it is at least a token above the best one that was run. Refuses fewer than
+    /// is not extended past the resets it was measured at. And a trigger no
+    /// accepted run had ([`tried`]) is never the cheapest: its price is a guess
+    /// from few runs, so it is at least a token above the best one that was run. Refuses fewer than
     /// [`MIN_RUNS`] runs on either side, a side with none accepted, and lower
     /// triggers at which the paper counts no more resets than at the plan's.
     pub fn prices(&self, options: &[LoopOption], reset: ResetCost) -> Result<Vec<u64>, String> {
@@ -282,7 +283,13 @@ impl PastRuns {
         }
         let plans = options.first().ok_or("past runs: no trigger to price")?;
         let m = self.measured(plans.tokens, reset)?;
-        let ran = tried(options, m.early.iter().filter_map(|r| r.trigger));
+        let ran = tried(
+            options,
+            m.early
+                .iter()
+                .filter(|r| r.accepted)
+                .filter_map(|r| r.trigger),
+        );
         let raw: Vec<u64> = options
             .iter()
             .map(|o| {
@@ -423,7 +430,7 @@ impl PastRuns {
         let rule = match lines.next().map(|(_, l)| l) {
             Some(PAPER) => Rule::Paper,
             Some(MEASURED) => Rule::Measured,
-            _ => return Err(bad(1, "not a past-runs file of version 1 or 2")),
+            _ => return Err(bad(1, "not a past-runs file of version 1 or 3 (version 2 priced triggers nobody ran by another rule: make the file again with om-loop past-runs)")),
         };
         let price = lines
             .next()
@@ -692,7 +699,7 @@ pub fn past_run(
 }
 
 /// Which of the `options`, the plan's own first and then falling, past runs
-/// under `triggers` were run at: the plan's, and for each trigger the option
+/// accepted under `triggers` were run at: the plan's, and for each trigger the option
 /// nearest to it (the higher of two), if it is no further than half the step
 /// down to that option. The options are steps of the plan, so a trigger a
 /// person chose is seldom one of them exactly.

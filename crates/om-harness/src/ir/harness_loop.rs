@@ -1792,8 +1792,11 @@ pub struct RunPolicy {
     /// turn: the worker has just answered, so a reset there interrupts no
     /// work. Anywhere else the reset policy's own trigger holds. It does not
     /// wait for a doubled context, because a run has at most one such reset
-    /// for each user turn. Needs `lean_reset` and `turns`, is below the
-    /// reset policy's trigger, and stands without an acting governor.
+    /// for each user turn, and leaves that bar as it was. When its report does
+    /// not fit, the run goes on without the reset. Needs `lean_reset` and
+    /// `turns`, is below the reset policy's trigger and above the output
+    /// allowance's share of the window, and stands without a governor, acting
+    /// or in shadow.
     pub turn_start_reset: Option<u16>,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
@@ -4473,14 +4476,14 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
     if let Some(early) = p.policy.turn_start_reset {
         let trigger = p.policy.reset.as_ref().map_or(0, |r| r.trigger_permille);
         let fits = (1..trigger).contains(&early);
-        if !fits || !p.policy.lean_reset || p.policy.turns.is_none() || p.policy.acting.is_some() {
+        if !fits || !p.policy.lean_reset || p.policy.turns.is_none() || p.policy.governed {
             return Err(broken(
-                "a reset where a user turn starts needs a lean reset, a turn policy, a trigger below the reset policy's, and no acting governor",
+                "a reset where a user turn starts needs a lean reset, a turn policy, a trigger below the reset policy's, and no governor",
                 format!(
-                    "turn_start_permille={early}, trigger_permille={trigger}, lean_reset={}, turns={}, acting={}",
+                    "turn_start_permille={early}, trigger_permille={trigger}, lean_reset={}, turns={}, governed={}",
                     p.policy.lean_reset,
                     p.policy.turns.is_some(),
-                    p.policy.acting.is_some()
+                    p.policy.governed
                 ),
             ));
         }

@@ -11,6 +11,7 @@
 
 use super::common::*;
 use om_harness::agent::{trigger_options, LoopOption};
+use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan, LoopPoint};
 use om_harness::{sha256, LoopLog};
 use om_harness_model::past_runs::{
@@ -106,6 +107,19 @@ fn a_measured_price_holds_what_real_resets_cost() {
     // never the cheapest.
     assert_eq!(prices, [3210, 3211, 4580]);
 
+    // A run that failed there does not make it a trigger that was tried.
+    let mut lost = runs.clone();
+    let there = measured(past(1, &[]), 2500, &[turn(100, 0, 0)]);
+    let failed = there.runs[1].clone();
+    let head = Digest32([0xee; 32]);
+    let accepted = false;
+    lost.runs.push(PastRun {
+        head,
+        accepted,
+        ..failed
+    });
+    assert_eq!(lost.prices(&options, reset).unwrap()[..2], [3210, 3211]);
+
     // Failed runs' spending is in the price of the accepted ones.
     let mut half = runs.clone();
     half.runs[4].accepted = false;
@@ -159,18 +173,18 @@ fn a_measured_price_holds_what_real_resets_cost() {
     }
 }
 
-/// A file of version 2 names each run's trigger and end, and version 1 has
+/// A file of version 3 names each run's trigger and end, and version 1 has
 /// neither.
 #[test]
 fn a_measured_file_says_how_each_run_ended() {
     let mut runs = measured(past(4, &[turn(1, 2, 3)]), 700, &[turn(4, 5, 6)]);
     runs.runs[5].accepted = false;
     let text = runs.encode();
-    assert!(text.starts_with("om-past-runs 2\n"), "{text}");
+    assert!(text.starts_with("om-past-runs 3\n"), "{text}");
     assert_eq!(PastRuns::decode(&text).unwrap(), runs);
     for (from, to) in [
-        ("om-past-runs 2", "om-past-runs 1"),
-        ("om-past-runs 2", "om-past-runs 3"),
+        ("om-past-runs 3", "om-past-runs 1"),
+        ("om-past-runs 3", "om-past-runs 2"),
         (" trigger 700 failed", ""),
         ("trigger 700 failed", "trigger 700 lost"),
         ("trigger 700 failed", "trigger 0700 failed"),
@@ -272,7 +286,8 @@ fn a_past_runs_file_is_read_only_as_it_was_written() {
     let head = sha256(&[0]).to_string();
     let other = sha256(&[1]).to_string();
     for (text, words) in [
-        (good.replace("runs 1", "runs 3"), "version 1 or 2"),
+        (good.replace("runs 1", "runs 4"), "version 1 or 3"),
+        (good.replace("runs 1", "runs 2"), "make the file again"),
         (
             good.replace("permille 100", "permille 1001"),
             "cached price",
@@ -281,7 +296,7 @@ fn a_past_runs_file_is_read_only_as_it_was_written() {
         (good.replacen("1 2 3", "1 2", 1), "three counts"),
         (good.replacen("1 2 3", "1 2 03", 1), "canonical"),
         (good.trim_end().to_string(), "canonical"),
-        (good.replace("runs 1", "runs 2"), "the file's version"),
+        (good.replace("runs 1", "runs 3"), "the file's version"),
         (good.replacen(" 1\n1 2 3", " 2\n1 2 3", 1), "three counts"),
     ] {
         let e = PastRuns::decode(&text).unwrap_err();
@@ -365,13 +380,15 @@ fn a_session_without_a_finish_is_judged_by_its_record() {
         "--turn-start-reset-permille",
         "400",
     ];
-    let go = |name: &str, flags: &[&str]| {
-        let peer = Peer::start(&["text\tone", "text\ttwo"]);
+    let echo = "call\tc1\tshell\t{\"script\": \"echo one\"}";
+    let go = |name: &str, script: &[&str], flags: &[&str]| {
+        let peer = Peer::start(script);
         let out = dir.path().join(name);
         ok(&om_loop_unlimited(&peer, &out, &task, flags));
         out
     };
-    let plain = go("plain", &flags[..5]);
+    let work = [echo, "text\tone", "text\ttwo"];
+    let plain = go("plain", &work, &flags[..5]);
     let read = |out: &Path, record| past_run(out, record, Rule::Measured);
     let passed: Option<&[u8]> = Some(b"PASS cargo test\n");
     assert!(read(&plain, passed).unwrap().unwrap().accepted);
@@ -380,7 +397,11 @@ fn a_session_without_a_finish_is_judged_by_its_record() {
     assert_eq!(read(&plain, None).unwrap(), None);
     assert!(read(&plain, Some(b"nothing\n")).is_err());
 
-    let early = go("early", &flags);
+    // Two answers and no work: the checks passed on the tree as it was.
+    let idle = go("idle", &work[1..], &flags[..5]);
+    assert_eq!(read(&idle, passed).unwrap(), None);
+
+    let early = go("early", &work, &flags);
     assert_eq!(read_run(&early).0.encode()[12], 25);
     let e = read(&early, passed).unwrap_err();
     assert!(e.contains("no place for"), "{e}");
@@ -766,6 +787,16 @@ fn the_governor_does_not_act_without_history_or_a_trigger() {
                 "400",
             ][..],
             "where a user turn starts",
+        ),
+        (
+            &[
+                "--reset-trigger-permille",
+                "800",
+                "--turn-start-reset-permille",
+                "400",
+                "--governed",
+            ][..],
+            "stands without --governor-acts and --governed",
         ),
     ]
     .into_iter()

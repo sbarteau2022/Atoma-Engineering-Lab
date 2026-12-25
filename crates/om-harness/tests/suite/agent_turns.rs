@@ -908,6 +908,85 @@ fn a_lower_trigger_resets_only_where_a_user_turn_starts() {
     }
 }
 
+/// One reset for a user turn, however large the context still is; and one
+/// made only because a turn starts leaves the bar inside a turn alone, so the
+/// policy's own trigger resets where it would have without it.
+#[test]
+fn a_turn_start_reset_comes_once_and_leaves_the_bar() {
+    for (early, turns) in [(None, vec![2]), (Some(300), vec![2, 4])] {
+        let mut rig = Rig::new("turn-bar");
+        let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["second"]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = early;
+        let plan = plan(p);
+        let at = |tokens, calls| calling_with(calls, usage(tokens, 10));
+        let again = |id| vec![restate(id, GOAL, "none", "none")];
+        // 80,000 inside the first turn resets and sets the bar there.
+        let mut script = vec![
+            at(80_000, vec![echo("e1", "x")]),
+            at(31_000, again("r1")),
+            at(31_000, vec![yielding("y1", "one")]),
+        ];
+        if early.is_some() {
+            script.push(at(45_000, again("r2")));
+        }
+        // Past 300 permille again, and past 500: still the same user turn,
+        // and under twice 80,000.
+        script.push(at(45_000, vec![echo("e2", "x")]));
+        script.push(at(63_000, vec![echo("e3", "x")]));
+        script.push(at(63_000, vec![yielding("y2", "two")]));
+        let mut model = HandBuilt::replies(script);
+        let ran = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+        let at: Vec<u32> = resets_of(&ran).iter().map(|r| r.turn).collect();
+        assert_eq!(at, turns);
+        sound(&mut rig, &plan, &ran);
+    }
+}
+
+/// An early reset whose report cannot hold the user's new message is not
+/// made: the run goes on as it would have without the lower trigger, and the
+/// refusal is among its faults.
+#[test]
+fn a_turn_start_reset_that_does_not_fit_stops_nothing() {
+    for early in [None, Some(300)] {
+        let mut rig = Rig::new("turn-long");
+        let long = "m".repeat(45_000);
+        let mut p = with_listed(with_reset(parts(), 800, 100, 2), &[&long]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = early;
+        let plan = plan(p);
+        let at = |calls| calling_with(calls, usage(40_000, 10));
+        let mut model = HandBuilt::replies(vec![
+            at(vec![yielding("y1", "one")]),
+            at(vec![yielding("y2", "two")]),
+        ]);
+        let ran = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+        assert!(resets_of(&ran).is_empty());
+        let said: Vec<_> = ran.faults.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(said.len(), usize::from(early.is_some()), "{said:?}");
+        assert!(said.iter().all(|t| t.contains("cannot be rendered")));
+        sound(&mut rig, &plan, &ran);
+    }
+}
+
+/// The trigger counts the output allowance, so one at or under the
+/// allowance's share would reset at every user turn.
+#[test]
+fn a_turn_start_trigger_under_the_output_allowance_opens_no_run() {
+    let mut rig = Rig::new("turn-low");
+    let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["second"]);
+    p.policy.lean_reset = true;
+    p.policy.turn_start_reset = Some(100);
+    p.sampling.max_output_tokens = 10_000;
+    let plan = plan(p);
+    let mut model = HandBuilt::replies(vec![]);
+    let e = try_run(&mut rig, &plan, &mut model, None, None);
+    let e = e.err().unwrap().to_string();
+    assert!(e.contains("no room beyond the output allowance"), "{e}");
+}
+
 /// It needs a lean reset, a turn policy and a trigger below the policy's.
 #[test]
 fn a_turn_start_trigger_is_refused_where_it_means_nothing() {
@@ -920,6 +999,8 @@ fn a_turn_start_trigger_is_refused_where_it_means_nothing() {
     LoopPlan::new(good()).unwrap();
     let (mut old, mut above, mut zero, mut alone, mut acting) =
         (good(), good(), good(), good(), good());
+    let mut shadow = good();
+    shadow.policy.governed = true;
     old.policy.lean_reset = false;
     above.policy.turn_start_reset = Some(500);
     zero.policy.turn_start_reset = Some(0);
@@ -927,7 +1008,7 @@ fn a_turn_start_trigger_is_refused_where_it_means_nothing() {
     (alone.policy.turns, alone.tools) = (one.policy.turns, one.tools);
     acting.policy.governed = true;
     acting.policy.acting = Some(sha256(b"the past runs"));
-    for bad in [old, above, zero, alone, acting] {
+    for bad in [old, above, zero, alone, acting, shadow] {
         let e = LoopPlan::new(bad).unwrap_err().to_string();
         assert!(e.contains("where a user turn starts"), "{e}");
     }

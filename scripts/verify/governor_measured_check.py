@@ -3,7 +3,7 @@
 
 Provenance: written in this repository for packet GOV-ACT (ONE_MIND.md §8.4.57), 2026-12-25.
 
-Reads the past-runs file (version 2) and check.txt of scripts/bench/governor_measured.sh.
+Reads the past-runs file (version 3) and check.txt of scripts/bench/governor_measured.sh.
 1. Prices every trigger again with its own code and refuses unless each cost and choice of check.txt comes out the same.
 2. Leaves one task out at a time: the governor learns from the other four pairs, and the held-out pair says what its
    choice and the paper's would have cost there. The file's runs are pairs of one task, one kept and one early.
@@ -17,8 +17,8 @@ WINDOW, OUTPUT, REPORT, PARTS = 131072, 32768, 131072 * 50 // 1000, 1_000_000
 
 def read(path):
     lines = open(path, encoding="ascii").read().splitlines()
-    if lines[0] != "om-past-runs 2":
-        sys.exit("governor_measured_check: not a version 2 file")
+    if lines[0] != "om-past-runs 3":
+        sys.exit("governor_measured_check: not a version 3 file")
     runs = []
     for line in lines[2:]:
         f = line.split()
@@ -84,8 +84,8 @@ def prices(runs, triggers, price):
         more = min(n - base, span) if off < 0 else n - base
         charge = abs(off * more) // span * (1 if off * more >= 0 else -1)
         out.append(max(0, own + c - plan + charge) // 1000)
-    # A trigger nobody ran is a guess: never cheaper than the best one that was run.
-    ran = {triggers[0]} | {near(triggers, r[0]) for r in early}
+    # A trigger no accepted run had is a guess: never cheaper than the best one that was run.
+    ran = {triggers[0]} | {near(triggers, r[0]) for r in early if r[1]}
     best = min(p for t, p in zip(triggers, out) if t in ran)
     out = [p if t in ran else max(p, best + 1) for t, p in zip(triggers, out)]
     return out, [mean(t)[0] // 1000 for t in triggers]

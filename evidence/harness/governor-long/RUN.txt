@@ -7,3 +7,4 @@ past-runs.txt        om-loop past-runs over the ten sessions, each with its veri
 check.txt            om-loop past-runs --check of it, at three prices of a cached token (window 131072, trigger 800, report 50, output 32768).
 separate.txt         scripts/verify/governor_measured_check.py: the same prices from separate code, and one task left out at a time.
 turn-start-paper.txt scripts/verify/turn_start_paper.py past-runs.txt SESSIONS: resets only where a user turn starts, on paper.
+Made again the same day as version 3 of the file (only an accepted run counts as having tried a trigger): the first line changed, no price.
