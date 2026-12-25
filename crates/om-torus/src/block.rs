@@ -1984,6 +1984,29 @@ mod tests {
         assert_eq!(f, before);
     }
 
+    /// A normaliser of exactly 0 (`ε w` and `q . z` cancel, built by hand) is
+    /// [`Refuse::Sign`] on both paths, not a division by 0.
+    #[test]
+    fn a_normaliser_of_zero_is_refused() {
+        let k = BlockKernel::new(1, 2, 2, 0.5, 0.0).unwrap();
+        let th = [0.1, 0.2];
+        let mut zero = k.start();
+        zero.push(k, 1.0, &th, 0.5).unwrap();
+        let features = k.features(&th);
+        // eps · w + q0 · z0 = 0.5 · q0 − q0 · 0.5, each product exact.
+        zero.w = Double::sum(features[0], 0.0);
+        zero.z = vec![Double::ZERO; features.len()];
+        zero.z[0] = Double::sum(-0.5, 0.0);
+        assert_eq!(zero.readout(k, &th), Err(Refuse::Sign));
+        let mut zero = k.start_q().unwrap();
+        zero.push(k, 1.0, &th, 0.5).unwrap();
+        let (query, eps) = (k.features_q(&th).unwrap(), q(k.eps).unwrap());
+        zero.w = i128::from(query[0].0);
+        zero.z = vec![0; query.len()];
+        zero.z[0] = -i128::from(eps.0);
+        assert_eq!(zero.readout_q(k, &th), Err(Refuse::Sign));
+    }
+
     /// The reversal tests have teeth: with the rule bypassed (kernels that
     /// `new` and `start_q` refuse, built here by hand), two keys at and near
     /// reversal, of values 0 and 1, are read outside [0, 1] or with a
