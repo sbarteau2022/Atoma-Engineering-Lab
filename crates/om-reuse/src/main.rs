@@ -1,11 +1,30 @@
-//! `om-reuse`: PR-MEM-1 and PR-MEM-2 tooling (packets DAG-3, DAG-4).
+//! `om-reuse`: the offline tools of the memory preregistrations (PR-MEM-1,
+//! the PR-MEM-2 family and PR-SIG-2). No served path runs them.
 //!
-//! Provenance: written in this repository (packets DAG-3, DAG-4).
+//! Provenance: written in this repository (packets DAG-3, DAG-4, HELIX-0).
 //!
 //! - `om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...`
-//!   converts recorded sessions into the corpus file ([`corpus`]).
-//! - `om-reuse mem1 ...` runs the PR-MEM-1 simulator ([`sim`]).
-//! - `om-reuse helix0 ...` prints PR-MEM-2E's stage A headroom ([`helix0`]).
+//!   converts recorded sessions into the corpus file (module `corpus`).
+//! - `om-reuse mem1 --corpus FILE ...` runs the PR-MEM-1 K/V reuse simulator
+//!   (`sim`).
+//! - `om-reuse mem2 LOAD [--arms [--diag]]`: PR-MEM-2 stage A, the budget rule
+//!   and the lookup arms T, MRU and BM25 (`mem2`).
+//! - `om-reuse mem2x LOAD [--arms]`: PR-MEM-2B, lookup across sessions on the
+//!   joined session graph (`mem2x`).
+//! - `om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]`: PR-MEM-2C,
+//!   lookup across sessions by node address (`mem2c`).
+//! - `om-reuse mem2d LOAD --code-commit HEX ...`: PR-MEM-2D, the dimension
+//!   sweep and the bounded search (`mem2d`).
+//! - `om-reuse helix0 LOAD --code-commit HEX ...`: PR-MEM-2E stage A, what a
+//!   phase key could add; it takes no decision (`helix0`).
+//! - `om-reuse ktrace LOAD --out DIR` and `om-reuse ktrace2 LOAD --out DIR`:
+//!   write the graph files (`mem2`, `mem2x`).
+//! - `om-reuse sig2 controls|run|read DIR [--only STEM]`: PR-SIG-2, the fits of
+//!   the joined graph against rewired controls (`sig2`).
+//!
+//! `LOAD` is `--sessions DIR --tokenizer DIR --code-repo REPO --split FILE`,
+//! with `--code-commit HEX` (default: corpus c1's pin) and, to count shell
+//! calls as reads, `--shell-root ROOT --pin-tree DIR` together.
 //!
 //! Every refusal names its cause and exits 2.
 

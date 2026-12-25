@@ -20,6 +20,7 @@ pub struct Served {
     pub gaps: Vec<u64>,
     /// Admitted to the end of its last step.
     pub ended: Option<u64>,
+    /// The tokens all its steps gave it.
     pub tokens: u64,
 }
 

@@ -30,7 +30,11 @@
 //!   the record; the receipts here lead to them.
 //!
 //! It writes nothing into a run's folder and refuses to put a report inside
-//! one. No agent is told of it, and nothing starts it during a run.
+//! one. No agent is told of it, and nothing starts it during a run. Once a
+//! run or a dispatch has closed, `om-loop` starts the `om-report` program
+//! beside it, which compiles into the sibling `RUN.report` (packet AGG-1,
+//! [`om_harness_model::aggregate`]). [`index`] lists the reports of one
+//! folder, each held to its record (packet AGG-2).
 //!
 //! What it does not show. A record rewritten whole, by someone who may write
 //! it, reads as another whole record; only a seal signed outside the folder
@@ -71,9 +75,12 @@ pub enum By {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub by: By,
+    /// The kind of the entry. A message the coordinator sent or took is named
+    /// after it (`..._order`, `..._nudge`).
     pub word: String,
     /// The agent a coordinator's or a person's entry is about.
     pub about: Option<String>,
+    /// The digest of the chain entry that shows this line.
     pub receipt: Digest32,
 }
 
@@ -81,11 +88,14 @@ pub struct Entry {
 pub struct Task {
     /// The digest that fixes all of it: the run's head or the dispatch's.
     pub head: Digest32,
+    /// One named `loop` for a single run; one for each slice of a dispatch.
     pub agents: Vec<Agent>,
     /// What became of the dispatch's merge.
     pub merge: Option<String>,
     /// The coordinator's chain, when there was one.
     pub coordinator: Option<Digest32>,
+    /// Every entry of every chain. `task.json` says in `order_is` what kind of
+    /// order this is.
     pub order: Vec<Entry>,
     /// Packet DEC-1: the governed record of the dispatch, proven by `om-loop
     /// govern verify`'s own code; why there is none otherwise.

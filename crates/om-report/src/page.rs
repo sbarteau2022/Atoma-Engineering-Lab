@@ -5,9 +5,9 @@
 //! policy allows its own style and its own script by their digests and
 //! nothing else, and every name that comes from the record is escaped.
 //!
-//! Colours are the validated reference palette of three hues (blue, orange,
-//! aqua) and a light step of the first; each is named in a legend and stands
-//! in a table too.
+//! The colours of a kind of work are the validated reference palette of three
+//! hues (blue, orange, aqua) and a light step of the first; the rest of a
+//! loop's time is grey and a refusal or a failure is red.
 //!
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 

@@ -1,10 +1,10 @@
 //! The PR-MEM-1 simulator: the precondition G-MEM-4 (ORACLE headroom over
 //! H0) and the power analysis, on the recorded corpus. The block allows
+//! simulation for the precondition only; the arms' verdict is the live run.
+//!
 //! Provenance: written in this repository (packet DAG-3); arm S0 follows
 //! the owner's M6 R2 rule (see [`crate::s0`]), the pressure and headroom
 //! rules are the owner's M6 R2 §5.
-//!
-//! simulation for the precondition only; the arms' verdict is the live run.
 //!
 //! **Workload.** Every session of the corpus (or a split), its requests in
 //! recorded order. A seed fixes the order sessions start in and the gaps
@@ -35,8 +35,8 @@
 //!
 //! **Pressure.** At every event, demand = the distinct ids (by span
 //! identity) of the latest prompt of every live session plus the replies
-//! being decoded; a session is live while a request runs or for 120 s after
-//! its last finished one (the M6 gate's window). Pressure = peak demand /
+//! being decoded; a session is live while a request of it is ready or running,
+//! or for 120 s after its last finished one (the M6 gate's window). Pressure = peak demand /
 //! capacity, valid in 1.5..=4.0.
 
 use crate::corpus::{Corpus, Split};
@@ -753,13 +753,17 @@ pub fn print_mem1_power(rungs: &[(String, Vec<f64>)]) {
     }
 }
 
-/// `om-reuse mem1 --corpus FILE [--split dev|held|all] [--seeds A,B,...]
-/// [--capacity IDS] [--prefill-us N] [--decode-us N] [--mean-gap-ms N]
-/// [--arms H0,S0,R1,ORACLE,INF] [--power]`
+/// `om-reuse mem1 --corpus FILE [--split dev|held|all]
+/// (--seeds A,B,... | --seeds-from-commit HASH) [--capacity IDS]
+/// [--prefill-us N] [--decode-us N] [--mean-gap-ms N] [--slots N]
+/// [--arms H0,S0,R1,V1,ORACLE,INF] [--power]`
 ///
-/// Prints one line per seed (`seed pressure arm=recompute/over ...`), then
-/// the gaps against H0 in bp per seed with their median and bootstrap 95%
-/// interval (10,000 resamples, seed 20261221). `--power` adds the power
+/// Prints one line per seed (`seed N pressure P arm=recompute/prompt/overN
+/// ...`), then, for the pairs whose arms both ran (ORACLE, S0, R1 and V1
+/// against H0, and R1 against S0), the gap in bp per seed with its median and
+/// bootstrap 95% interval (10,000 resamples, seed 20261221). With H0 and
+/// ORACLE it ends with the capture shares and the G-MEM-4 verdict ([`verdict`]).
+/// `--power` adds the power
 /// analysis: for n = 3..=15 seeds, the share of 2,000 resamples of n
 /// per-seed gaps (drawn with replacement from the seeds run) whose bootstrap
 /// interval excludes 0, for each rung of the ladder.
