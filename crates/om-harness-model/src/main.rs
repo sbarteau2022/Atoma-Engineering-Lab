@@ -3158,6 +3158,12 @@ fn executor_lines(args: &Args) -> String {
 /// ([`shell::proxy_line`]). Empty when there is nothing to say.
 fn grant_lines(args: &Args) -> String {
     let mut out = String::new();
+    if let Some(dir) = &args.work_dir {
+        out.push_str(&format!(
+            "work-dir: {:?} (--work-dir: the folder the run's commands work in and the jail lets them write)\n",
+            dir.display().to_string()
+        ));
+    }
     if !args.shell_env.is_empty() {
         let names: Vec<_> = args
             .shell_env
@@ -4310,8 +4316,10 @@ const ACP_REFUSED: &[&str] = &[
 
 /// What `om-loop acp` refuses because it runs with no jail: in a person's
 /// project it would run code the model has just written with all of that
-/// person's rights (largest open hole, /security-hardening.md).
-const ACP_UNJAILED: &[&str] = &["--gate", "--mcp-server"];
+/// person's rights (largest open hole, /security-hardening.md). `--mcp-url`
+/// too: its tools run on another machine, not in the jail, so "Auto
+/// (jailed)" would not be true of them.
+const ACP_UNJAILED: &[&str] = &["--gate", "--mcp-server", "--mcp-url"];
 
 /// `om-loop acp --sessions DIR [--mode auto|ask] RUN-OPTIONS...` (packet
 /// ACP-1): serves the Agent Client Protocol on stdio
@@ -4366,9 +4374,18 @@ fn acp_command(rest: &[String]) -> ExitCode {
         (None, true) => acp::Mode::Ask,
         (None, false) => acp::Mode::Auto,
     };
-    if let Err(e) = fs::create_dir_all(&sessions) {
-        eprintln!("om-loop acp: cannot create {}: {e}", sessions.display());
-        return ExitCode::from(1);
+    // The sessions folder holds the person's prompts: closed to other
+    // accounts (made so, or closed now if it stood open).
+    match om_private::keep(&sessions) {
+        Ok(om_private::Kept::Closed) => eprintln!(
+            "om-loop acp: {} stood open to other accounts; it is closed now, but what it held may have been read",
+            sessions.display()
+        ),
+        Ok(_) => {}
+        Err(e) => {
+            eprintln!("om-loop acp: cannot keep {}: {e}", sessions.display());
+            return ExitCode::from(1);
+        }
     }
     let sessions = match fs::canonicalize(&sessions) {
         Ok(s) => s,
@@ -4419,7 +4436,10 @@ impl acp::Launcher for LoopLauncher {
         // The task file sits beside the run's folder, as a command-line
         // run's task file sits outside its folder.
         let task = start.out.with_extension("task.txt");
-        write(&task, &start.task)?;
+        // The person's prompt, closed to other accounts from the start.
+        om_private::new_own(&task)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &start.task))
+            .map_err(|e| format!("{}: {e}", task.display()))?;
         let mut argv = self.opts.clone();
         argv.extend([
             "--out".to_string(),

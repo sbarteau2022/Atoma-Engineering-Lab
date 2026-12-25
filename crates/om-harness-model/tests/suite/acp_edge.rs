@@ -336,6 +336,7 @@ fn unjailed_runs_only_ask_and_unjailed_flags_are_refused() {
     for extra in [
         vec!["--gate", "/tmp/g"],
         vec!["--mcp-server", "/tmp/m"],
+        vec!["--mcp-url", "https://example.invalid/mcp"],
         vec!["--unjailed-shell", "--mode", "auto"],
     ] {
         let out = names_no_proxy(&mut Command::new(recorder_path()))
@@ -741,4 +742,213 @@ fn live_session_against_a_served_model() {
     for l in &lines {
         println!("{l}");
     }
+}
+
+// ---- Findings of the independent code read of 2026-12-25
+// (/mnt/project-files/security/acp-edge-code-read.md), each as a test.
+
+fn asks(notes: &[Value]) -> Vec<&Value> {
+    notes
+        .iter()
+        .filter(|n| n["method"] == "session/request_permission")
+        .collect()
+}
+
+fn set_mode(editor: &mut Editor, id: i64, session: &str, mode: &str) {
+    editor.send(json!({"jsonrpc":"2.0","id":id,"method":"session/set_mode","params":{"sessionId": session, "modeId": mode}}));
+    let (answer, _) = editor.until(id, None);
+    assert!(answer["result"].is_object(), "{answer}");
+}
+
+/// Point 2: choosing `ask` again after "allow every call for this session"
+/// asks again.
+#[test]
+fn choosing_ask_again_asks_again() {
+    let dir = TempDir::new("acp-ask-again");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({"script": "touch one"})),
+        "text\tone",
+        &call("c2", "shell", json!({"script": "touch two"})),
+        "text\ttwo",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    let session = open_session(&mut editor, &project);
+    set_mode(&mut editor, 5, &session, "ask");
+    prompt(&mut editor, 6, &session, "One.");
+    let (_, notes) = editor.until(6, Some("allow-session"));
+    assert_eq!(asks(&notes).len(), 1);
+    assert!(project.join("one").exists());
+    set_mode(&mut editor, 7, &session, "ask");
+    prompt(&mut editor, 8, &session, "Two.");
+    let (_, notes) = editor.until(8, Some("reject-once"));
+    assert_eq!(asks(&notes).len(), 1, "ask chosen again did not ask");
+    assert!(!project.join("two").exists());
+    editor.close();
+}
+
+/// Point 1: with no jail, "allow every call for this session" is not
+/// offered, and an answer naming it anyway is refused.
+#[test]
+fn no_jail_offers_no_allow_for_the_session() {
+    let dir = TempDir::new("acp-unjailed-always");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({"script": "touch one"})),
+        "text\tdone",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &["--unjailed-shell"]);
+    editor
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    editor.until(0, None);
+    editor.send(json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd": project, "mcpServers": []}}));
+    let (new, _) = editor.until(1, None);
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut editor, 6, &session, "One.");
+    let (_, notes) = editor.until(6, Some("allow-session"));
+    let ask = asks(&notes);
+    assert_eq!(ask.len(), 1);
+    let ids: Vec<&str> = ask[0]["params"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["optionId"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["allow-once", "reject-once"], "{ids:?}");
+    assert!(
+        !project.join("one").exists(),
+        "an unoffered answer ran the call"
+    );
+    editor.close();
+}
+
+/// Point 3: what the person is asked about is drawn as it runs: a line of
+/// backticks in the script does not end the block, and characters that turn
+/// the reading direction or draw nothing are shown escaped.
+#[test]
+fn the_permission_shows_the_script_as_it_runs() {
+    let dir = TempDir::new("acp-shown");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let script = "echo a\n: '\n```\nshown as prose\n'\necho \u{202e}b\u{200b}";
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({ "script": script })),
+        "text\tone",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    let session = open_session(&mut editor, &project);
+    set_mode(&mut editor, 5, &session, "ask");
+    prompt(&mut editor, 6, &session, "One.");
+    let (_, notes) = editor.until(6, Some("reject-once"));
+    let shown = asks(&notes)[0]["params"]["toolCall"]["content"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        shown.starts_with("````\n") && shown.ends_with("\n````"),
+        "{shown}"
+    );
+    assert!(shown.contains("\\u{202e}b\\u{200b}"), "{shown}");
+    assert!(!shown.contains('\u{202e}') && !shown.contains('\u{200b}'));
+    editor.close();
+}
+
+/// Points 4, 6 and 7: the session's files are the account's alone, the
+/// record names the project folder, and agent settings, `.mcp.json` and the
+/// hooks folder `core.hooksPath` names are watched.
+#[test]
+fn the_record_is_private_and_names_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("acp-record");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    std::fs::create_dir_all(project.join(".husky")).unwrap();
+    std::fs::create_dir_all(project.join("tools/hooks")).unwrap();
+    std::fs::create_dir_all(project.join(".Claude")).unwrap();
+    std::fs::write(
+        project.join(".git/config"),
+        "[core]\n\thooksPath = tools/hooks\n",
+    )
+    .unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[
+        &call(
+            "c1",
+            "shell",
+            json!({"script": "echo x > tools/hooks/pre-commit; echo '{}' > .Claude/settings.json; echo '{}' > .mcp.json"}),
+        ),
+        "text\tone",
+    ]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    let session = open_session(&mut editor, &project);
+    prompt(&mut editor, 6, &session, "A private prompt.");
+    let (_, notes) = editor.until(6, None);
+    let said: String = updates(&notes, "agent_message_chunk")
+        .iter()
+        .map(|u| u["content"]["text"].as_str().unwrap().to_string())
+        .collect();
+    for name in [
+        "tools/hooks/pre-commit",
+        ".Claude/settings.json",
+        ".mcp.json",
+    ] {
+        assert!(said.contains(name), "{name} not named: {said}");
+    }
+    editor.close();
+    let at = sessions.join(&session);
+    for (p, mode) in [
+        (sessions.clone(), 0o700),
+        (at.clone(), 0o700),
+        (at.join("edge.log"), 0o600),
+        (at.join("run-1.task.txt"), 0o600),
+        (at.join("run-1"), 0o700),
+    ] {
+        let got = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(got, mode, "{}: {got:o}", p.display());
+    }
+    let run = std::fs::read_to_string(at.join("run-1/run.txt")).unwrap();
+    let resolved = std::fs::canonicalize(&project).unwrap();
+    assert!(
+        run.contains(&format!("work-dir: {:?}", resolved.display().to_string())),
+        "{run}"
+    );
+}
+
+/// Point 8: with HOME unset no folder is taken as a project.
+#[test]
+fn without_home_no_project_is_taken() {
+    let dir = TempDir::new("acp-no-home");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&[]);
+    let mut command = Command::new(recorder_path());
+    command.env_remove("HOME");
+    let mut editor = Editor::spawn(names_no_proxy(&mut command), &peer, &sessions, &[]);
+    editor
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    editor.until(0, None);
+    editor.send(json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd": project, "mcpServers": []}}));
+    let (new, _) = editor.until(1, None);
+    assert_eq!(new["error"]["code"], -32602, "{new}");
+    editor.close();
+}
+
+/// Point 7: past the walk's depth the map says the walk stopped, so the
+/// session can say so.
+#[test]
+fn a_walk_past_its_depth_says_so() {
+    let dir = TempDir::new("acp-deep");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(project.join("a/b/c/d/e/f/g/sub/.git/hooks")).unwrap();
+    let files = om_harness_model::acp::control_files(&project);
+    assert!(
+        files.keys().any(|k| k.starts_with("(walk stopped")),
+        "{files:?}"
+    );
 }

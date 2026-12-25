@@ -30,16 +30,26 @@
 //! - Each process call (the shell) and each executor tool call is shown as
 //!   a `tool_call` with its command or arguments, and its output when it
 //!   ends. In the mode `ask` the editor is asked first
-//!   (`session/request_permission`: allow once, allow for this session,
-//!   reject); in the mode `auto` it is not, and the jail is the limit.
+//!   (`session/request_permission`: allow once, allow for this session
+//!   (only where the shell has a jail; any later choice of mode clears
+//!   it), reject); in the mode `auto` it is not, and the jail is the limit.
+//!   The call is shown in a fence longer than any run of backticks in it,
+//!   with control, direction-turning and invisible characters escaped.
 //!   `auto` is the default, the owner's choice (2026-12-25 18:41Z, "it
 //!   will need shell access"), for jailed commands only (his words of
 //!   2026-12-24 are on reading and the network, not on commands that change
 //!   his project, so they are not cited as his ruling on this). Without a
 //!   jail (`--unjailed-shell`) the only mode is `ask`.
 //! - Files in the project that programs outside the jail run or obey (git
-//!   hooks and config, `.zed`, `.vscode`, `.envrc`) are digested before and
-//!   after each prompt; a change is named in the editor and in `edge.log`.
+//!   hooks and config and the `core.hooksPath` folder, editors' and coding
+//!   agents' settings folders, `.mcp.json`, `.envrc`; [`control_files`])
+//!   are digested before and after each prompt; a change is named in the
+//!   editor and in `edge.log`. Where the walk stops at a bound the session
+//!   says so once.
+//! - The sessions folder, each session's folder, its prompt files and
+//!   `edge.log` are the account's alone (om-private). A session whose
+//!   `edge.log` cannot be opened is refused; an answer it cannot record
+//!   refuses the call. `run.txt` names the project folder (`work-dir:`).
 //!   That shows it; it does not prevent it (the jail grants the project
 //!   folder whole until om-jail can keep such paths read-only).
 //! - `session/cancel` sets the run's cancel reading; the loop closes the run
@@ -65,6 +75,11 @@
 //!   non-streaming), not token by token.
 //! - A cancel does not stop a command that is running: the prompt is
 //!   answered `cancelled` when it ends (live pass 2: `sleep 20` ran out).
+//! - The time a permission request waits for the person counts on the
+//!   run's wall clock (only the wait for the next prompt is taken off): an
+//!   answer given after the run's wall budget finds the run closed.
+//! - `edge.log` is the account's own file, appended a line at a time; it
+//!   is not hash-chained (the run's own chain is).
 //! - A call the person rejects reaches the model as the loop's generic
 //!   executor failure, not as a rejection (the reason is in the run's
 //!   faults and `edge.log`); a refusal kind of its own is an om-harness
@@ -394,6 +409,11 @@ pub struct Shared {
     /// The digests of the project's control files when the prompt being
     /// served began (see [`control_files`]).
     watch: Mutex<Option<BTreeMap<String, Digest32>>>,
+    /// The shell has a jail. Without one, "allow every call for this
+    /// session" is not offered: it would be `auto` without a jail.
+    jailed: bool,
+    /// The person was told that the control-file walk stopped at its bound.
+    stop_told: AtomicBool,
 }
 
 struct TurnState {
@@ -406,12 +426,23 @@ struct TurnState {
 }
 
 impl Shared {
-    fn note(&self, line: &str) {
-        if let Ok(mut f) = self.log.lock() {
-            if let Some(f) = f.as_mut() {
-                let _ = writeln!(f, "{line}");
-            }
+    /// Appends `line` to `edge.log`. False when it could not be written:
+    /// the caller refuses what the line was to record, and the person is
+    /// told once here.
+    fn note(&self, line: &str) -> bool {
+        let written = match self.log.lock() {
+            Ok(mut f) => f
+                .as_mut()
+                .is_some_and(|f| writeln!(f, "{line}").and_then(|()| f.flush()).is_ok()),
+            Err(_) => false,
+        };
+        if !written {
+            eprintln!("om-loop acp: edge.log: cannot write {line:?}");
+            self.message(
+                "Error: om-loop could not write this session's edge.log, so what you decide here is not recorded; calls that need your answer are refused.",
+            );
         }
+        written
     }
 
     fn update(&self, update: J) {
@@ -445,13 +476,19 @@ impl Shared {
         let before = self.watch.lock().ok().and_then(|mut w| w.take());
         let Some(before) = before else { return };
         let after = control_files(&self.cwd);
+        if after.contains_key(WALK_STOPPED) && !self.stop_told.swap(true, Ordering::SeqCst) {
+            self.note("control files: walk stopped at its bound");
+            self.message(format!(
+                "\n\nNote: the check of the project's control files stops after {CONTROL_WALK_LIMIT} entries and {CONTROL_WALK_DEPTH} folders down, and skips `target` and `node_modules`; files beyond that are not checked in this session."
+            ));
+        }
         let changed = changed_names(&before, &after);
         if changed.is_empty() {
             return;
         }
         self.note(&format!("control files changed: {}", changed.join(", ")));
         let mut text = String::from(
-            "\n\n---\nWarning: during this prompt, files in the project that programs outside the jail run or obey changed (git hooks and config, editor settings and tasks, .envrc):\n",
+            "\n\n---\nWarning: during this prompt, files in the project that programs outside the jail run or obey changed (git hooks and config, editor and agent settings, .mcp.json, .envrc):\n",
         );
         for name in &changed {
             text.push_str(&format!("- {name}\n"));
@@ -658,34 +695,12 @@ impl AcpTools<'_> {
                         "content",
                         J::Arr(vec![J::Obj(vec![
                             ("type", J::str("content")),
-                            (
-                                "content",
-                                text_block(format!("```\n{}\n```", visible(text))),
-                            ),
+                            ("content", text_block(fenced(&visible(text)))),
                         ])]),
                     ),
                 ]),
             ),
-            (
-                "options",
-                J::Arr(vec![
-                    J::Obj(vec![
-                        ("optionId", J::str("allow-once")),
-                        ("name", J::str("Allow once")),
-                        ("kind", J::str("allow_once")),
-                    ]),
-                    J::Obj(vec![
-                        ("optionId", J::str("allow-session")),
-                        ("name", J::str("Allow every call for this session")),
-                        ("kind", J::str("allow_always")),
-                    ]),
-                    J::Obj(vec![
-                        ("optionId", J::str("reject-once")),
-                        ("name", J::str("Reject")),
-                        ("kind", J::str("reject_once")),
-                    ]),
-                ]),
-            ),
+            ("options", J::Arr(self.options())),
         ]);
         let answer = match self
             .shared
@@ -708,11 +723,17 @@ impl AcpTools<'_> {
         let option = outcome
             .and_then(|o| o.get("optionId"))
             .and_then(|m| m.value.as_str());
-        self.shared.note(&format!(
+        if !self.shared.note(&format!(
             "permission {id}: outcome={kind:?} option={option:?}"
-        ));
+        )) {
+            return Verdict::Refused("the session's edge.log could not record the answer");
+        }
         match (kind, option) {
             (Some("selected"), Some("allow-once")) => Verdict::Run,
+            // Never offered without a jail: there it would be `auto` unjailed.
+            (Some("selected"), Some("allow-session")) if !self.shared.jailed => Verdict::Refused(
+                "\"allow every call for this session\" is refused: the shell has no jail",
+            ),
             (Some("selected"), Some("allow-session")) => {
                 self.shared.always.store(true, Ordering::SeqCst);
                 Verdict::Run
@@ -729,6 +750,28 @@ impl AcpTools<'_> {
                 Verdict::Refused("the editor's answer to the permission request was not recognized")
             }
         }
+    }
+
+    /// The answers offered. "Allow every call for this session" only where
+    /// the shell has a jail.
+    fn options(&self) -> Vec<J> {
+        let option = |id: &str, name: &str, kind: &str| {
+            J::Obj(vec![
+                ("optionId", J::str(id)),
+                ("name", J::str(name)),
+                ("kind", J::str(kind)),
+            ])
+        };
+        let mut options = vec![option("allow-once", "Allow once", "allow_once")];
+        if self.shared.jailed {
+            options.push(option(
+                "allow-session",
+                "Allow every call for this session",
+                "allow_always",
+            ));
+        }
+        options.push(option("reject-once", "Reject", "reject_once"));
+        options
     }
 
     fn end(&self, id: &str, dispatched: &Dispatched) {
@@ -763,7 +806,7 @@ impl AcpTools<'_> {
                 "content",
                 J::Arr(vec![J::Obj(vec![
                     ("type", J::str("content")),
-                    ("content", text_block(format!("```\n{text}\n```"))),
+                    ("content", text_block(fenced(&visible(&text)))),
                 ])]),
             ),
         ]));
@@ -1203,13 +1246,31 @@ impl Server {
         let hex: String = digest.0[..8].iter().map(|b| format!("{b:02x}")).collect();
         let session_id = format!("om-{hex}");
         let dir = self.sessions_dir.join(&session_id);
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        // A new folder, closed to other accounts from the start; one that
+        // is already there is never taken over.
+        if let Err(e) = std::fs::create_dir(&dir).and_then(|()| {
+            om_private::keep(&dir)
+                .map(|_| ())
+                .map_err(std::io::Error::other)
+        }) {
             return self.wire.respond_error(
                 Some(id),
                 INTERNAL_ERROR,
                 &format!("session/new: cannot create {}: {e}", dir.display()),
             );
         }
+        // The answers given here are kept in `edge.log`; a session that
+        // cannot keep them is refused.
+        let log = match om_private::append_own(&dir.join("edge.log")) {
+            Ok((file, _)) => file,
+            Err(e) => {
+                return self.wire.respond_error(
+                    Some(id),
+                    INTERNAL_ERROR,
+                    &format!("session/new: cannot open the session's edge.log: {e}"),
+                )
+            }
+        };
         let shared = Arc::new(Shared {
             id: session_id.clone(),
             wire: self.wire.clone(),
@@ -1223,17 +1284,13 @@ impl Server {
                 accepting: false,
                 prompts: None,
             }),
-            log: Mutex::new(
-                std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(dir.join("edge.log"))
-                    .ok(),
-            ),
+            log: Mutex::new(Some(log)),
             cwd: cwd.clone(),
             watch: Mutex::new(None),
+            jailed: self.auto_allowed,
+            stop_told: AtomicBool::new(false),
         });
-        shared.note(&format!(
+        let _ = shared.note(&format!(
             "session {session_id} cwd={} mode={}",
             cwd.display(),
             self.default_mode.id()
@@ -1300,11 +1357,11 @@ impl Server {
                 "session/set_mode: auto is refused: the shell has no jail (--unjailed-shell), so every call asks",
             ),
             Some(m) => {
-                session.shared.note(&format!("mode {}", m.id()));
+                let _ = session.shared.note(&format!("mode {}", m.id()));
                 session.shared.mode.store(m as u8, Ordering::SeqCst);
-                if m == Mode::Auto {
-                    session.shared.always.store(false, Ordering::SeqCst);
-                }
+                // Any choice of mode starts it afresh: `ask` chosen again
+                // asks again, whatever was allowed for the session before.
+                session.shared.always.store(false, Ordering::SeqCst);
                 wire.respond(id, J::Obj(Vec::new()))
             }
             None => wire.respond_error(
@@ -1512,8 +1569,9 @@ pub fn prompt_text(params: &Node) -> Result<Vec<u8>, String> {
                 let uri = r.get("uri").and_then(|m| m.value.as_str()).unwrap_or("");
                 match r.get("text").and_then(|m| m.value.as_str()) {
                     Some(body) => text.push_str(&format!(
-                        "\n\n[file: {}]\n```\n{body}\n```",
-                        uri_path(uri)
+                        "\n\n[file: {}]\n{}",
+                        uri_path(uri),
+                        fenced(body)
                     )),
                     None => {
                         return Err(format!(
@@ -1553,7 +1611,15 @@ pub fn work_dir_refusal(dir: &Path) -> Option<String> {
     if dir.parent().is_none() {
         return Some("the root folder is never a work folder".to_string());
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from)?;
+    let Some(home) = std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+    else {
+        return Some(
+            "HOME is not set, so the home folder cannot be told apart from a project; set HOME"
+                .to_string(),
+        );
+    };
     let home = std::fs::canonicalize(&home).unwrap_or(home);
     if home.starts_with(dir) {
         return Some(format!(
@@ -1564,18 +1630,47 @@ pub fn work_dir_refusal(dir: &Path) -> Option<String> {
     None
 }
 
-/// `text` with every control character but newline and tab written as
-/// `\u{..}`, so a person asked to allow a command sees all of it.
+/// `text` with every control character but newline and tab, and every
+/// character that turns the reading direction or shows nothing
+/// ([`hidden_char`]), written as `\u{..}`, so a person asked to allow a
+/// command sees all of it in the order it runs.
 pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        if c.is_control() && c != '\n' && c != '\t' {
+        if (c.is_control() && c != '\n' && c != '\t') || hidden_char(c) {
             out.push_str(&format!("\\u{{{:x}}}", c as u32));
         } else {
             out.push(c);
         }
     }
     out
+}
+
+/// Characters that change the direction text is drawn in (U+061C, U+200E,
+/// U+200F, U+202A to U+202E, U+2066 to U+2069) or draw nothing (U+00AD,
+/// U+180E, U+200B to U+200D, U+2060 to U+2064, U+FEFF).
+fn hidden_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x00AD | 0x061C | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2064 | 0x2066..=0x2069 | 0xFEFF
+    )
+}
+
+/// `text` in a fenced block whose fence is longer than any run of
+/// backticks in it, so nothing in `text` can end the block early.
+pub fn fenced(text: &str) -> String {
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    for c in text.chars() {
+        if c == '`' {
+            run += 1;
+            longest = longest.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}\n{text}\n{fence}")
 }
 
 /// A session id in the one form `session/new` makes: `om-` and 16
@@ -1592,15 +1687,45 @@ fn is_session_id(id: &str) -> bool {
 const CONTROL_WALK_LIMIT: usize = 50_000;
 /// How deep [`control_files`] looks for nested repositories and settings.
 const CONTROL_WALK_DEPTH: usize = 6;
+/// Bytes of one control file read whole; past it the digest takes the
+/// first bytes and the length.
+const CONTROL_FILE_MAX: u64 = 1 << 20;
+/// The entry [`control_files`] adds when its walk stops at a bound.
+const WALK_STOPPED: &str = "(walk stopped at its bound; deeper files unchecked)";
+/// Folders whose every file, to depth 4, programs outside the jail read as
+/// settings, compared without regard to case (a Mac's disk does not tell
+/// case apart): editors' and coding agents'.
+const CONTROL_DIRS: &[&str] = &[
+    ".zed",
+    ".vscode",
+    ".idea",
+    ".claude",
+    ".codex",
+    ".agents",
+    ".cursor",
+    ".husky",
+    ".githooks",
+];
+/// Files programs outside the jail run or obey, compared without case.
+const CONTROL_FILES: &[&str] = &[
+    ".git",
+    ".envrc",
+    ".gitmodules",
+    ".gitattributes",
+    ".mcp.json",
+];
 
 /// The files in a project that programs outside the jail run or obey, by
 /// their path under `root`, with the SHA-256 of each: every `.git` (its
-/// `config`, everything under `hooks/` and `info/`, or the file itself
-/// where `.git` is a file naming the real one), everything under `.zed`
-/// and `.vscode`, and each `.envrc`, `.gitmodules` and `.gitattributes`.
-/// Nested repositories are walked too, to a bounded depth and number of
-/// entries; links are not followed. Where the walk stops at its bound, the
-/// map holds an entry saying so, and the diff names it.
+/// `config`, everything under `hooks/` and `info/`, the folder its
+/// `core.hooksPath` names when that lies in the project, or the file itself
+/// where `.git` is a file naming the real one), everything under the
+/// folders of [`CONTROL_DIRS`], and the files of [`CONTROL_FILES`]. Names
+/// are compared without case. Nested repositories are walked too, to a
+/// bounded depth and number of entries, not into `target` or
+/// `node_modules`; links are not followed. Where the walk stops at its
+/// entry bound the map holds [`WALK_STOPPED`], and the session says so
+/// once.
 pub fn control_files(root: &Path) -> BTreeMap<String, Digest32> {
     let mut found = BTreeMap::new();
     let mut seen = 0usize;
@@ -1612,38 +1737,38 @@ pub fn control_files(root: &Path) -> BTreeMap<String, Digest32> {
         for entry in entries.flatten() {
             seen += 1;
             if seen > CONTROL_WALK_LIMIT {
-                found.insert(
-                    format!(
-                        "(walk stopped after {CONTROL_WALK_LIMIT} entries; deeper files unchecked)"
-                    ),
-                    Digest32([0; 32]),
-                );
+                found.insert(WALK_STOPPED.to_string(), Digest32([0; 32]));
                 return found;
             }
             let path = entry.path();
             let Ok(meta) = std::fs::symlink_metadata(&path) else {
                 continue;
             };
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
+            let name = entry.file_name().to_string_lossy().to_lowercase();
             let is_dir = meta.is_dir();
-            match (name.as_ref(), is_dir) {
+            match (name.as_str(), is_dir) {
                 (".git", true) => {
                     take_file(root, &path.join("config"), &mut found);
                     for sub in ["hooks", "info"] {
                         take_tree(root, &path.join(sub), 2, &mut found);
                     }
+                    if let Some(hooks) = hooks_path(&dir, &path.join("config")) {
+                        if hooks.starts_with(root) {
+                            take_tree(root, &hooks, 2, &mut found);
+                        }
+                    }
                 }
-                (".zed" | ".vscode", true) => take_tree(root, &path, 4, &mut found),
-                (".git" | ".envrc" | ".gitmodules" | ".gitattributes", false) => {
-                    take_file(root, &path, &mut found)
-                }
+                (n, true) if CONTROL_DIRS.contains(&n) => take_tree(root, &path, 4, &mut found),
+                (n, false) if CONTROL_FILES.contains(&n) => take_file(root, &path, &mut found),
                 (_, true)
                     if !meta.file_type().is_symlink()
-                        && depth < CONTROL_WALK_DEPTH
-                        && !matches!(name.as_ref(), "target" | "node_modules") =>
+                        && !matches!(name.as_str(), "target" | "node_modules") =>
                 {
-                    stack.push((path, depth + 1));
+                    if depth < CONTROL_WALK_DEPTH {
+                        stack.push((path, depth + 1));
+                    } else {
+                        found.insert(WALK_STOPPED.to_string(), Digest32([0; 32]));
+                    }
                 }
                 _ => {}
             }
@@ -1667,14 +1792,68 @@ fn take_file(root: &Path, path: &Path, found: &mut BTreeMap<String, Digest32>) {
             .unwrap_or_default();
         sha256(format!("link:{target}").as_bytes())
     } else if meta.is_file() {
-        match std::fs::read(path) {
-            Ok(bytes) => sha256(&bytes),
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        match std::fs::File::open(path)
+            .and_then(|f| f.take(CONTROL_FILE_MAX).read_to_end(&mut bytes))
+        {
+            Ok(_) => {
+                bytes.extend_from_slice(format!("\0len:{}", meta.len()).as_bytes());
+                sha256(&bytes)
+            }
             Err(_) => sha256(b"unreadable"),
         }
     } else {
         return;
     };
     found.insert(name, digest);
+}
+
+/// The folder `core.hooksPath` names in the git configuration `config` of
+/// the repository whose work tree is `tree`, resolved against `tree`.
+fn hooks_path(tree: &Path, config: &Path) -> Option<PathBuf> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(config)
+        .ok()?
+        .take(CONTROL_FILE_MAX)
+        .read_to_string(&mut text)
+        .ok()?;
+    let mut in_core = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_core = line.to_lowercase().starts_with("[core");
+            continue;
+        }
+        if !in_core {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("hookspath") {
+            let value = value.trim().trim_matches('"');
+            let path = Path::new(value);
+            let joined = if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                tree.join(path)
+            };
+            let resolved: PathBuf = joined.components().fold(PathBuf::new(), |mut p, c| {
+                match c {
+                    std::path::Component::ParentDir => {
+                        p.pop();
+                    }
+                    std::path::Component::CurDir => {}
+                    other => p.push(other),
+                }
+                p
+            });
+            return Some(resolved);
+        }
+    }
+    None
 }
 
 fn take_tree(root: &Path, dir: &Path, depth: usize, found: &mut BTreeMap<String, Digest32>) {
@@ -1723,6 +1902,18 @@ mod tests {
 
     fn parse(text: &str) -> Node {
         om_json::parse(text.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn fences_outlast_the_text_and_hidden_characters_show() {
+        assert_eq!(fenced("a"), "```\na\n```");
+        assert_eq!(fenced("x\n```\ny"), "````\nx\n```\ny\n````");
+        assert_eq!(fenced("`````"), "``````\n`````\n``````");
+        assert_eq!(
+            visible("a\u{202e}b\u{2066}c\u{feff}"),
+            "a\\u{202e}b\\u{2066}c\\u{feff}"
+        );
+        assert_eq!(visible("é ü 中"), "é ü 中");
     }
 
     #[test]
