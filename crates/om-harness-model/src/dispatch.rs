@@ -253,7 +253,7 @@
 //!
 //! `verify` of a version 3 record also proves the coordinator: the policy
 //! file is the plan's and encodes the recorded policy, the chain verifies
-//! against the recorded head, each agent's tap (OUT/spool/NAME/tap) reads
+//! against the recorded head, each agent's tap (OUT/spool/NAME/tap.log) reads
 //! back as a verified loop chain and, for a slice that succeeded, ends at
 //! the head of the child's own `loop.log`, and `replay_coordinator`
 //! rebuilds every decision from the policy, the coordinator's store and
@@ -322,7 +322,7 @@ use om_code::contract::{issue, Tree};
 use om_code::port::LinkedCode;
 use om_contract::Contract;
 use om_coord::{
-    read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState, Journal,
+    read_tap, read_tap_chain, replay_coordinator, CoordLog, Coordinator, DeliveryState, Journal,
     SpoolCoordinator,
 };
 use om_harness::agent::code::CodePort;
@@ -3129,8 +3129,18 @@ fn recover_coord(out: &Path) -> Result<String, String> {
     not_closed()?;
     let spool = out.join(DISPATCH_SPOOL);
     let mut taps: Vec<(Vec<u8>, LoopLog)> = Vec::new();
+    // An agent that died writing an entry left the start of a frame.
+    let mut left_over = String::new();
     for a in &agents {
-        if let Some(t) = read_tap_chain(&spool, a).map_err(|e| at(e.to_string()))? {
+        let tap = read_tap(&spool, a).map_err(|e| at(e.to_string()))?;
+        if tap.left_over > 0 {
+            left_over.push_str(&format!(
+                "tap_left_over {} {}\n",
+                String::from_utf8_lossy(a),
+                tap.left_over
+            ));
+        }
+        if let Some(t) = tap.chain {
             taps.push((a.clone(), t));
         }
     }
@@ -3199,6 +3209,7 @@ fn recover_coord(out: &Path) -> Result<String, String> {
             m.message
         ));
     }
+    report.push_str(&left_over);
     write(&out.join("coord/recovery.txt"), report.as_bytes())?;
     write(&out.join(COORD_HEAD), format!("{head}\n").as_bytes())?;
     Ok(report)

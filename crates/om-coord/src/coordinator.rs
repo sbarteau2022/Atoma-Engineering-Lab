@@ -1421,14 +1421,21 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             }
         }
         for (agent, _) in &arrived {
-            let frames = bus.tap(agent);
-            match frames.and_then(|f| self.check_frames(agent, &f)) {
-                Ok(read) if read.is_empty() => {}
-                Ok(read) => {
-                    done.sent += self.read_in(Some(&mut *bus), agent, read)?.len() as u32;
-                    done.read += 1;
+            // A bus may hand over a long chain in parts: a message is only
+            // looked at once all that was there before it is read.
+            loop {
+                let frames = bus.tap(agent);
+                match frames.and_then(|f| self.check_frames(agent, &f)) {
+                    Ok(read) if read.is_empty() => break,
+                    Ok(read) => {
+                        done.sent += self.read_in(Some(&mut *bus), agent, read)?.len() as u32;
+                        done.read += 1;
+                    }
+                    Err(e) => {
+                        self.lose(agent, &e)?;
+                        break;
+                    }
                 }
-                Err(e) => self.lose(agent, &e)?,
             }
         }
         let mut batch: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -2144,6 +2151,42 @@ mod tests {
         let second = c.pump(&mut bus).unwrap();
         assert_eq!(first.took + second.took, 1);
         assert!(c.faults().is_empty(), "{:?}", c.faults());
+    }
+
+    /// Findings COO-5 and COO-8: a bus hands over one entry a look, and the
+    /// done of the whole chain is there from the start.
+    #[test]
+    fn a_long_chain_in_parts_is_read_to_its_end_before_a_message_is_looked_at() {
+        struct Parts(MemBus, VecDeque<Vec<u8>>);
+        impl CoordinatorBus for Parts {
+            fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> {
+                self.0.send_down(a, s, m)
+            }
+            fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+                self.0.take_up(a)
+            }
+            fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> {
+                self.1.extend(self.0.tap(a)?);
+                Ok(self.1.pop_front().into_iter().collect())
+            }
+            fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+                self.0.take_seat()
+            }
+        }
+        let (_dir, s) = store("parts");
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let mut bus = Parts(MemBus::new(&agents()).unwrap(), VecDeque::new());
+        let mut a = bus.0.endpoint(b"a").unwrap();
+        let mut c = Coordinator::open(policy, &agents(), s, None).unwrap();
+        let la = grown(&loop_log(vec![opened(1)]), vec![closing(0, 0, 0)]);
+        a.publish(&la).unwrap();
+        a.send(&up(b"a", la.entries()[0].digest(), 1, done(&la)))
+            .unwrap();
+        let p = c.pump(&mut bus).unwrap();
+        assert_eq!((p.read, p.took), (2, 1), "{:?}", c.faults());
+        assert!(c.faults().is_empty());
+        let closed = c.close().unwrap();
+        replay_coordinator(&closed.log, &policy, &closed.store, &[(b"a", &la)]).unwrap();
     }
 
     /// Finding COO-9: more messages than one entry can name.

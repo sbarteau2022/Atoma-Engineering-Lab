@@ -34,3 +34,5 @@ COO-8 (medium)  A done message is believed (A7).
       Fix: it is taken only if the chain read so far is closed and has that head and length; else it is that agent's fault (COO-3).
 COO-9 (low)  A batch longer than an entry can name waits in part for the next epoch. Replay says whether the record was closed.
       A log written whole syncs its folder. One rule for an agent's name, not two copies; the text about positions stands at its function.
+COO-10 (medium; added 2026-12-25 while COO-1 was built, before its fix) A coordinator that dies between its close and coord.head cannot be recovered.
+      Fix: a recovered record that ends with its close is not closed again. Must show: the second recovery adds nothing and names the same head.

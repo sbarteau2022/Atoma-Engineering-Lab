@@ -1005,6 +1005,37 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 | A pipe, a link or a huge file in a store's place | the kind and length of the file, at the look and once more on the opened file | the reader stops one byte past the bound | a folder's owner can replace the whole record |
 | Another account on the machine | folders 0700 and files 0600 where this crate makes them | none | root, and a parent folder others may write |
 
+**7. `om-coord` (audited on main `84c8987e`).** 7,793 lines, no `unsafe`, 3 dependents. It watches the agents of one dispatch: it reads each agent's sealed chain as it grows, nudges or orders an agent that repeats itself, keeps failing or spends without moving, answers its proposals, takes a person's acts, and keeps a chain of its own from which every decision can be rebuilt.
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| COO-1 | high | One damaged length byte made recovery cut the rest of the journal off: 209 of 312 edits, up to the whole record | a torn end is only what one interrupted write can leave; anything else is refused with the file untouched, and what is cut is kept beside it |
+| COO-2 | high | Two processes could write one journal; the recovered head then named a chain on no disk | the writer holds an exclusive lock for as long as it lives; a failed write closes the journal for good |
+| COO-3 | high | One agent's wrong message or broken tap ended the watch over all, and the dispatcher then ended every agent | that agent alone is not watched any more, and the summary says why |
+| COO-4 | medium | A link was followed, a pipe hung the coordinator, a file of 2 GB was read whole | opened without following or waiting, a regular file, up to the longest message |
+| COO-5 | medium | A message could overtake the chain it rests on and end the dispatch | messages are fetched first and acted on after the chains are read to their end |
+| COO-6 | medium | A look that found nothing cost 38 ms at 50,000 entries, every 10 ms; writing cost three times one file | an agent's tap is one appended file, read on from the last place |
+| COO-7 | medium | Watching cost the square of the run's length: 2.2 s for 16,000 entries | the facts are kept and added to: 0.02 s |
+| COO-8 | medium | A done message was believed whatever it said | taken only when the chain read is closed with that head and length |
+| COO-9 | low | A batch of over about 655 messages was refused for ever; replay did not say a record was cut short; two copies of the name rule | epochs of 512; replay says whether the record was closed, and `dispatch verify` and Ares ask for it; one rule |
+| COO-10 | medium | A crash between the close and the note of its head could not be recovered | a close that is there is kept |
+
+*Predictions checked* (`evidence/crate-audit/om-coord/`, preregistered). Eight of the ten asked for a weakness and all eight were there, two of them worse or smaller than stated: the second writer leaves a file that still reads and is wrong, and the large file took 1.6 GB and not over 2. The two that asked for soundness hold: 20,000 edits of three records found no crash and no decision the rules did not make, and the buses behave alike.
+
+*One crate or two.* One. It left `om-harness` a day before; its parts share the chain's types.
+
+*Result, 2026-12-25* (`RESULTS.txt`). All ten are fixed and meet their lines. No byte of a record changed, and the old form of a tap is still read.
+
+*Trust boundary (R23).* An agent and everything it writes into its folder is not trusted. The dispatcher and the person at the seat are.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| An agent's messages | bounded files, the message's own form, its place, its agent and its run | that agent is not watched any more, and is named | an agent can end the watch over itself; it is not ended for it |
+| An agent's chain (the tap) | bounded reading, each entry sealed to the one before | the same | a chain invented from its start: it has no key |
+| A second coordinator, or recovery beside a live one | the lock on the journal | none | a file system without locks refuses the start |
+| A damaged or shortened record | the frame rule, the chain and its head | replay, which decides again, and the close | a record cut at an entry under a new head, shown as not closed; invented outside inputs, unless the run is sealed |
+| Another account on the machine | the dispatch's folder is made for its owner alone, by its caller | none | root |
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).

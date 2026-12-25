@@ -4,8 +4,10 @@
 
 # Packet REPORT (ONE_MIND.md §8.4.65), 2026-12-25: first entry at 3 dependents: the edge that shows a coordinated run, the
 # harness that makes one and the report that reads its chain. 7793 lines.
+# 8000 -> 9800 with the crate audit, 2026-12-25: a journal with one writer that tells damage from an unfinished write, files of
+# an agent opened within bounds, a tap that is one file. About 1100 of the 1750 lines are unit tests.
 [om-coord]
-src_lines = 8000
+src_lines = 9800
 dependents = ["om-ares", "om-harness-model", "om-report"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;

@@ -196,18 +196,17 @@ fn a_real_chain_tapped_through_the_spool_is_nudged_and_reads_back_whole() {
         replay_coordinator(&closed.log, &policy, &closed.store, &[(b"a", &tapped)]).unwrap();
     assert_eq!((replayed.head, replayed.sent), (closed.log.head(), 2));
 
-    // A frame edited on disk: the reader names the file.
-    let tap = root.join("a").join("tap");
-    let mut names: Vec<_> = std::fs::read_dir(&tap)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    names.sort();
-    let mut bytes = std::fs::read(&names[1]).unwrap();
-    bytes[5] ^= 1;
-    std::fs::write(&names[1], bytes).unwrap();
+    // A frame edited on disk: the reader names the file and the frame.
+    let tap = root.join("a").join("tap.log");
+    let mut bytes = std::fs::read(&tap).unwrap();
+    let second = 36 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+    bytes[second + 5] ^= 1;
+    std::fs::write(&tap, bytes).unwrap();
     let e = read_tap_chain(&root, b"a").unwrap_err().to_string();
-    assert!(e.contains(&names[1].display().to_string()), "{e}");
+    assert!(
+        e.contains(&tap.display().to_string()) && e.contains("frame=1"),
+        "{e}"
+    );
 }
 
 fn proposal(approach: &str) -> Proposal {

@@ -28,3 +28,25 @@ A10 HOLDS. 2,001 entries of 238 bytes: 640, 603 and 608 ms on the spool, 204, 20
 Seen while reading for the fixes: a reading that fails on its second file has already counted the first as taken, and drops it. A
 batch of more than about 655 messages makes an entry longer than an entry may be, and is refused for ever after. A journal
 that failed in the middle of a write takes the next entry after the broken one.
+
+WHAT THE FIXES SHOWED (2026-12-25; the same probes on the fixed code; other work running, so times are read as ratios)
+COO-1  The 312 edits of A1: 0 taken for a torn end, 0 entries cut off. A journal cut at every one of its bytes still recovers. What is cut
+       is kept beside it (coord.log.torn-N). A run of zeros up to one frame's size counts as torn, since zeros hold no entry; longer is
+       damage. Left: a damaged length on the last frame but one, with the last frame truly torn, still counts as torn; both are in the side file.
+COO-2  Recovery beside a live coordinator is refused and the file is unchanged, in one process and in two; after kill -9 it works. Found with it:
+       recover-coord used to begin the regulator's log of a live coordinator again. The lock is now taken before that.
+COO-3  Eleven faults of agent a (no message, wrong place, another agent, another run, a message only the coordinator sends, no chain, broken
+       tap, a done too early, of another head, of another length): each time b is nudged as before, a's fault is named, the record replays. The seat likewise.
+COO-4  Link 0.04 ms, pipe 4.1 ms, message file of 2 GB 0.02 ms, tap of 2 GB 0.08 ms; peak memory 4 MB (was 1,618). All refused by name.
+COO-5  A message sent between the two looks is taken in this pump or the next, never refused. A chain handed over in parts is read to its end first.
+COO-6  A look that finds nothing at 50,000 entries: 188 ns (was 34 to 38 ms). 2,001 entries: 121 and 141 ms where one file takes 128 and 110; before, 3
+       times one file.
+COO-7  1,000, 4,000 and 16,000 entries: 1.0, 4.0 and 20.1 ms (4.0 and 5.0 times; were 13 and 32). The same facts after every entry of 10,000 random chains.
+COO-8  A done is taken only when the chain read so far is closed with that head and length.
+COO-9  513 messages at once are taken in two epochs. Replay says whether the record was closed, and `dispatch verify` and Ares refuse one that was not.
+COO-10 (medium, found while fixing) A coordinator that died after its close and before the head was noted could not be recovered: a second close
+       was made and refused. A close already there is now kept.
+No byte of a record changed: 80 unit tests, 4 of the suite, and the dispatch and coordinator tests of om-harness-model pass; the old form of the tap is
+still read.
+What it costs to know: an agent whose own messages break the rules is not watched any more and is not ended either; before, the whole dispatch ended. The
+summary names it.
