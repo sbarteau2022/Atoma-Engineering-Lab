@@ -87,3 +87,21 @@ held: 14 sessions, 14 in turn, 2418781 prompt tokens, context of 560 pages, 4 ru
   8000000000 bytes, a state every 64 pages: pages 7112 slots 119: resumed 1536000 preempted 0
   8000000000 bytes, a state every 128 pages: pages 8301 slots 72: resumed 1294336 preempted 0
 exit 0
+
+Added after the independent review: c3 25-48 again, now from distance 16. The rows for 64 and 128 come out to the token.
+
+$ om-reuse mem4-sched --corpus c3-b.txt --budget-gb 4 --in-turn 12 --from-stride 16
+held: 24 sessions, 12 in turn, 19850115 prompt tokens, context of 720 pages, 4 running
+  4000000000 bytes, a state every 16 pages: pages 1873 slots 125: resumed 1352305 preempted 4
+  4000000000 bytes, a state every 32 pages: pages 2707 slots 92: resumed 1398784 preempted 0
+  4000000000 bytes, a state every 64 pages: pages 3482 slots 62: resumed 2711552 preempted 0
+  4000000000 bytes, a state every 128 pages: pages 4064 slots 39: resumed 3866624 preempted 0
+exit 0
+
+$ om-reuse mem4-sched --corpus c3-b.txt --budget-gb 8 --in-turn 12 --from-stride 16
+held: 24 sessions, 12 in turn, 19850115 prompt tokens, context of 720 pages, 4 running
+  8000000000 bytes, a state every 16 pages: pages 3825 slots 247: resumed 5459968 preempted 0
+  8000000000 bytes, a state every 32 pages: pages 5528 slots 180: resumed 6262784 preempted 0
+  8000000000 bytes, a state every 64 pages: pages 7112 slots 119: resumed 7651328 preempted 0
+  8000000000 bytes, a state every 128 pages: pages 8301 slots 72: resumed 7241728 preempted 0
+exit 0

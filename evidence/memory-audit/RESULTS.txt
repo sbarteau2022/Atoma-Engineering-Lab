@@ -230,21 +230,30 @@ Best distance between states in each case, before and after (distance in pages),
   c3 1-24 held    4 GB   3,739,648 ( 64)   4,493,312 ( 64)    +20.2 %    4,493,312    +0.0 %
   c3 1-24 held    8 GB   6,012,928 ( 64)   7,847,936 (128)    +30.5 %    7,794,688    -0.7 %
   c3 25-48 held   4 GB   2,334,720 (128)   3,866,624 (128)    +65.6 %    2,711,552   -29.9 %
-  c3 25-48 held   8 GB   5,718,016 ( 64)   7,651,328 ( 64)    +33.8 %    7,651,328    +0.0 %
-Rows that can be compared (same sessions, budget and distance): 45. More resumed in 40, equal in 1, less in 4: c3 1-24 at 4 GB and 32 pages -1.6 %,
+  c3 25-48 held   8 GB   5,728,256 ( 32)   7,651,328 ( 64)    +33.6 %    7,651,328    +0.0 %
+Rows that can be compared (same sessions, budget and distance): 49. More resumed in 44, equal in 1, less in 4: c3 1-24 at 4 GB and 32 pages -1.6 %,
 at 8 GB and 8 pages -2.5 %, at 8 GB and 16 pages -2.6 %; c1 held at 8 GB and 16 pages -0.1 %. Why was not read; which
 blocks are dropped differs from before, and with a state so often a freed slot is worth least. None of the four is the best distance of its case today.
 P1  HOLDS.  The four rows come out to the token: 2,711,552; 3,866,624; 7,651,328; 7,241,728.
 P2  WRONG by one row: c1 held, 8 GB, 16 pages, resumes 2,048 tokens fewer (0.14 %). Its line was 1 %. On c3, which P2 did not name, three rows lose more
     than 1 %, as said above; had the line named c3, the gain would have to be reported as none. It is reported with these rows beside it.
 P3  HOLDS.  c3 1-24: +20.2 % at 4 GB, +30.5 % at 8 GB.
-P4  HALF.   202 of 202 recordings made before MEM-2 replay. But three expected values that count no state moved too: the totals of prompt and
+P4  HALF.   202 of 202 recordings made before MEM-2 replay. But four expected values that count no state moved too: the pinned heads of a scripted
+    run in om-sched's log_tests.rs (the old ones stay pinned, under the old rule), the totals of prompt and
     decode work in acting_cost.rs (evidence/review/length-history.txt, part 6; its conclusions H-2 and H-3 stand), the fold of a kernel record in
     kernels.rs, and the printed configuration compared in om-server. Each moved because fewer slots are taken or the configuration has one more field.
 P5  HOLDS over the suites: no expected token changed. Not shown with a real model.
 The help text of --checkpoint-stride is made from the last columns: 64 pages is best or at most 13 % behind in 8 of the 11 cases; in the other three
 128 is best and 64 is 20 to 42 % behind.
 Read the figures as of a budget cut in pages and slots by hand (see MEM-4), on three sets of recorded sessions of one harness.
+Independent review, 2026-12-25 (another agent, the code at b4c8e12b): no fault in the scheduler or in replay. 400 pairs of runs of the reference engine
+with the rule on and off, with preemption, restore from disk and small pools: tokens and end reasons differ in none, scheduler counts in 389 (that test
+is not kept here). 12 rows of mem6-bytes.txt came out again to the token. It found the best "before" of c3 25-48 at 8 GB misread (+33.8 % was written for
++33.6 %) and distances 16 and 32 not rerun there; both are put right above, and the four rows are at the end of mem6-bytes.txt. It planted 16 faults; the
+tests caught 12. Three of the other four have a test now. The fourth is older than this packet: under the old rule, which only replay uses, a state also
+kept where a prompt ends on a boundary would pass the unit tests.
+LEFT: om-intel still plans one state more for each sequence than there are boundaries in its context. It is a spare slot in the shared pool now, and is
+left for the plan's own next change, since the served pools follow the plan.
 
 PACKET MEM-3: PAGES CODED WITHOUT LOSS ON DISK (PREREG-MEM-3.txt; mem3-code.txt): MEASURED AND DROPPED
 N1  HOLDS.  1.395 times smaller on both texts, bases included, every byte back.

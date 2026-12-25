@@ -65,7 +65,9 @@
 //! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
 //! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
 //! spill. Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
-//! driver gives a disk budget writes them. `decode(encode(x)) == x` and
+//! driver gives a disk budget writes them. The tag before the checkpoint
+//! stride reads 0x03 where no state is kept at a prompt's exact end (packet
+//! MEM-6); 0x02, the only one older records hold, keeps one. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!

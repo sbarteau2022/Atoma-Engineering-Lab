@@ -1617,6 +1617,39 @@ fn golden_chain_heads_for_a_fixed_script() {
     );
 }
 
+/// The tag before the stride is 0x02 or 0x03 (packet MEM-6). Any other is
+/// refused by name, whatever a later reader may give it.
+#[test]
+fn an_unknown_tag_before_the_checkpoint_stride_is_refused() {
+    let stride = 0x0123_4567u32;
+    let bytes = InputBody {
+        seq: 0,
+        prev: Digest32::ZERO,
+        policy: Digest32::ZERO,
+        event: InputEvent::Open {
+            config: SchedulerConfig {
+                checkpoint_stride: Some(stride),
+                ..cfg(true, true)
+            },
+            pages: Vec::new(),
+            snapshots: Vec::new(),
+        },
+    }
+    .encode();
+    let four = stride.to_le_bytes();
+    let at = bytes.windows(4).position(|w| w == four).unwrap() - 1;
+    for tag in 0..=u8::MAX {
+        let mut b = bytes.clone();
+        b[at] = tag;
+        let e = InputBody::decode(&b, 0).map_err(|e| e.to_string());
+        match tag {
+            2 | 3 => assert!(e.is_ok(), "{tag}"),
+            1 => assert!(e.is_err()), // no stride: its four bytes are left over
+            _ => assert!(e.unwrap_err().contains("checkpoint_stride"), "{tag}"),
+        }
+    }
+}
+
 fn golden(config: SchedulerConfig) -> (String, String) {
     let mut c = session(config);
     c.submit(req(1, (1..=13).collect(), 3)).unwrap();

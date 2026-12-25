@@ -285,5 +285,5 @@ after the first run except by a dated amendment that says what and why.
     withheld  steps 8661  engine tokens 41966  preemptions  52
     in-run    steps 8503  engine tokens 41898  preemptions  54
   H-2 HOLDS. H-3 HOLDS: 4.3 % fewer engine tokens than Off (5.2 % before),
-  because Off itself got cheaper. In-run now computes more tokens than
-  withheld in 2 of 48 cases.
+  because Off itself got cheaper. In-run computes more tokens than withheld
+  in 2 of 48 cases, as before.

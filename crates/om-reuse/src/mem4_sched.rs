@@ -77,12 +77,8 @@ impl Alone {
     }
 }
 
-fn run(
-    arm: &Arm,
-    disk: Option<Disk>,
-    groups: &[&[&Session]],
-) -> Result<(SchedStats, [u64; 2]), OmError> {
-    let cfg = SchedulerConfig {
+fn config(arm: &Arm, spill: bool) -> SchedulerConfig {
+    SchedulerConfig {
         prompt_end_states: false,
         page_tokens: PAGE,
         page_count: arm.pages,
@@ -97,10 +93,18 @@ fn run(
         prefix_cache: true,
         max_waiting: 1024,
         persist: false,
-        spill_snapshots: disk.is_some(),
+        spill_snapshots: spill,
         prefix_index: PrefixIndex::Dag,
         checkpoint_stride: Some(arm.stride),
-    };
+    }
+}
+
+fn run(
+    arm: &Arm,
+    disk: Option<Disk>,
+    groups: &[&[&Session]],
+) -> Result<(SchedStats, [u64; 2]), OmError> {
+    let cfg = config(arm, disk.is_some());
     let refs = |n: u32| (0..n).map(|index| (index, 1));
     let pages = refs(arm.pages).map(|(index, generation)| PageRef { index, generation });
     let snaps = refs(arm.snapshots).map(|(index, generation)| SnapRef { index, generation });
@@ -338,6 +342,18 @@ mod tests {
             ..stats
         };
         assert_eq!(resumed(260, &twice), -40);
+    }
+
+    /// The figures are of the rule the servers run (packet MEM-6): with a
+    /// state kept at each prompt's end they are those of packet MEM-4 again.
+    #[test]
+    fn no_state_is_kept_at_a_prompt_s_end() {
+        let a = Arm {
+            stride: 1,
+            snapshots: 12,
+            pages: 20,
+        };
+        assert!(!config(&a, false).prompt_end_states);
     }
 
     #[test]

@@ -261,7 +261,8 @@ fn fuzz_run(spill: bool, budget: bool) {
             max_running: mr,
             token_budget: eff + mr - 1 + r.n(u64::from(eff * mr)) as u32,
             checkpoint_stride: stride,
-            // One in four as before packet MEM-6, whose records must replay.
+            // One in four under the rule before packet MEM-6. That an older
+            // record is read under it is om-drive's to show (its fixtures).
             prompt_end_states: rec && seed % 4 == 0,
             spill_snapshots: spill,
             ..cfg(rec, true)
