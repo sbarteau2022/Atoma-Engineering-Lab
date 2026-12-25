@@ -37,8 +37,11 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # new dependent. The limit follows the crate down, so the room the cut made is spent only on purpose.
 # 58000 to 53150, 2026-12-24: the code graph's records and their links (4,810 lines) left for om-code, which alone reads
 # them (Result 9). The room left is about what it was before the cut.
+# 53350 to 49350, 2026-12-25: the packet-plan engine and the functions only tests called left (crate audit HAR-6 and HAR-7).
+# The count is 49,132; the limit is that plus 200, rounded up to the next 50, because the open pull requests 218, 230, 236
+# and 243 each add up to 150 lines here.
 [om-harness]
-src_lines = 53350
+src_lines = 49350
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
 # + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.
