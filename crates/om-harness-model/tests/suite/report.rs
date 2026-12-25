@@ -293,7 +293,13 @@ fn our_own_server_s_record_adds_each_step_and_the_seal() {
     let at = |n: &str| dir.path().join(n);
     std::fs::create_dir_all(at("model")).unwrap();
     std::fs::write(at("task.txt"), "Say ab.").unwrap();
-    super::seal_e2e::sealed_run(&at("model"), &at("server"), &at("run"), &at("task.txt"));
+    super::seal_e2e::sealed_run(
+        &at("model"),
+        &at("server"),
+        &at("run"),
+        &at("task.txt"),
+        om_server::backend::PrefixChoice::Pages,
+    );
     let sums = compile(&at("run"), &[at("server")], &at("with")).unwrap();
     assert_eq!(
         check(&at("run"), &[at("server")], &at("with")).unwrap(),
