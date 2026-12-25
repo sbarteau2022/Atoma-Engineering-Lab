@@ -1,0 +1,11 @@
+[package]
+name = "accumulator-main-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Stand-alone: not a member of the lab workspace.
+[workspace]
+
+[dependencies]
+om-torus = { path = "../../../crates/om-torus" }
