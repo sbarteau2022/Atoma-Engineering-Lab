@@ -7,8 +7,8 @@ Nothing was merged tonight, so this run covers main as the day left it.
 GitHub's scheduled full run (gate.yml, event schedule):
 - The last one, run 51604761571 (2026-12-24 14:28Z, head d05a15fb41), was RED in
   "fmt / clippy / test / freeze": clippy::needless_borrows_for_generic_args at
-  crates/om-bench/src/mem3.rs:595 (), under the stable
-  toolchain (1.101) the workflow installs. Main already reads 
+  crates/om-bench/src/mem3.rs:595 (`.map_err(&malformed)`), under the stable
+  toolchain (1.101) the workflow installs. Main already reads `.map_err(malformed)`
   there at c85986ac; the clippy run below is clean.
 - Tonight's could not run, and no dispatch was attempted: GitHub refuses every
   job of this private repo since 2026-12-25 02:57Z ("The job was not started
