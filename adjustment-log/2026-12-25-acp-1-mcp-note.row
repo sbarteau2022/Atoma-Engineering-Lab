@@ -1,0 +1,1 @@
+| 2026-12-25 | ACP-1 follow-up (§8.4.70): the note on the editor's MCP servers no longer offers `--mcp-server`, which `acp` refuses, and says why they are not attached; Mac results and first Zed session recorded | Owner's first Zed session (19:41Z) showed the note; the coordinator found it named a refused flag |

@@ -1306,7 +1306,7 @@ impl Server {
         )?;
         if servers > 0 {
             shared.message(format!(
-                "Note: the editor listed {servers} MCP server(s); om-loop acp does not attach editor MCP servers in this build (give them to om-loop with --mcp-server)."
+                "Note: the editor listed {servers} MCP server(s). This build does not attach them: an MCP server would run outside the shell jail, so om-loop acp refuses --mcp-server as well. The agent works with its own tools: the shell inside the jail, file reads and edits."
             ));
         }
         self.sessions.insert(

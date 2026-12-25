@@ -180,6 +180,34 @@ fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
     );
 }
 
+/// The editor's MCP servers are not attached, and the note says why without
+/// offering a flag the edge refuses.
+#[test]
+fn editor_mcp_servers_are_named_as_not_attached() {
+    let dir = TempDir::new("acp-mcp");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&["text\tok"]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    editor
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    editor.until(0, None);
+    editor.send(
+        json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{
+        "cwd": project, "mcpServers": [{"name":"x","command":"/bin/true","args":[],"env":[]}]}}),
+    );
+    let (new, _) = editor.until(1, None);
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut editor, 2, &session, "Hello.");
+    let (_, notes) = editor.until(2, None);
+    editor.close();
+    let said = said_of(&notes);
+    assert!(said.contains("listed 1 MCP server(s)"), "{said}");
+    assert!(said.contains("does not attach them"), "{said}");
+    assert!(!said.contains("give them to om-loop"), "{said}");
+}
+
 /// Two prompts in one session are two user turns of one run: the shell
 /// ran in the editor's folder, the calls and replies were shown, each turn
 /// ended `end_turn`, and the run's chain replays from its store.
