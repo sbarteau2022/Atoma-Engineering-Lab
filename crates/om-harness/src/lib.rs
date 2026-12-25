@@ -102,6 +102,7 @@ pub mod digest;
 pub mod engine;
 pub mod engineering;
 pub mod executor;
+mod files;
 pub mod ir;
 pub mod judge;
 pub mod receipt;

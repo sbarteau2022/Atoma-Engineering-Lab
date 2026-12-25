@@ -299,7 +299,6 @@ use crate::ir::harness_loop::{
 };
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::OmError;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// First bytes of the facts encoding.
@@ -1064,7 +1063,7 @@ pub struct SitrepFacts {
 // ------------------------------------------------------- reading the folder
 
 fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
-    fs::read(path).map_err(|e| {
+    crate::files::read(path).map_err(|e| {
         refuse(
             "cannot read a run folder file",
             format!("path={}, error=\"{e}\"", path.display()),
