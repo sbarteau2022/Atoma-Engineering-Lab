@@ -16,8 +16,9 @@
 //! Release events in log order, so replay rebuilds it:
 //!
 //! - U1. A [`Population`] belief per proposer key that Release does not
-//!   drop. At the Release of a stream that drafted, it leaks once toward
-//!   `Beta(1, 1)` (keeping [`KEEP`]) and takes the stream's raw counts.
+//!   drop. At the Release of a stream it leaks once toward `Beta(1, 1)`
+//!   (keeping [`KEEP`]) and takes the stream's raw counts, which are none
+//!   for a stream that never drafted.
 //! - U2. A new stream's starting belief, which is also the point its own
 //!   leak pulls toward, is the population tempered to at most `carry`
 //!   pseudo-counts ([`Population::tempered`]). `carry = 0` is `Beta(1, 1)`.

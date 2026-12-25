@@ -46,7 +46,7 @@ pub struct Span {
     pub nth: u32,
 }
 
-/// How a tool call ended, as packet TEL-1 divides them. `Rule` is this
+/// How a tool call ended, as packet TEL-1 divides them. `RefusedRule` is this
 /// build's: the loop's own rules (a budget, a readback that is due) refuse
 /// calls that are neither malformed nor forbidden.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -180,6 +180,8 @@ pub struct Recorded {
     pub times: Option<Times>,
     /// The run and the turn this one was started from, if from another.
     pub origin: Option<Origin>,
+    /// What a server's record says of a call, by (turn, attempt). Empty when
+    /// no `--record` was given.
     pub served: BTreeMap<(u32, u32), Served>,
     /// The digest of the seal's body for this run and the server records
     /// given (a signed seal of the same run has the same one), or why none
@@ -191,6 +193,8 @@ pub struct Recorded {
 }
 
 pub struct Agent {
+    /// The slice's name in a dispatch, `loop` for a single run. The agent's
+    /// log is `agents/NAME.json`.
     pub name: String,
     /// The record, or why there is none.
     pub record: Had<Recorded>,
@@ -237,7 +241,8 @@ impl Recorded {
     /// The times log is this run's: its calls are the transcript's requests in
     /// order, and there is one for each model attempt of the chain, but for
     /// the last ones when the loop could not ask. A run that ended in an
-    /// error may have made one call more than its chain could record.
+    /// error may have made a call more than its chain could record, so extra
+    /// calls are refused only in a run that closed.
     fn hold_times(&self, dir: &Path) -> Result<(), String> {
         let Some(t) = &self.times else {
             return Ok(());

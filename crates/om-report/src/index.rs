@@ -77,7 +77,9 @@ fn facts(report: &Path) -> Result<String, String> {
     ))
 }
 
-/// The table of every report in `root`, one line each, in name order.
+/// The table of every report in `root`, one line each, in name order. Each is
+/// checked with no server record, so one compiled with `--record` is listed
+/// as not holding.
 pub fn index(root: &Path) -> Result<String, String> {
     let mut names: Vec<String> = std::fs::read_dir(root)
         .map_err(|e| format!("cannot read {}: {e}", root.display()))?
