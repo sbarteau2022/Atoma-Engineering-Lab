@@ -527,7 +527,12 @@ pub struct SchedulerCore {
     /// resident; an admission writes it back into a fresh page.
     spilled_pages: BTreeMap<BlockHash, SpilledBlock>,
     /// Stage OFF, page runs. For a block, how many of its children's pages
-    /// went to disk: the block's page is part of their restore point.
+    /// went to disk: the block's page is part of their restore point. Under
+    /// a disk budget (packet MEM-2) a page leaving the disk takes its count
+    /// away, so this is exact. Without one it only grows, one entry per
+    /// parent a child was ever spilled under, and such a parent is spilled
+    /// when evicted even once no child is listed on disk: runs recorded
+    /// before the budget decided so, and replay so.
     spilled_children: BTreeMap<BlockHash, u32>,
     /// Packet MEM-2. For a block, in the cache or not, how many of its
     /// children are cached: they need its page to be found.
