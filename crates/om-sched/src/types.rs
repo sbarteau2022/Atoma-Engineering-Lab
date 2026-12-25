@@ -219,6 +219,9 @@ pub struct SchedStats {
     /// Stage OFF, page runs. Spilled pages written back into a fresh page
     /// for a prefix hit.
     pub restored_pages: u64,
+    /// Packet MEM-2. Files dropped from the disk: checkpoints and pages.
+    pub dropped_snapshots: u64,
+    pub dropped_pages: u64,
     /// Blocks put back into the prefix cache by an `Adopt` input.
     pub adopted_blocks: u64,
     /// Recompute preemptions triggered by lazy page assignment.
@@ -282,6 +285,17 @@ pub enum IoAction {
     /// `page` before the step this input planned is submitted: a sequence
     /// admitted by it reads the page as its prefix.
     RestorePage { hash: BlockHash, page: PageRef },
+    /// Packet MEM-2. Delete the file written for block `hash`: nothing will
+    /// ask for it again unless it is spilled anew. Done in its place in the
+    /// list, after a restore of the same file.
+    DropSpilled { hash: BlockHash, file: DiskFile },
+}
+
+/// Which file of a block on disk: its checkpoint or its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskFile {
+    Snapshot,
+    Page,
 }
 
 /// A cached block as a restart needs it (parents before children).

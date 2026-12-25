@@ -1395,6 +1395,8 @@ fn verify_run_inner(
         let _ = std::fs::remove_dir_all(&d);
         pipe.attach_restore_points(&d)
             .map_err(|e| named("restore", e))?;
+        // The run's disk budgets are in its log; this disk's room is not asked.
+        pipe.set_room(None);
         Some(TempDir(d))
     } else {
         None

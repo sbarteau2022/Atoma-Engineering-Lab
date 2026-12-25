@@ -150,7 +150,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 [om-drive]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
 # With both, 17300.
-src_lines = 17500
+# 17500 -> 17900 with packet MEM-2, 2026-12-25: the restore folder's moving budget, its drops and what a full disk does.
+src_lines = 17900
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -158,8 +159,11 @@ dependents = ["om-harness-model", "om-seal", "om-server"]
 # Packet SYS-1, 2026-12-24: 19600 -> 19900 for teacher forcing (RequestSampling::Forced, its tag, its refusal,
 # the commit of the forced token, no step ahead or drafts for it).
 [om-sched]
-src_lines = 19900
-dependents = ["om-drive", "om-seal", "om-server"]
+# 19900 -> 21000 with packet MEM-2, 2026-12-25: what is on disk is counted and dropped by recorded decisions (machine/disk.rs),
+# and the tests its review asked for.
+src_lines = 21000
+# + om-reuse with packet MEM-4, 2026-12-25: it runs the scheduler itself over the recorded sessions (mem4_sched.rs).
+dependents = ["om-drive", "om-reuse", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal decodes the record id and admission log the server
 # writes; om-harness-model only as a dev-dependency (its tests drive the server's chat edge).

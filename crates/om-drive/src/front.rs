@@ -685,8 +685,8 @@ pub struct ShutdownEnd {
     /// The step program's setting and counts over the whole run (packet
     /// T-S1a).
     pub step_program: StepProgramStats,
-    /// Stage OFF: what the restore store did and the wall time of each
-    /// spill and restore, when restore points were attached.
+    /// Stage OFF: what the restore store did and the wall times of the
+    /// last spills and restores, when restore points were attached.
     pub restore: Option<(crate::restore::RestoreStats, Vec<crate::restore::IoTime>)>,
 }
 
