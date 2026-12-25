@@ -1,0 +1,532 @@
+What a pull request's run does twice, for ONE_MIND §3.3.1, Result 13. Read and measured on 2026-12-25, 02:00Z to 04:20Z.
+
+GitHub's side: the runs of the workflow `gate` that did paid work between 2026-12-24T19:51Z, when the repository became
+private, and 2026-12-25T02:57Z, when its free minutes were used up (`gh api repos/<owner>/<repository>/actions/...`: each
+job's steps and times; the logs where a step had to be split). A job is billed by the minute, rounded up. This side: the
+container of the session, held to two processors (`taskset -c 0,1`), rustc and cargo 1.101.0 as in the CI,
+CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
+
+1. Which tests reach the code a feature adds
+
+  The first statements behind each feature were made to write the test's name to a file and then stop (the Rust ones by a
+  panic): om-code's C-family parser and the function that says whether the build holds it, om-memory's open of the store, and
+  for MLX the three entry points the Rust side calls first (the device's description, the substrate's, the engine's). The
+  whole change is in section 7. Then each suite ran with its feature on.
+
+    feature     suite                      tests   reach it   where
+    c-family    om-code                      136         56   abi::linked, c_family, two of cli, three of link, five of port
+    c-family    om-harness-model             270          6   code4_symbols (4), dispatch (1), symbol_pins_options (1)
+    edge        om-harness-model             271          3   ctx1b_options, loop2_options, run_folder (1 each)
+    mlx         om-core, om-drive            all programs that make an engine
+    mlx         om-server                    auth, limits, limits_attack, relay, streaming, text_routes and tls start no engine;
+                                             they reach the device's description when the server starts, and so do transport,
+                                             contract and binary, which still run
+
+  Not left out although no test of theirs reaches the feature: digests, spans, hostile and seam of om-code (under a second
+  together). h_parse is left out: it reads the repository's Rust files with the Rust parser and is most of the suite's time.
+  With MLX compiled in, the page pool and the snapshot store are other C++ code, so a program that makes an engine is never
+  one to leave out.
+
+  The filters: the harness's files that hold the text "--memory" (the option that gives a run a store) are exactly the three
+  files above, and those that hold "digest" (the command whose answer a run over a code graph must state) are exactly the three
+  of c-family. No file under tests/suite/common holds either; a check fails if one does.
+
+2. The steps, whole and narrowed, on two processors
+
+    om-memory job, tests of om-harness-model with edge     42.2      1.3
+      the same with om-memory in scope                    107       32.4   (27.5 of the 107 is the build)
+    om-harness-model with c-family, three rounds          42.4 34.8 35.1    5.1  5.1  5.2
+    om-code with c-family, three rounds                   42.3 42.4 40.8   30.2 28.2 28.9
+    om-core, om-drive and om-server with MLX              156.5    93.5    (built before; two tests at a time)
+      the same with four tests at a time                  138.0    88.4
+
+  Nothing failed: 25 tests of the harness with c-family, 28 with edge, 132 of om-code, and with MLX 585 in 65 programs
+  where the whole step has 711 in 75. The ten are om-server's seven and the doc tests of the three crates. Each of them ran in
+  the gate job of the same run, without the feature: the MLX job's crates are always among the gate job's.
+
+3. Lint without the C++ engine
+
+  om-engine-sys's build script compiled the C++ for `cargo clippy` too. Two steps of the gate job and one of the MLX job paid
+  for it. All crates of the workspace built anew each time, crates.io's kept; three rounds, before and after in turn.
+
+    gate job, workspace        before 46.4 46.1 47.4   after 38.9 37.9 42.1
+    gate job, mlx check        before 18.9 18.5 19.1   after 11.4 11.6 11.4
+    MLX job                    before 38.1 36.1 36.2   after 14.8 14.2 13.1
+
+  On GitHub the MLX job's step took 69 s at the median of 37 jobs (41 to 103). In the four logs read whose cache held all of
+  crates.io, 36 to 59 s of a step of 41 to 78 passed while nothing but the engine was being built. The replay below takes 0.6
+  of the step, the share measured here.
+  The build that clippy gets cannot be linked: it names a library that does not exist, and `cargo test` and `cargo build`
+  never take it, because Cargo keeps what it builds under a workspace wrapper apart. Tried: linking it by hand stops with
+  "unable to find library -lom_engine_lint_only_cannot_link". A workspace that takes om-engine-sys from outside
+  (scripts/bench/update_rule) still compiles the C++ under clippy, because Cargo names the wrapper to workspace members only.
+
+4. Four tests at a time on two processors
+
+  Medians of two rounds, 2 threads and 4 in turn; 84 runs, 0 failed.
+
+    om-drive --test acting_cost          39.7   37.2
+    om-code --test suite                 38.2   41.5
+    om-harness-model --test suite        35.8   21.3
+    om-server --test limits_attack       30.2   30.2
+    om-freeze --test freeze              29.5   29.6
+    om-server --test relay_load          15.1   15.4
+    om-drive --test threaded             13.9   13.8
+    om-sched --lib                       12.6   13.9
+    om-drive --lib                       12.4   11.5
+    om-drive --test verify               12.2   11.9
+    om-ple --test serve                  10.6    8.4
+    om-reuse --bins                       8.7    8.1
+    om-harness --test suite               7.8    6.3
+    om-torus --lib                        6.2    5.7
+    om-harness --lib                      6.2    6.7
+    om-server --test reference            6.0    5.3
+    om-server --test relay                4.5    2.5
+    om-server --test auth                 4.0    3.2
+    om-server --test lane                 3.8    3.6
+    om-harness-mcp --test suite           3.8    2.2
+    om-telemetry --test suite             3.3    2.5
+    all                                 304.4  280.9
+
+  A second reading of ten of them with 2, 4 and 8 threads (60 runs, none failed) put the harness's suite at 34 s with 2, 19 and
+  26 with 4, 16 and 28 with 8. The programs that compute (om-code, om-sched, om-drive) gain nothing or lose a little.
+
+5. The paid runs under the new rules
+
+  Each run's change was put through the new scope.py at the commit it ran on; a job that would not have run is taken out,
+  and a step that would have been shorter is shortened by what sections 2 to 4 say, or by the same tests' time in the logs of
+  GitHub where that was read (the constants at the top of replay.py). First each run with its minutes billed and its minutes
+  replayed, then the sums.
+
+    51712747817 push full 6 6
+    51712243700 pull scoped 31 21
+    51711164356 pull scoped 15 12
+    51710943209 push scoped 23 14
+    51710705504 push scoped 1 1
+    51709075448 pull full 91 90
+    51701887072 pull scoped 25 15
+    51701217522 pull full 91 89
+    51692576680 pull scoped 28 22
+    51692390865 pull scoped 23 17
+    51692227614 pull scoped 1 1
+    51691535076 pull scoped 6 6
+    51691501128 pull scoped 28 20
+    51691230157 push scoped 25 19
+    51690741473 pull scoped 21 17
+    51690695224 pull scoped 1 1
+    51690183148 pull scoped 26 20
+    51689389473 pull scoped 1 1
+    51689244426 pull scoped 14 12
+    51689243068 pull scoped 24 17
+    51689242956 pull scoped 22 19
+    51689241980 pull scoped 36 26
+    51689240197 pull scoped 3 3
+    51689239689 pull scoped 22 18
+    51689240445 pull scoped 21 17
+    51689239272 pull scoped 5 5
+    51687514424 pull scoped 6 6
+    51687464638 pull scoped 14 12
+    51687186167 push scoped 1 1
+    51683559684 pull scoped 40 30
+    51677504639 push full 13 12
+    51677053331 pull scoped 72 63
+    51675306536 pull full 65 64
+    51670590813 pull full 77 75
+    51669517395 pull scoped 5 5
+    51667776617 pull scoped 22 16
+    51667515492 pull scoped 4 4
+    51667512786 pull scoped 20 17
+    51667512832 pull scoped 20 16
+    51667512552 pull scoped 5 5
+    51667512981 pull scoped 13 11
+    51667512438 pull scoped 19 11
+    51667513484 pull scoped 20 13
+    51667512203 pull scoped 17 14
+    51667513742 pull scoped 37 29
+    51667510943 pull scoped 49 39
+    51664485614 push scoped 91 87
+    51663869988 pull scoped 41 35
+    51663841951 pull scoped 16 13
+    51663838397 pull scoped 17 14
+    51663837644 pull scoped 21 18
+    51663835819 pull scoped 19 12
+    51663835452 pull scoped 20 13
+    51663836376 pull scoped 5 5
+    51663836013 pull scoped 46 38
+    51663835558 pull scoped 56 45
+    51663834562 pull scoped 12 10
+    51663834227 pull scoped 6 6
+    51662091640 pull full 90 88
+    51661154109 pull scoped 48 40
+    51660582524 pull scoped 81 78
+    51658820602 push scoped 22 16
+    51658746438 pull scoped 94 89
+    51657127304 pull scoped 20 15
+    51656881150 pull scoped 5 5
+    51656876473 pull scoped 80 75
+    51656748681 pull scoped 13 10
+    51656468819 push scoped 92 85
+
+    84 runs of the gate, 68 with a job that was billed; 9 runs of fold-log not counted
+    job                                           jobs  billed   new  gone
+    fmt / clippy / test / freeze                    61    540    515    0
+    om-mind with the surreal feature                28    330    330    0
+    MLX executor on the CPU backend (PORT-0)        36    276    197    0
+    om-memory with the edge feature                 28    192    163    0
+    om-code with the c-family feature               31    168    131    0
+    system gate                                     37    152     47   26
+    native engine suites (MLX CPU)                  11    150    150    0
+    native engine suites (portable)                 11    128    128    0
+    scope                                           68     68     68    0
+    total 2004 1729 13.7%
+    {'system': 93, 'once': 86, 'lint': 36, 'parity': 31, 'threads': 15} minutes of time by part, before rounding
+     54 scoped of a pull request    1316  1082  a run 24.4 20.0
+      2 full on main                  19    18  a run 9.5 9.0
+      7 scoped on main               255   223  a run 36.4 31.9
+      5 full of a pull request       414   406  a run 82.8 81.2
+
+  `once` is a test run a second time in a feature job; `parity` the build of the parity runner of sandbox/mlx-executor when
+  neither it nor a crate it is made from had changed. 26 of the 37 runs of the system gate followed a gate job that had run
+  every leg.
+
+6. Mutants of the new checks
+
+  Each was put in alone and scripts/ci/tests/test_scope.py run. All ten made it fail.
+    NO_ENGINE of the MLX step: one more program than the list the test states, one that starts an engine (transport), and one
+    that does not exist; the text "--memory" of the memory step and "digest" of the c-family step changed; "--memory" put into
+    tests/suite/common/mod.rs (this one was missed until the check looked into folders); the system gate's rule without its new
+    condition; `parity` always false; the parity runner's crates without the crates below them; another file of om-code's
+    suite (hostile) left out in place of h_parse.
+
+7. The scripts
+
+  probe.diff (applied to 5a3b7852, in a checkout with a target folder of its own)
+    diff --git a/crates/om-code/src/lib.rs b/crates/om-code/src/lib.rs
+    index 8df01855..d443fbfd 100644
+    --- a/crates/om-code/src/lib.rs
+    +++ b/crates/om-code/src/lib.rs
+    @@ -131,10 +131,26 @@ pub fn classify(path: &str) -> Option<FileClass> {
+     }
+
+     /// Whether this build holds the C-family parser.
+    -pub const fn c_family_enabled() -> bool {
+    +#[track_caller]
+    +pub fn c_family_enabled() -> bool {
+    +    probe_hit("c-family");
+         cfg!(feature = "c-family")
+     }
+
+    +/// Probe: says that a feature-dependent path was reached.
+    +pub fn probe_hit(_what: &str) {
+    +    use std::io::Write;
+    +    let line = format!(
+    +        "c-family\t{}\t{}\t{}\n",
+    +        std::thread::current().name().unwrap_or("-"),
+    +        std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(),
+    +        std::env::args().take(12).collect::<Vec<_>>().join(" ")
+    +    );
+    +    let _ = std::fs::OpenOptions::new().create(true).append(true)
+    +        .open("<work>/probe.hits").and_then(|mut f| f.write_all(line.as_bytes()));
+    +    panic!("PROBE reached");
+    +}
+    +
+     impl fmt::Display for CodeError {
+         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+             write!(f, "om-code: {} ({})", self.what, self.path)
+    @@ -197,6 +213,7 @@ pub fn c_family_unit(path: &str, file_key: Digest32, bytes: &[u8]) -> Result<Uni
+         }
+         #[cfg(feature = "c-family")]
+         {
+    +        probe_hit("c-family");
+             if class == Some(FileClass::CFamilyUncovered) {
+                 let facts = c_family::uncovered(file_key, bytes);
+                 facts.check().map_err(|e| CodeError {
+    diff --git a/crates/om-memory/src/store.rs b/crates/om-memory/src/store.rs
+    index fe8a43b9..3535885b 100644
+    --- a/crates/om-memory/src/store.rs
+    +++ b/crates/om-memory/src/store.rs
+    @@ -130,6 +130,18 @@ fn shard_config() -> qdrant_edge::EdgeConfig {
+     /// one the record says (no dense vector, one sparse field with the `Idf`
+     /// modifier).
+     pub fn open(dir: &Path) -> Result<Memory, OmError> {
+    +    if true {
+    +    use std::io::Write;
+    +    let line = format!(
+    +        "edge\t{}\t{}\t{}\n",
+    +        std::thread::current().name().unwrap_or("-"),
+    +        std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default(),
+    +        std::env::args().take(12).collect::<Vec<_>>().join(" ")
+    +    );
+    +    let _ = std::fs::OpenOptions::new().create(true).append(true)
+    +        .open("<work>/probe.hits").and_then(|mut f| f.write_all(line.as_bytes()));
+    +    panic!("PROBE reached");
+    +}
+         let expected = Identity::current();
+         std::fs::create_dir_all(dir).map_err(|e| {
+             refused(
+    diff --git a/native/rt/rt_accel_mlx.cpp b/native/rt/rt_accel_mlx.cpp
+    index efa805ab..a1ef6bfa 100644
+    --- a/native/rt/rt_accel_mlx.cpp
+    +++ b/native/rt/rt_accel_mlx.cpp
+    @@ -1,3 +1,13 @@
+    +#include <pthread.h>
+    +#include <cstdio>
+    +#include <string>
+    +static void probe_hit(const char* what) {
+    +    char name[32] = {0};
+    +    pthread_getname_np(pthread_self(), name, sizeof name);
+    +    std::string cmd;
+    +    if (FILE* f = fopen("/proc/self/cmdline", "r")) { int c; while ((c = fgetc(f)) != EOF) cmd.push_back(c ? char(c) : ' '); fclose(f); }
+    +    if (FILE* f = fopen("<work>/probe.hits", "a")) { fprintf(f, "%s\t%s\t%s\n", what, name, cmd.substr(0, 400).c_str()); fclose(f); }
+    +}
+     // Provenance: written in this repository (2026-12-22, packet PORT-1, thread "Make the engine testable without the
+     // Mac"). No source counterpart.
+     //
+    @@ -88,6 +98,7 @@ int32_t guarded(const char* site, rt_error* err, F&& body) noexcept {
+     }  // namespace
+
+     extern "C" int32_t rt_accel_describe(rt_accel* out, rt_error* err) {
+    +    probe_hit("accel");
+         if (!out) {
+             set_error(err, RT_INVALID_ARGUMENT, "rt_accel_describe: out is NULL");
+             return RT_INVALID_ARGUMENT;
+    @@ -114,6 +125,7 @@ extern "C" int32_t rt_accel_describe(rt_accel* out, rt_error* err) {
+     }
+
+     extern "C" int32_t rt_accel_arch_describe(rt_accel_arch* out, rt_error* err) {
+    +    probe_hit("accel");
+         if (!out) {
+             set_error(err, RT_INVALID_ARGUMENT, "rt_accel_arch_describe: out is NULL");
+             return RT_INVALID_ARGUMENT;
+    diff --git a/native/rt/rt_engine.cpp b/native/rt/rt_engine.cpp
+    index 52f3006a..3b6b9646 100644
+    --- a/native/rt/rt_engine.cpp
+    +++ b/native/rt/rt_engine.cpp
+    @@ -1,3 +1,6 @@
+    +#include <pthread.h>
+    +#include <cstdio>
+    +#include <string>
+     // Provenance: sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc5245b, native/rt/rt_engine.cpp.
+     // Intake IR-A-ENG-01 (ONE_MIND.md 4.6). Refactored at intake: failures keep
+     // their text end to end, broken invariants latch a sticky fault, and every
+    @@ -177,6 +180,13 @@ struct ModelCopy {
+         ModelCopy& operator=(const ModelCopy&) = delete;
+     };
+
+    +static void probe_hit(const char* what) {
+    +    char name[32] = {0};
+    +    pthread_getname_np(pthread_self(), name, sizeof name);
+    +    std::string cmd;
+    +    if (FILE* f = fopen("/proc/self/cmdline", "r")) { int c; while ((c = fgetc(f)) != EOF) cmd.push_back(c ? char(c) : ' '); fclose(f); }
+    +    if (FILE* f = fopen("<work>/probe.hits", "a")) { fprintf(f, "%s\t%s\t%s\n", what, name, cmd.substr(0, 400).c_str()); fclose(f); }
+    +}
+     // Builds the executor from already-validated descriptors (rt_engine_create
+     // validates first); the executor may still reject the model (RT_UNSUPPORTED).
+     // `weights` non-NULL selects the real-weight MLX executor, whose conventions
+    @@ -185,6 +195,7 @@ struct ModelCopy {
+     std::unique_ptr<rt::Executor> build_executor(const rt_model_desc& model, const rt_pool_desc& pool,
+                                                  const rt_weights_desc* weights, const rt_weight_conventions* conventions,
+                                                  const rt_mlx_settings* settings) {
+    +    probe_hit("engine");
+     #ifdef RT_HAVE_MLX_EXECUTOR
+         if (weights && (!settings || !conventions))
+             rt::fail(RT_INTERNAL, Diag("real weights reached the executor factory without what must be stated with them")
+    diff --git a/native/rt/rt_substrate.cpp b/native/rt/rt_substrate.cpp
+    index ad33d985..4c1187b3 100644
+    --- a/native/rt/rt_substrate.cpp
+    +++ b/native/rt/rt_substrate.cpp
+    @@ -1,3 +1,13 @@
+    +#include <pthread.h>
+    +#include <cstdio>
+    +#include <string>
+    +static void probe_hit(const char* what) {
+    +    char name[32] = {0};
+    +    pthread_getname_np(pthread_self(), name, sizeof name);
+    +    std::string cmd;
+    +    if (FILE* f = fopen("/proc/self/cmdline", "r")) { int c; while ((c = fgetc(f)) != EOF) cmd.push_back(c ? char(c) : ' '); fclose(f); }
+    +    if (FILE* f = fopen("<work>/probe.hits", "a")) { fprintf(f, "%s\t%s\t%s\n", what, name, cmd.substr(0, 400).c_str()); fclose(f); }
+    +}
+     // Provenance: written in Atoma-Engineering-Lab for intake IR-A-ENG-01 (ONE_MIND.md 4.6).
+     // No source counterpart.
+     //
+    @@ -102,6 +112,7 @@ extern "C" int32_t rt_substrate_describe(rt_substrate* out, rt_error* err) {
+     #endif
+
+         s.backends = RT_BACKEND_REFERENCE;
+    +    probe_hit("substrate");
+     #ifdef RT_HAVE_MLX_EXECUTOR
+         s.backends |= RT_BACKEND_MLX;
+     #endif
+
+  rounds.sh (before.rs is build.rs at 5a3b7852, after.rs this change's)
+    #!/usr/bin/env bash
+    # The gate job's lint steps, before and after, in turn. Every crate of the workspace is built anew, crates.io is kept.
+    set -eu
+    cd <work>/r12/clone
+    export CARGO_TARGET_DIR=<work>/target CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    now() { date +%s.%N; }
+    lints() {
+      a=$(now); taskset -c 0,1 cargo clippy --workspace --all-targets --locked -- -D warnings 2>><work>/out
+      seams="$(grep -l '^test-seam = ' crates/*/Cargo.toml | sed 's|crates/\(.*\)/Cargo.toml|-p \1|')"
+      taskset -c 0,1 cargo clippy $seams --lib --locked -- -D warnings 2>><work>/out
+      b=$(now); OM_MLX_RUST_CHECK_ONLY=1 taskset -c 0,1 cargo clippy --package om-engine-sys --package om-core --package om-drive --package om-server --features om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx --all-targets -- -D warnings 2>><work>/out
+      c=$(now); echo "$1 $2 workspace $(echo "$b-$a"|bc) mlx $(echo "$c-$b"|bc)"
+    }
+    for round in warm 1 2 3; do
+      for arm in before after; do
+        cp <work>/$arm.rs crates/om-engine-sys/build.rs
+        cargo clean --workspace -q 2>/dev/null || true
+        lints $round $arm
+      done
+    done
+
+  mlxtests.sh (s-mlx.sh is the step's text in gate.yml)
+    #!/usr/bin/env bash
+    # The MLX job's test step as the workflow states it (s-mlx.sh), whole and narrowed, on two processors.
+    cd <repository>; S=<work>
+    export CARGO_TARGET_DIR=$S/mlxtarget CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export OM_MLX_ROOT=$S/mlxvenv/lib/python3.13/site-packages/mlx OM_MLX_DEVICE=cpu OM_MLX_VERSION=0.32.5
+    export PACKAGES="-p om-core -p om-drive -p om-server" FEATURES="om-core/mlx,om-drive/mlx,om-server/mlx" NO_ENGINE="auth limits limits_attack relay streaming text_routes tls"
+    cargo test $PACKAGES --features "$FEATURES" --no-run >$S/mlxtests.build 2>&1
+    for arm in "true 2" "true 4" "false 4" "false 2"; do set -- $arm
+      s=$(date +%s.%N); WHOLE=$1 RUST_TEST_THREADS=$2 taskset -c 0,1 bash -eo pipefail $S/s-mlx.sh >$S/mlxtests.$1.$2 2>&1
+      echo "whole=$1 threads=$2 rc=$? $(echo "$(date +%s.%N)-$s"|bc) programs=$(grep -c '^test result: ok' $S/mlxtests.$1.$2) passed=$(grep '^test result' $S/mlxtests.$1.$2 | awk '{n+=$4} END {print n}')"
+    done
+
+  mlxlint.sh
+    #!/usr/bin/env bash
+    # The MLX job's lint step, before and after, in turn, on two processors. The workspace's crates are built anew each time.
+    set -eu
+    cd <work>/wt
+    export CARGO_TARGET_DIR=<work>/mlxlint-target CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
+    export OM_MLX_ROOT=<work>/mlxvenv/lib/python3.13/site-packages/mlx OM_MLX_DEVICE=cpu OM_MLX_VERSION=0.32.5
+    F=om-engine-sys/mlx,om-core/mlx,om-drive/mlx,om-server/mlx
+    for round in warm 1 2 3; do for arm in before after; do
+      cp <work>/$arm.rs crates/om-engine-sys/build.rs
+      cargo clean --workspace -q 2>/dev/null || true
+      a=$(date +%s.%N)
+      taskset -c 0,1 cargo clippy -p om-engine-sys -p om-core -p om-drive -p om-server --features $F --all-targets -- -D warnings ><work>/mlxlint.out 2>&1
+      echo "$round $arm $(echo "$(date +%s.%N)-$a"|bc)"
+    done; done
+
+  cpu.py
+    # CPU time against wall time of single test programs, on processors 0 and 1, with 2 and 4 test threads.
+    import subprocess,os,time,re,json,sys
+    os.chdir('<repository>')
+    env=dict(os.environ,CARGO_TARGET_DIR='<work>/arm-after',CARGO_PROFILE_DEV_DEBUG='0',CARGO_INCREMENTAL='0')
+    P=[('om-harness-model','--test suite'),('om-server','--test limits_attack'),('om-server','--test relay_load'),('om-server','--test relay'),('om-server','--test reference'),('om-server','--test auth'),('om-server','--test lane'),
+    ('om-harness','--test suite'),('om-harness','--lib'),('om-harness-mcp','--test suite'),('om-sched','--lib'),('om-drive','--lib'),('om-ple','--test serve'),('om-reuse','--bins'),('om-telemetry','--test suite'),('om-freeze','--test freeze'),('om-torus','--lib'),('om-code','--test suite'),('om-drive','--test verify'),('om-drive','--test threaded'),('om-drive','--test acting_cost')]
+    for p,t in P: subprocess.run(['cargo','test','--no-run','--locked','-p',p,*t.split()],env=env,check=True,capture_output=True)
+    for rnd in range(int(sys.argv[1])):
+        for p,t in P:
+            for n in ('2','4'):
+                a=os.times(); s=time.time()
+                r=subprocess.run(['taskset','-c','0,1','cargo','test','--locked','-p',p,*t.split()],env=dict(env,RUST_TEST_THREADS=n),capture_output=True,text=True)
+                w=time.time()-s; b=os.times(); c=b.children_user+b.children_system-a.children_user-a.children_system
+                f=re.findall(r'finished in ([\d.]+)s',r.stdout); ok=re.findall(r'test result: (\w+)\. (\d+) passed; (\d+) failed',r.stdout)
+                print(json.dumps(dict(round=rnd,prog=p+' '+t,threads=n,wall=round(w,1),inner=f,cpu=round(c,1),busy=round(c/w/2,2),rc=r.returncode,ok=ok,failed=re.findall(r'^test (\S+) \.\.\. FAILED',r.stdout,re.M))),flush=True)
+
+  replay.py. all.json: the runs and their jobs as GitHub gives them. trees.json: for each run the commit it was compared with and
+  the merge it tested. cache/: what the new scope.py answers for that pair.
+    """Minutes the paid runs since the repository went private would have cost under Result 13. Each job's own step times,
+    less what was measured for the parts left out; every job rounded up to a whole minute, as it is billed."""
+    import json, math, statistics as st, collections, sys
+    from datetime import datetime as D
+    P=lambda s:D.fromisoformat(s.replace('Z','+00:00'))
+    d=json.load(open('all.json')); T=json.load(open('trees.json'))
+    LINT_GATE=7.5; LINT_MLX=.6; THREADS=.074; EDGE=84; HM=66; CODE=27; SERVER=51
+    PAR={'om-ir','om-engine-ir','om-discover','om-engine-sys','om-core'}
+    kinds=collections.defaultdict(collections.Counter); old=collections.Counter(); new=collections.Counter(); n=collections.Counter(); gone=collections.Counter(); parts=collections.Counter()
+    secs=lambda x:(P(x['completed_at'])-P(x['started_at'])).total_seconds()
+    J=d['jobs']; miss=0
+    for run,js in J.items():
+        if run not in T: miss+=1; continue  # runs of the other workflow, fold-log
+        b,h=T[run]; s=json.load(open(f'cache/{b[:12]}-{h[:12]}.json')); s.setdefault('whole',[])
+        r=d['runs'][run]; K=kinds[('full' if s.get('full') else 'scoped')+(' on main' if r['event']=='push' else ' of a pull request')]; m=[0,0]
+        for j in js:
+            if j['conclusion'] in ('skipped',None) or not j.get('steps') or not j['completed_at']: continue
+            t=secs(j)
+            if t<=0: continue
+            name=j['name']; o=math.ceil(t/60); old[name]+=o; n[name]+=1
+            S=[x for x in j['steps'] if x.get('completed_at') and x.get('started_at') and x['conclusion']!='skipped']
+            step=lambda k:sum(secs(x) for x in S if k in x['name'])
+            full=s.get('full'); cut=collections.Counter()
+            if name.startswith('fmt'):
+                for k in ('Clippy, warnings denied','Clippy and the relay tests'):
+                    if step(k)>LINT_GATE: cut['lint']+=LINT_GATE
+                cut['threads']+=max(0,step('Tests of the crates in scope')-60)*THREADS
+            elif name.startswith('om-memory'):
+                if not full and 'memory' not in s['whole']: cut['once']+=min(EDGE,max(0,step('Test ')-20))
+            elif name.startswith('om-code'):
+                if not full and 'code-c-family' not in s['whole']:
+                    cut['once']+=min(HM,max(0,step('Test om-harness-model')-20)); cut['once']+=min(CODE,max(0,step('Test om-code')-20))
+            elif name.startswith('MLX executor'):
+                cut['lint']+=LINT_MLX*step('Clippy')
+                if not full and 'mlx-cpu' not in s['whole']:
+                    if 'om-server' in s['mlx']: cut['once']+=min(SERVER,max(0,step('Test the MLX')-60))
+                    if not s['native'] and not PAR&set(s['touched']): cut['parity']+=step('Build the PR-MLX-3')
+            elif name=='system gate':
+                if not full and 'system' not in s['whole'] and 'om-harness-model' in s['crates']: cut['system']+=t; gone[name]+=1
+            w=math.ceil(max(0,t-sum(cut.values()))/60); new[name]+=w; m[0]+=o; m[1]+=w
+            for k,v in cut.items(): parts[k]+=v
+        if m[0]: K['runs']+=1; K['billed']+=m[0]; K['new']+=m[1]; print(run,r['event'][:4],'full' if s.get('full') else 'scoped',*m)
+    print(len(T),'runs of the gate,',sum(k['runs'] for k in kinds.values()),'with a job that was billed;',miss,'runs of fold-log not counted')
+    print(f"{'job':45} jobs  billed   new  gone")
+    for k in sorted(old,key=lambda k:-old[k]): print(f'{k:45} {n[k]:4} {old[k]:6} {new[k]:6} {gone[k]:4}')
+    print('total',sum(old.values()),sum(new.values()),f'{1-sum(new.values())/sum(old.values()):.1%}')
+    print({k:round(v/60) for k,v in parts.items()},'minutes of time by part, before rounding')
+    for k,v in kinds.items(): print(f"{v['runs']:3} {k:26} {v['billed']:5} {v['new']:5}  a run {v['billed']/max(1,v['runs']):.1f} {v['new']/max(1,v['runs']):.1f}")
+
+  trees.json and cache/ come from sim.py
+    """What each run since the repo went private would have run if a job or a crate were left out whose inputs an earlier green
+    job already had. Inputs: the crate, everything it reaches in the workspace, the files scope.py knows it reads."""
+    import json,subprocess,sys,math,re,pickle,os,functools,shutil
+    from datetime import datetime as D
+    import multiprocessing as mp
+    sys.path.insert(0,'<repository>/scripts/ci')
+    import scope as S
+    import pathlib
+    REPO='<repository>'
+    g=lambda *a,cwd=REPO:subprocess.run(['git',*a],cwd=cwd,capture_output=True,text=True)
+    def sha(*a,cwd=REPO):
+        r=g(*a,cwd=cwd); assert r.returncode==0,(a,r.stderr[:200]); return r.stdout.strip()
+    P=lambda s:D.fromisoformat(s.replace('Z','+00:00'))
+    d=json.load(open('all.json'))
+    mains=[l.split() for l in sha('log','--first-parent','--format=%H %cI','origin/main').split('\n')][:80]
+    def main_at(t): return next(h for h,c in mains if P(c)<=t)
+    def trees():
+        out={}
+        for i,r in sorted(d['runs'].items(),key=lambda x:x[1]['created_at']):
+            if r['name']!='gate': continue
+            if r['event']=='push':
+                h=r['head_sha']; base=sha('rev-parse',h+'^1')
+            else:
+                base=main_at(P(r['created_at'])); x=g('merge-tree','--write-tree',base,r['head_sha'])
+                if x.returncode: print('conflict',i,r['head_branch']); continue
+                h=sha('-c','user.name=x','-c','user.email=x@x','commit-tree',x.stdout.split('\n')[0],'-p',base,'-p',r['head_sha'],'-m','m')
+            out[i]=(base,h)
+        return out
+    def one(a):
+        base,head=a
+        f=f'cache/{base[:12]}-{head[:12]}.json'
+        if os.path.exists(f): return json.load(open(f))
+        w=f'<work>/simw/{os.getpid()}'
+        if not os.path.exists(w): sha('worktree','add','-q','--detach',w,head)
+        sha('checkout','-q','-f','--detach',head,cwd=w)
+        diff=g('diff','--name-only','--no-renames','-z',base,'HEAD',cwd=w).stdout
+        try: s=S.scope(pathlib.Path(w),[p for p in diff.split('\0') if p],base)
+        except SystemExit as e: s={'error':str(e)}
+        s['deps']={c:sorted(x[1]) for c,x in S.workspace(pathlib.Path(w)).items()}
+        json.dump(s,open(f,'w')); return s
+    if __name__=='__main__':
+        os.makedirs('cache',exist_ok=True); os.makedirs('<work>/simw',exist_ok=True)
+        T=trees(); json.dump(T,open('trees.json','w'))
+        order=list(T); pairs=[T[i] for i in T]; R=d['runs']
+        for n,i in enumerate(order):
+            h=R[i]['head_sha']
+            parent=sha('rev-parse',h+'^2') if R[i]['event']=='push' and g('rev-parse','-q','--verify',h+'^2').returncode==0 else None
+            for k in order[:n]:
+                if R[k]['event']=='pull_request' and (R[i]['event']=='pull_request' and R[k]['head_branch']==R[i]['head_branch'] or parent and (R[k]['head_sha']==parent)):
+                    pairs.append((T[k][1],T[i][1]))
+        pairs=list(dict.fromkeys(pairs)); print(len(order),'runs',len(pairs),'pairs')
+        with mp.Pool(2) as p: list(p.imap_unordered(one,pairs,chunksize=1))

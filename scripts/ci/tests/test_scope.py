@@ -4,7 +4,7 @@
 Provenance: written in this repository (2026-12-22). Consumer: the CI gate (.github/workflows/gate.yml).
 Usage: python3 -I -B scripts/ci/tests/test_scope.py
 """
-import json, os, pathlib, re, subprocess, sys, tempfile, unittest
+import json, os, pathlib, re, subprocess, sys, tempfile, textwrap, tomllib, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts/ci/scope.py"
@@ -92,6 +92,17 @@ class Scope(Scratch):
 
     def test_the_parity_runner_is_native(self):
         self.assertEqual(self.scope("sandbox/mlx-executor/parity/src/main.rs")[1]["native"], "true")
+
+    def test_the_parity_runner_is_built_for_what_it_is_made_from_and_for_nothing_else(self):
+        self.put("sandbox/mlx-executor/parity/Cargo.toml", '[dependencies]\nsha2 = "0.10"\n'
+                 'om-engine-sys = { path = "../../../crates/om-engine-sys" }\n')
+        self.commit()
+        for path, want in (("crates/om-engine-sys/src/lib.rs", "true"), ("crates/om-ir/src/lib.rs", "true"),
+                           ("native/rt/a.cpp", "true"), ("sandbox/mlx-executor/parity/Cargo.toml", "true"),
+                           ("crates/om-core/src/lib.rs", "false"), ("crates/om-server/src/lib.rs", "false"),
+                           ("evidence/read.txt", "false")):
+            self.assertEqual(self.scope(path)[1]["parity"], want, path)
+        self.assertEqual(self.run_script("--full")[1]["parity"], "true")
 
     def test_the_cpp_suites_run_for_what_they_read_and_for_nothing_else(self):
         self.put("crates/om-server/src/mlx.rs", 'pub const PROVEN_MLX_VERSION: &str = "1";\n')
@@ -597,10 +608,11 @@ class Workflow(Scratch):
             asked = re.findall(r"^    if:.*fromJSON\(needs\.scope\.outputs\.jobs\), '([^']+)'\)", jobs[job][0], re.M)
             self.assertEqual(asked, [job])
             for part in jobs[job][1:]:
-                # A step with a condition on the crates runs too when its job's text changed. The two lists of
-                # packages already hold every crate then.
+                # A step with a condition on the crates runs too when its job's text changed, and a step that runs
+                # the tests of a feature alone then runs whole suites. The two lists of packages already hold every
+                # crate then, and `parity` is true.
                 for line in part.split("\n"):
-                    if re.search(r"needs\.scope\.outputs\.(?!packages|mlx_packages|mlx_features|whole)", line):
+                    if re.search(r"needs\.scope\.outputs\.(?!packages|mlx_packages|mlx_features|parity|whole)", line):
                         conditions += 1
                         self.assertIn(f"contains(fromJSON(needs.scope.outputs.whole), '{job}')", line)
         self.assertGreater(conditions, 10)
@@ -617,6 +629,9 @@ class Workflow(Scratch):
                             (("native", True), ["mlx-cpu", "metal-text", "metal-compile"]), (("native_suites", True), ["native"])):
             found = nothing | dict([cause] if cause else [])
             self.assertEqual([job for job, runs in rules.JOBS.items() if runs(found)], ["gate"] + jobs, cause)
+        # The gate job runs om-harness-model's suite, and with it what the system gate runs.
+        found = nothing | {"touched": {"om-server"}, "crates": {"om-server", "om-harness-model"}}
+        self.assertFalse(rules.JOBS["system"](found))
 
     def test_the_marks_the_rules_look_for_each_stand_once_where_they_should(self):
         jobs = rules.workflow_jobs(self.text)
@@ -647,13 +662,80 @@ class Workflow(Scratch):
                   ["gate"], ["gate"], CRATES)
 
     def test_a_job_whose_text_changed_runs_whole_and_no_other_does(self):
-        for old, job in (("run: cargo test $EDGE", "memory"), ("run: cargo clippy $MIND", "mind"),
-                         ("system_gate.sh 2>&1", "system"), ("run: cargo test -p om-code", "code-c-family"),
+        for old, job in (("run: cargo clippy $EDGE", "memory"), ("run: cargo clippy $MIND", "mind"),
+                         ("system_gate.sh 2>&1", "system"), ("run: cargo clippy -p om-code", "code-c-family"),
                          ("gen_fx_tables.py --check", "native")):
             self.runs(self.edit((old, old + " # ")), [j for j in ALL if j in ("gate", job)], [job])
         out = self.edit(("Build the PR-MLX-3 parity runner", "Build the parity runner"))
         self.runs(out, ["gate", "mlx-cpu"], ["mlx-cpu"])
-        self.assertEqual(out["mlx_packages"], "-p om-engine-sys -p om-core -p om-drive -p om-server")
+        self.assertEqual((out["mlx_packages"], out["parity"]), ("-p om-engine-sys -p om-core -p om-drive -p om-server", "true"))
+
+    def cargo(self, job, name, **env):
+        """The arguments of each cargo command a step of the workflow runs in this repository, cargo itself left out."""
+        [part] = [part for part in rules.workflow_jobs(self.text)[job][1:] if f"- name: {name}\n" in part]
+        script = textwrap.dedent(part[part.index("        run: |\n") + len("        run: |\n"):])
+        said = dict(re.findall(r"^          ([A-Z_]+): ([^$\n]*)$", part[:part.index("        run: |\n")], re.M))
+        self.put("bin/cargo", '#!/bin/sh\necho "$@" >> "$CARGO_CALLS"\n')
+        (self.root / "bin/cargo").chmod(0o755)
+        self.put("calls", "")
+        r = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, capture_output=True, text=True,
+                           env=os.environ | said | env | {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+                                                          "CARGO_CALLS": str(self.root / "calls")})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return (self.root / "calls").read_text().splitlines()
+
+    def test_a_feature_job_runs_the_files_of_the_harness_suite_that_reach_its_feature(self):
+        suite = ROOT / "crates/om-harness-model/tests/suite"
+        edge = "-p om-harness-model --features om-harness-model/edge"
+        for job, name, packages, feature, mark in (
+                ("memory", "Test with the edge feature", edge, "edge", '"--memory"'),
+                ("code-c-family", "Test om-harness-model with the c-family feature",
+                 "-p om-harness-model --features c-family", "c-family", '"digest"')):
+            self.assertEqual(self.cargo(job, name, EDGE=edge, WHOLE="true"), [f"test {packages}"])
+            [line] = self.cargo(job, name, EDGE=edge, WHOLE="false")
+            command, files = line.split(" -- ")
+            self.assertEqual(command, f"test {packages} --test suite")
+            files = {name.removesuffix("::") for name in files.split(" ")}
+            for file in suite.rglob("*.rs"):
+                text = file.read_text()
+                if f'feature = "{feature}"' in text and file.stem != "main":
+                    self.assertIn(file.stem, files)
+                if mark in text:  # a helper that held it would hide the files that call the helper
+                    self.assertEqual(file.parent, suite)
+                    self.assertRegex(text, r"(?m)^#\[test\]$", file.name)
+                    self.assertRegex((suite / "main.rs").read_text(), rf"(?m)^mod {file.stem};$")
+        # With om-memory in scope its own tests run too, all of them, under the same list of packages.
+        edge += " -p om-memory --features om-memory/edge"
+        first, second = self.cargo("memory", "Test with the edge feature", EDGE=edge, WHOLE="false")
+        self.assertTrue(first.startswith(f"test {edge} --test suite -- "))
+        command, *run = second.split(" --test ")
+        self.assertEqual((command, set(run)), (f"test {edge} --lib",
+                         {file.stem for file in (ROOT / "crates/om-memory/tests").glob("*.rs")}))
+
+    def test_the_c_family_job_leaves_out_the_rust_parsers_tests_alone(self):
+        name, command = "Test om-code with the c-family feature", "test -p om-code --features c-family"
+        self.assertEqual(self.cargo("code-c-family", name, WHOLE="true"), [command])
+        self.assertEqual(self.cargo("code-c-family", name, WHOLE="false"), [f"{command} -- --skip h_parse::"])
+        text = (ROOT / "crates/om-code/tests/suite/h_parse.rs").read_text()
+        self.assertNotRegex(text, r"c_family|CFamily|c-family|link_repository")
+
+    def test_the_mlx_job_leaves_out_the_servers_programs_that_start_no_engine(self):
+        name, crates = "Test the MLX feature crates in scope on the CPU backend", rules.MLX
+        packages, features = " ".join(f"-p {c}" for c in crates), ",".join(f"{c}/mlx" for c in crates)
+        env = {"PACKAGES": packages, "FEATURES": features}
+        self.assertEqual(self.cargo("mlx-cpu", name, WHOLE="true", **env), [f"test {packages} --features {features}"])
+        [line] = self.cargo("mlx-cpu", name, WHOLE="false", **env)
+        command, *run = line.split(" --test ")
+        self.assertEqual(command, f"test {packages} --features {features} --lib --bins")
+        programs = {c: {file.stem for file in (ROOT / "crates" / c / "tests").glob("*.rs")} for c in crates}
+        left = set().union(*programs.values()) - set(run)
+        self.assertTrue(left and left <= programs["om-server"])
+        manifest = tomllib.loads((ROOT / "crates/om-server/Cargo.toml").read_text())
+        self.assertFalse(left & {test["name"] for test in manifest["test"] if "mlx" in test.get("required-features", [])})
+        for program in left:
+            self.assertNotIn('feature = "mlx"', (ROOT / f"crates/om-server/tests/{program}.rs").read_text())
+        [line] = self.cargo("mlx-cpu", name, WHOLE="false", PACKAGES="-p om-core", FEATURES="om-core/mlx")
+        self.assertEqual(set(line.split(" --test ")[1:]), programs["om-core"])
 
     def test_jobs_that_hand_each_other_an_artifact_run_together(self):
         for old in ("Capture every kernel's text", "Compile every kernel text"):
@@ -737,7 +819,7 @@ class Workflow(Scratch):
     CACHED = ["gate", "memory", "system", "mind", "code-c-family", "mlx-cpu"]
 
     def test_a_tested_change_runs_nothing_when_it_leaves_the_caches_as_they_are(self):
-        self.runs(self.edit(("run: cargo test $EDGE", "run: cargo test  $EDGE"), tested=True), [], ["memory"])
+        self.runs(self.edit(("run: cargo clippy $EDGE", "run: cargo clippy  $EDGE"), tested=True), [], ["memory"])
         # A crate, its description, a document, and a dependency between two crates of the workspace.
         for tested, jobs in ((True, []), (False, ["gate", "system", "mlx-cpu"])):
             self.put("crates/om-server/src/lib.rs", "// x\n")
