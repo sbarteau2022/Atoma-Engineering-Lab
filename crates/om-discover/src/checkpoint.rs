@@ -60,9 +60,23 @@ pub struct DtypeTotal {
 
 impl Checkpoint {
     /// Bytes of tensor data in every weight file: each file's size less its
-    /// 8-byte length and its header.
+    /// 8-byte length and its header. Towers the executor leaves unread are in
+    /// it; what is held in memory is [`Checkpoint::read_bytes`].
     pub fn tensor_bytes(&self) -> u64 {
         self.shards.iter().map(|s| s.header.data_bytes).sum()
+    }
+
+    /// Bytes of the tensors the executor reads: every tensor whose name starts
+    /// with none of `ignored_prefixes`. This is the executor's own rule
+    /// (`rt_mlx_model_executor.cpp`, S8), so the prefixes must be the ones it
+    /// is given.
+    pub fn read_bytes(&self, ignored_prefixes: &[String]) -> u64 {
+        self.shards
+            .iter()
+            .flat_map(|s| &s.header.tensors)
+            .filter(|t| !ignored_prefixes.iter().any(|p| t.name.starts_with(p)))
+            .map(|t| t.bytes)
+            .sum()
     }
 
     /// Tensor count and bytes per element type, as the weight files' headers

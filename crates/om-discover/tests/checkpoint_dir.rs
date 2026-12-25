@@ -17,8 +17,8 @@
 
 use om_discover::safetensors::{read_header, Header, Tensor};
 use om_discover::{
-    discover, discover_weights, family_of, from_config_json, identity_bytes, manifest_fingerprint,
-    DtypeTotal,
+    discover, discover_towers, discover_weights, family_of, from_config_json, identity_bytes,
+    manifest_fingerprint, DtypeTotal,
 };
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::{Convention, Dtype, WeightFormat};
@@ -240,6 +240,45 @@ fn a_directory_reads_as_description_weight_files_and_fingerprint() {
     }
     let expected: [u8; 32] = hasher.finalize().into();
     assert_eq!(ck.manifest_fingerprint, expected);
+}
+
+/// AIN-9: the bytes the executor reads leave out exactly the tensors it skips:
+/// those whose name starts with a prefix it was told to ignore
+/// (`rt_mlx_model_executor.cpp`, S8). With no tower they are every tensor.
+#[test]
+fn the_bytes_read_leave_out_the_towers_and_nothing_else() {
+    let text = "language_model.";
+    let dir = Dir::new("read-bytes");
+    let mut config: Value = serde_json::from_str(&quantized_config()).unwrap();
+    config["vision_config"] = json!({});
+    dir.write("config.json", config.to_string().as_bytes());
+    dir.write("model-00001.safetensors", &first_shard(0));
+    let towers = discover_towers(dir.path(), text).unwrap();
+    assert!(towers.prefixes.is_empty());
+    let ck = discover(dir.path()).unwrap();
+    assert_eq!(ck.read_bytes(&towers.prefixes), ck.tensor_bytes());
+    assert_eq!(ck.tensor_bytes(), 72);
+    // A tower in a file of its own and one beside text tensors; the text
+    // tensor that names the tower further in is read.
+    dir.write(
+        "model-00002.safetensors",
+        &safetensors(
+            &[
+                ("vision_tower.patch_embed.weight", "BF16", &[16], 32),
+                ("language_model.vision_tower.norm.weight", "BF16", &[4], 8),
+            ],
+            0,
+        ),
+    );
+    dir.write(
+        "model-00003.safetensors",
+        &safetensors(&[("vision_tower.norm.weight", "BF16", &[8], 16)], 0),
+    );
+    let towers = discover_towers(dir.path(), text).unwrap();
+    assert_eq!(towers.prefixes, ["vision_tower."]);
+    let ck = discover(dir.path()).unwrap();
+    assert_eq!(ck.tensor_bytes(), 72 + 32 + 8 + 16);
+    assert_eq!(ck.read_bytes(&towers.prefixes), 72 + 8);
 }
 
 #[test]
