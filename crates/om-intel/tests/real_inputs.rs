@@ -379,6 +379,36 @@ fn a_plan_at_exactly_a_limit_is_taken_and_one_past_it_is_refused() {
     assert_eq!(plan.memory.logits_bytes, logits);
 }
 
+/// A pool the model has nothing for needs no stated type and takes no bytes.
+#[test]
+fn a_pool_the_model_does_not_keep_needs_no_stated_type() {
+    let mut recurrent = qwen36();
+    recurrent.layers.retain(|l| l.kind == LayerKind::GatedDelta);
+    let mut op = verify(8_192, 8 * GIB, GIB);
+    op.checkpoint_stride = Some(256);
+    let plan = size_memory(&recurrent, Storage { kv: None, ..ORACLE }, &op).unwrap();
+    assert_eq!((plan.page_bytes, plan.page_count), (0, 0));
+    assert!(plan.snapshot_bytes > 0);
+    let no_state = Storage {
+        state: None,
+        ..ORACLE
+    };
+    let plan = size_memory(&qwq_32b(), no_state, &verify(8_192, 8 * GIB, GIB)).unwrap();
+    assert_eq!((plan.snapshot_bytes, plan.snapshot_count), (0, 0));
+    assert!(plan.page_bytes > 0);
+}
+
+/// A model stated in the type the kernels store loses and gains nothing.
+#[test]
+fn a_model_stated_in_the_stored_type_gets_no_note_about_it() {
+    let mut model = qwq_32b();
+    for (dtype, notes) in [(Dtype::F32, 0), (Dtype::Bf16, 1)] {
+        model.dtype = Some(dtype);
+        let plan = resolve(&m1(), &model, &verify(1_024, 8 * GIB, GIB)).unwrap();
+        assert_eq!(plan.notes.len(), notes, "{:?}", plan.notes);
+    }
+}
+
 /// What the operator reads for each note names what the plan carries.
 #[test]
 fn every_note_says_what_it_is_about() {
@@ -388,11 +418,11 @@ fn every_note_says_what_it_is_about() {
                 model: Dtype::Bf16,
                 stored: ORACLE,
             },
-            format!("the model is bf16 and this kernel set stores {ORACLE}"),
+            "the model is bf16 and this kernel set stores f32",
         ),
         (
-            Note::ModelDtypeUnstated { stored: ORACLE },
-            format!("the model states no element type: this kernel set stores {ORACLE}"),
+            Note::ModelDtypeUnstated { stored: SERVED },
+            "states no element type: this kernel set stores kv:bf16 state:f32",
         ),
         (
             Note::SlidingKvRetained {
@@ -401,20 +431,16 @@ fn every_note_says_what_it_is_about() {
                 dead_per_mille: 703,
             },
             "20 sliding layers hold 2642411520 bytes per sequence more than a window behind its \
-             head, which that sequence never reads again (70.3% of its K/V)"
-                .into(),
+             head, which that sequence never reads again (70.3% of its K/V)",
         ),
-        (
-            Note::NoBudgetMargin,
-            "no margin below the device budget".into(),
-        ),
+        (Note::NoBudgetMargin, "no margin below the device budget"),
         (
             Note::BufferLimitUnreported,
-            "the device reports no largest buffer".into(),
+            "the device reports no largest buffer",
         ),
     ] {
         let text = note.to_string();
-        assert!(text.contains(&says), "{text}");
+        assert!(text.contains(says), "{text}");
     }
 }
 

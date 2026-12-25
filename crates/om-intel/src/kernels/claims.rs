@@ -6,10 +6,15 @@
 //! `evidence/crate-audit/om-intel/PREREG-FIX.txt`). Each rule names the
 //! evidence or the native code it rests on.
 //!
-//! Two claims of the table are wider than what supports them. They are not
-//! pinned here: the head's row states layer kinds although no layer needs a
-//! head, and the recurrence states no need of shared memory although the
-//! snapshot store writes its rows on the host.
+//! Four claims of the table are wider than what supports them. They are not
+//! pinned here:
+//! - the head's prefill row states layer kinds, and no layer needs a head;
+//! - the recurrence states no need of shared memory, and the snapshot store
+//!   writes its rows on the host;
+//! - `rt-qmv-rows` rests on R-036, which ran a kernel text replaced since
+//!   (`b6880a8a`);
+//! - the paged read's evidence says one call a row, and on Metal one call has
+//!   served all rows of a joint pass since `b514522c`.
 
 use super::*;
 
@@ -123,7 +128,7 @@ fn the_paged_read_is_claimed_only_where_the_executor_takes_it() {
 }
 
 /// `Entry::layer_kinds`: empty where only the model as a whole needs the
-/// operations. The head's row is the exception named above.
+/// operations. The head's prefill row is the exception named above.
 #[test]
 fn an_entry_only_the_model_needs_serves_no_layer_kind() {
     let model_only = |o: &Operation| matches!(o, Operation::Embed | Operation::Sample);
