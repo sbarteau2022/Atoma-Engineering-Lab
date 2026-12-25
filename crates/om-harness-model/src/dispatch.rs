@@ -1898,8 +1898,12 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// ([`CommandFolder::to_the_end`]). A coordinator's fault, a child that
 /// cannot be stopped and a record that cannot be written left OUT as the
 /// children's commands had made it.
+///
+/// Packet AGG-1: then the whole dispatch's report is compiled
+/// ([`crate::aggregate::at_close`]), slices and coordinator in one.
 fn dispatch(req: &Request, start: Start) -> Result<(bool, String), String> {
-    CommandFolder::to_the_end("dispatch", |slot| dispatch_in(req, start, slot))
+    let result = CommandFolder::to_the_end("dispatch", |slot| dispatch_in(req, start, slot));
+    crate::aggregate::at_close(&req.out, false, result)
 }
 
 /// [`dispatch`], with the slot its folder goes into as soon as OUT is
@@ -3393,7 +3397,7 @@ pub fn dispatch_command(args: &[String]) -> ExitCode {
         }
         Err(why) => {
             eprintln!("om-loop dispatch: {why}");
-            ExitCode::from(1)
+            ExitCode::from(crate::aggregate::exit_code(&why))
         }
     }
 }

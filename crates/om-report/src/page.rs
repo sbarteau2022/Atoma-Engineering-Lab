@@ -802,7 +802,13 @@ fn absent(task: &Task) -> String {
         }
     }
     line("Cost: no dated price list is kept yet.".into());
-    line("Engineering decisions, work packages and audit findings: what records them is not built yet.".into());
+    if let Err(why) = &task.governed {
+        line(format!(
+            "Engineering decisions and audit findings: {}.",
+            esc(why)
+        ));
+    }
+    line("Work packages and rollbacks: what records them is not built yet.".into());
     out + "</ul>\n"
 }
 
@@ -822,6 +828,30 @@ fn facts(task: &Task) -> String {
     }
     if let Some(m) = &task.merge {
         fact("Merge", esc(&said(m)));
+    }
+    // Packet DEC-1: the governed record's decisions in one line; task.json
+    // has each.
+    if let Ok(v) = &task.governed {
+        let findings: Vec<_> = v.reviewed.iter().flat_map(|r| &r.findings).collect();
+        let open = findings.iter().filter(|f| f.1 && f.2 == "open").count();
+        let last = v.reviewed.last().map_or("none yet".to_string(), |r| {
+            format!(
+                "{} by {}",
+                if r.accept { "accept" } else { "reject" },
+                r.reviewer
+            )
+        });
+        fact(
+            "Decisions",
+            esc(&format!(
+                "preregistration {}, {} frozen predictions; {} reviews, the last {last}; {} findings, {open} blocking and open; integrated: {}",
+                v.prereg,
+                v.claimed.len(),
+                v.reviewed.len(),
+                findings.len(),
+                if v.integrated { "yes" } else { "no" }
+            )),
+        );
     }
     for (a, r) in &all {
         let word = r

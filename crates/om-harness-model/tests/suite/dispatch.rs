@@ -340,7 +340,7 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
     let head1 = head_of(&out);
     let merged1 = std::fs::read_to_string(out.join("merge.txt")).unwrap();
     let p1 = dir.path().join("dispatch-p1");
-    std::fs::rename(&out, &p1).unwrap();
+    move_record(&out, &p1);
 
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "2"]);
     assert_eq!(code(&o), 0, "{}", shown(&o));
@@ -453,12 +453,12 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
     // A third dispatch at the same path whose packet-b writes another
     // value: its packet-b run has the same plan and a different content.
     let p2 = dir.path().join("dispatch-p2");
-    std::fs::rename(&out, &p2).unwrap();
+    move_record(&out, &p2);
     let o = dispatch(&root, &decomp, &tpl, &out, &[]);
     assert_eq!(code(&o), 0, "{}", shown(&o));
     assert_ne!(head_of(&out), head2);
     let p3 = dir.path().join("dispatch-p3");
-    std::fs::rename(&out, &p3).unwrap();
+    move_record(&out, &p3);
     std::fs::rename(&p2, &out).unwrap();
 
     let v = verify(&out).unwrap();

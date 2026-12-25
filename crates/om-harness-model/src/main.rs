@@ -3582,12 +3582,18 @@ fn run(args: Args) -> Result<(), String> {
 }
 
 /// [`run`], through the editor edge when one is given (packet ACP-1).
+///
+/// Packet AGG-1: once the run has returned, its report is compiled
+/// ([`om_harness_model::aggregate::at_close`]); a dispatch's slice is
+/// compiled with its dispatch instead.
 fn run_edge(args: Args, edge: Option<&mut acp::Edge>) -> Result<(), String> {
+    let (out, slice) = (args.out.clone(), args.slice.is_some());
     let mut end = None;
-    match (run_in(args, &mut end, edge), end) {
+    let result = match (run_in(args, &mut end, edge), end) {
         (Err(why), Some(end)) => Err(end.after_error(why)),
         (result, _) => result,
-    }
+    };
+    om_harness_model::aggregate::at_close(&out, slice, result)
 }
 
 /// The library of `--library`, held to its rules. Nothing is sent.
@@ -4934,7 +4940,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             eprintln!("om-loop: {why}");
-            ExitCode::from(1)
+            ExitCode::from(om_harness_model::aggregate::exit_code(&why))
         }
     }
 }

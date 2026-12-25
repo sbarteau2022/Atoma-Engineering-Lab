@@ -377,6 +377,67 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert!(String::from_utf8_lossy(&o.stdout)
         .contains("review: accept by challenger\nintegrated: yes"));
 
+    // Packet DEC-1: the report made at close has the claim and no review;
+    // each review and the integration compiled one of their own, whose
+    // decision log holds them. A finding's words are not in it.
+    let decisions = |suffix: &str| {
+        let at = dir
+            .path()
+            .join(format!("governed.report{suffix}/task.json"));
+        let v: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display())),
+        )
+        .unwrap();
+        v["decisions"].clone()
+    };
+    let at_close = decisions("");
+    assert_eq!(
+        at_close["reviews"].as_array().unwrap().len(),
+        0,
+        "{at_close}"
+    );
+    assert_eq!(at_close["integrated"], false);
+    let rejected = decisions(".govern-3");
+    assert_eq!(rejected["reviews"][0]["verdict"], "reject", "{rejected}");
+    let last = decisions(".govern-6");
+    let reviews = last["reviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 2, "{last}");
+    assert_eq!(reviews[1]["verdict"], "accept");
+    assert_eq!(reviews[1]["reviewer"], "challenger");
+    assert_eq!(last["integrated"], true);
+    assert!(last["predictions"]
+        .as_array()
+        .is_some_and(|p| !p.is_empty()));
+    assert!(!dir.path().join("governed.report.govern-5").exists());
+
+    // Packet AGG-2: the index of the folder holds the latest report to the
+    // record and says the earlier ones no longer hold, since it has grown.
+    let o = Command::new(report_path_beside(&recorder_path()))
+        .args(["index", s(dir.path())])
+        .output()
+        .unwrap();
+    let table = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(o.status.success(), "{}", shown(&o));
+    let line = |name: &str| {
+        table
+            .lines()
+            .find(|l| l.starts_with(&format!("{name}\t")))
+            .unwrap_or_else(|| panic!("{name} not in {table}"))
+            .to_string()
+    };
+    assert!(
+        line("governed.report.govern-6").contains("\tholds sums="),
+        "{table}"
+    );
+    assert!(
+        line("governed.report.govern-6").contains("integrated=yes"),
+        "{table}"
+    );
+    assert!(
+        line("governed.report").contains("\tdoes-not-hold"),
+        "{table}"
+    );
+
     // G5: stored evidence, a stored review and the bound block are proven
     // again by digest; a forged accept by the author is refused even with a
     // valid chain.
