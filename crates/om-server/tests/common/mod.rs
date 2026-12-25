@@ -84,6 +84,30 @@ impl Drop for Dir {
     }
 }
 
+/// The file of a gate's principals: a role, a name and a token each.
+pub fn principals_text(all: &[(&str, &str, &str)]) -> String {
+    let mut text = format!("{}\n", om_gate::FILE_HEADER);
+    for (role, name, token) in all {
+        let digest = om_gate::CredentialDigest::of(token.as_bytes()).digest();
+        text += &format!("{role} {name} {digest}\n");
+    }
+    text
+}
+
+/// One operator, called `ci`, who holds `token`.
+pub fn one_principal(token: &str) -> om_gate::Principals {
+    let text = principals_text(&[("operator", "ci", token)]);
+    om_gate::Principals::parse(text.as_bytes()).unwrap()
+}
+
+/// That file at `path`, this account's own.
+pub fn principals_file(path: &Path, all: &[(&str, &str, &str)]) -> PathBuf {
+    use std::io::Write;
+    let mut out = om_private::new_own(path).unwrap();
+    out.write_all(principals_text(all).as_bytes()).unwrap();
+    path.to_path_buf()
+}
+
 /// `config.json` of a small dense model: three full-attention layers, hidden
 /// size 32, `vocab` ids. The reference executor takes its shape from this.
 pub fn config_json(vocab: u32, layers: u32) -> String {
