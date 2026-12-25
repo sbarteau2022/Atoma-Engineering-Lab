@@ -361,7 +361,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
                     if kind == "skills" || kind == "packs" {
                         "a skill's or pack's name is 1 to 64 bytes of [A-Za-z0-9._-]"
                     } else {
-                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, shell, skill or work"
+                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, load_pack, shell, skill or work"
                     }
                 ));
             }
@@ -1924,8 +1924,21 @@ mod tests {
         w(&d, "tools/shell/plan.json", &greet("hi"));
         assert!(read_tree(&d, false)
             .unwrap_err()
-            .contains("not finish, shell, skill or work"));
+            .contains("not finish, load_pack, shell, skill or work"));
         fs::remove_dir_all(d.join("tools/shell")).unwrap();
+        // The refusal names every reserved name, load_pack included.
+        w(
+            &d,
+            "tools/load_pack/TOOL.md",
+            "---\nname: load_pack\ndescription: x\n---\n",
+        );
+        w(&d, "tools/load_pack/plan.json", &greet("hi"));
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(e.starts_with("tools/load_pack: "), "{e}");
+        for reserved in RESERVED_TOOLS {
+            assert!(e.contains(reserved), "{reserved}: {e}");
+        }
+        fs::remove_dir_all(d.join("tools/load_pack")).unwrap();
 
         w(
             &d,
