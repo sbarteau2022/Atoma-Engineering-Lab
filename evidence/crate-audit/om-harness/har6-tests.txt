@@ -1,0 +1,373 @@
+Provenance: written in this repository, 2026-12-25 (crate audit om-harness, HAR-6). Made before any of the tests was deleted.
+Every test of the files that used the packet-plan engine at bc2fffaa, and what became of it:
+  GONE   its subject is retired with the engine; the reason follows
+  HAVE   the agent loop already had the check; the test that holds it follows
+  MOVED  the check is of a kept thing and now runs on the agent loop; its new test follows
+  KEPT   the test stays where it was
+Test names are <file>::<test> in crates/om-harness/tests/suite, with "mcp" in crates/om-harness-mcp/tests/suite,
+and ir::harness::<test> for the unit tests of crates/om-harness/src/ir/harness.rs.
+engine.rs, receipt.rs, judge.rs and the top-level replay.rs had no unit tests.
+
+What is weaker in the loop, and not repaired by a test: with an AuditFile the engine had its attempt record synced to
+disk before the call and made no call if that write failed. The loop hands its Intent to the bus tap before the call,
+but a tap that fails stops the run at the next read of the bus, not before that call. No shipped program used AuditFile.
+
+== crates/om-harness/tests/suite/resume.rs (10: 9 gone, 1 have)
+GONE   a_verified_prior_log_lets_passed_packets_be_skipped_and_nothing_runs_again
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   resuming_with_no_executor_carries_what_verifies_and_mints_no_pass
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   resuming_with_no_executor_escalates_what_was_not_carried_and_passes_nothing_new
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   a_deleted_deliverable_makes_its_packet_and_the_packets_under_it_run_again
+         no resume in the loop; a log of a finished run is replayed, never continued
+HAVE   a_prior_log_for_a_different_plan_digest_is_refused
+         agent_replay::replay_refuses_a_log_of_another_plan
+GONE   a_prior_receipt_for_a_packet_the_plan_lacks_is_refused
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   a_hand_forged_pass_with_no_stored_output_is_not_taken_on_trust_the_packet_runs
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   a_hand_forged_pass_whose_stored_output_fails_the_judges_is_run_again
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   a_prior_pass_for_a_packet_is_not_carried_ahead_of_its_dependency
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   a_prior_failure_is_simply_run_again_and_not_reported_as_not_carried
+         no resume in the loop; a log of a finished run is replayed, never continued
+
+== crates/om-harness/tests/suite/replay.rs (25: 13 gone, 7 have, 5 moved)
+MOVED  replay_of_a_real_run_is_identical
+         agent_gate::g_har_2_replay_reaches_the_same_typed_decisions_and_the_same_deliverable_hashes
+HAVE   flipping_one_byte_in_a_stored_deliverable_is_refused_on_read_and_reported_by_replay
+         agent_replay::replay_refuses_a_stored_result_that_was_changed
+HAVE   a_deleted_deliverable_is_reported_missing_for_the_receipt_that_names_it
+         agent_replay::replay_refuses_when_the_store_lacks_a_reply_the_log_names
+HAVE   replacing_a_verdict_byte_in_the_log_is_refused_naming_the_receipt
+         agent_replay::every_flipped_bit_of_a_log_file_is_refused
+HAVE   truncating_a_log_at_a_frame_boundary_is_refused_against_the_head_the_caller_holds
+         agent_replay::every_truncation_and_every_extension_of_a_log_file_is_refused
+HAVE   swapping_two_receipts_is_refused_at_the_first_receipt_out_of_place
+         agent_replay::a_chain_whose_sequence_numbers_are_not_positions_is_refused, agent_replay::an_entry_taken_from_another_run_breaks_the_link_of_the_entry_after_it
+HAVE   dropping_a_receipt_from_the_middle_is_refused
+         agent_replay::an_entry_taken_from_another_run_breaks_the_link_of_the_entry_after_it
+MOVED  a_rebuilt_log_that_changes_an_outcome_is_caught_by_replay_and_the_cascade_is_shown
+         agent_gate::replay_refuses_every_forged_field_of_a_process_call
+MOVED  a_rebuilt_log_that_flips_a_verdict_is_caught_with_the_judge_that_differs
+         agent_gate::a_forged_chain_that_agrees_with_itself_verifies_only_against_its_own_head
+HAVE   replaying_against_another_plan_says_every_receipt_is_for_a_different_plan
+         agent_replay::replay_refuses_a_log_of_another_plan
+GONE   a_rebuilt_log_naming_a_packet_the_plan_lacks_is_caught
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+MOVED  a_rebuilt_ran_receipt_with_the_no_executor_identity_is_caught
+         agent_gate::replay_refuses_every_forged_field_of_a_process_call
+GONE   a_rebuilt_receipt_with_the_wrong_number_of_tool_calls_is_caught
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   a_rebuilt_receipt_with_other_judge_definitions_is_caught_and_not_rejudged
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+MOVED  a_rebuilt_receipt_with_the_wrong_output_length_is_caught
+         agent_gate::replay_refuses_every_forged_field_of_a_process_call
+GONE   a_rebuilt_receipt_that_dropped_a_dependency_receipt_is_caught
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   a_rebuilt_receipt_with_the_wrong_attempt_number_is_caught
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   a_no_executor_receipt_that_names_an_output_is_caught
+         a Gated disposition has no output field
+GONE   re_executing_deterministic_commands_gives_the_same_terminations_and_outputs
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   re_executing_a_non_deterministic_command_reports_which_output_differs
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   re_executing_with_another_executor_says_so_even_when_the_outputs_match
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   a_receipt_that_recorded_no_run_has_nothing_to_re_execute
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   re_executing_a_refused_command_reports_the_refusal_again
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   re_executing_against_another_plan_is_refused_naming_the_receipt
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+GONE   re_executing_a_receipt_for_a_packet_the_plan_lacks_is_refused
+         names a packet, an attempt number, a judge or a dependency of the packet plan, or re_execute, which has no counterpart in the loop
+
+== crates/om-harness/tests/suite/judges.rs (7: 7 gone)
+GONE   the_exit_code_judge_compares_the_code_exactly
+         judges are gone; the loop's verdict is the verifier's
+GONE   the_output_digest_judge_compares_the_sha256_of_the_whole_output
+         judges are gone; the loop's verdict is the verifier's
+GONE   the_contains_judge_finds_a_needle_at_the_start_the_middle_and_the_end_and_nowhere_else
+         judges are gone; the loop's verdict is the verifier's
+GONE   the_length_judge_is_inclusive_at_both_ends
+         judges are gone; the loop's verdict is the verifier's
+GONE   an_empty_needle_fails_instead_of_passing_vacuously
+         judges are gone; the loop's verdict is the verifier's
+GONE   no_judge_passes_unless_the_command_ran_and_exited
+         judges are gone; the loop's verdict is the verifier's
+GONE   the_outcome_rule_is_the_documented_table
+         judges are gone; the loop's verdict is the verifier's
+
+== crates/om-harness/tests/suite/fail_closed.rs (7: 4 have, 3 moved)
+MOVED  without_an_executor_no_packet_passes_and_every_packet_is_reported
+         agent_gate::g_har_1_with_no_live_executor_no_call_is_made_and_no_finish_is_a_pass
+HAVE   the_hole_the_report_names_is_h_harness_01_in_section_3_6
+         om-ir error.rs unit tests (code, section and text of the hole)
+MOVED  decoding_a_hand_forged_pass_log_is_refused_against_the_real_head
+         agent_gate::a_forged_chain_that_agrees_with_itself_verifies_only_against_its_own_head
+MOVED  a_forged_chain_that_is_consistent_with_itself_verifies_only_against_its_own_head
+         agent_gate::a_forged_chain_that_agrees_with_itself_verifies_only_against_its_own_head
+HAVE   editing_a_real_receipts_outcome_in_the_log_bytes_is_caught_at_that_receipt
+         agent_replay::every_flipped_bit_of_a_log_file_is_refused
+HAVE   a_text_file_of_pass_lines_is_not_a_log
+         agent_replay::a_log_with_another_magic_version_or_an_oversize_frame_is_refused_with_its_offset
+HAVE   a_run_with_no_executor_gives_the_same_report_each_time
+         agent_loop::the_same_inputs_give_the_same_chain
+
+== crates/om-harness/tests/suite/log_file.rs (12: 1 gone, 11 have)
+HAVE   a_log_written_to_a_file_reads_back_equal_against_the_head_write_returned
+         agent_replay::a_log_file_is_written_once_and_read_back_against_its_head
+HAVE   a_log_file_starts_with_its_kind_tag_and_version_and_an_empty_log_is_only_that
+         agent_replay::a_log_with_another_magic_version_or_an_oversize_frame_is_refused_with_its_offset
+HAVE   a_log_file_is_never_overwritten
+         agent_replay::a_log_file_is_written_once_and_read_back_against_its_head
+HAVE   a_missing_log_file_is_refused_with_its_path
+         agent_replay::a_log_file_is_written_once_and_read_back_against_its_head
+HAVE   a_log_with_no_receipt_has_the_zero_head_and_is_refused_against_any_other
+         agent_replay::replay_refuses_an_empty_log
+HAVE   a_truncated_header_is_refused_at_the_field_it_ends_inside
+         agent_replay::every_truncation_and_every_extension_of_a_log_file_is_refused
+HAVE   another_kind_and_an_unknown_version_are_refused_at_their_offsets
+         agent_replay::a_log_with_another_magic_version_or_an_oversize_frame_is_refused_with_its_offset
+HAVE   a_frame_longer_than_the_limit_is_refused_before_anything_is_allocated_for_it
+         agent_replay::a_log_with_another_magic_version_or_an_oversize_frame_is_refused_with_its_offset
+HAVE   truncating_inside_a_frame_is_refused_at_the_field_it_ends_inside
+         agent_replay::every_truncation_and_every_extension_of_a_log_file_is_refused
+HAVE   a_digest_that_matches_its_body_but_a_body_that_is_malformed_is_refused_with_the_offset
+         agent_replay::a_body_that_does_not_decode_names_its_entry
+HAVE   a_receipt_that_does_not_link_to_the_one_before_it_is_refused_even_with_right_digests
+         agent_replay::an_entry_taken_from_another_run_breaks_the_link_of_the_entry_after_it
+GONE   a_receipt_log_from_a_real_run_has_only_the_outcomes_the_run_had
+         packet outcomes
+
+== crates/om-harness/tests/suite/encoding.rs (15: 15 gone)
+GONE   plans_and_receipt_bodies_from_real_runs_decode_to_themselves_and_to_the_same_bytes
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   every_truncation_of_a_real_plan_and_a_real_receipt_is_refused_with_an_offset
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   a_trailing_byte_is_refused_at_the_offset_of_the_first_extra_byte
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   an_unknown_tag_is_refused_at_the_tags_offset
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   an_unknown_version_is_refused_for_plans_and_receipts_and_another_kind_at_offset_0
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   zero_judges_and_a_forward_dependency_are_refused_at_the_offset_of_the_field
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   the_plan_digest_is_sha256_of_the_canonical_bytes_and_is_stable_across_runs
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   the_plan_digest_of_a_known_plan_is_the_sha256_of_bytes_written_out_by_hand
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   the_plan_digest_changes_when_a_judge_parameter_changes
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   the_plan_digest_changes_when_a_command_argument_changes
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   moving_a_byte_between_adjacent_arguments_changes_the_plan_digest
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   the_plan_digest_changes_when_a_dependency_changes
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   the_plan_digest_changes_when_a_budget_changes
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   the_plan_digest_changes_when_the_label_or_the_order_of_packets_changes
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   every_field_of_a_receipt_body_changes_the_receipt_digest
+         plan/receipt body of the packet engine; the reader both encodings share keeps its refusals in the unit test ir::harness::the_reader_refuses_with_the_offset_of_the_field
+
+== crates/om-harness/tests/suite/digests.rs (4: 3 gone, 1 kept)
+KEPT   sha256_agrees_with_sha256sum_on_known_bytes
+         digests::sha256_agrees_with_sha256sum_on_known_bytes
+GONE   a_judge_digest_covers_its_kind_and_every_parameter
+         plan and judge digests
+GONE   the_plan_digest_is_the_sha256_of_the_plan_encoding
+         plan and judge digests
+GONE   the_kind_tags_and_versions_are_the_ones_the_specification_names
+         plan and judge digests
+
+== crates/om-harness/tests/suite/real_run.rs (13: 5 gone, 4 have, 4 moved)
+HAVE   a_three_packet_plan_with_dependencies_passes_and_its_receipts_bind_the_real_outputs
+         agent_loop::a_process_tool_runs_for_real_and_its_result_is_fed_back, agent_gate::g_har_2_replay_reaches_the_same_typed_decisions_and_the_same_deliverable_hashes
+HAVE   the_exit_code_judge_sees_the_real_exit_code
+         agent_loop::a_failing_tool_is_fed_back_with_its_exit_code
+GONE   a_failing_judge_gives_fail_and_blocks_dependents_which_are_reported_not_run_with_the_blocker
+         packet dependencies, judges and the run report
+GONE   a_failed_packet_has_a_receipt_that_says_what_happened
+         packet dependencies, judges and the run report
+GONE   a_diamond_with_two_failed_parents_reports_the_child_once_and_still_runs_the_independent_packet
+         packet dependencies, judges and the run report
+GONE   passed_all_is_false_while_any_packet_did_not_pass
+         packet dependencies, judges and the run report
+GONE   a_plan_with_a_judgeless_packet_cannot_be_built_so_it_cannot_run
+         packet dependencies, judges and the run report
+MOVED  an_executor_that_cannot_start_the_program_escalates_with_a_receipt_that_says_so
+         agent_gate::a_program_that_cannot_be_started_is_an_executor_failure_that_names_it
+HAVE   a_command_over_its_wall_budget_is_killed_and_the_receipt_says_it_failed_by_time
+         agent_loop::a_call_that_outlives_its_wall_budget_is_killed_and_reported_as_timed_out
+MOVED  a_timed_out_command_keeps_the_output_it_wrote_but_no_judge_accepts_it
+         agent_gate::a_command_cut_at_its_deadline_keeps_what_it_wrote_and_does_not_wait_for_its_child
+MOVED  a_command_that_leaves_a_child_holding_stdout_still_returns_at_its_deadline
+         agent_gate::a_command_cut_at_its_deadline_keeps_what_it_wrote_and_does_not_wait_for_its_child
+HAVE   running_the_same_plan_twice_gives_byte_identical_logs_and_equal_heads
+         agent_loop::the_same_inputs_give_the_same_chain
+MOVED  the_executor_identity_in_receipts_changes_with_the_configuration
+         agent_gate::the_executor_a_receipt_names_is_the_configured_one
+
+== crates/om-harness-mcp/tests/suite/gate.rs (17: 2 gone, 1 kept, 14 moved)
+MOVED  a_call_under_a_grant_passes_and_its_receipt_binds_tool_arguments_executor_and_result
+         mcp gate::a_call_under_a_grant_runs_and_its_receipt_binds_tool_arguments_executor_and_result
+MOVED  a_tool_packet_with_no_grant_gets_a_refused_receipt_that_names_the_missing_grant
+         mcp gate::a_tool_call_with_no_grant_is_refused_and_the_server_is_never_called
+MOVED  a_grant_for_an_executor_that_is_not_attached_is_refused
+         mcp gate::a_grant_for_an_executor_that_is_not_attached_is_refused
+MOVED  a_grant_for_a_tool_the_executor_did_not_list_is_refused
+         mcp gate::a_grant_for_a_tool_the_executor_did_not_list_is_refused
+MOVED  a_grants_calls_are_counted_in_the_receipts_and_the_call_after_the_last_is_refused
+         mcp gate::a_grants_calls_are_counted_in_the_receipts_and_the_call_after_the_last_is_refused
+GONE   a_grants_calls_stay_spent_across_a_resume_with_a_new_server
+         no resume in the loop; a log of a finished run is replayed, never continued
+MOVED  the_wall_bound_is_the_smaller_of_the_packet_s_and_the_grant_s_and_a_timeout_is_a_receipt
+         mcp gate::the_wall_bound_is_the_smaller_of_the_time_left_and_the_grant_s_and_a_timeout_is_a_receipt
+MOVED  the_grants_output_bound_is_enforced_and_recorded
+         mcp gate::the_grants_output_bound_is_enforced_and_recorded
+MOVED  a_tool_that_flags_an_error_is_a_failed_call_even_if_a_judge_likes_its_bytes
+         mcp gate::a_tool_that_flags_an_error_is_a_failed_call_whose_bytes_are_kept
+MOVED  a_json_rpc_error_is_a_failed_call
+         mcp gate::a_json_rpc_error_is_a_failed_call
+MOVED  a_protocol_fault_is_a_refused_receipt_from_an_executor_that_was_asked_and_ends_the_session
+         mcp gate::a_protocol_fault_is_a_failure_of_an_executor_that_was_asked_and_ends_the_session
+MOVED  a_server_s_claim_about_digests_is_not_what_the_receipt_holds
+         mcp gate::a_server_s_claim_about_digests_is_not_what_the_receipt_holds
+MOVED  h_harness_01_with_no_executor_no_tool_packet_can_pass
+         mcp gate::g_har_1_with_no_executor_attached_no_tool_call_is_made_and_the_finish_is_a_claim
+MOVED  an_engine_with_only_a_tool_executor_cannot_run_process_packets
+         mcp gate::an_engine_with_only_a_tool_executor_cannot_run_a_process
+MOVED  process_packets_need_no_grant_and_run_beside_tool_packets_that_do
+         mcp gate::processes_need_no_grant_and_run_beside_tool_calls_that_do
+KEPT   attach_refuses_a_second_executor_with_an_identity_already_held_and_a_second_process_executor
+         mcp gate::attach_refuses_a_second_executor_with_an_identity_already_held_and_a_second_process_executor
+GONE   a_packet_whose_judge_fails_the_result_fails_and_one_whose_judge_matches_passes
+         judges are gone; the loop's verdict is the verifier's
+
+== crates/om-harness-mcp/tests/suite/determinism.rs (2: 2 moved)
+MOVED  a_mixed_plan_run_twice_gives_byte_identical_logs
+         mcp determinism::a_mixed_run_made_twice_gives_byte_identical_logs
+MOVED  the_same_plan_on_a_server_with_another_pin_gives_another_log
+         mcp determinism::the_same_plan_on_a_server_with_another_pin_gives_another_log
+
+== crates/om-harness-mcp/tests/suite/replay_tools.rs (13: 3 gone, 10 moved)
+MOVED  a_faithful_log_of_tool_calls_replays_identical_and_the_forger_helper_is_faithful
+         mcp replay_tools::a_faithful_log_of_tool_calls_replays_with_no_server_and_the_forger_helper_is_faithful
+MOVED  a_receipt_naming_another_tool_is_found
+         mcp replay_tools::a_receipt_naming_another_tool_or_other_arguments_is_refused
+MOVED  a_receipt_naming_other_arguments_is_found
+         mcp replay_tools::a_receipt_naming_another_tool_or_other_arguments_is_refused
+MOVED  a_grant_ordinal_that_is_not_the_next_one_is_found_in_the_chain
+         mcp replay_tools::a_grant_use_that_is_not_the_plans_next_one_is_refused
+MOVED  a_receipt_under_a_capability_that_does_not_grant_its_tool_is_found
+         mcp replay_tools::a_grant_use_that_is_not_the_plans_next_one_is_refused
+MOVED  a_receipt_with_its_attempt_record_removed_is_found
+         mcp replay_tools::a_receipt_without_its_intent_or_with_one_that_disagrees_is_refused
+MOVED  an_attempt_that_disagrees_with_its_receipt_is_found
+         mcp replay_tools::a_receipt_without_its_intent_or_with_one_that_disagrees_is_refused
+MOVED  a_tool_receipt_that_ended_like_a_process_is_found
+         mcp replay_tools::a_tool_call_that_ended_like_a_process_or_whose_output_is_not_held_is_refused
+MOVED  a_receipt_that_records_a_call_without_an_executor_or_without_a_count_is_found
+         mcp replay_tools::a_call_recorded_under_an_executor_its_grant_does_not_name_is_refused
+MOVED  a_pass_the_verdicts_do_not_support_and_a_missing_output_are_found
+         mcp replay_tools::a_tool_call_that_ended_like_a_process_or_whose_output_is_not_held_is_refused
+GONE   resume_does_not_carry_a_pass_whose_attempt_record_is_gone
+         no resume in the loop; a log of a finished run is replayed, never continued
+GONE   re_executing_the_tool_calls_on_a_new_server_with_the_same_pins_is_identical
+         re_execute has no counterpart in the loop (a lost capability, not reachable from a shipped program)
+GONE   re_executing_on_a_server_that_answers_differently_is_found
+         re_execute has no counterpart in the loop (a lost capability, not reachable from a shipped program)
+
+== crates/om-harness-mcp/tests/suite/audit.rs (5: 1 gone, 1 have, 3 moved)
+MOVED  the_audit_file_is_the_log_byte_for_byte_and_verifies_against_the_head
+         mcp determinism::a_mixed_run_made_twice_gives_byte_identical_logs
+MOVED  the_attempt_is_on_disk_while_the_call_is_still_running
+         agent_coord::the_tap_has_the_intent_before_the_call_it_announces_is_made
+HAVE   an_attempt_that_cannot_be_written_stops_the_run_and_the_call_is_not_made
+         agent_coord::a_tap_that_cannot_take_an_entry_stops_the_run_at_the_next_read_of_the_bus
+MOVED  a_chain_cut_after_an_attempt_is_an_interrupted_call_that_stays_spent
+         mcp replay_tools::a_chain_cut_after_an_intent_is_evidence_of_the_call_and_not_a_run
+GONE   a_resumed_audit_file_continues_the_prior_one
+         no resume in the loop; a log of a finished run is replayed, never continued
+
+== crates/om-harness/src/ir/harness.rs (36: 27 gone, 1 have, 2 kept, 6 moved)
+KEPT   hex_display_is_lowercase_and_64_characters
+         ir::harness::hex_display_is_lowercase_and_64_characters
+GONE   plan_new_names_the_packet_that_has_no_judge
+         plan/receipt body of the packet engine
+GONE   plan_new_refuses_a_dependency_that_is_not_an_earlier_packet
+         plan/receipt body of the packet engine
+GONE   plan_new_refuses_unsorted_and_repeated_dependencies
+         plan/receipt body of the packet engine
+GONE   plan_new_refuses_an_empty_plan_and_one_over_the_packet_limit
+         plan/receipt body of the packet engine
+GONE   plan_new_refuses_an_empty_program_and_names_the_packet
+         plan/receipt body of the packet engine
+GONE   plan_new_refuses_judges_that_cannot_decide
+         plan/receipt body of the packet engine
+GONE   plan_new_enforces_every_size_limit_at_the_limit_and_one_over
+         plan/receipt body of the packet engine
+GONE   plan_new_enforces_the_budget_limits
+         plan/receipt body of the packet engine
+GONE   plan_new_refuses_more_dependencies_than_the_limit
+         plan/receipt body of the packet engine
+GONE   a_plan_decodes_to_the_value_that_was_encoded_and_to_the_same_bytes
+         plan/receipt body of the packet engine
+GONE   a_plan_encoding_is_its_header_and_its_packets_encodings_in_order
+         plan/receipt body of the packet engine
+GONE   a_packet_encodes_to_exactly_the_documented_bytes
+         plan/receipt body of the packet engine
+GONE   every_judge_kind_has_its_documented_tag_and_layout
+         plan/receipt body of the packet engine
+MOVED  decode_refuses_input_that_ends_inside_a_field_at_that_fields_offset
+         ir::harness::the_reader_refuses_with_the_offset_of_the_field
+MOVED  decode_refuses_a_trailing_byte_at_its_offset
+         ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   decode_refuses_another_kind_at_offset_0_and_an_unknown_version_at_15
+         plan/receipt body of the packet engine
+GONE   decode_refuses_an_unknown_judge_tag_at_the_tags_offset
+         plan/receipt body of the packet engine
+GONE   decode_refuses_zero_judges_at_the_judge_count_and_a_forward_dependency_at_the_dependency
+         plan/receipt body of the packet engine
+GONE   decode_and_new_refuse_the_same_plans
+         plan/receipt body of the packet engine
+GONE   decode_refuses_a_count_above_the_limit_before_allocating_for_it
+         plan/receipt body of the packet engine
+GONE   a_receipt_body_encodes_to_the_documented_layout
+         plan/receipt body of the packet engine
+GONE   every_termination_and_outcome_survives_a_round_trip
+         plan/receipt body of the packet engine
+MOVED  receipt_decoding_refuses_with_the_offset_shifted_by_the_base
+         ir::harness::the_reader_refuses_with_the_offset_of_the_field
+GONE   a_receipt_with_more_verdicts_than_the_limit_is_refused_at_the_count
+         plan/receipt body of the packet engine
+GONE   a_tool_packet_encodes_to_exactly_the_documented_bytes
+         plan/receipt body of the packet engine
+MOVED  a_plan_with_tool_packets_and_grants_round_trips_and_the_grants_are_in_the_bytes
+         ir::harness::a_capability_encodes_to_exactly_the_documented_bytes_and_is_found_by_its_tool
+GONE   version_1_plan_and_receipt_bytes_are_refused_with_the_version_named
+         plan/receipt body of the packet engine
+GONE   a_tool_packet_may_not_have_an_exit_code_judge
+         plan/receipt body of the packet engine
+GONE   tool_arguments_are_bounded_at_the_limit_and_one_over
+         plan/receipt body of the packet engine
+KEPT   capability_rules_each_refuse_with_the_grant_named
+         ir::harness::capability_rules_each_refuse_with_the_grant_named
+HAVE   the_decoder_refuses_unsorted_and_repeated_grants_and_a_bad_grant_at_its_offset
+         ir::harness::capability_rules_each_refuse_with_the_grant_named, the loop plan has no decoder
+GONE   an_unknown_action_tag_is_refused_at_the_tag
+         plan/receipt body of the packet engine
+MOVED  a_tool_receipt_and_an_attempt_round_trip_in_the_documented_layout
+         ir::harness::a_dispatch_encodes_to_exactly_the_documented_bytes_and_reads_back
+GONE   every_refusal_kind_and_termination_tag_round_trips
+         plan/receipt body of the packet engine
+MOVED  dispatch_refusals_name_the_tag_and_the_zero_ordinal_and_the_zero_executor
+         ir::harness::dispatch_refusals_name_the_tag_and_the_zero_ordinal
+
+Total 166: 86 gone, 29 have, 4 kept, 47 moved

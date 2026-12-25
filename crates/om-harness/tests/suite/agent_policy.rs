@@ -431,6 +431,7 @@ fn hooks_record_a_reading_after_each_model_attempt_and_tool_and_the_request_id()
     let retry = at(1, InputPoint::AfterModel(2)) - at(1, InputPoint::AfterWait(1));
     assert_eq!((tool, first, retry), (7, 7, 7));
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// The same run under a plan that does not ask for hooks has none of the
@@ -681,6 +682,7 @@ fn a_build_tool_is_refused_until_research_and_hypothesis_are_held_and_then_runs(
         "{second}"
     );
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// A note field that says nothing is refused, naming the field.
@@ -774,6 +776,7 @@ fn same_approach(tag: &str, p: LoopPlanParts) {
     let (_, second) = attempts[1];
     assert_eq!((second.number, second.answers, second.moved), (2, 1, true));
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// An attempt after the first names the attempt it answers, why that one
@@ -963,6 +966,7 @@ fn memory_answers_are_kept_by_digest_and_replay_without_the_memory() {
     // The memory is gone; replay needs only the run's store.
     drop(notebook);
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
     // A hook reading follows each memory call.
     let after: Vec<InputPoint> = inputs_of(&run)
         .iter()
@@ -1069,6 +1073,7 @@ fn a_tampered_attempt_or_served_entry_fails_verification() {
         );
     }
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// An `Attempt` or a `Served` entry outside the turn it belongs to is

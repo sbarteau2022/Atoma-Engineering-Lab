@@ -58,7 +58,7 @@ fn rich_run(rig: &mut Rig) -> (LoopPlan, LoopRun) {
 fn a_run_replays_to_the_same_chain() {
     let mut rig = Rig::new("replay");
     let (plan, run) = rich_run(&mut rig);
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     assert_eq!(again.log, run.log);
     assert_eq!(again.outcome, run.outcome);
@@ -87,7 +87,7 @@ fn a_log_read_back_from_its_bytes_replays_too() {
     let bytes = run.log.encode();
     let read = LoopLog::decode_verified(&bytes, run.log.head()).unwrap();
     assert_eq!(read, run.log);
-    replay_loop(&plan, &read, &mut rig.store).unwrap();
+    replay_loop(&plan, &read, &rig.store).unwrap();
 }
 
 #[test]
@@ -96,7 +96,7 @@ fn replay_refuses_a_log_of_another_plan() {
     let (_, run) = rich_run(&mut rig);
     let mut other = parts();
     other.task = b"A different task.".to_vec();
-    let err = text(replay_loop(&plan(other), &run.log, &mut rig.store).unwrap_err());
+    let err = text(replay_loop(&plan(other), &run.log, &rig.store).unwrap_err());
     assert!(
         err.starts_with("harness.loop.replay: the log is of another plan ("),
         "{err}"
@@ -122,12 +122,48 @@ fn replay_refuses_when_the_store_lacks_a_reply_the_log_names() {
         .join("store-loop")
         .join(format!("{reply_digest}"));
     std::fs::remove_file(&path).unwrap();
-    let err = text(replay_loop(&plan, &run.log, &mut rig.store).unwrap_err());
+    let err = text(replay_loop(&plan, &run.log, &rig.store).unwrap_err());
     assert!(
         err.contains("the store does not hold bytes the log names"),
         "{err}"
     );
     assert!(err.contains(&format!("digest={reply_digest}")), "{err}");
+}
+
+/// HAR-2: replay reads the evidence and does not repair it. Each file of the
+/// run's store is taken away in turn: every replay is refused by the file's
+/// digest and an entry, and none writes to the store.
+#[test]
+fn replay_misses_every_file_the_run_stored_and_puts_none_back() {
+    let mut rig = Rig::new("replay-missed");
+    let (plan, run) = rich_run(&mut rig);
+    assert_eq!(stored(&rig).len(), 15);
+    misses_every_file(&rig, &plan, &run);
+    // A request is only rebuilt, never read: its refusal names the entry
+    // the machine was making.
+    let request = run.log.entries().iter().find_map(|e| match &e.body().kind {
+        EntryKind::Turn(t) => Some(t.request),
+        _ => None,
+    });
+    let name = request.unwrap().to_string();
+    let path = rig.dir.path().join("store-loop").join(&name);
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let before = stored(&rig);
+    let err = text(replay_loop(&plan, &run.log, &rig.store).unwrap_err());
+    assert_eq!(
+        err,
+        format!(
+            "harness.loop.replay: the store does not hold bytes the machine rebuilt: the run's store lacks them, or this entry is not what the run recorded (entry=2, digest={name}, len={})",
+            bytes.len()
+        )
+    );
+    assert_eq!(stored(&rig), before);
+    // Bytes the loop did not store are nobody's evidence: the text shown
+    // for the finish is named in the record by a digest and never stored.
+    std::fs::write(&path, &bytes).unwrap();
+    rig.store.put(b"ok").unwrap();
+    assert_eq!(unnoticed(&rig, &plan, &run), [b"ok".to_vec()]);
 }
 
 #[test]
@@ -138,7 +174,7 @@ fn replay_refuses_a_stored_result_that_was_changed() {
     let path = rig.dir.path().join("store-loop").join(format!("{out}"));
     assert!(path.exists(), "the echo output is stored under its digest");
     std::fs::write(&path, b"HELLO\n").unwrap();
-    let err = text(replay_loop(&plan, &run.log, &mut rig.store).unwrap_err());
+    let err = text(replay_loop(&plan, &run.log, &rig.store).unwrap_err());
     assert!(
         err.contains("do not hash to the digest they are named by"),
         "{err}"
@@ -156,7 +192,7 @@ fn header() -> Vec<u8> {
 /// A log file for these kinds with `prev`, `seq` and digests all consistent,
 /// and its head. A forger who can rewrite the file can do this; replay is
 /// what notices the content is not what the loop would have written.
-fn rechain(kinds: Vec<EntryKind>) -> (Vec<u8>, Digest32) {
+pub fn rechain(kinds: Vec<EntryKind>) -> (Vec<u8>, Digest32) {
     let mut out = header();
     let mut prev = Digest32::ZERO;
     for (seq, kind) in kinds.into_iter().enumerate() {
@@ -175,7 +211,7 @@ fn rechain(kinds: Vec<EntryKind>) -> (Vec<u8>, Digest32) {
     (out, prev)
 }
 
-fn kinds_of(run: &LoopRun) -> Vec<EntryKind> {
+pub fn kinds_of(run: &LoopRun) -> Vec<EntryKind> {
     run.log
         .entries()
         .iter()
@@ -183,7 +219,7 @@ fn kinds_of(run: &LoopRun) -> Vec<EntryKind> {
         .collect()
 }
 
-fn forged_replay(
+pub fn forged_replay(
     rig: &mut Rig,
     plan: &LoopPlan,
     run: &LoopRun,
@@ -193,7 +229,7 @@ fn forged_replay(
     edit(&mut kinds);
     let (bytes, head) = rechain(kinds);
     let log = LoopLog::decode_verified(&bytes, head).expect("the forgery is a consistent chain");
-    text(replay_loop(plan, &log, &mut rig.store).unwrap_err())
+    text(replay_loop(plan, &log, &rig.store).unwrap_err())
 }
 
 fn first_turn(kinds: &mut [EntryKind]) -> &mut TurnBody {
@@ -248,6 +284,32 @@ fn replay_names_the_first_entry_of_a_consistent_forgery() {
     assert!(err.contains(&format!("entry={last},")), "{err}");
 }
 
+/// A forged entry early in the log and bytes missing for a later one: the
+/// entry is what is reported, since it comes first and says more.
+#[test]
+fn a_forged_entry_is_named_before_bytes_that_are_missing_after_it() {
+    let mut rig = Rig::new("replay-forged-missing");
+    let (plan, run) = rich_run(&mut rig);
+    let turns: Vec<(usize, Digest32)> = kinds_of(&run)
+        .iter()
+        .enumerate()
+        .filter_map(|(at, k)| match k {
+            EntryKind::Turn(t) => Some((at, t.request)),
+            _ => None,
+        })
+        .collect();
+    let later = turns[1].1.to_string();
+    std::fs::remove_file(rig.dir.path().join("store-loop").join(&later)).unwrap();
+    let missing = text(replay_loop(&plan, &run.log, &rig.store).unwrap_err());
+    assert!(missing.contains(&later), "{missing}");
+    let err = forged_replay(&mut rig, &plan, &run, |k| first_turn(k).tokens_total += 1);
+    let named = format!(
+        "harness.loop.replay: an entry differs (entry={},",
+        turns[0].0
+    );
+    assert!(err.starts_with(&named), "{err}");
+}
+
 #[test]
 fn replay_refuses_a_log_cut_off_before_its_close() {
     let mut rig = Rig::new("replay-cut");
@@ -257,7 +319,7 @@ fn replay_refuses_a_log_cut_off_before_its_close() {
     let (bytes, head) = rechain(kinds);
     let log = LoopLog::decode_verified(&bytes, head).unwrap();
     assert_eq!(log.closed(), None);
-    let err = text(replay_loop(&plan, &log, &mut rig.store).unwrap_err());
+    let err = text(replay_loop(&plan, &log, &rig.store).unwrap_err());
     assert!(err.contains("the log has no Close entry"), "{err}");
 }
 
@@ -280,11 +342,11 @@ fn replay_refuses_a_log_that_reads_the_clock_less_often_than_the_loop_does() {
 
 #[test]
 fn replay_refuses_an_empty_log() {
-    let mut rig = Rig::new("replay-empty");
+    let rig = Rig::new("replay-empty");
     let plan = plan(parts());
     let log = LoopLog::decode_verified(&header(), Digest32::ZERO).unwrap();
     assert!(log.is_empty());
-    let err = text(replay_loop(&plan, &log, &mut rig.store).unwrap_err());
+    let err = text(replay_loop(&plan, &log, &rig.store).unwrap_err());
     assert!(err.contains("the log is empty"), "{err}");
 }
 

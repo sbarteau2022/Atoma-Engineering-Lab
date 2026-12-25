@@ -233,10 +233,9 @@
 //!
 //! # Stated limits
 //!
-//! - The capability gate re-states the order of checks of [`crate::Engine`]
-//!   (grant found, grant calls left, executor attached and offering the tool).
-//!   It is a second statement of the same rule, tested against the same
-//!   cases; the engine's gate was not refactored to share code.
+//! - The capability gate checks, in this order: grant found, grant calls
+//!   left, executor attached and offering the tool. An executor other than
+//!   the one the grant names is an error, live and at replay.
 //! - The window check uses the token counts the endpoint reported for the
 //!   last call, so it lags by the tool results added since; a call that does
 //!   overrun is reported by the endpoint as a typed `ContextLength` failure.
@@ -298,8 +297,8 @@ use crate::ir::harness_loop::{
     ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen,
     OnSilence, ParamType, PathFault, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy,
     SkipCause, SummaryLabel, SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget,
-    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES,
-    MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
+    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_DEFINITIONS,
+    MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::DeliverableStore;
 use crate::tool::args_digest;
@@ -684,7 +683,6 @@ pub fn approach_digest(
     sha256(&bytes)
 }
 
-/// The text of a string argument the schema check has passed, or `None`.
 /// The record of a refused call, and of what the model was told of it.
 fn refusal(native: &NativeCall, reason: CallRefusal, text: &str) -> CallRecord {
     CallRecord {
@@ -703,6 +701,7 @@ fn bool_arg(values: &[(Vec<u8>, ArgValue)], name: &[u8]) -> Option<bool> {
     })
 }
 
+/// The text of a string argument the schema check has passed, or `None`.
 fn text_arg<'v>(values: &'v [(Vec<u8>, ArgValue)], name: &[u8]) -> Option<&'v [u8]> {
     values.iter().find_map(|(n, v)| match v {
         ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),
@@ -3276,22 +3275,29 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         text,
                     ));
                 }
-                let found = match port.symbol(path, name) {
+                let found = match port.first_symbol(path, name) {
                     Ok(found) => found,
                     Err(refusal) => return Ok(code_refused(hole(&refusal)?)),
                 };
-                let fact = match found.as_slice() {
-                    [one] => one,
-                    [] => {
+                let fact = match found {
+                    (Some(one), 1) => one,
+                    (None, _) | (Some(_), 0) => {
                         return Err(refuse(
                             "the code graph answered a symbol with no definition",
                             format!("turn={}, call={index}", self.turn_number()),
                         ))
                     }
-                    many => {
-                        return Ok(code_refused(CodeFault::Ambiguous {
-                            definitions: u32::try_from(many.len()).unwrap_or(u32::MAX),
-                        }))
+                    (Some(_), definitions) if definitions > MAX_SYMBOL_DEFINITIONS => {
+                        return Err(refuse(
+                            "the code graph counted more definitions of a symbol than a readable file can hold",
+                            format!(
+                                "turn={}, call={index}, definitions={definitions}, max={MAX_SYMBOL_DEFINITIONS}",
+                                self.turn_number()
+                            ),
+                        ))
+                    }
+                    (Some(_), definitions) => {
+                        return Ok(code_refused(CodeFault::Ambiguous { definitions }))
                     }
                 };
                 if fact.start >= fact.end {
@@ -3353,7 +3359,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 let content = self.store.put(cut.as_bytes())?;
                 let path_digest = self.store.put(path)?;
                 let name_digest = self.store.put(name)?;
-                let full = shown::symbol_text(path, name, fact, &graph, &content, cut);
+                let full = shown::symbol_text(path, name, &fact, &graph, &content, cut);
                 let text = shown::clip(
                     &full,
                     parts.result_clip_bytes as usize,
@@ -3876,6 +3882,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     Ok(executor) => executor,
                     Err(kind) => return Ok(gated(kind)),
                 };
+                if executor != grant.executor {
+                    return Err(refuse(
+                        "the tool port resolved a grant to an executor the grant does not name",
+                        format!("grant={}, resolved={executor}", grant.executor),
+                    ));
+                }
                 let ordinal = self.grant_calls[grant_index] + 1;
                 let dispatch = tool_dispatch(
                     *tool_id,

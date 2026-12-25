@@ -261,6 +261,7 @@ fn a_governed_run_sends_what_the_ungoverned_run_sends_and_records_each_verdict()
     // The governed run replays from its record alone (the verdicts are given
     // back from the log); the ungoverned plan refuses its chain.
     replays(&mut rig_g, &gov, &ran_g);
+    misses_every_file(&rig_g, &gov, &ran_g);
     // The audit refuses a Governed entry in the chain of an ungoverned plan,
     // and a reset point under a plan with no reset policy.
     let mut kinds = kinds_of(&ran.log);
@@ -538,7 +539,7 @@ fn a_forged_choice_or_another_point_in_an_acting_chain_is_refused() {
             *proposed = 800;
         }
     });
-    assert!(match om_harness::replay_loop(&act, &log, &mut rig.store) {
+    assert!(match om_harness::replay_loop(&act, &log, &rig.store) {
         Err(_) => true,
         Ok(again) => again.log.head() != log.head(),
     });

@@ -1,0 +1,37 @@
+# Provenance: scratch script of the crate audit; counts uses of each public item outside its own definition.
+import re,subprocess,os,collections,sys
+root='crates/om-harness/src'
+def strip_tests(t):
+    i=t.find('#[cfg(test)]\nmod ')
+    return t if i<0 else t[:i]
+items=[]
+srcs={}
+for d,_,fs in os.walk('crates'):
+    if '/target' in d: continue
+    for f in fs:
+        if f.endswith('.rs'):
+            p=os.path.join(d,f); srcs[p]=open(p).read()
+for p,t in srcs.items():
+    if p.startswith(root):
+        for m in re.finditer(r'^\s*pub (?:const fn|fn|struct|enum|trait|const|type|static) (\w+)',strip_tests(t),re.M):
+            items.append((p,m.group(1)))
+cat=collections.defaultdict(lambda:[0,0,0])
+def code(t): return re.sub(r'//[^\n]*','',t)
+prod={};test={}
+for p,t in srcs.items():
+    c=code(t)
+    if '/tests/' in p or '/examples/' in p or '/benches/' in p: test[p]=c
+    else:
+        i=c.find('#[cfg(test)]\nmod '); 
+        prod[p]=c if i<0 else c[:i]; test[p]='' if i<0 else c[i:]
+from collections import Counter
+W=re.compile(r'\w+')
+pc={p:Counter(W.findall(c)) for p,c in prod.items()}
+tc={p:Counter(W.findall(c)) for p,c in test.items()}
+for p,n in items:
+    own=pc[p][n]-1
+    inn=sum(c[n] for q,c in pc.items() if q.startswith('crates/om-harness/') and q!=p)
+    out=sum(c[n] for q,c in pc.items() if not q.startswith('crates/om-harness/'))
+    ts=sum(c[n] for c in tc.values())
+    if own+inn+out==0: print('DEADPROD',p[len(root)+1:],n,'tests',ts)
+    elif out==0 and own==0 and inn<=1: print('  weak',p[len(root)+1:],n,'inn',inn,'tests',ts)

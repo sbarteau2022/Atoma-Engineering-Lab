@@ -74,6 +74,7 @@ fn sound(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
     let f = facts(&run.log, plan, &rig.store).unwrap_or_else(|e| panic!("no facts: {e}"));
     sitrep::verify(&f, &run.log, plan, &rig.store).unwrap();
     replays(rig, plan, run);
+    misses_every_file(rig, plan, run);
 }
 
 /// The live finding (F-H5): two rate limits, then the third and last

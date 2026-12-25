@@ -12,7 +12,7 @@
 
 use super::agent_kit::*;
 use super::agent_policy::{attempt, with_attempts, with_memory, Notebook, Scripted};
-use om_harness::agent::sitrep::{facts, recall_section};
+use om_harness::agent::sitrep::{facts, recall_section_with, Shown};
 use om_harness::ir::harness_loop::{
     decode_span, CallRefusal, Disposition, EntryKind, LoopEntryBody, LoopOutcome, LoopPlan,
     LoopPlanParts, MemoryAnswer, Message, ModelRequest, NativeCall, NoticeRole, ParamDecl,
@@ -539,6 +539,7 @@ fn h_ctx_4_two_resets_replay_and_a_tampered_report_fails_naming_the_reset() {
         }
     );
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 
     for (which, number) in [(0usize, 1u32), (1, 2)] {
         let mut kinds = kinds_of(&run.log);
@@ -553,7 +554,7 @@ fn h_ctx_4_two_resets_replay_and_a_tampered_report_fails_naming_the_reset() {
         kinds[at] = EntryKind::Reset(body);
         let (bytes, head) = rechain(&run.log, &kinds);
         let forged = LoopLog::decode_verified(&bytes, head).unwrap();
-        let e = replay_loop(&plan, &forged, &mut rig.store)
+        let e = replay_loop(&plan, &forged, &rig.store)
             .err()
             .unwrap_or_else(|| panic!("reset {number}: a tampered report replayed"))
             .to_string();
@@ -712,6 +713,7 @@ fn h_ctx_5_the_second_report_holds_the_first_reset_and_every_gate_and_attempt() 
     assert_eq!(f.resets.iter().map(|r| r.wrong).collect::<Vec<_>>(), [0, 1]);
     assert!(f.resets.iter().all(|r| r.restated.is_some()));
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// A section the report cut is read back exactly, uncut, by the report
@@ -793,7 +795,15 @@ fn h_ctx_5_a_cut_section_is_recalled_exactly() {
     assert_eq!(held.encode(), get(&rig, &f));
     let (section, range) = cut.split_once(' ').unwrap().1.split_once('[').unwrap();
     let (a, b) = range.trim_end_matches(']').split_once("..=").unwrap();
-    let want = recall_section(&held, section, a.parse().unwrap(), b.parse().unwrap()).unwrap();
+    let want = recall_section_with(
+        &held,
+        None,
+        section,
+        a.parse().unwrap(),
+        b.parse().unwrap(),
+        Shown::Everything,
+    )
+    .unwrap();
     assert_eq!(get(&rig, &text), want.as_bytes());
     assert_eq!(shown_in(&model, 3, "c1"), want, "uncut, as stored");
     assert!(want.lines().count() > 1);
@@ -802,6 +812,7 @@ fn h_ctx_5_a_cut_section_is_recalled_exactly() {
     assert_eq!(d[d.len() - 2], Disposition::Refused(CallRefusal::NoSuchCut));
     assert!(shown_in(&model, 3, "c3").contains("expected sitrep=<64 lowercase hex>"));
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 // ------------------------------------------------------------- H-CTX-6
@@ -835,6 +846,7 @@ fn h_ctx_6_each_report_is_committed_and_a_failing_port_does_not_stop_the_reset()
     // The memory is gone; replay reads the answers from the store.
     drop(notebook);
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 
     let mut rig = Rig::new("ctx1b-memory-fails");
     let mut model = HandBuilt::replies(two_resets());
@@ -860,6 +872,7 @@ fn h_ctx_6_each_report_is_committed_and_a_failing_port_does_not_stop_the_reset()
         }
     ));
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 // ------------------------------------------------- the budget, hidden
@@ -940,7 +953,7 @@ fn a_report_that_hides_the_budget_holds_no_line_of_it_and_recalls_none() {
             .unwrap();
         let held = facts(&run.log.prefix(at).unwrap(), &plan, &rig.store).unwrap();
         assert_eq!(held.encode(), get(&rig, &r.facts));
-        let all = recall_section(&held, "standing", 0, 5).unwrap();
+        let all = recall_section_with(&held, None, "standing", 0, 5, Shown::Everything).unwrap();
         assert!(all.contains("  turns: 1 used of "), "{all}");
         replays(&mut rig, &plan, &run);
     }

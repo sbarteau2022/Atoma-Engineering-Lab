@@ -468,7 +468,7 @@ pub fn read_run(out: &std::path::Path) -> (LoopPlan, LoopLog) {
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head, "replay gave another chain");
     (plan, log)
 }

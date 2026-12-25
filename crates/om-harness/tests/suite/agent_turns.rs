@@ -21,7 +21,7 @@ use super::agent_reset::{
 };
 use super::agent_slice::{sliced_plan, sliced_workspace};
 use om_harness::agent::graph::{self, LinkKind, Node};
-use om_harness::agent::sitrep::{self, facts, recall_section, render};
+use om_harness::agent::sitrep::{self, facts, recall_section_with, render, Shown};
 use om_harness::agent::{TurnAnswer, TurnPort};
 use om_harness::ir::harness_loop::{
     AttemptPolicy, CallRefusal, Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan,
@@ -226,7 +226,7 @@ fn refused_by_facts_and_replay(
         Ok(_) => panic!("the facts accepted a forged turn"),
         Err(e) => e.to_string(),
     };
-    let r = match replay_loop(plan, &forged, &mut rig.store) {
+    let r = match replay_loop(plan, &forged, &rig.store) {
         Ok(_) => panic!("replay accepted a forged turn"),
         Err(e) => e.to_string(),
     };
@@ -828,7 +828,7 @@ fn h_turn_5_a_reset_mid_session_keeps_the_turns() {
     let f = sound(&mut rig, &plan2, &run2);
     assert_eq!(f.user_turns.len(), 3);
     // Directly from the facts: the earlier turns of the final facts.
-    let text = recall_section(&f, "user_turns", 0, 1).unwrap();
+    let text = recall_section_with(&f, None, "user_turns", 0, 1, Shown::Everything).unwrap();
     assert!(
         text.contains("user turn 2 after model turn 1, from the plan"),
         "{text}"

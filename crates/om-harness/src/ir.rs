@@ -1,4 +1,4 @@
-//! The harness's typed IR: plans, packets, judges and receipt bodies
+//! The harness's typed IR: commands, tool calls, grants and dispatches
 //! ([`harness`]), the agent loop's records ([`harness_loop`]), tool arguments
 //! ([`tool_args`]), the work plan a call of a work tool is ([`work_plan`])
 //! and a rule its scripts are held to ([`work_script`]) and the trace

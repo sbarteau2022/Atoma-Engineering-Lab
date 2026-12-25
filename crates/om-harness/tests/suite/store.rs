@@ -4,11 +4,17 @@
 //! 2026-12-13, "om-harness: tests on real processes and real stores").
 
 use crate::common::*;
-use om_harness::{DeliverableStore, DirStore, GatedStore, ReplayStore};
+use om_harness::agent::sitrep::facts_from_folder;
+use om_harness::{
+    trace, DeliverableStore, DirStore, GatedStore, LoopLog, ReplayStore, MAX_OUTPUT_LIMIT,
+};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::Cell;
 use std::fs;
+use std::path::Path;
+use std::process::Command;
+use std::sync::Barrier;
 
 #[test]
 fn bytes_come_back_under_the_sha256_they_were_stored_by() {
@@ -163,4 +169,113 @@ fn a_gated_store_writes_only_when_its_gate_lets_it() {
     assert_eq!(s.get(&first).unwrap(), Some(HELLO.to_vec()));
     assert_eq!(s.inner().get(&first).unwrap(), Some(HELLO.to_vec()));
     assert_eq!(fs::read_dir(dir.path().join("store-a")).unwrap().count(), 1);
+}
+
+/// Four writers put the same megabyte at the same moment, 500 times. Before
+/// the unfinished file had a name of its own, 1,375 of these 2,000 writes
+/// were refused.
+#[test]
+fn writers_of_the_same_bytes_do_not_disturb_each_other() {
+    let dir = TempDir::new("store-writers");
+    let place = dir.path().join("s");
+    let gate = Barrier::new(4);
+    let refused: Vec<String> = std::thread::scope(|scope| {
+        let writers: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = DirStore::open(&place).unwrap();
+                    let mut refused = Vec::new();
+                    for round in 0..500_u64 {
+                        let mut bytes = vec![0; 1 << 20];
+                        bytes[..8].copy_from_slice(&round.to_le_bytes());
+                        if gate.wait().is_leader() {
+                            // One round's bytes on the disk are enough.
+                            for old in fs::read_dir(&place).unwrap() {
+                                fs::remove_file(old.unwrap().path()).unwrap();
+                            }
+                        }
+                        gate.wait();
+                        match mine.put(&bytes) {
+                            Ok(digest) => assert_eq!(digest, sha(&bytes)),
+                            Err(e) => refused.push(refusal(e)),
+                        }
+                        gate.wait();
+                        assert_eq!(mine.get(&sha(&bytes)).unwrap().as_ref(), Some(&bytes));
+                    }
+                    refused
+                })
+            })
+            .collect();
+        writers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    });
+    assert_eq!(refused, Vec::<String>::new());
+    // The last round's file, and no left-over part.
+    assert_eq!(fs::read_dir(&place).unwrap().count(), 1);
+}
+
+/// Puts at `path` in turn everything that is not a file this crate may read
+/// and asks `read` for its refusal. Without the look before the open, the
+/// pipe would hold the reader for ever.
+fn refuses_what_is_no_file(dir: &Path, path: &Path, read: &dyn Fn() -> String) {
+    let good = dir.join("good");
+    fs::write(&good, HELLO).unwrap();
+    assert!(Command::new("mkfifo").arg(path).status().unwrap().success());
+    let text = read();
+    assert!(text.contains("not a regular file: it is a pipe"), "{text}");
+    fs::remove_file(path).unwrap();
+    fs::create_dir(path).unwrap();
+    let text = read();
+    assert!(
+        text.contains("not a regular file: it is a folder"),
+        "{text}"
+    );
+    fs::remove_dir(path).unwrap();
+    std::os::unix::fs::symlink(&good, path).unwrap();
+    let text = read();
+    assert!(text.contains("not a regular file: it is a link"), "{text}");
+    fs::remove_file(path).unwrap();
+    // One byte too long, and holding no block of the disk.
+    let long = fs::File::create(path).unwrap();
+    long.set_len(MAX_OUTPUT_LIMIT + 1).unwrap();
+    let text = read();
+    assert!(text.contains("len=1073741825, limit=1073741824"), "{text}");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn only_a_regular_file_of_a_bounded_length_is_read() {
+    let dir = TempDir::new("store-kinds");
+    let path = dir.path().join("store-a").join(HELLO_SHA);
+    let s = store(dir.path(), "a");
+    let digest = hex(HELLO_SHA);
+    refuses_what_is_no_file(dir.path(), &path, &|| refusal(s.get(&digest).unwrap_err()));
+    refuses_what_is_no_file(dir.path(), &path, &|| {
+        refusal(store(dir.path(), "a").put(HELLO).unwrap_err())
+    });
+
+    let log = dir.path().join("loop.log");
+    refuses_what_is_no_file(dir.path(), &log, &|| {
+        refusal(LoopLog::read_verified(&log, digest).unwrap_err())
+    });
+    // A run folder's head, plan and log.
+    refuses_what_is_no_file(dir.path(), &log, &|| {
+        fs::write(dir.path().join("loop.head"), HELLO_SHA).unwrap();
+        refusal(facts_from_folder(dir.path()).unwrap_err())
+    });
+    let head = dir.path().join("loop.head");
+    fs::remove_file(&head).unwrap();
+    refuses_what_is_no_file(dir.path(), &head, &|| {
+        refusal(facts_from_folder(dir.path()).unwrap_err())
+    });
+
+    let steps = dir.path().join("run.trace");
+    refuses_what_is_no_file(dir.path(), &steps, &|| {
+        refusal(trace::read_verified(&steps, digest).unwrap_err())
+    });
+    refuses_what_is_no_file(dir.path(), &steps, &|| {
+        refusal(trace::attached(&steps, digest, digest, || ()).unwrap_err())
+    });
 }

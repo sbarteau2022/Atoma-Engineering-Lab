@@ -4,15 +4,16 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The agentic harness core: a fail-closed engine over typed plans, chained receipts and replay. No lanes, missions or agent loop yet."
+description = "The agentic harness core: the agent loop behind a capability gate, its process and tool executors, chained receipts, replay and the trace."
 
 [lints]
 workspace = true
 
 [features]
 # Off by default. Exposes `store::GatedStore`, a store whose writes a test
-# can refuse, for crash tests of code built on a store. The served build
-# never has it: this crate's tests and `om-coord`'s turn it on through a
+# can refuse, for crash tests of code built on a store, and
+# `agent::code::MemoryCode`, a code graph held in memory. The served build
+# never has it: this crate's tests, `om-coord`'s and `om-harness-model`'s turn it on through a
 # dev-dependency, and `scripts/checks/crate_map.py` refuses a shipped
 # dependency that does.
 test-seam = []

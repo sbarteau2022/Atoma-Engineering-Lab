@@ -15,18 +15,25 @@
 use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use om_harness::agent::graph;
-use om_harness::agent::sitrep::{facts_from_folder, graph_from_folder};
+use om_harness::agent::sitrep::facts_from_folder;
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, WorkspaceRef,
 };
 use om_harness::{DirStore, LoopLog, WorkspaceFault, WorkspacePort};
 use om_harness_model::DirWorkspace;
 use om_telemetry::DecisionKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const TASK: &str = "Look at the pump and say what is wrong.";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const A_RS: &str = "pub fn a() -> u32 {\n    1\n}\n";
+
+/// The work graph of the run in `out`, from what the folder holds.
+fn graph_of(out: &Path) -> graph::WorkGraph {
+    let (plan, log) = read_run(out);
+    let store = DirStore::open(out.join("store")).unwrap();
+    graph::build(&log, &plan, &store).unwrap()
+}
 
 fn handed(log: &LoopLog) -> Vec<HandedBody> {
     log.entries()
@@ -270,7 +277,7 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
         .all(|x| x.handed == h[0].handed && x.cut.is_empty()));
 
     // The graph from the folder; the asked list holds the second read.
-    let g = graph_from_folder(&out).unwrap();
+    let g = graph_of(&out);
     let file = g
         .nodes
         .iter()
@@ -316,7 +323,7 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
     let (_, again) = read_run(&out);
     assert_eq!(again.head(), log.head());
     assert_eq!(facts_from_folder(&out).unwrap(), held);
-    assert_eq!(graph_from_folder(&out).unwrap(), g);
+    assert_eq!(graph_of(&out), g);
 }
 
 /// Without the options the plan names no workspace and offers neither tool.

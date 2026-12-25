@@ -1,0 +1,282 @@
+seed 11
+corpus=422 not_verifying=1 not_replaying=0
+no_edit=33621 refused_by_decoder=47446 reached=118933 replay_ok=16531 facts_ok=82957
+   148 ACCEPTED facts=true mode=0 Input   first: 1654 mode=0 run=89dc03e9 at=40 Served
+     1 ACCEPTED facts=true mode=2 Inbox   first: 25571 mode=2 run=ab147f28 at=17 Input
+     4 ACCEPTED facts=true mode=3 Close   first: 36329 mode=3 run=15430938 at=3 Close <- 15430938 Close
+   349 ACCEPTED facts=true mode=3 Input   first: 890 mode=3 run=b0c29fbb at=1 Input <- f92fd8a0 Input
+    21 ACCEPTED facts=true mode=3 Open   first: 2197 mode=3 run=3c064a3b at=0 Open <- 3c064a3b Open
+     2 ACCEPTED facts=true mode=3 Turn   first: 50919 mode=3 run=9b90b89e at=13 Turn <- f4f74b29 Turn
+     5 ACCEPTED facts=true mode=4 Archive   first: 66058 mode=4 run=a70a3eef at=37 Archive
+    63 ACCEPTED facts=true mode=4 Attempt   first: 113 mode=4 run=52e39eec at=11 Attempt
+   775 ACCEPTED facts=true mode=4 Close   first: 66 mode=4 run=6105965c at=6 Close
+  3433 ACCEPTED facts=true mode=4 Input   first: 33 mode=4 run=dabc81ba at=6 Input
+   535 ACCEPTED facts=true mode=4 Intent   first: 1956 mode=4 run=a112092f at=8 Intent
+   790 ACCEPTED facts=true mode=4 Open   first: 296 mode=4 run=28cfcc9b at=0 Open
+     7 ACCEPTED facts=true mode=4 Sealed   first: 3978 mode=4 run=0da8e4ee at=4 Sealed
+    43 ACCEPTED facts=true mode=4 Served   first: 711 mode=4 run=bbc82b31 at=47 Served
+    50 ACCEPTED facts=true mode=4 TextYield   first: 1403 mode=4 run=a112092f at=15 TextYield
+  1641 ACCEPTED facts=true mode=4 Turn   first: 298 mode=4 run=2d32e706 at=3 Turn
+   148 ACCEPTED facts=true mode=4 UserTurn   first: 1240 mode=4 run=32620e14 at=1 UserTurn
+   125 ACCEPTED facts=true mode=5 Turn   first: 102 mode=5 run=482162c8 at=3 Turn
+    13 ACCEPTED facts=true mode=6 Attempt   first: 6164 mode=6 run=32879065 at=32 Attempt
+     1 ACCEPTED facts=true mode=6 Reset   first: 19384 mode=6 run=a92c732c at=14 Reset
+   140 ACCEPTED facts=true mode=6 Turn   first: 2639 mode=6 run=da4979c8 at=5 Turn
+     6 ACCEPTED facts=true mode=7 Turn   first: 117719 mode=7 run=cc01dd3f at=10 Turn
+  4858 ACCEPTED facts=true mode=8 Input   first: 142 mode=10 run=16246630 at=3 Input
+  3014 ACCEPTED facts=true mode=8 Open   first: 12 mode=8 run=22d3d93f at=0 Open
+    38 ACCEPTED facts=true mode=8 Sealed   first: 2706 mode=8 run=0da8e4ee at=2 Sealed
+   302 ACCEPTED facts=true mode=8 Served   first: 1958 mode=11 run=eadb5a06 at=40 Served
+     4 ACCEPTED facts=true mode=8 Turn   first: 21943 mode=9 run=472987f1 at=3 Turn
+    15 ACCEPTED facts=true mode=8 UserTurn   first: 1518 mode=9 run=23a3f0ef at=4 UserTurn
+    58 FACTS-ONLY mode=4 Archive   first: 1550 mode=4 run=cb5ec042 at=18 Archive
+   274 FACTS-ONLY mode=4 Attempt   first: 2345 mode=4 run=7622ca4c at=57 Attempt
+  2241 FACTS-ONLY mode=4 Close   first: 34 mode=3 run=87032888 at=4 Close <- e1d4c442 Close
+    24 FACTS-ONLY mode=4 Inbox   first: 17821 mode=0 run=e131a412 at=1 Input
+ 16142 FACTS-ONLY mode=4 Input   first: 17 mode=1 run=cc01dd3f at=5 Input
+  2940 FACTS-ONLY mode=4 Intent   first: 13 mode=4 run=d6fe6086 at=8 Intent
+   624 FACTS-ONLY mode=4 Open   first: 20 mode=4 run=70aa7a3d at=0 Open
+     1 FACTS-ONLY mode=4 Redesign   first: 153629 mode=2 run=c908db50 at=10 Input
+    34 FACTS-ONLY mode=4 Sealed   first: 7308 mode=1 run=0da8e4ee at=4 Sealed
+    74 FACTS-ONLY mode=4 Served   first: 150 mode=4 run=899171ae at=34 Served
+   111 FACTS-ONLY mode=4 TextYield   first: 3357 mode=0 run=3089a964 at=10 Input
+  5411 FACTS-ONLY mode=4 Turn   first: 57 mode=3 run=aa6aa159 at=8 Close <- ab68a8a6 Turn
+   182 FACTS-ONLY mode=4 UserTurn   first: 135 mode=0 run=84633ea5 at=9 Input
+    10 FACTS-ONLY mode=5 Archive   first: 7160 mode=5 run=351bbcdd at=18 Archive
+   725 FACTS-ONLY mode=5 Close   first: 1 mode=5 run=a52c60e7 at=6 Close
+    15 FACTS-ONLY mode=5 Reset   first: 6229 mode=5 run=5199d22c at=5 Reset
+  1818 FACTS-ONLY mode=5 Turn   first: 116 mode=5 run=0a8b815f at=28 Turn
+     9 FACTS-ONLY mode=5 UserTurn   first: 21881 mode=5 run=8a0e4a0f at=4 UserTurn
+    13 FACTS-ONLY mode=6 Archive   first: 1972 mode=6 run=11a48f9f at=18 Archive
+    63 FACTS-ONLY mode=6 Attempt   first: 7433 mode=6 run=ee8383e5 at=11 Attempt
+   683 FACTS-ONLY mode=6 Close   first: 866 mode=6 run=25496d1b at=24 Close
+     8 FACTS-ONLY mode=6 Reset   first: 2602 mode=6 run=69dfb4f7 at=18 Reset
+  1776 FACTS-ONLY mode=6 Turn   first: 238 mode=6 run=9f58a0be at=8 Turn
+     8 FACTS-ONLY mode=6 UserTurn   first: 14439 mode=6 run=9032adf4 at=6 UserTurn
+  1191 FACTS-ONLY mode=7 Close   first: 58 mode=7 run=0c5dfa3c at=7 Close
+  1634 FACTS-ONLY mode=7 Turn   first: 27 mode=7 run=6fc57e18 at=4 Turn
+     1 FACTS-ONLY mode=7 UserTurn   first: 46983 mode=7 run=9894a0bc at=24 UserTurn
+    40 FACTS-ONLY mode=8 Archive   first: 147 mode=10 run=95f9dd5f at=14 Archive
+  2897 FACTS-ONLY mode=8 Close   first: 141 mode=10 run=f8ef3089 at=8 Close
+ 18559 FACTS-ONLY mode=8 Input   first: 3 mode=9 run=65b6eaba at=1 Input
+  1890 FACTS-ONLY mode=8 Intent   first: 171 mode=9 run=33e55b99 at=6 Intent
+    26 FACTS-ONLY mode=8 Open   first: 4252 mode=8 run=e63a2c29 at=0 Open
+     4 FACTS-ONLY mode=8 Reset   first: 35613 mode=11 run=a92c732c at=14 Reset
+     1 FACTS-ONLY mode=8 Sealed   first: 23487 mode=11 run=0da8e4ee at=4 Sealed
+  6939 FACTS-ONLY mode=8 Turn   first: 19 mode=8 run=87a71f2e at=9 Turn
+exit 0
+seed 12
+corpus=422 not_verifying=1 not_replaying=0
+no_edit=33983 refused_by_decoder=47329 reached=118688 replay_ok=16144 facts_ok=82267
+   129 ACCEPTED facts=true mode=0 Input   first: 975 mode=0 run=31570cb5 at=47 Served
+     6 ACCEPTED facts=true mode=3 Close   first: 19538 mode=3 run=bd39637e at=10 Close <- bde6b254 Close
+   341 ACCEPTED facts=true mode=3 Input   first: 145 mode=3 run=7dddce67 at=5 Input <- 4dd78942 Input
+    12 ACCEPTED facts=true mode=3 Open   first: 782 mode=3 run=3e1e1ef7 at=0 Open <- 2d3e677c Open
+     1 ACCEPTED facts=true mode=3 Served   first: 35893 mode=3 run=5f16b77e at=34 Served <- 7bb35588 Served
+     3 ACCEPTED facts=true mode=3 Turn   first: 20331 mode=3 run=579c4bfb at=4 Turn <- 579c4bfb Turn
+     3 ACCEPTED facts=true mode=3 UserTurn   first: 101598 mode=3 run=39c38b8c at=1 UserTurn <- 241dda08 UserTurn
+    15 ACCEPTED facts=true mode=4 Archive   first: 23685 mode=4 run=6e4a3a37 at=18 Archive
+    62 ACCEPTED facts=true mode=4 Attempt   first: 439 mode=4 run=ee8383e5 at=19 Attempt
+   735 ACCEPTED facts=true mode=4 Close   first: 302 mode=4 run=2d741b2d at=13 Close
+  3356 ACCEPTED facts=true mode=4 Input   first: 166 mode=4 run=5f9fe613 at=3 Input
+   517 ACCEPTED facts=true mode=4 Intent   first: 274 mode=4 run=89dc03e9 at=20 Intent
+   748 ACCEPTED facts=true mode=4 Open   first: 421 mode=4 run=5d72d141 at=0 Open
+    10 ACCEPTED facts=true mode=4 Sealed   first: 1013 mode=4 run=0da8e4ee at=2 Sealed
+    45 ACCEPTED facts=true mode=4 Served   first: 1629 mode=4 run=6a8e0860 at=8 Served
+    36 ACCEPTED facts=true mode=4 TextYield   first: 950 mode=4 run=3089a964 at=7 TextYield
+  1617 ACCEPTED facts=true mode=4 Turn   first: 68 mode=4 run=ea185bfc at=3 Turn
+   148 ACCEPTED facts=true mode=4 UserTurn   first: 4186 mode=4 run=43c169a2 at=1 UserTurn
+   117 ACCEPTED facts=true mode=5 Turn   first: 569 mode=5 run=8960729f at=6 Turn
+    14 ACCEPTED facts=true mode=6 Attempt   first: 19522 mode=6 run=21a0562b at=16 Attempt
+     1 ACCEPTED facts=true mode=6 Inbox   first: 86852 mode=6 run=d3b6cd82 at=15 Inbox
+     1 ACCEPTED facts=true mode=6 Reset   first: 195890 mode=6 run=ea96653e at=23 Reset
+   130 ACCEPTED facts=true mode=6 Turn   first: 592 mode=6 run=5199d22c at=10 Turn
+     1 ACCEPTED facts=true mode=7 Reset   first: 156365 mode=7 run=bbdb6d67 at=20 Reset
+     7 ACCEPTED facts=true mode=7 Turn   first: 22201 mode=7 run=dc809f98 at=6 Turn
+  4688 ACCEPTED facts=true mode=8 Input   first: 3 mode=9 run=579c4bfb at=5 Input
+  3040 ACCEPTED facts=true mode=8 Open   first: 43 mode=11 run=71355352 at=0 Open
+    58 ACCEPTED facts=true mode=8 Sealed   first: 2411 mode=8 run=0da8e4ee at=2 Sealed
+   269 ACCEPTED facts=true mode=8 Served   first: 468 mode=11 run=0928ac22 at=8 Served
+    10 ACCEPTED facts=true mode=8 Turn   first: 49574 mode=8 run=472987f1 at=3 Turn
+    24 ACCEPTED facts=true mode=8 UserTurn   first: 14543 mode=9 run=9032adf4 at=6 UserTurn
+    42 FACTS-ONLY mode=4 Archive   first: 11111 mode=0 run=cb5ec042 at=17 Input
+   260 FACTS-ONLY mode=4 Attempt   first: 848 mode=0 run=899171ae at=42 Input
+  2271 FACTS-ONLY mode=4 Close   first: 70 mode=4 run=0fdb967b at=7 Close
+    33 FACTS-ONLY mode=4 Inbox   first: 11324 mode=0 run=e131a412 at=1 Input
+ 16121 FACTS-ONLY mode=4 Input   first: 17 mode=1 run=84048570 at=5 Input
+  2908 FACTS-ONLY mode=4 Intent   first: 51 mode=0 run=51f14a4e at=2 Input
+   615 FACTS-ONLY mode=4 Open   first: 217 mode=4 run=ca23d334 at=0 Open
+     1 FACTS-ONLY mode=4 Redesign   first: 30411 mode=2 run=c908db50 at=10 Input
+    31 FACTS-ONLY mode=4 Sealed   first: 12123 mode=0 run=0da8e4ee at=8 Input
+    72 FACTS-ONLY mode=4 Served   first: 5533 mode=4 run=93df8053 at=8 Served
+   105 FACTS-ONLY mode=4 TextYield   first: 96 mode=0 run=23a3f0ef at=2 Input
+  5349 FACTS-ONLY mode=4 Turn   first: 100 mode=4 run=1eacff4d at=3 Turn
+   170 FACTS-ONLY mode=4 UserTurn   first: 272 mode=4 run=5b016937 at=1 UserTurn
+    20 FACTS-ONLY mode=5 Archive   first: 4375 mode=5 run=740aa094 at=18 Archive
+   665 FACTS-ONLY mode=5 Close   first: 377 mode=5 run=fe6e99ee at=12 Close
+    11 FACTS-ONLY mode=5 Reset   first: 15070 mode=5 run=99a261ae at=8 Reset
+  1795 FACTS-ONLY mode=5 Turn   first: 89 mode=5 run=45f5405d at=14 Turn
+    20 FACTS-ONLY mode=5 UserTurn   first: 1051 mode=5 run=8a0e4a0f at=11 UserTurn
+     8 FACTS-ONLY mode=6 Archive   first: 43596 mode=6 run=95f9dd5f at=14 Archive
+    52 FACTS-ONLY mode=6 Attempt   first: 6264 mode=6 run=39653ecf at=19 Attempt
+   678 FACTS-ONLY mode=6 Close   first: 237 mode=6 run=40492807 at=8 Close
+     1 FACTS-ONLY mode=6 Inbox   first: 197981 mode=6 run=f9e5ff93 at=15 Inbox
+     5 FACTS-ONLY mode=6 Reset   first: 31029 mode=6 run=622b7667 at=14 Reset
+  1733 FACTS-ONLY mode=6 Turn   first: 82 mode=6 run=59bc0042 at=7 Turn
+     7 FACTS-ONLY mode=6 UserTurn   first: 10299 mode=6 run=8a0e4a0f at=4 UserTurn
+  1143 FACTS-ONLY mode=7 Close   first: 178 mode=7 run=6e764899 at=4 Close
+  1524 FACTS-ONLY mode=7 Turn   first: 157 mode=7 run=f9e5ff93 at=12 Turn
+    46 FACTS-ONLY mode=8 Archive   first: 13939 mode=10 run=95f9dd5f at=14 Archive
+  2849 FACTS-ONLY mode=8 Close   first: 19 mode=8 run=03dc4a21 at=5 Close
+ 18664 FACTS-ONLY mode=8 Input   first: 7 mode=11 run=7857dab7 at=11 Input
+  1873 FACTS-ONLY mode=8 Intent   first: 54 mode=11 run=2b2f5770 at=6 Intent
+    39 FACTS-ONLY mode=8 Open   first: 14852 mode=8 run=a4750bf0 at=0 Open
+     3 FACTS-ONLY mode=8 Reset   first: 56634 mode=10 run=a92c732c at=14 Reset
+     4 FACTS-ONLY mode=8 Sealed   first: 11261 mode=8 run=0da8e4ee at=4 Sealed
+  7005 FACTS-ONLY mode=8 Turn   first: 8 mode=10 run=e63a2c29 at=14 Turn
+exit 0
+seed 13
+corpus=422 not_verifying=1 not_replaying=0
+no_edit=33735 refused_by_decoder=47872 reached=118393 replay_ok=16166 facts_ok=82110
+   119 ACCEPTED facts=true mode=0 Input   first: 778 mode=0 run=d44bcdc5 at=40 Served
+     1 ACCEPTED facts=true mode=2 Inbox   first: 64032 mode=2 run=21a0562b at=14 Input
+     3 ACCEPTED facts=true mode=3 Close   first: 1374 mode=3 run=de751c9b at=7 Close <- b34b6527 Close
+   363 ACCEPTED facts=true mode=3 Input   first: 399 mode=3 run=9545485a at=6 Input <- 2df887f9 Input
+    22 ACCEPTED facts=true mode=3 Open   first: 7227 mode=3 run=2d3e677c at=0 Open <- 2d3e677c Open
+     4 ACCEPTED facts=true mode=3 Turn   first: 46521 mode=3 run=fb5a3dc0 at=7 Turn <- dc936b04 Turn
+     3 ACCEPTED facts=true mode=3 UserTurn   first: 77870 mode=3 run=18c0a376 at=1 UserTurn <- 85f7e70a UserTurn
+    12 ACCEPTED facts=true mode=4 Archive   first: 10848 mode=4 run=25496d1b at=18 Archive
+    49 ACCEPTED facts=true mode=4 Attempt   first: 3716 mode=4 run=89dc03e9 at=43 Attempt
+   862 ACCEPTED facts=true mode=4 Close   first: 169 mode=4 run=0c53de94 at=16 Close
+  3503 ACCEPTED facts=true mode=4 Input   first: 93 mode=4 run=9545485a at=6 Input
+   493 ACCEPTED facts=true mode=4 Intent   first: 88 mode=4 run=002bec72 at=3 Intent
+   733 ACCEPTED facts=true mode=4 Open   first: 113 mode=4 run=e02c018a at=0 Open
+    11 ACCEPTED facts=true mode=4 Sealed   first: 13230 mode=4 run=0da8e4ee at=4 Sealed
+    55 ACCEPTED facts=true mode=4 Served   first: 4938 mode=4 run=93df8053 at=3 Served
+    38 ACCEPTED facts=true mode=4 TextYield   first: 2620 mode=4 run=8a0e4a0f at=18 TextYield
+  1607 ACCEPTED facts=true mode=4 Turn   first: 100 mode=4 run=f92fd8a0 at=3 Turn
+   140 ACCEPTED facts=true mode=4 UserTurn   first: 280 mode=4 run=4cc9bddb at=8 UserTurn
+     1 ACCEPTED facts=true mode=5 Reset   first: 98403 mode=5 run=a92c732c at=14 Reset
+   120 ACCEPTED facts=true mode=5 Turn   first: 1450 mode=5 run=5b86b2f0 at=22 Turn
+    15 ACCEPTED facts=true mode=6 Attempt   first: 12055 mode=6 run=177203d2 at=20 Attempt
+     2 ACCEPTED facts=true mode=6 Inbox   first: 125381 mode=6 run=d3b6cd82 at=15 Inbox
+     1 ACCEPTED facts=true mode=6 Reset   first: 172941 mode=6 run=bbdb6d67 at=20 Reset
+   133 ACCEPTED facts=true mode=6 Turn   first: 69 mode=6 run=77e5df5f at=2 Turn
+     4 ACCEPTED facts=true mode=7 Turn   first: 86204 mode=7 run=d0304667 at=10 Turn
+  4684 ACCEPTED facts=true mode=8 Input   first: 48 mode=11 run=a0e0a5f0 at=8 Input
+  2861 ACCEPTED facts=true mode=8 Open   first: 39 mode=9 run=e349fa60 at=0 Open
+    43 ACCEPTED facts=true mode=8 Sealed   first: 957 mode=11 run=0da8e4ee at=2 Sealed
+   259 ACCEPTED facts=true mode=8 Served   first: 1106 mode=11 run=7bb35588 at=54 Served
+     8 ACCEPTED facts=true mode=8 Turn   first: 2118 mode=8 run=75620a45 at=3 Turn
+    17 ACCEPTED facts=true mode=8 UserTurn   first: 41586 mode=8 run=23a3f0ef at=4 UserTurn
+    46 FACTS-ONLY mode=4 Archive   first: 773 mode=4 run=a70a3eef at=46 Archive
+   283 FACTS-ONLY mode=4 Attempt   first: 1032 mode=0 run=45581569 at=2 Input
+  2174 FACTS-ONLY mode=4 Close   first: 12 mode=0 run=e8cf9ad7 at=11 Input
+    21 FACTS-ONLY mode=4 Inbox   first: 6679 mode=0 run=e131a412 at=1 Input
+ 16156 FACTS-ONLY mode=4 Input   first: 1 mode=1 run=fbfb93da at=7 Input
+  2866 FACTS-ONLY mode=4 Intent   first: 96 mode=0 run=3ea0f1c2 at=2 Input
+   609 FACTS-ONLY mode=4 Open   first: 66 mode=4 run=0c53de94 at=0 Open
+     3 FACTS-ONLY mode=4 Redesign   first: 18969 mode=2 run=c908db50 at=11 Input
+    30 FACTS-ONLY mode=4 Sealed   first: 5282 mode=4 run=0da8e4ee at=2 Sealed
+    65 FACTS-ONLY mode=4 Served   first: 993 mode=4 run=7622ca4c at=8 Served
+   126 FACTS-ONLY mode=4 TextYield   first: 444 mode=0 run=438c3bed at=5 Input
+  5305 FACTS-ONLY mode=4 Turn   first: 20 mode=0 run=88334347 at=4 Input
+   190 FACTS-ONLY mode=4 UserTurn   first: 3810 mode=4 run=9894a0bc at=18 UserTurn
+    11 FACTS-ONLY mode=5 Archive   first: 21033 mode=5 run=0f54bc7d at=18 Archive
+   717 FACTS-ONLY mode=5 Close   first: 84 mode=5 run=14ebf6e8 at=6 Close
+     1 FACTS-ONLY mode=5 Inbox   first: 84879 mode=5 run=e131a412 at=2 Inbox
+    13 FACTS-ONLY mode=5 Reset   first: 20638 mode=5 run=f7492c68 at=14 Reset
+  1799 FACTS-ONLY mode=5 Turn   first: 97 mode=5 run=4c1d062f at=6 Turn
+    11 FACTS-ONLY mode=5 UserTurn   first: 7128 mode=5 run=9894a0bc at=24 UserTurn
+     5 FACTS-ONLY mode=6 Archive   first: 25800 mode=6 run=fa59674b at=18 Archive
+    62 FACTS-ONLY mode=6 Attempt   first: 2470 mode=6 run=97a8322a at=3 Attempt
+   654 FACTS-ONLY mode=6 Close   first: 255 mode=6 run=6e764899 at=4 Close
+     1 FACTS-ONLY mode=6 Inbox   first: 27705 mode=6 run=e131a412 at=2 Inbox
+    14 FACTS-ONLY mode=6 Reset   first: 30092 mode=6 run=99a261ae at=8 Reset
+  1773 FACTS-ONLY mode=6 Turn   first: 237 mode=6 run=1b09b1c9 at=21 Turn
+    10 FACTS-ONLY mode=6 UserTurn   first: 5788 mode=6 run=23a3f0ef at=4 UserTurn
+     1 FACTS-ONLY mode=7 Archive   first: 14083 mode=7 run=a70a3eef at=19 Archive
+  1184 FACTS-ONLY mode=7 Close   first: 77 mode=7 run=903842c4 at=13 Close
+  1463 FACTS-ONLY mode=7 Turn   first: 283 mode=7 run=fe6e99ee at=11 Turn
+    36 FACTS-ONLY mode=8 Archive   first: 3119 mode=9 run=fa59674b at=18 Archive
+  2815 FACTS-ONLY mode=8 Close   first: 130 mode=9 run=3c4be2d0 at=12 Close
+ 18796 FACTS-ONLY mode=8 Input   first: 13 mode=8 run=d9c1854e at=1 Input
+  1832 FACTS-ONLY mode=8 Intent   first: 99 mode=9 run=58138c26 at=5 Intent
+    24 FACTS-ONLY mode=8 Open   first: 1659 mode=9 run=9a8e5084 at=0 Open
+     3 FACTS-ONLY mode=8 Reset   first: 136188 mode=10 run=a92c732c at=14 Reset
+     2 FACTS-ONLY mode=8 Sealed   first: 73946 mode=10 run=0da8e4ee at=4 Sealed
+  6843 FACTS-ONLY mode=8 Turn   first: 0 mode=9 run=9f4c54c6 at=9 Turn
+exit 0
+seed 14
+corpus=422 not_verifying=1 not_replaying=0
+no_edit=33529 refused_by_decoder=47493 reached=118978 replay_ok=16286 facts_ok=82398
+   130 ACCEPTED facts=true mode=0 Input   first: 429 mode=0 run=51bee26b at=47 Served
+    10 ACCEPTED facts=true mode=3 Close   first: 27187 mode=3 run=28044cb8 at=10 Close <- 4c1d062f Close
+   383 ACCEPTED facts=true mode=3 Input   first: 410 mode=3 run=53f69297 at=1 Input <- 4ef8d9a8 Input
+     1 ACCEPTED facts=true mode=3 Intent   first: 59337 mode=3 run=5e9a2986 at=3 Intent <- 7a2c10e8 Intent
+    19 ACCEPTED facts=true mode=3 Open   first: 12344 mode=3 run=d54c82f0 at=0 Open <- 8f2a4390 Open
+     1 ACCEPTED facts=true mode=3 TextYield   first: 147821 mode=3 run=3089a964 at=7 TextYield <- 3089a964 TextYield
+     3 ACCEPTED facts=true mode=3 Turn   first: 85330 mode=3 run=f8ef3089 at=7 Turn <- f8ef3089 Turn
+     4 ACCEPTED facts=true mode=3 UserTurn   first: 60365 mode=3 run=f636614b at=1 UserTurn <- 1537654f UserTurn
+     5 ACCEPTED facts=true mode=4 Archive   first: 50387 mode=4 run=96e76e5e at=18 Archive
+    59 ACCEPTED facts=true mode=4 Attempt   first: 804 mode=4 run=fb055873 at=3 Attempt
+   785 ACCEPTED facts=true mode=4 Close   first: 567 mode=4 run=b3bdf0ca at=7 Close
+  3322 ACCEPTED facts=true mode=4 Input   first: 36 mode=4 run=c904e7ea at=1 Input
+   537 ACCEPTED facts=true mode=4 Intent   first: 320 mode=4 run=bb112aff at=6 Intent
+   763 ACCEPTED facts=true mode=4 Open   first: 243 mode=4 run=fae4098e at=0 Open
+    10 ACCEPTED facts=true mode=4 Sealed   first: 21983 mode=4 run=366a4c4a at=13 Sealed
+    49 ACCEPTED facts=true mode=4 Served   first: 33 mode=4 run=51bee26b at=34 Served
+    31 ACCEPTED facts=true mode=4 TextYield   first: 4670 mode=4 run=23a3f0ef at=7 TextYield
+  1747 ACCEPTED facts=true mode=4 Turn   first: 177 mode=4 run=28cfcc9b at=7 Turn
+   135 ACCEPTED facts=true mode=4 UserTurn   first: 1773 mode=4 run=d56f24ad at=1 UserTurn
+     1 ACCEPTED facts=true mode=5 Inbox   first: 28190 mode=5 run=e131a412 at=7 Inbox
+     1 ACCEPTED facts=true mode=5 Reset   first: 29979 mode=5 run=bbdb6d67 at=20 Reset
+   119 ACCEPTED facts=true mode=5 Turn   first: 1036 mode=5 run=8dc7cf7e at=2 Turn
+    11 ACCEPTED facts=true mode=6 Attempt   first: 9667 mode=6 run=ab147f28 at=21 Attempt
+     3 ACCEPTED facts=true mode=6 Reset   first: 95861 mode=6 run=a92c732c at=14 Reset
+   108 ACCEPTED facts=true mode=6 Turn   first: 1841 mode=6 run=1c2973e6 at=4 Turn
+     8 ACCEPTED facts=true mode=7 Turn   first: 944 mode=7 run=dc809f98 at=6 Turn
+  4792 ACCEPTED facts=true mode=8 Input   first: 26 mode=8 run=6a3bb6ca at=5 Input
+  2927 ACCEPTED facts=true mode=8 Open   first: 3 mode=9 run=f1a13299 at=0 Open
+    48 ACCEPTED facts=true mode=8 Sealed   first: 5572 mode=8 run=0da8e4ee at=4 Sealed
+   246 ACCEPTED facts=true mode=8 Served   first: 1596 mode=11 run=0928ac22 at=18 Served
+     6 ACCEPTED facts=true mode=8 Turn   first: 11661 mode=10 run=75620a45 at=3 Turn
+    22 ACCEPTED facts=true mode=8 UserTurn   first: 23612 mode=10 run=23a3f0ef at=4 UserTurn
+    36 FACTS-ONLY mode=4 Archive   first: 17845 mode=4 run=a70a3eef at=10 Archive
+   281 FACTS-ONLY mode=4 Attempt   first: 373 mode=4 run=e77556e0 at=22 Attempt
+  2180 FACTS-ONLY mode=4 Close   first: 335 mode=0 run=fb055873 at=20 Turn
+    20 FACTS-ONLY mode=4 Inbox   first: 12810 mode=0 run=a51be7d8 at=7 Close
+ 16118 FACTS-ONLY mode=4 Input   first: 1 mode=1 run=202b1f56 at=3 Input
+  2919 FACTS-ONLY mode=4 Intent   first: 70 mode=0 run=839c9c3a at=19 Input
+   593 FACTS-ONLY mode=4 Open   first: 31 mode=4 run=02efeb74 at=0 Open
+     1 FACTS-ONLY mode=4 Redesign   first: 40684 mode=2 run=21a0562b at=9 Input
+    32 FACTS-ONLY mode=4 Sealed   first: 627 mode=4 run=0da8e4ee at=2 Sealed
+    70 FACTS-ONLY mode=4 Served   first: 536 mode=4 run=899171ae at=31 Served
+   112 FACTS-ONLY mode=4 TextYield   first: 4168 mode=4 run=8a0e4a0f at=10 TextYield
+  5348 FACTS-ONLY mode=4 Turn   first: 107 mode=4 run=52e39eec at=12 Turn
+   206 FACTS-ONLY mode=4 UserTurn   first: 51 mode=4 run=5b016937 at=1 UserTurn
+    10 FACTS-ONLY mode=5 Archive   first: 4384 mode=5 run=0f54bc7d at=18 Archive
+   769 FACTS-ONLY mode=5 Close   first: 235 mode=5 run=03dc4a21 at=5 Close
+     1 FACTS-ONLY mode=5 Inbox   first: 13460 mode=5 run=e131a412 at=7 Inbox
+    17 FACTS-ONLY mode=5 Reset   first: 1131 mode=5 run=5199d22c at=5 Reset
+  1779 FACTS-ONLY mode=5 Turn   first: 214 mode=5 run=e35f037c at=19 Turn
+     7 FACTS-ONLY mode=5 UserTurn   first: 39404 mode=5 run=9894a0bc at=24 UserTurn
+     4 FACTS-ONLY mode=6 Archive   first: 18611 mode=6 run=6e4a3a37 at=18 Archive
+    56 FACTS-ONLY mode=6 Attempt   first: 253 mode=6 run=65ba9ed9 at=11 Attempt
+   649 FACTS-ONLY mode=6 Close   first: 550 mode=6 run=2d3e677c at=8 Close
+     1 FACTS-ONLY mode=6 Inbox   first: 43155 mode=6 run=21a0562b at=2 Inbox
+    14 FACTS-ONLY mode=6 Reset   first: 8529 mode=6 run=52682f42 at=8 Reset
+  1749 FACTS-ONLY mode=6 Turn   first: 14 mode=6 run=db160806 at=8 Turn
+    11 FACTS-ONLY mode=6 UserTurn   first: 18002 mode=6 run=9032adf4 at=6 UserTurn
+  1190 FACTS-ONLY mode=7 Close   first: 58 mode=7 run=8b4a6871 at=5 Close
+  1574 FACTS-ONLY mode=7 Turn   first: 152 mode=7 run=421b1c7b at=12 Turn
+     1 FACTS-ONLY mode=7 UserTurn   first: 20002 mode=7 run=9894a0bc at=24 UserTurn
+    43 FACTS-ONLY mode=8 Archive   first: 5247 mode=8 run=95f9dd5f at=14 Archive
+  2733 FACTS-ONLY mode=8 Close   first: 62 mode=8 run=3f185aad at=7 Close
+ 18684 FACTS-ONLY mode=8 Input   first: 6 mode=11 run=51f14a4e at=6 Input
+  1889 FACTS-ONLY mode=8 Intent   first: 83 mode=10 run=dabc81ba at=7 Intent
+    28 FACTS-ONLY mode=8 Open   first: 7748 mode=11 run=5d72d141 at=0 Open
+     1 FACTS-ONLY mode=8 Reset   first: 158060 mode=10 run=a92c732c at=14 Reset
+     1 FACTS-ONLY mode=8 Sealed   first: 158365 mode=9 run=0da8e4ee at=4 Sealed
+  6985 FACTS-ONLY mode=8 Turn   first: 0 mode=9 run=f3d36325 at=7 Turn
+exit 0

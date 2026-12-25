@@ -68,6 +68,7 @@ fn holds(request: &[Message], needle: &str) -> bool {
 
 fn checked(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun) {
     replays(rig, plan, run);
+    misses_every_file(rig, plan, run);
     let f = facts(&run.log, plan, &rig.store).unwrap();
     assert_eq!(f.head, run.log.head());
 }

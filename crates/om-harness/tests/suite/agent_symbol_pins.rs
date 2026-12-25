@@ -407,6 +407,7 @@ fn a_reset_pins_the_symbols_read_and_names_each_whole_file_case() {
     // The facts verify, and the run replays with no port.
     facts(&run.log, &plan, &rig.store).unwrap();
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
 }
 
 /// The same run under the same graph with the switch off pins every file

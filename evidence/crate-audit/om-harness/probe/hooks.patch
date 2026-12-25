@@ -1,0 +1,72 @@
+diff --git a/crates/om-harness/src/agent/run.rs b/crates/om-harness/src/agent/run.rs
+index 9d0ddd0f..0fa2bdf0 100644
+--- a/crates/om-harness/src/agent/run.rs
++++ b/crates/om-harness/src/agent/run.rs
+@@ -1093,7 +1093,16 @@ fn open<'a, S: DeliverableStore + ?Sized>(
+ 
+ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
+     fn run(mut self) -> Result<LoopRun, Box<LoopAbort>> {
+-        match self.drive() {
++        let driven = self.drive();
++        if let (Ok(_), Ok(dir)) = (&driven, std::env::var("OM_CORPUS")) {
++            let name = self.log.head().to_string();
++            let at = format!("{dir}/runs/{name}");
++            std::fs::create_dir_all(&at).unwrap();
++            std::fs::write(format!("{at}/plan.bin"), self.plan.encode()).unwrap();
++            std::fs::write(format!("{at}/loop.log"), self.log.encode()).unwrap();
++            std::fs::write(format!("{at}/loop.head"), &name).unwrap();
++        }
++        match driven {
+             Ok(outcome) => Ok(LoopRun {
+                 log: self.log,
+                 outcome,
+diff --git a/crates/om-harness/src/lib.rs b/crates/om-harness/src/lib.rs
+index 3b404c25..ca93ef68 100644
+--- a/crates/om-harness/src/lib.rs
++++ b/crates/om-harness/src/lib.rs
+@@ -143,7 +143,7 @@ pub use replay::{
+ };
+ #[cfg(feature = "test-seam")]
+ pub use store::GatedStore;
+-pub use store::{DeliverableStore, DirStore, ReplayStore};
++pub use store::{DeliverableStore, DirStore, MemStore, ReplayStore};
+ pub use tool::{
+     args_digest, tool_id, ToolExecutor, ToolTransport, TransportReply, TOOL_EXECUTOR_SCHEME,
+     TOOL_NAME_SCHEME, TOOL_SCHEMA_SCHEME,
+diff --git a/crates/om-harness/src/store.rs b/crates/om-harness/src/store.rs
+index 9e780a72..c42cb920 100644
+--- a/crates/om-harness/src/store.rs
++++ b/crates/om-harness/src/store.rs
+@@ -92,6 +92,13 @@ impl Sealed for DirStore {}
+ impl DeliverableStore for DirStore {
+     fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
+         let digest = sha256(bytes);
++        if let Ok(dir) = std::env::var("OM_CORPUS") {
++            std::fs::create_dir_all(format!("{dir}/store")).unwrap();
++            let p = format!("{dir}/store/{digest}");
++            if !std::path::Path::new(&p).exists() {
++                std::fs::write(p, bytes).unwrap();
++            }
++        }
+         let path = self.path_of(&digest);
+         match fs::read(&path) {
+             Ok(held) if held == bytes => return Ok(digest),
+@@ -232,3 +239,18 @@ impl<S: DeliverableStore, G: FnMut() -> Result<(), OmError>> DeliverableStore fo
+         self.inner.get(digest)
+     }
+ }
++
++/// Probe only: a store in memory.
++#[derive(Default, Clone)]
++pub struct MemStore(pub std::collections::HashMap<Digest32, Vec<u8>>, pub usize);
++impl Sealed for MemStore {}
++impl DeliverableStore for MemStore {
++    fn put(&mut self, bytes: &[u8]) -> Result<Digest32, OmError> {
++        let d = sha256(bytes);
++        if !self.0.contains_key(&d) { self.1 += 1; self.0.insert(d, bytes.to_vec()); }
++        Ok(d)
++    }
++    fn get(&self, digest: &Digest32) -> Result<Option<Vec<u8>>, OmError> {
++        Ok(self.0.get(digest).cloned())
++    }
++}
