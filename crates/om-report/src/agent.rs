@@ -4,7 +4,7 @@
 
 use crate::json::{Had, Json};
 use crate::served::Served;
-use om_harness::{LoopLog, LoopReceipt};
+use om_harness::{LoopLog, LoopReceipt, Origin};
 use om_ir::digest::Digest32;
 use om_telemetry::{DecisionKind, DecisionRow, ModelCallRow, Projection, ToolCallRow};
 use om_times::{Call, How, Side, Times};
@@ -19,6 +19,7 @@ pub(crate) fn fault(what: &str, detail: impl std::fmt::Display) -> String {
 const NO_READING: &str =
     "the loop read its clock on one side of it only (run om-loop with --hooks or --tap)";
 const NO_TAP: &str = "the run was not timed (run om-loop with --tap)";
+const BEFORE: &str = "it was made by the run this one was started from, whose times.log has it";
 
 /// What an agent was doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -172,6 +173,8 @@ pub struct Recorded {
     /// The agent's model calls in the order it made them.
     pub calls: Vec<ModelCallRow>,
     pub times: Option<Times>,
+    /// The run and the turn this one was started from, if from another.
+    pub origin: Option<Origin>,
     pub served: BTreeMap<(u32, u32), Served>,
     /// The digest of the seal's body for this run and the server records
     /// given (a signed seal of the same run has the same one), or why none
@@ -200,6 +203,7 @@ impl Recorded {
         let file = ["loop.log", "loop.partial.log"].map(|f| dir.join(f));
         let file = if file[0].exists() { &file[0] } else { &file[1] };
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
+        let origin = Origin::read(dir, &log).map_err(|e| e.to_string())?;
         let word = |e: &LoopReceipt| (om_ares::record::loop_word(&e.body().kind), e.digest());
         let r = Recorded {
             chain: log.entries().iter().map(word).collect(),
@@ -207,6 +211,7 @@ impl Recorded {
             rows,
             calls,
             times,
+            origin,
             served: BTreeMap::new(),
             seal: Err("no server record was given".into()),
         };
@@ -257,7 +262,9 @@ impl Recorded {
                 format!("calls={}, requests={}", timed.len(), sent.len()),
             ));
         }
-        let (had, want) = (t.calls().count(), self.calls.len());
+        let made = self.calls.len().checked_sub(self.before());
+        let made = made.ok_or_else(|| fault("from.txt names calls the chain lacks", self.before()));
+        let (had, want) = (t.calls().count(), made?);
         if had < want || (self.finished() && had != want) {
             return Err(fault(
                 "times.log does not hold one call for each model attempt of the chain",
@@ -267,10 +274,25 @@ impl Recorded {
         Ok(())
     }
 
+    /// The model attempts of the chain that another run made.
+    fn before(&self) -> usize {
+        self.origin.map_or(0, |o| o.start.calls as usize)
+    }
+
+    /// Why a call has no timing.
+    fn untimed(&self, c: &ModelCallRow) -> &'static str {
+        match self.origin {
+            Some(o) if c.turn < o.turn && self.times.is_some() => BEFORE,
+            _ => NO_TAP,
+        }
+    }
+
     /// Each model attempt with its timing.
     pub fn timed(&self) -> impl Iterator<Item = (&ModelCallRow, Option<&Call>)> {
         let mut timed = self.times.iter().flat_map(Times::calls).map(|(_, c)| c);
-        self.calls.iter().map(move |c| (c, timed.next()))
+        let before = self.before();
+        let of = move |(i, c)| (c, if i < before { None } else { timed.next() });
+        self.calls.iter().enumerate().map(of)
     }
 
     /// The tool calls in the order they were made.
@@ -308,8 +330,20 @@ impl Recorded {
     pub fn zero(&self) -> Option<u64> {
         let t = self.times.as_ref()?;
         let first = t.calls().next()?.1;
-        let began = self.spans.iter().find(|s| s.doing == Doing::Model)?;
+        let own = |s: &&Span| s.turn >= self.origin.map_or(0, |o| o.turn);
+        let mut own = self.spans.iter().filter(own);
+        let began = own.find(|s| s.doing == Doing::Model)?;
         (t.unix_ms + first.sent / 1_000_000).checked_sub(began.from)
+    }
+
+    /// Milliseconds since 1970 at which this run itself began, on the loop's
+    /// clock: a run started from a turn of another goes on from that turn.
+    pub fn started(&self) -> Option<u64> {
+        let from = match &self.origin {
+            Some(o) => o.start.elapsed,
+            None => self.bounds()?.0,
+        };
+        Some(self.zero()? + from)
     }
 
     fn time_in(&self, doing: Doing) -> u64 {
@@ -350,6 +384,9 @@ impl Recorded {
             _ if replies == 0 => Err("no model call was answered".into()),
             (0, _) => Ok(sum),
             (_, None) => Err(NO_TAP.into()),
+            (n, _) if self.before() > 0 => Err(format!(
+                "{n} of {replies} replies have none: the endpoint did not report it, or the run this one was started from has it"
+            )),
             (n, _) => Err(format!(
                 "the endpoint did not report it for {n} of {replies} replies"
             )),
@@ -535,6 +572,19 @@ impl Agent {
                             .into(),
                     ),
                     ("seal_body", r.seal.clone().into()),
+                    (
+                        "started_from",
+                        match &r.origin {
+                            None => Json::Absent("the run began at its first turn".into()),
+                            Some(o) => Json::Obj(vec![
+                                ("run", o.run.into()),
+                                ("turn", o.turn.into()),
+                                ("entries", o.start.entry.into()),
+                                ("model_calls", o.start.calls.into()),
+                                ("elapsed_ms", o.start.elapsed.into()),
+                            ]),
+                        },
+                    ),
                 ]),
             ),
             (
@@ -553,10 +603,7 @@ impl Agent {
             (
                 "time_in_task_ms",
                 Json::Obj(vec![
-                    (
-                        "started_unix",
-                        stamp(zero.zip(r.bounds()).map(|(z, (from, _))| z + from)),
-                    ),
+                    ("started_unix", stamp(r.started())),
                     (
                         "finished_unix",
                         stamp(zero.zip(r.bounds()).map(|(z, (_, to))| z + to)),
@@ -635,7 +682,13 @@ impl Recorded {
                 ("input", c.prompt_tokens.ok_or_else(no_usage).into()),
                 ("output", c.completion_tokens.ok_or_else(no_usage).into()),
                 ("took_ms", ms.into()),
-                ("first_token_ns", first_piece(t).into()),
+                (
+                    "first_token_ns",
+                    match t {
+                        None => Json::Absent(self.untimed(c).into()),
+                        t => first_piece(t).into(),
+                    },
+                ),
             ];
             if let Some(t) = t {
                 row.push(("thinking", said(t.thinking).into()));

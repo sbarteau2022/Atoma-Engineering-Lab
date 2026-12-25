@@ -789,6 +789,9 @@ fn absent(task: &Task) -> String {
         if !r.finished() {
             line(format!("{name}: its run ended in an error before its close, so what came after its last entry is not known."));
         }
+        if let Some(o) = &r.origin {
+            line(format!("{name}: started from turn {} of the run {}, whose record has the times of the {} model calls before it.", o.turn, o.run, o.start.calls));
+        }
         for (what, n) in r.tokens() {
             if let Err(why) = n {
                 line(format!("{name}: {what} tokens, {}.", esc(&why)));
@@ -837,10 +840,7 @@ fn facts(task: &Task) -> String {
             format!("{}, {turns} turns, {calls} tool calls", esc(&word)),
         );
     }
-    let start = all
-        .iter()
-        .filter_map(|(_, r)| Some(r.zero()? + r.bounds()?.0))
-        .min();
+    let start = all.iter().filter_map(|(_, r)| r.started()).min();
     let end = all
         .iter()
         .filter_map(|(_, r)| Some(r.zero()? + r.bounds()?.1))

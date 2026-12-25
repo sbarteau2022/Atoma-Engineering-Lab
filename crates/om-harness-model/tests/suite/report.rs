@@ -40,18 +40,18 @@ fn streamed(ms: u32, line: &str, prompt: u32) -> String {
     format!("stream\t{ms}\t{}\t[DONE]", events.join("\t"))
 }
 
-fn call(id: &str, tool: &str, args: Value) -> String {
+pub(super) fn call(id: &str, tool: &str, args: Value) -> String {
     format!("call\t{id}\t{tool}\t{args}")
 }
 
-fn shell(id: &str, script: &str) -> String {
+pub(super) fn shell(id: &str, script: &str) -> String {
     call(id, "shell", json!({ "script": script }))
 }
 
 /// Two timed agents under a coordinator: `packet-a` is refused at the gate
 /// twice, told to redesign, and finishes; `packet-b` runs a command that
 /// fails and calls a tool that is not offered, then finishes.
-fn coordinated(dir: &Path) -> PathBuf {
+pub(super) fn coordinated(dir: &Path, more: &[&str]) -> PathBuf {
     let paced = |ms: u32, lines: Vec<String>| {
         let one = |(i, l): (usize, String)| streamed(ms, &l, 900 + 700 * i as u32);
         lines.into_iter().enumerate().map(one).collect::<Vec<_>>()
@@ -85,12 +85,16 @@ fn coordinated(dir: &Path) -> PathBuf {
         120,
         &[("packet-a", TASK), ("packet-b", TASK_B)],
         &[
-            "--verifier",
-            "engineering_verify",
-            "--stall-limit",
-            "1",
-            "--tap",
-        ],
+            &[
+                "--verifier",
+                "engineering_verify",
+                "--stall-limit",
+                "1",
+                "--tap",
+            ],
+            more,
+        ]
+        .concat(),
     );
     let policy = policy_file(dir, 16, 30_000, "close", "off");
     let out = dir.join("task");
@@ -105,7 +109,7 @@ fn coordinated(dir: &Path) -> PathBuf {
     out
 }
 
-fn copy_tree(from: &Path, to: &Path) {
+pub(super) fn copy_tree(from: &Path, to: &Path) {
     let o = std::process::Command::new("cp")
         .args(["-a", s(from), s(to)])
         .output()
@@ -113,16 +117,16 @@ fn copy_tree(from: &Path, to: &Path) {
     assert!(o.status.success(), "{o:?}");
 }
 
-fn read_json(path: &Path) -> Value {
+pub(super) fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
 }
 
-fn text(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap()
+pub(super) fn text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// Flips the last bit of a file's middle byte.
-fn flip(path: &Path) {
+pub(super) fn flip(path: &Path) {
     let mut bytes = std::fs::read(path).unwrap();
     let at = bytes.len() / 2;
     bytes[at] ^= 1;
@@ -132,7 +136,7 @@ fn flip(path: &Path) {
 #[test]
 fn a_coordinated_task_gives_one_report_anywhere_and_an_edit_is_refused() {
     let dir = TempDir::new("report-coord");
-    let task = coordinated(dir.path());
+    let task = coordinated(dir.path(), &[]);
     let out = dir.path().join("report");
     let sums = compile(&task, &[], &out).unwrap();
     assert_eq!(check(&task, &[], &out).unwrap(), sums);

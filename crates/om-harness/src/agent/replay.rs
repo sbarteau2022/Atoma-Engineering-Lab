@@ -45,7 +45,7 @@
 //!   live run would answer the same ([`crate::re_execute`] does that for
 //!   packets; nothing re-asks a model).
 //! - It cannot continue a cut-off run live: a log with no `Close` is refused.
-//!   Resuming here means replaying a finished ledger, not extending one.
+//!   A new run from a turn of a finished one is [`super::run_loop_from`].
 //! - The text of a failed model call and of an executor failure are not in the
 //!   chain, so they are not replayed: the live run has them in
 //!   [`LoopRun::faults`]. The run replay returns has a fault at each of the
@@ -67,8 +67,8 @@ use crate::executor::{CallLimits, Execution};
 use crate::ir::harness::{Budget, Capability, Command, Digest32, Dispatch, RefusalKind, ToolCall};
 use crate::ir::harness_loop::{
     CallRefusal, CodeFault, Disposition, EntryKind, Exclusion, InputPoint, LibraryAnswer,
-    LibraryFault, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply, PathFault, ResetMemory,
-    TurnFrom, TurnSource, YieldNext,
+    LibraryFault, LoopPlan, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply, PathFault,
+    ResetMemory, TurnFrom, TurnSource, YieldNext,
 };
 use crate::store::DeliverableStore;
 use om_ir::OmError;
@@ -77,12 +77,12 @@ use std::collections::VecDeque;
 
 /// What the model port is asked in replay.
 /// What a Sealed entry recorded: the request id, and the record and ticket.
-type SealedReading = (Option<u64>, Option<(Digest32, u64)>);
+pub(super) type SealedReading = (Option<u64>, Option<(Digest32, u64)>);
 
-struct RecordedModel {
-    identity: Digest32,
-    window: u32,
-    answers: VecDeque<Result<ModelReply, ModelFailureKind>>,
+pub(super) struct RecordedModel {
+    pub(super) identity: Digest32,
+    pub(super) window: u32,
+    pub(super) answers: VecDeque<Result<ModelReply, ModelFailureKind>>,
     /// The server's request id of each model attempt the log reads after
     /// (an `AfterModel` input), in order: the recorded `Served` entry's, or
     /// none (packet LOOP-2).
@@ -93,6 +93,8 @@ struct RecordedModel {
     sealed: VecDeque<SealedReading>,
     /// What served the attempt just answered, under a sealed plan.
     current_at: Option<(Digest32, u64)>,
+    /// A live model has answered since ([`super::resume`]).
+    pub(super) spent: bool,
     fault: Option<String>,
 }
 
@@ -142,8 +144,8 @@ impl ModelPort for RecordedModel {
     }
 }
 
-struct RecordedControl {
-    readings: VecDeque<Reading>,
+pub(super) struct RecordedControl {
+    pub(super) readings: VecDeque<Reading>,
     fault: Option<String>,
 }
 
@@ -166,15 +168,15 @@ impl RunControl for RecordedControl {
     fn pause(&mut self, _millis: u64) {}
 }
 
-enum Step {
+pub(super) enum Step {
     ResolveTool(Result<Digest32, RefusalKind>),
     ResolveProcess(Result<Digest32, RefusalKind>),
     CallTool(Dispatched),
     CallProcess(Dispatched),
 }
 
-struct RecordedTools {
-    steps: VecDeque<Step>,
+pub(super) struct RecordedTools {
+    pub(super) steps: VecDeque<Step>,
     fault: Option<String>,
 }
 
@@ -233,8 +235,8 @@ impl ToolPort for RecordedTools {
     }
 }
 
-struct RecordedVerifier {
-    answers: VecDeque<VerifyAnswer>,
+pub(super) struct RecordedVerifier {
+    pub(super) answers: VecDeque<VerifyAnswer>,
     fault: Option<String>,
 }
 
@@ -327,9 +329,9 @@ impl MemoryPort for RecordedMemory {
 /// read from the run's store, and the recorded faults, in call order. No
 /// library is asked and nothing is sent: a call the log does not record is
 /// a fault that refuses the replay.
-struct RecordedLibrary {
+pub(super) struct RecordedLibrary {
     identity: Digest32,
-    answers: VecDeque<Result<LibraryAnswer, LibraryFault>>,
+    pub(super) answers: VecDeque<Result<LibraryAnswer, LibraryFault>>,
     fault: Option<String>,
 }
 
@@ -361,8 +363,8 @@ impl LibraryPort for RecordedLibrary {
 /// The workspace in replay (packet CTX-2): the bytes and the refusals the
 /// receipts name, read from the run's store, in call order. No workspace is
 /// opened, so a file changed or gone after the run changes nothing.
-struct RecordedWorkspace {
-    answers: VecDeque<Result<Vec<u8>, WorkspaceFault>>,
+pub(super) struct RecordedWorkspace {
+    pub(super) answers: VecDeque<Result<Vec<u8>, WorkspaceFault>>,
     fault: Option<String>,
 }
 
@@ -395,7 +397,7 @@ impl WorkspacePort for RecordedWorkspace {
 }
 
 /// One answer of the code graph, as a receipt records it (packet CODE-4).
-enum CodeAnswer {
+pub(super) enum CodeAnswer {
     Facts(Vec<SymbolFact>),
     Seams(Vec<CodeSeam>, u32),
     Refused(CodeRefusal),
@@ -429,10 +431,10 @@ fn recorded_fact(
 /// and no file is parsed. The loop asks only for a symbol and for a page
 /// of seams; any other question, a question of the wrong kind or one
 /// question too many records a fault, which fails the replay.
-struct RecordedCode {
+pub(super) struct RecordedCode {
     graph: Digest32,
     c_family: bool,
-    answers: RefCell<VecDeque<CodeAnswer>>,
+    pub(super) answers: RefCell<VecDeque<CodeAnswer>>,
     fault: RefCell<Option<String>>,
 }
 
@@ -586,7 +588,7 @@ impl BusPort for RecordedBus {
     }
 }
 
-fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
+pub(super) fn refuse_replay(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop.replay: {what} ({detail})"))
 }
 
@@ -604,15 +606,52 @@ fn load<S: DeliverableStore + ?Sized>(
     })
 }
 
-/// Replays a finished loop log against its plan and its store. Returns the
-/// run the machine reproduces (whose log equals `log`), or refuses, naming
-/// the first difference.
-pub fn replay_loop<S: DeliverableStore + ?Sized>(
-    plan: &crate::ir::harness_loop::LoopPlan,
-    log: &LoopLog,
-    store: &mut S,
-) -> Result<LoopRun, OmError> {
-    let entries = log.entries();
+/// The ports a stretch of a chain answers from, each with the answers its
+/// entries record, in order.
+pub(super) struct Recorded {
+    pub(super) model: RecordedModel,
+    pub(super) control: RecordedControl,
+    pub(super) tools: RecordedTools,
+    pub(super) verifier: RecordedVerifier,
+    memory: RecordedMemory,
+    pub(super) workspace: RecordedWorkspace,
+    turns: RecordedTurns,
+    pub(super) code: Option<RecordedCode>,
+    pub(super) library: Option<RecordedLibrary>,
+    bus: RecordedBus,
+    regulator: RecordedRegulator,
+}
+
+impl Recorded {
+    /// The first time the loop asked for what the record does not hold.
+    pub(super) fn fault(&self) -> Option<String> {
+        [
+            &self.model.fault,
+            &self.control.fault,
+            &self.tools.fault,
+            &self.verifier.fault,
+            &self.memory.fault,
+            &self.workspace.fault,
+            &self.turns.fault,
+            &self.bus.fault,
+            &self.regulator.fault,
+        ]
+        .into_iter()
+        .flatten()
+        .next()
+        .cloned()
+        .or_else(|| self.code.as_ref().and_then(|c| c.fault.borrow().clone()))
+        .or_else(|| self.library.as_ref().and_then(|l| l.fault.clone()))
+    }
+}
+
+/// Reads what `entries`, the chain of a run of `plan` or its beginning up to
+/// the start of a turn, record of each port.
+pub(super) fn recorded<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    entries: &[LoopReceipt],
+    store: &S,
+) -> Result<Recorded, OmError> {
     let Some(first) = entries.first() else {
         return Err(refuse_replay("the log is empty", "entries=0"));
     };
@@ -620,24 +659,17 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         plan: recorded_plan,
         model,
         window,
-    } = &first.body().kind
+    } = first.body().kind
     else {
         return Err(refuse_replay("the first entry is not an Open", "entry=0"));
     };
     let plan_digest = sha256(&plan.encode());
-    if *recorded_plan != plan_digest {
+    if recorded_plan != plan_digest {
         return Err(refuse_replay(
             "the log is of another plan",
             format!("recorded={recorded_plan}, plan={plan_digest}"),
         ));
     }
-    if log.closed().is_none() {
-        return Err(refuse_replay(
-            "the log has no Close entry: the run was cut off and replay cannot end it",
-            format!("entries={}", entries.len()),
-        ));
-    }
-
     let mut answers = VecDeque::new();
     let mut readings = VecDeque::new();
     let mut steps = VecDeque::new();
@@ -1058,56 +1090,53 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         }
     }
 
-    let mut model_port = RecordedModel {
-        identity: *model,
-        window: *window,
+    let model = RecordedModel {
+        identity: model,
+        window,
         answers,
         served,
         current: None,
         sealed,
         current_at: None,
+        spent: false,
         fault: None,
     };
-    let mut control = RecordedControl {
+    let control = RecordedControl {
         readings,
         fault: None,
     };
-    let mut tools = RecordedTools { steps, fault: None };
-    let mut verifier = RecordedVerifier {
+    let tools = RecordedTools { steps, fault: None };
+    let verifier = RecordedVerifier {
         answers: verify_answers,
         fault: None,
     };
     // A run that never reached its memory names no identity in its
     // receipts; any non-zero one replays it, since none is recorded.
-    let mut memory = RecordedMemory {
+    let memory = RecordedMemory {
         identity: memory_identity
             .unwrap_or_else(|| sha256(b"om-loop replay: the memory was never asked")),
         answers: memory_answers,
         fault: None,
     };
-    let mut workspace = RecordedWorkspace {
+    let workspace = RecordedWorkspace {
         answers: workspace_answers,
         fault: None,
     };
     // A run whose source gave no turn names no identity in its receipts;
     // any non-zero one replays it, since none is recorded.
-    let mut turn_port = RecordedTurns {
+    let turns = RecordedTurns {
         identity: turn_identity
             .unwrap_or_else(|| sha256(b"om-loop replay: the turn source never gave a turn")),
         answers: turn_answers,
         fault: None,
     };
-    let from_port = matches!(
-        plan.parts().policy.turns.as_ref().map(|t| &t.source),
-        Some(TurnSource::Port { .. })
-    );
-    let recorded_code = plan.parts().policy.code.as_ref().map(|c| RecordedCode {
+    let code = plan.parts().policy.code.as_ref().map(|c| RecordedCode {
         graph: c.graph,
         c_family: c.c_family,
         answers: RefCell::new(code_answers),
         fault: RefCell::new(None),
     });
-    let mut recorded_library = plan
+    let library = plan
         .parts()
         .policy
         .library
@@ -1117,71 +1146,85 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
             answers: library_answers,
             fault: None,
         });
-    let mut recorded_bus = RecordedBus {
+    let bus = RecordedBus {
         batches: bus_batches,
         fault: None,
     };
-    let mut recorded_regulator = RecordedRegulator {
+    let regulator = RecordedRegulator {
         verdicts: governed,
         fault: None,
     };
+    Ok(Recorded {
+        model,
+        control,
+        tools,
+        verifier,
+        memory,
+        workspace,
+        turns,
+        code,
+        library,
+        bus,
+        regulator,
+    })
+}
+
+/// Replays a finished loop log against its plan and its store. Returns the
+/// run the machine reproduces (whose log equals `log`), or refuses, naming
+/// the first difference.
+pub fn replay_loop<S: DeliverableStore + ?Sized>(
+    plan: &LoopPlan,
+    log: &LoopLog,
+    store: &mut S,
+) -> Result<LoopRun, OmError> {
+    let entries = log.entries();
+    if !entries.is_empty() && log.closed().is_none() {
+        return Err(refuse_replay(
+            "the log has no Close entry: the run was cut off and replay cannot end it",
+            format!("entries={}", entries.len()),
+        ));
+    }
+    let mut was = recorded(plan, entries, store)?;
+    let policy = &plan.parts().policy;
+    let from_port = matches!(
+        policy.turns.as_ref().map(|t| &t.source),
+        Some(TurnSource::Port { .. })
+    );
     let ports = LoopPorts {
-        bus: coord.map(|_| &mut recorded_bus as &mut dyn BusPort),
-        library: recorded_library.as_mut().map(|l| l as &mut dyn LibraryPort),
-        code: recorded_code.as_ref().map(|c| c as &dyn CodePort),
-        verifier: verified.then_some(&mut verifier as &mut dyn VerifierPort),
-        memory: plan
+        bus: policy
+            .coord
+            .is_some()
+            .then_some(&mut was.bus as &mut dyn BusPort),
+        library: was.library.as_mut().map(|l| l as &mut dyn LibraryPort),
+        code: was.code.as_ref().map(|c| c as &dyn CodePort),
+        verifier: plan
             .parts()
-            .policy
+            .verifier
+            .is_some()
+            .then_some(&mut was.verifier as &mut dyn VerifierPort),
+        memory: policy
             .memory
             .is_some()
-            .then_some(&mut memory as &mut dyn MemoryPort),
-        workspace: plan
-            .parts()
-            .policy
+            .then_some(&mut was.memory as &mut dyn MemoryPort),
+        workspace: policy
             .workspace
             .is_some()
-            .then_some(&mut workspace as &mut dyn WorkspacePort),
-        turns: from_port.then_some(&mut turn_port as &mut dyn TurnPort),
-        regulator: plan
-            .parts()
-            .policy
+            .then_some(&mut was.workspace as &mut dyn WorkspacePort),
+        turns: from_port.then_some(&mut was.turns as &mut dyn TurnPort),
+        regulator: policy
             .governed
-            .then_some(&mut recorded_regulator as &mut dyn RegulatorPort),
+            .then_some(&mut was.regulator as &mut dyn RegulatorPort),
     };
     let run = run_loop_ports(
         plan,
-        &mut model_port,
-        &mut tools,
-        &mut control,
+        &mut was.model,
+        &mut was.tools,
+        &mut was.control,
         store,
         ports,
     )
     .map_err(|abort| abort.error)?;
-    if let Some(fault) = [
-        &model_port.fault,
-        &control.fault,
-        &tools.fault,
-        &verifier.fault,
-        &memory.fault,
-        &workspace.fault,
-        &turn_port.fault,
-        &recorded_bus.fault,
-        &recorded_regulator.fault,
-    ]
-    .into_iter()
-    .flatten()
-    .next()
-    {
-        return Err(refuse_replay(fault, "the machine left the log"));
-    }
-    if let Some(fault) = recorded_code
-        .as_ref()
-        .and_then(|c| c.fault.borrow().clone())
-    {
-        return Err(refuse_replay(&fault, "the machine left the log"));
-    }
-    if let Some(fault) = recorded_library.as_ref().and_then(|l| l.fault.clone()) {
+    if let Some(fault) = was.fault() {
         return Err(refuse_replay(&fault, "the machine left the log"));
     }
 

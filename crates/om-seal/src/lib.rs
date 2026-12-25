@@ -738,6 +738,14 @@ fn parse_hex(text: &str) -> Option<Digest32> {
 
 impl LoopRun {
     pub fn open(dir: &Path) -> Result<LoopRun, OmError> {
+        // Packet STEP: the calls before that turn were served to another
+        // run, whose transcript and server record have them.
+        if dir.join(om_harness::FILE_FROM).exists() {
+            return Err(refuse(
+                "the harness run was started from a turn of another run, and such a run cannot be sealed yet",
+                format!("dir={}", dir.display()),
+            ));
+        }
         let plan = LoopPlan::decode(&read(dir, "plan.bin")?)?;
         if !plan.parts().policy.sealed {
             return Err(refuse(

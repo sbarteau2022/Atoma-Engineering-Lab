@@ -27,6 +27,8 @@
 //!   and verified run (packet DIST-4).
 //! - [`memory`]: [`ShardMemory`], the memory port over `om-memory`'s
 //!   embedded shard, behind this crate's feature `edge` (packet LOOP-2).
+//! - [`steps`]: the files of a run as they stood before each model call
+//!   (packet STEP); [`step_command`] opens a finished run at a turn.
 //! - [`turns_file`]: the file of user turns `om-loop --turns` reads (packet
 //!   HAR-TURN), in a stated text format.
 //!
@@ -72,6 +74,8 @@ pub mod record_lines;
 pub mod regulate;
 pub mod shell;
 pub mod slice_command;
+pub mod step_command;
+pub mod steps;
 pub mod stream;
 pub mod task_set;
 pub mod tree;
