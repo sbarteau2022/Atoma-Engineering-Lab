@@ -29,10 +29,13 @@ pub const TOOL_NAME: &str = "engineering_verify";
 /// `engineering_verify.py` line 12.
 pub const TOOL_DESCRIPTION: &str = "Check declared 3D boxes, connection routes, clearances and time-series flow balance. Returns findings, not CAD or physics certification.";
 
-/// The `inputSchema` of the tool (`engineering_verify.py` lines 13-15).
+/// The `inputSchema` of the tool (`engineering_verify.py` lines 13-15), but
+/// for the manifest's description: the source cites
+/// `docs/ENGINEERING-VERIFIER-DESIGN.md`, which this repository does not hold,
+/// so a model is pointed at the module that checks the manifest instead.
 pub const INPUT_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"manifest":{"type":"object","description":"#,
-    r#""Inline engineering manifest v1; see docs/ENGINEERING-VERIFIER-DESIGN.md."}},"required":["manifest"]}"#
+    r#""Inline engineering manifest v1, as crates/om-harness/src/engineering.rs checks it."}},"required":["manifest"]}"#
 );
 
 /// Runs the tool on a `tools/call` arguments object `{"manifest": ...}`.
