@@ -31,8 +31,9 @@ OLD: The test port `MemoryCode` is a real small graph behind the same trait.
 NEW: The test port `MemoryCode` (feature `test-seam`, tests only) is a real small graph behind the same trait.
 
 Left as they are, each for a reason:
-- The gate rows G-HAR-1 and G-HAR-2 (section 5's gate table, lines 3275 and 3276): the statements are unchanged. They are
-  now held by g_har_1_with_no_live_executor_no_call_is_made_and_no_finish_is_a_pass and
+- The gate row G-HAR-2 (section 5's gate table, line 3276): the statement is unchanged. G-HAR-1, the line before, was first
+  left too, which was wrong: a verifier the plan names is asked with or without an executor, so a pass can be recorded with
+  none. The review of the fixes showed it, and the row says so since. The two are now held by g_har_1_with_no_live_executor_no_call_is_made_and_no_finish_is_a_pass and
   g_har_2_replay_reaches_the_same_typed_decisions_and_the_same_deliverable_hashes (om-harness, agent_gate.rs) and, on a real
   tool server, by g_har_1_with_no_executor_attached_no_tool_call_is_made_and_the_finish_is_a_claim and
   a_faithful_log_of_tool_calls_replays_with_no_server_and_the_forger_helper_is_faithful (om-harness-mcp).

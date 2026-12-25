@@ -35,3 +35,30 @@ A7  HOLDS. 243 KB (165 states, 200 connections, 200 junctions): 2.6 to 3.0 s in 
 
 A8  HOLDS. 19 public functions have no use outside their definition and the tests (a8-unused-public.txt). Beyond them the
     whole packet-plan engine (run, resume, receipts, judge, replay) is reached by no shipped program.
+
+What the fixes showed (2026-12-25, HAR-1 to HAR-7 built; HAR-8 waits as PREREG-FIX.txt states). Release builds with overflow
+checks, the same kind of container as above. "Before" is main at c0d7768e, built the same day with the same flags; the two
+programs ran in turn. The program for HAR-1, HAR-2 and HAR-5 is probe/after-fixes.rs.txt.
+
+HAR-1  HOLDS. The edited count is refused by the reader, before replay: at 10 million, at 2,147,483,647 and at 4,294,967,295 the
+       peak did not move by a kilobyte that could be seen. The limit is 4,194,304 definitions of one name in one file.
+HAR-2  HOLDS. The same 361 runs, one stored file taken away at a time: 5,911 deletions, 5,032 refused by name, none of the files
+       put back (3,442 of 5,840 had passed, and 2,563 were back). The corpus had lacked 71 files of 58 runs: summaries the
+       loop had refused and stored, which no entry names. Replay asks for them now, so they were added first.
+       The 879 that still pass are the 3,442 less the 2,563: bytes the loop never stored for that run, so there is nothing
+       to miss. The probe gathers a run's files by their digests, and finds there: names of calls and one-word texts that the
+       record names by digest and another run stored ("ok", "f1", "r1", "a1" and the like, 627), the empty text (213) and
+       the task's text (39), which the plan holds itself.
+HAR-3  HOLDS. Four writers of the same 500 texts of 1 MB: 0 of 2,000 refused, no part left; before, 1,484 refused. One writer
+       alone, median of nine rounds, after against before: 1.07 for an empty text (451 against 423 microseconds), 1.00 at
+       4 KB, 1.01 at 1 MB. Reading, which had no line: 1.21 for an empty text (4.8 against 4.0 microseconds), 1.06 at 4 KB,
+       1.00 at 1 MB. A pipe, a folder and a link are refused or passed by at once, also when they take the place between
+       the look and the opening (review-1.txt, L3).
+HAR-4  HOLDS. With the draining side held still the writer stops at 64 chunks (a test). A command that writes 256 MB, median of
+       20 rounds in turn: 129 ms against 142 before with a limit of 256 MB, 128 against 146 with 1 GB, so not slower.
+HAR-5  HOLDS. The manifest of 242 KB with 165 states and 200 connections: 7 ms, 2,600 to 3,000 before. The old walk stays in the
+       tests and gives the same report on 20,000 generated manifests.
+HAR-6  HOLDS. har6-tests.txt names each removed test and where its check lives; the reviewer compared all names in nine crates.
+       53,334 lines before, FINAL_COUNT now.
+HAR-7  HOLDS. The names of a8-unused-public.txt are gone or in the tests; the path search reads a text once; om-frontier's gate
+       commands run supervised; a zero identity is refused by the way in that can meet one.
