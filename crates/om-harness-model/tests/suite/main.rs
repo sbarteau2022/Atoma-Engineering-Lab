@@ -14,6 +14,7 @@
 mod common;
 
 mod app_edge;
+mod app_page;
 mod call_check;
 #[cfg(feature = "mind")]
 mod circuit;

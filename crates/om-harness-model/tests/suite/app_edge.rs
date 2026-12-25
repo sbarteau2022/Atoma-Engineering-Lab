@@ -25,8 +25,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 /// Who may sign in, by name; anything else is sent as the token itself.
-const VIEWER: &str = "vic";
-const ANN: &str = "ann";
+pub(super) const VIEWER: &str = "vic";
+pub(super) const ANN: &str = "ann";
 const BOB: &str = "bob";
 const OLGA: &str = "olga";
 /// What `dispatch::repo` stands for; `dispatch::decomposition` names it too.
@@ -34,12 +34,14 @@ const REPO_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 /// What the edge has in its environment and no run may have.
 const SECRET: &str = "OM_TEST_SECRET_OF_THE_EDGE";
 
-struct Home {
-    dir: TempDir,
+pub(super) struct Home {
+    pub(super) dir: TempDir,
+    /// The folder of the page it serves, when it serves one.
+    pub(super) app: Option<PathBuf>,
 }
 
 impl Home {
-    fn new(tag: &str) -> Home {
+    pub(super) fn new(tag: &str) -> Home {
         let dir = TempDir::new(tag);
         let own = std::fs::Permissions::from_mode(0o700);
         for d in ["root", "plans", "logs"] {
@@ -70,10 +72,10 @@ impl Home {
         );
         write(dir.path(), "om-loop", &program);
         std::fs::set_permissions(dir.path().join("om-loop"), own).unwrap();
-        Home { dir }
+        Home { dir, app: None }
     }
 
-    fn plan(&self, name: &str, peer: &Peer, wall: u64, more: &[&str]) -> &Home {
+    pub(super) fn plan(&self, name: &str, peer: &Peer, wall: u64, more: &[&str]) -> &Home {
         let mut text = format!("om-loop dispatch template v2\nwall-seconds {wall}\n");
         let base = peer.base();
         let fixed = [
@@ -96,12 +98,12 @@ impl Home {
 
     /// A coordinated plan of one slice, whose person's seat is on. Its run
     /// works in the repository `repo` of this home.
-    fn coordinated(&self, name: &str, peer: &RoutedPeer, wall: u64) -> &Home {
+    pub(super) fn coordinated(&self, name: &str, peer: &RoutedPeer, wall: u64) -> &Home {
         self.coordinated_with(name, peer, wall, &[])
     }
 
     /// The same, with these words of its policy replaced.
-    fn coordinated_with(
+    pub(super) fn coordinated_with(
         &self,
         name: &str,
         peer: &RoutedPeer,
@@ -143,26 +145,33 @@ impl Home {
         self
     }
 
-    fn run(&self, id: &str) -> PathBuf {
+    pub(super) fn run(&self, id: &str) -> PathBuf {
         self.dir.path().join("root/runs").join(id)
     }
 
-    fn command(&self) -> Command {
+    fn command(&self, listen: &str) -> Command {
         // One log of sign-ins for each edge: a log is written once.
         static LOGS: AtomicU32 = AtomicU32::new(0);
         let log = format!("logs/auth-{}.log", LOGS.fetch_add(1, Ordering::Relaxed));
         let mut c = Command::new(om_ares_path());
-        c.args(["serve", "--listen", "127.0.0.1:0", "--root", "root"])
+        c.args(["serve", "--listen", listen, "--root", "root"])
             .args(["--principals", "principals", "--auth-log", &log])
             .args(["--plans", "plans", "--om-loop", "om-loop"])
             .env(SECRET, "1")
             .current_dir(self.dir.path());
+        if let Some(app) = &self.app {
+            c.arg("--app").arg(app);
+        }
         c
     }
 
-    fn serve(&self) -> Edge {
+    pub(super) fn serve(&self) -> Edge {
+        self.serve_at("127.0.0.1:0")
+    }
+
+    pub(super) fn serve_at(&self, listen: &str) -> Edge {
         let mut child = self
-            .command()
+            .command(listen)
             .stderr(Stdio::piped())
             .stdout(Stdio::null())
             .spawn()
@@ -192,7 +201,11 @@ impl Home {
 
     /// What an edge that is not to start says. One that serves is stopped.
     fn refused(&self) -> String {
-        let mut child = self.command().stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = self
+            .command("127.0.0.1:0")
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
         let since = Instant::now();
         while child.try_wait().unwrap().is_none() {
             if since.elapsed() > Duration::from_secs(20) {
@@ -208,16 +221,16 @@ impl Home {
 
     /// The acts, read from a copy: a process that another test starts may
     /// hold for a moment what is open here, and with it the log's lock.
-    fn acts(&self) -> Acts {
+    pub(super) fn acts(&self) -> Acts {
         let copy = self.dir.path().join("edge-copy.log");
         std::fs::copy(self.dir.path().join("root/edge.log"), &copy).unwrap();
         Acts::open(&copy).unwrap()
     }
 }
 
-struct Edge {
+pub(super) struct Edge {
     child: Child,
-    at: String,
+    pub(super) at: String,
     said: Vec<String>,
     tokens: HashMap<String, String>,
 }
@@ -353,7 +366,7 @@ impl Edge {
     }
 
     /// Stops it as a process manager does.
-    fn stop(mut self) {
+    pub(super) fn stop(mut self) {
         let pid = self.child.id().to_string();
         assert!(Command::new("kill").arg(&pid).status().unwrap().success());
         assert!(self.child.wait().unwrap().success());
@@ -826,7 +839,7 @@ fn receipt(got: (u16, String)) -> SeatReceipt {
 }
 
 /// `om-loop dispatch verify` on the run of a coordinated plan.
-fn verified(run: &Path) -> String {
+pub(super) fn verified(run: &Path) -> String {
     let o = Command::new(recorder_path())
         .args(["dispatch", "verify"])
         .arg(run)

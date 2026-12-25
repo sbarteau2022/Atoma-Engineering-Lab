@@ -56,8 +56,9 @@ dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discove
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: the one gate in front of a listener, with the host and origin rule. In
 # the list with one dependent, because every edge is meant to use it: the next is om-ares (EDGE-2). 4306 lines, of
 # which 1922 are unit tests.
+# 4400 -> 4600 for the page an edge serves itself (packet EDGE-7, 2026-12-25): its origin rule and that rule's tests.
 [om-gate]
-src_lines = 4400
+src_lines = 4600
 # + om-ares, its second edge, and om-edge, which asks it for both, packet EDGE-2, 2026-12-25.
 dependents = ["om-ares", "om-edge", "om-server"]
 

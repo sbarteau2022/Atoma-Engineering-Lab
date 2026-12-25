@@ -32,7 +32,7 @@ const VIEW: &[u8] = include_bytes!("../../../bindings/ares/view.ts");
 /// script made from a string, no form, no frame. `default-src` does not stand
 /// in for the three before the last two.
 pub const PAGE_POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; \
-     connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; \
+     connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; \
      require-trusted-types-for 'script'; trusted-types 'none'";
 /// The same for every answer that is no page.
 pub const POLICY: &str = "default-src 'none'; frame-ancestors 'none'";
@@ -179,6 +179,25 @@ mod tests {
         }
     }
 
+    /// Word for word: one source more here is a hole in every page served.
+    #[test]
+    fn the_policy_of_the_page_lets_in_this_edge_and_nothing_made_of_a_string() {
+        let said: Vec<_> = PAGE_POLICY.split(';').map(str::trim).collect();
+        let want = [
+            "default-src 'none'",
+            "script-src 'self'",
+            "style-src 'self'",
+            "connect-src 'self'",
+            "img-src data:",
+            "base-uri 'none'",
+            "form-action 'none'",
+            "frame-ancestors 'none'",
+            "require-trusted-types-for 'script'",
+            "trusted-types 'none'",
+        ];
+        assert_eq!(said, want);
+    }
+
     #[test]
     fn a_page_is_read_as_its_manifest_names_it_and_not_otherwise() {
         let d = Dir::new("reads");
@@ -212,6 +231,8 @@ mod tests {
             (format!("{top}{main}"), "no file of that name"),
             (format!("{good}file {zero} main.sh\n"), "does not read"),
             (format!("{good}file {zero} ../main.js\n"), "does not read"),
+            (format!("{good}file {zero} real/main.js\n"), "does not read"),
+            (format!("{good}file {zero} Main.js\n"), "does not read"),
             (
                 format!("{good}file {zero} notes.css\n"),
                 "not the one in its manifest",
@@ -234,6 +255,13 @@ mod tests {
         assert!(App::read(&d.0).unwrap_err().contains("too long"));
         d.put("main.js", b"export {};");
         App::read(&d.0).unwrap();
+        // A link is its owner's to point somewhere else at the next start.
+        let link = d.0.with_extension("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&d.0, &link).unwrap();
+        let said = App::read(&link).unwrap_err();
+        std::fs::remove_file(&link).unwrap();
+        assert!(said.contains("is a link"), "{said}");
         let main = d.0.join("main.js");
         std::fs::set_permissions(&main, std::fs::Permissions::from_mode(0o644)).unwrap();
         App::read(&d.0).unwrap_err();
