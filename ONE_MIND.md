@@ -7605,7 +7605,7 @@ R22 card: `evidence/review/circuit-r22.txt` (FRONTIER.md C-HAR.2).
 
 ### 8.4.55 Packet GATE: one sign-in gate for every edge (`om-gate`, 2026-12-24)
 
-**Status: BUILT 2026-12-25** for `om-server`; the app edge's listener, its second user, is EDGE-2. The text was written before the code (R6), then read against the code it replaces by two independent readers, before any of it was moved: one high, thirteen medium and the rest low or notes, all in the text below. What came out of it, and the one prediction that was wrong, stand at the end. (Numbers 8.4.53 and 8.4.68 are packets on branches of their own.)
+**Status: BUILT 2026-12-25** for `om-server`; the app edge's listener, its second user, is EDGE-2. The text was written before the code (R6), then read against the code it replaces by two independent readers, before any of it was moved: one high, thirteen medium and the rest low or notes, all in the text below. What came out of it, and the one prediction that was wrong, stand at the end. (Numbers 8.4.53 and 8.4.54 are packets on branches of their own.)
 
 **Owner.** 2026-12-24 04:16Z: "implementations for security and the compliance layers in the server and the harness and harden them"; 22:15Z: "We need proper security and compliance , layered, cyber security aware model engineering as first principles, consistently layered in the engineering design and implementations". The app edge (§3.4.2.1) needs the server's gate and more than one principal. A second copy of a gate is two gates that drift, so the gate becomes a crate of the base that both edges use.
 
