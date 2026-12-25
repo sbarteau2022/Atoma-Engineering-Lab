@@ -56,3 +56,18 @@ D. ESY-12  With the overlapped step on, a pass that never ends holds up only the
    ESY-15  A changed MLX header, side library or shader library changes ENGINE_BUILD and rebuilds the engine.
    ESY-16  Each fault the reviewer planted unseen is seen by a test, or named as one that changes nothing.
    Always  the lines above still hold; the reviewer looks again.
+
+Third round (2026-12-25, after the reviewer's second look; written before any of these corrections).
+E. ESY-17  An engine whose pass hangs holds up no other engine of the process. Must fail before: with one engine's pass ahead
+           hung, creating a second engine, and destroying a healthy one, do not come back within 5 s (MLX on the CPU, whose
+           clear_cache waits for every CPU stream of the process; Metal's and CUDA's do not, read in mlx v0.32.5). Killed if
+           another engine's tokens or the memory counts on a GPU change.
+   ESY-18  The rule "no plan uses a voided pass" is held by a test: own page or own snapshot rewritten, own page moved, another
+           token, each with the pass hung and not. Must fail when take_ahead forgets the void flag, when ahead_is forgets
+           the token, and when drop_ahead leaves the flag set.
+   ESY-19  Without the side libraries' directory a second build changes nothing and compiles nothing.
+   ESY-20  The process is held to every library and shader file MLX runs, not to libmlx alone: a byte more in a side library,
+           and a shader library the build did not have, are refused by name. A changed header that keeps its old date is
+           not seen by cargo; the engine was then truly built from the old header, which is what ENGINE_BUILD says.
+   ESY-21  The last two products of sizes (the reference executor's floats a token, the row check's page slot on Metal) are
+           checked. The other faults the reviewer planted unseen get a test or are named as changing nothing.

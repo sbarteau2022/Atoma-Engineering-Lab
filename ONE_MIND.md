@@ -751,6 +751,53 @@ Kill lines: a crafted description still costs 0 bytes, or a real configuration c
 
 *Result, 2026-12-24.* The lines hold, after a correction. `validate` refuses more than 2^30 K/V or state elements by name, and the five decoder configurations keep the same identity geometry. The reviewer broke two points of seven. Query heads times head size was left out of the bound, and the MLX executor wraps it in 32 bits: with 268,435,460 heads for 4 the engine passed its shape check and failed at the first step; such a layer is now refused above 2^29. And seven faults put in by hand passed the tests while only 8 of 383 mutants survived; each is now caught, and a low mutant count is not read as proof. Also fixed: a device label could forge a line of the machine record, and a CUDA device could state an Apple chip's id and with it that chip's receipts. The C++ side still trusts its caller for the first (`rt_mlx_model_executor.cpp`): a finding for `om-engine-sys`.
 
+**3. `om-engine-sys` (audited on main `d05a15fb`).** 6,218 lines, the only door from Rust to the C++ engine (about 24,000 lines), 4 dependents.
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| ESY-1 | medium | The worker writes page digests without the lock while the caller allocates pages under it: a race that overlapped steps made reachable; no wrong output seen | a step records digests of its own pinned slots only |
+| ESY-2 | medium | Nothing in CI looks for races | `native/rt/tests/run_tsan.sh`, with the page-shadowing checker |
+| ESY-3 | medium | A step that never ends hangs the process when the engine is closed | refused at the deadline; the engine is left behind, with one line on stderr |
+| ESY-4 | medium | MLX is identified by its version text, not its bytes | the library's digest is in `ENGINE_BUILD`; CI's wheel is pinned by hash |
+| ESY-5 | low | The embedding pool: 352 lines and seven calls that nothing reaches | gone |
+| ESY-6 | low | Constants and signatures copied by hand from `rt_abi.h` | a test reads the header and compares |
+| ESY-7 | low | The caller polls, 114 µs a wake-up | killed: 60 µs with the engine's callback, under 30 asked; the poll stays |
+| ESY-8 | low | Sampling sorts the vocabulary, 27 to 30 ms a token | waits until sampling is served |
+| ESY-9 | low | The C++ is built without hardening checks | five ship; three that cost over 1% of a step do not |
+| ESY-10 | low | Comments describe a past state | corrected |
+| ESY-11 | withdrawn | MLX takes a slow path from 8 rows on the T4 | the executor already sends it at most 7 |
+| ESY-12 | high | *From the reviewer.* A pass run ahead that hangs holds up callers that only end a sequence or free pages, and teardown | no caller's thread waits for the device: the pass is marked void, the worker clears it |
+| ESY-13 | medium | *From the reviewer.* A process stopped for longer than the deadline finds its engine refused | the deadline counts at most 10 ms a look |
+| ESY-14 | medium | *From the reviewer, and left over from crate 2.* Sizes in a model description wrap in the C++ engine when the Rust checks are out of the way | summed and multiplied with checks, refused by name |
+| ESY-15 | medium | *From the reviewer.* A changed MLX header, shader library or side library leaves `ENGINE_BUILD` as it was | all are digested, and the loaded library is compared at start |
+| ESY-16 | medium | *From the reviewer.* Faults put in by hand pass the tests | a test for each |
+| ESY-17 | high on MLX's CPU library, none on Metal and CUDA | *Second look.* An engine that hangs holds up creating and closing every other engine: that library waits for all CPU streams of the process before it clears its cache | no engine clears the cache there; it keeps 32 MB at most |
+| ESY-18 | medium | *Second look.* No test holds that a voided pass is never used | four changes between two steps, each with the pass ended and hung, against the plain run |
+| ESY-19 | low | *Second look.* Without the wheel's side libraries every build compiles the engine again | a directory is watched only where it exists |
+| ESY-20 | medium | *Second look.* The start compares `libmlx` only | every library and shader file beside it; a shader file the build did not have is refused |
+| ESY-21 | low | *Second look.* Two products of sizes still wrap | checked |
+
+*Predictions checked* (`evidence/crate-audit/om-engine-sys/`, preregistered). A checker that shadows every page finds faults our tests miss: killed, 1.1 million calls and nothing beyond the race already known; it catches 11 of 14 planted faults and stays as the race check. Random timed traffic, judged by exact replay, finds requests that disturb each other: killed, 9,347 answers all equal to the same request alone. Changing engine code without reloading the weights is worth having: holds, 98 s to build and 29 s to start today. The processor, not the GPU, limits the next speed-up: holds, the T4 surely waits 7% of a decode step at 1 stream and 10% at 4, between steps, which belongs to `om-core` and `om-drive`.
+
+*One crate or two.* One. Moving the weights description to `om-engine-ir` spares `om-discover` 29 of 400 merges, whose tests take under a second; moving hashing and file reading spares almost nothing.
+
+*Packet, preregistered before any code of it* (`PREREG-FIX.txt`, three rounds).
+
+Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up of 30 µs or more; a changed digest, receipt or token; more than 80 mutants survive; fewer passes run ahead than before.
+
+*Result, 2026-12-25.* The lines hold, but for ESY-7. The race is gone (12 of 12 runs before, 0 of 12 after) for 0.04% of a step. The reviewer broke seven points of the first round, among them the worst finding of the crate: the fix for hung steps did not hold with the overlapped step on. They are ESY-12 to ESY-16 and the comments. Its second look found the corrected design sound and six smaller points around it, ESY-17 to ESY-21 and one that is Cargo's own rule: a header changed but kept at its old date is not compiled again, and `ENGINE_BUILD` then still says truly what was compiled. Of 41 faults planted again 40 are caught, three of them after a further test; the last changes nothing, because the next check refuses the same sizes. 53 of 464 mutants survive; it was 213 of 538. Owed: the engine's 8-stream against its 4-stream step on the T4. Metal is not measured.
+
+*Trust boundary (R23).* The crate opens nothing: no listener, file or key of its own. What crosses into it is a model's description, its weight files, the MLX library and state exported earlier; memory that C++ handles is where a mistake becomes a fault of the process.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A model description with absurd sizes | `ModelFacts::validate` in Rust | the engine's own checked sums, refused by name | sizes that fit and are too large for the machine: admission control's work |
+| A step plan that is wrong | the plan validator, before anything runs | pages and snapshots are pinned and counted, and their digests compared when read (content checking, deterministic mode) | with overlap on, content checking is refused, so a page changed in memory is not seen |
+| Weight files | sizes and names are compared with the description; `om-discover` hashes the files | **nothing in this crate**: MLX's own reader parses them, not tested here | a fault in that reader |
+| Another MLX library than the build's | the digests in `ENGINE_BUILD` | the loaded library, the shader file and the side libraries beside it are compared at start | a side library that the loader is told to take from elsewhere; a file changed after the start |
+| A step that hangs | the deadline | the engine is refused and left behind, its memory not freed | the memory and the thread until the process ends; creating an engine has no limit |
+| State exported and read back | a SHA-256 of the bytes in `om-drive`'s store | **nothing**: the digest has no key | somebody who can write the store can write both |
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).

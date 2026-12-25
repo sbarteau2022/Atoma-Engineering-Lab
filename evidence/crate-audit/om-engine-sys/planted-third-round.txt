@@ -1,0 +1,31 @@
+The faults the reviewer's second look found unseen, and one for each third-round correction, planted one at a time
+(2026-12-25) at f4432a2e: what | where | which test fails | seconds. n: portable suites. M: MLX suites on the CPU.
+c: the crate's tests. r: tests/mlx_files.rs. The suites are clean without a fault.
+F17a the CPU library hands its cache back | native/rt/rt_mlx_model_executor.cpp:156 | CAUGHT mlx:a_hung_engine_holds_up_no_other_engine,test_mlx_step_program | M 152s
+F17b closing sets the cache limit | native/rt/rt_mlx_model_executor.cpp:175 | MISSED | M 156s
+F18a a voided pass is taken | native/rt/rt_mlx_model_executor.cpp:1759 | CAUGHT mlx:a_pass_ahead_of_other_inputs_is_never_used,test_mlx_step_program | M 135s
+F18b another token is taken | native/rt/rt_mlx_model_executor.cpp:1739 | CAUGHT mlx:a_pass_ahead_of_other_inputs_is_never_used,test_mlx_step_program | M 146s
+F18c the void flag stays set | native/rt/rt_mlx_model_executor.cpp:1732 | CAUGHT mlx:a_pass_ahead_of_other_inputs_is_never_used,test_mlx_step_program | M 152s
+F20a a new shader library is taken | native/rt/rt_mlx_model_executor.cpp:302 | CAUGHT mlx:another_library_than_the_built_one_is_refused,test_mlx_model_executor | M 166s
+F21a floats a token wrap | native/rt/rt_reference_executor.cpp:102 | CAUGHT test_engine:a_page_of_more_than_64_bits_is_refused | n 14s
+F21b a page's bytes unchecked | native/rt/rt_reference_executor.cpp:702 | MISSED | n 14s
+F21c state width unchecked | native/rt/rt_mlx_model_executor.cpp:414 | MISSED | M 168s
+F21d state sum unchecked | native/rt/rt_mlx_model_executor.cpp:415 | CAUGHT mlx:a_gated_delta_state_of_more_than_64_bits_is_refused,test_mlx_model_executor | M 152s
+F21e state bytes unchecked | native/rt/rt_mlx_model_executor.cpp:417 | CAUGHT mlx:a_gated_delta_state_of_more_than_64_bits_is_refused,test_mlx_model_executor | M 147s
+F22a idle with a callback out | native/rt/rt_engine.cpp:1400 | CAUGHT test_engine:end_sequence_refuses_only_for_its_own_step | n 15s
+F22b overlap changed after a step | native/rt/rt_engine.cpp:1160 | CAUGHT test_engine:end_sequence_refuses_only_for_its_own_step | n 15s
+F22c page write tells nobody | native/rt/rt_engine.cpp:2032 | CAUGHT test_engine:a_refused_pool_call_does_not_tell_the_executor_the_pools_changed | n 15s
+F22d snapshot write tells nobody | native/rt/rt_engine.cpp:2059 | CAUGHT test_engine:a_refused_pool_call_does_not_tell_the_executor_the_pools_changed | n 14s
+F23a a constant of another width | crates/om-engine-sys/src/abi.rs:70 | CAUGHT cargo:the crate does not compile (E0308) | c 15s
+F23b a constant written with a space | native/rt/rt_abi.h:70 | CAUGHT cargo:every_status_is_named_as_the_header_names_it,every_constant_has_the_header_s_value | c 18s
+F23c an enum constant | native/rt/rt_abi.h:70 | CAUGHT cargo:every_status_is_named_as_the_header_names_it,every_constant_has_the_header_s_value | c 18s
+F23d a struct nobody mirrors | native/rt/rt_abi.h:233 | CAUGHT cargo:every_mirrored_struct_has_the_header_s_fields_in_order | c 15s
+F20b the check is never made | native/rt/rt_mlx_model_executor.cpp:3656 | CAUGHT cargo:a_changed_library_file_is_refused_by_name | r 43s
+F20c only the first MiB is hashed | native/rt/rt_mlx_model_executor.cpp:312 | CAUGHT cargo:a_changed_library_file_is_refused_by_name | r 44s
+F20d side libraries not listed | crates/om-engine-sys/build.rs:215 | CAUGHT cargo:a_changed_library_file_is_refused_by_name | r 41s
+
+The three missed, planted again after their tests were sharpened:
+F17b closing sets the cache limit | native/rt/rt_mlx_model_executor.cpp:175 | CAUGHT mlx:a_hung_engine_holds_up_no_other_engine | M 145s
+F21b a page's bytes unchecked | native/rt/rt_reference_executor.cpp:702 | CAUGHT test_engine:a_page_of_more_than_64_bits_is_refused | n 11s
+F21c stays unseen because it changes nothing: value_heads is a multiple of key_heads, so where 2 * key_heads * key_dim wraps,
+the next checked product or the bytes are refused all the same.
