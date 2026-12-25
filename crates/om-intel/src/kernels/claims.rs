@@ -5,16 +5,6 @@
 //! Provenance: written in this repository (2026-12-25, packet AIN-5 of
 //! `evidence/crate-audit/om-intel/PREREG-FIX.txt`). Each rule names the
 //! evidence or the native code it rests on.
-//!
-//! Four claims of the table are wider than what supports them. They are not
-//! pinned here:
-//! - the head's prefill row states layer kinds, and no layer needs a head;
-//! - the recurrence states no need of shared memory, and the snapshot store
-//!   writes its rows on the host;
-//! - `rt-qmv-rows` rests on R-036, which ran a kernel text replaced since
-//!   (`b6880a8a`);
-//! - the paged read's evidence says one call a row, and on Metal one call has
-//!   served all rows of a joint pass since `b514522c`.
 
 use super::*;
 
@@ -128,10 +118,11 @@ fn the_paged_read_is_claimed_only_where_the_executor_takes_it() {
 }
 
 /// `Entry::layer_kinds`: empty where only the model as a whole needs the
-/// operations. The head's prefill row is the exception named above.
+/// operations.
 #[test]
 fn an_entry_only_the_model_needs_serves_no_layer_kind() {
-    let model_only = |o: &Operation| matches!(o, Operation::Embed | Operation::Sample);
+    let model_only =
+        |o: &Operation| matches!(o, Operation::Embed | Operation::Head | Operation::Sample);
     let mut found = 0;
     for e in VARIANTS
         .iter()
@@ -140,5 +131,19 @@ fn an_entry_only_the_model_needs_serves_no_layer_kind() {
         assert!(e.layer_kinds.is_empty(), "{}", e.variant);
         found += 1;
     }
-    assert_eq!(found, 2);
+    assert_eq!(found, 3);
+}
+
+/// What a kernel keeps in the engine's pools is written there by the host, so
+/// each entry that keeps pages or state states that need.
+#[test]
+fn an_entry_that_keeps_pages_or_state_on_a_device_needs_shared_memory() {
+    for e in VARIANTS.iter().filter(|e| e.device != Device::Cpu) {
+        assert_eq!(
+            e.stores != Storage::NONE,
+            e.capability == Capability::UnifiedMemory,
+            "{}",
+            e.variant
+        );
+    }
 }

@@ -279,12 +279,14 @@ const MLX: Entry = Entry {
 };
 
 /// The paged read's row invariance on the served path: in a joint pass the
-/// executor calls it once per row, each on its own pages
-/// (`rt_mlx_model_executor.cpp` `build_rows`).
+/// executor hands it every row, each with its own pages. R-036 ran one call a
+/// row; since `b514522c` Metal makes one for all, which an engine compares
+/// with the rows alone at every width before it starts.
 const PAGED_ROWS: &str = "rt::paged_sdpa reads each sequence's own pages through its own block \
-                          table (native/rt/rt_paged_sdpa.cpp), called once per row of a joint \
-                          pass (build_rows); R-036 property 1 and crates/om-server/tests/rows.rs \
-                          (s7c-R15) show the joint pass equal to solo";
+                          table (native/rt/rt_paged_sdpa.cpp); R-036 property 1 and \
+                          crates/om-server/tests/rows.rs (s7c-R15) show the joint pass equal to \
+                          solo with one call a row; one call for all (b514522c) is held to that \
+                          by check_attention_widths at every start";
 
 /// Every kernel variant in this source tree.
 ///
@@ -416,7 +418,8 @@ pub const VARIANTS: &[Entry] = &[
     Entry {
         variant: KernelVariant::MlxQmv,
         operations: &[Operation::Head],
-        layer_kinds: ATTN_AND_GD,
+        // The model needs a head; no layer does.
+        layer_kinds: KindSet::NONE,
         phases: &[Phase::PrefillChunk],
         rows: TWO_UP,
         weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
@@ -468,8 +471,8 @@ pub const VARIANTS: &[Entry] = &[
             variant: KernelVariant::MlxQmv,
             evidence: "native/rt/rt_qmv_rows.h sums every row as MLX's qmv_fast sums it alone, \
                        factored as it is (K-LIN-3, K-LIN-6); R-036 property 1 (M rows equal M \
-                       single steps at M = 2, 4, 8, 16) and crates/om-server/tests/rows.rs \
-                       (s7c-R15)",
+                       single steps at M = 2, 4, 8, 16); the text rebuilt since (b6880a8a) gave \
+                       MLX's bits on the M1 (evidence/m1/nightly-2026-12-21/pr117)",
         },
         operations: &[Operation::Linear, Operation::Head],
         layer_kinds: ATTN_AND_GD,
@@ -543,6 +546,8 @@ pub const VARIANTS: &[Entry] = &[
     Entry {
         variant: KernelVariant::MlxGatedDelta,
         operations: &[Operation::GatedDeltaUpdate],
+        // The snapshot store reads and writes its rows from the host.
+        capability: Capability::UnifiedMemory,
         layer_kinds: KindSet::of(&[LayerKind::GatedDelta]),
         stores: Storage {
             kv: None,
