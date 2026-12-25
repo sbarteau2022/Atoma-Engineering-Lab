@@ -41,6 +41,7 @@
 //! source file is carried.
 
 pub mod agent;
+pub mod index;
 pub mod json;
 mod page;
 mod served;

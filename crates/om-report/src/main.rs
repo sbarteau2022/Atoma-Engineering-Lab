@@ -4,7 +4,11 @@
 //! ```text
 //! om-report compile RUN --out DIR [--record SERVER_DIR]...
 //! om-report check   RUN --out DIR [--record SERVER_DIR]...
+//! om-report index   ROOT
 //! ```
+//!
+//! `index` (packet AGG-2) lists every report in ROOT, each held to the
+//! record beside it, one line each ([`om_report::index`]).
 //!
 //! RUN is the folder of a finished `om-loop` run or `om-loop dispatch`.
 //! `--record` names the record of one of our own servers that answered it
@@ -18,7 +22,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]...\n       om-report check   RUN --out DIR [--record SERVER_DIR]...";
+const USAGE: &str = "usage: om-report compile RUN --out DIR [--record SERVER_DIR]...\n       om-report check   RUN --out DIR [--record SERVER_DIR]...\n       om-report index   ROOT";
 
 struct Args {
     check: bool,
@@ -64,6 +68,22 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("index") {
+        let [_, root] = args.as_slice() else {
+            eprintln!("om-report: index takes one folder\n{USAGE}");
+            return ExitCode::from(2);
+        };
+        return match om_report::index::index(std::path::Path::new(root)) {
+            Ok(table) => {
+                print!("{table}");
+                ExitCode::SUCCESS
+            }
+            Err(why) => {
+                eprintln!("om-report: {why}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let a = match parse(&args) {
         Ok(a) => a,
         Err(why) => {
