@@ -21,7 +21,8 @@
 //!
 //! On top of it, [`TransducerProgram::render_chat`] renders typed chat
 //! messages with a typed [`om_ir::text::Template`] and cuts the ids into typed
-//! spans, one per turn, each with its identity ([`span_identity`]); the
+//! spans (the tool list, each turn, each tool call and each tool result), each
+//! with its identity ([`span_identity`]); the
 //! parity of text and ids with the reference's `apply_chat_template` is
 //! `tests/template_parity.rs`. Whatever the template carries and the build
 //! does not (images, videos, the thinking switch, content as a list) is
