@@ -1,0 +1,17 @@
+(1)+(3)+(4) prereg seeds
+ w0=0.05 K=2 s=0.1: ladder   56.343 golden   16.887 -> GOLDEN   CI(g-l) [  -53.54,  -22.49] decided | exact L 0.240 G 0.470 -> GOLDEN | slowest-rate turns over 2048: L 0.16 G 10.07
+ w0=0.05 K=2 s=0.3: ladder  191.632 golden  327.590 -> LADDER   CI(g-l) [   85.73,  185.91] decided | exact L 0.037 G 0.120 -> GOLDEN | slowest-rate turns over 2048: L 0.16 G 10.07
+ w0=0.05 K=4 s=0.1: ladder    0.728 golden    0.512 -> GOLDEN   CI(g-l) [   -0.27,   -0.15] decided | exact L 0.400 G 0.532 -> GOLDEN | slowest-rate turns over 2048: L 0.02 G 3.85
+ w0=0.05 K=4 s=0.3: ladder   12.633 golden   30.172 -> LADDER   CI(g-l) [   -3.85,   41.68] NOT decided | exact L 0.147 G 0.190 -> GOLDEN | slowest-rate turns over 2048: L 0.02 G 3.85
+ w0=0.05 K=8 s=0.1: ladder    0.642 golden    0.517 -> GOLDEN   CI(g-l) [   -0.17,   -0.07] decided | exact L 0.450 G 0.525 -> GOLDEN | slowest-rate turns over 2048: L 0.01 G 0.56
+ w0=0.05 K=8 s=0.3: ladder    1.955 golden    1.610 -> GOLDEN   CI(g-l) [   -0.44,   -0.25] decided | exact L 0.180 G 0.195 -> GOLDEN | slowest-rate turns over 2048: L 0.01 G 0.56
+ w0=1.0 K=2 s=0.1: ladder  341.142 golden  363.480 -> LADDER   CI(g-l) [  -41.91,   88.35] NOT decided | exact L 0.610 G 0.608 -> LADDER | slowest-rate turns over 2048: L 3.26 G 201.45
+ w0=1.0 K=2 s=0.3: ladder  646.930 golden  562.253 -> GOLDEN   CI(g-l) [ -144.64,  -21.74] decided | exact L 0.145 G 0.177 -> GOLDEN | slowest-rate turns over 2048: L 3.26 G 201.45
+ w0=1.0 K=4 s=0.1: ladder    0.000 golden  239.298 -> LADDER   CI(g-l) [  186.66,  295.60] decided | exact L 1.000 G 0.835 -> LADDER | slowest-rate turns over 2048: L 0.33 G 76.95
+ w0=1.0 K=4 s=0.3: ladder    3.192 golden  576.202 -> LADDER   CI(g-l) [  518.22,  630.01] decided | exact L 0.965 G 0.330 -> LADDER | slowest-rate turns over 2048: L 0.33 G 76.95
+ w0=1.0 K=8 s=0.1: ladder    0.000 golden    3.660 -> LADDER   CI(g-l) [    0.00,   10.98] NOT decided | exact L 1.000 G 0.998 -> LADDER | slowest-rate turns over 2048: L 0.10 G 11.23
+ w0=1.0 K=8 s=0.3: ladder    0.000 golden  241.493 -> LADDER   CI(g-l) [  194.24,  291.34] decided | exact L 1.000 G 0.800 -> LADDER | slowest-rate turns over 2048: L 0.10 G 11.23
+ mean-error wins: {'LADDER': 7, 'GOLDEN': 5, 'neither': 0}  exact-share wins: {'LADDER': 5, 'GOLDEN': 7, 'tie': 0}
+(2) other seed blocks
+ verdicts over 20 seed blocks: {'MIXED': 20}
+ (golden,ladder) wins: [(6, 6), (5, 6), (5, 5), (5, 7), (6, 5), (5, 7), (5, 7), (5, 7), (6, 6), (5, 7), (5, 5), (5, 6), (5, 6), (5, 7), (6, 6), (4, 6), (5, 6), (4, 7), (5, 6), (5, 6)]

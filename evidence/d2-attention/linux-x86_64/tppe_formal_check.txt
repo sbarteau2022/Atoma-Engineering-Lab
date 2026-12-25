@@ -29,6 +29,6 @@ PASS  R1  locked octave stack at 16 levels: 2 phases 32 states, 4 phases 128 sta
 PASS  R2  two channels with slow rates 1 : phi at 16 levels: 256 of 256 states used
 PASS  R3  two golden-spaced 2:1 clocks: 1024 states (octave stack of the same size 128); nearest return 0.0583 against 0.00013 for one clock
 PASS  R4  golden pair under the 2:1 coupling: at coded strength ratio becomes 2.0000; at half the critical strength it stays 1.6650 (critical K = 0.0191)
-PASS  R5  a 0.3 rad error on the fast phase after 400 steps: locked 2:1 pair 0.0e+00, uncoupled golden pair 0.300
+PASS  R5  a 0.3 rad kick on the fast phase, 400 steps: locked 2:1 pair lock error 0.0e+00, but the hands stay moved (fast 0.1500, slow 0.0750; the lock restores the ratio, not the clock); uncoupled golden pair fast 0.300
 
 all checks pass

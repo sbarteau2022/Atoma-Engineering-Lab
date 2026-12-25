@@ -1,0 +1,6 @@
+q(1e-3) word = 2147484
+P= 1 b=1: start_q admits n in 1..30 ; count 30
+P= 2 b=1: start_q admits n in 1..29 ; count 29
+P= 2 b=2: start_q admits n in 1..14 ; count 14
+P=32 b=1: start_q admits n in 1..23 ; count 23
+P=32 b=2: start_q admits n in 1..11 ; count 11

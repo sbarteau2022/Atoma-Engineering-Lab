@@ -1,0 +1,11 @@
+T1 main's fault cases, exact-sum state, b=1 P=1 eps=1e-3, keys at phase 1.0, read at 1+pi
+ n= 2 N=  1000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+ n= 2 N=100000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+ n= 8 N=  1000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+ n= 8 N=100000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+ n=24 N=  1000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+ n=24 N=100000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+ n=30 N=  1000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+ n=30 N=100000 push=None rev=0.6999999997206032 own=0.6999999997206032 q(0.7)=0.7000000001862645 maxdev_vs_exact=0.0
+T2 leak: words vs exact-halving shadow; random keys
+ trials 1500 reads 4443 hull fails 0 worst outside 4.657e-10; worst |word - exact-halving shadow| = 0.99609375 units of 2^-93; refusals {}

@@ -1,0 +1,52 @@
+5. PREREGISTRATION OF THE SIMULATION (PR-TAK-SIM; text only; a simulation of the arithmetic and the operator,
+   no model, no weights. Written before the script was run.)
+  What was already seen when this was written: part 2 (the real RunningQ on main), and PR 208's audit table.
+  So A-P1 is not a blind prediction and is marked as such. Nothing of part B had been computed.
+  Script: scripts/verify/toroidal_accum_sim.py, standard library, integers for every fixed-point arm, exact
+  rationals for the oracle, one fixed seed. Features: cos and sin by 60-digit decimal series, rounded to
+  nearest to Q31 words (not the crate's CORDIC: the arms differ in the SUMS, and share these words).
+  Output: evidence/d2-attention/linux-x86_64/toroidal_accum_sim.txt.
+
+  PART A. The sums. Keys: (a) equal keys, value 0.7, one phase, total weight 1.5; (b) keys at positions
+  0..N-1 with RoPE phases of one pair (rate 1 rad a position) and with TPPE's fast phase, values drawn in
+  [-1, 1] by seed, weights in [0.25, 0.75]. eps 1e-3. n in {2, 8, 24}. N in {1e3, 1e4, 1e5}. Queries: the
+  reversal of the first key's phase, and 16 seeded phases. Readout of every arm: the exact rational quotient of
+  its own integer sums. Reported: worst distance outside [min v, max v] (the hull), and worst distance from A3.
+    A-P1 (seen, not blind). A0 leaves the hull for (a) at n = 8 and 24 by N = 1e5, and its distance from A3 at
+          reversal grows at least 5 times per decade of N.
+    A-P2. A1 is not a cure: on (a), where every push rounds the same way, its distance from A3 at N = 1e5 is
+          within a factor 10 of A0's. On (b) it is smaller than A0's by 10 times or more.
+    A-P3. A2 stays in the hull at every N and n here, and its distance from A3 does not grow with N: the value
+          at 1e5 is within 2 times the value at 1e3. It fails only on small weights: with every weight 1e-8 it
+          leaves the hull or changes sign.
+    A-P4. A3's distance outside the hull is exactly 0 in every cell (it is a quotient of exact sums with
+          shared scores, and eps = 1e-3 is above the feature bound at n <= 24).
+    A-P5 (leak, rho = 2^-12, n = 2). One key of weight 1, value 0.7, then 200,000 keys of weight 0. L0 on A0
+          ends with weight sum 0 (Empty) while negative feature sums are stuck below zero, between -4095 and
+          -1 units, because floor(-k (1 - 2^-12)) = -k for k < 4096. L1 on A3 reads 0.7 exactly.
+    Kill line for the design of part 7: if A3 leaves the hull anywhere, or A2 matches A3 in every cell
+    including the small weights, the choice of A3 is not supported and part 7 says so.
+
+  PART B. The carrier. P = 32 pairs (64 rotated coordinates, the served model's count, R-055). RoPE: angle of
+  pair i at position p is p x 1e7^(-i/32) (the model's base). TPPE: tppe_points and the ladder of
+  tppe_swap.py, read from that file. RAND: independent uniform phases per position and pair (the reference a
+  carrier cannot beat on average). Keys at positions 0..N-1, weight 1. A query is the address of one stored
+  position t. Score, sum over pairs: K(j) = sum_p (1 + cos D_p)^n; and, as references, the product over
+  blocks of b = 2 pairs summed, and the product over all 32 pairs. Share = (eps + K(t)) / sum_j (eps + K(j)).
+  N in {256, 1024, 4096, 16384}; n in {1, 4, 16, 32}; 48 seeded targets a cell; f64.
+  Derived before the run: for phases spread evenly on the circle the mean of (1 + cos D)^n is C(2n, n)/2^n, so
+  a single pair gives share = 4^n / (N C(2n, n)), about sqrt(pi n)/N, and a SUM over pairs is an average of
+  such terms, so it cannot exceed the best pair's.
+    B-P1. Sum over pairs, any carrier, N >= 1024: median share x N is at most 2 sqrt(pi n). (At n = 32 that is
+          20: at 4,096 keys the wanted key gets under half a percent of the weight.)
+    B-P2. Product over all 32 pairs, RAND and RoPE, n >= 4: median share >= 0.5 at every N here.
+    B-P3. TPPE's median share is below RoPE's in every cell of the sum, by a factor between 1 and 4: its
+          fastest phase turns 0.1 rad a position against RoPE's 1, so neighbours are told apart less.
+    B-P4. Under the product over all pairs TPPE's share falls below 0.5 at some N <= 16384 where RoPE's does
+          not: the 2:1 lock makes half its pairs functions of the other half.
+    B-P5. Blocks of 2: median share x N at most (2 sqrt(pi n))^2, and above the sum's in every cell.
+    Reported, no prediction: the mass within 8 positions of the target; the number of other positions whose
+    score is within 1% of the target's.
+    Kill line for the claim "the sum over pairs cannot address a position, the order b is what addresses":
+    B-P1 failing by more than 2 times in any cell with N >= 1024.
+  What this simulation cannot show: anything about a model, about content phases, or about speed.
