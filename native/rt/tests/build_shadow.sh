@@ -12,8 +12,9 @@ src=(rt_engine rt_sha256 rt_plan_validator rt_page_pool rt_content_tag rt_snapsh
 flags=(-std=c++20 -O1 -g -Wall -Wextra -Werror -Wno-error=array-bounds -Wno-error=stringop-overflow -pthread "-I$rt" "-I$here")
 link=()
 if [ -n "${OM_MLX_ROOT:-}" ]; then
+    device="${OM_MLX_DEVICE:-CPU}"
     src+=(rt_mlx_model_executor rt_paged_sdpa)
-    flags+=(-DSHADOW_MLX -DRT_HAVE_MLX_EXECUTOR "-DRT_MLX_DEVICE_${OM_MLX_DEVICE:-CPU}" -isystem "$OM_MLX_ROOT/include" -Wno-unused-function)
+    flags+=(-DSHADOW_MLX -DRT_HAVE_MLX_EXECUTOR "-DRT_MLX_DEVICE_${device^^}" -isystem "$OM_MLX_ROOT/include" -Wno-unused-function)
     link=(-L"$OM_MLX_ROOT/lib" -lmlx "-Wl,-rpath,$(cd "$OM_MLX_ROOT/lib" && pwd)")
 fi
 read -r -a san <<<"${SAN--fsanitize=address,undefined -fno-sanitize-recover=all}"

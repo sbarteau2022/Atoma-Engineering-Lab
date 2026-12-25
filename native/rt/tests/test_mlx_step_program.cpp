@@ -12,12 +12,14 @@
 #include "rt_abi.h"
 #include "rt_mlx_device.h"
 #include "rt_step_driver.h"
+#include "rt_testing.h"
 #include "tests/rt_test.h"
 
 #include <mlx/mlx.h>
 
 #include <cstdio>
 #include <cstring>
+#include <future>
 #include <string>
 #include <unistd.h>
 #include <unordered_map>
@@ -395,6 +397,176 @@ RT_TEST(the_step_profile_changes_no_token_or_state_byte) {
     }
 }
 
+// ESY-12 (evidence/crate-audit/om-engine-sys/PREREG-FIX.txt). While the gate is shut, whatever the executor enqueues
+// ahead does not end. No call a caller makes may wait for it, neither when it is only held nor when a step has taken it.
+std::mutex g_gate_mu;
+std::condition_variable g_gate_cv;
+bool g_gate_shut = false;
+void at_gate() {
+    std::unique_lock<std::mutex> lk(g_gate_mu);
+    g_gate_cv.wait(lk, [] { return !g_gate_shut; });
+}
+void gate(bool shut) {
+    {
+        std::lock_guard<std::mutex> lk(g_gate_mu);
+        g_gate_shut = shut;
+    }
+    g_gate_cv.notify_all();
+    if (shut) rt_testing_in_ahead(at_gate);
+    else rt_testing_in_ahead(nullptr);
+}
+// The status of `call`, or -1000 when it was still waiting after 5 s (the gate is then opened to let it go).
+int32_t at_once(const std::function<int32_t()>& call) {
+    std::future<int32_t> f = std::async(std::launch::async, call);
+    if (f.wait_for(std::chrono::seconds(5)) == std::future_status::ready) return f.get();
+    gate(false);
+    f.get();
+    return -1000;
+}
+
+RT_TEST(a_hung_pass_ahead_holds_up_no_call) {
+    if (rt::kMlxMetal || std::string(rt::kMlxBackendName) == "mlx-cuda") return;  // the gate is a task of a CPU stream
+    const std::string shard = write_checkpoint(11);
+    for (const size_t streams : {size_t(1), size_t(2)}) {
+        // Without the overlap: the tokens to expect.
+        Open o(shard);
+        Driver plain(o.model, kPageTokens, o.factory()), d(o.model, kPageTokens, o.factory());
+        std::vector<uint64_t> ids;
+        for (size_t i = 0; i < streams; ++i) ids.push_back(i + 1);
+        const std::vector<std::vector<uint32_t>> want = run(o, plain, {ids}, 5, 3).emitted;
+
+        rt_engine* e = d.engine();
+        rt_error err{};
+        CHECK(rt_engine_set_overlap(e, 1, &err) == RT_OK);
+        auto stats = [&] {
+            rt_overlap_stats s{};
+            CHECK(at_once([&] { rt_error x{}; return rt_engine_overlap_get(e, &s, &x); }) == RT_OK);
+            CHECK(s.enqueued == s.used + s.dropped + s.held);
+            return s;
+        };
+        auto idle = [&] { return at_once([&] { rt_error x{}; return rt_engine_idle(e, &x); }); };
+        auto until_idle = [&] {
+            for (int i = 0; i < 5000 && idle() == RT_NOT_READY; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            return idle();
+        };
+        rt_page_ref spare[4]{};
+        rt_snapshot_ref spare_snap[2]{};
+        CHECK(rt_page_alloc(e, 4, spare, &err) == RT_OK);
+        CHECK(rt_snapshot_alloc(e, 2, spare_snap, &err) == RT_OK);
+        std::vector<uint8_t> page(2 * 2 * kPageTokens * 2 * 16), snap(kStateBytes);
+
+        std::vector<Seq> seqs(streams);
+        for (size_t i = 0; i < streams; ++i) {
+            seqs[i].id = ids[i];
+            seqs[i].next = prompt(ids[i] * 7919, 5, kVocab);
+            seqs[i].sample.kind = RT_SAMPLE_GREEDY;
+        }
+        // As Driver::advance, but no snapshot is freed: that would give up the pass held.
+        auto advance = [&](StepBuf& b) {
+            for (size_t i = 0; i < streams; ++i) {
+                CHECK(b.rseqs[i].status == RT_OK && b.rseqs[i].token_count == 1);
+                seqs[i].context_len += uint32_t(seqs[i].next.size());
+                seqs[i].snap = b.snap_out[i];
+                const uint32_t tok = b.rtokens[b.rseqs[i].token_offset];
+                seqs[i].emitted.push_back(tok);
+                seqs[i].next.assign(1, tok);
+            }
+        };
+        StepBuf b;
+        d.build(b, seqs, 1, 0);  // the prompt: enqueues nothing ahead
+        d.run(b, rt_collect);
+        advance(b);
+        CHECK(idle() == RT_OK);
+
+        gate(true);
+        d.build(b, seqs, 2, 0);
+        d.run(b, rt_collect);
+        advance(b);
+        CHECK(stats().held == streams);
+        CHECK(idle() == RT_NOT_READY);
+
+        // A step has taken the hung pass. Nothing that is not that step's own waits for it.
+        d.build(b, seqs, 3, 0);
+        uint64_t ticket = 0;
+        CHECK(rt_submit(e, &b.plan, &ticket, &err) == RT_OK);
+        while (stats().used != streams) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(at_once([&] { rt_error x{}; return rt_engine_end_sequence(e, 99, &x); }) == RT_OK);
+        CHECK(at_once([&] { rt_error x{}; return rt_engine_end_sequence(e, 1, &x); }) == RT_BUSY);
+        CHECK(at_once([&] { rt_error x{}; return rt_page_free(e, &spare[0], 1, &x); }) == RT_OK);
+        CHECK(at_once([&] { rt_error x{}; return rt_snapshot_free(e, &spare_snap[0], 1, &x); }) == RT_OK);
+        CHECK(idle() == RT_NOT_READY);
+        CHECK(rt_collect(e, ticket, &b.result, &err) == RT_NOT_READY);
+        gate(false);
+        CHECK(wait_done(d.waiter(), ticket));
+        CHECK(rt_collect(e, ticket, &b.result, &err) == RT_OK);
+        advance(b);
+        CHECK(until_idle() == RT_OK);
+
+        // Held only: every call that gives the pass up comes back, and no later step uses it.
+        const std::vector<std::function<int32_t()>> gives_up = {
+            [&] { rt_error x{}; return rt_engine_end_sequence(e, 1, &x); },
+            [&] { rt_error x{}; return rt_page_free(e, &spare[1], 1, &x); },
+            [&] { rt_error x{}; return rt_page_copy(e, spare[2], spare[3], &x); },
+            [&] { rt_error x{}; return rt_page_write_raw(e, spare[2], page.data(), page.size(), &x); },
+            [&] { rt_error x{}; return rt_snapshot_write_raw(e, spare_snap[1], snap.data(), snap.size(), &x); },
+            [&] { rt_error x{}; return rt_snapshot_free(e, &spare_snap[1], 1, &x); },
+        };
+        CHECK(rt_engine_end_sequence(e, 1, &err) == RT_OK);  // what the step above left held
+        uint64_t plan_id = 3;
+        for (const auto& call : gives_up) {
+            const rt_overlap_stats before = stats();
+            CHECK(before.held == 0);
+            gate(true);
+            d.build(b, seqs, ++plan_id, 0);
+            d.run(b, rt_collect);
+            CHECK(stats().held == streams);
+            CHECK(at_once(call) == RT_OK);
+            CHECK(stats().held == 0);
+            CHECK(stats().dropped == before.dropped + streams);
+            CHECK(idle() == RT_NOT_READY);
+            gate(false);
+            CHECK(until_idle() == RT_OK);
+            CHECK(rt_snapshot_free(e, b.snap_out.data(), uint32_t(streams), &err) == RT_OK);
+        }
+        CHECK(stats().used == streams);
+        d.build(b, seqs, ++plan_id, 0);
+        d.run(b, rt_collect);
+        CHECK(stats().used == streams);  // the plan the given-up passes were for has them no more
+        advance(b);
+        for (size_t i = 0; i < streams; ++i) CHECK(seqs[i].emitted == want[i]);
+    }
+    std::remove(shard.c_str());
+}
+
+// ESY-14: MLX's dimensions are 32-bit signed. 2^31 positions made the reader's shape negative.
+RT_TEST(more_positions_than_a_dimension_holds_are_refused) {
+    constexpr uint32_t P = 1u << 20, ctx = 1u << 31;
+    const std::string shard = write_checkpoint(11);
+    Open o(shard);
+    o.pool.page_tokens = P;
+    o.pool.page_count = 2;
+    Driver d(o.model, P, o.factory());
+    rt_error err{};
+    rt_page_ref pg[2]{};
+    rt_snapshot_ref sn[1]{};
+    CHECK(rt_page_alloc(d.engine(), 2, pg, &err) == RT_OK);
+    CHECK(rt_snapshot_alloc(d.engine(), 1, sn, &err) == RT_OK);
+    std::vector<Seq> seqs(1);
+    seqs[0].id = 1;
+    seqs[0].next = {1};
+    seqs[0].sample.kind = RT_SAMPLE_GREEDY;
+    seqs[0].context_len = ctx;
+    seqs[0].pages.assign(ctx / P, pg[0]);
+    seqs[0].pages.push_back(pg[1]);
+    seqs[0].snap = sn[0];
+    StepBuf b;
+    d.build(b, seqs, 1, 0);
+    d.run(b, rt_collect);
+    CHECK(b.result.status == RT_INVALID_ARGUMENT);
+    CHECK(last_step_failure().find("block_count * page_tokens") != std::string::npos);
+    std::remove(shard.c_str());
+}
+
 RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
     const std::string shard = write_checkpoint(12);
     rt_error err{};
@@ -406,6 +578,7 @@ RT_TEST(the_setting_is_refused_where_it_is_not_measured) {
         CHECK(std::strstr(err.message, "mode") != nullptr);
         // With the overlapped step on, and the other way round.
         CHECK(rt_engine_set_overlap(d.engine(), 1, &err) == RT_OK);
+        CHECK(rt_engine_set_content_check(d.engine(), 1, &err) != RT_OK);
         CHECK(rt_engine_set_step_program(d.engine(), RT_STEP_PROGRAM_COMPILED, &err) == RT_BUSY);
         CHECK(rt_engine_set_step_program(d.engine(), RT_STEP_PROGRAM_FUSED, &err) == RT_BUSY);
         CHECK(rt_engine_set_overlap(d.engine(), 0, &err) == RT_OK);

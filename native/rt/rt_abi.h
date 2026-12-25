@@ -802,13 +802,21 @@ int32_t rt_engine_set_content_check(rt_engine* engine, uint32_t on, rt_error* er
 int32_t rt_engine_set_overlap(rt_engine* engine, uint32_t on, rt_error* err);
 
 /* The sequence takes no more steps, whatever the cause. A pass enqueued ahead
- * with it is discarded whole, and on return nothing on the GPU reads its pages. The
- * caller says this before it reuses them. RT_BUSY while a step that names
+ * with it is discarded whole. The device may still be reading its pages on
+ * return; what it reads goes nowhere, so the caller may reuse them at once.
+ * RT_BUSY while a step that names
  * this sequence is queued or running (packet ASYNC-1: a step in flight for
  * other sequences no longer refuses it, since the depth-2 loop ends a
  * sequence while the next step runs). Does nothing for a sequence with no
  * step ahead. */
 int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err);
+
+/* RT_OK when every submitted step has completed, collected or not, its
+ * callback has returned, and the device has done with whatever was enqueued ahead; RT_NOT_READY until then.
+ * Never waits. rt_engine_destroy does wait for all of it, so a caller that
+ * must come back asks this first. Added without a struct change,
+ * RT_ABI_VERSION stays. */
+int32_t rt_engine_idle(const rt_engine* engine, rt_error* err);
 
 typedef struct rt_overlap_stats {
     uint32_t on;

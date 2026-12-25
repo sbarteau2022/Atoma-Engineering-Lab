@@ -17,6 +17,10 @@
 //    set under it. Outside the mutex the worker looks at no slot it has not
 //    pinned (rt_page_pool.h names the fields of a pinned slot that are its
 //    own).
+//    One read goes on after the unpin: a pass the MLX executor enqueued ahead
+//    reads the pages and snapshots of the step it follows. No pin protects
+//    it. Whoever changes a pool calls pools_will_change first, and the
+//    executor then lets no step take the pass, so what it read goes nowhere.
 //  - The completion callback is never invoked while the mutex is held, so a
 //    callback that (illegally) re-entered the engine, or a caller collecting
 //    from another thread, cannot deadlock against it. Which thread invokes it
@@ -78,16 +82,6 @@ struct Captured {
     uint32_t index = 0;
     uint32_t generation = 0;
     std::vector<uint8_t> bytes;
-};
-
-// Packet ASYNC-1: what the step the worker ran last left for a sequence, the
-// source of a relayed token (RT_SEQ_RELAY).
-struct RelaySource {
-    uint64_t plan_id = 0;
-    uint32_t next_pos = 0;  // context_len + query_len + accepted drafts
-    uint32_t token = 0;     // the last token the step sampled for the sequence
-    int32_t status = RT_OK; // the sequence's status in that step
-    bool has_token = false;
 };
 
 struct Ticket {
@@ -281,7 +275,7 @@ struct rt_engine {
     std::unordered_map<uint64_t, std::vector<Captured>> captures;
     // Worker-only: the outputs of the step the worker ran last, by seq_id. A
     // relayed token comes from here and nowhere else (packet ASYNC-1).
-    std::unordered_map<uint64_t, RelaySource> relay_src;
+    std::unordered_map<uint64_t, rt::RelaySource> relay_src;
     rt_engine_timing timing{};  // running totals; now_ns filled on read
     std::string fault;          // first broken invariant; empty on a healthy engine
 
@@ -679,15 +673,7 @@ struct rt_engine {
     void keep_relay_source(const Ticket& t) {
         relay_src.clear();
         for (size_t i = 0; i < t.plan.seqs.size() && i < t.out.seqs.size(); ++i) {
-            const rt_seq_plan& p = t.plan.seqs[i];
-            const rt::SeqOutput& o = t.out.seqs[i];
-            RelaySource r;
-            r.plan_id = t.plan.plan_id;
-            r.status = o.status;
-            r.has_token = !o.tokens.empty();
-            r.token = r.has_token ? o.tokens.back() : 0;
-            r.next_pos = p.context_len + p.query_len + o.accepted_drafts;
-            relay_src[p.seq_id] = r;
+            relay_src[t.plan.seqs[i].seq_id] = rt::relay_source(t.plan.plan_id, t.plan.seqs[i], t.out.seqs[i]);
         }
     }
 
@@ -1404,6 +1390,19 @@ int32_t rt_engine_end_sequence(rt_engine* engine, uint64_t seq_id, rt_error* err
     });
 }
 
+int32_t rt_engine_idle(const rt_engine* engine, rt_error* err) {
+    static const char kSite[] = "rt_engine_idle";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        for (const auto& kv : engine->tickets)
+            if (!kv.second.done) rt::fail(RT_NOT_READY, Diag("a step has not completed").kv("ticket", kv.first));
+        if (engine->cstats.pending != 0)
+            rt::fail(RT_NOT_READY, Diag("a completion callback has not returned").kv("pending", engine->cstats.pending));
+        if (!engine->executor->idle()) rt::fail(RT_NOT_READY, Diag("a step enqueued ahead is still running"));
+    });
+}
+
 int32_t rt_engine_set_capture(rt_engine* engine, uint32_t on, rt_error* err) {
     static const char kSite[] = "rt_engine_set_capture";
     if (!engine) return null_arg(err, kSite, "engine");
@@ -1881,7 +1880,7 @@ int32_t rt_page_alloc(rt_engine* engine, uint32_t count, rt_page_ref* out, rt_er
 namespace {
 
 // The one place the engine tells its executor that a pool is about to change. Every caller has already run the
-// call's refusals (PagePool::check_free and its like), so the executor's wait and its dropped step are paid only by
+// call's refusals (PagePool::check_free and its like), so the step held ahead is given up only by
 // a call that goes on to change the pool. The count exists in test builds only and is what the tests read.
 void pools_will_change(rt_engine* engine) {
 #ifdef RT_TESTING
@@ -1900,7 +1899,7 @@ int32_t rt_page_free(rt_engine* engine, const rt_page_ref* pages, uint32_t count
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         // Refusals first: a call that is refused (stale ref, pinned page, duplicate) must not make the executor
-        // wait for its GPU work and discard the step it holds ahead (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
+        // discard the step it holds ahead (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
         engine->pages.check_free(pages, count);
         pools_will_change(engine);
         engine->pages.free(pages, count);
@@ -1925,6 +1924,7 @@ int32_t rt_page_spill(rt_engine* engine, rt_page_ref page, rt_host_ref* out, rt_
     return guarded(err, kSite, [&] {
         std::lock_guard<std::mutex> lk(engine->mu);
         *out = engine->pages.spill(page);
+        pools_will_change(engine);
     });
 }
 

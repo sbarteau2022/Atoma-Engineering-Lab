@@ -25,6 +25,25 @@ struct SeqOutput {
     std::string error;             // why status != RT_OK, in rt::Diag form; empty when RT_OK
 };
 
+// Packet ASYNC-1: what the step the worker ran last left for a sequence, the
+// source of a relayed token (RT_SEQ_RELAY).
+struct RelaySource {
+    uint64_t plan_id = 0;
+    uint32_t next_pos = 0;  // context_len + query_len + accepted drafts
+    uint32_t token = 0;     // the last token the step sampled for the sequence
+    int32_t status = RT_OK; // the sequence's status in that step
+    bool has_token = false;
+};
+inline RelaySource relay_source(uint64_t plan_id, const rt_seq_plan& p, const SeqOutput& o) {
+    RelaySource r;
+    r.plan_id = plan_id;
+    r.status = o.status;
+    r.has_token = !o.tokens.empty();
+    r.token = r.has_token ? o.tokens.back() : 0;
+    r.next_pos = p.context_len + p.query_len + o.accepted_drafts;
+    return r;
+}
+
 struct ExecOutput {
     std::vector<SeqOutput> seqs;   // same order as plan.seqs
     uint64_t gpu_ns = 0;           // 0 for CPU executors
@@ -80,10 +99,13 @@ public:
     virtual void set_overlap(bool on) {
         if (on) fail(RT_UNSUPPORTED, "this executor has no overlapped step");
     }
-    // The sequence takes no more steps: a step enqueued ahead for it is discarded, and its reads are over on return.
+    // The next three come from a caller's thread, also while a step runs, and must not wait for the device.
+    // The sequence takes no more steps: a step enqueued ahead for it is discarded.
     virtual void end_sequence(uint64_t) {}
     // A page or a snapshot is about to change outside a step: whatever was enqueued ahead is discarded.
     virtual void pools_changed() {}
+    // Between steps: whether the device has done with everything enqueued ahead.
+    virtual bool idle() const { return true; }
     virtual OverlapCounts overlap_counts() const { return {}; }
     // Packet T-S1a, rt_engine_set_step_program. An executor without a step program refuses any mode but off.
     virtual void set_step_program(uint32_t mode) {

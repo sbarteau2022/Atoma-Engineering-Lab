@@ -19,6 +19,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <unistd.h>
@@ -115,6 +116,19 @@ std::string shard_with(const char* tensor) {
 }
 
 // ---- settings -------------------------------------------------------------------------------------------------
+
+// ESY-15: the library in the process is held to the digest the build states.
+RT_TEST(another_library_than_the_built_one_is_refused) {
+    const std::string path = "/tmp/rt-library-" + std::to_string(getpid());
+    auto write = [&](const char* text) { std::ofstream(path, std::ios::binary) << text; };
+    const char* abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";  // FIPS 180-4, "abc"
+    write("abc");
+    CHECK(rt::mlx_library_refusal(path.c_str(), abc).empty());
+    write("abd");
+    CHECK(rt::mlx_library_refusal(path.c_str(), abc).find("built_with=ba7816bf") != std::string::npos);
+    std::remove(path.c_str());
+    CHECK(!rt::mlx_library_refusal(path.c_str(), abc).empty());
+}
 
 RT_TEST(settings_default_is_valid) {
     const rt_mlx_settings st = rt::default_mlx_settings();

@@ -8,6 +8,8 @@
 // cannot be freed, copied, spilled or restored over, and every call of another
 // thread looks at the pin count before it looks at those four fields. The pin
 // and the unpin, both under the mutex, order the step with the other threads.
+// A pass the MLX executor enqueued ahead may still read a page after its unpin;
+// it is given up before the page changes (rt_engine.cpp, "Threading model").
 //
 // First draft: device pages are host memory (std::vector<float>). The MLX
 // executor replaces storage, not this bookkeeping.

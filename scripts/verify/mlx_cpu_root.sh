@@ -14,6 +14,8 @@ version=$(sed -n 's/^pub const PROVEN_MLX_VERSION: &str = "\(.*\)";$/\1/p' crate
 [ -n "$version" ] || { echo "mlx_cpu_root: PROVEN_MLX_VERSION not found in crates/om-server/src/mlx.rs" >&2; exit 1; }
 
 out=$1
+# Only this wheel's files may stand there: the build takes whatever header it finds.
+[ -z "$(ls -A "$out" 2>/dev/null)" ] || { echo "mlx_cpu_root: the out dir is not empty (out=$out)" >&2; exit 1; }
 mkdir -p "$out/wheel" "$out/root"
 python3 -m pip download --quiet --no-deps --only-binary=:all: --dest "$out/wheel" "mlx-cpu==$version" >&2
 wheel=$(ls "$out/wheel"/mlx_cpu-"$version"-*.whl)

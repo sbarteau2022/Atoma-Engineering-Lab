@@ -744,12 +744,12 @@ mod engine_build_tests {
         ] {
             assert!(part(compiled).is_some(), "{compiled}");
         }
-        // The library the engine is linked to, by its bytes and not only by the
-        // version it states (ESY-4).
-        assert_eq!(
-            part("mlx/library").map(<[u8]>::len),
-            cfg!(feature = "mlx").then_some(32)
-        );
+        // MLX by its bytes and not only by the version it states (ESY-4), its
+        // headers and side files too (ESY-15).
+        for name in ["mlx/library", "mlx/headers", "mlx/lib", "mlx/libs"] {
+            let bytes = cfg!(feature = "mlx").then_some(32);
+            assert_eq!(part(name).map(<[u8]>::len), bytes, "{name}");
+        }
         assert_eq!(
             part("native/rt/rt_mlx_model_executor.cpp").is_some(),
             cfg!(feature = "mlx")

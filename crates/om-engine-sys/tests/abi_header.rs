@@ -84,7 +84,8 @@ fn rust_field(decl: &str) -> (String, String) {
         .trim()
         .replace("abi::", "")
         .replace("RT_NORM_ROLE_COUNT", "6");
-    (name.trim_start_matches("pub ").into(), ty)
+    let name = name.trim_start_matches("pub ").trim_start_matches("r#");
+    (name.into(), ty)
 }
 
 /// The pieces of a comma or semicolon list, the last separator optional.
@@ -115,8 +116,13 @@ fn every_constant_has_the_header_s_value() {
     let mut header: Named<String> = BTreeMap::new();
     for line in code(HEADER).lines() {
         let words: Vec<&str> = line.split_whitespace().collect();
-        if let ["#define", name, value] = words[..] {
-            header.insert(name.into(), value.trim_end_matches('u').into());
+        match words[..] {
+            ["#define", name, value] => {
+                header.insert(name.into(), value.trim_end_matches('u').into());
+            }
+            ["#define", "RT_ABI_H"] | ["#define", "RT_STATIC_ASSERT(c,", ..] => {}
+            ["#define", ..] => panic!("a constant this test cannot read: {line}"),
+            _ => {}
         }
     }
     header.retain(|name, _| !NOT_HERE.iter().any(|p| name.starts_with(p)));
@@ -161,12 +167,11 @@ fn every_bound_call_has_the_header_s_arguments_and_answer() {
         let (name, answer) = c_field(head.rsplit(['}', '{']).next().unwrap());
         let args = args.trim_end().trim_end_matches(')');
         // An array argument is a pointer to its element.
-        let args: Vec<String> = list(args, ',')
-            .map(|a| c_field(a).1)
-            .map(|t| {
-                t.strip_prefix('[').map_or(t.clone(), |e| {
-                    format!("*mut {}", e.split(';').next().unwrap())
-                })
+        let args: Vec<(String, String)> = list(args, ',')
+            .map(c_field)
+            .map(|(name, t)| match t.strip_prefix('[') {
+                Some(e) => (name, format!("*mut {}", e.split(';').next().unwrap())),
+                None => (name, t),
             })
             .collect();
         header.insert(name, (args, answer));
@@ -178,13 +183,17 @@ fn every_bound_call_has_the_header_s_arguments_and_answer() {
             let (args, rest) = rest.split_once(')').unwrap();
             let answer = rest.split(';').next().unwrap().trim();
             let answer = answer.strip_prefix("-> ").unwrap_or("c_void").to_string();
-            let args = list(args, ',').map(|a| rust_field(a).1).collect();
+            let args = list(args, ',').map(rust_field).collect();
             let name = format!("rt_{name}");
             assert_eq!(Some(&(args, answer)), header.get(&name), "{name}");
             bound += 1;
         }
     }
-    assert_eq!(bound, 40);
+    assert_eq!(bound, 41);
+    let callback = "typedef void (*rt_complete_fn)(void* ctx, uint64_t ticket);";
+    assert!(HEADER.contains(callback));
+    let bound = "type CompleteFn = unsafe extern \"C\" fn(*mut c_void, u64);";
+    assert!(CALLS[0].contains(bound));
 }
 
 /// A refusal names its status as the header does.

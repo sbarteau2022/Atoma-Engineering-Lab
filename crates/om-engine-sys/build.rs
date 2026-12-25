@@ -139,8 +139,8 @@ fn mlx_root() -> Option<PathBuf> {
 
 /// `compiled` and every file they include by quotes, followed through. A
 /// quoted name is looked for beside the including file and in `rt`, the one
-/// include directory of this repository; MLX's own headers are MLX's and are
-/// stated by its version. Any other name that resolves to no file stops the
+/// include directory of this repository; MLX's own headers are
+/// digested as a tree. Any other name that resolves to no file stops the
 /// build: the manifest would miss it.
 fn with_headers(compiled: Vec<PathBuf>, rt: &Path) -> BTreeSet<PathBuf> {
     let mut pending = compiled;
@@ -183,10 +183,35 @@ fn with_headers(compiled: Vec<PathBuf>, rt: &Path) -> BTreeSet<PathBuf> {
     seen
 }
 
+/// The SHA-256 of every file under `dir`, by its path there, in order; of
+/// nothing when there is no such directory.
+fn tree(dir: &Path) -> Vec<u8> {
+    let mut pending = vec![dir.to_path_buf()];
+    let mut files = BTreeSet::new();
+    while let Some(path) = pending.pop() {
+        if path.is_file() {
+            files.insert(path);
+        } else if path.exists() || path != dir {
+            let list = std::fs::read_dir(&path)
+                .unwrap_or_else(|e| panic!("om-engine-sys build: {} ({e})", path.display()));
+            pending.extend(list.map(|f| f.expect("a directory entry").path()));
+        }
+    }
+    let mut all = Sha256::new();
+    for path in files {
+        let name = path.strip_prefix(dir).expect("under the directory");
+        let bytes = std::fs::read(&path)
+            .unwrap_or_else(|e| panic!("om-engine-sys build: {} ({e})", path.display()));
+        all.update(Sha256::digest(name.to_str().expect("UTF-8")));
+        all.update(Sha256::digest(bytes));
+    }
+    all.finalize().to_vec()
+}
+
 /// Writes `$OUT_DIR/engine_build.rs`, the value of `ENGINE_BUILD`: the named
 /// SHA-256 of each of `compiled` and their headers (paths from the repository
-/// root), of MLX's version header and of its library when MLX is linked, and
-/// the switches: the target, the compiler's own version text, and the
+/// root), of MLX's version header, its library and all it installs with them
+/// when MLX is linked, and the switches: the target, the compiler's own version text, and the
 /// arguments every C++ file gets. The arguments name no directory of this checkout.
 fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc::Tool) {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -212,6 +237,15 @@ fn write_engine_build(compiled: Vec<PathBuf>, mlx: Option<&Path>, compiler: &cc:
     if let Some(root) = mlx {
         file("mlx/version.h".into(), &root.join("include/mlx/version.h"));
         file("mlx/library".into(), &root.join(mlx_lib_file()));
+        // Beside the library: its shaders on macOS; off it the wheel's own BLAS and what that needs.
+        for (name, dir) in [
+            ("mlx/headers", root.join("include")),
+            ("mlx/lib", root.join("lib")),
+            ("mlx/libs", root.join("../mlx_cpu.libs")),
+        ] {
+            println!("cargo:rerun-if-changed={}", dir.display());
+            parts.push(format!("({name:?}, &{:?})", tree(&dir)));
+        }
     }
     let version = std::process::Command::new(compiler.path())
         .arg("--version")
@@ -355,6 +389,13 @@ fn main() {
             compiled.push(rt.join(f));
             engine.file(rt.join(f));
         }
+        // What the executor holds the library loaded at run time to (`mlx_library_refusal`).
+        let library = std::fs::read(root.join(mlx_lib_file())).expect("checked in mlx_root");
+        let hex: String = Sha256::digest(library)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        engine.define("RT_MLX_LIBRARY_SHA256", &*format!("\"{hex}\""));
         let lib = root.join("lib");
         println!("cargo:rustc-link-search=native={}", lib.display());
         println!("cargo:rustc-link-lib=dylib=mlx");

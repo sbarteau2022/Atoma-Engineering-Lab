@@ -8,8 +8,7 @@
 //! What is bound: create and destroy an engine, describe it, allocate and
 //! free pages and recurrent-state snapshots, copy a page or a snapshot out
 //! (and in), submit a step plan and collect its result with the step
-//! timeline. What is not: host spill and restore, the embedding pool, the
-//! completion modes and the engine timing and fault calls. A plan with embeds
+//! timeline. What is not: host spill and restore, the completion modes and the engine timing and fault calls. A plan with embeds
 //! cannot be built from the types here. Drafts go in beside a plan of one
 //! sequence, by [`Engine::run_drafted`] alone (packet U-1).
 //!
@@ -162,8 +161,7 @@ impl SnapshotId {
     }
 }
 
-/// The pool the engine is created with. The executor is the reference
-/// executor, always; there is no host spill.
+/// The pool the engine is created with; there is no host spill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PoolConfig {
     /// Tokens per page; a power of two.
@@ -877,7 +875,7 @@ mod sys {
         fn rt_page_write_raw(
             engine: *mut RtEngine,
             page: abi::rt_page_ref,
-            input: *const c_void,
+            r#in: *const c_void,
             bytes: u64,
             err: *mut abi::rt_error,
         ) -> i32;
@@ -891,7 +889,7 @@ mod sys {
         fn rt_snapshot_write_raw(
             engine: *mut RtEngine,
             snap: abi::rt_snapshot_ref,
-            input: *const c_void,
+            r#in: *const c_void,
             bytes: u64,
             err: *mut abi::rt_error,
         ) -> i32;
@@ -940,6 +938,7 @@ mod sys {
             seq_id: u64,
             err: *mut abi::rt_error,
         ) -> i32;
+        fn rt_engine_idle(engine: *const RtEngine, err: *mut abi::rt_error) -> i32;
         fn rt_engine_set_capture(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
         fn rt_capture_read(
             engine: *mut RtEngine,
@@ -1025,12 +1024,13 @@ mod sys {
         ) -> i32;
     }
 
+    const LONGEST_SLEEP: Duration = Duration::from_millis(10);
+
     /// A live engine. Only [`create`] makes one and only `Drop` ends it, so
     /// a value of this type is always a pointer to an engine that exists.
     /// The engine locks for itself, so calls take it by `&`.
     pub struct Handle {
         engine: NonNull<RtEngine>,
-        newest_ticket: u64,
         pub(super) deadline: Duration,
         /// A step missed the deadline.
         pub(super) late: bool,
@@ -1040,7 +1040,6 @@ mod sys {
         fn open(engine: *mut RtEngine) -> Option<Handle> {
             Some(Handle {
                 engine: NonNull::new(engine)?,
-                newest_ticket: 0,
                 deadline: super::COLLECT_DEADLINE,
                 late: false,
             })
@@ -1049,15 +1048,19 @@ mod sys {
         /// Asks `ready` until it holds or the deadline has passed; once a step
         /// was late it is asked once. It sleeps in between: woken from the
         /// completion callback the caller was no sooner back (60 us, as long
-        /// as a bare thread wake-up takes there; ESY-7, 2026-12-24).
+        /// as a bare thread wake-up takes there; ESY-7, 2026-12-24). No sleep
+        /// counts for more than [`LONGEST_SLEEP`]: a process that was stopped
+        /// for minutes did not let the step run either (ESY-13).
         pub fn poll(&mut self, mut ready: impl FnMut(&Handle) -> bool) -> bool {
-            let started = Instant::now();
+            let mut waited = Duration::ZERO;
             while !ready(self) {
-                if self.late || started.elapsed() >= self.deadline {
+                if self.late || waited >= self.deadline {
                     self.late = true;
                     return false;
                 }
+                let asleep = Instant::now();
                 std::thread::sleep(Duration::from_micros(50));
+                waited += asleep.elapsed().min(LONGEST_SLEEP);
             }
             true
         }
@@ -1065,18 +1068,14 @@ mod sys {
 
     impl Drop for Handle {
         fn drop(&mut self) {
-            // `rt_engine_destroy` joins the worker, so it is called only when
-            // the newest step, which runs last, has ended. Else the engine is
-            // leaked, and with it all the worker may still use: its weights,
-            // pools and copies of the descriptors and plans.
-            let newest = self.newest_ticket;
-            let mut none = ResultBuf::new(0, 0, 0);
-            if !self
-                .poll(|h| collect_detail(h, newest, &mut none, &mut blank()) != abi::RT_NOT_READY)
-            {
+            // `rt_engine_destroy` joins the worker and waits for the device,
+            // so it is called only when both are done. Else the engine is
+            // leaked, and with it all they may still use: its weights, pools
+            // and copies of the descriptors and plans.
+            if !self.poll(|h| idle(h, &mut blank()) != abi::RT_NOT_READY) {
                 let _ = writeln!(
                     std::io::stderr(),
-                    "om-engine-sys: step {newest} had not ended at the deadline (deadline_ms={}); its engine is left \
+                    "om-engine-sys: a step had not ended at the deadline (deadline_ms={}); its engine is left \
                      behind, not destroyed: thread, weights, pages and snapshots stay until the process ends",
                     self.deadline.as_millis()
                 );
@@ -1348,7 +1347,7 @@ mod sys {
 
     /// Submits a plan. The `rt_step_plan` is built here from the buffers
     /// borrowed for the call; the engine copies the plan before returning.
-    pub fn submit(h: &mut Handle, buf: &PlanBuf, ticket: &mut u64, err: &mut abi::rt_error) -> i32 {
+    pub fn submit(h: &Handle, buf: &PlanBuf, ticket: &mut u64, err: &mut abi::rt_error) -> i32 {
         let mut counts = [0u32; 4];
         for (slot, (len, what)) in counts.iter_mut().zip([
             (buf.seqs.len(), "seqs"),
@@ -1388,22 +1387,16 @@ mod sys {
         // the plan states (counts checked to fit 32 bits when `buf` was
         // built). `rt_submit` copies the plan, so nothing is kept after it
         // returns. `ticket` and `err` are exclusive references.
-        let status = unsafe { rt_submit(h.engine.as_ptr(), &plan, ticket, err) };
-        if status == abi::RT_OK {
-            h.newest_ticket = *ticket;
-        }
-        status
+        unsafe { rt_submit(h.engine.as_ptr(), &plan, ticket, err) }
     }
 
     pub fn set_content_check(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
-        // SAFETY: `h` is live and exclusively borrowed, and `err` is an
-        // exclusive reference.
+        // SAFETY: `h` is live; `err` is an exclusive reference.
         unsafe { rt_engine_set_content_check(h.engine.as_ptr(), u32::from(on), err) }
     }
 
     pub fn set_overlap(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
-        // SAFETY: `h` is live and exclusively borrowed, and `err` is an
-        // exclusive reference.
+        // SAFETY: `h` is live; `err` is an exclusive reference.
         unsafe { rt_engine_set_overlap(h.engine.as_ptr(), u32::from(on), err) }
     }
 
@@ -1464,6 +1457,11 @@ mod sys {
     pub fn end_sequence(h: &Handle, seq_id: u64, err: &mut abi::rt_error) -> i32 {
         // SAFETY: as `set_overlap`.
         unsafe { rt_engine_end_sequence(h.engine.as_ptr(), seq_id, err) }
+    }
+
+    pub fn idle(h: &Handle, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: `h` is live; `err` is an exclusive reference.
+        unsafe { rt_engine_idle(h.engine.as_ptr(), err) }
     }
 
     pub fn overlap_get(
@@ -1640,7 +1638,7 @@ impl Engine {
     }
 
     /// Creates an engine that runs `model` with real weights on the MLX
-    /// executor (`rt_engine_create_mlx`).
+    /// executor (`rt_engine_create_mlx_conv`).
     ///
     /// `checkpoint` is the directory the shards of `weights` were found in;
     /// `fingerprint` goes into `rt_model_desc.weights_sha256` and so into
@@ -2335,7 +2333,7 @@ impl Engine {
         }
         let mut ticket = 0u64;
         let mut err = blank();
-        let status = sys::submit(&mut self.handle, buf, &mut ticket, &mut err);
+        let status = sys::submit(&self.handle, buf, &mut ticket, &mut err);
         if status != abi::RT_OK {
             return Err(RunFailure::Engine(EngineRefusal {
                 site: "submit",
@@ -2614,6 +2612,7 @@ mod wait_tests {
     use super::*;
     use om_engine_ir::fact::Fact;
     use om_engine_ir::model::{FamilyStatus, FfnKind, LayerDescription, Mixer, ModelNumerics};
+    use std::io::{BufRead, BufReader, Read};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 
@@ -2744,24 +2743,69 @@ mod wait_tests {
         for line in left {
             assert!(
                 line.starts_with(
-                    "om-engine-sys: step 3 had not ended at the deadline (deadline_ms=200)"
+                    "om-engine-sys: a step had not ended at the deadline (deadline_ms=200)"
                 ),
                 "{line}"
             );
         }
     }
 
-    fn hung_step() {
-        let stalled = || {
-            let (mut e, plan) = engine();
-            e.handle.deadline = Duration::from_millis(200);
-            STALL.store(true, SeqCst);
-            CALLBACKS.store(0, SeqCst);
-            e.run(&plan).unwrap();
-            let second = e.submit(&plan, &[], &[]).unwrap();
-            e.submit(&plan, &[], &[]).unwrap();
-            (e, plan, second)
+    /// ESY-13. The child is stopped for twice its deadline while it waits.
+    #[test]
+    fn a_stopped_process_finds_its_engine_as_it_was() {
+        if std::env::var_os("OM_STOPPED").is_some() {
+            let (mut e, _, second) = stalled(Duration::from_millis(400));
+            eprintln!("waiting");
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                STALL.store(false, SeqCst);
+            });
+            e.collect(second).unwrap();
+            return e.state_counts().map(drop).unwrap();
+        }
+        let name = "engine::wait_tests::a_stopped_process_finds_its_engine_as_it_was";
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--nocapture"])
+            .env("OM_STOPPED", "1")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = BufReader::new(child.stderr.take().unwrap());
+        let mut line = String::new();
+        while line != "waiting\n" {
+            line.clear();
+            assert_ne!(err.read_line(&mut line).unwrap(), 0, "the child ended");
+        }
+        let signal = |s: &str| {
+            let sent = Command::new("kill")
+                .args([s, &child.id().to_string()])
+                .status();
+            assert!(sent.unwrap().success());
         };
+        signal("-STOP");
+        std::thread::sleep(Duration::from_millis(800));
+        signal("-CONT");
+        let mut rest = String::new();
+        err.read_to_string(&mut rest).unwrap();
+        assert!(child.wait().unwrap().success(), "{rest}");
+    }
+
+    /// An engine whose worker hangs in the callback of its first step, with
+    /// two more queued; the first of them can be collected.
+    fn stalled(deadline: Duration) -> (Engine, StepPlan, Pending) {
+        let (mut e, plan) = engine();
+        e.handle.deadline = deadline;
+        STALL.store(true, SeqCst);
+        CALLBACKS.store(0, SeqCst);
+        e.run(&plan).unwrap();
+        let second = e.submit(&plan, &[], &[]).unwrap();
+        e.submit(&plan, &[], &[]).unwrap();
+        (e, plan, second)
+    }
+
+    fn hung_step() {
+        let stalled = || stalled(Duration::from_millis(200));
         let resume = |callbacks| {
             STALL.store(false, SeqCst);
             while CALLBACKS.load(SeqCst) < callbacks {

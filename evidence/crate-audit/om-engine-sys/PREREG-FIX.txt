@@ -42,3 +42,17 @@ Not now: ESY-8 (sampling sorts the whole vocabulary, 27 to 30 ms a token) waits 
   decoding does not reach it.
 Always   no receipt, digest or token changes; tests of the crate and its four direct dependents pass, with and without the
          mlx feature; clippy on the toolchain CI uses is clean; the crate stays inside its line limit.
+
+Second round (2026-12-24, after a fresh reviewer broke the first; written before any of these corrections).
+D. ESY-12  With the overlapped step on, a pass that never ends holds up only the step that needs it.
+           Must fail before: rt_engine_end_sequence and rt_engine_destroy do not come back within 5 s when the pass
+           enqueued ahead hangs (reviewer's driver, MLX on the CPU). Must hold after: ending a sequence, freeing, copying
+           and writing pages and snapshots come back at once, also while a step runs; teardown comes back at the deadline.
+           How: nothing that belongs to a caller's thread waits for the device. The pass held ahead is marked void, no plan
+           can use it, and the worker clears it. Killed if any token differs or fewer passes ahead are used than before.
+   ESY-13  A process that was stopped (SIGSTOP, suspend) for longer than the deadline finds its engine as it left it.
+   ESY-14  Sizes of a model description whose sum or product does not fit are refused by name in the C++ engine too, with
+           the Rust checks out of the way. Must fail before: two crafted models that rt_engine_create accepts today.
+   ESY-15  A changed MLX header, side library or shader library changes ENGINE_BUILD and rebuilds the engine.
+   ESY-16  Each fault the reviewer planted unseen is seen by a test, or named as one that changes nothing.
+   Always  the lines above still hold; the reviewer looks again.

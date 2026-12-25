@@ -62,6 +62,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
+#include <fstream>
 #include <unordered_set>
 #include <time.h>
 #include <memory>
@@ -73,6 +75,13 @@
 #include <utility>
 #include <variant>
 #include <vector>
+
+#ifdef RT_TESTING
+#include "rt_testing.h"
+#include <mlx/scheduler.h>
+static std::atomic<void (*)()> g_in_ahead{nullptr};
+void rt_testing_in_ahead(void (*call)(void)) { g_in_ahead = call; }
+#endif
 
 namespace rt {
 namespace {
@@ -275,6 +284,19 @@ std::string shape_str(const mx::Shape& s) {
 
 }  // namespace
 
+std::string mlx_library_refusal(const char* path, const char* sha256_hex) {
+    std::ifstream f(path, std::ios::binary);
+    Sha256 h;
+    std::vector<char> part(1u << 20);
+    while (f.read(part.data(), std::streamsize(part.size())) || f.gcount() > 0) h.update(part.data(), size_t(f.gcount()));
+    std::string got;
+    for (const uint8_t b : h.finish())
+        for (const int half : {b >> 4, b & 15}) got += "0123456789abcdef"[half];
+    if (got == sha256_hex) return {};
+    return Diag("mlx executor: the MLX library this process runs is not the one this build was made with")
+        .kv("sha256", got.substr(0, 16)).kv("built_with", std::string(sha256_hex).substr(0, 16)).kv("library", path).str();
+}
+
 void validate_weights(const rt_model_desc& m, const rt_weights_desc& w) {
     if (w.abi_version != RT_ABI_VERSION)
         fail(RT_INVALID_ARGUMENT, Diag("mlx executor: weights.abi_version is not this engine's")
@@ -365,15 +387,19 @@ void validate_weights(const rt_model_desc& m, const rt_weights_desc& w) {
                      .kv("gd_key_dim", w.gd_key_dim)
                      .kv("gd_value_dim", w.gd_value_dim)
                      .kv("gd_conv_kernel", w.gd_conv_kernel));
-        const uint64_t floats = uint64_t(w.gd_value_heads) * w.gd_value_dim * w.gd_key_dim +
-                                uint64_t(w.gd_conv_kernel - 1) *
-                                    (2ull * w.gd_key_heads * w.gd_key_dim + uint64_t(w.gd_value_heads) * w.gd_value_dim);
+        const char* what = "mlx executor: gated-delta state (value_heads * value_dim * key_dim + (conv_kernel - 1) * "
+                           "(2 * key_heads * key_dim + value_heads * value_dim), in bytes)";
+        const uint64_t value = uint64_t(w.gd_value_heads) * w.gd_value_dim;
+        const uint64_t width = checked_add(checked_mul(2ull * w.gd_key_heads, w.gd_key_dim, what), value, what);
+        const uint64_t floats = checked_add(checked_mul(value, w.gd_key_dim, what),
+                                            checked_mul(w.gd_conv_kernel - 1, width, what), what);
+        const uint64_t bytes = checked_mul(floats, 4, what);
         for (uint32_t i = 0; i < m.layer_count; ++i)
-            if (m.layers[i].kind == RT_LAYER_GATED_DELTA && m.layers[i].state_bytes != floats * 4)
+            if (m.layers[i].kind == RT_LAYER_GATED_DELTA && m.layers[i].state_bytes != bytes)
                 fail(RT_INVALID_ARGUMENT, Diag("mlx executor: layer state_bytes disagrees with the gated-delta geometry")
                                               .kv("layer", i)
                                               .kv("state_bytes", m.layers[i].state_bytes)
-                                              .kv("geometry_bytes", floats * 4));
+                                              .kv("geometry_bytes", bytes));
     }
 }
 
@@ -481,10 +507,10 @@ public:
         // name; narrowed, it would name another element (outside audit 2026-12-19, ONE_MIND.md 8.4.21).
         hidden_ = checked_int(m.hidden_size, "mlx executor: hidden_size");
         (void)checked_int(m.vocab_size, "mlx executor: vocab_size");
-        (void)checked_int(checked_mul(2, checked_mul(cfg_.gd_key_heads, cfg_.gd_key_dim, "mlx executor: gated-delta key width"),
-                                      "mlx executor: gated-delta key width") +
-                              checked_mul(cfg_.gd_value_heads, cfg_.gd_value_dim, "mlx executor: gated-delta value width"),
-                          "mlx executor: gated-delta q, k and v width (2 * key_heads * key_dim + value_heads * value_dim)");
+        const char* gd_width = "mlx executor: gated-delta q, k and v width (2 * key_heads * key_dim + value_heads * value_dim)";
+        (void)checked_int(checked_add(checked_mul(2ull * cfg_.gd_key_heads, cfg_.gd_key_dim, gd_width),
+                                      uint64_t(cfg_.gd_value_heads) * cfg_.gd_value_dim, gd_width),
+                          gd_width);
         for (uint32_t i = 0; i < m.layer_count; ++i) {
             const rt_layer_desc& L = m.layers[i];
             if (L.kind != RT_LAYER_FULL_ATTENTION) continue;
@@ -583,8 +609,7 @@ public:
         CacheBound::drop(this);
         try {
             drop_ahead();
-        } catch (...) {
-            ahead_.clear();
+        } catch (...) {  // MLX's own error of a step nobody will read
         }
         w_.reset();
         t_.clear();
@@ -598,7 +623,8 @@ public:
     uint32_t determinism_modes() const override { return RT_MODE_DETERMINISTIC | RT_MODE_FAST; }
     uint64_t page_floats() const override { return layout_.page_elements(fixed_ ? RT_MATH_FIXED : RT_MATH_LIBRARY); }
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
-    void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,                  ExecOutput& out) override;
+    void execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
+                 ExecOutput& out) override;
     void set_overlap(bool on) override {
         if (on && fixed_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: RT_MATH_FIXED has no overlapped step (FX-5a serves the lazy step "
@@ -674,20 +700,22 @@ public:
         return {prog_count_.load(), prog_steps_.load(), prog_traces_.load(), stacked_groups_};
     }
     void end_sequence(uint64_t seq_id) override {
-        if (!overlap_) return;
         std::lock_guard<std::mutex> lk(ahead_mu_);
         // The whole pass goes: what is left of it could only be claimed by a plan of fewer sequences (take_ahead).
-        if (std::any_of(ahead_.begin(), ahead_.end(), [&](const Ahead& a) { return a.seq_id == seq_id; })) drop_ahead();
+        if (std::any_of(ahead_.begin(), ahead_.end(), [&](const Ahead& a) { return a.seq_id == seq_id; })) void_ahead();
     }
     void pools_changed() override {
-        if (!overlap_) return;
         std::lock_guard<std::mutex> lk(ahead_mu_);
-        drop_ahead();
+        void_ahead();
+    }
+    bool idle() const override {
+        std::lock_guard<std::mutex> lk(ahead_mu_);
+        return ahead_finished();
     }
     OverlapCounts overlap_counts() const override {
         std::lock_guard<std::mutex> lk(ahead_mu_);
         OverlapCounts c = counts_;
-        c.held = uint32_t(ahead_.size());
+        c.held = ahead_void_ ? 0u : uint32_t(ahead_.size());
         return c;
     }
 
@@ -1653,13 +1681,37 @@ private:
         rt_snapshot_ref snap;
         StepGraph graph;
     };
-    // Discards the step enqueued ahead. Its K/V rows and recurrent state are arrays of its own graph: nothing of it is
-    // in a page or a snapshot. The wait is for its reads of the pages, which the caller may be about to reuse.
-    void drop_ahead() const {
-        if (ahead_.empty()) return;
-        mx::synchronize(*s_);
-        counts_.dropped += ahead_.size();
+    // ahead_mu_ held, for this one and the next two.
+    bool ahead_finished() const {
+        for (const Ahead& a : ahead_)
+            for (const mx::array& o : a.graph.outs)
+                if (!o.is_available()) return false;
+        return true;
+    }
+    void clear_ahead() const {
         ahead_.clear();
+        ahead_void_ = false;
+    }
+    // No plan can use the pass enqueued ahead from here on. Its K/V rows and recurrent state are arrays of its own
+    // graph: nothing of it is in a page or a snapshot. It may go on reading pages that the caller now reuses, and what
+    // it makes of them is thrown away. So nobody waits for it here: a caller's thread must come back also when the
+    // device hangs. The worker waits, at its next step (drop_ahead).
+    void void_ahead() const {
+        if (ahead_.empty()) return;
+        if (!ahead_void_) counts_.dropped += ahead_.size();
+        ahead_void_ = true;
+        if (ahead_finished()) clear_ahead();
+    }
+    // The worker's: discards the pass enqueued ahead and waits until the device has done with it, without the lock.
+    void drop_ahead() const {
+        std::vector<Ahead> gone;
+        {
+            std::lock_guard<std::mutex> lk(ahead_mu_);
+            void_ahead();
+            gone.swap(ahead_);
+            ahead_void_ = false;
+        }
+        if (!gone.empty()) mx::synchronize(*s_);
     }
     static bool ahead_is(const Ahead& a, const StepIn& in) {
         const rt_seq_plan& s = *in.plan;
@@ -1676,23 +1728,41 @@ private:
     // was built for; else it is discarded and the result is empty. Part of a pass is never claimed: which kernels a
     // pass runs depends on how many rows it has, and the receipt names them from the plan. Nothing is held on return.
     std::vector<StepGraph> take_ahead(const std::vector<StepIn>& in) const {
-        std::vector<size_t> at;
-        for (const StepIn& s : in)
-            for (size_t i = 0; i < ahead_.size(); ++i)
-                if (s.gpu_greedy && ahead_is(ahead_[i], s)) at.push_back(i);
         std::vector<StepGraph> out;
-        if (at.size() != in.size() || ahead_.size() != in.size()) {
-            drop_ahead();
-            return out;
+        {
+            std::lock_guard<std::mutex> lk(ahead_mu_);
+            std::vector<size_t> at;
+            for (const StepIn& s : in)
+                for (size_t i = 0; i < ahead_.size(); ++i)
+                    if (s.gpu_greedy && ahead_is(ahead_[i], s)) at.push_back(i);
+            if (!ahead_void_ && at.size() == in.size() && ahead_.size() == in.size()) {
+                for (size_t i : at) out.push_back(std::move(ahead_[i].graph));
+                counts_.used += at.size();
+                clear_ahead();
+                return out;
+            }
         }
-        for (size_t i : at) out.push_back(std::move(ahead_[i].graph));
-        counts_.used += at.size();
-        ahead_.clear();
+        drop_ahead();
         return out;
+    }
+    void enqueue_ahead(std::vector<StepGraph>& next) const {
+        std::vector<mx::array> outs;
+        for (const StepGraph& g : next) outs.insert(outs.end(), g.outs.begin(), g.outs.end());
+        mx::async_eval(outs);
+#ifdef RT_TESTING
+        // One output more, behind the test's call. (With the call first MLX would hold up this thread instead: it
+        // enqueues nothing more on a stream that is ten tasks behind.)
+        if (auto* call = g_in_ahead.load(); call && s_->device == mx::Device::cpu) {
+            mx::scheduler::enqueue(*s_, call);
+            next.back().outs.push_back(mx::negative(mx::astype(next.back().outs[0], mx::int32, *s_), *s_));
+            mx::async_eval(next.back().outs.back());
+        }
+#endif
     }
     // Holds `next`, already enqueued, as the step after the one `in` plans.
     void hold_ahead(const std::vector<StepIn>& in, std::vector<StepGraph> next) const {
         const uint32_t P = layout_.page_tokens;
+        std::lock_guard<std::mutex> lk(ahead_mu_);
         for (size_t i = 0; i < in.size(); ++i) {
             const StepIn& s = in[i];
             ahead_.push_back(Ahead{s.plan->seq_id, s.ctx + 1, std::nullopt,
@@ -2142,7 +2212,7 @@ private:
         if (arm) {
             if (!hit) mx::async_eval(outs);
             std::vector<StepGraph> next = build_rows(in, pages, snapshots, &graphs);
-            mx::async_eval(outs_of(next));
+            enqueue_ahead(next);
             hold_ahead(in, std::move(next));
             t_enc1 = clk::now();
             for (mx::array& o : outs) o.wait();
@@ -2188,6 +2258,7 @@ private:
             uint64_t(s.block_count) * P < uint64_t(ctx) + L)
             fail(RT_INVALID_ARGUMENT, Diag("mlx executor: the sequence has fewer pages than its tokens need")
                                           .kv("block_count", s.block_count).kv("page_tokens", P).kv("tokens", uint64_t(ctx) + L));
+        (void)checked_int(uint64_t(s.block_count) * P, "mlx executor: positions in the sequence's pages (block_count * page_tokens)");
         const rt_page_ref* blocks = plan.block_table.data() + s.block_offset;
         const bool recurrent = snapshot_floats_ > 0;
         const bool has_snap_in = (recurrent && s.snapshot_in.generation);
@@ -2407,7 +2478,7 @@ private:
             next.push_back(build_step(embed(mx::reshape(head_out, {1}, *s_)), ctx, 1, true, blocks, nullptr, pages,
                                       snapshots, &g));
             t_enc0 = clk::now();
-            mx::async_eval(next[0].outs);
+            enqueue_ahead(next);
             t_enc1 = clk::now();
             hold_ahead({in}, std::move(next));
             for (mx::array o : outs) o.wait();
@@ -2520,7 +2591,10 @@ private:
         // device copy (cuda/allocator.cpp, Buffer::raw_ptr), and a pass ahead that is still running reads this step's
         // token, K/V and states there. 4ccce40b waited before the states only; the token and the K/V were read earlier
         // (code audit 2026-12-23, B2 item 1).
-        if (!ahead_.empty()) mx::synchronize(*s_);
+        std::unique_lock<std::mutex> lk(ahead_mu_);
+        const bool running = !ahead_.empty();
+        lk.unlock();
+        if (running) mx::synchronize(*s_);
 #endif
         const rt_seq_plan& s = *in.plan;
         const uint32_t ctx = in.ctx, Q_len = s.query_len, D_draft = s.draft_count, P = layout_.page_tokens;
@@ -2534,8 +2608,11 @@ private:
             if (gpu_greedy) {
                 refuse_bad_gpu_rows(g, s, 1);
                 const uint32_t tok = head_out.item<uint32_t>();
-                for (Ahead& a : ahead_)
-                    if (a.seq_id == s.seq_id) a.token = tok;
+                {
+                    std::lock_guard<std::mutex> lk(ahead_mu_);
+                    for (Ahead& a : ahead_)
+                        if (a.seq_id == s.seq_id) a.token = tok;
+                }
                 bytes_out += sizeof(uint32_t);
                 so.tokens.assign(1, tok);
             } else {
@@ -3301,11 +3378,13 @@ private:
     uint32_t attn_read_ = 0;
     bool moe_general_ = false;
     bool profile_ = false;
-    // Packet S-7b. `overlap_` is fixed before the first step. ahead_mu_ guards the two after it: a step runs on the
-    // engine's worker, the end of a sequence comes from the caller's thread.
+    // Packet S-7b. `overlap_` is fixed before the first step. ahead_mu_ guards the three after it: a step runs on
+    // the engine's worker, the end of a sequence comes from the caller's thread. Nobody waits for the device or runs a
+    // step while holding it.
     bool overlap_ = false;
     mutable std::mutex ahead_mu_;
     mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
+    mutable bool ahead_void_ = false;   // no plan may use what ahead_ holds
     mutable OverlapCounts counts_;
     // Packet GDB, the buffers of a pass's states. A layer's states of N sequences are one buffer, and MLX reuses a
     // freed buffer only for a size at most two pages under its own. So when the number of sequences changes, the old
@@ -3393,8 +3472,6 @@ private:
 
 void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotStore& snapshots,
                                ExecOutput& out) {
-    std::unique_lock<std::mutex> ahead_lk(ahead_mu_, std::defer_lock);
-    if (overlap_) ahead_lk.lock();
     const size_t n = plan.seqs.size();
     // --step-profile (throughput gap assessment 2026-12-22): one line per call, after the per-pass lines. exec_ms is
     // this call's wall time; gap_ms the wall time since the previous call returned, which is time the executor did
@@ -3544,6 +3621,15 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
 std::unique_ptr<Executor> make_mlx_model_executor(const rt_model_desc& model, const rt_weights_desc& weights,
                                                   const rt_weight_conventions& conventions,
                                                   const rt_mlx_settings& settings, uint32_t page_tokens) {
+#ifdef RT_MLX_LIBRARY_SHA256
+    static const std::string why = [] {  // read once a process: the library does not change under it
+        Dl_info at{};
+        if (!dladdr(reinterpret_cast<const void*>(&mx::version), &at) || !at.dli_fname)
+            return std::string("mlx executor: the file of the MLX library this process runs is not known");
+        return mlx_library_refusal(at.dli_fname, RT_MLX_LIBRARY_SHA256);
+    }();
+    if (!why.empty()) fail(RT_UNSUPPORTED, why);
+#endif
     return std::make_unique<MlxModelExecutor>(model, weights, conventions, settings, page_tokens);
 }
 

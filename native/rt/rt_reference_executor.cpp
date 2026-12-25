@@ -621,7 +621,7 @@ void validate_model(const rt_model_desc& m) {
                 fail(RT_INVALID_ARGUMENT, "recurrent layer with attention/rope fields" + at);
             if (L.state_bytes == 0 || L.state_bytes % 4 != 0)
                 fail(RT_INVALID_ARGUMENT, "recurrent layer needs state_bytes > 0 and a multiple of 4" + at);
-            state += L.state_bytes;
+            state = checked_add(state, L.state_bytes, "model: sum of the layers' state_bytes");
         } else if (L.kind == RT_LAYER_MLP_ONLY) {
             if (L.mlp_kind != RT_MLP_DENSE && L.mlp_kind != RT_MLP_MOE)
                 fail(RT_INVALID_ARGUMENT, "MLP-only layer needs mlp_kind DENSE or MOE" + at);
@@ -694,8 +694,11 @@ KvLayout kv_layout(const rt_model_desc& model, uint32_t page_tokens) {
         s.model_layer = i;
         L.layer_slot[i] = int32_t(L.slots.size());
         L.slots.push_back(s);
-        base += 2ull * page_tokens * d.kv_heads * d.head_dim;
+        const char* what = "K/V page: 2 * page_tokens * kv_heads * head_dim over the layers";
+        base = checked_add(base, checked_mul(checked_mul(2ull * page_tokens, d.kv_heads, what), d.head_dim, what), what);
     }
+    // So page_floats() fits, and page_elements(), at most four times as many of two bytes under RT_MATH_FIXED.
+    (void)checked_mul(base, 8, "K/V page: its bytes");
     return L;
 }
 

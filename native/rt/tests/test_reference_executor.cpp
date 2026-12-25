@@ -312,6 +312,9 @@ RT_TEST(construction_rejections) {
     ls[0].head_dim = 1u << 20;
     ls[0].attn_scale = 1.0f;
     CHECK_FAILS(make_reference_executor(m, kPageTokens), RT_UNSUPPORTED);
+    // The limit counts q, k and v: here q and k alone come to it exactly.
+    ls[0] = rt_attn_layer(2, 2, 1u << 18, 8);
+    CHECK_FAILS(make_reference_executor(m, kPageTokens), RT_UNSUPPORTED);
 }
 
 // ABI v2 KV sharing (Gemma 4 style): a sharing layer owns no KV slot, reads

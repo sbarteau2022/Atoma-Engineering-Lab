@@ -10,6 +10,7 @@
 // proves the callback is not invoked under the engine mutex (collect succeeds
 // from the test thread while the callback is parked).
 #include "rt_abi.h"
+#include "rt_executor.h"
 #include "rt_testing.h"
 #include "tests/rt_test.h"
 
@@ -319,12 +320,23 @@ RT_TEST(invalid_model_descs) {
         {"mlp kind", [](rt_model_desc&, rt_layer_desc* l) { l[2].mlp_kind = 0; }},
         {"attn_scale", [](rt_model_desc&, rt_layer_desc* l) { l[3].attn_scale = 0.0f; }},
         {"state sum", [](rt_model_desc& m, rt_layer_desc*) { m.recurrent_state_bytes = 252; }},
+        {"state sum over 64 bits", [](rt_model_desc& m, rt_layer_desc* l) {
+             l[1] = rt_state_layer(0ull - 64);
+             l[2] = rt_state_layer(128);
+             m.recurrent_state_bytes = 64;
+         }},
         {"state on attention", [](rt_model_desc&, rt_layer_desc* l) { l[0].state_bytes = 4; }},
         {"rope on recurrent", [](rt_model_desc&, rt_layer_desc* l) { l[2].rope_dims = 2; }},
         {"kv_source forward", [](rt_model_desc&, rt_layer_desc* l) { l[1].kv_source = 3; }},
         {"kv_source recurrent", [](rt_model_desc&, rt_layer_desc* l) { l[3].kv_source = 2; }},
         {"kv_source geometry", [](rt_model_desc&, rt_layer_desc* l) { l[3].kv_source = 0; l[3].head_dim = 4; l[3].rope_dims = 4; l[3].rope_freq_dims = 4; }},
         {"kv_source kind", [](rt_model_desc&, rt_layer_desc* l) { l[3].kv_source = 0; l[3].kind = RT_LAYER_SLIDING_ATTENTION; l[3].window = 4; }},
+        {"kv_source window", [](rt_model_desc&, rt_layer_desc* l) {
+             l[0].kind = l[3].kind = RT_LAYER_SLIDING_ATTENTION;
+             l[0].window = 4;
+             l[3].window = 8;
+             l[3].kv_source = 0;
+         }},
         {"tppe without desc", [](rt_model_desc&, rt_layer_desc* l) { l[0].position_scheme = RT_POS_TPPE; }},
         {"rope odd dims", [](rt_model_desc&, rt_layer_desc* l) { l[0].rope_dims = 7; }},
         {"half split overflow", [](rt_model_desc&, rt_layer_desc* l) { l[0].rope_layout = RT_ROPE_HALF_SPLIT; l[0].rope_split = 6; }},
@@ -383,6 +395,21 @@ RT_TEST(invalid_pool_descs) {
         }
         rt_engine_destroy(e);
     }
+}
+
+// ESY-14: 16384 layers of 2^50 floats. In 64 bits their sum is 0, and the engine once took such a model.
+RT_TEST(a_page_of_more_than_64_bits_is_refused) {
+    std::vector<rt_layer_desc> layers(16384, rt_attn_layer(1, 1, 1u << 18, 1u << 18));
+    rt_model_desc m = make_model();
+    m.layers = layers.data();
+    m.layer_count = uint32_t(layers.size());
+    m.recurrent_state_bytes = 0;
+    rt_pool_desc p = make_pool();
+    p.page_tokens = 1u << 31;
+    rt_error err{};
+    CHECK(rt_engine_create(&m, &p, nullptr, nullptr, &err) == nullptr);
+    CHECK(err.status == RT_INVALID_ARGUMENT);
+    CHECK(std::strstr(err.message, "K/V page") != nullptr);
 }
 
 RT_TEST(mlx_executor_unsupported) {
@@ -933,6 +960,10 @@ RT_TEST(not_ready_and_pinned_pages_busy) {
         CHECK(rt_page_write(e, p.b.pages[0], pg.data(), pg.size(), &err) == RT_BUSY);
         CHECK(rt_snapshot_read(e, p.b.snap_out, sn.data(), sn.size(), &err) == RT_BUSY);
         CHECK(rt_snapshot_write(e, p.b.snap_out, sn.data(), sn.size(), &err) == RT_BUSY);
+        rt_state_lease* lease = nullptr;
+        uint32_t parts = 0;
+        CHECK(rt_snapshot_lease(e, p.b.snap_out, &lease, &parts, &err) == RT_BUSY);
+        CHECK(lease == nullptr);
     }
     // t1's pages were unpinned before its callback ran.
     CHECK(rt_page_copy(e, p.a.pages[0], spare[0], &err) == RT_OK);
@@ -1201,6 +1232,22 @@ RT_TEST(relayed_decode_equals_the_planned_decode) {
     CHECK(std::memcmp(receipts[0][1], receipts[1][1], 32) == 0);
 }
 
+// After accepted drafts the relay is the step's last token, at the position behind them. Only the paged read of a GPU
+// verifies drafts, so the rule is checked by itself.
+RT_TEST(a_relay_goes_on_behind_the_accepted_drafts) {
+    rt_seq_plan p{};
+    p.context_len = 10;
+    p.query_len = 1;
+    p.draft_count = 3;
+    rt::SeqOutput o;
+    o.tokens = {7, 8, 9};
+    o.accepted_drafts = 2;
+    const rt::RelaySource r = rt::relay_source(4, p, o);
+    CHECK(r.plan_id == 4 && r.has_token && r.token == 9 && r.next_pos == 13);
+    o.tokens.clear();
+    CHECK(!rt::relay_source(4, p, o).has_token);
+}
+
 // A relay whose source failed, or that names another position, fails that
 // sequence alone with the reason; the other sequence of the step is served.
 RT_TEST(an_unresolvable_relay_fails_its_sequence_alone) {
@@ -1370,7 +1417,8 @@ RT_TEST(a_failed_step_is_captured_too) {
     rt_engine_caps c{};
     CHECK(rt_engine_describe(e, &c, &err) == RT_OK);
     Prefill p = make_prefill(e, false);
-    p.a.drafts = {42};
+    p.a.drafts = {42, 43, 44};  // positions 6 to 8: the last is alone on a third page
+    p.a.pages.push_back(alloc_pages(e, 1)[0]);
     PlanBuf b;
     build(b, {p.a}, 9);
     uint64_t t = 0;
@@ -1386,7 +1434,7 @@ RT_TEST(a_failed_step_is_captured_too) {
         CHECK(cap == live);
     }
     CHECK(rt_capture_release(e, t, &err) == RT_OK);
-    CHECK(rt_page_free(e, p.a.pages.data(), 2, &err) == RT_OK);
+    CHECK(rt_page_free(e, p.a.pages.data(), 3, &err) == RT_OK);
     rt_engine_destroy(e);
 }
 
@@ -1453,7 +1501,7 @@ RT_TEST(end_sequence_refuses_only_for_its_own_step) {
 }
 
 // Outside audit 2026-12-19 (ONE_MIND.md 8.4.21). The engine tells its executor that a pool is about to change
-// before it changes one; the MLX executor answers by waiting for its GPU work and dropping the step it holds ahead.
+// before it changes one; the MLX executor answers by dropping the step it holds ahead.
 // A call that is refused changes nothing, so it must not send that signal: before the fix a stale ref passed to
 // rt_page_free stalled the executor and threw away its overlap for nothing. The count is the engine's own
 // (rt_testing.h); each refusal below leaves it where it was, and each accepted call moves it by one.
