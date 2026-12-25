@@ -899,6 +899,27 @@ fn every_decode_step_a_draft_stands_for_is_compared_also_past_a_context_octave()
     );
 }
 
+/// The decode steps a draft of L stands for end at 1 to 1 + L tokens past the
+/// context: none ends at or before the context itself, and the first is named
+/// first.
+#[test]
+fn a_draft_stands_for_no_decode_step_before_the_pass_it_replaces() {
+    let needs = stored("qwq");
+    // From 1024 tokens the steps end in the octave from 1025, which this set
+    // serves; it has no decode variant for a step that ends at 1024 or before.
+    let mut entries = stand_in(32);
+    entries[DECODE].context = ContextSpan {
+        min: 1025,
+        max: u32::MAX,
+    };
+    let (offered, withheld) = offered_drafts(&entries, &needs, &alone(1024), 1..=16);
+    assert_eq!(offered, (0..=16).collect::<Vec<u8>>(), "{withheld:?}");
+    // An empty context takes the largest draft too.
+    entries[DECODE].context = ContextSpan::ANY;
+    let (offered, _) = offered_drafts(&entries, &needs, &alone(0), [16]);
+    assert_eq!(offered, [0, 16]);
+}
+
 #[test]
 fn a_weight_kernel_not_shown_row_invariant_makes_every_step_a_refusal() {
     // K-R2 binds the default decode row too, so with such a set the sequence

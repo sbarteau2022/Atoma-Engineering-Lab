@@ -18,7 +18,7 @@ use om_intel::{CalibrationStore, DeviceFingerprint, EngineDigest, WeightsDigest,
 use om_ir::OmError;
 use om_sched::policy::WidthCost;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The most steps a stored cost counts for when a run is merged into it. A
@@ -110,11 +110,21 @@ impl WidthFile {
     }
 
     /// The store in the file; an empty one when there is no file. Refused by
-    /// name: a file that cannot be read, or that is not a store under this
-    /// key (`CalibrationStore::decode_for`).
+    /// name: a file that cannot be read, one longer than the largest store of
+    /// this registry (`CalibrationStore::max_len`, read one byte past it and no
+    /// further), or one that is not a store under this key
+    /// (`CalibrationStore::decode_for`).
     fn load(&self) -> Result<CalibrationStore, OmError> {
-        let bytes = match fs::read(&self.path) {
-            Ok(b) => b,
+        let max = CalibrationStore::max_len(&self.registry);
+        let bytes = match File::open(&self.path).and_then(|f| read_at_most(f, max as u64)) {
+            Ok(Some(b)) => b,
+            Ok(None) => {
+                return Err(refuse(
+                    "the file is longer than the largest store; it is left as it is",
+                    &self.path,
+                    format!("max_bytes={max}"),
+                ))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(CalibrationStore::new(
                     self.fingerprint,
@@ -199,6 +209,14 @@ fn merged(old: Option<WidthRecord>, run: &WidthCost) -> WidthRecord {
     }
 }
 
+/// The bytes of `from`, or `None` when it holds more than `max`: read up to
+/// one byte past `max`, never to the end.
+fn read_at_most(from: impl Read, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut bytes = Vec::new();
+    from.take(max + 1).read_to_end(&mut bytes)?;
+    Ok((bytes.len() as u64 <= max).then_some(bytes))
+}
+
 fn parent(path: &Path) -> &Path {
     match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
@@ -224,6 +242,7 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_intel::{CalibrationRecord, MAX_WIDTH};
 
     /// A directory of its own, removed on drop.
     struct Dir(PathBuf);
@@ -311,6 +330,59 @@ mod tests {
             says(ours.seeds(4), "it is left as it is");
             says(ours.load(), "it is left as it is");
             assert_eq!(fs::read(&p).unwrap(), bytes);
+        }
+    }
+
+    /// The largest store there is loads. One byte more is refused by name at
+    /// the start and at the merge, and so is a terabyte, which no machine here
+    /// could hold: the file is not read to its end.
+    #[test]
+    fn a_file_longer_than_the_largest_store_is_refused_unread() {
+        let d = Dir::new("long");
+        let p = d.0.join("w");
+        let ours = file(&p, 1);
+        let max = CalibrationStore::max_len(&ours.registry);
+
+        let mut full = ours.load().unwrap();
+        for (operation, band, variant) in CalibrationStore::sites(&ours.registry) {
+            let record = CalibrationRecord {
+                operation,
+                band,
+                variant,
+                ns_per_row: 1,
+                samples: 1,
+                at_step: 0,
+            };
+            full.insert(&ours.registry, record).unwrap();
+        }
+        for width in 1..=MAX_WIDTH {
+            full.insert_width(merged(None, &run(width, 1, 1))).unwrap();
+        }
+        let bytes = full.encode();
+        assert_eq!(bytes.len(), max);
+        fs::write(&p, &bytes).unwrap();
+        assert_eq!(ours.load().unwrap(), full);
+
+        for len in [max as u64 + 1, 1 << 40] {
+            // Holes past the store's bytes: no disk is taken.
+            let f = fs::OpenOptions::new().write(true).open(&p).unwrap();
+            f.set_len(len).unwrap();
+            let e = ours.load().unwrap_err().to_string();
+            assert!(e.contains("longer than the largest store"), "{e}");
+            assert!(e.contains(&format!("path={}, max_bytes={max}", p.display())));
+            says(ours.seeds(4), "longer than the largest store");
+            assert_eq!(fs::metadata(&p).unwrap().len(), len);
+        }
+    }
+
+    /// The reader takes one byte past the limit and no more.
+    #[test]
+    fn the_reader_stops_one_byte_past_the_limit() {
+        for (held, want) in [(9u64, Some(9)), (10, Some(10)), (11, None), (99, None)] {
+            let mut left = std::io::repeat(7).take(held);
+            let got = read_at_most(&mut left, 10).unwrap();
+            assert_eq!(got.map(|b| b.len()), want, "{held}");
+            assert_eq!(left.limit(), held.saturating_sub(11), "{held}");
         }
     }
 

@@ -95,10 +95,6 @@ impl Style {
             moe: model.layers.iter().any(|l| l.ffn == FfnKind::Moe),
         }
     }
-
-    pub const fn has_recurrent(&self) -> bool {
-        self.gated_delta || self.mamba2
-    }
 }
 
 impl fmt::Display for Style {
@@ -646,8 +642,9 @@ fn notes(model: &ModelFacts, storage: Storage, op: &Operator) -> Vec<Note> {
     // No store of pages, no page kept past a window.
     let kv_bytes = storage.kv.map_or(0, Dtype::bytes);
     for l in &model.layers {
-        if l.kind == LayerKind::SlidingAttention && op.context_tokens > l.window {
-            let past = (op.context_tokens - l.window) as u64;
+        if l.kind == LayerKind::SlidingAttention {
+            // Nothing is past the window of a context that fits in it.
+            let past = u64::from(op.context_tokens.saturating_sub(l.window));
             let bytes = past * l.kv_elems_per_token() * kv_bytes;
             if bytes > 0 {
                 layers += 1;
