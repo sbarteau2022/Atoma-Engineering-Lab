@@ -77,6 +77,38 @@ fn run(arm: Arm, k: usize, line: &[&[u32]]) -> (u64, usize) {
     (hits, most)
 }
 
+/// All prompts in one store: tokens resumed, and the states made. A prompt
+/// resumes from the deepest state on what it shares with any earlier one.
+/// `last` boundaries of each prompt keep a state (none: every boundary), and
+/// with `branch` so does the end of the pages found cached.
+fn store(last: Option<u32>, branch: bool, prompts: &[&[u32]]) -> (u64, usize) {
+    let mut held: Vec<(&[u32], Vec<u32>)> = Vec::new();
+    let (mut hits, mut made) = (0u64, 0);
+    for ids in prompts {
+        let len = ids.len() as u32;
+        let (mut hit, mut pages) = (0, 0);
+        for (before, states) in &held {
+            let end = shared(before, ids).min(len.saturating_sub(1)) / PAGE * PAGE;
+            pages = pages.max(end);
+            let deepest = states.iter().copied().filter(|&p| p <= end).max();
+            hit = hit.max(deepest.unwrap_or(0));
+        }
+        hits += u64::from(hit);
+        let ends = len / PAGE;
+        let first = last.map_or(1, |n| (ends + 1).saturating_sub(n).max(1));
+        // Only a boundary this prompt computes can get a state.
+        let mut new: Vec<u32> = (first.max(hit / PAGE + 1)..=ends)
+            .map(|p| p * PAGE)
+            .collect();
+        if branch && pages > hit && !new.contains(&pages) {
+            new.push(pages);
+        }
+        made += new.len();
+        held.push((ids, new));
+    }
+    (hits, made)
+}
+
 fn shared(a: &[u32], b: &[u32]) -> u32 {
     a.iter().zip(b).take_while(|(x, y)| x == y).count() as u32
 }
@@ -136,6 +168,21 @@ pub fn cmd_mem4(args: &[String]) -> Result<(), OmError> {
                 row.join("  ")
             );
         }
+        let all: Vec<&[u32]> = lines.concat();
+        let (ceiling, made) = store(None, false, &all);
+        println!("  one store for all sessions; a state at every page: {ceiling} hit tokens, {made} states made");
+        for (name, last, branch) in [
+            ("the last", 1, false),
+            ("the last two", 2, false),
+            ("the last and the branch", 1, true),
+            ("the last two and the branch", 2, true),
+        ] {
+            let (hits, made) = store(Some(last), branch, &all);
+            println!(
+                "  {name}: {:.2} % lost, {made} states made",
+                (1.0 - hits as f64 / ceiling as f64) * 100.0
+            );
+        }
     }
     Ok(())
 }
@@ -175,5 +222,18 @@ mod tests {
         assert_eq!(run(Arm::Ends, 1, &line), (640, 1));
         // 10, 9, 8, 6, 2 pages kept, then 11, 10, 9, 8 (7 is gone), 2.
         assert_eq!(run(Arm::Doubling, 5, &line).0, 640 + 128);
+    }
+
+    /// The second prompt that departs at token 300 leaves a state at 256; the
+    /// third finds it.
+    #[test]
+    fn the_end_of_the_pages_found_gets_a_state_where_none_stood() {
+        let head: Vec<u32> = (0..300).collect();
+        let with = |n: u32| [&head[..], &(n..n + 200).collect::<Vec<_>>()].concat();
+        let (a, b, c) = (with(1000), with(2000), with(3000));
+        let all: [&[u32]; 3] = [&a, &b, &c];
+        assert_eq!(store(None, false, &all), (512, 7 + 3 + 3));
+        assert_eq!(store(Some(2), false, &all), (0, 6));
+        assert_eq!(store(Some(2), true, &all), (256, 7));
     }
 }
