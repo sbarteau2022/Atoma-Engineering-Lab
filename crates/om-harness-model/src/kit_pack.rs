@@ -38,6 +38,9 @@ pub const RUN_PACKS: &str = "kit-packs";
 /// The tool that loads a pack.
 pub const LOAD_PACK: &str = "load_pack";
 
+/// The keys of a pack's front matter.
+const KEYS: [&str; 6] = ["name", "description", "skills", "tools", "mcp", "calc"];
+
 /// A pack, as its `PACK.md` declares it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pack {
@@ -74,6 +77,15 @@ pub fn pack_of(path: &str, folder: &str, bytes: &[u8]) -> Result<Pack, String> {
         ("calc", None),
     ];
     for line in front.lines() {
+        // Fail loud: a misspelt key (`tool:`) would leave the pack without
+        // its tools and say nothing.
+        let key = line.split(':').next().unwrap_or("");
+        if !line.contains(':') || !KEYS.contains(&key) {
+            return Err(fault(format!(
+                "its front matter has the line {line:?}; a pack's keys are {}",
+                KEYS.join(", ")
+            )));
+        }
         for (key, slot) in lists.iter_mut() {
             let Some(v) = line.strip_prefix(&format!("{key}:")) else {
                 continue;
@@ -254,6 +266,12 @@ mod tests {
         let bad = PACK.replace("calc: span", "calc: freecad_mcp");
         let e = pack_of("packs/structural/PACK.md", "structural", bad.as_bytes()).unwrap_err();
         assert!(e.contains("neither one of its `tools`"), "{e}");
+        let typo = PACK.replace("tools: span", "tool: span");
+        let e = pack_of("p", "structural", typo.as_bytes()).unwrap_err();
+        assert!(
+            e.contains("\"tool: span\"") && e.contains("a pack's keys are"),
+            "{e}"
+        );
         let twice = PACK.replace("mcp: excel_v2,", "mcp: excel_v2, excel_v2,");
         assert!(pack_of("p", "structural", twice.as_bytes())
             .unwrap_err()
