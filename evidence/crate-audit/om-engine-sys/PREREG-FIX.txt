@@ -1,0 +1,83 @@
+Crate audit, om-engine-sys: what the fixes must show (2026-12-24, written before any of them; findings ESY-1 to ESY-10 of the
+Master SITREP). The crate stays whole. Built by subagents on separate files, then judged by a reviewer who built none of it.
+
+A. The engine shell (rt_engine.cpp, rt_page_pool.cpp, rt_snapshot_store.cpp, native/rt/tests).
+  ESY-1  The worker and the caller no longer touch a page's record at the same time.
+         Must fail before: the existing C++ engine suites and the page-shadowing checker under ThreadSanitizer report a race
+         (11 of 12 runs in the audit). Must hold after: 12 of 12 runs clean, and the checker's 100,000 calls clean.
+         Killed, and another design sought, if a 4-sequence reference step takes over 1% longer (median of 5 pairs of runs,
+         order alternated), or if content checking then hashes pages while the caller waits.
+  ESY-2  Continuous integration runs those suites and a short run of the checker under ThreadSanitizer, and fails on a report.
+         Must hold: under 3 minutes of runner time, and red when the ESY-1 fix is taken out.
+  ESY-9  The C++ is built with the library's own bounds checks and the compiler's stack and buffer checks, in what ships.
+         Each flag that costs over 1% of a reference step is dropped and named.
+B. The Rust side (crates/om-engine-sys/src, tests).
+  ESY-3  A step that never ends cannot hang the caller for ever. First a test that makes a step hang and shows teardown
+         hanging today; if that cannot be shown the finding is withdrawn. After: the wait is refused by name at the
+         deadline, teardown returns, the process says on its error stream what it left behind, and no memory the hung step
+         may still write is freed.
+  ESY-7  The caller is woken by the completed step and does not poll. Number: wake-up after the step is done, 114 us today
+         (sleeps of 50 us); must be under 30 us in the median. Killed if it is not.
+  ESY-6  The constants, struct layouts and signatures copied by hand from rt_abi.h are compared with it by a test that
+         reads the header. Must fail when any one constant, field offset or argument count is changed on one side.
+  Tests  213 of 538 viable mutants survive today; at most 80 may. Tests are added only for a rule somebody relies on.
+C. The library underneath and the rest.
+  ESY-4  The MLX library a build links is identified by the digest of its bytes, not only by its version text, and CI's
+         download is pinned by hash. Must fail: a library with one byte changed.
+  ESY-5  The embedding pool, which nothing reaches, goes, with its seven calls. The fields of the step plan that name it
+         stay and must be zero, so that no receipt changes. Killed if any receipt, digest or parity trace changes.
+  From crate 2: products of head counts, sizes and expert counts in the MLX executor are taken in 64 bits and refused by
+         name when they do not fit; an attention layer that reads another's pages must match its kind and window, in the
+         reference executor and in the words of rt_abi.h.
+  ESY-11 (found by check S4) WITHDRAWN before any code was written. MLX's CUDA matrix product takes a slow path from 8 rows
+         on where the GPU is older than sm_80 (mlx v0.32.5, backend/cuda/quantized/quantized.cpp lines 129 to 145). That is
+         what check E3 of crate 2 saw in stock MLX. Our executor never sends it 8 rows: library_rows() has split them since
+         00e042f9 (2026-12-23), for the bits, and esy11-sevens-t4.txt shows what that is worth in time. Its bound is the
+         library's own switch of kernels, not a cap chosen to dodge a cost. What is owed is a row kernel of our own for
+         CUDA, as rt_qmv_rows.h is for Metal, with the rows of a launch chosen from measured cost.
+         Still to be measured, no change behind it: on the T4 the engine's 8-stream decode step takes at most 2.5 times its
+         4-stream step, and each of the 8 streams has the tokens it has alone.
+  ESY-10 Comments that describe a past state say what is so now, or go.
+Not now: ESY-8 (sampling sorts the whole vocabulary, 27 to 30 ms a token) waits until seeded sampling is served; greedy
+  decoding does not reach it.
+Always   no receipt, digest or token changes; tests of the crate and its four direct dependents pass, with and without the
+         mlx feature; clippy on the toolchain CI uses is clean; the crate stays inside its line limit.
+
+Second round (2026-12-24, after a fresh reviewer broke the first; written before any of these corrections).
+D. ESY-12  With the overlapped step on, a pass that never ends holds up only the step that needs it.
+           Must fail before: rt_engine_end_sequence and rt_engine_destroy do not come back within 5 s when the pass
+           enqueued ahead hangs (reviewer's driver, MLX on the CPU). Must hold after: ending a sequence, freeing, copying
+           and writing pages and snapshots come back at once, also while a step runs; teardown comes back at the deadline.
+           How: nothing that belongs to a caller's thread waits for the device. The pass held ahead is marked void, no plan
+           can use it, and the worker clears it. Killed if any token differs or fewer passes ahead are used than before.
+   ESY-13  A process that was stopped (SIGSTOP, suspend) for longer than the deadline finds its engine as it left it.
+   ESY-14  Sizes of a model description whose sum or product does not fit are refused by name in the C++ engine too, with
+           the Rust checks out of the way. Must fail before: two crafted models that rt_engine_create accepts today.
+   ESY-15  A changed MLX header, side library or shader library changes ENGINE_BUILD and rebuilds the engine.
+   ESY-16  Each fault the reviewer planted unseen is seen by a test, or named as one that changes nothing.
+   Always  the lines above still hold; the reviewer looks again.
+
+Third round (2026-12-25, after the reviewer's second look; written before any of these corrections).
+E. ESY-17  An engine whose pass hangs holds up no other engine of the process. Must fail before: with one engine's pass ahead
+           hung, creating a second engine, and destroying a healthy one, do not come back within 5 s (MLX on the CPU, whose
+           clear_cache waits for every CPU stream of the process; Metal's and CUDA's do not, read in mlx v0.32.5). Killed if
+           another engine's tokens or the memory counts on a GPU change.
+   ESY-18  The rule "no plan uses a voided pass" is held by a test: own page or own snapshot rewritten, own page moved, another
+           token, each with the pass hung and not. Must fail when take_ahead forgets the void flag, when ahead_is forgets
+           the token, and when drop_ahead leaves the flag set.
+   ESY-19  Without the side libraries' directory a second build changes nothing and compiles nothing.
+   ESY-20  The process is held to every library and shader file MLX runs, not to libmlx alone: a byte more in a side library,
+           and a shader library the build did not have, are refused by name. A changed header that keeps its old date is
+           not seen by cargo; the engine was then truly built from the old header, which is what ENGINE_BUILD says.
+   ESY-21  The last two products of sizes (the reference executor's floats a token, the row check's page slot on Metal) are
+           checked. The other faults the reviewer planted unseen get a test or are named as changing nothing.
+
+Fourth round (2026-12-25, after the reviewer's third look; written before any of these corrections).
+F. ESY-17  narrowed. MLX counts open tasks once for the whole process and, above ten, holds up whoever evaluates next
+           (scheduler.cpp, wait_for_capacity, v0.32.5; command buffers on Metal and CUDA are counted too). So an engine that
+           hangs can hold up every other engine's step in its process, and no code of ours can prevent that. What stays:
+           this engine's own cache calls wait for no other engine. The boundary against a hung engine is the process.
+   ESY-20  Hold what the process has in fact loaded, wherever it lies, instead of what lies beside the library. Must fail
+           before: a side library that appears after the build, and a changed one that the loader prefers from a directory
+           below. A file the build knew and MLX does not load must not refuse an engine.
+   ESY-22  A cache bound that waits for MLX holds up no other engine's memory reading or closing.

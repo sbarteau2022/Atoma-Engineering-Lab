@@ -4,17 +4,13 @@
 //! `sbarteau2022/Rust-TS-Tokio-Inference-Engine @ e2ef7dc524`,
 //! `src/rt/discover.rs`; intake record IR-A-ADAPT-01 (ONE_MIND.md §4.6).
 //!
-//! What changed from the source (audit findings D5, D11, D15):
+//! Its rules (audit findings D5, D11, D15):
 //!
-//! - A checkpoint path that contains a NUL byte is refused. The source passed
-//!   it as NULL, which the engine reads as "no checkpoint".
-//! - A path is passed byte for byte. The source rewrote a path that is not
-//!   UTF-8.
-//! - The total recurrent state is computed from the layers here. The source
-//!   stored it beside them with nothing keeping the two equal.
-//! - The element type of K/V pages is the caller's statement. The source took
-//!   it from the checkpoint configuration and filled in float32 when the
-//!   configuration stated none.
+//! - A checkpoint path that contains a NUL byte is refused: the engine reads
+//!   NULL as "no checkpoint".
+//! - A path is passed byte for byte, UTF-8 or not.
+//! - The total recurrent state is computed from the layers here.
+//! - The element type of K/V pages is the caller's statement.
 //! - A description that breaks the header's rules is refused before any
 //!   descriptor exists.
 
@@ -167,31 +163,28 @@ pub const fn tppe_desc(t: &Tppe) -> abi::rt_tppe_desc {
     }
 }
 
-/// The checkpoint directory as the bytes the engine opens.
-fn path_bytes(path: &Path) -> Result<CString, OmError> {
-    #[cfg(unix)]
-    let bytes: Vec<u8> = {
-        use std::os::unix::ffi::OsStrExt;
-        path.as_os_str().as_bytes().to_vec()
-    };
-    #[cfg(not(unix))]
-    let bytes: Vec<u8> = path
-        .to_str()
-        .ok_or_else(|| {
-            OmError::Refused(format!(
-                "raw.weights_manifest: the checkpoint path is not UTF-8 and this platform has \
-                 no byte form for it (path={path:?})"
-            ))
-        })?
-        .as_bytes()
-        .to_vec();
+/// `bytes` as C text.
+pub(crate) fn c_text(site: &str, bytes: Vec<u8>) -> Result<CString, OmError> {
     CString::new(bytes).map_err(|e| {
         OmError::Refused(format!(
-            "raw.weights_manifest: the checkpoint path contains a NUL byte, which would end it \
-             early in C (path={path:?}, nul_at_byte={})",
+            "{site}: the text contains a NUL byte, which would end it early in C (nul_at_byte={})",
             e.nul_position()
         ))
     })
+}
+
+/// A path as the bytes the engine opens.
+pub(crate) fn path_bytes(site: &str, path: &Path) -> Result<CString, OmError> {
+    #[cfg(unix)]
+    let bytes = Some(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()));
+    #[cfg(not(unix))]
+    let bytes = path.to_str().map(str::as_bytes);
+    let bytes = bytes.ok_or_else(|| {
+        OmError::Refused(format!(
+            "{site}: the path is not UTF-8 and this platform has no byte form for it (path={path:?})"
+        ))
+    })?;
+    c_text(site, bytes.to_vec())
 }
 
 fn count(what: &str, n: usize) -> Result<u32, OmError> {
@@ -205,7 +198,7 @@ fn count(what: &str, n: usize) -> Result<u32, OmError> {
 /// Owns everything an `rt_model_desc` points at: the layer array, the
 /// injection table, the checkpoint path and the TPPE parameters. The pointers
 /// target heap buffers, so moving this value leaves them valid. It must
-/// outlive every engine created from it.
+/// outlive the create call; the engine keeps its own copy.
 #[derive(Debug)]
 pub struct RawModel {
     layers: Vec<abi::rt_layer_desc>,
@@ -258,7 +251,9 @@ impl RawModel {
                 }
             })
             .collect();
-        let manifest = checkpoint.map(path_bytes).transpose()?;
+        let manifest = checkpoint
+            .map(|p| path_bytes("raw.weights_manifest", p))
+            .transpose()?;
         let tppe = model.tppe.as_ref().map(|t| Box::new(tppe_desc(t)));
         let desc = abi::rt_model_desc {
             abi_version: abi::RT_ABI_VERSION,
@@ -450,8 +445,8 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             e.to_string(),
-            "raw.weights_manifest: the checkpoint path contains a NUL byte, which would end it \
-             early in C (path=\"/tmp/ck\\0pt\", nul_at_byte=7)"
+            "raw.weights_manifest: the text contains a NUL byte, which would end it early in C \
+             (nul_at_byte=7)"
         );
     }
 
