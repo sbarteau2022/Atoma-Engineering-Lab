@@ -7980,7 +7980,7 @@ The table is a dated file. A run that needs it and finds it older than 90 days s
 | `bench/allocations.json` | The tools each category must have, each with a smoke test the first gate runs, and what no agent may have |
 | `kit/skills/` | `run-a-task`, `read-the-record`, `engineering-givens`, `structural`, `civil`, `electrical`, `mechanical`, `construction-and-cost`, `models-and-drawings` |
 
-**Results.** The package was hashed before the grader was opened (archive `7216288d34eb`, log `ee650c46`). The scoring code is the task's own. Two of its data files (`model.json`, `truth.json`) could be fetched only in part, so they were rebuilt from the issued tables and the scorer's own bounds; every value of the fetched parts that was compared (15) agrees.
+**Results.** The package was hashed before the grader was opened (archive `7216288d34eb`, log `ee650c46`). The scoring code is the task's own. Two of its data files (`model.json`, `truth.json`) could be fetched only in part, so they were rebuilt from the issued tables and the scorer's own bounds; every value of the fetched parts that was compared (18) agrees.
 
 | Id | Result | |
 |---|---|---|
