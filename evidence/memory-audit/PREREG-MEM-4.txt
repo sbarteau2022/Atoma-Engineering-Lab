@@ -104,3 +104,6 @@ H1  At every budget S resumes at least 90 % of what the best plain stride does. 
 H2  At S the rule of few states resumes at least 5 % more than the plain stride S at all three budgets. 25 % (55 % before the correction above).
 Kill lines: H1 false: no such choice is built, the operator goes on stating the stride. H2 false: the rule is dropped for good.
 Only if H1 and H2 both hold do F1 and the review follow with the rule in; if H1 alone holds, the choice of the stride is built without it.
+Made smaller before any row of c3 was read (2026-12-25): the corpus is 96 sessions and 69 million prompt tokens, 30 times c1, hours for this grid.
+Read are its first 24 sessions by name, accepted or not (whether the work was accepted says nothing about reuse), and the strides 8 to 128:
+below 8 the pools of these budgets do not hold the longest prompt, or preempt without end. The predictions and kill lines stand.
