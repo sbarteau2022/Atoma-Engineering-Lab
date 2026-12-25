@@ -1,13 +1,13 @@
 unedited: R-030
-/text_config/attention_bias = true: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
+/text_config/attention_bias = true: refused: discover.attention_bias: has a value the description cannot represent (attention_bias=true, representable=False, reason="bias vectors are not represen
 /text_config/attention_dropout = 0.0: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
-/text_config/attn_output_gate = false: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
+/text_config/attn_output_gate = false: refused: discover.attn_output_gate: has a value the description cannot represent (attn_output_gate=false, representable=True, reason="no reference reads it: th
 /text_config/eos_token_id = 496088: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/eos_token_id = 124022: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/eos_token_id = 248045: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
-/text_config/full_attention_interval = 8: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
-/text_config/full_attention_interval = 2: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
-/text_config/full_attention_interval = 5: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
+/text_config/full_attention_interval = 8: refused: discover.full_attention_interval: states another layer pattern than layer_types (layer=3, full_attention_interval=linear_attention, layer_types=full_a
+/text_config/full_attention_interval = 2: refused: discover.full_attention_interval: states another layer pattern than layer_types (layer=1, full_attention_interval=full_attention, layer_types=linear_a
+/text_config/full_attention_interval = 5: refused: discover.full_attention_interval: states another layer pattern than layer_types (layer=3, full_attention_interval=linear_attention, layer_types=full_a
 /text_config/head_dim = 512: refused: discover.rope_parameters.mrope_section: the sections must sum to half the rotated dimensions (sum=32, rope_dims/2=64, layer=3)
 /text_config/head_dim = 128: refused: discover.rope_parameters.mrope_section: the sections must sum to half the rotated dimensions (sum=32, rope_dims/2=16, layer=3)
 /text_config/head_dim = 257: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
@@ -18,7 +18,7 @@ unedited: R-030
 /text_config/intermediate_size = 7168: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/intermediate_size = 1792: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/intermediate_size = 3585: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
-/text_config/layer_types = ["linear_attention","linear_attention","full_attention","lin: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
+/text_config/layer_types = ["linear_attention","linear_attention","full_attention","lin: refused: discover.full_attention_interval: states another layer pattern than layer_types (layer=2, full_attention_interval=linear_attention, layer_types=full_a
 /text_config/linear_conv_kernel_dim = 8: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/linear_conv_kernel_dim = 2: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/linear_conv_kernel_dim = 5: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
@@ -51,7 +51,7 @@ unedited: R-030
 /text_config/num_key_value_heads = 1: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/num_key_value_heads = 3: refused: discover.num_attention_heads: must be a positive multiple of num_key_value_heads (num_attention_heads=8, num_key_value_heads=3, layer=3)
 /text_config/rms_norm_eps = 2e-6: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
-/text_config/tie_word_embeddings = false: refused: discover.tie_word_embeddings: the configuration states a separate output head and the weight files hold none (tie_word_embeddings=false, lm_head_tenso
+/text_config/tie_word_embeddings = false: refused: discover.tie_word_embeddings: the root object and text_config state two values (root=true, text_config=false)
 /text_config/use_cache = false: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/vocab_size = 496640: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
 /text_config/vocab_size = 124160: refused: server.mlx: H-ENGINE-01: the weights are a proven checkpoint's, but not its configuration, or a weight file's name or size (checkpoint=Qwen3.5-0.8B 8-
