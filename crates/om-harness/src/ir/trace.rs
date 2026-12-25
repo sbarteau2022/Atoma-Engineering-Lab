@@ -6,10 +6,12 @@
 //! A step names a tool call by the digests the loop already computed, the
 //! class of its outcome, the receipt that recorded it, and the regulator
 //! receipt head when one is attached. It holds no prompt text and no output
-//! bytes: for a call an executor ran it holds the digest of the bytes the
-//! executor returned, which the loop receipt already carries, so that two
-//! calls that ended the same way with different results are told apart. This crate has no SHA-256. `om-harness` hashes these bytes and is
-//! the only writer and reader of the trace file.
+//! bytes. Its `output` is a digest the loop receipt already carries: of the
+//! bytes an executor returned, or of the stored bytes of some answers the
+//! loop gave itself, so that two calls that ended the same way with different
+//! results are told apart. This module only encodes and decodes.
+//! [`crate::trace`] hashes these bytes and is the writer and reader of the
+//! trace file.
 //!
 //! # The step, `om-trace-step` version 2
 //!
@@ -24,7 +26,7 @@
 //!         | 0x04 executor_failed
 //!         | 0x05 finished
 //!         | 0x06 answered          (version 3 only)
-//!         | 0x07 recalled        (the loop answered a recall from its archive)
+//!         | 0x07 recalled        (the loop answered the call itself)
 //! kind    = 0x01 no_grant | 0x02 grant_exhausted | 0x03 executor_not_attached
 //!         | 0x04 tool_not_offered | 0x05 executor_failed
 //! ended   = 0x01 exited code:i32 | 0x02 signaled | 0x03 timed_out
@@ -130,7 +132,8 @@ pub enum OutcomeClass {
     /// An executor ran the call. [`Ended`] is how that executor said it
     /// ended, including the exit code a process reported.
     Ran(Ended),
-    /// An executor was asked and could not do it.
+    /// An executor was asked and could not do it. A memory port, library
+    /// port or turn source that failed is classed here too.
     ExecutorFailed,
     /// The finish claim was accepted. A claim, not a verdict.
     Finished,
@@ -138,15 +141,18 @@ pub enum OutcomeClass {
     /// turn). Only a step with a token record can have it (version 3), and
     /// such a step names no tool call.
     Answered,
-    /// The loop answered a recall from its own archive (packet PH-1). No
-    /// executor was asked; the output digest, when present, is the span's.
+    /// The loop answered the call and no executor ran it: a recall from its
+    /// archive (packet PH-1), and also a note, a memory or library answer, a
+    /// report recall, a readback, a file or symbol read, a graph or seam
+    /// walk, a yield or a proposal. The trace writer records no output digest
+    /// for the reads, the walks, a yield or a proposal.
     Recalled,
 }
 
 impl OutcomeClass {
     /// The canonical bytes of this class (the `outcome` production above).
-    /// The outcome digest of a step is the SHA-256 of these bytes; this crate
-    /// does not hash them.
+    /// [`crate::trace::outcome_digest`] hashes them, followed by the step's
+    /// output digest when it has one.
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         put_outcome(&mut out, self);
@@ -275,11 +281,13 @@ pub struct TraceStep {
     /// Digest of the call's arguments, as the loop records it.
     pub arguments: Digest32,
     pub outcome: OutcomeClass,
-    /// Digest of the bytes the executor returned, for a call an executor ran.
+    /// Digest of the bytes the executor returned, or of the stored answer for
+    /// a recall, note, memory or library answer, readback or report recall.
     pub output: Option<Digest32>,
     /// Digest of the loop receipt that records this call.
     pub receipt: Digest32,
-    /// Head of a regulator receipt attached to this step, if one is.
+    /// Head of a regulator receipt attached to this step, if one is. The
+    /// writer in [`crate::trace`] sets `None`.
     pub regulator: Option<Digest32>,
     /// The tokens emitted since the previous step, in order, with their
     /// sources, or `None` when the trace does not record tokens (packet A-0).
