@@ -443,8 +443,7 @@ const USAGE: &str =
                   is assumed: without --purpose and --context the activation
                   is not resolved, and verifying needs the two byte figures. A
                   serving plan takes the server's own values for the flags
-                  not given. Also prints the measured verify cost, where this
-                  machine and model have one
+                  not given
                   BYTES is a whole number, or one followed by MiB or GiB";
 
 /// Who may ask, and how it travels: the same flags on serve and on relay
