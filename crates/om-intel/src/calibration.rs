@@ -24,15 +24,18 @@
 //! cost of a row of `Linear` or `Head` depends on the matrices) and the
 //! registry it describes. A store read under another of the four is refused
 //! by name. A registry entry changed in any field that decides what an entry
-//! is voids the store through the registry's digest; a changed native source
-//! or build switch voids it through the engine digest.
+//! is voids the store through the registry's digest; a changed native source,
+//! build switch or MLX file voids it through the engine digest. MLX's library,
+//! its headers and the files installed beside it are in that digest by their
+//! bytes, read at the build, and an engine refuses to start on an MLX library
+//! other than the one it was built with.
 //!
 //! What the key does not tell apart: two devices the probe describes alike
 //! (it reports no GPU core count), the operating system's version and its
-//! Metal compiler, environment variables MLX reads at run time, an MLX
-//! library changed under unchanged headers, a compiler replaced at the same
-//! path, and the Rust code around the native engine. A seed that such a
-//! change made wrong is the controller's to correct by measurement.
+//! Metal compiler, environment variables MLX reads at run time, a compiler
+//! replaced at the same path, and the Rust code around the native engine. A
+//! seed that such a change made wrong is the controller's to correct by
+//! measurement.
 //!
 //! [`in_motion`] is the join: the registry's lossless alternatives for one
 //! ask (`kernels::choices`) and this store's records become the candidates
@@ -141,9 +144,9 @@ pub struct EngineDigest([u8; 32]);
 
 impl EngineDigest {
     /// SHA-256 over named byte strings, in name order: the digests of the
-    /// native sources and the build switches `om-engine-sys` states
-    /// (`ENGINE_BUILD`). Refused: an
-    /// empty list, and a name listed twice.
+    /// native sources and of MLX's files, and the build switches, as
+    /// `om-engine-sys` states them (`ENGINE_BUILD`). Refused: an empty list,
+    /// and a name listed twice.
     pub fn of(parts: &[(&str, &[u8])]) -> Result<EngineDigest, OmError> {
         let refuse = |what: String| {
             Err(OmError::Refused(format!(

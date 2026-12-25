@@ -1400,6 +1400,9 @@ fn serving_refuses_with_the_networks_own_refusal() {
 /// - `paged_step` is one query row with a context before it (a context of
 ///   at least two after the step), on every decode row and on a one-token
 ///   prefill chunk that follows another.
+/// - `swiglu` is MLX's compiled one under `Math::Library`, the served default.
+///   `--math pinned`, `exact` and `fixed` run kernels the registry does not
+///   name.
 fn executor_runs(op: Operation, phase: Phase, rows: u32, context_after: u32) -> KernelVariant {
     use KernelVariant::*;
     match op {
