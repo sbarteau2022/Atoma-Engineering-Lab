@@ -47,7 +47,10 @@ fn the_engine_route_reports_every_limit_the_binary_runs_with() {
     assert_eq!(status, "HTTP/1.1 200 OK");
     let info: serde_json::Value = serde_json::from_str(&body).unwrap();
     let limits = info["limits"].as_object().unwrap();
-    for &field in LimitField::ALL {
+    // The one limit of TLS is not said by a server in clear text.
+    let of_tls = |f: &LimitField| *f == LimitField::TlsHandshakeTimeout;
+    assert!(!limits.contains_key(LimitField::TlsHandshakeTimeout.name()));
+    for &field in LimitField::ALL.iter().filter(|f| !of_tls(f)) {
         assert_eq!(
             limits[field.name()],
             EdgeLimits::STATED.get(field),
@@ -67,7 +70,7 @@ fn the_engine_route_reports_every_limit_the_binary_runs_with() {
     }
     assert_eq!(
         limits.len(),
-        LimitField::ALL.len() + rest.len(),
+        LimitField::ALL.len() - 1 + rest.len(),
         "{limits:?}"
     );
     ends_clean(srv);
