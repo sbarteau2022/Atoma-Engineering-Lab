@@ -379,3 +379,276 @@ fn the_service_refuses_restore_points_on_a_run_that_does_not_spill() {
     };
     assert!(e.to_string().contains("does not spill"), "{e}");
 }
+
+/// Twelve prompts of 17 tokens, asked twice over, one at a time.
+fn rounds(f: &Fixture, depth: u32, name: &str, room: Option<om_drive::restore::Room>) -> Rounds {
+    let cfg = pressure_cfg(f, depth, room.is_some(), Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    let dir = Dir::new(name);
+    let points = dir.file("points");
+    if let Some(room) = room {
+        d.attach_restore_points(&points).unwrap();
+        d.set_disk_room(room);
+    }
+    let mut folder = Vec::new();
+    for id in 1..=24u64 {
+        let p = prompt(3 + 2 * ((id as u32 - 1) % 12), 17);
+        d.submit(request(id, p, 6)).unwrap();
+        while !d.core().is_idle() {
+            let r = d.step().unwrap();
+            assert!(!matches!(r.kind, StepKind::NoPlan(_)), "stalled: {r:?}");
+            if points.exists() {
+                let files = bytes_in(&points);
+                assert_eq!(files, d.core().disk_bytes(), "request {id}");
+                folder.push(files);
+            }
+        }
+    }
+    let tokens = tokens_of(&d.take_ended());
+    let (stats, store) = (d.core().stats(), d.restore_stats());
+    let record = d.finish(&dir.file("run")).unwrap();
+    Rounds {
+        tokens,
+        stats,
+        store,
+        folder,
+        record,
+        _dir: dir,
+    }
+}
+
+struct Rounds {
+    tokens: std::collections::BTreeMap<u64, Vec<u32>>,
+    stats: om_sched::types::SchedStats,
+    store: Option<om_drive::restore::RestoreStats>,
+    /// The bytes of the restore points in the folder after each step.
+    folder: Vec<u64>,
+    record: om_drive::RunRecord,
+    _dir: Dir,
+}
+
+fn bytes_in(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| {
+            let n = e.file_name().into_string().unwrap();
+            n.ends_with(".snap") || n.ends_with(".page")
+        })
+        .map(|e| e.metadata().unwrap().len())
+        .sum()
+}
+
+/// Packet MEM-2, predictions B1 and B2: the disk loses nine tenths of its
+/// room in the middle of a run. The folder is within the new budget at once,
+/// no token changes, and the record replays, though the disk of the replay
+/// has another size.
+#[test]
+fn a_disk_that_shrinks_to_a_tenth_in_mid_run_changes_no_token_and_replays() {
+    let f = Fixture::new(true);
+    for depth in [1, 2] {
+        let name = |s: &str| format!("disk-{s}-{depth}");
+        let off = rounds(&f, depth, &name("off"), None);
+        let all = rounds(&f, depth, &name("all"), Some(Box::new(|_| Ok(1 << 40))));
+        let store = all.store.unwrap();
+        let whole = *all.folder.iter().max().unwrap();
+        assert_eq!(store.peak_bytes, whole);
+        assert!(all.stats.restored_snapshots > 0, "{:?}", all.stats);
+
+        // The folder and the free bytes make up a disk that holds `size`.
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0u32));
+        let seen = calls.clone();
+        let half = all.stats.spilled_snapshots as u32 / 2;
+        let cut = rounds(
+            &f,
+            depth,
+            &name("cut"),
+            Some(Box::new(move |dir| {
+                seen.set(seen.get() + 1);
+                let size = 2 * if seen.get() < half { whole } else { whole / 10 };
+                Ok(size.saturating_sub(bytes_in(dir)))
+            })),
+        );
+        assert!(calls.get() > half, "the disk never shrank");
+        let store = cut.store.unwrap();
+        assert!(cut.stats.dropped_snapshots > 0 && cut.stats.dropped_pages > 0);
+        assert_eq!(
+            store.dropped,
+            cut.stats.dropped_snapshots + cut.stats.dropped_pages
+        );
+        assert!(store.peak_bytes > whole / 10, "{store:?}");
+        let last = *cut.folder.last().unwrap();
+        assert!(last <= whole / 10, "{last} of {whole}");
+        assert_eq!(off.tokens, all.tokens, "depth {depth}");
+        assert_eq!(off.tokens, cut.tokens, "depth {depth}");
+        verify_run(&cut.record.dir, cut.record.digest, &f.spec, None).unwrap();
+    }
+}
+
+/// Packet MEM-2, prediction B5, on a real small disk. Not part of the suite,
+/// since it needs one: `mount -t tmpfs -o size=2m tmpfs DIR`, then
+/// `OM_SMALL_DISK=DIR cargo test -p om-drive --test restore_points -- --ignored`.
+/// Told that there is always room, which is what the store assumed before the
+/// budget, the run stops on a full disk; measuring it, it goes on.
+#[test]
+#[ignore = "needs a small file system in OM_SMALL_DISK"]
+fn a_full_disk_stops_a_run_without_a_budget_and_not_one_with() {
+    let disk = std::path::PathBuf::from(std::env::var("OM_SMALL_DISK").unwrap());
+    let f = Fixture::new(true);
+    let run = |measured: bool| {
+        let points = disk.join(if measured { "with" } else { "without" });
+        let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+        let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+        d.attach_restore_points(&points).unwrap();
+        if !measured {
+            d.set_disk_room(Box::new(|_| Ok(1 << 40)));
+        }
+        let (mut stopped, mut served) = (None, 0);
+        'all: for id in 1..=6000u64 {
+            let p: Vec<u32> = (0..17u64)
+                .map(|i| 1 + ((id * 31 + i * i * (id % 13 + 1) + id / 7) % 200) as u32)
+                .collect();
+            d.submit(request(id, p, 6)).unwrap();
+            while !d.core().is_idle() {
+                if let Err(e) = d.step() {
+                    stopped = Some(e.to_string());
+                    break 'all;
+                }
+            }
+            served = id;
+        }
+        let store = d.restore_stats().unwrap();
+        println!(
+            "MEM-2 B5 measured={measured}: served {served}, peak {} bytes, dropped {}, stopped: {stopped:?}",
+            store.peak_bytes, store.dropped
+        );
+        drop(d);
+        std::fs::remove_dir_all(&points).unwrap();
+        (served, stopped)
+    };
+    let (served, stopped) = run(false);
+    assert!(
+        stopped.is_some() && served < 6000,
+        "the disk was not small enough"
+    );
+    assert_eq!(run(true), (6000, None));
+}
+
+/// Packet MEM-2 with MEM-5: a journaled run that spills all the time holds no
+/// more memory at its end than after a tenth of it, its folder being bounded.
+/// `cargo test --release -p om-drive --test restore_points -- --ignored
+/// --nocapture a_run_that_spills`.
+#[test]
+#[ignore = "a measurement, about a minute"]
+fn a_run_that_spills_holds_its_memory() {
+    let resident = || {
+        let pages = std::fs::read_to_string("/proc/self/statm").unwrap();
+        pages.split(' ').nth(1).unwrap().parse::<f64>().unwrap() * 4096.0 / 1e6
+    };
+    let f = Fixture::new(true);
+    let dir = Dir::new("restore-memory");
+    let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    d.attach_journal(&dir.file("run"), 1).unwrap();
+    d.attach_restore_points(&dir.file("points")).unwrap();
+    d.set_disk_room(Box::new(|_| Ok(1 << 20)));
+    let (mut first, mut id) = (0.0, 0u64);
+    for mark in [4_000, 10_000, 20_000, 40_000] {
+        while d.stats().steps < mark {
+            id += 1;
+            let p: Vec<u32> = (0..17u64)
+                .map(|i| 1 + ((id * 31 + i * i * (id % 13 + 1) + id / 7) % 200) as u32)
+                .collect();
+            d.submit(request(id, p, 6)).unwrap();
+            d.run_until_idle().unwrap();
+            d.take_ended();
+            d.take_produced();
+        }
+        let now = resident();
+        if first == 0.0 {
+            first = now;
+        }
+        let store = d.restore_stats().unwrap();
+        println!(
+            "{mark} steps, {id} requests: resident {now:.2} MB, {:+.2}% on the first mark, folder at most {} bytes, {} files dropped",
+            (now / first - 1.0) * 100.0,
+            store.peak_bytes,
+            store.dropped
+        );
+    }
+}
+
+/// The budgets a run was told, in order.
+fn budgets(d: &Driver) -> Vec<u64> {
+    let log = d.input_log().unwrap();
+    log.receipts()
+        .iter()
+        .filter_map(|r| match r.body().event {
+            om_sched::InputEvent::DiskBudget { bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Packet MEM-2, rule 4: the files and their index may take half of a disk
+/// that holds nothing else, however many of them are there already. The
+/// budget falls when the disk loses room and rises when it gets room again.
+#[test]
+fn the_budget_is_half_the_disk_and_moves_both_ways() {
+    let f = Fixture::new(true);
+    let dir = Dir::new("budget-moves");
+    let points = dir.file("points");
+    let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    d.attach_restore_points(&points).unwrap();
+    let size = std::rc::Rc::new(std::cell::Cell::new(1u64 << 18));
+    let now = size.clone();
+    d.set_disk_room(Box::new(move |dir| {
+        let index = std::fs::metadata(dir.join("index.sqlite")).unwrap().len();
+        Ok(now.get().saturating_sub(bytes_in(dir) + index))
+    }));
+    let mut id = 0;
+    let mut told = 0;
+    for bytes in [1u64 << 18, 1 << 17, 1 << 18] {
+        size.set(bytes);
+        for _ in 0..60 {
+            id += 1;
+            let p = (0..17u64)
+                .map(|i| 1 + ((id * 31 + i * i * (id % 13 + 1) + id / 7) % 200) as u32)
+                .collect();
+            d.submit(request(id, p, 6)).unwrap();
+            d.run_until_idle().unwrap();
+        }
+        let all = budgets(&d);
+        let last = *all.last().unwrap();
+        let index = std::fs::metadata(points.join("index.sqlite"))
+            .unwrap()
+            .len();
+        let caps = d.engine_mut().caps();
+        let unit = caps.page_bytes + caps.snapshot_bytes;
+        let half = bytes / 2 - index;
+        // Told again on a rise only once a file was dropped for the last one.
+        assert!(last <= half && last + 2 * unit > half, "{all:?} of {half}");
+        assert!(all.len() > told, "{all:?}");
+        // And on a fall, of which the growing index makes a few.
+        assert!(all.len() < told + 16, "a new budget for nothing: {all:?}");
+        told = all.len();
+        assert!(d.restore_stats().unwrap().dropped > 0);
+    }
+}
+
+/// With nothing said about the disk, the driver asks the file system.
+#[test]
+fn a_run_asks_the_file_system_how_much_room_there_is() {
+    let f = Fixture::new(true);
+    let dir = Dir::new("budget-asked");
+    let points = dir.file("points");
+    let cfg = pressure_cfg(&f, 1, true, Pressure::Pages);
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+    d.attach_restore_points(&points).unwrap();
+    d.submit(request(1, prompt(3, 17), 2)).unwrap();
+    d.run_until_idle().unwrap();
+    let free = om_drive::restore::free_bytes(&points).unwrap();
+    let told = budgets(&d)[0];
+    assert!(told.abs_diff(free / 2) < 256 << 20, "{told} of {free}");
+}

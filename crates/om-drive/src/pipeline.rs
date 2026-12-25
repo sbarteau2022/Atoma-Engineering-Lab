@@ -173,6 +173,12 @@ pub(crate) struct Pipeline {
     /// Stage OFF. Where evicted checkpoints are spilled and restored from,
     /// once attached ([`Pipeline::attach_restore_points`]).
     restore: Option<crate::restore::RestoreStore>,
+    /// Packet MEM-2. How much the disk of the restore points has left. None
+    /// in a replay, whose budgets come from the log.
+    room: Option<crate::restore::Room>,
+    /// The disk budget the scheduler has, and the files dropped when it was
+    /// given.
+    budget: Option<(u64, u64)>,
     /// Packet WAL-1. The run's journal, once attached
     /// ([`Pipeline::attach_journal`]).
     journal: Option<Arc<Mutex<Journal>>>,
@@ -614,6 +620,8 @@ impl Pipeline {
             failures_lost: 0,
             dead: None,
             restore: None,
+            room: None,
+            budget: None,
             journal: None,
         };
         p.keep(&applied)?;
@@ -660,6 +668,13 @@ impl Pipeline {
             InputEvent::SubmitTyped { request, .. } => Some(request.clone()),
             _ => None,
         };
+        if self.budget.is_none() {
+            // Not when the store is attached: a journal starts at the Open.
+            if let Err(e) = self.measure_disk() {
+                self.kill(&e.to_string());
+                return Err(e);
+            }
+        }
         let applied = self.core.apply(event);
         let out = self.after(applied, submitted);
         if let Err(e) = &out {
@@ -758,6 +773,73 @@ impl Pipeline {
             ));
         }
         self.restore = Some(crate::restore::RestoreStore::open(dir)?);
+        self.room = Some(Box::new(crate::restore::free_bytes));
+        Ok(())
+    }
+
+    /// Packet MEM-2. Replaces the measure of the disk's room; None measures
+    /// nothing, for a replay.
+    pub(crate) fn set_room(&mut self, room: Option<crate::restore::Room>) {
+        self.room = room;
+    }
+
+    /// Packet MEM-2. Measures what the folder of restore points may hold and
+    /// tells the scheduler: at first, when it fell, and when it rose after a
+    /// file was dropped for the last one.
+    fn measure_disk(&mut self) -> Result<(), OmError> {
+        let (Some(room), Some(store)) = (self.room.as_mut(), self.restore.as_ref()) else {
+            return Ok(());
+        };
+        let caps = self.engine.caps();
+        let (page_bytes, snapshot_bytes) = (caps.page_bytes, caps.snapshot_bytes);
+        let free = room(store.dir())?;
+        let bytes = crate::restore::half_of_the_room(
+            store.held_bytes(),
+            store.index_bytes()?,
+            free,
+            page_bytes.saturating_add(snapshot_bytes),
+        );
+        let dropped = store.stats.dropped;
+        let news = match self.budget {
+            None => true,
+            Some((had, at)) => bytes < had || (bytes > had && dropped > at),
+        };
+        if !news {
+            return Ok(());
+        }
+        let applied = self.core.apply(InputEvent::DiskBudget {
+            bytes,
+            page_bytes,
+            snapshot_bytes,
+        });
+        self.keep(&applied)?;
+        if !matches!(applied.output, Output::DiskBudget) {
+            return Err(refuse(
+                "drive.apply",
+                "the scheduler did not take the disk budget",
+                format!("output={:?}", applied.output),
+            ));
+        }
+        self.budget = Some((bytes, dropped));
+        self.drop_files(&applied.io)
+    }
+
+    /// The scheduler's answer to a confirm or a budget: files to delete.
+    fn drop_files(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
+        for a in io {
+            match (a, self.restore.as_mut()) {
+                (om_sched::types::IoAction::DropSpilled { hash, file }, Some(store)) => {
+                    store.remove((*file).into(), hash)?;
+                }
+                _ => {
+                    return Err(refuse(
+                        "drive.apply",
+                        "the scheduler asked for more than deletes where only deletes can follow",
+                        format!("action={a:?}"),
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -948,16 +1030,19 @@ impl Pipeline {
                     self.engine.write_page(page_id(page), &bytes)?;
                     (false, Kind::Page)
                 }
+                IoAction::DropSpilled { hash, file } => {
+                    store.remove((*file).into(), hash)?;
+                    continue;
+                }
                 IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
                     return Err(persist());
                 }
             };
             // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.
             let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            store
-                .times
-                .push(crate::restore::IoTime { spill, kind, nanos });
+            store.note_time(crate::restore::IoTime { spill, kind, nanos });
         }
+        let spilled = !confirmed.is_empty();
         for (kind, hash) in confirmed {
             let applied = match kind {
                 Kind::Snapshot => self.core.apply(InputEvent::Spilled { hash }),
@@ -968,13 +1053,20 @@ impl Pipeline {
                 Kind::Snapshot => matches!(applied.output, Output::Spilled),
                 Kind::Page => matches!(applied.output, Output::PageSpilled),
             };
-            if !ok || !applied.io.is_empty() {
+            if !ok {
                 return Err(refuse(
                     "drive.apply",
                     "the scheduler did not take a spill it asked for",
                     format!("output={:?}", applied.output),
                 ));
             }
+            self.drop_files(&applied.io)?;
+        }
+        if spilled {
+            self.measure_disk()?;
+        }
+        if let Some(store) = self.restore.as_mut() {
+            store.settled();
         }
         Ok(())
     }

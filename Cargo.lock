@@ -3631,6 +3631,7 @@ dependencies = [
  "om-times",
  "om-torus",
  "rusqlite",
+ "rustix 1.1.6",
  "sha2 0.10.9",
 ]
 
@@ -3885,6 +3886,7 @@ dependencies = [
  "om-dag",
  "om-discover",
  "om-ir",
+ "om-sched",
  "om-server",
  "om-telemetry",
  "om-transduce",
