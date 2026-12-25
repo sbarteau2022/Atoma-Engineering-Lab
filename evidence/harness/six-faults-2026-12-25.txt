@@ -1,0 +1,217 @@
+Six faults of the documentation audit (ONE_MIND.md §8.4.75, packet DOCS-2), 2026-12-25
+
+Where the list comes from: packet DOCS-1 (ONE_MIND.md §8.4.73) left 44 entries where a crate's text and its code disagree. Two
+of its authors checked each against the code: 35 real, 2 false, 7 of the text only. Their letters are kept here. Taken: B8, B16
+and A8, rated high, and A14, A16 and A20 of the seven rated medium.
+
+Machine: a cloud container, Linux x86_64, 4 CPU, Rust 1.101.0. No model was asked.
+
+1. What shows each fault, and that it is gone
+
+  A fault is shown by a test that fails on the code as it was. So the code as it was is planted again, and beside it what a half
+  fix or a careless edit would leave. As it was: "halted refused", "key without digest", "a symbol read under the role of the
+  tool", "one behind refused", "cut-off version kept", "pack under its own name", "cut at /repo/, as it was", "stored reason in
+  the lesson" and "the worker is handed the whole order". Every plant must be noticed by a test named here:
+  47 planted, 47 noticed.
+
+    B8 halted refused
+        otlp::tests::every_word_the_projection_writes_is_exported
+    B8 any outcome accepted
+        otlp::tests::a_planted_word_refuses_the_export_without_naming_it, otlp::tests::every_word_the_projection_writes_is_exported
+    B8 bare model_failed accepted
+        otlp::tests::every_word_the_projection_writes_is_exported
+    B8 any failure kind accepted
+        otlp::tests::every_word_the_projection_writes_is_exported
+    B8 one stop word refused
+        otlp::tests::every_word_the_projection_writes_is_exported
+    B8 one failure word refused
+        otlp::tests::every_word_the_projection_writes_is_exported
+    B16 key without digest
+        queries::one_decision_can_name_several_digests_of_one_role
+    B16 key without digest, whole runs
+        ctx2_options::a_reset_that_hands_in_two_files_is_indexed, later_tools::two_tools_offered_from_one_user_turn_are_indexed
+    B16 a symbol read under the role of the tool
+        code4_symbols::a_run_under_code_reads_a_symbol_walks_its_seams_and_replays
+    B16 a seam walk under the role of the tool
+        code4_symbols::a_run_under_code_reads_a_symbol_walks_its_seams_and_replays
+    B16 query order without digest
+        queries::one_decision_can_name_several_digests_of_one_role
+    A16 one behind refused
+        govern::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired, kit::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired
+    A16 one behind refused, whole command
+        govern::governed_work_needs_frozen_predictions_and_an_independent_accept_to_land
+    A16 any head accepted
+        govern::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired, kit::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired
+    A16 unreadable head taken for one behind
+        govern::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired, kit::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired
+    A16 missing head accepted always
+        govern::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired, kit::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired
+    A16 missing first head refused
+        govern::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired, kit::tests::a_stop_between_the_record_and_its_head_is_read_and_repaired
+    A16 stale head left by a refusal
+        govern::governed_work_needs_frozen_predictions_and_an_independent_accept_to_land
+    A16 verify silent about a stale head
+        govern::governed_work_needs_frozen_predictions_and_an_independent_accept_to_land
+    A16 kit verify silent about a stale head
+        kit::an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twice
+    A16 cut-off version kept
+        kit::tests::a_version_cut_off_is_written_again_and_a_damaged_live_one_is_refused
+    A16 cut-off version kept, whole command
+        kit::an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twice
+    A16 damaged live version written over
+        kit::tests::a_version_cut_off_is_written_again_and_a_damaged_live_one_is_refused
+    A14 pack under its own name
+        kit_trial::tests::a_changed_pack_and_a_skill_in_a_pack_are_shown_by_loading_that_pack
+    A14 skill in a pack is skill only
+        kit_trial::tests::a_changed_pack_and_a_skill_in_a_pack_are_shown_by_loading_that_pack
+    A14 every skill counts as in a pack
+        kit_trial::tests::a_changed_pack_and_a_skill_in_a_pack_are_shown_by_loading_that_pack
+    A14 any pack loaded counts
+        kit_trial::tests::a_call_shows_the_change_only_when_it_names_the_changed_entry
+    A14 any pack loaded counts, whole command
+        kit::a_pack_lands_like_a_tool_and_one_call_loads_it_whole
+    A14 dropped file not seen
+        kit_trial::tests::the_changed_entries_are_named_as_their_calls_are
+    A20 cut at /repo/, as it was
+        past_runs::a_file_named_in_full_and_then_by_its_path_is_used_again
+    A20 bare names vote
+        past_runs::tests::beside_a_copy_only_the_plan_can_say_which_directory_is_the_runs, past_runs::tests::the_root_is_where_most_files_are_named_both_ways
+    A20 address votes
+        past_runs::tests::the_root_is_where_most_files_are_named_both_ways
+    A20 root / allowed
+        past_runs::tests::the_root_is_where_most_files_are_named_both_ways
+    A20 last best wins
+        past_runs::tests::the_root_is_where_most_files_are_named_both_ways
+    A20 the plan not asked
+        past_runs::tests::a_file_named_in_full_and_by_its_path_is_one_file, past_runs::tests::beside_a_copy_only_the_plan_can_say_which_directory_is_the_runs
+    A20 the plan not asked, whole run
+        past_runs::a_file_named_in_full_and_then_by_its_path_is_used_again
+    A20 one of two copies taken
+        past_runs::tests::beside_a_copy_only_the_plan_can_say_which_directory_is_the_runs
+    A20 one of two copies taken, whole run
+        past_runs::a_file_named_in_full_and_then_by_its_path_is_used_again
+    A20 other tree cut
+        past_runs::tests::beside_a_copy_only_the_plan_can_say_which_directory_is_the_runs
+    A20 names never brought together
+        past_runs::a_file_named_in_full_and_then_by_its_path_is_used_again
+    A8 all gates in the lesson
+        a_gate_regression_rolls_back_and_a_holdout_vetoes_a_merge, a_visible_regression_is_the_lesson_when_a_holdout_regressed_before_it
+    A8 stored reason in the lesson
+        a_gate_regression_rolls_back_and_a_holdout_vetoes_a_merge, a_visible_regression_is_the_lesson_when_a_holdout_regressed_before_it
+    A8 order gate named
+        an_order_gate_marked_holdout_is_named_to_no_model
+    A8 contract names it
+        an_order_gate_marked_holdout_is_named_to_no_model
+    A8 the order itself holds it
+        an_order_gate_marked_holdout_is_named_to_no_model
+    A8 the worker is handed the whole order
+        an_order_gate_marked_holdout_is_named_to_no_model
+    A8 report shows it
+        a_goal_runs_through_every_stage_to_complete
+
+  To repeat it (about ten minutes after the first build; the files are put back after each plant):
+    CARGO_TARGET_DIR=<a folder of its own> python3 plant.py <checkout>
+
+  Two were not noticed at first. "A14 dropped file not seen": the test had no tool that stays while one of its files goes, and has
+  one now. "A20 one of two copies taken, whole run": the test named the files in an order that hid the wrong choice, and now names
+  the copy first that a wrong choice takes. What the reviewers found and planted themselves is in the list (the reviewers'
+  findings: evidence/review/docs-2-R15.txt).
+
+2. The past runs read as before (A20)
+
+  The rule that brought `/repo/...` and `...` together is replaced, and the governor of packet GOV-ACT prices from these files. All
+  recorded runs that `om-loop past-runs` takes were read twice, with the reader of main 549233da and with this one, called as the
+  scripts call it, in a debug build:
+
+    corpus c3 (scripts/bench/governor_acting.sh)              94 runs   both 75c24c8d214a7ec50714e10895cb1778aaa3eafe2f469a22a44463d4dff125fd
+    third pilot (scripts/bench/governor_measured.sh)          10 runs   both 2f8428f3b418a677d3abf3f8af0913a0a18ba907864d6c695b66b3474a0555d9
+    long pilot (evidence/harness/governor-long/RUN.txt)       10 runs   756404803ff5456188aa8a810fd8d74db5fe770874a2739899340466c3b18eb2, as on record
+
+  The second and third digests are those on record (SHA256SUMS in evidence/harness/governor-measured and governor-long). The file on
+  record of c3, evidence/harness/governor-acting/past-runs.txt, holds 69 runs, because the reader then refused a session that had not
+  called `finish`; main has judged those by their outside checks since b1651747. The 69 are in the new file line for line. With the
+  call of `from_root` taken out, one run of c3 (not one of the 69) and one of the long pilot come out different, at 6 turns each.
+
+  What the runs name: 33 of the 114 name a file in full at all, and `root_of` finds a directory in 16 (c3 11, third 1, long 4):
+  `/c3/repo` each time, where they worked, and which their plans name. A first version counted bare names and `/` and did not ask the
+  plan. It found a wrong directory in 6 more: `/` twice, from `"${dir}/tests/common/mod.rs"` beside `tests/common/mod.rs`,
+  `/c3/repo/.cargo` from `config.toml`, and a scratch directory three times. The first two are cases of the unit test.
+
+3. Tests of the crates touched
+
+  cargo test -p om-frontier -p om-telemetry -p om-hosted -p om-report -p om-harness-model      all pass
+  cargo clippy -p om-frontier -p om-telemetry -p om-hosted -p om-harness-model -p om-report --all-targets -- -D warnings    clean
+
+4. plant.py
+
+    """Plants each fault in turn, runs the tests named, restores the file. Usage: plant.py CHECKOUT [PREFIX OF A NAME ...]"""
+    import subprocess, sys, os
+    R=sys.argv[1]+'/crates/'
+    W=R+'om-telemetry/src/words.rs'; O=R+'om-hosted/src/otlp.rs'; S=R+'om-telemetry/src/schema.rs'
+    Q=R+'om-telemetry/src/query.rs'; RO=R+'om-telemetry/src/rows.rs'
+    G=R+'om-harness-model/src/govern.rs'; K=R+'om-harness-model/src/kit.rs'; T=R+'om-harness-model/src/kit_trial.rs'; P=R+'om-harness-model/src/past_runs.rs'
+    F=R+'om-frontier/src/frontier.rs'; Y=R+'om-frontier/src/types.rs'; J=R+'om-telemetry/src/project.rs'
+    hm='-p om-harness-model --lib -- '
+    FAULTS=[
+     ('B8 halted refused',O,'is_outcome(o))?;','is_outcome(o) && o != "halted")?;','-p om-hosted --lib'),
+     ('B8 any outcome accepted',O,'is_outcome(o))?;','true || is_outcome(o))?;','-p om-hosted --lib'),
+     ('B8 bare model_failed accepted',W,'            .strip_prefix(\'_\')\n            .is_some_and(','            .strip_prefix(\'_\')\n            .or(Some(FAILURES[0]).filter(|_| kind.is_empty()))\n            .is_some_and(','-p om-hosted --lib'),
+     ('B8 any failure kind accepted',W,'.is_some_and(|kind| FAILURES.contains(&kind))','.is_some()','-p om-hosted --lib'),
+     ('B8 one stop word refused',O,'!STOPS.contains(&s.as_str())','!STOPS[1..].contains(&s.as_str())','-p om-hosted --lib'),
+     ('B8 one failure word refused',O,'FAILURES.contains(&f.as_str()),','FAILURES[1..].contains(&f.as_str()),','-p om-hosted --lib'),
+     ('B16 key without digest',S,'PRIMARY KEY (run_id, entry_seq, ordinal, role, digest)','PRIMARY KEY (run_id, entry_seq, ordinal, role)','-p om-telemetry --test suite'),
+     ('B16 key without digest, whole runs',S,'PRIMARY KEY (run_id, entry_seq, ordinal, role, digest)','PRIMARY KEY (run_id, entry_seq, ordinal, role)','-p om-harness-model --test suite -- two_tools_offered a_reset_that_hands'),
+     ('B16 a symbol read under the role of the tool',J,'from.push(("symbol", *name));\n                from.push(("key"','from.push(("name", *name));\n                from.push(("key"','-p om-harness-model --test suite -- a_run_under_code'),
+     ('B16 a seam walk under the role of the tool',J,'from.push(("symbol", *name));\n                from.push(("graph"','from.push(("name", *name));\n                from.push(("graph"','-p om-harness-model --test suite -- a_run_under_code'),
+     ('B16 query order without digest',Q,'ORDER BY role, digest','ORDER BY role, digest DESC','-p om-telemetry --test suite'),
+     ('A16 one behind refused',G,'else if !before.is_empty() && named ==','else if false && named ==',hm+'a_stop_between'),
+     ('A16 one behind refused, whole command',G,'else if !before.is_empty() && named ==','else if false && named ==','-p om-harness-model --test suite -- governed_work_needs'),
+     ('A16 any head accepted',G,'Ok(if named == Some(head) {','Ok(if true || named == Some(head) {',hm+'a_stop_between'),
+     ('A16 unreadable head taken for one behind',G,'else if !before.is_empty() && named ==','else if named.is_none() || named ==',hm+'a_stop_between'),
+     ('A16 missing head accepted always',G,'std::io::ErrorKind::NotFound && before.is_empty()','std::io::ErrorKind::NotFound',hm+'a_stop_between'),
+     ('A16 missing first head refused',G,'std::io::ErrorKind::NotFound && before.is_empty()','std::io::ErrorKind::NotFound && false',hm+'a_stop_between'),
+     ('A16 stale head left by a refusal',G,'pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {\n    let bodies = read_to_write(out)?;','pub fn integrate(out: &Path, into: &Path) -> Result<String, String> {\n    let bodies = read_bodies(out)?;','-p om-harness-model --test suite -- governed_work_needs'),
+     ('A16 verify silent about a stale head',G,'if v.head_behind {','if false && v.head_behind {','-p om-harness-model --test suite -- governed_work_needs'),
+     ('A16 kit verify silent about a stale head',K,'HeadFile::Behind => format!("\\n{HEAD_BEHIND}; the next entry sets it right"),','HeadFile::Behind => String::new(),','-p om-harness-model --test suite -- an_apply_killed'),
+     ('A16 cut-off version kept',K,'(!l.history.contains(&d) && version(kit, d).is_err())','false',hm+'a_version_cut_off'),
+     ('A16 cut-off version kept, whole command',K,'(!l.history.contains(&d) && version(kit, d).is_err())','false','-p om-harness-model --test suite -- an_apply_killed'),
+     ('A16 damaged live version written over',K,'(!l.history.contains(&d) && version(kit, d).is_err())','version(kit, d).is_err()',hm+'a_version_cut_off'),
+     ('A14 pack under its own name',T,'Some(("packs", pack)) => shows(LOAD_PACK, Some(pack)),','Some(("packs", pack)) => shows(pack, None),',hm+'kit_trial'),
+     ('A14 skill in a pack is skill only',T,'packs.iter().filter(|p| p','packs.iter().filter(|p| false && p',hm+'kit_trial'),
+     ('A14 every skill counts as in a pack',T,'packs.iter().filter(|p| p','packs.iter().filter(|p| true || p',hm+'kit_trial'),
+     ('A14 any pack loaded counts',T,'&& entry.as_ref().is_none_or(|entry| {','&& entry.as_ref().is_none_or(|entry| true || {',hm+'kit_trial'),
+     ('A14 any pack loaded counts, whole command',T,'&& entry.as_ref().is_none_or(|entry| {','&& entry.as_ref().is_none_or(|entry| true || {','-p om-harness-model --test suite -- a_pack_lands'),
+     ('A14 dropped file not seen',T,'added.chain(dropped)','added.chain(dropped.take(0))',hm+'kit_trial'),
+     ('A20 cut at /repo/, as it was',P,"from_dir(n, root).unwrap_or(n).to_string()","n.rsplit(\"/repo/\").next().unwrap_or(n).to_string()",'-p om-harness-model --test suite -- a_file_named_in_full'),
+     ('A20 bare names vote',P,"let says_which = from_there.contains('/') ||","let says_which = true ||",hm+'past_runs'),
+     ('A20 address votes',P,'n.starts_with(\'/\') && !n.starts_with("//")',"n.starts_with('/')",hm+'past_runs'),
+     ('A20 root / allowed',P,".match_indices('/').skip(1)",".match_indices('/')",hm+'past_runs'),
+     ('A20 last best wins',P,'files > most','files >= most',hm+'past_runs'),
+     ('A20 the plan not asked',P,'if votes.keys().any(|(_, dir)| told.contains(*dir)) {','if false {',hm+'past_runs'),
+     ('A20 the plan not asked, whole run',P,'from_root(&mut calls, &told_of(plan));','from_root(&mut calls, &BTreeSet::new());','-p om-harness-model --test suite -- a_file_named_in_full'),
+     ('A20 one of two copies taken',P,'if last.is_some_and(|shorter| from_dir(dir, shorter).is_none()) {','if false {',hm+'past_runs'),
+     ('A20 one of two copies taken, whole run',P,'if last.is_some_and(|shorter| from_dir(dir, shorter).is_none()) {','if false {','-p om-harness-model --test suite -- a_file_named_in_full'),
+     ('A20 other tree cut',P,"?.strip_prefix('/')","?.strip_prefix('/').or(Some(name))",hm+'past_runs'),
+     ('A20 names never brought together',P,'    from_root(&mut calls, &told_of(plan));\n','','-p om-harness-model --test suite -- a_file_named_in_full'),
+     ('A8 all gates in the lesson',F,'regressed(&visible(&self.reference), &now, baseline)','regressed(&self.reference, readings, baseline)','-p om-frontier'),
+     ('A8 stored reason in the lesson',F,'        | OrderVerdict::Rejected(d) => cx','        | OrderVerdict::RolledBack(d)\n        | OrderVerdict::Rejected(d) => cx','-p om-frontier'),
+     ('A8 order gate named',F,'match now.iter().find(|r| !r.passed)','match readings.iter().find(|r| !r.passed)','-p om-frontier'),
+     ('A8 contract names it',F,'contract_text(&cx.spec.goal, round, &shown, &pinned_doc)','contract_text(&cx.spec.goal, round, order, &pinned_doc)','-p om-frontier'),
+     ('A8 the order itself holds it',Y,'shown.gates.retain(|g| !g.holdout);','','-p om-frontier'),
+     ('A8 the worker is handed the whole order',F,'        order: &shown,','        order,','-p om-frontier'),
+     ('A8 report shows it',F,'report: visible(&p.reference)','report: p.reference.clone()','-p om-frontier'),
+    ]
+    env=dict(os.environ,CARGO_PROFILE_DEV_DEBUG='0')
+    only=sys.argv[2:]
+    for name,path,a,b,cmd in FAULTS:
+        if only and not any(name.startswith(o) for o in only): continue
+        s=open(path).read()
+        if s.count(a)!=1: print('BAD',name,s.count(a),flush=True); continue
+        open(path,'w').write(s.replace(a,b))
+        try:
+            r=subprocess.run('nice -n 19 cargo test '+cmd,shell=True,cwd=R+'..',env=env,capture_output=True,text=True)
+        finally: open(path,'w').write(s)
+        out=r.stdout+r.stderr
+        built='could not compile' not in out
+        failed=sorted({l.split()[1] for l in out.splitlines() if l.startswith('test ') and l.endswith('FAILED')})
+        print(('NOTICED ' if r.returncode and built and failed else 'BUILD?  ' if not built else 'MISSED  ')+name,failed,flush=True)

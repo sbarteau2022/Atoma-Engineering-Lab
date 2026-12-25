@@ -406,7 +406,9 @@ pub struct DecisionRow {
     pub receipt: Digest32,
 }
 
-/// One digest a decision was chosen from, by role.
+/// One digest a decision was chosen from, by role. Several rows of one
+/// decision can have the same role only for `handed` and `cut` (each file
+/// handed in or cut) and `tool` (each tool added).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DecisionInputRow {
     pub run_id: Digest32,
@@ -879,7 +881,7 @@ impl Projection {
         )?;
         scan(
             conn,
-            "SELECT run_id,entry_seq,ordinal,role,digest FROM decision_input WHERE (?1 IS NULL OR run_id = ?1) ORDER BY run_id,entry_seq,ordinal,role",
+            "SELECT run_id,entry_seq,ordinal,role,digest FROM decision_input WHERE (?1 IS NULL OR run_id = ?1) ORDER BY run_id,entry_seq,ordinal,role,digest",
             key,
             |r| {
                 Ok(DecisionInputRow {

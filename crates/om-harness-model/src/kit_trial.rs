@@ -60,8 +60,12 @@
 //!   as many (at least one) on fewer tokens.
 //! - **unworthy** otherwise.
 //!
-//! A change to a skill is counted as exercised by any passing call of
-//! `skill` (the call's argument is kept only as a digest).
+//! A change to a skill is exercised by a passing call of `skill` that names
+//! it, or of `load_pack` that names a pack holding it, since loading the pack
+//! shows it; a change to a pack by a `load_pack` that names the pack. A call
+//! that loads another one shows nothing of the change. (Before packet DOCS-2
+//! any call of `skill` counted, and a changed pack was looked for under its
+//! own name, which no call has.)
 //!
 //! # What it gates
 //!
@@ -78,8 +82,8 @@
 //! code from other repositories.
 
 use crate::arms::{
-    check_set, gives_verifier, lay_out_set, measure, read_run, run_cell, run_folder_of, set_dir_of,
-    Exit,
+    check_set, gives_verifier, lay_out_set, measure, read_run, reply_of, run_cell, run_folder_of,
+    set_dir_of, Exit,
 };
 use crate::dispatch::{digest_from_hex, parse_template_settings};
 use crate::gate::TEST_COMMAND;
@@ -87,12 +91,14 @@ use crate::govern::{check_name, write_durable};
 use crate::kit::{
     append, entries, find, init_tree, ledger, manifest_digest, open_live, stored_proposal, Tree,
 };
+use crate::kit_pack::{packs, LOAD_PACK};
 use crate::record_lines::CommandFolder;
 use crate::task_set::{copy_tree, parse_task_set};
 use om_harness::ir::harness::Ended;
-use om_harness::ir::harness_loop::{Disposition, EntryKind};
-use om_harness::{sha256, LoopLog};
+use om_harness::ir::harness_loop::{ArgValue, CallArgs, Disposition, EntryKind, NativeCall};
+use om_harness::{sha256, DeliverableStore, LoopLog};
 use om_ir::digest::Digest32;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -162,76 +168,106 @@ pub struct Receipt {
     pub reason: String,
 }
 
-/// The entries the candidate adds or changes, as the names a call of them
-/// carries: each changed tool's name, and `skill` when a skill changed.
-pub fn changed_names(base: &Tree, cand: &Tree) -> Vec<String> {
-    let folder = |path: &str| {
-        let mut it = path.splitn(3, '/');
-        match (it.next(), it.next()) {
-            (Some(top), Some(name)) => Some((top.to_string(), name.to_string())),
-            _ => None,
-        }
-    };
-    let mut names: Vec<String> = Vec::new();
-    for (path, bytes) in &cand.files {
-        let same = base.files.iter().any(|(p, b)| p == path && b == bytes);
-        if same {
-            continue;
-        }
-        if let Some((top, name)) = folder(path) {
-            let call = if top == "skills" {
-                "skill".to_string()
-            } else {
-                name
-            };
-            if !names.contains(&call) {
-                names.push(call);
-            }
-        }
+/// The calls that show something the candidate adds or changes.
+///
+/// A changed tool is called by its own name. For `skill` and `load_pack` the
+/// entry the call has to name goes with it: the changed skill, the changed
+/// pack, and each pack of the candidate that holds a changed skill.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShowingCalls(BTreeSet<(String, Option<String>)>);
+
+impl ShowingCalls {
+    /// The names of the tools called, each once, for the receipt.
+    pub fn tools(&self) -> Vec<&str> {
+        let mut tools: Vec<&str> = self.0.iter().map(|(tool, _)| tool.as_str()).collect();
+        tools.dedup();
+        tools
     }
-    // A file the candidate dropped from an entry it keeps changes it too.
-    for (path, _) in &base.files {
-        if cand.files.iter().any(|(p, _)| p == path) {
-            continue;
-        }
-        if let Some((top, name)) = folder(path) {
-            let kept = cand
-                .files
-                .iter()
-                .any(|(p, _)| p.starts_with(&format!("{top}/{name}/")));
-            let call = if top == "skills" {
-                "skill".to_string()
-            } else {
-                name
-            };
-            if kept && !names.contains(&call) {
-                names.push(call);
-            }
-        }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
-    names.sort();
-    names
+
+    /// Whether a call of the tool with the name digest `tool` is one.
+    fn has(&self, tool: Digest32, call: &NativeCall) -> bool {
+        self.0.iter().any(|(name, entry)| {
+            sha256(name.as_bytes()) == tool
+                && entry.as_ref().is_none_or(|entry| {
+                    matches!(&call.args, CallArgs::Parsed { values, .. }
+                        if values.iter().any(|(arg, value)| arg == b"name"
+                            && matches!(value, ArgValue::Str(v) if v == entry.as_bytes())))
+                })
+        })
+    }
 }
 
-/// The calls of a run that an executor ran, and how many of them were to
-/// one of `names` and passed: a changed tool whose plan did not pass was not
-/// shown to do anything.
-fn calls_of(log: &LoopLog, names: &[String]) -> (u32, u32) {
-    let digests: Vec<Digest32> = names.iter().map(|n| sha256(n.as_bytes())).collect();
+/// See [`ShowingCalls`].
+pub fn showing_calls(base: &Tree, cand: &Tree) -> ShowingCalls {
+    let holds = |tree: &Tree, path: &str, bytes: &[u8]| {
+        tree.files.iter().any(|(p, b)| p == path && b == bytes)
+    };
+    let added = cand.files.iter().filter(|(p, b)| !holds(base, p, b));
+    // A file the candidate dropped from an entry it keeps changes it too.
+    let dropped = base.files.iter().filter(|(path, _)| {
+        !cand.files.iter().any(|(p, _)| p == path)
+            && entry_folder(path).is_some_and(|(top, name)| {
+                let kept = format!("{top}/{name}/");
+                cand.files.iter().any(|(p, _)| p.starts_with(&kept))
+            })
+    });
+    let packs = packs(cand);
+    let mut calls = BTreeSet::new();
+    let mut shows = |tool: &str, entry: Option<&str>| {
+        calls.insert((tool.to_string(), entry.map(str::to_string)));
+    };
+    for (path, _) in added.chain(dropped) {
+        match entry_folder(path) {
+            Some(("skills", skill)) => {
+                shows("skill", Some(skill));
+                for pack in packs.iter().filter(|p| p.skills.iter().any(|s| s == skill)) {
+                    shows(LOAD_PACK, Some(&pack.entry.name));
+                }
+            }
+            Some(("packs", pack)) => shows(LOAD_PACK, Some(pack)),
+            Some((_, tool)) => shows(tool, None),
+            None => {}
+        }
+    }
+    ShowingCalls(calls)
+}
+
+/// The kind and the name of the entry a file of a kit belongs to.
+fn entry_folder(path: &str) -> Option<(&str, &str)> {
+    let mut parts = path.splitn(3, '/');
+    Some((parts.next()?, parts.next()?))
+}
+
+/// The calls of a run that an executor ran, and how many of them showed the
+/// change and passed: a changed tool whose plan did not pass was not shown
+/// to do anything.
+fn calls_of<S: DeliverableStore>(
+    log: &LoopLog,
+    store: &S,
+    showing: &ShowingCalls,
+) -> Result<(u32, u32), String> {
     let (mut all, mut changed) = (0, 0);
     for e in log.entries() {
-        if let EntryKind::Turn(t) = &e.body().kind {
-            for c in &t.calls {
-                if let Disposition::Ran { ended, .. } = &c.disposition {
-                    all += 1;
-                    if digests.contains(&c.name) && *ended == Ended::ToolReturned {
-                        changed += 1;
-                    }
+        let EntryKind::Turn(t) = &e.body().kind else {
+            continue;
+        };
+        let Some(reply) = reply_of(store, t)? else {
+            continue;
+        };
+        for (c, asked) in t.calls.iter().zip(&reply.calls) {
+            if let Disposition::Ran { ended, .. } = &c.disposition {
+                all += 1;
+                if *ended == Ended::ToolReturned && showing.has(c.name, asked) {
+                    changed += 1;
                 }
             }
         }
     }
-    (all, changed)
+    Ok((all, changed))
 }
 
 fn totals(runs: &[RunLine], arm: &str) -> Totals {
@@ -530,7 +566,7 @@ fn trial_in(
             return Err(format!("the {arm} kit was not laid out as {want}"));
         }
     }
-    let changed = changed_names(&base_tree, &cand_tree);
+    let showing = showing_calls(&base_tree, &cand_tree);
 
     let mut runs = Vec::new();
     let mut lines = Vec::new();
@@ -571,9 +607,9 @@ fn trial_in(
                 None,
             )?;
             for ((name, _), (st, exit)) in batch.iter().zip(started.iter().zip(exits)) {
-                let measured = read_run(&out.join(arm).join(name)).and_then(|log| {
+                let measured = read_run(&out.join(arm).join(name)).and_then(|(log, store)| {
                     let m = measure(&log)?;
-                    let (calls, changed_calls) = calls_of(&log, &changed);
+                    let (calls, changed_calls) = calls_of(&log, &store, &showing)?;
                     Ok(Measured {
                         head: log.head(),
                         passed: m.passed,
@@ -594,7 +630,7 @@ fn trial_in(
         }
     }
     let t = [totals(&runs, ARMS[0]), totals(&runs, ARMS[1])];
-    let (v, reason) = verdict(t[0], t[1], !changed.is_empty());
+    let (v, reason) = verdict(t[0], t[1], !showing.is_empty());
     let mut text = format!(
         "{RECEIPT_HEADER}\nproposal {}\nbase {base}\ncandidate {candidate}\nrunner {}\nmodel {}\ntemplate sha256={}\ntask-set sha256={} tasks={}\nrepeats {}\nchanged {}\n",
         p.digest,
@@ -604,10 +640,10 @@ fn trial_in(
         set.digest,
         set.tasks.len(),
         req.repeats,
-        if changed.is_empty() {
+        if showing.is_empty() {
             "none".to_string()
         } else {
-            changed.join(" ")
+            showing.tools().join(" ")
         },
     );
     for l in &lines {
@@ -749,6 +785,7 @@ pub fn trial_command(kit: &str, proposal: &str, rest: &[&str]) -> std::process::
 #[cfg(test)]
 mod tests {
     use super::*;
+    use om_harness::ir::harness_loop::CallRef;
 
     fn t(passed: u32, tokens: u64, changed_calls: u32, no_record: u32) -> Totals {
         Totals {
@@ -788,6 +825,93 @@ mod tests {
         }
     }
 
+    /// Each call as the tool, and after a space the entry it must name.
+    fn showing(base: &Tree, cand: &Tree) -> Vec<String> {
+        let calls = showing_calls(base, cand).0.into_iter();
+        calls
+            .map(|(tool, entry)| entry.map_or(tool.clone(), |e| format!("{tool} {e}")))
+            .collect()
+    }
+
+    /// A pack is loaded by `load_pack`, never by its own name: under its own
+    /// name a change to a pack alone was never exercised, so no such change
+    /// could pass a trial. A skill in a pack is shown by loading that pack.
+    #[test]
+    fn a_changed_pack_and_a_skill_in_a_pack_are_shown_by_loading_that_pack() {
+        let pack = |name: &str, body: &str| {
+            format!("---\nname: {name}\ndescription: Beams.\nskills: beams\n---\n{body}\n")
+        };
+        let (one, two) = (pack("steel", "Use steel."), pack("steel", "Check units."));
+        let other = pack("timber", "Use wood.").replace("beams\n---", "loose\n---");
+        let kit = |pack: &str, beams: &str, alone: &str| {
+            tree(&[
+                ("packs/steel/PACK.md", pack),
+                ("packs/timber/PACK.md", &other),
+                ("skills/alone/SKILL.md", alone),
+                ("skills/beams/SKILL.md", beams),
+                ("skills/loose/SKILL.md", "x"),
+                ("tools/span/TOOL.md", "s"),
+            ])
+        };
+        let base = kit(&one, "x", "x");
+        assert_eq!(showing(&base, &kit(&two, "x", "x")), ["load_pack steel"]);
+        assert_eq!(
+            showing(&base, &kit(&one, "y", "x")),
+            ["load_pack steel", "skill beams"]
+        );
+        assert_eq!(showing(&base, &kit(&one, "x", "y")), ["skill alone"]);
+        assert!(showing_calls(&base, &base).is_empty());
+        // A new pack over an old kit, and packs removed whole.
+        let without = tree(&[
+            ("skills/alone/SKILL.md", "x"),
+            ("skills/beams/SKILL.md", "x"),
+            ("skills/loose/SKILL.md", "x"),
+            ("tools/span/TOOL.md", "s"),
+        ]);
+        assert_eq!(
+            showing(&without, &base),
+            ["load_pack steel", "load_pack timber"]
+        );
+        assert_eq!(showing_calls(&without, &base).tools(), ["load_pack"]);
+        assert!(showing_calls(&base, &without).is_empty());
+    }
+
+    /// A call that loads another skill or pack shows nothing of the change.
+    #[test]
+    fn a_call_shows_the_change_only_when_it_names_the_changed_entry() {
+        let call = |tool: &str, values: &[(&str, &str)]| {
+            let values = values
+                .iter()
+                .map(|(k, v)| (k.as_bytes().to_vec(), ArgValue::Str(v.as_bytes().to_vec())))
+                .collect();
+            let call = CallRef {
+                id: b"c1".to_vec(),
+                name: tool.as_bytes().to_vec(),
+                raw_arguments: b"{}".to_vec(),
+            };
+            let args = CallArgs::Parsed {
+                values,
+                forward: b"{}".to_vec(),
+            };
+            (sha256(tool.as_bytes()), NativeCall { call, args })
+        };
+        let entries = [("load_pack", Some("steel")), ("span", None)];
+        let showing = ShowingCalls(
+            entries
+                .iter()
+                .map(|(t, e)| (t.to_string(), e.map(str::to_string)))
+                .collect(),
+        );
+        let shows = |(tool, call): (Digest32, NativeCall)| showing.has(tool, &call);
+        assert!(shows(call("load_pack", &[("name", "steel")])));
+        assert!(!shows(call("load_pack", &[("name", "timber")])));
+        assert!(!shows(call("load_pack", &[("other", "steel")])));
+        assert!(!shows(call("load_pack", &[])));
+        assert!(!shows(call("skill", &[("name", "steel")])));
+        assert!(shows(call("span", &[("name", "anything")])));
+        assert!(shows(call("span", &[])));
+    }
+
     #[test]
     fn the_changed_entries_are_named_as_their_calls_are() {
         let base = tree(&[
@@ -804,14 +928,22 @@ mod tests {
             ("tools/new/TOOL.md", "n"),
             ("tools/new/run", "n"),
         ]);
-        assert_eq!(changed_names(&base, &cand), ["new", "skill"]);
+        assert_eq!(showing(&base, &cand), ["new", "skill a"]);
+        // A file dropped from a tool that stays changes the tool.
+        let without_a_file = tree(&[
+            ("skills/a/SKILL.md", "x"),
+            ("tools/keep/TOOL.md", "k"),
+            ("tools/gone/TOOL.md", "g"),
+            ("tools/gone/run", "g"),
+        ]);
+        assert_eq!(showing(&base, &without_a_file), ["keep"]);
         // Removing a tool only: nothing to call.
         let only_removed = tree(&[
             ("skills/a/SKILL.md", "x"),
             ("tools/keep/TOOL.md", "k"),
             ("tools/keep/run", "k"),
         ]);
-        assert!(changed_names(&base, &only_removed).is_empty());
+        assert!(showing_calls(&base, &only_removed).is_empty());
     }
 
     /// A receipt up to its verdict line: one run of each arm, and the

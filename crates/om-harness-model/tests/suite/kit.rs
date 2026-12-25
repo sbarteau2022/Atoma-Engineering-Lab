@@ -696,16 +696,14 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
     let peer = Peer::start(&[&write_tool(), "finish-call"]);
     let run1 = dir.path().join("run1");
     ok(&run_with_kit(&peer, &run1, &dir, &k));
-    let p = line_value(
-        &ok_stdout(&kit(&[
-            "propose",
-            k.to_str().unwrap(),
-            run1.to_str().unwrap(),
-            "--author",
-            "agent-a",
-        ])),
-        "proposal: ",
-    );
+    let said = ok_stdout(&kit(&[
+        "propose",
+        k.to_str().unwrap(),
+        run1.to_str().unwrap(),
+        "--author",
+        "agent-a",
+    ]));
+    let p = line_value(&said, "proposal: ");
     std::fs::write(dir.path().join("evidence.txt"), "ran greet\n").unwrap();
     worthy_trial(dir.path(), &k, &p, "trial-1", true);
     let f = review_citing(dir.path(), "accept.txt", &p, "trial-1.txt");
@@ -735,14 +733,22 @@ fn an_apply_killed_midway_is_finished_by_the_next_command_and_never_applied_twic
     let f = review_citing(dir.path(), "accept-3.txt", &p, "trial-3.txt");
     ok(&kit(&["review", k.to_str().unwrap(), &p, &f]));
 
+    // An apply before it was stopped while it wrote the kept version.
+    let kept = k.join("versions").join(line_value(&said, "kit: "));
+    std::fs::create_dir_all(kept.join("tools/greet")).unwrap();
     om_harness_model::kit::apply_killed_midway(&k, &p).unwrap();
     assert!(!k.join("live").exists());
     let e = refused(&kit(&["verify", k.to_str().unwrap()]), 1);
     assert!(e.contains("interrupted"), "{e}");
+    let head = std::fs::read(k.join("kit.head")).unwrap();
     let done = ok_stdout(&kit(&["apply", k.to_str().unwrap(), &p]));
     assert!(done.contains("finished an interrupted apply"), "{done}");
     assert!(k.join("live/tools/greet/plan.json").is_file());
-    ok(&kit(&["verify", k.to_str().unwrap()]));
+    let verify = || ok_stdout(&kit(&["verify", k.to_str().unwrap()]));
+    assert!(!verify().contains("behind"));
+    // Stopped after the `applied` entry and before the head file.
+    std::fs::write(k.join("kit.head"), head).unwrap();
+    assert!(verify().contains("one entry behind the record"));
     let e = refused(&kit(&["apply", k.to_str().unwrap(), &p]), 1);
     assert!(e.contains("already applied"), "{e}");
 }
@@ -922,4 +928,43 @@ fn a_pack_lands_like_a_tool_and_one_call_loads_it_whole() {
     assert!(plan.tool(b"load_pack").is_some() && plan.tool(b"greet").is_some());
     let text = String::from_utf8_lossy(&plan.parts().system).into_owned();
     assert!(text.contains("\n- greeting: Greeting people."), "{text}");
+
+    // Run 3 adds a skill and a pack that holds it. A candidate that passes
+    // after it loaded the other pack, which did not change, used nothing of
+    // the change; one that loaded the new pack did.
+    let add = "cd ../kit-draft && mkdir -p skills/beams packs/spans && \
+               printf '%s\\n' --- 'name: beams' 'description: Size a beam.' --- 'Use steel.' > skills/beams/SKILL.md && \
+               printf '%s\\n' --- 'name: spans' 'description: Beams.' 'skills: beams' --- 'Check units.' > packs/spans/PACK.md && \
+               printf '%s\\n' '**Design.** a pack for beams' '' '**Predictions.**' '' '| Id | Prediction | Falsified if |' \
+               '|---|---|---|' '| P1 | spans is loaded | it is not |' > PROPOSAL.md";
+    let shell = call("c1", "shell", serde_json::json!({ "script": add }));
+    let peer = Peer::start(&[&shell, "finish-call"]);
+    let run3 = dir.path().join("run3");
+    ok(&run_with_kit(&peer, &run3, &dir, &k));
+    let p = line_value(
+        &ok_stdout(&kit(&[
+            "propose",
+            k.to_str().unwrap(),
+            run3.to_str().unwrap(),
+            "--author",
+            "agent-a",
+        ])),
+        "proposal: ",
+    );
+    for (pack, exit, verdict) in [("greeting", 3, "unworthy"), ("spans", 0, "worthy")] {
+        let mut lines = no_greet();
+        lines.push(call("l1", "load_pack", serde_json::json!({ "name": pack })));
+        lines.extend(with_greet());
+        let peer = RoutedPeer::start(&[(GREET, lines)]);
+        let (tpl, set) = trial_inputs(dir.path(), &peer);
+        let out = dir.path().join(format!("trial-{pack}"));
+        let o = trial(&k, &p, "brigade-tester", &tpl, &set, &out);
+        assert_eq!(code(&o), exit, "{pack}: {}", shown(&o));
+        let receipt = std::fs::read_to_string(out.join("trial.txt")).unwrap();
+        assert!(receipt.contains("\nchanged load_pack skill\n"), "{receipt}");
+        assert!(
+            receipt.contains(&format!("\nverdict {verdict}: ")),
+            "{receipt}"
+        );
+    }
 }

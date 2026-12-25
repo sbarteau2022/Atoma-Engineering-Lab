@@ -810,3 +810,42 @@ fn the_governor_does_not_act_without_history_or_a_trigger() {
         assert!(said.contains(words), "{words}: {said}");
     }
 }
+
+/// A file named in full and later by its path from the directory it is in is
+/// one file, wherever that is, and another file's name is not. The directory
+/// was once a fixed one, `/repo/`: right for the runs of corpus c3 and the
+/// governor's pilots, which worked in `/c3/repo`, and for no other.
+///
+/// Beside a copy of the tree, only the plan can say which of the two the
+/// path alone means; when it does not, the names stay apart.
+#[test]
+fn a_file_named_in_full_and_then_by_its_path_is_used_again() {
+    let again = |task: &str, names: &[&str]| {
+        let mut replies = Vec::new();
+        for (i, named) in names.iter().enumerate() {
+            // The first result is 2,000 bytes; the later calls print none.
+            let does = ["true", "yes abcdefg | head -c 2000"][usize::from(i == 0)];
+            let args = serde_json::json!({ "script": format!("{does} # {named}") });
+            replies.push(format!("call\tc{i}\tshell\t{args}"));
+        }
+        replies.push("finish-call".into());
+        let peer = Peer::start(&replies.iter().map(String::as_str).collect::<Vec<_>>());
+        let dir = TempDir::new("past-both-names");
+        let out = dir.path().join("run");
+        let file = task_file(&dir);
+        std::fs::write(&file, task).unwrap();
+        ok(&om_loop_unlimited(&peer, &out, &file, &[]));
+        let run = past_run(&out, Some(b"PASS true\n"), Rule::Measured);
+        let turns = run.unwrap().unwrap().turns;
+        turns.iter().map(|t| t.again).collect::<Vec<_>>()
+    };
+    let (full, silent) = ("/home/u/proj/src/a.rs", "Mend the tree.");
+    assert_eq!(again(silent, &[full, "src/a.rs"]), [0, 500, 0]);
+    assert_eq!(again(silent, &[full, "src/b.rs"]), [0, 0, 0]);
+    let beside = [full, "/old/src/a.rs", "src/a.rs"];
+    // The shorter of the two is the one a wrong choice would take.
+    let shorter_first = ["/old/src/a.rs", full, "src/a.rs"];
+    assert_eq!(again(silent, &shorter_first), [0, 0, 0, 0]);
+    assert_eq!(again("Mend /home/u/proj.", &beside), [0, 500, 500, 0]);
+    assert_eq!(again("Mend /old.", &beside), [0, 0, 0, 0]);
+}

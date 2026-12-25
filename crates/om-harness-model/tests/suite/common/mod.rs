@@ -237,8 +237,15 @@ pub fn report_path_beside(om_loop: &Path) -> PathBuf {
 
 /// Runs `om-loop index` over `out` into `dir/telemetry.db`, once plain and
 /// once with `--verify`, asserting both succeed. Shared by the option suites
-/// that exercise indexing after a recorded run.
+/// that exercise indexing after a recorded run. A decision's inputs are told
+/// apart by their roles, so only those that name several things repeat.
 pub fn indexed(dir: &TempDir, out: &Path) {
+    let mut seen = std::collections::BTreeSet::new();
+    for i in om_telemetry::project_folder(out).unwrap().decision_inputs {
+        let several = ["handed", "cut", "tool"].contains(&i.role.as_str());
+        let new = seen.insert((i.entry_seq, i.ordinal, i.role.clone()));
+        assert!(new || several, "two inputs of role {}: {i:?}", i.role);
+    }
     let db = dir.path().join("telemetry.db");
     for flags in [&[][..], &["--verify"][..]] {
         let done = Command::new(recorder_path())
