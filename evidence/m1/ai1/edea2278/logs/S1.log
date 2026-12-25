@@ -1,0 +1,770 @@
+=== test_plan_validator
+PASS valid_multi_seq_shared_prefix_recurrent
+PASS valid_multi_seq_shared_prefix_attention_only
+PASS valid_seeded_sampling_and_drafts
+PASS rejects_drafts_without_blocks
+PASS valid_greedy_ignores_sampling_params
+PASS valid_empty_plan
+PASS valid_positions_at_u32_limit
+PASS copy_plan_is_deep
+PASS rejects_abi_version
+PASS rejects_mode_not_single_bit
+PASS rejects_null_with_count
+PASS rejects_counts_above_limits
+PASS accepts_counts_at_limits
+PASS rejects_cu_seqlens_shape
+PASS rejects_query_len_mismatch
+PASS rejects_zero_query_len
+PASS rejects_first_position_mismatch
+PASS rejects_block_count_mismatch
+PASS rejects_position_overflow
+PASS rejects_block_range_out_of_bounds
+PASS rejects_page_index_out_of_range
+PASS rejects_page_generation_zero
+PASS rejects_zero_page_tokens
+PASS rejects_tokens_out_of_vocab
+PASS rejects_duplicate_seq_id
+PASS rejects_flags_and_reserved
+PASS rejects_emit_logits_past_the_hidden_state_value
+PASS rejects_draft_count_above_max
+PASS rejects_drafts_whose_positions_overflow_uint32
+PASS rejects_draft_range_out_of_bounds
+PASS rejects_sampling_kind
+PASS rejects_seeded_temperature
+PASS rejects_seeded_top_p
+PASS rejects_missing_snapshot_in_with_context
+PASS rejects_snapshot_in_without_context
+PASS rejects_none_snapshot_with_index
+PASS rejects_missing_snapshot_out
+PASS rejects_snapshot_index_out_of_range
+PASS rejects_duplicate_snapshot_out
+PASS rejects_snapshot_out_aliasing_snapshot_in
+PASS rejects_snapshots_without_recurrent_layers
+PASS rejects_written_page_shared_with_reader
+PASS rejects_written_page_shared_with_writer
+PASS rejects_written_page_twice_in_own_table
+PASS rejects_overlapping_ranges_covering_written_slot
+PASS accepts_shared_read_pages_in_any_order
+PASS written_slots_prefill
+PASS written_slots_decode_across_page_boundary
+PASS written_slots_page_tokens_one
+PASS written_slots_rejects_bad_args
+PASS canonical_identical_for_copies
+PASS canonical_changes_with_every_field
+PASS valid_embed_spans_non_overlapping
+PASS rejects_invalid_embed_spans
+54 tests, 0 failures
+=== test_pools
+PASS pool_initial_state
+PASS pool_alloc_zero_and_generations
+PASS pool_alloc_all_or_nothing
+PASS pool_empty_pool
+PASS pool_zero_fill_on_alloc_and_realloc
+PASS pool_stale_after_free
+PASS pool_unknown_refs_are_stale
+PASS pool_spill_restore_roundtrip
+PASS pool_restore_stale_host_refs
+PASS pool_spill_without_host_slot
+PASS pool_restore_without_device_page
+PASS pool_spill_pinned_is_busy
+PASS pool_copy
+PASS pool_free_validates_all_first
+PASS pool_pin_all_or_nothing
+PASS pool_pin_counts_stack
+PASS pool_counters_through_lifecycle
+PASS snap_initial_and_alloc_all_or_nothing
+PASS snap_empty_store
+PASS snap_zero_fill_on_realloc
+PASS snap_stale_refs
+PASS snap_free_validates_all_first
+PASS snap_pin_all_or_nothing_and_stacking
+PASS a_pool_whose_bytes_overflow_is_refused_by_name
+PASS checked_mul_and_checked_int_refuse_what_does_not_fit
+PASS a_null_buffer_is_refused_by_the_pool
+PASS the_pool_checks_refuse_what_the_calls_refuse_and_change_nothing
+PASS page_slot_retires_instead_of_wrapping
+PASS page_slot_handing_out_max_generation_then_retires
+PASS spill_then_restore_retires_exhausted_host_slot
+PASS snapshot_slot_retires_instead_of_wrapping
+PASS debug_hook_rejects_live_slots
+PASS a_flipped_byte_in_any_block_of_a_page_is_refused_by_name
+PASS a_flipped_byte_in_any_block_of_a_snapshot_is_refused_by_name
+PASS no_nonce_repeats_across_ten_thousand_writes
+PASS a_used_up_write_number_is_refused_by_name
+PASS content_check_needs_a_key
+PASS content_check_off_computes_no_digest_and_on_digests_what_is_live
+PASS copy_forward_makes_the_source_immutable
+39 tests, 0 failures
+=== test_sha256
+PASS nist_empty
+PASS nist_abc
+PASS nist_two_block
+PASS nist_million_a
+PASS incremental_split_every_offset
+PASS update_u32_u64_little_endian
+PASS empty_update_is_noop
+7 tests, 0 failures
+=== test_content_tag
+PASS both_paths_give_the_nist_tags
+PASS both_paths_agree_at_every_length_and_past_the_parallel_size
+PASS a_nonce_holds_every_field
+PASS write_numbers_rise_and_refuse_at_the_end
+PASS each_key_from_the_system_is_its_own
+5 tests, 0 failures
+=== test_attention
+PASS single_sequence_prefill
+PASS decode_with_context
+PASS three_sequences_one_plan
+PASS gqa_ratios_1_2_4
+PASS sliding_window
+PASS page_tokens_1_and_16
+PASS nonzero_layer_offset
+PASS batch_invariance_bitwise
+PASS invalid_head_ratio_and_layer
+9 tests, 0 failures
+=== test_position
+PASS tppe_matches_owner_reference_tppe_pages_py
+PASS tppe_state_matches_tppe_rs_coordinates
+PASS tppe_spirals_out_strictly
+PASS tppe_fails_closed
+PASS rope_half_split_partial_like_qwen
+PASS rope_proportional_like_gemma4_global
+PASS rope_interleaved_and_nope
+PASS validate_position_rejects_bad_geometry
+8 tests, 0 failures
+=== test_reference_executor
+PASS shape_and_layout
+PASS same_plan_twice_bit_identical
+PASS chunked_prefill_continuity
+PASS batch_invariance
+PASS greedy_is_argmax_lowest_index
+PASS greedy_tie_break_picks_lowest_index
+PASS seeded_sampling_deterministic_and_seed_sensitive
+PASS construction_rejections
+PASS kv_sharing_layout_and_behaviour
+PASS drafts_unsupported_on_that_sequence_only
+PASS resume_from_the_deepest_checkpoint_matches_a_full_replay
+PASS a_non_finite_logit_row_is_refused_and_not_sampled
+12 tests, 0 failures
+=== test_engine
+PASS version_and_describe
+PASS invalid_model_descs
+PASS invalid_pool_descs
+PASS mlx_executor_unsupported
+PASS weight_conventions_are_stated_and_checked
+PASS null_arguments
+PASS page_and_snapshot_management
+PASS prefill_two_sequences
+PASS determinism_across_fresh_engines
+PASS batch_invariance
+PASS decode_continues_prefill
+PASS state_io_restart_equals_continuous
+PASS busy_at_max_in_flight_one
+PASS not_ready_and_pinned_pages_busy
+PASS not_ready_polling_converges
+PASS unknown_ticket
+PASS collect_small_buffers_does_not_consume
+PASS stale_refs_rejected_at_submit
+PASS invalid_plan_rejected_at_submit
+PASS draft_plan_completes_unsupported
+PASS destroy_with_uncollected_tickets
+PASS relayed_decode_equals_the_planned_decode
+PASS an_unresolvable_relay_fails_its_sequence_alone
+PASS a_malformed_relay_is_refused_at_submit
+PASS step_capture_holds_what_a_live_read_gives
+PASS a_failed_step_is_captured_too
+PASS unreleased_captures_bound_submit
+PASS end_sequence_refuses_only_for_its_own_step
+PASS a_refused_pool_call_does_not_tell_the_executor_the_pools_changed
+29 tests, 0 failures
+=== test_rope_tppe_ab
+RoPE (A) vs TPPE (B) — preregistration v1.0.1
+    H1 arm A: deterministic yes, batch-invariant yes, chunk-continuous yes
+    H1 arm B: deterministic yes, batch-invariant yes, chunk-continuous yes
+H1  PASS       both arms keep determinism, batch invariance and chunked-prefill continuity (prefix-cache exactness: Rust scheduler gates, run separately)
+    H2 A max |dscore|/(|q||k|) = 2.276e-08  (threshold <= 1e-4)
+    H2 B max |dscore|/(|q||k|) = 9.328e-03  (predicted (0, 0.1025]); B min = 3.850e-11
+H2  PASS       A translation-invariant; B deviates only through the radial scale, within the derived bound
+    H3 max |theta - linear law| over p <= 262144 = 1.010e-07 rad (threshold <= 1e-5); max |psi| = 0.000e+00
+H3  PASS       positional-only TPPE phases are locked to the linear law (delta = 0)
+    H4 at p = 262144: w = 6258.2 turns, u = 21.9606, rho = 0.999999999420, margin = 5.803e-10
+H4  PASS       TPPE stays finite, inside the ball and strictly spiralling to 262144 positions
+    H5 relocation error / |k|: A 2.934e-08, B 2.951e-08 (threshold <= 1e-4)
+H5  PASS       re-rotating a stored key equals encoding it at the new position (toy K is prefix-independent: says nothing about cross-prefix reuse)
+    H6 ns per encoded 64-dim head (CPU reference, sanitizer build, median of 5): A 2497, B 4109
+H6  PASS       cost reported (no threshold); TPPE phases are table lookups after the first visit
+0 hypothesis(es) falsified
+=== test_diag
+PASS diag_builder_shape
+PASS long_message_is_visibly_cut
+PASS refusals_name_site_field_and_values
+PASS in_flight_limit_says_how_many
+  step failure text: ticket 1 plan 55 seq[1] seq_id=8: reference executor: speculative drafts are not implemented by the CPU oracle for this step: drafts are verified after one query token with context (draft_count=2, query_len=6, context_len=0)
+PASS per_sequence_refusal_keeps_its_reason
+  step failure text: ticket 1 plan 9: executor failed: RT_INTERNAL: tppe: radius failed strict spiral expansion at position 51
+PASS executor_failure_keeps_its_message
+PASS step_timeline_is_ordered_and_sums_to_the_totals
+PASS timeline_does_not_touch_receipts
+PASS bf16_without_a_backend_is_refused_not_downgraded
+PASS pin_and_unpin_are_all_or_nothing
+10 tests, 0 failures
+=== test_completion
+rt_engine_destroy: engine ended faulted: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+rt_engine_destroy: engine ended faulted: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+rt_engine_destroy: engine ended faulted: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+rt_engine_destroy: engine ended faulted: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+rt_engine_destroy: engine ended faulted: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+PASS the_default_is_inline_and_the_extension_is_announced
+PASS mode_refusals_say_why
+PASS inline_a_parked_callback_holds_the_next_step_and_is_measured
+PASS detached_a_parked_callback_does_not_hold_the_next_step
+PASS the_mode_does_not_touch_tokens_or_receipts
+PASS destroy_delivers_every_owed_callback
+  fault text: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+  fault text: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+PASS a_throwing_callback_latches_the_fault_with_its_text
+PASS under_load_every_callback_runs_exactly_once_and_in_order
+PASS detached_the_backlog_is_reported_and_none_of_it_is_lost
+PASS destroy_blocks_on_a_parked_callback_and_delivers_after_its_release
+PASS a_callback_that_reenters_the_engine_does_not_deadlock
+PASS inline_gap_of_a_ticket_queued_before_the_previous_finished
+  fault text: worker: could not queue the completion callback for the completion thread; delivered on the execution thread (cause=out of host memory)
+PASS detached_a_failed_hand_over_faults_the_engine_and_still_delivers_once
+PASS detached_a_failed_hand_over_keeps_callbacks_one_at_a_time_and_in_order
+PASS detached_a_failed_hand_over_waits_for_the_tickets_still_owed_before_it
+PASS the_completion_refusals_carry_their_values
+16 tests, 0 failures
+=== test_fault
+rt_engine_destroy: engine ended faulted: worker: unpin failed after the step; pins may be leaked (ticket=2, pool=pages, cause=RT_INVALID_ARGUMENT: unpin: page 2 has 0 pins, unpinning 1)
+rt_engine_destroy: engine ended faulted: worker: queued ticket is missing from the ticket map (ticket=2, in_flight=1)
+rt_engine_destroy: engine ended faulted: completion: rt_complete_fn threw; the callback must not throw (ticket=1, cause=unexpected exception: test callback broke its contract)
+PASS break_refusals_say_why
+  fault text: worker: unpin failed after the step; pins may be leaked (ticket=2, pool=pages, cause=RT_INVALID_ARGUMENT: unpin: page 2 has 0 pins, unpinning 1)
+PASS a_lost_pin_latches_the_fault_and_every_later_submit_is_refused
+  fault text: worker: queued ticket is missing from the ticket map (ticket=2, in_flight=1)
+PASS a_vanished_ticket_latches_the_fault
+PASS a_second_fault_is_not_dropped_and_a_step_reports_its_own_cause
+PASS pin_and_unpin_forget_their_counts_when_the_refusal_text_runs_out_of_memory
+PASS corrupt_page_byte_is_refused_by_the_next_deterministic_read
+PASS content_check_is_off_by_default_and_a_deterministic_step_does_not_hash
+7 tests, 0 failures
+=== test_substrate
+  substrate os=2 arch=2 logical_cores=8 perf_cores=4 memory_bytes=8589934592 page_bytes=16384 backends=1 known=15 cpu="Apple M1"
+PASS substrate_reports_this_machine
+PASS substrate_null_out_is_refused
+  accel kind=1 unified_memory=1 working_set_bytes=5726633984 max_buffer_bytes=4294967296 known=7 name="Apple M1"
+PASS accelerator_is_reported_or_named_as_unprobed
+PASS accelerator_null_out_is_refused
+  accel_arch kind=1 known=1 arch_id="applegpu_g13g" families_asked=63 families=49 features_probed=7 features=7 note=""
+PASS accelerator_arch_is_reported_or_named_as_unprobed
+PASS accelerator_arch_null_out_is_refused
+6 tests, 0 failures
+=== test_qmv_rows_check
+PASS calls_that_keep_every_rule_are_taken
+PASS rows_zero_is_refused_by_name
+PASS rows_above_the_cap_are_refused_by_name
+PASS cols_not_a_multiple_of_512_are_refused_by_name
+PASS the_other_rules_are_refused_by_name
+PASS the_first_broken_rule_is_named
+PASS a_matrix_the_32_bit_offsets_cannot_index_is_refused_by_name
+7 tests, 0 failures
+=== test_sampling
+PASS finite_rows_pass
+PASS an_empty_row_is_refused
+PASS a_non_finite_value_is_refused_at_its_first_index
+PASS greedy_on_a_passed_row_is_the_lowest_index_of_the_maximum
+PASS seeded_on_a_passed_row_is_fixed_by_its_inputs_and_stays_in_top_k
+PASS the_greedy_rule_answers_zero_on_a_nan_first_row_and_the_check_refuses_that_row
+6 tests, 0 failures
+=== test_pmath
+PASS the_cpp_twin_gives_the_digests_of_the_rust_crate
+PASS special_values
+2 tests, 0 failures
+=== test_exact_qmv
+PASS int64_to_float_rounds_to_nearest_even
+PASS ldexp_is_exact_or_a_signed_zero
+PASS pack_reads_a_bf16_as_its_windowed_integer
+  bits=8 k=1024: 288 of 288 correctly rounded, worst error/bound 0.994
+  bits=8 k=3584: 288 of 288 correctly rounded, worst error/bound 0.994
+  bits=8 k=2048: 288 of 288 correctly rounded, worst error/bound 0.996
+  bits=4 k=1024: 288 of 288 correctly rounded, worst error/bound 0.995
+  bits=4 k=3584: 288 of 288 correctly rounded, worst error/bound 0.989
+  bits=4 k=2048: 288 of 288 correctly rounded, worst error/bound 0.996
+PASS error_against_long_double
+PASS group_sum_is_order_free
+PASS a_vector_alone_equals_it_among_others
+PASS a_nonfinite_input_makes_its_vector_nan
+  digest 0b0cef958b9c7fe7
+PASS the_digest_of_the_fixed_cases
+PASS refusals_name_the_hole
+9 tests, 0 failures
+=== test_fx
+PASS the_128_bit_basics_equal_the_compilers
+PASS shifts_round_to_nearest_with_ties_to_even
+PASS isqrt_and_the_integer_reciprocal_sqrt_meet_their_definitions
+  exp2 table digest 41e514ce82667e12
+PASS the_exp2_table_is_the_committed_one
+  exp2 worst relative error 3.454e-17 (bound 2^-53 = 1.110e-16)
+PASS exp2_is_within_its_bound_of_the_exact_value
+PASS bf16_vectors_convert_exactly_and_requantize_with_one_rounding
+PASS no_float_type_appears_in_the_shared_text
+  digest 47a3fa4732b984dc
+PASS the_digest_of_the_fixed_cases
+8 tests, 0 failures
+=== test_fx_qmv
+  bits 8 k 64: 0 of 144 rows differ from the element-wise exact sum
+  bits 8 k 1024: 0 of 144 rows differ from the element-wise exact sum
+  bits 8 k 3584: 0 of 144 rows differ from the element-wise exact sum
+  bits 4 k 64: 0 of 144 rows differ from the element-wise exact sum
+  bits 4 k 1024: 0 of 144 rows differ from the element-wise exact sum
+  bits 4 k 3584: 0 of 144 rows differ from the element-wise exact sum
+PASS each_row_is_the_exact_sum
+PASS a_vector_alone_or_in_a_batch_has_the_same_rows
+PASS requantization_is_one_ties_to_even_shift_of_the_exact_value
+PASS argmax_is_exact_with_ties_to_the_lowest_index
+PASS refusals_name_the_row
+PASS no_float_type_appears_in_the_shared_text
+  digest 7cc0e2244f51ac66
+PASS the_digest_of_the_fixed_cases
+7 tests, 0 failures
+=== test_fx_kernels
+  K=1024 OUT=96 M=5 BITS=8 (R=16 G=16 RB=4): equal
+  K=1024 OUT=96 M=5 BITS=4 (R=16 G=16 RB=4): equal
+  K=3584 OUT=90 M=3 BITS=4 (R=4 G=56 RB=4): equal
+  K=3584 OUT=90 M=1 BITS=8 (R=4 G=56 RB=4): equal
+  K=2048 OUT=33 M=6 BITS=8 (R=8 G=32 RB=4): equal
+  K=64 OUT=17 M=2 BITS=4 (R=256 G=1 RB=4): equal
+  K=16384 OUT=9 M=2 BITS=8 (R=1 G=256 RB=4): equal
+PASS kernel_bodies_equal_the_twin_in_their_launch_shapes
+  rows K=1024 OUT=20 BITS=8 RB=1 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=2 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=4 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=8 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=8 RB=3 YC=3 (R=16 G=16): M in {1..33, 13 sizes} equal, digest 3fa2476ffdbf85db
+  rows K=1024 OUT=20 BITS=4 RB=1 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=1024 OUT=20 BITS=4 RB=4 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=1024 OUT=20 BITS=4 RB=8 YC=1 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=1024 OUT=20 BITS=4 RB=3 YC=3 (R=16 G=16): M in {1..33, 13 sizes} equal, digest f1174c23b28487b7
+  rows K=3584 OUT=10 BITS=8 RB=1 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=8 RB=4 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=8 RB=8 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=8 RB=3 YC=2 (R=4 G=56): M in {1..33, 13 sizes} equal, digest e0e525b3be17e101
+  rows K=3584 OUT=10 BITS=4 RB=1 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest 02fc5357c207d168
+  rows K=3584 OUT=10 BITS=4 RB=4 YC=1 (R=4 G=56): M in {1..33, 13 sizes} equal, digest 02fc5357c207d168
+  rows K=3584 OUT=10 BITS=4 RB=4 YC=3 (R=4 G=56): M in {1..33, 13 sizes} equal, digest 02fc5357c207d168
+  rows K=64 OUT=300 BITS=4 RB=4 YC=1 (R=256 G=1): M in {1..33, 13 sizes} equal, digest bb2f8d0c07c04482
+  rows K=64 OUT=300 BITS=4 RB=2 YC=2 (R=256 G=1): M in {1..33, 13 sizes} equal, digest bb2f8d0c07c04482
+  rows K=16384 OUT=3 BITS=8 RB=4 YC=1 (R=1 G=256): M in {1..33, 13 sizes} equal, digest d2e5d0bdad66fa82
+  rows K=16384 OUT=3 BITS=8 RB=8 YC=3 (R=1 G=256): M in {1..33, 13 sizes} equal, digest d2e5d0bdad66fa82
+PASS row_kernel_any_m_any_rb_any_split_equals_the_twin_alone
+  launch k=1024 out=1024: G=16 R=16 tg=256 nx=64 YC=1 gy(M=33)=1
+  launch k=1024 out=3584: G=16 R=16 tg=256 nx=224 YC=1 gy(M=33)=1
+  launch k=3584 out=1024: G=56 R=4 tg=224 nx=256 YC=1 gy(M=33)=1
+  launch k=1024 out=248320: G=16 R=16 tg=256 nx=15520 YC=1 gy(M=33)=1
+  refused: rows a block 0 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+  refused: rows a block 9 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+  refused: negative vector count -1
+  refused: vector count 2147483648 over the kernel's 32-bit shape
+  refused: vectors 2097152 times outputs 2048 over the rows' 32-bit offsets
+  refused: vectors 4194304 times width 2048 over the input's 32-bit offsets
+PASS row_kernel_launch_rule_and_refusals
+  private arrays 1 (wq), threadgroup arrays 2, uncounted 0
+PASS row_kernel_private_state_is_exactly_the_counted_words
+  model out=1024 k=1024 bits=8 RB=1: live words 48 at every M, tg bytes 4096, weight words a launch 262144 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=1024 k=1024 bits=8 RB=4: live words 48 at every M, tg bytes 16384, weight words a launch 262144 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=1024 k=1024 bits=8 RB=8: live words 48 at every M, tg bytes 32768, weight words a launch 262144 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=1024 k=1024 bits=4 RB=1: live words 40 at every M, tg bytes 4096, weight words a launch 131072 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=1024 k=1024 bits=4 RB=4: live words 40 at every M, tg bytes 16384, weight words a launch 131072 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=1024 k=1024 bits=4 RB=8: live words 40 at every M, tg bytes 32768, weight words a launch 131072 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=3584 k=1024 bits=8 RB=1: live words 48 at every M, tg bytes 4096, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=3584 k=1024 bits=8 RB=4: live words 48 at every M, tg bytes 16384, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=3584 k=1024 bits=8 RB=8: live words 48 at every M, tg bytes 32768, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=3584 k=1024 bits=4 RB=1: live words 40 at every M, tg bytes 4096, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90 96 192
+  model out=3584 k=1024 bits=4 RB=4: live words 40 at every M, tg bytes 16384, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 6 6 6 6 12 12 12 12 18 18 18 18 24 24 24 24 48
+  model out=3584 k=1024 bits=4 RB=8: live words 40 at every M, tg bytes 32768, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 6 6 6 6 6 6 6 6 12 12 12 12 12 12 12 12 24
+  model out=1024 k=3584 bits=8 RB=1: live words 48 at every M, tg bytes 3584, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 8 16 24 32 40 48 56 64 72 80 88 96 104 112 120 128 256
+  model out=1024 k=3584 bits=8 RB=4: live words 48 at every M, tg bytes 14336, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 8 8 8 8 16 16 16 16 24 24 24 24 32 32 32 32 64
+  model out=1024 k=3584 bits=8 RB=8: live words 48 at every M, tg bytes 28672, weight words a launch 917504 at every M (constant), barriers M=1..16,32: 8 8 8 8 8 8 8 8 16 16 16 16 16 16 16 16 32
+  model out=1024 k=3584 bits=4 RB=1: live words 40 at every M, tg bytes 3584, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 8 16 24 32 40 48 56 64 72 80 88 96 104 112 120 128 256
+  model out=1024 k=3584 bits=4 RB=4: live words 40 at every M, tg bytes 14336, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 8 8 8 8 16 16 16 16 24 24 24 24 32 32 32 32 64
+  model out=1024 k=3584 bits=4 RB=8: live words 40 at every M, tg bytes 28672, weight words a launch 458752 at every M (constant), barriers M=1..16,32: 8 8 8 8 8 8 8 8 16 16 16 16 16 16 16 16 32
+PASS row_kernel_cost_shape_model_not_a_measurement
+  norm N=1024 M=5 rms weight: equal
+  norm N=1000 M=5 rms no weight: equal
+  norm N=100 M=5 l2 weight: equal
+  norm N=128 M=3 l2 no weight: equal
+  norm N=3584 M=2 rms weight: equal
+  norm N=777 M=3 rms weight (inf weight): equal
+  swiglu N=1024 M=4: equal
+  swiglu N=1000 M=5: equal
+  swiglu N=100 M=1: equal
+  swiglu N=3584 M=2: equal
+  resid N=1024 M=4: equal
+  resid N=1000 M=5: equal
+  resid N=100 M=1: equal
+  resid N=3584 M=2: equal
+PASS fx2_kernel_bodies_equal_the_twin_in_their_launch_shapes
+  rope D=64 rope_dims=64 theta=10000 half-split H=4 tokens=3: equal
+  rope D=256 rope_dims=64 theta=1e+07 half-split H=2 tokens=3: equal
+  rope D=128 rope_dims=128 theta=1e+06 interleaved H=3 tokens=2: equal
+  rope D=512 rope_dims=256 theta=10000 half-split H=1 tokens=4: equal
+  gate HQ=8 D=64 rows=4: equal
+  gate HQ=2 D=256 rows=5: equal
+  gate HQ=3 D=100 rows=4: equal
+  gate HQ=1 D=512 rows=5: equal
+PASS fx3_rope_and_gate_bodies_equal_the_twin
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=1 (chunk 128, 40 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=2 (chunk 64, 80 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=3 (chunk 43, 120 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=5 (chunk 26, 200 states): equal
+  attn B=5 HQ=8 HKV=2 D=64 PT=16 MAXB=8 splits=8 (chunk 16, 320 states): equal
+  attn B=4 HQ=4 HKV=1 D=256 PT=32 MAXB=10 splits=1 (chunk 320, 16 states): equal
+  attn B=4 HQ=4 HKV=1 D=256 PT=32 MAXB=10 splits=4 (chunk 80, 64 states): equal
+  attn B=4 HQ=4 HKV=1 D=256 PT=32 MAXB=10 splits=7 (chunk 46, 112 states): equal
+  attn B=2 HQ=2 HKV=2 D=64 PT=1 MAXB=40 splits=1 (chunk 40, 4 states): equal
+  attn B=2 HQ=2 HKV=2 D=64 PT=1 MAXB=40 splits=3 (chunk 14, 12 states): equal
+  attn B=2 HQ=2 HKV=2 D=64 PT=1 MAXB=40 splits=40 (chunk 1, 160 states): equal
+  attn B=3 HQ=2 HKV=2 D=512 PT=8 MAXB=4 splits=1 (chunk 32, 6 states): equal
+  attn B=3 HQ=2 HKV=2 D=512 PT=8 MAXB=4 splits=2 (chunk 16, 12 states): equal
+PASS fx3_attention_bodies_equal_the_twin_at_every_split
+  attn B=9 HQ=4 HKV=2 D=64 PT=8 MAXB=6 splits=1 (chunk 48, 15 states): equal
+  attn B=9 HQ=4 HKV=2 D=64 PT=8 MAXB=6 splits=4 (chunk 12, 60 states): equal
+PASS fx3_attention_bodies_name_why_as_the_twin_does
+  gdn Hk=1 Hv=1 Dk=64 Dv=64 K=4 n=2 warm=3 chunks 4+1+1 bad=0 (0 BAD outputs, 12 conv rows, 12 o rows): equal
+  gdn Hk=1 Hv=2 Dk=64 Dv=128 K=4 n=2 warm=2 chunks 1+3 bad=0 (0 BAD outputs, 8 conv rows, 8 o rows): equal
+  gdn Hk=2 Hv=4 Dk=128 Dv=64 K=4 n=1 warm=2 chunks 2+1 bad=0 (0 BAD outputs, 3 conv rows, 3 o rows): equal
+  gdn Hk=1 Hv=4 Dk=128 Dv=128 K=4 n=1 warm=1 chunks 2 bad=0 (0 BAD outputs, 2 conv rows, 2 o rows): equal
+  gdn Hk=1 Hv=1 Dk=128 Dv=256 K=4 n=1 warm=1 chunks 1+1 bad=0 (0 BAD outputs, 2 conv rows, 2 o rows): equal
+  gdn Hk=2 Hv=2 Dk=64 Dv=64 K=4 n=4 warm=2 chunks 3+1+2 bad=1 (16 BAD outputs, 20 conv rows, 9 o rows): equal
+  gdn Hk=1 Hv=2 Dk=64 Dv=64 K=4 n=2 warm=3 chunks 2+1 bad=2 (6 BAD outputs, 5 conv rows, 0 o rows): equal
+  gdn Hk=1 Hv=2 Dk=16 Dv=24 K=3 n=3 warm=0 chunks 1+1+5 bad=1 (12 BAD outputs, 18 conv rows, 10 o rows): equal
+  gdn Hk=1 Hv=1 Dk=64 Dv=64 K=4 n=1 warm=0 chunks 96 bad=0 (0 BAD outputs, 96 conv rows, 96 o rows): equal
+  gdn Hk=1 Hv=1 Dk=64 Dv=64 K=4 n=1 warm=0 chunks 2 bad=3 (0 BAD outputs, 2 conv rows, 2 o rows): equal
+  gdn Hk=1 Hv=2 Dk=64 Dv=64 K=4 n=2 warm=1 chunks 3 bad=1 (2 BAD outputs, 5 conv rows, 5 o rows): equal
+PASS fx4_kernel_bodies_equal_the_twin_over_decode_and_prefill
+PASS the_metal_header_puts_every_preprocessor_line_at_a_line_start
+PASS the_kernel_text_holds_no_float_type
+12 tests, 0 failures
+=== test_fx_ops
+PASS the_128_bit_multiply_and_rounded_division_meet_their_definitions
+  sigmoid worst |error| 2.02e-11 (bound 2^-34 = 5.82e-11)
+PASS the_sigmoid_is_within_2_to_the_minus_34_and_monotone
+  87752 far-spread cases checked
+PASS the_rounded_sum_is_one_rounding_of_the_exact_sum
+PASS the_residual_add_keeps_its_rule
+  norms: worst error beyond half a step 4.31e-10 relative; worst 0.840 steps
+PASS the_norms_are_within_half_a_step_and_their_stated_error
+  swiglu: worst error beyond half a step 1.95e-11 of |g u| (sigmoid bound 2^-34 = 5.82e-11)
+PASS swiglu_is_within_half_a_step_and_the_sigmoid_error
+PASS no_float_type_appears_in_the_shared_text
+  digest 1115d253a30a20bf
+PASS the_digest_of_the_fixed_cases
+8 tests, 0 failures
+=== test_fx_attn
+  CHECK failed native/rt/tests/test_fx_attn.cpp:202: worst < 2.0L
+  CHECK failed native/rt/tests/test_fx_attn.cpp:274: worst <= 1.0L
+PASS the_cordic_table_and_gain_are_the_rust_files_digits
+  2151 Rust vectors, 0 differ
+PASS the_ported_cordic_equals_the_rust_bit_for_bit
+  sin/cos at 2^60: worst |error| 7.54e-15 (bound 2^-44 = 5.68e-14)
+PASS the_cordic_at_2_to_the_60_is_within_its_bound
+  rope table digest 5f8215abe28062f2, worst |table - long double| 256 units of 2^-62
+FAIL the_rope_tables_are_the_committed_ones_and_near_long_double
+  rope (theta 1000000, rope_dims 64) has no frozen inverse-frequency table (frozen: (10000000, 64), (10000, 64), (10000, 128), (1000000, 128), (500000, 128), (10000, 256)); add it to scripts/fx/gen_fx_tables.py and record the new digest
+PASS rope_refuses_by_name
+  rope: worst error beyond half a step, as a fraction of the stated bound: 66.6
+FAIL rope_is_within_half_a_step_and_its_stated_error
+  attention: worst error beyond half a step 1.08e-11 of max |v| (bound 2^-31 = 4.66e-10); worst 0.61 steps; 40 sharp cases
+PASS attention_is_within_half_a_step_and_its_stated_error
+  1440 chunkings equal to the one-pass bits; 13965 terms dropped by the window
+PASS softermax_is_split_invariant_and_equals_its_global_definition
+PASS the_192_bit_rounding_meets_an_independent_reference
+PASS attention_is_row_head_and_paging_invariant
+PASS bad_inputs_propagate_by_head
+PASS attention_refuses_by_name
+  gate: worst error beyond half a step 1.8e-11 of |y| (sigmoid bound 2^-34 = 5.82e-11)
+PASS the_gate_is_within_half_a_step_and_the_sigmoid_error
+PASS no_float_type_appears_in_the_shared_text
+  digest 1454e632378352f7
+PASS the_digest_of_the_fixed_cases
+15 tests, 2 failures
+=== test_fx_gdn
+PASS the_float32_and_bf16_parts_are_exact
+  396031 cases equal the exact reference (251872 with a truncated term, 126305 far spreads; 3889 outside it)
+PASS the_two_term_sum_is_one_rounding_of_the_exact_sum
+  exp worst relative error 8.07e-11 (bound 2^-33 = 1.16e-10)
+PASS exp_and_the_load_time_A_are_within_2_to_the_minus_33
+  log2(1 + p) worst |error| 2.85e-14 (bound 2^-44 = 5.68e-14)
+PASS log2_of_1_plus_p_is_within_2_to_the_minus_44
+  decay: worst |ln g error| / bound 0.691; worst |ln g error| for g > e^-50: 4.77e-09
+PASS the_decay_is_within_its_stated_bound
+  conv+silu: worst error beyond half a step 2.02e-11 of |C| (bound 2^-34 + 2^-61 = 5.82e-11); worst 173924864.000 steps
+PASS the_conv_and_silu_are_within_half_a_step_and_the_sigmoid_error
+  q: worst error beyond its two half steps 0 relative; k beyond half a step 4.1e-10 (bound 2^-29)
+PASS q_and_k_are_their_l2_norms_with_q_scaled_by_dk_to_the_minus_half
+  head: worst error / bound: delta 0.999969, state word 0.997885, readout 0.942054; state top above 61: 0 heads
+PASS the_head_step_delta_state_and_readout_are_within_their_bounds
+  gated output: worst error / bound 0.996
+PASS the_gated_output_is_within_its_bound
+  H-FX-3 (Hk 1, Hv 2, Dk 128, Dv 128, K 4; A_log, dt_bias: 2.199/-5.252 0.05399/-6.125)
+  relative Frobenius error of the state: pos 64 3.82e-09, 256 4.34e-09, 1024 4.41e-09, 4096 4.33e-09
+  window means: [1,64] 3.82e-09, (64,256] 4.13e-09, (256,1024] 4.28e-09, (1024,4096] 4.3e-09
+  worst 4.82e-09 at position 1419; non-decreasing steps 1948 of 4095; monotone: no
+  output: worst relative error 3.29e-08; prediction (< 1e-4, not monotone): holds
+  fitted log-log slope 0.0081 (positions 64..4096); extrapolated error at 32768: 4.39e-09
+PASS h_fx_3_state_drift_to_4096_tokens
+PASS the_same_bits_in_any_row_order_and_chunking
+PASS bad_inputs_poison_what_a_nan_would
+PASS the_refusals_are_named
+PASS no_float_type_appears_in_the_shared_text
+  digest 6014a4c9f40b6bd5
+PASS the_digest_of_the_fixed_cases
+15 tests, 0 failures
+=== test_qmv_rows_emulated
+PASS the_emulation_uses_the_headers_row_block_and_group_blocks
+4-bit: rows {1..16, 17, 31, 32}: 0 float outputs differ from qmv_fast alone; the reversed sum changes 962
+PASS at_4bit_each_row_of_the_served_body_has_qmv_fast_bits_alone
+8-bit: rows {1..16, 17, 31, 32}: 0 float outputs differ from qmv_fast alone; the reversed sum changes 340
+PASS at_8bit_each_row_of_the_served_body_has_qmv_fast_bits_alone
+3 tests, 0 failures
+=== test_paged_decode
+device architecture: applegpu_g13g
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=17 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=1024 L=8 shuffled (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=4096 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=2 D=256 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 identity (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 reversed (unsupported -> gather path)
+  [SKIP] Hq=16 Hkv=2 D=256 ctx=8193 L=8 shuffled (unsupported -> gather path)
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=1 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=2 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 identity 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 reversed 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=8 Hkv=2 D=128 ctx=8193 L=8 shuffled 2pass blocks=64 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=1 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=2 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 identity 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 reversed 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] Hq=16 Hkv=16 D=128 ctx=8193 L=8 shuffled 1pass blocks=0 diff_elems=0 max_abs=0
+  [PASS] negative control ctx=64 corrupted block table detected=1
+  [PASS] negative control ctx=2048 corrupted block table detected=1
+  [PASS] negative control ctx=9000 corrupted block table detected=1
+U-BIT: 120 pass, 0 fail, 15 skipped (unsupported shapes), negative controls ok
+=== test_qmv_rows
+8-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+4-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+=== test_mlx_model_executor
+PASS settings_default_is_valid
+PASS settings_refusals
+PASS weights_descriptor_refusals
+PASS unimplemented_shapes_are_refused_by_name
+PASS unproven_steps_are_refused_by_name
+PASS the_verify_arm_takes_only_the_gates_drafts
+PASS construction_refusals
+7 tests, 0 failures
+=== test_mlx_step_program
+  step program: programs=20 steps=80 traces=20 stacked=4
+  pinned: program vs lazy 0 state floats differ; pinned nodes lazy=420 compiled=120 fused=120; vs library math: 24 of 84 tokens differ, 4 of 4 states differ
+  exact: lazy = compiled = fused in tokens and state; exact nodes lazy=1764; vs pinned library products: 0 of 84 tokens differ
+RT_PROFILE seq=1 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.009 build_ms=0.913 eval_ms=2.457 writeback_ms=0.036 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=2.452 graph_nodes=301 encode_ms=1.520 wait_ms=0.453 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=3.504 gap_ms=-1.000
+RT_PROFILE seq=1 ctx=5 L=1 gather_kv_ms=0.014 read_state_ms=0.001 build_ms=0.215 eval_ms=1.445 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.953 graph_nodes=133 encode_ms=0.705 wait_ms=0.492 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.727 gap_ms=0.196
+RT_PROFILE seq=1 ctx=6 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.197 eval_ms=1.429 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.923 graph_nodes=133 encode_ms=0.697 wait_ms=0.489 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.685 gap_ms=0.172
+RT_PROFILE seq=1 ctx=7 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.191 eval_ms=1.408 writeback_ms=0.016 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.919 graph_nodes=133 encode_ms=0.699 wait_ms=0.466 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.666 gap_ms=0.151
+RT_PROFILE seq=1 ctx=8 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.199 eval_ms=1.430 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.923 graph_nodes=133 encode_ms=0.696 wait_ms=0.486 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.690 gap_ms=0.164
+RT_PROFILE seq=1 ctx=9 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.195 eval_ms=1.401 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.905 graph_nodes=133 encode_ms=0.681 wait_ms=0.481 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.656 gap_ms=0.156
+RT_PROFILE seq=1 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.190 eval_ms=1.386 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.896 graph_nodes=133 encode_ms=0.680 wait_ms=0.466 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.632 gap_ms=0.152
+RT_PROFILE seq=2 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.006 build_ms=0.314 eval_ms=2.204 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.683 graph_nodes=301 encode_ms=1.353 wait_ms=0.431 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=2.572 gap_ms=0.277
+RT_PROFILE seq=2 ctx=5 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.190 eval_ms=1.380 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.897 graph_nodes=133 encode_ms=0.679 wait_ms=0.464 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.627 gap_ms=0.163
+RT_PROFILE seq=2 ctx=6 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.192 eval_ms=1.392 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.892 graph_nodes=133 encode_ms=0.672 wait_ms=0.480 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.641 gap_ms=0.149
+RT_PROFILE seq=2 ctx=7 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.193 eval_ms=1.370 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.889 graph_nodes=133 encode_ms=0.669 wait_ms=0.462 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.618 gap_ms=0.151
+RT_PROFILE seq=2 ctx=8 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.191 eval_ms=1.404 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.900 graph_nodes=133 encode_ms=0.680 wait_ms=0.484 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.651 gap_ms=0.147
+RT_PROFILE seq=2 ctx=9 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.191 eval_ms=1.414 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.911 graph_nodes=133 encode_ms=0.690 wait_ms=0.484 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.667 gap_ms=0.146
+RT_PROFILE seq=2 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.194 eval_ms=1.398 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=0.895 graph_nodes=133 encode_ms=0.673 wait_ms=0.486 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=1.649 gap_ms=0.156
+RT_PROFILE seq=1 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.013 build_ms=0.910 eval_ms=2.335 writeback_ms=0.037 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=2.432 graph_nodes=301 encode_ms=1.507 wait_ms=0.401 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=3.378 gap_ms=-1.000
+RT_PROFILE seq=1 ctx=5 L=1 gather_kv_ms=0.014 read_state_ms=0.002 build_ms=0.214 eval_ms=1.966 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.951 graph_nodes=133 encode_ms=0.725 wait_ms=0.020 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.247 gap_ms=0.204
+RT_PROFILE seq=1 ctx=6 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.195 eval_ms=1.839 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.809 graph_nodes=133 encode_ms=0.705 wait_ms=0.013 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.104 gap_ms=0.600
+RT_PROFILE seq=1 ctx=7 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.189 eval_ms=1.842 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.801 graph_nodes=133 encode_ms=0.709 wait_ms=0.010 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.089 gap_ms=0.560
+RT_PROFILE seq=1 ctx=8 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.191 eval_ms=1.815 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.777 graph_nodes=133 encode_ms=0.693 wait_ms=0.010 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.063 gap_ms=0.696
+RT_PROFILE seq=1 ctx=9 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.192 eval_ms=1.809 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.773 graph_nodes=133 encode_ms=0.698 wait_ms=0.010 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.057 gap_ms=0.683
+RT_PROFILE seq=1 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.188 eval_ms=1.802 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.764 graph_nodes=133 encode_ms=0.692 wait_ms=0.010 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.045 gap_ms=0.589
+RT_PROFILE seq=2 ctx=0 L=5 gather_kv_ms=0.000 read_state_ms=0.007 build_ms=0.309 eval_ms=2.264 writeback_ms=0.015 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.707 graph_nodes=301 encode_ms=1.398 wait_ms=0.440 overlap=0
+RT_PROFILE exec seqs=1 exec_ms=2.630 gap_ms=0.713
+RT_PROFILE seq=2 ctx=5 L=1 gather_kv_ms=0.011 read_state_ms=0.001 build_ms=0.197 eval_ms=1.843 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.809 graph_nodes=133 encode_ms=0.698 wait_ms=0.011 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.099 gap_ms=0.170
+RT_PROFILE seq=2 ctx=6 L=1 gather_kv_ms=0.015 read_state_ms=0.001 build_ms=0.192 eval_ms=1.814 writeback_ms=0.014 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.783 graph_nodes=133 encode_ms=0.703 wait_ms=0.010 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.070 gap_ms=0.569
+RT_PROFILE seq=2 ctx=7 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.191 eval_ms=1.815 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.774 graph_nodes=133 encode_ms=0.690 wait_ms=0.010 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.062 gap_ms=0.569
+RT_PROFILE seq=2 ctx=8 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.192 eval_ms=1.852 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.810 graph_nodes=133 encode_ms=0.698 wait_ms=0.010 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.102 gap_ms=0.577
+RT_PROFILE seq=2 ctx=9 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.190 eval_ms=1.788 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.750 graph_nodes=133 encode_ms=0.685 wait_ms=0.009 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.034 gap_ms=0.582
+RT_PROFILE seq=2 ctx=10 L=1 gather_kv_ms=0.010 read_state_ms=0.001 build_ms=0.188 eval_ms=1.845 writeback_ms=0.013 sample_ms=0.000 host_bytes_in=0 host_bytes_out=4 attn_paged=0 attn_gather=1 host_cpu_ms=1.802 graph_nodes=133 encode_ms=0.719 wait_ms=0.009 overlap=1
+RT_PROFILE exec seqs=1 exec_ms=2.089 gap_ms=0.612
+PASS the_program_replays_itself_and_keeps_the_lazy_tokens
+PASS pinned_math_makes_the_program_and_the_lazy_step_bit_equal
+PASS exact_math_makes_lazy_compiled_and_fused_bit_equal
+PASS the_step_profile_changes_no_token_or_state_byte
+PASS the_setting_is_refused_where_it_is_not_measured
+5 tests, 0 failures
+=== test_mlx_pmath
+  device: gpu (the Metal kernels)
+  silu vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 1007 off (worst 3)
+  swiglu vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 893 off (worst 3)
+  sig_mul vs the exact graph: pinned 0 of 65536 off (worst 0 steps), library 941 off (worst 2)
+  gd gates vs the exact graph: g worst relative pinned 6.28e-06, library 6.21e-06 (254 NaN inputs); beta worst pinned 0 steps, library 2
+  metal exp: 020c7e3b8ad33f63 (the file's)
+  metal log: 8902ad30ae32e113 (the file's)
+  metal log1p: 2797b4f73491a652 (the file's)
+  metal recip: 032814237f0c9d08 (the file's)
+  metal rsqrt: 0a61186ff2de7c39 (the file's)
+  metal sigmoid: a5eb7a724a5dfe83 (the file's)
+  metal silu: 9430386053a48864 (the file's)
+  metal softplus: 4ae95ee96a3a80c7 (the file's)
+PASS the_device_ops_are_the_cpp_twin_bit_for_bit
+PASS a_strided_input_is_read_as_its_values
+PASS the_pinned_ops_are_the_exact_graph_within_a_step
+PASS the_metal_build_gives_the_digests
+4 tests, 0 failures
+=== test_mlx_exact_qmv
+  device: gpu (Metal kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8: error/|terms| exact mean 0.000101 max 0.000974; library mean 0.000101 max 0.000974; exact correctly rounded 8192 of 8192
+  bits=4: error/|terms| exact mean 0.000101 max 0.000757; library mean 0.000101 max 0.000757; exact correctly rounded 8189 of 8192
+PASS error_against_double_with_the_library_beside_it
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+=== test_mlx_fx_qmv
+  device: gpu (Metal kernels)
+PASS device_equals_the_twin_bit_for_bit
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  bits=8 out=1024 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=8 out=1024 k=3584: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=8 out=3584 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=1024 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=1024 k=3584: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+  bits=4 out=3584 k=1024: 52 calls (13 M x 4 RB) + batched + compiled, 0 differ
+PASS any_m_any_rb_one_call_equals_each_vector_alone
+  refused: rt fx qmv: rows a block 0 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+  refused: rt fx qmv: rows a block 9 (the row kernel takes 1 to 8, the threadgroup-memory bound)
+PASS the_row_kernel_refuses_only_what_it_cannot_represent
+  bits=8: rows vs long double 0 of |terms|; requant worst 0.500 of a grid step
+  bits=4: rows vs long double 0 of |terms|; requant worst 0.500 of a grid step
+PASS the_rows_are_the_product_and_requant_rounds_once
+PASS a_vector_with_an_infinite_input_gives_no_token
+  refused: rt fx: the boundary conversion takes bfloat16 [..., k]
+  refused: rt fx qmv: x is not int32 [..., 1024]
+  refused: rt fx qmv: group size 32 (the fixed-point kernel takes 64)
+  refused: rt fx qmv: emin is not one int32 a row (fx_row_exponents makes it)
+  refused: rt fx: the matrix cannot be taken: row 0 group 5 has an infinite or NaN scale or bias
+PASS refuses_what_it_cannot_take
+7 tests, 0 failures
+=== test_mlx_fx_ops
+  device: gpu (Metal kernels)
+  150 cases, 1225560 output elements, all equal
+PASS device_equals_the_twin_bit_for_bit
+PASS an_infinite_weight_makes_every_vector_bad
+PASS a_vector_has_one_set_of_bits_alone_batched_and_compiled
+  refused: rt fx norm: eps (float32 bits 3045472189) is not a positive normal float32
+  refused: rt fx norm: eps (float32 bits 0) is not a positive normal float32
+  refused: rt fx norm: eps (float32 bits 2139095040) is not a positive normal float32
+  refused: rt fx norm: x is not int64 [..., n] with n > 0
+  refused: rt fx norm: x has n = 65536, outside the twin's domain [1, 65536)
+  refused: rt fx norm: x's exponents are not one int32 exponent a vector
+  refused: rt fx norm: x's exponents are not one int32 exponent a vector
+  refused: rt fx norm: the weight is not bfloat16 [64]
+  refused: rt fx norm: the weight is not bfloat16 [64]
+  refused: rt fx swiglu: the gate and the up projection differ in shape
+  refused: rt fx swiglu: the gate is not int32 [..., n] with n > 0
+  refused: rt fx swiglu: the up projection's exponents are not one int32 exponent a vector
+  refused: rt fx residual: the residual and the delta differ in shape
+  refused: rt fx residual: the residual is not int64 [..., n] with n > 0
+  refused: rt fx residual: the delta is not int32 [..., n] with n > 0
+  refused: rt fx residual: the residual's exponents are not one int32 exponent a vector
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+=== test_mlx_fx_attn
+  device: gpu (Metal kernels)
+  19 cases, 58624 output elements, all equal
+PASS device_equals_the_twin_bit_for_bit
+  11 split counts against one pass: equal
+PASS the_split_count_changes_no_bit
+PASS a_sequence_has_one_set_of_bits_alone_batched_and_compiled
+  refused: rt fx attn: rope: the spec has no frozen table (build it with fx_rope_spec)
+  refused: rt fx attn: rope: x is not int32 [..., H, D]
+  refused: rt fx attn: rope: x's head_dim 32 is not the spec's 64
+  refused: rt fx attn: rope: the exponents are not int32 [2, 4]
+  refused: rt fx attn: rope: the positions are not uint32 [2] (one a token)
+  refused: rt fx attn: rope: the positions are not uint32 [2] (one a token)
+  refused: rt fx attn: gate: g is not int32 [2, 256]
+  refused: rt fx attn: gate: g is not int32 [2, 256]
+  refused: rt fx attn: gate: y's exponents are not int32 [2, 4]
+  refused: rt fx attn: gate: head_dim 513 is above 512
+  refused: rt fx attn: decode: q is not int32 [B, HQ, D] (one query row a sequence)
+  refused: rt fx attn: decode: q_heads 3 is not a positive multiple of kv_heads 2
+  refused: rt fx attn: decode: head_dim 640 is not in 1..512 (the exact score bound)
+  refused: rt fx attn: decode: fx kv page_words 1039 is below the slot's end 1040
+  refused: rt fx attn: decode: the layout's head_dim 32 is not q's 64
+  refused: rt fx attn: decode: the pool is not int32 [pages, 1040]
+  refused: rt fx attn: decode: the pool is not int32 [pages, 1040]
+  refused: rt fx attn: decode: the block table is not int32 [2, max_blocks > 0]
+  refused: rt fx attn: decode: the block table is not int32 [2, max_blocks > 0]
+  refused: rt fx attn: decode: the lengths are not int32 [2]
+  refused: rt fx attn: decode: the lengths are not int32 [2]
+  refused: rt fx attn: decode: splits 0 is not in 1..4096
+  refused: rt fx attn: decode: splits 5000 is not in 1..4096
+PASS refuses_what_it_cannot_take
+4 tests, 0 failures
+=== test_mlx_fx_gdn
