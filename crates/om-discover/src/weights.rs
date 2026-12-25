@@ -13,26 +13,20 @@
 //! every value the configuration did not state carries that fact; a
 //! directory read error is reported instead of dropped.
 
-use crate::cfg::{as_object, as_str, as_u32, parse, present, refuse, show, Cfg, Obj};
-use crate::checkpoint::{read_text, weight_files};
+use crate::cfg::{as_str, not_stated, parse, present, refuse, show, Cfg};
+use crate::checkpoint::Checkpoint;
 use crate::family::{
-    convention_family, weights_defaults, ConventionFamily, NormRole, SanitizeWhen,
+    convention_family, numeric_family, weights_defaults, ConventionFamily, NormRole, SanitizeWhen,
     CONVENTIONS_READ_FROM, CONVENTION_FAMILIES, WEIGHTS_FAMILY_TYPES,
 };
-use crate::safetensors::read_header;
+use crate::numerics::{norm_eps, read_quantization, ModuleQuant};
 use om_engine_ir::model::Supplied;
 use om_engine_sys::weights::{
     Activation, ConvLayout, GatedDeltaConventions, GatedDeltaGeometry, MoeGeometry, NormOffsets,
     QuantRule, TensorNaming, WeightConventions, WeightsDesc,
 };
 use om_ir::OmError;
-use std::path::{Path, PathBuf};
-
-/// The mode rule is one rule, kept with the quantization reader
-/// ([`crate::numerics::quant_mode`]); here only whether it is accepted counts.
-fn affine(field: &str, obj: &Obj) -> Result<(), OmError> {
-    crate::numerics::quant_mode(field, obj).map(|_| ())
-}
+use std::path::PathBuf;
 
 fn supplied<T>(stated: Option<T>, reference: T) -> Supplied<T> {
     match stated {
@@ -64,7 +58,7 @@ fn activation(field: &str, name: &str, family: &ConventionFamily) -> Result<Acti
 fn conventions(
     c: &Cfg<'_>,
     family: &ConventionFamily,
-    tensors: &[TensorShape],
+    tensors: &[(&str, &[u64])],
     gated_delta: Option<&GatedDeltaGeometry>,
     attn_qk_norm: bool,
 ) -> Result<WeightConventions, OmError> {
@@ -82,14 +76,14 @@ fn conventions(
             ));
         }
     }
-    let conv: Vec<(&String, &Vec<u64>)> = tensors
+    let conv: Vec<(&str, &[u64])> = tensors
         .iter()
         .filter(|(name, _)| name.contains("conv1d.weight"))
-        .map(|(name, shape)| (name, shape))
+        .copied()
         .collect();
     // The reference's own test, per tensor: `v.shape[-1] != 1` means the
     // axes are still to be moved.
-    let unsanitized = |shape: &Vec<u64>| shape.last().is_some_and(|&last| last != 1);
+    let unsanitized = |shape: &[u64]| shape.last().is_some_and(|&last| last != 1);
     let sanitizes = match family.sanitize {
         SanitizeWhen::AnyConv1dUnsanitized => conv.iter().any(|(_, shape)| unsanitized(shape)),
         // The reference tests the RAW checkpoint key (qwen3_next.py
@@ -122,7 +116,7 @@ fn conventions(
             let mut layout = None;
             for (name, shape) in &conv {
                 let k = u64::from(g.conv_kernel);
-                let this = match shape.as_slice() {
+                let this = match *shape {
                     [_, kk, 1] if *kk == k => ConvLayout::ChannelKernel,
                     [_, 1, kk] if *kk == k => ConvLayout::ChannelOneKernel,
                     _ => {
@@ -203,9 +197,15 @@ pub fn weights_from_config(
     tensors: &[TensorShape],
     shards: Vec<PathBuf>,
 ) -> Result<WeightsDesc, OmError> {
-    let tensor_names: Vec<String> = tensors.iter().map(|(name, _)| name.clone()).collect();
-    let root = parse(config_json)?;
-    let c = Cfg::of(&root)?;
+    let tensors: Vec<(&str, &[u64])> = tensors.iter().map(|(n, s)| (&**n, &**s)).collect();
+    descriptor(&Cfg::of(&parse("config", config_json)?)?, &tensors, shards)
+}
+
+fn descriptor(
+    c: &Cfg,
+    tensors: &[(&str, &[u64])],
+    shards: Vec<PathBuf>,
+) -> Result<WeightsDesc, OmError> {
     let model_type = c.str_opt("model_type")?;
     let root_type = present(c.root, "model_type")
         .map(|v| as_str("model_type", v))
@@ -242,83 +242,72 @@ pub fn weights_from_config(
             ));
         }
     }
-    let prefix = if tensor_names
-        .iter()
-        .any(|n| n.starts_with("language_model.model."))
-    {
+    let named = |start: &str| tensors.iter().any(|(n, _)| n.starts_with(start));
+    let prefix = if named("language_model.model.") {
         "language_model."
-    } else if tensor_names.iter().any(|n| n.starts_with("model.layers.")) {
+    } else if named("model.layers.") {
         ""
+    } else if let Some((name, _)) = tensors
+        .iter()
+        .find(|(n, _)| n.starts_with("model.language_model."))
+    {
+        // The executor forms every name as `<prefix>model.layers.<i>.` and
+        // `<prefix>lm_head` (`rt_mlx_model_executor.cpp`), and no prefix makes
+        // those from `model.language_model.layers.<i>.`.
+        return Err(refuse(
+            "tensor_names",
+            "the names follow the original Hugging Face naming \"model.language_model.\", which \
+             the engine cannot form; a conversion by mlx_lm renames them",
+            format!("tensor={name:?}, readable=language_model.model.|model.layers."),
+        ));
     } else {
         return Err(refuse(
             "tensor_names",
             "the names follow neither \"language_model.model.\" nor \"model.layers.\"",
             format!(
                 "names={}, first={:?}",
-                tensor_names.len(),
-                tensor_names.first().map_or("", String::as_str)
+                tensors.len(),
+                tensors.first().map_or("", |(name, _)| name)
             ),
         ));
     };
     let probe = format!("{prefix}model.layers.0.input_layernorm.weight");
-    if !tensor_names.contains(&probe) {
+    if !tensors.iter().any(|(name, _)| *name == probe) {
         return Err(refuse(
             "tensor_names",
             "the tensor every checkpoint of this naming has is missing",
-            format!("looked_for={probe}, names={}", tensor_names.len()),
+            format!("looked_for={probe}, names={}", tensors.len()),
         ));
     }
     if shards.is_empty() {
         return Err(refuse("shards", "no .safetensors shards", "shards=0"));
     }
 
-    let (q_key, q_value) =
-        match present(c.root, "quantization") {
-            Some(v) => ("quantization", v),
-            None => match present(c.root, "quantization_config") {
-                Some(v) => ("quantization_config", v),
-                None => return Err(refuse(
-                    "quantization",
-                    "unquantized checkpoints are not readable: this slice needs affine-quantized \
-                     linears",
-                    "looked_for=quantization|quantization_config, looked_in=root",
-                )),
-            },
-        };
-    let q = as_object(q_key, q_value)?;
-    affine(q_key, q)?;
-    let required = |key: &str| -> Result<u32, OmError> {
-        let field = format!("{q_key}.{key}");
-        match present(q, key) {
-            Some(v) => as_u32(&field, v),
-            None => Err(refuse(
-                &field,
-                "required, and the configuration does not state it",
-                format!("looked_in={q_key}"),
-            )),
-        }
+    let Some(q) = read_quantization(c)? else {
+        return Err(refuse(
+            "quantization",
+            "unquantized checkpoints are not readable: this slice needs affine-quantized linears",
+            "looked_for=quantization|quantization_config, looked_in=root",
+        ));
     };
-    let group_size = required("group_size")?;
-    let bits = required("bits")?;
-    let mut quant_rules = Vec::new();
-    for (module, v) in q {
-        let Some(rule) = v.as_object() else {
-            continue;
-        };
-        let field = format!("{q_key}[{module:?}]");
-        affine(&field, rule)?;
-        let own = |key: &str, default: u32| -> Result<u32, OmError> {
-            present(rule, key).map_or(Ok(default), |v| as_u32(&format!("{field}.{key}"), v))
-        };
-        quant_rules.push(QuantRule {
-            module: module.clone(),
-            group_size: own("group_size", group_size)?,
-            bits: own("bits", bits)?,
-        });
-    }
-    quant_rules.sort_by(|a, b| a.module.cmp(&b.module));
+    // A module stated as not quantized has no rule. The executor asks every
+    // matrix it reads for its scales and refuses one without, by name.
+    let quant_rules = q
+        .modules
+        .iter()
+        .filter_map(|(module, m)| match *m {
+            ModuleQuant::Unquantized => None,
+            ModuleQuant::Format { bits, group_size } => Some(QuantRule {
+                module: module.clone(),
+                group_size,
+                bits,
+            }),
+        })
+        .collect();
 
     let defaults = weights_defaults(model_type, root_type);
+    let norm_eps = norm_eps(c, numeric_family(model_type, root_type))?
+        .ok_or_else(|| not_stated("rms_norm_eps"))?;
     let moe = match c.u32_opt("num_experts")? {
         Some(experts) if experts > 0 => {
             let Some(top_k) = c.u32_opt("num_experts_per_tok")? else {
@@ -390,25 +379,19 @@ pub fn weights_from_config(
         )
     })?;
     let attn_qk_norm = Supplied::reference_default(defaults.attn_qk_norm);
-    let conventions = conventions(
-        &c,
-        family,
-        tensors,
-        gated_delta.as_ref(),
-        attn_qk_norm.value,
-    )?;
+    let conventions = conventions(c, family, tensors, gated_delta.as_ref(), attn_qk_norm.value)?;
 
     Ok(WeightsDesc {
         naming: TensorNaming::SafetensorsV1,
         shards,
         prefix: prefix.to_string(),
-        quant_group_size: group_size,
-        quant_bits: bits,
+        quant_group_size: q.group_size,
+        quant_bits: q.bits,
         quant_rules,
-        norm_eps: supplied(
-            c.f64_opt("rms_norm_eps")?.map(|eps| eps as f32),
-            defaults.norm_eps,
-        ),
+        norm_eps: Supplied {
+            value: norm_eps.value.value(),
+            origin: norm_eps.origin,
+        },
         attn_output_gate: supplied(c.bool_opt("attn_output_gate")?, defaults.attn_output_gate),
         attn_qk_norm,
         moe,
@@ -418,94 +401,17 @@ pub fn weights_from_config(
     })
 }
 
-/// Read `config.json` and the tensors of a checkpoint directory and build the
-/// weights descriptor. The shard list comes from
-/// `model.safetensors.index.json` when it exists, else from the directory;
-/// the tensor names and stored shapes always come from the shards' headers
-/// (packet MC-1: the weight conventions are read from the shapes), and an
-/// index that names a tensor its shard does not hold, or misses one a shard
-/// holds, is refused.
-pub fn discover_weights(dir: &Path) -> Result<WeightsDesc, OmError> {
-    let (_, config) = read_text(&dir.join("config.json"))?;
-    let index_path = dir.join("model.safetensors.index.json");
-    let (index, files): (Option<Vec<(String, String)>>, Vec<String>) = if index_path.is_file() {
-        let (_, text) = read_text(&index_path)?;
-        let index = serde_json::from_str::<serde_json::Value>(&text).map_err(|e| {
-            refuse(
-                "index",
-                "not valid JSON",
-                format!("path={}, error=\"{e}\"", index_path.display()),
-            )
-        })?;
-        let map = index
-            .as_object()
-            .and_then(|o| present(o, "weight_map"))
-            .ok_or_else(|| {
-                refuse(
-                    "index.weight_map",
-                    "required, and the index does not state it",
-                    format!("path={}", index_path.display()),
-                )
-            })?;
-        let map = as_object("index.weight_map", map)?;
-        let mut entries = Vec::with_capacity(map.len());
-        for (tensor, file) in map {
-            let file = as_str(&format!("index.weight_map[{tensor:?}]"), file)?.to_string();
-            entries.push((tensor.clone(), file));
-        }
-        let mut files: Vec<String> = entries.iter().map(|(_, f)| f.clone()).collect();
-        files.sort();
-        files.dedup();
-        (Some(entries), files)
-    } else {
-        let files: Vec<String> = weight_files(dir)?
-            .into_iter()
-            .map(|(name, _)| name)
+impl Checkpoint {
+    /// The weights descriptor of this checkpoint, from the same reading as
+    /// the rest of it. Refused where the files hold nothing the engine can
+    /// load: no weight file, no quantization, a family with no known naming.
+    pub fn weights(&self) -> Result<WeightsDesc, OmError> {
+        let tensors: Vec<(&str, &[u64])> = self
+            .shards
+            .iter()
+            .flat_map(|s| s.header.tensors.iter().map(|t| (&*t.name, &*t.shape)))
             .collect();
-        (None, files)
-    };
-    let mut shards = Vec::with_capacity(files.len());
-    let mut tensors: Vec<TensorShape> = Vec::new();
-    let mut held: Vec<(String, String)> = Vec::new();
-    for file in files {
-        if file.contains('/') || file.contains("..") {
-            return Err(refuse(
-                "index.weight_map",
-                "a weight file's name leaves the checkpoint directory",
-                format!("file={file:?}"),
-            ));
-        }
-        let path = dir.join(&file);
-        if !path.is_file() {
-            return Err(refuse(
-                "index.weight_map",
-                "a weight file the index names is missing",
-                format!("path={}", path.display()),
-            ));
-        }
-        for t in read_header(&path)?.tensors {
-            held.push((t.name.clone(), file.clone()));
-            tensors.push((t.name, t.shape));
-        }
-        shards.push(path);
+        let shards = self.shards.iter().map(|s| s.seen.path.clone()).collect();
+        descriptor(&Cfg::of(&self.config)?, &tensors, shards)
     }
-    if let Some(mut index) = index {
-        index.sort();
-        held.sort();
-        if index != held {
-            let named = index.iter().find(|e| held.binary_search(e).is_err());
-            let unnamed = held.iter().find(|e| index.binary_search(e).is_err());
-            return Err(refuse(
-                "index.weight_map",
-                "the index and the shard headers disagree on which tensor is in which file",
-                format!(
-                    "path={}, indexed_not_held={:?}, held_not_indexed={:?}",
-                    index_path.display(),
-                    named,
-                    unnamed
-                ),
-            ));
-        }
-    }
-    weights_from_config(&config, &tensors, shards)
 }

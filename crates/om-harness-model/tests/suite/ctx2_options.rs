@@ -339,17 +339,15 @@ fn without_the_workspace_options_the_plan_has_no_workspace() {
 
 /// Packet CTX-3, H-SL-1 through the command: with the default exclusions
 /// dropped and no slice, the plan the CTX-2 options write is the version 6
-/// plan byte for byte. The digest was taken from `om-loop` at commit
-/// f543b0c, before CTX-3, with these flags and this task. Since packets
-/// HAR-ARGS and HAR-NOTICE that plan is the one `--legacy-history` asks
-/// for; with the default every plan is version 9.
+/// plan byte for byte, once the policies that came after it are taken off.
+/// The digest was taken from `om-loop` at commit f543b0c, before CTX-3, with
+/// these flags and this task.
 #[test]
 fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
-    let peer = Peer::start(&["finish-call"]);
+    let peer = Peer::start(&["finish-call", "finish-call"]);
     let dir = TempDir::new("ctx2-parity");
     let root = workspace(&dir);
     let flags = [
-        "--pre-pipefail-shell",
         "--unjailed-shell",
         "--reset-trigger-permille",
         "200",
@@ -362,43 +360,35 @@ fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
         "--graph-file-budget-permille",
         "50",
     ];
-    let out = dir.path().join("run");
-    let mut bare = flags.to_vec();
-    bare.push("--workspace-no-default-excludes");
-    bare.push("--legacy-history");
-    ok(&om_loop(&peer, &out, &task_file(&dir), &bare));
-    let bytes = std::fs::read(out.join("plan.bin")).unwrap();
-    assert_eq!(&bytes[12..14], &[6, 0]);
+    let written = |name: &str, more: &[&str]| {
+        let out = dir.path().join(name);
+        let flags = [&flags[..], more].concat();
+        ok(&om_loop(&peer, &out, &task_file(&dir), &flags));
+        LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap()
+    };
+    // Today's plan, back through the versions: without typed calls (packet
+    // KIT-3) and with the shell of then it is of version 11, without the
+    // live policy (packet HAR-LIVE) of version 9, and without the
+    // prefix-stable history (packets HAR-ARGS and HAR-NOTICE) of the version
+    // that has the exclusions (7) or, without them, of version 6.
+    let back = |plan: LoopPlan| {
+        assert_eq!(&plan.encode()[12..14], &[20, 0]);
+        let plan = as_built_before_typed_calls(&plan);
+        assert_eq!(&plan.encode()[12..14], &[11, 0]);
+        let mut parts = plan.parts().clone();
+        parts.policy.live = None;
+        let plan = LoopPlan::new(parts.clone()).unwrap();
+        assert_eq!(&plan.encode()[12..14], &[9, 0]);
+        parts.policy.prefix_stable = false;
+        LoopPlan::new(parts).unwrap().encode()
+    };
+    let bare = back(written("run", &["--workspace-no-default-excludes"]));
+    assert_eq!(&bare[12..14], &[6, 0]);
     assert_eq!(
-        om_harness::sha256(&bytes).to_string(),
+        om_harness::sha256(&bare).to_string(),
         "3cb1829b6ebfa6be67daa932b72a743a4f971a3392729cc000b6f25e59271adf"
     );
-    // With the defaults (the CTX-3 default) the plan is version 7.
-    let peer = Peer::start(&["finish-call"]);
-    let out = dir.path().join("run7");
-    let mut native = flags.to_vec();
-    native.push("--legacy-history");
-    ok(&om_loop(&peer, &out, &task_file(&dir), &native));
-    let bytes = std::fs::read(out.join("plan.bin")).unwrap();
-    assert_eq!(&bytes[12..14], &[7, 0]);
-    // And with no option of packets HAR-ARGS, HAR-NOTICE and HAR-LIVE, but
-    // the calls of before packet KIT-3, version 11: the same plan with the live policy (version 11) over the
-    // prefix-stable policy (version 9).
-    let peer = Peer::start(&["finish-call"]);
-    let out = dir.path().join("run9");
-    let mut held = flags.to_vec();
-    held.push("--pre-typed-calls");
-    ok(&om_loop(&peer, &out, &task_file(&dir), &held));
-    let held = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    assert_eq!(&held.encode()[12..14], &[11, 0]);
-    let mut parts = held.parts().clone();
-    parts.policy.live = None;
-    assert_eq!(
-        &LoopPlan::new(parts.clone()).unwrap().encode()[12..14],
-        &[9, 0]
-    );
-    parts.policy.prefix_stable = false;
-    assert_eq!(LoopPlan::new(parts).unwrap().encode(), bytes);
+    assert_eq!(&back(written("run7", &[]))[12..14], &[7, 0]);
 }
 
 /// Usage errors exit 2 naming the rule; a plan rule the options break, or a

@@ -574,39 +574,18 @@ RT_TEST(canonical_changes_with_every_field) {
     CHECK(canonical_bytes(a) != canonical_bytes(b));
 }
 
-RT_TEST(valid_embed_spans_non_overlapping) {
+RT_TEST(rejects_embed_spans) {
+    // The engine takes token ids only; the three fields keep their place in the plan and its digest.
     Fixture f = base_recurrent();
-    f.seqs[0].embed_offset = 0;
-    f.seqs[0].embed_count = 2;
-    rt_embed_span s0{0, 1, {0, 1}, 0, 0};
-    rt_embed_span s1{1, 2, {1, 2}, 3, 0};
-    std::vector<rt_embed_span> spans = {s0, s1};
-    rt_step_plan p = f.raw();
-    p.embed_spans = spans.data();
-    p.embed_span_count = uint32_t(spans.size());
-    validate_plan(copy_plan(p), kRecurrent, kPool);
-}
-
-RT_TEST(rejects_invalid_embed_spans) {
-    Fixture f = base_recurrent();
-    f.seqs[0].embed_offset = 0;
     f.seqs[0].embed_count = 1;
     CHECK_FAILS(validate(f), RT_INVALID_ARGUMENT);
-
-    auto run_spans = [&](std::vector<rt_embed_span> spans) {
-        Fixture g = base_recurrent();
-        g.seqs[0].embed_offset = 0;
-        g.seqs[0].embed_count = uint32_t(spans.size());
-        rt_step_plan p = g.raw();
-        p.embed_spans = spans.data();
-        p.embed_span_count = uint32_t(spans.size());
-        CHECK_FAILS(validate_plan(copy_plan(p), kRecurrent, kPool), RT_INVALID_ARGUMENT);
-    };
-    run_spans({{0, 0, {0, 1}, 0, 0}});
-    run_spans({{2, 2, {0, 1}, 0, 0}});
-    run_spans({{0, 1, {0, 0}, 0, 0}});
-    run_spans({{0, 1, {0, 1}, 0, 1}});
-    run_spans({{0, 2, {0, 1}, 0, 0}, {1, 1, {1, 1}, 0, 0}});
+    f = base_recurrent();
+    f.seqs[0].embed_offset = 1;
+    CHECK_FAILS(validate(f), RT_INVALID_ARGUMENT);
+    f = base_recurrent();
+    rt_step_plan p = f.raw();
+    p.embed_span_count = 1;
+    CHECK_FAILS(copy_plan(p), RT_INVALID_ARGUMENT);
 }
 
 RT_TEST_MAIN()

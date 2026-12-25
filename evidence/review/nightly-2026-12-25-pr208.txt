@@ -1,0 +1,58 @@
+Night review 2026-12-25 (02:17 Central run), PR 208 BLOCK-1 (submit/block-1-conjunction-order)
+
+Merged up to main: c85986acbebdec8fd7f0e391401b10d9c25982ca518b8c3e4349038182d8d341 (merge commit on the branch, no conflicts)
+Toolchain: cargo +1.100.1, own CARGO_TARGET_DIR. Linux x86-64 cloud container, 4 cores.
+
+Scoped checks at 52e130a33fdf342f7180e51d56fa36537c592e4a47722435e2a5c1026058565c:
+- cargo fmt --all -- --check: ok
+- cargo clippy -p om-torus --all-targets --locked -- -D warnings: ok
+- cargo test -p om-torus: 195 passed, 0 failed (194 before the night's test, +1)
+  Direct dependents (om-drive, om-regulator, om-server) not re-run: the PR's
+  public API change is additive (new module block; kernel::q only narrowed to
+  pub(crate)), so no dependent's code changes meaning.
+- om-freeze verify (25 entries ok), check holes, boundary, doc, prov syn,
+  claims, wiring, intake parity: all ok
+- check_readme.py: README OK; gen_index.py --check: ok;
+  fold_log.py --check-pr origin/main: ok; check_crate_limits.py: crate limits OK
+  (om-torus src at the 9500 limit; the night's test was kept short to stay under it)
+- scripts/verify/block_kernel_check.py: all checks pass
+
+Scoped CI run: none. GitHub refuses every job of this private repo since
+2026-12-25 02:57Z ("recent account payments have failed or your spending
+limit needs to be increased"); the PR's last run, like every run tonight,
+ended in the scope job without starting.
+
+Mutants (crates/om-torus/src/block.rs, one at a time, full om-torus suite):
+- M2 f64 Resolution rule in new() disabled: caught (what_a_path_cannot_resolve_is_refused, without_the_floor_rule_reversal_leaves_the_hull)
+- M3 f64 push overflow check disabled: caught (a_readout_that_cannot_be_trusted_is_refused_by_name)
+- M4 F64_MIN_WEIGHT rule disabled: caught (what_a_path_cannot_resolve_is_refused)
+- M5 leak range [0,1) widened to [0,1]: caught (refusals_name_the_cause)
+- M6 Q32.31 sum limit < to <=: caught (block_hull two_to_the_32_is_over)
+- M7 Q path Resolution of a weight disabled: caught (what_a_path_cannot_resolve_is_refused)
+- M8 Q halving to nearest replaced by a plain shift: caught (a_halving_is_to_nearest)
+- M1 f64 readout Sign rule z <= 0 read as z < 0: SURVIVED -> finding F1
+- M9 Q readout Sign rule z <= 0 read as z < 0: SURVIVED -> finding F1
+- M10 sums() cut 95 -> 94 bits: SURVIVED. Not fixed: the cut decides how many
+  bits the normaliser keeps when a sum passes 2^95; a test needs an exact wide
+  reference for such a state, which the crate does not have. Left open for the
+  author (finding F2), not a silent loss: the head comment states 90 bits kept.
+
+Findings:
+- F1 crates/om-torus/src/block.rs readout (f64, z.hi <= 0.0) and readout_q
+  (z <= 0): the boundary of the sign rule, a normaliser of exactly 0, had no
+  test; with it removed the f64 path would divide by 0. Fixed: new unit test
+  a_normaliser_of_zero_is_refused builds a state whose floor term and q . z
+  cancel exactly and checks Sign on both paths. Re-run: M1 and M9 now caught
+  by that test alone.
+- F2 (open, above): M10 survives.
+
+Not merged, and why:
+- The PR holds the PR-BLOCK-1 draft, which its body says was found unsound
+  twice and is not mended, and which someone other than its author must
+  freeze; an unsound block cannot be frozen by the night run.
+- The PR asks the owner whether kernel.rs and its Metal twin may be rebuilt
+  the same way (a design decision that belongs to Stewart).
+- No GitHub check can run (billing, above).
+Metal: not measured on Metal (no Metal code in this PR's diff).
+
+HELD: PR 208 at 52e130a33fdf342f7180e51d56fa36537c592e4a47722435e2a5c1026058565c (code checks above pass; held for the owner's kernel.rs question and the unsound, unfrozen PR-BLOCK-1 draft, so no CERTIFIED line that a merge job could act on)

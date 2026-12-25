@@ -1,0 +1,44 @@
+One token every 10 ms a stream; microseconds; median of the runs (worst run)
+streams way            server   open   head          p50           p99     max per event
+      1 http HTTP/1.1  om         85    318    145 (174)     232 (315)     315     1.000
+      1 http HTTP/1.1  go        172    439    147 (152)     264 (324)     324     1.000
+      1 http HTTP/2    om        111    302    191 (223)     277 (367)     367     1.000
+      1 http HTTP/2    go        101    564    177 (185)     261 (645)     645     1.000
+      1 https HTTP/1.1 om       1246    422    185 (195)     287 (371)     371     1.000
+      1 https HTTP/1.1 go       1245    357    182 (192)     361 (373)     373     1.000
+      1 https HTTP/2   om       1275    468    218 (223)     345 (391)     391     1.000
+      1 https HTTP/2   go       1169    513    200 (214)     351 (449)     449     1.000
+      8 http HTTP/1.1  om         59    314    124 (128)     311 (312)     817     1.000
+      8 http HTTP/1.1  go         60    333     89 (124)     804 (919)     992     1.000
+      8 http HTTP/2    om         74    515    130 (132)    311 (1576)    1647     1.000
+      8 http HTTP/2    go        151    691    106 (118)     258 (302)     455     1.000
+      8 https HTTP/1.1 om       1239    370    138 (140)     273 (658)     734     1.000
+      8 https HTTP/1.1 go        995    401    100 (135)     275 (301)     492     1.000
+      8 https HTTP/2   om       1309    648    140 (152)     300 (413)     495     1.000
+      8 https HTTP/2   go       1150    908    124 (127)     303 (532)    1910     1.000
+     32 http HTTP/1.1  om         55    478     99 (103)     267 (296)     497     1.000
+     32 http HTTP/1.1  go         67    704      87 (89)     248 (253)     641     1.000
+     32 http HTTP/2    om         68    992    114 (115)     280 (284)     409     1.000
+     32 http HTTP/2    go        156   1540     88 (112)     282 (329)     729     1.000
+     32 https HTTP/1.1 om       1162    581    111 (114)     270 (312)     686     1.000
+     32 https HTTP/1.1 go        951    540    107 (110)     289 (545)     759     1.000
+     32 https HTTP/2   om       1246   1058    118 (143)     284 (353)     461     1.000
+     32 https HTTP/2   go        865   1314    120 (131)     283 (416)     789     1.000
+
+One stream as fast as it goes; thousands of tokens a second; median of the runs.
+Not like for like: om puts the tokens that are ready into one event, Go sends one event a token.
+http HTTP/1.1  go         455   tokens an event 1.0
+http HTTP/1.1  om        2316   tokens an event 42.1
+http HTTP/2    go          61   tokens an event 1.0
+http HTTP/2    om        2423   tokens an event 36.7
+https HTTP/1.1 go         350   tokens an event 1.0
+https HTTP/1.1 om        2109   tokens an event 57.4
+https HTTP/2   go          46   tokens an event 1.0
+https HTTP/2   om        2189   tokens an event 42.4
+
+Held to PREDICTED.md (every run, not the median, for P1, P3 and P4)
+P1 held: p50 at most 223, p99 at most 1576
+P2 held: TLS adds at most 40 at the median
+P3 held: at most 1.000 tokens an event
+P4 held: head after at most 1111
+P5 held: at most 1.39 times Go's median

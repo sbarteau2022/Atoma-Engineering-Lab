@@ -1,4 +1,4 @@
-//! The HTTP/1.1 and HTTP/2 listener.
+//! The HTTP/1.1 and HTTP/2 listener, in clear text or over TLS 1.3.
 //!
 //! Provenance: written in this repository (2026-12-12, ONE_MIND.md §3.4.2).
 //! The source engine had no HTTP front (its binary only idles), so this is
@@ -9,7 +9,7 @@
 //! | Method and path | What it does |
 //! |---|---|
 //! | `GET /healthz` | 200 `ok`; 503 once the engine behind the server has ended |
-//! | `GET /v1/engine` | whether an engine is linked, and the limits this server applies |
+//! | `GET /v1/engine` | whether an engine is linked, the limits this server applies, and the working memory the engine needed beside its reserve |
 //! | `POST /v1/generate` | token ids in, token ids out; SSE when `"stream": true` |
 //! | `POST /v1/completions`, `POST /v1/chat/completions` | text in (see [`crate::text`]), text out in the OpenAI shape, streamed when `"stream": true` (see [`crate::reply`]); hole `H-ENGINE-01` (501) with no engine, `H-TOKENIZER-01` (501) with no tokenizer loaded |
 //! | `GET /v1/models` | the one model served by name, or an empty list when the server has no tokenizer loaded |
@@ -40,7 +40,7 @@
 //!
 //! After the transfer coding and before anything else, on every server, a
 //! request is held to where it was
-//! sent and what sent it ([`crate::origin`], packet HARDEN-1): its host must
+//! sent and what sent it ([`om_gate::origin`], packet HARDEN-1): its host must
 //! be an address, `localhost` or a name the operator gave
 //! ([`ServerConfig::origin`], `--allow-host`), or it is answered 421; its
 //! target and its `Host` field must agree, or 400; and a request a web page
@@ -50,7 +50,8 @@
 //!
 //! With a gate ([`ServerConfig::auth`]) every request is then decided on
 //! and recorded before anything else happens to it: a refused one is
-//! answered 401 with its body unread, one that could not be recorded 503,
+//! answered 401, or 403 when its principal's role does not open the route,
+//! with its body unread; one that could not be recorded 503,
 //! and every answer to a recorded request names its frame in `x-om-auth-seq`
 //! ([`crate::auth`], packet SEC-1). Decisions about callers who show no
 //! right credential are recorded at a stated rate and no faster (packet
@@ -59,14 +60,26 @@
 //! log is on. What the HTTP parser itself refuses (400, 414, 431) reaches no gate
 //! and has no frame.
 //!
+//! An event stream (`"stream": true`) opens with its status once the engine
+//! has taken the request, and not with the first token: what the engine
+//! refuses keeps its own status, and what fails after that is an event. It is
+//! sent with `cache-control: no-store, no-transform` and `x-accel-buffering:
+//! no`, so that a proxy passes each event on as it comes, and with a comment
+//! line whenever nothing was sent for `sse_keep_alive_ms`. It is whole only if
+//! it ends in `event: done` (`/v1/generate`) or `data: [DONE]` (the text
+//! routes): one that failed ends without it, in order, and leaves its
+//! connection as it was. The drain time bounds how long [`serve`] waits and
+//! cuts nothing: a stream still running then goes on until the program ends,
+//! and `om-server` lets its engine finish what it runs before it ends.
+//!
 //! Status codes: 400 invalid input, or a target and a `Host` that differ,
-//! 401 no or wrong credential (only with a gate), 403 a request from a web
-//! page, 404 unknown path, 405 wrong method,
+//! 401 no or wrong credential and 403 one whose role does not open the route
+//! (both only with a gate), 403 also a request from a web page, 404 unknown path, 405 wrong method,
 //! 408 a body that did not arrive in time, 413 body too large, 414 (the
 //! parser's) a target over 65,534 bytes, 415 a body
 //! that says it is not JSON or is in a content coding, 421 a host name this server was not told it is
-//! reached by, or an `https` target over HTTP/1.1, which this listener does
-//! not speak, 422 a feature
+//! reached by, or a target whose scheme this listener does not speak (an
+//! `https` one over HTTP/1.1 in clear text, an `http` one over TLS), 422 a feature
 //! that is not built, 429 engine queue full, as many bytes of bodies held as
 //! may be, or more refusals than the gate records (each with `retry-after`),
 //! 500 the engine's ids could not be written as text,
@@ -85,17 +98,18 @@
 //! streamed as `/v1/generate` does: no text is made of a reference executor's
 //! tokens.
 
-use crate::auth::{Admitted, Checked, DenyCause, Gate, RouteClass, Shown};
+use crate::auth::{ungated, Admitted, Gate, RouteClass};
+use crate::edge_log::Gated;
 use crate::engine::{
-    reference_label_json, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
+    reference_label_json, Asked, BackendInfo, EngineHandle, EngineKind, Event, GenerateRequest,
     REFERENCE_HEADER,
 };
 use crate::intake::{gather, HeldBody, Untaken};
-use crate::limits::{EdgeLimits, BODY_UNIT};
-use crate::origin::{Field, HostPolicy, Refusal, Seen};
+use crate::limits::{EdgeLimits, LimitField, BODY_UNIT};
 use crate::reply::{Shape, TextSse, Writer};
 use crate::sse::SseBody;
 use crate::text::{Prepared, TextEdge, TextRoute};
+use crate::tls::{Agreed, TlsEdge};
 use bytes::Bytes;
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
@@ -109,8 +123,11 @@ use hyper::service::service_fn;
 use hyper::{Method, Request, Response, StatusCode, Version};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
-use hyper_util::server::graceful::GracefulShutdown;
+use hyper_util::server::graceful::{GracefulShutdown, Watcher};
+use om_drive::MemoryWatch;
 use om_engine_ir::substrate::Substrate;
+use om_gate::origin::{judge, Field, HostPolicy, Refusal, Seen};
+use om_gate::{Checked, DenyCause, Role, Shown};
 use om_ir::digest::Digest32;
 use om_ir::{HoleId, OmError};
 use serde::Deserialize;
@@ -120,8 +137,8 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 type Body = BoxBody<Bytes, Infallible>;
 
@@ -159,8 +176,12 @@ pub struct ServerConfig {
     /// none is recorded, as before packet SEC-1.
     pub auth: Option<Arc<Gate>>,
     /// The host names requests may be sent to, beside addresses and
-    /// `localhost` ([`crate::origin`]). Judged on every server, gate or none.
+    /// `localhost` ([`om_gate::origin`]). Judged on every server, gate or none.
     pub origin: HostPolicy,
+    /// The listener's certificate and key ([`crate::tls`], packet XPORT-3):
+    /// with them it speaks TLS 1.3 and nothing in clear text. `None`: clear
+    /// text and nothing else.
+    pub tls: Option<Arc<TlsEdge>>,
 }
 
 impl Default for ServerConfig {
@@ -178,6 +199,7 @@ impl Default for ServerConfig {
             relay: None,
             auth: None,
             origin: HostPolicy::local(),
+            tls: None,
         }
     }
 }
@@ -200,10 +222,59 @@ impl State {
     }
 }
 
+/// One connection over TLS: its opening ([`TlsEdge::accept`]), within `limit`,
+/// and then the protocol the two sides agreed on. One still opening when the
+/// server stops is dropped at once: no request came with it.
+struct Secured {
+    tls: Arc<TlsEdge>,
+    /// The protocol builder for each [`Agreed`]: what was agreed is what is
+    /// spoken, whatever the first bytes look like.
+    h1: Arc<Builder<TokioExecutor>>,
+    h2: Arc<Builder<TokioExecutor>>,
+    limit: Duration,
+}
+
+impl Secured {
+    async fn serve(
+        self: Arc<Self>,
+        stream: TcpStream,
+        state: Arc<State>,
+        watcher: Watcher,
+        mut stopping: watch::Receiver<()>,
+        place: OwnedSemaphorePermit,
+    ) {
+        let opening = tokio::time::timeout(self.limit, self.tls.accept(stream));
+        let done = tokio::select! {
+            done = opening => done,
+            // Its sender is dropped when the server stops accepting.
+            _ = stopping.changed() => return,
+        };
+        let (stream, agreed) = match done {
+            Ok(Ok(open)) => open,
+            Ok(Err(why)) => return self.tls.missed(&why),
+            Err(_) => {
+                return self
+                    .tls
+                    .missed(&format_args!("no end after {:?}", self.limit))
+            }
+        };
+        let builder = match agreed {
+            Agreed::H1 => &self.h1,
+            Agreed::H2 => &self.h2,
+        };
+        let service = service_fn(move |req| route(state.clone(), req));
+        let conn = builder.serve_connection(TokioIo::new(stream), service);
+        // As in clear text: a connection error is the peer's problem.
+        let _ = watcher.watch(conn.into_owned()).await;
+        drop(place);
+    }
+}
+
 /// Accept connections until `shutdown` resolves, then stop accepting, let
 /// in-flight responses finish for up to `cfg.drain_timeout`, and return.
 /// Each connection speaks HTTP/1.1 or cleartext HTTP/2, detected from its
-/// first bytes. While as many are open as `cfg.limits` allows, none is
+/// first bytes, or with [`ServerConfig::tls`] the one agreed on in a TLS 1.3
+/// handshake. While as many are open as `cfg.limits` allows, none is
 /// accepted; a record that [`EdgeLimits::check`] refuses is an
 /// `InvalidInput` error and nothing is accepted at all.
 pub async fn serve(
@@ -219,8 +290,17 @@ pub async fn serve(
     cfg.limits.apply(&mut builder);
     let places = Arc::new(Semaphore::new(cfg.limits.max_connections as usize));
     let drain = cfg.drain_timeout;
+    let secured = cfg.tls.clone().map(|tls| {
+        Arc::new(Secured {
+            tls,
+            h1: Arc::new(builder.clone().http1_only()),
+            h2: Arc::new(builder.clone().http2_only()),
+            limit: cfg.limits.tls_handshake_timeout,
+        })
+    });
     let state = Arc::new(State::new(engine, cfg));
     let graceful = GracefulShutdown::new();
+    let (accepting, stopping) = watch::channel(());
     tokio::pin!(shutdown);
     loop {
         // A place first, then a connection to put in it: one that has none
@@ -246,6 +326,16 @@ pub async fn serve(
                     eprintln!("om-server: set_nodelay failed: {e}");
                 }
                 let state = state.clone();
+                if let Some(secured) = &secured {
+                    tokio::spawn(secured.clone().serve(
+                        stream,
+                        state,
+                        graceful.watcher(),
+                        stopping.clone(),
+                        place,
+                    ));
+                    continue;
+                }
                 let service = service_fn(move |req| route(state.clone(), req));
                 let conn = builder.serve_connection(TokioIo::new(stream), service).into_owned();
                 let conn = graceful.watch(conn);
@@ -260,6 +350,7 @@ pub async fn serve(
         }
     }
     drop(listener);
+    drop(accepting);
     // A relay's waiting exchanges end now, each recorded as `shutdown` and
     // answered, so the drain below is not held by an upstream's silence; the
     // drain then also covers exchanges whose clients have gone and whose
@@ -328,16 +419,17 @@ async fn served(state: &State, req: Request<Incoming>) -> Response<Body> {
     if other_transfer_coding(&req) {
         return transfer_coding();
     }
-    if let Err(refusal) = crate::origin::judge(&state.cfg.origin, &seen(&req)) {
+    let seen = seen(&req, state.cfg.tls.is_some());
+    if let Err(refusal) = judge(&state.cfg.origin, &seen) {
         return misdirected(&refusal);
     }
     let Some(gate) = &state.cfg.auth else {
-        return answer(state, Admitted::ungated(req)).await;
+        return answer(state, ungated(req)).await;
     };
     match admit(gate, req) {
         Err(refusal) => *refusal,
         Ok(req) => {
-            let seq = req.seq();
+            let seq = req.decision().map(|(seq, _)| seq);
             let mut resp = answer(state, req).await;
             if let Some(seq) = seq {
                 resp.headers_mut().insert(AUTH_SEQ, HeaderValue::from(seq));
@@ -369,7 +461,7 @@ fn transfer_coding() -> Response<Body> {
     )
 }
 
-/// One header field's values, for [`crate::origin::judge`].
+/// One header field's values, for [`om_gate::origin::judge`].
 fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
     let mut all = req.headers().get_all(name).iter();
     match (all.next(), all.next()) {
@@ -379,15 +471,16 @@ fn field<'a>(req: &'a Request<Incoming>, name: &'static str) -> Field<'a> {
     }
 }
 
-/// What [`crate::origin::judge`] looks at of one request.
-fn seen(req: &Request<Incoming>) -> Seen<'_> {
+/// What [`om_gate::origin::judge`] looks at of one request.
+fn seen(req: &Request<Incoming>, tls: bool) -> Seen<'_> {
     Seen {
         // HTTP/2 carries the host as `:authority` and HTTP/1.0 may name none.
         host_required: req.version() == Version::HTTP_11,
+        tls,
         // On HTTP/2 every request has a scheme, and a front that ends TLS
         // passes on the `https` it was asked for.
         scheme: match (req.version(), req.uri().scheme_str()) {
-            (Version::HTTP_2, Some("https")) => None,
+            (Version::HTTP_2, Some("https")) if !tls => None,
             (_, scheme) => scheme,
         },
         authority: req.uri().authority().map(|a| a.as_str().as_bytes()),
@@ -402,7 +495,7 @@ fn seen(req: &Request<Incoming>) -> Seen<'_> {
 fn misdirected(refusal: &Refusal) -> Response<Body> {
     let status = match refusal {
         Refusal::CrossOrigin | Refusal::CrossSite => StatusCode::FORBIDDEN,
-        Refusal::HostNotServed(_) | Refusal::OtherScheme => StatusCode::MISDIRECTED_REQUEST,
+        Refusal::HostNotServed(_) | Refusal::OtherScheme { .. } => StatusCode::MISDIRECTED_REQUEST,
         _ => StatusCode::BAD_REQUEST,
     };
     json(
@@ -439,7 +532,7 @@ fn admit(
                     StatusCode::TOO_MANY_REQUESTS,
                     serde_json::json!({"error": {"code": "refusals_over_rate",
                         "message": format!("edge.auth: refused and not recorded: more requests \
-                            without this server's credential arrive than it records \
+                            without a right credential arrive than this server records \
                             ({} a second)", gate.rate().per_second)}})
                     .to_string(),
                 );
@@ -456,30 +549,37 @@ fn admit(
             )))
         }
     };
+    let (seq, _) = recorded.decision();
     recorded.pass(req).map_err(|cause| {
+        // Who they are is known and is not the question (RFC 9110, 15.5.4).
+        let (status, code) = match cause {
+            DenyCause::RoleMayNot => (StatusCode::FORBIDDEN, "forbidden"),
+            _ => (StatusCode::UNAUTHORIZED, "unauthenticated"),
+        };
         let mut resp = json(
-            StatusCode::UNAUTHORIZED,
-            serde_json::json!({"error": {"code": "unauthenticated",
+            status,
+            serde_json::json!({"error": {"code": code,
                 "message": format!("edge.auth: {}", cause.words())}})
             .to_string(),
         );
         let headers = resp.headers_mut();
         headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge(cause)));
-        headers.insert(AUTH_SEQ, HeaderValue::from(recorded.seq()));
+        headers.insert(AUTH_SEQ, HeaderValue::from(seq));
         Box::new(resp)
     })
 }
 
-/// The challenge of a 401 (RFC 6750, 3): the realm always, and that the
-/// token is not a right one only when one token was shown. A credential of
-/// another scheme, or one that cannot be read as a token, gets the realm
-/// alone. The body says which it was.
+/// The challenge of a 401 or a 403 (RFC 6750, 3): the realm always, and that
+/// the token is not a right one, or not enough, only when one token was
+/// shown. A credential of another scheme, or one that cannot be read as a
+/// token, gets the realm alone. The body says which it was.
 fn challenge(cause: DenyCause) -> &'static str {
     match cause {
         DenyCause::NoCredential | DenyCause::MalformedCredential => r#"Bearer realm="om-server""#,
         DenyCause::CredentialTooLong | DenyCause::WrongCredential => {
             r#"Bearer realm="om-server", error="invalid_token""#
         }
+        DenyCause::RoleMayNot => r#"Bearer realm="om-server", error="insufficient_scope""#,
     }
 }
 
@@ -493,7 +593,7 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
             Method::GET | Method::HEAD => match engine_stopped(state) {
                 None => text(StatusCode::OK, "ok\n"),
                 Some(why) => {
-                    // Behind a token this route alone is public, and a fault's
+                    // Behind a gate this route alone is public, and a fault's
                     // words may name files: the cause is in GET /v1/engine.
                     let words = match &state.cfg.auth {
                         Some(gate) if !gate.policy().is_open() => "engine stopped\n".into(),
@@ -511,7 +611,9 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/engine" => match *method {
-            Method::GET | Method::HEAD => engine_info(state),
+            Method::GET | Method::HEAD => {
+                engine_info(state, may_read_memory(req.principal().map(|p| p.role())))
+            }
             _ => method_not_allowed("GET, HEAD"),
         },
         "/v1/generate" => match *method {
@@ -545,7 +647,10 @@ async fn answer(state: &State, req: Admitted<Request<Incoming>>) -> Response<Bod
 /// one it states, and, on a reference-executor server, that it is one.
 fn labelled(state: &State, mut resp: Response<Body>) -> Response<Body> {
     let headers = resp.headers_mut();
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // An event stream says more ([`event_stream`]).
+    headers
+        .entry(CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     if state.engine.is_reference() {
         resp.headers_mut()
@@ -563,11 +668,63 @@ fn engine_stopped(state: &State) -> Option<String> {
         .and_then(|b| b.liveness.stopped_why())
 }
 
-fn engine_info(state: &State) -> Response<Body> {
+/// Whether a caller may read what the engine needed (packet AIN-8): the
+/// figure grows with the sequences and the tokens served together, so it
+/// tells one principal of another's work. An owner may; a server with no
+/// principals tells nobody apart and keeps it from nobody.
+fn may_read_memory(role: Option<Role>) -> bool {
+    matches!(role, None | Some(Role::Owner))
+}
+
+/// `engine.working_memory` of `GET /v1/engine`. Null where no plan is
+/// followed, as on the reference executor, which does not allocate through
+/// MLX.
+fn memory_json(watch: Option<&MemoryWatch>, may_read: bool) -> serde_json::Value {
+    let Some(watch) = watch else {
+        return serde_json::Value::Null;
+    };
+    if !may_read {
+        return serde_json::json!({
+            "withheld": "it tells of every principal's requests; an owner may read it",
+        });
+    }
+    let r = watch.report();
+    let p = r.planned;
+    let mut shown = serde_json::json!({
+        "reserve_bytes": p.working_reserve_bytes,
+        "weights_bytes": p.weights_bytes,
+        "page_pool_bytes": p.page_pool_bytes,
+        "snapshot_store_bytes": p.snapshot_store_bytes,
+        "states_outside_pool_bytes": p.states_outside_pool_bytes,
+    });
+    match r.seen {
+        Err(why) => shown["unread"] = why.into(),
+        Ok(seen) => {
+            let need = p.need(seen.peak_active_bytes);
+            // Out of JSON's integers only past 2^63: then its digits.
+            shown["needed_bytes"] = serde_json::Number::from_i128(need)
+                .map_or_else(|| need.to_string().into(), serde_json::Value::Number);
+            shown["reserve_passed"] = p.passes_reserve(need).into();
+            shown["peak_active_bytes"] = seen.peak_active_bytes.into();
+            shown["kept_bytes"] = seen.kept_bytes.into();
+            shown["measured"] = MEMORY_MEASURED.into();
+        }
+    }
+    shown
+}
+
+/// What `needed_bytes` is, beside it in the answer.
+const MEMORY_MEASURED: &str =
+    "the whole process's peak of active bytes, less the four planned parts; \
+     below zero while those were not all in use. kept_bytes is beside it and not in it: the most \
+     freed buffers seen held for reuse, read after each step";
+
+fn engine_info(state: &State, may_read_memory: bool) -> Response<Body> {
     let c = &state.cfg;
     let mut info = serde_json::json!({
             "linked": state.engine.is_linked(),
-            "protocols": ["http/1.1", "h2c"],
+            "protocols": ["http/1.1", if c.tls.is_some() { "h2" } else { "h2c" }],
+            "tls": c.tls.as_ref().map(|t| t.json()),
             "limits": {
                 "max_body_bytes": c.max_body_bytes,
                 "drain_timeout_ms": u64::try_from(c.drain_timeout.as_millis()).unwrap_or(u64::MAX),
@@ -581,16 +738,24 @@ fn engine_info(state: &State) -> Response<Body> {
     });
     if let Some(shown) = info["limits"].as_object_mut() {
         shown.extend(c.limits.json());
+        // In clear text there is no handshake for it to bound.
+        if c.tls.is_none() {
+            shown.remove(LimitField::TlsHandshakeTimeout.name());
+        }
         // A relay counts no token (it has no tokenizer) and buffers no
         // event, and none of its routes applies one of these three.
         if c.relay.is_none() {
             shown.insert("max_prompt_tokens".into(), c.max_prompt_tokens.into());
             shown.insert("max_new_tokens".into(), c.max_new_tokens.into());
             shown.insert("event_buffer".into(), c.event_buffer.into());
+        } else {
+            // It answers whole replies only.
+            shown.remove(LimitField::SseKeepAlive.name());
         }
     }
     if let Some(b) = state.engine.backend_info() {
         info["engine"] = backend_json(b);
+        info["engine"]["working_memory"] = memory_json(state.engine.memory(), may_read_memory);
     }
     if let Some(relay) = &c.relay {
         info["relay"] = crate::relay::info_json(relay);
@@ -709,6 +874,14 @@ fn content_coded(req: &Request<Incoming>) -> bool {
         .any(|c| !c.is_empty() && !c.eq_ignore_ascii_case(b"identity"))
 }
 
+/// The decision that let a request in, as the edge log states it.
+fn gated(req: &Admitted<Request<Incoming>>) -> Gated {
+    match req.decision() {
+        None => Gated::NoGate,
+        Some((seq, digest)) => Gated::Decided { seq, digest },
+    }
+}
+
 /// The request body, or the response that refuses it: not JSON by its type,
 /// coded, too large, unreadable, or not a JSON object.
 async fn read_body(
@@ -809,11 +982,13 @@ async fn text_route(
     route: TextRoute,
 ) -> Response<Body> {
     let cfg = &state.cfg;
+    let gated = gated(&req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
     };
     let body = crate::edge_log::body_digest(&bytes);
+    let asked = Asked { body, gated };
     let Some(edge) = cfg.text.as_ref() else {
         return fail(state, &OmError::hole(HoleId::Tokenizer01));
     };
@@ -831,9 +1006,9 @@ async fn text_route(
             "prompt_tokens": prompt_tokens,
             "text_reply": REFERENCE_TEXT_REPLY,
         });
-        return run(state, prepared.request, prepared.stream, Some(extra), body).await;
+        return run(state, prepared.request, prepared.stream, Some(extra), asked).await;
     }
-    run_text(state, edge.clone(), prepared, body).await
+    run_text(state, edge.clone(), prepared, asked).await
 }
 
 /// `POST /v1/chat/completions` on a relay: the body is forwarded to the API
@@ -943,7 +1118,7 @@ async fn run_text(
     state: &State,
     edge: Arc<TextEdge>,
     prepared: Prepared,
-    body: Digest32,
+    asked: Asked,
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let Prepared {
@@ -952,6 +1127,7 @@ async fn run_text(
         stream,
         model,
         tools,
+        usage_chunk,
     } = prepared;
     let prompt_tokens = request.prompt_tokens.len();
     let writer = Writer::new(
@@ -962,7 +1138,7 @@ async fn run_text(
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, body)
+            .try_submit_body(request, cfg.event_buffer, asked)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -972,8 +1148,7 @@ async fn run_text(
         ticket,
         record: state.engine.backend_info().and_then(|i| i.record),
     };
-    // As in `run`: the status line waits for the engine's first answer, so a
-    // refused request gets its real status.
+    // As in `run`: the status line waits for the engine's first answer.
     let first = events
         .recv()
         .await
@@ -991,12 +1166,12 @@ async fn run_text(
             .or(model)
             .unwrap_or_default(),
         prompt_tokens,
+        usage_chunk,
     };
     if stream {
-        let mut resp = Response::new(TextSse::new(shape, writer, first, events).boxed());
-        let h = resp.headers_mut();
-        h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        return with_request_id(resp, &id);
+        let every = cfg.limits.sse_keep_alive;
+        let body = TextSse::new(shape, writer, tools, first, events, every);
+        return with_request_id(event_stream(body.boxed()), &id);
     }
     let mut writer = writer;
     let mut text = String::new();
@@ -1010,6 +1185,7 @@ async fn run_text(
                 .unwrap_or(Event::Error(OmError::EngineGone)),
         };
         let failure = match ev {
+            Event::Admitted => continue,
             Event::Token(t) => match writer.token(t) {
                 Ok(s) => {
                     text.push_str(&s);
@@ -1029,7 +1205,7 @@ async fn run_text(
                 }
                 Err(fault) => fault.failure(),
             },
-            failure => Failure::of_event(&failure).expect("Token and Done are handled above"),
+            failure => Failure::of_event(&failure).expect("every other event is a failure"),
         };
         return with_request_id(failure.response(false), &id);
     }
@@ -1037,6 +1213,7 @@ async fn run_text(
 
 async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<Body> {
     let cfg = &state.cfg;
+    let gated = gated(&req);
     let bytes = match read_body(state, req).await {
         Ok(b) => b,
         Err(resp) => return resp,
@@ -1046,7 +1223,10 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
     if cfg.relay.is_some() {
         return error_response(&OmError::hole(HoleId::Engine01));
     }
-    let digest = crate::edge_log::body_digest(&bytes);
+    let asked = Asked {
+        body: crate::edge_log::body_digest(&bytes),
+        gated,
+    };
     let body: GenerateBody = match serde_json::from_slice(&bytes) {
         Ok(b) => b,
         Err(e) => {
@@ -1092,7 +1272,7 @@ async fn generate(state: &State, req: Admitted<Request<Incoming>>) -> Response<B
         lane,
         forced: None,
     };
-    run(state, request, stream, None, digest).await
+    run(state, request, stream, None, asked).await
 }
 
 /// Sends `request` to the engine and answers with what comes back: the
@@ -1103,14 +1283,14 @@ async fn run(
     request: GenerateRequest,
     stream: bool,
     extra: Option<serde_json::Value>,
-    body: Digest32,
+    asked: Asked,
 ) -> Response<Body> {
     let cfg = &state.cfg;
     let reference = state.engine.is_reference();
     let (edge_id, mut events, ticket) =
         match state
             .engine
-            .try_submit_body(request, cfg.event_buffer, body)
+            .try_submit_body(request, cfg.event_buffer, asked)
         {
             Ok(x) => x,
             Err(e) => return fail(state, &e),
@@ -1122,8 +1302,10 @@ async fn run(
     };
     // Hold the status line until the engine has answered once, so a request
     // the engine refuses gets a real error status instead of a 200 stream
-    // that fails. If the client leaves while we wait, this future is dropped,
-    // the receiver with it, and the engine sees the request as cancelled.
+    // that fails. That answer is `Admitted` and does not wait for a token, so
+    // a stream opens while the engine still reads the prompt. If the client
+    // leaves while we wait, this future is dropped, the receiver with it, and
+    // the engine sees the request as cancelled.
     let first = events
         .recv()
         .await
@@ -1132,10 +1314,8 @@ async fn run(
         return with_request_id(f.response(reference), &id);
     }
     if stream {
-        let mut resp = Response::new(SseBody::new(first, events, reference).boxed());
-        let h = resp.headers_mut();
-        h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        return with_request_id(resp, &id);
+        let body = SseBody::new(first, events, reference, cfg.limits.sse_keep_alive);
+        return with_request_id(event_stream(body.boxed()), &id);
     }
     let mut tokens: Vec<u32> = Vec::new();
     let mut next = Some(first);
@@ -1148,6 +1328,7 @@ async fn run(
                 .unwrap_or(Event::Error(OmError::EngineGone)),
         };
         match ev {
+            Event::Admitted => {}
             Event::Token(t) => tokens.push(t),
             Event::Done {
                 reason,
@@ -1170,11 +1351,27 @@ async fn run(
                 return with_request_id(json(StatusCode::OK, body.to_string()), &id);
             }
             failure => {
-                let f = Failure::of_event(&failure).expect("Token and Done are handled above");
+                let f = Failure::of_event(&failure).expect("every other event is a failure");
                 return with_request_id(f.response(reference), &id);
             }
         }
     }
+}
+
+/// A 200 whose body is an event stream, with the two fields that ask what is
+/// between here and the client to pass each event on as it comes:
+/// `no-transform`, because a proxy that compresses first gathers, and nginx's
+/// own word for "do not buffer".
+fn event_stream(body: Body) -> Response<Body> {
+    let mut resp = Response::new(body);
+    let h = resp.headers_mut();
+    h.insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    h.insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-transform"),
+    );
+    h.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    resp
 }
 
 /// The numbers a reply of a request that reached the engine carries.
@@ -1253,7 +1450,7 @@ impl Failure {
     /// The failure an event reports, or `None` for a token or a normal end.
     pub(crate) fn of_event(ev: &Event) -> Option<Failure> {
         match ev {
-            Event::Token(_) | Event::Done { .. } => None,
+            Event::Admitted | Event::Token(_) | Event::Done { .. } => None,
             Event::Error(e) => Some(Failure::of_error(e)),
             Event::Backpressure(message) => Some(Failure {
                 status: StatusCode::TOO_MANY_REQUESTS,
@@ -1427,9 +1624,47 @@ mod tests {
                 ..ServerConfig::default()
             },
         );
-        let body = engine_info(&state).into_body().collect().await;
+        let body = engine_info(&state, true).into_body().collect().await;
         let info: serde_json::Value = serde_json::from_slice(&body.unwrap().to_bytes()).unwrap();
         assert_eq!(info["kernel_sets"], listed);
+    }
+
+    /// Packet AIN-8: the need of the recorded load (b) beside its reserve, an
+    /// engine that cannot be read, and none followed.
+    #[test]
+    fn the_working_memory_is_shown_beside_the_reserve_it_was_planned_with() {
+        let planned = om_drive::PlannedMemory {
+            weights_bytes: 799_886_088,
+            page_pool_bytes: 126 * 786_432,
+            snapshot_store_bytes: 2 * 20_201_472,
+            states_outside_pool_bytes: 3 * 20_201_472,
+            working_reserve_bytes: 116_601_440,
+        };
+        let read = |peak| {
+            let watch = MemoryWatch::new(planned);
+            watch.note(Ok(om_engine_sys::engine::MemoryStats {
+                active_bytes: 999_966_009,
+                cache_bytes: 33_553_779,
+                peak_active_bytes: peak,
+                cache_limit_bytes: None,
+            }));
+            memory_json(Some(&watch), true)
+        };
+        let at = read(1_116_585_320);
+        assert_eq!(at["needed_bytes"], 116_601_440);
+        assert_eq!(at["reserve_bytes"], 116_601_440);
+        assert_eq!(at["reserve_passed"], false, "a need at the reserve");
+        assert_eq!(at["peak_active_bytes"], 1_116_585_320);
+        assert_eq!(at["kept_bytes"], 33_553_779);
+        assert_eq!(read(1_116_585_321)["reserve_passed"], true);
+        assert_eq!(read(0)["needed_bytes"], 116_601_440_i64 - 1_116_585_320);
+
+        let watch = MemoryWatch::new(planned);
+        watch.note(Err(OmError::Refused("engine.memory: (UNSUPPORTED)".into())));
+        let unread = memory_json(Some(&watch), true);
+        assert!(unread["unread"].as_str().unwrap().contains("UNSUPPORTED"));
+        assert!(unread.get("needed_bytes").is_none());
+        assert!(memory_json(None, true).is_null());
     }
 
     #[test]

@@ -36,7 +36,8 @@
 //! ```
 //!
 //! any number of them, with nothing but white space between and after them.
-//! Text before the first is the reply's `content`. A mark that is quoted opens
+//! Text before the first is the reply's `content`, and a stream sends of it
+//! what is sure to be that ([`words`]). A mark that is quoted opens
 //! no call ([`opens`]). A value ends at the first closing mark, and one with a
 //! line that starts or ends as the lines of a call do is refused: it may be the
 //! rest of the reply behind a parameter that was not closed. Behind other text
@@ -358,6 +359,25 @@ pub(crate) fn opens(text: &str) -> Option<usize> {
     calls.find(|at| !quoted(*at)).into_iter().chain(line).min()
 }
 
+/// How much of a reply that is still being written is words whatever comes
+/// next: up to where a call opens, or up to a last `<` that may yet grow into
+/// a mark. The second value says that a call has opened and no later text
+/// undoes it; the mark at the very end may still turn out to be quoted.
+/// Asked of the text from the start of any line, it answers for that part.
+pub(crate) fn words(text: &str) -> (usize, bool) {
+    if let Some(at) = opens(text) {
+        return (at, text[at..] != *CALL_OPEN);
+    }
+    let Some(at) = text.rfind('<') else {
+        return (text.len(), false);
+    };
+    let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let starts_line = text[line..at].trim_start().is_empty();
+    let may = |mark: &str| mark.starts_with(&text[at..]);
+    let held = may(CALL_OPEN) || (starts_line && LEFT_OPEN.iter().any(|m| may(m)));
+    (if held { at } else { text.len() }, false)
+}
+
 /// Reads the calls of `text` (see the module docs). `Ok(None)` when it opens
 /// none; `Err` says where it left the form.
 pub(crate) fn read_calls(text: &str, offered: &[Offered]) -> Result<Option<Calls>, LeftForm> {
@@ -637,6 +657,57 @@ mod tests {
     /// Two calls with one or two of their marks or line breaks left out, given
     /// twice, or moved: what is read is what was meant, or nothing is, and no
     /// text that holds a mark is taken for words.
+    #[test]
+    fn what_is_said_to_be_words_stays_so_whatever_comes_next() {
+        let call = "<tool_call>\n<function=f>\n</function>\n</tool_call>";
+        let texts = [
+            "",
+            "plain words, a < b, and é",
+            "a <tool",
+            "a <tool_calls> of another kind <",
+            "it writes `<tool_call>` to call, \"<tool_call>\" too",
+            "`<tool_call>` and\n<tool_call>\n<function=f>\n</function>\n</tool_call>",
+            "`<tool_call>\n",
+            "one\n  <function=f>\n</function>",
+            "one <function=f> two\n<functional",
+            "x\n</tool_call> y",
+            "x </tool_call> y\n</tool_cal",
+            "\n\n<parameter=k>",
+            &format!("words before {call}"),
+            &format!("{call}\n{call}"),
+        ];
+        for text in texts {
+            let end = opens(text).unwrap_or(text.len());
+            let (mut said, mut had_opened) = (0, false);
+            for to in (0..=text.len()).filter(|&to| text.is_char_boundary(to)) {
+                let (n, opened) = words(&text[..to]);
+                assert!(n <= end, "{text:?} to {to}: {n} is past {end}");
+                assert!(n >= said, "{text:?} to {to}: {n} takes back {said}");
+                assert!(opened >= had_opened, "{text:?} to {to}");
+                if opened {
+                    assert_eq!((n, opens(text)), (end, Some(end)), "{text:?} to {to}");
+                }
+                // Read from the start of the line the last word is on, as a
+                // stream reads it, the answer is the same.
+                let line = text[..said].rfind('\n').map_or(0, |i| i + 1);
+                let (m, o) = words(&text[line..to]);
+                assert_eq!((line + m, o), (n, opened), "{text:?} to {to} from {line}");
+                (said, had_opened) = (n, opened);
+            }
+            // Nothing is held that could not become a mark.
+            assert!(
+                end - said < CALL_OPEN.len().max("<parameter=".len()),
+                "{text:?}"
+            );
+        }
+        assert_eq!(words("a < b"), (5, false));
+        assert_eq!(words("a <"), (2, false));
+        assert_eq!(words("a <func"), (7, false));
+        assert_eq!(words("a\n <func"), (3, false));
+        assert_eq!(words("a <tool_call>"), (2, false));
+        assert_eq!(words("a <tool_call>\n"), (2, true));
+    }
+
     #[test]
     fn a_damaged_reply_is_refused_or_read_as_it_was_meant() {
         let marks = |of: &str| -> Vec<String> {

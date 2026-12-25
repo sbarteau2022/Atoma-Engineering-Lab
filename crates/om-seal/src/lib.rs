@@ -48,8 +48,21 @@
 //! caller that asked for one, so stripping the list is not an edit nobody
 //! sees; and a requirement of two algorithms is two entries that both hold.
 //!
+//! # Completeness
+//!
+//! A chain that lost its newest entries still verifies. A closed run's
+//! admission log is therefore checked against its input log, whose head the
+//! manifest holds: one whole frame per admitted request, or
+//! [`ServerRun::open`] refuses it. [`Verified::unclaimed`] counts the admitted
+//! requests no call of the harness run names.
+//!
 //! # Stated limits
 //!
+//! - **An unclosed run may lack its last admissions.** A kill can fall between
+//!   the scheduler's admission and the frame's sync, so the check above is for
+//!   closed runs only: on an unclosed one a cut tail and a crash look alike.
+//! - **A run whose admission log could not be written does not seal.** The
+//!   server refuses that request's reply, but the input log still names it.
 //! - **Who signs.** Unsigned, the seal detects an edit relative to a seal
 //!   digest someone holds; it does not say who made it. Signed, it says which
 //!   key vouched for the body, and only as far as the caller's trust in that
@@ -73,13 +86,14 @@ use om_core::{CoreLog, Entry};
 use om_harness::agent::log::LoopLog;
 use om_harness::ir::harness_loop::{EntryKind, LoopPlan};
 use om_harness::{replay_loop, DirStore};
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use om_sched::{InputEvent, InputLog};
 use om_server::edge_log::{
     body_digest, prompt_digest, read_edge_log, EdgeFrame, EdgeLog, RecordId,
 };
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub mod auth;
@@ -487,6 +501,7 @@ impl ServerRun {
         }
         let core = CoreLog::decode_verified(&read(dir, FILE_CORE)?, manifest.heads.core)?;
         let inputs = InputLog::decode_verified(&read(dir, FILE_INPUTS)?, manifest.heads.input)?;
+        check_admissions(dir, &edge, &inputs)?;
         Ok(ServerRun {
             dir: dir.to_path_buf(),
             id,
@@ -593,6 +608,53 @@ impl ServerRun {
     }
 }
 
+/// The admission log of a closed run against its input log, both ways. The
+/// chain of `edge.log` cannot show that its newest frames are gone (what is
+/// left still verifies), and nothing in the server's own record binds its
+/// head; the input log's head is in the manifest and it names every request
+/// the scheduler admitted. So a closed run holds one frame per admitted
+/// request, whole and with the prompt the scheduler was given, or it does not
+/// open.
+fn check_admissions(dir: &Path, edge: &EdgeLog, inputs: &InputLog) -> Result<(), OmError> {
+    if edge.torn > 0 {
+        return Err(refuse(
+            "the admission log of a closed run ends inside a frame: a clean stop leaves whole frames",
+            format!("dir={}, torn_bytes={}", dir.display(), edge.torn),
+        ));
+    }
+    let mut frames: BTreeMap<u64, &EdgeFrame> = edge.frames.iter().map(|f| (f.ticket, f)).collect();
+    for r in inputs.receipts() {
+        let InputEvent::Submit(q) = &r.body().event else {
+            continue;
+        };
+        let Some(f) = frames.remove(&q.id) else {
+            return Err(refuse(
+                "the scheduler admitted a request the admission log does not hold: a frame was lost or cut",
+                format!("dir={}, ticket={}", dir.display(), q.id),
+            ));
+        };
+        if prompt_digest(&q.prompt) != f.prompt || q.prompt.len() as u32 != f.prompt_tokens {
+            return Err(refuse(
+                "the prompt the scheduler admitted is not the prompt the edge recorded",
+                format!(
+                    "dir={}, ticket={}, tokens={}, frame_tokens={}",
+                    dir.display(),
+                    q.id,
+                    q.prompt.len(),
+                    f.prompt_tokens
+                ),
+            ));
+        }
+    }
+    if let Some((ticket, f)) = frames.pop_first() {
+        return Err(refuse(
+            "the admission log holds a request the scheduler never admitted",
+            format!("dir={}, ticket={ticket}, frame={}", dir.display(), f.seq),
+        ));
+    }
+    Ok(())
+}
+
 /// A harness run directory (`om-loop --out`), with its log replayed.
 pub struct LoopRun {
     pub dir: PathBuf,
@@ -600,19 +662,6 @@ pub struct LoopRun {
     pub log: LoopLog,
     /// The transcript's request files, in order.
     pub transcript: Vec<PathBuf>,
-}
-
-fn parse_hex(text: &str) -> Option<Digest32> {
-    let t = text.trim().as_bytes();
-    if t.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (k, p) in t.chunks(2).enumerate() {
-        let s = std::str::from_utf8(p).ok()?;
-        out[k] = u8::from_str_radix(s, 16).ok()?;
-    }
-    Some(Digest32(out))
 }
 
 impl LoopRun {
@@ -625,9 +674,9 @@ impl LoopRun {
             ));
         }
         let head_text = String::from_utf8_lossy(&read(dir, "loop.head")?).to_string();
-        let head = parse_hex(&head_text).ok_or_else(|| {
+        let head = unhex(head_text.trim()).map(Digest32).ok_or_else(|| {
             refuse(
-                "loop.head is not 64 hex digits",
+                "loop.head is not 64 lowercase hex digits",
                 format!("dir={}", dir.display()),
             )
         })?;
@@ -804,6 +853,10 @@ pub struct Verified {
     pub served: usize,
     pub closed: usize,
     pub signatures: usize,
+    /// Requests the given servers admitted that no call of this run names:
+    /// another client's, or a call this run does not own up to. The seal
+    /// cannot tell which, so it says how many.
+    pub unclaimed: usize,
 }
 
 /// Checks a stored seal against both sides with no trusted key: every
@@ -831,6 +884,13 @@ pub fn verify_trusting(
     let seal = Seal::decode(seal_bytes)?;
     check_signatures(&seal, &required, trusted)?;
     check_body(&seal, run, servers)?;
+    let claimed: BTreeSet<Digest32> = seal
+        .body
+        .calls
+        .iter()
+        .filter_map(|c| c.at.as_ref().map(|a| a.frame))
+        .collect();
+    let admitted: usize = servers.iter().map(|s| s.edge.frames.len()).sum();
     Ok(Verified {
         body_digest: seal.body.digest(),
         calls: seal.body.calls.len(),
@@ -842,6 +902,8 @@ pub fn verify_trusting(
             .filter(|c| c.at.as_ref().is_some_and(|a| a.core.is_some()))
             .count(),
         signatures: seal.auth.len(),
+        // Every claimed frame was found in one of these logs by the rebuild.
+        unclaimed: admitted - claimed.len(),
     })
 }
 

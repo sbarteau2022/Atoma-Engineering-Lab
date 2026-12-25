@@ -509,8 +509,8 @@ fn trial_in(
     // template names, with the gate's command and the kit's tools beside
     // it; each run's own warning goes to a file under OUT, so it is said
     // once here. The helpers that make the start states do not get it.
-    let mut reach = crate::record_lines::Reach::of_template(&template.child_args());
-    (reach.gate, reach.plans) = (true, true);
+    let mut reach = crate::record_lines::Reach::of_template(&template.args);
+    reach.gate = true;
     let credentials = reach.variables();
     let reach = crate::record_lines::children_s_reach("kit trial", &reach);
     let started = lay_out_set(
@@ -544,7 +544,7 @@ fn trial_in(
                     &run_folder_of(folder, arm, &name)?.join("work"),
                     st.tree,
                 )?;
-                let mut args = template.child_args();
+                let mut args = template.args.clone();
                 args.extend([
                     "--out".to_string(),
                     format!("{arm}/{name}"),

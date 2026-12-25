@@ -3531,7 +3531,6 @@ mod tests {
                     fraction: 1.0,
                     origin: RopeOrigin {
                         scheme: Origin::Stated,
-                        theta: Origin::Stated,
                         fraction: Origin::Stated,
                     },
                 },

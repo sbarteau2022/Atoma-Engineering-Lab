@@ -55,7 +55,7 @@ MAX_NEW_TOKENS = 512
 WALL_PER_TURN = 60
 # om-loop flags that need its `finish` tool or its shell, which no run of
 # this adapter offers (--no-builtin-tools); om-loop refuses each beside it.
-NEEDS_BUILTIN = ("--stall-limit", "--verifier", "--executor-label", "--legacy-history", "--pre-live-plan")
+NEEDS_BUILTIN = ("--stall-limit", "--verifier", "--executor-label")
 ADAPTER_FILES = ("adapter.py", "adapter_log.py", "convert.py", "mcp_client.py", "mcp_json.py",
                  "offer_table.py", "proxy.py", "split.py", "suite_bridge.py", "suite_env.py", "tool_server.py")
 
