@@ -17,10 +17,10 @@ name: gate
 # have issues with the implementations integrating". A newer push to a pull
 # request stops the run it replaces; other runs are never stopped.
 #
-# Each test runs once in a pull request's run (2026-12-25, ONE_MIND §3.3.1
-# Result 13): the gate job runs a crate's suite, and a job that builds the crate
-# with a feature runs the tests that reach the feature's code. The full runs
-# repeat every suite in every job (`WHOLE` in those steps).
+# A suite runs once in a pull request's run (2026-12-25, ONE_MIND §3.3.1 Result
+# 13): the gate job runs it, and a job that builds the crate with a feature runs
+# the test files that can reach the feature's code. The full runs repeat every
+# suite in every job (`WHOLE` in those steps).
 #
 # What a run costs (2026-12-24, ONE_MIND §3.3.1 Result 11). Which jobs run is
 # decided in one place, JOBS in scripts/ci/scope.py; a job's `if` looks its own
@@ -515,9 +515,10 @@ jobs:
         run: nproc && free -m && df -h / && du -sm target
 
   # Packet SYS (ONE_MIND.md §8.4.50, gate G-SYS-0, task SYS-6): the system gate. Every night, by
-  # hand, and on a change to a crate it enters through or runs on when the gate job does not run
-  # om-harness-model's suite, which holds every leg but the first; the first is a test of om-server
-  # (JOBS in scripts/ci/scope.py). scripts/ci/system_gate.sh prints a report leg by
+  # hand, and on a change to the server or to the scheduler and driver beneath it. A change to the
+  # harness or the seal alone does not bring it: its first leg is a test of the server, which is
+  # built from neither, and the gate job runs the others with om-harness-model's suite (JOBS in
+  # scripts/ci/scope.py). scripts/ci/system_gate.sh prints a report leg by
   # leg; the archived PR-HAR-1-API passes take hours on the CPU oracle and run only by hand
   # (`system_gate.sh --archived`).
   system:
@@ -720,7 +721,7 @@ jobs:
         if: contains(fromJSON(needs.scope.outputs.crates), 'om-code') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')
         env:
           WHOLE: ${{ needs.scope.outputs.full == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family') }}
-        # h_parse reads the repository's Rust files with the Rust parser, and is most of the suite's time.
+        # h_parse, the suite's slowest file, reads the repository's Rust files with the Rust parser alone.
         run: |
           if [ "$WHOLE" = true ]; then skip=; else skip="-- --skip h_parse::"; fi
           cargo test -p om-code --features c-family $skip
@@ -730,14 +731,16 @@ jobs:
       - name: Clippy om-harness-model with the c-family feature, warnings denied
         run: cargo clippy -p om-harness-model --features c-family --all-targets -- -D warnings
 
-      # The gate job runs the suite. What reaches the C-family parser is a run over a code graph, and such a run states
-      # the digest that `om-loop code digest` printed, so the files that ask for it are the ones run here: 6 of the
-      # suite's 270 tests reach the parser (Result 13, by making it panic).
+      # What reaches the C-family parser is `om-loop code`, or a run over a code graph, which states the digest that
+      # `om-loop code digest` printed; so the files that ask for either are the ones run here: 6 of the suite's 270 tests
+      # reach the parser (Result 13, by making it panic). The gate job runs the suite whenever this step runs: om-code can
+      # be in scope alone, when a file changed that only its tests read, and then neither has a reason to.
       - name: Test om-harness-model with the c-family feature
+        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')
         env:
           WHOLE: ${{ needs.scope.outputs.full == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family') }}
         run: |
-          tests="$(grep -l '"digest"' crates/om-harness-model/tests/suite/*.rs | sed 's|.*/\(.*\)\.rs|\1::|')"
+          tests="$(grep -lE '"(digest|seams)"' crates/om-harness-model/tests/suite/*.rs | sed 's|.*/\(.*\)\.rs|\1::|')"
           test -n "$tests"
           if [ "$WHOLE" = true ]; then cargo test -p om-harness-model --features c-family
           else cargo test -p om-harness-model --features c-family --test suite -- $tests; fi

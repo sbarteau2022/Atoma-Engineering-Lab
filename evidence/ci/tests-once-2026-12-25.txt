@@ -1,4 +1,6 @@
 What a pull request's run does twice, for ONE_MIND §3.3.1, Result 13. Read and measured on 2026-12-25, 02:00Z to 04:20Z.
+Corrected the same day after an independent review (evidence/review/tests-once-R15.txt), before anything of it was merged:
+sections 5 and 6 are new readings, and what the review found wrong in the others is put right in place.
 
 GitHub's side: the runs of the workflow `gate` that did paid work between 2026-12-24T19:51Z, when the repository became
 private, and 2026-12-25T02:57Z, when its free minutes were used up (`gh api repos/<owner>/<repository>/actions/...`: each
@@ -17,28 +19,32 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
     c-family    om-code                      136         56   abi::linked, c_family, two of cli, three of link, five of port
     c-family    om-harness-model             270          6   code4_symbols (4), dispatch (1), symbol_pins_options (1)
     edge        om-harness-model             271          3   ctx1b_options, loop2_options, run_folder (1 each)
-    mlx         om-core, om-drive            all programs that make an engine
+    mlx         om-core, om-drive            not one of om-core's eight programs and all but five of om-drive's
     mlx         om-server                    auth, limits, limits_attack, relay, streaming, text_routes and tls start no engine;
                                              they reach the device's description when the server starts, and so do transport,
                                              contract and binary, which still run
 
   Not left out although no test of theirs reaches the feature: digests, spans, hostile and seam of om-code (under a second
-  together). h_parse is left out: it reads the repository's Rust files with the Rust parser and is most of the suite's time.
-  With MLX compiled in, the page pool and the snapshot store are other C++ code, so a program that makes an engine is never
-  one to leave out.
+  together). h_parse is left out: it reads the repository's Rust files with the Rust parser and is the suite's slowest file.
+  With MLX compiled in, the page pool and the snapshot store are other C++ code too, and no probe was put there. So a program
+  without a hit is not shown to be the same without MLX, and only the seven of om-server that start no engine by their own
+  text are left out. Thirteen other files of om-server, om-core's programs and five of om-drive's (g3_status, journal_cost,
+  mlx_residency, r22_sched_concurrency_probe, seam) had no hit and still run: they take little time.
 
   The filters: the harness's files that hold the text "--memory" (the option that gives a run a store) are exactly the three
-  files above, and those that hold "digest" (the command whose answer a run over a code graph must state) are exactly the three
-  of c-family. No file under tests/suite/common holds either; a check fails if one does.
+  files above, and those that hold "digest" or "seams" (`om-loop code digest`, whose answer a run over
+  a code graph must state, and the other command that parses) are exactly the three of c-family. No file under
+  tests/suite/common holds any of them; a check fails if one does.
 
 2. The steps, whole and narrowed, on two processors
 
     om-memory job, tests of om-harness-model with edge     42.2      1.3
       the same with om-memory in scope                    107       32.4   (27.5 of the 107 is the build)
-    om-harness-model with c-family, three rounds          42.4 34.8 35.1    5.1  5.1  5.2
-    om-code with c-family, three rounds                   42.3 42.4 40.8   30.2 28.2 28.9
+    om-harness-model with c-family, three rounds          42.4 34.8 35.1    5.1  5.1  5.2   (medians 35.1 and 5.1)
+    om-code with c-family, three rounds                   42.3 42.4 40.8   30.2 28.2 28.9   (medians 42.3 and 28.9)
     om-core, om-drive and om-server with MLX              156.5    93.5    (built before; two tests at a time)
       the same with four tests at a time                  138.0    88.4
+  Where one number stands it is one reading.
 
   Nothing failed: 25 tests of the harness with c-family, 28 with edge, 132 of om-code, and with MLX 585 in 65 programs
   where the whole step has 711 in 75. The ten are om-server's seven and the doc tests of the three crates. Each of them ran in
@@ -46,8 +52,10 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
 
 3. Lint without the C++ engine
 
-  om-engine-sys's build script compiled the C++ for `cargo clippy` too. Two steps of the gate job and one of the MLX job paid
-  for it. All crates of the workspace built anew each time, crates.io's kept; three rounds, before and after in turn.
+  om-engine-sys's build script compiled the C++ for `cargo clippy` too. The first lint step that needs the crate paid for it in
+  each job: the workspace's lint and the lint of the mlx feature's Rust in the gate job, and one step each in the MLX, om-memory,
+  om-mind and om-code jobs. The readings below had all crates of the workspace built anew each time, crates.io's kept; three
+  rounds, before and after in turn.
 
     gate job, workspace        before 46.4 46.1 47.4   after 38.9 37.9 42.1
     gate job, mlx check        before 18.9 18.5 19.1   after 11.4 11.6 11.4
@@ -88,35 +96,37 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
     om-telemetry --test suite             3.3    2.5
     all                                 304.4  280.9
 
-  A second reading of ten of them with 2, 4 and 8 threads (60 runs, none failed) put the harness's suite at 34 s with 2, 19 and
-  26 with 4, 16 and 28 with 8. The programs that compute (om-code, om-sched, om-drive) gain nothing or lose a little.
+  A second reading of ten of them with 2, 4 and 8 threads (60 runs, none failed) put the harness's suite at 46 and 34 s with 2,
+  19 and 26 with 4, 16 and 28 with 8. The programs that compute (om-code, om-sched, om-drive) gain nothing or lose a little.
 
 5. The paid runs under the new rules
 
-  Each run's change was put through the new scope.py at the commit it ran on; a job that would not have run is taken out,
-  and a step that would have been shorter is shortened by what sections 2 to 4 say, or by the same tests' time in the logs of
-  GitHub where that was read (the constants at the top of replay.py). First each run with its minutes billed and its minutes
-  replayed, then the sums.
+  Each run's change was put through the new scope.py at the commit it ran on. A run is full when its own scope job said
+  "everything". The system gate's job is taken out where the new rule does not bring it, and a step that is shorter now is
+  shortened by what sections 2 to 4 say, or by the same tests' time in the logs of GitHub where that was read (the constants at
+  the top of replay.py). A job that ran under an older rule and would not run today for another reason is left in, so the
+  minutes are what this change alone takes away. Read again at 05:33Z, when the last two of the runs had ended.
+  Each run with its minutes billed and its minutes replayed, then the sums.
 
-    51712747817 push full 6 6
-    51712243700 pull scoped 31 21
+    51712747817 push full 95 94
+    51712243700 pull scoped 44 36
     51711164356 pull scoped 15 12
-    51710943209 push scoped 23 14
+    51710943209 push scoped 23 19
     51710705504 push scoped 1 1
-    51709075448 pull full 91 90
-    51701887072 pull scoped 25 15
+    51709075448 pull full 91 89
+    51701887072 pull scoped 25 22
     51701217522 pull full 91 89
-    51692576680 pull scoped 28 22
-    51692390865 pull scoped 23 17
+    51692576680 pull scoped 28 20
+    51692390865 pull scoped 23 16
     51692227614 pull scoped 1 1
-    51691535076 pull scoped 6 6
-    51691501128 pull scoped 28 20
+    51691535076 pull scoped 6 5
+    51691501128 pull scoped 28 19
     51691230157 push scoped 25 19
     51690741473 pull scoped 21 17
     51690695224 pull scoped 1 1
-    51690183148 pull scoped 26 20
+    51690183148 pull scoped 26 19
     51689389473 pull scoped 1 1
-    51689244426 pull scoped 14 12
+    51689244426 pull scoped 14 11
     51689243068 pull scoped 24 17
     51689242956 pull scoped 22 19
     51689241980 pull scoped 36 26
@@ -124,88 +134,147 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
     51689239689 pull scoped 22 18
     51689240445 pull scoped 21 17
     51689239272 pull scoped 5 5
-    51687514424 pull scoped 6 6
+    51687514424 pull scoped 6 5
     51687464638 pull scoped 14 12
     51687186167 push scoped 1 1
-    51683559684 pull scoped 40 30
+    51683559684 pull scoped 40 34
     51677504639 push full 13 12
-    51677053331 pull scoped 72 63
-    51675306536 pull full 65 64
-    51670590813 pull full 77 75
+    51677053331 pull full 72 70
+    51675306536 pull full 65 63
+    51670590813 pull full 77 74
     51669517395 pull scoped 5 5
     51667776617 pull scoped 22 16
     51667515492 pull scoped 4 4
     51667512786 pull scoped 20 17
     51667512832 pull scoped 20 16
     51667512552 pull scoped 5 5
-    51667512981 pull scoped 13 11
-    51667512438 pull scoped 19 11
-    51667513484 pull scoped 20 13
+    51667512981 pull scoped 13 10
+    51667512438 pull scoped 19 15
+    51667513484 pull scoped 20 17
     51667512203 pull scoped 17 14
     51667513742 pull scoped 37 29
-    51667510943 pull scoped 49 39
-    51664485614 push scoped 91 87
-    51663869988 pull scoped 41 35
+    51667510943 pull scoped 49 37
+    51664485614 push full 91 89
+    51663869988 pull scoped 41 33
     51663841951 pull scoped 16 13
     51663838397 pull scoped 17 14
     51663837644 pull scoped 21 18
-    51663835819 pull scoped 19 12
-    51663835452 pull scoped 20 13
+    51663835819 pull scoped 19 16
+    51663835452 pull scoped 20 17
     51663836376 pull scoped 5 5
     51663836013 pull scoped 46 38
     51663835558 pull scoped 56 45
     51663834562 pull scoped 12 10
     51663834227 pull scoped 6 6
-    51662091640 pull full 90 88
+    51662091640 pull full 90 87
     51661154109 pull scoped 48 40
-    51660582524 pull scoped 81 78
-    51658820602 push scoped 22 16
-    51658746438 pull scoped 94 89
-    51657127304 pull scoped 20 15
+    51660582524 pull full 81 79
+    51658820602 push scoped 22 20
+    51658746438 pull full 94 92
+    51657127304 pull scoped 20 19
     51656881150 pull scoped 5 5
-    51656876473 pull scoped 80 75
+    51656876473 pull full 80 79
     51656748681 pull scoped 13 10
-    51656468819 push scoped 92 85
+    51656468819 push full 92 90
 
     84 runs of the gate, 68 with a job that was billed; 9 runs of fold-log not counted
     job                                           jobs  billed   new  gone
-    fmt / clippy / test / freeze                    61    540    515    0
-    om-mind with the surreal feature                28    330    330    0
-    MLX executor on the CPU backend (PORT-0)        36    276    197    0
-    om-memory with the edge feature                 28    192    163    0
-    om-code with the c-family feature               31    168    131    0
-    system gate                                     37    152     47   26
-    native engine suites (MLX CPU)                  11    150    150    0
-    native engine suites (portable)                 11    128    128    0
+    fmt / clippy / test / freeze                    63    572    539    0
+    om-mind with the surreal feature                29    353    348    0
+    MLX executor on the CPU backend (PORT-0)        37    285    213    0
+    om-memory with the edge feature                 29    201    175    0
+    om-code with the c-family feature               32    176    141    0
+    native engine suites (MLX CPU)                  12    160    160    0
+    system gate                                     37    152     94   15
+    native engine suites (portable)                 12    139    139    0
     scope                                           68     68     68    0
-    total 2004 1729 13.7%
-    {'system': 93, 'once': 86, 'lint': 36, 'parity': 31, 'threads': 15} minutes of time by part, before rounding
-     54 scoped of a pull request    1316  1082  a run 24.4 20.0
-      2 full on main                  19    18  a run 9.5 9.0
-      7 scoped on main               255   223  a run 36.4 31.9
-      5 full of a pull request       414   406  a run 82.8 81.2
+    total 2106 1877 10.9%
+    {'lint': 51, 'threads': 17, 'suites': 72, 'parity runner': 25, 'system gate': 51} minutes of time by part, before rounding
+     50 scoped of a pull request    1002   810  a run 20.0 16.2
+      4 full on main                 291   285  a run 72.8 71.2
+      5 scoped on main                72    60  a run 14.4 12.0
+      9 full of a pull request       741   722  a run 82.3 80.2
 
-  `once` is a test run a second time in a feature job; `parity` the build of the parity runner of sandbox/mlx-executor when
-  neither it nor a crate it is made from had changed. 26 of the 37 runs of the system gate followed a gate job that had run
-  every leg.
+  `suites` is a test run a second time in a feature job; `parity runner` its build when neither it nor a crate it is made from
+  had changed; `system gate` its job for a change of om-harness-model or om-seal alone.
 
   A rule tried and left out: after a new push, not running a job (or a crate's tests) again whose inputs an earlier green run had
-  already tested. Inputs: the crate, everything it reaches in the workspace, and the files scope.py knows it reads. Jobs that
-  were still running or were stopped are counted here with the minutes they had used, so the sum is larger than above.
+  already tested. Inputs: the crate, everything it reaches in the workspace, and the files scope.py knows it reads. The runs on
+  main one by one, with whether today's rules (scope.py --tested) start nothing for them; then the sums.
 
-     159   7.6%  main, after a merge (Result 11 and its fix in Result 12 took these away)
-     114   5.4%  pull requests, 21:09Z: main merged into ten open branches at once
+    paid 2106 saved 354 {'gate tests': 84, 'system': 42, 'code-c-family': 42, 'mlx-cpu': 75, 'native': 37, 'mind': 32, 'memory': 17, 'native2': 25} jobs not predicted in 6
+    12-24T20:08 51658820602 17 True
+    12-24T20:48 51664485614 83 True
+    12-24T22:21 51677504639 6 False
+    12-25T00:06 51691230157 20 True
+    12-25T02:39 51710943209 11 False
+    12-25T02:53 51712747817 27 False
+     120   5.7%  main, ended by Results 11 and 12: yes
       76   3.6%  other pushes to a pull request
-     349 of 2096
+     114   5.4%  pull requests, 21:09Z: main merged into ten open branches at once
+      44   2.1%  main, ended by Results 11 and 12: no
 
-6. Mutants of the new checks
+  The 44 minutes on main that no rule has ended: main had moved between the pull request's run and the merge (two runs), or the
+  merge brought the rule itself (51677504639).
 
-  Each was put in alone and scripts/ci/tests/test_scope.py run. All ten made it fail.
-    NO_ENGINE of the MLX step: one more program than the list the test states, one that starts an engine (transport), and one
-    that does not exist; the text "--memory" of the memory step and "digest" of the c-family step changed; "--memory" put into
-    tests/suite/common/mod.rs (this one was missed until the check looked into folders); the system gate's rule without its new
-    condition; `parity` always false; the parity runner's crates without the crates below them; another file of om-code's
-    suite (hostile) left out in place of h_parse.
+  Another left out, one job for the three optional features of om-harness-model (onejob.py), over the runs that had all three:
+
+    27 runs with all three; minutes of the three jobs 587 saved: least 59 10% most 119 20% job that ended last: {'om-mind with': 15, 'fmt / clippy': 10, 'native engin': 1, 'om-code with': 1}
+
+  Least is two set-ups fewer. Most is also the two shorter lints and the building of the two shorter test steps at no cost.
+
+  The search for the crates that read a changed file: 150 paths of this repository took 20.9 s with a search each and 1.2 s
+  with one search for all, on the idle container. The review compared both on all 237 merges of main (7,876 paths): the same
+  crates every time, 2,082 s against 118 s on a loaded machine.
+
+6. Breakages of the new checks
+
+  Before the review ten were tried and all ten made scripts/ci/tests/test_scope.py fail, one of them only after its check looked
+  into folders. The review tried 33 others and 17 went unnoticed. The tests were widened from 65 to 73, and then these
+  41 were put in, each alone, in a copy of the tree (mutants.py). All make it fail. Two did not at first,
+  and a test was tightened for each: the search with the first two paths only, and the filter of c-family without "seams".
+
+    system without om-sched
+    system without om-drive
+    system without om-server
+    readers: first two paths
+    system with om-seal again
+    readers: last path only
+    readers: first path only
+    workflow and scripts/ci not read
+    parity without native
+    parity by crates
+    parity: runner manifest only
+    parity without whole
+    named: no renames
+    named: no target tables
+    everything: parity false
+    named: no build-dependencies
+    memory: WHOLE without full
+    c-family: WHOLE without full, both
+    mlx: WHOLE without full
+    memory: WHOLE without whole
+    mlx: WHOLE without whole
+    memory: full is false
+    parity output not declared
+    full output not declared
+    parity condition out
+    parity condition turned round
+    memory: om-memory never tested
+    memory: whole goes on
+    mlx: one program more left out
+    mlx: bins left out
+    mlx: a program that is gone
+    threads out of the gate step
+    harness c-family step: wrong crate
+    harness c-family step: no condition
+    c-family marker: digest only, a file of seams
+    gate step run only for native: native part out
+    a unit test beside the edge code
+    mutants of SPEC-S1: scope part out
+    om-server comes to use the seal
+    a leg of a third crate
+    threads on the gate job
 
 7. The scripts
 
@@ -435,23 +504,27 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
                 f=re.findall(r'finished in ([\d.]+)s',r.stdout); ok=re.findall(r'test result: (\w+)\. (\d+) passed; (\d+) failed',r.stdout)
                 print(json.dumps(dict(round=rnd,prog=p+' '+t,threads=n,wall=round(w,1),inner=f,cpu=round(c,1),busy=round(c/w/2,2),rc=r.returncode,ok=ok,failed=re.findall(r'^test (\S+) \.\.\. FAILED',r.stdout,re.M))),flush=True)
 
-  replay.py. all.json: the runs and their jobs as GitHub gives them. trees.json: for each run the commit it was compared with and
-  the merge it tested. cache/: what the new scope.py answers for that pair.
+  replay.py. all2.json: the runs and their jobs as GitHub gives them. trees.json: for each run the commit it was compared with and
+  the merge it tested. cache/: what the new scope.py answers for that pair. full.json: the runs whose scope job said "everything".
     """Minutes the paid runs since the repository went private would have cost under Result 13. Each job's own step times,
-    less what was measured for the parts left out; every job rounded up to a whole minute, as it is billed."""
-    import json, math, statistics as st, collections, sys
+    less what was measured for the parts left out; every job rounded up to a whole minute, as it is billed. A run is full
+    when its own scope job said so (full.json), and then only its lint and its test threads change."""
+    import json, math, collections
     from datetime import datetime as D
     P=lambda s:D.fromisoformat(s.replace('Z','+00:00'))
-    d=json.load(open('all.json')); T=json.load(open('trees.json'))
-    LINT_GATE=7.5; LINT_MLX=.6; THREADS=.074; EDGE=84; HM=66; CODE=27; SERVER=51
+    d=json.load(open('all2.json')); T=json.load(open('trees.json')); FULL=set(json.load(open('full.json')))
+    LINT=7.5; LINT_MLX=.6; THREADS=.074; EDGE=84; HM=66; CODE=27; SERVER=51
     PAR={'om-ir','om-engine-ir','om-discover','om-engine-sys','om-core'}
     kinds=collections.defaultdict(collections.Counter); old=collections.Counter(); new=collections.Counter(); n=collections.Counter(); gone=collections.Counter(); parts=collections.Counter()
     secs=lambda x:(P(x['completed_at'])-P(x['started_at'])).total_seconds()
-    J=d['jobs']; miss=0
-    for run,js in J.items():
+    ENGINE_LINTS={'fmt':('Clippy, warnings denied','Clippy on the mlx feature'),'om-memory':('Clippy with the edge',),
+                  'om-mind':('Clippy om-mind',),'om-code':('Clippy om-harness-model',)}
+    miss=0
+    for run,js in d['jobs'].items():
         if run not in T: miss+=1; continue  # runs of the other workflow, fold-log
         b,h=T[run]; s=json.load(open(f'cache/{b[:12]}-{h[:12]}.json')); s.setdefault('whole',[])
-        r=d['runs'][run]; K=kinds[('full' if s.get('full') else 'scoped')+(' on main' if r['event']=='push' else ' of a pull request')]; m=[0,0]
+        full=run in FULL; r=d['runs'][run]; m=[0,0]
+        K=kinds[('full' if full else 'scoped')+(' on main' if r['event']=='push' else ' of a pull request')]
         for j in js:
             if j['conclusion'] in ('skipped',None) or not j.get('steps') or not j['completed_at']: continue
             t=secs(j)
@@ -459,26 +532,24 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
             name=j['name']; o=math.ceil(t/60); old[name]+=o; n[name]+=1
             S=[x for x in j['steps'] if x.get('completed_at') and x.get('started_at') and x['conclusion']!='skipped']
             step=lambda k:sum(secs(x) for x in S if k in x['name'])
-            full=s.get('full'); cut=collections.Counter()
-            if name.startswith('fmt'):
-                for k in ('Clippy, warnings denied','Clippy and the relay tests'):
-                    if step(k)>LINT_GATE: cut['lint']+=LINT_GATE
-                cut['threads']+=max(0,step('Tests of the crates in scope')-60)*THREADS
-            elif name.startswith('om-memory'):
-                if not full and 'memory' not in s['whole']: cut['once']+=min(EDGE,max(0,step('Test ')-20))
-            elif name.startswith('om-code'):
-                if not full and 'code-c-family' not in s['whole']:
-                    cut['once']+=min(HM,max(0,step('Test om-harness-model')-20)); cut['once']+=min(CODE,max(0,step('Test om-code')-20))
+            short=lambda job:not full and job not in s['whole']
+            cut=collections.Counter()
+            for job,names in ENGINE_LINTS.items():
+                if name.startswith(job): cut['lint']+=sum(LINT for k in names if step(k)>LINT)
+            if name.startswith('fmt'): cut['threads']+=max(0,step('Tests of the crates in scope')-60)*THREADS
+            elif name.startswith('om-memory') and short('memory'): cut['suites']+=min(EDGE,max(0,step('Test ')-20))
+            elif name.startswith('om-code') and short('code-c-family'):
+                cut['suites']+=min(HM,max(0,step('Test om-harness-model')-20))+min(CODE,max(0,step('Test om-code')-20))
             elif name.startswith('MLX executor'):
                 cut['lint']+=LINT_MLX*step('Clippy')
-                if not full and 'mlx-cpu' not in s['whole']:
-                    if 'om-server' in s['mlx']: cut['once']+=min(SERVER,max(0,step('Test the MLX')-60))
-                    if not s['native'] and not PAR&set(s['touched']): cut['parity']+=step('Build the PR-MLX-3')
-            elif name=='system gate':
-                if not full and 'system' not in s['whole'] and 'om-harness-model' in s['crates']: cut['system']+=t; gone[name]+=1
+                if short('mlx-cpu'):
+                    if 'om-server' in s['mlx']: cut['suites']+=min(SERVER,max(0,step('Test the MLX')-60))
+                    if not s['native'] and not PAR&set(s['touched']): cut['parity runner']+=step('Build the PR-MLX-3')
+            elif name=='system gate' and short('system') and not {'om-server','om-sched','om-drive'}&set(s['touched']):
+                cut['system gate']+=t; gone[name]+=1
             w=math.ceil(max(0,t-sum(cut.values()))/60); new[name]+=w; m[0]+=o; m[1]+=w
             for k,v in cut.items(): parts[k]+=v
-        if m[0]: K['runs']+=1; K['billed']+=m[0]; K['new']+=m[1]; print(run,r['event'][:4],'full' if s.get('full') else 'scoped',*m)
+        if m[0]: K['runs']+=1; K['billed']+=m[0]; K['new']+=m[1]; print(run,'pull' if r['event']!='push' else 'push','full' if full else 'scoped',*m)
     print(len(T),'runs of the gate,',sum(k['runs'] for k in kinds.values()),'with a job that was billed;',miss,'runs of fold-log not counted')
     print(f"{'job':45} jobs  billed   new  gone")
     for k in sorted(old,key=lambda k:-old[k]): print(f'{k:45} {n[k]:4} {old[k]:6} {new[k]:6} {gone[k]:4}')
@@ -545,10 +616,10 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
     from datetime import datetime as D
     sys.path.insert(0,'<repository>/scripts/ci'); sys.dont_write_bytecode=True
     import scope as S
-    d=json.load(open('all.json')); T=json.load(open('trees.json')); R=d['runs']; P=lambda s:D.fromisoformat(s.replace('Z','+00:00'))
+    d=json.load(open('all2.json')); T=json.load(open('trees.json')); R=d['runs']; P=lambda s:D.fromisoformat(s.replace('Z','+00:00'))
     L=lambda a,b:(lambda f:json.load(open(f)) if os.path.exists(f) else None)(f'cache/{a[:12]}-{b[:12]}.json')
     NAMES={'fmt / clippy / test / freeze':'gate','om-code with the c-family feature':'code-c-family','om-memory with the edge feature':'memory','system gate':'system','MLX executor on the CPU backend (PORT-0)':'mlx-cpu','native engine suites (portable)':'native','native engine suites (MLX CPU)':'native2','om-mind with the surreal feature':'mind',"Metal kernels compile (Apple's compiler)":'metal-compile','Metal kernel text (captured on Linux)':'metal-text'}
-    bins=json.load(open('<work>/rows.json'))[0]['bins']; W=C.Counter()
+    bins=json.load(open('<work>/r12c/rows.json'))[0]['bins']; W=C.Counter()
     for k,v in bins.items(): W[k.split()[0]]+=sum(v)
     def closure(s):
         out=set(s['crates'])|set(s['touched']);
@@ -601,8 +672,127 @@ CARGO_PROFILE_DEV_DEBUG=0, CARGO_INCREMENTAL=0. Times are seconds of the clock.
     for r in rows:
         if r[5]>3: print(*r)
     print('paid',paid,'saved',saved,dict(by),'jobs not predicted in',bad)
+    ENDED={'51656468819','51658820602','51664485614','51691230157'}  # today's scope.py --tested names no job for these merges
     kinds=C.Counter()
     for t,i,ev,br,_,_,sv,*_ in rows:
-        kinds['main, after a merge (Result 11 and its fix in Result 12 took these away)' if ev=='push' else
+        kinds[('main, ended by Results 11 and 12: '+('yes' if i in ENDED else 'no')) if ev=='push' else
               'pull requests, 21:09Z: main merged into ten open branches at once' if t.startswith('12-24T21:09') else 'other pushes to a pull request']+=sv
+        if ev=='push' and sv: print(t,i,sv,i in ENDED)
     for k,v in kinds.items(): print(f'{v:4}  {v/paid:5.1%}  {k}')
+
+  onejob.py
+    """One job for the three features of om-harness-model: what the runs that had all three jobs would save, under Result 13.
+    Least: two set-ups fewer (every step above the first lint). Most: also the two shorter of the three lints and, of the
+    two shorter jobs' tests, the part that is no test (the time over the test programs' own), i.e. nothing new is built."""
+    import json,math
+    from datetime import datetime as D
+    P=lambda s:D.fromisoformat(s.replace('Z','+00:00')); secs=lambda x:(P(x['completed_at'])-P(x['started_at'])).total_seconds()
+    d=json.load(open('all2.json')); T=json.load(open('trees.json')); FULL=set(json.load(open('full.json')))
+    K={'om-memory with the edge feature':'memory','om-mind with the surreal feature':'mind','om-code with the c-family feature':'c'}
+    tot=[0,0,0]; n=0; last={}
+    for r in T:
+        J={K[j['name']]:j for j in d['jobs'][r] if j['name'] in K and j['conclusion'] in('success','failure') and j.get('completed_at')}
+        if len(J)<3: continue
+        row={}
+        for k,j in J.items():
+            S=[x for x in j['steps'] if x.get('completed_at') and x.get('started_at') and x['conclusion']!='skipped']
+            at=next((i for i,x in enumerate(S) if x['name'].startswith('Clippy')),len(S))
+            step=lambda w:sum(secs(x) for x in S if w in x['name'])
+            cut=7.5
+            if r not in FULL:
+                if k=='memory': cut+=min(84,max(0,step('Test ')-20))
+                if k=='c': cut+=min(66,max(0,step('Test om-harness-model')-20))+min(27,max(0,step('Test om-code')-20))
+            t=secs(j)-cut; row[k]=(t,sum(map(secs,S[:at])),step('Clippy')-7.5,step('Test ')-cut+7.5)
+        n+=1; now=sum(math.ceil(v[0]/60) for v in row.values())
+        setup=sum(sorted(v[1] for v in row.values())[:2]); lint=sum(sorted(v[2] for v in row.values())[:2])
+        least=now-math.ceil((sum(v[0] for v in row.values())-setup)/60)
+        # tests that run after the cut: about 20 s of building in each of the two shorter jobs (`Test ` steps over the programs' time)
+        most=now-math.ceil((sum(v[0] for v in row.values())-setup-lint-40)/60)
+        tot[0]+=now; tot[1]+=least; tot[2]+=most
+        ends={j['name'][:12]:j['completed_at'] for j in d['jobs'][r] if j.get('completed_at') and j['conclusion']!='skipped'}
+        w=max(ends,key=ends.get); last[w]=last.get(w,0)+1
+    print(n,'runs with all three; minutes of the three jobs',tot[0],'saved: least',tot[1],f'{tot[1]/tot[0]:.0%}','most',tot[2],f'{tot[2]/tot[0]:.0%}','job that ended last:',last)
+
+  mutants.py
+    """Breakages of scripts/ci/scope.py, gate.yml and the files their rules read, each alone, against test_scope.py."""
+    import subprocess, sys, pathlib, time, threading, queue, shutil
+    SRC=pathlib.Path('<repository>'); B=pathlib.Path('<work>/mut')
+    S='scripts/ci/scope.py'; G='.github/workflows/gate.yml'; T='scripts/ci/system_gate.sh'
+    H='crates/om-harness-model/'
+    W=lambda j:"WHOLE: ${{ needs.scope.outputs.full == 'true' || contains(fromJSON(needs.scope.outputs.whole), '%s') }}"%j
+    N=lambda j:"WHOLE: ${{ contains(fromJSON(needs.scope.outputs.whole), '%s') }}"%j
+    E=lambda j:"WHOLE: ${{ needs.scope.outputs.full == 'true' }}"
+    M=[('baseline',S,'',''),
+    ('system without om-server',S,'{"om-server", "om-sched", "om-drive"},\n','{"om-sched", "om-drive"},\n'),
+    ('system without om-sched',S,'{"om-server", "om-sched", "om-drive"},\n','{"om-server", "om-drive"},\n'),
+    ('system without om-drive',S,'{"om-server", "om-sched", "om-drive"},\n','{"om-server", "om-sched"},\n'),
+    ('system with om-seal again',S,'{"om-server", "om-sched", "om-drive"},\n','{"om-server", "om-sched", "om-drive", "om-seal"},\n'),
+    ('readers: first path only',S,'for path in paths for name in names_of(path)}','for path in paths[:1] for name in names_of(path)}'),
+    ('readers: last path only',S,'for path in paths for name in names_of(path)}','for path in paths[-1:] for name in names_of(path)}'),
+    ('readers: first two paths',S,'for path in paths for name in names_of(path)}','for path in paths[:2] for name in names_of(path)}'),
+    ('workflow and scripts/ci not read',S,'            read.append(path)\n            edited = None','            edited = None'),
+    ('parity by crates',S,'bool(touched & parity_crates(root, crates))','bool(found["crates"] & parity_crates(root, crates))'),
+    ('parity: runner manifest only',S,'.glob("**/Cargo.toml")','.glob("Cargo.toml")'),
+    ('parity without native',S,'"parity": native or "mlx-cpu" in whole or','"parity": "mlx-cpu" in whole or'),
+    ('parity without whole',S,'"parity": native or "mlx-cpu" in whole or','"parity": native or'),
+    ('everything: parity false',S,'"parity": True,','"parity": False,'),
+    ('named: no target tables',S,'for table in (manifest, *manifest.get("target", {}).values()):','for table in (manifest,):'),
+    ('named: no renames',S,'yield spec.get("package", key) if isinstance(spec, dict) else key','yield key'),
+    ('named: no build-dependencies',S,'''        for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+                for key, spec in table.get(kind, {}).items():
+                    yield''','''        for kind in ("dependencies", "dev-dependencies"):
+                for key, spec in table.get(kind, {}).items():
+                    yield'''),
+    ('memory: WHOLE without full',G,W('memory'),N('memory')),
+    ('c-family: WHOLE without full, both',G,W('code-c-family'),N('code-c-family')),
+    ('mlx: WHOLE without full',G,W('mlx-cpu'),N('mlx-cpu')),
+    ('memory: WHOLE without whole',G,W('memory'),E('memory')),
+    ('mlx: WHOLE without whole',G,W('mlx-cpu'),E('mlx-cpu')),
+    ('memory: full is false',G,W('memory'),W('memory').replace("== 'true'","== 'false'")),
+    ('parity output not declared',G,"      parity: ${{ steps.scope.outputs.parity }}\n",""),
+    ('full output not declared',G,"      full: ${{ steps.scope.outputs.full }}\n",""),
+    ('parity condition turned round',G,"if: needs.scope.outputs.parity == 'true'","if: needs.scope.outputs.parity != 'true'"),
+    ('parity condition out',G,"        if: needs.scope.outputs.parity == 'true'\n",""),
+    ('memory: om-memory never tested',G,'"-p om-memory "* ]]','"-p om-memories "* ]]'),
+    ('memory: whole goes on',G,'then cargo test $EDGE; exit; fi','then cargo test $EDGE; fi'),
+    ('mlx: bins left out',G,'--features "$FEATURES" --lib --bins $tests','--features "$FEATURES" --lib $tests'),
+    ('mlx: one program more left out',G,'NO_ENGINE: auth limits','NO_ENGINE: auth transport limits'),
+    ('mlx: a program that is gone',G,'NO_ENGINE: auth limits','NO_ENGINE: auth gone limits'),
+    ('threads out of the gate step',G,'          # Set here and not on the job, where it would be part of the cache\'s key.\n          RUST_TEST_THREADS: "4"\n',''),
+    ('threads on the gate job',G,'      CARGO_PROFILE_DEV_DEBUG: "0"\n    steps:\n      # This repository','      CARGO_PROFILE_DEV_DEBUG: "0"\n      RUST_TEST_THREADS: "4"\n    steps:\n      # This repository'),
+    ('harness c-family step: no condition',G,"        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')\n",""),
+    ('harness c-family step: wrong crate',G,"        if: contains(fromJSON(needs.scope.outputs.crates), 'om-harness-model') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')\n","        if: contains(fromJSON(needs.scope.outputs.crates), 'om-code') || contains(fromJSON(needs.scope.outputs.whole), 'code-c-family')\n"),
+    ('c-family marker: digest only, a file of seams',G,"grep -lE '\"(digest|seams)\"'","grep -l '\"digest\"'",(H+'tests/suite/wire_form.rs','#[test]\n','#[test]\nfn planted() { let _ = "seams"; }\n#[test]\n')),
+    ('gate step run only for native: native part out',G,"if: needs.scope.outputs.native == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'gate')","if: contains(fromJSON(needs.scope.outputs.whole), 'gate')"),
+    ('mutants of SPEC-S1: scope part out',G,"${{ needs.scope.outputs.spec_s1_mutants == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'gate') }}","${{ contains(fromJSON(needs.scope.outputs.whole), 'gate') }}"),
+    ('a unit test beside the edge code',H+'src/memory.rs','',"\n#[cfg(all(test, feature = \"edge\"))]\nmod edge_tests {\n    #[test]\n    fn t() {}\n}\n"),
+    ('om-server comes to use the seal','crates/om-server/Cargo.toml','[dependencies]\n','[dependencies]\nom-seal = { path = "../om-seal" }\n'),
+    ('a leg of a third crate',T,'-p om-harness-model --test suite -- --exact \\\n    seal_e2e','-p om-seal --test suite -- --exact \\\n    seal_e2e'),
+    ]
+    sel=sys.argv[1:]; Q=queue.Queue(); lock=threading.Lock()
+    for m in M:
+        if not sel or any(s in m[0] for s in sel): Q.put(m)
+    def work(k):
+        d=B/f'm{k}'; shutil.rmtree(d,ignore_errors=True); d.mkdir(parents=True)
+        files=subprocess.run(['git','-C',str(SRC),'ls-files','-z','crates','scripts/ci','.github','Cargo.toml','Cargo.lock','sandbox/mlx-executor','third_party'],capture_output=True,check=True).stdout
+        tar=subprocess.Popen(['tar','-C',str(SRC),'--null','-T','-','-c'],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
+        un=subprocess.Popen(['tar','-C',str(d),'-x'],stdin=tar.stdout); tar.stdin.write(files); tar.stdin.close(); un.wait()
+        while True:
+            try: name,f,a,b,*more=Q.get_nowait()
+            except queue.Empty: return
+            kept={}
+            ok=True
+            for f,a,b in [(f,a,b),*more]:
+                p=d/f; orig=p.read_text(); kept[p]=orig
+                if a and a not in orig: ok=False; continue
+                p.write_text(orig.replace(a,b,1) if more or f.startswith('crates') and a else orig.replace(a,b) if a else orig+b)
+            if not ok:
+                with lock: print('NOT FOUND',name,flush=True)
+            else:
+                t=time.time()
+                r=subprocess.run([sys.executable,'-I','-B','scripts/ci/tests/test_scope.py'],cwd=d,capture_output=True,text=True)
+                failed=[l.split(' (')[0] for l in r.stderr.split('\n') if l.startswith(('FAIL:','ERROR:'))]
+                with lock: print('SURVIVES' if r.returncode==0 else 'caught',f'| {name} | {time.time()-t:.0f}s |',len(failed),failed[:2],flush=True)
+            for p,o in kept.items(): p.write_text(o)
+    ts=[threading.Thread(target=work,args=(k,)) for k in range(4)]
+    [t.start() for t in ts]; [t.join() for t in ts]; print('done',flush=True)

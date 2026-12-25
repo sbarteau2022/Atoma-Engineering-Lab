@@ -96,11 +96,10 @@ JOBS = {
     "gate": lambda s: True,
     "native": lambda s: s["native_suites"],
     "memory": lambda s: s["crates"] & {"om-memory"} or s["touched"] & {"om-harness-model"},
-    # Every leg of the system gate is a test of om-server or om-harness-model, so the gate job has run it when it has
-    # run om-harness-model's suite (each test once a run, ONE_MIND §3.3.1 Result 13). The one command, leg 1 as a
-    # release build, is run by every full run.
-    "system": lambda s: s["touched"] & {"om-server", "om-harness-model", "om-seal", "om-sched", "om-drive"}
-    and "om-harness-model" not in s["crates"],
+    # Leg 1 of the system gate, a test of om-server, is the one test here of a release build, which is what ships. The
+    # other legs are tests of om-harness-model that the gate job runs too. So a change of om-harness-model or om-seal
+    # alone does not bring this job: om-server is built from neither (ONE_MIND §3.3.1, Result 13).
+    "system": lambda s: s["touched"] & {"om-server", "om-sched", "om-drive"},
     "mind": lambda s: s["crates"] & {"om-mind", "om-hosted"} or s["touched"] & {"om-harness-model"},
     "code-c-family": lambda s: s["crates"] & {"om-code"} or s["touched"] & {"om-harness-model"},
     "mlx-cpu": lambda s: s["native"] or s["crates"] & set(MLX),
@@ -113,6 +112,14 @@ def git(root, *args):
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
 
 
+def named(manifest):
+    """The packages a manifest names as dependencies of any kind, each under its own name."""
+    for table in (manifest, *manifest.get("target", {}).values()):
+        for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for key, spec in table.get(kind, {}).items():
+                yield spec.get("package", key) if isinstance(spec, dict) else key
+
+
 def workspace(root):
     """{crate: (its directory, the workspace crates it names as dependencies of any kind)}"""
     manifests = {}
@@ -121,16 +128,7 @@ def workspace(root):
         manifests[data["package"]["name"]] = (f"crates/{path.parent.name}/", data)
     if not manifests:
         sys.exit("scope.py: no crate under crates/")
-    out = {}
-    for name, (where, data) in manifests.items():
-        tables = [data, *data.get("target", {}).values()]
-        deps = set()
-        for table in tables:
-            for kind in ("dependencies", "dev-dependencies", "build-dependencies"):
-                for key, spec in table.get(kind, {}).items():
-                    deps.add(spec.get("package", key) if isinstance(spec, dict) else key)
-        out[name] = (where, deps & manifests.keys())
-    return out
+    return {name: (where, set(named(data)) & manifests.keys()) for name, (where, data) in manifests.items()}
 
 
 def grep_lines(text):
@@ -187,7 +185,7 @@ def names_of(path):
 
 def readers(root, crates, paths):
     """Crates whose files name one of these paths outside a line comment (a test that reads it). One search for all the
-    paths: a search each took 0.14 s a path, 21 s for 150 of them, and all at once they take 1.2 s."""
+    paths: a search each took 0.14 s a path (evidence/ci/tests-once-2026-12-25.txt)."""
     names = "\n".join(sorted({name for path in paths for name in names_of(path)}))
     if not names:
         return set()
@@ -461,11 +459,8 @@ def caches_to_renew(root, base):
 
 
 def parity_crates(root, crates):
-    """The workspace crates the parity runner (a workspace of its own) is built from."""
-    try:
-        todo = list(tomllib.loads((root / PARITY / "Cargo.toml").read_text())["dependencies"])
-    except FileNotFoundError:  # deleting it is a change under PARITY, which builds it and fails there
-        return set()
+    """The workspace crates the parity runner (a workspace of its own, with a crate below it) is built from."""
+    todo = [name for path in (root / PARITY).glob("**/Cargo.toml") for name in named(tomllib.loads(path.read_text()))]
     found = set()
     while todo:
         name = todo.pop()

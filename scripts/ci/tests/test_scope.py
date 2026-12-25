@@ -96,13 +96,27 @@ class Scope(Scratch):
     def test_the_parity_runner_is_built_for_what_it_is_made_from_and_for_nothing_else(self):
         self.put("sandbox/mlx-executor/parity/Cargo.toml", '[dependencies]\nsha2 = "0.10"\n'
                  'om-engine-sys = { path = "../../../crates/om-engine-sys" }\n')
+        self.put("crates/om-engine-sys/tests/t.rs", 'let p = "../../evidence/quoted.txt";\n')
         self.commit()
         for path, want in (("crates/om-engine-sys/src/lib.rs", "true"), ("crates/om-ir/src/lib.rs", "true"),
                            ("native/rt/a.cpp", "true"), ("sandbox/mlx-executor/parity/Cargo.toml", "true"),
                            ("crates/om-core/src/lib.rs", "false"), ("crates/om-server/src/lib.rs", "false"),
-                           ("evidence/read.txt", "false")):
+                           ("evidence/read.txt", "false"), ("evidence/quoted.txt", "false")):
             self.assertEqual(self.scope(path)[1]["parity"], want, path)
         self.assertEqual(self.run_script("--full")[1]["parity"], "true")
+
+    def test_every_way_the_parity_runner_can_name_a_crate_counts(self):
+        path = 'path = "../../../crates/om-engine-sys"'
+        for manifest, below in ((f'[dependencies]\nengine = {{ package = "om-engine-sys", {path} }}\n', ""),
+                                (f'[target."cfg(unix)".dependencies]\nom-engine-sys = {{ {path} }}\n', ""),
+                                (f"[build-dependencies]\nom-engine-sys = {{ {path} }}\n", ""),
+                                ('[dependencies]\nfiles = { path = "files" }\n', f"[dependencies]\nom-engine-sys = {{ {path} }}\n"),
+                                ("", "")):
+            self.put("sandbox/mlx-executor/parity/Cargo.toml", manifest)
+            self.put("sandbox/mlx-executor/parity/files/Cargo.toml", below)
+            self.commit()
+            want = "true" if manifest else "false"
+            self.assertEqual(self.scope("crates/om-engine-sys/src/lib.rs")[1]["parity"], want, manifest + below)
 
     def test_the_cpp_suites_run_for_what_they_read_and_for_nothing_else(self):
         self.put("crates/om-server/src/mlx.rs", 'pub const PROVEN_MLX_VERSION: &str = "1";\n')
@@ -132,6 +146,16 @@ class Scope(Scratch):
                            ("native/rt/a.cpp", True), ("crates/om-bench/tests/shared/mod.rs", True),
                            ("crates/om-bench/src/lib.rs", False)):
             self.assertEqual("om-mind" in self.scope(path)[0], want, path)
+
+    def test_the_one_search_for_all_the_changed_paths_finds_the_readers_of_each(self):
+        self.put("crates/om-bench/tests/t.rs", 'let p = "../../evidence/second.txt";\n')
+        self.put("crates/om-server/tests/t.rs", 'let p = "../../evidence/third.txt";\n')
+        self.put("evidence/second.txt", "")
+        self.put("evidence/third.txt", "")
+        self.commit()
+        # In the order Git lists them: one that nothing reads, three that a crate each reads, one that nothing reads.
+        paths = ["README.md", "evidence/read.txt", "evidence/second.txt", "evidence/third.txt", "evidence/zero.txt"]
+        self.assertEqual(self.scope(*paths)[0], ["om-bench", "om-mind", "om-server"])
 
     def test_a_reader_is_found_in_a_binary_file_and_in_a_line_that_is_not_plain_text(self):
         # The store of a recorded run names a folder: git prints "Binary file … matches" for it and no line.
@@ -623,15 +647,97 @@ class Workflow(Scratch):
         for cause, jobs in ((None, []), (("crates", {"om-memory"}), ["memory"]), (("crates", {"om-mind"}), ["mind"]),
                             (("crates", {"om-hosted"}), ["mind"]), (("crates", {"om-code"}), ["code-c-family"]),
                             (("crates", {"om-harness-model"}), []),
-                            (("touched", {"om-harness-model"}), ["memory", "system", "mind", "code-c-family"]),
-                            *((("touched", {c}), ["system"]) for c in ("om-server", "om-seal", "om-sched", "om-drive")),
+                            (("touched", {"om-harness-model"}), ["memory", "mind", "code-c-family"]),
+                            *((("touched", {c}), ["system"]) for c in ("om-server", "om-sched", "om-drive")),
+                            (("touched", {"om-seal"}), []),
                             *((("crates", {c}), ["mlx-cpu"]) for c in ("om-engine-sys", "om-core", "om-drive", "om-server")),
                             (("native", True), ["mlx-cpu", "metal-text", "metal-compile"]), (("native_suites", True), ["native"])):
             found = nothing | dict([cause] if cause else [])
             self.assertEqual([job for job, runs in rules.JOBS.items() if runs(found)], ["gate"] + jobs, cause)
-        # The gate job runs om-harness-model's suite, and with it what the system gate runs.
-        found = nothing | {"touched": {"om-server"}, "crates": {"om-server", "om-harness-model"}}
-        self.assertFalse(rules.JOBS["system"](found))
+
+    def test_what_a_run_leaves_to_the_gate_job_the_gate_job_of_that_run_does(self):
+        """On this repository, for a change of each crate alone."""
+        crates = rules.workspace(ROOT)
+
+        def built_from(crate):
+            found, todo = set(), [crate]
+            while todo:
+                name = todo.pop()
+                if name not in found:
+                    found.add(name)
+                    todo.extend(crates[name][1])
+            return found
+        # The system gate: its tests are these two crates', and a change that can reach the first brings it.
+        commands = re.findall(r"cargo test --locked (?:--release )?-p (\S+)", (ROOT / "scripts/ci/system_gate.sh").read_text())
+        self.assertEqual(set(commands), {"om-server", "om-harness-model"})
+        for crate in ("om-harness-model", "om-seal"):
+            self.assertNotIn(crate, built_from("om-server"))
+        for crate in crates:
+            touched = {crate}
+            packages = touched | {c for c, (_, deps) in crates.items() if crate in deps}
+            jobs = {job for job, runs in rules.JOBS.items()
+                    if runs({"crates": packages, "touched": touched, "native": False, "native_suites": False})}
+            if crate in ("om-harness-model", "om-seal"):
+                self.assertIn("om-harness-model", packages)
+            # The narrowed steps: the harness's suite with a feature, and the server's programs without an engine.
+            if jobs & {"memory", "code-c-family"}:
+                self.assertIn("om-harness-model", packages, crate)
+        self.assertTrue(set(rules.MLX) <= crates.keys())
+
+    def value(self, expression, outputs, main=False):
+        """What GitHub makes of one of this workflow's expressions, from the scope job's outputs."""
+        text = re.sub(r"^\$\{\{ (.*) \}\}$", r"\1", expression)
+        text = re.sub(r"contains\(fromJSON\((needs\.scope\.outputs\.\w+)\), ('[^']*')\)", r"(\2 in json.loads(\1))", text)
+        text = re.sub(r"needs\.scope\.outputs\.(\w+)", r"outputs['\1']", text)
+        text = text.replace("github.ref == 'refs/heads/main'", str(main)).replace("steps.cache.outputs.cache-hit", "'true'")
+        text = re.sub(r"!(?!=)", " not ", text.replace("||", " or ").replace("&&", " and "))
+        return eval(text, {"__builtins__": {}, "json": json, "outputs": outputs})  # the workflow's own text, tested here
+
+    def conditions(self):
+        """(job, step, key, expression) of every line of the workflow that reads what the scope job says."""
+        for job, parts in rules.workflow_jobs(self.text).items():
+            for part in parts:
+                name = re.match(r"      - name: (.*)", part)
+                for key, expression in re.findall(r"^ +(\w+(?:-if)?): (.*needs\.scope\.outputs\..*)$", part, re.M):
+                    yield job, name and name[1], key, expression
+
+    def test_a_full_run_leaves_no_step_out_and_shortens_none(self):
+        declared = dict(re.findall(r"^      (\w+): \$\{\{ steps\.scope\.outputs\.(\w+) \}\}$", self.text, re.M))
+        r, full = self.run_script("--full")
+        self.assertEqual({name: name for name in full}, declared, r.stderr)
+        self.put("crates/om-ir/src/lib.rs", "// x\n")
+        one = {k: v if isinstance(v, str) else json.dumps(v) for k, v in self.answer().items()}
+        # Every crate the workflow asks for by name is one of this repository's, not of the scratch one.
+        full["crates"] = full["touched"] = json.dumps(sorted(rules.workspace(ROOT)))
+        shorter, asked = [], 0
+        for job, step, key, expression in self.conditions():
+            if key == "if" and "metal-text" not in expression:
+                asked += 1
+                self.assertIs(self.value(expression, full), True, (job, step))
+            if key in ("WHOLE", "MUTANTS"):
+                shorter.append((job, key))
+                self.assertIs(self.value(expression, full), True, (job, step))
+                self.assertIs(self.value(expression, one), False, (job, step))
+                self.assertIs(self.value(expression, one | {"whole": json.dumps([job])}), True, (job, step))
+        self.assertEqual(shorter, [("gate", "MUTANTS"), ("memory", "WHOLE"), ("code-c-family", "WHOLE"),
+                                   ("code-c-family", "WHOLE"), ("mlx-cpu", "WHOLE")])
+        self.assertGreater(asked, 20)
+        for job, parts in rules.workflow_jobs(self.text).items():  # what a step shortens by, it is told
+            for part in parts:
+                self.assertEqual("$WHOLE" in part, "\n          WHOLE: " in part, job)
+
+    def test_the_parity_runner_is_built_when_the_scope_says_so(self):
+        [(job, _, key, expression)] = [c for c in self.conditions() if c[1] == "Build the PR-MLX-3 parity runner on the CPU backend"]
+        self.assertEqual((job, key), ("mlx-cpu", "if"))
+        for parity in (True, False):
+            self.assertIs(self.value(expression, {"parity": str(parity).lower()}), parity)
+
+    def test_the_harness_runs_with_the_c_family_when_the_gate_job_runs_its_suite(self):
+        [(_, _, _, expression)] = [c for c in self.conditions()
+                                   if c[1:3] == ("Test om-harness-model with the c-family feature", "if")]
+        for crates, whole, want in ((["om-code"], [], False), (["om-code", "om-harness-model"], [], True),
+                                    (["om-code"], ["code-c-family"], True)):
+            self.assertIs(self.value(expression, {"crates": json.dumps(crates), "whole": json.dumps(whole)}), want)
 
     def test_the_marks_the_rules_look_for_each_stand_once_where_they_should(self):
         jobs = rules.workflow_jobs(self.text)
@@ -690,7 +796,7 @@ class Workflow(Scratch):
         for job, name, packages, feature, mark in (
                 ("memory", "Test with the edge feature", edge, "edge", '"--memory"'),
                 ("code-c-family", "Test om-harness-model with the c-family feature",
-                 "-p om-harness-model --features c-family", "c-family", '"digest"')):
+                 "-p om-harness-model --features c-family", "c-family", '"(digest|seams)"')):
             self.assertEqual(self.cargo(job, name, EDGE=edge, WHOLE="true"), [f"test {packages}"])
             [line] = self.cargo(job, name, EDGE=edge, WHOLE="false")
             command, files = line.split(" -- ")
@@ -700,10 +806,15 @@ class Workflow(Scratch):
                 text = file.read_text()
                 if f'feature = "{feature}"' in text and file.stem != "main":
                     self.assertIn(file.stem, files)
-                if mark in text:  # a helper that held it would hide the files that call the helper
+                self.assertEqual(file.stem in files, bool(re.search(mark, text)), file.name)
+                if file.stem in files:  # a helper that held it would hide the files that call the helper
                     self.assertEqual(file.parent, suite)
                     self.assertRegex(text, r"(?m)^#\[test\]$", file.name)
                     self.assertRegex((suite / "main.rs").read_text(), rf"(?m)^mod {file.stem};$")
+            # These steps run the suite and not the crate's unit tests, which the gate job runs without the feature.
+            for file in (ROOT / "crates/om-harness-model/src").rglob("*.rs"):
+                if f'feature = "{feature}"' in (text := file.read_text()):
+                    self.assertNotIn("#[test]", text, f"{file.name}: a unit test beside code of {feature} runs with it only at night")
         # With om-memory in scope its own tests run too, all of them, under the same list of packages.
         edge += " -p om-memory --features om-memory/edge"
         first, second = self.cargo("memory", "Test with the edge feature", EDGE=edge, WHOLE="false")
@@ -729,6 +840,7 @@ class Workflow(Scratch):
         self.assertEqual(command, f"test {packages} --features {features} --lib --bins")
         programs = {c: {file.stem for file in (ROOT / "crates" / c / "tests").glob("*.rs")} for c in crates}
         left = set().union(*programs.values()) - set(run)
+        self.assertEqual(left, set(re.search(r"^ +NO_ENGINE: (.*)$", self.text, re.M)[1].split()))
         self.assertTrue(left and left <= programs["om-server"])
         manifest = tomllib.loads((ROOT / "crates/om-server/Cargo.toml").read_text())
         self.assertFalse(left & {test["name"] for test in manifest["test"] if "mlx" in test.get("required-features", [])})
@@ -736,6 +848,12 @@ class Workflow(Scratch):
             self.assertNotIn('feature = "mlx"', (ROOT / f"crates/om-server/tests/{program}.rs").read_text())
         [line] = self.cargo("mlx-cpu", name, WHOLE="false", PACKAGES="-p om-core", FEATURES="om-core/mlx")
         self.assertEqual(set(line.split(" --test ")[1:]), programs["om-core"])
+
+    def test_two_steps_run_four_tests_at_a_time_and_no_job_does(self):
+        # On a job the number would be part of the name its cache is saved under: rust-cache reads every RUST* there.
+        held = [(job, n > 0, part.count('RUST_TEST_THREADS: "4"')) for job, parts in rules.workflow_jobs(self.text).items()
+                for n, part in enumerate(parts) if "RUST_TEST_THREADS" in part]
+        self.assertEqual(held, [("gate", True, 1), ("mlx-cpu", True, 1)])
 
     def test_jobs_that_hand_each_other_an_artifact_run_together(self):
         for old in ("Capture every kernel's text", "Compile every kernel text"):
@@ -792,6 +910,12 @@ class Workflow(Scratch):
         self.runs(self.script("scripts/ci/system_gate.sh"), ["gate", "system"], ["system"])
         self.runs(self.script("scripts/ci/rustdoc-codes"), ["gate"], ["gate"], CRATES)
         self.runs(self.script("scripts/ci/metal_compile.sh"), ["gate", "metal-text", "metal-compile"], ["metal-compile", "metal-text"])
+
+    def test_a_crate_that_reads_the_workflow_or_a_script_of_the_ci_is_selected_when_it_changes(self):
+        self.put("crates/om-mind/tests/ci.rs", 'let p = "../../.github/workflows/gate.yml";\nlet q = "../../scripts/ci/step_times.py";\n')
+        self.commit()
+        self.runs(self.script("scripts/ci/step_times.py"), ["gate", "mind"], [], ["om-mind"])
+        self.runs(self.edit(("  native:\n", STEP + "  native:\n")), ["gate", "mind"], [], ["om-mind"])
 
     def test_a_script_that_only_its_test_runs_changes_no_job(self):
         for path in ("scripts/ci/step_times.py", "scripts/ci/tests/test_step_times.py", "scripts/ci/tests/test_scope.py"):
