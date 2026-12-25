@@ -174,6 +174,13 @@ pub fn om_server_path() -> PathBuf {
         .clone()
 }
 
+/// The app edge's `om-ares`, which starts this crate's `om-loop`.
+pub fn om_ares_path() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_target("om-ares", "--bin", "bin", "om-ares"))
+        .clone()
+}
+
 pub fn peer_path() -> PathBuf {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| build_example("om-harness-model", "om-protocol-peer"))

@@ -43,6 +43,7 @@ om-contract = { path = "../om-contract" }
 # and the OTLP export of the SQLite store of record. Off the network unless a
 # flag names an endpoint; TLS behind the feature `hosted-tls` below.
 om-hosted = { path = "../om-hosted" }
+om-times = { path = "../om-times" }
 # `om-loop mind`: the persistent embedded mind (MIND-1, PH-4). Its engine
 # (SurrealDB with SurrealKV) is behind its feature `surreal`, forwarded below;
 # without it every `om-loop mind` subcommand is refused by name.
@@ -80,6 +81,8 @@ om-server = { path = "../om-server" }
 om-seal = { path = "../om-seal" }
 # Packet EDGE-3: the app edge's events of the coordinated run the tests make.
 om-ares = { path = "../om-ares" }
+# Packet REPORT: the report of the runs and dispatches the tests make.
+om-report = { path = "../om-report" }
 om-discover = { path = "../om-discover" }
 om-transduce = { path = "../om-transduce" }
 # Packet SYS: the system gate verifies the killed and the closed server runs

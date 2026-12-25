@@ -48,6 +48,20 @@
 //! Two ports with the same identity send the same requests to the same place.
 //! A port with no lane has the identity it had before lanes existed.
 //!
+//! A port that asks for streams adds the text `stream`, because its requests
+//! are other bytes.
+//!
+//! # Streams and times (packet TAP)
+//!
+//! With [`HttpConfig::reply`] at `Streamed` every reply is asked for piece by
+//! piece and put together by [`crate::stream`]; the loop's record gets the
+//! whole reply, and the exchange keeps the stream as it came. An endpoint
+//! that answers whole all the same is read as before. With
+//! [`HttpModelPort::set_times`] each `complete` writes one entry to the run's
+//! times log, the ones that failed included, so its n-th call is the run's
+//! n-th model attempt. A log that can no longer be written ends the run at
+//! its next call, by name: what is not recorded does not go on.
+//!
 //! # The lane
 //!
 //! [`HttpConfig::lane`] or [`HttpModelPort::set_lane`] gives every request
@@ -57,15 +71,17 @@
 //! endpoint other than `om-server` may refuse a member it does not know
 //! (OpenAI's does); `om-server relay` checks it and drops it.
 
-use crate::http::{self, HttpError, Url};
-use crate::wire;
+use crate::http::{self, Arrivals, HttpError, Url};
+use crate::stream::{self, Details};
+use crate::wire::{self, Asked};
 use om_harness::ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
 use om_harness::{sha256, ModelError, ModelPort};
 use om_hosted::endpoint::{is_loopback_literal, Secret};
 use om_ir::digest::{unhex, Digest32};
 use om_ir::lane::Lane;
 use om_json as json;
-use std::time::Duration;
+use om_times::{Call, How, What};
+use std::time::{Duration, Instant};
 
 /// Hashed first in a port's identity.
 pub const HTTP_MODEL_SCHEME: &str = "om-harness-model-http-v1";
@@ -129,6 +145,8 @@ pub struct HttpConfig {
     pub reasoning: bool,
     /// The plan's calls are typed (packet KIT-3): [`wire::Reading::left_form`].
     pub typed_calls: bool,
+    /// How replies are asked for (packet TAP).
+    pub reply: Asked,
 }
 
 impl HttpConfig {
@@ -142,6 +160,7 @@ impl HttpConfig {
             lane: None,
             reasoning: false,
             typed_calls: false,
+            reply: Asked::Whole,
         }
     }
 }
@@ -188,6 +207,12 @@ pub struct HttpModelPort {
     reasoning: bool,
     /// [`HttpConfig::typed_calls`].
     typed_calls: bool,
+    /// [`HttpConfig::reply`].
+    reply: Asked,
+    /// Where each call's times go, when the run is timed.
+    times: Option<om_times::Writer>,
+    /// How many times [`ModelPort::complete`] was asked.
+    calls: u32,
 }
 
 /// The lane of a harness run's own calls (packet SC-3): interactive, no
@@ -450,6 +475,9 @@ impl HttpModelPort {
         ] {
             bytes.extend_from_slice(field);
         }
+        if config.reply == Asked::Streamed {
+            bytes.extend_from_slice(b"\0stream\0");
+        }
         let port = HttpModelPort {
             chat,
             model: config.model,
@@ -464,6 +492,9 @@ impl HttpModelPort {
             served_at: None,
             reasoning: config.reasoning,
             typed_calls: config.typed_calls,
+            reply: config.reply,
+            times: None,
+            calls: 0,
         };
         Ok((port, note))
     }
@@ -483,6 +514,17 @@ impl HttpModelPort {
     /// The lane requests are sent in, if any.
     pub fn lane(&self) -> Option<Lane> {
         self.lane
+    }
+
+    /// Times every later call in `log`.
+    pub fn set_times(&mut self, log: om_times::Writer) {
+        self.times = Some(log);
+    }
+
+    /// Closes the times log; `None` when the run has none. The error is the
+    /// one that ended it, if one did.
+    pub fn close_times(&mut self) -> Option<Result<Digest32, om_ir::OmError>> {
+        self.times.take().map(|mut log| log.close())
     }
 
     /// The exchanges made since the last call, oldest first.
@@ -520,9 +562,84 @@ impl ModelPort for HttpModelPort {
         request: &ModelRequest,
         wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
+        if let Some(Err(e)) = self.times.as_ref().map(om_times::Writer::check) {
+            return Err(ModelError::new(
+                ModelFailureKind::Unrenderable,
+                format!("the run can no longer be timed, so it asks no more: {e}"),
+            ));
+        }
+        self.calls = self.calls.saturating_add(1);
+        let mut seen = Seen::new();
+        let reply = self.ask(request, wall_millis, &mut seen);
+        if let Some(log) = &mut self.times {
+            let call = seen.call(self.calls, self.reply, log);
+            // A failure is kept by the log, and the next call asks it.
+            let _ = log.append(&What::Call(call));
+        }
+        reply
+    }
+}
+
+/// What one call saw, for the times log.
+struct Seen {
+    request: Digest32,
+    sent: Instant,
+    when: Arrivals,
+    /// Whether a reply came: a response of status 200 in a form asked for.
+    answered: bool,
+    /// Where each piece of a stream was whole; `None` when none came.
+    pieces: Option<Vec<usize>>,
+    details: Details,
+}
+
+impl Seen {
+    fn new() -> Seen {
+        Seen {
+            request: Digest32::ZERO,
+            sent: Instant::now(),
+            when: Arrivals::default(),
+            answered: false,
+            pieces: None,
+            details: Details::default(),
+        }
+    }
+
+    fn call(&self, n: u32, asked: Asked, log: &om_times::Writer) -> Call {
+        let how = match (self.answered, &self.pieces, asked) {
+            (false, _, _) => How::NoReply,
+            (true, Some(_), _) => How::Streamed,
+            (true, None, Asked::Streamed) => How::AnsweredWhole,
+            (true, None, Asked::Whole) => How::NotAsked,
+        };
+        let ends = self.pieces.iter().flatten();
+        Call {
+            n,
+            request: self.request,
+            sent: log.reading(self.sent),
+            answered: self.when.headers.map(|at| log.reading(at)),
+            how,
+            cached: self.details.cached,
+            thinking: self.details.thinking,
+            pieces: ends
+                .filter_map(|end| self.when.at(*end))
+                .map(|at| log.reading(at))
+                .collect(),
+        }
+    }
+}
+
+impl HttpModelPort {
+    fn ask(
+        &mut self,
+        request: &ModelRequest,
+        wall_millis: u64,
+        seen: &mut Seen,
+    ) -> Result<ModelReply, ModelError> {
         self.served = None;
         self.served_at = None;
-        let body = wire::render_request(&self.model, request, self.lane.as_ref())?;
+        let body = wire::render_request(&self.model, request, self.lane.as_ref(), self.reply)?;
+        seen.request = sha256(&body);
+        seen.sent = Instant::now();
         let headers = bearer_headers(&self.bearer);
         let answer = http::post(
             &self.chat,
@@ -530,6 +647,7 @@ impl ModelPort for HttpModelPort {
             &body,
             Duration::from_millis(wall_millis),
             MAX_REPLY_BODY,
+            &mut seen.when,
         );
         let response = match answer {
             Ok(r) => r,
@@ -560,11 +678,23 @@ impl ModelPort for HttpModelPort {
         if !(200..300).contains(&response.status) {
             return Err(wire::status_failure(response.status, &response.body));
         }
-        let is_json = content_type.as_deref().is_some_and(|ct| {
-            let media = ct.split(';').next().unwrap_or("").trim();
-            media.eq_ignore_ascii_case("application/json")
-        });
-        if !is_json {
+        let is = |name: &str| {
+            content_type.as_deref().is_some_and(|ct| {
+                let media = ct.split(';').next().unwrap_or("").trim();
+                media.eq_ignore_ascii_case(name)
+            })
+        };
+        let whole = if self.reply == Asked::Streamed && is("text/event-stream") {
+            seen.answered = true;
+            seen.pieces = Some(stream::piece_ends(&response.body));
+            let joined = stream::assemble(&response.body)?;
+            seen.details = joined.details;
+            joined.body
+        } else if is("application/json") {
+            seen.answered = true;
+            seen.details = Details::of_reply(&response.body);
+            response.body
+        } else {
             return Err(ModelError::new(
                 ModelFailureKind::Malformed,
                 format!(
@@ -572,7 +702,7 @@ impl ModelPort for HttpModelPort {
                     response.status
                 ),
             ));
-        }
+        };
         let how = wire::Reading {
             reasoned: self.reasoning,
             // Packet HAR-OFFER: a request that offers a typed parameter
@@ -580,6 +710,6 @@ impl ModelPort for HttpModelPort {
             typed: wire::offers_typed(request),
             left_form: self.typed_calls,
         };
-        wire::parse_reply(&response.body, how)
+        wire::parse_reply(&whole, how)
     }
 }

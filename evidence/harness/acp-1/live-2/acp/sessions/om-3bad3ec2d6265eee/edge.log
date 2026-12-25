@@ -1,0 +1,9 @@
+session om-3bad3ec2d6265eee cwd=/home/user/atoma-engineering-lab/evidence/harness/acp-1/live-2/acp/project mode=auto
+mode ask
+permission call_4: outcome=Some("selected") option=Some("allow-once")
+permission call_5: outcome=Some("selected") option=Some("reject-once")
+permission call_6: outcome=Some("selected") option=Some("reject-once")
+permission call_7: outcome=Some("selected") option=Some("reject-once")
+permission call_8: outcome=Some("selected") option=Some("reject-once")
+mode auto
+cancel

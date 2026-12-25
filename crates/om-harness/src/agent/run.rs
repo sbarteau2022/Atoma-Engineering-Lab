@@ -360,7 +360,7 @@ pub struct LoopAbort {
 }
 
 impl LoopAbort {
-    fn unopened(error: OmError) -> Box<LoopAbort> {
+    pub(super) fn unopened(error: OmError) -> Box<LoopAbort> {
         Box::new(LoopAbort {
             error,
             log: LoopLog::empty(),

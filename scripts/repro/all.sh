@@ -13,16 +13,19 @@
 # A present file whose hash disagrees with the row or with a SHA256SUMS or
 # MANIFEST beside it fails the kit. Nothing is downloaded.
 #
-# Usage: all.sh [--root DIR]
+# Usage: all.sh [--root DIR] [--verdicts]
 #   --root DIR   prefer this tree for a relative path when the file exists
 #                there, otherwise the repository. scripts/repro/test_all.sh
 #                uses it so a planted bad hash is not written into evidence.
+#   --verdicts   a verdict that is not read because its reader finds no numpy
+#                (requirements.txt here) fails the kit. The CI step asks for it.
 
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 root=""
+verdicts=""
 
 usage() {
     sed -n '3,22p' "$0"
@@ -42,6 +45,10 @@ while [ "$#" -gt 0 ]; do
             fi
             shift 2
             ;;
+        --verdicts)
+            verdicts=1
+            shift
+            ;;
         *)
             echo "all.sh: unknown argument: $1" >&2
             exit 2
@@ -51,6 +58,7 @@ done
 
 export ATOMA_REPO="$repo"
 export ATOMA_ROOT="$root"
+export ATOMA_VERDICTS="$verdicts"
 
 python3 - << 'PY'
 import hashlib
@@ -1005,6 +1013,8 @@ def main():
         rid = row["id"]
         m1 = needs_m1(row)
         status, detail = check_row(row)
+        if status == "ok" and "NOT RUN (no numpy)" in detail and os.environ["ATOMA_VERDICTS"]:
+            status = "fail"
         if status == "fail":
             print("FAIL %s %s" % (rid, detail))
             failed = True

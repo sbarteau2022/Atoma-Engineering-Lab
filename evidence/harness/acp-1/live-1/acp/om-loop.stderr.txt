@@ -1,0 +1,29 @@
+om-loop acp: serving ACP 1 on stdio, sessions in /home/user/atoma-engineering-lab/evidence/harness/acp-1/live-1/acp/sessions
+endpoint: context window 262144 stated by the operator
+lane: class=0 agent=none workflow=16361465987183008030
+shell jail: abi=7 handled=0xffff read=0 write=0 tmp=shell-tmp os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it)
+outcome: Cancelled
+turns: 8
+tool_calls: 5
+untyped_calls: 0 (calls that did not pass their type: not run, not counted in tool_calls, in no later request)
+tokens_reported: 11710
+http_exchanges: 8
+log_head: 766aaf361d2a69573ace5e7e2f3d8060e24d748bf466a6d618f679c4cc88f05c
+plan_digest: 1ed9adeaa09a0fe3958e36a215cacdd8b97abbc147fc2693caa4f6eada291536
+lane: class=0 agent=none workflow=16361465987183008030
+replay: the same chain
+shell-confinement: plan-arguments=unconfined os=landlock-jail-2 devices=named capabilities=none network=internet (--offline-shell closes it) closes=om-jail-devices-closed-v1,om-jail-capabilities-dropped-v1,om-jail-descriptors-closed-v1,om-jail-user-namespaces-closed-v1,om-jail-keyrings-closed-v1,om-jail-signals-and-abstract-sockets-scoped-v1,om-jail-other-than-internet-sockets-closed-v1 process-tree=ended-with-each-call
+wall_millis: 1800000
+model_call_limit_millis: min(300000, time left to the wall), never under 1000
+summary_grace_millis: 30000
+summary_call_limit_millis: min(300000, 30000) = 30000
+longest_run_millis: 1800000 + 1000 + 30000 = 1831000 (plus the loop's own work and the ports that take no limit from the wall: verifier, memory, workspace, code)
+frontier: this run opens no goal
+summary (PartialLastText): Added `5` to `numbers.txt` (now 1, 2, 4, 5; mean = 3.00).
+
+**Result:** `FAIL: expected 2.33, got 3.00` (exit code 1).
+
+The check fails because `stats.sh` now correctly prints `3.00`, but `check.sh` still expects the old value `2.33`.
+failed_attempts: 0
+faults: 0
+written under /home/user/atoma-engineering-lab/evidence/harness/acp-1/live-1/acp/sessions/om-30a5618a20a2fa32/run-1

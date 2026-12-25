@@ -1,0 +1,7 @@
+I ran `sh ./check.sh` (without changing anything).
+
+**Result:** `FAIL: expected 2.33, got 2` (exit code 1).
+
+**Why:** `check.sh` runs `sh stats.sh numbers.txt` and compares the output to `2.33`. `stats.sh` computes the mean of `numbers.txt` (1, 2, 4 → mean 7/3 ≈ 2.333) with awk, but it prints using `printf "%d\n", s / n`. The `%d` format truncates the result to an integer, so it outputs `2` instead of `2.33`. The comparison in `check.sh` therefore fails and the script exits with status 1.
+
+No files were modified.

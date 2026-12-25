@@ -66,7 +66,9 @@ two. MEASURED = run for this card or the packet.
      and must not act (ACP).
   Since then (2026-12-24): a and b are built in om_ares::events. c is built
   (2026-12-25) in om_ares::record for the loop, coordinator, tap and seat
-  records; the seal's engine calls are not in the log. d stays open.
+  records; the seal's engine calls are not in the log. d is built
+  (2026-12-25): the coordinator writes SeatRefused and sends nothing, and the
+  edge answers 409 (om-coord coordinator.rs, om-ares seat.rs).
   Corrected with this card: ONE_MIND 3.4.2.1 used A2A's older name for the
   reattach call.
 
