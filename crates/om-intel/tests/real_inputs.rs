@@ -696,9 +696,9 @@ fn a_recurrent_model_without_a_checkpoint_stride_is_refused_by_name() {
         refused(size_memory(&qwen36(), ORACLE, &zero)),
         "checkpoint stride is zero"
     );
-    // 40 tokens, stride 2 pages (32 tokens): one stride boundary plus the prompt end.
+    // 40 tokens, stride 2 pages (32 tokens): one stride boundary plus one for the rest.
     assert_eq!(reuse_checkpoints(40, 2, PAGE_TOKENS), 2);
-    // Shorter than one stride: no boundary fits, the prompt-end slab is the one kept.
+    // Shorter than one stride: no boundary fits, one slab is planned all the same.
     assert_eq!(reuse_checkpoints(16, 4, PAGE_TOKENS), 1);
     assert_eq!(reuse_checkpoints(64, 4, PAGE_TOKENS), 1);
 }

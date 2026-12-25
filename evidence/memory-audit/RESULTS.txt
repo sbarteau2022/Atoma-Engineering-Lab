@@ -217,8 +217,66 @@ Read "9 of 11" and "cannot hold the longest prompt" as of such a cut; "in 2, 4 a
 the next, which is hard on a policy that drops what was used longest ago.
 Not shown: branching workloads, another harness, another model's sizes of page and state, time.
 
+PACKET MEM-6: THE STATE AT EACH PROMPT'S EXACT END IS GONE (PREREG-MEM-6.txt; mem6-bytes.txt; no model, no time measured)
+Best distance between states in each case, before and after (distance in pages), and the distance of 64 against today's best:
+  sessions       budget      before            after            change      at 64 today
+  c1 dev          2 GB     163,840 (128)     319,488 (128)    +95.0 %      253,952   -20.5 %
+  c1 dev          4 GB   1,064,960 ( 64)   1,236,992 ( 64)    +16.2 %    1,236,992    +0.0 %
+  c1 dev          8 GB   1,457,152 ( 16)   1,481,728 ( 16)     +1.7 %    1,298,432   -12.4 %
+  c1 held         2 GB       8,192 (128)      81,920 (128)   +900.0 %       47,341   -42.2 %
+  c1 held         4 GB     831,488 ( 64)   1,130,496 ( 64)    +36.0 %    1,130,496    +0.0 %
+  c1 held         8 GB   1,466,368 ( 16)   1,585,152 ( 32)     +8.1 %    1,536,000    -3.1 %
+  c3 1-24 held    2 GB   1,009,153 ( 64)   1,373,697 ( 64)    +36.1 %    1,373,697    +0.0 %
+  c3 1-24 held    4 GB   3,739,648 ( 64)   4,493,312 ( 64)    +20.2 %    4,493,312    +0.0 %
+  c3 1-24 held    8 GB   6,012,928 ( 64)   7,847,936 (128)    +30.5 %    7,794,688    -0.7 %
+  c3 25-48 held   4 GB   2,334,720 (128)   3,866,624 (128)    +65.6 %    2,711,552   -29.9 %
+  c3 25-48 held   8 GB   5,728,256 ( 32)   7,651,328 ( 64)    +33.6 %    7,651,328    +0.0 %
+Rows that can be compared (same sessions, budget and distance): 49. More resumed in 44, equal in 1, less in 4: c3 1-24 at 4 GB and 32 pages -1.6 %,
+at 8 GB and 8 pages -2.5 %, at 8 GB and 16 pages -2.6 %; c1 held at 8 GB and 16 pages -0.1 %. Why was not read; which
+blocks are dropped differs from before, and with a state so often a freed slot is worth least. None of the four is the best distance of its case today.
+P1  HOLDS.  The four rows come out to the token: 2,711,552; 3,866,624; 7,651,328; 7,241,728.
+P2  WRONG by one row: c1 held, 8 GB, 16 pages, resumes 2,048 tokens fewer (0.14 %). Its line was 1 %. On c3, which P2 did not name, three rows lose more
+    than 1 %, as said above; had the line named c3, the gain would have to be reported as none. It is reported with these rows beside it.
+P3  HOLDS.  c3 1-24: +20.2 % at 4 GB, +30.5 % at 8 GB.
+P4  HALF.   202 of 202 recordings made before MEM-2 replay. But four expected values that count no state moved too: the pinned heads of a scripted
+    run in om-sched's log_tests.rs (the old ones stay pinned, under the old rule), the totals of prompt and
+    decode work in acting_cost.rs (evidence/review/length-history.txt, part 6; its conclusions H-2 and H-3 stand), the fold of a kernel record in
+    kernels.rs, and the printed configuration compared in om-server. Each moved because fewer slots are taken or the configuration has one more field.
+P5  HOLDS over the suites: no expected token changed. Not shown with a real model.
+The help text of --checkpoint-stride is made from the last columns: 64 pages is best or at most 13 % behind in 8 of the 11 cases; in the other three
+128 is best and 64 is 20 to 42 % behind.
+Read the figures as of a budget cut in pages and slots by hand (see MEM-4), on three sets of recorded sessions of one harness.
+Independent review, 2026-12-25 (another agent, the code at b4c8e12b): no fault in the scheduler or in replay. 400 pairs of runs of the reference engine
+with the rule on and off, with preemption, restore from disk and small pools: tokens and end reasons differ in none, scheduler counts in 389 (that test
+is not kept here). 12 rows of mem6-bytes.txt came out again to the token. It found the best "before" of c3 25-48 at 8 GB misread (+33.8 % was written for
++33.6 %) and distances 16 and 32 not rerun there; both are put right above, and the four rows are at the end of mem6-bytes.txt. It planted 16 faults; the
+tests caught 12. Three of the other four have a test now. The fourth is older than this packet: under the old rule, which only replay uses, a state also
+kept where a prompt ends on a boundary would pass the unit tests.
+LEFT: om-intel still plans one state more for each sequence than there are boundaries in its context. It is a spare slot in the shared pool now, and is
+left for the plan's own next change, since the served pools follow the plan.
+
+PACKET MEM-3: PAGES CODED WITHOUT LOSS ON DISK (PREREG-MEM-3.txt; mem3-code.txt): MEASURED AND DROPPED
+N1  HOLDS.  1.395 times smaller on both texts, bases included, every byte back.
+N2  Not read by itself. From N1 and M2: 1.30 times, page and state together, one state for 64 pages.
+N3  WRONG, inside its kill line: a restore of a coded page takes 1.04 and 1.06 times a raw one (line 1.10), on a busy machine. The first arrangement
+    of the same bits took 1.7 to 2.0 times.
+N4  WRONG.  Writing takes 2.5 times as long, not 1.5. No work was put into the writer.
+N5  WRONG.  Prompt tokens resumed, sum of the four sets of recorded sessions, 4 GB for pages and states, a state every 64 pages:
+      no disk (MEM-6's rows)              9,572,352
+      a disk with room for all           32,944,128
+      a fifth of what that writes        32,940,032 raw    32,940,032 coded
+      a tenth                            32,776,192 raw    32,931,840 coded    +0.5 % (asked for: 10 %)
+      a twentieth                        31,977,472 raw    32,452,608 coded    +1.5 %
+N6  Not built.
+DECIDED: dropped, by the line written before. Fewer bytes on a disk that is not short resume nothing more. The code is out of the tree; a commit named in
+mem3-code.txt holds it.
+WHAT IT SHOWS INSTEAD. The restore folder itself is the gain: 3.4 times the tokens resumed, 80 % of all prompt tokens, and a twentieth of what it
+would write (0.2 to 1.3 GB a set) keeps 97 % of that. The folder is off unless --restore-points names one.
+Not shown: time (a restore of a page against computing its 64 tokens), a disk shared with much other work, many more sessions on one disk (there the
+budget is shorter and coding could come back, as a new packet), pages in main memory, another model.
+
 WHAT WAS DECIDED
-M1: a coded page is worth a packet, on disk first (MEM-3). M2, M3: no coded state; fewer states was measured and dropped (MEM-4), rebuilding across a restart not begun.
+M1: a coded page was worth a packet, on disk first (MEM-3, measured and dropped). M2, M3: no coded state; fewer states was measured and dropped (MEM-4), rebuilding across a restart not begun.
 M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
 tokens promising pages by need is not worth its risk by the stated line; at 32,768 it is asked again with its own line.
 

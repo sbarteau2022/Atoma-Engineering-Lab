@@ -151,6 +151,7 @@ fn sched(
     max_running: u32,
 ) -> SchedulerConfig {
     SchedulerConfig {
+        prompt_end_states: false,
         page_tokens,
         page_count,
         snapshot_count,

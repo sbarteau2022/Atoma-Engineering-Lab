@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
     SchedulerConfig {
+        prompt_end_states: false,
         page_tokens: 4,
         page_count: 32,
         snapshot_count: 8,

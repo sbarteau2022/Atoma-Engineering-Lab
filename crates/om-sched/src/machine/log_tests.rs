@@ -1587,9 +1587,71 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // every plan's bytes carry it, so the decision head moved and the input head
 // did not. Previous decision head
 // 862f401cb3e157e83656aece51e97eaa8d872564027abcfed74c72dca0410af7.
+// Packet MEM-6 (2026-12-25): a run no longer keeps a state at each prompt's
+// exact end, and its config says so (tag 0x03 before the stride). The heads
+// above stay pinned under the old rule, which is what keeps older records
+// replaying; the new rule has its own.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
-    let mut c = session(cfg(true, true));
+    let heads = |prompt_end_states| {
+        let c = SchedulerConfig {
+            prompt_end_states,
+            ..cfg(true, true)
+        };
+        golden(c)
+    };
+    let of = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        heads(true),
+        of(
+            "52e45a544155a730ff278b6aae5c806c813c46598a619b6a4204bea7259cd40f",
+            "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
+        )
+    );
+    assert_eq!(
+        heads(false),
+        of(
+            "daaa3657f580d4076dd7511891dcb6710cf31f27f3a9aa47efbd9ba0bf0fb9f9",
+            "7362b6e9fe5b5fb9d473005d40bae7611cf6cd50ffd91c5a512f39b32a9bbb96"
+        )
+    );
+}
+
+/// The tag before the stride is 0x02 or 0x03 (packet MEM-6). Any other is
+/// refused by name, whatever a later reader may give it.
+#[test]
+fn an_unknown_tag_before_the_checkpoint_stride_is_refused() {
+    let stride = 0x0123_4567u32;
+    let bytes = InputBody {
+        seq: 0,
+        prev: Digest32::ZERO,
+        policy: Digest32::ZERO,
+        event: InputEvent::Open {
+            config: SchedulerConfig {
+                checkpoint_stride: Some(stride),
+                ..cfg(true, true)
+            },
+            pages: Vec::new(),
+            snapshots: Vec::new(),
+        },
+    }
+    .encode();
+    let four = stride.to_le_bytes();
+    let at = bytes.windows(4).position(|w| w == four).unwrap() - 1;
+    for tag in 0..=u8::MAX {
+        let mut b = bytes.clone();
+        b[at] = tag;
+        let e = InputBody::decode(&b, 0).map_err(|e| e.to_string());
+        match tag {
+            2 | 3 => assert!(e.is_ok(), "{tag}"),
+            1 => assert!(e.is_err()), // no stride: its four bytes are left over
+            _ => assert!(e.unwrap_err().contains("checkpoint_stride"), "{tag}"),
+        }
+    }
+}
+
+fn golden(config: SchedulerConfig) -> (String, String) {
+    let mut c = session(config);
     c.submit(req(1, (1..=13).collect(), 3)).unwrap();
     let mut late = req(2, (1..=9).collect(), 2);
     late.deadline = Some(40);
@@ -1599,14 +1661,7 @@ fn golden_chain_heads_for_a_fixed_script() {
     c.cancel(3).unwrap();
     c.tick(3).unwrap();
     run(&mut c, scripted_answers);
-    assert_eq!(
-        c.input_head().to_string(),
-        "52e45a544155a730ff278b6aae5c806c813c46598a619b6a4204bea7259cd40f"
-    );
-    assert_eq!(
-        c.decision_head().to_string(),
-        "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
-    );
+    (c.input_head().to_string(), c.decision_head().to_string())
 }
 
 /// Packet MEM-5. A log that gives its receipts away as it goes writes, piece

@@ -1,0 +1,1 @@
+| 2026-12-25 | Packet MEM-6 (§3.5.6): the scheduler no longer keeps a recurrent state at each prompt's exact end. A run's record says which rule it had, and older records replay under the old one | No lookup ever read such a state, it took a slot of 20 MB for each distinct prompt, and the slot came back only when its page left the cache. The review of packet MEM-4 found it |

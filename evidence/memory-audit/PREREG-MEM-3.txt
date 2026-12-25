@@ -1,0 +1,42 @@
+Packet MEM-3: restore points coded without loss (ONE_MIND 3.5.6, level 2). Written 2026-12-25 before any of it was built.
+Provenance: written in this repository (packet MEM-3); no outside code. What is copied as an idea is named below.
+
+QUESTION. Does coding a restore point before it is written keep more of the past on the same disk, at no cost in time and with every
+byte equal, in a form the scheduler's record can replay?
+
+WHAT IS KNOWN (RESULTS.txt, M1, M2, M4 and MEM-4): bf16 pages code 1.403 times smaller by their exponents, with bases fitted on another
+text; float32 states 1.12 to 1.17; fixed-point pages 0.94 of themselves, states 54.7 of 64 bits. At one state every 64 pages 71 % of a restore
+point is pages. Others code K/V without loss at 1.31 to 1.41 times (GAAC 2610.38210, KVSeal 2611.40469, LoomKV 2611.32954, ZipBack
+2612.34404). The code itself is therefore nothing new. New here would be the coded size as an input of a record that replays.
+
+WHAT IS BUILT
+1. One code for pages of bf16: sign and mantissa as they are, exponents in groups of 8 tokens of one channel, 3 or 4 bits over a base of the channel
+   or raw. The bases stand in the file (a byte for each channel and width), so a file needs no other file. The length and the digest of the
+   coded bytes are checked on the way back. The writer decodes what it wrote once and compares, so a fault of the code shows there and not at a restore.
+   (Changed before anything was built: an earlier draft also hashed the raw bytes at each restore, which would have made N3 false by itself.) A page that does not get smaller is written raw, under a tag.
+2. States: the same split with groups of 8 and a base and width each, or raw if that is not at least 5 % smaller.
+3. The budget counts what is on the disk. The size of a coded file is known only after coding, so the driver hands it to the scheduler as a
+   recorded input, and until then the raw size counts. Replay reads the sizes from the record and codes nothing.
+
+PREDICTIONS (Qwen3.5-0.8B 8-bit, MLX's CPU backend, pages of 64 tokens dumped from two held texts; time against the same store writing raw)
+N1  Pages code at least 1.35 times smaller, bases included, on each text. 75 %.
+N2  Page and state together, one state for 64 pages: 1.25 to 1.35 times. 70 %.
+N3  A restore of a coded page (file in the file cache, digest checks, decoding) takes no longer than a raw one, since fewer bytes are hashed. 55 %.
+N4  Writing a page takes at most 1.5 times as long, sync included. 60 %.
+N5  On the recorded sessions, with a disk budget a tenth of what they would write raw, at least 10 % more prompt tokens are resumed. 45 %.
+N6  Tokens equal and the record replays with coding on, also when the budget is cut in the middle of a run. 90 %.
+
+KILL LINES
+N1 or N3 false (N3: over 1.10 times the raw time, the noise of this machine), or any byte not equal: no code goes in.
+N5 false with N1 and N3 true: it goes in only if it is off unless asked for, and only if a reviewer finds it adds no way to fail that raw files do not have.
+Else it is dropped: fewer bytes that resume nothing more are not a gain.
+States: coded only if the restore of a state is no slower and N2's figure is reached with them; else pages only.
+
+ORDER. N1 and N3 first, in a bench beside the store with nothing wired. Only if both hold is the scheduler touched.
+
+HOW N5 IS READ (added 2026-12-25 before its first run; N1 and a first N3 were read by then, see mem3-code.txt)
+The scheduler takes the size of a page and of a state with its disk budget (MEM-2), so N5 needs nothing wired: the scheduler alone over the recorded
+sessions (om-reuse mem4-sched), pages and states of 4 GB, a state every 64 pages, a disk with room for all, whose writes are summed; then a disk of a
+tenth of that, once with raw sizes and once with pages 1.395 times smaller (states raw). c1 dev, c1 held, c3 1-24 (12 in turn), c3 25-48 (12 in turn).
+N5 holds if the sum over the four of the prompt tokens resumed is at least 10 % larger with coded pages. Also printed, and not N5: a fifth and
+a twentieth, and states 1.13 times smaller as well.
