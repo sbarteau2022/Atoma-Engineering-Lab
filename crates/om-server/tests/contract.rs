@@ -11,11 +11,11 @@ mod common;
 
 use bytes::Bytes;
 use common::serve::start;
-use common::{send, Answer, Dir, BOTH};
+use common::{one_principal, send, Answer, Dir, BOTH};
 use http_body_util::Full;
 use hyper::{Method, Request};
 use om_ir::OmError;
-use om_server::auth::{CredentialDigest, EdgePolicy, Gate};
+use om_server::auth::Gate;
 use om_server::{EngineHandle, GenerateRequest, ServerConfig};
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -51,9 +51,9 @@ fn code(a: &Answer) -> String {
 
 /// A server whose gate wants [`TOKEN`]; its log is in `dir`.
 fn gated(dir: &Dir) -> ServerConfig {
-    let policy = EdgePolicy::token(CredentialDigest::of(TOKEN.as_bytes()));
+    let who = one_principal(TOKEN);
     ServerConfig {
-        auth: Some(Arc::new(Gate::open(policy, &dir.file("auth.log")).unwrap())),
+        auth: Some(Arc::new(Gate::open(&who, &dir.file("auth.log")).unwrap())),
         ..ServerConfig::default()
     }
 }
@@ -172,7 +172,7 @@ async fn contract_every_answer_says_that_it_is_not_kept_and_not_to_be_guessed_at
         .await;
         assert_eq!(a.status, 200, "{:?}", a.body);
         assert_eq!(a.header("content-type"), "text/event-stream");
-        assert_eq!(a.header("cache-control"), "no-store");
+        assert_eq!(a.header("cache-control"), "no-store, no-transform");
         assert_eq!(a.header("x-content-type-options"), "nosniff");
     }
     srv.shutdown().await;
@@ -468,8 +468,8 @@ async fn contract_a_body_that_cannot_be_read_ends_the_connection_and_says_so() {
     assert!(says_close(&out), "{out}");
 }
 
-/// RFC 9110, 7.4: this listener speaks no TLS, so a target that asks for it
-/// was sent to the wrong place. Over HTTP/2 a front that ends TLS passes the
+/// RFC 9110, 7.4: this listener speaks clear text, so a target that asks for
+/// TLS was sent to the wrong place. Over HTTP/2 a front that ends TLS passes the
 /// scheme on, so `https` is taken there.
 #[tokio::test]
 async fn contract_an_https_target_is_misdirected_on_http1_and_taken_on_http2() {

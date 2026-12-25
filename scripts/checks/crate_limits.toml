@@ -48,9 +48,18 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # the competition entry (packet PLE-1), which main gained the same day: this list is the two lists joined. 27 with
 # om-seal (packet SEAL, a tool crate): its refusals and digests are om-ir's and it names them.
 # 28 with om-ares (packet EDGE-3, 2026-12-25): it reads the harness's logs, whose digests are om-ir's, and names them.
+# 29 with om-gate (packet GATE, 2026-12-25): its log's digests and its refusals are om-ir's. om-server, which held that
+# code, was a dependent already, so an om-ir edit runs no test it did not run before.
 [om-ir]
 src_lines = 1900
-dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+dependents = ["om-ares", "om-code", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-torus", "om-transduce"]
+
+# Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: the one gate in front of a listener, with the host and origin rule. In
+# the list with one dependent, because every edge is meant to use it: the next is om-ares (EDGE-2). 4306 lines, of
+# which 1922 are unit tests.
+[om-gate]
+src_lines = 4400
+dependents = ["om-server"]
 
 # Packet HARDEN-1 (ONE_MIND.md §8.4.48) took it from 2500 to 3100 lines while the folder rule stood in it. The rule left
 # for om-private, a crate of the base, and the limit follows the crate down: 1993 lines. From 2100 to 2250 on
@@ -71,11 +80,13 @@ dependents = ["om-ares", "om-harness-mcp", "om-harness-model", "om-hosted", "om-
 # rule wrong in a different way (a link followed, an owner not looked at). One rule serves both, so it is in the base:
 # om-server is of the engine and may not use a crate of the harness. It came out of om-jail and depends on nothing in
 # the workspace. Two in five lines are comment: every rule says what it keeps out and what it does not.
+# Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: 1350 -> 1450 for `read_own`, `new_own` and `random_32`, which a file of
+# credentials is read, made and filled with; om-gate is the new dependent.
 [om-private]
-src_lines = 1350
+src_lines = 1450
 # + om-ares (the run's events log) and om-mind (its folder and exports), PR 233, 2026-12-24: the rule of §3.9 that such
 # a folder or log goes through this crate.
-dependents = ["om-ares", "om-harness-model", "om-mind", "om-server"]
+dependents = ["om-ares", "om-gate", "om-harness-model", "om-mind", "om-server"]
 
 [om-regulator]
 src_lines = 14600
@@ -106,8 +117,13 @@ dependents = ["om-drive", "om-seal", "om-server"]
 # written before this crate had a limit: the sign-in gate and its log (auth.rs), the edge's limits as one record
 # (limits.rs), the host and origin rule (origin.rs), the HTTP contract's fixes and their unit tests. The gate leaves for
 # a crate of its own, om-gate, once this is merged, because the app edge needs it too; the limit follows it down.
+# Packet XPORT-3, 2026-12-25: 25900 -> 27050 for the listener's TLS (tls.rs, its flags, the reload), the stream that opens
+# before its first token, its comment line, and tool calls and counts in a stream.
+# Packet GATE, 2026-12-25: 27050 -> 24600. The sign-in gate and the host and origin rule left for om-gate.
+# Packet EDGE, 2026-12-25: 24600 -> 24750 for request log v2: each frame names the sign-in decision that let its
+# request in, and `auth-verify --served` holds the two logs against each other.
 [om-server]
-src_lines = 25900
+src_lines = 24750
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

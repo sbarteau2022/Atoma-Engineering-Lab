@@ -3650,6 +3650,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-gate"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "om-private",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "om-harness"
 version = "0.1.0"
 dependencies = [
@@ -3863,6 +3872,7 @@ dependencies = [
  "om-engine-ir",
  "om-engine-sys",
  "om-fixed",
+ "om-gate",
  "om-intel",
  "om-ir",
  "om-private",
