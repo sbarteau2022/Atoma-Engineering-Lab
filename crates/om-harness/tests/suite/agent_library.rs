@@ -15,8 +15,9 @@
 use super::agent_kit::replays;
 use super::agent_kit::*;
 use super::agent_reset::{dispositions, get, kinds_of, rechain};
+use super::shelf_library::ShelfLibrary;
 use om_harness::agent::sitrep::{self, facts};
-use om_harness::agent::{LibraryError, LibraryPort, ShelfLibrary};
+use om_harness::agent::{LibraryError, LibraryPort};
 use om_harness::ir::harness_loop::{
     ArgValue, CallRefusal, Disposition, EntryKind, LibraryAnswer, LibraryFault, LibraryItem,
     LibraryPolicy, LoopOutcome, LoopPlan, LoopPlanParts, ParamDecl, ParamType, SchemaWhy, ToolDecl,
@@ -514,11 +515,12 @@ fn a_replay_that_would_need_the_library_is_an_error_naming_the_entry() {
         .position(|e| matches!(&e.body().kind, EntryKind::Turn(t) if t.turn == 1))
         .unwrap();
     replays(&mut rig, &plan, &run);
+    misses_every_file(&rig, &plan, &run);
     // The store loses the answer (the file is in this test's own
     // temporary directory).
     let held = rig.dir.path().join("store-loop").join(answer.to_string());
     std::fs::remove_file(&held).unwrap();
-    let e = replay_loop(&plan, &run.log, &mut rig.store)
+    let e = replay_loop(&plan, &run.log, &rig.store)
         .unwrap_err()
         .to_string();
     assert!(
@@ -614,10 +616,7 @@ fn a_forged_library_receipt_is_refused_by_the_facts_and_by_replay() {
         let forged = LoopLog::decode_verified(&bytes, head).unwrap();
         let e = facts(&forged, &plan, &rig.store).unwrap_err().to_string();
         assert!(e.contains(want), "{tag}: {e}");
-        assert!(
-            replay_loop(&plan, &forged, &mut rig.store).is_err(),
-            "{tag}"
-        );
+        assert!(replay_loop(&plan, &forged, &rig.store).is_err(), "{tag}");
     }
 }
 

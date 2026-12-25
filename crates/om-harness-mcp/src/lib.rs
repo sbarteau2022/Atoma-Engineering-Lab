@@ -9,8 +9,8 @@
 //!
 //! `om-harness` has no JSON and no protocol in it. This crate is the one
 //! place a tool server's bytes become a typed answer, and it keeps the
-//! harness's rule that the engine, not the other side, decides what a result
-//! is worth.
+//! harness's rule that nothing the other side says about a result is taken
+//! for one.
 //!
 //! # Protocol revision
 //!
@@ -36,15 +36,14 @@
 //!
 //! # How the sealed executor stays meaningful
 //!
-//! `om_harness::Executor` is sealed so a Pass can only come from code that
-//! the engine's judging runs on. This crate does not implement it. It
+//! `om_harness::Executor` is sealed so a receipt that says a call ran can
+//! only come from code of that crate. This crate does not implement it. It
 //! implements [`om_harness::ToolTransport`], whose methods can only return an
 //! identity digest, a list of tool ids and one of four replies
 //! ([`om_harness::TransportReply`]): the result bytes, the error bytes, a
 //! timeout, or an output-bound overrun. It has no way to name an exit code, a
-//! verdict, an outcome or a receipt. [`om_harness::ToolExecutor`] wraps it,
-//! checks the byte bound, and the engine hashes the bytes itself and runs the
-//! plan's judges over them. Nothing the server says about a digest is read.
+//! finish or a receipt. [`om_harness::ToolExecutor`] wraps it,
+//! checks the byte bound, and the agent loop hashes the bytes itself. Nothing the server says about a digest is read.
 //!
 //! The example below is what an edge crate cannot do: implement the executor
 //! trait itself (every method written out, so the only error left is that the
@@ -120,7 +119,7 @@
 //!
 //! - **No restart.** After any fault, timeout, output overrun or end of
 //!   output the session is over and every later call is a refusal. The
-//!   engine records each as a receipt. A caller that wants another try
+//!   loop records each in a receipt. A caller that wants another try
 //!   starts a new [`McpClient`], which has its own identity check.
 //! - **Hash then spawn is not atomic.** The program file is hashed and then
 //!   executed by path; a writer to that path in between wins. Only the final
@@ -137,11 +136,10 @@
 //! - **Output bound.** The bound is on the `result` (or `error`) bytes, and
 //!   reading is cut off at the bound plus 256 bytes of framing for all the
 //!   bytes read in one call, whichever line they are in.
-//! - **What a result means is not checked.** A server that returns the bytes a
-//!   judge wants without doing the work satisfies the judge. The identity
-//!   says which program, which environment and which tool list answered.
+//! - **What a result means is not checked.** A server may return bytes
+//!   without doing the work behind them. The identity says which program, which environment and which tool list answered.
 //! - **stderr** is captured (first 4 KiB) for refusal text and is never
-//!   judged.
+//!   part of a result.
 //! - Unix only, like `om-harness`.
 //!
 //! # A turn source on the same server

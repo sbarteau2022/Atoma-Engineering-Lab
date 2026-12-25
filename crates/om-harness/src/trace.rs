@@ -89,16 +89,16 @@
 
 use crate::agent::log::LoopLog;
 use crate::digest::sha256;
+use crate::files;
 use crate::ir::harness_loop::{Disposition, EntryKind, YieldNext};
 use crate::ir::trace::{
     check_entries, GapRecord, OutcomeClass, TokenEntry, TokenSource, TraceStep, Vocab,
     MAX_STEP_TOKENS, MAX_TOKEN_STEP_BODY_BYTES,
 };
-use crate::receipt::MAX_BODY_BYTES;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::RefCell;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -367,7 +367,7 @@ fn attach<R>(
             format!("path={}, tokens={unplaced}", path.display()),
         ));
     }
-    let bytes = fs::read(path).map_err(|e| {
+    let bytes = files::read(path).map_err(|e| {
         refuse(
             "cannot read the trace file",
             format!("path={}, error=\"{e}\"", path.display()),
@@ -434,12 +434,12 @@ fn open_file(
         refuse(what, format!("path={}, error=\"{e}\"", path.display()))
     };
     if path.exists() {
-        let file = OpenOptions::new()
-            .append(true)
-            .open(path)
+        // Looked at before it is opened: a pipe opened for writing would hold
+        // the attachment until somebody reads it.
+        let file = files::open_regular(path, OpenOptions::new().append(true))
             .map_err(|e| io("cannot open the trace file", e))?;
         let file = Locked::take(file, path)?;
-        let bytes = fs::read(path).map_err(|e| io("cannot read the trace file", e))?;
+        let bytes = files::read(path).map_err(|e| io("cannot read the trace file", e))?;
         let trace = decode_verified(&bytes, held)?;
         match (vocab, trace.vocab()) {
             (None, None) => {}
@@ -756,6 +756,9 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
     }
 }
 
+/// The longest step body of a version 1 file (module documentation).
+const MAX_BODY_BYTES: usize = 4096;
+
 /// The longest body a file of this kind may hold.
 fn body_limit(vocab: Option<Vocab>) -> usize {
     match vocab {
@@ -1009,9 +1012,11 @@ pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<Trace, O
     Ok(trace)
 }
 
-/// Reads a trace file and verifies it with [`decode_verified`].
+/// Reads a trace file and verifies it with [`decode_verified`]. Anything but
+/// a regular file is refused unread, and so is a file longer than the largest
+/// output an executor may keep ([`crate::MAX_OUTPUT_LIMIT`]).
 pub fn read_verified(path: &Path, expected_head: Digest32) -> Result<Trace, OmError> {
-    let bytes = fs::read(path).map_err(|e| {
+    let bytes = files::read(path).map_err(|e| {
         refuse(
             "cannot read the trace file",
             format!("path={}, error=\"{e}\"", path.display()),

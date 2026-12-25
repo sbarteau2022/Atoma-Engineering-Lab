@@ -1,0 +1,86 @@
+om-harness: predictions, written before they were measured.
+Written 2026-12-25 on d89adf2d (the head of PR 250).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does: it runs an agent (model turns, tool calls, budgets, gates, memory), writes every step to a hash chain
+and a store of bytes, and rebuilds and checks a run from those records alone. Four other crates trust that check:
+om-harness-model (enrol, dispatch, arms), om-seal, om-ple and om-ares.
+
+Already seen while reading, and so not predictions: no unsafe code; 663 tests pass in 23 s; the split of the crate was
+judged and withdrawn before (3.3.1, Results 7, 8 and 12) and is not reopened; every decoder read so far bounds a count
+before it reserves memory, but for the one of A1; the chain has no key (said in lib.rs), so whoever can write a run folder
+can write a consistent one, and the check must hold against such a folder; DirStore makes its folder with the process's
+own mask, and its callers in om-harness-model stand inside a folder already closed to other accounts.
+
+LIST A. What this repository should do next. Each is checked before any fix is built.
+
+A1  Checking a run folder someone else wrote can exhaust memory.
+    A recorded "ambiguous symbol" refusal holds a 32-bit count that only has to be 2 or more, and replay builds that many
+    records to feed the machine.
+    Check: a real log with one such refusal, its count changed, the chain and head made anew; peak memory of replay_loop.
+    Predicted: over 1 GB at a count of 10 million, growing in proportion. Wrong if under 100 MB.
+
+A2  The two checkers refuse a wrong record rather than fall over.
+    Check: at least 20,000 edited run folders, each with a consistent chain: single fields of single entries changed,
+    entries dropped, repeated and swapped; through replay_loop, facts and the graph, each within 10 s and 1 GB.
+    Predicted: at least one panic, hang or exhaustion besides A1, and no edited log accepted by replay_loop as a different
+    run. Wrong if there is none, or if one is accepted.
+
+A3  Replaying repairs the evidence it is checking.
+    replay_loop stores again what it rebuilds, so a store with bytes missing passes and is whole afterwards.
+    Check: a real run's store, each stored file deleted in turn, then replay_loop.
+    Predicted: at least a third of the files can be deleted unnoticed, and are back afterwards. Wrong if under 5%.
+
+A4  A long run costs the square of its length.
+    Each turn stores the whole request again and several scans start from the first entry.
+    Check: a run of short turns with no archive at 250, 500, 1,000 and 2,000 turns: harness time a turn, bytes stored,
+    replay time.
+    Predicted: stored bytes and harness time grow 3.5 times or more for each doubling, and at 2,000 turns the store holds
+    over 100 times the final history. Wrong if a doubling costs under 2.5 times.
+
+A5  Two writers of the same bytes in one process collide.
+    The unfinished file's name holds the digest and the process id only.
+    Check: 4 threads, each with its own DirStore on one folder, storing the same 1 MB, 500 rounds.
+    Predicted: at least one put refused or one stored file with wrong bytes. Wrong if all 2,000 succeed.
+
+A6  The output limit of a command does not bound memory.
+    The reading thread hands chunks to an unbounded queue. Check: a command that writes without end, limit 64 KB; peak
+    memory over ten runs. Predicted: no more than 64 MB over the start, because the loop drains faster than a pipe
+    fills; the bound rests on speed and on nothing else. Wrong if more.
+
+A7  A small engineering manifest can hold a tool for seconds.
+    The flow check walks states x junctions x flows x connections. Check: the worst manifest under 250,000 bytes.
+    Predicted: over 2 s in a release build. Wrong if under 0.5 s.
+
+A8  Part of the crate's public surface serves nobody.
+    Predicted: at least 10 public functions are named by no shipped code and by no test that needs them for something else,
+    and removing them loses no check on a run. Wrong if fewer than 5.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+    The field-wide forecast is F1 to F5 of the project's frontier report (2026-12-24). These sharpen its F2 and F4 for one
+    question: what does the program around the model become?
+
+B1  The harness is compiled out of its own record.                                           (55%, by end of 2028)
+    Pattern: what is decided again each time becomes code that is checked once. Harness optimizers rewrite prompts and
+    tools from traces (2609.37834, 2610.02616), a gate that runs the edit is what makes it work (2610.02616), and recurring
+    control moved into code cuts model calls by 76 to 92% (2609.26760).
+    The step not taken: the harness watches its own runs in service and turns a decision the model keeps making the same
+    way into a checked program step, and takes the step back when its inputs drift.
+    Wrong if no widely used agent product turns repeated runs into executable steps by itself, with an automatic
+    step back, by 31 Dec 2028.
+
+B2  An agent's step becomes a transaction across systems.                                    (50%, by end of 2028)
+    Pattern: a guard on each call becomes a boundary around the task. Effects are staged and committed together (2606.17573),
+    local and remote state roll back together (2609.35366), and rollback alone is shown to be unsafe (2608.29381).
+    The step not taken: tools themselves declare prepare, commit and undo in the common tool protocol, so any harness can
+    commit a task over tools it has never seen.
+    Wrong if the Model Context Protocol, or what replaces it, has no standard prepare/commit or undo for tools by
+    31 Dec 2028.
+
+B3  The record becomes the thing that is accepted, not the answer.                           (45%, by end of 2028)
+    Pattern: a cheap check unlocks automation. Tamper-evident run records exist (2609.12582, 2609.01931), but replay from
+    them often fails (2609.12582: none of ten in its first build) or misses hidden state (2611.11216).
+    The step not taken: a buyer accepts agent work by replaying its record with an independent verifier, across vendors.
+    Wrong if no two independent products can verify one another's run records by replay by 31 Dec 2028.
+
+The papers above were read as abstracts only. Not measured anywhere here: Metal, CUDA (the crate uses neither).

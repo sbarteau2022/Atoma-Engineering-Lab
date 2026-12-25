@@ -280,7 +280,7 @@ fn a_query_is_answered_shown_recorded_and_replayed_with_no_network() {
 
     // A replay that would need the network is an error naming the entry.
     std::fs::remove_file(store.join(stored.to_string())).unwrap();
-    let e = match replay_loop(&plan, &log, &mut DirStore::open(&store).unwrap()) {
+    let e = match replay_loop(&plan, &log, &DirStore::open(&store).unwrap()) {
         Ok(_) => panic!("a replay with no stored answer passed"),
         Err(e) => e.to_string(),
     };

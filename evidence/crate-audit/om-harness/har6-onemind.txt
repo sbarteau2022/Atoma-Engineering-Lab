@@ -1,0 +1,43 @@
+Provenance: written in this repository, 2026-12-25 (crate audit om-harness, HAR-6 and HAR-7).
+Proposed replacements for ONE_MIND.md. The file itself was not edited. Each OLD text is in it exactly once, on the line
+given (at bc2fffaa), and none is inside a PREREG block. "\n" at the end of an OLD text is its line break.
+
+== line 2330: §3.6, the Harness paragraph
+OLD: any run can be re-executed from its receipts and must reach the same typed decisions (gate G-HAR-2).
+NEW: any run can be replayed from its receipts, with no executor and no model, and must reach the same typed decisions (gate G-HAR-2).
+
+== line 480: §3.3 crate list
+OLD: its typed IR (`ir`: plans, receipts, the loop's records,
+NEW: its typed IR (`ir`: commands, grants and dispatches, the loop's plan and records,
+
+== line 617: §3.3.1, the om-harness-model to om-code row
+OLD: (`om-harness` ships two of its own, `MemoryCode` held in memory and `RecordedCode` for replay)
+NEW: (`om-harness` has two of its own, `MemoryCode` held in memory, built for tests only since 2026-12-25, and `RecordedCode` for replay)
+
+== line 7548: hole H-HARNESS-01
+OLD: No executor is attached to the harness engine, so no packet can run: every packet is reported, the receipt minted is Escalate, never Pass (G-HAR-1).
+NEW: No executor is attached to the harness engine, so no call can be made: the loop's gate refuses every one, and the receipt says `Gated`, never `Ran`; a finish is then a claim, not a pass, unless a verifier the plan names passed it (G-HAR-1; `crates/om-harness/tests/suite/agent_gate.rs`).
+
+== line 7681: §8 capability table, LIB-PORT row
+OLD: an in-memory library (`om-harness::agent::ShelfLibrary`)
+NEW: an in-memory library (`ShelfLibrary`, in `crates/om-harness/tests/suite/shelf_library.rs`)
+
+== line 7686: §8 capability table, the packet-plan engine row: delete it with its line break
+OLD: | Packet-plan engine | `om-harness` `Engine::run`, top-level `receipt`, `judge`, `replay` | partly (through `EnginePort`) | none | G-HAR-1/2 stated on it | Route packet plans through `om-loop`, or retire with a §11 line |\n
+NEW: (nothing)
+
+== line 7702: §8 capability table, CODE-4 row
+OLD: The test port `MemoryCode` is a real small graph behind the same trait.
+NEW: The test port `MemoryCode` (feature `test-seam`, tests only) is a real small graph behind the same trait.
+
+Left as they are, each for a reason:
+- The gate row G-HAR-2 (section 5's gate table, line 3276): the statement is unchanged. G-HAR-1, the line before, was first
+  left too, which was wrong: a verifier the plan names is asked with or without an executor, so a pass can be recorded with
+  none. The review of the fixes showed it, and the row says so since. The two are now held by g_har_1_with_no_live_executor_no_call_is_made_and_no_finish_is_a_pass and
+  g_har_2_replay_reaches_the_same_typed_decisions_and_the_same_deliverable_hashes (om-harness, agent_gate.rs) and, on a real
+  tool server, by g_har_1_with_no_executor_attached_no_tool_call_is_made_and_the_finish_is_a_claim and
+  a_faithful_log_of_tool_calls_replays_with_no_server_and_the_forger_helper_is_faithful (om-harness-mcp).
+- The packet table (P5-05) and the section 11 lines of 2026-12-13 and 2026-12-21: they say what was built then.
+- The wiring ledger, section 8.7: no row names Engine::run, receipt, judge, replay or library of om-harness, so none
+  becomes stale or unknown (`om-freeze check wiring` was run on this tree).
+The section 11 line is adjustment-log/2026-12-25-packet-engine-retired.row.

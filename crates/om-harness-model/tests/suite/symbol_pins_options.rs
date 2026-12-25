@@ -220,7 +220,7 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
     assert!(plan.parts().policy.graph.unwrap().symbol_pins);
     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head);
     facts_from_folder(&out).unwrap();
 
