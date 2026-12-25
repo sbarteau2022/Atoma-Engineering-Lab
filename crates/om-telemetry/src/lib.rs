@@ -18,7 +18,7 @@
 //! It cannot change a folder: nothing here opens a file of a run folder for
 //! writing.
 //!
-//! - [`index`] and [`index_all`]: verify, then project into one transaction
+//! - [`index()`] and [`index_all`]: verify, then project into one transaction
 //!   per run; idempotent;
 //! - [`verify`]: build the rows again from the folders and prove the file
 //!   holds exactly those (hypothesis H-OBS-1: nothing lost, nothing
