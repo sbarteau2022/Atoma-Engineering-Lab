@@ -18,7 +18,7 @@ RECEIPT = "ab" * 32
 
 
 def session(**over):
-    s = dict(accepted=True, replays=True, resets=1, reports=[900], turns=9, trigger=401, new=100, cached=1000,
+    s = dict(accepted=True, outcome="Finished", replays=True, resets=1, reports=[900], turns=9, trigger=401, new=100, cached=1000,
              unreported=0, models={g.MODEL}, rereads=0, outside=0, leaks=[], first="f", seconds=60)
     s.update(over)
     return s
@@ -123,8 +123,10 @@ class Sessions(unittest.TestCase):
         self.assertEqual(s["first"], g.hashlib.sha256(b"forwarded 1").hexdigest())
         self.assertEqual(self.read(sent=1)["outside"], 1)
 
-    def test_acceptance_needs_the_finish_and_all_four_checks(self):
+    def test_acceptance_needs_the_session_s_end_and_all_four_checks(self):
         self.assertFalse(self.read(outcome="TurnLimit")["accepted"])
+        self.assertTrue(self.read(outcome="TurnsDone")["accepted"])
+        self.assertFalse(self.read(outcome="TurnsDone", checks=("PASS",) * 3 + ("FAIL",))["accepted"])
         self.assertFalse(self.read(checks=("PASS",) * 3 + ("FAIL",))["accepted"])
         self.assertFalse(self.read(checks=("PASS",) * 3)["accepted"])
 
@@ -171,6 +173,21 @@ class Whole(unittest.TestCase):
         self.assertTrue(said.getvalue().endswith("\nPASS\n"), said.getvalue())
         with tempfile.TemporaryDirectory() as d:
             write(d, "plan.txt", "om-gov2-plan 1 block\ns001 task 1 repeat 1 arm K\n")
+            self.assertRaises(g.Refused, g.read_run, d)
+
+    def test_the_turn_start_pilot_reads_arm_t_in_a_s_place(self):
+        with tempfile.TemporaryDirectory() as d:
+            plan = [f"s{2 * i + j:03d} task {i % 5 + 1} repeat {i // 5 + 1} arm {'KT'[j]}\n" for i in range(10) for j in range(2)]
+            write(d, "plan.txt", "om-gov2-plan 1 turns\n" + "".join(plan))
+            for i in range(20):
+                folder(os.path.join(d, f"sessions/s{i:03d}"), arm="K")
+            kind, tasks = g.read_run(d)
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                g.report(kind, tasks)
+            self.assertIn("arm A: sessions 10 accepted 10 (calling finish 10) ", said.getvalue())
+            self.assertIn("arm A above is arm T", said.getvalue())
+            write(d, "plan.txt", "om-gov2-plan 1 turns\n" + "".join(plan).replace("arm T", "arm E"))
             self.assertRaises(g.Refused, g.read_run, d)
 
     def test_a_task_that_lost_a_session_leaves_both_arms(self):

@@ -470,6 +470,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// Packet GOV-ACT: the tokens in context when the last reset dropped
     /// them, 0 before the first.
     reset_at: u64,
+    /// Packet GOV-ACT: the user turn the last request answered, so a turn
+    /// that starts another one is known.
+    turn_begun: u32,
     elapsed: u64,
     cancelled: bool,
     out_of_time: bool,
@@ -852,6 +855,17 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             )))
         }
     };
+    if let Some(early) = parts.policy.turn_start_reset {
+        // The trigger counts the output allowance: at or under it alone, the
+        // run would reset at every user turn whatever its context holds.
+        let least = u64::from(parts.sampling.max_output_tokens);
+        if u64::from(window) * u64::from(early) / 1000 <= least {
+            return Err(LoopAbort::unopened(refuse(
+                "the reset trigger where a user turn starts leaves no room beyond the output allowance",
+                format!("window={window}, turn_start_permille={early}, max_output_tokens={least}"),
+            )));
+        }
+    }
     if let Some(named) = &parts.verifier {
         if verifier.is_none() {
             return Err(LoopAbort::unopened(refuse(
@@ -1064,6 +1078,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         idle: 0,
         last_context: None,
         reset_at: 0,
+        turn_begun: user_turn,
         elapsed: 0,
         cancelled: false,
         out_of_time: false,
@@ -1381,14 +1396,30 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 }
             }
             let chosen = self.trigger;
-            let reset = match &plan.parts().policy.reset {
-                Some(policy)
-                    if needed
-                        > window * u64::from(chosen.unwrap_or(policy.trigger_permille)) / 1000
-                        && self.reset_allowed(context, needed > allowed) =>
-                {
+            let starts = self.turn_begun != self.user_turn;
+            self.turn_begun = self.user_turn;
+            let past = |permille: u16| needed > window * u64::from(permille) / 1000;
+            let at_start = starts
+                && plan.parts().policy.turn_start_reset.is_some_and(past)
+                && self.reset_ready();
+            let due = |policy: &ResetPolicy| {
+                past(chosen.unwrap_or(policy.trigger_permille))
+                    && self.reset_allowed(context, needed > allowed)
+            };
+            let policy = plan.parts().policy.reset.as_ref();
+            let due = policy.is_some_and(due);
+            let reset = match policy {
+                Some(policy) if at_start || due => {
+                    let bar = self.reset_at;
                     match self.reset(policy)? {
-                        Ok(number) => Some(number),
+                        Ok(number) => {
+                            if !due {
+                                // It came early, in no one's way: the bar
+                                // inside a turn stays where it was.
+                                self.reset_at = bar;
+                            }
+                            Some(number)
+                        }
                         Err(words) => {
                             self.fault(
                                 FaultSite::Reset {
@@ -1396,7 +1427,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                                 },
                                 words,
                             );
-                            return Ok(After::Stop(LoopOutcome::ReportUnrenderable));
+                            if due {
+                                return Ok(After::Stop(LoopOutcome::ReportUnrenderable));
+                            }
+                            // The run did not need the early reset: it goes on
+                            // with its context, the refusal on its faults.
+                            None
                         }
                     }
                 }
@@ -1598,14 +1634,21 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     /// context must also hold twice what the last reset dropped, or be too
     /// large for the next request (`stopping`). A trigger below what a task
     /// needs in view at once would otherwise loop for ever: read, reset, read
-    /// again. The bar never comes down, so what fits the window is in view
-    /// together after at most the binary logarithm of its size over the
-    /// trigger resets.
+    /// again. The bar never comes down, and a reset where a user turn starts
+    /// ([`RunPolicy::turn_start_reset`]) leaves it as it was, so what fits the
+    /// window is in view together after at most the binary logarithm of its
+    /// size over the trigger resets.
     fn reset_allowed(&self, context: u64, stopping: bool) -> bool {
         let grown = !self.plan.parts().policy.lean_reset
             || stopping
             || context >= self.reset_at.saturating_mul(2);
-        grown && self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
+        grown && self.reset_ready()
+    }
+
+    /// No readback is due, and a turn after the last matched one has
+    /// completed.
+    fn reset_ready(&self) -> bool {
+        self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
     }
 
     /// One reset (packet CTX-1b, R22 card section 13): the facts of the

@@ -595,13 +595,15 @@ pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolme
 /// What is known of how a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Judged {
-    /// [`enrol`] takes it.
+    /// [`enrol`] takes it, or it answered its last user turn without a finish
+    /// and an acceptance record of passed checks was given.
     Accepted,
     /// Its acceptance record holds a failed check, or a limit of its own plan
     /// ended it before an accepted finish.
     Failed,
     /// Nobody said: no verifier and no record, a chain cut short, a run its
-    /// caller cancelled or whose model could not be reached.
+    /// caller cancelled or whose model could not be reached, a session that
+    /// answered its last user turn and started no call with an effect.
     Unjudged,
 }
 
@@ -620,6 +622,22 @@ pub fn judged(
             Ok(_) => Judged::Accepted,
             Err(Refusal::NotKnowledge(_)) => Judged::Unjudged,
             Err(Refusal::Fault(why)) => return Err(why),
+        },
+        // The worker answered its last user turn and did not call finish. Its
+        // own word is missing, not the outside checks'.
+        Some(LoopOutcome::TurnsDone) if !failed_check => match accept.map(std::str::from_utf8) {
+            None => Judged::Unjudged,
+            Some(record) => {
+                accepted_checks(record.map_err(|e| format!("the acceptance record: {e}"))?)?;
+                // Checks that pass on the tree as it was say nothing of a
+                // session that never started a call with an effect.
+                let mut entries = log.entries().iter();
+                if entries.any(|e| matches!(e.body().kind, EntryKind::Intent { .. })) {
+                    Judged::Accepted
+                } else {
+                    Judged::Unjudged
+                }
+            }
         },
         Some(_) => Judged::Failed,
     };

@@ -41,7 +41,7 @@ for f in task.txt turns.txt focus.txt; do [ -f "$dir/$f" ] || { echo "missing $f
 [ ! -e "$dir/RUN.txt" ] || { echo "$dir is already recorded" >&2; exit 2; }
 tasks=$(grep -c . "$dir/focus.txt"); wall=$((wall * tasks)); tokens=$((tokens * tasks)); calls=$((160 * tasks))
 crates="$(awk '!seen[$2]++ { print $2 }' "$dir/focus.txt" | tr '\n' ' ')"
-rm -rf "$rec" "$run" "$dir/scratch" "$dir/out" "$dir/upper" "$dir/ovwork" "$dir/tmp" "$dir/diff.patch" "$dir/verify.txt" "$dir/verify.log"
+rm -rf "$rec" "$run" "$run.report" "$dir/scratch" "$dir/out" "$dir/upper" "$dir/ovwork" "$dir/tmp" "$dir/diff.patch" "$dir/verify.txt" "$dir/verify.log"
 install -d -o rlrun -g rlrun "$dir/scratch" "$dir/out" "$dir/upper" "$dir/ovwork"
 install -d -m 1777 "$dir/tmp"
 chown root:root "$dir/focus.txt"; chmod 600 "$dir/focus.txt"; chmod 644 "$dir/task.txt" "$dir/turns.txt"
@@ -113,7 +113,7 @@ python3 "$root/scripts/bench/mem_corpus_c3_gen.py" --measure "$family" "$fn" $ar
 rm -rf "$tree"
 done < "$dir/focus.txt"
 rm -rf "$dir/upper/target" "$dir/ovwork" "$dir/tmp"
-mv "$dir/out/run" "$run"; rmdir "$dir/out" 2>/dev/null || true
+mv "$dir/out/run" "$run"; [ ! -d "$dir/out/run.report" ] || mv "$dir/out/run.report" "$run.report"; rmdir "$dir/out" 2>/dev/null || true
 {
   echo "session $(basename "$dir") model=$model window=$window workspace_commit=$commit"
   echo "limits token_ceiling=$tokens max_turns=$calls max_tool_calls=$calls wall_seconds=$wall model_call_seconds=300 shell_seconds=600 max_output_tokens=32768"
