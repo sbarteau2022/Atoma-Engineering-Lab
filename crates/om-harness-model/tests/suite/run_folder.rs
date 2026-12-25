@@ -28,7 +28,7 @@ const ARGS: [&str; 4] = ["--context-window", "8192", "--token-ceiling", "100000"
 /// The record line of a folder that a command opened and the run closed
 /// again, and of a folder that stood open before the run (second review,
 /// finding HV2-5).
-const OPENED: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.\n";
+const OPENED: &str = "run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.\n";
 const STOOD_OPEN: &str = "run-folder: stood open to other accounts before this run and was closed at its start (mode 0700); an account that had it open then can still read what it held\n";
 
 /// The `run-folder:` lines of a record, each with its line feed.
@@ -276,7 +276,7 @@ fn a_command_that_opens_the_run_folder_is_undone_and_the_record_says_so() {
     assert_eq!(mode(&out), 0o700, "the folder was left open");
     let text = std::fs::read_to_string(out.join("run.txt")).unwrap();
     assert!(
-        text.contains("run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700)."),
+        text.contains("run-folder: a command changed its mode during the run; closed again at the end (mode 0700)."),
         "{text}"
     );
     assert!(text.contains("replay: the same chain\n"), "{text}");
@@ -618,7 +618,7 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
 
 /// The record line of a folder that was opened again after the end check
 /// (review of the second round's fixes, finding H4-6).
-const OPENED_AGAIN: &str = "run-folder: opened to other accounts again after the run's loop, while its record was written; closed again (mode 0700). What it held was readable by them meanwhile.\n";
+const OPENED_AGAIN: &str = "run-folder: its mode was changed again after the run's loop, while its record was written; closed again (mode 0700). Other accounts could read what it held if that mode let them.\n";
 
 /// A run that is waited for at most two minutes. A run still going then is
 /// stopped and the test fails, so a fault that leaves the run waiting does
@@ -1449,7 +1449,7 @@ fn a_run_that_ends_in_an_error_records_its_grants_its_token_and_its_folder() {
         "{text}"
     );
     assert!(
-        text.contains("run-folder: opened to other accounts during the run"),
+        text.contains("run-folder: a command changed its mode during the run"),
         "{text}"
     );
     assert_eq!(mode(&out), 0o700);

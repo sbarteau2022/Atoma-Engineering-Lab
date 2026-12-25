@@ -1710,7 +1710,7 @@ fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
     text.lines().filter(|l| l.starts_with(prefix)).collect()
 }
 
-const FOLDER_OPENED: &str = "opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.";
+const FOLDER_OPENED: &str = "a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// Second review, findings HV2-4 and HV2-5. A dispatch closes its folder
 /// when it begins, and a child's command can open it while the children
@@ -1771,7 +1771,7 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
     }
 }
 
-const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.";
+const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// A template for the two packets, whose children also take `more`.
 fn two_packets(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {

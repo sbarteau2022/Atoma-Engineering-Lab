@@ -614,7 +614,7 @@ fn lines_with<'a>(text: &'a str, prefix: &str) -> Vec<&'a str> {
 /// has a folder to close and its line is still shown.
 #[test]
 fn the_arms_runner_closes_its_folders_again_and_says_who_can_read_the_token() {
-    const OPENED: &str = "opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.";
+    const OPENED: &str = "a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.";
     let dir = TempDir::new("gate-arms-folder");
     let d = dir.path();
     let out = d.join("out");
@@ -744,7 +744,7 @@ fn arms_of_two(d: &Path, cells: &str, first: &str, second: &str, more: &[&str]) 
 }
 
 /// The line a command keeps when it closed its own folder before a run.
-const CLOSED_BEFORE_A_RUN: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.";
+const CLOSED_BEFORE_A_RUN: &str = "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// Review of the second round's fixes, finding H4-1, on a real arms run of
 /// one cell of two runs, one after the other. The first run's command
@@ -911,7 +911,7 @@ fn a_command_that_opens_the_arms_folder_to_every_account_does_not_end_the_arms_r
 
 /// The end check's line for a folder a command had opened, as a command
 /// that starts runs prints it on its way out in an error.
-const CLOSED_AT_THE_END: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.";
+const CLOSED_AT_THE_END: &str = "run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// Where `line` and then a line that starts with `error` stand in `err`:
 /// the run-folder line is printed before the error.

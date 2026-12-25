@@ -92,7 +92,7 @@ pub fn folder_at_the_end(out: &mut Held) -> Look {
 }
 
 /// The record line of a folder the end check found open and closed.
-const OPENED_DURING: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.\n";
+const OPENED_DURING: &str = "run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.\n";
 
 /// The record line of a folder the end check did not find at its name.
 const MADE_AT_THE_END: &str =
@@ -193,7 +193,7 @@ pub fn children_s_reach(command: &str, reach: &Reach) -> String {
 /// The record line of a run's folder that was opened again after the end
 /// check and closed at the second look, right before the record was
 /// written (review of the second round's fixes, finding H4-6).
-pub const OPENED_AGAIN: &str = "run-folder: opened to other accounts again after the run's loop, while its record was written; closed again (mode 0700). What it held was readable by them meanwhile.\n";
+pub const OPENED_AGAIN: &str = "run-folder: its mode was changed again after the run's loop, while its record was written; closed again (mode 0700). Other accounts could read what it held if that mode let them.\n";
 
 /// The record line of a run's folder that was gone from its name at the
 /// second look.
@@ -321,7 +321,7 @@ impl FolderEnd {
 /// The line a command keeps for its record when it found its own folder
 /// open before it started a run, and closed it (review of the second
 /// round's fixes, finding H4-1).
-pub const OPENED_BEFORE_A_RUN: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.\n";
+pub const OPENED_BEFORE_A_RUN: &str = "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.\n";
 
 /// The line a command keeps when its folder was gone from its name before it
 /// started a run.
@@ -334,7 +334,7 @@ const MADE_AT_THE_WAY_OUT: &str =
 
 /// The line a command says on its way out of a folder that was opened after
 /// its end check. No record holds it: the record stands by then.
-pub const OPENED_AT_THE_WAY_OUT: &str = "run-folder: opened to other accounts again after the command's end check; closed again on its way out (mode 0700). What it held was readable by them meanwhile.\n";
+pub const OPENED_AT_THE_WAY_OUT: &str = "run-folder: its mode was changed again after the command's end check; closed again on its way out (mode 0700). Other accounts could read what it held if that mode let them.\n";
 
 /// The folder of a command that starts runs (the arms runner, the kit
 /// trial, the dispatcher), from when the command takes it to the command's
@@ -1105,7 +1105,7 @@ mod tests {
         assert_eq!(
             text,
             format!(
-                "outcome: none (the run ended in an error before its record was written)\nerror: cannot write x: Not a directory\nshell-grants: read=[] write=[]\ncredential-reach: K\n{STOOD_OPEN}run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.\n"
+                "outcome: none (the run ended in an error before its record was written)\nerror: cannot write x: Not a directory\nshell-grants: read=[] write=[]\ncredential-reach: K\n{STOOD_OPEN}run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.\n"
             )
         );
         // A record stands: it is not written again, whatever the answer.
@@ -1136,7 +1136,9 @@ mod tests {
         set(&dir, 0o755);
         let first = once.check();
         assert!(
-            first.0.starts_with("run-folder: opened to other accounts"),
+            first
+                .0
+                .starts_with("run-folder: a command changed its mode"),
             "{first:?}"
         );
         set(&dir, 0o755);
@@ -1170,7 +1172,7 @@ mod tests {
         assert_eq!(both, (format!("{OPENED_AT_THE_END}{OPENED_AGAIN}"), None));
         assert_eq!(
             OPENED_AGAIN,
-            "run-folder: opened to other accounts again after the run's loop, while its record was written; closed again (mode 0700). What it held was readable by them meanwhile.\n"
+            "run-folder: its mode was changed again after the run's loop, while its record was written; closed again (mode 0700). Other accounts could read what it held if that mode let them.\n"
         );
         assert_eq!(mode(&dir), 0o700);
         // The second look runs once.
@@ -1318,7 +1320,7 @@ mod tests {
 
     /// The end check's line for a folder a command had opened.
     #[cfg(unix)]
-    const OPENED_AT_THE_END: &str = "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.\n";
+    const OPENED_AT_THE_END: &str = "run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.\n";
 
     /// Review of the second round's fixes, finding H4-1, part (a): before a
     /// run is started the command's folder is closed again, whatever a
@@ -1342,7 +1344,7 @@ mod tests {
         }
         assert_eq!(
             OPENED_BEFORE_A_RUN,
-            "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.\n"
+            "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.\n"
         );
         // The kept lines stand before the end check's line, and the end
         // check runs once.
@@ -1429,7 +1431,7 @@ mod tests {
         let dir = folder("way-out");
         let run = dir.join("run-a");
         let first = || Err::<(), String>("the command's first error".to_string());
-        let child_line = "run-folder of cell/run-a: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.\n";
+        let child_line = "run-folder of cell/run-a: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.\n";
 
         // Before the end check: a run's folder, a close before a run, and
         // the folder open when the command leaves.
@@ -1473,7 +1475,7 @@ mod tests {
         assert_eq!(mode(&dir), 0o700, "the way out left the folder open");
         assert_eq!(
             OPENED_AT_THE_WAY_OUT,
-            "run-folder: opened to other accounts again after the command's end check; closed again on its way out (mode 0700). What it held was readable by them meanwhile.\n"
+            "run-folder: its mode was changed again after the command's end check; closed again on its way out (mode 0700). Other accounts could read what it held if that mode let them.\n"
         );
 
         // The record stands: nothing is left to say, whatever the result.
@@ -1653,7 +1655,7 @@ mod tests {
             set(&dir, opened);
             let (line, not_closed) = folder_at_the_end(&mut run);
             assert!(
-                line.starts_with("run-folder: opened to other accounts during the run")
+                line.starts_with("run-folder: a command changed its mode during the run")
                     && not_closed.is_none(),
                 "{opened:o}: {line}"
             );
@@ -1665,7 +1667,7 @@ mod tests {
         set(&dir, 0o755);
         assert_eq!(
             child_folder_at_the_end(&mut run, "slices/a/run"),
-            "run-folder of slices/a/run: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile.\n"
+            "run-folder of slices/a/run: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them.\n"
         );
         assert_eq!(mode(&dir), 0o700);
         std::fs::remove_dir(&dir).unwrap();

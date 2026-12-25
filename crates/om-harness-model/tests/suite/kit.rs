@@ -301,8 +301,8 @@ fn worthy_trial(dir: &Path, k: &Path, p: &str, name: &str, eventful: bool) -> Pa
         assert_eq!(
             folder[1..],
             [
-                "run-folder: opened to other accounts during the run (a command changed its mode); closed again before the next run was started (mode 0700). What it held was readable by them meanwhile.",
-                "run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile."
+                "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.",
+                "run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them."
             ],
             "{receipt}"
         );
@@ -791,7 +791,7 @@ fn a_trial_whose_receipt_cannot_be_written_still_says_what_its_end_check_found()
     assert_eq!(code(&o), 1, "{}", shown(&o));
     let err = String::from_utf8_lossy(&o.stderr).into_owned();
     let said = err.lines().position(|l| {
-        l == "om-loop kit trial: run-folder: opened to other accounts during the run (a command changed its mode); closed again at the end (mode 0700). What it held was readable by them meanwhile."
+        l == "om-loop kit trial: run-folder: a command changed its mode during the run; closed again at the end (mode 0700). Other accounts could read what it held if that mode let them."
     });
     let error = format!(
         "om-loop kit trial: cannot rename onto {}: ",
