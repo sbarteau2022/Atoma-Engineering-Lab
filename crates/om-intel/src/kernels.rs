@@ -47,7 +47,8 @@
 //!    `Band::needs_row_invariance`).
 //!
 //! No entry left: the answer is [`NoVariant`], which names the operation,
-//! the band, hole `H-KERNEL-01` and why each registered entry for the
+//! the band, the hole (`H-KERNEL-01`, or `H-DISCOVER-01` when only a stated
+//! weight format is missing) and why each registered entry for the
 //! operation was set aside (K-R6). There is no generic kernel to fall into.
 //!
 //! One entry left: it is chosen.
@@ -302,8 +303,8 @@ const PAGED_ROWS: &str = "rt::paged_sdpa reads each sequence's own pages through
 /// settings, read from the executor's code: per band at most one of them
 /// fits each operation, so the served path needs no cost to choose. The
 /// executor refuses drafts on the served path (`TestArm::Off`), so none
-/// serves the verify phase although R-036 passed verify passes of 2 to 16
-/// rows under its test arm. The executor implements full-attention and
+/// serves the verify phase although R-036 passed verify passes of 2, 4, 8 and
+/// 16 rows under its test arm. The executor implements full-attention and
 /// gated-delta layers with a dense feed-forward; MoE is refused by it and
 /// has no row here.
 ///
@@ -411,8 +412,8 @@ pub const VARIANTS: &[Entry] = &[
         ..MLX
     },
     // The head of a prefill chunk of several rows: the executor takes the
-    // last row only (`rt_mlx_model_executor.cpp:1378`, then
-    // `linear(last, ...)` at `:1384`), one row, so MLX's vector kernel
+    // last row only (`rt_mlx_model_executor.cpp:1957`, then
+    // `linear(last, ...)` at `:1958`), one row, so MLX's vector kernel
     // (K-LIN-2, K-LIN-5 §2). R-030 (whole prompts of 13 to 1,024 rows) and
     // R-034 (pieces of 13 to 64 rows) ran it at their pins.
     Entry {
@@ -831,8 +832,8 @@ impl NoVariant {
             .collect();
         // An entry of another device than the machine's says nothing about
         // what is missing here: when some entry got past the device check,
-        // the device reasons are left out (PORT-1 put MLX entries on two
-        // devices). With no entry past it, the missing device is the hole.
+        // the device reasons are left out (entries may name different
+        // devices; every shipped MLX row is on Metal). With no entry past it, the missing device is the hole.
         let past_device: Vec<&Unfit> = in_band
             .iter()
             .copied()
@@ -944,7 +945,7 @@ impl<'r> Registry<'r> {
     /// it, so a registry that gains or loses an entry, or changes one in any
     /// of those fields, voids the store. Measured costs (`costs`) and the
     /// evidence and ledger strings are left out: they do not change what an
-    /// entry is.
+    /// entry is. The check string of a form checked at load is hashed.
     pub fn digest(&self) -> [u8; 32] {
         digest_of(self.entries)
     }
@@ -1369,7 +1370,7 @@ pub fn check(registry: &[Entry]) -> Result<(), OmError> {
                 ));
             }
             // Entries on two devices never tie: `fit` keeps only the
-            // machine's own device (PORT-1 put MLX entries on two devices).
+            // machine's own device.
             let overlap = other.device == e.device
                 && other.operations.iter().any(|o| e.operations.contains(o))
                 && other.phases.iter().any(|p| e.phases.contains(p))

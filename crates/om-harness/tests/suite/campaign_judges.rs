@@ -3,7 +3,7 @@
 //!
 //! Provenance: the cases follow `tests/test_ablation_receipts.py` of
 //! `sbarteau2022/PLE-Harness` at `8dc2ff0`
-//! (`/Users/alexbutkovich/dev/src-ple-harness/tests/test_ablation_receipts.py`).
+//! (`ple-harness repository, tests/test_ablation_receipts.py`).
 
 use om_harness::agent::judges::{
     final_table_closed, manifest_parity, mind_ab_parity, mind_closed, mind_rescue, run_closed,

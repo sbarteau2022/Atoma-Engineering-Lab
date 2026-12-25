@@ -15,8 +15,8 @@
 //! Amendment 1) and the `Drafter` kind was removed before it (no drafter with
 //! weights of its own).
 //!
-//! `om-ir` has no SHA-256: the digest of a proposal's canonical encoding is
-//! made in `om-regulator` (`om_regulator::proposal::proposal_digest`).
+//! Nothing here hashes: the digest of a proposal's canonical encoding is made
+//! by [`crate::proposal::proposal_digest`].
 //!
 //! # The canonical encoding
 //!
@@ -51,8 +51,8 @@ fn refuse(site: &str, what: &str, detail: impl fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
 }
 
-/// Where a proposal's tokens come from. Both are weightless lanes; neither
-/// reads model weights.
+/// Where a proposal's tokens come from. Each kind names a weightless lane;
+/// none reads model weights.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ProposalKind {
     /// A continuation read from what the session already holds (lane S, the
@@ -157,7 +157,8 @@ impl Proposal {
     }
 
     /// The header a receipt carries for this proposal, with `digest` the
-    /// digest of [`Proposal::encode`] (made by `om-regulator`).
+    /// digest of [`Proposal::encode`]
+    /// ([`crate::proposal::proposal_digest`]).
     pub fn header(&self, digest: Digest32) -> ProposalHeader {
         ProposalHeader {
             fields: self.fields(),

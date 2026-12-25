@@ -11,10 +11,10 @@
 //! chose, nobody here reads and an upgrade can move. [`EdgeLimits`] names each
 //! one; [`EdgeLimits::check`] refuses a value the protocol or the libraries
 //! cannot honour, before anything is accepted; `EdgeLimits::apply` is the one
-//! place that sets the two protocol builders; and `GET /v1/engine` reports
-//! every field by [`LimitField::name`], but for the two that say nothing of
-//! the server asked: `tls_handshake_timeout_ms` in clear text and
-//! `sse_keep_alive_ms` on a relay, which streams nothing.
+//! place that sets the two protocol builders; and `om-server` reports at
+//! `GET /v1/engine` every field by [`LimitField::name`], but for the two that
+//! say nothing of the server asked: `tls_handshake_timeout_ms` in clear text
+//! and `sse_keep_alive_ms` on a relay, which streams nothing.
 //!
 //! Left to the libraries, and so moved by an upgrade. The builder this server
 //! uses (`hyper-util` 0.1, which serves both protocols on one port) passes no
@@ -189,7 +189,7 @@ impl fmt::Display for LimitRefusal {
 impl std::error::Error for LimitRefusal {}
 
 impl EdgeLimits {
-    /// The record the binary runs with. Streams per connection stay at the
+    /// The record `om-server` and `om-ares` run with. Streams per connection stay at the
     /// 256 they had: the card proposes 64, which is the owner's to say
     /// (ONE_MIND.md §8.4.44).
     pub const STATED: EdgeLimits = EdgeLimits {

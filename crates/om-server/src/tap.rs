@@ -12,7 +12,8 @@
 //! reads a token from is one candidate: the hidden state after the final
 //! norm, the token chosen from it and the entropy of the distribution it
 //! gives. A candidate whose entropy is over the limit is counted and not
-//! written. The next-token distribution itself is not in the atom: it is the
+//! written, and so is one whose payload an earlier row already wrote. The
+//! next-token distribution itself is not in the atom: it is the
 //! hidden row times the checkpoint's own output matrix, and the atom holds
 //! the digest of the logits so that a recomputation can be checked. Reading
 //! an H atom as a distribution therefore needs that matrix.

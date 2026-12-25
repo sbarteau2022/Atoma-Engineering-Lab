@@ -6,7 +6,10 @@
 //! `native/rt`, which is carried under record IR-A-ENG-01 (§4.6) and has its
 //! own provenance there. No Rust source file is carried.
 //!
-//! Three slices are here, and a kernel.
+//! Three slices are here, a kernel, and three small modules of foreign or
+//! processor-specific calls: [`file_cache`] (keeps a file's bytes out of the
+//! OS page cache), [`sha256`] and [`sha256_lanes`] (hashing used by
+//! `om-core`).
 //!
 //! The hardware probe (§3.4.3): `rt_substrate_describe` and
 //! `rt_accel_describe`. [`describe`] and [`describe_accelerator`] run them on
@@ -50,8 +53,9 @@ use om_ir::{HoleId, OmError};
 
 /// What `build.rs` compiled the native engine from, as named byte strings:
 /// the SHA-256 of every compiled file and header (paths from the repository
-/// root) and of MLX's version header when MLX is linked, and the text of the
-/// compile switches (`switch/`).
+/// root), when MLX is linked also of MLX's version header, its library and
+/// the header and library trees under `OM_MLX_ROOT` (`mlx/`), and the text of
+/// the compile switches (`switch/`).
 /// The calibration store is filed under a digest of it
 /// (`om_intel::EngineDigest::of`; packet INT-3).
 pub const ENGINE_BUILD: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/engine_build.rs"));

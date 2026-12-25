@@ -2,10 +2,10 @@
 //!
 //! Provenance: the rules, the numbers and the finding codes are
 //! `engineering_verify.py` of `sbarteau2022/PLE-Harness` at `8dc2ff0`
-//! (`/Users/alexbutkovich/dev/src-ple-harness/engineering_verify.py`, 187
+//! (`ple-harness repository, engineering_verify.py`, 187
 //! lines). No Python is carried. This module is typed values only: the JSON
 //! document is parsed in `om-harness-mcp`, which calls [`verify`] with the
-//! canonical bytes it hashed.
+//! value and its canonical bytes.
 //!
 //! Every check the Python function raises or records is here, and none is
 //! added. A finding is a code, an id and a detail. `passed` is
@@ -61,6 +61,8 @@ pub struct Checks {
     pub components: usize,
     pub connections: usize,
     pub states: usize,
+    /// Junction entries as listed: a repeat and a name that is no component
+    /// are counted too.
     pub junctions: usize,
 }
 
@@ -71,6 +73,7 @@ pub struct Report {
     pub passed: bool,
     pub checks: Checks,
     pub findings: Vec<Finding>,
+    /// SHA-256 of the canonical bytes given to [`verify`], in lowercase hex.
     pub input_sha256: String,
     pub scope: &'static str,
 }

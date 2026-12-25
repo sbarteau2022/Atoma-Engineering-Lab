@@ -22,18 +22,21 @@
 //! - const: attributes, visibility, name, generics, type (no value);
 //! - static: attributes, visibility, mutability, name, type (no value);
 //! - struct, union, enum, variant, type alias, trait alias, macro
-//!   definition, extern type: the whole item (for an enum: each variant's
-//!   name, fields, field types and discriminant, in order);
-//! - trait: attributes, visibility, `unsafe`, `auto`, name, generics,
-//!   supertraits, where clause, then one piece per item: a function's
+//!   definition, extern type outside a trait or impl: the whole item (for an
+//!   enum: each variant's name, fields, field types and discriminant, in
+//!   order);
+//! - trait: attributes, visibility, `unsafe`, `auto`, name, generics with
+//!   the where clause, supertraits, then one piece per item: a function's
 //!   attributes and signature, a const's attributes, name, generics and
 //!   type, a type's attributes, name, generics, bounds and default, a
 //!   macro call's tokens;
-//! - impl: attributes, `default`, `unsafe`, generics, `!` and trait, self
-//!   type, where clause, then one piece per item: a function's attributes,
-//!   visibility, `default` and signature, a const's attributes, visibility,
-//!   name, generics and type, a type's attributes, visibility, name,
-//!   generics and target, a macro call's tokens;
+//! - impl: attributes, `default`, `unsafe`, generics with the where clause,
+//!   `!` and trait, self type, then one piece per item: a function's
+//!   attributes, visibility, `default` and signature, a const's attributes,
+//!   visibility, name, generics and type, a type's attributes, visibility,
+//!   name, generics and target, a macro call's tokens;
+//! - an item of a trait or impl that has a symbol of its own (function,
+//!   const, type): the same one piece as in its container's list;
 //! - module: attributes, visibility, name (what it holds has symbols, and
 //!   digests, of its own).
 //!
@@ -136,7 +139,7 @@ const KEYWORDS: [&str; 51] = [
 const PATH_HEADS: [&str; 4] = ["crate", "self", "super", "Self"];
 
 /// The unit facts of `bytes`; `Err` only when this crate breaks its own
-/// rules (a span with no place in the file).
+/// rules (a span with no place in the file, or facts that fail their check).
 pub(crate) fn unit(file_key: Digest32, bytes: &[u8]) -> Result<UnitFacts, String> {
     let byte_len = bytes.len() as u64;
     let refused = |line: u32, reason: String| {

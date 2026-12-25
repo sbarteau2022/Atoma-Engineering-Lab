@@ -22,8 +22,11 @@ pub type Dims = BTreeMap<String, i64>;
 /// A value in SI, its units, and whether it is exact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Quantity {
+    /// The value in SI base units.
     pub si: Rat,
+    /// Power of each base unit, scaled by [`PART`]; zero powers are absent.
     pub dims: Dims,
+    /// False once any step was not exact.
     pub exact: bool,
 }
 
@@ -51,6 +54,7 @@ pub fn dims_text(d: &Dims) -> String {
 }
 
 impl Quantity {
+    /// An exact value with no unit.
     pub fn plain(si: Rat) -> Quantity {
         Quantity {
             si,
@@ -59,6 +63,8 @@ impl Quantity {
         }
     }
 
+    /// Refuses when the two units differ; `what` names the operation in the
+    /// message.
     pub fn like(&self, o: &Quantity, what: &str) -> Result<(), Refused> {
         if self.dims != o.dims {
             return refuse(format!(

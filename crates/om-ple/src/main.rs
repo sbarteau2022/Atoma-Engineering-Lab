@@ -5,7 +5,8 @@
 //!
 //! Everything it needs is in the environment the evaluator sets (`PORT`,
 //! `MODEL_NAME`, `MODEL_BASE_URL`, `MODEL_API_KEY`, the proxy variables) and
-//! the `OM_PLE_*` settings of `submission.yaml`. The key is never printed.
+//! the optional `OM_PLE_*` settings ([`om_ple::model::Settings`]). The key is
+//! never printed.
 
 use om_ple::egress::Proxies;
 use om_ple::model::Settings;

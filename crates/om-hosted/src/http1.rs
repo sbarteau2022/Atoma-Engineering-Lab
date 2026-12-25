@@ -8,7 +8,8 @@
 //! the model edge's strict reader is moved here unchanged in what it accepts,
 //! made to read from any [`Wire`] (a plain socket, or a TLS stream over one),
 //! and both edges call it. `om-harness-model` depends on this crate, so here
-//! is where both can reach it. No source file is carried.
+//! is where both can reach it. `om-ple`'s egress calls it too. No source file
+//! is carried.
 //!
 //! # What it does
 //!

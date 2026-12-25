@@ -203,9 +203,10 @@ impl UpstreamUrl {
 /// It has no `Display`, and its `Debug` prints that a key is held and never
 /// the key, so no `{:?}` of a [`Mode`], a [`RelayConfig`] or anything that
 /// holds one can put it in a log, a panic message or a test failure. The
-/// value is read in two places, both through [`UpstreamKey::expose`]: the
-/// one `Authorization` header of a forwarded request, and the check at start
-/// that a client's token is not this key.
+/// value is read in three places, all through [`UpstreamKey::expose`]: the
+/// one `Authorization` header of a forwarded request, the check in
+/// [`Relay::open`] that a header can carry it, and the check at start that a
+/// client's token is not this key.
 #[derive(Clone, PartialEq, Eq)]
 pub struct UpstreamKey(String);
 
@@ -215,7 +216,7 @@ impl UpstreamKey {
     }
 
     /// The key itself. Every caller is a place the key can leave from: keep
-    /// them to the two the type's docs name.
+    /// them to the three the type's docs name.
     pub fn expose(&self) -> &str {
         &self.0
     }

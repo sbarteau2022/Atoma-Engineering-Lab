@@ -579,8 +579,10 @@ fn counts_line(counts: &[u64; CELLS]) -> String {
 ///
 /// Loads as `mem2d` loads, with the same left-out rules, and uses its budget:
 /// [`BUDGET_WORK`] with `--shell-root`, [`BUDGET_IDS`] without. Prints text
-/// lines. Only held sessions enter the pooled lines and the readings; a
-/// development session gets its session line.
+/// lines. Only held sessions enter the pooled tallies and the readings; a
+/// development session gets its session line. The read occupancy,
+/// `reads_without_cell` and `second_winding_sessions` count every session.
+/// `--rows FILE` also writes one line per scored lookup and per candidate.
 #[allow(clippy::too_many_lines)]
 pub fn cmd_helix0(args: &[String]) -> Result<(), OmError> {
     let excluded: BTreeSet<String> = match opt(args, "--excluded") {

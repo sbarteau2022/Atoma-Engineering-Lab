@@ -7,10 +7,11 @@
 //! [`SchedulerCore::apply`], which seals the input into the input chain
 //! *before* anything is decided, decides, seals each decision into the
 //! decision chain, and returns the receipts together with the typed output.
-//! The core keeps only the two chain heads: its memory does not grow with the
-//! number of events (finding F8's growth, G-S6), and whoever calls it decides
-//! what to keep. [`Session`] is the caller that keeps everything in memory, for
-//! small drivers and tests.
+//! Of the logs the core keeps only the two chain heads, so whoever calls it
+//! decides what to keep. Its own memory does not grow with the number of
+//! events (finding F8's growth, G-S6), except under stage OFF
+//! (`spill_snapshots`), where it remembers every block on disk. [`Session`] is
+//! the caller that keeps everything in memory, for small drivers and tests.
 //!
 //! # Provenance, per function
 //!
@@ -41,11 +42,13 @@
 //!   waiting order, the weighted step budget) and the M6 session hazard and
 //!   spill: off by default in the source, no caller in its driver or
 //!   examples, evidence only from a simulation with owner-supplied constants
-//!   (audit F11, F24). They are not here, not even switched off.
-//! - The typed context trie and typed spans (audit F8): see the crate
+//!   (audit F11, F24). They are not here, not even switched off. Stage OFF's
+//!   spill of evicted pages and checkpoints
+//!   ([`SchedulerConfig::spill_snapshots`]) is this repository's own.
+//! - The source's typed context trie (audit F8): see the crate
 //!   documentation.
-//! - The driver task (`driver`, 1620-1905), which is rebuilt as a separate
-//!   packet, and `set_leaf_first(false)`, kept in the source only to measure a
+//! - The driver task (`driver`, 1620-1905), which is rebuilt in `om-drive`,
+//!   and `set_leaf_first(false)`, kept in the source only to measure a
 //!   rejected design.
 //!
 //! Depth-2 planning (packet ASYNC-1, ONE_MIND.md §3.4.1.1, owner's word of
@@ -55,14 +58,16 @@
 //! the step after it, before its result is known, only where that result
 //! cannot change the plan: nothing waits for admission, every running
 //! sequence is in the step in flight and samples in it, none ends there by
-//! length or is cancelled, no recurrent state, no typed index, no drafts, and
-//! the free pages cover every page the step ahead could need. Each sequence
-//! of the step ahead is a relay (`RT_SEQ_RELAY`): its query token is the one
-//! the engine produces for it in the step before. The policy is asked the
-//! same questions, in the same order, that a `RequestStep` after the result
-//! would ask, so the plan is the one depth 1 builds unless a sequence ends in
-//! the step in flight by a stop token, an engine failure or a cancel. Such a
-//! sequence is then in the step ahead too: it is marked to finish, keeps what
+//! length, is cancelled or replies under teacher forcing, no recurrent state,
+//! no typed index, no drafts, and the free pages cover every page the step
+//! ahead could need. Each sequence of the step ahead is a relay
+//! (`RT_SEQ_RELAY`): its query token is the one the engine produces for it in
+//! the step before. Of the policy only [`Policy::take`] is asked, row by row
+//! in admission order; [`Policy::width`] and [`Policy::take_order`] are not.
+//! Under a policy that answers neither, the plan is the one depth 1 builds
+//! after the result, unless a sequence ends in the step in flight by a stop
+//! token, an engine failure or a cancel. Such a sequence is then in the step
+//! ahead too: it is marked to finish, keeps what
 //! it holds until that step completes, and the token that step gives it is
 //! dropped (`SchedStats::late_finishes`). Results come back in plan order.
 
@@ -357,8 +362,9 @@ pub enum Output {
     Opened,
     /// A request was queued.
     Queued,
-    /// The input was refused and changed nothing (or, for a fault, the core
-    /// stopped; see [`SchedulerCore::fault`]).
+    /// The input was refused and changed no scheduling state (a refused submit
+    /// is counted in `SchedStats::rejected`), or, for a fault, the core
+    /// stopped (see [`SchedulerCore::fault`]).
     Refused(Refusal),
     /// A request was cancelled. `finished` is empty when the request is in a
     /// step in flight: it finishes when that step completes.
@@ -507,8 +513,9 @@ pub struct SchedulerCore {
     /// Stage OFF. Checkpoints the driver confirmed on disk. A lookup counts
     /// them as hits; an admission on one restores it into a fresh slot.
     spilled: BTreeSet<BlockHash>,
-    /// Stage OFF, page runs. Evicted pages asked to be spilled by this
-    /// input and not yet confirmed by an `InputEvent::PageSpilled`.
+    /// Stage OFF, page runs. Evicted pages asked to be spilled, by this input
+    /// or an earlier one, and not yet confirmed by an
+    /// `InputEvent::PageSpilled`.
     page_spill_pending: BTreeMap<BlockHash, SpilledBlock>,
     /// Stage OFF, page runs. Pages the driver confirmed on disk, resident
     /// again or not. A lookup's chain may run through one that is not
@@ -994,9 +1001,10 @@ impl SchedulerCore {
 
     /// Applies one input: seals it, decides, seals the decisions, returns all.
     ///
-    /// The input is sealed before any decision is taken. A refusal changes
-    /// nothing; a fault (a broken invariant or a policy answer outside its
-    /// options) latches the core, and every later input is refused with
+    /// The input is sealed before any decision is taken. A refusal changes no
+    /// scheduling state; a fault (a broken invariant or a policy answer
+    /// outside its options) latches the core, and every later input is refused
+    /// with
     /// [`RefusalKind::Faulted`].
     pub fn apply(&mut self, event: InputEvent) -> Applied {
         self.record_and_run(event, |core, event| core.dispatch(event))
@@ -1096,7 +1104,8 @@ impl SchedulerCore {
     // --------------------------------------------------------------- submit
 
     /// Source `submit_typed`, 709-757. Every check runs before the first
-    /// change, so a refusal leaves the core as it was.
+    /// change, so a refusal leaves the core as it was but for the rejected
+    /// count.
     fn handle_submit(&mut self, req: Request, spans: Option<Vec<Span>>) -> Result<Output, Refusal> {
         match self
             .check_submit(&req)
@@ -1909,8 +1918,9 @@ impl SchedulerCore {
         &self.calibration
     }
 
-    /// Evicts unused cached snapshots (oldest first, ties by hash), never
-    /// `keep`. Source `evict_snapshots`, 956-969.
+    /// Evicts unused cached boundary snapshots (oldest first, ties by hash),
+    /// never `keep`. Prompt-end checkpoints are not candidates. Source
+    /// `evict_snapshots`, 956-969.
     fn evict_snapshots(&mut self, need: usize, keep: Option<&BlockHash>) -> Result<(), Refusal> {
         let mut idle: Vec<(u64, BlockHash)> = self
             .snap_cache
@@ -2892,9 +2902,10 @@ impl SchedulerCore {
         })
     }
 
-    /// Packet ASYNC-1. The step after the one in flight, as a `RequestStep`
-    /// after its result would build it, or `None` where that result could
-    /// change it. Every check runs before the policy is asked anything.
+    /// Packet ASYNC-1. The step after the one in flight, or `None` where that
+    /// step's result could change it. Rows are in admission order and the
+    /// policy is asked only [`Policy::take`] (see the module documentation).
+    /// Every check runs before the policy is asked anything.
     fn build_ahead(&mut self) -> Result<Option<StepPlan>, Refusal> {
         let pt = self.cfg.page_tokens;
         let Some(flight) = self.in_flight.front() else {
@@ -3197,8 +3208,9 @@ impl SchedulerCore {
     // --------------------------------------------------------- completion
 
     /// Registers every block of `running[idx]` that became full. Returns
-    /// whether the block ending exactly at `computed` was registered to this
-    /// sequence's page, and how many blocks were registered. Source
+    /// whether the last of them was registered to this sequence's page
+    /// (`false` when none became full; it ends at `computed` only if
+    /// `computed` is a page edge), and how many blocks were registered. Source
     /// `register_full_blocks`, 1384-1442.
     fn register_full_blocks(&mut self, idx: usize) -> Result<(bool, u32), Refusal> {
         let pt = self.cfg.page_tokens as usize;
@@ -4133,7 +4145,7 @@ impl Session {
     }
 
     /// Asks for the next step. `None` means no plan was built (nothing to do,
-    /// or one is in flight).
+    /// work that cannot be planned, or a step in flight).
     pub fn next_step(&mut self) -> Result<Option<StepPlan>, Refusal> {
         match self.apply(InputEvent::RequestStep) {
             Output::Refused(r) => Err(r),

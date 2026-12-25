@@ -23,7 +23,9 @@
 //!    `m::` and the re-exported names through `crate::`. A caller counts
 //!    only from a live file: a crate root (`lib.rs` less its re-exports, a
 //!    binary) or a module that is itself called, found to a fixed point, so
-//!    modules that call only each other are not wired.
+//!    modules that call only each other are not wired. A public method that
+//!    a module adds, in an `impl` block, to a type it does not declare counts
+//!    by its own name: `.name(` or `::name(` is a caller of that module.
 //!
 //! A row is stale, and a finding, when what it lists is now connected: the
 //! table then says something that is no longer true. Rows of kind `flag`
@@ -32,7 +34,8 @@
 //!
 //! Limits: `native/` (C++ and Metal) is not scanned; the check reads text,
 //! so a caller that only a macro writes, an `as` rename of a crate, or a
-//! `#[path]` module is not seen.
+//! `#[path]` module is not seen. The only binary read is `src/main.rs`;
+//! `src/bin/` is not.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

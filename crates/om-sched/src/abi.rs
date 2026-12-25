@@ -1,5 +1,6 @@
 //! The types a step plan and a step result are made of, field for field as in
-//! `native/rt/rt_abi.h` (ABI v3), and the validated builder of a plan.
+//! `native/rt/rt_abi.h` (ABI v4; the step plan and result structs are those
+//! of v3), and the validated builder of a plan.
 //!
 //! # Correspondence with the C ABI
 //!
@@ -15,10 +16,11 @@
 //! | `rt_seq_plan` | [`SeqPlan`] | all |
 //! | `rt_step_plan` | [`StepPlan`] | every pointer is a `Vec`; its count field is the `Vec`'s length |
 //! | `rt_seq_result` | [`SeqResult`] | all |
-//! | `rt_step_result` | [`StepResult`] | see [`STEP_RESULT_FIELDS`] for the five fields that are not carried |
+//! | `rt_step_result` | [`StepResult`] | see [`STEP_RESULT_FIELDS`] for the six fields that are not carried |
 //!
-//! `StepPlan` has the fields of `rt_step_plan`; a later driver copies each
-//! `Vec` into the pointer and count the C struct wants and re-derives nothing.
+//! `StepPlan` has the fields of `rt_step_plan`. `om-drive` (module `map`)
+//! maps it onto `om_engine_sys::engine::StepPlan` and refuses by name what
+//! that binding does not carry; `om-engine-sys` builds the C struct.
 //! The correspondence is not asserted by this documentation. The test
 //! `abi_header` reads `native/rt/rt_abi.h` and `native/rt/rt_internal.h` as
 //! text when it runs (and fails loudly if either is absent) and compares, to
@@ -177,9 +179,12 @@ abi_struct! {
         seq_id: u64 = "uint64_t",
         query_len: u32 = "uint32_t",
         context_len: u32 = "uint32_t",
+        /// [`StepPlan::build`] sets it to `context_len`.
         first_position: u32 = "uint32_t",
+        /// Start of this sequence's pages in the plan's block table.
         block_offset: u32 = "uint32_t",
         block_count: u32 = "uint32_t",
+        /// 0, or [`RT_SEQ_RELAY`] ([`StepPlan::with_relay`]).
         flags: u32 = "uint32_t",
         snapshot_in: SnapRef = "rt_snapshot_ref",
         snapshot_out: SnapRef = "rt_snapshot_ref",
@@ -197,6 +202,7 @@ abi_struct! {
     /// `rt_seq_result`: the engine's answer for one sequence of a step.
     SeqResult = "rt_seq_result" {
         seq_id: u64 = "uint64_t",
+        /// Start of this row's slice of [`StepResult::tokens`].
         token_offset: u32 = "uint32_t",
         token_count: u32 = "uint32_t",
         accepted_drafts: u32 = "uint32_t",
@@ -376,7 +382,9 @@ pub struct StepResult {
     pub seqs: Vec<SeqResult>,
     /// Sampled tokens of all sequences; a row names its slice.
     pub tokens: Vec<u32>,
+    /// The executor's wall time in nanoseconds (the ABI's name for it).
     pub encode_ns: u64,
+    /// The engine's GPU time in nanoseconds; 0 on a CPU executor.
     pub gpu_ns: u64,
     /// SHA-256 receipt of the engine step (`receipt_sha256`).
     pub receipt_sha256: [u8; 32],
@@ -446,7 +454,9 @@ pub enum Sampling {
     /// Seeded; `seed` is normally `determinism::derive_seed(..)`.
     Seeded {
         seed: u64,
+        /// Finite and above 0.
         temperature: f32,
+        /// In (0, 1].
         top_p: f32,
         top_k: u32,
     },
@@ -488,29 +498,41 @@ pub struct SeqStep {
     pub context_len: u32,
     /// Exactly `ceil((context_len + tokens.len() + drafts.len()) / page_tokens)` pages.
     pub pages: Vec<PageRef>,
+    /// Required with recurrent layers once `context_len` is above 0; refused
+    /// otherwise.
     pub snapshot_in: Option<SnapRef>,
+    /// Required with recurrent layers, in a slot no other sequence writes and
+    /// none reads in this plan; refused without them.
     pub snapshot_out: Option<SnapRef>,
     pub sample: Sampling,
     /// Speculative draft tokens, at most 16. The core plans them only when
     /// its policy has a draft rule (packet B1-LANE), and none otherwise.
     pub drafts: Vec<u32>,
     pub emit_logits: bool,
+    /// Non-empty, non-overlapping ranges of the query. `om-drive` refuses a
+    /// plan that carries any.
     pub embed_spans: Vec<EmbedSpan>,
 }
 
 /// The engine shape a plan is checked against (source `plan.rs:115`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanLimits {
+    /// Tokens in a page, at least 1.
     pub page_tokens: u32,
+    /// Every page index is below it.
     pub page_count: u32,
+    /// Every snapshot slot is below it.
     pub snapshot_count: u32,
+    /// Every query and draft token is below it.
     pub vocab_size: u32,
+    /// Whether snapshots are required (true) or refused (false).
     pub has_recurrent: bool,
 }
 
 /// A rejected plan: which sequence (None = the whole plan), which field, why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanError {
+    /// The sequence's index in plan order.
     pub seq: Option<usize>,
     pub field: &'static str,
     pub message: String,

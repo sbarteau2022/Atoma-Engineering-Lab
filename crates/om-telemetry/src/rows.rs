@@ -146,7 +146,7 @@ pub enum DecisionKind {
 }
 
 impl DecisionKind {
-    /// Every kind, in the order of the table in the module docs.
+    /// Every kind, in the order the enum declares them.
     pub const ALL: [DecisionKind; 38] = [
         DecisionKind::Open,
         DecisionKind::Archive,
@@ -256,7 +256,9 @@ pub struct RunRow {
     /// The word of the outcome (`finished`, `idle_limit`, ..., or
     /// `model_failed_<kind>`); `None` for a chain with no `Close`.
     pub outcome: Option<String>,
-    /// From the `Close` entry; for a cut-off chain, from its last turn.
+    /// From the `Close` entry, as are `tool_calls` and `tokens`. For a
+    /// cut-off chain `turns` counts its turn receipts and the other two come
+    /// from the last one.
     pub turns: u32,
     pub tool_calls: u32,
     pub tokens: u64,
@@ -272,11 +274,13 @@ pub struct InputRow {
     pub receipt: Digest32,
     pub turn: u32,
     /// `turn_start`, `before_call`, `after_wait`, `after_model`, `after_tool`,
-    /// `before_wait` (packet HAR-LIVE, the failed attempt as its argument)
-    /// or `before_end` (packet HAR-WALL-END, the last failed attempt as its
-    /// argument).
+    /// `before_wait` (packet HAR-LIVE, the failed attempt as its argument),
+    /// `before_end` (packet HAR-WALL-END, the last failed attempt as its
+    /// argument) or `await_answer` (packet COORD-1).
     pub point: String,
-    /// The call index of `before_call`, the attempt of `after_wait`.
+    /// The call index of `before_call` and `after_tool`; the attempt of
+    /// `after_wait`, `after_model`, `before_wait` and `before_end`; the number
+    /// of `await_answer`; none for `turn_start`.
     pub point_arg: Option<u32>,
     pub elapsed_millis: u64,
     pub cancelled: bool,
@@ -297,6 +301,7 @@ pub struct TurnRow {
     pub attempts: u32,
     pub replied: bool,
     pub calls: u32,
+    /// This and `tool_calls_total` are the run's totals after this turn.
     pub tokens_total: u64,
     pub tool_calls_total: u32,
     pub idle_turns: u32,
@@ -345,20 +350,35 @@ pub struct ToolCallRow {
     /// The digest of the text the model was shown as the call's result.
     pub shown: Digest32,
     /// `refused`, `gated`, `ran`, `executor_failed`, `finished`,
-    /// `finish_refused` or `recalled`.
+    /// `finish_refused`, `recalled`, `noted`, `memory`, `memory_failed`,
+    /// `library_queried`, `library_failed`, `proposed`, `restated`,
+    /// `report_recalled`, `file_read`, `graph_walked`, `symbol_read`,
+    /// `seam_walked` or `yielded`.
     pub disposition: String,
-    /// The reason of a refusal, the kind of a gate, how a call ended.
+    /// The reason of a refusal, the kind of a gate, how a call ended; for
+    /// other dispositions a word of their own (the memory operation, the
+    /// library fault), where they have one.
     pub detail: Option<String>,
-    /// The exit code of `exited`, the argument index of `denied`, the message
-    /// of a recall.
+    /// A number that depends on the disposition: the exit code of `exited`,
+    /// the number a refusal carries (the argument index of `denied`), the
+    /// message index of `recalled`, the hits of `library_queried`, the
+    /// redesign of `proposed`, the reset of `restated`, the last line of
+    /// `file_read`, the chain entries of `graph_walked`, the bytes of
+    /// `symbol_read`, the seams of `seam_walked`, the user turn of `yielded`.
     pub detail_arg: Option<i64>,
-    /// `process` or `tool`.
+    /// `process` or `tool`, for `gated`, `ran` and `executor_failed`.
     pub dispatch: Option<String>,
+    /// The executor of `ran` and `executor_failed`; for the memory and
+    /// library dispositions, the memory or library.
     pub executor: Option<Digest32>,
-    /// The one digest a disposition carries besides the call's own: the
-    /// output of `ran`, the summary of `finished`, the findings of
-    /// `finish_refused`, the span of `recalled`, the field of a schema
-    /// refusal.
+    /// One digest of what the disposition produced or names: the output of
+    /// `ran`, the summary of `finished`, the findings of `finish_refused`, the
+    /// span of `recalled`, the record of `noted`, the answer of `memory`,
+    /// `library_queried`, `graph_walked` and `seam_walked`, the message of
+    /// `proposed`, the next step of `restated`, the text of
+    /// `report_recalled`, the content of `file_read` and `symbol_read`, the
+    /// reply of `yielded`, and the digest a refusal carries (the field of a
+    /// schema refusal). The other digests are `decision_input` rows.
     pub result: Option<Digest32>,
     pub result_len: Option<u64>,
     /// The pass receipt of a finish a verifier passed.

@@ -7,14 +7,16 @@
 //! `src/rt/discover.rs`, restated as tables; intake record IR-A-ADAPT-01
 //! (ONE_MIND.md §4.6).
 //!
-//! The description, numeric and weights-default tables are INHERITED from
-//! the source, which read mlx-lm 0.32.3 (as installed with vllm-metal 0.33.0,
-//! 2026-11-18); none of those has been re-verified in this repository. The
-//! weight-conventions table (packet MC-1, `CONVENTION_FAMILIES`) is not
-//! inherited: it was read here from the mlx-lm 0.32.2 wheel, with file
-//! hashes and lines in each `read_from`. Where the source names the reference file it read,
-//! `read_from` repeats it. Where the source states a value and names no file,
-//! `read_from` says so.
+//! The description and weights-default tables are INHERITED from the source,
+//! which read mlx-lm 0.32.3 (as installed with vllm-metal 0.33.0,
+//! 2026-11-18); neither has been re-verified in this repository. Where the
+//! source names the reference file it read, `read_from` repeats it. Where the
+//! source states a value and names no file, `read_from` says so.
+//!
+//! The other tables were read here: the numeric families and the silent
+//! defaults from transformers ([`NumericFamily`], [`SilentDefault`]), and the
+//! weight conventions (packet MC-1, `CONVENTION_FAMILIES`) from the mlx-lm
+//! 0.32.2 wheel, with file hashes and lines in each `read_from`.
 
 /// What a family's reference code adds to the layer description.
 #[derive(Clone, Copy, Debug)]

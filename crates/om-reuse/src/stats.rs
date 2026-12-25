@@ -1,11 +1,12 @@
-//! Seeded generator and the G-STAT statistic, integer where it decides.
+//! Seeded generator and the G-STAT statistic (bootstrap intervals in `f64`).
 //!
 //! Provenance: written in this repository; SplitMix64 as published.
 //!
 //! SplitMix64 (Steele, Lea, Flood 2014), written here as in om-bench's
-//! PR-MEM-3 tool. The bootstrap resamples the paired per-seed ratios with
-//! replacement, takes the median of each resample, and reports the 2.5 and
-//! 97.5 percentiles of those medians (10,000 resamples, a fixed seed).
+//! PR-MEM-3 tool. The bootstrap resamples the paired values (per seed or per
+//! session) with replacement, takes the median ([`boot_median`]) or the mean
+//! ([`boot_mean`]) of each resample, and reports the 2.5 and 97.5 percentiles
+//! of those. The caller gives the number of resamples and the seed.
 
 pub struct Mix(pub u64);
 

@@ -15,7 +15,8 @@
 //!   Krioukov 2010; the search of a navigable graph, Malkov and Yashunin
 //!   2018). `GH` is guided by the address space of arm TH, `GE` by the flat
 //!   one, `GR` by TH's radii with random directions (the control); `SB` is
-//!   the unguided search of the same budget, breadth first;
+//!   the unguided search of the same budget, breadth first, and `SBA` ranks
+//!   the nodes `SB` read by TH's address instead of by hops;
 //! - what each lookup costs in nodes and edges read, by arm.
 
 use crate::corpus::{bad, Split};
@@ -188,7 +189,9 @@ pub fn verdict2(gaps: &[f64], lo: f64, hi: f64) -> &'static str {
 }
 
 /// One reading's line. No reading is taken where more than half of the held
-/// positives cost more than the budget. A gated reading is UNDETERMINED when its gate is shut;
+/// positives cost more than the budget. A [`RANKED`] reading is UNDETERMINED
+/// where the budget does not bind (`slack`), a [`BOUNDED`] one where the
+/// search had no choice (`forced`), and a gated one when its gate is shut;
 /// otherwise every gap above 0 gives the first word, any gap at or below 0
 /// the second (and names that gap), else UNDETERMINED.
 pub fn read_line(

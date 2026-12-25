@@ -59,6 +59,8 @@ fn ten(power: u32) -> BigInt {
 }
 
 impl Rat {
+    /// `n / d` in lowest terms. Refuses a zero denominator and a part over
+    /// `MAX_BITS` bits.
     pub fn new(n: BigInt, d: BigInt) -> Result<Rat, Refused> {
         if d.is_zero() {
             return refuse("division by zero");
@@ -159,6 +161,7 @@ impl Rat {
         }
     }
 
+    /// Largest whole number not above the value.
     pub fn floor(&self) -> Rat {
         Rat {
             n: self.n.div_floor(&self.d),
@@ -166,6 +169,7 @@ impl Rat {
         }
     }
 
+    /// Smallest whole number not below the value.
     pub fn ceil(&self) -> Rat {
         Rat {
             n: -((-&self.n).div_floor(&self.d)),
@@ -249,6 +253,7 @@ impl Rat {
         round_div(&(&self.n * ten(places)), &self.d)
     }
 
+    /// `m / 10^places`, the inverse of [`Rat::to_fixed`].
     pub fn from_fixed(m: BigInt, places: u32) -> Result<Rat, Refused> {
         Rat::new(m, ten(places))
     }

@@ -19,16 +19,18 @@ dependents = ["om-discover", "om-drive", "om-seal", "om-server"]
 # 5,700 from 5,100 (crate audit, om-discover, 2026-12-25): the closed list of configuration keys with a reason for each
 # (keys.rs), the reference defaults this reader refuses to guess (family.rs) and the checks of what a file is before it is
 # read. The crate's five parts read one format each and share the refusals: no split (ONE_MIND 3.3.2, item 5).
+# Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+4 lines, 5701); no code or dependent added.
 [om-discover]
-src_lines = 5700
+src_lines = 5750
 dependents = ["om-core", "om-drive", "om-harness-model", "om-intel", "om-reuse", "om-server", "om-transduce"]
 
 [om-engine-ir]
 src_lines = 4000
 dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel", "om-regulator", "om-server"]
 
+# Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+21 lines, 6317); no code or dependent added.
 [om-engine-sys]
-src_lines = 6300
+src_lines = 6350
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]

@@ -8,7 +8,8 @@
 //! [`Pipeline`] owns the scheduler core (with the regulated policy), the
 //! engine, the core-log recorder, the regulator, and the scheduler's two logs.
 //! Every input goes through [`Pipeline::apply`]; every plan goes through
-//! [`Pipeline::execute`] and [`Pipeline::conclude`]. The live driver calls
+//! [`Pipeline::submit`], [`Pipeline::finish`] and [`Pipeline::conclude`]
+//! (a replayed failed step through [`Pipeline::submit_as_failed`]). The live driver calls
 //! them as requests arrive; [`crate::run::verify_run`] calls the same
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
@@ -54,7 +55,7 @@ use std::sync::{Arc, Mutex};
 
 /// How many whole-step failures the pipeline remembers the text of. More
 /// would grow with the run; the ones that fall out are counted
-/// ([`Pipeline::failures_lost`]), never silently forgotten.
+/// ([`crate::Driver::failures_lost`]), never silently forgotten.
 pub const MAX_FAILURES_KEPT: usize = 64;
 
 /// One plan the engine refused as a whole: which plan, the engine's status,
@@ -145,9 +146,10 @@ pub(crate) struct Pipeline {
     lane_key: Option<ProposerKey>,
     regulated: BTreeSet<u64>,
     forward: ForwardLog,
-    /// Built in [`Pipeline::execute`] and written in [`Pipeline::conclude`].
-    /// A replay of a step the engine refused does not call `execute`, so
-    /// `conclude` builds the records itself when this is empty.
+    /// Built at submit ([`Pipeline::submit`], or
+    /// [`Pipeline::submit_as_failed`] in a replay) and written in
+    /// [`Pipeline::conclude`], which builds the records itself when none is
+    /// pending.
     /// Keyed by plan id, in plan order: at depth 2 the step ahead's
     /// decision is made at its submit, before the step in flight concludes.
     pending_forward: VecDeque<(u64, Vec<ForwardRecord>)>,
@@ -320,7 +322,8 @@ fn mlx_engine(
     ))
 }
 
-/// Packet ASYNC-1. The steps in flight the scheduler can hold.
+/// Packet ASYNC-1. Refuses a `pipeline_depth` the scheduler cannot hold, and
+/// `length_history` in-run outside an acting regulator over `fcfs-lazy-lru`.
 fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
     if !(1..=om_sched::machine::MAX_IN_FLIGHT as u32).contains(&cfg.pipeline_depth) {
         return Err(refuse(
@@ -1288,15 +1291,15 @@ impl Pipeline {
         }
     }
 
-    /// Runs `plan` on the engine and derives the scheduler's result. Nothing
-    /// is recorded yet. An `Err` is a broken engine contract. Depth 1 only:
     /// A replay digests states as the recorded core log did, whatever new
     /// logs use. Refused once a request has begun.
     pub(crate) fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
         self.rec.record_states_as(states)
     }
 
-    /// [`Pipeline::submit`] then [`Pipeline::finish`]. The test seam's
+    /// [`Pipeline::submit`] then [`Pipeline::finish`]: runs `plan` and
+    /// derives the scheduler's result, recording nothing yet. Refused by
+    /// `finish` while an earlier step is in flight. The test seam's
     /// fault-injected runs use it.
     #[cfg(feature = "test-seam")]
     pub fn execute(&mut self, plan: &StepPlan) -> Result<Executed, OmError> {
@@ -2042,8 +2045,9 @@ fn pass_of(plan: &StepPlan, index: usize) -> Result<Pass, OmError> {
         other_context = other_context.max(end);
     }
     Ok(Pass {
-        // The reference executor is the oracle. Serving would ask for a
-        // throughput kernel, and this build has none.
+        // The reference executor is the oracle, and verify binds oracle
+        // entries only. The served MLX kernels are throughput entries, bound
+        // at attach and not here.
         purpose: Purpose::Verify,
         context_tokens: seqs[index].context_len,
         other_rows,

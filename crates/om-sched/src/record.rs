@@ -7,17 +7,19 @@
 //! `evidence/intake/scheduler/AUDIT.txt`). No source file is carried.
 //!
 //! An [`InputEvent`] is everything that can change a decision: the opening
-//! configuration, a submit, a cancel, a logical tick, a request for the next
-//! step, the engine's result for a step (or the news that a whole step
-//! failed), and an adoption of a restored block. Nothing else reaches the
-//! core. A [`Decision`] is one thing the core decided because of an input: a
+//! configuration, a submit (plain or typed), a cancel, a logical tick, a
+//! request for the next step (or for the step after the one in flight), the
+//! engine's result for a step (or the news that a whole step failed), an
+//! adoption of a restored block, and the confirmation of a spilled checkpoint
+//! or page. Nothing else reaches the core. A [`Decision`] is one thing the
+//! core decided because of an input: a
 //! refusal, an admission or a hold, an eviction round, a page grant, a
 //! preemption, a batch, a finish.
 //!
 //! # The canonical encoding (input version 3, decision and plan version 1)
 //!
-//! The byte rules are those of [`crate::codec`]. Offsets below are the
-//! offsets a refusal reports.
+//! The byte rules are those of the crate's `codec` module. Offsets below are
+//! the offsets a refusal reports.
 //!
 //! ```text
 //! input body    = "om-sched-input" (14 bytes)  version:u16 (=3)
@@ -44,6 +46,7 @@
 //! spans    = count:u32 (kind:u8 start:u32 end:u32)*   kind = index in SpanKind::ALL
 //! request  = id:u64 prompt:u32s max_new:u32 sampling stop:u32s salt:bytes deadline lane
 //! sampling = 0x01 | 0x02 seed:u64 temperature:f32 top_p:f32 top_k:u32
+//!          | 0x03 tokens:u32s                 Forced (packet SYS-1)
 //! deadline = 0x01 | 0x02 tick:u64
 //! lane     = class:u8 (<= 7) agent:opt_id workflow:opt_id   (om_ir::lane)
 //! opt_id   = 0x01 | 0x02 id:u64 (id not 0)
@@ -56,7 +59,8 @@
 //! added without a version change: only a policy with an admission order
 //! writes it, so every log of another policy is byte for byte what it was,
 //! and a reader older than the tag refuses it by name. Tag 21 (`Width`, packet
-//! SC-4) likewise: only a policy that answers a width writes it. Event 0x0b and
+//! SC-4) likewise: only a policy that answers a width writes it, and tag 26
+//! (`Drafted`, packet INT-7) only a policy that drafts. Event 0x0b and
 //! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
 //! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
 //! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
@@ -65,10 +69,10 @@
 //! `encode(decode(b)) == b` for every accepted `b`: one value has one byte
 //! string. The record and log sealing is in [`crate::log`].
 //!
-//! Time never appears in a decision. The only clock-like inputs are `Tick`,
-//! whose value the caller supplies, and the engine's `encode_ns` and `gpu_ns`
-//! in a step result, which are measurements the caller took; the core never
-//! reads a clock.
+//! No wall-clock time is read by the core. The only clock-like inputs are
+//! `Tick`, whose logical value the caller supplies (a decision or a refusal
+//! may repeat it), and the engine's `encode_ns` and `gpu_ns` in a step result,
+//! which are measurements the caller took.
 
 use crate::abi::{
     EmbedRef, EmbedSpan, PageRef, Sample, SeqPlan, SeqResult, SnapRef, StepPlan, StepResult,
@@ -97,7 +101,7 @@ pub const RECORD_VERSION: u16 = 1;
 /// The encoding version of input bodies. Version 2 (packet DAG-2a) added the
 /// config's `prefix_index` byte and the `SubmitTyped` event (0x09). Version 3
 /// (packet SC-3) added the request's lane after its deadline. A log written
-/// at an earlier version is refused by name ([`refuse_old_input_version`]),
+/// at an earlier version is refused by name (`refuse_old_input_version`),
 /// never read as a malformed record (outside review of DAG-2a, N2) and never
 /// read as if its requests held a lane: a version 2 submit has no lane, and
 /// giving it one would put a value in the record that nobody sent.
@@ -201,9 +205,10 @@ tagged! {
         NothingInFlight = 4,
         /// Packet ASYNC-1. The result of the step in flight can change the
         /// next plan (a request waits for admission, a prefill continues,
-        /// recurrent state, the typed index, drafts, a sequence that ends by
-        /// length or is cancelled, or pages that only an eviction or a
-        /// preemption could give), so it is planned after the result.
+        /// recurrent state, the typed index, drafts, a forced reply, a
+        /// sequence that ends by length or is cancelled, or pages that only an
+        /// eviction or a preemption could give), so it is planned after the
+        /// result.
         AheadUnsafe = 5,
     }
 }
@@ -335,7 +340,8 @@ pub enum Decision {
         prompt_len: u32,
         max_new: u32,
     },
-    /// The front request was admitted to run.
+    /// A waiting request was admitted to run: the front one, unless an
+    /// `AdmittedAhead` for it was written just before.
     Admitted {
         request: u64,
         requeued: bool,
@@ -346,7 +352,9 @@ pub enum Decision {
         snapshots_needed: u32,
         snapshots_free: u32,
     },
-    /// The front request was held, and so was everything behind it.
+    /// A request was held. Under head-of-line admission it is the front one
+    /// and everything behind it waits; under an admission order the next
+    /// request of the order is still considered.
     Held {
         request: u64,
         pages_needed: u32,
@@ -527,8 +535,8 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.max_waiting);
     // One byte for restart persistence and stage OFF's spill: 0x01 neither
     // and 0x02 persist are the bool this byte was, so every log before
-    // stage OFF reads the same; 0x03 is spill. Both on is refused at open
-    // and has no byte.
+    // stage OFF reads the same; 0x03 is spill. Both on is refused at open;
+    // the 0x04 the match writes for it is refused by the reader.
     w.u8(match (c.persist, c.spill_snapshots) {
         (false, false) => 0x01,
         (true, false) => 0x02,

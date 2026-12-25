@@ -44,10 +44,12 @@ pub struct SchedulerConfig {
     pub prefill_chunk: u32,
     pub prefix_cache: bool,
     /// Most requests in the waiting queue before a submit is refused
-    /// (finding F6). Requests the core puts back by preemption are not
-    /// counted against a submit that fits.
+    /// (finding F6). Preemption puts a request back into that queue whatever
+    /// the limit, and it counts in the queue length a later submit is checked
+    /// against.
     pub max_waiting: u32,
-    /// Emit [`IoAction`]s for newly cached blocks and boundary states.
+    /// Emit [`IoAction::PersistBlock`] and [`IoAction::PersistSnapshot`] for
+    /// newly cached blocks and checkpoints.
     pub persist: bool,
     /// Packet GDN-REPLAY stage OFF (ONE_MIND.md §3.4.5.6). Keep evicted
     /// recurrent checkpoints off the device: an eviction asks the driver to
@@ -55,9 +57,10 @@ pub struct SchedulerConfig {
     /// with [`crate::InputEvent::Spilled`], and a later prefix hit on a
     /// spilled checkpoint whose pages are still cached takes a fresh slot
     /// and asks for the bytes back ([`IoAction::RestoreSnapshot`]) instead
-    /// of computing the prefix again. Needs a recurrent model, the prefix
-    /// cache on and `persist` off. Off is every run before the packet, byte
-    /// for byte.
+    /// of computing the prefix again. Evicted pages of such a run are spilled
+    /// and restored too ([`IoAction::SpillPage`], [`IoAction::RestorePage`]).
+    /// Needs a recurrent model, the prefix cache on and `persist` off. Off is
+    /// every run before the packet, byte for byte.
     pub spill_snapshots: bool,
     /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
     /// Required when `has_recurrent` is true: `None` is not a default, and
@@ -78,7 +81,8 @@ pub enum PrefixIndex {
     /// only prefill-written state, and only at a cut of the chunk plan
     /// (`om_dag::next_cut`) that is also a page edge. Prefill steps run whole
     /// planned chunks. Needs the prefix cache on and persistence
-    /// off (persisting the DAG is not built).
+    /// off (persisting the DAG is not built), and a `token_budget` of at
+    /// least one chunk plus `max_running - 1`.
     Dag,
 }
 
@@ -154,8 +158,9 @@ pub struct Request {
     pub deadline: Option<u64>,
     /// Packet SC-3. The priority class and the agent and workflow that sent
     /// the request ([`om_ir::lane`]). Recorded with the submit and hashed into
-    /// its input receipt; the core does not act on it yet (packets SC-1 and
-    /// SC-2 will read it).
+    /// its input receipt. The core hands the class rank to the policy; only
+    /// `fcfs-lane` ([`crate::policy::FcfsLane`]) acts on it. The agent and
+    /// workflow ids are recorded and not read by the core.
     pub lane: Lane,
 }
 
@@ -248,10 +253,12 @@ pub struct SchedStats {
     pub preempted_tokens: u64,
 }
 
-/// Persistence work the core asks its driver to do (sans-IO). Emitted only
-/// when `SchedulerConfig::persist` is set. The driver must execute the actions
-/// of an input before it asks for the next step: only then are the named page
-/// and snapshot unpinned and guaranteed to still hold what they name.
+/// Copy work the core asks its driver to do (sans-IO). The `Persist` actions
+/// are emitted only when `SchedulerConfig::persist` is set, the `Spill` and
+/// `Restore` actions only when `SchedulerConfig::spill_snapshots` is. The
+/// driver must execute the actions of an input before it asks for the next
+/// step: only then are the named page and snapshot guaranteed to still hold
+/// what they name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IoAction {
     /// A full block entered the prefix cache on `page`.

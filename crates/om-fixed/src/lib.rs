@@ -4,6 +4,8 @@
 //! carries the Q32.31 CORDIC of `sbarteau2022/Rust-TS-Tokio-Inference-Engine`
 //! at `e2ef7dc524` (`src/cordic.rs`); its own Provenance names the lines.
 //!
+//! Used by `om-regulator`, `om-torus` and `om-server`.
+//!
 //! The data type [`om_ir::q32::Q32_31`] stays in `om-ir`. The functions
 //! that lived in `om-regulator` moved here with the same bodies. Circular
 //! [`cordic::sin`], [`cordic::cos`] and [`cordic::atan2`] are the source

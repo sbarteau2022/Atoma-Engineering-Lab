@@ -8,9 +8,10 @@
 //! its digest and its log link in a sealed wrapper. The fields are private
 //! and there is no public constructor. In this crate only the log mints one
 //! (while recording, after checking the rules and filling in the chain), and
-//! the only other way to hold one is [`crate::CoreLog::decode_verified`],
-//! which accepts a log only if every digest and link matches its bytes and
-//! the last link is the head the caller holds.
+//! the only other way to hold one is to read a log back
+//! ([`crate::CoreLog::decode_verified`], `decode_verified_unclosed` or
+//! `read_verified`), which accepts it only if every digest and link matches
+//! its bytes and the last link is the head the caller holds.
 //!
 //! A struct literal is refused by the compiler because the fields are
 //! private:

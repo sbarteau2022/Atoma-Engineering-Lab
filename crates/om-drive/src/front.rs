@@ -45,8 +45,8 @@
 //!   runtime is named: the futures are `std::future`, polled by whatever
 //!   executor the caller has.
 //!
-//! The driver thread pushes every token a step produced before it wakes
-//! anyone, and wakes each stream once per step, not once per token.
+//! The driver thread pushes all of a request's tokens from a step before it
+//! wakes that stream, and wakes each stream once per step, not once per token.
 //!
 //! If the driver thread ends for any reason, every stream it holds that has
 //! not ended is ended with [`Outcome::DriverStopped`] by the stream's sink
@@ -89,6 +89,7 @@ pub struct SubmitSpec {
     pub sampling: RequestSampling,
     pub stop_tokens: Vec<u32>,
     pub cache_salt: Vec<u8>,
+    /// In scheduler ticks (see [`ServiceHandle::tick`]).
     pub deadline: Option<u64>,
     /// Packet DAG-2b. The typed spans of the prompt, for a scheduler whose
     /// prefix index is the typed DAG; `None` is an untyped submit. The
@@ -96,8 +97,9 @@ pub struct SubmitSpec {
     /// that do not tile the prompt (44).
     pub spans: Option<Vec<Span>>,
     /// Packet SC-3. The request's class, agent and workflow, recorded with
-    /// the submit and hashed into its input receipt. The scheduler does not
-    /// act on it yet.
+    /// the submit and hashed into its input receipt. The `fcfs-lane` policies
+    /// order admission, take and preemption by the class; agent and
+    /// workflow are only recorded.
     pub lane: Lane,
 }
 

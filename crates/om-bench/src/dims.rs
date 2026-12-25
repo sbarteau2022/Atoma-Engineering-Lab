@@ -4,8 +4,9 @@
 //! Called by the `om-bench` binary (`dim run`, `dim read`) and by the crate
 //! tests. Outside the model boundary (§3.2): Rust, f64. The model, the loss,
 //! the held-out draw and the stop are PR-SIG-2's, by the same code
-//! ([`crate::signature`]); what is new here is the set of spaces (the current
-//! three-dimensional address beside three eight-dimensional ones) and the
+//! ([`crate::signature`]); what is new here is the set of spaces (two
+//! three-dimensional ones, the current address among them, and three
+//! eight-dimensional ones) and the
 //! reading, which ranks neighbours from coordinates rounded to the grid the
 //! store keeps.
 //!
@@ -27,6 +28,7 @@ use std::sync::Mutex;
 pub struct Arm {
     pub name: &'static str,
     pub dim: usize,
+    /// Hyperbolic dimensions; the other `dim - a` are Euclidean.
     pub a: usize,
 }
 

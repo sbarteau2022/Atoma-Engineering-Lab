@@ -15,9 +15,10 @@
 //! call that ran (its result starts `exit_code=`) is a read of every file of
 //! the pinned tree that its script names: each maximal run of path characters
 //! in the script, less the clone root, that is a file at the pin. Under
-//! [`ShellReads`] every read, typed or shell, costs the whole pinned file's
-//! ids and carries its text, so a file is the same item however it was
-//! reached and whatever the command printed. A path reached only through `cd`, a
+//! [`ShellReads`] every read of a file at the pin, typed or shell, costs the
+//! whole pinned file's ids and carries its text, so a file is the same item
+//! however it was reached and whatever the command printed. A typed read of a
+//! path outside the pin keeps the result's own cost and text. A path reached only through `cd`, a
 //! glob or a variable is not seen; that is disclosed where it is used.
 //!
 //! The same pass also keeps where each call fell in the work cycle (packet
@@ -34,7 +35,7 @@ use std::path::Path;
 /// One tool call of a session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallNode {
-    /// The file it read, if its result was a read.
+    /// The first file it read, if its result was a read.
     pub file: Option<u32>,
 }
 
@@ -257,7 +258,8 @@ pub struct ShellReads<'a> {
 /// never a reason to leave a session out.
 pub const PIN_TREE_FAULT: &str = "pin-tree";
 
-/// A pinned file: its ids under the session's tokenizer, its text and hash.
+/// A pinned file: its id count under the session's tokenizer (at least 1),
+/// its text and hash.
 #[derive(Clone)]
 pub struct PinFile {
     pub cost: u32,
@@ -367,7 +369,7 @@ fn content_text(m: &serde_json::Value) -> String {
 /// from the same pass. A shell call's script is read for its act whether or
 /// not `shell` is given; its paths are read only when it is. (Before packet
 /// HELIX-0 this was `load_session_with`, which returned the session alone; its
-/// one caller, `mem2::load_split`, now takes the pair.)
+/// one caller, `mem2::load_split_tracked`, takes the pair.)
 #[allow(clippy::too_many_lines)]
 pub fn load_session_tracked(
     edge: &Edge,
