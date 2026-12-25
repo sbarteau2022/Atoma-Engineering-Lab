@@ -10,6 +10,7 @@
 //! source carried.
 
 mod common;
+mod contract;
 
 mod abi;
 #[cfg(feature = "c-family")]

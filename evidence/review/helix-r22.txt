@@ -1,0 +1,680 @@
+HELIX (R22): helical memory. The T2 phase of a memory address as position in the agent's
+work cycle, the winding count as the pass, read by the D-2 kernel. R22 card, parts 1 to 8.
+
+Date: 2026-12-23. Read at main c826747 (read-only clone; nothing in the repository was
+edited, built or run). Author: a research subagent of the thread that asked for it. Under
+R15 the author does not certify this card. Companion files: prereg.txt (PR-MEM-2E, DRAFT)
+and packet.txt (HELIX-0).
+
+Labels (ONE_MIND 0.2): EXTERNAL = published, opened for this card on 2026-12-23, not
+reproduced here. INHERITED = from an owner source repository, not reproduced. DESIGNED =
+specified or derived in this card, not built, not measured. OPEN = unknown. MEASURED is
+used only for rows of the repository's own ledger (cited by R-number); nothing this card
+adds is MEASURED. SEEN = looked at by the author before writing, disclosed for the block.
+
+Seen by the author on the corpora (SEEN; all of it): ledger rows R-043 to R-051; the
+header, count, positive_file and gap lines of evidence/mem/mem2d/lookup.txt; the first
+lines of corpus-c3's sessions.txt, split.txt and REVIEW-GUIDE.md; file names (no content)
+of two folders inside sessions.tar.xz; and one pilot record, p7 (pilot/records-p7.tar.xz,
+not one of the 96): its message roles, tool names by step and shell command words by
+step. No record of the 96 sessions of c3, and none of c2, was opened. Nothing was computed
+on any corpus beyond those counts of p7.
+
+
+1. THE IDEA, AND WHAT IT IS NOT
+
+1.1 The idea (DESIGNED). Agent work recurs. A session passes through the same stages in
+    the same order (understand and plan, act, check, review), and inside a stage the
+    agent turns a smaller loop (inspect, change, check, review). Give the two angles of a
+    memory address that meaning:
+      angle 1 (the task cycle)  where in the declared stages of a pass the item was read;
+      angle 2 (the act cycle)   what the agent was doing when it read it;
+      winding (the lift)        which pass it was: an integer kept beside the angles.
+    A lookup asks: what did earlier passes read at this phase. Each earlier read votes
+    for its item with the D-2 kernel weight ((1 + cos D)/2)^n of its angle differences,
+    so the same phase counts fully, a neighbouring phase a little, the opposite phase
+    not at all. The winding count lets a read prefer recent passes (the kernel's leak) or
+    count all passes alike (leak 0).
+
+1.2 Why a helix. On the torus alone two passes at the same phase are the same point.
+    ONE_MIND 3.7.4 F-5 already proves that the count must be kept with the phase (the
+    torus forgets it) and the table under it records that no code keeps it (line 2185).
+    Phase plus kept count is a point on the covering helix; that is all the word means.
+
+1.3 What it is not.
+    - Not a fitted address. TH and TE of PR-MEM-2C and 2D fit coordinates to a graph. A
+      phase here is read off the record (a step ordinal, a tool class). Nothing is fitted,
+      so no fit can fail to settle and G-MEM-5 (a pure function of typed inputs) holds by
+      construction.
+    - Not a semantic key and not a text key. Near means "at the same point of the work",
+      not "about the same thing". The toroidal recall card found that a kernel over an
+      address where near does not mean similar adds nothing (part 3.0 below).
+    - Not a replacement for typed links or the walk (R-MATH: typed links first; R-050 and
+      R-051: the plain walk is at least as good as the fitted address).
+    - Not the D-2 position clock of 3.7. That clock is inside the model. This is the
+      mind's address (3.5.3 item 4, 3.5.4). They share the kernel and nothing else.
+    - Not a claim about model internals. The helix and clock papers of part 3 are prior
+      art for the representation, not evidence that this lookup helps.
+    - Not a served-path change. The first packet is an offline headroom measure.
+
+
+2. GROUNDING: THE CODE THIS LANDS IN (read at c826747)
+
+2.1 What exists.
+
+  The address with a phase that nothing sets.
+    crates/om-mind/src/record.rs:147-163   pub struct Address { point: HyperPoint,
+        phase: [u32; 2], version: u32 }, "two angles, each in units of a whole turn as in
+        om-torus"; Address::UNPLACED has phase [0, 0].
+    crates/om-mind/src/mind.rs:69-75, 194  Mind::mint stores the address its caller
+        gives (MintAtom.address). The only caller outside tests, command.rs:224
+        (`om-loop mind mint`), gives Address::UNPLACED, so no atom has ever had a phase.
+        view.rs:11-12 says ranking over addresses is not there and belongs to DAG-4.
+    ONE_MIND 3.5.4 (line 1668): the address is outside the atom's identity and can be
+        re-fitted under a new version. So giving the phase a meaning changes no atom id.
+
+  The kernel.
+    crates/om-torus/src/kernel.rs:38       MAX_DEGREE = 32.
+    kernel.rs:50    Kernel::new(n, eps, leak): degree, floor and leak are required.
+    kernel.rs:117   Running::push(kernel, weight, phase, value): sums are multiplied by
+                    (1 - leak) before each new key. Pushing reads in pass order makes the
+                    leak a decay per pass.
+    kernel.rs:150   Running::readout(kernel, phase) = kernel-weighted mean of the stored
+                    values, floor eps toward the plain mean. With value 1 for "read in
+                    that pass" and 0 for "not read", this is a rate of re-reading by
+                    phase, in 2(2n+1)+2 slots whatever the number of passes (line 113).
+    kernel.rs:326-361  coeffs, kernel_value(n, delta) = (1 + cos delta)^n, phi (the
+                    feature map of length 2n+1). f64, public.
+    crates/om-torus/src/recall_store.rs:366 unit, :376 address, :283 scope_address:
+                    angles as u32 turns, wrapping by definition.
+    recall_store.rs:388 kernel_table(degree): 65,536 Q32.31 entries of ((1+cos pi a)/2)^n
+                    from om-fixed's CORDIC. Private. :547 Store::score sums it over the
+                    dimensions; :559 Store::kernel(delta) reads one entry but needs a Store.
+    crates/om-torus/src/scope.rs           the typed scope tracker: the one address in
+                    the repository where the kernel beat its controls (part 3.0).
+
+  Sessions, reads and lookups.
+    crates/om-reuse/src/reads.rs:31-80     CallNode { file }, ReadEv { call, file, cost,
+                    text_sha, text, result }, Req { calls, reads, calls_known, text },
+                    Session { name, split, files, calls, reqs }.
+    reads.rs:204    load_session_with(edge, dir, name, split, shell): one pass over
+                    record/exchanges/*.request.json. Line 269 reads each call's tool name
+                    and line 271 stores CallNode { file: None }: the tool name lives only
+                    in the local map call_ix (241) and is dropped. A user message is only
+                    appended to Req.text; its role is not kept.
+    reads.rs:148    shell_paths, :168 read_path: what counts as a read.
+    crates/om-reuse/src/mem2x.rs:33 Ev, :69 events, :186 Lookup { cands, pos, total },
+                    :193 lookup(evs, k, i): candidates are the files earlier sessions read
+                    and session k has not; positives are those k reads later. :236 rank
+                    (Walk, Mru, Bm25, Pop), :315 keep (rank order while costs fit).
+    crates/om-reuse/src/mem2.rs:404        lookups(s): the within-session frame (a file
+                    read before request i and read again after it). Private; run on c1 only.
+    mem2.rs:504     load_split(args, excluded, tolerant): the corpus loader every block
+                    uses. mem2c.rs:338 MIN_UNTIED = 6, :344 fuse (reciprocal rank, 60),
+                    :392 verdict. mem2d.rs:159 BUDGET_WORK = 32,768, :182 verdict2.
+    crates/om-reuse/src/stats.rs:62        boot_mean (10,000 resamples, seed 20261221).
+    crates/om-reuse/src/main.rs:41-51      the subcommand dispatch. om-reuse is a `tool`
+                    in 8.7, so a module called from here is wired (G-WIRE).
+
+  The recorded work sessions.
+    evidence/mem/corpus-c3/sessions.tar.xz  96 work sessions (PR-MEM-2D). Each holds
+                    record/ (the relay's exchanges) and run/ (om-loop's chained log).
+    evidence/mem/corpus-c3/sessions.txt     each session's task and its four step
+                    prompts: "Step 1, understand", "Step 2, refactor", "Step 3, verify",
+                    "Step 4, review". split.txt (all held), excluded.txt (empty).
+    evidence/mem/mem2d/lookup.txt           the R-051 report: 958 scored lookups, 2,588
+                    positives, 73 sessions with a scored lookup, median candidate cost
+                    1,845,548 ids a lookup, budget 32,768.
+    evidence/mem/corpus-c2/                 96 question sessions, four questions each.
+
+  Typed stages already in the harness (for live runs, not in c3's relay record).
+    crates/om-harness/src/ir/harness_loop.rs:1078 PhasePolicy (research, hypothesis,
+                    then build tools), :6897 InputPoint (turn start, before call, after
+                    model, after tool, ...), :7094 EntryKind (Open, Input, Intent, turn
+                    receipt, Attempt). crates/om-frontier/src/types.rs:18 Stage (Research,
+                    Audit, Design, Preregistration; fixed order).
+    om-dag (crates/om-dag/src/lib.rs:1-45): span-identity nodes and exact reuse; "any
+                    geometry" is explicitly not built there.
+
+2.2 What is missing.
+    M-1 No read knows its stage. The loader drops the tool name and the user turn.
+    M-2 No code computes a phase for an item, and Address.phase has no writer.
+    M-3 The winding count has no field anywhere (F-5's "not in any code").
+    M-4 The integer kernel table is private to recall_store.rs; a caller outside a Store
+        cannot score two angles with the exact kernel.
+    M-5 om-reuse does not depend on om-torus, and scripts/checks/crate_limits.toml lists
+        om-torus's dependents as om-drive, om-regulator, om-server. A new edge is a line
+        of that file, reviewed there (3.3 rule 3).
+    M-6 The within-session lookup frame (mem2.rs) was never run on work sessions.
+    M-7 No exact discrete key arm exists in om-reuse (the hash that the torus must beat).
+
+2.3 Neighbours and possible conflicts.
+    - PR-MEM-2C and 2D (R-050, R-051): this adds a key to the same lookup, same
+      candidates, positives, kept set and statistic, so results are comparable row by row.
+    - DAG-4 (its row at ONE_MIND line 5073) is the build this would feed, and R-051 says
+      no packet is written from that row. This card does not reopen DAG-4; it asks one
+      new question.
+    - TORUS-REL (toroidal-recall-r22.txt part 7): same pattern, a typed address under
+      the kernel with an exact-structure control (FB-exact).
+    - MIND-1 atoms carry Address; if the phase gets this meaning the winding needs a
+      field, which is an encoding version (part 8, Q-5).
+    - REM-style timing (part 3.4) touches the harness's recall tools (om-memory, sitrep);
+      nothing here changes them.
+
+
+3. FRONTIER AUDIT
+
+3.0 What the repository already holds (cited, not repeated).
+    - evidence/review/toroidal-recall-r22.txt 6.2: over token-hash addresses the kernel
+      changes tokens per step by under 0.05% against a flat vote (H3 FAILS). 7.6: over a
+      typed scope address the kernel fallback is +3.7% over flat and +1.05% over exact
+      structure matching (FB-exact); "most of the gain is having a second key at all".
+      MEASURED there (cloud, text as its own model). This is the in-house prior for
+      "torus against hash": about one point, and only when near means related.
+    - R-044: within a session the typed walk ties MRU in every held session of c1.
+    - R-050, R-051: across sessions MRU is the weakest baseline (948 and 662 bp); on work
+      sessions BM25 (2,592 bp) and the walk (2,591) lead, POP is 1,619, TH 1,965.
+    - FRONTIER.md: LIT-A-SPEC-06 (Oilbird: a second key from hidden states lifts accepted
+      length 24 to 29%), LIT-A-SPEC-08 (most recent match wins; weighting adds nothing),
+      LIT-C-HAR-31 (GrepMem: a plain log searched by regex beats indexed memory),
+      LIT-A-SCHED-47 (PhaseGate: the engine's phase as a scheduling signal). FRONTIER.md
+      has no entry on workflow memory, circular encodings, helix features or grid cells
+      (grep counts 0), so the entries below are new.
+    - ONE_MIND 3.7.1 W4 and 3.7.4 F-1, F-5: periodic and irreversible quantities cannot
+      share the torus; the count is kept with the phase. PROVED there.
+
+3.1 Agent Workflow Memory. Wang, Mao, Fried, Neubig. arXiv 2409.07429 (2024), ICML 2025.
+    https://arxiv.org/html/2409.07429v1                                        EXTERNAL
+    Shows: reusable routines induced from past trajectories and put in the agent's
+    memory raise WebArena success from 23.5 to 35.5 (GPT-4) and cut steps from 7.9 to
+    5.9; online induction helps most as train and test drift apart. Rule-based induction
+    does as well as a model (35.6 against 35.5). Memory is not selected by position in
+    the task, time or recency: induced workflows are simply added.
+    Relevance: the win came from abstracting recurring structure, not from a lookup key.
+    Need not be re-measured: that recurring routines exist in agent trajectories and that
+    reusing them raises task success on web tasks.
+
+3.2 Memp: Exploring Agent Procedural Memory. Fang and 8 others. arXiv 2508.06433v3.
+    https://arxiv.org/html/2508.06433v3                                        EXTERNAL
+    (A Findings of ACL 2026 listing appeared in search; that page was not opened.)
+    Shows: procedural memory built from trajectories raises ALFWorld test success from
+    42.14 to 77.86 (GPT-4o). On TravelPlanner the retrieval key matters little: random
+    sampling 74.59, query key 73.38, keyword key 76.02 (no memory 71.93). Retrieval is
+    cosine similarity of task keys; step position, recency and phase are not used; the
+    authors name hand-made keys as a limit and did not try BM25.
+    Relevance: a published case where the best key is 1.4 points above a random draw
+    from the store and another key is below it. A prior against expecting much from a key.
+
+3.3 Structurally Aligned Subtask-Level Memory for Software Engineering Agents. Shen,
+    Zhang, Sun, Zeng, Yue. arXiv 2602.21611v1 (2026), preprint, code not released.
+    https://arxiv.org/html/2602.21611v1                                        EXTERNAL
+    Shows: each memory entry carries a stage category (ANALYZE, REPRODUCE, EDIT, VERIFY).
+    Retrieval filters on the category exactly, then takes the nearest intent by cosine.
+    SWE-bench Verified Pass@1 rises 2.3 to 6.8 points over four models. Ablation on one
+    model: 56.1 with the category filter, 53.8 with global top-1, 52.2 with no memory,
+    51.1 with instance-level memory.
+    Relevance: THE NEAREST NEIGHBOUR, and it is the control arm. A four-value stage used
+    as an exact discrete key is the published win (+2.3 points over no stage key, one
+    backbone, seeds not stated for the ablation). Nothing published shows a smooth
+    stage kernel beating that hash.
+    Need not be re-measured: that stage-consistent retrieval helps task success on
+    SWE-bench with abstracted experiences. Not covered there: file reads, a budget of
+    ids, recall of re-read files, our corpus.
+
+3.4 REM: What to Store, When to Recall, What to Forget in Experience Memory for Coding
+    Agents. Chen and 8 others (Yale, Amazon). arXiv 2610.27377 (2026). Venue not verified.
+    https://arxiv.org/pdf/2610.27377                                           EXTERNAL
+    Shows: each finished trajectory is stored as a document in four phases (localize,
+    understand, fix, verify), about 270 tokens. A larger record is held back until the
+    run's first failed validation and removed after one exposure. Retrieval match@1 68.7%
+    against 55.6% for the best other system (not a shared setup). Task resolution 27.6%
+    against 24.9% with no memory, not significant (p = 0.22). The two strongest models
+    lost 2.0 to 9.1 points under every memory condition (one run each).
+    Relevance: the timing signal that paid was an EVENT in the work cycle (the first
+    failed check), not a continuous phase, and forgetting after one pass was kept. Memory
+    can cost a strong agent. Our lookup recall says nothing about that cost.
+
+3.5 Generative Agents. Park, O'Brien, Cai, Morris, Liang, Bernstein. arXiv 2304.03442.
+    https://ar5iv.labs.arxiv.org/html/2304.03442                               EXTERNAL
+    Shows: the retrieval score that most agent memories copy: recency (decay 0.995 per
+    game hour since last access) plus importance (1 to 10, rated by the model) plus
+    relevance (cosine), each scaled to [0, 1], equal weights. No cyclic or schedule
+    feature. Only whole modules are ablated, not the three terms.
+    Relevance: the baseline form. A phase term would be a fourth term; no published
+    ablation says what each of the three is worth, so the controls here must.
+
+3.6 The dynamics of repeat consumption. Anderson, Kumar, Tomkins, Vassilvitskii. WWW 2014.
+    Opened: the first author's slides, not the paper.
+    https://www.cs.toronto.edu/~ashton/slides/repeat-consumption-www2014-slides.pdf
+                                                                               EXTERNAL
+    Shows: across seven consumption logs recency is the strongest predictor of what is
+    consumed again; a learned per-item quality beats raw popularity; the hybrid of the two
+    always wins and recency alone is close to it. Periodic patterns are not treated.
+    Relevance: the prior that a phase key must overcome wherever re-reads are short-range.
+    It is human consumption, not agent reads; no number is carried over.
+
+3.7 Time2Vec. Kazemi and 9 others. arXiv 1907.05321 (2019).
+    https://ar5iv.labs.arxiv.org/html/1907.05321                               EXTERNAL
+    Shows: a time feature of one linear term plus sine terms with learned frequencies
+    and phases; on a synthetic weekly task the learned frequency is about 2 pi / 7; sine
+    beats non-periodic activations; recall@10 on Last.FM and CiteULike improves (figures
+    only, numbers not verified).
+    Relevance: "linear term plus periodic terms" is the helix as a feature map, and it
+    helped next-item recall where a real period existed. Here the period is not learned:
+    it is the declared cycle.
+
+3.8 Symmetric unimodal models for directional data motivated by inverse stereographic
+    projection. Abe, Shimizu, Pewsey. Year not verified (preprint copy).
+    https://www.math.keio.ac.jp/coe/2007/cherrybud/pdffiles/abe.pdf            EXTERNAL
+    Shows: the density proportional to (1 + cos theta)^n, with constant
+    Gamma(n+1) / (2^(n+1) sqrt(pi) Gamma(n+1/2)), is Cartwright's power-of-cosine
+    distribution; n = 0 is uniform; it concentrates at 0 as n grows; it and the von Mises
+    are both members of the Jones-Pewsey family.
+    Relevance: the repository's kernel is a named circular density. Its constant equals
+    1 / (2 pi c_0) with c_0 = C(2n, n) / 2^n of kernel.rs coeffs (checked by hand, part
+    4.5). So "kernel-weighted count of reads by phase" is a circular kernel density
+    estimate, and n plays the part of a von Mises concentration of about n/2 (DESIGNED:
+    ln cos^(2n)(D/2) ~ -n D^2/4 against -kappa D^2/2).
+
+3.9 Language Models Use Trigonometry to Do Addition. Kantamneni, Tegmark. arXiv
+    2502.00873 (2025).  https://arxiv.org/html/2502.00873v1                    EXTERNAL
+    Shows: numbers in GPT-J, Pythia-6.9B and Llama3.1-8B are fit by a generalized helix,
+    one linear direction plus circles of periods 2, 5, 10 and 100; patching the helix
+    recovers 7.21 of 8.34 logit difference on a + b, above a PCA baseline (6.13); on three
+    other tasks the helix is below PCA.
+    Relevance: prior art for "periodic part plus a count" as how a model holds an ordered
+    quantity. It supports the representation, not the lookup.
+
+3.10 The Clock and the Pizza. Zhong, Liu, Tegmark, Andreas. NeurIPS 2023, arXiv 2306.17844.
+    https://arxiv.org/html/2306.17844v1                                        EXTERNAL
+    Shows: networks trained on modular addition place numbers on a circle but do not
+    reliably learn one algorithm; width and attention strength move them between a clock
+    (angles added) and a pizza (embeddings averaged) solution, sometimes several at once.
+    Relevance: a caution. A circular code does not fix how it is read; the read rule is a
+    design choice to be tested, here the kernel against the exact cell.
+
+3.11 Not All Language Model Features Are One-Dimensionally Linear. Engels, Michaud, Liao,
+    Gurnee, Tegmark. ICLR 2025, arXiv 2405.14860v3.
+    https://arxiv.org/html/2405.14860v3                                        EXTERNAL
+    Shows: circular features for days of the week, months and years found through sparse
+    autoencoders in GPT-2-small and Mistral 7B; interventions along the circle on Mistral
+    7B and Llama 3 8B change modular day and month answers. The continuity section and
+    the limitations were past the part of the page read (not verified).
+    Relevance: models already hold "position in a named cycle" as a circle. It is the
+    ground for the later arm that takes the phase from hidden states (part 6, step 5).
+
+3.12 When Models Manipulate Manifolds: The Geometry of a Counting Task. Gurnee and 6
+    others (Anthropic). arXiv 2601.04480 (archival copy of a 2025 Transformer Circuits
+    paper).  https://arxiv.org/html/2601.04480v1                               EXTERNAL
+    Shows: Claude 3.5 Haiku holds the character count of the current line on a one-
+    dimensional curved manifold (six components hold 95% of the variance; a helix in the
+    first three); attention heads rotate that manifold to compare the count with the line
+    width; ablating the subspace matters only where a line break is due.
+    Relevance: a production model tracking "where in a repeating unit am I, and how far
+    to its end" with a helix read by rotation. The rotation is a phase lead, which is the
+    form the forward-looking variant of part 4.6 takes.
+
+3.13 Toroidal topology of population activity in grid cells. Gardner, Hermansen,
+    Pachitariu, Burak, Baas, Dunn, M.-B. Moser, E. Moser. Nature 2022.
+    https://pmc.ncbi.nlm.nih.gov/articles/PMC8810387/                          EXTERNAL
+    Shows: the joint activity of one grid module (66 to 189 cells, six modules, three
+    rats) lies on a torus, found by persistent cohomology; the torus is kept across
+    environments and in most modules during sleep; one torus position corresponds to
+    many places in the arena.
+    Relevance: the standing example of "phase = position in a repeating unit" on a
+    torus, and of what the torus forgets: which repeat it is.
+
+3.14 Hippocampal neurons represent events as transferable units of experience. Sun, Yang,
+    Martin, Tonegawa. Nature Neuroscience 2020.
+    https://pmc.ncbi.nlm.nih.gov/articles/PMC11210833                          EXTERNAL
+    Shows: in a four-lap task about 30% of CA1 cells (1,055 of 3,506) fire at their
+    place on every lap but more on one lap; silencing entorhinal input changes the lap
+    code and leaves the place code; 38% of such cells keep their lap pattern when the
+    maze changes shape.
+    Relevance: the brain's version of F-5: the pass is carried by a separate code beside
+    the place code, and the two can be changed independently. It argues for keeping the
+    winding as its own field and for scoring it separately from the phase.
+
+3.15 Found in search and not opened (not cited as evidence): "Enhancing Web Agents with a
+    Hierarchical Memory Tree" (arXiv 2603.07024, a stage-aware selection step); the R
+    package `circular`'s power-of-cosine density page.
+
+3.16 Reading across (DESIGNED).
+    (a) Stage helps as an exact key (3.3) and as an event trigger (3.4). No opened source
+        tests a smooth kernel over stage, and none uses a circle for the stage.
+    (b) Where a key was ablated against a cruder choice, the gain was small: 1.4 to 2.6
+        points (3.2, 3.3) and about 1 point in-house (3.0).
+    (c) Recency is the strongest known predictor of re-use at short range (3.6, R-044),
+        and the weakest baseline across sessions here (R-050, R-051).
+    (d) The helix as "periodic part plus count" is well attested as a representation
+        (3.7, 3.9, 3.12, 3.13, 3.14) and is forced by the repository's own math (F-5).
+    So the representation is grounded and the retrieval gain is not. The bound of part 4
+    says how large it can be before anything is run.
+
+3.17 What need not be re-measured here, and what must be.
+    Taken as published (EXTERNAL), not to be redone: that workflow and procedural
+    memory raise task success (3.1, 3.2); that a stage filter beats global similarity on
+    SWE-bench Verified (3.3); that event-timed recall and one-pass eviction improve
+    retrieval match and can cost strong agents (3.4); that recency dominates repeat
+    consumption in human logs (3.6); that periodic time features help next-item recall
+    where a period exists (3.7); that language models hold circular and helical codes
+    for ordered quantities (3.9 to 3.12); the torus of grid modules and the lap code
+    (3.13, 3.14); the kernel's normalising constant (3.8, and K1 in-house).
+    Measured by none of them, so owed here if the cycle goes on: whether file reads in
+    our recorded sessions recur at the same phase across passes; what that adds beyond
+    what popularity and text already keep under an id budget; a kernel over stage against
+    the exact stage key.
+
+
+4. HYPOTHESIS, CLOSED-FORM BOUND AND FALSIFIER (R14; all DESIGNED)
+
+4.1 Setting. One lookup as mem2x.rs defines it: candidates C, N = |C|; positives P in C,
+    p = |P|; an arm orders C and keeps the top of the order that fits the budget. For the
+    derivations take unit costs, K items kept, kappa = K / N. The tool computes the same
+    quantities with real costs; where costs matter it is said.
+    The query has a phase q. A candidate is ALIGNED if an earlier pass read it at phase q
+    (exact cell). A = the aligned candidates.
+        alpha = |P and A| / p     share of re-reads that recur at the same phase
+        pi    = |A| / N           share of candidates that are aligned
+        L     = alpha / pi        the phase lift: how much denser positives are in A
+    For a baseline X with recall rho_X at the same budget, its lift over a random order is
+        lambda_X = rho_X / kappa.
+
+4.2 B1. When a phase-only read beats a baseline.
+    A phase-only read puts A before the rest and cannot order inside either class (ties
+    are exchangeable). An aligned item is kept with probability min(1, K/|A|), another
+    with probability max(0, K - |A|) / (N - |A|). So
+        E[R_phase] = alpha min(1, kappa/pi) + (1 - alpha) max(0, kappa - pi) / (1 - pi).
+    When the budget binds inside the aligned class (kappa <= pi; PR-MEM-2D requires a
+    binding budget for any ranked reading):
+        E[R_phase] = alpha kappa / pi,   and   E[R_phase] > rho_X  <=>  L > lambda_X.
+    THE BOUND: a phase-aligned read beats X only if the phase lift exceeds X's lift,
+        alpha > lambda_X pi.
+    Since alpha <= 1, it is impossible when pi >= 1 / lambda_X. If the cycle has m
+    equally used phases and an item sits in one of them, pi = 1/m and the condition is
+        m > lambda_X / alpha:
+    the number of distinguishable phases must exceed the baseline's lift. An item read at
+    several phases raises pi and makes it harder.
+    A phase-RESTRICTED read (keeps aligned items only) can never exceed alpha.
+
+4.3 B1 with the repository's numbers (arithmetic on R-051's printed lines; approximate,
+    because under the keep rule a random order's recall is not exactly the cost share).
+    Median candidate cost 1,845,548 ids, budget 32,768: kappa ~ 0.0178.
+        baseline   recall (bp)   lambda     alpha needed at pi = 1/4   at pi = 1/16
+        MRU            662         3.7           0.93                    0.23
+        POP          1,619         9.1           impossible (2.3)        0.57
+        TH           1,965        11.1           impossible              0.69
+        BM25, W      2,592        14.6           impossible              0.91
+    Reading: on c3 a phase key by itself can beat recency if about a quarter or fewer of
+    the candidates are aligned and most re-reads are. Against popularity it needs the
+    full 16-cell torus and over half of all re-reads phase-aligned. Against text and the
+    walk it needs nine re-reads in ten to recur at the exact cell. That last line is, for
+    practical purposes, forbidden. So the target "the phase alone replaces text or the
+    walk" is killed by the bound before any run, and is recorded as such.
+    What B1 covers: the phase alone, that is, WHICH candidates are aligned. The read of
+    1.1 also counts HOW MANY passes read an item at that phase: popularity resolved by
+    phase. That is more than the phase alone, and its ceiling is B5 (4.7), not B1. The
+    target that survives is "phase adds to a baseline".
+
+4.4 B2. When recency can be beaten at all (the within-pass view).
+    Let a share alpha of re-reads be periodic: the item comes back once a cycle. Let a
+    cycle touch D distinct items and one phase hold a of them. Recency ranks a periodic
+    item at depth D when it is due, so MRU keeps it iff K >= D. The phase read keeps it
+    with probability min(1, K/a). Hence
+        K >= D   recency already holds every periodic re-read; phase gains nothing;
+        K <  a   the phase read keeps only K/a of them;
+        a <= K < D   the window in which phase wins: it keeps all periodic re-reads and
+                 recency none, at the price of the K slots recency would have used:
+                 gain = alpha - (1 - alpha)[G(K) - G(K - a)], G = recency's hit curve on
+                 the aperiodic re-reads.
+    THE BOUND: a phase key helps only for re-reads whose period is longer than the
+    budget (recency has forgotten them) and whose phase holds no more than the budget.
+    With m phases of equal size D = m a, so the window is a <= K < m a and exists only
+    for m > 1. Across sessions D is huge (every file since), which is why MRU is weak in
+    R-050 and R-051 and why beating it there proves little. Within a session D is small,
+    which is why MRU tied the walk in R-044; that frame is where this bound bites.
+
+4.5 B3. What the kernel can resolve.
+    k_n(D) = ((1 + cos D)/2)^n = cos^(2n)(D/2). Its integral over the circle is
+    2 pi C(2n, n) / 4^n (K1's c_0, and 3.8's constant). The number of phases it can tell
+    apart on one circle is the circle over that width:
+        m_eff(n) = 4^n / C(2n, n)  ~  sqrt(pi n)
+        n        1     2     4     8     16    32 (MAX_DEGREE)
+        m_eff    2.0   2.7   3.7   5.1   7.1   10.1
+        on T2    4.0   7.1   13.4  25.9  51.1  101
+    Half-maximum half-width: 0.82 rad (47 degrees) at n = 4, 0.29 rad (17 degrees) at 32.
+    Consequences. (i) At the card's degree 4 the kernel resolves about a quarter turn: it
+    fits a four-stage cycle and nothing finer. (ii) With B1: a kernel read can lift a
+    baseline of lift lambda only if m_eff^2 > lambda / alpha on T2; at n = 4 that is
+    13.4 against BM25's 14.6, which fails even at alpha = 1. (iii) No degree the crate
+    accepts resolves more than about 100 cells, so the phase can never be a fine address.
+
+4.6 B4. When the torus adds anything over a hash.
+    Fix the query cell and let c_d(f) be the number of earlier passes that read f at
+    offset d from it (d in Z_S per circle). Every arm here is a linear score sum_d w_d
+    c_d(f):
+        POP-like        w_d = 1 for all d        (the kernel at n = 0)
+        BIN, the hash   w_0 = 1, else 0          (the kernel as n grows without bound)
+        HX_n, kernel    w_d = k_n(2 pi d / S)
+    So the kernel is a one-parameter path from popularity to the exact key. Let
+    delta_d = E[c_d | positive] - E[c_d | not], v_d the variance of c_d. For independent
+    counts the separation of a linear score is
+        Dfl(w) = (sum_d w_d delta_d)^2 / (sum_d w_d^2 v_d)  <=  sum_d delta_d^2 / v_d,
+    with equality at w_d proportional to delta_d / v_d (Cauchy-Schwarz). Therefore
+        Dfl(BIN) = delta_0^2 / v_0,
+        best possible gain over the hash = sum over d != 0 of delta_d^2 / v_d,
+        eta = that sum / the whole sum    (the off-bin share, 0 <= eta < 1).
+    THE BOUND: no kernel of any degree can beat the exact key by more than the factor
+    1 / (1 - eta) in separation. If re-reads recur only at the exact phase (eta = 0) the
+    torus adds nothing over the hash, whatever n.
+    For S = 4 the kernel has weights (1, 2^-n, 0, 2^-n) at offsets (0, +1, 2, -1): one
+    free ratio r = 2^-n. Its separation is maximal at
+        r* = [(delta_1 + delta_-1) / (v_1 + v_-1)] / [delta_0 / v_0],   n* = -log2 r*,
+    and equals delta_0^2/v_0 + (delta_1 + delta_-1)^2/(v_1 + v_-1). Two things follow.
+    (i) The kernel is even: "one stage later" and "one stage earlier" enter as a sum, so
+    a forward effect (earlier passes read it at the NEXT stage) and a backward deficit
+    cancel. A fixed phase lead on the query (ask at q plus half a stage) is the only way
+    an even kernel sees direction; it is declared as a variant, not tuned. (ii) n* is a
+    prediction that stage A's table gives before any arm runs: if r* <= 0 the best
+    kernel is the hash; if r* >= 1 it is nearly popularity.
+
+4.7 B5. What a phase key can add to a baseline.
+    Let B be a baseline and let a fused arm be B's order with aligned items moved up.
+    With unit costs its kept set differs from B's only by aligned items brought in, so
+        R(fused) - R(B)  <=  E_B = |aligned positives outside B's kept set| / p.
+    E_B, the exclusive aligned headroom, is computable from the record and B's own kept
+    set, with no phase arm run. If E_B is below the gap this corpus can resolve, the
+    phase cannot be shown to add to B here. R-051's intervals have half-widths of 440 to
+    900 bp on 73 sessions and its 347 bp gap (TH - POP) was unreadable, so the floor is
+    set at 500 bp. (With real costs the inequality can fail by items B skipped for size;
+    the tool counts kept sets exactly, and the floor is applied to what it counts.)
+
+4.8 Hypotheses and falsifiers.
+    H-0 (the bound, already decided): the phase alone does not beat text or the walk on
+        c3. Not run as a claim. If stage B is ever run, HX - BM25 is printed only, and
+        its ceiling is stage A's exclusive headroom over BM25.
+    H-1 (phase is real): positives are denser at the query's own cell than at the other
+        cells, after dividing out how many candidates sit there: L(0) > L(off).
+        Falsifier: the contrast's interval at or below 0. Then the same phase is no better
+        than another phase and the cycle ends.
+    H-2 (phase adds to popularity): E_POP >= 500 bp on c3, then in stage B the fused arm
+        beats POP and its displaced-phase control. Falsifier: E_POP under the floor (no
+        headroom; not run), or the fused arm at or below its control.
+    H-3 (torus over hash): HX at n = 4 beats BIN and the context key KEY. Prior: fails or
+        stays undetermined (3.0: one point; 3.16 b; 4.6 with S = 4). Falsifier: HX - BIN
+        at or below 0. Then the kernel is dropped and the exact stage key stands or falls
+        by itself.
+    H-4 (the pass matters): among aligned positives the nearest aligned read is in a
+        recent pass more often than a uniform draw over passes would give. It only sets
+        the leak for stage B.
+
+4.9 The headroom measure that must be computed before any arm runs (stage A, packet
+    HELIX-0; this is G-MEM-4's headroom arm for the block).
+    For every scored held lookup with a query cell, from earlier sessions' reads only:
+      (1) per cell offset d (16 of them): T(d), positives with an earlier read at offset
+          d, and U(d), the number expected if positives ignored phase (per lookup:
+          positives times the share of candidates with such a read). alpha = T(0)/p.
+      (2) the contrast of H-1 per session: T(0)/U(0) minus sum T(off) / sum U(off).
+      (3) E_B for B in MRU, POP, BM25 at the block's budget, for the exact cell and for
+          the cell with its neighbours on one circle (what a degree-4 kernel can reach).
+      (4) chance: mean recall of 32 seeded random orders through the same keep rule, so
+          lambda_X is measured, not estimated as in 4.3.
+      (5) occupancy: reads and lookups by cell, and the participation number
+          1 / sum p_c^2 (how many cells are really in use).
+      (6) eta of 4.6 (n* can be read off the printed table); the pass gap of H-4.
+    GO needs all of: contrast ABOVE_0 (at least six untied sessions); E_POP (near) mean
+    at least 500 bp with its interval above 0; at least 2.0 cells in use by lookups.
+    Anything else is NO-GO with the first failed condition named, and that is the result.
+
+
+5. NEAREST NEIGHBOURS, AND WHERE THE LAST ENGINEERING WINS CAME FROM
+
+    neighbour                  key used                  where the win came from
+    Shen et al. 2026 (3.3)     stage, exact filter       isolating by stage before any
+                                                         similarity: +2.3 points
+    REM 2026 (3.4)             phase-structured store,   compact storage by phase; recall
+                               event trigger             at the first failed check; evict
+    AWM 2024 (3.1)             none (all workflows)      abstraction of recurring routines
+    Memp 2025 (3.2)            cosine of task keys       having procedural memory at all;
+                                                         the key choice: 1.4 to 2.6 points
+    Generative Agents (3.5)    recency+importance+       the stream and reflection modules
+                               relevance                 (the terms are not ablated)
+    TORUS-REL (in-house)       typed scope under the     a second key at all (+7.8%);
+                               kernel, exact first       structure (+3.7); kernel over
+                                                         exact structure (+1.05%)
+    R-050, R-051 (in-house)    fitted address; walk      fitted position over random
+                                                         directions; the walk needs no fit
+    Oilbird (LIT-A-SPEC-06)    hidden states             a key where near means related
+    Reading: every win is one of three things: abstraction of what recurs, an exact
+    typed key applied first, or the right moment to recall. None is a smooth geometric
+    kernel. The kernel's only measured edge in this repository is about one point and it
+    came after an exact key had already missed.
+
+
+6. PREDICTED NEXT STEPS (what those wins point to; DESIGNED, none built)
+
+  Step 1. Stage as a typed field of every memory item, taken from records the harness
+          already mints (PhasePolicy phase, Attempt at the gate, InputPoint) instead of
+          guessed from shell words, and used first as an exact filter. This is 3.3's
+          win made replayable, and it is useful whatever the torus does.
+  Step 2. Recall at phase boundaries, not at every request: a step change or the first
+          failed check asks the lookup (3.4). The frame then scores a few asks per pass,
+          at the moment the items due at the new phase are the ones recency has had
+          longest to forget (B2).
+  Step 3. Back-off in the TORUS-REL order: exact cell first; on a miss the kernel's
+          neighbours; then popularity. The kernel is paid for only where the hash is empty.
+  Step 4. Decay by pass, not by clock: the kernel's leak per pass (H-4 sets it), and
+          eviction after one exposure for bulky items, as 3.4 kept.
+  Step 5. A learned phase where the model already holds one (3.9, 3.11, 3.12): the
+          stage read from hidden states at committed positions and folded onto the same
+          two angles. Needs weights and the M1; it is the TORUS-SEM line, not this cycle.
+  The first packet serves steps 1 to 4 equally: it measures whether stage and pass carry
+  anything in the recorded sessions.
+
+
+7. RISKS, CONTROLS AND THE KILL LINE
+
+  Risk                                         Control
+  R-1 Phase is a stand-in for popularity or    Contrast against other cells (H-1); E_B
+      file type (tests are read at verify).    counts only what POP and BM25 miss.
+  R-2 The declared step is not the real        SEEN, one pilot session (p7, not one of
+      phase of work.                           the 96): 20 of its 30 calls fall before
+                                               the first step ends, cargo build, cargo
+                                               test and git diff among them; about 2 of
+                                               4 steps are really in use. Occupancy is a
+                                               gate; the act circle is measured apart.
+  R-3 c3's four steps are the recorder's       BM25's query already holds the step prompt
+      prompts, so "same step" is partly        words; E_BM25 shows what is left. A claim
+      "same instruction".                      needs sessions whose stages are the
+                                               harness's own records (part 8, Q-1).
+  R-4 Many variants (degree, lead, product     Claims only at n = 4, lead 0, product
+      or sum, one circle or two).              kernel; the rest printed, as 2D's sweep.
+  R-5 The act class is a word rule over        The rule is a fixed table in the code
+      shell scripts.                           with its blind spots listed, as reads.rs
+                                               does for shell reads.
+  R-6 A look ahead: a phase computed from      Prefix-only by construction; a planted
+      what the session does later.             fault test (packet, PF-1).
+  R-7 Sessions are dependent (shared crates).  Same limit as PR-MEM-2D; gaps are between
+                                               arms on the same sessions.
+  R-8 c3's baselines are already seen.         Stage B's claim sits on a corpus recorded
+                                               after its freeze (Q-3).
+  R-9 Memory can hurt (3.4).                   Recall of re-read files is not benefit;
+                                               stated in what is not claimed.
+
+  Kill line. (a) Already crossed for one target: the phase alone as a replacement for
+  text or the walk is forbidden by B1 with R-051's numbers (4.3). (b) Stage A NO-GO on any of its
+  three conditions ends the cycle and is recorded as the result. (c) In stage B,
+  HX - BIN at or below 0 closes the torus for this lookup; the exact stage key is then
+  judged alone against POP.
+
+
+8. OPEN QUESTIONS FOR THE OWNER
+
+  Q-1 Which cycle names the phase: the recorder's four steps (a template), the act loop
+      read from tool calls (a proxy), or the harness's typed phases for corpora recorded
+      from now on? The card measures the first two because they are what c3 holds.
+  Q-2 Is a pass a session (this card's first packet) or a turn of the edit and check
+      loop inside a session? The second is where B2 says a phase key can beat recency,
+      and it needs the within-session frame of mem2.rs run on work sessions for the
+      first time.
+  Q-3 Stage B needs a corpus recorded after its freeze, as PR-MEM-2D did. Is a fourth
+      recording worth it for this arm, or does stage B wait for the next corpus recorded
+      for another reason?
+  Q-4 May om-reuse depend on om-torus (crate_limits.toml: a fourth dependent), or should
+      the offline arm call nothing in om-torus until a served packet exists? Stage A
+      needs no kernel and adds no edge.
+  Q-5 If the phase gets this meaning, the winding needs a field beside Address.phase.
+      Address is outside the atom's identity, but the atom's encoding (OMAT, version 1)
+      has no place for it. A new encoding version, or the count kept in the trajectory?
+  Q-6 The 500 bp headroom floor, S = 4 and n = 4 are fixed here from R-051's interval
+      widths and the card's own parameters. Any of them may be set otherwise before the
+      freeze, not after.
+  Q-7 The owner ruled on 2026-12-21 that corpora must be real work, not scripts recorded
+      to be measured. c3 is real work under four scripted steps. Is a phase read from
+      those steps admissible evidence, or only the act loop?
+
+
+SOURCES OPENED (2026-12-23)
+  Agent Workflow Memory                       https://arxiv.org/html/2409.07429v1
+  Memp: Exploring Agent Procedural Memory     https://arxiv.org/html/2508.06433v3
+  Structurally Aligned Subtask-Level Memory   https://arxiv.org/html/2602.21611v1
+  REM: What to Store, When to Recall, ...     https://arxiv.org/pdf/2610.27377
+  Generative Agents                           https://ar5iv.labs.arxiv.org/html/2304.03442
+  The dynamics of repeat consumption (slides)
+      https://www.cs.toronto.edu/~ashton/slides/repeat-consumption-www2014-slides.pdf
+  Time2Vec                                    https://ar5iv.labs.arxiv.org/html/1907.05321
+  Symmetric unimodal models ... (Abe, Shimizu, Pewsey)
+      https://www.math.keio.ac.jp/coe/2007/cherrybud/pdffiles/abe.pdf
+  Language Models Use Trigonometry ...        https://arxiv.org/html/2502.00873v1
+  The Clock and the Pizza                     https://arxiv.org/html/2306.17844v1
+  Not All Language Model Features Are ...     https://arxiv.org/html/2405.14860v3
+  When Models Manipulate Manifolds            https://arxiv.org/html/2601.04480v1
+  Toroidal topology ... in grid cells         https://pmc.ncbi.nlm.nih.gov/articles/PMC8810387/
+  Hippocampal neurons represent events ...    https://pmc.ncbi.nlm.nih.gov/articles/PMC11210833
+
+
+9. ADDED BY THE THREAD THAT BUILT HELIX-0 (2026-12-23; parts 1 to 8 above are the research
+   agent's and are unchanged)
+
+9.1 Where the companion files are. prereg.txt is ONE_MIND section 6, PR-MEM-2E (draft,
+    revision 1: no rule or constant changed; what was built and seen since is marked).
+    packet.txt is evidence/review/helix-0-packet.txt, as issued. What the build did
+    differently from the packet is in evidence/review/helix-audit.txt.
+
+9.2 Venues checked by web search on 2026-12-23 (listing pages only; no figure rechecked).
+    3.3 (Shen and others) is in the proceedings of ICML 2026, PMLR 306:111510-111521.
+    3.4 (REM) has a NeurIPS 2026 listing. Both arXiv records exist under the numbers given.
+
+9.3 One statement of this card the development run corrected. The step rule expected no
+    second winding in c2 or c3. Stage A on c2 printed `second_winding_sessions 4`: four
+    question sessions hold a fifth user message. PR-MEM-2E revision 1 says so.
+
+9.4 What stage A printed on c2 (development corpus; decides nothing by the block; one
+    run, cloud CPU; evidence/mem/helix/stage-a-c2.txt). 507 lookups with a query cell in
+    55 held sessions, 822 positives. alpha 55.2%, pi 58.2%, lift 0.95. Contrast 24.0,
+    interval [-95.8, 140.0]: phase_is_real NOT_SHOWN. The step offsets are not flat:
+    one step later T 408 against U 356.9, one step earlier T 213 against U 324.4, the
+    forward direction that 4.6 (i) says an even kernel cannot see. off_bin_milli 966.
+    exclusive POP near 7,730.8 bp, which is large because c2's budget keeps few files and
+    "near" covers three of the four live cells; with the phase not shown it licenses
+    nothing. This is risk R-1 of part 7 showing up as designed: headroom without contrast.

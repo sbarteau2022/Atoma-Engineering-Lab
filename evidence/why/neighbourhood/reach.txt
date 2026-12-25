@@ -1,0 +1,492 @@
+Does the contract's neighbourhood leave out a file that matters? (packet WHY-1)
+Run 2026-12-23, cloud CPU, reach.rs.txt beside this file, on the tree of commit 960d9468
+(submit/block-1-conjunction-order), the tree the rule was not written on: it was written
+on the two contracts BLOCK-1c and SEC-1.
+
+types 1041; files that write the name 5088; not among the places 465, 58 of them by the reach rule; places issued 40919; files left out and counted 45888
+
+AFTER REVIEW R15 (2026-12-24). The question below was too narrow: it looks at files that WRITE
+the type's name, and a caller through `&dyn Trait` writes the trait's. The rule left those out
+(evidence/why/contract/traits.txt has the count and the mended rule). With the mended rule, on
+the same tree: not among the places 464, the same 58 by the rule; places issued 43,601; files
+left out and counted 41,081. The figures here also skip names of under 7 characters and type
+aliases, which this text did not say. The program beside this is the one of the second run.
+
+Read by hand, line by line (the author; no second reader):
+- narrowed, 58 lines: every one is another thing of the same name. The scheduler's own
+  PageRef, SeqPlan and RefusalKind; tokio's and std's Builder; proc_macro2's TokenStream;
+  another crate's Endpoint and PointId; variants called Admission, Summary, Weights.
+  The reach rule left out no file that uses the type.
+- never, 407 lines: the graph's own floor did not have them. 389 are, by a
+  pattern and 14 of them by eye, enum variants of the name (`Mixer::Attention` for the
+  struct Attention). The other 18 were read; two files use the
+  type: `Options::default()` of crates/om-server/tests/common/mod.rs, a file that several
+  test binaries share by `mod common;` and that the graph places in one of them. That
+  hole is the graph's and is open.
+
+The lines:
+narrowed Admission (crates/om-sched/src/policy.rs) in crates/om-regulator/src/ir/regulator.rs: Admission = 1,
+narrowed Admission (crates/om-sched/src/policy.rs) in crates/om-regulator/tests/alloc.rs: DecisionPoint::Admission,
+narrowed Admission (crates/om-sched/src/policy.rs) in crates/om-regulator/tests/common/mod.rs: DecisionPoint::Admission => PlanAction::Admit {
+narrowed Admission (crates/om-sched/src/policy.rs) in crates/om-regulator/tests/outcome.rs: bad[at] = DecisionPoint::Admission.tag();
+narrowed Attempt (crates/om-harness/src/receipt.rs) in crates/om-harness/src/ir/harness_loop.rs: Attempt(AttemptBody),
+narrowed Builder (crates/om-telemetry/src/project.rs) in crates/om-mind/src/store.rs: let rt = tokio::runtime::Builder::new_multi_thread()
+narrowed Builder (crates/om-telemetry/src/project.rs) in crates/om-server/src/main.rs: let runtime = match tokio::runtime::Builder::new_multi_thread()
+narrowed Builder (crates/om-telemetry/src/project.rs) in crates/om-server/tests/binary.rs: let rt = tokio::runtime::Builder::new_multi_thread()
+narrowed Builder (crates/om-telemetry/src/project.rs) in crates/om-server/tests/reference.rs: let rt = tokio::runtime::Builder::new_multi_thread()
+narrowed Builder (crates/om-telemetry/src/project.rs) in crates/om-server/tests/relay.rs: let rt = tokio::runtime::Builder::new_current_thread()
+narrowed DraftLane (crates/om-drive/src/lane.rs) in crates/om-sched/src/machine/ahead_tests.rs: (control, true, Some(NoAhead::DraftLane)),
+narrowed Endpoint (crates/om-hosted/src/endpoint.rs) in crates/om-harness-model/src/port.rs: Endpoint,
+narrowed Library (crates/om-hosted/src/library.rs) in crates/om-engine-sys/src/engine.rs: Library,
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/abi.rs: PageRef =  {
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/machine.rs: PageRef, PlanLimits, Sampling, SeqResult, SeqStep, SnapRef, StepPlan, StepResult, MAX_DRAFTS,
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/machine/defect_tests.rs: page: PageRef {
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/machine/log_tests.rs: fn page(i: u32) -> PageRef {
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/machine/support.rs: pub(super) fn pool(c: &SchedulerConfig) -> (Vec<PageRef>, Vec<SnapRef>) {
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/machine/typed.rs: use crate::abi::PageRef;
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/pages.rs: use crate::abi::PageRef;
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/policy.rs: use crate::abi::PageRef;
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/record.rs: EmbedRef, EmbedSpan, PageRef, Sample, SeqPlan, SeqResult, SnapRef, StepPlan, StepResult,
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/src/types.rs: use crate::abi::{PageRef, SnapRef};
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/tests/abi_hardening.rs: use om_sched::abi::{EmbedRef, PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
+narrowed PageRef (crates/om-core/src/ir.rs) in crates/om-sched/tests/abi_header.rs: (abi::PageRef::C_TYPE, , abi::PageRef::FIELDS),
+narrowed PointId (crates/om-hosted/src/entry.rs) in crates/om-memory/src/store.rs: JsonPath, Match, Memory as EngineMemory, Modifier, NamedQuery, PointId, PointInsertOperations,
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-drive/tests/cancel.rs: use om_sched::RefusalKind;
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-drive/tests/dag.rs: use om_sched::{PrefixIndex, RefusalKind};
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-drive/tests/isolation.rs: use om_sched::RefusalKind;
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-drive/tests/records.rs: use om_sched::RefusalKind;
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-drive/tests/threaded.rs: use om_sched::{FcfsLazyLru, RefusalKind};
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/lib.rs: pub use refusal::{Refusal, RefusalKind};
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine.rs: use crate::refusal::{InvariantSite, Refusal, RefusalKind};
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/admission_tests.rs: assert_eq!(e.kind, RefusalKind::PolicyAnswer);
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/ahead_tests.rs: assert_eq!(e.kind, RefusalKind::PlanIdMismatch);
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/defect_tests.rs: RefusalKind::PlanIdMismatch
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/draft_tests.rs: assert_eq!(s.next_step().unwrap_err().kind, RefusalKind::Faulted);
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/log_tests.rs: refusals: BTreeMap<RefusalKind, u32>,
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/source_tests.rs: RefusalKind::UnknownRequest,
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/spill_tests.rs: RefusalKind::SpillNotPending
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/machine/typed_tests.rs: assert_eq!(r.kind, RefusalKind::ConfigPrefixIndex);
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/record.rs: use crate::refusal::{Refusal, RefusalKind};
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-sched/src/refusal.rs: pub enum RefusalKind {
+narrowed RefusalKind (crates/om-harness/src/ir/harness.rs) in crates/om-server/src/backend.rs: use om_sched::RefusalKind;
+narrowed SeqPlan (crates/om-engine-sys/src/engine.rs) in crates/om-sched/src/abi.rs: SeqPlan =  {
+narrowed SeqPlan (crates/om-engine-sys/src/engine.rs) in crates/om-sched/src/record.rs: EmbedRef, EmbedSpan, PageRef, Sample, SeqPlan, SeqResult, SnapRef, StepPlan, StepResult,
+narrowed SeqPlan (crates/om-engine-sys/src/engine.rs) in crates/om-sched/tests/abi_header.rs: (abi::SeqPlan::C_TYPE, , abi::SeqPlan::FIELDS),
+narrowed Summary (crates/om-mind/src/bucket.rs) in crates/om-harness-model/tests/suite/har_live.rs: assert_eq!(t[1].shape, TurnShape::Summary);
+narrowed Summary (crates/om-mind/src/bucket.rs) in crates/om-harness/src/agent/run.rs: shape: TurnShape::Summary,
+narrowed Summary (crates/om-mind/src/bucket.rs) in crates/om-harness/src/ir/harness_loop.rs: Summary,
+narrowed Summary (crates/om-mind/src/bucket.rs) in crates/om-harness/tests/suite/agent_live.rs: assert_eq!(t[1].shape, TurnShape::Summary);
+narrowed TokenStream (crates/om-drive/src/front.rs) in crates/om-code/src/bounds.rs: use proc_macro2::{Delimiter, TokenStream, TokenTree};
+narrowed TokenStream (crates/om-drive/src/front.rs) in crates/om-code/src/render.rs: use proc_macro2::{Delimiter, TokenStream, TokenTree};
+narrowed TokenStream (crates/om-drive/src/front.rs) in crates/om-code/src/rust.rs: use proc_macro2::{LineColumn, TokenStream, TokenTree};
+narrowed TokenStream (crates/om-drive/src/front.rs) in crates/om-code/tests/suite/digests.rs: .parse::<proc_macro2::TokenStream>()
+narrowed TokenStream (crates/om-drive/src/front.rs) in crates/om-code/tests/suite/oracle.rs: use proc_macro2::{Delimiter, TokenStream, TokenTree};
+narrowed TokenStream (crates/om-drive/src/front.rs) in crates/om-code/tests/suite/seam.rs: use proc_macro2::{Delimiter, TokenStream, TokenTree};
+narrowed Weights (crates/om-regulator/src/ir/regulator.rs) in crates/om-core/src/ir.rs: Weights,
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-code/src/lib.rs: let handle = std::thread::Builder::new()
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-drive/src/front.rs: let join = std::thread::Builder::new()
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-drive/src/writer.rs: std::thread::Builder::new()
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-drive/tests/threaded.rs: let h = std::thread::Builder::new()
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-harness-mcp/src/stdio.rs: let spawned = thread::Builder::new()
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-harness-model/src/gate.rs: thread::Builder::new()
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-harness/src/executor.rs: let reader = thread::Builder::new().spawn(move || {
+never Builder (crates/om-telemetry/src/project.rs) in crates/om-server/src/http.rs: use hyper_util::server::conn::auto::Builder;
+never Evidence (crates/om-intel/src/rule.rs) in crates/om-freeze/tests/claims.rs: | Row | Date | Claim | Label | Tier | Commit | Evidence | Reproduce |
+never Markers (crates/om-discover/src/describe.rs) in crates/om-drive/tests/kernels.rs: type Markers = Vec<(Band, Vec<(u16, u16)>)>;
+never Options (crates/om-server/tests/common/mod.rs) in crates/om-server/tests/binary.rs: let srv = start(, Options::default()).await;
+never Options (crates/om-server/tests/common/mod.rs) in crates/om-server/tests/recall_lane.rs: let probe = start(, Options::default()).await;
+never PointId (crates/om-hosted/src/entry.rs) in crates/om-memory/tests/memory.rs: EdgeShard, PointId, PointInsertOperations, PointOperations, PointStruct,
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-intel/tests/kernel_network.rs: (Position, 10, false),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/main.rs: --step-program. Refused with --overlap on. Not yet measured
+never Response (crates/om-hosted/src/http1.rs) in crates/om-server/src/http.rs: use hyper::{Method, Request, Response, StatusCode};
+never Response (crates/om-hosted/src/http1.rs) in crates/om-server/tests/transport.rs: async fn body_json(resp: hyper::Response<hyper::body::Incoming>) -> serde_json::Value {
+never TokenStream (crates/om-drive/src/front.rs) in crates/om-code/tests/suite/h_parse.rs: use proc_macro2::TokenStream;
+never Accelerator (crates/om-engine-ir/src/substrate.rs) in crates/om-engine-ir/src/kernel.rs: Accelerator(AcceleratorKind),
+never Accelerator (crates/om-engine-ir/src/substrate.rs) in crates/om-intel/tests/calibration.rs: change(|e| e.device = Device::Accelerator(AcceleratorKind::Metal)),
+never Attention (crates/om-engine-ir/src/model/description.rs) in crates/om-discover/tests/refusals.rs: .map(|l| matches!(l.mixer, Mixer::Attention(a) if a.position == Position::None))
+never Attention (crates/om-engine-ir/src/model/description.rs) in crates/om-server/src/intel.rs: Mixer::Attention(a) => match a.position {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness-model/src/memory.rs: Ok(MemoryAnswer::Committed {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness-model/tests/suite/ctx1b_options.rs: let ResetMemory::Committed { answer, .. } = r[0].memory else {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness-model/tests/suite/loop2_options.rs: MemoryAnswer::Committed {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/src/agent/graph.rs: MemoryAnswer::Committed { entry, .. } => {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/src/agent/replay.rs: ResetMemory::Committed { memory, answer } => {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/src/agent/run.rs: MemoryAnswer::Committed { .. } => {}
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/src/agent/shown.rs: MemoryAnswer::Committed {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/src/agent/sitrep.rs: Some((digest, MemoryAnswer::Committed { .. })) => Some(*digest),
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/src/ir/harness_loop.rs: Committed { memory: Digest32, answer: Digest32 },
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/tests/suite/agent_policy.rs: Ok(MemoryAnswer::Committed {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/tests/suite/agent_reset.rs: let ResetMemory::Committed { memory: m, answer } = r.memory else {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-harness/tests/suite/sitrep.rs: MemoryAnswer::Committed {
+never Committed (crates/om-memory/src/entry.rs) in crates/om-telemetry/src/project.rs: ResetMemory::Committed { memory, answer } => {
+never Content (crates/om-ir/src/text/chat.rs) in crates/om-discover/src/template.rs: TurnPiece::Content,
+never Content (crates/om-ir/src/text/chat.rs) in crates/om-discover/tests/template.rs: TurnPiece::Content,
+never Content (crates/om-ir/src/text/chat.rs) in crates/om-ir/src/text/template.rs: Content,
+never Content (crates/om-ir/src/text/chat.rs) in crates/om-server/tests/common/mod.rs: pieces: vec![lit(head), TurnPiece::Content, lit()],
+never Content (crates/om-ir/src/text/chat.rs) in crates/om-server/tests/text_routes.rs: pieces: vec![lit(head), TurnPiece::Content, lit()],
+never Content (crates/om-ir/src/text/chat.rs) in crates/om-transduce/tests/chat_small.rs: pieces: vec![lit(), TurnPiece::Content, lit()],
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-drive/src/policy.rs: FinishReason::Deadline,
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-drive/tests/cancel.rs: assert_eq!((c.reason, c.steps), (FinishReason::Deadline, 0));
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-drive/tests/threaded.rs: assert_eq!(c.reason, FinishReason::Deadline);
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-sched/src/machine.rs: finished.push(self.finish_waiting(pos, FinishReason::Deadline)?);
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-sched/src/machine/defect_tests.rs: (1, FinishReason::Deadline, 0)
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-sched/src/machine/log_tests.rs: FinishReason::Cancelled | FinishReason::Deadline => {}
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-sched/src/record.rs: FinishReason::Deadline => w.u8(6),
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-sched/src/types.rs: Deadline,
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-server/src/backend.rs: SchedFinish::Deadline => .to_string(),
+never Deadline (crates/om-hosted/src/http1.rs) in crates/om-server/tests/overlap.rs: Deadline(usize),
+never Decimal (crates/om-harness/src/ir/tool_args.rs) in crates/om-server/src/tools.rs: Decimal(f64),
+never Declared (crates/om-code/src/c_family.rs) in crates/om-intel/src/resolve.rs: (_, Some(n)) => (n, Evidence::Declared),
+never Declared (crates/om-code/src/c_family.rs) in crates/om-intel/src/rule.rs: Declared,
+never Declared (crates/om-code/src/c_family.rs) in crates/om-intel/tests/real_inputs.rs: (2, Evidence::Declared)
+never Declared (crates/om-code/src/c_family.rs) in crates/om-server/src/mlx.rs: Evidence::Declared => Source::Operator {
+never DraftLane (crates/om-drive/src/lane.rs) in crates/om-sched/src/machine.rs: DraftLane,
+never Endpoint (crates/om-hosted/src/endpoint.rs) in crates/om-harness-model/tests/suite/http_client.rs: assert_eq!(port.window_source(), Some(WindowSource::Endpoint));
+never Evidence (crates/om-intel/src/rule.rs) in crates/om-intel/src/verify_cost.rs: Evidence(String),
+never FcfsLane (crates/om-sched/src/policy.rs) in crates/om-drive/src/config.rs: FcfsLane,
+never FcfsLane (crates/om-sched/src/policy.rs) in crates/om-server/src/width_store.rs: open(&p, SchedPolicy::FcfsLane, None, 1),
+never FcfsLazyLru (crates/om-sched/src/policy.rs) in crates/om-drive/src/config.rs: FcfsLazyLru,
+never FcfsLazyLru (crates/om-sched/src/policy.rs) in crates/om-drive/tests/acting_cost.rs: sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+never FcfsLazyLru (crates/om-sched/src/policy.rs) in crates/om-server/src/reference.rs: sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+never FcfsLazyLru (crates/om-sched/src/policy.rs) in crates/om-server/tests/conventions.rs: sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
+never FcfsReuse (crates/om-sched/src/policy.rs) in crates/om-drive/src/config.rs: FcfsReuse,
+never GateRow (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/src/agent/graph.rs: GateRow(u32),
+never GateRow (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/tests/suite/agent_graph.rs: Node::GateRow(_) => ,
+never Library (crates/om-hosted/src/library.rs) in crates/om-core/tests/mlx_real_model/support.rs: math: om_engine_sys::engine::Math::Library,
+never Operator (crates/om-intel/src/resolve.rs) in crates/om-harness-model/src/port.rs: Operator,
+never Operator (crates/om-intel/src/resolve.rs) in crates/om-harness-model/tests/suite/http_client.rs: assert_eq!(port.window_source(), Some(WindowSource::Operator));
+never Options (crates/om-server/tests/common/mod.rs) in crates/om-server/tests/lane.rs: Options {
+never Options (crates/om-server/tests/common/mod.rs) in crates/om-server/tests/sched_policy.rs: Options {
+never Pending (crates/om-engine-sys/src/engine.rs) in crates/om-drive/src/front.rs: Poll::Pending
+never Pending (crates/om-engine-sys/src/engine.rs) in crates/om-server/src/reply.rs: Poll::Pending => return Poll::Pending,
+never Pending (crates/om-engine-sys/src/engine.rs) in crates/om-server/src/sse.rs: Poll::Pending => return Poll::Pending,
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-drive/src/record.rs: operation: om_engine_ir::kernel::Operation::Position.id(),
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-drive/tests/acting.rs: let covered = [Operation::Position, Operation::AttentionPaged];
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-drive/tests/kernels.rs: .filter(|n| matches!(n.operation, Operation::Position | Operation::AttentionPaged))
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-drive/tests/lane.rs: let covered = [Operation::Position, Operation::AttentionPaged];
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-engine-ir/src/kernel.rs: Position,
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-intel/src/kernels.rs: operations: &[Operation::Position],
+never Position (crates/om-engine-ir/src/model/description.rs) in crates/om-server/src/mlx.rs: Operation::Position => MlxRope,
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness-mcp/tests/suite/common/mod.rs: action: Action::Process(Command {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness-mcp/tests/suite/gate.rs: assert!(matches!(receipts[0].body().dispatch, Dispatch::Process));
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness-model/src/enrol.rs: && matches!(&t.target, ToolTarget::Process(p) if shell::has_pipefail(p))
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness-model/src/main.rs: target: ToolTarget::Process(ProcessTool {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness-model/tests/suite/loop_e2e.rs: target: ToolTarget::Process(ProcessTool {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness-model/tests/suite/real_endpoint.rs: ToolTarget::Process(ProcessTool {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness-model/tests/suite/recorder.rs: ToolTarget::Process(p) if t.offer.name == b => Some(p.wall_millis),
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/agent/replay.rs: Dispatch::Process => Step::ResolveProcess(Err(*kind)),
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/agent/run.rs: | ToolTarget::Process(_)
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/agent/sitrep.rs: Process {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/coord/monitor.rs: dispatch: Dispatch::Process,
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/engine.rs: if executor.kind() == ExecutorKind::Process
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/executor.rs: Process,
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/ir/harness.rs: Process(Command),
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/ir/harness_loop.rs: Process(ProcessTool),
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/src/replay.rs: (Action::Process(_), Dispatch::Process) => {}
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/agent_kit.rs: ToolTarget::Process(ProcessTool {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/agent_later_tools.rs: dispatch: Dispatch::Process,
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/agent_loop.rs: assert_eq!(*dispatch, Dispatch::Process);
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/common/mod.rs: action: Action::Process(command),
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/encoding.rs: action: Action::Process(Command {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/real_run.rs: assert_eq!(body.dispatch, Dispatch::Process);
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/replay.rs: packets[0].action = Action::Process(program(, &[]));
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/resume.rs: packets[2].action = Action::Process(sh());
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/suite/sitrep.rs: CommandBytes::Process {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-harness/tests/trace.rs: ToolTarget::Process(ProcessTool {
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-telemetry/src/project.rs: Dispatch::Process => ,
+never Process (crates/om-harness/src/agent/judges.rs) in crates/om-telemetry/tests/suite/kit.rs: target: ToolTarget::Process(ProcessTool {
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/src/agent/graph.rs: | CallOutcome::Proposed { .. }
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/src/agent/replay.rs: | Disposition::Proposed { .. } => {}
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/src/agent/run.rs: Disposition::Proposed {
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/src/agent/sitrep.rs: Proposed { number: u32, message: Digest32 },
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/src/ir/harness_loop.rs: Proposed { number: u32, message: Digest32 },
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/src/trace.rs: Disposition::Proposed { .. } => OutcomeClass::Recalled,
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/tests/suite/agent_coord.rs: assert!(matches!(turn4[6], Disposition::Proposed { number: 1, .. }));
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-harness/tests/trace.rs: | Disposition::Proposed { .. } => OutcomeClass::Recalled,
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-mind/src/record.rs: Proposed,
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-telemetry/src/project.rs: Disposition::Proposed { number, message } => {
+never Proposed (crates/om-regulator/src/regulator.rs) in crates/om-telemetry/src/rows.rs: Proposed,
+never Protocol (crates/om-harness/tests/trace.rs) in crates/om-harness-model/src/port.rs: HttpError::Protocol(_) | HttpError::TooLarge(_) => ModelFailureKind::Malformed,
+never Protocol (crates/om-harness/tests/trace.rs) in crates/om-hosted/src/http.rs: HttpError::Protocol(_) | HttpError::TooLarge(_) => Fault::BadAnswer,
+never Protocol (crates/om-harness/tests/trace.rs) in crates/om-hosted/src/http1.rs: Protocol(String),
+never Protocol (crates/om-harness/tests/trace.rs) in crates/om-server/src/relay.rs: Protocol(String),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-bench/src/mem3.rs: Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/src/link.rs: ParseStatus::Refused { line, reason } => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/src/main.rs: ParseStatus::Refused { line, reason } => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/src/port.rs: UnitStanding::Refused => Some(),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/tests/suite/abi.rs: assert_eq!(u.standing, UnitStanding::Refused);
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/tests/suite/c_family.rs: ParseStatus::Refused { line, reason } => (line, String::from_utf8(reason).expect()),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/tests/suite/cli.rs: let refused = matches!(facts.status, ParseStatus::Refused { .. });
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/tests/suite/common.rs: ParseStatus::Refused { line, reason } => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/tests/suite/h_parse.rs: ParseStatus::Refused { line, reason } => refusals.push(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-code/tests/suite/hostile.rs: if let ParseStatus::Refused { reason, .. } = &f.status {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-core/src/digest.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-core/src/identity.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-core/src/ir.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-core/src/log.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-core/src/metric.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-core/src/mlx.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-core/src/replay.rs: OmError::Refused(m) => OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-dag/src/dag.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-discover/src/cfg.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-discover/src/vocabulary.rs: Err(OmError::Refused(why)) => assert!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-discover/tests/real_tokenizer.rs: Err(OmError::Refused(why)) => why,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-discover/tests/template.rs: Err(OmError::Refused(why)) => why,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/driver.rs: Refused(Refusal),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/front.rs: let fatal = !matches!(r, Ok(()) | Err(DriveError::Refused(_)));
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/lane.rs: ProposalVerdict::Refused(om_regulator::ir::proposal::ProposalRefusal::Prefix)
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/map.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/pipeline.rs: Refused { status: i32, text: String },
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/policy.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/record.rs: Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/run.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/src/width.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/tests/cancel.rs: Err(DriveError::Refused(r)) => assert_eq!(r.kind, RefusalKind::UnknownRequest),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/tests/dag.rs: Err(DriveError::Refused(r)) => r.kind,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/tests/forward.rs: assert_eq!(r.class, ForwardRecordClass::Refused, );
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/tests/isolation.rs: Err(DriveError::Refused(r)) => refusals.push(r.kind),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/tests/lane.rs: assert_eq!(r.class, ForwardRecordClass::Refused, );
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/tests/records.rs: Decision::Refused { refusal } => *refusal,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-drive/tests/threaded.rs: Err(SubmitError::Rejected(DriveError::Refused(r))) => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-ir/src/kernel.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-ir/src/model.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-ir/src/model/description.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-ir/src/substrate.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-sys/src/abi.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-sys/src/engine.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-sys/src/lib.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-sys/src/raw.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-engine-sys/src/weights.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-frontier/src/codec.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-frontier/tests/frontier.rs: return Err(OmError::Refused(format!()));
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-mcp/src/offer.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-mcp/src/rpc.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-mcp/src/stdio.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-mcp/src/turns.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-mcp/tests/suite/gate.rs: assert_eq!(body.termination, Termination::Refused);
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/src/gate.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/src/memory.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/code4_symbols.rs: Disposition::Refused(CallRefusal::CodeRefused {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/ctx1b_options.rs: Disposition::Refused(CallRefusal::ReadbackDue { reset: 1 })
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/ctx3_slices.rs: Disposition::Refused(CallRefusal::PathRefused(PathFault::OutOfSlice))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/har_args.rs: Disposition::Refused(CallRefusal::ArgsMalformed(ArgFault::NotJson))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/har_live.rs: Disposition::Refused(CallRefusal::Skipped(SkipCause::TimeUp))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/hw1_options.rs: Disposition::Refused(CallRefusal::Schema {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/later_tools.rs: Disposition::Refused(CallRefusal::NotYetOffered { from_turn: 2 })
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/library_tool.rs: LibraryFault::Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/loop2_options.rs: Disposition::Refused(CallRefusal::PhaseMissing {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/loop_e2e.rs: Disposition::Refused(r) => r,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/no_builtin_tools.rs: assert_eq!(d[0], Disposition::Refused(CallRefusal::UnknownTool));
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness-model/tests/suite/recorded_runs.rs: Disposition::Refused(CallRefusal::FinishBesideOthers)
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/graph.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/log.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/ports.rs: None => Dispatched::Failed(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/replay.rs: Refused(CodeRefusal),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/run.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/shown.rs: LibraryFault::Refused => ,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/sitrep.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/agent/slice.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/coord/coordinator.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/coord/log.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/coord/membus.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/coord/monitor.rs: Disposition::Refused(_) | Disposition::Gated { .. } => true,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/coord/spool.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/engine.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/executor.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/ir/code_graph.rs: Refused {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/ir/code_link.rs: Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/ir/harness.rs: Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/ir/harness_loop.rs: Refused(CallRefusal),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/ir/trace.rs: Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/judge.rs: Termination::NotRun | Termination::Refused => Outcome::Escalate,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/receipt.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/replay.rs: Termination::Refused => body.refusal.is_some_and(RefusalKind::reached_executor),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/store.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/tool.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/src/trace.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_archive.rs: Disposition::Refused(CallRefusal::NoSuchArchive)
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_code.rs: Disposition::Refused(CallRefusal::CodeRefused { fault, .. }) => Some(*fault),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_coord.rs: return Err(OmError::Refused(.to_string()));
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_finish.rs: .ok_or_else(|| OmError::Refused(.to_string()))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_graph.rs: let Disposition::Refused(CallRefusal::GraphRefused { fault, .. }) = d else {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_held.rs: Disposition::Refused(CallRefusal::ArgsMalformed(fault))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_kit.rs: Err(why) => Dispatched::Failed(om_ir::OmError::Refused(why.clone())),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_later_tools.rs: .ok_or_else(|| OmError::Refused(.to_string()))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_library.rs: LibraryFault::Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_live.rs: Dispatched::Failed(om_ir::OmError::Refused(.to_string()))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_loop.rs: Disposition::Refused(CallRefusal::Schema {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_no_finish.rs: assert_eq!(d[0], Disposition::Refused(CallRefusal::UnknownTool));
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_policy.rs: .ok_or_else(|| OmError::Refused(.to_string()))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_replay.rs: OmError::Refused(t) => t,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_reset.rs: assert_eq!(d[0], Disposition::Refused(CallRefusal::ReadbackNotDue));
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_slice.rs: Disposition::Refused(CallRefusal::PathRefused(f)) => Some(f),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_text_yield.rs: Some(Err(why)) => Err(OmError::Refused(why)),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/agent_turns.rs: Some(Err(why)) => Err(OmError::Refused(why)),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/common/mod.rs: OmError::Refused(text) => text,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/fail_closed.rs: OmError::Refused(text) => text,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/judges.rs: Termination::Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/real_run.rs: OmError::Refused(.to_string())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/replay.rs: (Termination::Refused, Termination::Refused)
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/suite/sitrep.rs: .ok_or_else(|| OmError::Refused(.to_string()))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-harness/tests/trace.rs: Disposition::Refused(_) => OutcomeClass::Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/command.rs: Err(Bad::Refused(e)) => fail(&site, e),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/endpoint.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/entry.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/export.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/http.rs: OmError::Refused(e.text)
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/library.rs: OmError::Refused(scrub(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/otlp.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/pull.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/src/queue.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-hosted/tests/port.rs: LibraryFault::Refused,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-intel/src/calibration.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-intel/src/kernels.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-intel/src/registry.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-intel/src/resolve.rs: Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-intel/src/tokenizer.rs: return Err(OmError::Refused(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-intel/tests/facts.rs: Err(OmError::Refused(text)) => text,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-intel/tests/real_inputs.rs: Err(OmError::Refused(text)) => text,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-ir/src/error.rs: Refused(String),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-ir/src/lane.rs: OmError::Refused(format!(, base + at))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-ir/src/text.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-ir/src/text/span.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-ir/src/text/template.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-memory/src/absent.rs: Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-memory/src/identity.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-memory/src/store.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-memory/tests/feature_off.rs: OmError::Refused(text) => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-memory/tests/memory.rs: OmError::Refused(m) | OmError::Invalid(m) => m.clone(),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-mind/src/absent.rs: Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-mind/src/blob.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-mind/src/bucket.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-mind/src/canon.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-mind/src/store.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/benefit.rs: Refused(OmError),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/free_energy.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/hold.rs: Refused(Refusal),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/holding.rs: other => OmError::Refused(other.to_string()),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/ir/proposal.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/ir/regulator.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/observe.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/operator.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/proposal.rs: return ProposalVerdict::Refused(ProposalRefusal::Model);
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/receipt.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/regulator.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/retired.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/select.rs: OmError::Refused(r.to_string())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/src/selection.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/tests/benefit.rs: BenefitRefusal::Refused(e) => assert!(e.to_string().contains()),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/tests/hold.rs: DecodedEnding::Refused { tag, text } => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/tests/proposal.rs: ProposalVerdict::Refused(ProposalRefusal::Model),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-regulator/tests/select.rs: OmError::Refused(t) => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/corpus.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/main.rs: .map_err(|e| OmError::Refused(format!()))?;
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/mem2.rs: .map_err(|e| OmError::Refused(format!()))?;
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/mem2c.rs: .map_err(|e| OmError::Refused(format!()))?
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/mem2d.rs: .map_err(|e| OmError::Refused(format!()))?
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/mem2x.rs: std::fs::create_dir_all(dir).map_err(|x| OmError::Refused(format!()))?;
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/reads.rs: .map_err(|e| OmError::Refused(format!(, ex.display())))?
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/sig2.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-reuse/src/sim.rs: .map_err(|_| OmError::Refused(format!())),
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/codec.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/log.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/machine.rs: Output::Refused(_) => 3,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/machine/defect_tests.rs: Some(Decision::Refused { refusal }) => *refusal,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/machine/log_tests.rs: Decision::Refused { refusal },
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/machine/typed.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/record.rs: Refused { refusal: Refusal },
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/refusal.rs: OmError::Refused(r.to_string())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-sched/src/replay.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/backend.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/http.rs: OmError::Refused(_) => (
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/intel.rs: Err(OmError::Refused(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/mlx.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/reply.rs: let egress = Fault::Egress(OmError::Refused(.into()));
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/text.rs: return Err(OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/src/width_store.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-server/tests/text_routes.rs: OmError::Refused(format!(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-telemetry/src/project.rs: Disposition::Refused(refusal) => {
+never Refused (crates/om-mind/src/sync.rs) in crates/om-telemetry/src/schema.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-telemetry/tests/suite/kit.rs: .ok_or_else(|| OmError::Refused(.to_string()))
+never Refused (crates/om-mind/src/sync.rs) in crates/om-torus/src/feed.rs: Surprise::Absent => Err(OmError::Refused(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-torus/src/memory.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-transduce/src/lib.rs: OmError::Refused(format!())
+never Refused (crates/om-mind/src/sync.rs) in crates/om-transduce/tests/chat_small.rs: OmError::Refused(
+never Refused (crates/om-mind/src/sync.rs) in crates/om-transduce/tests/small_vocabulary.rs: Err(OmError::Refused(why)) => why,
+never Refused (crates/om-mind/src/sync.rs) in crates/om-transduce/tests/template_parity.rs: OmError::Refused(format!(
+never Reported (crates/om-core/src/ir.rs) in crates/om-bench/src/mem3.rs: Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-drive/src/config.rs: Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-drive/src/lane.rs: step_cost: crate::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-drive/src/run.rs: step_cost: crate::config::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-drive/tests/acting_cost.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-drive/tests/common/mod.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-drive/tests/forward.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-drive/tests/sc4_width.rs: for (cost, label) in [(StepCost::Reported, ), (table(), )] {
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/src/backend.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/acting.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/common/mod.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/conventions.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/dag_gate.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/engines.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/memory.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/overlap.rs: step_cost: om_drive::StepCost::Reported,
+never Reported (crates/om-core/src/ir.rs) in crates/om-server/tests/rows.rs: step_cost: om_drive::StepCost::Reported,
+never Response (crates/om-hosted/src/http1.rs) in crates/om-harness-mcp/src/rpc.rs: Response {
+never Response (crates/om-hosted/src/http1.rs) in crates/om-harness-mcp/src/stdio.rs: Message::Response {
+never Response (crates/om-hosted/src/http1.rs) in crates/om-harness-model/src/main.rs: ExchangeOutcome::Response {
+never Response (crates/om-hosted/src/http1.rs) in crates/om-harness-model/tests/suite/http_client.rs: let ExchangeOutcome::Response {
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness-model/tests/suite/ctx1b_options.rs: assert!(matches!(d[3], Disposition::Restated { reset: 1, .. }));
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness-model/tests/suite/ctx2_options.rs: assert!(matches!(d[1], Disposition::Restated { reset: 1, .. }));
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/src/agent/graph.rs: | CallOutcome::Restated { .. }
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/src/agent/log.rs: if let Disposition::Restated { reset, .. } = call.disposition {
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/src/agent/replay.rs: | Disposition::Restated { .. }
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/src/agent/run.rs: Disposition::Restated {
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/src/ir/harness_loop.rs: Restated { reset: u32, next_step: Digest32 },
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/src/trace.rs: Disposition::Restated { next_step, .. } => Some(*next_step),
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/tests/suite/agent_no_finish.rs: assert!(matches!(d[1], Disposition::Restated { .. }), , d[1]);
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/tests/suite/agent_reset.rs: let Disposition::Restated { reset, next_step } = d[5] else {
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-harness/tests/trace.rs: | Disposition::Restated { .. }
+never Restated (crates/om-harness/src/agent/sitrep.rs) in crates/om-telemetry/src/project.rs: Disposition::Restated { reset, next_step } => {
+never SourceReceipt (crates/om-frontier/src/types.rs) in crates/om-harness-model/src/campaign.rs: SourceReceipt,
+never StepResult (crates/om-sched/src/abi.rs) in crates/om-drive/src/driver.rs: match self.apply(InputEvent::StepResult(result))? {
+never StepResult (crates/om-sched/src/abi.rs) in crates/om-drive/src/lane.rs: InputEvent::StepResult(s) => Some((s.receipt_sha256, s.encode_ns)),
+never StepResult (crates/om-sched/src/abi.rs) in crates/om-drive/tests/async_depth2.rs: InputEvent::StepResult(x) => format!(, x.plan_id),
+never StepResult (crates/om-sched/src/abi.rs) in crates/om-drive/tests/forward.rs: InputEvent::StepResult(s) => s.seqs.len(),
+never StepResult (crates/om-sched/src/abi.rs) in crates/om-drive/tests/greg5.rs: InputEvent::StepResult(s) => s.seqs.iter().filter(|q| q.status == 0).count() as u64,
+never StepResult (crates/om-sched/src/abi.rs) in crates/om-drive/tests/ragged_invariance.rs: InputEvent::StepResult(sr) => Some(
+never StepResult (crates/om-sched/src/abi.rs) in crates/om-drive/tests/records.rs: InputEvent::StepResult(s) => {
+never Stopped (crates/om-drive/src/front.rs) in crates/om-drive/src/driver.rs: Stopped { why: String },
+never Stopped (crates/om-drive/src/front.rs) in crates/om-server/src/backend.rs: SubmitError::Rejected(DriveError::Stopped { .. } | DriveError::Fault { .. }) => {
+never Submitted (crates/om-drive/src/pipeline.rs) in crates/om-frontier/src/frontier.rs: Submitted { summary: Vec<u8>, usage: Usage },
+never Submitted (crates/om-drive/src/pipeline.rs) in crates/om-frontier/tests/frontier.rs: Ok(WorkAnswer::Submitted {
+never Summary (crates/om-mind/src/bucket.rs) in crates/om-harness/tests/suite/agent_loop.rs: assert_eq!(t[2].shape, TurnShape::Summary);
+never Summary (crates/om-mind/src/bucket.rs) in crates/om-telemetry/src/project.rs: TurnShape::Summary => ,
+never Surprise (crates/om-ir/src/surprise.rs) in crates/om-torus/src/hold.rs: Surprise,
+never TokenCeiling (crates/om-harness/src/ir/harness_loop.rs) in crates/om-frontier/src/entry.rs: | LoopOutcome::TokenCeiling
+never TokenCeiling (crates/om-harness/src/ir/harness_loop.rs) in crates/om-telemetry/src/project.rs: LoopOutcome::TokenCeiling => .to_string(),
+never TurnShape (crates/om-harness/src/ir/harness_loop.rs) in crates/om-telemetry/src/rows.rs: TurnShape,
+never TurnShape (crates/om-harness/src/ir/harness_loop.rs) in crates/om-telemetry/tests/suite/round_trip.rs: TurnShape,
+never TypedIndex (crates/om-sched/src/machine/typed.rs) in crates/om-drive/tests/async_depth2.rs: served_one_step(false, Config::Dag, NoAhead::TypedIndex, );
+never TypedIndex (crates/om-sched/src/machine/typed.rs) in crates/om-sched/src/machine/ahead_tests.rs: (dag, false, Some(NoAhead::TypedIndex)),
+never Weights (crates/om-regulator/src/ir/regulator.rs) in crates/om-intel/src/kernels.rs: Weights,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/src/config.rs: Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/src/lane.rs: length_history: crate::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/src/pipeline.rs: LengthHistory::Withheld => Knowledge::new(),
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/src/run.rs: LengthHistory::Withheld
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/tests/acting_cost.rs: LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/tests/common/mod.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/tests/forward.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-drive/tests/mlx_residency.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-regulator/src/learning.rs: Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-regulator/src/regulator.rs: Regulator::build(policy, Learning::Withheld, BTreeMap::new())
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-regulator/tests/alloc.rs: (ThrottleRule::StrainedBand, Learning::Withheld),
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-regulator/tests/learning.rs: assert_eq!(reg.learning(), Learning::Withheld);
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/src/backend.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/acting.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/common/mod.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/conventions.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/dag_gate.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/engines.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/memory.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/overlap.rs: length_history: om_drive::LengthHistory::Withheld,
+never Withheld (crates/om-intel/src/speculation.rs) in crates/om-server/tests/rows.rs: length_history: om_drive::LengthHistory::Withheld,
+never Workspace (crates/om-code/src/manifest.rs) in crates/om-harness/src/agent/run.rs: Workspace { call: u32 },

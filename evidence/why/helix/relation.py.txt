@@ -1,0 +1,135 @@
+"""WHY-1: why does the step phase add nothing to the session lookup on corpus c2?
+
+Reads rows.tsv (om-reuse helix0 --rows) and edges.tsv (om-code edges on the code the
+sessions read, commit 661ec0e5). c2 is the development corpus: nothing here decides
+anything, and c3 is not read.
+
+Statistic. Mantel-Haenszel common odds ratio of a yes/no key X for "this session reads
+the file later" (Y). Strata: lookup x number of earlier sessions that read the file x the
+number of step places it was read at. Inside a stratum popularity and read density are
+equal, so a key that only follows them has odds ratio 1. Intervals: 4,000 resamples of
+whole sessions. `null`: the same statistic after the step labels are shuffled among
+lookups (phase keys) or among the stratum's files (relation keys), 400 times.
+"""
+import sys, collections, math
+import numpy as np
+R, E = sys.argv[1], sys.argv[2]
+rng = np.random.default_rng(20261223)
+uses = collections.defaultdict(set)      # uses[a] = files a names something of
+for line in open(E):
+    a, b, kind, n = line.rstrip("\n").split("\t")
+    uses[a].add(b)
+usedby = collections.defaultdict(set)
+for a, bs in uses.items():
+    for b in bs: usedby[b].add(a)
+L, C = {}, []
+for line in open(R):
+    p = line.rstrip("\n").split("\t")
+    if p[0] == "L":
+        L[(int(p[1]), int(p[3]))] = (int(p[4]), [x for x in p[5:] if x])
+    else:
+        C.append((int(p[1]), int(p[2]), int(p[3]), p[4], int(p[5]), int(p[6]), int(p[7]),
+                  int(p[8]), int(p[9]), -1 if p[10] == "-" else int(p[10])))
+print("lookups", len(L), "candidate rows", len(C), "sessions", len({k for k, _ in L}))
+
+# The seed file of a session: the first file it read. The files read so far: own.
+first = {}
+for (k, i), (step, own) in sorted(L.items()):
+    if own and k not in first: first[k] = own[-1]
+
+sess = np.array([c[0] for c in C]); step = np.array([c[2] for c in C]) % 4
+pop = np.array([c[4] for c in C]); places = np.array([c[6] for c in C])
+y = np.array([c[8] for c in C]); at = np.array([c[9] for c in C]); st = np.array([c[2] for c in C])
+ynow = ((y == 1) & (at == st)).astype(int)                 # read in the same step it was asked in
+npl = np.array([bin(int(p)).count("1") for p in places])
+phase = (places >> step) & 1
+def rel(f, S, table): return int(any(f in table[g] for g in S))
+fseed_uses = np.array([rel(c[3], [first[c[0]]] if c[0] in first and L[(c[0], c[1])][1] else [], uses) for c in C])
+fseed_used = np.array([rel(c[3], [first[c[0]]] if c[0] in first and L[(c[0], c[1])][1] else [], usedby) for c in C])
+own_uses = np.array([rel(c[3], L[(c[0], c[1])][1], uses) for c in C])
+own_used = np.array([rel(c[3], L[(c[0], c[1])][1], usedby) for c in C])
+anyrel = ((fseed_uses | fseed_used)).astype(int)
+hasown = np.array([bool(L[(c[0], c[1])][1]) for c in C])
+
+lk = {t: n for n, t in enumerate(sorted(L))}
+look = np.array([lk[(c[0], c[1])] for c in C])
+def strata(*cols):
+    _, inv = np.unique(np.stack(cols, 1), axis=0, return_inverse=True)
+    return inv.ravel()
+def mh_parts(x, y, s, mask):
+    x, yy, s, ss = x[mask], y[mask], s[mask], sess[mask]
+    m = s.max() + 1 if len(s) else 0
+    n = np.bincount(s, minlength=m).astype(float)
+    a = np.bincount(s, x * yy, m); b = np.bincount(s, x * (1 - yy), m)
+    c = np.bincount(s, (1 - x) * yy, m); d = np.bincount(s, (1 - x) * (1 - yy), m)
+    owner = np.zeros(m, int); owner[s] = ss
+    ok = n > 0
+    num = np.where(ok, a * d / np.where(ok, n, 1), 0); den = np.where(ok, b * c / np.where(ok, n, 1), 0)
+    K = sess.max() + 1
+    return np.bincount(owner, num, K), np.bincount(owner, den, K)
+def report(name, x, y, s, mask=None, shuffle=None):
+    mask = np.ones(len(x), bool) if mask is None else mask
+    num, den = mh_parts(x, y, s, mask)
+    live = np.where(num + den > 0)[0]
+    if len(live) < 6 or den.sum() == 0 or num.sum() == 0:
+        t = [int(((x[mask] == i) & (y[mask] == j)).sum()) for i, j in ((1, 1), (1, 0), (0, 1), (0, 0))]
+        print(f"{name:58s} no ratio (sessions that can tell: {len(live)}; key&read {t[0]}, key only {t[1]}, read only {t[2]}, neither {t[3]})"); return None
+    orr = num.sum() / den.sum()
+    pick = rng.integers(0, len(live), (4000, len(live)))
+    N, D = num[live][pick].sum(1), den[live][pick].sum(1)
+    lo, hi = np.quantile(N / np.maximum(D, 1e-12), [.025, .975])
+    pv = ""
+    if shuffle:
+        z = np.array([shuffle() for _ in range(400)]); z = z[np.isfinite(z)]
+        pv = f"  null median {np.median(z):.2f} [{np.quantile(z,.025):.2f}, {np.quantile(z,.975):.2f}] p={(1+(z>=orr).sum())/(1+len(z)):.3f}"
+    word = "TELLS" if lo > 1 else ("TELLS AGAINST" if hi < 1 else "not told apart from 1")
+    print(f"{name:58s} OR {orr:5.2f} [{lo:.2f}, {hi:.2f}] n={len(live)} {word}{pv}")
+    return orr
+base = strata(look, pop, npl)
+def shuf_phase(target, mask=None):
+    mask_ = np.ones(len(y), bool) if mask is None else mask
+    steps = np.array([L[t][0] % 4 for t in sorted(L)])
+    def go():
+        q = rng.permutation(steps)[look]
+        n, d = mh_parts((places >> q) & 1, target, base, mask_); return n.sum() / d.sum() if d.sum() else np.nan
+    return go
+def shuf_within(x, target, s, mask=None):
+    mask_ = np.ones(len(y), bool) if mask is None else mask
+    def go():
+        o = np.lexsort((rng.random(len(x)), s)); p = np.empty_like(x); p[np.argsort(s, kind="stable")] = x[o]
+        n, d = mh_parts(p, target, s, mask_); return n.sum() / d.sum() if d.sum() else np.nan
+    return go
+print("\nA. independence: first files of sessions")
+fs = collections.Counter(first.values()); print("sessions with a first file", len(first), "distinct first files", len(fs), "most common", fs.most_common(6))
+print("\nB. section 5 with the packet's own target (read in the SAME step)")
+b3 = strata(look, pop, npl, anyrel)
+report("phase, given the relation, ANY later read (as filed)", phase, y, b3, hasown)
+report("phase, given the relation, SAME step", phase, ynow, b3, hasown)
+rk4 = fseed_uses + 2 * fseed_used
+report("phase, given which relation (4 cells), SAME step", phase, ynow, strata(look, pop, npl, rk4), hasown)
+report("relation, given the phase, SAME step", anyrel, ynow, strata(look, pop, npl, phase), hasown)
+print("\nC. phase, same step, by step place, no relation")
+for q in range(4): report(f"step {q}: phase -> same step", phase, ynow, base, step == q)
+print("\nD. is a 'read' counted once? rows with ynow by step, and distinct (session, file)")
+for q in range(4):
+    m = hasown & (step == q) & (ynow == 1)
+    d = {(C[i][0], C[i][3]) for i in np.where(m)[0]}
+    dep = {(C[i][0], C[i][3]) for i in np.where(m & (fseed_uses == 1))[0]}; cal = {(C[i][0], C[i][3]) for i in np.where(m & (fseed_used == 1))[0]}
+    print(f"step {q}: rows {int(m.sum())} distinct {len(d)} dependency {len(dep)} caller {len(cal)}")
+print("\nE. the file IN HAND (latest read) in place of the session's first file")
+li = {t: v[1][0] for t, v in L.items() if v[1]}
+hu = np.array([rel(c[3], [li[(c[0], c[1])]] if (c[0], c[1]) in li else [], uses) for c in C])
+hc = np.array([rel(c[3], [li[(c[0], c[1])]] if (c[0], c[1]) in li else [], usedby) for c in C])
+for q in range(4):
+    m = hasown & (step == q) & (ynow == 1)
+    if m.sum(): print(f"step {q}: rows {int(m.sum())} dependency of file in hand {100*hu[m].mean():.1f}% caller of file in hand {100*hc[m].mean():.1f}%   (first file: {100*fseed_uses[m].mean():.1f}% {100*fseed_used[m].mean():.1f}%)")
+print("same file in hand and first file, share of lookups", np.mean([v[1][0] == v[1][-1] for v in L.values() if v[1]]))
+print("\nF. cluster the bootstrap by first file, phase same step")
+num, den = mh_parts(phase, ynow, base, np.ones(len(y), bool))
+ks = [k for k in range(len(num)) if num[k] + den[k] > 0]
+g = collections.defaultdict(list)
+for k in ks: g[first.get(k)].append(k)
+gn = np.array([num[v].sum() for v in g.values()]); gd = np.array([den[v].sum() for v in g.values()])
+p = rng.integers(0, len(gn), (4000, len(gn))); r = gn[p].sum(1) / np.maximum(gd[p].sum(1), 1e-12)
+print("clusters", len(gn), "OR", gn.sum()/gd.sum(), np.quantile(r, [.025, .975]))
+print("\nG. positives never candidates: how many same-step reads are of files no earlier session read cannot be told from rows.tsv")

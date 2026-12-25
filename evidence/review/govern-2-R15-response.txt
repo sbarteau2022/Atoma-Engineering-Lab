@@ -1,0 +1,35 @@
+Answer to evidence/review/govern-2-R15.txt (packets WHY-1 v3, GOVERN-2, TC-0 and the merge that joins them), 2026-12-25.
+Written by who mended it. The report is filed unedited. Tests are in crates/om-code/tests/suite (C) and
+crates/om-harness-model/tests/suite/govern_handback.rs (H).
+
+1  Mended. A file is compared piece by piece in its order: the lines no symbol holds and the innermost symbols between
+   them. Two symbols of one name that changed places, a second one of a name, and two functions that changed places now
+   ask for an `also` line. C `an_order_that_changed_is_named`.
+2  Mended. The verdict lists what was to change and differs in a comment or a line break alone; `contract check` prints
+   it, and a governed run has the point SLICE:reworded:N. A comment stays an answer where it was the task.
+   C `a_comment_alone_is_told_apart`, H `what_no_graph_sees_is_ruled_on_and_a_stray_link_is_mended`.
+3  Mended. One point SLICE:outside:1 names every file a slice changed that the graph holds no symbols of, in a tree that
+   has a graph; every brief of such a tree says to look for the users of such a file. Same H test.
+4  Mended. A child's tree that cannot be read is a finding, and the child goes on. A missing folder stays an error of the
+   harness. Same H test, with a link the child makes, is told of and removes. A name with a tab or one that is not UTF-8
+   goes the same way by the same line and was not run apart.
+5  Mended by the first of the two ways offered: a path is one word in every record (`%20`, `%25`), written and read by one
+   pair of functions, refused in any other spelling. An issuer also reads back what it writes, before a child starts.
+   No contract on file names such a path, so no digest changes. C `a_path_with_a_space_reads_back_as_itself`.
+6  Mended. A quote may hold a tab, and is compared with tabs as spaces and without the characters nobody sees. Those
+   themselves stay refused in a quote: they are left out. C `a_line_with_a_tab_inside_can_be_quoted`.
+7  Mended. An evidence path named twice in a report is refused; a check reads and hashes each file once however many
+   reports rest on it; the 64 MiB limit is the judge's now and holds for every caller.
+   C `evidence_is_read_once_and_has_a_limit`.
+8  Mended. Files with one digest are skipped, bodies are looked up and the innermost symbols found in one sorted pass.
+   One file of 20,000 constants, release build, this machine: 0.66 s all changed, 0.64 s one changed (the report: 6.6 s
+   and 1.6 s on the same kind of machine; not a controlled comparison).
+9  Mended. C `a_change_inside_a_place_crosses_on_its_own_line_alone` fails under each of the two planted faults.
+10 Said in ONE_MIND 8.4.69. The package at the root no longer takes the files of a directory with a manifest of its own
+   that is no member. C `the_package_at_the_root_does_not_take_another_crates_files`. A member keeps what lies under it,
+   as before, so no recorded graph changes by this.
+11 The dead branch for places left unread is gone. The other note does not hold:
+   every dispatch refuses `--mcp-server` and its options in a template (REFUSED_OPTIONS in dispatch.rs), and ONE_MIND
+   8.4.69 now says so.
+12 Main was joined again (c43e62aa) and the documentation checks run.
+13 Every line named is corrected.

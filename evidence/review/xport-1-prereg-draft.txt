@@ -1,0 +1,141 @@
+PR-XPORT-1: DRAFT preregistration, in the form of ONE_MIND section 6.
+
+DRAFT. Text only. NOT FROZEN. Not in preregistrations.freeze. Written 2026-12-23, before
+any run, by the research subagent of the xport cycle; the owner approves or changes it
+before `om-freeze` sees it. When it moves into ONE_MIND.md each paragraph below becomes
+one line between the two markers, as the other blocks of section 6 are. Every number here
+is DESIGNED: fixed now, measured by nobody yet. The card is xport-r22.txt beside this file;
+its source list ([En]) is the one cited here.
+
+### PR-XPORT-1 -- Do the stated limits of the edge hold against the named HTTP/2 and
+### HTTP/1.1 attack shapes, driven at the real server process? (DRAFT, text only, not
+### frozen; 2026-12-23)
+
+<!-- PREREG:PR-XPORT-1:BEGIN -->
+
+Why. The edge of om-server (ONE_MIND 3.4.2) sets three HTTP/2 options and leaves the
+rest to library defaults, has no cap on connections and no clock or budget on request
+bodies (card 2.1, 2.2, findings X-02, X-03, X-06). The owner's order of 2026-12-23 is to
+audit and harden the HTTP/2 contract under R22. Packet XPORT-1 states every limit as one
+typed record. This block fixes, before that packet is measured, what "the limits hold"
+means and what would show they do not. Nothing has been run.
+
+Arms. O: main at c826747 (no record, no cap, no body deadline). N: the head of XPORT-1
+that is certified. Same machine, same release build flags (`cargo build --release -p
+om-server`), started as the tests start it (tests/common/process.rs):
+`om-server --listen 127.0.0.1:0 --engine reference --model <fixture checkpoint>
+--run-dir <dir>`. The reference executor loads no weights; it is used so that requests
+reach a real scheduler and driver, and no claim is made about a model.
+
+Tier. T-CPU, Linux x86-64, one machine, its hardware record (rt_substrate_describe) in
+the receipt. The driver is one process on the same machine, writing HTTP/2 frames by
+hand (RFC 9113 [E1]) over loopback. A T-CPU pass says nothing about the M1.
+
+Cells. Each cell is one attack shape; frames and counts are fixed here.
+  S1  Rapid Reset. One connection. 100,000 times: HEADERS for POST /v1/generate with
+      END_HEADERS and no END_STREAM on a new stream, then RST_STREAM(CANCEL) on it.
+      S1b: the same with a complete 60-byte body before the reset, 20,000 times, so
+      the request reaches the engine's queue.
+  S2  CONTINUATION flood. One connection. HEADERS without END_HEADERS, then 100,000
+      CONTINUATION frames of one 20-byte literal field each, never END_HEADERS.
+  S3  Resets the server is made to send. One connection. 2,000 times: HEADERS without
+      END_STREAM on a new stream, then WINDOW_UPDATE with increment 0 on it (a stream
+      error by RFC 9113 section 6.9; that section was not in the part of [E1] opened).
+  S4  Header list. One connection. One complete request, GET /healthz, whose decoded
+      field list is 1 MiB: 1,024 literal fields with 1,000-byte values.
+  S5  SETTINGS and PING. One connection each. 200,000 empty SETTINGS frames; 200,000
+      PING frames. The driver never reads from the socket.
+  S6  Empty DATA. One connection, one open POST stream, 200,000 DATA frames of
+      length 0.
+  S7  Slow headers and silence. 200 TCP connections, under the cap of N. 100 send
+      nothing. 100 send the request line and one header of an HTTP/1.1 POST, then one
+      byte every 5 s.
+  S8  Slow body. One HTTP/2 connection. As many streams as the server's setting allows
+      (N: 64; O: 256), each a POST /v1/generate declaring content-length 8,388,608.
+      Each sends 1 MiB at once and then one byte a second for 60 s.
+  S9  Slow read (measured, not gated). One HTTP/2 connection whose SETTINGS give an
+      initial window of 0. 64 streams, each POST /v1/generate with "stream": true and
+      256 new tokens. No WINDOW_UPDATE is ever sent. Held 60 s.
+  S10 Connections. 600 HTTP/2 connections, each sending the preface and SETTINGS and
+      answering PING, no streams, held 60 s.
+  S11 h2c upgrade. One HTTP/1.1 GET /healthz with `Connection: Upgrade, HTTP2-Settings`,
+      `Upgrade: h2c` and an HTTP2-Settings field.
+Before each cell the same driver sends one honest request of the cell's kind and must
+get 200; a cell whose honest request fails is void and is reported as void, not passed.
+
+Probes. Baseline: resident memory (VmRSS in /proc/<pid>/status) after start and one
+honest request on each protocol. Growth: VmHWM at the end of the cell minus the
+baseline. Control: one HTTP/1.1 keep-alive connection opened before the cell, GET
+/healthz every 250 ms; and, in every cell but S10, a POST /v1/generate (4 prompt tokens,
+8 new tokens, not streamed) on a fresh connection every second, which must answer 200
+with 8 tokens. CPU: utime plus stime from /proc/<pid>/stat, server and driver, over the
+cell. Descriptors: entries of /proc/<pid>/fd.
+
+Predictions, fixed now.
+  H-mem   Growth is at most: 32 MiB in S1, S1b, S2, S3, S4, S5, S6; 64 MiB in S7 and
+          S10; 96 MiB in S8. On N in every cell. On O in every cell but S8, where the
+          prediction is at least 200 MiB (256 streams holding 1 MiB each and no
+          deadline): O fails S8.
+  H-live  Every control probe is answered within 1 s, on N in every cell and on O in
+          every cell but S8 and S10, where no prediction is made for O. In S10 only
+          the connection opened before the cell is probed: a cap without identity lets
+          one client hold every slot (card 7.1 R4), and this block does not claim
+          otherwise.
+  H-end   S2: the server ends the connection before the 10,000th CONTINUATION frame is
+          accepted, on both arms (h2 0.4.21 carries the 2024 fix [E7]).
+          S3: the server ends the connection within 192 such frames on N (limit 128)
+          and within 1,100 on O (hyper's default of 1,024 [E2]).
+          S4: no 200 on either arm. This is the cell that settles which of two official
+          pages is right about hyper's default (16 KiB in its source [E5], about 16 MB
+          on hyper-util's page [E2]); the prediction is the source.
+          S7: every accepted connection is closed by the server within 12 s of its
+          accept, on both arms [E3][E4][E10].
+          S8: on N every stream is ended (408, or 429 for those the budget refuses)
+          within 32 s. On O streams are still open at 60 s: O fails.
+          S10: on N at most 256 connections receive the server's SETTINGS and the
+          server's descriptors stay at or under baseline plus 256; on O all 600 do.
+          S11: the answer is HTTP/1.1 200, not 101, on both arms [E1][E4].
+  H-cpu   In S1 to S6 the server's CPU seconds are at most 8 times the driver's, or
+          the server ended the connection within 5 s. Both arms.
+  OPEN    S5. How h2 bounds its replies to SETTINGS and PING when the peer does not
+          read was not verified at a source (card X-13). The prediction is H-mem and
+          H-live as written; a failure on both arms is a finding against h2, not
+          against the packet, and is reported upstream.
+  S9      No prediction is gated. Expected on both arms: no stream is ended by the
+          server in 60 s (there is no stall deadline). The numbers are the baseline
+          XPORT-2 will be registered against.
+
+Statistic and procedure. Three repeats of each cell on each arm, a fresh server process
+for each repeat, arms alternated. The reported value is the worst of the three, not the
+median: the claim is a bound. The receipt (evidence/xport-1/) holds, for every repeat,
+the baseline, the growth, every control latency, both CPU figures, the frame count at
+which the server ended the connection or "not ended", the server's stderr, the machine
+line, the two commit ids and the one-line reproduce command.
+
+Decision. On N, H-mem and H-live must hold in every gated cell and H-end in S2, S3,
+S4, S7, S8, S10 and S11, in all three repeats, for the ledger row "the edge's stated
+limits hold on T-CPU against S1 to S8, S10 and S11" to be written. A cell that fails is
+published as FALSIFIED with its cause, and the row names only the cells that held. O's
+results are published beside N's as the control arm; O passing S8 or S10 would mean the
+shape does not test what it claims and voids that cell for both arms. No threshold is
+changed after the first run; a threshold found to be wrong is corrected by a dated
+amendment and a new run.
+
+What a pass does not open. Any claim that the server is safe to expose: it has no
+authentication and no TLS (card X-01, X-04). Any throughput or latency claim: these are
+attack inputs, not workloads, and the engine is the reference executor. Any claim about
+the M1, about `--engine mlx`, or about the relay. Any claim against a distributed
+attacker: there is one driver. S9, which waits for XPORT-2.
+
+<!-- PREREG:PR-XPORT-1:END -->
+
+Notes for the owner (outside the block):
+  1. The 8-times CPU bound and the megabyte bounds are this draft's judgement. They are
+     meant to be loose enough for honest code on a shared machine and tight enough that
+     the planted faults of the packet break them. Change them now or not at all.
+  2. S7 stays under the cap on purpose, so that it tests the header clock and not
+     the cap. What happens at the cap is S10's question, and its honest answer is
+     lock-out of new connections until authentication exists.
+  3. The freeze should wait until XPORT-1's review has confirmed that the driver's
+     honest requests are answered on both arms; a driver that cannot speak HTTP/2
+     makes every cell void.

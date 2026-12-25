@@ -1,0 +1,99 @@
+FLUX-CLK-1: the building thread's own audit (not the independent review; that is
+evidence/review/flux-clk-1-R15.txt). 2026-12-23, cloud CPU, Linux x86-64.
+
+1. WHAT WAS BUILT AGAINST THE PACKET AS ISSUED (evidence/review/flux-clk-1-packet.txt)
+
+  Built: contract (1), `StateQ::offset_q`; contract (2), crates/om-torus/src/flux.rs with
+  Flux, Pushed, FluxReceipt, FluxState, Ac1, WindowStats, Window, and the tests of the
+  packet's list that belong to om-torus.
+
+  Not built: contract (3), om_drive::ledger::{FluxParams, StreamFlux, FluxRow, flux_log,
+  flux_digest}, and contract (4), `om-server readout --flux`. The packet names this
+  split itself ("the om-server part moves to FLUX-CLK-1b and this packet adds an 8.7
+  row"). The reason here is not size: the card's first question to the owner (Q1) is
+  whether to record the kill and stop or to build the reader of real logs, and that
+  answer decides whether the second half is wanted.
+
+  Differences in what was built, each with its reason:
+  D-1 Two more refusals. `Refuse::Count` (a step count overflowed; the packet had no name
+      for it) and `Refuse::Margin` also for a margin whose `beta K` is zero or equals `K`
+      in Q32.31 (a margin within 2^-31 of 1 would otherwise give a bound equal to K).
+      `Refuse::Coupling` and `Refuse::Scale` also cover a value that is zero in Q32.31.
+  D-2 `Flux::push` takes the CORDIC exponential's factor at the end of [0, 1] it passed.
+      The packet forbids a clamp of a value that cannot be represented. This is not that:
+      exp(-u) never leaves [0, 1], the approximation can round a few units of 2^-31 past
+      either end, and the no-slip proof needs the push inside [0, beta K]. Said in the
+      doc comment. A sweep of the retired amount from 2^-31 to 512 nats is in the tests.
+  D-3 `Refuse::Slip` also covers `Advance::Slipped` (the sampling gate), not the lock only.
+  D-4 flux.rs is 385 lines with its inline test (the packet allowed 260). The tests file
+      is 349 lines.
+  D-5 One test beyond the packet's list: flux_offset_is_a_function_of_the_pushes_alone,
+      which checks the card's 4.7 (i) and 4.3 in code.
+  D-6 scripts/checks/crate_limits.toml: om-torus 8,300 to 8,700. The packet expected the
+      crate to stay under 7,600; BLOCK-1 landed in between.
+
+2. TESTS
+
+  cargo test -p om-torus: every binary passes; 8 new tests (1 inline, 7 in tests/flux.rs).
+  cargo fmt --all -- --check and cargo clippy -p om-torus --all-targets -- -D warnings:
+  clean. om-torus's dependents (om-drive, om-regulator, om-server) were not rebuilt or
+  tested here: the only change they can see is one added accessor and one added module.
+
+3. PLANTED FAULTS (each a one-place change, run alone with --no-fail-fast where the first
+   run stopped early, then restored; flux.rs compared byte for byte afterwards)
+
+  PF-1 level for change: retired returns -ln p'
+      CAUGHT by flux_slip_is_refused_by_name, flux_negative_retirement_pushes_the_bound,
+      flux_offset_is_a_function_of_the_pushes_alone, flux_offset_stays_inside_the_lock_range,
+      flux_push_reads_the_change_not_the_level
+  PF-2 held read as a step: a receipt with no probability advances the clock by the bound
+      CAUGHT by flux_held_steps_move_nothing_and_are_counted
+  PF-3a window drift: the ring keeps n + 1 samples
+      CAUGHT by flux_window_equals_a_recount_of_the_last_n
+  PF-3b window drift: drops the newest instead of the oldest
+      CAUGHT by flux_window_equals_a_recount_of_the_last_n
+  PF-3c window drift: a sample paired with itself in the lag sum
+      CAUGHT by flux_window_equals_a_recount_of_the_last_n
+  M-4 negative retirement pushes less than the bound (|s| used)
+      CAUGHT by flux_negative_retirement_pushes_the_bound
+  M-5 a refused step still counts
+      CAUGHT by flux_slip_is_refused_by_name, flux_refusals_name_the_cause
+  M-6 margin of one accepted
+      CAUGHT by flux_refusals_name_the_cause
+  M-7 a slip is swallowed
+      CAUGHT by flux_slip_is_refused_by_name
+  M-8 variance divided by n^2
+      CAUGHT by flux_window_equals_a_recount_of_the_last_n
+  M-9 sample limit off by one (a sample of 2^40 accepted)
+      CAUGHT by flux_refusals_name_the_cause
+
+  Eleven of eleven caught. PF-1, PF-2 and PF-3 (in three forms) are the packet's.
+
+4. WHAT THIS AUDIT DOES NOT SHOW
+
+  Anything about a run. No regulator log was read: the instrument has met no receipt
+  that a served or driven run wrote. Whether real surprise series are long enough for a
+  window (card 4.5, 2.5). Whether the offset's readings lose to a level detector on real
+  logs, as the bound predicts: that is PR-FLUX-1, which is a draft file and not a block.
+
+AFTER THE INDEPENDENT REVIEW (evidence/review/flux-clk-1-R15.txt, 2026-12-23)
+
+  Verdict: ACCEPT WITH FINDINGS, 13 findings, none blocking. The answer to each is in
+  evidence/review/flux-clk-1-R15-response.txt. Two differences recorded above were
+  wrong and are corrected here, not rewritten above:
+  D-2 was wrong. The reviewer ran the exponential on 4,200,671 arguments and it never
+      left [0, 1]; with the clamp removed every test still passed. So the clamp acted
+      only if the exponential were broken, and then it turned the fault into a legal
+      push: what the packet's rule exists to stop. The clamp is gone. A push outside
+      [0, beta K] is refused by name (Refuse::Push).
+  D-3 widened FX-1 without proof. FX-1 is about the lock. The sampling gate tripped on
+      accepted arguments (step 2.99: every stalled step refused; step -3.0: every busy
+      one). Flux::new now refuses a step with |step| + K >= pi (Refuse::Step).
+  Also since the review: a state is stepped only by the arguments that started it
+  (Refuse::Flux); a K that is 1 in Q32.31 and a scale that saturates Q32.31 are refused;
+  the first-order test's bound is 5e-6 (was 2e-4, which a wrong formula passed); the
+  no-slip test runs a second K and its bounds are 16 units of 2^-31 (were 2,048 units
+  and 1e-3 rad); the block of the function test that compared two steps is replaced by
+  a replay of both runs; three behaviours that had no test have one each (a mean below
+  zero, a refusal on a full window, the step count at its end).
+  flux.rs is 460 lines; the tests file 415; om-torus has 10 flux tests (was 8), 186 in all.

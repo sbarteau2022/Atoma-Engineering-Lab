@@ -1,0 +1,51 @@
+Why the step phase of PR-MEM-2E read nothing on corpus c2 (packet WHY-1).
+2026-12-23, cloud CPU (Linux x86-64, 2 cores). c2 is the development corpus: nothing here
+decides anything, and c3 was not read.
+
+1. The rows: every scored lookup and every candidate of it.
+     om-reuse helix0 <the arguments of evidence/mem/helix/RUN.txt> --rows rows.tsv
+   62,729 lines, SHA-256 a3b19b7b1610db8682c80b60d45fd2984db4a6a39b45759fc152590a47de069e
+2. The code graph those sessions read: the tree of commit 661ec0e5, Rust files.
+     om-code link TREE --list PATHS --out c2.graph --commit 661ec0e5 --rust-only
+     om-code edges c2.graph > edges.tsv
+   5,929 lines, SHA-256 fdca76f276c211382590fd1ea8a53a8691ebb9112e50fa293c2c56b9abe6020c
+3. The reading: python3 -I why.py rows.tsv edges.tsv > why-c2.txt   (24 s; run twice, same
+   bytes). The statistic on worlds of known truth: python3 -I worlds.py > worlds.txt
+The two tables are not committed; the commands give them again. The scripts are kept as
+why.py.txt and worlds.py.txt (evidence, not a module: nothing in the runtime calls them).
+
+What it says, and what it does not.
+- The first instrument read REAL in 17 of 20 worlds with no phase in them (the reviewer's,
+  evidence/review/helix-0-R15.txt F1). This one reads TELLS in 6 of 200 such worlds.
+- Its target was any later read of the session. In worlds with a phase planted in half of the
+  reads, that target reads TELLS in 0 of 60 and the reads of the same step in 43 of 60.
+- On c2, popularity and read density held equal, the phase of the step reads 1.01 [0.72,
+  1.43] for any later read and 7.04 [3.74, 15.77] for a read in the same step.
+- The act axis of the key was dead: every read of c2 is an inspect. Half the key said nothing.
+- What the step tells is the relation to walk. Of the reads in step 1, 89.9% are callers of
+  the session's first file and 21.6% its dependencies; in step 2, 7.8% and 84.5%.
+- The relation is the address: 11.0% of a step's reads are in the first 5 files by popularity,
+  17.4% with the phase, 51.6% with the relation, 56.4% with the relation chosen by step. The
+  last gain is 4.8 points [1.3, 9.4].
+- c2's sessions ask four scripted questions, and the second and third ask for callers and
+  for dependencies. So on c2 the step IS the question. That the finding is found there says
+  what to test and does not show it holds in work nobody scripted.
+- Section 5 of the output says that given the relation the phase adds 1.33 [0.95, 2.08], not
+  told apart from 1. That is asked of ANY LATER read, the target this packet rejects.
+
+CORRECTED AFTER REVIEW R15 (2026-12-24; the reviewer's programs relation.py.txt and
+recall.py.txt, run again here with the same output, relation.txt and recall.txt)
+- Asked of the SAME step, the phase given the relation reads 10.59 [3.10, and no upper end
+  that means anything], shuffled labels 1.24 [0.67, 2.44], none of 400 reaching it. It rests on
+  21 sessions, 19 of them with no contrary pair. So "which relation, and not which file" was
+  not shown. What is shown here: which relation, and perhaps more.
+- In recall the phase on top of the relation chosen by step is undecided: +4.9 points at 5
+  files [-2.4, +12.6].
+- The gain of choosing the relation by step, 4.8 points at 5 files, is gone at 10 files:
+  -0.1 [-4.6, +4.2].
+- The relations above are to the session's FIRST file. To the file in hand, the last one read,
+  step 1 is 87.2% callers and step 2 is 59.5% dependencies.
+- 148 "reads" in step 1 are 45 distinct files of a session, 116 in step 2 are 53. By distinct
+  files the shares are 41 of 45 and 46 of 53.
+- Power 43 of 60 is for a phase planted in half of all reads. At 0.3 it is 18 of 60, and at
+  0.1 and 0.2 it is 4 of 60.

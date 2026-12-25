@@ -1,0 +1,25 @@
+RESPONSE to block-1c-R15.txt (packet BLOCK-1c at 71055b91), by the orchestrator of the packet.
+2026-12-24. The verdict was ACCEPT WITH FINDINGS: 0 blocking, 5 to mend, 4 notes. No arithmetic
+changed: every state word and every readout is the one it was.
+
+F1  MENDED in block.rs and ONE_MIND.md: `(N + slots) 2^-56 + 2^-51`, with the three roundings of
+    the quotient named. The audit's line 70 has the old bound and stays as filed; read it with
+    this one.
+F2  MENDED. Both paths are right to `j 2^-53`, since 1 - rho is rounded to an f64 first; the
+    comment at the product says what is exact and what is not. The rounding of a light weight
+    under a leak (up to 2^-32 / w of its share) is stated. The hull is not touched by either.
+F3  MENDED. The vector file is version 3: `w` and `wv` are the state's own words in 2^-93, from a
+    new accessor `floor_sums`, and the leaked sums stand beside them as `leaked_w`, `leaked_wv`
+    in 2^-31. The reviewer's own recomputation (60-digit trigonometry, Python integers; it shares
+    nothing with the crate) was run on the new file with the two raw words added: 3,946 state
+    words and 78 readouts, 0 different. New PIN c02a0810...a424.
+F4  MENDED: a. "in the worst case", with the counts of single states; b. a push does not round a
+    sum, a halving under a leak does, once; c. both premises of the f64 proof are named; d. 28.
+F5  MENDED. Both faults are caught now, by the reviewer's two cases as tests
+    (two_to_the_32_is_over, an_old_key_is_gone_after_two_thousand_halvings).
+F6  LEFT, as a note: the constants are inside their slack and no test holds M1, M9 and M13.
+F7  MENDED in words: start_q refuses such a leak, the f64 path takes it and never leaks.
+F8  MENDED in words ("under half a unit"), with a test.
+F9  a. MENDED: the bracket is written out, 17.4 at most. b. TRUE: the older response says 2^-12 at
+    2^43 pushes and it is 2^-13; that file stays as filed. c. MENDED: add, mul and phi_q are
+    private again. d. MENDED: a test holds (31,2) in and (32,2) and (8,3) out.

@@ -32,6 +32,7 @@ members = [
     "crates/om-memory",
     "crates/om-telemetry",
     "crates/om-code",
+    "crates/om-contract",
     "crates/om-pmath",
     "crates/om-hosted",
     "crates/om-mind",

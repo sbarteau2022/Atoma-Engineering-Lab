@@ -1,0 +1,55 @@
+BLOCK-1c: the author's answer to the second R15 read (evidence/review/block-1-R15-second.txt,
+filed unedited beside this). 2026-12-23. The review's verdict was REJECT, on F1 and F2. This is
+the author's account and certifies nothing: the rebuilt module has not had an independent read.
+What was built and measured is in evidence/review/block-1c-audit.txt.
+
+F1 (blocking; Q32.31 drifts with the number of pushes). ACCEPTED. FIXED, not by the count.
+  The smallest fix the review names, a push count in the line, would have refused 296 sound
+  states in the reviewer's own trial. The question asked instead was why the loss has a direction
+  and a size. It is not the rounding of the features: rounded features give another kernel, just
+  as bilinear, and the readout stays a convex combination while eps + K' >= 0. It is that z and s
+  were rounded apart from each other at every push and every leak step, by a shift that always
+  rounds down (mean -0.501 units, measured on 100,000 products). So the state no longer rounds:
+  - z, s, w and wv are exact sums in i128, 93 fractional bits. A product of three words fits.
+  - A leak multiplies both sums of the quotient by one number, so it goes into a common gain
+    that raises the next weight, and not into the sums. Weight 0 changes the gain alone.
+  - What is left is the features' rounding, bounded by the kernel, so the rule is on eps alone.
+  The reviewer's states: a (10,000 and 100,000 keys) and d (17,408 keys of weight 0) now read
+  0.7 to 2.8e-10; 200,000 keys of weight 0 too, where the old path said Empty. e (two values,
+  131,072 keys) is inside the hull. c (distinct keys) is in tests/block_hull.rs at 100,000.
+F2 (blocking; f64 drifts too). ACCEPTED. FIXED by the reviewer's second suggestion.
+  Compensated sums: a sum is two f64, products are taken with their error, the leak goes into a
+  gain. 100,000 equal keys at (14, 2): off by 6.0e-2 before, 1.1e-16 now. A count is still in the
+  f64 bound, (N + slots) 2^-56 of the largest magnitude, which reaches 2^-12 at 2^43 pushes. It
+  is written in the head comment and is not enforced.
+F3 (should fix; large phases and tiny weights in f64). FIXED.
+  A phase is taken modulo a turn once, before its multiples are formed, so every multiple is of
+  one angle. f64_large_phase now reads all 4,000 states, none refused, all in the hull. A largest
+  phase is not needed: the remainder is exact and the error of f64's 2 pi is under the phase's
+  own last place. The decay cases read their value exactly, because weight 0 no longer touches
+  the sums. A positive weight under 2^-900 is refused (Resolution): there the error term of a
+  product is lost.
+F4 (blocks the freeze of PR-BLOCK-1). Owed, not in this packet.
+F5 (should fix; four faults survived).
+  S6  caught: the edge and one unit under it are tested at 1, 8 and 64 blocks
+      (what_a_path_cannot_resolve_is_refused); planted again as P9.
+  S9, S10  have no meaning now: no line is tested at the read, and a key of one unit of 2^-31 at
+      exact reversal at the smallest floor is read (same test).
+  S16 caught: weight 1.5e308 at n = 2, phase 0, is Overflow and leaves the state
+      (a_readout_that_cannot_be_trusted_is_refused_by_name); planted again as P17.
+F6 (should fix; Sign was ordinary and its text said it could not happen). FIXED.
+  By the bound Z >= sum of w (eps - delta) > 0, so no push reaches Sign now, and its text says
+  that. 208,765 random Q32.31 states at the smallest floors gave none. The check stays.
+F7 (note; "one unit of weight" at the edge). GONE with the line. Weights of 1, 0.5, 0.01 and
+  2^-31 at exact reversal at the edge floor are tested; each is read to one unit of 2^-31.
+F8 (note; sound settings refused, unsaid). FIXED by not refusing them. At 1e-3 start_q now
+  takes n <= 30 at b = 1, n <= 14 at b = 2 and every width at b >= 3; new takes
+  nb + log2 P <= 36, so (15, 2) and (30, 1) are in and (18, 2) is out, as the review measured.
+  The new lines are never above the old ones, for any accepted (n, b) and any P. What the rule
+  still refuses is what the proof does not cover, which can include sound states: the largest
+  fall of K' seen was a quarter of the bound. The head comment says what the bound leaves open.
+F9 (note; counts and stale text). a and b are sentences in ONE_MIND.md and crate_limits.toml,
+  which this packet does not edit; the replacements were handed to the orchestrator. c is the
+  R22 card's statement of H-BLOCK-1 and goes with F4: owed.
+
+Part 4 of the review, kernel.rs: measured here and not changed. See the audit, section 6.
