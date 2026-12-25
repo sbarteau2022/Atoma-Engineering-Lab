@@ -158,6 +158,7 @@ aside() {
 one() {
   name="$1"; slot="$2"; d="$out/sessions/$name"; port=$((18080 + slot))
   [ -e "$out/STOP" ] && return 0
+  if [ -n "$last" ] && [[ "$name" > "$last" ]]; then return 0; fi
   if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null && ! limited "$d"; then echo "kept $name"; return 0; fi
   if [ -n "$pairs" ]; then
     if [ -e "$d/RUN.txt" ] && ! limited "$d"; then echo "kept $name"; return 0; fi
@@ -198,9 +199,16 @@ one() {
   done
   echo "$name" >> "$out/excluded.txt"; echo "EXCLUDED $name"
 }
-export -f one probe limited aside; export out url model ws commit here pairs
+# C3_LAST=sNNN records no session after that one and pauses there, for an upstream with a daily
+# allowance shared with other work; the same command with a later one, or none, goes on.
+last="${C3_LAST:-}"
+[[ "$last" =~ ^(s[0-9]{3})?$ ]] || { echo "C3_LAST is a session's name, like s010" >&2; exit 2; }
+export -f one probe limited aside; export out url model ws commit here pairs last
 ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | xargs -P "$jobs" -n "$([ -n "$pairs" ] && echo 2 || echo 1)" --process-slot-var=SLOT bash -c 'for s in "$@"; do one "$s" "$SLOT"; done' _
 sort -o "$out/excluded.txt" "$out/excluded.txt"
+if [ ! -e "$out/STOP" ] && [ -n "$last" ] && [[ "$(ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | tail -1)" > "$last" ]]; then
+  echo "paused after $last $(date -u +%FT%TZ)" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"; echo "paused after $last"; exit 0
+fi
 if [ -e "$out/STOP" ]; then echo "stopped by an outage or a local fault (INTERRUPTED.txt): run again with C3_RESUME=1 when it is mended" >&2; exit 3; fi
 n=$(ls "$out/sessions" | grep -cE '^s[0-9]+$'); x=$(wc -l < "$out/excluded.txt")
 date -u +%FT%TZ > "$out/DONE"
