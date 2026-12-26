@@ -103,9 +103,6 @@ pub struct ToolCall {
 /// What one process command may spend.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
-    /// Tool calls the command counts as. The executor does not read it, and
-    /// callers in this workspace set 1.
-    pub tool_calls: u32,
     /// Wall time the executor may give the command, in milliseconds.
     pub wall_millis: u64,
 }

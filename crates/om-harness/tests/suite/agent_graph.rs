@@ -1125,3 +1125,54 @@ fn h_gr_7_path_refusals_are_receipted() {
         "{e}"
     );
 }
+
+/// A memory or a workspace beside a plan that names none is refused before
+/// the run opens, as a stray code graph, library or bus is: the run would
+/// go on without it and nobody would be told. The model is never asked.
+#[test]
+fn a_memory_or_workspace_port_beside_a_plan_that_names_none_is_refused() {
+    let mut rig = Rig::new("ctx2-stray-ports");
+    let plain = plan(parts());
+    let mut tools = EnginePort::new(&rig.engine);
+    let mut model = HandBuilt::replies(vec![calling(vec![finish("f1", "done")])]);
+    let mut notebook = Notebook::new();
+    let e = match run_loop_ports(
+        &plain,
+        &mut model,
+        &mut tools,
+        &mut Clock::ticking(5),
+        &mut rig.store,
+        LoopPorts {
+            memory: Some(&mut notebook),
+            ..LoopPorts::default()
+        },
+    ) {
+        Ok(_) => panic!("a memory port beside a plan without a memory ran"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        e.contains("a memory port was given and the plan names no memory"),
+        "{e}"
+    );
+    let mut files = two_files();
+    let e = match run_loop_ports(
+        &plain,
+        &mut model,
+        &mut tools,
+        &mut Clock::ticking(5),
+        &mut rig.store,
+        LoopPorts {
+            workspace: Some(&mut files),
+            ..LoopPorts::default()
+        },
+    ) {
+        Ok(_) => panic!("a workspace port beside a plan without a workspace ran"),
+        Err(e) => e.to_string(),
+    };
+    assert!(
+        e.contains("a workspace port was given and the plan names no workspace"),
+        "{e}"
+    );
+    assert!(model.requests.is_empty());
+    assert!(files.asked.is_empty());
+}
