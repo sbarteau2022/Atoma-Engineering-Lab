@@ -1,0 +1,46 @@
+E5, results: which 8-bit form of the recurrent state is nearly lossless. 2026-12-26.
+Provenance: sandbox/crate-audit/om-engine-ir/state_forms.py on a cloud CPU, two runs (nine arms, then the five of Amendment 1),
+read by the lines of PREREG.txt. Qwen3.5-0.8B in float32, 8 recorded sessions, 1,024 tokens read, 512 fed.
+
+state form          nats/token  worst text  first 64  last 64   same top token
+affine8             0.078212    0.109556    0.015464  0.124332  0.9050
+e4m3                0.010650    0.017158    0.003898  0.015784  0.9702
+e5m2                0.024549    0.036776    0.011271  0.036162  0.9482
+affine8-unbiased    0.111277    0.158351    0.026176  0.182749  0.8921
+e4m3-unbiased       0.024746    0.036232    0.010010  0.039879  0.9470
+bf16                0.000128    0.000172    0.000026  0.000229  0.9966
+f16                 0.000003    0.000004    0.000000  0.000004  1.0000
+affine8-once        0.000435    0.000581    0.000643  0.000358  0.9915
+e4m3-once           0.000197    0.000256    0.000264  0.000165  0.9976
+affine8-w16         0.005378    0.007854    0.001616  0.007415  0.9741
+e4m3-w16            0.001881    0.002848    0.000551  0.002668  0.9878
+affine8-read        0.000951    0.001198    0.000996  0.000949  0.9897
+e4m3-read           0.000437    0.000710    0.000384  0.000491  0.9961
+affine4-read        0.673687    0.868270    0.627055  0.614931  0.7024
+
+Nearly lossless by the line (at most 0.011 nats, at least 0.966 top tokens the same, last 64 at most 1.5 times the mean):
+  every token   e4m3, on the edge of all three (0.01065, 0.9702, 1.48 times), bf16, f16
+  once in 16    affine8-w16 (0.0054, 1.38 times), e4m3-w16 (0.0019, 1.42 times)
+  read copy     affine8-read (0.0010, 1.00 times), e4m3-read (0.0004, 1.12 times)
+  saved state   affine8-once, e4m3-once
+Not: affine8, e5m2, both unbiased forms, affine4-read.
+
+Predictions
+  P1 wrong   e4m3 at every token passes, barely, and loses a seventh of what affine8 does. The owner's premise holds.
+  P2 right   e5m2 is worse than e4m3.
+  P3 wrong   unbiased rounding makes both forms worse (0.111 against 0.078, 0.025 against 0.011), as LeapQuant reports.
+  P4 half    f16 is nearly lossless, and so is bf16, which was predicted not to be.
+  P5 right   affine8-once is nearly lossless, and e4m3-once is better than it.
+  P6 half    affine8-w16 is nearly lossless; e4m3-w16 loses less than it and not more.
+  P7 right   both 8-bit read copies are nearly lossless and do not grow along the text beyond 1.2 times.
+  P8 wrong   the 4-bit read copy loses 0.67 nats, not 0.05. In our groups a 4-bit read is out. ReplaySSM's 4-bit figure is of
+             another model, scale and measure, and is not contradicted by this.
+
+What follows, by the rule written before the run
+  The fused kernel's design: a step reads the state in FP8 (e4m3, blocks of 32) and the full state is written once in 16 steps.
+  By that a step reads a quarter of today's state bytes and writes about a sixteenth. It loses 0.0004 nats a token here, a
+  twenty-fifth of what 4-bit K/V costs.
+  FP8 beats affine 8 bits in every pair, at the same size: the state has a few great values among many small ones, and a
+  step that shrinks with the value keeps the small ones. (The reading of the cause is ours; it was not measured.)
+Not shown: speed (nothing was timed), other models, texts past 1,536 tokens, a kernel's own rounding. Any lossy form served by
+default is the owner's decision (Q12).
