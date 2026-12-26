@@ -1,0 +1,13 @@
+control against R-034, chat-b02: equal
+control against R-034, chat-b04: equal
+control against R-034, p1-64: equal
+control against R-034, p1-256: equal
+control against R-034, p1-1024: equal
+control against R-034, one: equal
+control against R-034, new-a: equal
+control against R-034, new-b: equal
+control against R-034, new-c: equal
+control against R-034, held-a: equal
+control against R-034, held-b: equal
+control against R-034, held-c: equal
+control against R-034, held-d: equal
