@@ -1,13 +1,10 @@
 # The Metal 4.1 split-KV kernel of sandbox/metal4 against MLX's product on a hosted Apple GPU (PR-SPLITKV-M1,
-# evidence/metal4/splitkv-m1/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+# evidence/metal4/splitkv-m1/PREREG.txt). By hand only: its one run is read
+# (RESULTS.txt there; the hosted machine has no Metal 4 queue), and it is worth another when a machine has one.
 name: metal-splitkv
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-hvnjld]
-    paths:
-      - .github/workflows/metal-splitkv.yml
 
 permissions:
   contents: read
