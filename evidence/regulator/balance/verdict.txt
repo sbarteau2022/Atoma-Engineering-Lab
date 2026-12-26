@@ -1,0 +1,23 @@
+cells: p1-fixed, p1-grow, p2-fixed, p2-grow
+  balance vs never      p1-fixed -2.617 [-3.871, -1.633] WIN  p1-grow -3.140 [-4.489, -2.024] WIN  p2-fixed -7.214 [-8.141, -6.397] WIN  p2-grow -7.511 [-8.452, -6.694] WIN
+  balance vs served     p1-fixed -4.596 [-5.931, -3.486] WIN  p1-grow -5.348 [-7.131, -3.883] WIN  p2-fixed -3.096 [-3.487, -2.723] WIN  p2-grow -3.136 [-3.539, -2.784] WIN
+  balance vs suffix     p1-fixed -1.849 [-2.580, -1.175] WIN  p1-grow -2.209 [-3.219, -1.356] WIN  p2-fixed -0.813 [-0.980, -0.655] WIN  p2-grow -0.764 [-0.968, -0.572] WIN
+  balance vs ucb-kind   p1-fixed -1.886 [-2.337, -1.551] WIN  p1-grow -1.970 [-2.360, -1.591] WIN  p2-fixed -1.062 [-1.199, -0.928] WIN  p2-grow -1.014 [-1.117, -0.910] WIN
+  balance vs hedge      p1-fixed -2.116 [-2.763, -1.498] WIN  p1-grow -2.758 [-3.700, -1.930] WIN  p2-fixed -4.223 [-4.536, -3.921] WIN  p2-grow -4.268 [-4.548, -4.004] WIN
+B1 the whole, against the rules in print and today's: PASS
+  balance vs law        p1-fixed -0.628 [-0.822, -0.428] WIN  p1-grow -0.858 [-1.082, -0.642] WIN  p2-fixed -0.401 [-0.537, -0.265] WIN  p2-grow -0.352 [-0.452, -0.256] WIN
+B2 evidence flows in on every chance, against LAW-1's law: PASS
+  balance vs frozen     p1-fixed -1.937 [-2.662, -1.278] WIN  p1-grow -1.780 [-2.633, -1.065] WIN  p2-fixed -0.992 [-1.239, -0.769] WIN  p2-grow -0.627 [-0.861, -0.411] WIN
+B2b the same, against the law without its fade: PASS
+  balance vs still      p1-fixed -0.509 [-0.905, -0.161] WIN  p1-grow -0.395 [-0.722, -0.113] WIN  p2-fixed -0.313 [-0.472, -0.167] WIN  p2-grow -0.104 [-0.210, +0.001] TIE
+B3 the leak, against none: PASS
+  balance vs steady     p1-fixed -0.308 [-0.529, -0.108] WIN  p1-grow -0.352 [-0.570, -0.144] WIN  p2-fixed -0.223 [-0.335, -0.116] WIN  p2-grow -0.196 [-0.295, -0.102] WIN
+B3b the leak measured, against one constant: PASS
+  balance vs one        p1-fixed -2.224 [-3.024, -1.509] WIN  p1-grow -2.715 [-3.696, -1.867] WIN  p2-fixed -1.635 [-1.908, -1.379] WIN  p2-grow -1.629 [-1.878, -1.395] WIN
+B4 one pool a kind, against one pool: PASS
+  balance vs hedge-kind p1-fixed -0.436 [-0.924, -0.049] WIN  p1-grow -0.481 [-0.784, -0.199] WIN  p2-fixed -0.399 [-0.689, -0.166] WIN  p2-grow -0.255 [-0.429, -0.097] WIN
+B5 against the best learner in print given the same kinds and evidence: PASS
+  balance vs best-table p1-fixed -0.544 [-1.207, -0.089] WIN  p1-grow -0.513 [-0.856, -0.180] WIN  p2-fixed -0.424 [-0.566, -0.282] WIN  p2-grow -0.326 [-0.450, -0.206] WIN
+B6 the price of learning while serving: PASS
+  balance vs least      p1-fixed +0.053 [-0.008, +0.117] TIE  p1-grow +0.065 [+0.022, +0.111] TIE  p2-fixed -0.010 [-0.068, +0.052] TIE  p2-grow +0.005 [-0.042, +0.052] TIE
+  balance vs table      p1-fixed -0.695 [-1.150, -0.311] WIN  p1-grow -0.553 [-0.896, -0.225] WIN  p2-fixed -0.854 [-1.132, -0.588] WIN  p2-grow -0.804 [-1.038, -0.585] WIN

@@ -1,0 +1,52 @@
+CELL p1-grow
+5a395e8c7bb8ddc4b8f4d268506b3a0e2cf9b5ec3922600117322fe788067a13: 192 sessions from the first 3837 rows, models [('swe-agent-llama-405b', 2), ('swe-agent-llama-70b', 182), ('swe-agent-llama-8b', 8)]
+sessions.tar: sessions 192, replies 5602, unreadable 0
+  home sessions 64 (s001 to s064) bytes 863992 sha256 9a310bd64f821d8adf5e4f322f325d0d794b48d84413f2203d1072492d6a8013
+  fit  sessions 32 (s065 to s096) bytes 457195 sha256 9ab81e3988a5af0453b7ce0e987c1822193b6aeacf402f643c1f5a77cd65cb1f
+  test sessions 96 (s097 to s192) bytes 1196882 sha256 452b1af93e458fcc199cbf65dd6bb490c2160cdd4c717647ff433c7e96b73293
+table {0: 100, 1: 163, 3: 216, 7: 1443, 15: 2839} options [0, 3, 1] leaks [0, 1048576, 4194304, 16777216, 67108864, 268435456] of 2^31, default 2, floor 3, starts 16, bootstrap 10000 seed 0x5eed0c01
+store grow home sessions 64 fit sessions 32 tokens 108852 test sessions 96 replies 2836 tokens 294444
+ARM balance      steps/token 0.96860 drafts 28979.0 chances 94424.0
+ARM still        steps/token 0.97244 drafts 27079.0 chances 96176.0
+ARM steady       steps/token 0.97202 drafts 27772.0 chances 95723.0
+ARM least        steps/token 0.96798 drafts 28670.0 chances 94245.0
+ARM one          steps/token 0.99563 drafts 19189.0 chances 107917.0
+ARM law          steps/token 0.97699 drafts 24659.0 chances 96767.0
+ARM frozen       steps/token 0.98615 drafts 5218.0 chances 118129.0
+ARM never        steps/token 1.00000 drafts 0.0 chances 127836.0
+ARM served       steps/token 1.02333 drafts 42247.0 chances 98099.0
+ARM suffix       steps/token 0.99049 drafts 4142.0 chances 120262.0
+ARM ucb-kind     steps/token 0.98807 drafts 40624.0 chances 91794.0
+ARM hedge        steps/token 0.99607 drafts 16281.5 chances 111263.8
+ARM hedge-kind   steps/token 0.97328 drafts 26685.3 chances 95755.0
+ARM table        steps/token 0.97399 drafts 27215.0 chances 97944.0
+ARM best-table   steps/token 0.97360 drafts 30279.0 chances 94353.0
+KIND match 3     votes one   chances   7879 drafts      0 last at chance      0 leak 1/32   3 saves -0.799 apart -9.1  1 saves -0.392 apart -7.3
+KIND match 3     votes split chances  14267 drafts    701 last at chance  13355 leak 1/32   3 saves -0.758 apart -6.7  1 saves -0.360 apart -6.4
+KIND match 3     votes same  chances   8589 drafts   5738 last at chance   8589 leak 1/32   3 saves +0.028 apart +0.2  1 saves +0.016 apart +0.3
+KIND match 4-5   votes one   chances  11083 drafts     36 last at chance   9714 leak 1/32   3 saves -0.353 apart -2.4  1 saves -0.240 apart -3.9
+KIND match 4-5   votes split chances  12790 drafts   1137 last at chance  12238 leak 1/32   3 saves -0.491 apart -3.4  1 saves -0.286 apart -4.8
+KIND match 4-5   votes same  chances   9700 drafts   9060 last at chance   9700 leak 1/32   3 saves +0.021 apart +0.2  1 saves +0.081 apart +1.4
+KIND match 6-8   votes one   chances   8011 drafts    900 last at chance   7780 leak 1/32   3 saves -0.282 apart -2.3  1 saves -0.097 apart -1.5
+KIND match 6-8   votes split chances   6913 drafts    632 last at chance   6749 leak 1/32   3 saves -0.460 apart -3.4  1 saves -0.140 apart -2.2
+KIND match 6-8   votes same  chances   5184 drafts   4749 last at chance   5184 leak 1/8    3 saves +0.490 apart +1.5  1 saves +0.187 apart +1.9
+KIND match 9-16  votes one   chances   3789 drafts   1821 last at chance   3786 leak 1/8    3 saves -0.438 apart -1.5  1 saves -0.278 apart -2.3
+KIND match 9-16  votes split chances   1998 drafts    198 last at chance   1969 leak 1/8    3 saves -0.145 apart -0.4  1 saves -0.312 apart -2.6
+KIND match 9-16  votes same  chances   2443 drafts   2364 last at chance   2443 leak 1/32   3 saves +0.697 apart +5.3  1 saves +0.263 apart +6.8
+KIND match 17+   votes one   chances    622 drafts    592 last at chance    622 leak 1/8    3 saves +1.379 apart +5.7  1 saves +0.308 apart +5.0
+KIND match 17+   votes split chances     98 drafts     15 last at chance     17 leak 1/512  3 saves -0.531 apart -4.3  1 saves -0.372 apart -8.4
+KIND match 17+   votes same  chances   1058 drafts   1036 last at chance   1058 leak 1/8    3 saves +1.309 apart +5.5  1 saves +0.294 apart +4.3
+CMP balance vs still -0.395% [-0.722%, -0.113%]
+CMP balance vs steady -0.352% [-0.570%, -0.144%]
+CMP balance vs least +0.065% [+0.022%, +0.111%]
+CMP balance vs one -2.715% [-3.696%, -1.867%]
+CMP balance vs law -0.858% [-1.082%, -0.642%]
+CMP balance vs frozen -1.780% [-2.633%, -1.065%]
+CMP balance vs never -3.140% [-4.489%, -2.024%]
+CMP balance vs served -5.348% [-7.131%, -3.883%]
+CMP balance vs suffix -2.209% [-3.219%, -1.356%]
+CMP balance vs ucb-kind -1.970% [-2.360%, -1.591%]
+CMP balance vs hedge -2.758% [-3.700%, -1.930%]
+CMP balance vs hedge-kind -0.481% [-0.784%, -0.199%]
+CMP balance vs table -0.553% [-0.896%, -0.225%]
+CMP balance vs best-table -0.513% [-0.856%, -0.180%]

@@ -3650,6 +3650,7 @@ Owner (2026-12-24): "Let us re derive the proper formalization. 2:1 is the phase
   - **A6, the price of learning while serving: PASS.** Between 0.08 % below and 0.23 % above a table fitted in advance.
   - *Odds.* A1, A2, A4 and A6 passed as expected; A3 (40 %) failed; A5a (50 %) was not shown; a job for golden (25 %) was not found.
   - *What follows.* Holding and free energy have earned a packet in `om-regulator`, off by default. The golden step has not earned one in this loop; its places are those of P-10. The fade needs its own test first, and a build without it must say that a kind given up is given up for ever.
+  - *Superseded in part, 2026-12-26: §3.7.17.* The fade had an outflow and no inflow. With evidence on every chance a kind cannot be given up, the leak earns its place, and the price on what a draft teaches cancels. The kinds stay. The packet to build is that section's.
 
 #### 3.7.17 Holding as a balance: evidence flows in on every chance, and the leak is measured (owner's idea, 2026-12-26)
 
@@ -3689,6 +3690,28 @@ Whole numbers decide everything, so the rule replays exactly. There is no Beta b
 - *What a pass clears.* A packet in `om-regulator`, off by default, with what passed: B1 and B2 the pools with evidence on every chance, B3 and B3b the leak and its measuring. If B3b is not shown the leak is the constant 1/512, and if B3 is killed there is none. The "Refactor and improve the existing code" thread is told of the key and receipt before it lands. It is no speed result and does not close G-SHIP part 2.
 - *Limits.* One drafter with one chain; one cost table; text of other models read with the Qwen tokenizer, so token counts are not those models' own; sessions in `grow` depend on the ones before; nothing on Metal or CUDA.
 - *Runner.* `scripts/bench/balance.sh p1 OUT` and `p2 OUT`, then the reader.
+- **RESULT (2026-12-26, criterion pushed as `e2055802` before the run; `evidence/regulator/balance/`).** 192 TEST sessions, 819,307 tokens in `p1` and `p2` together. All eight lines pass. Every arm but `suffix` and `table` starts empty.
+
+| Steps a token | p1 fixed | p1 grow | p2 fixed | p2 grow |
+|---|---|---|---|---|
+| `balance` | 0.9738 | 0.9686 | 0.9279 | 0.9249 |
+| `never` | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| `served`, today's rule | 1.0207 | 1.0233 | 0.9575 | 0.9548 |
+| `suffix`, the best rule in print | 0.9922 | 0.9905 | 0.9355 | 0.9320 |
+| `law`, LAW-1's | 0.9800 | 0.9770 | 0.9316 | 0.9282 |
+| `frozen`, LAW-1's with no fade | 0.9931 | 0.9862 | 0.9372 | 0.9307 |
+| `still`, no leak | 0.9788 | 0.9724 | 0.9308 | 0.9259 |
+| `steady`, leak 1/512 | 0.9768 | 0.9720 | 0.9299 | 0.9267 |
+| `hedge-kind`, the strongest rival | 0.9781 | 0.9733 | 0.9316 | 0.9273 |
+
+  - **B1, the whole: PASS.** 2.6 to 7.5 % fewer steps than no drafting and 0.8 to 2.2 % fewer than `suffix`. All 20 intervals lie below zero. On `p1` today's served rule takes 2.1 to 2.3 % more steps than no drafting at all; this one does not.
+  - **B2, the inflow: PASS.** 0.35 to 0.86 % fewer steps than `law`, in all four. **B2b: PASS**, 0.63 to 1.94 % fewer than `frozen`, in all four.
+  - **B3, the leak against none: PASS.** Three wins of 0.31 to 0.51 % and a tie (-0.10 % [-0.21, +0.001]). **B3b, the leak measured against one constant: PASS**, 0.20 to 0.35 %, in all four.
+  - **B4, kinds: PASS.** 1.6 to 2.7 %. **B5, against the strongest rival: PASS**, 0.26 to 0.48 %, in all four. **B6, the price of learning: PASS**, and below zero: 0.33 to 0.54 % fewer steps than the best fixed length for each kind chosen with TEST known. A fixed choice cannot follow a kind that changes.
+  - *Which leaks were taken (exploratory).* By chances at the end of TEST: on `p1` 1/32 for 86 to 91 % and 1/8 for most of the rest; on `p2` 1/32 for 41 to 55 %, 1/512 for 28 to 33 %, 1/8 for 12 to 31 %. The paper's 0.02 lies just under the most common one. The kinds that settled on 1/512 on `p2` are those with a long match that never needed to change.
+  - *What it does not show.* The floor of 3 standard errors earned nothing: `least`, which has none, ties in all four and is 0.05 to 0.07 % ahead on `p1`. It is kept because it was the arm tested and because it stands still when nothing is known. That a kind's drift is a random walk (H-2's model) is not tested; what is tested is that a leak chosen by foretelling pays.
+  - *Odds.* All eight passed; B3, B3b and B5 were given 45 to 55 %. The gain is larger here than on c2 and c3, where the text of one model at temperature 0 changes little.
+  - *What follows.* §3.7.16's fade is replaced by the leak with an inflow, and its price on what a draft teaches is dropped from the loop: it is the right term where evidence must be bought, and here it is free. The packet is `Pools` in `om-regulator`, off by default.
 
 ### 3.8 Hardware tiers (R13)
 
