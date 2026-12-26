@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Provenance: written in this repository for trial UPDATE-1 (ONE_MIND.md section 3.7.19), 2026-12-26.
 # Trial UPDATE-1 (ONE_MIND 3.7.19): rules for when a harness may change itself, replayed
 # on public recorded outcomes. Fetches the pinned files, checks them, builds the outcome
 # table and runs the replay. No model runs. About five minutes, most of it the download.
