@@ -46,6 +46,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod law;
+
 /// The draft lengths R-042 sat (rows 2, 4, 8, 16), longest first: the
 /// longest that fits the proposal is the default, as the lane's default is
 /// the proposal.
@@ -974,6 +976,9 @@ fn change(a: &[u64], b: &[u64]) -> (f64, f64, f64) {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "law") {
+        return law::main(&args[1..]);
+    }
     if args.len() < 6 {
         eprintln!("usage: update-rule-bench <tokenizer dir> <R-042 summary.txt> <checkpoint> <context> <beta> NAME=home.list:held.list ...");
         return ExitCode::FAILURE;
