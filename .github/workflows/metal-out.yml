@@ -1,0 +1,78 @@
+# The decode step of ours and of mlx-lm with a part left out, and with MLX's memory kept resident or not, on a hosted
+# Apple GPU (PR-OUT-M1, evidence/metal4/out-m1/PREREG.txt). By hand, or when this file changes on the thread's branch.
+# Not a merge check. In process, as metal-share.yml and for its reason.
+name: metal-out
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-hvnjld]
+    paths:
+      - .github/workflows/metal-out.yml
+
+permissions:
+  contents: read
+
+jobs:
+  out:
+    name: Parts left out of the step, ${{ matrix.width }} (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      # The virtual GPU calls itself air64_v27, which MLX reads as generation 2. It is told the M1's own name, so that
+      # MLX picks the kernels it picks on an M1 (backend/metal/device.cpp, metal_gpu_arch).
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The checkpoint's commit on the Hub and the SHA-256 of its model.safetensors. This is the file's own hash, not
+          # the weights digest of R-012 and R-017, which om-server computes over the tensors.
+          - width: 8bit
+            revision: 87e768fbfa03994095f3d14527c80c5ae70c5758
+            weights: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+          - width: 4bit
+            revision: da28692b5f139cb0ec58a356b437486b7dac7462
+            weights: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml. The prompts are read from the history.
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install MLX, mlx-lm and the checkpoint
+        env:
+          WIDTH: ${{ matrix.width }}
+          WEIGHTS: ${{ matrix.weights }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/base/mlx-lm"
+          py="$RUNNER_TEMP/base/mlx-lm/bin/python"
+          "$py" -m pip install --quiet "mlx==0.32.5" "mlx-lm==0.32.2"
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" "$REVISION"
+          echo "$WEIGHTS  $RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/share"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; } | tee "$RUNNER_TEMP/share/machine.txt"
+
+      - name: Fetch the crates
+        run: cargo fetch --locked
+
+      - name: Both steps, whole and with a part left out
+        env:
+          WIDTH: ${{ matrix.width }}
+        run: |
+          PY="$RUNNER_TEMP/base/mlx-lm/bin/python" MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/step_inproc.sh out "$RUNNER_TEMP/share/out"
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: out-${{ matrix.width }}
+          path: ${{ runner.temp }}/share
+          retention-days: 30

@@ -534,6 +534,7 @@ fn trial_in(
     crate::dispatch::new_or_empty(&req.out, "a trial")?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
     let folder = folder.insert(CommandFolder::taken(&out)?);
+    folder.lead = crate::shell::lead_of(&template.args)?;
     fs::create_dir_all(out.join("tasks"))
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     for t in &set.tasks {

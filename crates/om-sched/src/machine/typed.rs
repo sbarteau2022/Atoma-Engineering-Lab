@@ -38,10 +38,11 @@
 //! Provenance: written in this repository for packet DAG-2. No source file.
 
 use crate::abi::PageRef;
-use crate::pages::BlockHash;
-use om_dag::{next_cut, path_of, Dag, Node, PathSpan, Policy};
+use crate::pages::{BlockHash, BlockManager};
+use om_dag::{next_turn_cut, path_of, turn_edges, Dag, Node, PathSpan, Policy};
 use om_ir::text::{Span, SpanId, SpanKind, TokenId};
 use om_ir::OmError;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// What the index keeps for one live request.
@@ -49,6 +50,8 @@ struct ReqPath {
     spans: Vec<Span>,
     path: Vec<PathSpan>,
     orig_len: u32,
+    /// Where its pieces end besides the multiples of the chunk.
+    edges: Vec<u32>,
     /// Leading spans already inserted into the DAG.
     inserted: usize,
 }
@@ -56,6 +59,8 @@ struct ReqPath {
 pub(super) struct TypedIndex {
     dag: Dag,
     chunk: u32,
+    /// Pieces also end at the last page edge inside every span.
+    turns: bool,
     page_tokens: u32,
     ceiling_ids: u64,
     /// Stage OFF, page runs: ids whose pages are on disk. The DAG indexes
@@ -90,6 +95,7 @@ impl TypedIndex {
         Ok(TypedIndex {
             dag: Dag::new(chunk)?,
             chunk,
+            turns: false,
             page_tokens,
             ceiling_ids,
             disk_ids: 0,
@@ -101,6 +107,10 @@ impl TypedIndex {
             #[cfg(test)]
             from_sibling: std::cell::Cell::new(0),
         })
+    }
+
+    pub(super) fn with_turns(self, turns: bool) -> Self {
+        TypedIndex { turns, ..self }
     }
 
     /// The single untyped span (`SpanKind::Span`) an untyped prompt is read as.
@@ -126,12 +136,17 @@ impl TypedIndex {
         salt: &[u8],
     ) -> Result<(), OmError> {
         let path = path_of(&spans, prompt, salt)?;
+        let edges = match self.turns {
+            true => turn_edges(&spans, self.page_tokens),
+            false => Vec::new(),
+        };
         self.reqs.insert(
             id,
             ReqPath {
                 spans,
                 path,
                 orig_len: prompt.len() as u32,
+                edges,
                 inserted: 0,
             },
         );
@@ -195,9 +210,21 @@ impl TypedIndex {
     /// whose tokens are `total` long: its prompt, and for a preempted request
     /// what it had generated.
     pub(super) fn next_cut(&self, id: u64, computed: u32, total: u32) -> Option<u32> {
-        self.reqs
-            .contains_key(&id)
-            .then(|| next_cut(computed, total, self.chunk))
+        let r = self.reqs.get(&id)?;
+        Some(next_turn_cut(computed, total, self.chunk, &r.edges))
+    }
+
+    /// What block `b` of request `id` is hashed with besides its ids. Where
+    /// pieces end at spans, the same ids can be computed in pieces that end
+    /// at different places, and their bytes then differ, so the end of the
+    /// piece that computes the block goes into its name, and through the
+    /// chain into the names of all blocks after it.
+    pub(super) fn block_salt<'a>(&self, id: u64, b: u32, salt: &'a [u8]) -> Cow<'a, [u8]> {
+        let Some(r) = self.reqs.get(&id).filter(|_| self.turns) else {
+            return Cow::Borrowed(salt);
+        };
+        let end = next_turn_cut(b * self.page_tokens, u32::MAX, self.chunk, &r.edges);
+        Cow::Owned([salt, &end.to_le_bytes()].concat())
     }
 
     /// The deepest reusable prefix for request `id` whose tokens are `total`
@@ -259,6 +286,13 @@ impl TypedIndex {
                 if (u64::from(b) + 1) * pt > u64::from(span.end) {
                     break;
                 }
+                // A sibling's block may have been computed in another piece:
+                // it is this prompt's only under the name this one gives it.
+                let name = self.turns.then(|| {
+                    let at = b as usize * pt as usize;
+                    let ids = &prompt[at..at + pt as usize];
+                    BlockManager::chain_hash(blocks.last(), ids, &self.block_salt(id, b, salt))
+                });
                 if let Some((h, page)) = own.and_then(|l| l.get(&b)) {
                     if cached(h, page) {
                         blocks.push(*h);
@@ -280,7 +314,8 @@ impl TypedIndex {
                     .filter(|&&(_, shared_end)| end <= u64::from(shared_end))
                     .find_map(|(node, _)| {
                         let listed = self.node_blocks.get(node)?.get(&b)?;
-                        cached(&listed.0, &listed.1).then_some((node, listed.0))
+                        let ours = name.is_none_or(|n| n == listed.0);
+                        (ours && cached(&listed.0, &listed.1)).then_some((node, listed.0))
                     });
                 match found {
                     Some((_node, h)) => {
@@ -296,7 +331,12 @@ impl TypedIndex {
         }
         let limit = shared_ids.min(total.saturating_sub(1));
         let page_tokens = self.page_tokens;
-        for c in (1..=limit / self.chunk).rev().map(|k| k * self.chunk) {
+        let cuts = std::iter::successors(Some(0), |&at| {
+            let cut = next_turn_cut(at, u32::MAX, self.chunk, &r.edges);
+            (cut <= limit).then_some(cut)
+        });
+        let cuts: Vec<u32> = cuts.skip(1).collect();
+        for c in cuts.into_iter().rev() {
             if !c.is_multiple_of(page_tokens) {
                 continue;
             }
@@ -330,6 +370,20 @@ impl TypedIndex {
         Ok(())
     }
 
+    /// The span of `r` that lists its block `b`, `computed` ids into it.
+    fn ends_in<'a>(&self, r: &'a ReqPath, b: u32, computed: u32) -> Option<&'a PathSpan> {
+        let end = (b + 1) * self.page_tokens;
+        let cut = next_turn_cut(end - 1, u32::MAX, self.chunk, &r.edges);
+        r.path.iter().find(|p| p.end >= end && cut <= computed)
+    }
+
+    /// Whether [`TypedIndex::note_block`] would list a kept block.
+    pub(super) fn lists(&self, id: u64, b: u32, computed: u32) -> bool {
+        self.reqs
+            .get(&id)
+            .is_some_and(|r| self.ends_in(r, b, computed).is_some())
+    }
+
     /// Notes that block `b` of request `id` (ids `b*pt .. (b+1)*pt`) became
     /// full. It is listed, under the span it ends in, only when `kept`: this
     /// request's own `page` was registered under `hash` just now. A block
@@ -352,11 +406,7 @@ impl TypedIndex {
         let Some(r) = self.reqs.get(&id) else {
             return Ok(());
         };
-        let end = (b + 1) * self.page_tokens;
-        if !kept || next_cut(end - 1, u32::MAX, self.chunk) > computed {
-            return Ok(());
-        }
-        let Some(p) = r.path.iter().find(|p| p.end >= end) else {
+        let Some(p) = self.ends_in(r, b, computed).filter(|_| kept) else {
             return Ok(());
         };
         if self.owner.contains_key(&hash) {
@@ -469,7 +519,6 @@ mod tests {
     //! Unit tests of the index alone: states the core's tests cannot reach
     //! without a fault, and the eviction window between two requests.
     use super::*;
-    use crate::pages::BlockManager;
 
     fn sp(kind: SpanKind, start: u32, end: u32) -> Span {
         Span { kind, start, end }

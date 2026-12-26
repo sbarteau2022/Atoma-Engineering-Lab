@@ -1,0 +1,79 @@
+PR-PIECE-PLAN, results. 2026-12-26. Provenance: written in this repository.
+Command: om-reuse pieces --corpus FILE --tokens 4028 --ms 64:6061.0,256:4323.3,512:4106.5,1024:4048.5
+  c1: evidence/mem/corpus-c1/corpus.txt.gz. c3-24 and c3-b: the files of evidence/memory-audit/mem4-bytes*.txt. Below each name, the first
+  16 digits of the file's SHA-256. Times: ours, 4-bit, hosted M1, metal-share run 51879771759, the prompt of 16,000 bytes (4,028 tokens).
+
+Read by the lines of PREREG.txt
+  Q1 wrong. Grid 512 is slower than grid 256 on both halves of c3 and faster on both splits of c1.
+  Q2 holds. Grid 256 takes 0.756 to 0.784 of today.
+  Q3 holds. A turns plan is the fastest in every split, 0.685 to 0.741 of today; turns 256 and longer are nowhere over 0.80.
+  Q4 wrong by a hair. Turns 512 is 4.2 to 5.6 % faster than turns 256, so on c1 it is just outside the 5 %.
+What it says. Cutting also where a turn ends keeps what today's plan can resume: 0 to 0.7 % more tokens computed, where grid 512 computes 8 to
+17 % more. So the length of a piece no longer pays for reuse, and long pieces win. States made fall to a quarter (turns 512).
+The choice. By the rule the fastest is built: turns 1024. Turns 512 is chosen instead, and this is a departure from the rule: 1024 is a
+further 2 to 3 % faster and holds every other stream up for about 1.0 s a piece in place of 0.5 s on this machine. The length is a setting
+of the plan, so 1024 stays one number away.
+Owed: the same with the 8-bit times; the scheduler running the plan; PR-MLX-3 on the new pieces, whose bits are not those of 64.
+
+== c1 4a3778dcdb78ca06
+a piece takes 35.03 ms and 0.9528 ms a token
+  pieces of 64: 6061.0 ms measured, -0.3 % fitted
+  pieces of 256: 4323.3 ms measured, +1.7 % fitted
+  pieces of 512: 4106.5 ms measured, +0.3 % fitted
+  pieces of 1024: 4048.5 ms measured, -1.7 % fitted
+dev: 156 prompts of 2009948 tokens
+  grid    64:    402716 tokens computed,   6372 pieces,   6216 states made,     606.9 s, 1.000 of today
+  grid   128:    409436 tokens computed,   3267 pieces,   3111 states made,     504.6 s, 0.831 of today
+  grid   256:    419676 tokens computed,   1713 pieces,   1557 states made,     459.9 s, 0.758 of today
+  grid   512:    436060 tokens computed,    931 pieces,    775 states made,     448.1 s, 0.738 of today
+  grid  1024:    469852 tokens computed,    540 pieces,    384 states made,     466.6 s, 0.769 of today
+  turns   64:    402716 tokens computed,   6372 pieces,   6216 states made,     606.9 s, 1.000 of today
+  turns  128:    402716 tokens computed,   3504 pieces,   3348 states made,     506.5 s, 0.834 of today
+  turns  256:    402716 tokens computed,   2066 pieces,   1910 states made,     456.1 s, 0.751 of today
+  turns  512:    402844 tokens computed,   1355 pieces,   1199 states made,     431.3 s, 0.711 of today
+  turns 1024:    402908 tokens computed,    993 pieces,    837 states made,     418.7 s, 0.690 of today
+held: 193 prompts of 2418781 tokens
+  grid    64:    520349 tokens computed,   8220 pieces,   8027 states made,     783.8 s, 1.000 of today
+  grid   128:    527837 tokens computed,   4213 pieces,   4020 states made,     650.5 s, 0.830 of today
+  grid   256:    540509 tokens computed,   2206 pieces,   2013 states made,     592.3 s, 0.756 of today
+  grid   512:    564317 tokens computed,   1193 pieces,   1000 states made,     579.5 s, 0.739 of today
+  grid  1024:    597085 tokens computed,    687 pieces,    494 states made,     593.0 s, 0.757 of today
+  turns   64:    520349 tokens computed,   8220 pieces,   8027 states made,     783.8 s, 1.000 of today
+  turns  128:    520477 tokens computed,   4456 pieces,   4263 states made,     652.0 s, 0.832 of today
+  turns  256:    520477 tokens computed,   2578 pieces,   2385 states made,     586.2 s, 0.748 of today
+  turns  512:    520477 tokens computed,   1646 pieces,   1453 states made,     553.6 s, 0.706 of today
+  turns 1024:    520477 tokens computed,   1175 pieces,    982 states made,     537.1 s, 0.685 of today
+== c3-24 4847c476ec995c3a
+a piece takes 35.03 ms and 0.9528 ms a token
+  pieces of 64: 6061.0 ms measured, -0.3 % fitted
+  pieces of 256: 4323.3 ms measured, +1.7 % fitted
+  pieces of 512: 4106.5 ms measured, +0.3 % fitted
+  pieces of 1024: 4048.5 ms measured, -1.7 % fitted
+held: 940 prompts of 17047614 tokens
+  grid    64:   1193086 tokens computed,  19083 pieces,  18143 states made,    1805.3 s, 1.000 of today
+  grid   128:   1224766 tokens computed,  10020 pieces,   9080 states made,    1518.0 s, 0.841 of today
+  grid   256:   1283134 tokens computed,   5480 pieces,   4540 states made,    1414.5 s, 0.784 of today
+  grid   512:   1392190 tokens computed,   3203 pieces,   2263 states made,    1438.7 s, 0.797 of today
+  grid  1024:   1635390 tokens computed,   2070 pieces,   1130 states made,    1630.7 s, 0.903 of today
+  turns   64:   1193086 tokens computed,  19083 pieces,  18143 states made,    1805.3 s, 1.000 of today
+  turns  128:   1194750 tokens computed,  11857 pieces,  10917 states made,    1553.7 s, 0.861 of today
+  turns  256:   1198206 tokens computed,   8236 pieces,   7296 states made,    1430.2 s, 0.792 of today
+  turns  512:   1201214 tokens computed,   6424 pieces,   5484 states made,    1369.6 s, 0.759 of today
+  turns 1024:   1201342 tokens computed,   5500 pieces,   4560 states made,    1337.3 s, 0.741 of today
+== c3-b 982f1286617e0287
+a piece takes 35.03 ms and 0.9528 ms a token
+  pieces of 64: 6061.0 ms measured, -0.3 % fitted
+  pieces of 256: 4323.3 ms measured, +1.7 % fitted
+  pieces of 512: 4106.5 ms measured, +0.3 % fitted
+  pieces of 1024: 4048.5 ms measured, -1.7 % fitted
+held: 987 prompts of 19850115 tokens
+  grid    64:   1338371 tokens computed,  21406 pieces,  20419 states made,    2025.1 s, 1.000 of today
+  grid   128:   1373443 tokens computed,  11219 pieces,  10232 states made,    1701.6 s, 0.840 of today
+  grid   256:   1435011 tokens computed,   6106 pieces,   5119 states made,    1581.2 s, 0.781 of today
+  grid   512:   1560451 tokens computed,   3547 pieces,   2560 states made,    1611.0 s, 0.796 of today
+  grid  1024:   1802115 tokens computed,   2263 pieces,   1276 states made,    1796.3 s, 0.887 of today
+  turns   64:   1338371 tokens computed,  21406 pieces,  20419 states made,    2025.1 s, 1.000 of today
+  turns  128:   1340227 tokens computed,  13125 pieces,  12138 states made,    1736.8 s, 0.858 of today
+  turns  256:   1343427 tokens computed,   8963 pieces,   7976 states made,    1594.0 s, 0.787 of today
+  turns  512:   1346691 tokens computed,   6887 pieces,   5900 states made,    1524.4 s, 0.753 of today
+  turns 1024:   1346819 tokens computed,   5851 pieces,   4864 states made,    1488.2 s, 0.735 of today

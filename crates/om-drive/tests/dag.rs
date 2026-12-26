@@ -94,17 +94,26 @@ fn reuse_ends_after(f: &Fixture, last: SpanKind, shared_len: u32) {
         &mut alone,
         &mut served,
         second.iter().map(|p| p.1.len()).sum(),
-        6,
+        chunk_of(f.recurrent),
         kind,
     );
 }
 
+/// The planned chunk of the fixture: 8 ids dense, one page of 4 recurrent.
+fn chunk_of(recurrent: bool) -> usize {
+    if recurrent {
+        4
+    } else {
+        8
+    }
+}
+
 /// As gate G-DAG-1 judges on the M1: every block the fresh cache holds for
 /// the request is byte-equal to the page the served cache holds under the
-/// same hash (for the reused blocks, the first request's page). `len` ids of
-/// prompt and `new` generated: all but the last id are in the cache, in full
-/// pages of 4.
-fn same_pages(alone: &mut Driver, served: &mut Driver, len: usize, new: usize, label: &str) {
+/// same hash (for the reused blocks, the first request's page). In the cache
+/// are the pages of 4 that whole planned chunks of the `len` prompt ids fill,
+/// and none that decoding wrote (packet MEM-7).
+fn same_pages(alone: &mut Driver, served: &mut Driver, len: usize, chunk: usize, label: &str) {
     let pages = |d: &Driver| -> BTreeMap<[u8; 32], PageId> {
         d.core()
             .cached_blocks()
@@ -123,7 +132,7 @@ fn same_pages(alone: &mut Driver, served: &mut Driver, len: usize, new: usize, l
     let (mine, theirs) = (pages(alone), pages(served));
     assert_eq!(
         mine.len(),
-        (len + new - 1) / 4,
+        len / chunk * chunk / 4,
         "{label}: blocks the fresh cache holds"
     );
     for (hash, page) in &mine {
@@ -218,7 +227,13 @@ fn an_untyped_submit_under_the_dag_is_one_span() {
         let mut alone = open_index(&f, PrefixIndex::Dag);
         alone.submit(request(3, longer.clone(), 4)).unwrap();
         assert_eq!(tokens, finish(&mut alone, 3).0, "recurrent={recurrent}");
-        same_pages(&mut alone, &mut served, longer.len(), 4, "untyped");
+        same_pages(
+            &mut alone,
+            &mut served,
+            longer.len(),
+            chunk_of(recurrent),
+            "untyped",
+        );
     }
 }
 
@@ -235,7 +250,7 @@ fn a_changed_document_reuses_its_longest_shared_start() {
         // System 0..8, document 8..38, user turn after it.
         // The chunk is 8 ids for the dense model and one page (4) for the
         // recurrent one; reuse ends at the last chunk edge at or before `at`.
-        let chunk = if recurrent { 4 } else { 8 };
+        let chunk = chunk_of(recurrent);
         for at in [9usize, 21, 37] {
             let want = (at / chunk * chunk) as u32;
             let mut other = doc.clone();
@@ -262,7 +277,7 @@ fn a_changed_document_reuses_its_longest_shared_start() {
             let (fresh, _) = finish(&mut alone, 2);
             assert_eq!(hit, want, "{label}");
             assert_eq!(with_reuse, fresh, "{label}");
-            same_pages(&mut alone, &mut served, len, 4, &label);
+            same_pages(&mut alone, &mut served, len, chunk, &label);
         }
     }
 }
@@ -379,7 +394,13 @@ fn several_live_sequences_reuse_pages_byte_equal_to_a_fresh_prefill() {
             let (fresh, fresh_hit) = finish(&mut alone, id);
             assert_eq!(fresh_hit, 0, "{label}");
             assert_eq!(tokens, fresh, "{label}: the reply served beside others");
-            same_pages(&mut alone, &mut served, p.0.len(), 6, &label);
+            same_pages(
+                &mut alone,
+                &mut served,
+                p.0.len(),
+                chunk_of(recurrent),
+                &label,
+            );
         }
     }
 }

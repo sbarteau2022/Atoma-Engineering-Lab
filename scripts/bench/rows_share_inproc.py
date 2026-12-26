@@ -2,7 +2,8 @@
 Provenance: written in this repository, 2026-12-23. Consumer: scripts/kaggle/kaggle0.py, KAGGLE0_MODE=share.
 
 mlx-lm's BatchGenerator, the object its server decodes with, on the prompts of a file (a line each, token ids): the
-first alone, then all at once, OM_STEP_NEW tokens each. RT_SHARE names the part computed twice, by rows_share_mlxlm.py. Prints a line a stream in
+first alone, then all at once (or OM_STEP_STREAMS of them), OM_STEP_NEW tokens each, a prompt read in pieces of
+OM_STEP_PIECE tokens (mlx-lm's own 2048 unless given). RT_SHARE names the part computed twice, by rows_share_mlxlm.py. Prints a line a stream in
 the form of inf1_client.py, for rows_share.py. Our side is the test `step_stream` of crates/om-drive.
 Usage: RT_SHARE=<part> python3 rows_share_inproc.py <checkpoint folder> <prompts>
        python3 rows_share_inproc.py --prompts <checkpoint folder> <text> <bytes a prompt> <prompts> > <prompts>"""
@@ -28,8 +29,9 @@ from mlx_lm.generate import BatchGenerator  # noqa: E402
 
 model, _ = load(sys.argv[1])
 prompts = [[int(t) for t in line.split()] for line in open(sys.argv[2])]
-for streams in (1, len(prompts)):
-    batch = BatchGenerator(model, max_tokens=NEW)
+runs = [int(n) for n in os.environ.get("OM_STEP_STREAMS", f"1 {len(prompts)}").split()]
+for streams in runs:
+    batch = BatchGenerator(model, max_tokens=NEW, prefill_step_size=int(os.environ.get("OM_STEP_PIECE", "2048")))
     uids = batch.insert(prompts[:streams])
     start, tokens, at = time.perf_counter_ns(), {u: [] for u in uids}, {u: [] for u in uids}
     while any(len(t) < NEW for t in tokens.values()):

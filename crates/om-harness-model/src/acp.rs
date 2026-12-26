@@ -990,6 +990,51 @@ pub fn stop_reason(outcome: &LoopOutcome) -> &'static str {
     }
 }
 
+/// What the person can do after a run closed this way, shown under the
+/// "Run closed" line in the editor. A run closes for a reason the person can
+/// act on: a budget of the editor's entry was spent, or the model endpoint
+/// refused or did not answer. `None` for a run that closed on its own
+/// account (a finish, a cancel) or for a reason the record alone explains.
+pub fn next_step(outcome: &LoopOutcome) -> Option<String> {
+    use om_harness::ir::harness_loop::ModelFailureKind as K;
+    const NEW_RUN: &str = "Your next prompt starts a new run, which does not see \
+         this run's conversation: say the whole task again in that prompt.";
+    let budget = |what: &str, flag: &str| {
+        format!(
+            "This run spent its {what} ({flag}). {NEW_RUN} To give runs more \
+             room, raise {flag} in the editor's entry for om-loop acp."
+        )
+    };
+    match outcome {
+        LoopOutcome::TurnLimit => Some(budget("turns", "--max-turns")),
+        LoopOutcome::ToolCallLimit => Some(budget("tool calls", "--max-tool-calls")),
+        LoopOutcome::TimeBudget => Some(budget("time", "--wall-seconds")),
+        LoopOutcome::TokenCeiling => Some(budget("tokens", "--token-ceiling")),
+        LoopOutcome::ContextWindow => Some(format!(
+            "The conversation filled the model's context window (--context-window). {NEW_RUN}"
+        )),
+        LoopOutcome::IdleLimit => Some(format!(
+            "The model answered several turns without calling a tool. {NEW_RUN}"
+        )),
+        LoopOutcome::ModelFailed(K::Auth) => Some(
+            "The model endpoint refused the key (401 or 403). Replace the key the \
+             endpoint is given, then send the prompt again."
+                .to_string(),
+        ),
+        LoopOutcome::ModelFailed(K::Connection) => Some(
+            "Nothing answered at --endpoint. Start the server or relay there, then \
+             send the prompt again."
+                .to_string(),
+        ),
+        LoopOutcome::ModelFailed(K::RateLimited) => Some(
+            "The model endpoint is rate-limiting (429). Wait a minute, then send the \
+             prompt again."
+                .to_string(),
+        ),
+        _ => None,
+    }
+}
+
 // ------------------------------------------------------------ the server
 
 struct Session {
@@ -1306,7 +1351,7 @@ impl Server {
         )?;
         if servers > 0 {
             shared.message(format!(
-                "Note: the editor listed {servers} MCP server(s); om-loop acp does not attach editor MCP servers in this build (give them to om-loop with --mcp-server)."
+                "Note: the editor listed {servers} MCP server(s). This build does not attach them: an MCP server would run outside the shell jail, so om-loop acp refuses --mcp-server as well. The agent works with its own tools: the shell inside the jail, file reads and edits."
             ));
         }
         self.sessions.insert(
@@ -1479,6 +1524,9 @@ impl Server {
                         let summary = summary.filter(|_| outcome != LoopOutcome::Cancelled);
                         if let Some(s) = summary.filter(|s| !s.is_empty()) {
                             words.push_str(&format!("\n\n{}", String::from_utf8_lossy(&s)));
+                        }
+                        if let Some(step) = next_step(&outcome) {
+                            words.push_str(&format!("\n\n{step}"));
                         }
                         shared.message(words);
                         shared.answer(stop_reason(&outcome));
@@ -2079,5 +2127,23 @@ mod tests {
         assert_eq!(stop_reason(&LoopOutcome::Cancelled), "cancelled");
         assert_eq!(stop_reason(&LoopOutcome::TurnLimit), "max_turn_requests");
         assert_eq!(stop_reason(&LoopOutcome::TokenCeiling), "max_tokens");
+    }
+
+    #[test]
+    fn a_closed_run_says_what_to_do_next() {
+        use om_harness::ir::harness_loop::ModelFailureKind as K;
+        let turns = next_step(&LoopOutcome::TurnLimit).expect("a turn limit has a next step");
+        assert!(turns.contains("--max-turns"), "{turns}");
+        assert!(turns.contains("new run"), "{turns}");
+        let wall = next_step(&LoopOutcome::TimeBudget).expect("a wall has a next step");
+        assert!(wall.contains("--wall-seconds"), "{wall}");
+        let calls = next_step(&LoopOutcome::ToolCallLimit).expect("a call limit has a next step");
+        assert!(calls.contains("--max-tool-calls"), "{calls}");
+        let auth = next_step(&LoopOutcome::ModelFailed(K::Auth)).expect("auth has a next step");
+        assert!(auth.contains("key"), "{auth}");
+        let conn = next_step(&LoopOutcome::ModelFailed(K::Connection)).expect("connection has one");
+        assert!(conn.contains("--endpoint"), "{conn}");
+        assert_eq!(next_step(&LoopOutcome::Finished), None);
+        assert_eq!(next_step(&LoopOutcome::Cancelled), None);
     }
 }

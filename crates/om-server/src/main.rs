@@ -21,6 +21,7 @@ use om_gate::verify::{verify_frames, verify_log, Verified};
 use om_gate::{head_path, plain_name, CredentialDigest, Policy, Principals, Role, TokenAt};
 use om_intel::{thread_plan, Evidence, Purpose, RuleId};
 use om_ir::digest::Digest32;
+use om_regulator::ir::chance::Price;
 use om_regulator::ir::regulator::MAX_DRAFTS;
 use om_server::auth::{self, Gate};
 use om_server::backend::{Backend, PrefixChoice, RegulatorChoice};
@@ -46,7 +47,8 @@ const USAGE: &str =
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
                   [--restore-points DIR] [--checkpoint-every STEPS]
                   [--draft lookup|recall [--draft-len N] [--efe-beta B]
-                   [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]]
+                   [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]
+                   [--draft-pools N=C,...]]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
                   [--width-costs FILE]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
@@ -60,7 +62,7 @@ const USAGE: &str =
                   [--step-cost reported] [--width-costs FILE]]
        om-server verify-run --run-dir DIR (--manifest-digest HEX | --unclosed) --model DIR
                  [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
-                  [--recall-store FILE] [--recall-rule R]]
+                  [--recall-store FILE] [--recall-rule R] [--draft-pools N=C,...]]
                  [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
@@ -317,6 +319,14 @@ const USAGE: &str =
                   the exact key misses (part 7); it needs a store written with
                   --tokenizer-dir and the same --tokenizer-dir here, whose
                   byte table must equal the store's
+  --draft-pools N=C,...  with --draft recall, rule freq and the regulator on:
+                  no default. The regulator says how many of the recalled
+                  tokens to draft, N or none, from what drafts of the same
+                  kind would have saved so far (packet POOLS, ONE_MIND 3.7.17).
+                  C is what a step with N drafts costs here, in hundredths of a
+                  plain step: state what you measured, longest N first, as
+                  3=216,1=163. --regulator shadow records the answer and
+                  drafts as without it
   --draft-len N   with --draft lookup or recall: draft at most N tokens
                   (1 to 16) instead of as many as the lane offers (at most 16)
   --ref-pages, --ref-max-running, --ref-max-waiting, --ref-ingress
@@ -860,8 +870,9 @@ enum EngineConfig {
     Mlx(MlxConfig),
 }
 
-/// `--draft lookup|recall`, `--draft-len N`, `--recall-store FILE` and
-/// `--recall-rule R`, read in any order and joined once every argument is read.
+/// `--draft lookup|recall`, `--draft-len N`, `--recall-store FILE`,
+/// `--recall-rule R` and `--draft-pools N=C,...`, read in any order and joined
+/// once every argument is read.
 #[derive(Default)]
 struct DraftFlags {
     lane: Option<&'static str>,
@@ -869,6 +880,7 @@ struct DraftFlags {
     store: Option<PathBuf>,
     rule: Option<String>,
     efe_beta: Option<om_ir::q32::Q32_31>,
+    pools: Option<Vec<Price>>,
 }
 
 /// Lane R's read rule when `--recall-rule` is not given: the rule with the
@@ -916,6 +928,22 @@ impl DraftFlags {
         Ok(())
     }
 
+    /// `--draft-pools N=C,...`; om-drive checks the lengths and prices.
+    fn pools(&mut self, v: &str) -> Result<(), String> {
+        let price = |part: &str| {
+            let (length, hundredths) = part.split_once('=')?;
+            Some(Price {
+                length: length.parse().ok()?,
+                hundredths: hundredths.parse().ok()?,
+            })
+        };
+        let prices: Option<Vec<Price>> = v.split(',').map(price).collect();
+        self.pools = Some(prices.ok_or_else(|| {
+            format!("--draft-pools {v}: need lengths and their prices in hundredths of a plain step, as 3=216,1=163")
+        })?);
+        Ok(())
+    }
+
     fn len(&mut self, v: &str) -> Result<(), String> {
         let n = v
             .parse::<u8>()
@@ -927,14 +955,14 @@ impl DraftFlags {
     /// The lane, checked by om-drive's own rule; `None` when `--draft` was
     /// not given.
     fn lane(self) -> Result<Option<DraftLane>, String> {
-        let recall_flags = self.store.is_some() || self.rule.is_some();
-        if self.lane != Some("recall") && recall_flags {
-            let flag = if self.store.is_some() {
-                "--recall-store"
-            } else {
-                "--recall-rule"
-            };
-            return Err(format!("{flag} belongs to --draft recall"));
+        for (flag, given) in [
+            ("--recall-store", self.store.is_some()),
+            ("--recall-rule", self.rule.is_some()),
+            ("--draft-pools", self.pools.is_some()),
+        ] {
+            if given && self.lane != Some("recall") {
+                return Err(format!("{flag} belongs to --draft recall"));
+            }
         }
         if self.lane.is_none() && self.efe_beta.is_some() {
             return Err("--efe-beta belongs to --draft lookup or --draft recall".into());
@@ -974,6 +1002,7 @@ impl DraftFlags {
                     source: om_drive::DraftSource::Recall(om_drive::RecallLane {
                         store: Arc::new(store),
                         rule,
+                        pools: self.pools,
                     }),
                     efe_beta: self.efe_beta,
                 }
@@ -1451,6 +1480,13 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 draft.efe_beta(&v)?;
                 engine_flags.push(("--efe-beta", Some(EngineName::Reference)));
             }
+            "--draft-pools" => {
+                let v = args
+                    .next()
+                    .ok_or("--draft-pools needs lengths and prices")?;
+                draft.pools(&v)?;
+                engine_flags.push(("--draft-pools", Some(EngineName::Reference)));
+            }
             "--recall-store" => {
                 let v = args.next().ok_or("--recall-store needs a file")?;
                 draft.store(&v);
@@ -1563,6 +1599,8 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
             "--draft" => draft.draft(&value("lookup or recall")?)?,
             "--draft-len" => draft.len(&value("a count")?)?,
+            "--efe-beta" => draft.efe_beta(&value("a decimal")?)?,
+            "--draft-pools" => draft.pools(&value("lengths and prices")?)?,
             "--recall-store" => draft.store(&value("a file")?),
             "--recall-rule" => draft.rule(&value("recent, freq, torus, flat or scope")?),
             "--step-program" => {
@@ -3963,6 +4001,39 @@ mod tests {
             Ok(Some(DraftLane { length: DraftLength::Fixed(2), source: om_drive::DraftSource::Recall(r), efe_beta: None }))
                 if r.rule == om_torus::recall_store::Rule::Torus
         ));
+        // Packet POOLS: the prices ride on lane R, under rule freq only.
+        let pooled = |v: &str, more: &[&str]| {
+            let mut a = vec!["--draft", "recall", "--recall-store", f, "--draft-pools", v];
+            a.extend(more);
+            draft_of(&a)
+        };
+        match pooled("3=216,1=163", &[]) {
+            Ok(Some(DraftLane {
+                source: om_drive::DraftSource::Recall(r),
+                ..
+            })) => {
+                let price = |length, hundredths| Price { length, hundredths };
+                assert_eq!(r.pools, Some(vec![price(3, 216), price(1, 163)]));
+            }
+            other => panic!("{other:?}"),
+        }
+        for (v, more, says) in [
+            ("3:216", &[][..], "need lengths and their prices"),
+            ("1=163,3=216", &[], "not strictly descending"),
+            ("3=99", &[], "below a plain step"),
+            ("3=400", &[], "can never be paid back"),
+            ("17=200", &[], "outside 1..=16"),
+            ("3=216", &["--recall-rule", "torus"], "under read rule freq"),
+            ("3=216", &["--efe-beta", "1"], "under read rule freq, alone"),
+            ("3=216", &["--draft-len", "2"], "on lengths the lane drafts"),
+        ] {
+            let e = pooled(v, more).unwrap_err();
+            assert!(e.contains(says), "{v} {more:?}: {e}");
+        }
+        assert_eq!(
+            draft_of(&["--draft", "lookup", "--draft-pools", "3=216"]),
+            Err("--draft-pools belongs to --draft recall".into())
+        );
         // Rule scope needs the store's byte table; a store written without
         // --tokenizer-dir has none and is refused, naming the fix.
         let e = draft_of(&[
@@ -4050,6 +4121,18 @@ mod tests {
                     length: DraftLength::Fixed(2),
                     source: om_drive::DraftSource::Session,
                     efe_beta: None,
+                }),
+                ..
+            })
+        ));
+        // A run under an expected free energy could not be verified before
+        // 2026-12-26: verify-run listed the flag and did not take it.
+        assert!(matches!(
+            verify(&["--draft", "lookup", "--efe-beta", "0.5"]),
+            Ok(Command::VerifyRun {
+                draft: Some(DraftLane {
+                    efe_beta: Some(om_ir::q32::Q32_31::HALF),
+                    ..
                 }),
                 ..
             })

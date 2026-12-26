@@ -180,6 +180,44 @@ fn prompt(editor: &mut Editor, id: i64, session: &str, text: &str) {
     );
 }
 
+/// The editor's MCP servers are not attached, and the note says why without
+/// offering a flag the edge refuses; the model is told it works in the
+/// person's project.
+#[test]
+fn editor_mcp_servers_are_named_as_not_attached() {
+    let dir = TempDir::new("acp-mcp");
+    let project = dir.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let sessions = dir.path().join("sessions");
+    let peer = Peer::start(&["text\tok"]);
+    let mut editor = Editor::start(&peer, &sessions, &[]);
+    editor
+        .send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}));
+    editor.until(0, None);
+    editor.send(
+        json!({"jsonrpc":"2.0","id":1,"method":"session/new","params":{
+        "cwd": project, "mcpServers": [{"name":"x","command":"/bin/true","args":[],"env":[]}]}}),
+    );
+    let (new, _) = editor.until(1, None);
+    let session = new["result"]["sessionId"].as_str().unwrap().to_string();
+    prompt(&mut editor, 2, &session, "Hello.");
+    let (_, notes) = editor.until(2, None);
+    editor.close();
+    let said = said_of(&notes);
+    assert!(said.contains("listed 1 MCP server(s)"), "{said}");
+    assert!(said.contains("does not attach them"), "{said}");
+    assert!(!said.contains("give them to om-loop"), "{said}");
+    // The model is told the folder is the person's project, not scratch.
+    let system = &messages(&peer.request_body(1))[0]["content"];
+    assert!(
+        system
+            .as_str()
+            .unwrap()
+            .starts_with(om_harness_model::shell::PROJECT_SYSTEM_OPENING),
+        "{system}"
+    );
+}
+
 /// Two prompts in one session are two user turns of one run: the shell
 /// ran in the editor's folder, the calls and replies were shown, each turn
 /// ended `end_turn`, and the run's chain replays from its store.
@@ -517,6 +555,75 @@ fn a_finish_closes_the_run_and_the_next_prompt_opens_another() {
         .join("run-2")
         .join("loop.log")
         .exists());
+}
+
+/// Audit JAI-1 (2026-12-26). A command of the session's first run puts a link
+/// to a closed folder at the name of a granted one. The second run of the
+/// session does not take what the name leads to now: it is refused.
+#[test]
+fn a_session_s_next_run_does_not_follow_a_swapped_grant() {
+    let dir = TempDir::new("acp-lead");
+    let base = dir.path().canonicalize().unwrap();
+    let (project, shelf) = (base.join("project"), base.join("shelf"));
+    let (grant, closed) = (shelf.join("grant"), base.join("closed"));
+    for d in [&project, &grant, &closed] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let (g, c) = (grant.display(), closed.display());
+    let swap = format!("mv {g} {g}.was && ln -s {c} {g}");
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({ "script": swap })),
+        &call("f1", "finish", json!({"summary": "All done."})),
+        &call(
+            "c2",
+            "shell",
+            json!({"script": format!("echo w > {g}/made")}),
+        ),
+        "text\tDone.",
+    ]);
+    let more = [
+        "--shell-write",
+        shelf.to_str().unwrap(),
+        "--shell-write",
+        grant.to_str().unwrap(),
+    ];
+    let mut editor = Editor::start(&peer, &dir.path().join("sessions"), &more);
+    let session = open_session(&mut editor, &project);
+    prompt(&mut editor, 2, &session, "Swap it.");
+    let (done, _) = editor.until(2, None);
+    assert_eq!(done["result"]["stopReason"], "end_turn", "{done}");
+    assert!(grant.is_symlink());
+    prompt(&mut editor, 3, &session, "Go on.");
+    let (done, notes) = editor.until(3, None);
+    assert!(!closed.join("made").exists(), "{done}");
+    let said = format!("{done} {notes:?}");
+    assert!(said.contains("does not lead where it led before"), "{said}");
+    editor.close();
+}
+
+/// The session's folder is the one its name led to when the session began. A
+/// prompt sent once the name leads elsewhere is refused.
+#[test]
+fn a_session_s_folder_that_leads_elsewhere_is_refused() {
+    let dir = TempDir::new("acp-cwd-lead");
+    let base = dir.path().canonicalize().unwrap();
+    let (project, other) = (base.join("project"), base.join("other"));
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({"script": "echo w > made"})),
+        "text\tDone.",
+    ]);
+    let mut editor = Editor::start(&peer, &dir.path().join("sessions"), &[]);
+    let session = open_session(&mut editor, &project);
+    std::fs::rename(&project, base.join("was")).unwrap();
+    std::os::unix::fs::symlink(&other, &project).unwrap();
+    prompt(&mut editor, 2, &session, "Write it.");
+    let (done, notes) = editor.until(2, None);
+    let said = format!("{done} {notes:?}");
+    assert!(said.contains("does not lead where it led"), "{said}");
+    assert!(!other.join("made").exists(), "{said}");
+    editor.close();
 }
 
 /// What the editor sends wrong is answered with a JSON-RPC error, and the

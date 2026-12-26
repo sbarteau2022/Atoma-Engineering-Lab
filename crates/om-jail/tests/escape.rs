@@ -146,7 +146,7 @@ fn the_kernel_handles_every_right_it_knows() {
     assert!(jail.abi() >= 1);
     assert_eq!(jail.handled(), om_jail::handled_for(jail.abi()));
     // Every rule carries only handled rights.
-    for (_, rights) in jail.rules(Path::new("/")) {
+    for (_, rights) in jail.rules(Path::new("/")).unwrap() {
         assert_eq!(rights & !jail.handled(), 0);
     }
 }

@@ -1,0 +1,20 @@
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+om-jail: what is built, what each is expected to do, and the line that rejects it. Written 2026-12-26 before any of it.
+
+JAI-1  A run's jail is resolved once. The executor already makes the ruleset when it is made and throws it away; it keeps it and starts
+       every command from it, so a rule stays on the folder it was made for. Every other place that makes a jail after a model's command
+       ran takes it from the run's first one. The devices are asked about on the opened folder, not on its name.
+       Test: S1 and A1 as tests of the executor, not only of the crate. Rejected if any swapped grant reads, writes or lists outside.
+JAI-2  sweep_orphans goes on until a look finds none. Test: S2, 50 of 50.
+JAI-3  Tree::end first stops the clock (SIGSTOP) of all it finds until a look finds nothing new, then kills. A stopped process cannot fork.
+       Test: S3, 0 of 200 outlive it. Rejected with one.
+JAI-4  A supervised command leads its own SESSION, not only its group: a process can never join another session, so whatever is a child of
+       the harness in a session that is not the harness's is an orphan of a command, and nothing else is. The harness adopts orphans
+       whenever it supervises, not only in a dispatch. Test: A2, 0 of 200, and a child the harness started itself (an MCP server) lives on.
+JAI-5  A command whose parent died before it asked to die with it does not start (getppid after the call).
+JAI-6  The filter refuses the calls that only an administrator or a profiler needs (list from A3, with the reason for each one left open).
+       New name for the rule, bound in the identity; recorded runs keep theirs. Test: the tables of tests/closes.rs and A3.
+       Rejected if python, git, cargo, node, gdb or a CUDA start (T4) works outside the changed jail and not in it.
+JAI-7  A look costs by the command's processes. Predicted: under 1 ms with 1,000 others. Rejected if a process found before is missed.
+NOT BUILT, said in the text: JAI-8 modes, owners and times outside the grants (no right in any released Landlock); JAI-9 the rights of
+versions 9, 10 and 12 (no machine here has them, so nothing could be tested; the filter closes the same doors today).

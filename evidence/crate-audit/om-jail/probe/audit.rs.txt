@@ -1,0 +1,45 @@
+// Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2), 2026-12-26; runs against the code of 531a84bb.
+use om_jail::{tree::*, *};
+use std::{fs, path::{Path,PathBuf}, process::*, time::{Duration,Instant}, os::unix::fs::PermissionsExt};
+fn sh(rs:&Ruleset, wd:&Path, s:&str)->String{ let o=rs.command("/bin/sh").arg("-c").arg(s).current_dir(wd).stdin(Stdio::null()).output().unwrap(); format!("{:?} out={} err={}",o.status.code(),String::from_utf8_lossy(&o.stdout).trim(),String::from_utf8_lossy(&o.stderr).trim())}
+fn live(tag:&str)->usize{ let o=Command::new("pgrep").args(["-fc",tag]).output().unwrap(); String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(0)}
+fn med(mut v:Vec<f64>)->f64{v.sort_by(|a,b|a.total_cmp(b)); v[v.len()/2]}
+fn main(){
+  let b=std::env::temp_dir().join(format!("jq{}",std::process::id()));
+  for d in ["w/out","w/tmp","w/dev","secret"]{fs::create_dir_all(b.join(d)).unwrap();}
+  for d in ["","w","w/out","w/tmp","w/dev","secret"]{fs::set_permissions(b.join(d),fs::Permissions::from_mode(0o755)).unwrap();}
+  let w=b.join("w"); let s=b.join("secret");
+  let j=Jail::new(vec![w.join("dev")],vec![w.join("out")],Network::Closed).unwrap().with_tmp(w.join("tmp")).unwrap();
+  let r=j.ruleset(&w).unwrap();
+  sh(&r,&w,&format!("rmdir out && ln -s {} out",s.display()));
+  match j.ruleset(&w){Ok(r)=>println!("A1 write: {}",sh(&r,&w,&format!("echo x>{0}/made; ls {0}",s.display()))),Err(e)=>println!("A1 write refused {e}")}
+  sh(&r,&w,&format!("rm out; mkdir out; rm {}/made; rmdir tmp && ln -s {} tmp",s.display(),s.display())); let _=fs::remove_file(s.join("made"));
+  match j.ruleset(&w){Ok(r)=>println!("A1 tmp: {}",sh(&r,&w,&format!("echo x>{0}/made; ls {0}",s.display()))),Err(e)=>println!("A1 tmp refused {e}")}
+  sh(&r,&w,"rm tmp; mkdir tmp; rmdir dev && ln -s /dev dev");
+  match j.ruleset(&w){Ok(r)=>println!("A1 dev: {}",sh(&r,&w,"ls /dev | wc -l")),Err(e)=>println!("A1 dev refused {e}")}
+  sh(&r,&w,"rm dev; mkdir dev");
+  // A2
+  let mut left=0; for _ in 0..20 {let mut c=Command::new("/bin/sh"); c.arg("-c").arg("setsid sh -c 'setsid sleep 8881 & exit 0' & exit 0"); prepare(&mut c); let mut ch=c.spawn().unwrap(); let mut t=Tree::of(&ch); std::thread::sleep(Duration::from_millis(30)); let e=t.end(&mut ch,END_BOUND); if live("^sleep 8881")>0 {left+=1; if left==1 {println!("A2 {e:?}")}} Command::new("pkill").args(["-9","-f","^sleep 8881"]).status().unwrap(); std::thread::sleep(Duration::from_millis(10));}
+  println!("A2 {left} of 20 survive");
+  // A4
+  let r=j.ruleset(&w).unwrap(); let (mut a,mut u,mut f)=(vec![],vec![],vec![]);
+  for _ in 0..300 { let t=Instant::now(); Command::new("/bin/true").current_dir(&w).status().unwrap(); u.push(t.elapsed().as_secs_f64()*1e3);
+    let t=Instant::now(); r.command("/bin/true").current_dir(&w).status().unwrap(); a.push(t.elapsed().as_secs_f64()*1e3);
+    let t=Instant::now(); let _=j.ruleset(&w).unwrap(); f.push(t.elapsed().as_secs_f64()*1e3);}
+  println!("A4 plain {:.3} jailed {:.3} ruleset {:.3} ms",med(u),med(a),med(f));
+  // A5
+  for n in [0,1000]{ let mut kids:Vec<Child>=(0..n).map(|_|Command::new("sleep").arg("60").spawn().unwrap()).collect();
+    let mut c=Command::new("sleep"); c.arg("60"); prepare(&mut c); let mut ch=c.spawn().unwrap(); let mut t=Tree::of(&ch);
+    let v=(0..50).map(|_|{let i=Instant::now(); t.observe(); i.elapsed().as_secs_f64()*1e3}).collect(); println!("A5 +{n}: {:.2} ms",med(v)); t.end(&mut ch,END_BOUND).unwrap(); for k in &mut kids{k.kill().unwrap();k.wait().unwrap();}}
+  // A3/A6: every call number with null args, one process each
+  let py=r#"
+import ctypes,os,sys
+l=ctypes.CDLL(None,use_errno=True); l.syscall.restype=ctypes.c_long
+n=int(sys.argv[1]); a=[ctypes.c_long(int(x,0)) for x in sys.argv[2:]]
+r=l.syscall(ctypes.c_long(n),*a); print(r,ctypes.get_errno())
+"#; fs::write(w.join("c.py"),py).unwrap();
+  for (name,nr,args) in [("bpf",321,"0 0 0"),("perf_event_open",298,"0 0 0 0 0"),("userfaultfd",323,"1"),("kexec_load",246,"0 0 0 0"),("mount",165,"0 0 0 0 0"),("umount2",166,"0 0"),("pivot_root",155,"0 0"),("open_by_handle_at",304,"0 0 0"),("name_to_handle_at",303,"0 0 0 0 0"),("lookup_dcookie",212,"0 0 0"),("quotactl",179,"0 0 0 0"),("syslog",103,"2 0 0"),("swapon",167,"0 0"),("init_module",175,"0 0 0"),("process_vm_readv",310,"1 0 0 0 0 0"),("kcmp",312,"1 1 0 0 0"),("ptrace",101,"16 1 0 0"),("fanotify_init",300,"0 0"),("fsopen",430,"0 0"),("open_tree",428,"0 0 0"),("move_mount",429,"0 0 0 0 0"),("personality",135,"0x0040000"),("migrate_pages",256,"0 0 0 0"),("move_pages",279,"0 0 0 0 0 0"),("mbind",237,"0 0 0 0 0 0"),("set_mempolicy",238,"0 0 0"),("vhangup",153,""),("iopl",172,"3"),("settimeofday",164,"0 0"),("acct",163,"0"),("chroot",161,"0"),("uselib",134,"0"),("modify_ldt",154,"0 0 0")]{
+    let one=|jl:bool|{let mut c=if jl{r.command("/usr/bin/python3")}else{Command::new("/usr/bin/python3")}; c.arg(w.join("c.py")).arg(nr.to_string()).args(args.split_whitespace()).current_dir(&w).stdin(Stdio::null()); let o=c.output().unwrap(); format!("{} {:?}",String::from_utf8_lossy(&o.stdout).trim(),o.status.code())};
+    println!("A3 {name}: jailed {}",one(true)); }
+  fs::remove_dir_all(&b).unwrap();
+}

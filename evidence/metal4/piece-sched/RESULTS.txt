@@ -1,0 +1,19 @@
+PACKET PIECE-SCHED, results. 2026-12-26. Provenance: written in this repository. Data: mem4-sched.txt (each part is named corpus-gigabytes-piece).
+
+Tokens resumed, in thousands     c1 dev   c1 held   c3-24    c3-b
+  400 GB  pieces of one page       1578      1856    14657   17173
+          pieces of 512            1578      1856    14650   17166
+  40 GB   one page, pools 1:1       678       420     1956    1817
+          one page, pools 4:1      1562      1836     9153    8688
+          one page, pools 8:1      1545      1809    13268   12660
+          512, pools 4:1           1578      1856     9209    8753
+          512, pools 8:1           1578      1856    11496   10824
+
+  B1 holds: the same on c1, 0.04 % fewer on c3-24 and c3-b.
+  B2 holds on every split. It asked little: at 40 GB one-page pieces with a state every 4 pages come to the same as pieces of 512 (0.6 to 1.1 %
+     fewer), and with a state every 8 pages they resume 15 and 17 % MORE on the two long corpora. What helps a small pool is fewer states, and
+     pieces of 512 already hold them down; the two cannot be combined yet, since a stride other than 1 is refused with pieces.
+  B3 holds: 1,600 seeds, no reused token whose pieces differ from a fresh run's. One older check of the fuzz test, that a lone request is at
+     some seed ended for want of pages, is asked only without pieces: with them it does not come up.
+Built and off: no server sets `piece_tokens`. Owed before it is served: PR-MLX-3 at this cut on the M1, the server's memory plan and kernel
+bands for a longer piece, spans handed in by the server's backend, and how long the other streams wait behind a piece.

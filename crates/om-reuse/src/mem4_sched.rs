@@ -1,12 +1,19 @@
 //! `om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N]
-//! [--from-stride N] [--disk]`: what the scheduler resumes when pages and recurrent
+//! [--from-stride N] [--to-stride N] [--disk] [--replies] [--no-think]
+//! [--decoded] [--piece N]`: what the scheduler resumes when pages and recurrent
 //! states share N GB, for each distance between states (packet MEM-4,
 //! evidence/memory-audit/PREREG-MEM-4.txt).
 //!
 //! Provenance: written in this repository (packet MEM-4); no outside code.
 //!
 //! No model runs: the prompts, their spans and the lengths of the replies are
-//! the corpus', the replies' ids are made up, and nothing here is a time. The
+//! the corpus', the replies' ids are made up, and nothing here is a time. With
+//! `--replies` a reply is what the next prompt repeats after this one, where
+//! it starts with this one; `--no-think` empties the thoughts of the prompts
+//! ([`without_thoughts`]); `--decoded` caches the pages decoding wrote, the
+//! rule before packet MEM-7 (evidence/memory-audit/PREREG-MEM-7.txt).
+//! `--piece N` ends pieces at every N tokens and at spans, with a state at
+//! each; a distance then only splits the bytes into pages and slots. The
 //! sessions of a split, or `--in-turn` of them at a time, each send their next
 //! prompt once a round, at most [`RUNNING`] running at once.
 
@@ -20,6 +27,7 @@ use om_sched::{
     FcfsLazyLru, InputEvent, Output, PrefixIndex, Refusal, Request, RequestSampling,
     SchedulerConfig, SchedulerCore, StepResult,
 };
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const PAGE: u32 = 64;
@@ -45,7 +53,16 @@ struct Disk {
     state: u64,
 }
 
+/// The replies are those the next prompts repeat; decoded pages are cached.
+#[derive(Clone, Copy, Default)]
+struct Rule {
+    replies: bool,
+    decoded: bool,
+    piece: Option<u32>,
+}
+
 struct Arm {
+    rule: Rule,
     stride: u32,
     snapshots: u32,
     pages: u32,
@@ -80,6 +97,7 @@ impl Alone {
 fn config(arm: &Arm, spill: bool) -> SchedulerConfig {
     SchedulerConfig {
         prompt_end_states: false,
+        piece_tokens: arm.rule.piece,
         page_tokens: PAGE,
         page_count: arm.pages,
         snapshot_count: arm.snapshots,
@@ -88,15 +106,61 @@ fn config(arm: &Arm, spill: bool) -> SchedulerConfig {
         mode: DetMode::Deterministic,
         max_running: RUNNING,
         max_seqs_per_step: RUNNING,
-        token_budget: RUNNING * PAGE,
+        token_budget: RUNNING * arm.rule.piece.unwrap_or(PAGE),
         prefill_chunk: PAGE,
         prefix_cache: true,
         max_waiting: 1024,
         persist: false,
         spill_snapshots: spill,
-        prefix_index: PrefixIndex::Dag,
-        checkpoint_stride: Some(arm.stride),
+        prefix_index: if arm.rule.decoded {
+            PrefixIndex::DagDecoded
+        } else {
+            PrefixIndex::Dag
+        },
+        checkpoint_stride: Some(arm.rule.piece.map_or(arm.stride, |_| 1)),
     }
+}
+
+/// The prompt with every thought replaced by the empty one, as if no reply had
+/// thought. The empty one is the prompt's own last four ids (open, gap, close,
+/// gap), which the template writes with thinking off.
+fn without_thoughts(r: &crate::corpus::Request) -> crate::corpus::Request {
+    let mut out = r.clone();
+    let Some(&[open, gap, close, after]) = r.ids.last_chunk::<4>() else {
+        return out;
+    };
+    let (mut ids, mut inside) = (Vec::with_capacity(r.ids.len()), false);
+    // Where each id of the old prompt starts in the new one.
+    let mut at = Vec::with_capacity(r.ids.len() + 1);
+    for &id in &r.ids {
+        at.push(ids.len() as u32);
+        if id == open {
+            inside = true;
+            ids.extend([open, gap]);
+        }
+        if !inside {
+            ids.push(id);
+        }
+        if inside && id == close {
+            inside = false;
+            ids.push(close);
+        }
+    }
+    debug_assert_eq!(ids.last(), Some(&after));
+    at.push(ids.len() as u32);
+    for s in &mut out.spans {
+        (s.start, s.end) = (at[s.start as usize], at[s.end as usize]);
+    }
+    out.spans.retain(|s| s.start < s.end);
+    out.ids = ids;
+    out
+}
+
+/// What `next` repeats after this prompt, no longer than its reply.
+fn repeated<'a>(r: &crate::corpus::Request, next: Option<&'a crate::corpus::Request>) -> &'a [u32] {
+    let after = next.and_then(|n| n.ids.strip_prefix(&r.ids[..]));
+    let after = after.unwrap_or_default();
+    &after[..after.len().min(r.reply_len as usize)]
 }
 
 fn run(
@@ -125,11 +189,18 @@ fn run(
     let mut id = 0u64;
     let rounds = groups.iter().flat_map(|g| {
         let n = g.iter().map(|s| s.requests.len()).max().unwrap_or(0);
-        (0..n).map(move |round| g.iter().filter_map(move |s| s.requests.get(round)))
+        (0..n).map(move |round| {
+            g.iter()
+                .filter_map(move |s| Some((s.requests.get(round)?, s.requests.get(round + 1))))
+        })
     });
     for round in rounds {
-        for r in round {
+        let mut replies = BTreeMap::new();
+        for (r, next) in round {
             id += 1;
+            if arm.rule.replies {
+                replies.insert(id, (r.ids.len(), repeated(r, next)));
+            }
             let request = Request {
                 id,
                 prompt: r.ids.clone(),
@@ -150,8 +221,13 @@ fn run(
                         .seqs()
                         .iter()
                         .map(|s| {
-                            let at = s.seq_id * 131 + u64::from(s.context_len + s.query_len);
-                            (s.seq_id, 0, vec![(1 << 19) + (at % (1 << 19)) as u32])
+                            let end = s.context_len + s.query_len;
+                            let known = replies.get(&s.seq_id).and_then(|(prompt, reply)| {
+                                reply.get((end as usize).checked_sub(*prompt)?)
+                            });
+                            let at = s.seq_id * 131 + u64::from(end);
+                            let made = (1 << 19) + (at % (1 << 19)) as u32;
+                            (s.seq_id, 0, vec![known.copied().unwrap_or(made)])
                         })
                         .collect();
                     let result = StepResult::from_answers(plan.plan_id(), &answers);
@@ -167,20 +243,27 @@ fn run(
 
 /// What `budget` bytes hold with a state every `each` pages: one slot for
 /// each such run of pages, beside the two of each running sequence.
-fn arm(budget: u64, each: u64) -> Arm {
+fn arm(budget: u64, each: u64, rule: Rule) -> Arm {
     let running = u64::from(2 * RUNNING);
     let left = budget.saturating_sub(running * STATE_BYTES);
     let pages = left * each / (each * PAGE_BYTES + STATE_BYTES);
     Arm {
+        rule,
         stride: each as u32,
         snapshots: (running + pages / each) as u32,
         pages: pages as u32,
     }
 }
 
-fn same_bytes(budget: u64, least: u64, prompt: usize, groups: &[&[&Session]]) {
-    for each in STRIDES.into_iter().filter(|s| *s >= least) {
-        let arm = arm(budget, each);
+fn same_bytes(
+    budget: u64,
+    [least, most]: [u64; 2],
+    rule: Rule,
+    prompt: usize,
+    groups: &[&[&Session]],
+) {
+    for each in STRIDES.into_iter().filter(|s| (least..=most).contains(s)) {
+        let arm = arm(budget, each, rule);
         match run(&arm, None, groups) {
             Ok((s, _)) => println!(
                 "  {budget} bytes, a state every {each} pages: pages {} slots {}: resumed {} preempted {}",
@@ -198,8 +281,14 @@ fn same_bytes(budget: u64, least: u64, prompt: usize, groups: &[&[&Session]]) {
 /// Packet MEM-3, prediction N5: the same pools with a folder of restore points
 /// that holds a part of what is written with room for all, its files raw or
 /// coded. A coded size is a number here: no byte is coded.
-fn on_disk(budget: u64, each: u64, prompt: usize, groups: &[&[&Session]]) -> Result<(), OmError> {
-    let arm = arm(budget, each);
+fn on_disk(
+    budget: u64,
+    each: u64,
+    rule: Rule,
+    prompt: usize,
+    groups: &[&[&Session]],
+) -> Result<(), OmError> {
+    let arm = arm(budget, each, rule);
     let raw = Disk {
         budget: u64::MAX / 4,
         page: PAGE_BYTES,
@@ -242,16 +331,26 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
     let path = opt(args, "--corpus").unwrap_or_else(|| crate::usage("--corpus"));
     let text = String::from_utf8(read(Path::new(path))?)
         .map_err(|e| OmError::Refused(format!("om-reuse mem4-sched: not text ({e})")))?;
-    let corpus = Corpus::parse(&text)?;
+    let mut corpus = Corpus::parse(&text)?;
+    if args.iter().any(|a| a == "--no-think") {
+        let all = corpus.sessions.iter_mut().flat_map(|s| &mut s.requests);
+        all.for_each(|r| *r = without_thoughts(r));
+    }
     // The context that holds the longest prompt and its reply.
     let longest = corpus.sessions.iter().flat_map(|s| &s.requests);
     let longest = longest.map(|r| r.ids.len() as u32 + r.reply_len).max();
     let context = (longest.unwrap_or(1) / PAGE + 1).next_multiple_of(16);
     let gb = opt(args, "--budget-gb").and_then(|n| n.parse::<u64>().ok());
     let budget = gb.unwrap_or_else(|| crate::usage("--budget-gb")) * 1_000_000_000;
-    let least: u64 = opt(args, "--from-stride")
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(1);
+    let stride = |name: &str| opt(args, name).and_then(|n| n.parse::<u64>().ok());
+    let least = stride("--from-stride").unwrap_or(1);
+    let most = stride("--to-stride").unwrap_or(u64::MAX);
+    let flag = |name: &str| args.iter().any(|a| a == name);
+    let rule = Rule {
+        replies: flag("--replies"),
+        decoded: flag("--decoded"),
+        piece: opt(args, "--piece").and_then(|n| n.parse().ok()),
+    };
     let turn: Option<usize> = opt(args, "--in-turn").and_then(|n| n.parse().ok());
     for split in [Split::Dev, Split::Held] {
         let of: Vec<&Session> = corpus
@@ -274,10 +373,19 @@ pub fn cmd(args: &[String]) -> Result<(), OmError> {
             split.name(),
             of.len()
         );
-        if args.iter().any(|a| a == "--disk") {
-            on_disk(budget, least, prompt, &groups)?;
+        if rule.replies {
+            let pairs = of.iter().flat_map(|s| s.requests.windows(2));
+            let all = pairs.clone().count();
+            let known = pairs.filter(|p| !repeated(&p[0], Some(&p[1])).is_empty());
+            println!(
+                "  the reply is in the next prompt: {} of {all}",
+                known.count()
+            );
+        }
+        if flag("--disk") {
+            on_disk(budget, least, rule, prompt, &groups)?;
         } else {
-            same_bytes(budget, least, prompt, &groups);
+            same_bytes(budget, [least, most], rule, prompt, &groups);
         }
     }
     Ok(())
@@ -292,7 +400,7 @@ mod tests {
     fn a_budget_is_spent_and_not_passed_and_holds_the_running_states() {
         for each in STRIDES {
             for budget in [2_000_000_000, 8_000_000_000] {
-                let a = arm(budget, each);
+                let a = arm(budget, each, Rule::default());
                 let bytes = |pages: u64, slots: u64| pages * PAGE_BYTES + slots * STATE_BYTES;
                 let (pages, slots) = (u64::from(a.pages), u64::from(a.snapshots));
                 assert_eq!(slots - pages / each, u64::from(2 * RUNNING));
@@ -330,6 +438,7 @@ mod tests {
         let ids: Vec<u32> = (1..=130).collect();
         let s = session(&[ids.clone(), ids]);
         let a = Arm {
+            rule: Rule::default(),
             stride: 1,
             snapshots: 12,
             pages: 20,
@@ -349,6 +458,7 @@ mod tests {
     #[test]
     fn no_state_is_kept_at_a_prompt_s_end() {
         let a = Arm {
+            rule: Rule::default(),
             stride: 1,
             snapshots: 12,
             pages: 20,
@@ -357,9 +467,64 @@ mod tests {
     }
 
     #[test]
+    fn a_thought_becomes_the_empty_one_the_prompt_ends_with() {
+        let span = |start, end| Span {
+            kind: SpanKind::AssistantTurn,
+            start,
+            end,
+        };
+        let mut r =
+            session(&[vec![1, 2, 90, 7, 8, 9, 91, 71, 3, 4, 90, 70, 91, 71]]).requests[0].clone();
+        r.spans = vec![span(0, 2), span(2, 9), span(9, 14)];
+        let out = without_thoughts(&r);
+        assert_eq!(out.ids, [1, 2, 90, 70, 91, 71, 3, 4, 90, 70, 91, 71]);
+        assert_eq!(out.spans, [span(0, 2), span(2, 7), span(7, 12)]);
+        assert_eq!(without_thoughts(&out), out);
+    }
+
+    /// Packet MEM-7. Prompts of one session, each with the reply before it: a
+    /// reply's decoded pages no longer keep the next prefill's out.
+    #[test]
+    fn a_third_turn_resumes_past_the_first_reply_unless_decoded_pages_are_cached() {
+        let ids: Vec<u32> = (1..=700).collect();
+        let mut s = session(&[ids[..200].into(), ids[..450].into(), ids.clone()]);
+        for (k, r) in s.requests.iter_mut().enumerate() {
+            r.reply_len = 150;
+            let turns = [(0, 200), (200, 450), (450, 700)];
+            r.spans = turns[..=k]
+                .iter()
+                .map(|&(start, end)| Span {
+                    kind: SpanKind::UserTurn,
+                    start,
+                    end,
+                })
+                .collect();
+        }
+        let resumed_by = |replies, decoded, piece| {
+            let a = Arm {
+                rule: Rule {
+                    replies,
+                    decoded,
+                    piece,
+                },
+                stride: 1,
+                snapshots: 60,
+                pages: 60,
+            };
+            resumed(1350, &run(&a, None, &[&[&s]]).unwrap().0)
+        };
+        assert_eq!(resumed_by(false, true, None), 192 + 448);
+        assert_eq!(resumed_by(true, true, None), 192 + 192);
+        assert_eq!(resumed_by(true, false, None), 192 + 448);
+        // Pieces of 512 end at each prompt's last page edge too.
+        assert_eq!(resumed_by(true, false, Some(512)), 192 + 448);
+    }
+
+    #[test]
     fn a_pool_too_small_is_an_error_and_no_row() {
         let s = session(&[(1..=130).collect()]);
         let a = Arm {
+            rule: Rule::default(),
             stride: 1,
             snapshots: 12,
             pages: 2,

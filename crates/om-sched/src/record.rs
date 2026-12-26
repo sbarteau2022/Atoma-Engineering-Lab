@@ -522,6 +522,9 @@ fn put_opt_digest(w: &mut Writer, d: &Option<[u8; 32]>) {
     }
 }
 
+/// Set in the config's `prefix_index` byte when `piece_tokens` follows it.
+const PIECES: u8 = 0x10;
+
 fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.page_tokens);
     w.u32(c.page_count);
@@ -556,8 +559,15 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
             w.u32(s);
         }
     }
-    // Packet DAG-2, ONE_MIND.md §8.4.13.
-    w.u8(c.prefix_index.raw());
+    // Packet DAG-2, ONE_MIND.md §8.4.13. With PIECES added, the length of a
+    // piece follows (PR-PIECE-PLAN); without it, the byte is what it was.
+    match c.piece_tokens {
+        None => w.u8(c.prefix_index.raw()),
+        Some(n) => {
+            w.u8(c.prefix_index.raw() | PIECES);
+            w.u32(n);
+        }
+    }
 }
 
 fn put_spans(w: &mut Writer, spans: &[Span]) {
@@ -1319,6 +1329,14 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         0x03 => (Some(r.u32("checkpoint_stride")?), false),
         tag => return Err(r.unknown_tag("checkpoint_stride", at, tag)),
     };
+    let at = r.at();
+    let raw = r.u8("prefix_index")?;
+    let prefix_index = PrefixIndex::from_raw(raw & !PIECES)
+        .ok_or_else(|| r.unknown_tag("prefix_index", at, raw))?;
+    let piece_tokens = match raw & PIECES {
+        0 => None,
+        _ => Some(r.u32("piece_tokens")?),
+    };
     Ok(SchedulerConfig {
         page_tokens,
         page_count,
@@ -1336,11 +1354,8 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         spill_snapshots,
         checkpoint_stride,
         prompt_end_states,
-        prefix_index: {
-            let at = r.at();
-            let raw = r.u8("prefix_index")?;
-            PrefixIndex::from_raw(raw).ok_or_else(|| r.unknown_tag("prefix_index", at, raw))?
-        },
+        prefix_index,
+        piece_tokens,
     })
 }
 

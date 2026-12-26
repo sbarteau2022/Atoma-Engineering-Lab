@@ -1,0 +1,20 @@
+CELL c1-fixed
+ARM balance      steps/token 0.94782 drafts 2141.0 chances 4364.0
+CELL c1-grow
+ARM balance      steps/token 0.94234 drafts 2456.0 chances 5391.0
+CELL c2-fixed
+ARM balance      steps/token 0.93551 drafts 16777.0 chances 44240.0
+CELL c2-grow
+ARM balance      steps/token 0.93104 drafts 18917.0 chances 50035.0
+CELL c3-fixed
+ARM balance      steps/token 0.93221 drafts 51162.0 chances 130354.0
+CELL c3-grow
+ARM balance      steps/token 0.92182 drafts 60846.0 chances 150201.0
+CELL p1-fixed
+ARM balance      steps/token 0.97383 drafts 25470.0 chances 86355.0
+CELL p1-grow
+ARM balance      steps/token 0.96860 drafts 28979.0 chances 94424.0
+CELL p2-fixed
+ARM balance      steps/token 0.92786 drafts 55319.0 chances 122852.0
+CELL p2-grow
+ARM balance      steps/token 0.92489 drafts 61443.0 chances 135526.0

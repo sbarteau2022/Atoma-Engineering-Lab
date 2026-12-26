@@ -510,3 +510,26 @@ fn a_named_store_names_the_atom_each_recalled_draft_came_from() {
     bytes.truncate(bytes.len() - 1);
     assert!(Store::decode(&bytes).is_err());
 }
+
+#[test]
+fn what_stands_behind_an_offer_is_the_longest_matches_and_their_votes() {
+    // "1 2 3" occurs four times; twice after a 9, as the context has it.
+    let streams = vec![
+        vec![9, 1, 2, 3, 4, 5],
+        vec![9, 1, 2, 3, 4, 6],
+        vec![8, 1, 2, 3, 7],
+        vec![7, 1, 2, 3, 7],
+    ];
+    let s = Store::build(CARD_PARAMS, &streams).unwrap();
+    let behind = |ctx: &[u32], exclude| {
+        let (verdict, behind) = s.read_freq(ctx, exclude);
+        assert_eq!(verdict, s.read(ctx, Rule::Freq, exclude));
+        assert_eq!(behind.is_some(), matches!(verdict, Verdict::Recall { .. }));
+        behind.map(|b| (b.longest, b.voters, b.agree))
+    };
+    assert_eq!(behind(&[9, 1, 2, 3], None), Some((4, 2, 2)));
+    assert_eq!(behind(&[9, 1, 2, 3], Some(1)), Some((4, 1, 1)));
+    // No nine before: all four are as long, and split.
+    assert_eq!(behind(&[5, 1, 2, 3], None), Some((3, 4, 2)));
+    assert_eq!(behind(&[5, 5, 5], None), None);
+}

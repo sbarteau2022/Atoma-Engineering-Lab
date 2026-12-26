@@ -36,7 +36,10 @@
 //! No jail falls back to a weaker one or to running unconfined. Where one
 //! cannot be made, [`Jail::new`] refuses, naming the flag that runs without.
 //!
-//! Three things hold on every machine:
+//! Four things hold on every machine:
+//! - a path is followed once, when it is granted, and every command of a
+//!   [`Ruleset`] and of a jail made from this one ([`Jail::also`]) gets what
+//!   it led to then;
 //! - a path the caller grants that is `/`, `/dev` or under `/dev` is
 //!   refused, since a rule on a directory grants everything beneath it;
 //! - the three standard streams are the caller's: descriptors from 3 up are
@@ -111,6 +114,10 @@ pub const CAPABILITIES_DROPPED: &str = "om-jail-capabilities-dropped-v1";
 pub const DESCRIPTORS_CLOSED: &str = "om-jail-descriptors-closed-v1";
 pub const NAMESPACES_CLOSED: &str = "om-jail-user-namespaces-closed-v1";
 pub const KEYRINGS_CLOSED: &str = "om-jail-keyrings-closed-v1";
+/// Since 2026-12-26 on Linux: the calls that administer or profile a machine.
+/// A record without the name is of a jail that let them through to the
+/// kernel's own checks.
+pub const ADMINISTRATION_CLOSED: &str = "om-jail-administration-closed-v1";
 /// Bound only on a kernel whose Landlock has scopes (version 6 and later),
 /// so two machines that differ there have two identities.
 pub const SCOPED: &str = "om-jail-signals-and-abstract-sockets-scoped-v1";
@@ -157,31 +164,86 @@ pub const KEEPS_CONTROL_FILES: bool = cfg!(target_os = "macos");
 const DEVICE_DIR: &str = "/dev";
 const SHARED_MEMORY_DIR: &str = "/dev/shm";
 
-/// Why a jail does not grant `path`, if it does not: a rule on a
-/// directory grants everything beneath it, so a grant at or above `/dev`, or
-/// inside it, would give back the devices the jail closes. The path is read
-/// through its links.
-fn opens_devices(path: &Path) -> Option<String> {
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let above = Path::new(DEVICE_DIR).starts_with(&real);
-    let inside = real.starts_with(DEVICE_DIR) && !real.starts_with(SHARED_MEMORY_DIR);
-    (above || inside).then(|| {
-        format!(
-            "{}; the jail grants of /dev only {}, and a path at, above or inside /dev grants \
-             more; grant the directories the run needs instead",
-            path.display(),
-            DEVICE_FILES.join(", ")
-        )
-    })
+/// A path a jail grants: the caller's name for it, and what that name led to
+/// when it was granted. Every command gets the second, so a command that puts
+/// a link or another folder at the name changes nothing for the next one
+/// (audit JAI-1, 2026-12-26: a name followed anew for each command was
+/// followed out of the jail).
+#[derive(Clone, Debug)]
+struct Grant {
+    path: PathBuf,
+    /// What the system calls what it led to.
+    real: PathBuf,
+    held: os::Opened,
+}
+
+/// Why a path is not granted.
+enum Not {
+    /// It would open the machine's devices.
+    Devices(String),
+    Opened(String),
+}
+
+impl Grant {
+    /// Follows `path` once and holds what it leads to. Refuses what would
+    /// open the devices: a rule on a directory grants everything beneath it,
+    /// so a grant at or above `/dev`, or inside it, would give back what the
+    /// jail closes. That is asked of what was opened, not of the name.
+    fn of(path: PathBuf) -> Result<Grant, Not> {
+        let (held, real) =
+            os::open(&path).map_err(|e| Not::Opened(format!("{}: {e}", path.display())))?;
+        let above = Path::new(DEVICE_DIR).starts_with(&real);
+        let inside = real.starts_with(DEVICE_DIR) && !real.starts_with(SHARED_MEMORY_DIR);
+        if above || inside {
+            return Err(Not::Devices(format!(
+                "{}; the jail grants of /dev only {}, and a path at, above or inside /dev grants \
+                 more; grant the directories the run needs instead",
+                path.display(),
+                DEVICE_FILES.join(", ")
+            )));
+        }
+        Ok(Grant { path, real, held })
+    }
+
+    /// The paths of one kind a caller names, each absolute and there.
+    fn all(kind: &str, paths: Vec<PathBuf>) -> Result<Vec<Grant>, String> {
+        let one = |path: PathBuf| {
+            if !path.is_absolute() {
+                return Err(refuse(
+                    "a path the jail grants is not absolute",
+                    format!("{kind}={}", path.display()),
+                ));
+            }
+            if std::fs::symlink_metadata(&path).is_err() {
+                return Err(refuse(
+                    "a path the jail grants does not exist",
+                    format!("{kind}={}", path.display()),
+                ));
+            }
+            Grant::of(path).map_err(|not| match not {
+                Not::Devices(why) => refuse(
+                    "a path the jail grants would open the machine's devices",
+                    format!("{kind}={why}"),
+                ),
+                Not::Opened(why) => refuse(
+                    "a path the jail grants cannot be followed",
+                    format!("{kind}={why}"),
+                ),
+            })
+        };
+        paths.into_iter().map(one).collect()
+    }
 }
 
 /// The paths a jail grants beyond the working directory, which it always
-/// grants in full. Every path is absolute and exists.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// grants in full. Every path is absolute and was followed once, when it was
+/// granted: a copy of a jail, and a jail made from one, grant the same
+/// folders whatever stands at their names by then.
+#[derive(Clone, Debug)]
 pub struct Jail {
-    read: Vec<PathBuf>,
-    write: Vec<PathBuf>,
-    tmp: Option<PathBuf>,
+    read: Vec<Grant>,
+    write: Vec<Grant>,
+    tmp: Option<Grant>,
     gpu: Vec<PathBuf>,
     abi: u32,
     network: Network,
@@ -198,37 +260,32 @@ impl Jail {
     /// the devices, and a machine where the jail cannot be made (the text of
     /// each module says when), naming `--unjailed-shell`.
     pub fn new(read: Vec<PathBuf>, write: Vec<PathBuf>, network: Network) -> Result<Jail, String> {
-        for (kind, paths) in [("read", &read), ("write", &write)] {
-            for path in paths.iter() {
-                if !path.is_absolute() {
-                    return Err(refuse(
-                        "a path the jail grants is not absolute",
-                        format!("{kind}={}", path.display()),
-                    ));
-                }
-                if std::fs::symlink_metadata(path).is_err() {
-                    return Err(refuse(
-                        "a path the jail grants does not exist",
-                        format!("{kind}={}", path.display()),
-                    ));
-                }
-                if let Some(why) = opens_devices(path) {
-                    return Err(refuse(
-                        "a path the jail grants would open the machine's devices",
-                        format!("{kind}={why}"),
-                    ));
-                }
-            }
-        }
         Ok(Jail {
-            read,
-            write,
+            read: Grant::all("read", read)?,
+            write: Grant::all("write", write)?,
             tmp: None,
             gpu: Vec::new(),
             abi: os::ready()?,
             network,
             kept: None,
         })
+    }
+
+    /// This jail with `read` and `write` granted too. What it granted before
+    /// stays as it was followed then, so a jail for one more command of a run
+    /// is made from the run's first one, not from its names again. Refuses
+    /// what [`Jail::new`] refuses.
+    pub fn also(mut self, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Result<Jail, String> {
+        self.read.extend(Grant::all("read", read)?);
+        self.write.extend(Grant::all("write", write)?);
+        Ok(self)
+    }
+
+    /// This jail with its write paths only read: nothing it grants but the
+    /// working and the temporary directory can be written.
+    pub fn read_only(mut self) -> Jail {
+        self.read.append(&mut self.write);
+        self
     }
 
     /// This jail with every path named one of [`CONTROL_NAMES`] read-only at
@@ -267,13 +324,14 @@ impl Jail {
                 dir.display(),
             ));
         }
-        if let Some(why) = opens_devices(&dir) {
-            return Err(refuse(
+        let tmp = Grant::of(dir).map_err(|not| match not {
+            Not::Devices(why) => refuse(
                 "the temporary directory would open the machine's devices",
                 why,
-            ));
-        }
-        self.tmp = Some(dir);
+            ),
+            Not::Opened(why) => refuse("the temporary directory cannot be followed", why),
+        })?;
+        self.tmp = Some(tmp);
         Ok(self)
     }
 
@@ -308,15 +366,23 @@ impl Jail {
 
     /// The command's temporary directory, given as `TMPDIR`.
     pub fn tmp(&self) -> Option<&Path> {
-        self.tmp.as_deref()
+        self.tmp.as_ref().map(|tmp| tmp.path.as_path())
     }
 
-    pub fn read(&self) -> &[PathBuf] {
-        &self.read
+    /// The read paths, by the caller's names for them.
+    pub fn read(&self) -> impl ExactSizeIterator<Item = &Path> {
+        self.read.iter().map(|grant| grant.path.as_path())
     }
 
-    pub fn write(&self) -> &[PathBuf] {
-        &self.write
+    /// The write paths, by the caller's names for them.
+    pub fn write(&self) -> impl ExactSizeIterator<Item = &Path> {
+        self.write.iter().map(|grant| grant.path.as_path())
+    }
+
+    /// Where the read paths and the write paths led when they were granted,
+    /// free of links: what two jails must share to grant the same folders.
+    pub fn leads(&self) -> [Vec<&Path>; 2] {
+        [&self.read, &self.write].map(|of| of.iter().map(|g| g.real.as_path()).collect())
     }
 
     /// What a command may write for the GPU's sake: its device files, and
@@ -341,17 +407,20 @@ impl Jail {
         0
     }
 
-    /// This jail around `working_dir`, ready to start commands. Refuses a
-    /// working directory that would open the devices, and what the module of
-    /// this system refuses.
+    /// This jail around `working_dir`, ready to start commands: make it once
+    /// and start every command that works there from it, since the name of
+    /// the working directory is followed here. Refuses a working directory
+    /// that would open the devices, and what the module of this system
+    /// refuses.
     pub fn ruleset(&self, working_dir: &Path) -> Result<Ruleset, String> {
-        if let Some(why) = opens_devices(working_dir) {
-            return Err(refuse(
+        let work = Grant::of(working_dir.to_path_buf()).map_err(|not| match not {
+            Not::Devices(why) => refuse(
                 "the working directory would open the machine's devices",
                 why,
-            ));
-        }
-        os::hold(self, working_dir).map(Ruleset)
+            ),
+            Not::Opened(why) => refuse("the working directory cannot be followed", why),
+        })?;
+        os::hold(self, &work).map(Ruleset)
     }
 }
 

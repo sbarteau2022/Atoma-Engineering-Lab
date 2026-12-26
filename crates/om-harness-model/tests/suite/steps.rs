@@ -451,3 +451,37 @@ fn each_agent_of_a_team_opens_at_every_turn_and_goes_on_only_with_its_coordinato
         assert!(!out.exists());
     }
 }
+
+/// Audit JAI-1 (2026-12-26). A run's record says where the paths of its shell
+/// led when it began. A run started from it under the same names is refused
+/// once a name leads elsewhere, and goes on when it leads there again.
+#[test]
+fn a_run_is_not_started_from_one_whose_shell_paths_led_elsewhere() {
+    let last = || vec!["finish-call".to_string()];
+    let runs = Runs::new("steps-lead", &[first_run(), last()]);
+    let (given, other, name) = (runs.at("given"), runs.at("other"), runs.at("name"));
+    std::fs::create_dir(&given).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    std::os::unix::fs::symlink(&given, &name).unwrap();
+    let reads = ["--shell-read", s(&name)];
+    let (done, a) = runs.run("a", &[&["--keep-steps"][..], &reads].concat());
+    ok(&done);
+    let led = format!(
+        "shell-grants-lead: read=[{:?}]",
+        given.canonicalize().unwrap()
+    );
+    assert!(text(&a.join("run.txt")).contains(&led), "{led}");
+
+    let to = |folder: &Path| {
+        std::fs::remove_file(&name).unwrap();
+        std::os::unix::fs::symlink(folder, &name).unwrap();
+    };
+    to(&other);
+    let (done, out) = runs.from("elsewhere", &a, "4", &reads);
+    let e = refused(&done, 1);
+    assert!(e.contains("only with the same shell"), "{e}");
+    assert!(!out.join("plan.bin").exists());
+    to(&given);
+    let (done, _) = runs.from("again", &a, "4", &reads);
+    ok(&done);
+}

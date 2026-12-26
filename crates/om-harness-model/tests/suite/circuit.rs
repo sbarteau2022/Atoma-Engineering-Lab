@@ -225,6 +225,7 @@ fn a_verified_run_feeds_a_later_runs_drafts_and_every_hop_is_bound() {
         source: DraftSource::Recall(RecallLane {
             store: Arc::clone(&store),
             rule: Rule::Freq,
+            pools: None,
         }),
         efe_beta: None,
     };

@@ -1,0 +1,34 @@
+== Evenness at every N in 20..1000 (minsep/ref: 1 is hexagonal, higher is better; cover/ref: 1 hexagonal, lower is better)
+  golden az + (sqrt2-1) height       minsep/ref: worst 0.254  at N=1000 0.439 | cover/ref: worst 1.846  at N=1000 1.627
+  golden az + 1/rho^2 height         minsep/ref: worst 0.113  at N=1000 0.122 | cover/ref: worst 2.229  at N=1000 1.318
+  golden az + (e-2) height           minsep/ref: worst 0.187  at N=1000 0.337 | cover/ref: worst 2.215  at N=1000 1.832
+  R2 (1/rho, 1/rho^2)                minsep/ref: worst 0.293  at N=1000 0.433 | cover/ref: worst 2.115  at N=1000 1.444
+  golden az + slow clock 0.05/2pi    minsep/ref: worst 0.008  at N=1000 0.012 | cover/ref: worst 5.714  at N=1000 2.438
+  golden az + fast clock 0.1/2pi     minsep/ref: worst 0.011  at N=1000 0.017 | cover/ref: worst 4.117  at N=1000 2.806
+  golden az + golden height (dependent) minsep/ref: worst 0.019  at N=1000 0.019 | cover/ref: worst 15.321  at N=1000 15.321
+  iid uniform                        minsep/ref: worst 0.004  at N=1000 0.004 | cover/ref: worst 2.972  at N=1000 2.505
+  SF(N=1000) used as a prefix        minsep/ref: worst 0.115  at N=1000 0.812 | cover/ref: worst 16.087  at N=1000 1.210
+  one SO(3) rotation (golden angle)  minsep/ref: worst 0.023  at N=1000 0.024 | cover/ref: worst 22.380  at N=1000 22.380
+    its orbit: angle to the axis, std over 1000 steps = 2.28e-16 (a circle); covering at N=1000 = 1.556 rad
+  SF(N) re-laid for each N (N known): minsep/ref worst 0.812 at N=1000 0.812 | cover/ref worst 1.240 (every 10th N) at N=1000 1.210
+
+== Forward-only cost of SF: what changes when N -> N+1, and a fixed-N0 design used early
+  mean move of the existing points when one is added: N=100 0.0143, 500 0.0030, 999 0.0015 rad (spacing ref there 0.3809, 0.1704, 0.1205)
+  SF(1000) prefix of 100: cover 2.494 rad = 11.34 x ref (all in a cap z >= 0.80)
+  SF(1000) prefix of 500: cover 1.565 rad = 15.91 x ref (all in a cap z >= 0.00)
+
+== Homogeneity: is the step a fixed isometry? max |angle(x_i,x_j) - angle(x_i+1,x_j+1)| over i,j < 300
+  golden az + (sqrt2-1) height       2.530e+00
+  golden az + 1/rho^2 height         2.597e+00
+  golden az + (e-2) height           2.774e+00
+  R2 (1/rho, 1/rho^2)                2.539e+00
+  golden az + slow clock 0.05/2pi    2.812e+00
+  one SO(3) rotation                 5.729e-14
+
+== G2 re-run at every count 2..3000 (repo checks n = 2, 9, 16, ... only); worst largest/smallest gap
+  golden 2-phi           every count: 2.6180 (at n=2686); every 7th: 2.6180
+  noble [0;3,1,1,..]     every count: 2.6180 (at n=1858); every 7th: 2.6180
+  noble [0;2,2,1,1,..]   every count: 2.6180 (at n=2527); every 7th: 2.6180
+  sqrt2-1                every count: 3.4142 (at n=2822); every 7th: 3.4142
+  1/rho                  every count: 12.5635 (at n=7); every 7th: 11.5635
+  phi^2 = 2.6180

@@ -32,7 +32,7 @@ use crate::root::{folder, is_the_one, RUNS};
 pub const STARTS: &str = "starts";
 /// How long a run that was asked to close may take before it is stopped.
 pub const GRACE: Duration = Duration::from_secs(10);
-/// Between two looks at a process. A look reads all of `/proc`.
+/// Between two looks at a process.
 const LOOK: Duration = Duration::from_millis(200);
 /// How long an edge that starts waits for the process of an earlier one.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -65,7 +65,7 @@ fn spawn(
     plan: &Plan,
     run: &Started,
     task: &str,
-) -> Result<Child, String> {
+) -> Result<(Child, tree::Tree), String> {
     let runs = root.join(RUNS);
     om_private::keep(&root.join(STARTS))?;
     om_private::keep(&runs)?;
@@ -99,8 +99,7 @@ fn spawn(
         .current_dir(&place)
         .stdout(said.try_clone().map_err(no)?)
         .stderr(said);
-    tree::prepare(&mut c);
-    c.spawn().map_err(no)
+    tree::start(&mut c).map_err(no)
 }
 
 /// Runs `run` to its end on this thread, and says what ended it when it was
@@ -115,17 +114,15 @@ pub(crate) fn attend(
     task: &str,
     mut look: impl FnMut() -> bool,
 ) -> (How, Option<String>) {
-    let mut child = match spawn(root, program, plan, run, task) {
-        Ok(child) => child,
+    let (mut child, mut all) = match spawn(root, program, plan, run, task) {
+        Ok(started) => started,
         Err(why) => return (How::NotStarted, Some(why)),
     };
-    let mut all = tree::Tree::of(&child);
     let wall = Instant::now() + plan.wall;
     let mut asked: Option<(Instant, How)> = None;
     let mut why = None;
     let how = loop {
         let stop = look();
-        all.observe();
         match child.try_wait() {
             Ok(None) => {}
             Ok(Some(status)) => {

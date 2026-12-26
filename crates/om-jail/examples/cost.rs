@@ -22,15 +22,16 @@ fn main() -> Result<(), String> {
     std::fs::create_dir(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let made = Instant::now();
     let jail = Jail::new(Vec::new(), Vec::new(), Network::Internet)?;
+    // As the executor does: one ruleset for every command.
+    let ruleset = jail.ruleset(&work)?;
     let made = made.elapsed();
     let mut took = [Vec::new(), Vec::new()];
     for _ in 0..TIMES {
         for (jailed, took) in took.iter_mut().enumerate() {
             let start = Instant::now();
-            // As the executor does: the ruleset is built for each command.
             let mut command = match jailed {
                 0 => Command::new(program),
-                _ => jail.ruleset(&work)?.command(program),
+                _ => ruleset.command(program),
             };
             let status = command
                 .current_dir(&work)

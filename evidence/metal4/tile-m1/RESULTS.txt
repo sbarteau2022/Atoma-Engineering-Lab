@@ -1,0 +1,24 @@
+PR-TILE-M1, results. 2026-12-26. Provenance: written in this repository. Run 51886949292 on GitHub's hosted M1, one runner a checkpoint,
+four runs an arm. Data: 4bit/ and 8bit/ (summary.txt is what rows_tile_read.py says of runs.tar.gz).
+
+Decode step, ms (of served)
+             4-bit: 1 stream       4             8          8-bit: 1 stream       4             8
+  served      16.27         32.84         65.20          22.40         33.18         56.01
+  library     17.02 (1.05)  28.49 (0.87)  50.57 (0.776)  22.40 (1.00)  29.44 (0.89)  47.69 (0.851)
+  tile        21.15 (1.30)  34.43 (1.05)  54.54 (0.837)  23.64 (1.06)  31.25 (0.94)  53.41 (0.954)
+  mlxlm       17.06 (1.05)  20.92 (0.64)  26.73 (0.410)  22.07 (0.99)  25.11 (0.76)  30.59 (0.546)
+
+  T1 holds. No value of a row of a full tile changes with its place, the zeros or its neighbours, nor with 3 to 7 rows. Alone, in MLX's own
+     rule, 0 to 9 values of 4,096 to 32,768 differ.
+  T2 killed. 0.776 and 0.851, where at most 0.60 was foreseen and over 0.85 on either kills it. It is over by a hair on one checkpoint; the rule
+     was set before the run and stands, and 0.60 was missed by far on both.
+  T3 holds: 0.867 and 0.888.
+  T4 holds: 1.300 and 1.056.
+  T5 holds: library still takes 1.89 and 1.56 of mlx-lm's step at 8 streams.
+What it says. The row product is a fifth of our step at 8 streams and not the cause of the gap. With MLX's own product in it our step still
+grows by 22 and 18 ms from 4 to 8 streams, mlx-lm's by 6 and 5. The recurrence of a pass is one call of the same MLX kernel in both. So most of
+what is left is something our step does for each stream and mlx-lm's does not.
+What is built: nothing for the matrices, by the rule. The next probe takes parts out of the running step in place of computing them twice, since
+the parts computed twice did not add up at 8 streams.
+A cost seen on the way: a full tile would make a lone 4-bit stream 30 % slower.
+Read with care: a virtual GPU, ratios within one runner only; the tile arm's fourth 4-bit run is far off its others (70 against 50 to 56 ms).

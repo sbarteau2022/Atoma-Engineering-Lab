@@ -1,0 +1,8 @@
+Shared rules for every reader of this audit.
+
+- Repo: /home/user/atoma-engineering-lab (branch claude/project-thread-0oow7h = main 2ec4ae23). READ ONLY. Do not edit, commit, checkout, or run anything that writes in it. Never run scripts/docs/fold_log.py without --check (it deletes files). Never run the full cargo workspace test suite.
+- Work only in your own folder: /tmp/claude-0/-home-user/a0c6fb3f-1692-5050-92ad-178f314763b1/scratchpad/audit/<your letter>/. To run a repo script, run it from the repo by path with python3 -I and send output to your folder.
+- Other repos under /home/user are read-only sources. Owner papers: evidence/intake/owner-papers/ in the repo; the atlas paper is /home/user/Elle/docs/atlas.tex (a paper, its math may be checked, its cryptography is out of scope).
+- No mental math. Every number you state must come from a script you wrote and ran; keep the script in your folder and name it in the finding.
+- You did not write the material. Be adversarial: hunt for wrong math, wrong numbers, claims labelled "forced" or "proved" that are really choices, tests that could not have failed, and conclusions the evidence does not carry. Also say plainly what holds up.
+- Output: write REPORT.md in your folder. One finding per entry: id, severity (HIGH = a stated result or conclusion is wrong; MED = a claim is overstated, mislabelled or untested; LOW = wording or a minor slip), the exact place (file and line or section item), what is wrong, the evidence (script + printed numbers), and the fix. End with a short list of claims you checked and found sound. Keep it under 2,500 words. Your final message: the path of REPORT.md and a 5-line summary.

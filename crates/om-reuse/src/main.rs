@@ -10,6 +10,8 @@
 //! - `om-reuse mem4 --corpus FILE`: which recurrent states to keep (`mem4`).
 //! - `om-reuse mem4-sched --corpus FILE`: the same in the scheduler
 //!   (`mem4_sched`).
+//! - `om-reuse pieces --corpus FILE --tokens N --ms L:MS,...`: where a prompt's
+//!   pieces should end (`pieces`).
 //! - `om-reuse mem2 LOAD [--arms [--diag]]`: PR-MEM-2 stage A, the budget rule
 //!   and the lookup arms T, MRU and BM25 (`mem2`).
 //! - `om-reuse mem2x LOAD [--arms]`: PR-MEM-2B, lookup across sessions on the
@@ -39,6 +41,7 @@ mod mem2d;
 mod mem2x;
 mod mem4;
 mod mem4_sched;
+mod pieces;
 mod reads;
 mod s0;
 mod sig2;
@@ -58,7 +61,8 @@ fn die(e: OmError) -> ! {
 const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...
        om-reuse mem1 --corpus FILE [options, see sim.rs]
        om-reuse mem4 --corpus FILE
-       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--disk]
+       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--to-stride N] [--disk] [--replies] [--no-think] [--decoded] [--piece N]
+       om-reuse pieces --corpus FILE --tokens N --ms L:MS,...
        om-reuse mem2 LOAD [--arms [--diag]]
        om-reuse mem2x LOAD [--arms]
        om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]
@@ -90,6 +94,7 @@ fn main() {
         "mem2x" => mem2x::cmd_mem2x(rest),
         "mem4" => mem4::cmd_mem4(rest),
         "mem4-sched" => mem4_sched::cmd(rest),
+        "pieces" => pieces::cmd(rest),
         "helix0" => helix0::cmd_helix0(rest),
         "ktrace2" => mem2x::cmd_ktrace2(rest),
         "sig2" => sig2::cmd_sig2(rest),
@@ -181,7 +186,7 @@ mod tests {
             .filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>"))
             .map(|(c, _)| c)
             .collect();
-        assert_eq!(cmds.len(), 12, "{cmds:?}");
+        assert_eq!(cmds.len(), 13, "{cmds:?}");
         for c in cmds {
             assert!(
                 super::USAGE.contains(&format!("om-reuse {c} ")),

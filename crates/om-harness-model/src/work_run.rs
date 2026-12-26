@@ -46,13 +46,15 @@
 //! Provenance: written in this repository (2026-12-24). No source file is
 //! carried.
 
+use crate::shell::also;
 use crate::tree::{self, at, Fault, Node, Tree};
 use crate::work_core::{check_lists, last_checks, End, Fate, StepId, WorkCore};
 use crate::work_recall::{Named, Ran, Results, NOT_RUN};
 use om_harness::ir::harness::{Budget, Command, Ended, ToolId};
 use om_harness::ir::work_plan::{decode_args, Class, KitTool, Order, Step, WorkPlan, DRAFT};
 use om_harness::{
-    sha256, CallLimits, Executor, ProcessConfig, ProcessExecutor, ToolTransport, TransportReply,
+    sha256, CallLimits, Executor, Jail, ProcessConfig, ProcessExecutor, ToolTransport,
+    TransportReply,
 };
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -66,8 +68,11 @@ use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Hashed first in the runner's identity.
-pub const RUNNER_SCHEME: &str = "om-loop work runner v4";
+/// Hashed first in the runner's identity. `v4` followed the names of what it
+/// granted anew for each step, and ended a step's processes as
+/// `om-harness-process-executor-tree-v1` did; the runs recorded under it
+/// replay, since a replay runs no step.
+pub const RUNNER_SCHEME: &str = "om-loop work runner v5";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
 /// Most bytes a script may write to its output.
@@ -102,11 +107,9 @@ pub struct WorkConfig {
     pub out: PathBuf,
     /// The environment of every script, beside its own `WORK` and `ARG_name`.
     pub env: Vec<(Vec<u8>, Vec<u8>)>,
-    /// What every script may read, and what it may write, beyond its copy.
-    pub read: Vec<PathBuf>,
-    pub write: Vec<PathBuf>,
-    /// The jail of every script (HARDEN-1 finding H-7).
-    pub jail: crate::shell::JailChoice,
+    /// The jail of every script (HARDEN-1 finding H-7), with what it may
+    /// read and write beyond its copy.
+    pub grants: Jail,
     /// Whether the run has a kit: `OUT/kit` and `OUT/kit-draft`.
     pub kit: bool,
     /// Whether a check that ran on the same files is not run again.
@@ -116,8 +119,42 @@ pub struct WorkConfig {
     pub tools: Vec<(ToolId, Option<KitTool>)>,
 }
 
+/// The jails every step's is made from, each path followed once, before the
+/// first script of the run (audit JAI-1, 2026-12-26: a script put a link at
+/// the name of a granted folder, and the next step was given what the link
+/// led to). A step adds only what the harness made for it.
+struct Jails {
+    /// Of a `read`: the workspace, and nothing to write.
+    look: Jail,
+    /// Of a script in a copy.
+    copy: Jail,
+}
+
+impl Jails {
+    fn of(on: &WorkConfig) -> Result<Jails, String> {
+        let mut kit = Vec::new();
+        if on.kit {
+            kit.push(on.out.join("kit"));
+            let packs = on.out.join(crate::kit_pack::RUN_PACKS);
+            if packs.is_dir() {
+                kit.push(packs);
+            }
+        }
+        let mut seen = kit.clone();
+        seen.push(on.out.join("work"));
+        if on.kit {
+            seen.push(on.out.join("kit-draft"));
+        }
+        Ok(Jails {
+            look: also(on.grants.clone().read_only(), seen, Vec::new())?,
+            copy: also(on.grants.clone(), kit, Vec::new())?,
+        })
+    }
+}
+
 pub struct WorkRunner {
     on: WorkConfig,
+    jails: Jails,
     identity: Digest32,
     calls: usize,
     results: Mutex<Results>,
@@ -127,11 +164,6 @@ impl WorkRunner {
     /// Refuses a run directory that holds `plan` already, and a workspace that
     /// is a link or a mount of its own. A refusal leaves nothing behind.
     pub fn open(on: WorkConfig) -> Result<WorkRunner, String> {
-        // Review finding JW-1: the operator's paths are held to the jail's
-        // rules once, before anything is made, and not at the first step
-        // that would have used them (a path that opens the machine's devices
-        // is refused).
-        on.jail.jail(on.read.clone(), on.write.clone())?;
         let work = on.out.join("work");
         if work.exists() && !tree::on_one_mount(&on.out, &work).map_err(|e| e.to_string())? {
             return Err(format!(
@@ -147,11 +179,13 @@ impl WorkRunner {
                 "{work} is a link: the workspace must be that directory itself"
             ));
         }
+        let jails = Jails::of(&on)?;
         let plans = on.out.join("plan");
         fs::create_dir(&plans).map_err(|e| format!("cannot create {}: {e}", plans.display()))?;
         let identity = identity(&on)?;
         Ok(WorkRunner {
             on,
+            jails,
             identity,
             calls: 0,
             results: Mutex::default(),
@@ -174,21 +208,17 @@ fn identity(on: &WorkConfig) -> Result<Digest32, String> {
         put(k);
         put(v);
     }
-    for (kind, paths) in [("read", &on.read), ("write", &on.write)] {
-        for path in paths {
-            put(kind.as_bytes());
-            let path = path.strip_prefix(&on.out).unwrap_or(path);
-            put(path.as_os_str().as_bytes());
-        }
+    let read = on.grants.read().map(|path| ("read", path));
+    for (kind, path) in read.chain(on.grants.write().map(|path| ("write", path))) {
+        put(kind.as_bytes());
+        let path = path.strip_prefix(&on.out).unwrap_or(path);
+        put(path.as_os_str().as_bytes());
     }
     put(if on.kit { b"kit" } else { b"no kit" });
     put(if on.recall { b"recall" } else { b"rerun" });
     // What a `change` may write in: with a kit, a draft of it as well.
-    let mut write = on.write.clone();
-    if on.kit {
-        write.push(on.out.join("kit"));
-    }
-    let jail = on.jail.jail(Vec::new(), write)?;
+    let draft = on.kit.then(|| on.out.join("kit"));
+    let jail = also(on.grants.clone(), Vec::new(), draft.into_iter().collect())?;
     for n in [jail.handled(), MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
         put(&n.to_le_bytes());
     }
@@ -238,6 +268,7 @@ impl ToolTransport for WorkRunner {
         };
         let call = Call {
             on: &self.on,
+            jails: &self.jails,
             number: self.calls,
             dir: self.on.out.join("plan").join(self.calls.to_string()),
             work: self.on.out.join("work"),
@@ -260,6 +291,7 @@ impl ToolTransport for WorkRunner {
 /// One call.
 struct Call<'a> {
     on: &'a WorkConfig,
+    jails: &'a Jails,
     number: usize,
     /// `OUT/plan/N`.
     dir: PathBuf,
@@ -754,13 +786,9 @@ impl Call<'_> {
                 tree: Tree::default(),
             });
         }
-        let mut read = vec![self.work.clone()];
-        read.extend(outputs(&self.on.out.join("plan"), self.number, s)?);
-        read.extend(self.on.write.iter().cloned());
-        if self.on.kit {
-            read.push(self.on.out.join("kit-draft"));
-        }
-        let mut did = self.script(&dir, &self.work, read, Vec::new(), run, lane)?;
+        let read = outputs(&self.on.out.join("plan"), self.number, s)?;
+        let jail = also(self.jails.look.clone(), read, Vec::new());
+        let mut did = self.script(&dir, &self.work, jail, run, lane)?;
         if did.exit == Some(PIPE_CLOSED) {
             did.end = End::Passed;
             did.why.clear();
@@ -1010,7 +1038,9 @@ impl Call<'_> {
     /// all can. Which of them came first is then chance, so no result is used
     /// until each has ended.
     fn changes_beside(&self) -> bool {
-        self.beside() && !self.on.write.is_empty() && self.has(|s| matches!(s, Step::Change { .. }))
+        self.beside()
+            && self.on.grants.write().len() != 0
+            && self.has(|s| matches!(s, Step::Change { .. }))
     }
 
     /// Whether nothing else of the call runs while this check does. A list
@@ -1032,29 +1062,27 @@ impl Call<'_> {
     /// A `change` script may write in the paths every script shares, which no
     /// result is named by.
     fn forget(&self) {
-        if !self.on.write.is_empty() {
+        if self.on.grants.write().len() != 0 {
             self.results().forget();
         }
     }
 
     /// Runs a script in a copy.
     fn copied(&self, part: &Part, run: &str, lane: &mut Lane) -> Result<Did, Fault> {
-        let mut write = self.on.write.clone();
-        if self.on.kit {
-            write.push(part.dir.join("kit-draft"));
-        }
-        self.script(&part.dir, &part.work(), Vec::new(), write, run, lane)
+        let draft = self.on.kit.then(|| part.dir.join("kit-draft"));
+        let draft = draft.into_iter().collect();
+        let jail = also(self.jails.copy.clone(), Vec::new(), draft);
+        self.script(&part.dir, &part.work(), jail, run, lane)
     }
 
     /// Runs a script with `dir/work` as its working directory and `dir/tmp`
-    /// for temporary files, in the workspace `work`. It passes when it exits
+    /// for temporary files, in the workspace `work` and in `jail`. It passes when it exits
     /// 0; what it took is taken from its lane's time.
     fn script(
         &self,
         dir: &Path,
         work: &Path,
-        mut read: Vec<PathBuf>,
-        write: Vec<PathBuf>,
+        jail: Result<Jail, String>,
         run: &str,
         lane: &mut Lane,
     ) -> Result<Did, Fault> {
@@ -1066,14 +1094,6 @@ impl Call<'_> {
                 ..Did::not(out_of_time)
             });
         }
-        read.extend(self.on.read.iter().cloned());
-        if self.on.kit {
-            read.push(self.on.out.join("kit"));
-            let packs = self.on.out.join(crate::kit_pack::RUN_PACKS);
-            if packs.is_dir() {
-                read.push(packs);
-            }
-        }
         let mut env = self.on.env.clone();
         env.push((b"WORK".to_vec(), work.as_os_str().as_bytes().to_vec()));
         for (name, text) in self.args {
@@ -1083,7 +1103,6 @@ impl Call<'_> {
             ));
         }
         let io = |e: OmError| Fault::Io(e.to_string());
-        let jail = self.on.jail.jail(read, write);
         let jail = jail.and_then(|j| j.with_tmp(dir.join("tmp")));
         let executor = ProcessExecutor::new(ProcessConfig {
             working_dir: dir.join("work"),

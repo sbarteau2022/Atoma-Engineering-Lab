@@ -378,7 +378,7 @@ impl Backend {
             liveness: Liveness::default(),
             record: None,
         };
-        let typed = sched.prefix_cache && sched.prefix_index == PrefixIndex::Dag;
+        let typed = sched.prefix_cache && sched.prefix_index.typed();
         let salt = identity.digest().0.to_vec();
         let identity_digest = identity.digest();
         let activation_digest = drive

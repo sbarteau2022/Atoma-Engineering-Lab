@@ -1,0 +1,28 @@
+== Part A: is a golden (irrational) lock even definable on the torus?
+  c=1.000000: max change of sin(th_f - c th_s) under th_s -> th_s+2pi = 2.012e-15
+  c=2.000000: max change of sin(th_f - c th_s) under th_s -> th_s+2pi = 4.038e-15
+  c=3.000000: max change of sin(th_f - c th_s) under th_s -> th_s+2pi = 1.113e-14
+  c=1.618034: max change of sin(th_f - c th_s) under th_s -> th_s+2pi = 1.864e+00
+  m=2:1 lock, 0.3 rad error on fast phase -> lock error after 400 steps 0.00e+00
+  m=3:1 lock, 0.3 rad error on fast phase -> lock error after 400 steps -7.11e-15
+  m=5:1 lock, 0.3 rad error on fast phase -> lock error after 400 steps 0.00e+00
+
+== Part B: replicate P-8 with its own draws, then sweep the ratio r
+w0=0.05 K=2 s=0.1: LADDER(r= 100.00) 0.240   56.343 | GOLDEN 0.470   16.887 | best r=  1.64 err   0.575; 12/60 grid r near-best; phi near-best: False; grid r beating phi 28/60 | slowest period G       203 L       12566 vs L=2048
+w0=0.05 K=2 s=0.3: LADDER(r= 100.00) 0.037  191.632 | GOLDEN 0.120  327.590 | best r= 17.79 err  21.758; 1/60 grid r near-best; phi near-best: False; grid r beating phi 48/60 | slowest period G       203 L       12566 vs L=2048
+w0=0.05 K=4 s=0.1: LADDER(r=  10.00) 0.400    0.728 | GOLDEN 0.532    0.512 | best r=  1.10 err   0.312; 39/60 grid r near-best; phi near-best: True; grid r beating phi 5/60 | slowest period G       532 L      125664 vs L=2048
+w0=0.05 K=4 s=0.3: LADDER(r=  10.00) 0.147   12.633 | GOLDEN 0.190   30.172 | best r=  1.19 err   1.278; 7/60 grid r near-best; phi near-best: False; grid r beating phi 33/60 | slowest period G       532 L      125664 vs L=2048
+w0=0.05 K=8 s=0.1: LADDER(r=   3.16) 0.450    0.642 | GOLDEN 0.525    0.517 | best r=  1.10 err   0.215; 38/60 grid r near-best; phi near-best: True; grid r beating phi 5/60 | slowest period G      3649 L      397384 vs L=2048
+w0=0.05 K=8 s=0.3: LADDER(r=   3.16) 0.180    1.955 | GOLDEN 0.195    1.610 | best r=  1.10 err   0.963; 4/60 grid r near-best; phi near-best: False; grid r beating phi 5/60 | slowest period G      3649 L      397384 vs L=2048
+w0=1.0  K=2 s=0.1: LADDER(r= 100.00) 0.610  341.142 | GOLDEN 0.608  363.480 | best r= 17.79 err  73.695; 1/60 grid r near-best; phi near-best: False; grid r beating phi 45/60 | slowest period G        10 L         628 vs L=2048
+w0=1.0  K=2 s=0.3: LADDER(r= 100.00) 0.145  646.930 | GOLDEN 0.177  562.253 | best r=  4.98 err 282.075; 1/60 grid r near-best; phi near-best: False; grid r beating phi 11/60 | slowest period G        10 L         628 vs L=2048
+w0=1.0  K=4 s=0.1: LADDER(r=  10.00) 1.000    0.000 | GOLDEN 0.835  239.298 | best r=  1.10 err   0.000; 43/60 grid r near-best; phi near-best: False; grid r beating phi 59/60 | slowest period G        27 L        6283 vs L=2048
+w0=1.0  K=4 s=0.3: LADDER(r=  10.00) 0.965    3.192 | GOLDEN 0.330  576.202 | best r=  6.85 err   0.000; 2/60 grid r near-best; phi near-best: False; grid r beating phi 60/60 | slowest period G        27 L        6283 vs L=2048
+w0=1.0  K=8 s=0.1: LADDER(r=   3.16) 1.000    0.000 | GOLDEN 0.998    3.660 | best r=  1.10 err   0.000; 44/60 grid r near-best; phi near-best: False; grid r beating phi 45/60 | slowest period G       182 L       19869 vs L=2048
+w0=1.0  K=8 s=0.3: LADDER(r=   3.16) 1.000    0.000 | GOLDEN 0.800  241.493 | best r=  1.10 err   0.000; 26/60 grid r near-best; phi near-best: False; grid r beating phi 49/60 | slowest period G       182 L       19869 vs L=2048
+
+cells where phi is within the near-best band: 2 of 12
+cells where golden's slowest channel wraps inside L (period < 2048): 10 ; golden lower in those: 3
+cells where golden's slowest period >= 2048: 2 ; golden lower in those: 2
+
+Ladder ratios 10000^(1/K): {2: 100.0, 4: 10.0, 8: 3.162278} -> integer ratio at K=2,4: the slow phases lie on a CLOSED curve of T^K (rational slope), period {2: 12566, 4: 125664} positions at w0=0.05

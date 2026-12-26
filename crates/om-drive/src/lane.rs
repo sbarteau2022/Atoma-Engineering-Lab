@@ -63,16 +63,18 @@
 //! builds the automaton over everything the sequence holds, once. All of it
 //! is per sequence on the CPU, outside the engine's step.
 
-use crate::policy::{acting_gate, cost, refuse, RegulatedPolicy, Shared};
+use crate::policy::{acting_gate, cost, refuse, RegSide, RegulatedPolicy, Shared};
+use om_engine_ir::substrate::Backend;
 use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
 use om_ir::OmError;
+use om_regulator::ir::chance::{check_prices, Held, Price};
 use om_regulator::ir::proposal::{
     Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalVerdict,
 };
 use om_regulator::ir::regulator::{
-    Calibration, DecisionPoint, EventBody, ObservationSource, PlanAction, ProposerKey, SeqId,
+    Calibration, DecisionPoint, EventBody, Mode, ObservationSource, PlanAction, ProposerKey, SeqId,
     Subject, MAX_DRAFTS,
 };
 use om_regulator::proposal::{lane_key, proposal_digest};
@@ -87,7 +89,7 @@ use om_sched::policy::{
 use om_sched::record::InputEvent;
 use om_torus::recall_store::{Chain, Rule, ScopeCursor, Store, Verdict};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -107,11 +109,31 @@ pub const RECALL_LANE: &str = "recall";
 pub struct RecallLane {
     pub store: Arc<Store>,
     pub rule: Rule,
+    /// Packet POOLS. The lengths a draft can have and what a step with each
+    /// costs, longest first, as the operator stated them (`--draft-pools`).
+    /// `Some`: the regulator is asked for the length of every offer, from what
+    /// drafts of its kind would have saved so far
+    /// ([`om_regulator::balance`]). Shadow records the answer and drafts as
+    /// without it; Acting drafts that length, and the throttle, which this
+    /// takes the place of, is not asked. `None`: the lane as before, byte for
+    /// byte.
+    pub pools: Option<Vec<Price>>,
+}
+
+/// `3=216,1=163`, as `--draft-pools` takes it.
+fn in_words(prices: &[Price]) -> String {
+    let each: Vec<String> = prices
+        .iter()
+        .map(|p| format!("{}={}", p.length, p.hundredths))
+        .collect();
+    each.join(",")
 }
 
 impl PartialEq for RecallLane {
     fn eq(&self, other: &Self) -> bool {
-        self.rule == other.rule && self.store.digest() == other.store.digest()
+        self.rule == other.rule
+            && self.pools == other.pools
+            && self.store.digest() == other.store.digest()
     }
 }
 
@@ -121,10 +143,14 @@ impl std::fmt::Debug for RecallLane {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "Recall(store={}, rule={})",
+            "Recall(store={}, rule={}",
             hex(&self.store.digest()),
             self.rule.name()
-        )
+        )?;
+        if let Some(prices) = &self.pools {
+            write!(f, ", pools={}", in_words(prices))?;
+        }
+        f.write_str(")")
     }
 }
 
@@ -165,8 +191,31 @@ pub struct DraftLane {
 }
 
 impl DraftLane {
-    /// Refuses a fixed length outside `1..=16` and a negative `β`.
+    /// Refuses a fixed length outside `1..=16`, a negative `β`, and pools with
+    /// prices the regulator refuses, another read rule than the one they were
+    /// tested under, a length the lane never drafts, or `β` beside them.
     pub fn check(&self) -> Result<(), OmError> {
+        if let Some(prices) = self.pools() {
+            check_prices(prices)?;
+            let most = match self.length {
+                DraftLength::Fixed(n) => n,
+                DraftLength::MatchLength => MAX_DRAFTS,
+            };
+            let freq = matches!(&self.source, DraftSource::Recall(r) if r.rule == Rule::Freq);
+            if !freq || self.efe_beta.is_some() || prices[0].length > most {
+                return Err(refuse(
+                    "drive.lane",
+                    "the pools decide under read rule freq, alone, on lengths the lane drafts",
+                    format!(
+                        "pools={}, lane={:?}, length={:?}, efe_beta={}",
+                        in_words(prices),
+                        self.source,
+                        self.length,
+                        self.efe_beta.is_some()
+                    ),
+                ));
+            }
+        }
         if let Some(beta) = self.efe_beta {
             if beta.0 < 0 {
                 return Err(refuse(
@@ -186,6 +235,13 @@ impl DraftLane {
             }
         }
         Ok(())
+    }
+
+    pub(crate) fn pools(&self) -> Option<&[Price]> {
+        match &self.source {
+            DraftSource::Recall(r) => r.pools.as_deref(),
+            DraftSource::Session => None,
+        }
     }
 
     /// The draft rule in words, hashed into the scheduler policy's digest.
@@ -211,13 +267,20 @@ impl DraftLane {
                 DraftLength::Fixed(n) => format!("at most {n} tokens (fixed by the operator)"),
                 DraftLength::MatchLength => "as many tokens as the read offers".to_string(),
             };
+            let pools = r.pools.as_ref().map_or(String::new(), |prices| {
+                format!(
+                    "; how much of an offer is drafted is asked of the regulator's pools, by the longest match and its votes, \
+                     at the steps stated for each length (length=hundredths of a plain step): {}",
+                    in_words(prices)
+                )
+            });
             return format!(
                 "lane R (recall): the toroidal recall store sha256={} (dims {}, window {}, degree {}, cap {}, seed {:#x}), \
                  read by rule {} over every token of the one greedy decode sequence of a step; \
                  drafts the continuation the read offers, {length}, at most the core's cap, cut before the request's first stop token; \
                  Hold and Miss draft nothing; \
                  the proposal is bound to the model identity, the prefix chain hash, the regulator policy and the step, \
-                 and only a proposal the regulator admits is planned",
+                 and only a proposal the regulator admits is planned{pools}",
                 hex(&r.store.digest()),
                 p.dims,
                 p.window,
@@ -819,6 +882,14 @@ pub(crate) struct Planned {
     pub prefix_len: u32,
 }
 
+/// Packet POOLS. The tokens offered at one chance, and how many of them, from
+/// the first, are the ones the sequence went on to produce.
+struct Waiting {
+    tokens: Vec<u32>,
+    right: usize,
+    over: bool,
+}
+
 /// The lane's live state, kept in the pipeline's shared state.
 pub(crate) struct LaneState {
     pub key: ProposerKey,
@@ -833,6 +904,10 @@ pub(crate) struct LaneState {
     /// Lane R under rule scope: each sequence's scope cursor, so a read
     /// costs the bytes of the tokens committed since the last one.
     cursors: BTreeMap<u64, ScopeCursor>,
+    /// Packet POOLS: what stands behind the last proposal, and each sequence's
+    /// chances whose tokens do not all exist yet, oldest first.
+    held: Option<Held>,
+    waiting: BTreeMap<u64, VecDeque<Waiting>>,
     pub planned: Option<Planned>,
     pub tables: LaneTables,
     /// What the last ask cost, counted where the work is done: tokens
@@ -859,6 +934,8 @@ impl LaneState {
             automata: BTreeMap::new(),
             chains: BTreeMap::new(),
             cursors: BTreeMap::new(),
+            held: None,
+            waiting: BTreeMap::new(),
             planned: None,
             tables: LaneTables::default(),
             #[cfg(test)]
@@ -874,6 +951,95 @@ impl LaneState {
         self.automata.remove(&seq);
         self.chains.remove(&seq);
         self.cursors.remove(&seq);
+        self.waiting.remove(&seq);
+    }
+
+    /// Packet POOLS. Compares `token`, the next one `seq` produced, with what
+    /// was offered at each of its open chances.
+    pub fn follow(&mut self, seq: u64, token: u32) {
+        for w in self.waiting.get_mut(&seq).into_iter().flatten() {
+            if !w.over {
+                let same = w.tokens[w.right] == token;
+                w.right += usize::from(same);
+                w.over = !same || w.right == w.tokens.len();
+            }
+        }
+    }
+
+    /// Packet POOLS. Takes the chances of `seq` that are over, oldest first
+    /// and up to the first that is not: how many tokens were right at each.
+    /// A reply that ends by itself leaves none open: an offer holds neither
+    /// its stop token nor its last one (`DraftView::cap`).
+    pub fn over(&mut self, seq: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        if let Some(queue) = self.waiting.get_mut(&seq) {
+            while queue.front().is_some_and(|w| w.over) {
+                out.extend(queue.pop_front().map(|w| w.right as u8));
+            }
+        }
+        out
+    }
+
+    /// Packet POOLS. The proposal cut to the length the pools take in Acting,
+    /// `None` for no draft; in Shadow, and without pools, the proposal.
+    fn by_pools(
+        &mut self,
+        reg: &mut RegSide,
+        backend: Backend,
+        seq: u64,
+        proposal: Proposal,
+    ) -> Result<Option<Proposal>, OmError> {
+        let Some(prices) = self.config.pools() else {
+            return Ok(Some(proposal));
+        };
+        // At most 16: a proposal is no longer.
+        let offered = proposal.tokens().len() as u8;
+        let fit: Vec<Price> = prices
+            .iter()
+            .copied()
+            .filter(|p| p.length <= offered)
+            .collect();
+        let mut length = match reg.mode() {
+            Mode::Acting => 0,
+            Mode::Shadow | Mode::Off => offered,
+        };
+        if let Some(most) = fit.first() {
+            let held = self.held.ok_or_else(|| {
+                refuse(
+                    "drive.lane",
+                    "nothing is known to stand behind an offer the pools are asked about",
+                    format!("seq={seq}"),
+                )
+            })?;
+            let mut lengths = vec![offered];
+            lengths.extend(fit.iter().map(|p| p.length));
+            lengths.push(0);
+            let speculate = |&draft_len: &u8| PlanAction::Speculate {
+                draft_len,
+                lanes: 0,
+            };
+            let actions: Vec<PlanAction> = lengths.iter().map(speculate).collect();
+            acting_gate(reg.mode(), backend, DecisionPoint::Speculation, &actions)?;
+            let key = self.key;
+            reg.event(|r| {
+                let (chosen, receipt) = r.chance(SeqId(seq), key, held, &fit, offered)?;
+                length = chosen;
+                Ok(receipt)
+            })?;
+            self.waiting.entry(seq).or_default().push_back(Waiting {
+                tokens: proposal.tokens()[..usize::from(most.length)].to_vec(),
+                right: 0,
+                over: false,
+            });
+        }
+        if length == 0 {
+            return Ok(None);
+        }
+        if length < offered {
+            let cut = proposal.tokens()[..usize::from(length)].to_vec();
+            return Proposal::new(proposal.fields(), cut).map(Some);
+        }
+        Ok(Some(proposal))
     }
 
     /// Lane R's receipt chain head and read count for a live sequence.
@@ -896,6 +1062,10 @@ impl LaneState {
                 .or_insert_with(|| r.store.scope_cursor());
             cur.advance(&r.store, view.tokens);
             r.store.read_scoped(view.tokens, cur, None)
+        } else if r.pools.is_some() {
+            let (verdict, behind) = r.store.read_freq(view.tokens, None);
+            self.held = behind.map(|b| Held::of(b.longest, b.voters, b.agree));
+            verdict
         } else {
             r.store.read(view.tokens, r.rule, None)
         };
@@ -1035,6 +1205,10 @@ impl DraftingPolicy {
         let Some(proposal) = lane.propose(view)? else {
             return Ok(Vec::new());
         };
+        // Before the admission: a proposal the regulator admits is verified.
+        let Some(proposal) = lane.by_pools(reg, *backend, view.seq_id, proposal)? else {
+            return Ok(Vec::new());
+        };
         let header = proposal.header(proposal_digest(&proposal));
         let (prefix, _hashed) = fold_prefix(view.chain, view.tokens, view.page_tokens, view.salt);
         #[cfg(test)]
@@ -1081,7 +1255,12 @@ impl DraftingPolicy {
                     ),
                 )
             })?;
-        let cap = reg.throttle(seq, key)?.caps_used.draft;
+        let cap = if lane.config.pools().is_some() && reg.mode() == Mode::Acting {
+            // The length was chosen above.
+            n
+        } else {
+            reg.throttle(seq, key)?.caps_used.draft
+        };
         let context = view.tokens.len() as u32;
         let option =
             |draft_len: u8, info_gain: Option<Q32_31>, expected: Option<Q32_31>| {
@@ -1450,7 +1629,11 @@ mod tests {
         let mut lane = LaneState::new(
             DraftLane {
                 length,
-                source: DraftSource::Recall(RecallLane { store, rule }),
+                source: DraftSource::Recall(RecallLane {
+                    store,
+                    rule,
+                    pools: None,
+                }),
                 efe_beta: None,
             },
             digest(1),
@@ -1522,6 +1705,7 @@ mod tests {
                 source: DraftSource::Recall(RecallLane {
                     store: Arc::clone(&store),
                     rule: Rule::Scope,
+                    pools: None,
                 }),
                 efe_beta: None,
             },
@@ -1567,6 +1751,7 @@ mod tests {
             source: DraftSource::Recall(RecallLane {
                 store: Arc::clone(store),
                 rule,
+                pools: None,
             }),
             efe_beta: None,
         };

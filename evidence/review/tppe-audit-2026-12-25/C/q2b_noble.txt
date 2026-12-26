@@ -1,0 +1,5 @@
+golden 2-phi           worst ratio to n=5000: 2.6180339931
+noble [0;3,1,1,..]     worst ratio to n=5000: 2.6180339933
+noble [0;2,2,1,1,..]   worst ratio to n=5000: 2.6180339924
+noble [0;5,1,1,..]     worst ratio to n=5000: 4.6180339887
+phi^2 = 2.6180339887

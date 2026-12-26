@@ -1,0 +1,15 @@
+PASS  1 largest rate = equal pressure on every candidate
+PASS  2 bounded rate = bounded trust, and no candidate is ever lost
+PASS  3 two candidates = the published evidence accumulator, exactly
+PASS  4 at one rate, a stronger belief loses more  share of the lead kept: 0.7921 0.7273 0.4211 0.0734 0.0008
+PASS  5 rate 1/t: the largest lead allowed after t steps is t-1 to 1  leads: 1 2 3 4 5 6 7 8 9 10
+PASS  6 cost of holding, against the best candidate of the whole hold, is under N*t  worst of 59049 patterns: 8.0001, bound 10
+7 steps to follow a change that comes after h quiet steps (evidence 9 to 1 a step)
+       h   falling 1/t   floor 1/64   fixed 1/10   restart at the change
+        4             1            1            1                       1
+       16             2            2            1                       1
+       64             2            2            1                       1
+      256             3            2            1                       1
+     1024             4            2            1                       1
+PASS  7 without a floor or a restart the falling rate follows late changes more slowly
+PASS  8 the passed rule learns with a rate that starts at 1 and falls to its leak  at outcomes 1, 2, 8, 40, leak 1/8: 1.000 0.533 0.190 0.126; 1/32: 1.000 0.508 0.139 0.043; 1/512: 1.000 0.500 0.126 0.026

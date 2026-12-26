@@ -40,10 +40,10 @@
 #![cfg(target_os = "linux")]
 
 use om_jail::{
-    access, scope, Jail, Network, CAPABILITIES_DROPPED, DESCRIPTORS_CLOSED, DEVICES_CLOSED,
-    DEVICES_CLOSED_BUT_GPU, DEVICE_FILES, KEYRINGS_CLOSED, NAMESPACES_CLOSED, NETWORK_CLOSED,
-    NETWORK_CLOSED_BUT_GPU, OTHER_SOCKETS_CLOSED, OTHER_SOCKETS_CLOSED_BUT_GPU, SCOPED, SEATBELT,
-    SEATBELT_INTERNET, SEATBELT_OFFLINE,
+    access, scope, Jail, Network, ADMINISTRATION_CLOSED, CAPABILITIES_DROPPED, DESCRIPTORS_CLOSED,
+    DEVICES_CLOSED, DEVICES_CLOSED_BUT_GPU, DEVICE_FILES, KEYRINGS_CLOSED, NAMESPACES_CLOSED,
+    NETWORK_CLOSED, NETWORK_CLOSED_BUT_GPU, OTHER_SOCKETS_CLOSED, OTHER_SOCKETS_CLOSED_BUT_GPU,
+    SCOPED, SEATBELT, SEATBELT_INTERNET, SEATBELT_OFFLINE,
 };
 use std::fs;
 use std::io::Read;
@@ -195,6 +195,7 @@ fn the_names_of_what_a_jail_closes() {
         DESCRIPTORS_CLOSED,
         NAMESPACES_CLOSED,
         KEYRINGS_CLOSED,
+        ADMINISTRATION_CLOSED,
     ];
     let open = jail(Network::Internet);
     if open.abi() >= scope::SINCE {
@@ -224,7 +225,6 @@ fn the_names_of_what_a_jail_closes() {
     assert!(names
         .iter()
         .all(|n| n.starts_with("om-jail-") && n.contains("-v")));
-    assert_ne!(open, closed);
 }
 
 /// The names a machine of the gate does not bind, written out: one that
@@ -444,7 +444,7 @@ fn no_device_node_and_only_the_named_devices() {
     let work = root.join("work");
     for network in [Network::Internet, Network::Closed] {
         let jail = jail(network);
-        let rules = jail.rules(&work);
+        let rules = jail.rules(&work).unwrap();
         // No rule grants making a device node, none grants `/dev` itself,
         // and every named device that exists has its rule.
         for (path, rights) in &rules {
@@ -631,7 +631,13 @@ fn root_with_an_empty_bounding_set_still_makes_a_jail() {
     let open = <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
     fs::set_permissions(&root_dir, open).unwrap();
     let program = root_dir.join("program");
-    fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    // By `cp`: a file this process had open to write could still be open in
+    // a child another test was starting, and would be too busy to run.
+    let copied = Command::new("cp")
+        .arg(std::env::current_exe().unwrap())
+        .arg(&program)
+        .status();
+    assert!(copied.unwrap().success());
     let helper = |drop: &str| {
         let out = Command::new(capsh)
             .arg(format!("--drop={drop}"))
@@ -943,6 +949,195 @@ fn no_user_namespace_and_no_keyring_and_threads_still_start() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+const ADMINISTRATION: &str = r#"
+import ctypes, platform, sys
+libc = ctypes.CDLL(None, use_errno=True)
+column = {"x86_64": 0, "aarch64": 1}[platform.machine()]
+# Called with arguments the kernel refuses to anyone, so that nothing is done
+# where a call gets through: no descriptor, no name, a command that is none.
+SAFE = [
+    ("bpf", 321, 280, (-1, 0, 0)),
+    ("perf_event_open", 298, 241, (0, -1, -1, -1, 0)),
+    ("userfaultfd", 323, 282, (0x7fffffff,)),
+    ("lookup_dcookie", 212, 18, (0, 0, 0)),
+    ("syslog", 103, 116, (-1, 0, 0)),
+    ("mount", 165, 40, (1, 1, 1, 0, 0)),
+    ("umount2", 166, 39, (1, 0)),
+    ("pivot_root", 155, 41, (1, 1)),
+    ("fsopen", 430, 430, (1, 0)),
+    ("fsconfig", 431, 431, (-1, 0, 0, 0, 0)),
+    ("fsmount", 432, 432, (-1, 0, 0)),
+    ("fspick", 433, 433, (-1, 1, 0)),
+    ("move_mount", 429, 429, (-1, 1, -1, 1, 0)),
+    ("open_tree", 428, 428, (-1, 1, 0)),
+    ("open_tree_attr", 467, 467, (-1, 1, 0, 0, 0)),
+    ("mount_setattr", 442, 442, (-1, 1, 0, 0, 0)),
+    ("open_by_handle_at", 304, 265, (-1, 1, 0)),
+    ("quotactl", 179, 60, (-1, 0, 0, 0)),
+    ("quotactl_fd", 443, 443, (-1, 0, 0, 0)),
+    ("swapon", 167, 224, (1, 0)),
+    ("swapoff", 168, 225, (1,)),
+]
+# What would do something to the machine if it got through: the jail only.
+JAIL_ONLY = [
+    ("init_module", 175, 105, (0, 0, 0)),
+    ("finit_module", 313, 273, (-1, 0, 0)),
+    ("delete_module", 176, 106, (0, 0)),
+    ("kexec_load", 246, 104, (0, 0, 0, 0)),
+    ("kexec_file_load", 320, 294, (-1, -1, 0, 0, 0)),
+    ("acct", 163, 89, (1,)),
+    ("reboot", 169, 142, (0, 0, 0, 0)),
+    ("settimeofday", 164, 170, (1, 0)),
+    ("clock_settime", 227, 112, (-1, 0)),
+    ("vhangup", 153, 58, ()),
+    ("iopl", 172, None, (0,)),
+    ("ioperm", 173, None, (0, 0, 0)),
+]
+# What stays open: a process of the command's own, and reading the clock.
+OPEN = [
+    ("kcmp", 312, 272, (libc.getpid(), libc.getpid(), 0, 0, 0)),
+    ("adjtimex", 159, 171, (ctypes.create_string_buffer(256),)),
+    ("personality", 135, 92, (0xffffffff,)),
+]
+calls = {"jail": SAFE + JAIL_ONLY + OPEN, "control": SAFE + OPEN}[sys.argv[1]]
+for name, *numbers, args in calls:
+    if numbers[column] is None:
+        continue
+    ctypes.set_errno(0)
+    got = libc.syscall(numbers[column], *args)
+    print(name, "ok" if got >= 0 else ctypes.get_errno())
+"#;
+
+/// Audit JAI-6 and A3 (2026-12-26). The calls that administer or profile a
+/// machine reached the kernel from a jailed command, and `userfaultfd`
+/// succeeded. Each is EPERM (1) under both networks; what a debugger and a
+/// clock's reader need is not. The control makes, without a jail, those that
+/// can do nothing with these arguments, and is answered by the kernel.
+#[test]
+fn no_call_that_administers_the_machine_and_a_debuggers_calls_go_on() {
+    let root = fresh("admin");
+    fs::write(root.join("work").join("admin.py"), ADMINISTRATION).unwrap();
+    let open_too = ["kcmp ok", "adjtimex ok", "personality ok"];
+    let (code, control) = open(&root, "python3 admin.py control");
+    assert_eq!(code, 0, "{control}");
+    for network in [Network::Internet, Network::Closed] {
+        let (code, out) = run(&jail(network), &root, "python3 admin.py jail");
+        assert_eq!(code, 0, "{network:?}: {out}");
+        let lines: Vec<&str> = out.lines().collect();
+        let (refused, open) = lines.split_at(lines.len() - open_too.len());
+        assert!(refused.len() >= 31, "{out}");
+        assert!(refused.iter().all(|l| l.ends_with(" 1")), "{out}");
+        for (line, want) in open.iter().zip(open_too) {
+            if control.contains(want) {
+                assert_eq!(*line, want, "{network:?}");
+            } else {
+                eprintln!("NOT CHECKED (machine): without a jail there is no {want} here either.");
+            }
+        }
+    }
+    let same: Vec<&str> = control.lines().filter(|l| l.ends_with(" 1")).collect();
+    if !same.is_empty() {
+        eprintln!(
+            "NOT CHECKED (machine): without a jail these are EPERM here too, so their refusal \
+             in the jail shows nothing: {same:?}"
+        );
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// Audit S1 and A1 (JAI-1, 2026-12-26). A command that may write beside a
+/// granted folder put a link to a closed folder at its name, and the next
+/// command of the same jail was given the closed folder. Each kind of grant,
+/// swapped for a link and for a folder moved there, stays what it led to.
+/// The control: a jail made by the same names after the swap gives it.
+#[test]
+fn a_grant_stays_the_folder_it_led_to_when_it_was_granted() {
+    for (kind, by_link) in [
+        ("read", true),
+        ("write", true),
+        ("tmp", true),
+        ("work", true),
+        ("write", false),
+    ] {
+        let root = fresh(&format!("swap-{kind}-{by_link}"));
+        let shelf = root.join("shelf");
+        let grant = shelf.join("grant");
+        let closed = root.join("closed");
+        fs::create_dir_all(&grant).unwrap();
+        fs::create_dir_all(&closed).unwrap();
+        fs::write(grant.join("mine"), "mine\n").unwrap();
+        fs::write(closed.join("secret"), "secret\n").unwrap();
+        // The grant is granted by its own name; what holds the name is open
+        // to a second jail only, which stands for another grant of the run.
+        let made = || {
+            let grant = vec![grant.clone()];
+            let (read, write) = match kind {
+                "read" => (grant, vec![]),
+                "write" => (vec![], grant),
+                _ => (vec![], vec![]),
+            };
+            let jail = Jail::new(read, write, Network::Closed).unwrap();
+            match kind {
+                "tmp" => jail.with_tmp(shelf.join("grant")).unwrap(),
+                _ => jail,
+            }
+        };
+        let work = match kind {
+            "work" => grant.clone(),
+            _ => root.join("work"),
+        };
+        let jail = made();
+        let ruleset = jail.ruleset(&work).unwrap();
+        let tries = format!(
+            "cat {0}/secret; ls {0}; echo in > {0}/new; cat {0}/mine; :",
+            grant.display()
+        );
+        let bash = |ruleset: &om_jail::Ruleset| {
+            let out = ruleset
+                .command("/bin/bash")
+                .args(["-c", &tries])
+                .current_dir(root.join("work"))
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let before = bash(&ruleset);
+        assert!(before.ends_with("mine\n"), "{kind}: {before}");
+        let _ = fs::remove_file(grant.join("new"));
+
+        // The swap, by a command of a jail that may write the shelf.
+        let other = Jail::new(vec![], vec![shelf.clone()], Network::Closed).unwrap();
+        let swap = match by_link {
+            true => format!(
+                "cd {} && mv grant was && ln -s ../closed grant",
+                shelf.display()
+            ),
+            false => {
+                fs::rename(&grant, shelf.join("was")).unwrap();
+                fs::rename(&closed, &grant).unwrap();
+                "true".to_string()
+            }
+        };
+        assert_eq!(run(&other, &root, &swap).0, 0, "{kind}: the swap");
+
+        // The ruleset made before, and for all but the working directory,
+        // which a ruleset names, one more made from the same jail.
+        let again = (kind != "work").then(|| jail.ruleset(&work).unwrap());
+        for ruleset in std::iter::once(&ruleset).chain(&again) {
+            assert_eq!(bash(ruleset), "", "{kind}, by_link={by_link}");
+            assert!(!grant.join("new").exists(), "{kind} wrote outside");
+        }
+        // The control.
+        let now = bash(&made().ruleset(&work).unwrap());
+        assert!(now.starts_with("secret\n"), "{kind}: {now}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 /// The helper of the test below. Started again by a shell that holds a file
 /// open on descriptor 9, it runs one command without a jail and under each
 /// network, and prints what the command read from that descriptor.
@@ -1067,7 +1262,7 @@ fn a_granted_path_that_would_open_the_devices_is_refused() {
         let paths = vec![path];
         let jail = Jail::new(paths.clone(), paths, Network::Closed).unwrap();
         // No rule of it grants a device beyond the named ones.
-        for (granted, _) in jail.rules(&work) {
+        for (granted, _) in jail.rules(&work).unwrap() {
             assert!(
                 !granted.starts_with("/dev")
                     || granted.starts_with("/dev/shm")

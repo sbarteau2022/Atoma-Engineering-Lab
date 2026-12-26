@@ -152,6 +152,7 @@ fn sched(
 ) -> SchedulerConfig {
     SchedulerConfig {
         prompt_end_states: false,
+        piece_tokens: None,
         page_tokens,
         page_count,
         snapshot_count,
@@ -548,8 +549,10 @@ fn width_sway() {
 
 /// Our side of probe SHARE off Metal (ONE_MIND.md 8.4.28), where the server
 /// does not attach: the driver on the prompts of `OM_STEP_PROMPTS` (a line
-/// each, token ids), the first alone and then all at once, `OM_STEP_NEW` tokens
-/// each. One line a stream, in the form of scripts/bench/inf1_client.py, for scripts/bench/rows_share.py.
+/// each, token ids), `OM_STEP_STREAMS` of them at once (1 and then all, unless
+/// given), `OM_STEP_NEW` tokens each. A prompt is read in pieces of one page of
+/// `OM_STEP_PAGE` tokens, the server's 64 unless given. One line a stream, in
+/// the form of scripts/bench/inf1_client.py, for scripts/bench/rows_share.py.
 /// The other side is scripts/bench/rows_share_inproc.py.
 #[test]
 #[ignore = "prints times"]
@@ -563,12 +566,22 @@ fn step_stream() {
         .map(|l| l.split(' ').map(|t| t.parse().unwrap()).collect())
         .collect();
     let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
-    let (spec, identity) = attach(&dir);
-    for streams in [1, prompts.len()] {
+    let page: u32 = std::env::var("OM_STEP_PAGE").map_or(64, |n| n.parse().unwrap());
+    let runs: Vec<usize> = std::env::var("OM_STEP_STREAMS").map_or_else(
+        |_| vec![1, prompts.len()],
+        |v| v.split(' ').map(|n| n.parse().unwrap()).collect(),
+    );
+    let (mut spec, identity) = attach(&dir);
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    for streams in runs {
         let n = streams as u32;
         let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;
-        let pages = n * (longest + new).div_ceil(PAGE);
-        let mut driver = open(&spec, &identity, (true, true), pages, 6 * n, n);
+        let pages = n * (longest + new).div_ceil(page);
+        let sched = sched(&spec, page, pages, 6 * n, n);
+        let mut driver = Driver::open(config(sched), &spec, identity.clone()).unwrap();
         for (i, p) in prompts[..streams].iter().enumerate() {
             driver.submit(request(i, p.clone(), new)).unwrap();
         }

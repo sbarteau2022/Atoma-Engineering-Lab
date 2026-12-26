@@ -9,8 +9,8 @@
 //! `operator.rs`. No source file is carried.
 //!
 //! Every state change is one typed event ([`EventBody`]): `admit`, `observe`,
-//! `skip`, `release`, `decide`, `propose`, `outcome`, `scored`. Each returns
-//! one sealed [`Receipt`] chained to the one before (a decision in Off returns
+//! `skip`, `release`, `decide`, `propose`, `outcome`, `scored`, `chance`,
+//! `settled`. Each returns one sealed [`Receipt`] chained to the one before (a decision in Off returns
 //! none). [`replay`] rebuilds a regulator from a [`RegulatorLog`] by running
 //! each recorded event again and requiring the same receipt digest, so a
 //! replayed state is bit-identical to the live one for any interleaving of the
@@ -22,7 +22,9 @@
 //! map lookups), allocate nothing on the heap (every list is a fixed array, the
 //! receipt is returned by value and hashed by streaming), take no lock and
 //! perform no I/O. `admit` allocates the entries it reserves and `release`
-//! frees them, O(k log n) for the k keys of the sequence. The caller's
+//! frees them, O(k log n) for the k keys of the sequence. The first `chance`
+//! of a sequence allocates its queue, and the first `settle` of a lane its
+//! pools. The caller's
 //! [`RegulatorLog::append`] is the caller's allocation. The receipt carries no
 //! duration: a caller that measures one records it outside the chain.
 //!
@@ -34,14 +36,16 @@
 //! it would choose, and returns the default. Acting returns its choice; it
 //! refuses a decision with `β` while the weights or `β` are uncalibrated
 //! (today always), and every agent-loop option but the reset trigger. The
-//! other events are receipted in every mode: state tracking does not depend on
-//! the mode.
+//! other events are receipted in every mode, but for `chance`, which Off
+//! refuses: state tracking does not depend on the mode.
 
+use crate::balance::Pools;
 use crate::belief::AcceptanceBelief;
 use crate::benefit::{self, score, BenefitRefusal, DraftScores, Scored};
 use crate::drift::{compose, DriftEstimator, Throttle, Widening};
 use crate::free_energy::{argmin, argmin_g, terms_of};
 use crate::holding::{Governor, HoldingRefusal, SERVED_THRESHOLD};
+use crate::ir::chance::{ChanceBody, Held, Price, SettledBody, MAX_LENGTHS};
 use crate::ir::proposal::{ProposalBinding, ProposalHeader, ProposalVerdict};
 use crate::ir::regulator::{
     AdmitBody, Calibration, Caps, ConvDef, DecideBody, Decision, EngineTelemetry, EventBody,
@@ -62,7 +66,7 @@ use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
 use om_ir::surprise::{NoSurprise, Surprise};
 use om_ir::{HoleId, OmError};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 fn refuse(site: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("{site}: {what} ({detail})"))
@@ -225,6 +229,13 @@ pub struct Regulator {
     /// Packet J-11. Whether history is used. Withheld is the regulator
     /// before the packet.
     learning: Learning,
+    /// Packet POOLS. Per proposer key, what drafts of each kind would have
+    /// saved. Release does not drop it. Empty until a chance settles.
+    pools: BTreeMap<ProposerKey, Pools>,
+    /// Packet POOLS. Per admitted (sequence, key), the chances whose tokens
+    /// do not all exist yet, oldest first, each with its receipt's number.
+    /// Dropped at Release: nobody saw how they ended.
+    open: BTreeMap<(SeqId, ProposerKey), VecDeque<(u64, ChanceBody)>>,
     /// The governors' strain threshold: [`SERVED_THRESHOLD`] (unmeasured).
     holding_threshold: Option<Q32_31>,
 }
@@ -297,6 +308,8 @@ impl Regulator {
             streams: BTreeMap::new(),
             learned,
             learning,
+            pools: BTreeMap::new(),
+            open: BTreeMap::new(),
             holding_threshold: SERVED_THRESHOLD,
         }
     }
@@ -730,9 +743,77 @@ impl Regulator {
         for key in &keys[..n] {
             self.governors.remove(&(seq, *key));
             self.streams.remove(&(seq, *key));
+            self.open.remove(&(seq, *key));
         }
         let list = KeyList::new(&keys[..n])?;
         Ok(self.seal_event(EventBody::Release(ReleaseBody { seq, keys: list })))
+    }
+
+    /// Event Chance (packet POOLS): lane `key` could draft for `seq` from
+    /// evidence of the kind `held`. `prices` are the lengths that fit its
+    /// proposal and what each costs; `default` is the length the caller drafts
+    /// without the pools. Returns the length to draft: the rule's
+    /// ([`crate::balance`]) in Acting, the default in Shadow. Off refuses. The
+    /// caller owes a [`Regulator::settle`] once the tokens exist.
+    pub fn chance(
+        &mut self,
+        seq: SeqId,
+        key: ProposerKey,
+        held: Held,
+        prices: &[Price],
+        default: u8,
+    ) -> Result<(u8, Receipt), OmError> {
+        self.ensure_seq()?;
+        if self.op.state_of(seq, key).is_none() {
+            return Err(not_admitted("regulator.chance", seq, key));
+        }
+        crate::ir::chance::check_prices(prices)?;
+        let waiting = self.open.get(&(seq, key)).map_or(0, VecDeque::len);
+        if waiting >= usize::from(MAX_DRAFTS) {
+            // A chance settles within its longest draft, and a step makes one
+            // and at least a token.
+            return Err(refuse(
+                "regulator.chance",
+                "more chances wait for their tokens than a draft is long",
+                format!("seq={}, waiting={waiting}", seq.0),
+            ));
+        }
+        let (leak, says) = match self.pools.get(&key) {
+            Some(pools) => pools.says(held, prices),
+            None => (crate::ir::regulator::Leak::Per512, [0; MAX_LENGTHS]),
+        };
+        let mode = self.policy.mode();
+        let says = &says[..prices.len()];
+        let body = ChanceBody::new(seq, key, held, mode, leak, prices, says, default)?;
+        self.open
+            .entry((seq, key))
+            .or_default()
+            .push_back((self.next_seq, body));
+        Ok((body.chosen(), self.seal_event(EventBody::Chance(body))))
+    }
+
+    /// Event Settled (packet POOLS): the first `right` tokens proposed at the
+    /// oldest open chance of (`seq`, `key`) are the ones the sequence
+    /// produced. The pools of the lane take it. Refuses when none is open.
+    pub fn settle(&mut self, seq: SeqId, key: ProposerKey, right: u8) -> Result<Receipt, OmError> {
+        self.ensure_seq()?;
+        let queue = self.open.get_mut(&(seq, key));
+        let Some((queue, (number, chance))) =
+            queue.and_then(|q| q.front().copied().map(|c| (q, c)))
+        else {
+            return Err(refuse(
+                "regulator.settle",
+                "no chance is open",
+                format!("seq={}, key={key:?}", seq.0),
+            ));
+        };
+        let body = SettledBody::new(seq, key, number, chance.held(), chance.most(), right)?;
+        queue.pop_front();
+        self.pools
+            .entry(key)
+            .or_default()
+            .take(chance.held(), chance.prices(), right);
+        Ok(self.seal_event(EventBody::Settled(body)))
     }
 
     /// Event Propose (packet B1-LANE): puts a draft proposal of lane `key` for
@@ -1165,6 +1246,10 @@ impl Regulator {
                     &preds[..b.scores().len()],
                 )
             }
+            EventBody::Chance(b) => Ok(self
+                .chance(b.seq(), b.key(), b.held(), b.prices(), b.default())?
+                .1),
+            EventBody::Settled(b) => self.settle(b.seq(), b.key(), b.right()),
             EventBody::Decide(b) => {
                 self.decide(b.subject(), b.decision())?
                     .receipt

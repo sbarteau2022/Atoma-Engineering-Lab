@@ -1,0 +1,9 @@
+Trial BALANCE-1 (ONE_MIND.md section 3.7.17): the holding equation as a balance in the drafting loop, counted over recorded agent sessions.
+Criterion, arms, runner and reader: commit e2055802, pushed (as 0029764e, a merge of main) before p1 and p2 were read by any drafting count.
+Run 2026-12-26 02:20Z. Machine: cloud container, Linux x86_64, 4 cores. A count; no model runs and nothing is timed. About 45 seconds for p1 and p2 together.
+Commands: scripts/bench/balance.sh p1 OUT; ... p2 OUT  (python3 with pyarrow 22.0.0 as PYTHON)
+          python3 -I -B scripts/verify/balance.py read OUT/p1-fixed.txt OUT/p1-grow.txt OUT/p2-fixed.txt OUT/p2-grow.txt  (verdict.txt)
+          python3 -I -B scripts/verify/balance.py math  (math.txt)
+p1-*.txt and p2-*.txt are the four cells of the verdict; a second run gave them byte for byte.
+c1-*.txt to c3-*.txt are the corpora the law was chosen on (LAW-1 had read them), not a result.
+The texts are public and are not kept here: nebius/SWE-agent-trajectories (CC-BY-4.0) and SWE-bench/SWE-smith-trajectories (MIT) on huggingface.co, revisions and sha256 in the runner.

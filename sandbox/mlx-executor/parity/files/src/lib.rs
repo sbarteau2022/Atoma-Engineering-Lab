@@ -59,8 +59,15 @@ pub const JOINT: [&str; 2] = ["p1-64", "chat-b02"];
 /// The attention reads a run can be filed under (`AttnRead::name` of
 /// om-engine-sys). Each is its own full run: one process, one read.
 /// The third is the second read with the prompt fed as `om-server` feeds it
-/// (packet S-2b): in pieces of one page, not in one step.
-pub const SETTINGS: [&str; 3] = ["gather-sdpa", "paged-decode", "paged-decode-served"];
+/// (packet S-2b): in pieces of one page, not in one step. The last two feed it
+/// as `piece_tokens` = 512 would (packet PIECE-SCHED), without and with turns.
+pub const SETTINGS: [&str; 5] = [
+    "gather-sdpa",
+    "paged-decode",
+    "paged-decode-served",
+    "paged-decode-512",
+    "paged-decode-512-turns",
+];
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
