@@ -3712,6 +3712,58 @@ Whole numbers decide everything, so the rule replays exactly. There is no Beta b
   - *What it does not show.* The floor of 3 standard errors earned nothing: `least`, which has none, ties in all four and is 0.05 to 0.07 % ahead on `p1`. It is kept because it was the arm tested and because it stands still when nothing is known. That a kind's drift is a random walk (H-2's model) is not tested; what is tested is that a leak chosen by foretelling pays.
   - *Odds.* All eight passed; B3, B3b and B5 were given 45 to 55 %. The gain is larger here than on c2 and c3, where the text of one model at temperature 0 changes little.
   - *What follows.* §3.7.16's fade is replaced by the leak with an inflow, and its price on what a draft teaches is dropped from the loop: it is the right term where evidence must be bought, and here it is free. The packet is `Pools` in `om-regulator`, off by default.
+  - *Audited against the published evidence, 2026-12-26: §3.7.18.* The rule stands unchanged, and it already has a learning rate that starts at 1 and falls to its leak.
+
+#### 3.7.18 Audit of holding: superposition, the falling leak, and what the published evidence allows (owner's order, 2026-12-26)
+
+**The order.** Owner, 2026-12-26: "It should be a bounded leak rate, within a threshold or tolerance [...] the regulator should hold them in consideration with equal pressure applied to all considerations, the leak rate would be maximal initially , and flux downward as it holds , and get to making the decision" (02:36Z). "Do the adversarial audit and ground it in facts and things that are peer reviewed" (02:37Z). "Don't just keep accepting iterations without grounding ideas first" (02:37Z). "Not just the leak rate, the use of superposition in model reasoning and decision making" (02:38Z). So no variant was run while this was written. *Superposition* here means several candidates held at once with a weight each. It needs no quantum mathematics.
+
+**1. The leak rule: PROVED, and it has a published form.** The rule is Fixed Share (Herbster and Warmuth, Machine Learning 1998) with a rate that changes (Adamskiy, Koolen, Chernov and Vovk, JMLR 17(23), 2016). `N` candidates hold weights `p`. Evidence multiplies each weight, then every candidate gives the same share `a` to the others: `p_i <- a/(N-1) + (1 - a N/(N-1)) p_i`. Checked with exact fractions by `scripts/verify/holding_law.py` (`evidence/regulator/holding/math.txt`):
+
+| His words | What it is in the rule | Status |
+|---|---|---|
+| bounded, within a tolerance | `0 <= a <= (N-1)/N`. Then no candidate's weight leaves `[a/(N-1), 1-a]`: none is ever certain and none is ever lost | proved (check 2) |
+| equal pressure on all | the largest rate makes every weight `1/N`, whatever was held | proved (check 1) |
+| maximal at first, downward as it holds | the published rate is `a_t = 1/t`. The lead a candidate may hold after `t` steps is `t-1` to 1, so the right to decide grows as it holds | proved (check 5) |
+| gets to the decision | holding this way costs at most `ln N + ln t` more than having known the best candidate from the start | their Corollary 6; every pattern of 5 steps walked (check 6) |
+
+- *It is optimal in the worst case.* JMLR 2016, Theorem 9 and Corollary 12: whatever a rule guarantees on every interval, some Fixed Share guarantees too. With `1/t` nothing is tuned. The guarantee is about how well the mixture foretells (logarithmic loss). It says nothing about steps saved, which only a run can show.
+- *Where it breaks.* A rate that only falls follows a late change more and more slowly (check 7: 4 steps after 1,024 quiet ones, against 1 after 4). It needs a floor, or a restart at each new hold.
+- *Equal pressure is at the start, not for good.* Zhu et al. (ICLR 2026, Section 3) say of their model that equal weight on everything "is not an effective exploration". The evidence must be allowed to order the candidates.
+- *Two leaks that must not be confused.* At one fixed rate a strong belief loses more of its lead than a weak one (check 4). This is the accumulator of Glaze, Kable and Gold (eLife 2015), which is the same rule with two candidates (check 3). The share falls with time; what a belief loses rises with its strength. Both are true at once.
+- *Evidence against a leak.* Where nothing changes, none is needed: rats and people accumulate with a noiseless memory (Brunton, Botvinick and Brody, Science 2013), and with steady drift the best rate is fixed (Lee et al., Decision 2020).
+
+**2. The rule that passed already does this.** §3.7.17 divides held saving by held evidence, `H/M` with `M <- (1-rho) M + 1`. A new outcome therefore moves the estimate by `1/M_t = rho / (1 - (1-rho)^t)`: 1 at the first outcome, then about 1/2, 1/3, down to the floor `rho` (check 8). It is bounded, largest at the start and falling. Every length of a kind is fed at every chance, drafted or not, which is the equal pressure. This was not noticed when §3.7.17 was written. The same shape is what people do after a change (Nassar et al., J Neurosci 2010).
+
+**3. Superposition in models and reasoning.**
+
+| Claim | Published evidence | Verdict |
+|---|---|---|
+| A model can hold several candidates inside itself | Proved for a two-layer transformer on graph search (Zhu et al., NeurIPS 2025) and seen to arise in training (ICLR 2026). Models carry the belief over hidden states (Shai et al., NeurIPS 2024) and run several tasks at once (Xiong et al., ICML 2025) | holds for models trained for it |
+| An ordinary pretrained model reasons in superposition | Rizvi-Martel, Rabusseau and Mosbach (arXiv 2604.06374, listed as COLM 2026): only models trained from scratch for it do. In off-the-shelf models the blended steps act like single words, and in fine-tuned ones taking them out moves the predictions by at most 1.0 % | FAILS for the models we serve |
+| So the holding must be done outside the model | follows from the two rows above. It is what the drafter's store and the regulator do | forced, for a frozen model |
+| Holding several continuations saves steps | SpecInfer (ASPLOS 2024), Medusa (ICML 2024), OPT-Tree (TACL 2025): a tree of candidates checked in one pass, with the output unchanged | holds |
+| Holding several lines of reasoning gives better answers | Self-consistency (ICLR 2023: +3.9 to +17.9 points), Tree of Thoughts (NeurIPS 2023: 4 % to 74 % on one puzzle) | holds, at the price of the extra lines |
+| ... whoever judges them | Chen et al. (ACL 2024): needs a judge at least 90 % right, else 10 to 20 times slower for almost nothing. Yu et al. (TMLR 2026): with a weak judge more candidates end up worse than plain sampling | holds only with a good, separate judge |
+
+The owner's papers already ask for that judge: only a checked outcome may move trust, and never on the proposer's word (`meta-superposition-v2`, Proof 2). Their constant step of 0.1 is the part the evidence does not support.
+
+**4. When to decide.** With several candidates the best policy gathers evidence to a bound that moves with time and presses harder as time passes (Tajima et al., Nature Neuroscience 2019). When waiting costs more and more, commit sooner (Drugowitsch et al., J Neurosci 2012). In the drafting loop no waiting is possible: a draft is offered or not at every token. There the price table is the bound.
+
+**5. What our own runs say.** Exploratory, on text already read, after about 50 variants, so hints and not results. The code is not kept in the repository.
+- A leak that falls with the age of the hold: no effect (mean 0.002 %). Trust carried by each held future: about 0.1 % either way.
+- *Why (POSTULATED).* The candidates here are copied continuations. One wrong token refutes one outright, so nothing stays in doubt from one token to the next, and a rule for holding doubt has nothing to work on.
+- Letting matches up to two tokens shorter than the longest vote as well, at a quarter of the weight per token: 0.04 to 0.48 % fewer steps in all eight cells. This has a published ground, mixing over every context length (Context Tree Switching, Veness et al., DCC 2012).
+
+**6. A signal is buried by what stands close to it (owner's idea).** The published half: passages that look relevant and are wrong hurt a model's answers, while random ones did not and even helped (Cuconasu et al., SIGIR 2024). The distracting effect can be measured (Amiraz et al., ACL 2025). It gives no leak rate. It gives a rule for tests: hold recall against near misses, not against random noise.
+
+**Verdict.**
+- *Kept:* §3.7.17's rule, unchanged. It is the law in its published shape and it passed.
+- *Killed here:* a second leak by age or trust in the token loop; blending candidate tokens inside a frozen model; quantum probability as a requirement.
+- *Logged to investigate:* the Fixed Share rule with rate `max(1/t, floor)`, restarted at each hold, where each step's evidence is weak and candidates compete for long: several lines of reasoning in the harness, and which recurrent states to keep. It needs its own criterion and a separate judge.
+- *Logged to investigate:* votes from shorter matches. One rule, one test, on text no trial has read.
+- *Logged to investigate:* near misses as the test noise for the mind's recall.
+- *Limits.* Papers were read in full only where quoted by theorem, equation or section (JMLR 2016, ICLR 2026, COLM 2026, eLife 2015); the rest from their abstracts. No citation index was available to look for later disputes.
 
 ### 3.8 Hardware tiers (R13)
 
