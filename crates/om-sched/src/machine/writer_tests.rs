@@ -149,8 +149,11 @@ fn p0_the_oracle_is_quiet_on_a_plain_shared_prefix() {
 }
 
 /// Request 1 generates; request 2 carries its reply; request 3 repeats 2.
-fn three_turns(recurrent: bool) -> (u32, u32, Vec<String>) {
-    let mut s = session(dag_cfg(recurrent));
+fn three_turns(recurrent: bool, prefix_index: PrefixIndex) -> (u32, u32, Vec<String>) {
+    let mut s = session(SchedulerConfig {
+        prefix_index,
+        ..dag_cfg(recurrent)
+    });
     let mut o = Oracle::default();
     let a: Vec<u32> = (1..=14).collect();
     let at = [sp(SpanKind::System, 0, 12), sp(SpanKind::UserTurn, 12, 14)];
@@ -171,18 +174,22 @@ fn three_turns(recurrent: bool) -> (u32, u32, Vec<String>) {
 
 #[test]
 fn p1_a_third_request_never_reuses_what_the_first_one_decoded() {
-    let (h2, h3, bad) = three_turns(false);
-    assert_eq!(h2, 12);
+    let (h2, h3, bad) = three_turns(false, PrefixIndex::Dag);
+    // Of chunk 6 and pages of 4, 12 is the only common edge in 22 ids.
+    assert_eq!((h2, h3), (12, 12));
     assert!(bad.is_empty(), "{bad:?}");
-    // Request 2's own planned prefill of 12..22 is not cached (request 1's
-    // decode pages hold those hashes), so request 3 reuses what 2 reused.
-    assert_eq!(h3, 12);
 }
 
 #[test]
 fn p1r_nor_its_recurrent_checkpoint() {
-    let (_, _, bad) = three_turns(true);
-    assert!(bad.is_empty(), "{bad:?}");
+    // Request 2's own planned prefill of 12..22 was not cached while request
+    // 1's decode pages held those hashes (the rule before packet MEM-7), so
+    // request 3 reused what 2 did. Now it reuses what 2 computed.
+    for (index, third) in [(PrefixIndex::DagDecoded, 12), (PrefixIndex::Dag, 20)] {
+        let (h2, h3, bad) = three_turns(true, index);
+        assert_eq!((h2, h3), (12, third));
+        assert!(bad.is_empty(), "{bad:?}");
+    }
 }
 
 #[test]
@@ -211,6 +218,12 @@ fn p4_a_prompt_end_checkpoint_is_never_read_and_is_no_longer_kept() {
     let seen = [true, false].map(|prompt_end_states| {
         let mut s = session(SchedulerConfig {
             prompt_end_states,
+            // The two rules of that time (packet MEM-7 ended the other).
+            prefix_index: if prompt_end_states {
+                PrefixIndex::DagDecoded
+            } else {
+                PrefixIndex::Dag
+            },
             ..dag_cfg(true)
         });
         let mut o = Oracle::default();

@@ -100,7 +100,17 @@ impl O {
 }
 #[test]
 fn fuzz() {
-    fuzz_run(false, false);
+    fuzz_run(false, false, None);
+}
+
+/// PR-PIECE-PLAN: pieces of two pages, and of three, that also end at spans.
+/// What a reused position holds then depends on where the writer's spans end.
+#[test]
+fn fuzz_with_pieces_that_end_where_spans_end() {
+    for piece in [8, 12] {
+        fuzz_run(false, false, Some(piece));
+        fuzz_run(true, true, Some(piece));
+    }
 }
 
 /// Stage OFF revision 3 (page runs): the same workloads on the recurrent
@@ -109,7 +119,7 @@ fn fuzz() {
 /// what this request's own prompt would have written, like any other reuse.
 #[test]
 fn fuzz_with_page_runs_on_disk() {
-    fuzz_run(true, false);
+    fuzz_run(true, false, None);
 }
 
 /// Packet MEM-2: the same with a disk budget that changes at random. The
@@ -117,7 +127,7 @@ fn fuzz_with_page_runs_on_disk() {
 /// that is there, and no reuse reads bytes that were dropped.
 #[test]
 fn fuzz_with_a_disk_budget_that_moves() {
-    fuzz_run(true, true);
+    fuzz_run(true, true, None);
 }
 
 /// Checks the page files dropped by the inputs since entry `read` of the
@@ -224,7 +234,7 @@ impl UnderChildren {
     }
 }
 
-fn fuzz_run(spill: bool, budget: bool) {
+fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
     /// What a page and a checkpoint weigh in the budget.
     const PAGE: u64 = 3;
     const SNAP: u64 = 10;
@@ -244,11 +254,12 @@ fn fuzz_run(spill: bool, budget: bool) {
     let (mut page_spills, mut page_restores, mut snap_restores) = (0u64, 0u64, 0u64);
     for seed in 0..seeds {
         let mut r = Rng(seed);
-        let rec = r.n(2) == 1 || spill;
+        let rec = r.n(2) == 1 || spill || piece.is_some();
         let mr = 2 + r.n(3) as u32;
         let chunk = [4, 6, 8, 12][r.n(4) as usize];
-        let eff = if rec { 4 } else { chunk };
+        let eff = piece.unwrap_or(if rec { 4 } else { chunk });
         let stride = rec.then(|| 1 + r.n(4) as u32);
+        let stride = piece.map_or(stride, |_| Some(1));
         // A checkpoint every `stride` pages of 4 ids: prompts and the pool
         // grow by the ids between two checkpoints past the first, so that a
         // wide stride still has prompts that share a checkpointed start.
@@ -263,13 +274,16 @@ fn fuzz_run(spill: bool, budget: bool) {
             checkpoint_stride: stride,
             // One in four under the rule before packet MEM-6. That an older
             // record is read under it is om-drive's to show (its fixtures).
-            prompt_end_states: rec && seed % 4 == 0,
+            prompt_end_states: rec && seed % 4 == 0 && piece.is_none(),
+            piece_tokens: piece,
             spill_snapshots: spill,
             ..cfg(rec, true)
         };
         let c = SchedulerConfig {
             prefix_index: if pages_index {
                 PrefixIndex::Pages
+            } else if seed % 4 == 0 && piece.is_none() {
+                PrefixIndex::DagDecoded // the rule before packet MEM-7
             } else {
                 PrefixIndex::Dag
             },
@@ -325,7 +339,11 @@ fn fuzz_run(spill: bool, budget: bool) {
                         ids[at as usize] = 200 + r.n(3) as u32;
                     }
                 }
-                o.cuts.insert(id, planned_cuts(ids.len(), eff));
+                let cuts = match piece {
+                    Some(n) => planned_turn_cuts(&spans, n, 4),
+                    None => planned_cuts(ids.len(), eff),
+                };
+                o.cuts.insert(id, cuts);
                 prompts.insert(id, (ids.clone(), spans.clone()));
                 if r.n(2) == 0 {
                     pool.push((ids.clone(), spans.clone()));
@@ -550,7 +568,11 @@ fn fuzz_run(spill: bool, budget: bool) {
     if spill {
         println!("FUZZ page runs: pages spilled {page_spills}, pages restored {page_restores}, checkpoints restored {snap_restores}, files dropped {drops}");
         assert_eq!(budget, drops > 0);
-        assert_eq!(budget, lone > 0, "the last resort of a lone request");
+        // Pieces keep fewer states, so a lone request may never need its last
+        // resort there; without a budget nobody may take it.
+        assert!(budget || lone == 0, "the last resort without a budget");
+        let resort = !budget || piece.is_some() || lone > 0;
+        assert!(resort, "the last resort of a lone request");
         assert!(
             page_restores > 0 && snap_restores > 0,
             "fuzz: spill on and nothing came back from disk"
@@ -558,7 +580,9 @@ fn fuzz_run(spill: bool, budget: bool) {
     }
     assert_eq!(bad, 0);
     assert_eq!(stalls, 0, "a session was not idle after 5000 steps");
-    if !pages_index && !spill {
+    if piece.is_some() {
+        assert!(from_sibling > 0 && tot[0] > 0, "nothing was reused");
+    } else if !pages_index && !spill {
         assert!(
             from_sibling > 0,
             "fuzz: no block was taken from a sibling's listing (seeds={seeds})"

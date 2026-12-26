@@ -59,6 +59,6 @@ mod chunk;
 mod dag;
 mod policy;
 
-pub use chunk::next_cut;
+pub use chunk::{next_cut, next_turn_cut, turn_edges};
 pub use dag::{path_of, record_digest, Dag, Hit, Node, NodeRecord, PathSpan, Store, Writer, KINDS};
 pub use policy::Policy;

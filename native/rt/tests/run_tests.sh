@@ -198,6 +198,9 @@ ended() {
     rm -rf "$WORK"
 }
 trap ended EXIT
+# Without this, bash forgets an interrupt that comes while a short program of its own runs in front (the `sleep` or the
+# `wc` above) and that program ends well: the run then went on to its end and could answer 0.
+trap 'exit 130' INT
 
 if [ "$#" -gt 0 ]; then TESTS=("$@"); else TESTS=("${ALL_TESTS[@]}"); fi
 

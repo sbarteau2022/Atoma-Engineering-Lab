@@ -1,0 +1,21 @@
+PR-SHARE-M1, results. 2026-12-26. Provenance: written in this repository. Run 51879771759 (metal-share.yml, commit in env.txt), GitHub's hosted
+M1, one runner a checkpoint, two runs an arm. Tables: 4bit/summary.txt, 8bit/summary.txt; runs in runs.tar.gz. Milliseconds a step.
+
+                     1 stream        4 streams       8 streams
+4-bit  ours          15.98           30.15           65.80
+       mlx-lm        11.94           19.43           24.26
+8-bit  ours          21.57           32.22           54.22
+       mlx-lm        20.99           24.48           31.06
+
+The rule (8.4.28): a cell whose parts do not add up within a fifth chooses nothing. Both engines' cells add up at one place only: 8 bits, 8 streams.
+There, ours less mlx-lm's: step +23.2; attention +6.9, head +6.2, recurrence +6.0, matrices +4.8, convolution +2.2, rotation +0.3, rest -3.2.
+  Two runs of one part differ by up to 8 ms (attention: 12.8 and 4.5), so the ORDER of these is not known. That no part holds more than a third
+  of the difference is what can be read.
+
+Read by the predictions
+  M1 holds: 1.55 (4-bit) and 1.32 (8-bit) at 4 streams.
+  M2 holds: our step at 8 streams is 2.18 and 1.68 times ours at 4. Over 2 at 4 bits, so it still grows faster than the rows.
+  M3 not readable at 4 streams, where no pair of cells adds up. At 8 streams and 8 bits "the rest" is not the cause.
+  M4 not readable at 4 streams. At 8 streams and 8 bits attention is 16 % of our step, over the tenth that was foreseen.
+What the design takes from it. No part leads, so by this file's own rule nothing is chosen to be fused first. A difference spread over every part
+is what a cause outside the parts would look like: memory that is not resident, or a slower clock. PR-OUT-M1 tests the first.

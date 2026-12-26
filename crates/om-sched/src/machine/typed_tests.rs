@@ -292,18 +292,24 @@ fn a_page_filled_by_a_chunk_the_prompt_cut_short_is_not_reused() {
     // Chunk 6, pages of 4. The first prompt is 10 ids: its chunk 6..10 stops
     // short of the cut at 12 and fills page 4..8 (with 0..6) and not 8..12.
     // A prompt that goes on past 12 writes ids 6..8 in a chunk 6..12.
-    let mut s = session(dag_cfg(false));
     let a: Vec<u32> = (1..=20).collect();
     let spans = |n: u32| vec![sp(SpanKind::System, 0, 10), sp(SpanKind::Document, 10, n)];
-    run_one(
-        &mut s,
-        req(1, a[..10].to_vec(), 1),
-        Some(vec![sp(SpanKind::System, 0, 10)]),
-    );
-    run_one(&mut s, req(2, a.clone(), 2), Some(spans(20)));
-    assert_eq!(hit_of(&s, 2), 0);
-    run_one(&mut s, req(3, a, 2), Some(spans(20)));
-    assert_eq!(hit_of(&s, 3), 0, "page 4..8 is still the short prompt's");
+    for (index, third) in [(PrefixIndex::DagDecoded, 0), (PrefixIndex::Dag, 12)] {
+        let mut s = session(SchedulerConfig {
+            prefix_index: index,
+            ..dag_cfg(false)
+        });
+        run_one(
+            &mut s,
+            req(1, a[..10].to_vec(), 1),
+            Some(vec![sp(SpanKind::System, 0, 10)]),
+        );
+        run_one(&mut s, req(2, a.clone(), 2), Some(spans(20)));
+        assert_eq!(hit_of(&s, 2), 0);
+        // Page 4..8 stayed the short prompt's until packet MEM-7.
+        run_one(&mut s, req(3, a.clone(), 2), Some(spans(20)));
+        assert_eq!(hit_of(&s, 3), third);
+    }
 }
 
 #[test]
@@ -606,7 +612,8 @@ fn reuse_is_counted_in_the_dag_and_the_dag_stays_under_the_pool() {
 
 /// The end of every step each request took, in order, its decode steps too.
 fn step_ends(c: SchedulerConfig, work: &[(Vec<u32>, Vec<Span>)]) -> (Vec<Vec<u32>>, Vec<u32>) {
-    let typed = c.prefix_index == PrefixIndex::Dag && c.prefix_cache;
+    let cached = c.prefix_cache;
+    let typed = cached || c.piece_tokens.is_some();
     let mut s = session(c);
     let mut ends = vec![Vec::new(); work.len()];
     for (i, (ids, spans)) in work.iter().enumerate() {
@@ -625,7 +632,7 @@ fn step_ends(c: SchedulerConfig, work: &[(Vec<u32>, Vec<Span>)]) -> (Vec<Vec<u32
         step_into(&mut s, &mut ends);
     }
     let hits = (0..work.len())
-        .map(|i| if typed { hit_of(&s, i as u64 + 1) } else { 0 })
+        .map(|i| if cached { hit_of(&s, i as u64 + 1) } else { 0 })
         .collect();
     (ends, hits)
 }
@@ -645,7 +652,12 @@ fn a_prompt_is_cut_at_the_same_ids_with_the_dag_and_without() {
     // Packet dag-equal-cuts. Spans end inside pages and inside chunks. With
     // the DAG a request may skip whole leading chunks; every step it does
     // take ends where the same step ends with no prefix cache.
-    for recurrent in [false, true] {
+    for (recurrent, piece_tokens) in [(false, None), (true, None), (true, Some(8))] {
+        let dag = SchedulerConfig {
+            piece_tokens,
+            token_budget: 16,
+            ..dag_cfg(recurrent)
+        };
         let work: Vec<_> = [
             (100, 1u32),
             (100, 5),
@@ -659,14 +671,11 @@ fn a_prompt_is_cut_at_the_same_ids_with_the_dag_and_without() {
         .collect();
         let off = SchedulerConfig {
             prefix_cache: false,
-            ..dag_cfg(recurrent)
-        };
-        let off = SchedulerConfig {
             prefix_index: PrefixIndex::Pages,
-            ..off
+            ..dag.clone()
         };
         let (want, _) = step_ends(off, &work);
-        let (got, hits) = step_ends(dag_cfg(recurrent), &work);
+        let (got, hits) = step_ends(dag, &work);
         for (i, hit) in hits.iter().enumerate() {
             let rest: Vec<u32> = want[i].iter().copied().filter(|e| e > hit).collect();
             assert_eq!(
@@ -725,4 +734,82 @@ fn a_shared_start_whose_pages_are_gone_leaves_a_shorter_cached_one_to_reuse() {
         );
         assert!(s.core.typed.as_ref().unwrap().sibling_blocks() > 0);
     }
+}
+
+/// PR-PIECE-PLAN. Pieces of 12 on pages of 4. X's document runs 4..22, so its
+/// piece 12..20 ends at the last page edge in it; Y's ends at 17, so Y's ends
+/// at 16. They share ids 0..17, but block 12..16 was computed in different
+/// pieces: Y reuses 12 of X's ids, keeps its own block beside X's, and each
+/// prompt with a turn more resumes from its own.
+#[test]
+fn the_same_ids_computed_in_other_pieces_are_other_blocks() {
+    let mut s = session(SchedulerConfig {
+        piece_tokens: Some(12),
+        token_budget: 16,
+        ..dag_cfg(true)
+    });
+    let x: Vec<u32> = (1..=22).collect();
+    let xs = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 22)];
+    let y = x[..17].to_vec();
+    let ys = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 17)];
+    let more = |ids: &[u32], spans: &[Span]| {
+        let (mut ids, mut spans) = (ids.to_vec(), spans.to_vec());
+        let at = ids.len() as u32;
+        ids.extend([70, 71]);
+        spans.push(sp(SpanKind::UserTurn, at, at + 2));
+        (ids, spans)
+    };
+    run_one(&mut s, req(1, x.clone(), 2), Some(xs.clone()));
+    run_one(&mut s, req(2, y.clone(), 2), Some(ys.clone()));
+    let (ids, spans) = more(&y, &ys);
+    run_one(&mut s, req(3, ids, 2), Some(spans));
+    let (ids, spans) = more(&x, &xs);
+    run_one(&mut s, req(4, ids, 2), Some(spans));
+    assert_eq!([2, 3, 4].map(|id| hit_of(&s, id)), [12, 16, 20]);
+}
+
+/// Each condition of `piece_tokens`, and that a run which reuses nothing may
+/// have it and takes spans.
+#[test]
+fn pieces_that_end_at_spans_are_refused_where_they_cannot_hold() {
+    let good = SchedulerConfig {
+        piece_tokens: Some(8),
+        token_budget: 16,
+        ..dag_cfg(true)
+    };
+    let kind = |c: SchedulerConfig| {
+        let (pages, snaps) = pool(&c);
+        SchedulerCore::open(c, pages, snaps, Box::new(crate::policy::FcfsLazyLru))
+            .err()
+            .map(|r| r.kind)
+    };
+    assert_eq!(kind(good.clone()), None);
+    let off = SchedulerConfig {
+        prefix_cache: false,
+        prefix_index: PrefixIndex::Pages,
+        ..good.clone()
+    };
+    let (ids, spans) = chat(100, &[1]);
+    run_one(&mut session(off.clone()), req(1, ids, 1), Some(spans));
+    let bad = |change: &dyn Fn(&mut SchedulerConfig)| {
+        let mut c = good.clone();
+        change(&mut c);
+        kind(c)
+    };
+    let no = Some(RefusalKind::ConfigPieces);
+    assert_eq!(bad(&|c| c.piece_tokens = Some(0)), no);
+    assert_eq!(bad(&|c| c.piece_tokens = Some(6)), no);
+    assert_eq!(bad(&|c| c.has_recurrent = false), no);
+    assert_eq!(bad(&|c| c.checkpoint_stride = Some(2)), no);
+    assert_eq!(bad(&|c| c.prefix_index = PrefixIndex::Pages), no);
+    assert_eq!(bad(&|c| c.prefix_index = PrefixIndex::DagDecoded), no);
+    let budget = Some(RefusalKind::ConfigDagBudget);
+    assert_eq!(bad(&|c| c.token_budget = 8), budget);
+    assert_eq!(
+        kind(SchedulerConfig {
+            token_budget: 8,
+            ..off
+        }),
+        budget
+    );
 }

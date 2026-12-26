@@ -42,6 +42,12 @@ pub struct SchedulerConfig {
     pub token_budget: u32,
     /// Prefill tokens per sequence per step.
     pub prefill_chunk: u32,
+    /// PR-PIECE-PLAN (ONE_MIND.md §8.4.76). The pieces of a recurrent model's
+    /// prompt end at every multiple of this, whole pages, and at the last page
+    /// edge inside every span; a state is kept at each. `None` is a page a
+    /// piece, the plan of every run before it. A reply's bits depend on the
+    /// plan, so a server states the one its checkpoint was proven with.
+    pub piece_tokens: Option<u32>,
     pub prefix_cache: bool,
     /// Most requests in the waiting queue before a submit is refused
     /// (finding F6). Preemption puts a request back into that queue whatever
@@ -87,23 +93,35 @@ pub enum PrefixIndex {
     /// (`om_dag::next_cut`) that is also a page edge. Prefill steps run whole
     /// planned chunks. Needs the prefix cache on and persistence
     /// off (persisting the DAG is not built), and a `token_budget` of at
-    /// least one chunk plus `max_running - 1`.
+    /// least one chunk plus `max_running - 1`. A page decoding wrote is not
+    /// cached (packet MEM-7, ONE_MIND.md §3.5.6): no prompt may resume from
+    /// it, and it held the hash its tokens have when a prefill computes them.
     Dag,
+    /// [`PrefixIndex::Dag`] as it was before packet MEM-7, which cached those
+    /// pages. Only in a record made then, so that it replays.
+    DagDecoded,
 }
 
 impl PrefixIndex {
+    /// Whether requests are found by their typed spans.
+    pub const fn typed(self) -> bool {
+        !matches!(self, PrefixIndex::Pages)
+    }
+
     /// The byte the record stores.
     pub const fn raw(self) -> u8 {
         match self {
             PrefixIndex::Pages => 1,
-            PrefixIndex::Dag => 2,
+            PrefixIndex::DagDecoded => 2,
+            PrefixIndex::Dag => 3,
         }
     }
 
     pub const fn from_raw(raw: u8) -> Option<PrefixIndex> {
         match raw {
             1 => Some(PrefixIndex::Pages),
-            2 => Some(PrefixIndex::Dag),
+            2 => Some(PrefixIndex::DagDecoded),
+            3 => Some(PrefixIndex::Dag),
             _ => None,
         }
     }
@@ -327,10 +345,14 @@ mod tests {
 
     #[test]
     fn prefix_index_raw_round_trips() {
-        for v in [PrefixIndex::Pages, PrefixIndex::Dag] {
+        for v in [
+            PrefixIndex::Pages,
+            PrefixIndex::DagDecoded,
+            PrefixIndex::Dag,
+        ] {
             assert_eq!(PrefixIndex::from_raw(v.raw()), Some(v));
         }
         assert_eq!(PrefixIndex::from_raw(0), None);
-        assert_eq!(PrefixIndex::from_raw(3), None);
+        assert_eq!(PrefixIndex::from_raw(4), None);
     }
 }

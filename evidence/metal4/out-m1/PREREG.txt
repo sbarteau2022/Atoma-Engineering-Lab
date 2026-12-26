@@ -1,0 +1,40 @@
+PR-OUT-M1: which part of our decode step grows with the streams, found by leaving parts out. 2026-12-26, before any run.
+Provenance: written in this repository.
+
+Seen. At 8 streams our step takes 2.44 (4-bit) and 1.83 (8-bit) times mlx-lm's (PR-TILE-M1). With MLX's own matrix product in it, it still
+grows by 22 and 18 ms from 4 to 8 streams, mlx-lm's by 6 and 5. A part computed twice (PR-SHARE-M1) did not add up. A part left out does not
+have to: what the step loses is what the part cost there.
+
+Read before this was written
+  MLX 0.32.5 and mlx-lm 0.32.2. Both engines run the recurrence of all streams as one call of the same kernel on a float32 state. mlx-lm's
+  BatchGenerator raises MLX's wired limit to the device's recommended working set when it opens (generate.py, maybe_set_recommended_wired_limit).
+  MLX's default is 0. Nothing in this repository sets it: no caller of set_wired_limit in native/rt or crates. So in every comparison so far
+  mlx-lm ran with its memory kept resident and we did not. Memory that is in no residency set is made resident for each command buffer that
+  uses it, and a pass of 8 streams reads and writes about 150 MB of states each way, in new buffers.
+The wins of the last two years in this place (mlx-lm's own wired limit of 2024, llama.cpp's residency sets of 2025) have one shape: tell the
+system once what stays, in place of its finding out at every launch.
+
+What is run (.github/workflows/metal-out.yml): GitHub's hosted M1, one runner a checkpoint, in process, prompts of 4,000 bytes, 128 tokens, 1, 4
+and 8 streams, three runs an arm in an order and its reverse. For each engine:
+  served      the step as it is
+  wired       ours with the wired limit mlx-lm sets; unwired: mlx-lm without it
+  states      the recurrence computed, its new states dropped and the old ones read again: no new state is carried from step to step
+  recurrence  the recurrence left out, its input passed on
+  attention   the read of the keys and values left out, the query passed on; the new key and value are still made and kept
+  bare        both left out, and every matrix product: what the step costs with no arithmetic worth the name in it
+One more run of ours prints the host's time in a step. The patches (step_out.patch, step_out_mlxlm.py) are never on a served path. A prompt's
+pieces are left whole. The replies are nonsense in every arm but served and wired; their number of tokens is fixed.
+
+Hypotheses at 8 streams, both checkpoints, with what kills each. "Ours saves" is served less the arm, in ms.
+  O1  wired is at most 0.85 of served. 45 %. Over 0.95 on both, residency is not the cause.
+  O2  Ours saves at least 1.5 times what mlx-lm saves when the recurrence is left out. 55 %. Under 1.2 on both, the recurrence is not it.
+  O3  states saves ours at least half of what recurrence does: the cost is the memory, not the arithmetic. 50 %. Under a quarter, killed.
+  O4  attention: ours saves at most 1.5 times what mlx-lm saves. 65 %. Over 2 on both, the paged read is the cause.
+  O5  bare: ours takes at least 5 ms more than mlx-lm's. 40 %. Under 2 ms on both, what our step does around the arithmetic is not it.
+What is built from it
+  O1 holds: the server sets the wired limit from its memory plan, never past what it planned and what the system recommends, stated in its
+     start line; a test that it is handed back; then served again beside mlx-lm.
+  Otherwise the part with the largest difference between what ours and mlx-lm save is the next thing built or taken apart.
+  No part's difference reaches 5 ms: the gap is in no single part, and the whole step is traced on the GPU's own clock next.
+Times are of a virtual GPU: only ratios and differences within one runner are read. MLX treats this GPU as a virtual machine in one way more
+(no small-buffer heap), alike for both engines. A real M1 may show another share for residency; a wired limit is then judged there as well.
