@@ -28,7 +28,7 @@
 //! Beside `live/`: `versions/DIGEST/` (every kit that was ever live, kept),
 //! `proposals/DIGEST/`, `reviews/`, `evidence/`, and the ledger
 //! `kit.record` / `kit.head` (the layout of the governed record, under its
-//! own header and domain).
+//! own header and domain, and like it the record is written before its head).
 //!
 //! # The cycle
 //!
@@ -98,8 +98,8 @@
 
 use crate::dispatch::digest_from_hex;
 use crate::govern::{
-    check_name, evidence_paths, parse_governed_block, parse_record_in, parse_review, read_bounded,
-    record_text_in, write_durable, Governed, Outcome, Review,
+    check_name, evidence_paths, head_file, parse_governed_block, parse_record_in, parse_review,
+    read_bounded, record_text_in, write_durable, Governed, HeadFile, Outcome, Review, HEAD_BEHIND,
 };
 use crate::wire::parse_arguments_typed;
 use crate::work_tool::{class, types, WorkTool, RULES};
@@ -130,7 +130,7 @@ pub const MAX_SKILLS: usize = 64;
 pub const MAX_TOOLS: usize = 32;
 pub const MAX_KIT_FILE: u64 = 64 << 10;
 /// The tool names a kit may not take: the loop's own and the kit's.
-pub const RESERVED_TOOLS: [&str; 4] = ["finish", "shell", "skill", "work"];
+pub const RESERVED_TOOLS: [&str; 5] = ["finish", "load_pack", "shell", "skill", "work"];
 /// The file of a tool that says what it does.
 const PLAN_FILE: &str = "plan.json";
 
@@ -315,7 +315,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
     let mut proposal = None;
     for top in names_in(dir, "")? {
         match top.as_str() {
-            "skills" | "tools" => {
+            "skills" | "tools" | "packs" => {
                 if !fs::symlink_metadata(dir.join(&top)).is_ok_and(|m| m.is_dir()) {
                     return Err(format!("the kit's {top} is not a directory"));
                 }
@@ -327,7 +327,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
             }
             other => {
                 return Err(format!(
-                    "the kit holds {other}; a kit holds only skills/ and tools/{}",
+                    "the kit holds {other}; a kit holds only skills/, tools/ and packs/{}",
                     if draft { " (and PROPOSAL.md)" } else { "" }
                 ))
             }
@@ -336,6 +336,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
     for (kind, wanted, limit) in [
         ("skills", &["SKILL.md"][..], MAX_SKILLS),
         ("tools", &["TOOL.md", PLAN_FILE][..], MAX_TOOLS),
+        ("packs", &["PACK.md"][..], crate::kit_pack::MAX_PACKS),
     ] {
         let root = dir.join(kind);
         if !root.exists() {
@@ -349,7 +350,7 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
             ));
         }
         for name in names {
-            let ok = if kind == "skills" {
+            let ok = if kind == "skills" || kind == "packs" {
                 skill_name(&name)
             } else {
                 tool_name(&name) && !RESERVED_TOOLS.contains(&name.as_str())
@@ -357,10 +358,10 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
             if !ok {
                 return Err(format!(
                     "{kind}/{name}: {}",
-                    if kind == "skills" {
-                        "a skill's name is 1 to 64 bytes of [A-Za-z0-9._-]"
+                    if kind == "skills" || kind == "packs" {
+                        "a skill's or pack's name is 1 to 64 bytes of [A-Za-z0-9._-]"
                     } else {
-                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, shell, skill or work"
+                        "a tool's name is 1 to 48 bytes of [a-z0-9_] starting with a letter, and not finish, load_pack, shell, skill or work"
                     }
                 ));
             }
@@ -389,13 +390,18 @@ pub fn read_tree(dir: &Path, draft: bool) -> Result<Tree, String> {
                 [text, plan] => drop(offered(&name, text, plan)?),
                 texts => {
                     for (rel, bytes) in texts {
-                        entry_of(rel, &name, bytes)?;
+                        if kind == "packs" {
+                            crate::kit_pack::pack_of(rel, &name, bytes)?;
+                        } else {
+                            entry_of(rel, &name, bytes)?;
+                        }
                     }
                 }
             }
         }
     }
     files.sort();
+    crate::kit_pack::check_refs(&files)?;
     Ok(Tree { files, proposal })
 }
 
@@ -468,6 +474,11 @@ fn record_path(kit: &Path) -> PathBuf {
 }
 
 fn read_bodies(kit: &Path) -> Result<Vec<String>, String> {
+    read_record(kit).map(|(bodies, _)| bodies)
+}
+
+/// The entries, and what the head file says.
+fn read_record(kit: &Path) -> Result<(Vec<String>, HeadFile), String> {
     let text = fs::read(record_path(kit)).map_err(|e| {
         format!(
             "{} is not a kit: cannot read kit.record: {e} (start one with `om-loop kit init`)",
@@ -475,14 +486,10 @@ fn read_bodies(kit: &Path) -> Result<Vec<String>, String> {
         )
     })?;
     let (bodies, head) = parse_record_in(RECORD_HEADER, ENTRY_DOMAIN, "the kit's ledger", &text)?;
-    let head_text = fs::read_to_string(kit.join("kit.head"))
-        .map_err(|e| format!("cannot read kit.head: {e}"))?;
-    if digest_from_hex(head_text.trim()) != Some(head) {
-        return Err(format!(
-            "the kit's ledger head {head} is not the one kit.head holds"
-        ));
-    }
-    Ok(bodies)
+    let file = head_file(ENTRY_DOMAIN, &bodies, head, &kit.join("kit.head"))
+        .map_err(|e| format!("cannot read kit.head: {e}"))?
+        .ok_or_else(|| format!("the kit's ledger head {head} is not the one kit.head holds"))?;
+    Ok((bodies, file))
 }
 
 pub(crate) fn append(kit: &Path, body: String) -> Result<Digest32, String> {
@@ -1072,6 +1079,11 @@ pub fn judge(review: &Review, p: &Proposal, governed: &Governed) -> Result<(), S
             p.author_model
         ));
     }
+    if let Some((id, _, _, _)) = review.points.first() {
+        return Err(format!(
+            "the review rules on the point {id}, and a kit proposal leaves none (they come from a governed dispatch's handbacks)"
+        ));
+    }
     for q in &governed.predictions {
         if !review.predictions.iter().any(|(id, _, _)| id == &q.id) {
             return Err(format!(
@@ -1228,6 +1240,19 @@ fn ready_to_apply(kit: &Path, l: &Ledger, p: &Proposal) -> Result<Tree, String> 
     Ok(tree)
 }
 
+/// Keeps `tree`, the kit `d`, under `versions/`. What stands there of a kit
+/// that was never live can be the part an apply had written when it was
+/// stopped, so it is written again. A kit that was live is the ledger's
+/// evidence: damaged, it is refused.
+fn keep_version(kit: &Path, l: &Ledger, d: Digest32, tree: &Tree) -> Result<(), String> {
+    let kept = version_dir(kit, d);
+    if !kept.exists() || (!l.history.contains(&d) && version(kit, d).is_err()) {
+        remove_dir(&kept)?;
+        write_tree(&kept, tree)?;
+    }
+    version(kit, d).map(|_| ())
+}
+
 /// `kit apply KIT PROPOSAL`.
 pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
     let mut note = String::new();
@@ -1243,10 +1268,7 @@ pub fn apply(kit: &Path, proposal: &str) -> Result<String, String> {
     let l = ledger(kit)?;
     let p = find(&l, proposal)?.clone();
     let tree = ready_to_apply(kit, &l, &p)?;
-    if !version_dir(kit, p.kit).exists() {
-        write_tree(&version_dir(kit, p.kit), &tree)?;
-    }
-    version(kit, p.kit)?;
+    keep_version(kit, &l, p.kit, &tree)?;
     append(
         kit,
         format!(
@@ -1266,7 +1288,7 @@ pub fn apply_killed_midway(kit: &Path, proposal: &str) -> Result<(), String> {
     let l = ledger(kit)?;
     let p = find(&l, proposal)?.clone();
     let tree = ready_to_apply(kit, &l, &p)?;
-    write_tree(&version_dir(kit, p.kit), &tree)?;
+    keep_version(kit, &l, p.kit, &tree)?;
     append(
         kit,
         format!(
@@ -1396,8 +1418,12 @@ pub fn verify(kit: &Path) -> Result<String, String> {
         }
     }
     let (skills, tools) = entries(&tree);
+    let behind = match read_record(kit)?.1 {
+        HeadFile::Behind => format!("\n{HEAD_BEHIND}; the next entry sets it right"),
+        HeadFile::Last => String::new(),
+    };
     Ok(format!(
-        "kit: verified\nlive: {live} (skills={} tools={})\nversions: {}\nproposals: {}\nreviews: {n}\ntrials: {}\nentries: {}",
+        "kit: verified\nlive: {live} (skills={} tools={})\nversions: {}\nproposals: {}\nreviews: {n}\ntrials: {}\nentries: {}{behind}",
         skills.len(),
         tools.len(),
         l.history.len(),
@@ -1414,12 +1440,30 @@ pub fn verify(kit: &Path) -> Result<String, String> {
 pub struct RunKit {
     pub digest: Digest32,
     pub tree: Tree,
+    /// The packs `--pack` chose (packet PACK-1), in its order.
+    pub chosen: Vec<crate::kit_pack::Pack>,
 }
 
 impl RunKit {
-    pub fn open(kit: &Path) -> Result<RunKit, String> {
+    pub fn open(kit: &Path, packs: &[String]) -> Result<RunKit, String> {
         let (tree, digest) = open_live(kit).map_err(|e| format!("--kit: {e}"))?;
-        Ok(RunKit { digest, tree })
+        let chosen = crate::kit_pack::chosen(&tree, packs)?;
+        Ok(RunKit {
+            digest,
+            tree,
+            chosen,
+        })
+    }
+
+    /// The MCP tools of the chosen packs, in their order, each once.
+    pub fn pack_mcp(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for n in self.chosen.iter().flat_map(|p| &p.mcp) {
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        out
     }
 
     /// Writes OUT/kit (read by the jail), OUT/kit-draft (written by it)
@@ -1437,6 +1481,8 @@ impl RunKit {
             }
             write_tree(d, &self.tree)?;
         }
+        let (skills, _) = entries(&self.tree);
+        crate::kit_pack::lay_out(out, &self.tree, &skills)?;
         write_durable(
             &out.join(RUN_FILE),
             format!("{RUN_HEADER}\nkit {}\nmodel {model}\n", self.digest).as_bytes(),
@@ -1454,6 +1500,19 @@ impl RunKit {
         let names = skills.into_iter().map(|s| s.name).collect();
         let description = "Read one of your skills: instructions written for a kind of task by you or an earlier run. The system message lists them.";
         let skill = WorkTool::of_kit("skill", description.to_string(), skill_tool(names));
+        let packs = crate::kit_pack::packs(&self.tree);
+        let load = (!packs.is_empty()).then(|| {
+            let description = "Load one of your packs whole: its practice, the bodies of its skills and the names of its tools. The system message lists them.";
+            let names = packs.iter().map(|p| p.entry.name.clone()).collect();
+            WorkTool::of_kit(crate::kit_pack::LOAD_PACK, description.to_string(), pack_tool(names))
+        });
+        // Packet PACK-1: with packs chosen, their kit tools in place of all.
+        let kept: Option<Vec<&String>> =
+            (!self.chosen.is_empty()).then(|| self.chosen.iter().flat_map(|p| &p.tools).collect());
+        let tools: Vec<_> = tools
+            .into_iter()
+            .filter(|t| kept.as_ref().is_none_or(|k| k.contains(&&t.name)))
+            .collect();
         let file = |path: String| {
             let found = self.tree.files.iter().find(|(p, _)| *p == path);
             found.ok_or_else(|| format!("--kit: the kit has no {path}"))
@@ -1463,7 +1522,10 @@ impl RunKit {
             let plan = file(format!("tools/{}/{PLAN_FILE}", t.name))?;
             offered(&t.name, text, plan)
         });
-        std::iter::once(Ok(skill)).chain(kit).collect()
+        std::iter::once(Ok(skill))
+            .chain(load.map(Ok))
+            .chain(kit)
+            .collect()
     }
 
     /// What the system message says of the kit: the skills there are, and
@@ -1471,29 +1533,68 @@ impl RunKit {
     /// tells the types and the gates of a plan already.
     pub fn system(&self, beside_work: bool) -> String {
         let (skills, _) = entries(&self.tree);
-        let mut text =
-            "Your kit is at ../kit, read-only. Your skills, which the tool `skill` reads:"
-                .to_string();
-        if skills.is_empty() {
-            text.push_str(" none yet.");
+        let packs = crate::kit_pack::packs(&self.tree);
+        let mut text = String::from("Your kit is at ../kit, read-only.");
+        if !packs.is_empty() {
+            // Packet PACK-1: a pack's skills are told by the pack.
+            text.push_str(" Your packs, each loaded whole by the tool `load_pack`:");
+            for p in &packs {
+                text.push_str(&format!("\n- {}: {}", p.entry.name, p.entry.description));
+            }
+            text.push('\n');
         }
-        for s in &skills {
+        let packed: Vec<&String> = packs.iter().flat_map(|p| &p.skills).collect();
+        let loose: Vec<&Entry> = skills
+            .iter()
+            .filter(|s| !packed.contains(&&s.name))
+            .collect();
+        text.push_str(if packs.is_empty() {
+            " Your skills, which the tool `skill` reads:"
+        } else {
+            "Your other skills, which the tool `skill` reads:"
+        });
+        if loose.is_empty() {
+            text.push_str(if packs.is_empty() {
+                " none yet."
+            } else {
+                " none."
+            });
+        }
+        for s in &loose {
             text.push_str(&format!("\n- {}: {}", s.name, s.description));
         }
         text.push_str("\n\n");
         text.push_str(&changing_it(beside_work));
+        if !packs.is_empty() {
+            text.push_str(" A pack is packs/NAME/PACK.md, whose front matter also has the lists `skills:` and `tools:` (of your kit), `mcp:` (tools of the run's MCP server) and `calc:` (the ones it calculates with), comma separated, and whose body is its practice.");
+        }
         text
     }
 
     /// The `kit:` line of run.txt.
     pub fn line(&self) -> String {
         let (skills, tools) = entries(&self.tree);
-        format!(
+        let packs = crate::kit_pack::packs(&self.tree);
+        let mut line = format!(
             "kit: {} skills={} tools={} draft={RUN_DRAFT}\n",
             self.digest,
             skills.len(),
             tools.len()
-        )
+        );
+        if !packs.is_empty() {
+            let chosen: Vec<&str> = self.chosen.iter().map(|p| p.entry.name.as_str()).collect();
+            line.push_str(&format!(
+                "kit_packs: {} chosen={} rendered={}\n",
+                packs.len(),
+                if chosen.is_empty() {
+                    "none (every kit tool offered)".to_string()
+                } else {
+                    chosen.join(",")
+                },
+                crate::kit_pack::RUN_PACKS
+            ));
+        }
+        line
     }
 }
 
@@ -1510,6 +1611,26 @@ fn changing_it(beside_work: bool) -> String {
 
 /// The `skill` tool: a look at the named skill's file. With no skill there is
 /// none to name.
+fn pack_tool(names: Vec<String>) -> KitTool {
+    let name = Param {
+        name: "name".to_string(),
+        about: "The pack's name.".to_string(),
+        one_of: names,
+    };
+    KitTool {
+        params: vec![name],
+        plan: WorkPlan {
+            order: Order::OneAtATime,
+            scope: Vec::new(),
+            solutions: vec![Solution {
+                steps: vec![Step::Read {
+                    run: format!("cat -- \"../{}/$ARG_name.md\"", crate::kit_pack::RUN_PACKS),
+                }],
+            }],
+        },
+    }
+}
+
 fn skill_tool(names: Vec<String>) -> KitTool {
     let (params, run) = if names.is_empty() {
         (Vec::new(), "echo 'You have no skills yet.'")
@@ -1611,6 +1732,207 @@ mod tests {
         fs::write(p, text).unwrap();
     }
 
+    /// A run stopped after the record and before its head leaves a folder
+    /// that is still read, whole, and that the next entry sets right. Every
+    /// other head is refused: two entries behind, ahead of a record that was
+    /// cut, missing, or no digest.
+    #[test]
+    fn a_stop_between_the_record_and_its_head_is_read_and_repaired() {
+        let d = tmp("stopped");
+        let head = d.join("kit.head");
+        let text_of = |bodies: &[String]| record_text_in(RECORD_HEADER, ENTRY_DOMAIN, bodies);
+        let mut bodies = Vec::new();
+        for n in 1..=3 {
+            let before = bodies.clone();
+            let body = format!("kind test\nn {n}");
+            bodies.push(body.clone());
+            append(&d, body).unwrap();
+            let (_, whole) = text_of(&bodies);
+            assert_eq!(fs::read_to_string(&head).unwrap(), format!("{whole}\n"));
+            // The same entry, stopped before its head was written.
+            if before.is_empty() {
+                fs::remove_file(&head).unwrap();
+            } else {
+                fs::write(&head, format!("{}\n", text_of(&before).1)).unwrap();
+            }
+            assert_eq!(read_bodies(&d).unwrap(), bodies, "entry {n}");
+        }
+        let one = text_of(&bodies[..1]).1.to_string();
+        let zero = "0".repeat(64);
+        for wrong in [one.as_str(), zero.as_str(), "", "no digest"] {
+            fs::write(&head, wrong).unwrap();
+            let why = read_bodies(&d).unwrap_err();
+            assert!(why.contains("the kit's ledger head"), "{wrong:?}: {why}");
+            assert!(append(&d, "kind test\nn 4".into()).is_err(), "{wrong:?}");
+        }
+        fs::remove_file(&head).unwrap();
+        assert!(read_bodies(&d).unwrap_err().contains("cannot read"));
+        // The record lost its last entry: the head is ahead of it.
+        fs::write(&head, format!("{}\n", text_of(&bodies).1)).unwrap();
+        fs::write(record_path(&d), text_of(&bodies[..2]).0).unwrap();
+        assert!(read_bodies(&d).is_err());
+        // One entry, and a head that names nothing of it.
+        fs::write(record_path(&d), text_of(&bodies[..1]).0).unwrap();
+        for wrong in [zero.as_str(), ""] {
+            fs::write(&head, wrong).unwrap();
+            assert!(read_bodies(&d).is_err(), "{wrong:?}");
+        }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// An apply stopped while it wrote `versions/DIGEST` left part of a kit
+    /// under that name: the next apply writes it again. A version that was
+    /// live is not written over.
+    #[test]
+    fn a_version_cut_off_is_written_again_and_a_damaged_live_one_is_refused() {
+        let d = tmp("cut-off");
+        let k = d.join("kit");
+        init(&k).unwrap();
+        let l = ledger(&k).unwrap();
+        pack_kit(&d.join("draft"));
+        let tree = read_tree(&d.join("draft"), false).unwrap();
+        let digest = manifest_digest(&tree);
+        let kept = version_dir(&k, digest);
+        for part in [
+            None,
+            Some("skills/half/SKILL.md"),
+            Some("skills/half/.tmp-SKILL.md"),
+        ] {
+            fs::create_dir_all(&kept).unwrap();
+            if let Some(p) = part {
+                w(&kept, p, "cut");
+            }
+            assert!(version(&k, digest).is_err(), "{part:?}");
+            keep_version(&k, &l, digest, &tree).unwrap();
+            assert_eq!(manifest_digest(&version(&k, digest).unwrap()), digest);
+            remove_dir(&kept).unwrap();
+        }
+        let live = version(&k, l.live).unwrap();
+        w(&version_dir(&k, l.live), "skills/half/SKILL.md", "cut");
+        assert!(keep_version(&k, &l, l.live, &live).is_err());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Packet PACK-1: a kit with a pack, `structural`, whose skill and one
+    /// tool it names, and a tool no pack holds.
+    fn pack_kit(d: &Path) {
+        w(
+            d,
+            "skills/beams/SKILL.md",
+            "---\nname: beams\ndescription: Size a beam.\n---\nUse span.\n",
+        );
+        w(
+            d,
+            "skills/notes/SKILL.md",
+            "---\nname: notes\ndescription: Keep notes.\n---\n",
+        );
+        let plan = r#"{"params":[],"plan":{"order":"one_at_a_time","scope":[],"solutions":[{"steps":[{"kind":"read","run":"echo hi"}]}]}}"#;
+        for t in ["span", "greet"] {
+            w(
+                d,
+                &format!("tools/{t}/TOOL.md"),
+                &format!("---\nname: {t}\ndescription: The tool {t}.\n---\n"),
+            );
+            w(d, &format!("tools/{t}/plan.json"), plan);
+        }
+        w(
+            d,
+            "packs/structural/PACK.md",
+            "---\nname: structural\ndescription: Beams and frames.\nskills: beams\ntools: span\nmcp: excel_v2\ncalc: span\n---\nCheck units first.\n",
+        );
+    }
+
+    #[test]
+    fn a_pack_loads_its_silo_and_a_chosen_pack_narrows_the_kit_tools() {
+        let d = tmp("pack");
+        pack_kit(&d);
+        let tree = read_tree(&d, false).unwrap();
+        let all = RunKit {
+            digest: manifest_digest(&tree),
+            tree: tree.clone(),
+            chosen: Vec::new(),
+        };
+        let names = |k: &RunKit| -> Vec<String> {
+            k.tools()
+                .unwrap()
+                .into_iter()
+                .map(|t| String::from_utf8(t.offer.name).unwrap())
+                .collect()
+        };
+        assert_eq!(names(&all), ["skill", "load_pack", "greet", "span"]);
+        let text = all.system(false);
+        assert!(text.contains("\n- structural: Beams and frames."), "{text}");
+        assert!(
+            text.contains("other skills") && text.contains("\n- notes: Keep notes."),
+            "{text}"
+        );
+        assert!(!text.contains("- beams:"), "{text}");
+        assert!(
+            all.line().contains("kit_packs: 1 chosen=none"),
+            "{}",
+            all.line()
+        );
+        let chosen = RunKit {
+            chosen: crate::kit_pack::chosen(&tree, &["structural".to_string()]).unwrap(),
+            ..all.clone()
+        };
+        assert_eq!(names(&chosen), ["skill", "load_pack", "span"]);
+        assert_eq!(chosen.pack_mcp(), ["excel_v2"]);
+        assert!(crate::kit_pack::chosen(&tree, &["civil".to_string()])
+            .unwrap_err()
+            .contains("no such pack"));
+        // The rendering `load_pack` reads, made when the run lays out.
+        let out = tmp("pack-out");
+        chosen.lay_out(&out, "m").unwrap();
+        let shown = fs::read_to_string(out.join("kit-packs/structural.md")).unwrap();
+        assert_eq!(
+            shown,
+            "pack structural: Beams and frames.\n\nCheck units first.\n\n[skill beams] Size a beam.\nUse span.\n\nTools of this pack: span, excel_v2.\nCalculate with span: do no arithmetic in your head.\n"
+        );
+        // A pack naming a skill or kit tool the kit lacks is refused.
+        w(
+            &d,
+            "packs/civil/PACK.md",
+            "---\nname: civil\ndescription: Soils.\nskills: soils\n---\n",
+        );
+        assert!(read_tree(&d, false)
+            .unwrap_err()
+            .contains("no skill \"soils\""));
+        w(
+            &d,
+            "packs/civil/PACK.md",
+            "---\nname: civil\ndescription: Soils.\ntools: excel_v2\n---\n",
+        );
+        assert!(read_tree(&d, false).unwrap_err().contains("goes in `mcp`"));
+    }
+
+    #[test]
+    fn a_kit_without_packs_is_told_as_before() {
+        let d = tmp("nopack");
+        w(
+            &d,
+            "skills/notes/SKILL.md",
+            "---\nname: notes\ndescription: Keep notes.\n---\n",
+        );
+        let tree = read_tree(&d, false).unwrap();
+        let k = RunKit {
+            digest: manifest_digest(&tree),
+            tree,
+            chosen: Vec::new(),
+        };
+        let names: Vec<String> = k
+            .tools()
+            .unwrap()
+            .into_iter()
+            .map(|t| String::from_utf8(t.offer.name).unwrap())
+            .collect();
+        assert_eq!(names, ["skill"]);
+        assert!(k
+            .system(false)
+            .starts_with("Your kit is at ../kit, read-only. Your skills, which the tool `skill` reads:\n- notes: Keep notes."));
+        assert!(!k.line().contains("kit_packs"));
+    }
+
     #[test]
     fn a_tree_holds_skills_and_tools_and_nothing_else() {
         let d = tmp("tree");
@@ -1698,8 +2020,21 @@ mod tests {
         w(&d, "tools/shell/plan.json", &greet("hi"));
         assert!(read_tree(&d, false)
             .unwrap_err()
-            .contains("not finish, shell, skill or work"));
+            .contains("not finish, load_pack, shell, skill or work"));
         fs::remove_dir_all(d.join("tools/shell")).unwrap();
+        // The refusal names every reserved name, load_pack included.
+        w(
+            &d,
+            "tools/load_pack/TOOL.md",
+            "---\nname: load_pack\ndescription: x\n---\n",
+        );
+        w(&d, "tools/load_pack/plan.json", &greet("hi"));
+        let e = read_tree(&d, false).unwrap_err();
+        assert!(e.starts_with("tools/load_pack: "), "{e}");
+        for reserved in RESERVED_TOOLS {
+            assert!(e.contains(reserved), "{reserved}: {e}");
+        }
+        fs::remove_dir_all(d.join("tools/load_pack")).unwrap();
 
         w(
             &d,
@@ -1782,6 +2117,11 @@ mod tests {
             (
                 review_text("reviewer-b", "other", "accept", "held", false),
                 "attempt",
+            ),
+            (
+                review_text("reviewer-b", "other", "accept", "held", true)
+                    + "point x:bound:1 settled e.txt it was read on the merge\n",
+                "a kit proposal leaves none",
             ),
         ] {
             let r = parse_review(&text).unwrap();

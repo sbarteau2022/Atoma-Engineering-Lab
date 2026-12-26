@@ -1,0 +1,165 @@
+//! Probes of the crate audit. Provenance: written in this repository (ONE_MIND 3.3.2).
+use super::agent_kit::*;
+use super::common::{config, sh, sha, TempDir};
+use super::probe::{corpus, rechain};
+use om_harness::engineering::{verify, Value};
+use om_harness::ir::harness::{Budget, Digest32};
+use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody, LoopOutcome, TokenCeiling};
+use om_harness::store::MemStore;
+use om_harness::{replay_loop, run_loop, DeliverableStore, DirStore, Executor, LoopLog, ProcessExecutor};
+use std::time::Instant;
+
+fn var(k: &str) -> u64 { std::env::var(k).unwrap().parse().unwrap() }
+fn mem(k: &str) -> u64 {
+    std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l| l.starts_with(k)).unwrap()
+        .split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+#[test]
+#[ignore]
+fn a1() {
+    let n = var("PROBE_N") as u32;
+    for (plan, kinds, mut store, name) in corpus() {
+        for at in 0..kinds.len() {
+            if !format!("{:?}", kinds[at]).contains("Ambiguous { definitions: 2 }") { continue; }
+            let e = LoopEntryBody { prev: Digest32::ZERO, seq: 0, kind: kinds[at].clone() }.encode();
+            for i in 0..e.len() - 3 {
+                if e[i..i + 4] != 2u32.to_le_bytes() { continue; }
+                let mut b = e.clone();
+                b[i..i + 4].copy_from_slice(&n.to_le_bytes());
+                let Ok(x) = LoopEntryBody::decode(&b, 0) else { continue };
+                if !format!("{:?}", x.kind).contains(&format!("definitions: {n} ")) { continue; }
+                let mut ks = kinds.clone();
+                ks[at] = x.kind;
+                let (bytes, head) = rechain(&ks);
+                let log = LoopLog::decode_verified(&bytes, head).unwrap();
+                let (m0, t) = (mem("VmHWM"), Instant::now());
+                let r = replay_loop(&plan, &log, &mut store);
+                println!("A1 run={name} n={n} peak_added_mb={} ms={} result={:.160}", (mem("VmHWM") - m0) / 1024, t.elapsed().as_millis(),
+                    match r { Ok(_) => "accepted".into(), Err(e) => format!("{e}") });
+                return;
+            }
+        }
+    }
+    println!("A1 no such run");
+}
+
+#[test]
+#[ignore]
+fn a3() {
+    let (mut files, mut unnoticed, mut back, mut runs, mut worst) = (0u64, 0u64, 0u64, 0u64, 0f64);
+    for (plan, kinds, store, _) in corpus() {
+        if kinds.len() < 8 { continue; }
+        let (bytes, head) = rechain(&kinds);
+        let log = LoopLog::decode_verified(&bytes, head).unwrap();
+        // only what the replay itself puts or reads, not the plan's own bytes
+        let (mut f, mut u) = (0u64, 0u64);
+        for d in store.0.keys() {
+            let mut st = store.clone();
+            st.0.remove(d);
+            f += 1;
+            if replay_loop(&plan, &log, &mut st).is_ok() {
+                u += 1;
+                if st.0.contains_key(d) { back += 1; }
+            }
+        }
+        files += f; unnoticed += u; runs += 1;
+        worst = worst.max(u as f64 / f as f64);
+    }
+    println!("A3 runs={runs} files={files} unnoticed={unnoticed} ({:.1}%) of_these_back={back} worst_run={:.1}%", 100.0 * unnoticed as f64 / files as f64, 100.0 * worst);
+}
+
+#[test]
+#[ignore]
+fn a4() {
+    for n in [250u32, 500, 1000, 2000] {
+        let mut p = parts();
+        p.budget.max_turns = n + 5;
+        p.budget.max_tool_calls = n + 5;
+        p.budget.tokens = TokenCeiling::Unlimited;
+        p.budget.wall_millis = 3_600_000;
+        let plan = plan(p);
+        let mut script: Vec<_> = (0..n).map(|i| calling(vec![echo(&format!("c{i}"), &format!("word {i}"))])).collect();
+        script.push(finish_reply());
+        let mut model = HandBuilt::replies(script);
+        let mut tools = HandBuiltTools::returning(Digest32([7; 32]), "a short result");
+        let mut store = MemStore::default();
+        let t = Instant::now();
+        let run = run_loop(&plan, &mut model, &mut tools, &mut Clock::ticking(1), &mut store).unwrap_or_else(|a| panic!("{}", a.error));
+        let ms = t.elapsed().as_millis();
+        assert_eq!(run.outcome, LoopOutcome::Finished);
+        let bytes: usize = store.0.values().map(Vec::len).sum();
+        let largest = store.0.values().map(Vec::len).max().unwrap();
+        let t = Instant::now();
+        replay_loop(&plan, &run.log, &mut store).unwrap();
+        println!("A4 turns={n} run_ms={ms} replay_ms={} stored_kb={} files={} largest_request_kb={} ratio={} log_kb={}", t.elapsed().as_millis(), bytes / 1024, store.0.len(), largest / 1024, bytes / largest, run.log.encode().len() / 1024);
+    }
+}
+
+#[test]
+#[ignore]
+fn a5() {
+    let dir = TempDir::new("a5");
+    let d = dir.path().join("s");
+    DirStore::open(&d).unwrap();
+    let (mut bad, mut wrong) = (Vec::new(), 0);
+    for round in 0..var("PROBE_N") {
+        let mut b = vec![0u8; 1 << 20];
+        b[..8].copy_from_slice(&round.to_le_bytes());
+        let gate = std::sync::Barrier::new(4);
+        let errs: Vec<String> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..4).map(|_| s.spawn(|| { let mut st = DirStore::open(&d).unwrap(); gate.wait(); st.put(&b).err().map(|e| e.to_string()) })).collect();
+            hs.into_iter().filter_map(|h| h.join().unwrap()).collect()
+        });
+        bad.extend(errs);
+        if !matches!(DirStore::open(&d).unwrap().get(&sha(&b)), Ok(Some(x)) if x == b) { wrong += 1; }
+        let _ = std::fs::remove_file(d.join(sha(&b).to_string()));
+    }
+    println!("A5 refused={} wrong_files={wrong} first={:?}", bad.len(), bad.first());
+}
+
+#[test]
+#[ignore]
+fn a6() {
+    let dir = TempDir::new("a6");
+    let mut cfg = config(dir.path());
+    cfg.max_output_bytes = 64 * 1024;
+    let exec = ProcessExecutor::new(cfg).unwrap();
+    for _ in 0..10 {
+        let m0 = mem("VmHWM");
+        let done = exec.execute(&sh("exec cat /dev/zero"), &Budget { tool_calls: 1, wall_millis: 5000 }).unwrap();
+        println!("A6 {:?} kept={} peak_added_kb={}", done.ended, done.output.len(), mem("VmHWM") - m0);
+    }
+}
+
+#[test]
+#[ignore]
+fn a7() {
+    let st = |s: &str| Value::Str(s.to_string());
+    let id = |i: usize| format!("{i:02x}");
+    let m = |v: Vec<(&str, Value)>| Value::Map(v.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+    let states = var("PROBE_N") as usize;
+    let man = m(vec![
+        ("units", st("mm")), ("time_unit", st("s")), ("flow_unit", st("l")),
+        ("components", Value::List(vec![m(vec![("id", st("a")), ("box", m(["x","y","z","dx","dy","dz"].iter().map(|k| (*k, Value::Int(1))).collect())), ("source", st("d"))])])),
+        ("connections", Value::List((0..200).map(|i| m(vec![("id", st(&id(i))), ("from", st("a")), ("to", st("a"))])).collect())),
+        ("junctions", Value::List(vec![st("a"); 200])),
+        ("states", Value::List((0..states).map(|t| m(vec![("time", Value::Int(t as i64)), ("flows", Value::Map((0..200).map(|i| (id(i), Value::Int(0))).collect()))])).collect())),
+    ]);
+    fn json(v: &Value, o: &mut String) {
+        match v {
+            Value::Int(i) => o.push_str(&i.to_string()),
+            Value::Str(s) => { o.push('"'); o.push_str(s); o.push('"') }
+            Value::List(x) => { o.push('['); for (i, y) in x.iter().enumerate() { if i > 0 { o.push(',') } json(y, o) } o.push(']') }
+            Value::Map(x) => { o.push('{'); for (i, (k, y)) in x.iter().enumerate() { if i > 0 { o.push(',') } o.push_str(&format!("\"{k}\":")); json(y, o) } o.push('}') }
+            _ => unreachable!(),
+        }
+    }
+    let mut j = String::new();
+    json(&man, &mut j);
+    let t = Instant::now();
+    let r = verify(&man, j.as_bytes());
+    println!("A7 states={states} bytes={} ms={} result={:.200}", j.len(), t.elapsed().as_millis(), format!("{r:?}"));
+}
+#[allow(dead_code)]
+fn unused(_: EntryKind) {}

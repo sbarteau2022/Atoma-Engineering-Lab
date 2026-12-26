@@ -13,7 +13,8 @@
 //! Sections, each present only when its input is:
 //!
 //! - **record**: exchanges by status and by fault, what the upstream states it
-//!   used, finish reasons, tool calls by name, request sizes turn by turn.
+//!   used, finish reasons, tool calls by name, and the spread of request sizes
+//!   and of upstream times.
 //! - **own edge** (`--tokenizer-dir`): each recorded request is given to this
 //!   server's own text edge ([`crate::text::TextEdge::prepare`]). The ones it
 //!   refuses are counted by reason: a real client's requests this server

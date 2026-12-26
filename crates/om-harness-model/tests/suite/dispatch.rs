@@ -18,7 +18,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+pub(super) const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 pub(super) const ALPHA: &str = "MARKER-ALPHA";
 pub(super) const BRAVO: &str = "MARKER-BRAVO";
 
@@ -75,7 +75,7 @@ impl Drop for RoutedPeer {
     }
 }
 
-fn shell(id: &str, script: &str) -> String {
+pub(super) fn shell(id: &str, script: &str) -> String {
     format!(
         "call\t{id}\tshell\t{}",
         serde_json::json!({ "script": script })
@@ -87,7 +87,7 @@ pub(super) fn edits(script: &str) -> Vec<String> {
     vec![shell("c1", script), "finish-call".to_string()]
 }
 
-fn write(root: &Path, path: &str, text: &str) {
+pub(super) fn write(root: &Path, path: &str, text: &str) {
     let full = root.join(path);
     std::fs::create_dir_all(full.parent().unwrap()).unwrap();
     std::fs::write(full, text).unwrap();
@@ -97,7 +97,7 @@ pub(super) fn s(p: &Path) -> &str {
     p.to_str().unwrap()
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(super) fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -340,7 +340,7 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
     let head1 = head_of(&out);
     let merged1 = std::fs::read_to_string(out.join("merge.txt")).unwrap();
     let p1 = dir.path().join("dispatch-p1");
-    std::fs::rename(&out, &p1).unwrap();
+    move_record(&out, &p1);
 
     let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "2"]);
     assert_eq!(code(&o), 0, "{}", shown(&o));
@@ -445,8 +445,7 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
         .unwrap();
         let log = LoopLog::read_verified(&run.join("loop.log"), head).unwrap();
         let plan = LoopPlan::decode(&std::fs::read(run.join("plan.bin")).unwrap()).unwrap();
-        let again =
-            replay_loop(&plan, &log, &mut DirStore::open(run.join("store")).unwrap()).unwrap();
+        let again = replay_loop(&plan, &log, &DirStore::open(run.join("store")).unwrap()).unwrap();
         assert_eq!(again.log.head(), head);
         let _ = head;
     }
@@ -454,12 +453,12 @@ fn parallel_one_and_two_give_one_head_and_verify_names_each_tamper() {
     // A third dispatch at the same path whose packet-b writes another
     // value: its packet-b run has the same plan and a different content.
     let p2 = dir.path().join("dispatch-p2");
-    std::fs::rename(&out, &p2).unwrap();
+    move_record(&out, &p2);
     let o = dispatch(&root, &decomp, &tpl, &out, &[]);
     assert_eq!(code(&o), 0, "{}", shown(&o));
     assert_ne!(head_of(&out), head2);
     let p3 = dir.path().join("dispatch-p3");
-    std::fs::rename(&out, &p3).unwrap();
+    move_record(&out, &p3);
     std::fs::rename(&p2, &out).unwrap();
 
     let v = verify(&out).unwrap();
@@ -1774,7 +1773,7 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
 const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// A template for the two packets, whose children also take `more`.
-fn two_packets(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {
+pub(super) fn two_packets(dir: &Path, file: &str, endpoint: &str, more: &[&str]) -> PathBuf {
     let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
     template_with(dir, file, endpoint, 120, &tasks, more)
 }
@@ -1998,6 +1997,40 @@ fn a_dispatch_whose_summary_cannot_be_written_still_says_what_its_end_check_foun
     );
     assert_eq!(mode_of(&out), 0o700);
     assert!(out.join("dispatch.txt").is_dir());
+}
+
+/// A child that is killed from outside wrote nothing about it: the record
+/// says that, and not the last thing the child had said.
+#[test]
+fn a_child_ended_by_a_signal_is_said_to_be() {
+    let dir = TempDir::new("dispatch-signal");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let peer = RoutedPeer::start(&[(ALPHA, vec!["hold".to_string()]), (BRAVO, edits(B_SCRIPT))]);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let tpl = template(dir.path(), "run.template", &peer.base(), 120, &tasks);
+    let out = dir.path().join("out");
+    let mut running = Command::new(recorder_path())
+        .args(["dispatch", "--workspace", s(&root), "--workspace-commit"])
+        .args([COMMIT, "--decomposition", s(&decomp), "--template", s(&tpl)])
+        .args(["--out", s(&out), "--parallel", "2"])
+        .spawn()
+        .unwrap();
+    // `packet-b` has ended and `packet-a` waits for its model.
+    let ended = out.join("slices/packet-b/run/loop.head");
+    let began = out.join("slices/packet-a/run/work");
+    while !(ended.exists() && began.exists()) {
+        assert!(running.try_wait().unwrap().is_none());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let killed = Command::new("pkill")
+        .args(["-KILL", "-P", &running.id().to_string()])
+        .status();
+    assert!(killed.unwrap().success());
+    assert_eq!(running.wait().unwrap().code(), Some(3));
+    let rec = record(&out);
+    let cause = "failed-at child-exit\ncause the child was ended by a signal\nexit none\n";
+    assert!(rec.contains(cause), "{rec}");
 }
 
 /// Second review, finding HV2-4. A child stopped at its wall never reaches

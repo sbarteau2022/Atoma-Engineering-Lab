@@ -1,7 +1,7 @@
 //! Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1): the width
 //! as a decision. [`WidthPolicy`] wraps the run's scheduler policy (over
 //! `fcfs-lane`, regulated or not) and answers [`om_sched::Policy::width`]
-//! with SV-8's controller (`om_regulator::selection` v3) over the width
+//! with SV-8's controller (`om_regulator::selection` v4) over the width
 //! vocabulary: no second controller is written. Every other point is the
 //! wrapped policy's, unchanged.
 //!
@@ -265,11 +265,6 @@ impl WidthPolicy {
         })
     }
 
-    /// The controller's ledger so far (its header and receipts).
-    pub fn ledger(&self) -> om_regulator::selection::SelectionLedger {
-        self.state.borrow().controller.ledger().clone()
-    }
-
     fn answer(&self, view: &WidthView<'_>) -> Result<u32, OmError> {
         self.state.borrow_mut().answer(view.observed)
     }
@@ -277,11 +272,13 @@ impl WidthPolicy {
 
 impl State {
     /// Records each observation made under the pending answer (one per
-    /// answer), then decides the next when none is pending.
+    /// answer), then decides the next when none is pending. The controller's
+    /// receipts are not kept: a replay of the run writes them again.
     fn answer(&mut self, observed: &[WidthObservation]) -> Result<u32, OmError> {
         for o in observed {
             if self.pending == Some(o.plan_width) {
                 self.controller.record(o.ns_per_row)?;
+                self.controller.drop_receipts();
                 self.pending = None;
             }
         }
@@ -425,14 +422,16 @@ mod tests {
         let first = st.answer(&[]).unwrap();
         let other = if first == 1 { 2 } else { 1 };
         assert_eq!(st.answer(&[seen(other, 10)]).unwrap(), first);
-        assert!(st.controller.ledger().receipts().is_empty());
+        assert!(st.controller.ledger().is_empty());
         let next = st.answer(&[seen(first, 10)]).unwrap();
-        assert_eq!(st.controller.ledger().receipts().len(), 1);
+        assert_eq!(st.controller.ledger().len(), 1);
         assert_eq!(st.pending, Some(next));
         // One per answer: a second step under the same answer is not
         // recorded twice.
         let _ = st.answer(&[seen(next, 10), seen(next, 11)]).unwrap();
-        assert_eq!(st.controller.ledger().receipts().len(), 2);
+        assert_eq!(st.controller.ledger().len(), 2);
+        // Packet MEM-5: counted, and none kept.
+        assert!(st.controller.ledger().receipts().is_empty());
     }
 
     /// A refusal of the controller is not swallowed: the width point answers

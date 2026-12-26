@@ -24,12 +24,13 @@
 //! text the run wrote is read at all: not the tool's name, not a summary
 //! label, not a refusal's detail word. The text fields that are read are
 //! closed vocabularies (an outcome, a stop reason, a failure kind, a
-//! disposition, a decision kind), and each value is checked against the
-//! closed list in this file before it is written; a value outside it
-//! refuses the export, naming the column and the value's length and digest,
-//! never the value. So prompt text, a path or a secret planted in the store
-//! cannot reach the wire through this encoder (tests below and in
-//! `tests/export.rs`).
+//! disposition, a decision kind). A decision kind is the store's typed
+//! `DecisionKind`; each of the others is checked against the closed list its
+//! writer is made from (`om_telemetry`'s `words`: constants of its source)
+//! before it is written, and a value outside it refuses the export, naming
+//! the column and the value's length and digest, never the value. So prompt
+//! text, a path or a secret planted in the store cannot reach the wire through
+//! this encoder (tests below and in `tests/export.rs`).
 //!
 //! The gen_ai names that would carry a model's name (`gen_ai.request.model`,
 //! `gen_ai.provider.name`) and a tool's name (`gen_ai.tool.name`) are not
@@ -50,7 +51,10 @@ use om_harness::sha256;
 use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use om_telemetry::{DecisionRow, InputRow, ModelCallRow, Projection, RunRow, ToolCallRow};
+use om_telemetry::{
+    is_outcome, DecisionRow, InputRow, ModelCallRow, Projection, RunRow, ToolCallRow, DISPOSITIONS,
+    FAILURES, STOPS,
+};
 use std::collections::BTreeMap;
 
 /// What one exported attribute carries.
@@ -156,7 +160,7 @@ pub const EXPORTED: &[Field] = &[
     Field {
         key: "om.run.outcome",
         carries: Carries::Word,
-        from: "run.outcome (OUTCOMES)",
+        from: "run.outcome (om_telemetry::is_outcome)",
     },
     Field {
         key: "om.run.elapsed_ms",
@@ -187,12 +191,12 @@ pub const EXPORTED: &[Field] = &[
     Field {
         key: "gen_ai.response.finish_reasons",
         carries: Carries::Word,
-        from: "model_call.stop (STOPS), as a one-element array",
+        from: "model_call.stop (om_telemetry::STOPS), as a one-element array",
     },
     Field {
         key: "error.type",
         carries: Carries::Word,
-        from: "model_call.failure (FAILURES)",
+        from: "model_call.failure (om_telemetry::FAILURES)",
     },
     Field {
         key: "om.request.digest",
@@ -233,7 +237,7 @@ pub const EXPORTED: &[Field] = &[
     Field {
         key: "om.tool.disposition",
         carries: Carries::Word,
-        from: "tool_call.disposition (DISPOSITIONS)",
+        from: "tool_call.disposition (om_telemetry::DISPOSITIONS)",
     },
     Field {
         key: "om.result.digest",
@@ -252,66 +256,6 @@ pub const EXPORTED: &[Field] = &[
         from: "decision.kind (the store's DecisionKind)",
     },
 ];
-
-/// `run.outcome` words (om-telemetry `outcome_name`).
-pub const OUTCOMES: &[&str] = &[
-    "finished",
-    "idle_limit",
-    "turn_limit",
-    "token_ceiling",
-    "time_budget",
-    "tool_call_limit",
-    "context_window",
-    "cancelled",
-    "stalled",
-    "report_unrenderable",
-    "readback_failed",
-    "turns_done",
-    "turn_source_failed",
-];
-/// `model_call.failure` words, and the tails of `model_failed_<kind>`.
-pub const FAILURES: &[&str] = &[
-    "rate_limited",
-    "server_error",
-    "connection",
-    "timed_out",
-    "unsupported",
-    "bad_request",
-    "auth",
-    "context_length",
-    "malformed",
-    "unrenderable",
-];
-/// `model_call.stop` words.
-pub const STOPS: &[&str] = &["stop", "tool_calls", "length", "filtered", "other"];
-/// `tool_call.disposition` words.
-pub const DISPOSITIONS: &[&str] = &[
-    "refused",
-    "gated",
-    "ran",
-    "executor_failed",
-    "finished",
-    "finish_refused",
-    "recalled",
-    "noted",
-    "memory",
-    "memory_failed",
-    "library_queried",
-    "library_failed",
-    "restated",
-    "report_recalled",
-    "file_read",
-    "graph_walked",
-    "symbol_read",
-    "seam_walked",
-    "yielded",
-];
-
-fn outcome_ok(w: &str) -> bool {
-    OUTCOMES.contains(&w)
-        || w.strip_prefix("model_failed_")
-            .is_some_and(|k| FAILURES.contains(&k))
-}
 
 /// An attribute value.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -453,7 +397,7 @@ fn spans_of(r: &RunRows<'_>) -> Result<Vec<Span>, OmError> {
     a.count("om.run.elapsed_ms", last)?;
     let failed_run = match &run.outcome {
         Some(o) => {
-            a.word("om.run.outcome", "run.outcome", o, outcome_ok(o))?;
+            a.word("om.run.outcome", "run.outcome", o, is_outcome(o))?;
             o != "finished" && o != "turns_done"
         }
         None => false,
@@ -743,6 +687,7 @@ pub fn keys_in(body: &[u8]) -> Result<Vec<String>, OmError> {
 mod tests {
     use super::*;
     use om_telemetry::DecisionKind;
+    use om_telemetry::OUTCOMES;
 
     fn d(b: u8) -> Digest32 {
         Digest32([b; 32])
@@ -883,11 +828,59 @@ mod tests {
         assert!(why.contains("not in the allow-list"), "{why}");
     }
 
+    /// Every word the projection can write leaves; a word beside them does
+    /// not. `halted` and `proposed` were refused while the export kept lists
+    /// of its own.
     #[test]
-    fn the_vocabularies_hold_every_model_failed_word() {
-        for f in FAILURES {
-            assert!(outcome_ok(&format!("model_failed_{f}")));
+    fn every_word_the_projection_writes_is_exported() {
+        let kinds = FAILURES.iter().map(|f| format!("model_failed_{f}"));
+        // A failed model's outcome is stored with its kind, never bare.
+        let outcomes: Vec<String> = OUTCOMES
+            .iter()
+            .filter(|o| **o != "model_failed")
+            .map(|o| o.to_string())
+            .chain(kinds)
+            .collect();
+        assert!(outcomes.contains(&"halted".to_string()));
+        for o in &outcomes {
+            let mut p = projection();
+            p.runs[0].outcome = Some(o.clone());
+            let body = encode(&p, &[&p.runs[0]], 0).unwrap();
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains(&format!("\"stringValue\":\"{o}\"")), "{o}");
         }
-        assert!(!outcome_ok("model_failed_other"));
+        assert!(DISPOSITIONS.contains(&"proposed"));
+        for d in DISPOSITIONS {
+            let mut p = projection();
+            p.tool_calls[0].disposition = d.to_string();
+            let body = encode(&p, &[&p.runs[0]], 0).unwrap();
+            let text = String::from_utf8(body).unwrap();
+            assert!(text.contains(&format!("\"stringValue\":\"{d}\"")), "{d}");
+        }
+        // A reply that stopped, and an attempt that failed: each in a store
+        // of its own, since a model call has one or the other.
+        let leaves = |stop: Option<&str>, failure: Option<&str>, word: &str| {
+            let mut p = projection();
+            p.model_calls[0].stop = stop.map(str::to_string);
+            p.model_calls[0].failure = failure.map(str::to_string);
+            let text = String::from_utf8(encode(&p, &[&p.runs[0]], 0).unwrap()).unwrap();
+            assert!(text.contains(&format!("\"{word}\"")), "{word}");
+        };
+        for stop in STOPS {
+            leaves(Some(stop), None, stop);
+        }
+        for failure in FAILURES {
+            leaves(None, Some(failure), failure);
+        }
+        for near in [
+            "model_failed",
+            "model_failed_",
+            "model_failed_other",
+            "halted ",
+        ] {
+            let mut p = projection();
+            p.runs[0].outcome = Some(near.into());
+            assert!(encode(&p, &[&p.runs[0]], 0).is_err(), "{near}");
+        }
     }
 }

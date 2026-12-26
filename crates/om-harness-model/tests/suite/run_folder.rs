@@ -527,6 +527,8 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
         out.display().to_string()
     );
     assert!(lines.next().unwrap().starts_with(&grants), "{text}");
+    let next = lines.next().unwrap();
+    assert!(next.starts_with("control-files: "), "{text}");
     assert!(
         lines
             .next()
@@ -598,6 +600,7 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
             "tokens_reported",
             "http_exchanges",
             "log_head",
+            "times_head",
             "plan_digest",
             "lane",
             "replay",
@@ -716,7 +719,11 @@ fn a_folder_opened_after_the_end_check_is_closed_again_before_the_record_is_writ
     let mut other = beside(&out);
     let result = record_within_two_minutes(&peer, &out, &task, &flags);
     other.wait().unwrap();
-    ok(&result);
+    // Packet TAP-ON: every run is timed, so its report reads the transcript,
+    // and a pipe left where an exchange belongs is refused by name (exit 4)
+    // instead of holding the run; the record stays as written.
+    let said = refused(&result, 4);
+    assert!(said.contains("is not a regular file"), "{said}");
     let told = String::from_utf8_lossy(&peer.request_body(2)).into_owned();
     assert!(told.contains("left=0 mode=700"), "{told}");
     let text = opened_late(&out);

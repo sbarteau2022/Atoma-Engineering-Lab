@@ -16,10 +16,12 @@
 //!                   answer, cancel)
 //! ROOT/AGENT/tap/   the agent's sealed chain entries, one tap frame each
 //!                   (`coordinator::tap_frame`: body_len:u32 body digest:32)
+//! ROOT/.seat/in/    the seat's acts (packet EDGE-4), only when the seat is
+//!                   on
 //! ```
 //!
 //! Each queue has one writer: the agent writes `up/` and `tap/`, the
-//! coordinator `down/`. Every message or frame is one file named
+//! coordinator `down/`, the edge's [`SeatWriter`] `.seat/in/`. Every message or frame is one file named
 //!
 //! ```text
 //! name = seq "-" hex
@@ -36,7 +38,7 @@
 //! taken, and refuse, naming the file: a name of any other form, a
 //! sequence number of 0, two files of one place, a gap (a file whose place
 //! is past the next while the next is missing, in a second listing too: see
-//! [`Queue::read_listed`]), and bytes whose SHA-256 is not the name's.
+//! `Queue::read_listed`), and bytes whose SHA-256 is not the name's.
 //!
 //! An agent's spool must be empty when its endpoint opens: files already
 //! there belong to another run. The coordinator's side creates the agents'
@@ -62,6 +64,7 @@
 //! this one does: the coordinator is another process.
 
 use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
+use super::line::Place;
 use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION};
 use om_harness::digest::sha256;
@@ -413,20 +416,99 @@ impl SpoolEndpoint {
     pub fn open(root: &Path, agent: &[u8]) -> Result<SpoolEndpoint, OmError> {
         let dir = agent_dir(root, agent)?;
         let whose = format!("agent={}", name(agent));
+        for q in ["up", "down", "tap"] {
+            Queue::open_empty(dir.join(q), &whose)?;
+        }
+        Ok(SpoolEndpoint::of(agent, &dir))
+    }
+
+    fn of(agent: &[u8], dir: &Path) -> SpoolEndpoint {
         let mut id = b"om-coord-spool-endpoint-v1\0".to_vec();
         id.extend_from_slice(agent);
-        Ok(SpoolEndpoint {
+        let queue = |of: &str| Queue::reader(dir.join(of));
+        SpoolEndpoint {
             agent: agent.to_vec(),
             identity: sha256(&id),
-            up: Queue::open_empty(dir.join("up"), &whose)?,
-            down: Queue::open_empty(dir.join("down"), &whose)?,
-            tap: Queue::open_empty(dir.join("tap"), &whose)?,
+            up: queue("up"),
+            down: queue("down"),
+            tap: queue("tap"),
+        }
+    }
+
+    /// The endpoint of an agent that goes on from the start of a turn
+    /// (packet TEAM-STEP). `shared` is its chain before that turn, and the
+    /// queues must hold what a run has made and been given by then, laid
+    /// there by [`lay`] and the coordinator: the tap those entries, the up
+    /// queue the messages they name as sent, the down queue at least those
+    /// they name as taken in.
+    pub fn reopen(
+        root: &Path,
+        agent: &[u8],
+        shared: &[LoopReceipt],
+    ) -> Result<SpoolEndpoint, OmError> {
+        let dir = agent_dir(root, agent)?;
+        let place = Place::before(0, shared);
+        let tapped = match dir.join("tap").is_dir() {
+            true => read_tap_chain(root, agent)?,
+            false => None,
+        };
+        if tapped.map(|t| t.head()) != shared.last().map(|e| e.digest()) {
+            return Err(refuse(
+                "the agent's tap does not hold its entries before the turn: a coordinated run \
+                 goes on only with its coordinator, by `om-loop dispatch --from`",
+                format!("agent={}, dir={}", name(agent), dir.display()),
+            ));
+        }
+        let queue = |of: &str, held: &[Digest32], whole: bool| {
+            let mut queue = Queue::reader(dir.join(of));
+            let there: Vec<Digest32> = queue.read_new()?.iter().map(|m| sha256(m)).collect();
+            if !there.starts_with(held) || (whole && there.len() != held.len()) {
+                return Err(refuse(
+                    "a spool queue does not hold the agent's messages before the turn",
+                    format!("agent={}, queue={of}", name(agent)),
+                ));
+            }
+            queue.next = held.len() as u64 + 1;
+            Ok(queue)
+        };
+        Ok(SpoolEndpoint {
+            up: queue("up", &place.sent, true)?,
+            down: queue("down", &place.taken, false)?,
+            tap: Queue {
+                dir: dir.join("tap"),
+                next: shared.len() as u64 + 1,
+            },
+            ..SpoolEndpoint::of(agent, &dir)
         })
     }
 
     pub fn agent(&self) -> &[u8] {
         &self.agent
     }
+}
+
+/// Lays in the empty spool `to` what `agent` had tapped and sent at `place`,
+/// from the spool `from` of its finished run (packet TEAM-STEP). With no
+/// place its queues are made and stay empty.
+pub fn lay(from: &Path, to: &Path, agent: &[u8], place: Option<&Place>) -> Result<(), OmError> {
+    let (old, new) = (agent_dir(from, agent)?, agent_dir(to, agent)?);
+    let whose = format!("agent={}", name(agent));
+    for of in ["up", "down", "tap"] {
+        let mut queue = Queue::open_empty(new.join(of), &whose)?;
+        let Some(place) = place.filter(|_| of != "down") else {
+            continue;
+        };
+        let held = Queue::reader(old.join(of)).read_new()?;
+        let n = match (place.turn, of) {
+            (None, _) => held.len(),
+            (Some(_), "tap") => place.entries,
+            (Some(_), _) => place.sent.len(),
+        };
+        for bytes in held.iter().take(n) {
+            queue.write(bytes)?;
+        }
+    }
+    Ok(())
 }
 
 impl BusPort for SpoolEndpoint {
@@ -649,9 +731,9 @@ impl CoordinatorBus for SpoolCoordinator {
 }
 
 /// The edge's end of a spool's seat queue (packet EDGE-4): the queue's one
-/// writer. It writes each act at the place its `seq` names, so an act
-/// written again after a crash is [`Delivery::AlreadyThere`] and never a
-/// second act.
+/// writer. It writes each act at the place its `seq` names, which must be
+/// the next, so an act already in the queue is refused and no place ever
+/// holds a second act.
 pub struct SeatWriter {
     queue: Queue,
 }

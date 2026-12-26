@@ -5,8 +5,9 @@
 //! ONE_MIND.md §3.4.5). No code is carried from the CoreLM source (record
 //! IR-A-CORE-01, audit `evidence/intake/hypercore/AUDIT.txt`).
 //!
-//! `om-ir` defines the bytes; this module hashes them. Every preimage starts
-//! with the scheme tag and one 0x00 byte. Integers are little-endian.
+//! [`crate::ir`] defines the bytes; this module hashes them. Every preimage
+//! but those of the step and the request receipt starts with the scheme tag
+//! and one 0x00 byte. Integers are little-endian.
 //!
 //! | Digest | Scheme | Preimage after the tag and 0x00 |
 //! |---|---|---|
@@ -18,7 +19,7 @@
 //! | state content, version 2 | `om-core-state-content-v2` | `u64 length`, then the SHA-256 of every 4096 bytes of the snapshot in order, the last of what is left |
 //! | state | `om-core-state-v1` | identity digest, state content digest |
 //! | logits | `om-core-logits-v1` | `u32 rows`, `u32 vocab`, every logit of every row as its `f32` bits |
-//! | request (opening) | `om-core-request-open-v1` | identity digest, `u64 id`, sampling rule bytes, `u32` token budget, `u32` time budget, `u32` prompt length and ids, restored pages, restored snapshots |
+//! | request (opening) | `om-core-request-open-v1` | identity digest, `u64 id`, sampling rule bytes, `u32` token budget, `u32` time budget, `u32` prompt length and ids, `u32` count of restored pages and each id and digest, `u32` count of restored snapshots and each digest |
 //! | outputs | `om-core-outputs-v1` | `u32 count` and the output token ids |
 //! | step | none | the step's canonical encoding, which starts `om-core-step` |
 //! | request receipt | none | the request's canonical encoding, which starts `om-core-request` |
@@ -81,6 +82,7 @@ pub fn sha256(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
 }
 
+/// A SHA-256 already fed `scheme` and one 0x00 byte.
 pub fn tagged(scheme: &str) -> Sha256 {
     let mut h = Sha256::new();
     h.update(scheme.as_bytes());
@@ -263,8 +265,9 @@ pub struct RequestOpen {
     pub sampling: SamplingRule,
     pub token_budget: u32,
     pub time_budget_ms: u32,
-    /// Pages brought back from the store, each verified against the identity
-    /// before first use (`Identity::verify_page`).
+    /// Pages brought back from a store. No recorder fills this yet (there is
+    /// no store); a hydration must first check each page with
+    /// `Identity::verify_page`.
     pub pages_restored: Vec<PageRef>,
     pub snapshots_restored: Vec<Digest32>,
 }

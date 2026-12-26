@@ -80,13 +80,13 @@ use crate::rows::{
     RunRow, ToolCallRow, TurnRow,
 };
 use crate::schema::refuse;
+use crate::words::{disposition_name, failure_name, outcome_name, stop_name};
 use om_harness::ir::harness::{Digest32, Dispatch, Ended, RefusalKind};
 use om_harness::ir::harness_loop::bus::Trigger;
 use om_harness::ir::harness_loop::{
     ArgFault, AttemptFault, CallRecord, CallRefusal, CodeFault, Disposition, EntryKind, GateResult,
-    GraphFault, InputPoint, LoopOutcome, LoopPlan, MemoryOp, ModelFailureKind, NoteKind,
-    NoticeRole, PathFault, ResetMemory, SchemaWhy, SkipCause, StopReason, SummaryLabel, TurnBody,
-    TurnFrom, TurnShape, YieldNext,
+    GraphFault, InputPoint, LoopPlan, MemoryOp, NoteKind, NoticeRole, PathFault, ResetMemory,
+    SchemaWhy, SkipCause, SummaryLabel, TurnBody, TurnFrom, TurnShape, YieldNext,
 };
 use om_harness::{sha256, LoopLog, LoopReceipt};
 use om_ir::OmError;
@@ -94,56 +94,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-fn failure_name(kind: ModelFailureKind) -> &'static str {
-    match kind {
-        ModelFailureKind::RateLimited => "rate_limited",
-        ModelFailureKind::ServerError => "server_error",
-        ModelFailureKind::Connection => "connection",
-        ModelFailureKind::TimedOut => "timed_out",
-        ModelFailureKind::Unsupported => "unsupported",
-        ModelFailureKind::BadRequest => "bad_request",
-        ModelFailureKind::Auth => "auth",
-        ModelFailureKind::ContextLength => "context_length",
-        ModelFailureKind::Malformed => "malformed",
-        ModelFailureKind::Unrenderable => "unrenderable",
-    }
-}
-
-fn outcome_name(outcome: LoopOutcome) -> String {
-    match outcome {
-        LoopOutcome::Finished => "finished".to_string(),
-        LoopOutcome::IdleLimit => "idle_limit".to_string(),
-        LoopOutcome::TurnLimit => "turn_limit".to_string(),
-        LoopOutcome::TokenCeiling => "token_ceiling".to_string(),
-        LoopOutcome::TimeBudget => "time_budget".to_string(),
-        LoopOutcome::ToolCallLimit => "tool_call_limit".to_string(),
-        LoopOutcome::ContextWindow => "context_window".to_string(),
-        LoopOutcome::Cancelled => "cancelled".to_string(),
-        LoopOutcome::ModelFailed(kind) => format!("model_failed_{}", failure_name(kind)),
-        LoopOutcome::Stalled => "stalled".to_string(),
-        LoopOutcome::ReportUnrenderable => "report_unrenderable".to_string(),
-        LoopOutcome::ReadbackFailed => "readback_failed".to_string(),
-        LoopOutcome::TurnsDone => "turns_done".to_string(),
-        LoopOutcome::TurnSourceFailed => "turn_source_failed".to_string(),
-        LoopOutcome::Halted => "halted".to_string(),
-    }
-}
-
 fn summary_label_name(label: SummaryLabel) -> &'static str {
     match label {
         SummaryLabel::FinishClaim => "finish_claim",
         SummaryLabel::PartialLastText => "partial_last_text",
         SummaryLabel::TimeSummary => "time_summary",
-    }
-}
-
-fn stop_name(stop: StopReason) -> &'static str {
-    match stop {
-        StopReason::Stop => "stop",
-        StopReason::ToolCalls => "tool_calls",
-        StopReason::Length => "length",
-        StopReason::Filtered => "filtered",
-        StopReason::Other => "other",
     }
 }
 
@@ -169,6 +124,7 @@ fn notice_name(role: NoticeRole) -> (&'static str, Option<i64>) {
         NoticeRole::Redesign(i) => ("redesign", Some(i64::from(i))),
         NoticeRole::Answer(i) => ("answer", Some(i64::from(i))),
         NoticeRole::Untyped => ("untyped", None),
+        NoticeRole::Core => ("core", None),
     }
 }
 
@@ -1012,7 +968,7 @@ impl<'a> Builder<'a> {
                 entry_seq: seq,
                 receipt,
                 request: t.request,
-                failure: Some(failure_name(*kind).to_string()),
+                failure: Some(failure_name(kind).to_string()),
                 reply: None,
                 reply_len: None,
                 prompt_tokens: None,
@@ -1035,7 +991,7 @@ impl<'a> Builder<'a> {
                 ordinal,
                 Some(t.turn),
                 input,
-                (decision, failure_name(*kind), Some(i64::from(attempt))),
+                (decision, failure_name(kind), Some(i64::from(attempt))),
                 &[("request", t.request)],
             );
         }
@@ -1053,7 +1009,7 @@ impl<'a> Builder<'a> {
                 reply_len: Some(reply.len),
                 prompt_tokens: Some(reply.usage.prompt_tokens),
                 completion_tokens: Some(reply.usage.completion_tokens),
-                stop: Some(stop_name(reply.stop).to_string()),
+                stop: Some(stop_name(&reply.stop).to_string()),
                 request_id: self.served.get(&(t.turn, attempt)).copied(),
                 latency_millis: self.model_latency(t.turn, attempt),
             });
@@ -1094,7 +1050,7 @@ impl<'a> Builder<'a> {
             tool_name: self.tool_names.get(&call.name).cloned(),
             args: call.args,
             shown: call.shown,
-            disposition: String::new(),
+            disposition: disposition_name(&call.disposition).to_string(),
             detail: None,
             detail_arg: None,
             dispatch: None,
@@ -1120,7 +1076,6 @@ impl<'a> Builder<'a> {
         match &call.disposition {
             Disposition::Refused(refusal) => {
                 let (word, n, field) = refusal_name(refusal);
-                row.disposition = "refused".to_string();
                 row.detail = Some(word.clone());
                 row.detail_arg = n;
                 row.result = field;
@@ -1160,7 +1115,6 @@ impl<'a> Builder<'a> {
                 kind: gate,
                 dispatch,
             } => {
-                row.disposition = "gated".to_string();
                 row.detail = Some(gate_name(*gate).to_string());
                 row.dispatch = Some(dispatch_name(dispatch).to_string());
                 (kind, choice, arg) = (DecisionKind::CallGated, gate_name(*gate).to_string(), None);
@@ -1173,7 +1127,6 @@ impl<'a> Builder<'a> {
                 output_len,
             } => {
                 let (word, code) = ended_name(ended);
-                row.disposition = "ran".to_string();
                 row.detail = Some(word.to_string());
                 row.detail_arg = code;
                 row.dispatch = Some(dispatch_name(dispatch).to_string());
@@ -1185,7 +1138,6 @@ impl<'a> Builder<'a> {
                 (kind, choice, arg) = (DecisionKind::CallRan, word.to_string(), code);
             }
             Disposition::ExecutorFailed { dispatch, executor } => {
-                row.disposition = "executor_failed".to_string();
                 row.dispatch = Some(dispatch_name(dispatch).to_string());
                 row.executor = Some(*executor);
                 from.push(("executor", *executor));
@@ -1196,7 +1148,6 @@ impl<'a> Builder<'a> {
                 );
             }
             Disposition::Finished { summary, pass } => {
-                row.disposition = "finished".to_string();
                 row.result = Some(*summary);
                 row.pass = *pass;
                 from.push(("summary", *summary));
@@ -1208,7 +1159,6 @@ impl<'a> Builder<'a> {
                 (kind, choice, arg) = (DecisionKind::FinishAccepted, word.to_string(), None);
             }
             Disposition::FinishRefused { findings } => {
-                row.disposition = "finish_refused".to_string();
                 row.result = Some(*findings);
                 from.push(("findings", *findings));
                 (kind, choice, arg) = (
@@ -1218,7 +1168,6 @@ impl<'a> Builder<'a> {
                 );
             }
             Disposition::Recalled { span, message } => {
-                row.disposition = "recalled".to_string();
                 row.result = Some(*span);
                 row.detail_arg = Some(i64::from(*message));
                 from.push(("span", *span));
@@ -1233,14 +1182,12 @@ impl<'a> Builder<'a> {
                     NoteKind::Research => "research",
                     NoteKind::Hypothesis => "hypothesis",
                 };
-                row.disposition = "noted".to_string();
                 row.detail = Some(word.to_string());
                 row.result = Some(*record);
                 from.push(("record", *record));
                 (kind, choice, arg) = (DecisionKind::NoteKept, word.to_string(), None);
             }
             Disposition::Memory { op, memory, answer } => {
-                row.disposition = "memory".to_string();
                 row.detail = Some(op_name(*op).to_string());
                 row.executor = Some(*memory);
                 row.result = Some(*answer);
@@ -1250,7 +1197,6 @@ impl<'a> Builder<'a> {
                     (DecisionKind::MemoryAnswered, op_name(*op).to_string(), None);
             }
             Disposition::MemoryFailed { op, memory } => {
-                row.disposition = "memory_failed".to_string();
                 row.detail = Some(op_name(*op).to_string());
                 row.executor = Some(*memory);
                 from.push(("memory", *memory));
@@ -1264,7 +1210,6 @@ impl<'a> Builder<'a> {
                 hits,
                 shown: _,
             } => {
-                row.disposition = "library_queried".to_string();
                 row.detail = Some("queried".to_string());
                 row.detail_arg = Some(i64::from(*hits));
                 row.executor = Some(*library);
@@ -1284,7 +1229,6 @@ impl<'a> Builder<'a> {
                 query,
                 fault,
             } => {
-                row.disposition = "library_failed".to_string();
                 row.detail = Some(fault.word().to_string());
                 row.executor = Some(*library);
                 from.push(("library", *library));
@@ -1292,7 +1236,6 @@ impl<'a> Builder<'a> {
                 (kind, choice, arg) = (DecisionKind::LibraryFailed, fault.word().to_string(), None);
             }
             Disposition::Proposed { number, message } => {
-                row.disposition = "proposed".to_string();
                 row.detail = Some("proposed".to_string());
                 row.detail_arg = Some(i64::from(*number));
                 row.result = Some(*message);
@@ -1304,7 +1247,6 @@ impl<'a> Builder<'a> {
                 );
             }
             Disposition::Restated { reset, next_step } => {
-                row.disposition = "restated".to_string();
                 row.result = Some(*next_step);
                 row.detail_arg = Some(i64::from(*reset));
                 from.push(("next_step", *next_step));
@@ -1315,7 +1257,6 @@ impl<'a> Builder<'a> {
                 );
             }
             Disposition::ReportRecalled { facts, text } => {
-                row.disposition = "report_recalled".to_string();
                 row.result = Some(*text);
                 from.push(("facts", *facts));
                 from.push(("text", *text));
@@ -1333,7 +1274,6 @@ impl<'a> Builder<'a> {
                 } else {
                     "read"
                 };
-                row.disposition = "file_read".to_string();
                 row.detail = Some(word.to_string());
                 row.detail_arg = Some(i64::from(*last));
                 row.result = Some(*content);
@@ -1351,7 +1291,6 @@ impl<'a> Builder<'a> {
                 graph,
                 answer,
             } => {
-                row.disposition = "graph_walked".to_string();
                 row.result = Some(*answer);
                 row.detail_arg = i64::try_from(*entries).ok();
                 from.push(("graph", *graph));
@@ -1375,12 +1314,11 @@ impl<'a> Builder<'a> {
                 body,
             } => {
                 let bytes = i64::from(end.saturating_sub(*start));
-                row.disposition = "symbol_read".to_string();
                 row.detail = Some("read".to_string());
                 row.detail_arg = Some(bytes);
                 row.result = Some(*content);
                 from.push(("path", *path));
-                from.push(("name", *name));
+                from.push(("symbol", *name));
                 from.push(("key", *key));
                 from.push(("file", *file));
                 from.push(("content", *content));
@@ -1398,11 +1336,10 @@ impl<'a> Builder<'a> {
                 seams,
                 listed: _,
             } => {
-                row.disposition = "seam_walked".to_string();
                 row.result = Some(*answer);
                 row.detail_arg = Some(i64::from(*seams));
                 from.push(("path", *path));
-                from.push(("name", *name));
+                from.push(("symbol", *name));
                 from.push(("graph", *graph));
                 from.push(("list", *list));
                 from.push(("answer", *answer));
@@ -1422,7 +1359,6 @@ impl<'a> Builder<'a> {
                     YieldNext::Ended => "ended",
                     YieldNext::SourceFailed => "source_failed",
                 };
-                row.disposition = "yielded".to_string();
                 row.detail = Some(word.to_string());
                 row.detail_arg = Some(i64::from(*user_turn));
                 row.result = Some(*reply);

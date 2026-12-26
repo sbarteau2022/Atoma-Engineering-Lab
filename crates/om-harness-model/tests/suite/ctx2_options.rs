@@ -15,18 +15,25 @@
 use super::common::om_loop_unlimited as om_loop;
 use super::common::*;
 use om_harness::agent::graph;
-use om_harness::agent::sitrep::{facts_from_folder, graph_from_folder};
+use om_harness::agent::sitrep::facts_from_folder;
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, Exclusion, GraphPolicy, HandedBody, LoopPlan, WorkspaceRef,
 };
 use om_harness::{DirStore, LoopLog, WorkspaceFault, WorkspacePort};
 use om_harness_model::DirWorkspace;
 use om_telemetry::DecisionKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const TASK: &str = "Look at the pump and say what is wrong.";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const A_RS: &str = "pub fn a() -> u32 {\n    1\n}\n";
+
+/// The work graph of the run in `out`, from what the folder holds.
+fn graph_of(out: &Path) -> graph::WorkGraph {
+    let (plan, log) = read_run(out);
+    let store = DirStore::open(out.join("store")).unwrap();
+    graph::build(&log, &plan, &store).unwrap()
+}
 
 fn handed(log: &LoopLog) -> Vec<HandedBody> {
     log.entries()
@@ -150,13 +157,14 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
     let peer = Peer::start(&[
         &json_call("c1", "file_read", serde_json::json!({"path": "src/a.rs"})),
         &restate("r1"),
-        &json_call("c2", "file_read", serde_json::json!({"path": "src/a.rs"})),
+        // Each reset waits for twice what the one before it dropped.
+        &(json_call("c2", "file_read", serde_json::json!({"path": "src/a.rs"})) + "\t100"),
         &restate("r2"),
-        &json_call(
+        &(json_call(
             "c3",
             "graph_walk",
             serde_json::json!({"link": "read", "node": "call:1.0"}),
-        ),
+        ) + "\t300"),
         &restate("r3"),
         "finish-call",
     ]);
@@ -270,7 +278,7 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
         .all(|x| x.handed == h[0].handed && x.cut.is_empty()));
 
     // The graph from the folder; the asked list holds the second read.
-    let g = graph_from_folder(&out).unwrap();
+    let g = graph_of(&out);
     let file = g
         .nodes
         .iter()
@@ -316,7 +324,46 @@ fn the_graph_options_pin_the_reached_files_on_the_wire_and_replay() {
     let (_, again) = read_run(&out);
     assert_eq!(again.head(), log.head());
     assert_eq!(facts_from_folder(&out).unwrap(), held);
-    assert_eq!(graph_from_folder(&out).unwrap(), g);
+    assert_eq!(graph_of(&out), g);
+}
+
+/// A reset that hands in two files: one decision names both, and the run can
+/// be indexed. The index refused such a run as a duplicate while the key of
+/// a decision's inputs was the role alone (telemetry schema version 10).
+#[test]
+fn a_reset_that_hands_in_two_files_is_indexed() {
+    let peer = Peer::start(&[
+        &json_call("c1", "file_read", serde_json::json!({"path": "src/a.rs"})),
+        &restate("r1"),
+        &(json_call("c2", "file_read", serde_json::json!({"path": "src/b.rs"})) + "\t100"),
+        &restate("r2"),
+        "finish-call",
+    ]);
+    let dir = TempDir::new("ctx2-two-files");
+    let root = workspace(&dir);
+    std::fs::write(root.join("src/b.rs"), "pub fn b() {}\n").unwrap();
+    let out = dir.path().join("run");
+    ok(&om_loop(
+        &peer,
+        &out,
+        &task_file(&dir),
+        &[
+            "--reset-trigger-permille",
+            "200",
+            "--workspace",
+            root.to_str().unwrap(),
+            "--workspace-commit",
+            COMMIT,
+            "--graph-depth",
+            "2",
+            "--graph-file-budget-permille",
+            "50",
+        ],
+    ));
+    let (_, log) = read_run(&out);
+    let handed: Vec<usize> = handed(&log).iter().map(|h| h.handed.len()).collect();
+    assert_eq!(handed, [1, 2]);
+    indexed(&dir, &out);
 }
 
 /// Without the options the plan names no workspace and offers neither tool.
@@ -372,7 +419,7 @@ fn without_exclusions_or_a_slice_the_plan_keeps_its_ctx2_bytes() {
     // prefix-stable history (packets HAR-ARGS and HAR-NOTICE) of the version
     // that has the exclusions (7) or, without them, of version 6.
     let back = |plan: LoopPlan| {
-        assert_eq!(&plan.encode()[12..14], &[20, 0]);
+        assert_eq!(&plan.encode()[12..14], &[24, 0]);
         let plan = as_built_before_typed_calls(&plan);
         assert_eq!(&plan.encode()[12..14], &[11, 0]);
         let mut parts = plan.parts().clone();

@@ -74,7 +74,8 @@ pub fn splitmix64(x: u64) -> u64 {
 
 /// Source `derive_seed`, `determinism.rs:55`. Derives the sampling seed of one sequence at one decode step:
 /// `splitmix64(splitmix64(splitmix64(request_seed) ^ seq_id) ^ step)`. Pure and
-/// platform independent (wrapping `u64` arithmetic only).
+/// platform independent (wrapping `u64` arithmetic only). The core passes as
+/// `step` the index of the token being generated, counted across preemptions.
 pub fn derive_seed(request_seed: u64, seq_id: u64, step: u64) -> u64 {
     splitmix64(splitmix64(splitmix64(request_seed) ^ seq_id) ^ step)
 }

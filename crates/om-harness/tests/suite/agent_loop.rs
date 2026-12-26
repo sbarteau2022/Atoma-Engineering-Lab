@@ -1056,7 +1056,7 @@ fn the_output_bound_is_inclusive_and_a_failed_call_is_named_by_its_place_in_the_
         run.faults[0].text
     );
     // Replay meets a fault at the same turn and call, with its own words.
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     assert_eq!(again.faults.len(), 1);
     assert_eq!(
@@ -1154,8 +1154,8 @@ fn a_run_that_ends_in_an_error_hands_back_the_entries_and_faults_it_had() {
         })
     );
     // An unfinished log is not replayed.
-    let mut other = super::common::store(rig.dir.path(), "replay");
-    let refused = replay_loop(&plan, &abort.log, &mut other)
+    let other = super::common::store(rig.dir.path(), "replay");
+    let refused = replay_loop(&plan, &abort.log, &other)
         .unwrap_err()
         .to_string();
     assert!(refused.contains("harness.loop"), "{refused}");

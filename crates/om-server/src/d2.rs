@@ -456,7 +456,7 @@ fn handle_hrm(
 /// which are the other two Q32.31 constructors. A refusal is written by
 /// name. A `K1` line gives a degree and an angle; its replay is the Q32.31
 /// readout at that angle over two keys half a turn apart
-/// ([`kernel_replay`]). The text of these lines is the same on every machine.
+/// (`kernel_replay`). The text of these lines is the same on every machine.
 pub fn replay_lines(text: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut run: Option<(Kernel, om_torus::kernel::RunningQ)> = None;

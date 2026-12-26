@@ -1,0 +1,3 @@
+Fixed `stats.sh` by changing the `awk` printf format from `%d` (integer truncation) to `%.2f` (two decimal places). The mean of 1, 2, 4 is 7/3 ≈ 2.333, which now prints as `2.33`.
+
+`sh ./check.sh` now prints **PASS** (exit code 0).

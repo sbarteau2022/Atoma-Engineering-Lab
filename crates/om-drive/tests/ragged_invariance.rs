@@ -108,6 +108,7 @@ struct Out {
 /// Every plan as (sequence, query length) rows.
 fn plans(d: &Driver) -> Plans {
     d.decision_log()
+        .unwrap()
         .receipts()
         .iter()
         .filter_map(|r| match &r.body().decision {
@@ -136,6 +137,7 @@ fn computed(d: &Driver) -> BTreeMap<u64, u32> {
 
 fn hits(d: &Driver) -> BTreeMap<u64, u32> {
     d.decision_log()
+        .unwrap()
         .receipts()
         .iter()
         .filter_map(|r| match &r.body().decision {
@@ -152,6 +154,7 @@ fn hits(d: &Driver) -> BTreeMap<u64, u32> {
 /// The recurrent states the last applied step handed back, by sequence.
 fn last_snapshots(d: &Driver) -> Vec<(u64, SnapRef)> {
     d.input_log()
+        .unwrap()
         .receipts()
         .iter()
         .rev()

@@ -1,0 +1,40 @@
+Packet MEM-5: the run record leaves memory once it is on disk. Written before the change and before any new measurement (2026-12-25).
+Provenance: written in this repository, from the memory audit of the same day (PREREG.txt, prediction M7).
+
+What is there (read, main 843b105b). Since packet WAL-1 a served run writes each checkpoint's new frames of its five logs to one
+journal and syncs it. The five logs also stay whole in memory until the run closes, only so that closing can write them
+as five files. 5,786 encoded bytes a step at 128 pages; the memory plan counts none of it. Nothing in om-server reads them
+while the run is open.
+
+Nearest neighbours. A database's log buffer is reused once its records are on disk (SQLite's WAL, PostgreSQL's wal_buffers); a Raft
+log keeps in memory only what is not yet stable. Both keep a position and a checksum of what left. Where the wins came
+from: one copy on the durable side, and a small fixed state (count, last digest) that lets the chain go on without its past.
+
+Change.
+1  Each log can release its oldest entries. It keeps their count and the last digest, so the chain goes on and its next frame is the
+   same byte for byte. A log that released something can't be read or written as if it were whole: the ways to get at it from
+   outside refuse by name.
+2  With a journal, the driver's four logs release what a checkpoint took over, and the core log releases it once the
+   checkpoint is synced. Without a journal nothing changes.
+3  Closing writes the five files from the journal, one record at a time. The journal keeps a running SHA-256 of what it wrote for each
+   log, and the bytes read back must have it: the checkpoint's own digest does not cover the frames.
+No file format changes.
+
+Bound. In memory: the frames since the last checkpoint, and at most six checkpoints on their way (the writer's queue of 4, one in
+each hand). With `--checkpoint-every N` that is N steps of record, chosen by the operator, not a constant of ours.
+
+Predictions.
+R1  Resident memory after 100,000 steps is under 5% above that after 10,000 (reference engine, journal in a memory file system,
+    a checkpoint each step). 65%: something else also grows by the step or the request (R4).
+R2  The five files at close hold the journal's bytes exactly, and verify_run accepts the run unchanged. 95%.
+R3  Closing a run of 100,000 steps adds under 8 MB to the peak, and takes no longer than 1.5 times as long as today. 80%.
+R4  At least one more store that grows with steps or requests is found by the measurement or by reading: the set of closed request ids in
+    CoreLog, and the ledger of the acting width controller. 85%.
+R5  A step costs no more than 2% longer than today (the hash of its frames is added, freeing entry by entry replaces freeing at the
+    end). 85%.
+Kill lines: R1 at 5% or more after the stores of R4 are dealt with; any byte of the record changed; R3 over 3 times as long; R5 over 5%.
+
+Security card (rule R23). What opens newly: the closing files are made from bytes read back from the disk, not from memory.
+First layer: the running digests, held in memory, of what was written. Second: the head of each log in the manifest, checked by
+every later verify_run. What gets through: a process with the server's own rights that edits its memory. The journal file is held open by the
+writer; closing reads through the same open file, so a file put in its place under the same name is not read.

@@ -1,0 +1,281 @@
+om-gov2-tasks 1 pin 9d1768938deefbb88d00df0332076492084451d4e6ba9162348d4275c0f85cb0 seed 0x5eed0c57
+task 1 split om-code place crates/om-code/src/link.rs 643 203
+task 2 split om-code build crates/om-code/src/port.rs 89 161
+task 3 split om-code finish crates/om-code/src/rust.rs 1172 142
+task 4 split om-discover rotary crates/om-discover/src/describe.rs 252 193
+task 5 split om-discover weight_format crates/om-discover/src/numerics.rs 392 207
+task 6 split om-discover parse_header crates/om-discover/src/safetensors.rs 190 134
+task 7 split om-drive step crates/om-drive/src/driver.rs 391 128
+task 8 split om-drive run crates/om-drive/src/front.rs 670 126
+task 9 split om-drive plan_of crates/om-drive/src/map.rs 124 123
+task 10 split om-drive open_served crates/om-drive/src/pipeline.rs 415 145
+task 11 split om-drive decode_body crates/om-drive/src/record.rs 1154 127
+task 12 split om-frontier step crates/om-frontier/src/frontier.rs 502 210
+task 13 split om-frontier run_order crates/om-frontier/src/frontier.rs 982 133
+task 14 split om-frontier encode crates/om-frontier/src/types.rs 565 148
+task 15 split om-harness-mcp exchange crates/om-harness-mcp/src/stdio.rs 465 148
+task 16 split om-harness-mcp handshake crates/om-harness-mcp/src/stdio.rs 863 216
+task 17 split om-harness-model campaign_receipt crates/om-harness-model/src/campaign.rs 177 131
+task 18 split om-harness-model run crates/om-harness-model/src/main.rs 1438 360
+task 19 split om-harness seams crates/om-harness/src/agent/code.rs 938 163
+task 20 split om-harness validate_receipt crates/om-harness/src/agent/judges.rs 220 127
+task 21 split om-harness handle_reply crates/om-harness/src/agent/run.rs 1576 161
+task 22 split om-harness code_call_names crates/om-harness/src/agent/sitrep.rs 1293 215
+task 23 split om-harness file_read_path crates/om-harness/src/agent/sitrep.rs 1516 140
+task 24 split om-harness put_call_outcome crates/om-harness/src/agent/sitrep.rs 3844 131
+task 25 split om-harness encode crates/om-harness/src/agent/sitrep.rs 4078 344
+task 26 split om-harness standing_lines crates/om-harness/src/agent/sitrep.rs 5230 195
+task 27 split om-harness dispatch_check_code crates/om-harness/src/agent/slice.rs 1850 188
+task 28 split om-harness computed_seams crates/om-harness/src/agent/slice.rs 2818 138
+task 29 split om-harness decode_verified crates/om-harness/src/receipt.rs 344 134
+task 30 split om-harness decode_chain crates/om-harness/src/trace.rs 843 141
+task 31 split om-intel check crates/om-intel/src/kernels.rs 1176 152
+task 32 split om-intel size_memory crates/om-intel/src/resolve.rs 305 146
+task 33 split om-ir check_facts crates/om-ir/src/code_graph.rs 1517 391
+task 34 split om-ir decode crates/om-ir/src/core.rs 2455 140
+task 35 split om-ir check_tool crates/om-ir/src/harness_loop.rs 2241 214
+task 36 split om-ir check_parts crates/om-ir/src/harness_loop.rs 2456 241
+task 37 split om-ir put_reason crates/om-ir/src/harness_loop.rs 5176 130
+task 38 split om-ir read_reason crates/om-ir/src/harness_loop.rs 5357 165
+task 39 split om-ir put_disposition crates/om-ir/src/harness_loop.rs 5523 167
+task 40 split om-ir decode crates/om-ir/src/regulator.rs 2191 233
+task 41 split om-ir decide crates/om-ir/src/regulator.rs 3427 160
+task 42 split om-regulator decide crates/om-regulator/src/regulator.rs 621 122
+task 43 split om-regulator build crates/om-regulator/src/selection.rs 934 149
+task 44 split om-sched decode_verified crates/om-sched/src/log.rs 355 125
+task 45 split om-sched try_admit crates/om-sched/src/machine.rs 1782 148
+task 46 split om-sched build_step crates/om-sched/src/machine.rs 2124 319
+task 47 split om-sched build_ahead crates/om-sched/src/machine.rs 2469 186
+task 48 split om-sched decode_from crates/om-sched/src/record.rs 1151 187
+task 49 split om-server model_report crates/om-server/src/intel.rs 308 288
+task 50 split om-server run crates/om-server/src/main.rs 1935 164
+task 51 split om-server plan_sourced crates/om-server/src/mlx.rs 802 146
+task 52 split om-telemetry build crates/om-telemetry/src/project.rs 540 259
+task 53 split om-telemetry call crates/om-telemetry/src/project.rs 915 319
+task 54 split om-telemetry insert crates/om-telemetry/src/rows.rs 479 159
+task 55 split om-telemetry load crates/om-telemetry/src/rows.rs 643 184
+task 56 split om-transduce render_text crates/om-transduce/src/chat.rs 213 165
+pair 1 28 AK
+pair 1 40 KA
+pair 1 17 KA
+pair 1 49 AK
+pair 1 16 AK
+pair 1 27 KA
+pair 1 32 AK
+pair 1 39 KA
+pair 1 34 AK
+pair 1 33 KA
+pair 1 41 KA
+pair 1 7 AK
+pair 1 45 KA
+pair 1 5 KA
+pair 1 8 KA
+pair 1 43 KA
+pair 1 25 KA
+pair 1 42 KA
+pair 1 35 KA
+pair 1 20 KA
+pair 1 4 AK
+pair 1 22 KA
+pair 1 36 AK
+pair 1 37 AK
+pair 1 29 KA
+pair 1 38 AK
+pair 1 21 KA
+pair 1 52 AK
+pair 1 6 KA
+pair 1 14 AK
+pair 1 1 AK
+pair 1 10 AK
+pair 1 31 AK
+pair 1 3 KA
+pair 1 44 KA
+pair 1 54 AK
+pair 1 19 AK
+pair 1 30 AK
+pair 1 51 KA
+pair 1 47 AK
+pair 1 9 AK
+pair 1 15 AK
+pair 1 46 KA
+pair 1 56 KA
+pair 1 26 AK
+pair 1 12 AK
+pair 1 23 KA
+pair 1 13 KA
+pair 1 55 AK
+pair 1 50 AK
+pair 1 24 AK
+pair 1 18 KA
+pair 1 53 KA
+pair 1 48 KA
+pair 1 11 AK
+pair 1 2 KA
+pair 2 30 AK
+pair 2 1 KA
+pair 2 17 AK
+pair 2 35 KA
+pair 2 16 KA
+pair 2 51 KA
+pair 2 44 AK
+pair 2 21 KA
+pair 2 34 KA
+pair 2 10 KA
+pair 2 56 AK
+pair 2 24 AK
+pair 2 39 AK
+pair 2 54 KA
+pair 2 50 KA
+pair 2 37 AK
+pair 2 52 AK
+pair 2 13 AK
+pair 2 47 KA
+pair 2 42 AK
+pair 2 23 AK
+pair 2 7 KA
+pair 2 25 AK
+pair 2 45 AK
+pair 2 12 KA
+pair 2 55 KA
+pair 2 26 KA
+pair 2 31 AK
+pair 2 2 KA
+pair 2 22 AK
+pair 2 43 AK
+pair 2 20 AK
+pair 2 53 KA
+pair 2 18 AK
+pair 2 14 KA
+pair 2 8 AK
+pair 2 41 AK
+pair 2 48 AK
+pair 2 11 KA
+pair 2 40 AK
+pair 2 27 AK
+pair 2 5 AK
+pair 2 3 AK
+pair 2 49 KA
+pair 2 32 KA
+pair 2 46 AK
+pair 2 9 KA
+pair 2 4 KA
+pair 2 6 AK
+pair 2 19 KA
+pair 2 29 KA
+pair 2 33 AK
+pair 2 15 AK
+pair 2 38 KA
+pair 2 28 AK
+pair 2 36 AK
+pair 3 8 AK
+pair 3 27 KA
+pair 3 45 AK
+pair 3 36 KA
+pair 3 41 KA
+pair 3 17 KA
+pair 3 12 KA
+pair 3 15 KA
+pair 3 29 AK
+pair 3 51 AK
+pair 3 52 KA
+pair 3 53 AK
+pair 3 19 KA
+pair 3 40 KA
+pair 3 7 AK
+pair 3 24 KA
+pair 3 1 AK
+pair 3 14 AK
+pair 3 46 KA
+pair 3 54 KA
+pair 3 31 KA
+pair 3 16 AK
+pair 3 39 AK
+pair 3 26 KA
+pair 3 2 AK
+pair 3 22 KA
+pair 3 44 AK
+pair 3 23 KA
+pair 3 9 AK
+pair 3 38 AK
+pair 3 6 KA
+pair 3 3 AK
+pair 3 4 AK
+pair 3 10 KA
+pair 3 5 KA
+pair 3 49 AK
+pair 3 34 KA
+pair 3 37 KA
+pair 3 35 AK
+pair 3 20 KA
+pair 3 48 KA
+pair 3 25 AK
+pair 3 55 AK
+pair 3 32 AK
+pair 3 21 AK
+pair 3 42 KA
+pair 3 33 KA
+pair 3 56 KA
+pair 3 18 KA
+pair 3 28 KA
+pair 3 50 KA
+pair 3 11 KA
+pair 3 30 KA
+pair 3 47 KA
+pair 3 13 KA
+pair 3 43 KA
+pair 4 32 KA
+pair 4 5 AK
+pair 4 40 AK
+pair 4 41 AK
+pair 4 22 AK
+pair 4 39 KA
+pair 4 19 AK
+pair 4 46 AK
+pair 4 33 AK
+pair 4 25 KA
+pair 4 55 KA
+pair 4 4 KA
+pair 4 10 AK
+pair 4 3 KA
+pair 4 6 AK
+pair 4 44 KA
+pair 4 27 AK
+pair 4 53 AK
+pair 4 30 KA
+pair 4 47 AK
+pair 4 23 AK
+pair 4 51 AK
+pair 4 54 AK
+pair 4 13 AK
+pair 4 2 AK
+pair 4 26 AK
+pair 4 45 KA
+pair 4 12 AK
+pair 4 11 AK
+pair 4 35 AK
+pair 4 24 KA
+pair 4 50 AK
+pair 4 43 AK
+pair 4 56 AK
+pair 4 20 AK
+pair 4 14 KA
+pair 4 42 AK
+pair 4 18 AK
+pair 4 49 KA
+pair 4 7 KA
+pair 4 34 AK
+pair 4 29 AK
+pair 4 37 KA
+pair 4 52 KA
+pair 4 38 KA
+pair 4 36 KA
+pair 4 1 KA
+pair 4 8 KA
+pair 4 48 AK
+pair 4 21 AK
+pair 4 16 KA
+pair 4 9 KA
+pair 4 17 AK
+pair 4 31 KA
+pair 4 28 KA
+pair 4 15 KA

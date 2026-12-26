@@ -6,7 +6,7 @@
 
 use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{CallLimits, ToolExecutor, ToolTransport, TransportReply};
-use om_harness_mcp::{file_sha256, McpConfig, McpStdio};
+use om_harness_mcp::{file_sha256, McpClient, McpConfig};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -124,6 +124,13 @@ fn build_server() -> PathBuf {
     build_example("om-harness-mcp", SERVER)
 }
 
+/// The test server over Streamable HTTP (`examples/http_bridge.rs`).
+pub fn http_server_path() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_example("om-harness-mcp", "om-mcp-http-test-server"))
+        .clone()
+}
+
 /// SHA-256 by `sha2` directly.
 pub fn sha(bytes: &[u8]) -> Digest32 {
     Digest32(Sha256::digest(bytes).into())
@@ -175,8 +182,8 @@ impl Rig {
         config
     }
 
-    pub fn start(&self, mode: &str) -> McpStdio {
-        McpStdio::start(self.config(mode)).unwrap()
+    pub fn start(&self, mode: &str) -> McpClient {
+        McpClient::start(self.config(mode)).unwrap()
     }
 
     /// Everything the server wrote to stdout.
@@ -257,7 +264,7 @@ pub fn easy() -> CallLimits {
 
 /// One call on a transport that is expected to answer.
 pub fn call(
-    transport: &mut McpStdio,
+    transport: &mut McpClient,
     tool: &str,
     arguments: &str,
     limits: &CallLimits,
@@ -283,26 +290,33 @@ pub fn result_span(line: &[u8]) -> Vec<u8> {
 
 /// The identity a started transport will have inside a [`ToolExecutor`], and
 /// the executor. Consumes the transport.
-pub fn executor_of(transport: McpStdio) -> (ToolExecutor<McpStdio>, Digest32) {
+pub fn executor_of(transport: McpClient) -> (ToolExecutor<McpClient>, Digest32) {
     use om_harness::Executor;
     let executor = ToolExecutor::new(transport).unwrap();
     let identity = executor.identity();
     (executor, identity)
 }
 
-// ---- Engine-level fixtures -------------------------------------------------
+// ---- Loop-level fixtures ---------------------------------------------------
 
-use om_harness::ir::harness::{
-    Action, Budget, Capability, CapabilitySet, Command, JudgeKind, Packet, Plan, ToolCall,
+use om_harness::ir::harness::{Capability, CapabilitySet};
+use om_harness::ir::harness_loop::{
+    ArgValue, CallArgs, CallRecord, CallRef, Confinement, Disposition, EntryKind, LoopBudget,
+    LoopPlan, LoopPlanParts, LoopTexts, ModelReply, ModelRequest, NativeCall, ParamDecl, ParamType,
+    ProcessTool, RetryPolicy, Sampling, StopReason, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    Usage,
 };
-use om_harness::{DirStore, Engine, ProcessConfig, ProcessExecutor, RunReport};
-use std::collections::HashMap;
+use om_harness::{
+    run_loop, DirStore, Engine, EnginePort, LoopRun, ModelError, ModelPort, ProcessConfig,
+    ProcessExecutor, Reading, RunControl,
+};
+use std::collections::{HashMap, VecDeque};
 
 /// A started server, its identity inside a [`ToolExecutor`], and the tool ids
 /// it listed.
 pub struct Fixture {
     pub rig: Rig,
-    pub executor: Option<ToolExecutor<McpStdio>>,
+    pub executor: Option<ToolExecutor<McpClient>>,
     pub identity: Digest32,
     pub ids: HashMap<String, ToolId>,
 }
@@ -313,7 +327,7 @@ pub fn fixture(mode: &str) -> Fixture {
     fixture_from(rig, transport)
 }
 
-pub fn fixture_from(rig: Rig, transport: McpStdio) -> Fixture {
+pub fn fixture_from(rig: Rig, transport: McpClient) -> Fixture {
     let ids = transport
         .listed_tools()
         .iter()
@@ -332,7 +346,7 @@ impl Fixture {
     /// Another server started from the same configuration in the same
     /// directory: another process with the same identity.
     pub fn respawn(&self, mode: &str) -> Fixture {
-        let transport = McpStdio::start(self.rig.config(mode)).unwrap();
+        let transport = McpClient::start(self.rig.config(mode)).unwrap();
         fixture_from(self.rig.clone(), transport)
     }
 
@@ -342,7 +356,9 @@ impl Fixture {
 
     /// An engine holding only this fixture's tool executor.
     pub fn engine(&mut self) -> Engine {
-        Engine::with_executor(self.executor.take().expect("the executor was already used"))
+        Engine::without_executor()
+            .attach(self.executor.take().expect("the executor was already used"))
+            .unwrap()
     }
 
     /// A grant for `name` on this fixture's executor.
@@ -356,64 +372,211 @@ impl Fixture {
         }
     }
 
-    /// A packet calling `name` with `arguments`.
-    pub fn packet(
-        &self,
-        label: &str,
-        deps: &[u32],
-        name: &str,
-        arguments: &str,
-        judges: Vec<JudgeKind>,
-    ) -> Packet {
-        tool_packet(label, deps, self.id(name), arguments, judges, 20_000)
+    /// A loop plan that offers the server's tools and a shell, under these
+    /// grants.
+    pub fn plan(&self, grants: Vec<Capability>) -> LoopPlan {
+        LoopPlan::new(self.parts(grants)).unwrap()
+    }
+
+    pub fn parts(&self, grants: Vec<Capability>) -> LoopPlanParts {
+        let text = ParamType::Str { max_bytes: 10_000 };
+        let whole = ParamType::Int { lo: 0, hi: 60_000 };
+        let tool = |name: &str, params| decl(name, params, ToolTarget::Tool(self.id(name)));
+        LoopPlanParts {
+            system: b"You are a worker.".to_vec(),
+            task: b"Do the task.".to_vec(),
+            tools: vec![
+                decl("finish", vec![], ToolTarget::Finish),
+                decl(
+                    "shell",
+                    vec![param("script", text.clone(), true)],
+                    ToolTarget::Process(ProcessTool {
+                        program: b"/bin/sh".to_vec(),
+                        fixed_args: vec![b"-c".to_vec()],
+                        confinement: Confinement::Unconfined,
+                        max_calls: 10,
+                        wall_millis: 20_000,
+                        max_output_bytes: 4096,
+                    }),
+                ),
+                tool("echo", vec![param("text", text.clone(), true)]),
+                tool(
+                    "sha256",
+                    vec![param("a", whole.clone(), false), param("k", text, false)],
+                ),
+                tool("sleep", vec![param("ms", whole, true)]),
+                tool("fail", vec![]),
+            ],
+            sampling: Sampling {
+                temperature_milli: 0,
+                top_p_milli: 1000,
+                max_output_tokens: 256,
+                seed: None,
+            },
+            budget: LoopBudget {
+                max_turns: 20,
+                max_tool_calls: 50,
+                tokens: TokenCeiling::Unlimited,
+                wall_millis: 60_000,
+                warn_remaining_millis: 10_000,
+                summary_max_tokens: 64,
+                idle_turn_limit: 3,
+                repeat_limit: 5,
+                model_call_wall_millis: 5_000,
+                window_stop_permille: 900,
+            },
+            retry: RetryPolicy {
+                max_attempts: 1,
+                first_wait_millis: 10,
+                max_wait_millis: 10,
+            },
+            texts: LoopTexts {
+                time_warning: b"Time is nearly up.".to_vec(),
+                time_up: b"Time is up. Summarise.".to_vec(),
+                idle_continue: b"No call was made. Continue or finish.".to_vec(),
+                repeat_warning: b"You repeated yourself.".to_vec(),
+                truncated: b"Your reply was cut off.".to_vec(),
+            },
+            notices: Vec::new(),
+            result_clip_bytes: 4096,
+            capabilities: CapabilitySet::new(grants).unwrap(),
+            archive: None,
+            verifier: None,
+            policy: Default::default(),
+        }
     }
 }
 
-pub fn tool_packet(
-    label: &str,
-    deps: &[u32],
-    tool: ToolId,
-    arguments: &str,
-    judges: Vec<JudgeKind>,
-    wall_millis: u64,
-) -> Packet {
-    Packet {
-        label: label.as_bytes().to_vec(),
-        dependencies: deps.to_vec(),
-        judges,
-        action: Action::Tool(ToolCall {
-            tool,
-            args: arguments.as_bytes().to_vec(),
-        }),
-        budget: Budget {
-            tool_calls: 1,
-            wall_millis,
+fn param(name: &str, ty: ParamType, required: bool) -> ParamDecl {
+    ParamDecl {
+        name: name.as_bytes().to_vec(),
+        ty,
+        description: format!("the {name}").into_bytes(),
+        required,
+        default: None,
+        format: None,
+    }
+}
+
+fn decl(name: &str, params: Vec<ParamDecl>, target: ToolTarget) -> ToolDecl {
+    ToolDecl {
+        offer: ToolOffer {
+            name: name.as_bytes().to_vec(),
+            description: format!("the {name} tool").into_bytes(),
+            params,
+        },
+        target,
+    }
+}
+
+pub fn text(t: &str) -> ArgValue {
+    ArgValue::Str(t.as_bytes().to_vec())
+}
+
+/// A call of `name` whose arguments are these members and, as the bytes a
+/// tool server is sent, the JSON object `forward`.
+pub fn asks(name: &str, members: &[(&str, ArgValue)], forward: &str) -> NativeCall {
+    NativeCall {
+        call: CallRef {
+            id: format!("{name}-{}", hex_of(&sha(forward.as_bytes()).0[..8])).into_bytes(),
+            name: name.as_bytes().to_vec(),
+            raw_arguments: forward.as_bytes().to_vec(),
+        },
+        args: CallArgs::Parsed {
+            values: members
+                .iter()
+                .map(|(n, v)| (n.as_bytes().to_vec(), v.clone()))
+                .collect(),
+            forward: forward.as_bytes().to_vec(),
         },
     }
 }
 
-pub fn process_packet(label: &str, deps: &[u32], judges: Vec<JudgeKind>, script: &str) -> Packet {
-    Packet {
-        label: label.as_bytes().to_vec(),
-        dependencies: deps.to_vec(),
-        judges,
-        action: Action::Process(Command {
-            program: b"/bin/sh".to_vec(),
-            args: vec![b"-c".to_vec(), script.as_bytes().to_vec()],
-        }),
-        budget: Budget {
-            tool_calls: 1,
-            wall_millis: 20_000,
-        },
+pub fn echo(t: &str) -> NativeCall {
+    asks(
+        "echo",
+        &[("text", text(t))],
+        &format!("{{\"text\":\"{t}\"}}"),
+    )
+}
+
+pub fn sleep(ms: i64) -> NativeCall {
+    asks(
+        "sleep",
+        &[("ms", ArgValue::Int(ms))],
+        &format!("{{\"ms\":{ms}}}"),
+    )
+}
+
+pub fn hash(a: i64) -> NativeCall {
+    asks(
+        "sha256",
+        &[("a", ArgValue::Int(a))],
+        &format!("{{\"a\":{a}}}"),
+    )
+}
+
+pub fn fail() -> NativeCall {
+    asks("fail", &[], "{}")
+}
+
+/// `script` holds no character JSON escapes.
+pub fn shell(script: &str) -> NativeCall {
+    asks(
+        "shell",
+        &[("script", text(script))],
+        &format!("{{\"script\":\"{script}\"}}"),
+    )
+}
+
+/// A hand-built protocol case, not a model: one reply for each turn, whose
+/// calls are typed values written in the test, and then a finish.
+struct HandBuilt {
+    script: VecDeque<Vec<NativeCall>>,
+}
+
+impl ModelPort for HandBuilt {
+    fn identity(&self) -> Digest32 {
+        Digest32([7; 32])
+    }
+
+    fn context_window(&self) -> Option<u32> {
+        Some(100_000)
+    }
+
+    fn complete(&mut self, _: &ModelRequest, _: u64) -> Result<ModelReply, ModelError> {
+        let calls = self
+            .script
+            .pop_front()
+            .unwrap_or_else(|| vec![asks("finish", &[], "{}")]);
+        Ok(ModelReply {
+            text: Vec::new(),
+            calls,
+            stop: StopReason::ToolCalls,
+            truncated: false,
+            usage: Usage {
+                prompt_tokens: 10,
+                completion_tokens: 5,
+            },
+            raw: Vec::new(),
+            reasoning: None,
+        })
     }
 }
 
-pub fn plan_with(packets: Vec<Packet>, grants: Vec<Capability>) -> Plan {
-    Plan::with_capabilities(packets, CapabilitySet::new(grants).unwrap()).unwrap()
-}
+/// A clock that advances 10 ms a reading, so two runs read the same times.
+struct Ticking(u64);
 
-pub fn contains(text: &str) -> JudgeKind {
-    JudgeKind::OutputContains(text.as_bytes().to_vec())
+impl RunControl for Ticking {
+    fn read(&mut self) -> Reading {
+        self.0 += 10;
+        Reading {
+            elapsed_millis: self.0,
+            cancelled: false,
+        }
+    }
+
+    fn pause(&mut self, _: u64) {}
 }
 
 pub fn store(dir: &Path, name: &str) -> DirStore {
@@ -429,7 +592,54 @@ pub fn process_executor(dir: &Path) -> ProcessExecutor {
     .unwrap()
 }
 
-pub fn run(engine: &Engine, plan: &Plan, dir: &Path, name: &str) -> RunReport {
-    let mut store = store(dir, name);
-    engine.run(plan, &mut store).unwrap()
+/// Runs `plan` with one turn for each item of `script`, then a finish.
+pub fn run(
+    engine: &Engine,
+    plan: &LoopPlan,
+    script: Vec<Vec<NativeCall>>,
+    store: &mut DirStore,
+) -> LoopRun {
+    let mut model = HandBuilt {
+        script: script.into(),
+    };
+    run_loop(
+        plan,
+        &mut model,
+        &mut EnginePort::new(engine),
+        &mut Ticking(0),
+        store,
+    )
+    .unwrap()
+}
+
+pub fn kinds(run: &LoopRun) -> Vec<EntryKind> {
+    run.log
+        .entries()
+        .iter()
+        .map(|e| e.body().kind.clone())
+        .collect()
+}
+
+/// The record of every call, the finish last.
+pub fn calls(run: &LoopRun) -> Vec<CallRecord> {
+    kinds(run)
+        .into_iter()
+        .filter_map(|k| match k {
+            EntryKind::Turn(t) => Some(t.calls),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+pub fn dispositions(run: &LoopRun) -> Vec<Disposition> {
+    calls(run).into_iter().map(|c| c.disposition).collect()
+}
+
+/// How many calls the chain says an executor was about to be asked for.
+pub fn intents(run: &LoopRun) -> usize {
+    kinds(run)
+        .iter()
+        .filter(|k| matches!(k, EntryKind::Intent { .. }))
+        .count()
 }

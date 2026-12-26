@@ -22,6 +22,7 @@ mlx = ["om-core/mlx"]
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-times = { path = "../om-times" }
 om-engine-ir = { path = "../om-engine-ir" }
 om-engine-sys = { path = "../om-engine-sys" }
 om-core = { path = "../om-core" }
@@ -30,6 +31,8 @@ om-regulator = { path = "../om-regulator" }
 om-torus = { path = "../om-torus" }
 om-intel = { path = "../om-intel" }
 sha2 = "0.10.9"
+# Packet MEM-2: how much a disk has left (statvfs), without unsafe code here.
+rustix = { version = "1.1.6", default-features = false, features = ["std", "fs"] }
 # Stage OFF's restore index (src/restore.rs): the version om-telemetry pins.
 rusqlite = { version = "=0.44.0", default-features = false, features = ["bundled"] }
 

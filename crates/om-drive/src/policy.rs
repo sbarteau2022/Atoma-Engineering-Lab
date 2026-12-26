@@ -6,7 +6,7 @@
 //! rebuilt, not carried; it answers the audit findings of
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
-//! [`RegulatedPolicy`] implements [`om_sched::Policy`] by asking the default
+//! `RegulatedPolicy` implements [`om_sched::Policy`] by asking the default
 //! policy, `fcfs-lazy-lru`, first. Its answer is the default option of every
 //! decision handed to the regulator. In `Off` and `Shadow` mode the answer
 //! the scheduler gets is that default, so the scheduler's decision log is
@@ -20,17 +20,20 @@
 //! In `Acting`, before the regulator is asked at any point, every option of
 //! the decision, the default included, must be in its point's lossless set
 //! on the executor the run uses ([`om_regulator::ir::regulator::acting_lossless`]):
-//! the [`om_regulator::ir::regulator::ForwardPolicy`] sets for a speculation option,
-//! [`om_regulator::ir::regulator::ScheduleField::lossless`] for the three scheduler
-//! points. Then the regulator's choice is taken, and whichever it is, the
+//! the [`om_regulator::ir::regulator::ForwardPolicy`] sets
+//! ([`om_regulator::ir::regulator::ForwardPolicy::speculation_on`]) for a
+//! speculation option,
+//! [`om_regulator::ir::regulator::ScheduleField::lossless`] for the three
+//! scheduler points. Then the regulator's choice is taken, and whichever it is, the
 //! bytes of every reply are the default's. When an option is outside, the
 //! decision is refused by name (the point, the option, the field and the
 //! open fact) and the driver stops after the input; no option outside a set
 //! is ever handed to the regulator in `Acting`. `Off` and `Shadow` return the
 //! default and are not gated. On the reference executor the scheduler points
-//! act; on MLX their sets are the default alone and acting there is refused;
-//! a speculation set of two or more options is refused on every executor,
-//! since every draft is outside the `draft` set today.
+//! act; on MLX their sets are the default alone and acting there is refused.
+//! A speculation set with a draft is refused on MLX, where every draft is
+//! outside the `draft` set; on the reference executor drafts of up to 16
+//! tokens with no lane are inside its sets and pass the gate.
 //!
 //! # The options at each point, and what each cost term is
 //!
@@ -44,10 +47,10 @@
 //!
 //! | Point | Subject | Options (the default first) | tokens | micros | pages | predicted error |
 //! |---|---|---|---|---|---|---|
-//! | admission (`Admit{requests}`) | stream: the front request | `Admit{1}`; `Admit{0}` (hold) only when the default is to admit and a sequence is running, so a hold always has progress behind it | known tokens of the request beyond its prefix hit (`Admit{1}`); 0 (`Admit{0}`: it runs no work this step) | measured rate times tokens | `pages_needed` of the view | 0 |
-//! | take (`StepBudget{tokens}`) | stream: the sequence | `q`, `q/2`, `1` (distinct, at least 1) for a prefill of a non-recurrent, unaligned sequence; a decode, a skip, a recurrent or aligned prefill has one option and is not asked | the option's `q` | measured rate times `q` | pages the sequence would draw beyond those it holds | 0 |
-//! | evict (`Pages{keep, spill}`) | engine | `k = ask`, `ask/2`, `1` victims (the first `k` of the default's LRU order; distinct, at least 1). The core asks again until the need is met, so a smaller `k` changes the rounds, not the total, and cannot starve the caller | 0 (evicting runs no engine work) | 0 (same) | `k` | 0 |
-//! | preempt (`Pages{keep, spill}`) | stream: the sequence that needs pages | one option per distinct victim (`spill` = the victim's pages, `keep` = the others'); two victims holding equally many pages give one option and the default's victim represents it; "preempt nobody" is never offered, the core would starve | the victim's known tokens (prompt plus generated: the most a recompute can cost; a prefix hit would lower it and is unknown) | measured rate times tokens | the victim's pages | 0 |
+//! | admission (`Admit{requests}`) | stream: the front request | `Admit{1}`; `Admit{0}` (hold) only when the default is to admit and a sequence is running, so a hold always has progress behind it | known tokens of the request beyond its prefix hit, for both; `Admit{1}` adds `page_tokens` times the pages by which the running requests and this one, each at its bound (or its predicted length, with length history), exceed the pool | measured rate times tokens | `pages_needed` of the view | 0 |
+//! | take (`StepBudget{tokens}`) | stream: the sequence | `q`, `q/2`, `1` (distinct, at least 1) for a prefill of a non-recurrent, unaligned sequence; a decode, a skip, a recurrent or aligned prefill has one option and is not asked | the prefill's pending tokens, the same for every option, so they tie and the default stands | measured rate times tokens | pages the pending tokens would draw beyond those held, the same for every option | 0 |
+//! | evict (`Pages{keep, spill}`) | engine | `k = ask`, `ask/2`, `1` victims (the first `k` of the default's LRU order; distinct, at least 1). The core asks again until the need is met, so a smaller `k` changes the rounds, not the total, and cannot starve the caller | 0 (evicting runs no engine work) | 0 (same) | the pages wanted (`ask`), the same for every option, so they tie and the default stands | 0 |
+//! | preempt (`Pages{keep, spill}`; not asked in `Acting`, where the default's victim stands) | stream: the sequence that needs pages | one option per distinct victim (`spill` = the victim's pages, `keep` = the others'); two victims holding equally many pages give one option and the default's victim represents it; "preempt nobody" is never offered, the core would starve | the victim's known tokens (prompt plus generated: the most a recompute can cost; a prefix hit would lower it and is unknown) | measured rate times tokens | the victim's pages | 0 |
 //!
 //! # Over `fcfs-reuse` (packet SC-1)
 //!
@@ -55,10 +58,11 @@
 //! `om_sched::policy::FcfsReuse`, not `fcfs-lazy-lru`; Off and Shadow report
 //! its name, rules and digest and answer as it does, so their scheduler log
 //! is byte for byte an unregulated `fcfs-reuse` run's. Acting reports
-//! [`REUSE_ACTING_POLICY_NAME`] and [`REUSE_ACTING_RULES`]. Admission and
+//! [`REUSE_ACTING_POLICY_NAME`] and `REUSE_ACTING_RULES`. Admission and
 //! take are asked as above. At preempt the options are `fcfs-reuse`'s
 //! victim (option 0) and `fcfs-lazy-lru`'s (option 1, when it is another
-//! sequence holding another number of pages and is not protected), each
+//! sequence holding another number of pages and is not protected, or every
+//! candidate is protected), each
 //! priced at its expected loss (`om_sched::policy::expected_loss`), so the
 //! free energy ranks by the reuse rule's own figure and the two agree.
 //! At evict (packets SC-1b and SC-1c, `fcfs-reuse+regulated` version 3)
@@ -125,7 +129,9 @@
 //! How far to speculate is not a method of [`om_sched::Policy`]. Prefill
 //! steps are not enumerated as decode steps (`ForwardRecordClass::Prefill`).
 //! At each decode step the driver asks
-//! [`om_intel::speculation::speculation_options`]. Off writes no record. A
+//! [`om_intel::speculation::speculation_options`]; a verify step, whose
+//! drafts the draft lane ([`crate::lane`]) already chose, is offered as that
+//! one action instead. Off writes no record. A
 //! failure of `describe`, the accelerator probe (including `H-ACCEL-01`
 //! when no probe exists: "not looked" is not recorded as "none"), the
 //! model facts, or `speculation_options` is recorded as
@@ -138,10 +144,12 @@
 //! has `2..=MAX_OPTIONS` options, hands them to the regulator as a
 //! [`Decision`], records the proposal beside the default index, and does not
 //! change the plan. Acting with two or more options is gated as above before
-//! the engine runs; every draft is outside the `draft` lossless set, so today
-//! the gate refuses it naming `field=draft` and the hole U-1/G-INF-3. Were a
-//! set to widen, an acting choice of a draft is still refused by name: this
-//! driver builds no plan with drafts.
+//! the engine runs. On MLX every draft is outside the `draft` lossless set,
+//! so the gate refuses it naming `field=draft` and the hole U-1/G-INF-3. On
+//! the reference executor drafts are inside its sets and the regulator is
+//! asked; an acting choice of a draft is then refused by name, because this
+//! decision builds no plan with drafts (the draft lane plans its drafts on
+//! its own regulator key).
 //!
 //! **No benefit term on drafts.** Each draft option `L` has cost `1 + L`
 //! expected query tokens, measured microseconds scaled by `1 + L`, pages
@@ -914,37 +922,21 @@ const OPTION_SET_DOMAIN: &[u8] = b"om-drive-forward-option-set-v1";
 /// Canonical bytes of one action, the tags of `om_regulator::ir::regulator`'s encoding.
 fn action_bytes(action: PlanAction) -> Vec<u8> {
     match action {
-        PlanAction::Admit { requests } => {
-            let mut b = vec![0x01];
-            b.extend_from_slice(&requests.to_le_bytes());
-            b
-        }
-        PlanAction::StepBudget { tokens } => {
-            let mut b = vec![0x02];
-            b.extend_from_slice(&tokens.to_le_bytes());
-            b
-        }
+        PlanAction::Admit { requests } => [&[0x01][..], &requests.to_le_bytes()].concat(),
+        PlanAction::StepBudget { tokens } => [&[0x02][..], &tokens.to_le_bytes()].concat(),
         PlanAction::Pages { keep, spill } => {
-            let mut b = vec![0x03];
-            b.extend_from_slice(&keep.to_le_bytes());
-            b.extend_from_slice(&spill.to_le_bytes());
-            b
+            [&[0x03][..], &keep.to_le_bytes(), &spill.to_le_bytes()].concat()
         }
         PlanAction::Speculate { draft_len, lanes } => vec![0x04, draft_len, lanes],
         PlanAction::Evict { rule, count } => {
-            let mut b = vec![0x05, rule.tag()];
-            b.extend_from_slice(&count.to_le_bytes());
-            b
+            [&[0x05, rule.tag()][..], &count.to_le_bytes()].concat()
         }
         // Packet GOV: the agent loop's actions, never an option of the
         // engine's forward pass; their bytes as the receipt writes them.
         PlanAction::Reset { reset } => vec![0x06, 0x01 + u8::from(reset)],
-        PlanAction::Recall { count } => {
-            let mut b = vec![0x07];
-            b.extend_from_slice(&count.to_le_bytes());
-            b
-        }
+        PlanAction::Recall { count } => [&[0x07][..], &count.to_le_bytes()].concat(),
         PlanAction::Nudge { nudge } => vec![0x08, 0x01 + u8::from(nudge)],
+        PlanAction::Trigger { permille } => [&[0x09][..], &permille.to_le_bytes()].concat(),
     }
 }
 
@@ -983,8 +975,10 @@ pub enum ForwardClass {
 
 /// Classifies an option set. In `Acting`, a set of two or more options is
 /// first gated: an option outside the [`om_regulator::ir::regulator::ForwardPolicy`]
-/// lossless sets is refused, naming the option, its field and the open fact
-/// (today every draft is, at field `draft`). A count below two is
+/// lossless sets on `backend` is refused, naming the option, its field and
+/// the open fact (on MLX every draft is, at field `draft`; on the reference
+/// executor a draft of up to 16 tokens with no lane is not). A count below
+/// two is
 /// [`ForwardClass::NoChoice`]; a count above `MAX_OPTIONS` is
 /// [`ForwardClass::TooManyToAsk`].
 pub fn classify_forward(
@@ -1167,8 +1161,9 @@ pub(crate) fn speculation_choice(
     }
     let verdict = reg.decide(pooled(seq), DecisionPoint::Speculation, &options)?;
     if mode == Mode::Acting && verdict.chosen() != 0 {
-        // Reached only if a forward lossless set widens: the plan the
-        // scheduler built has no drafts, and this driver builds none.
+        // Reached where the executor's sets hold drafts (the reference
+        // one): the plan the scheduler built has none, and this decision
+        // adds none.
         return Err(refuse(
             "drive.forward",
             "acting chose a draft and this driver builds no plan with drafts",

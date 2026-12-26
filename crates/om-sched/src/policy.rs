@@ -1,5 +1,6 @@
 //! The decision points of the scheduler, as a typed interface, the default
-//! policy that implements them, and the reuse policy of packet SC-1.
+//! policy that implements them, the reuse policy of packet SC-1 and the lane
+//! policy of packet SC-2.
 //!
 //! Provenance: the rules are the source's (table below;
 //! `sandbox/scheduler/src/rt/scheduler.rs` and `policy.rs` at `e2ef7dc524` of
@@ -89,7 +90,8 @@
 //! # Identity
 //!
 //! A policy has a name and a version and states its rules in words
-//! ([`Policy::rules`]). [`policy_digest`] hashes the three; that digest is in
+//! ([`Policy::rules`]). [`policy_digest`] hashes the three, and the draft
+//! rule of a policy that drafts ([`Policy::draft_rules`]); that digest is in
 //! every input and decision receipt, so a log names the rules it was made
 //! under, and a replay under other rules is refused.
 //!
@@ -98,7 +100,7 @@
 //! A policy takes `&self`. It must be a pure function of the view it is
 //! given: no clock, no randomness, no state of its own. The replay test of
 //! this crate cannot prove that for a policy it has not seen; it is a rule of
-//! the interface, and the one policy here keeps it.
+//! the interface, and the three policies here keep it.
 
 use crate::abi::PageRef;
 use crate::pages::BlockHash;
@@ -131,7 +133,9 @@ pub struct PageMeta {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Placement {
     /// Spill to a host slot. This core has no host tier: the request is
-    /// recorded as made and as not honoured, and the page is dropped.
+    /// recorded as made and as not honoured, and the page is freed. (Under
+    /// `spill_snapshots` an evicted page may still be copied to disk, whatever
+    /// the placement says.)
     Host,
     /// Free outright.
     Drop,
@@ -890,7 +894,8 @@ pub fn protected(run: &RunView) -> bool {
 
 /// Packet SC-1. The second policy: `fcfs-lazy-lru` with the victims chosen
 /// by predicted reuse and expected loss, and a shrink before a preemption.
-/// Version 2 (packet SC-1b): the predicted reuse is the calibrated estimate.
+/// Version 3 ([`REUSE_POLICY_VERSION`]): the predicted reuse is Laplace's
+/// rule; version 2's calibrated order is kept as [`FcfsReuse::rank_cells`].
 /// The default policy is not changed and keeps its digest.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FcfsReuse;

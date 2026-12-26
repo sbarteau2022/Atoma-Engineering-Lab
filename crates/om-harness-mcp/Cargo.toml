@@ -19,6 +19,9 @@ sha2 = "0.10.9"
 # Tests only: the test server's log and cargo's metadata, read by an
 # implementation that is not the one under test.
 serde_json = "1"
+# Tests only: the HTTP client the MCP-HTTP suite posts through (the edge's
+# own, as `om-loop` uses it; plain loopback, no TLS).
+om-hosted = { path = "../om-hosted" }
 
 # The test server is an example, not a binary: `cargo build` of this crate or
 # of the workspace does not produce it, and nothing installs it. The tests
@@ -26,3 +29,9 @@ serde_json = "1"
 [[example]]
 name = "om-mcp-test-server"
 path = "examples/test_server.rs"
+
+# The test server over Streamable HTTP (packet MCP-HTTP): a bridge to the
+# stdio test server, an example like it.
+[[example]]
+name = "om-mcp-http-test-server"
+path = "examples/http_bridge.rs"

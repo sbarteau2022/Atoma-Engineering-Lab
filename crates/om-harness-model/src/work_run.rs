@@ -23,7 +23,8 @@
 //! used again together, up to the first that does not pass, or none is.
 //!
 //! The copies of a call are under `OUT/plan/N/`, are granted to no other
-//! step's jail and are removed when they are no longer needed. The draft of
+//! step's jail (a read sees the files directly in the folder of each call
+//! before its own, and of its own call only its solution's step outputs) and are removed when they are no longer needed. The draft of
 //! the run's kit is copied with the workspace. The paths of `--shell-write`
 //! are not: every solution writes the same ones.
 //!
@@ -182,7 +183,12 @@ fn identity(on: &WorkConfig) -> Result<Digest32, String> {
     }
     put(if on.kit { b"kit" } else { b"no kit" });
     put(if on.recall { b"recall" } else { b"rerun" });
-    let jail = on.jail.jail(Vec::new(), Vec::new())?;
+    // What a `change` may write in: with a kit, a draft of it as well.
+    let mut write = on.write.clone();
+    if on.kit {
+        write.push(on.out.join("kit"));
+    }
+    let jail = on.jail.jail(Vec::new(), write)?;
     for n in [jail.handled(), MAX_COPY, MAX_OUTPUT, MAX_REPORT as u64] {
         put(&n.to_le_bytes());
     }
@@ -671,6 +677,14 @@ impl Call<'_> {
             let link = part.dir.join("kit");
             std::os::unix::fs::symlink(self.on.out.join("kit"), &link)
                 .map_err(|e| Fault::Io(format!("cannot make the link {}: {e}", link.display())))?;
+            // Packet PACK-1: and the packs rendered beside it, for `load_pack`.
+            let packs = self.on.out.join(crate::kit_pack::RUN_PACKS);
+            if packs.is_dir() {
+                let link = part.dir.join(crate::kit_pack::RUN_PACKS);
+                std::os::unix::fs::symlink(&packs, &link).map_err(|e| {
+                    Fault::Io(format!("cannot make the link {}: {e}", link.display()))
+                })?;
+            }
         }
         start.copy(&self.work, &part.work()).map_err(underneath)?;
         Ok(part)
@@ -740,7 +754,8 @@ impl Call<'_> {
                 tree: Tree::default(),
             });
         }
-        let mut read = vec![self.work.clone(), self.on.out.join("plan")];
+        let mut read = vec![self.work.clone()];
+        read.extend(outputs(&self.on.out.join("plan"), self.number, s)?);
         read.extend(self.on.write.iter().cloned());
         if self.on.kit {
             read.push(self.on.out.join("kit-draft"));
@@ -1054,6 +1069,10 @@ impl Call<'_> {
         read.extend(self.on.read.iter().cloned());
         if self.on.kit {
             read.push(self.on.out.join("kit"));
+            let packs = self.on.out.join(crate::kit_pack::RUN_PACKS);
+            if packs.is_dir() {
+                read.push(packs);
+            }
         }
         let mut env = self.on.env.clone();
         env.push((b"WORK".to_vec(), work.as_os_str().as_bytes().to_vec()));
@@ -1244,6 +1263,57 @@ fn word(end: End) -> &'static str {
         End::Cut => "wrote too much",
         End::TimedOut => "ran out of time",
     }
+}
+
+/// The files a read of solution `s` in call `number` may see under
+/// `OUT/plan`: of each call before it, those directly in its folder (its
+/// plan, report, events and step outputs); of its own call, only its own
+/// solution's step outputs, since when another solution's step ends is
+/// timing. No folder in a call's folder: the copies and temporary files.
+fn outputs(plans: &Path, number: usize, s: usize) -> Result<Vec<PathBuf>, Fault> {
+    let own = format!("{s}.");
+    let mut out = Vec::new();
+    for (call, kind) in entries(plans)? {
+        if !kind.is_dir() {
+            continue;
+        }
+        let name = call.file_name().unwrap_or_default().to_string_lossy();
+        let Ok(n) = name.parse::<usize>() else {
+            return Err(Fault::Io(format!("{} is no call's folder", call.display())));
+        };
+        if n > number {
+            continue;
+        }
+        for (file, kind) in entries(&call)? {
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let mine = name.starts_with(&own) && name.ends_with(".out");
+            if kind.is_file() && (n < number || mine) {
+                out.push(file);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The entries of `dir`, each with its kind as the listing gives it. Another
+/// solution of the call removes its folder at any moment
+/// ([`discard`]): an entry gone before its kind is read is not there, and
+/// leaves no fault. Any other error is one.
+fn entries(dir: &Path) -> Result<Vec<(PathBuf, fs::FileType)>, Fault> {
+    let fault = |e: std::io::Error| Fault::Io(format!("cannot list {}: {e}", dir.display()));
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).map_err(fault)? {
+        let entry = entry.map_err(fault)?;
+        match entry.file_type() {
+            Ok(kind) => out.push((entry.path(), kind)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let at = entry.path();
+                return Err(Fault::Io(format!("cannot read {}: {e}", at.display())));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Removes a copy. One that cannot be removed only takes room, so the call

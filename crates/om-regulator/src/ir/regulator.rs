@@ -1,11 +1,9 @@
 //! Typed regulator IR: the conviction state, observation sources, decisions,
 //! verdicts, policy and receipt bodies (ONE_MIND.md §3.6, packet P1-06).
 //!
-//! Plain data and its canonical byte encoding. Nothing here hashes: `om-ir`
-//! has no SHA-256, so it only defines the bytes that `om-regulator` hashes.
-//! The digest type is [`om_ir::digest::Digest32`], shared with the harness
-//! (it stays in `harness.rs`; moving it to a shared module would be cleaner
-//! and is a one-line change for a later batch).
+//! Plain data and its canonical byte encoding. Nothing here hashes: this
+//! module defines the bytes, and [`crate::receipt`] hashes them. The digest
+//! type is [`om_ir::digest::Digest32`].
 //!
 //! Provenance: ours, written against `evidence/intake/regulator/AUDIT.txt`
 //! (I3 contract). The source of the conviction law
@@ -41,7 +39,8 @@
 //! never used; an option is `0x01` (absent) or `0x02` followed by the value.
 //!
 //! ```text
-//! receipt  = "om-regulator-receipt" (20 bytes)  version:u16 (=2; 1 is still read)
+//! receipt  = "om-regulator-receipt" (20 bytes)
+//!            version:u16 (=2; 3 or 4 for a decide with beta; 1 is still read)
 //!            kind:u8  conv_def:u8  obs_def:u8  op_def:u8  kappa_def:u8
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
@@ -55,7 +54,8 @@
 //! skip     = seq:u64  key:digest  why:u8  drafted:u32  accepted:u32  state
 //!            l_cap:u8  lanes_cap:u8
 //! release  = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
-//! propose  = seq:u64  key:digest  pkind:u8 (0x01 lookup | 0x02 prefill)
+//! propose  = seq:u64  key:digest
+//!            pkind:u8 (0x01 lookup | 0x02 prefill | 0x03 recall)
 //!            model:digest  prefix:digest  prefix_len:u32  ppolicy:digest
 //!            made_at_step:u64  expires_after_steps:u64  len:u8 (1..=16)
 //!            proposal:digest
@@ -72,8 +72,7 @@
 //!            strictly ascending)  predicted:i64 (Q32.31, 0..=1)  nats)*
 //!            nats = 0x01 why:u8 (0x03 out of range) | 0x02 raw:i64
 //!            (packet SC-1c: one settled eviction scored under every
-//!            candidate predictor; read under versions 2 and 3 and refused
-//!            in a version-1 body, as kind 7)
+//!            candidate predictor; read under version 2 only, as kind 7)
 //! outcome  = point:u8 (0x03 page residency)  block:digest
 //!            hits_bucket:u8 (0..=64)  age_bucket:u8 (0..=64)
 //!            predicted:i64 (Q32.31, 0..=1)
@@ -81,9 +80,9 @@
 //!            nats: 0x01 why:u8 (0x03 out of range) | 0x02 raw:i64 (Q32.31)
 //!            (packet SC-1b: the settled outcome of one eviction, its
 //!            predicted probability of being asked again and the surprise of
-//!            what happened, -ln p; added under versions 2 and 3 as kind 6
-//!            was, refused in a version-1 body, and a reader before it
-//!            refuses it as an unknown kind)
+//!            what happened, -ln p; added under version 2 as kind 6 was,
+//!            refused in any other version, and a reader before it refuses
+//!            it as an unknown kind)
 //! decide   = mode:u8 (shadow|acting)  point:u8  subject  count:u8 (1..=16)
 //!            (action cost)*  default:u8  returned:u8  proposed:opt<u8>
 //!            (admissible:u8 surprise:i64 tokens:i64 micros:i64 pages:i64 total:i64)*
@@ -107,8 +106,11 @@
 //!          | 0x04 draft_len:u8 lanes:u8
 //!          | 0x05 rule:u8 (0x01 default order | 0x02 reuse order
 //!                       | 0x03 laplace order, packet SC-1c) count:u32
-//!            (packet SC-1b, as kind 6: read in versions 2 and 3, refused in
-//!            a version-1 body; a reader before it refuses the tag by name)
+//!          | 0x06 reset:u8 (0x01 no | 0x02 yes) | 0x07 count:u16
+//!          | 0x08 nudge:u8 (0x01 no | 0x02 yes) | 0x09 permille:u16
+//!            (0x05 is packet SC-1b, 0x06 to 0x08 packet GOV, 0x09 packet
+//!            GOV-ACT: read in versions 2, 3 and 4, refused in a version-1
+//!            body; a reader before a tag refuses it by name)
 //! cost     = tokens:u64  micros:u64  pages:u32  predicted_error:i64
 //!            (version 3 and 4) info_gain: 0x01 absent | 0x02 raw:i64
 //!            (version 4 only) expected_accepted: 0x01 absent | 0x02 raw:i64
@@ -166,8 +168,8 @@ pub const MAX_KEYS_PER_SEQ: usize = 8;
 pub const MAX_OPTIONS: usize = 16;
 /// Most live (sequence, key) entries a policy may allow.
 pub const MAX_ENTRIES_LIMIT: u32 = 1_000_000;
-/// The longest receipt body (the largest is a decision of 16 options, about
-/// 1.5 KB).
+/// The longest receipt body a log may hold (the largest written is a decision
+/// of 16 options, under 2 KB).
 pub const MAX_BODY_BYTES: usize = 2048;
 /// Lower open bound of `z`: `-ASYM_Z_MAX` (`law.rs:17` of the source).
 pub const Z_LOWER: f64 = -3.0;
@@ -312,7 +314,8 @@ tagged! {
     VerifierVerdict { Pass = 1, Fail = 2 }
 }
 tagged! {
-    /// The four decisions of ONE_MIND.md §5.0 item 1.
+    /// What a decision is about: the four engine points of ONE_MIND.md §5.0
+    /// item 1, then the agent loop's points (packets GOV and GOV-ACT).
     DecisionPoint {
         /// Which requests to admit.
         Admission = 1,
@@ -329,6 +332,9 @@ tagged! {
         RecallCount = 6,
         /// Packet GOV: nudge a worker or wait, in the coordinator's monitor.
         Nudge = 7,
+        /// Packet GOV-ACT: at what size of the next request the agent loop
+        /// resets, chosen once at the start of a run.
+        ResetTrigger = 8,
     }
 }
 tagged! {
@@ -978,9 +984,12 @@ impl Policy {
 
 /// What one option does. Each variant belongs to exactly one
 /// [`DecisionPoint`]; every one is offered as an exact plan (ONE_MIND.md
-/// §5.0 item 1), and an acting regulator is held to that by
+/// §5.0 item 1), and an acting engine is held to that by
 /// [`acting_lossless`]: only when every option of a decision is in its
 /// point's lossless set on the run's executor is a choice among them taken.
+/// The agent loop's actions are outside that class; an acting
+/// [`crate::Regulator`] decides only the reset trigger among them
+/// ([`PlanAction::may_act_in_loop`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanAction {
     /// Admit this many waiting requests.
@@ -1001,6 +1010,10 @@ pub enum PlanAction {
     Recall { count: u16 },
     /// Packet GOV. Nudge the worker (`true`) or wait. A loop action.
     Nudge { nudge: bool },
+    /// Packet GOV-ACT. Reset once the next request passes this many
+    /// thousandths of the window. A loop action, and the one an acting
+    /// regulator takes ([`PlanAction::may_act_in_loop`]).
+    Trigger { permille: u16 },
 }
 
 impl PlanAction {
@@ -1013,17 +1026,29 @@ impl PlanAction {
             PlanAction::Reset { .. } => DecisionPoint::ContextReset,
             PlanAction::Recall { .. } => DecisionPoint::RecallCount,
             PlanAction::Nudge { .. } => DecisionPoint::Nudge,
+            PlanAction::Trigger { .. } => DecisionPoint::ResetTrigger,
         }
     }
 
     /// Packet GOV: an action of the agent loop, not of the engine. Its
     /// choices can change a run's output, so it sits outside the lossless
-    /// class and is decided in shadow only (Q12).
+    /// class (Q12): never the engine's to act on ([`acting_lossless`]).
     pub const fn is_loop(&self) -> bool {
         matches!(
             self,
-            PlanAction::Reset { .. } | PlanAction::Recall { .. } | PlanAction::Nudge { .. }
+            PlanAction::Reset { .. }
+                | PlanAction::Recall { .. }
+                | PlanAction::Nudge { .. }
+                | PlanAction::Trigger { .. }
         )
+    }
+
+    /// Packet GOV-ACT (the owner's word of 2026-12-25): the loop action an
+    /// acting regulator decides. Only the reset trigger, whose options are
+    /// priced from past runs. The rest are priced by tokens alone, which
+    /// would never nudge and never recall, so they stay in shadow.
+    pub const fn may_act_in_loop(&self) -> bool {
+        matches!(self, PlanAction::Trigger { .. })
     }
 
     fn check(&self) -> Result<(), OmError> {
@@ -1067,7 +1092,9 @@ pub struct PlanOption {
 }
 
 impl PlanOption {
-    /// Refuses a speculation option above 16 and a negative predicted error.
+    /// Refuses a speculation option above 16 draft tokens or 16 lanes, a
+    /// negative predicted error, and an expected accepted count outside 0 to
+    /// the draft length (0 for an action that drafts nothing).
     pub fn new(action: PlanAction, cost: PlanCost) -> Result<PlanOption, OmError> {
         action.check()?;
         if cost.predicted_error.0 < 0 {
@@ -2162,6 +2189,10 @@ impl ReceiptBody {
                             p8(s, 0x08);
                             p8(s, 0x01 + u8::from(nudge));
                         }
+                        PlanAction::Trigger { permille } => {
+                            p8(s, 0x09);
+                            p16(s, permille);
+                        }
                     }
                     p64(s, o.cost.expected_tokens);
                     p64(s, o.cost.expected_micros);
@@ -2769,8 +2800,9 @@ impl From<ForwardRefusal> for OmError {
 }
 
 /// What the regulator may set in the forward pass (ONE_MIND.md §3.6, S-7).
-/// Plain data, no behaviour. Every value that can be built is in the
-/// lossless set of each field, so G-REG-5 holds for any choice among them.
+/// Plain data, no behaviour. Every value that can be built is in each
+/// field's lossless set (the served sets, or with [`ForwardPolicy::new_on`]
+/// that executor's), so G-REG-5 holds for any choice among them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ForwardPolicy {
     draft: bool,
@@ -3118,7 +3150,8 @@ impl ScheduleField {
             DecisionPoint::Speculation
             | DecisionPoint::ContextReset
             | DecisionPoint::RecallCount
-            | DecisionPoint::Nudge => None,
+            | DecisionPoint::Nudge
+            | DecisionPoint::ResetTrigger => None,
         }
     }
 
@@ -3212,9 +3245,10 @@ impl From<ActingRefusal> for OmError {
 /// that whatever the regulator chooses the bytes of every reply are the
 /// default's (G-REG-5). The first option outside is refused by name.
 ///
-/// A speculation option must build a [`ForwardPolicy`]
-/// ([`ForwardPolicy::speculation`]); those sets are the served executor's
-/// and are read on every backend (the reference executor refuses any draft).
+/// A speculation option must build a [`ForwardPolicy`] against `backend`'s
+/// sets ([`ForwardPolicy::speculation_on`]); the reference executor's admit a
+/// draft, the served executor's do not. An agent-loop option is always
+/// refused here.
 /// An option of a scheduler point other than the default must be in
 /// [`ScheduleField::lossless`] for `backend`.
 pub fn acting_lossless(
@@ -3238,9 +3272,10 @@ pub fn acting_lossless(
             PlanAction::Admit { .. } => ScheduleField::Admission,
             PlanAction::StepBudget { .. } => ScheduleField::StepBudget,
             PlanAction::Pages { .. } | PlanAction::Evict { .. } => ScheduleField::PageResidency,
-            PlanAction::Reset { .. } | PlanAction::Recall { .. } | PlanAction::Nudge { .. } => {
-                return Err(ActingRefusal::Loop { option })
-            }
+            PlanAction::Reset { .. }
+            | PlanAction::Recall { .. }
+            | PlanAction::Nudge { .. }
+            | PlanAction::Trigger { .. } => return Err(ActingRefusal::Loop { option }),
         };
         if option == default {
             continue;
@@ -3581,6 +3616,10 @@ impl<'a> Reader<'a> {
                 },
                 0x08 if version != RECEIPT_VERSION_V1 => PlanAction::Nudge {
                     nudge: self.flag("nudge")?,
+                },
+                // Packet GOV-ACT.
+                0x09 if version != RECEIPT_VERSION_V1 => PlanAction::Trigger {
+                    permille: self.u16("trigger permille")?,
                 },
                 tag => return Err(self.unknown_tag("action", at, tag)),
             };
@@ -4663,6 +4702,24 @@ mod tests {
                 Ok(()),
                 "{f:?}"
             );
+        }
+    }
+
+    #[test]
+    fn no_action_of_the_agent_loop_is_the_engine_s_to_act_on() {
+        for action in [
+            PlanAction::Reset { reset: true },
+            PlanAction::Recall { count: 1 },
+            PlanAction::Nudge { nudge: true },
+            PlanAction::Trigger { permille: 400 },
+        ] {
+            for backend in [Backend::Reference, Backend::Mlx] {
+                assert_eq!(
+                    acting_lossless(backend, &[action], 0),
+                    Err(ActingRefusal::Loop { option: 0 }),
+                    "{action:?}"
+                );
+            }
         }
     }
 

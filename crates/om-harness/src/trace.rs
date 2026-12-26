@@ -55,7 +55,8 @@
 //!
 //! The file is written only while one is attached on this thread
 //! ([`attached`]). `run_loop` does not take a path: its existing callers are
-//! unchanged, and a run with nothing attached writes nothing. [`attached`]
+//! unchanged, and a run with nothing attached writes nothing. No program in
+//! this workspace attaches one; the crate's tests do. [`attached`]
 //! holds an exclusive advisory lock on the file for the duration of the
 //! attachment, so a second writer on the same path is refused. A later attach
 //! whose plan digest matches the file's and that verifies against the head the
@@ -75,11 +76,12 @@
 //! has a default.
 //!
 //! **Withdrawal on [`stopped_falling`]:** no scalar recorded in a `LoopLog`
-//! turn receipt or a `TraceStep` fits [`stopped_falling`]. `run_loop` does
-//! not attach `om-regulator` (`regulator` is always `None`, so no free-energy
-//! series is recorded), `tokens_total` differences are constant or grow with
-//! context rather than falling on non-looping runs, `idle_turns` is `0` on
-//! every non-truncated tool-calling turn, and `request_len` and
+//! turn receipt or a `TraceStep` fits [`stopped_falling`]. A governed run is
+//! handed a regulator port and chains its decisions into the loop log, but no
+//! scalar with them, and a trace step's `regulator` field is always `None`, so
+//! no free-energy series is recorded. `tokens_total` differences are constant
+//! or grow with context rather than falling on non-looping runs, `idle_turns`
+//! is `0` on every non-truncated tool-calling turn, and `request_len` and
 //! `tool_calls_total` are non-decreasing. Until a regulator (or another source
 //! of a progress scalar that falls when advancing and stops falling when
 //! looping) is attached and recorded, the claim that [`stopped_falling`] acts
@@ -89,16 +91,16 @@
 
 use crate::agent::log::LoopLog;
 use crate::digest::sha256;
+use crate::files;
 use crate::ir::harness_loop::{Disposition, EntryKind, YieldNext};
 use crate::ir::trace::{
     check_entries, GapRecord, OutcomeClass, TokenEntry, TokenSource, TraceStep, Vocab,
     MAX_STEP_TOKENS, MAX_TOKEN_STEP_BODY_BYTES,
 };
-use crate::receipt::MAX_BODY_BYTES;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::RefCell;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -367,7 +369,7 @@ fn attach<R>(
             format!("path={}, tokens={unplaced}", path.display()),
         ));
     }
-    let bytes = fs::read(path).map_err(|e| {
+    let bytes = files::read(path).map_err(|e| {
         refuse(
             "cannot read the trace file",
             format!("path={}, error=\"{e}\"", path.display()),
@@ -434,12 +436,12 @@ fn open_file(
         refuse(what, format!("path={}, error=\"{e}\"", path.display()))
     };
     if path.exists() {
-        let file = OpenOptions::new()
-            .append(true)
-            .open(path)
+        // Looked at before it is opened: a pipe opened for writing would hold
+        // the attachment until somebody reads it.
+        let file = files::open_regular(path, OpenOptions::new().append(true))
             .map_err(|e| io("cannot open the trace file", e))?;
         let file = Locked::take(file, path)?;
-        let bytes = fs::read(path).map_err(|e| io("cannot read the trace file", e))?;
+        let bytes = files::read(path).map_err(|e| io("cannot read the trace file", e))?;
         let trace = decode_verified(&bytes, held)?;
         match (vocab, trace.vocab()) {
             (None, None) => {}
@@ -688,16 +690,7 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
                 tool_call: call.name,
                 arguments: call.args,
                 outcome: class_of(&call.disposition),
-                output: match &call.disposition {
-                    Disposition::Ran { output, .. } => Some(*output),
-                    Disposition::Recalled { span, .. } => Some(*span),
-                    Disposition::Noted { record, .. } => Some(*record),
-                    Disposition::Memory { answer, .. } => Some(*answer),
-                    Disposition::LibraryQueried { answer, .. } => Some(*answer),
-                    Disposition::Restated { next_step, .. } => Some(*next_step),
-                    Disposition::ReportRecalled { text, .. } => Some(*text),
-                    _ => None,
-                },
+                output: output_of(&call.disposition),
                 receipt,
                 regulator: None,
                 tokens: open.vocab.map(|_| std::mem::take(&mut waiting)),
@@ -706,6 +699,30 @@ pub(crate) fn record_turn(log: &LoopLog, index: usize) -> Result<(), OmError> {
         }
         Ok(())
     })
+}
+
+/// The digest of what a call answered, in the store: a step's output.
+fn output_of(disposition: &Disposition) -> Option<Digest32> {
+    match disposition {
+        Disposition::Ran { output, .. } => Some(*output),
+        Disposition::Recalled { span, .. } => Some(*span),
+        Disposition::Noted { record, .. } => Some(*record),
+        Disposition::Memory { answer, .. } => Some(*answer),
+        Disposition::LibraryQueried { answer, .. } => Some(*answer),
+        Disposition::Restated { next_step, .. } => Some(*next_step),
+        Disposition::ReportRecalled { text, .. } => Some(*text),
+        // Each is stored by digest, as a recall is (see `class_of`), so two
+        // answers of different bytes are different outcomes.
+        Disposition::FileRead { content, .. } | Disposition::SymbolRead { content, .. } => {
+            Some(*content)
+        }
+        Disposition::GraphWalked { answer, .. } | Disposition::SeamWalked { answer, .. } => {
+            Some(*answer)
+        }
+        Disposition::Yielded { reply, .. } => Some(*reply),
+        Disposition::Proposed { message, .. } => Some(*message),
+        _ => None,
+    }
 }
 
 fn class_of(disposition: &Disposition) -> OutcomeClass {
@@ -755,6 +772,9 @@ fn class_of(disposition: &Disposition) -> OutcomeClass {
         Disposition::Proposed { .. } => OutcomeClass::Recalled,
     }
 }
+
+/// The longest step body of a version 1 file (module documentation).
+const MAX_BODY_BYTES: usize = 4096;
 
 /// The longest body a file of this kind may hold.
 fn body_limit(vocab: Option<Vocab>) -> usize {
@@ -1009,9 +1029,11 @@ pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<Trace, O
     Ok(trace)
 }
 
-/// Reads a trace file and verifies it with [`decode_verified`].
+/// Reads a trace file and verifies it with [`decode_verified`]. Anything but
+/// a regular file is refused unread, and so is a file longer than the largest
+/// output an executor may keep ([`crate::MAX_OUTPUT_LIMIT`]).
 pub fn read_verified(path: &Path, expected_head: Digest32) -> Result<Trace, OmError> {
-    let bytes = fs::read(path).map_err(|e| {
+    let bytes = files::read(path).map_err(|e| {
         refuse(
             "cannot read the trace file",
             format!("path={}, error=\"{e}\"", path.display()),
@@ -1107,6 +1129,66 @@ pub fn stopped_falling<T: Ord>(trace: &Trace, scalars: &[T]) -> Result<Option<u6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answers_of_different_bytes_are_different_outcomes() {
+        let d = |b: u8| Digest32([b; 32]);
+        let read = |c| Disposition::FileRead {
+            path: d(1),
+            key: d(2),
+            content: c,
+            first: 1,
+            last: 1,
+        };
+        let symbol = |c| Disposition::SymbolRead {
+            path: d(1),
+            name: d(2),
+            key: d(3),
+            file: d(4),
+            content: c,
+            graph: d(5),
+            start: 0,
+            end: 1,
+            surface: d(6),
+            body: d(7),
+        };
+        let walked = |a| Disposition::GraphWalked {
+            entries: 1,
+            graph: d(1),
+            answer: a,
+        };
+        let seams = |a| Disposition::SeamWalked {
+            path: d(1),
+            name: d(2),
+            graph: d(3),
+            list: d(4),
+            answer: a,
+            seams: 1,
+            listed: 1,
+        };
+        let yielded = |r| Disposition::Yielded {
+            user_turn: 1,
+            reply: r,
+            next: YieldNext::Delivered,
+        };
+        let proposed = |m| Disposition::Proposed {
+            number: 1,
+            message: m,
+        };
+        let pairs = [
+            (read(d(8)), read(d(9))),
+            (symbol(d(8)), symbol(d(9))),
+            (walked(d(8)), walked(d(9))),
+            (seams(d(8)), seams(d(9))),
+            (yielded(d(8)), yielded(d(9))),
+            (proposed(d(8)), proposed(d(9))),
+        ];
+        for (a, b) in pairs {
+            let of = |x: &Disposition| outcome_digest(&class_of(x), output_of(x));
+            assert_ne!(of(&a), of(&b), "{a:?}");
+            assert_eq!(of(&a), of(&a.clone()));
+        }
+    }
 
     #[test]
     fn a_refused_attach_frees_the_lock_while_a_copy_of_the_file_is_open() {

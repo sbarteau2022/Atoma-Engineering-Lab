@@ -1,0 +1,562 @@
+Independent review of the change that moves the checks without Rust out of the gate job (ONE_MIND §3.3.1, Result 15), 2026-12-25
+
+What was reviewed: commit 33b6e022, before any pull request (gate.yml, scope.py and its tests, scripts/repro/requirements.txt,
+ONE_MIND.md §3.3.1, evidence/ci/scripts-beside-2026-12-25.txt, the adjustment log row).
+By whom: two agents with no part in the work and no sight of each other, one for the code and one for the text and its numbers,
+each with its own clone, asked to find what is wrong; then for each of them another agent, asked to refute every finding.
+Result: fourteen findings, none refuted as a whole; the verifiers rate one medium (the first of the text) and the others low.
+The author fixed them in the commit that brought this file; under each finding stands what was done. Two more agents then read the
+corrections alone, one the code and one the text, without a verifier: six findings, all low, in part 3. What was done about those
+was not reviewed again; the faults they name were put in, and all are noticed.
+Paths under a session's scratch folder are left as the reviewers wrote them.
+
+1. The code and what it still catches
+
+  Checked:
+    Work was done in my own clones only; the source repository is still at 33b6e022 and clean. All planted faults were
+    restored.
+    **Run or read**
+    - `test_scope.py` on HEAD: 80 tests, OK, 63 s.
+    - Steps of gate.yml compared at HEAD^ and HEAD by script. All 15 moved steps are present; only the SPEC-S1 and kit
+    steps changed, and no other job's text changed.
+    - `scope.py --base`, with and without `--tested`, on 19 one-file commits, and with HEAD^'s rules on three. Both jobs
+    are selected in every untested case and none in every tested case. No path found where a pull request, push, nightly,
+    docs-only or fork run skips a check that ran before.
+    - Moved scripts searched for `target/`, cargo, skips and environment variables. None needs a build product. `cargo
+    metadata` uses the image's own cargo (1.100.1), as the scope job already did.
+    - Fold without `--check`: a two-cell row and a stray file both exit 1; a good row folds and `check_readme.py` passes;
+    with no rows it exits 0.
+    - numpy:
+      - The three digests match PyPI and the wheel is not yanked.
+      - The image is ubuntu-26.04 with Python 3.14.4 and pip 25.1.1, per a run's log and the image readme.
+      - The step's command works with 3.14.6 and pip 25.1.1, and as an ordinary user under an externally managed Python
+      3.12.
+      - An unreachable index fails after 8 s, and a wrong digest fails.
+    - Kit with and without numpy: only the three verdict lines differ. `test_all.sh` passes both ways.
+    - Twelve faults of my own against class `Workflow`: 4 noticed, 8 not. Not noticed: fold step gone, numpy lines gone,
+    `|| true`, shell without `-e`, check gone, `needs: scope` gone, a check that skips itself in shell,
+    `continue-on-error` in the gate job. ONE_MIND admits the "check gone" case.
+    - Test diff against HEAD^: no assertion was loosened, except that the CI-script cases now expect `scripts` in `whole`
+    (finding 1).
+    - GitHub: main is unprotected with no rulesets, so no required check names the old job.
+    **Not checked**
+    - The new job on a real GitHub runner; no run of this commit was looked for beyond the 12 latest.
+    - Anything needing cargo, such as `om-freeze check doc`; I only read `doc.rs`.
+    - The evidence file's numbers, beyond the job times quoted here.
+    **Not raised as findings**
+    - Every run, docs-only included, now needs PyPI.
+    - When the runner moves to Python 3.15 the step will fail until a digest is added.
+
+  Finding 1 (medium): In runs that test no crate the new job is the longest, not one "nobody waits for"; a CI-script edit
+  now makes such a run longer than before
+    Where: .github/workflows/gate.yml:344-346 and the MUTANTS line of the SPEC-S1 step; scripts/ci/scope.py:536;
+    ONE_MIND.md §3.3.1 Result 15, "What changed"
+    Shown by: gate.yml: "beside it nobody waits for them". ONE_MIND: a change of the job's text or of a script it names
+    "also runs the mutants of the SPEC-S1 reader, about 50 s in a job nobody waits for".
+    Replay from GitHub's step times of the four no-crate runs in the evidence (seconds after the scope job; no other job
+    ran):
+    51813104289 gate as it was 155 | gate without the checks 61 | scripts job 115
+    51812472733 gate as it was 154 | gate without the checks 65 | scripts job 107
+    51809914864 gate as it was 227 | gate without the checks 149 | scripts job 182
+    51809903399 gate as it was 209 | gate without the checks 121 | scripts job 165
+    The scripts job is the longest in all four.
+    Edits of scripts/ci bring the mutants into exactly such runs. `scope.py --base` on a one-line commit to
+    scripts/ci/step_times.py:
+    HEAD^ rules: jobs=["gate"] whole=[]
+    HEAD rules: jobs=["gate", "scripts"] whole=["scripts"]
+    The same holds for test_step_times.py, test_scope.py, test_tested.py and test_root_tests.py. A step added at the end
+    of the scripts job, where gate.yml says new checks go, also gives whole=["scripts"].
+    The SPEC-S1 step took 55, 84, 51, 54, 64 and 75 s in six runs with the mutants, against 3 s without, so they add 48 to
+    81 s. Even with 48 s the scripts job would end at 163, 155, 230 and 213 s, later than the old gate job in all four
+    runs (155, 154, 227, 209).
+    Verifier: stands in part, low. WHAT STANDS. I replayed all 19 scoped runs from GitHub's step times with my own script.
+    - In the four no-crate runs I get the reviewer's numbers exactly. Gate job before 155/154/227/209, gate job without
+    the checks 61/65/149/121, scripts job 115/107/182/165, no other job.
+    - So the scripts job is the one waited for in all 4, and in none of the 15 runs that test a crate. "Nobody waits for"
+    is wrong for 4 of 19 runs, in gate.yml:345 and in ONE_MIND Result 15.
+    - I ran scope.py on one-line commits at both revisions. For step_times.py and for test_step_times, test_scope,
+    test_tested and test_root_tests it gives jobs=[gate], whole=[] at HEAD^, and jobs=[gate,scripts], whole=[scripts] at
+    HEAD.
+    - The SPEC-S1 step took 55, 84, 51, 54, 64 and 75 s with mutants, and 2 to 3 s without.
+    - With +48 s such a run ends 1 to 8 s later than before the change. With the median of about +57 s it is 10 to 17 s
+    later, and with +81 s it is 34 to 41 s later.
+    WHAT DOES NOT STAND. A step added at the end of the scripts job is not "exactly such a run". An edit of gate.yml also
+    selects om-freeze (scope.py prints packages=-p om-freeze), because crates/om-freeze/src/doc.rs and tests/doc.rs name
+    the workflow. The nearest recorded run, 51812474725 with one small crate, took 182 s before and 112 s after the
+    change. With mutants it would take about 138 to 147 s, still shorter than before. The "longer than before" claim holds
+    only for an edit of files under scripts/ci with no crate and no gate.yml in the change.
+    WHY LOW AND NOT MEDIUM. I ran the old rules over the 32 or so merges since 2026-12-22 that touched scripts/ci,
+    scripts/checks or gate.yml. None was a scoped run without a crate whose only changed job came from the last CI-scripts
+    step. Nothing goes unchecked. The cost is 1 to 41 s in a rare run, and no-crate runs still gain 40 to 47 s otherwise.
+    Correcting the two sentences is enough. The scope.py change is optional: it would save about 26 to 57 s when a check
+    is added at the end of the job.
+    Done: scope.py reads the scripts job as closely as the gate job (moved(), EVERY): `whole` holds it only when the
+    mutants' step or one above it changed. A check added at the end, or a script that only the last step tests, brings no
+    mutants. The two sentences now say who waits for the job.
+
+  Finding 2 (low): The kit still prints OK and passes when a judge cannot import numpy; the new guard does not test the
+  judge
+    Where: .github/workflows/gate.yml, step "Reproduction kit (rows that need no M1)"; scripts/repro/all.sh:738-753,
+    772-779, 816-817
+    Shown by: The change found that the kit "printed `OK … verdict reader NOT RUN (no numpy)` and passed, in every run".
+    That branch is left as it was. The only guard is `python3 -c 'import numpy'` in the step's shell, which does not show
+    that the judge started by all.sh sees numpy.
+    In my clone I added "-I" to the two pr_mlx3_judge.py calls. The neighbouring calls of inf1_read.py and
+    s2b_served_ids.py already carry it, and -I ignores PYTHONPATH. With numpy fetched and `import numpy` passing:
+    OK R-030 verdict reader NOT RUN (no numpy) on gather-sdpa,paged-decode; hashes checked, 276 absent
+    OK R-034 verdict reader NOT RUN (no numpy); hashes and served ids checked, 138 absent
+    step rc=0
+    Removing the fetch and import lines from the step was also not noticed by test_scope.py (class Workflow, 0 failures).
+    Verifier: stands yes, low. Reproduced with a venv Python that has no numpy of its own. A first try with this
+    container's Python proved nothing, because that one has numpy installed.
+    - Step as committed: rc=0, and R-022, R-030 and R-034 give their verdicts.
+    - With "-I" added to the two pr_mlx3_judge.py calls in all.sh, and with the fetch and `import numpy` passing: rc=0,
+    "OK R-030 verdict reader NOT RUN (no numpy) on gather-sdpa,paged-decode" and "OK R-034 verdict reader NOT RUN (no
+    numpy)". R-022 was still read.
+    - With the pip and import lines removed from the step, test_scope.py passes all 80 tests, so nothing holds the fetch
+    in place either.
+    Why low: it is latent. all.sh starts the judges with sys.executable of the same `python3` on the PATH and inherits
+    PYTHONPATH, so today the import line is a true stand-in for the judge. A missing wheel or a wrong digest fails at pip.
+    It takes a later edit of all.sh or of the step to bring the silent pass back. It is still worth the small fix, because
+    this is the very fault the change was written to end, and ONE_MIND's own rule says a gate that cannot run reports NOT
+    RUN, never PASS.
+    Caution for the fix: this step has no `shell:`, and GitHub's log of run 51812474725 shows such steps run as `bash -e
+    {0}`, without pipefail. `all.sh | tee file` would therefore hide a failure of the kit. Write to a file first, set
+    pipefail, or have a variable set by the step turn the no-numpy branch into a failure inside all.sh. The evidence's
+    words "as GitHub runs it (bash, -e, pipefail)" are wrong for the same reason.
+    Done: all.sh has an option --verdicts, which turns NOT RUN for want of numpy into FAIL; the step uses it, a test holds
+    the step to it, and test_all.sh runs the kit both ways with a numpy that cannot be imported. The import line is gone.
+
+  Finding 3 (low): ONE_MIND says a test "now refuses any condition" in the scripts job; a check that skips itself on a scope
+  output passes
+    Where: scripts/ci/tests/test_scope.py, test_no_check_of_the_scripts_job_has_a_condition_or_may_fail; ONE_MIND.md
+    §3.3.1 Result 15, "Parity"
+    Shown by: ONE_MIND: "a test now refuses any condition and any `continue-on-error` in this job". The test only counts
+    lines matching `^ +(?:- )?(?:if|continue-on-error):`.
+    I planted the fault ONE_MIND names (a check that runs only when a crate is tested) in the form the job's own SPEC-S1
+    step uses, an env value from the scope job tested in the shell:
+      env: PACKAGES: ${{ needs.scope.outputs.packages }}
+      run: [ -n "$PACKAGES" ] || exit 0 ; bash scripts/bench/tests/test_off_restore_read.sh
+    Result: "NOT NOTICED by 0  I a check skips itself in shell when no crate is tested".
+    Also not noticed: "C a check ends in || true" and "D the job's shell drops -e".
+    Verifier: stands yes, low. I planted each fault alone in gate.yml in my clone and ran the whole test_scope.py (80
+    tests, baseline green).
+    - edge_table.py's step with env PACKAGES from needs.scope.outputs.packages and `[ -n "$PACKAGES" ] || exit 0`: rc 0,
+    not noticed.
+    - The same with EVENT from github.event_name, so the check runs only at night: not noticed.
+    - `|| true` after a check: not noticed.
+    - `defaults: run: shell: bash {0}` on the job: not noticed.
+    - Control, `if: needs.scope.outputs.packages != ''`: noticed, by the new test.
+    The new test only counts lines that match `if:` or `continue-on-error:`. The existing test that watches
+    needs.scope.outputs exempts `packages`, so it does not help. The job's own MUTANTS step uses this same env-plus-shell
+    form, so it is a natural way to write such a condition. "Any condition" therefore says more than the test does.
+    Why low: no check skips itself today. The same paragraph already says that no test holds a check to be there at all,
+    and I confirmed that deleting the edge_table step also passes. So the reviewer's extra assertions would close only
+    part of an admitted gap. Narrowing the sentence to conditions written as `if:` is the proportionate fix.
+    Done: The test now lists every line of the job with a condition, an exit, a || or &&, another shell, or a value from
+    the scope or from GitHub, and allows three. The planted forms are all noticed
+    (evidence/ci/scripts-beside-2026-12-25.txt, section 5). Changed again after the second look (part 3).
+
+  Finding 4 (low): Comments and one living rule still describe the old layout
+    Where: scripts/ci/tests/test_step_times.py:4; scripts/ci/tests/test_tested.py:8;
+    scripts/checks/tests/test_crate_map.py:8; ONE_MIND.md:535; .github/workflows/gate.yml:345
+    Shown by: The three test files moved to the scripts job, but their provenance lines name the old consumer:
+    test_step_times.py: "Consumer: the gate job of the CI gate (.github/workflows/gate.yml)."
+    test_tested.py: "Consumer: the gate job of .github/workflows/gate.yml."
+    test_crate_map.py: "Consumer: the gate job of the CI gate."
+    ONE_MIND.md:535, the current rule "Tests are scoped to what changed": "a job outside the Rust gate runs when something
+    it reads changed". The scripts job is outside the Rust gate and runs in every untested run (`"scripts": lambda s:
+    True`).
+    gate.yml:345 says the checks "took 75 s of it"; ONE_MIND Result 15, the adjustment-log row and the evidence all say 76
+    s.
+    Verifier: stands yes, low. Read at 33b6e022; every quoted line is there.
+    - test_step_times.py:4, test_tested.py:8 and test_crate_map.py:8 name "the gate job" as consumer. Their only caller is
+    now the last step of the scripts job. A grep over scripts, crates and docs found no other stale consumer line; the
+    other moved tests say "the CI gate", which stays true.
+    - ONE_MIND.md:535 says "a job outside the Rust gate runs when something it reads changed". That was true before this
+    commit, when every other job had a condition in JOBS. It is false now, because JOBS has `"scripts": lambda s: True`.
+    - gate.yml:345 says 75 s, while ONE_MIND Result 15, the adjustment-log row and the evidence say 76 s. Nothing in the
+    evidence gives 75: the medians of the single steps add up to about 74, and the median of the sums per run is 76.
+    These are wording errors only. No run, check or number that decides anything depends on them. The ONE_MIND line
+    matters most, because it is a current rule and not a record. The fixes are one line each.
+    Done: The three files, the rule in ONE_MIND §3.3.1 and the figure in gate.yml are corrected.
+
+2. The text and the numbers
+
+  Checked:
+    Read: the full diff of 33b6e022; ONE_MIND.md §3.3.1 (Results 13 to 15 and Next cuts); gate.yml, scope.py, tested.py,
+    all.sh, both judges, run_tests.sh.
+    Run, in my clone only (every planted fault restored, HEAD unchanged):
+    - GitHub's lists and job times for every gate run of 2026-12-25 from 15:35Z on, plus step times. The evidence file's
+    own script over its 19 + 5 runs: all rows, medians and the 16.5% / 15.6% reproduce exactly.
+    - Section 1 medians and ranges, the count of fifteen steps, billing 104/115, lint 20.3%/22.3%, the gate job's
+    276/220/180/497/267 s and the MLX lint readings 11, 8, 10, 10, 10: all correct.
+    - "NOT RUN (no numpy)": present in 21 sampled gate-job logs from 12-16 to 12-25 on GitHub.
+    - The kit under CPython 3.14.6 without numpy: exit 0, three NOT RUN lines. With numpy 2.5.3 by the hashes: FAIL, PASS,
+    PASS. Both judge faults pass the old step and fail the new one.
+    - The three numpy digests match PyPI.
+    - test_scope.py: 80 tests pass (79 before). Line counts per step in the log of run 51819006857 match for the steps
+    compared.
+    - Native suite times from three runs' logs. The row's description of run_tests.sh and of the two halves is right.
+    - "Decided" for line (1) is right by that line's own words. main has no branch protection, so no required check moved
+    out of the gate job.
+    My own modelling, not GitHub data: the FIFO queue simulation, the synthetic run with 50 s of mutants, and the 7.7%
+    luck figure.
+    Not checked:
+    - The new job has not run on GitHub as far as I could see. Whether pip there works, and the "3.14.4" stated for the
+    runner (no log I hold shows it), stay unverified.
+    - The seventeen faults of section 5 were only counted, not replanted.
+    - The fake-cargo run of section 3 was not repeated.
+    - 15:43Z as the moment the repository became public was not confirmed.
+
+  Finding 1 (medium): The script that decides the kill line counts the mutants' ~50 s as won, more than the 40 s line itself
+    Where: evidence/ci/scripts-beside-2026-12-25.txt section 2 (script, `checks = sum(...)`); ONE_MIND.md §3.3.1 Result
+    15, 'The number' (kill line)
+    Shown by: `checks` sums every step of the new job whose name starts with a CHECKS prefix, 'SPEC-S1 reader' included,
+    and the script says: 'For a run that has the new job, "together" is what the run would have been with the checks back
+    in the gate job.' Result 15 itself says a change of the job's text or of a script under scripts/ci/ 'also runs the
+    mutants of the SPEC-S1 reader ...; in the gate job a step below the mutants did not bring them.' So for such a run
+    'together' holds time the gate job would never have spent. I built a synthetic run from 51818877398 with the new job
+    beside it and ran the evidence script on it:
+    90000000001 (no mutants)  353 291 won 62
+    90000000002 (SPEC-S1 step +50 s)  403 291 won 112
+    Only the 3 s numpy fetch is disclosed as counted. Other gaps, also shown:
+    - The script dies with KeyError 'fmt / clippy / test / freeze' on a run whose gate job failed (51809689387) or did not
+    run (51812957733), and the text does not say 'that passed'.
+    - It prints full runs as 'crates ... won 0', so the reader must sort scoped from full by hand.
+    - In the replay itself 4 of the 15 crate runs win under 40 (1, 32, 0, 0), so five drawn from them have a median under
+    40 in 7.7% of draws with nothing wrong.
+    Verifier: stands yes, medium. I took the script out of the evidence file and ran it against GitHub; it reproduces the
+    19 and the 5 rows exactly. A synthetic run made from 51818877398 with the new job beside it gives won 62; with the
+    mutants (+50 s) 112; with 3 s of numpy as well 115.
+    The case is more common than the reviewer says. I ran scope.py on a commit that adds one reader check at the end of
+    the `scripts` job, which is where Result 15 tells people to put it, plus one crate file. It gives whole=["scripts"],
+    full=false, so the mutants run. The same edit under the old gate.yml gives whole=[], so no mutants. Three of the 15
+    crate-testing runs in the replay are exactly this case: 51809826178, 51815445077 and 51818359931, all on the branch
+    that added the PR-REG-MINT-1 step, with the SPEC-S1 step at 2 to 3 s. After this change they would each read about 50
+    s too high. An edit of system_gate.sh, root_tests.sh, step_times.py or a test under scripts/ci/tests also brings
+    whole=scripts.
+    Effect on the decision: at 20% of such runs, a change whose true median is about 35 s is wrongly kept in roughly 25%
+    of draws of five (my simulation). With the replay's own values the risk is only about 3.5%. So it probably does not
+    flip this decision, but the instrument is biased in favour of the change. Fix it before the first run is read.
+    The smaller gaps also hold. The script stops with a KeyError on 51809689387 and 51812957733. Full runs print as
+    'crates ... won 0'. 7.7% is right (231 of 3003 draws). A later run from a branch without the new job would silently be
+    replayed, not measured, so 'carries the new job' belongs in the line.
+    Done: The script counts the reader's step with 5 s at most, so the mutants never count as won; it marks a run as
+    measured or replayed, prints full runs apart, and refuses a run without a passed gate job. The kill line names the
+    runs by those words and says how often chance crosses it (7.7%).
+
+  Finding 2 (medium): "A job nobody waits for" is false in the runs that test no crate, by the text's own replay
+    Where: ONE_MIND.md Result 15, 'What changed' ('about 50 s in a job nobody waits for'); .github/workflows/gate.yml,
+    comment above `scripts:` ('beside it nobody waits for them')
+    Shown by: From the same step times, end of the gate job without the checks against end of the new job, in the four 'no
+    crate' runs:
+    51813104289: 61 against 115
+    51812472733: 65 against 107
+    51809914864: 149 against 182
+    51809903399: 121 against 165
+    The new job is the longest one in all four, which is why they win 40 to 47 s and not the 78 to 94 s the checks take. A
+    change of only a script such as scripts/ci/step_times.py is exactly such a run and brings the mutants. With +50 s
+    mutants and +3 s numpy the waits become 168, 160, 235 and 218 s, against 155, 154, 227 and 209 s before the change, so
+    those runs wait longer than they did. 'About 50 s' is also the low end: the SPEC-S1 step took 50, 51, 54, 54, 55, 64,
+    75 and 84 s in the day's eight runs with mutants, and gate.yml's own comment says '53 to 85 s here'.
+    Verifier: stands yes, low. Confirmed from the step times. In the four no-crate runs the gate job without the checks
+    ends at 61, 65, 149 and 121 s, and the new job at 115, 107, 182 and 165 s. The new job is therefore the longest in all
+    four.
+    With +50 s of mutants and +3 s of numpy the waits are 168, 160, 235 and 218 s, against 155, 154, 227 and 209 s before
+    the change, so 6 to 13 s longer than they were. scope.py confirms that a change of step_times.py or test_scope.py
+    alone selects no crate and gives whole=["scripts"], so such runs exist.
+    The eight SPEC-S1 times (50, 51, 54, 54, 55, 64, 75, 84) are exact. The 'low end' point is weak: less the 2 to 3 s the
+    step takes anyway, the median is about 52 s, so 'about 50 s' is fair.
+    I lower the severity to low. The sentence and the gate.yml comment are wrong and should be corrected, but the cost is
+    about 10 s in runs that change only the CI's scripts or checks. Other no-crate runs still win 40 to 47 s.
+    Done: See finding 1 of the code. The text gives the four runs and what they still win.
+
+  Finding 3 (low): "The 19 scoped runs that passed between 15:43Z and 17:11Z" are not all of them
+    Where: ONE_MIND.md Result 15, first paragraph; evidence file header and section 2
+    Shown by: By those words three more scoped runs that ran a job qualify, and none is mentioned:
+    - 51808014268 attempt 2: started 15:44:19Z, passed 15:52:25Z, gate job 447 s.
+    - 51785901681 attempt 2: started 15:47:17Z, passed 15:52:53Z, gate job 273 s.
+    - 51812957733: main, 16:15 to 16:18Z; it ran only the om-memory job for 163 s and had no gate job, and the script
+    crashes on it.
+    With the two re-runs added the script gives: '21 runs; medians: together 351, apart 286, won 62, checks 74; of all the
+    waiting 16.7%'. The result does not move, but the set is a selection and the text presents it as complete. The
+    evidence says 'made between', ONE_MIND says 'passed between'.
+    Verifier: stands yes, low. It stands, and the reviewer's own count is short. By ONE_MIND's words ('passed between')
+    five re-runs qualify, not two: 51808014268, 51785901681, 51761524987, 51756783363 and 51755823883. All are attempt 2,
+    started 15:44 to 15:47Z, passed by 15:53:53Z, and had a gate job. 51812957733 also qualifies; it ran om-memory only
+    and had no gate job. So a fix that adds 'the two re-runs' would again be incomplete.
+    With all five added, the script gives 24 runs: together 340, apart 268, won 62, 16.7% of the waiting. The 19
+    crate-testing runs win 65. The result does not move.
+    The evidence file's 'made between' does exclude the re-runs, because they were created before 15:43Z. It still does
+    not mention 51812957733, or 51816263993, which ran the scope job alone. The best fix is to state the rule: first
+    attempts, created in the window, whose gate job ran.
+    Done: The rule is stated (first attempts, created in the window, whose gate job ran and passed); the evidence gives
+    the reading with the five second attempts, and names the two runs without a gate job.
+
+  Finding 4 (low): "All five full runs of 2026-12-25 after 15:43Z": there were seven, and one breaks the stated range
+    Where: ONE_MIND.md, new row under 'Next cuts' (Evidence column)
+    Shown by: Two more full runs had passed before the commit (17:55:31Z):
+    - 51822068714 (main): done 17:45:12Z, wait 919 s, gate job ended 435 s before the longest job.
+    - 51823108076: done 17:54:19Z, wait 938 s, gate job ended 152 s before the longest job.
+    The row says the gate job 'ends 180 to 497 s earlier'; 152 is outside that. The engine's suites were the longest job
+    in both, and the median of the seven waits is still 921 s.
+    Verifier: stands yes, low. Read from GitHub. 51822068714 (main) had every job, passed at 17:45:12Z, waited 919 s, and
+    its gate job ended at 484 s, 435 s before the longest job. 51823108076 had every job, passed at 17:54:19Z, waited 938
+    s, and its gate job ended at 786 s, 152 s before. The commit is from 17:55:31Z, so both had passed, the second only 72
+    s earlier.
+    152 is outside '180 to 497'. The engine's suites are the longest job in both, and the median of the seven waits is
+    still 921 s. The wording is stale and nothing that rests on it changes.
+    Done: All seven are in the evidence and in the row; the range is 152 to 497 s.
+
+  Finding 5 (low): The new row's kill line cannot be decided as written
+    Where: ONE_MIND.md, new row under 'Next cuts' (Number and Kill line columns)
+    Shown by: Number: 'the wait of a full run, 921 s at the median of the five'. Kill line: 'under a quarter less, or a
+    suite whose result depends on what runs beside it'. It names no runs to read (how many, which), no statistic and no
+    script. The five runs themselves span 755 to 1143 s with no change made for this, so a single later run can land 18%
+    under the median by luck. Result 15's line and the row above it both name the runs that decide.
+    Verifier: stands yes, low. Read in the table. The Number column gives a baseline (921 s, median of five) and the kill
+    line says 'under a quarter less'. It does not say how many later runs, which ones, or that a median is compared. The
+    row above it says 'the same replay over 50 later runs', and Result 15's line says 'the first five later scoped runs
+    ... by the script in the evidence'.
+    The five baseline runs span 755 to 1143 s with no change made for this, and 755 is already 18% under 921, so the
+    choice of runs matters. It is low because it is a proposed cut on which no work has started, and one clause fixes it.
+    Done: The row names the line (691 s), the runs that decide it and the script.
+
+  Finding 6 (low): The eight comparison runs for Result 13's line leave out two of the lowest readings, and the text does
+  not say the line also passes without the change
+    Where: ONE_MIND.md Result 13, end of 'The numbers' ('eight runs without the change on the same machines in the hour
+    before 34 to 55, 45.5 at the median')
+    Shown by: The MLX job's lint step in every run without the change between 15:45Z and 16:14Z: 33 (51783633704 attempt
+    2), 39 (51808014268 attempt 2), 48, 43, 34, 47, 44, 43, 55, 47. That is ten runs, 33 to 55, median 43.5. The 39 s run
+    is the one the replaced sentence quoted ('a run of main without the change took 39 s in the same hour'); it is dropped
+    without a word. Either way the median without the change (43.5 or 45.5) is under the 48 s kill line. So on these
+    machines the line could not have failed, whether the change worked or not. 'Asks less than it was meant to'
+    understates that. The decision is right by the line's own words, but its support is the comparison (10 against about
+    44), not the line.
+    Verifier: stands in part, low. The core holds, but the count is wrong. I read the MLX job's clippy step in every run.
+    Without the change, between 15:45 and 16:14Z, there are twelve readings, not ten. The reviewer missed 51755823883 and
+    51756783363, both attempt 2, both 41 s. The full set is 33, 34, 39, 41, 41, 43, 43, 44, 47, 47, 48, 55, with a median
+    of 43.
+    The author's eight are exactly the first attempts (34 to 55, median 45.5) and the four left out are exactly the
+    re-runs. That is one consistent rule left unstated, the same as for the 19 runs, and not a pick of values, although
+    all four are low. The earlier text did quote the 39 s run, and it is gone.
+    It is true that the line (48 s) would have been met without the change, at 43 or 45.5 s. The text gives 45.5 near the
+    48 s line and says the line 'asks less than it was meant to', so a reader can work it out, but it is not said plainly.
+    The decision to keep the change is right either way: 10 s against about 43.
+    Done: Result 13 gives all twelve readings and says that the line would have been met without the change, and that the
+    change stays for the comparison. The two readings the verifier added were read again on GitHub: 41 and 41 s.
+
+  Finding 7 (low): The kit reads the judge's recorded result words and does not judge again, and any edit of a judge file
+  now fails every run, which ONE_MIND does not say
+    Where: ONE_MIND.md Result 15, 'What the reading found' ('the reproduction kit runs the judge of the recorded sitting
+    again'; 'with either fault it fails')
+    Shown by: all.sh calls only the `verdict` subcommand on the committed judgement texts. Its own comment says 'the
+    verdict reader reads only the judge's result words', and its output says 'logits absent'. With numpy I appended only a
+    comment line to pr_mlx3_judge.py, to pr_mlx2.py and to pr_mlx3.py, one at a time. Each time the kit printed 'FAIL
+    R-030 ...' and 'FAIL R-034 ...', and the first two said 'refused: ... states another judge_sha256'. JUDGE_FILES in
+    pr_mlx3_judge.py names the three files. So for pr_mlx3_judge.py the planted opposite verdict is caught by the file
+    digest and not by reading the verdict; the evidence file hints at this, ONE_MIND does not. Before this change such an
+    edit passed on GitHub; now it turns the new job red in every run, and judging again needs logits that are not in the
+    tree.
+    Verifier: stands yes, low. I ran the kit with numpy 2.5.3 fetched by its digest. Unchanged it exits 0 with the three
+    verdicts. With only a comment line appended to pr_mlx3_judge.py, to pr_mlx2.py or to pr_mlx3.py, one at a time, it
+    exits 1 each time, with FAIL for R-030 and R-034 and 'refused: ... states another judge_sha256'. Without numpy the
+    three rows print NOT RUN and the kit exits 0.
+    The code confirms the reading. all.sh calls only the `verdict` subcommand, and that takes `checkpoint_result` and the
+    part results from the committed texts (pr_mlx3_judge.py line 253, pr_mlx2.py line 523). Nothing is judged again.
+    JUDGE_FILES names the three files.
+    One limit: R-022 stays OK after a comment in pr_mlx2.py, so a planted opposite verdict there is caught by reading and
+    not only by the digest.
+    Low: the files have not changed since 2026-12-15 and were bound to their digest by design. A sentence saying they are
+    now frozen in every run is worth adding.
+    Done: Corrected: the judge reads the verdict again from the recorded judgements. The three files that are now frozen
+    in every run are named, and that every run needs PyPI.
+
+  Finding 8 (low): The replay starts the new job with the gate job and does not say that a 20-job limit was binding in the
+  runs it replays
+    Where: ONE_MIND.md Result 15, 'The number' ('with the new job taking as long to be set up as the gate job does')
+    Shown by: In 4 of the 19 runs the gate job waited 64 to 153 s for a machine (51812474041: created 16:12:13Z, started
+    16:14:46Z). From the job times, exactly 20 jobs of this repository were running while the 16:12Z jobs waited, so each
+    run's extra job takes a slot from another. A simple first-come queue with 20 slots over the 16:11Z burst (my model)
+    turns 51812474674 from 62 s won to 23 to 33 s lost, and the median of the 19 from 62 to between 46 and 54 s; the
+    median of the crate-testing runs stays about 65. Only a comment inside the script states the assumption ('a job that
+    starts when the gate job does').
+    Verifier: stands yes, low. The gate job waited 64, 90, 98 and 153 s for a machine in four of the 19 runs (51809903399,
+    51809914864, 51809826178, 51812474041). Counting the Linux jobs of all this repository's runs, the number running at
+    once reaches 20 and never passes it, with 4 to 11 jobs waiting, at 15:48 to 15:52Z and again at 16:12 to 16:14Z.
+    My own first-come queue model gives a median of 62 s won with no limit, the text's number. With 20 slots it gives
+    about 40 s over the 19 runs, and several burst runs lose time. The 15 crate-testing runs stay at about 62 s. My model
+    is rougher than the reviewer's (46 to 54 s), so take the direction and not the figure.
+    The text says only that the new job takes as long to be set up as the gate job, and the script's comment assumes it
+    starts when the gate job does. The kill line is read on real runs, so the omission makes the forecast too good in a
+    burst but does not spoil the decision.
+    Done: Said in the text, with the four waits; the two models are in the evidence.
+
+  Finding 9 (low): The log row reads as if GitHub had run with a judge made to lie
+    Where: adjustment-log/2026-12-25-scripts-beside-the-gate-job.row, last sentence
+    Shown by: 'The kit had printed NOT RUN and passed in every run on GitHub, also with a judge made to give the opposite
+    verdict'. The planted judge was run in the session's container only (evidence section 4 and its header). The row is
+    folded into §11 and stays there. The same row gives '62 s in a replay of those runs (351 to 286 s at the median)'; 351
+    less 286 is 65, and unlike ONE_MIND the row does not say that 62 is the median of the differences.
+    Verifier: stands yes, low. Read in the row: 'The kit had printed NOT RUN and passed in every run on GitHub, also with
+    a judge made to give the opposite verdict'. The evidence puts the planted judge in the container of the session
+    (header and section 4), and no run on GitHub had one. ONE_MIND's own paragraph separates the two statements correctly;
+    the row does not.
+    '62 s ... (351 to 286 s at the median)' also mixes two statistics. 351 less 286 is 65, and 62 is the median of the
+    per-run differences, which ONE_MIND says and the row does not. It is wording only, but the row is folded into §11 for
+    good and the commit is not on GitHub yet (its SHA is unknown there), so it is cheap to correct now.
+    Done: The row is rewritten: what was seen on GitHub and what was tried here are apart, and 62 s is the median of the
+    runs' differences.
+
+  Finding 10 (low): Comments in gate.yml and scope.py do not say what the code does about the mutants, and one figure
+  differs
+    Where: .github/workflows/gate.yml, comment above `scripts:` and above the SPEC-S1 step; scripts/ci/scope.py docstring,
+    'The mutants of the SPEC-S1 reader'
+    Shown by: scope.py: 'the mutants run when one of the three files changed, and in every full run'. gate.yml: 'run when
+    the reader, the test or the mutant script changed, and in every full run'. The condition directly below also runs them
+    on `contains(fromJSON(needs.scope.outputs.whole), 'scripts')`, that is, on any edit of the job or of a scripts/ci
+    script it names. That case was rare in the gate job and is now the usual one for scripts/ci edits.
+    gate.yml says the checks 'took 75 s of it'; Result 15 and the evidence say 76 at the median (the mean is 77).
+    'Like the gate job this one runs in every run' is not so for main's runs of a change already tested: 51816263993 and
+    51819847628 ran the scope job alone.
+    Verifier: stands yes, low. Both comments name two causes: one of the three files changed, or a full run. The condition
+    below them has a third, contains(whole, 'scripts'). scope.py confirms it fires for an edit of step_times.py,
+    system_gate.sh, root_tests.sh, rustdoc-codes or test_scope.py, and for a check added at the end of the job. The
+    omission is older than this commit (the condition then named 'gate'), but it matters more now, because adding a check
+    without Rust did not bring the mutants before and does now.
+    The figure: gate.yml says 75 s. The script's median is 76 and the mean 77.
+    'Runs in every run' is not exact. 51816263993, 51819847628 and 51822032585 ran the scope job alone, and 51812957733
+    ran no gate job. The sentence says 'like the gate job', so it carries over an existing simplification. These are
+    comments only and no behaviour is wrong.
+    Done: Both comments name the third cause; 76 s; the job runs whenever the gate job does.
+
+3. The second look, at the corrections (commit e852defa)
+
+  The code. Checked:
+    Run in my own clones; the source repository is still at e852defa and clean.
+    - **test_scope.py:** 81 tests pass in 90 s. Four faults of mine in scope.py (moved() boundary, first against last
+    change, EVERY without scripts, `<` for `<=`) all fail it.
+    - **Old against new rules:** 77 one-file commits, covering scripts/ci, checks, repro, readers, crates, native,
+    documents, and every step of the gate and scripts jobs. Jobs, whole and packages differ only by the added `scripts`
+    and by a gate or scripts change no longer pulling in the other job's steps. I found no scoped run that skips a step
+    the edit can change.
+    - **New condition test:** eight faults and three ordinary added steps planted in the scripts job.
+    - **--verdicts:** tried with Python 3.12 without numpy. It gives rc 1 naming R-022, R-030 and R-034, with and without
+    --root, in either order. Without the option it gives rc 0 and NOT RUN.
+    - **Kit step:** its own text under `bash -e` with numpy fetched passes. A judge started with `-I`, or a wrong digest,
+    makes the step end with 1. The kit alone also fails on a comment added to the judge.
+    - **test_all.sh:** ok with and without numpy. No CI step runs it, as before.
+    Not checked: a run on GitHub (none exists for this commit), anything needing cargo, and the numbers and most of the
+    prose in ONE_MIND.
+
+  Finding 1 (low): The new test still passes a check that runs only at night, and one whose failure a pipe hides; ONE_MIND
+  says every condition and every value from GitHub is listed
+    Where: scripts/ci/tests/test_scope.py:655-667 (the `ways` expression and the comment above it); ONE_MIND.md §3.3.1
+    Result 15, 'Parity'; evidence/review/scripts-beside-R15.txt, Finding 3 'Done'
+    Shown by: Each planted alone in the scripts job; the whole test_scope.py gives 81 tests, OK, rc 0:
+    (a) `case "$GITHUB_EVENT_NAME" in schedule) bash scripts/bench/tests/test_off_restore_read.sh ;; esac`. `case` and
+    GitHub's default variables are not in the expression.
+    (b) `python3 -I -B scripts/docs/check_readme.py | tee -a "$GITHUB_STEP_SUMMARY"`. With a stale index the script alone
+    gives rc 1, this step under `bash -e` rc 0.
+    (c) a check ending in ` &`.
+    (d) `while [ "$GITHUB_REF" = refs/heads/main ]; do ...; done`.
+    Both `case` on the event and `| tee -a "$GITHUB_STEP_SUMMARY"` are idioms of this workflow's own scope job
+    (gate.yml:88-106), so they are likely forms.
+    The other way round, a harmless added step named "PR-X reader: the held-out set, tests", or one with `set -euo
+    pipefail`, fails the test. A plain added step passes. No check in the job has such a form today.
+    Done: The test is turned round: a check is the plain call of one script, and every other line of the job is held word
+    for word, the job's head with it. `case`, a pipe, `&` and a loop all fail it; words in a step's name do not.
+
+  Finding 2 (low): "It runs whenever the gate job does" is not true for a tested push that renews the caches
+    Where: .github/workflows/gate.yml:346 (sentence written in this correction); the same claim in the commit message and
+    in ONE_MIND.md §3.3 rule 4 and Result 15 ('in every run')
+    Shown by: One changed checksum in Cargo.lock on top of HEAD:
+    scope.py --base B --tested: jobs=["gate", "memory", "mind", "code-c-family"]
+    scope.py --base B: jobs=["gate", "scripts", "memory", "mind", "code-c-family"]
+    The scripts job has no cache, so caches_to_renew() never names it, while the gate job runs again on main. Before this
+    change such a run repeated the fifteen checks inside the gate job. No check is lost, because the pull request's green
+    run did them on the same change. Only the statement is wrong.
+    Done: The comment and ONE_MIND say when the job does not run beside the gate job: when main only renews the caches of
+    a change that its pull request has tested.
+
+  The text. Checked:
+    Work was in my own clone; the source repository was not touched. I read the section, both evidence files, the log row,
+    and the gate.yml and scope.py diffs.
+    **Script run against GitHub, all as stated:**
+    - the 19 runs and the 24-run reading
+    - the runs without a gate job and the two refused
+    - the seven full runs (none missing) and margins 152 to 497
+    - 104/115 minutes, queue waits 64/90/98/153 s, 40 to 47 s
+    - mutants 48 to 81 s (step 50 to 84 s, less 2 to 3)
+    - lint: twelve readings, 33 to 55, median 43; later five 11, 8, 10, 10, 10
+    - section 1 step medians
+    **By arithmetic:** 7.7% (231 of 3,003), 691 s, and sixteen faults (4+12).
+    **Run locally:**
+    - test_scope.py: 81 pass.
+    - Kit with numpy 2.5.3: three verdicts. A comment in any of the three judge files fails R-030 and R-034.
+    **Kill lines:** Result 13's is decided correctly. Result 15's and the new row's time line are decidable for first
+    attempts only (finding 1).
+    **Below a finding:** "a run that tests a crate waits for the gate job" is loose. In the replay 4 of 15 end on another
+    feature job, none on `scripts`.
+    **Not checked:** the new job on GitHub, section 3's fake-cargo run, the 21 logs, the queue models, the lint-in-replay
+    figures.
+
+  Finding 1 (low): Both kill lines admit runs that passed on a partial re-run, and the script then reads the idle time
+  between attempts as waiting
+    Where: ONE_MIND.md §3.3.1: Result 15 'The number' ("scoped, passed, with the new job, a crate tested"); second row
+    under 'Next cuts' ("first five later full runs that pass"); script in evidence/ci/scripts-beside-2026-12-25.txt
+    Shown by: The 19 baseline runs are 'passed at the first attempt'; neither kill line says so, and the script does not
+    look at run_attempt. When only failed jobs are re-run, GitHub keeps the first attempt's scope times.
+    Real runs through the script:
+    51643807388 (attempt 2, only the Metal compile job re-run): full 1763 1763
+    51537732043 (same): full 3615 3615
+    51827914564 (attempt 2, gate job re-run): crates 1213 1149
+    The line for full runs is 691 s.
+    Result 15, synthetic from 51818877398 with the new job beside it: normal 'measured crates 353 291 62'; with the
+    scripts job re-run 14 minutes later 'measured crates 353 927 -574'. That job now fails whenever PyPI is unreachable,
+    so such a re-run is plausible. One such reading among five raises the chance of a median under 40 s from 7.7% to about
+    27% (the other four drawn from the 15 replayed runs).
+    Done: Both kill lines ask for the first attempt, the script refuses any other, and the row of the next cut names the
+    column that decides.
+
+  Finding 2 (low): The new row's second kill condition still gives no way to decide it
+    Where: ONE_MIND.md §3.3.1, second row under 'Next cuts', Kill line column: "or a suite whose result depends on what
+    runs beside it"
+    Shown by: The correction fixed the time half (691 s, first five runs, script). The other half is unchanged in kind: it
+    names no number of runs, no comparison and no place to look. One red suite in a parallel run cannot be told from an
+    ordinary flaky failure by this wording. Result 13's line (3), in the same section, settles the same question with a
+    procedure: the test program is run ten times with four tests at a time and ten times with two, and the change goes
+    when it fails in the first ten and never in the second.
+    Done: The row now uses the procedure of Result 13: ten times side by side, ten times alone.
+
+  Finding 3 (low): "A test now lists every line of the job that holds a condition ... or a value from the scope or from
+  GitHub" is still more than the test does
+    Where: ONE_MIND.md §3.3.1 Result 15, 'Parity'; scripts/ci/tests/test_scope.py,
+    test_no_check_of_the_scripts_job_has_a_condition_or_may_fail
+    Shown by: The regex matches `${{ }}` expressions and the words if, exit and set. It does not match `case`, nor
+    GitHub's plain environment variables. I planted this alone in the scripts job:
+    run: |
+      case "$GITHUB_EVENT_NAME" in schedule) python3 -I -B scripts/docs/tests/test_edge_table.py;; esac
+    The check then runs only at night. Class Workflow of test_scope.py: rc 0, OK. That line holds both a condition and a
+    value from GitHub.
+    Also not noticed: `run: bash scripts/bench/tests/test_off_restore_read.sh | tee off.txt`. GitHub runs these steps with
+    -e and no pipefail, so that check can no longer fail. The unedited file also passes.
+    This is the claim the first review's code finding 3 was about; the correction narrowed the gap but kept the word
+    'every'.
+    Done: See finding 1 of the code; the sentence says what the test does now.
+
+  Finding 4 (low): "No test holds a check to be there at all, before or now" became false with the corrections
+    Where: ONE_MIND.md §3.3.1 Result 15, last sentence of 'Parity'
+    Shown by: I deleted one step at a time from the scripts job and ran class Workflow of test_scope.py at HEAD:
+    - Reproduction kit: FAILED (failures=1), test_no_check_of_the_scripts_job_has_a_condition_or_may_fail, which now
+    asserts `all.sh --verdicts` is in the file
+    - SPEC-S1: FAILED (failures=5)
+    - PR-AI-1: FAILED (1)
+    - GDN-REPLAY: FAILED (1)
+    - The CI's own scripts: FAILED (4)
+    - edge_table.py: FAILED (1)
+    - OFF reader: OK, not noticed
+    The first review saw the edge_table deletion pass at 33b6e022, so the sentence was right for that step then. The error
+    understates the protection, so nothing goes unchecked because of it.
+    Done: The sentence now says what is held to be there and what is not.

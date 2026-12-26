@@ -58,16 +58,17 @@
 //!   with the run totals.
 //! - **One run record.** [`Backend::shutdown`] stops the bridge, shuts the
 //!   service down in **Drain** mode (every live request runs to its end) and
-//!   writes the four logs and the manifest to the run directory. The manifest
+//!   writes the five logs and the manifest to the run directory. The manifest
 //!   digest it returns is what [`om_drive::verify_run`] wants.
 //!
 //! # Stated limits
 //!
-//! - Sampling is greedy and a request has no deadline: the edge has no field
-//!   for either, and none is invented. The scheduler's tick is never advanced.
+//! - Sampling is greedy (the forced replies of `relay-load` apart) and a
+//!   request has no deadline: the edge has no field for either, and none is
+//!   invented. The scheduler's tick is never advanced.
 //! - A request's lane (packet SC-3) is submitted and recorded as the body
-//!   gave it, interactive when it gave none; the scheduler does not act on
-//!   it yet (packets SC-1 and SC-2 will).
+//!   gave it, interactive when it gave none. Of the scheduler policies only
+//!   `fcfs-lane` and `fcfs-lane+width` (`--sched-policy`) act on its class.
 //! - The regulator is `Shadow` or `Off`. `Acting` cannot be chosen here.
 //! - Request ids in the run record are the driver's tickets (1, 2, ...), not
 //!   the edge's `x-om-request-id`, which also counts requests refused before
@@ -536,14 +537,15 @@ fn prepare_run_dir(dir: &Path) -> Result<(), OmError> {
 /// directory before the engine is built ([`crate::private::keep`]: not a
 /// link, not another account's, mode 0700, under directories no other
 /// account can change). Unlike the run directory it may hold files: the
-/// restore points of an earlier run are read back. A refusal names the flag.
+/// store removes the restore points an earlier run left (packet MEM-1). A
+/// refusal names the flag.
 ///
 /// Third review, finding R3-3. What the folder holds was taken on trust,
-/// and the store reads every `<hash>.snap` and `<hash>.page` there, opens
-/// `index.sqlite` and writes `<hash>.snap.tmp`, each through a link if one
-/// stands at the name. So an entry another account put there while the
-/// folder was writable for it was restored into later runs, or written
-/// through as this account. Once the folder is closed, each of its entries
+/// and the store opens `lock` and `index.sqlite` there and writes
+/// `<hash>.snap.tmp`, each through a link if one stands at the name. So an
+/// entry another account put there while the folder was writable for it was
+/// written through as this account (and, until packet MEM-1, restored into
+/// later runs: a start now removes every `<hash>.snap` and `<hash>.page`). Once the folder is closed, each of its entries
 /// is held to the rule for a name inside a kept directory
 /// ([`crate::private::entries_are_own`]: this account's own regular file or
 /// directory, no link, no second name, no pipe, socket or device). The
@@ -578,7 +580,7 @@ fn restore_points_dir(dir: &Path) -> Result<(), String> {
         ),
         NotOwn::Entry(why) => format!(
             "--restore-points {}: the folder holds an entry that is not this account's own \
-             restore point, and the store would read it back or write through it as this \
+             restore point, and the store would remove it or write through it as this \
              account ({why}); remove the entry, or name a folder that holds only this \
              account's own restore points",
             dir.display()
@@ -610,8 +612,8 @@ pub enum PrefixChoice {
     /// them.
     Pages,
     /// The typed DAG (ONE_MIND.md §3.5.2): blocks found by span path, only
-    /// those the request's own planned prefill wrote; text routes submit
-    /// their spans.
+    /// those a request's planned prefill wrote (never a decode step's); text
+    /// routes submit their spans.
     Dag,
 }
 
@@ -750,7 +752,7 @@ async fn submit_one(b: &Bridge, sub: Submission) {
 /// Sends the last word to a client. A refusal or a fault for a client that
 /// has left reaches no one: a refusal is still counted in the run's own
 /// totals (`refused`), and a fault is counted and written to stderr by
-/// [`Faults::lose`].
+/// [`lose`].
 async fn tell(events: &mpsc::Sender<Event>, event: Event, faults: &Faults) {
     if let Err(lost) = events.send(event).await {
         if let Event::EngineFault(text) = lost.0 {

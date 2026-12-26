@@ -92,7 +92,8 @@ impl Tree {
     }
 
     /// Records every live descendant of the leader and every member of its
-    /// group. Cheap enough to call at every poll (one read of `/proc`).
+    /// group. Cheap enough to call at every poll (one read of `/proc`). Off Linux
+    /// descendants cannot be listed and this records none.
     pub fn observe(&mut self) {
         for (pid, start) in sys::members(self.leader) {
             self.seen.entry(pid).or_insert(start);

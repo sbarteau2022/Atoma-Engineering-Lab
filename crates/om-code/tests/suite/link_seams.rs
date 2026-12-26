@@ -169,3 +169,23 @@ fn a_changed_symbol_gives_its_proven_uses_and_its_variants_uses() {
         ]
     );
 }
+
+/// A hole that names a raw-identifier variant (`r#type`) is a FILE seam:
+/// the query compares `type`, so the hole's `r#` must be stripped as well.
+#[test]
+fn a_hole_naming_a_raw_identifier_variant_widens_to_its_file() {
+    let lib = "pub mod k;\npub mod hidden;\n";
+    let k = "#[allow(non_camel_case_types)]\npub enum Kind { r#type, B }\n";
+    let hidden = "pub fn h() -> u8 { my_macro!(E::r#type) }\n";
+    let g = graph(&[
+        ("a/src/lib.rs", lib),
+        ("a/src/k.rs", k),
+        ("a/src/hidden.rs", hidden),
+    ]);
+    let e = find_symbols(&g, "a::k::Kind", Some(SymbolKind::Enum));
+    let got = classes(&g, &enum_seams(&g, &e));
+    assert!(
+        got.contains(&(SeamClass::File, "a/src/hidden.rs".into(), 0)),
+        "{got:?}"
+    );
+}

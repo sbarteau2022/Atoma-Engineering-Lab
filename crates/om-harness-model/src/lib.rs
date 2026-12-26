@@ -23,10 +23,14 @@
 //!   its record, and the judges `om-loop --judge` asks of it.
 //! - [`clock`]: [`WallClock`], the clock and file-based cancel flag of a real
 //!   run.
+//! - [`aggregate`]: the report of every closed run and dispatch, compiled
+//!   by `om-report` at close with no one asking (packet AGG-1).
 //! - [`enrol`]: `om-loop mind enrol`, text atoms from one finished, replayed
 //!   and verified run (packet DIST-4).
 //! - [`memory`]: [`ShardMemory`], the memory port over `om-memory`'s
 //!   embedded shard, behind this crate's feature `edge` (packet LOOP-2).
+//! - [`steps`]: the files of a run as they stood before each model call
+//!   (packet STEP); [`step_command`] opens a finished run at a turn.
 //! - [`turns_file`]: the file of user turns `om-loop --turns` reads (packet
 //!   HAR-TURN), in a stated text format.
 //!
@@ -45,32 +49,44 @@
 //!   hosted API. The `#[ignore]`d tests in `tests/suite/real_endpoint.rs` and
 //!   the recorder are how that is done.
 //! - No TLS, no redirects, no proxies, no keep-alive (see [`http`]).
-//! - Non-streaming only. A server that ignores `"stream": false` and streams
-//!   would answer with a content type the port refuses.
+//! - A reply is asked for whole, or as a stream under `--tap` ([`stream`]).
+//!   A server that streams although it was asked for a whole reply answers
+//!   with a content type the port refuses.
 //! - The reply reader accepts the documented OpenAI shape and is lenient in
 //!   one place (an absent `content` is null); everything else it does not
 //!   know is ignored, and everything it needs and cannot read is a typed
 //!   `Malformed`.
 
+pub mod acp;
+pub mod aggregate;
 pub mod arms;
 pub mod call_command;
 pub mod campaign;
 pub mod clock;
 pub mod code_command;
+pub mod context_command;
 pub mod coord_run;
 pub mod dispatch;
 pub mod enrol;
 pub mod gate;
 pub mod govern;
+pub mod handback;
 pub mod http;
 pub mod kit;
+pub mod kit_pack;
 pub mod kit_trial;
+pub mod mcp_http;
 pub mod memory;
+pub mod past_runs;
 pub mod port;
 pub mod record_lines;
 pub mod regulate;
 pub mod shell;
 pub mod slice_command;
+pub mod slice_plan;
+pub mod step_command;
+pub mod steps;
+pub mod stream;
 pub mod task_set;
 pub mod tree;
 pub mod turns_file;

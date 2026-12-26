@@ -9,7 +9,7 @@
 //!
 //! See the crate documentation for the protocol revision, the identity scheme
 //! and the stated limits. This module is the implementation; everything it
-//! does to the child is in [`McpStdio::start`] (spawn) and the private
+//! does to the child is in [`McpClient::start`] (spawn) and the private
 //! `Session` (reading, writing, killing).
 
 use crate::json::{self, Node, Value};
@@ -59,7 +59,7 @@ pub const MAX_LINE_BYTES: usize = 1 << 30;
 /// The longest startup deadline a configuration may name.
 pub const MAX_STARTUP_MILLIS: u64 = 3_600_000;
 
-fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
+pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.mcp: {what} ({detail})"))
 }
 
@@ -210,14 +210,14 @@ struct Capture {
     done: bool,
 }
 
-struct Answer {
-    is_error: bool,
-    raw: Vec<u8>,
+pub(crate) struct Answer {
+    pub(crate) is_error: bool,
+    pub(crate) raw: Vec<u8>,
     /// Offset in the server's output of `raw`'s first byte.
-    stream_offset: u64,
+    pub(crate) stream_offset: u64,
 }
 
-enum Exchange {
+pub(crate) enum Exchange {
     Answered(Answer),
     TimedOut,
     OutputLimit,
@@ -673,6 +673,55 @@ impl Session {
     }
 }
 
+/// One connection to a server as the protocol code sees it: a stdio child
+/// ([`Session`]) or a Streamable HTTP endpoint ([`crate::http`]). The
+/// handshake, the tool list and the reading of a tool result are written
+/// once, over this, so both transports keep the same rules.
+pub(crate) trait Wire: Send {
+    /// The id of the next request.
+    fn take_id(&mut self) -> i64;
+    /// Sends `request` (whose id is `id`) and reads until the matching
+    /// answer, the deadline, or a fault. Any fault, timeout or output-limit
+    /// ends the session.
+    fn exchange(
+        &mut self,
+        request: Vec<u8>,
+        id: i64,
+        deadline: Instant,
+        output_limit: Option<u64>,
+    ) -> Result<Exchange, OmError>;
+    /// Sends a notification, which has no answer.
+    fn send(&mut self, bytes: Vec<u8>) -> Result<(), OmError>;
+    /// Ends the session because of a protocol fault and returns the refusal.
+    fn fault(&mut self, grace: Duration, what: &str, detail: String) -> OmError;
+    /// Why the session ended, once it has.
+    fn ended(&self) -> Option<&str>;
+}
+
+impl Wire for Session {
+    fn take_id(&mut self) -> i64 {
+        Session::take_id(self)
+    }
+    fn exchange(
+        &mut self,
+        request: Vec<u8>,
+        id: i64,
+        deadline: Instant,
+        output_limit: Option<u64>,
+    ) -> Result<Exchange, OmError> {
+        Session::exchange(self, request, id, deadline, output_limit)
+    }
+    fn send(&mut self, bytes: Vec<u8>) -> Result<(), OmError> {
+        Session::send(self, bytes)
+    }
+    fn fault(&mut self, grace: Duration, what: &str, detail: String) -> OmError {
+        Session::fault(self, grace, what, detail)
+    }
+    fn ended(&self) -> Option<&str> {
+        self.ended.as_deref()
+    }
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         // The specification's shutdown: close the server's input, give it a
@@ -681,10 +730,12 @@ impl Drop for Session {
     }
 }
 
-/// A running, handshaken MCP server behind pipes. Implements
-/// [`ToolTransport`]; wrap it in [`om_harness::ToolExecutor`].
-pub struct McpStdio {
-    session: Session,
+/// A running, handshaken MCP server: a child behind pipes
+/// ([`McpClient::start`]) or a Streamable HTTP endpoint
+/// ([`McpClient::connect_http`]). Implements [`ToolTransport`]; wrap it in
+/// [`om_harness::ToolExecutor`].
+pub struct McpClient {
+    session: Box<dyn Wire>,
     tools: Vec<ListedTool>,
     identity: Digest32,
     protocol: String,
@@ -693,7 +744,7 @@ pub struct McpStdio {
     tools_digest: Digest32,
 }
 
-fn put(hasher: &mut Sha256, bytes: &[u8]) {
+pub(crate) fn put(hasher: &mut Sha256, bytes: &[u8]) {
     hasher.update((bytes.len() as u64).to_le_bytes());
     hasher.update(bytes);
 }
@@ -844,19 +895,19 @@ fn tool_name_ok(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
 }
 
-struct Handshake {
-    protocol: String,
-    name: String,
-    version: String,
-    tools: Vec<ListedTool>,
-    tools_digest: Digest32,
+pub(crate) struct Handshake {
+    pub(crate) protocol: String,
+    pub(crate) name: String,
+    pub(crate) version: String,
+    pub(crate) tools: Vec<ListedTool>,
+    pub(crate) tools_digest: Digest32,
 }
 
-impl McpStdio {
+impl McpClient {
     /// Checks the program against its pinned digest, starts it with a cleared
     /// environment, performs the handshake and reads the tool list. Any
     /// failure ends the child and is a refusal.
-    pub fn start(config: McpConfig) -> Result<McpStdio, OmError> {
+    pub fn start(config: McpConfig) -> Result<McpClient, OmError> {
         let (env, by_name) = check_config(&config)?;
         check_program(&config)?;
         let mut session = Session::spawn(&config)?;
@@ -899,8 +950,8 @@ impl McpStdio {
         }
         let identity = Digest32(hasher.finalize().into());
 
-        Ok(McpStdio {
-            session,
+        Ok(McpClient {
+            session: Box::new(session),
             tools: handshake.tools,
             identity,
             protocol: handshake.protocol,
@@ -910,8 +961,25 @@ impl McpStdio {
         })
     }
 
+    /// A client over a wire that is already handshaken (the HTTP edge).
+    pub(crate) fn from_parts(
+        session: Box<dyn Wire>,
+        handshake: Handshake,
+        identity: Digest32,
+    ) -> McpClient {
+        McpClient {
+            session,
+            tools: handshake.tools,
+            identity,
+            protocol: handshake.protocol,
+            server_name: handshake.name,
+            server_version: handshake.version,
+            tools_digest: handshake.tools_digest,
+        }
+    }
+
     fn expect_answer(
-        session: &mut Session,
+        session: &mut dyn Wire,
         method: &str,
         request: Vec<u8>,
         id: i64,
@@ -940,7 +1008,7 @@ impl McpStdio {
         }
     }
 
-    fn parse_answer(session: &mut Session, answer: &Answer, what: &str) -> Result<Node, OmError> {
+    fn parse_answer(session: &mut dyn Wire, answer: &Answer, what: &str) -> Result<Node, OmError> {
         json::parse(&answer.raw).map_err(|e| {
             session.fault(
                 Duration::ZERO,
@@ -955,7 +1023,10 @@ impl McpStdio {
         })
     }
 
-    fn handshake(session: &mut Session, deadline: Instant) -> Result<Handshake, OmError> {
+    pub(crate) fn handshake(
+        session: &mut dyn Wire,
+        deadline: Instant,
+    ) -> Result<Handshake, OmError> {
         let id = session.take_id();
         let request = rpc::initialize_request(
             id,
@@ -965,7 +1036,7 @@ impl McpStdio {
         );
         let answer = Self::expect_answer(session, "initialize", request, id, deadline)?;
         let result = Self::parse_answer(session, &answer, "initialize result")?;
-        let shape = |session: &mut Session, node: &Node, why: String| -> OmError {
+        let shape = |session: &mut dyn Wire, node: &Node, why: String| -> OmError {
             session.fault(
                 Duration::ZERO,
                 "the server's initialize result is not acceptable",
@@ -1028,7 +1099,7 @@ impl McpStdio {
                 ))
             }
         }
-        let info = |session: &mut Session, key: &str| -> Result<String, OmError> {
+        let info = |session: &mut dyn Wire, key: &str| -> Result<String, OmError> {
             let Some(server_info) = result.get("serverInfo").filter(|m| m.value.is_object()) else {
                 return Err(shape(
                     session,
@@ -1073,7 +1144,7 @@ impl McpStdio {
             pages += 1;
             digest.update((answer.raw.len() as u64).to_le_bytes());
             digest.update(&answer.raw);
-            let fail = |session: &mut Session, at: usize, why: String| -> OmError {
+            let fail = |session: &mut dyn Wire, at: usize, why: String| -> OmError {
                 session.fault(
                     Duration::ZERO,
                     "the server's tools/list result is not acceptable",
@@ -1202,11 +1273,11 @@ impl McpStdio {
 
     /// Why the session ended, if it has. An ended session refuses every call.
     pub fn ended(&self) -> Option<&str> {
-        self.session.ended.as_deref()
+        self.session.ended()
     }
 }
 
-impl ToolTransport for McpStdio {
+impl ToolTransport for McpClient {
     fn identity(&self) -> Digest32 {
         self.identity
     }

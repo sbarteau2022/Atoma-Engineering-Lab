@@ -25,9 +25,11 @@
 //! - an in-memory view ([`view`]) that every read goes to, with no store
 //!   handle, so no read reaches the store (rule 1).
 //!
-//! What it is not. It does not rank (rule 5 is the DAG-4 address lookup,
-//! R-050, which reads the view). It does not mint by itself: T-7 and the
-//! distillation protocol call [`Mind::mint`].
+//! What it is not. It does not rank: ranking (rule 5, the DAG-4 address
+//! lookup, R-050) is not in this crate, and no code reads the view to rank
+//! yet. It does not mint by itself: a caller does, through `Mind::mint`. The
+//! callers in this tree are `om-loop mind mint`, `om-loop mind enrol` and
+//! a plain `om-loop` run with `--enrol-mind DIR` (at a verified close).
 //!
 //! The `surreal` feature. The engine sits behind it, off by default, as
 //! `om-memory` keeps Qdrant Edge behind `edge` (R-2): the default build holds

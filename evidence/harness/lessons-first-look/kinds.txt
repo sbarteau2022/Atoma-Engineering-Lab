@@ -1,0 +1,37 @@
+task=dedupe sessions=42 reported=0 silenced=0
+task=split sessions=54 reported=13 silenced=6
+s010 split om-discover::describe reported=too_many_arguments silenced=too_many_arguments
+s022 split om-harness-model::parse_args reported=type_complexity silenced=type_complexity
+s025 split om-frontier::stage_attempt reported=type_complexity silenced=-
+s031 split om-sched::handle_step_result reported=too_many_arguments silenced=too_many_arguments
+s041 split om-freeze::check_ledger reported=too_many_arguments silenced=-
+s043 split om-reuse::cmd_mem1 reported=type_complexity silenced=-
+s044 split om-harness::merge_code reported=type_complexity silenced=-
+s045 split om-harness::splice_check_code reported=too_many_arguments silenced=-
+s046 split om-sched::encode_into reported=too_many_arguments silenced=too_many_arguments
+s049 split om-harness::verify reported=type_complexity silenced=-
+s061 split om-sched::build reported=too_many_arguments silenced=too_many_arguments
+s078 split om-drive::record reported=too_many_arguments silenced=-
+s094 split om-reuse::replay reported=too_many_arguments silenced=too_many_arguments
+atom s004/001-failure-with-reason.atom check='cargo test -p om-discover' names=E0425 said_bytes=0 cause_bytes=0
+atom s010/001-failure-with-reason.atom check='cargo clippy -p om-discover --all-targets -- -D warnings' names=too-many-arguments said_bytes=0 cause_bytes=0
+atom s010/002-failure-with-reason.atom check='cargo test -p om-discover' names=- said_bytes=0 cause_bytes=0
+atom s012/001-failure-with-reason.atom check='cargo check -p om-server --all-targets' names=E0599 said_bytes=0 cause_bytes=0
+atom s016/001-failure-with-reason.atom check='cargo check -p om-harness-model --all-targets' names=E0599 said_bytes=0 cause_bytes=0
+atom s022/001-failure-with-reason.atom check='cargo clippy -p om-harness-model --all-targets -- -D warnings' names=type-complexity said_bytes=0 cause_bytes=0
+atom s025/001-failure-with-reason.atom check='cargo clippy -p om-frontier --all-targets -- -D warnings' names=E0391 said_bytes=0 cause_bytes=0
+atom s032/001-failure-with-reason.atom check='cargo clippy -p om-harness --all-targets -- -D warnings' names=question-mark said_bytes=0 cause_bytes=0
+atom s041/001-failure-with-reason.atom check='cargo clippy -p om-freeze --all-targets -- -D warnings' names=too-many-arguments said_bytes=0 cause_bytes=0
+atom s043/001-failure-with-reason.atom check='cargo clippy -p om-reuse --all-targets -- -D warnings' names=type-complexity said_bytes=0 cause_bytes=0
+atom s045/001-failure-with-reason.atom check='cargo clippy -p om-harness --all-targets -- -D warnings' names=too-many-arguments said_bytes=0 cause_bytes=0
+atom s049/001-failure-with-reason.atom check='cargo check -p om-harness --all-targets' names=E0277 said_bytes=0 cause_bytes=0
+atom s049/002-failure-with-reason.atom check='cargo clippy -p om-harness --all-targets -- -D warnings' names=type-complexity said_bytes=0 cause_bytes=0
+atom s054/001-failure-with-reason.atom check='cargo check -p om-harness --all-targets' names=E0308 said_bytes=0 cause_bytes=0
+atom s056/001-failure-with-reason.atom check='cargo check -p om-frontier --all-targets' names=E0308 said_bytes=0 cause_bytes=0
+atom s061/001-failure-with-reason.atom check='cargo clippy -p om-sched --all-targets -- -D warnings' names=too-many-arguments said_bytes=0 cause_bytes=0
+atom s078/001-failure-with-reason.atom check='cargo clippy -p om-drive --all-targets -- -D warnings' names=too-many-arguments said_bytes=0 cause_bytes=0
+atom s080/001-failure-with-reason.atom check='cargo check -p om-ir --all-targets' names=E0425 said_bytes=0 cause_bytes=0
+atom s083/001-failure-with-reason.atom check='cargo check -p om-ir --all-targets' names=- said_bytes=0 cause_bytes=0
+atom s090/001-failure-with-reason.atom check='cargo clippy -p om-harness-model --all-targets -- -D warnings' names=needless-lifetimes said_bytes=0 cause_bytes=0
+atom s094/001-failure-with-reason.atom check='cargo clippy -p om-reuse --all-targets -- -D warnings' names=too-many-arguments said_bytes=0 cause_bytes=0
+failure_atoms=21 with_said_or_cause=0

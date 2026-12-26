@@ -174,6 +174,25 @@ fn evaluate(ws: &mut WebSocket<TcpStream>, files: HashMap<String, Vec<u8>>) -> S
                 let command = frame["command"].as_str().unwrap().to_string();
                 let output = if command.starts_with("date ") {
                     "1000.5\n".to_string()
+                } else if let Some(list) = command.strip_prefix("for p in ") {
+                    // The deliverables check: a size or `-` for each path.
+                    let list = list.split("; do").next().unwrap();
+                    list.split('\'')
+                        .skip(1)
+                        .step_by(2)
+                        .map(|p| match seen.files.get(p) {
+                            Some(bytes) => format!("{}\n", bytes.len()),
+                            None => "-\n".to_string(),
+                        })
+                        .collect()
+                } else if let Some(rest) = command.strip_prefix("[ -e '") {
+                    let path = rest.split('\'').next().unwrap();
+                    if seen.files.contains_key(path) {
+                        "yes\n"
+                    } else {
+                        "no\n"
+                    }
+                    .to_string()
                 } else if command.starts_with("find ") {
                     "/app/loads.csv\n/app/stray.txt\n".to_string()
                 } else {
@@ -345,6 +364,7 @@ fn a_model_with_no_eyes_is_offered_none() {
             "read_file",
             "write_file",
             "edit_file",
+            "calc",
             "recall"
         ]
     );
@@ -390,6 +410,105 @@ fn when_the_time_is_up_the_model_is_asked_for_its_answer() {
     let asked = asked.lock().unwrap();
     // The tools stay, so the endpoint takes the calls of the history.
     assert_eq!(asked.last().unwrap()["tools"], asked[0]["tools"]);
+}
+
+#[test]
+fn a_missing_deliverable_is_named_until_the_end() {
+    let (base, asked) = model(|n, body| {
+        if body["tool_choice"] == "none" {
+            return say("");
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        call(
+            &format!("c{n}"),
+            "bash",
+            json!({"command": format!("step {n}")}),
+        )
+    });
+    let mut ws = connect("gemini-test", &base);
+    let mut first = task(20, json!([]));
+    first["instruction"] =
+        json!("Read `/app/loads.csv`. Write one file, `/app/results.json`, holding the mass.");
+    send(&mut ws, first);
+    let mut inputs = HashMap::new();
+    inputs.insert("/app/loads.csv".to_string(), b"span,4\n".to_vec());
+    let seen = evaluate(&mut ws, inputs);
+    // No answer came, so the state of the file the task asked for is said.
+    assert!(
+        seen.done.starts_with("No final answer was made"),
+        "{}",
+        seen.done
+    );
+    assert!(
+        seen.done.contains("/app/results.json (not written)"),
+        "{}",
+        seen.done
+    );
+    let asked = asked.lock().unwrap();
+    let opening = asked[0]["messages"].to_string();
+    assert!(opening.contains("Files the task asks for, which do not exist yet: /app/results.json."));
+    assert!(!opening.contains("exist yet: /app/loads.csv"));
+    let last = asked.last().unwrap()["messages"].to_string();
+    assert!(
+        last.contains("Notice from the harness: 25% of the work time is used and these deliverables are missing or empty: /app/results.json."),
+        "{last}"
+    );
+}
+
+#[test]
+fn numbers_are_worked_in_the_calculator_and_kept_in_a_workbook() {
+    let lines = json!([
+        {"given": "q", "value": 250, "unit": "psf", "source": "loads.csv line 2"},
+        {"given": "f", "value": "15", "unit": "psf", "source": "brief"},
+        {"given": "s", "value": "12", "unit": "ft", "source": "plan"},
+        {"line": "P", "formula": "(q + f) * s**2", "unit": "lb"}
+    ]);
+    let (base, asked) = model(move |n, _| match n {
+        0 => call(
+            "a",
+            "calc",
+            json!({"action": "run", "book": "notes/book.jsonl", "lines": lines}),
+        ),
+        1 => call(
+            "b",
+            "calc",
+            json!({"action": "run", "book": "notes/book.jsonl",
+            "lines": [{"recheck": "P", "formula": "q*s*s + f*s*s"}]}),
+        ),
+        2 => call(
+            "c",
+            "calc",
+            json!({"action": "open", "book": "notes/book.jsonl"}),
+        ),
+        3 => call(
+            "d",
+            "calc",
+            json!({"action": "run", "book": "notes/book.jsonl",
+            "lines": [{"line": "W", "formula": "P * 1.6", "unit": "lb"}]}),
+        ),
+        _ => call("e", "finish", json!({"summary": "P = 38160 lb"})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "P = 38160 lb");
+    let book = String::from_utf8(seen.files["notes/book.jsonl"].clone()).unwrap();
+    assert_eq!(book.lines().count(), 5, "{book}");
+    assert!(book.contains(r#""recheck":"P","formula":"q*s*s + f*s*s","shows":"agrees""#));
+    let asked = asked.lock().unwrap();
+    let said = asked.last().unwrap()["messages"].to_string();
+    assert!(said.contains("P = 38160 lb"), "{said}");
+    assert!(said.contains("4 lines, 0 may not be used yet"), "{said}");
+    assert!(
+        said.contains("the bare number 1.6 needs a source"),
+        "{said}"
+    );
+    // The refused line was not written.
+    assert!(!book.contains("\"W\""));
+    // The system prompt carries the rule.
+    assert!(asked[0]["messages"][0]["content"]
+        .to_string()
+        .contains("Never do arithmetic in your head"));
 }
 
 #[test]

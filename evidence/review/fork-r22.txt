@@ -1,0 +1,707 @@
+fork-r22: counterfactual forks. Branch a recorded run at one regulator decision, replay
+forward with the other option, and write the measured difference as a regret record. R22 card.
+
+Date: 2026-12-23 (UTC). Repository read at main c826747, read-only. Author: a research
+subagent of the R22 brigade. Nothing was built, run or measured for this card. Under R15 the
+author certifies nothing; this is input for the orchestrator.
+
+Labels used below.
+  READ      read in this repository at c826747 (file and line given).
+  REPO      a count the repository's own evidence files report; cited, not re-run here.
+  EXTERNAL  published outside, opened for this card on 2026-12-23, not reproduced here.
+  DESIGNED  specified here, not built.
+  OPEN      unknown or contested.
+REPO counts are the repository's own, printed by its tests and kept in its evidence files;
+this card did not re-run them and gives them no label of its own. INHERITED is not used: no
+claim here comes from a source repository of ONE_MIND section 4. Nothing in this card is
+MEASURED. Where a source could not be opened or a claim could not be checked, the text says
+"not verified".
+
+
+1. THE IDEA, AND WHAT IT IS NOT
+
+1.1 Statement (DESIGNED). fork(R, k, o) is an operation on a recorded run R:
+      R  a closed run directory that verify_run accepts (five logs and a manifest);
+      k  the sequence number of one Decide receipt in R's regulator log, at one of the
+         decision points of the closed set D (ONE_MIND 3.6);
+      o  an option index of that decision other than the one the run took.
+    It replays R's prefix exactly as verify_run does, answers decision k with option o, runs
+    the rest live on a fresh engine with the default continuation, and returns a typed record:
+    what R cost, what the fork cost, in counts, and whether every reply is token for token
+    R's. In the vocabulary of 3.6 it measures the advantage of option o at state s_k under
+    the continuation the run had: A0(s_k, o) = cost(o at s_k, then the baseline) minus
+    cost(the baseline from s_k).
+1.2 Why cost only. Every option offered at a point of D is in Pi_exact(s): its output token
+    ids equal the default plan's (3.6, gate G-REG-5). So two arms of a fork differ in work
+    and not in replies, and no quality judge is needed. This is a premise the fork CHECKS
+    (replies compared token for token) and never assumes; see 4.6 for the case where it fails
+    for a reason that is not the option (a deadline or a cancel in the suffix).
+1.3 Why it matters here. The acting policy at the scheduler points went through versions 2,
+    3 and 4 around 2026-12-18, each found by a whole-run counted A/B and a diagnosis by hand
+    (REPO: evidence/review/acting-cost-2026-12-18.txt, acting-finish-cost.txt). The rules text
+    of version 4 itself records a price that looked right in Shadow and lost when acted on
+    (READ: crates/om-drive/src/policy.rs:209, the preempt clause). A fork answers that
+    question per decision, from the Shadow record, before a policy version is written.
+1.4 What it is not.
+    - Not a simulator. Vidur and BLIS predict latency from a fitted model (FRONTIER
+      LIT-A-ADAPT-17, 19; EXTERNAL; errors under 9 % and a median of 6.7 % as entered
+      there). A fork runs the real planner and the real executor again.
+    - Not off-policy estimation. Nothing is reweighted; the other option is executed.
+    - Not agent-level attribution (which step made the agent fail). There the output changes
+      and a judge scores it. Here the output is held equal and only cost is read.
+    - Not a time measurement on the reference executor. It is a count of scheduler work on a
+      stand-in model (READ: crates/om-drive/src/lib.rs:17-24).
+    - Not evidence for G-SHIP part 2. That gate excludes shadow computation and replay of a
+      past choice (READ: ONE_MIND.md:2558). A fork ledger is history a later acting arm could
+      read; only a served comparison with history withheld closes the gate.
+    - Not for options of the lossy class Pi_eps. Those change replies; a fork of one would
+      need a quality measure and is PR-REG-2's subject, not this card's.
+    - Not a way to move regulator state. G-REG-4 lets z move only on an engine or verifier
+      receipt. Whether a fork's engine receipt may count is the owner's call (8.6); this
+      card keeps fork receipts in a cost ledger and nowhere else.
+
+
+2. GROUNDING: THE CODE THIS LANDS IN (READ at c826747)
+
+2.1 What a recorded run is. crates/om-drive/src/run.rs:9-18: inputs.log (om_sched InputLog),
+    decisions.log (DecisionLog), core.log (om_core CoreLog), regulator.log (RegulatorLog),
+    forward.log, manifest.bin; a journaled run adds checkpoints.log. The manifest binds the
+    five heads, both policy digests, the regulator mode and the counts (run.rs:30-44).
+2.2 Which log is the input. The scheduler's input log. Its events are Open, Submit,
+    SubmitTyped, Cancel, Tick, RequestStep, RequestStepAhead, StepResult, StepFailed, Adopt,
+    Spilled, PageSpilled (crates/om-sched/src/record.rs:269, encoding at :31-43). Six of
+    them come from outside: Open, Submit, SubmitTyped, Cancel, Tick and Adopt. The others
+    are the driver's own: a request for a plan, the engine's answer to a plan, named by
+    plan_id, and the confirmation of a spill. That split decides everything in 2.5.
+2.3 Where a decision is recorded.
+    a. regulator.log, EventBody::Decide(DecideBody): the subject, the Decision (point,
+       options, default index), the Verdict (chosen, proposed, mode, F by option) and the
+       throttle (crates/om-regulator/src/ir/regulator.rs:1768, Verdict at :1278). Written in
+       Shadow and Acting only; Off writes no decision receipt (:1788).
+    b. decisions.log holds the consequence (Admitted, Held, Evicted with its victims,
+       Preempted, Planned with its entries and tokens, Finished) and not the options
+       (crates/om-sched/src/record.rs:316).
+    c. forward.log holds the speculation point: option count, option set digest, the
+       regulator's answer and the answer taken (crates/om-drive/src/record.rs:1018).
+    A regulator receipt carries its own seq, prev and policy digest and no input index or
+    plan id (ir/regulator.rs:1887-1903). So (run, decision) is addressed by the receipt's seq,
+    and where it falls in the input log is known only by replaying.
+2.4 Where the regulator is asked. Inside planning, which only RequestStep and
+    RequestStepAhead start: crates/om-sched/src/machine.rs:2089 (admission), :2488 and :2827
+    (take), :2564 (preempt), :1594 (evict). The driver's policy turns each into options with
+    costs and calls Shared::ask (crates/om-drive/src/policy.rs:782), at six sites: :1246
+    admission, :1334 evict, :1380 take, :1436 preempt, :1500 and :1547 the reuse variants.
+    The speculation point is asked elsewhere (policy.rs:1079 speculation_choice, and the lane
+    at crates/om-drive/src/lane.rs:1110 and :1129).
+2.5 Can Acting with a forced choice at one decision be driven from the recorded input log?
+    In three parts, and the answer differs for each.
+    a. The prefix: yes, and the code exists. verify_run_inner (run.rs:1014) opens the same
+       Pipeline on a fresh engine with RegSide::replaying (run.rs:1318), feeds each
+       logged input, re-runs every plan on the engine and requires the result to be the
+       logged one (loop at run.rs:1434; same_result at :721). The regulator replays its tape
+       and takes each decision's costs from the logged receipt, because measured
+       microseconds do not reproduce (policy.rs:566-569, :646-661).
+    b. The forced decision: no seam exists. RegSide has two arms, Live and Replay
+       (policy.rs:485-496). Replay refuses any event whose receipt is not the logged one
+       (:551-563, :671-677). Acting returns the regulator's argmin and nothing else. There is
+       no way to answer one decision with a named option.
+    c. The suffix: no, by construction. From the deviation on, the logged RequestStep and
+       StepResult inputs belong to plans the fork never builds: the replay loop looks each
+       plan's outcome up by plan_id (run.rs:1422) and refuses a missing or different one
+       (:1458, :1498). The suffix must be driven live, as Driver::step_once does
+       (crates/om-drive/src/driver.rs:457-585), on a real engine. Only the outside inputs of
+       2.2 can be reused, and where they fall among the fork's new steps is a modelling
+       choice (4.6), not something the log states.
+    d. One more limit for an ACTING parent. In the suffix the regulator's costs are fresh
+       measurements (Knowledge::micros, policy.rs:464-470, fed from the engine's timeline at
+       pipeline.rs:1519), so an acting continuation reproduces only where the argmin does not
+       depend on microseconds. A SHADOW parent has no such problem: the continuation answers
+       the default whatever the costs are. The server offers Shadow and Off only
+       (crates/om-server/src/main.rs:173-174), so every served record is such a parent.
+2.6 Which cost fields a record already carries.
+    - Per option, in the Decide receipt: PlanCost { expected_tokens, expected_micros, pages,
+      predicted_error, info_gain, expected_accepted } (ir/regulator.rs:1019) and the F terms
+      the regulator computed from them (free_energy.rs:42: four weighted terms and a total).
+      expected_micros is the run's mean rate times the option's tokens (policy.rs:38-43), so
+      within one decision it carries nothing the tokens do not.
+    - Per step, in core.log (crates/om-core/src/ir.rs:2098): input token ids by row, pages
+      read, pages appended, plan id, engine receipt. Launches, weight bytes read, store calls,
+      compiles and graph builds are NotReported on these executors
+      (crates/om-drive/src/record.rs:46-47). Measured and outside the digest: wall_ns,
+      encode_ns (ir.rs:2784).
+    - Per request (ir.rs:2961): step_count, output_tokens, output_digest, stop reason.
+    - In decisions.log: tokens per plan, tokens out per step, preemptions with the tokens the
+      victim had generated, eviction victims, per-request steps at finish.
+    - Recomputed by any replay and not stored: SchedStats (crates/om-sched/src/types.rs:178:
+      steps, prefill_tokens, decode_tokens, prefix_hit_tokens, evicted_pages, preemptions).
+    - A table of measured step cost by kind and row count can be read from a run
+      (run.rs:574 row_costs, :634 row_cost, which refuses an unmeasured shape by name).
+2.7 What already compares two runs. crates/om-drive/tests/acting_cost.rs drives one workload
+    in Off and in Acting and counts steps, tokens, preemptions, evicted pages and the step
+    each request ended on (struct Counted, :27-46). It is a test, it compares whole policies,
+    and its per-decision reading was done by hand.
+2.8 What exists that is called a restore point, and what it is not. Stage OFF writes an
+    evicted block's recurrent checkpoint or K/V page to a file and reads it back on a prefix
+    hit (crates/om-drive/src/restore.rs:1-30). WAL-1's checkpoints are cuts across the five
+    logs: heads, counts and byte lengths (crates/om-drive/src/journal.rs:97-106). Neither
+    restores a run at a step. SchedulerCore owns a Box<dyn Policy>, is not Clone and has no
+    state encoding (crates/om-sched/src/machine.rs:411). The scheduler alone can be replayed
+    from its input log with no engine (crates/om-sched/src/replay.rs:17-18), and the engine
+    can read and write a page or a snapshot by id (crates/om-engine-sys/src/engine.rs:2204-
+    2268). So the parts of a whole-state restore point exist; the thing does not.
+2.9 What is missing, in one list.
+    M1 a seam that answers one decision with a named option, gated as acting is gated;
+    M2 a live continuation from a replayed prefix (today a Driver can only be opened fresh,
+       driver.rs:182-256);
+    M3 a typed regret record, its encoding, a ledger file and a command;
+    M4 counting of work outside a test;
+    M5 a rule for outside inputs that arrive after the fork point;
+    M6 a whole-state restore point;
+    M7 any way to fork a run recorded in Off (no Decide receipts), or on MLX (every scheduler
+       set there is the default alone, ir/regulator.rs:3194, so the gate refuses the option).
+2.10 The smallest honest fork on the reference executor (DESIGNED; the packet).
+    Parent: a closed Shadow run on Executor::Reference at pipeline depth 1 (no
+    RequestStepAhead in its log; the served depth of a model with recurrent layers,
+    lib.rs:46-49), policy fcfs-lazy-lru, fcfs-reuse or fcfs-lane, no draft lane, no spill,
+    no width policy.
+    Point: a Decide receipt at Admission, StepBudget or PageResidency. Option: any other than
+    the one taken, and inside the point's lossless set on this executor.
+    Suffix: closed, that is, no outside input after the input in which the decision fires.
+    Anything else is refused by name. The prefix is driven by verify_run's own loop, the
+    suffix by the Driver's own step. The record holds counts and the reply check. No file
+    format, no command and no time in this first packet.
+
+
+3. FRONTIER AUDIT
+
+Already in the repository, cited and not repeated: FRONTIER.md LIT-A-DET-23 (AgentReplay:
+compare engines only on recorded token trajectories), LIT-A-DET-24 (Chronicle: cut-point
+replay, some boundaries from the record and others live), LIT-A-DET-25 (replay fidelity
+depends on what is compared and where randomness is re-seeded), LIT-A-ADAPT-17 and 19 (Vidur
+and BLIS, what-if by a latency model), LIT-A-SPEC-62 to 64 (controllers at the speculation
+point, two with regret bounds). A grep of ONE_MIND.md and FRONTIER.md on 2026-12-23 finds no
+entry whose subject is record-and-replay debugging, deterministic simulation testing,
+off-policy evaluation, counterfactual regret or hindsight labelling; the words occur only in
+passing (the relay report's counterfactual lines, the regret bounds of LIT-A-SPEC-63 and 64,
+a hindsight optimum in one scheduling entry). The thirteen sources below fill that.
+
+3.1 rr. O'Callahan, Jones, Froyd, Huey, Noll, Partush, "Engineering Record And Replay For
+    Deployability", USENIX ATC 2017; extended report arXiv 1705.05937 (read on ar5iv, first
+    100,000 characters). https://ar5iv.labs.arxiv.org/html/1705.05937
+    Shows: record only what is not deterministic (system call results, signals, the timing
+    of asynchronous events and of thread switches) and run one thread at a time; then replay
+    reproduces the state. Recording costs under 2x on four of five workloads (1.49x to
+    1.79x) and 7.85x on the fifth. Checkpoints for reverse execution are made by forking the
+    address space copy-on-write, each in "less than ten milliseconds".
+    Label: EXTERNAL. Relevance: the two ideas a fork needs, a narrow nondeterministic
+    boundary and a cheap checkpoint. We have the first (the input log of 2.2) and not the
+    second (2.8). Need not be re-measured: that boundary recording is cheap and that
+    copy-on-write checkpoints make stepping back affordable. What does not transfer: our
+    engine state is a page pool behind an FFI, on MLX held by the MLX runtime; whether a
+    process fork preserves that is not verified, and om-drive forbids unsafe code.
+
+3.2 Deterministic simulation testing. FoundationDB documentation, "Simulation and Testing"
+    (project page, read 2026-12-23). https://apple.github.io/foundationdb/testing.html
+    Shows: a whole cluster run inside one single-threaded process with simulated network,
+    disks, failures and time, so a run repeats exactly; the project states an estimate of
+    about a trillion CPU-hours of simulated time. Performance is tested separately, live.
+    Label: EXTERNAL (a project's own page, not peer reviewed). The SIGMOD 2021 paper was
+    found by search and not opened: not verified.
+    Relevance: om-sched is already such a core (no clock, no engine, a pure function of its
+    input log). The lesson taken: determinism is what makes a perturbed re-run a controlled
+    experiment, and timing stays a separate, live measurement. Need not be re-measured: that
+    a deterministic core makes single-change experiments repeatable.
+
+3.3 Counterfactual estimation by reweighting. Bottou, Peters, Quinonero-Candela, Charles,
+    Chickering, Portugaly, Ray, Simard, Snelson, "Counterfactual Reasoning and Learning
+    Systems", arXiv 1209.2355v5, 2013 (PDF read, first 100,000 characters; the journal
+    reference was not on the pages read: not verified). https://arxiv.org/pdf/1209.2355v5
+    Shows: an expectation under another policy is the logged outcomes reweighted by the
+    ratio of the two policies' probabilities (sections 4.3, 4.4). Where the logging policy's
+    probability is small the weights are large and the variance is very high or infinite;
+    clipping the weights bounds it at the price of a bounded bias. The logs must come from a
+    system that randomises its actions; their data came from 22 million result pages over
+    five weeks with a random factor on one parameter.
+    Label: EXTERNAL. Relevance: this is the method a fork replaces. Our logging policy is
+    deterministic: in Shadow the default is taken with probability one, so every other
+    option has logged probability zero and reweighting is undefined. A fork needs no
+    randomised logging and no overlap, because it executes the other option. Given the state
+    and the outside inputs, a count regret is one number with no variance (4.5). Need not be
+    re-measured: that reweighting degrades as the two policies part.
+
+3.4 Trace replay under an intervention. Alomar, Hamadanian, Nasr-Esfahany, Agarwal, Alizadeh,
+    Shah, "CausalSim: A Causal Framework for Unbiased Trace-Driven Simulation", NSDI 2023
+    (best paper, per the arXiv listing); arXiv 2201.01811 (PDF read, first 100,000
+    characters). https://www.arxiv.org/pdf/2201.01811
+    Shows: trace-driven simulation assumes the trace would not have changed under the new
+    algorithm (the exogenous trace assumption). In video streaming the measured throughput
+    depends on the bitrate chosen, so the assumption fails and plain replay is biased. On ten
+    months of data their causal model cuts a distribution error by 53 % and 61 % against two
+    baseline simulators; it needs data from a randomised trial.
+    Label: EXTERNAL. Relevance: the one assumption a fork still makes. The engine is
+    re-executed, so nothing about the system is modelled; but the arrivals, cancels and
+    ticks of the suffix are replayed as recorded, and in closed-loop traffic (an agent
+    sends its next turn when the last reply ends) they would have moved. Hence 2.10 forks
+    closed suffixes only and 4.6 names the rule the next packet owes. Need not be
+    re-measured: that replay of an endogenous trace is biased.
+
+3.5 Counterfactual evaluation of single episodes. Buesing, Weber, Zwols, Racaniere, Guez,
+    Lespiau, Heess, "Woulda, Coulda, Shoulda: Counterfactually-Guided Policy Search", arXiv
+    1811.06272, 2018 (abstract page only; venue not verified).
+    https://arxiv.org/abs/1811.06272
+    Shows (abstract): take a logged episode, and with a structural causal model evaluate
+    another policy on that same episode, which they argue uses the experience better than
+    reweighting and removes bias of a model rolled out from scratch.
+    Label: EXTERNAL, abstract only. Relevance: the estimand is ours (this run, another
+    choice). They must infer the episode's hidden noise through a model. Our noise is the
+    recorded input log, and the system is deterministic given it, so nothing is inferred.
+
+3.6 Fixing the input sequence. Mao, Venkatakrishnan, Schwarzkopf, Alizadeh, "Variance
+    Reduction for Reinforcement Learning in Input-Driven Environments", arXiv 1807.02264,
+    2018 (abstract page only; venue not verified). https://arxiv.org/abs/1807.02264
+    Shows (abstract): where an outside input process drives the dynamics (queues, networks),
+    a baseline that depends on the state alone leaves high variance; one that depends on the
+    input sequence removes it, with gains on queuing and network tasks.
+    Label: EXTERNAL, abstract only. Relevance: a fork compares two arms under the identical
+    recorded input sequence. That is their baseline taken to its limit: the paired
+    difference carries no arrival noise at all.
+
+3.7 Counterfactual regret. Zinkevich, Johanson, Bowling, Piccione, "Regret Minimization in
+    Games with Incomplete Information", NIPS 2007 (proceedings PDF read).
+  https://proceedings.nips.cc/paper_files/paper/2007/file/08d98638c6fcd194a4b1e6992063e944-Paper.pdf
+    Shows: regret is decomposed per information set: change the action at one set, keep the
+    strategy everywhere else, weight by the others' probability of reaching it. Overall
+    regret is at most the sum of the positive parts of these (Theorem 3). With regret
+    matching the bound is Delta x (number of information sets) x sqrt(actions) / sqrt(T)
+    (Theorem 4). Solved an abstraction of about 1.65e12 states.
+    Label: EXTERNAL. Relevance: the regret record is their immediate counterfactual regret
+    for one player and one deterministic history. Two things carry over: the sum of
+    one-deviation regrets is a BOUND on joint regret, not equal to it; and the cost grows
+    with the number of decision sites. Need not be re-measured: that per-site regret with a
+    fixed continuation is a sound unit.
+
+3.8 The identity behind 4.4. Kakade and Langford, "Approximately Optimal Approximate
+    Reinforcement Learning", ICML 2002. Two copies of the paper were fetched and neither was
+    readable: not verified against the primary text. Read instead: Wen Sun, "Note on
+    Performance Difference Lemma", Cornell, 2021, which states the lemma and credits it to
+    that paper. https://wensun.github.io/CS4789_data_spring_2025/PDL.pdf
+    Shows (as the note states it): the value gap of two policies equals, up to a scale, the
+    expectation over the states the FIRST policy visits of the SECOND policy's advantage.
+    Label: EXTERNAL through a secondary source. Relevance: 4.4 derives the deterministic
+    finite form directly, so the card does not rest on this citation.
+
+3.9 Hindsight labels from the system's own past. Jain and Lin, "Back to the Future:
+    Leveraging Belady's Algorithm for Improved Cache Replacement", ISCA 2016 (PDF read).
+    https://cs.utexas.edu/~akanksha/isca16.pdf
+    Shows: the optimal eviction rule needs the future, but it can be run on PAST accesses; a
+    predictor trained on what it would have done then guides evictions now. A history of 8
+    times the cache is enough. Against LRU on a four-core machine, 15.0 % speed-up where the
+    best earlier policy gave 12.0 %; the predictor agrees with the optimum 81 % of the time.
+    Label: EXTERNAL. Relevance: the pattern "compute the right answer in hindsight on the
+    record, then score or train the predictor on it". For the eviction point the repository
+    already scores its two predictors against what happened (Scored receipts, packet SC-1c,
+    policy.rs:84-88). A fork adds what a wrong eviction cost. Need not be re-measured:
+    that hindsight labels from a system's own trace are a usable training signal.
+
+3.10 Hindsight relabelling. Andrychowicz et al., "Hindsight Experience Replay", arXiv
+    1707.01495, 2017 (abstract page only; venue not verified).
+    https://arxiv.org/abs/1707.01495
+    Shows (abstract): a way to learn from sparse binary rewards with any off-policy learner.
+    Label: EXTERNAL, abstract only. Relevance: weak. It re-reads past episodes under another
+    goal; a fork re-runs them under another action. Listed because the task names the
+    family; nothing in the design rests on it.
+
+3.11 Counterfactual replay for LLM agents, by resampling. Shah, "Causal Agent Replay:
+    Counterfactual Attribution for LLM-Agent Failures", arXiv 2606.08275, June 2026 (PDF
+    read). https://arxiv.org/pdf/2606.08275
+    Shows: record every nondeterministic input of an agent run, redraw the action at one
+    step, run forward K times, and read the shift in the failure rate. Redrawing a step also
+    redraws every later one, so an early step can look causal (their run-forward confound);
+    interactions are handled with Shapley values, exponential in the worst case. Validated
+    on models with planted ground truth only.
+    Label: EXTERNAL, preprint. Relevance: the nearest agent-level neighbour, and a list of
+    what exactness spares us: K rollouts per intervention, an outcome judge, and the
+    confound, since our continuation is a fixed deterministic policy. What it does not
+    spare: interaction between deviations (4.4).
+
+3.12 A reporting standard for executed counterfactuals. Pakhomov and Nijkamp, "Attributing
+    Agent Failures to Their History Needs an Executed Counterfactual: Toward a Reporting
+    Standard", arXiv 2611.05650, 2026 (PDF read; submitted to a NeurIPS 2026 workshop per
+    the paper). https://arxiv.org/pdf/2611.05650
+    Shows: a claim about what would have happened needs an executed intervention from a
+    restored state, and a measured certificate that the restored state matches the live one.
+    In their test, snapshots with identical hashes restored into fresh processes diverged
+    from the live run in 9 to 24 of 24 states until the position of the random stream was
+    restored too; restored clones agreed with each other all the while, and the final grade
+    never moved, so two common checks missed it. They list fourteen executing methods that
+    report no such certificate.
+    Label: EXTERNAL, preprint. Relevance: sets the bar. Our certificate is stronger than an
+    agreement rate: the prefix must reproduce every input receipt and every engine result
+    digest for digest, by the code that verify_run runs. The warning to keep: two forks that
+    agree with each other prove nothing about the parent; the check is against the record.
+
+3.13 Choosing which branches to replay. Cha, Weon, Kang, "Knowledge-Based Zero-Replay
+    Debugging of Multi-Agent LLM Traces", arXiv 2606.14805, 2026 (PDF read; date not on the
+    pages read). https://arxiv.org/pdf/2606.14805
+    Shows: full counterfactual replay costs events x interventions x samples model calls; a
+    ranker over cheap trace features picks the few events worth replaying. Recall of the
+    decisive branch in the top five: 0.73 for a linear scorer, 0.93 for a boosted ranker,
+    over 37 trace families and 163,815 events. Deterministic replay only.
+    Label: EXTERNAL, preprint. Relevance: the published answer to the cost bound of 4.2 is
+    to rank before replaying. Our ranking signal is already in the receipt: the gap in F
+    between the option taken and the next one.
+
+3.14 Not found in what was read: a serving engine that forks its own recorded run at a
+    plan-level decision whose output is invariant, and keeps the cost difference as a record.
+    Idea only; no claim of novelty.
+
+
+4. HYPOTHESIS, CLOSED-FORM BOUND, FALSIFIER (R14)
+
+4.1 Notation. A recorded run has S engine steps (plans). It holds n Decide receipts at
+    forkable points. Decision i offers m_i options (2 to 16, MAX_OPTIONS), is made after
+    p_i completed steps and has the recorded suffix s_i = S - p_i. The fork (i, o) runs a
+    suffix of s'(i,o) steps; its stretch is lambda(i,o) = s'(i,o) / s_i.
+
+4.2 Cost of single-deviation regret.
+    B1  One fork, no restore point. The prefix is recomputed:
+          W(i,o) = p_i + s'(i,o) = p_i + lambda(i,o) s_i.
+        With lambda = 1 this is S: one fork costs one run, wherever the decision sits.
+        Verifying the parent costs S more, once, whatever the number of forks.
+    B2  The full table of one run, no restore point:
+          W0 = sum over i, over o not taken, of (p_i + lambda(i,o) s_i).
+        With m options everywhere and lambda = 1:  W0 = (m - 1) n S.
+        With d = n / S decisions per step:          W0 = (m - 1) d S^2.
+        The table costs (m - 1) n runs and grows with the square of the run's length.
+    B3  With a restore point every K steps, each restored at a cost of r step-equivalents:
+          W_K(i,o) = r + (p_i mod K) + lambda(i,o) s_i.
+        For decisions spread evenly over the run, the mean of s_i is S (n + 1) / (2 n), about
+        S / 2, and the mean of p_i mod K is (K - 1) / 2, so
+          W_K is about (m - 1) n [ r + (K - 1)/2 + lambda S / 2 ].
+        As r and K shrink, W_K / W0 tends to lambda / (1 + lambda), which is 1/2 at lambda 1.
+        Restore points remove the prefix and nothing else: for evenly spread decisions they
+        at most halve the table. They pay more for late decisions, where p_i is most of S.
+        Their price is memory: each holds the live pool, at most page_count pages and
+        snapshot_count slots of the engine's own bytes, and a run keeps S / K of them.
+    B4  The floor. Every exact method runs each fork's suffix until the run ends or until the
+        fork's state is the parent's again. With tau(i,o) the steps to that rejoining,
+          W >= sum of tau(i,o),  and tau <= lambda s_i.
+        Stopping at a rejoining is the only way below about S / 2 per fork. It needs a digest
+        of state that ignores history (pool contents, queue, running set), which is not built.
+    B5  Sampling. A count regret is one number, so a sample of N forks estimates a share q
+        (for instance, of proposals no worse than the default) with sampling error only.
+        By Hoeffding, N >= ln(2 / delta) / (2 eps^2): N >= 185 for eps 0.10, delta 0.05, and
+        N >= 738 for eps 0.05. At B1's price that is 185 or 738 runs' worth of engine work.
+    B6  Budget. With offline compute equal to a share b of serving compute, a served run
+        yields about b forks without restore points and at most 2b with ideal ones.
+    Worked on the repository's own counts (REPO; arithmetic here, illustration only):
+      policy version 2, dense, roomy pool (acting-cost-2026-12-18.txt): S = 295, 272
+      admission decisions of 2 options and 217 take decisions of 3. N = 272 + 434 = 706
+      forks; W0 = 706 x 295 = 208,270 steps, 706 runs' worth.
+      policy version 3, dense, tight pool (acting-finish-cost.txt part 2): S = 75, 24
+      admission and 5 page decisions; counting 3 options for a page decision, N = 34
+      forks and W0 = 2,550 steps, 34 runs' worth.
+    R14 reading. A full table for every served run is forbidden by B2: it multiplies serving
+    compute by tens to hundreds. A sampled ledger inside a stated budget b is allowed. On
+    the reference executor the full table of a test-sized run is affordable, which is what
+    the preregistration uses.
+
+4.3 Hypothesis H-FORK (the instrument). On the reference executor, for a parent and point
+    of 2.10: (a) the fork is repeatable, two executions give the same counts and the same
+    decision-log head; (b) every reply is the parent's, token for token and reason for
+    reason; (c) the engine steps it runs are p_i + s'(i,o) and no more.
+    Falsifier: any difference in (a) or (b) on any fork voids the instrument, and (b) is
+    then also a finding against the enumerator's exactness at that option. (c) is checked by
+    counting plans in the fork's own decision log.
+
+4.4 When single-deviation regret mis-states joint regret. Derivation.
+    Let pi0 be the baseline policy (the recorded run's), pi1 another policy over the same
+    option sets, J(pi) the total cost of the run under pi with the outside inputs fixed.
+    The system is deterministic, so J is a number. Define the hybrid h_j: answer the first
+    j decisions as pi1 does, then follow pi0. Then h_0 = pi0, and h_T = pi1 for T large
+    enough. h_j and h_(j-1) agree on the first j - 1 decisions, so they reach the same state
+    at decision j, which is the state pi1 itself reaches there, x_j. They differ at that one
+    decision and both follow pi0 afterwards. So
+        J(h_j) - J(h_(j-1)) = A0(x_j, pi1(x_j)),
+    and summing over j,
+        J(pi1) - J(pi0) = sum over j of A0(x_j, pi1(x_j)),      x_j on pi1's path.     (I)
+    Each term is a single-deviation regret with the baseline continuation: exactly what a
+    fork measures. But a fork of the recorded run measures it at the states of pi0's path,
+    y_i:
+        L(pi1) = sum over recorded decisions i of A0(y_i, pi1(y_i)).                   (II)
+    (I) and (II) agree when pi1 departs from pi0 at one visited decision only: then x = y up
+    to that decision and every other term is zero. In general the gap
+        G = [ J(pi1) - J(pi0) ] - L(pi1)
+    is not zero, because after the first departure pi1's states are not the recorded ones,
+    and the later decisions may not even exist. For two recorded decisions i < j the
+    second-order term is I(i,j) = C(i,j) - C(i) - C(j) + C(none), defined only when deviating
+    at i leaves decision j in being; measuring all pairs costs about (m-1)^2 n^2 / 2 forks,
+    which B2 forbids.
+    Where the code makes interaction certain (READ): the page pool couples admission to
+    later eviction and preemption (a hold removes the pressure a later decision exists to
+    resolve); the prefix cache couples an eviction to later prefix hits; the step's token
+    budget couples one sequence's take to the others' progress in the same step.
+    What the repository's counts show, and what they do not (REPO). Under version 2 each
+    decision's cheapest option for the present step was taken and the run took 2.0 to 6.1
+    times the steps; under version 4, in "recurrent, 30 pages", 22 holds saved nothing and
+    cost 40 prefill tokens through lost prefix hits (acting-finish-cost.txt 4.2). Both show
+    a joint outcome that a local price missed. Neither measures G: no single-deviation
+    regret has been measured in this repository, so whether such regrets add up is OPEN.
+    G can be measured exactly at the price of one more real run: the acting run of the same
+    inputs gives J(pi1). That is hypothesis H-FK-5 of the preregistration, with its
+    competing prediction stated.
+    A one-sided guarantee follows from (I) alone: if A0(x, pi1(x)) <= 0 at every state pi1
+    visits, then J(pi1) <= J(pi0). The ledger knows A0 on pi0's path only, so the guarantee
+    needs forks of the acting run as well, one table per round of improvement.
+
+4.5 Why exact replay removes the variance of reweighting, and what remains.
+    A reweighted estimate needs the logged probability of the other option to be positive
+    and its variance grows with the weights (3.3). In Shadow the logged probability of every
+    non-default option is zero. A fork instead holds the state and the whole input sequence
+    fixed and executes the option, so the difference is one number. What remains uncertain:
+    which decisions were sampled (B5), whether the outside inputs would have moved (4.6),
+    and, for time, measurement noise (4.7).
+
+4.6 The outside inputs of the suffix. With none after the fork point (a closed suffix) the
+    fork is exact with no assumption. With some, three things break. Their place among the
+    fork's steps is not in the record (2.5c). In closed-loop traffic they would have moved
+    (3.4). And a deadline or a cancel can end a request at another token in the fork, so the
+    replies differ for a reason that is not the option; such a fork has no regret and is
+    recorded as diverged. The first packet refuses an open suffix by name.
+
+4.7 What the recorded cost fields support, against wall time.
+    Supported exactly, on any machine, by a fork: engine steps; tokens given to the engine,
+    prefill and decode apart; prefix-hit tokens; preemptions and the tokens their victims
+    recompute; pages evicted, spilled and restored; each request's step count and the plan
+    count at which it ended; rows per plan.
+    Supported as a labelled estimate: time priced from the parent's own row-cost table
+    (run.rs:574), plan by plan, refused for any kind and row count the parent never ran.
+    That is a model: one mean per shape, blind to cache state, memory traffic and load, which
+    are what a regulator option changes.
+    Not supported: measured time, time to first token in seconds, energy. The Decide
+    receipt's microseconds are a mean rate times tokens. The step results' encode_ns belong
+    to the serving machine at that moment and to plans the fork does not run. A measured
+    time regret needs both arms executed on the serving machine in one sitting, paired and
+    interleaved, under G-STAT. On the reference executor no time is a claim about a model.
+
+4.8 What the ledger can calibrate. A bound that forbids part of the target.
+    At one decision, F(o) - F(taken) = w_s De + w_t Dt + w_u Du + w_p Dp over the four cost
+    terms (free_energy.rs:42-70). As the driver prices the scheduler points today:
+      admission    Dp = 0, De = 0, and Du = floor(rate (t + Dt) / 1000) - floor(rate t / 1000)
+                   is never of the opposite sign to Dt (policy.rs:1232-1244). So for every
+                   w_t > 0 and w_u >= 0 the sign of the difference is the sign of Dt.
+      take         every option has the same cost (policy.rs:1367-1378): a tie, the default.
+      evict        the same (policy.rs:1318-1331): a tie, the default.
+      preempt      Shadow only; Dp = 0, De = 0; the sign of Dt (policy.rs:1426-1434).
+      reuse evict  Dt and De differ between victim sets of one need (policy.rs:1481-1498);
+                   the sign depends on w_s against w_t + w_u rate. With unit_weights
+                   (config.rs:269) w_s is 0 and the sign is that of Dt.
+    So with no weight on the surprise term, which is what unit_weights ships, the choice at
+    every scheduler point is the same for all positive weights. The weights are not
+    identifiable from any regret data there, and no value of them changes a decision. One
+    ratio could: w_s to w_t at reuse eviction.
+    rho is the leak of the conviction law and moves z only on an Observe. With no draft every
+    observation is a Skip with reason NoDrafts (lib.rs:26-29), so no scheduler decision on
+    the reference executor depends on rho, and no fork can estimate it. PR-REG-1 estimates
+    rho from the observation series; a decision fork adds nothing to that.
+    R14 reading: "the regret ledger calibrates rho and the weights of F" is forbidden at the
+    scheduler points as built, and is recorded here as a result. What the ledger can do:
+      a. validate the PRICES: each receipt states a predicted token difference between two
+         options, and a fork states the realised one. Version 4's two known holes (cached
+         blocks that could be evicted; a prefix hit lost by holding) are errors of price.
+      b. measure a term F does not have: steps and waiting. On six independent cases version
+         4 gave the engine 7.1 % fewer tokens and took 10.6 % more steps (REPO:
+         acting-finish-cost.txt 4.2). Which is better is an exchange rate between tokens
+         and steps that belongs to the serving machine (its row-cost table).
+      c. fit the one ratio above, on forks at reuse-eviction decisions.
+      d. at the speculation point, where beta and the cost table do change choices, the
+         counted replays of PR-REG-BETA-1 and PR-REG-LEARN-1 already do the policy-level
+         form of this on recorded replies. A fork adds the single-decision form there once
+         the draft lane is forkable.
+
+4.9 Closed-form predictions a first ledger can kill (DESIGNED; all from the rules text).
+    P-evict  An evict fork (half or one of the default's victims) has zero regret in every
+             count: the core asks again until the need is met (policy.rs:49).
+    P-take   A take fork changes no token count when neither arm evicts or preempts after
+             it, and delays its own sequence by 0 or 1 step when its later chunks are q:
+             for pending x, chunk q and a forced first chunk c < q,
+             ceil((x - c) / q) + 1 - ceil(x / q) is 0 or 1.
+    P-admit  The price claims that a hold with no stated pressure saves no token.
+    P-evict and P-take follow from the rules text, and one counter-example falsifies the
+    clause they came from. P-admit is a claim of the price: a fork that saves tokens there
+    (a prefix hit gained by waiting, for instance) shows a saving the price cannot see.
+
+
+5. NEAREST NEIGHBOURS, AND WHERE THE LAST PUBLISHED WINS CAME FROM
+
+5.1 rr (3.1). Win: record only the nondeterministic boundary; make checkpoints nearly free
+    by copy-on-write. We have the boundary and lack the checkpoint.
+5.2 Deterministic simulation (3.2). Win: put the whole system behind one deterministic
+    scheduler so any run repeats and can be perturbed. om-sched is that for planning; the
+    engine is the part that must really run.
+5.3 CausalSim (3.4). Win: refuse the exogenous-trace assumption and correct for it with
+    randomised data. We keep the assumption only for closed suffixes, where it is empty.
+5.4 Hawkeye (3.9). Win: hindsight-optimal labels from the system's own trace, a small
+    predictor trained on them. Our eviction ledger of Scored receipts is the same move.
+5.5 Counterfactual regret (3.7). Win: regret per decision site with the continuation fixed,
+    iterated; cost linear in sites. Our record is that unit for one deterministic history.
+5.6 Agent replay, 2026 (3.11 to 3.13; FRONTIER LIT-A-DET-23 to 25). Wins: record the model
+    boundary; measure the restore; rank before replaying. All intervene where the output
+    changes and pay for K rollouts and a judge.
+5.7 Serving simulators (FRONTIER LIT-A-ADAPT-17, 19). Win: answer what-if in CPU-hours
+    instead of GPU-hours, at errors of a few percent (under 9 %, and a median of 6.7 %, as
+    entered there). Complementary: a model where a fork is too dear, a fork where a model's
+    error is the question.
+5.8 In this repository. The last wins at the scheduler points came from two moves, both
+    found by whole-run counted A/B: pricing every option at cost to finish (version 3 removed
+    the 2.0x to 6.1x step blow-up) and taking a mis-priced point away from acting (version 4,
+    preempt). Each cost a policy version and a diagnosis by hand. At the speculation point
+    the preregistered runners already use exactness to replay a recording under another rule
+    with no model call (ONE_MIND PR-REG-BETA-1, "The test is exact, not a model").
+5.9 Reading. Every neighbour's win has the same three parts: a narrow recorded boundary, a
+    cheap return to a past state, and a rule for which branches to spend on. The repository
+    has the first, lacks the second, and holds the signal for the third in its receipts.
+
+
+6. PREDICTED NEXT STEPS (2 TO 5), IN ORDER
+
+6.1 FORK-2: the record and the open suffix. A canonical encoding of the regret record, a
+    chained ledger file per parent, `om-server fork-run`, one verification of the parent for
+    many forks, and a declared rule for outside inputs of the suffix: by completed-plan
+    count as the default, refused where a deadline or a cancel changes a reply, and by a
+    recorded dependency (which request follows which reply) once the harness writes one.
+    Points to: 3.4 and 3.12.
+6.2 FORK-3: a whole-state restore point, then rejoining. The scheduler and the regulator
+    replay their prefix with no engine; the live pages and snapshots come back from a store
+    keyed by content, in Stage OFF's file format; the first step after a restore must
+    reproduce the parent's pages_read digests, which is the restore certificate. Then a
+    history-free state digest stops a suffix when it rejoins the parent (B4). Predicted
+    gain: up to 2x from restore points alone (B3), more only from rejoining. Points to: 3.1.
+6.3 Budgeted choice of what to fork. Rank a run's decisions by the gap in F between the
+    option taken and the runner-up, smallest first (close calls), and by predicted token
+    difference, largest first (the price's strongest claims); spend the budget b of B6 down
+    that list. Deterministic, read from the receipts. Points to: 3.13.
+6.4 Time. First priced from the parent's row-cost table with refusals for unseen shapes,
+    labelled an estimate; then measured on the serving machine, both arms in one sitting,
+    under G-STAT. This is where the exchange rate of 4.8b comes from. Not on the reference
+    executor.
+6.5 The ledger as history. A per-context table of realised regret (point, pool pressure,
+    prefix-hit state) read at admission in an acting arm, against the same build with the
+    table withheld: the with-history arm G-SHIP part 2 asks for, on the reference executor
+    first. And, if the owner allows it (question 8.1), a fork as an exactness trial on MLX:
+    run the option with the gate lifted, compare the replies, and file the result as
+    evidence for or against widening a lossless set.
+
+
+7. RISKS, CONTROLS, KILL LINE
+
+  risk                                         control
+  R1  the override touches more than one       armed for one receipt seq, disarmed when it
+      decision, or the wrong one               fires; planted fault PF-A
+  R2  exactness assumed, not checked           replies compared token and reason; a
+                                               difference yields no regret; PF-B
+  R3  a Shadow parent slips an option past     the forced option passes acting_lossless on
+      the lossless gate                        the run's backend, whatever the mode; PF-C
+  R4  timing leaks into a choice               Shadow parents only (default continuation);
+                                               width policy refused; each fork run twice
+  R5  the outside inputs would have moved      closed suffix only; open suffix refused
+  R6  two replay loops drift apart             the prefix runs verify_run's own loop; the
+                                               suffix runs Driver::step
+  R7  cost                                     B1 to B6; a stated budget; full tables only on
+                                               the reference executor
+  R8  a count read as a time, or as a model    the record's type has no time field and the
+      result, or as G-SHIP part 2              first packet takes the reference executor
+                                               only; the card and the preregistration say
+                                               what is not claimed
+  R9  fork data moving beliefs                 ledger only; G-REG-4 untouched
+  R10 coverage: forks of a Shadow run see      stated; forks of acting runs (reference only)
+      only states the default reaches          are a later round (4.4)
+  R11 summing a ledger to predict a policy     H-FK-5 measures the gap G first
+  R12 the refactor of verify_run_inner         Accept runs the whole om-drive suite
+      changes what verification checks
+  R13 a fork's logs taken for a run: its       the first packet writes no run directory;
+      regulator log states a verdict at the    FORK-2's record binds the parent's digest
+      fork receipt that the fork did not       and the point, and has its own check
+      follow, so verify_run must never be
+      asked to accept them
+
+  Kill line for the cycle. (K1) H-FORK fails on any fork: not repeatable, or a reply
+  differs on a closed suffix of the reference executor. The instrument is void and the reply
+  difference is reported against G-REG-5. (K2) The preregistration finds both that the
+  admission price is no better than chance (H-FK-4) and that the ledger cannot be summed
+  (H-FK-5): the ledger then has no use for pricing; what remains is the exactness check, and
+  FORK-2 and FORK-3 are not started. (K3) Already fired, by 4.8: calibrating rho and the
+  weights of F at the scheduler points. Recorded as the result; the cycle goes on for the
+  prices.
+
+
+8. OPEN QUESTIONS FOR THE OWNER
+
+8.1 May a fork run a non-default option on an executor whose lossless set is the default
+    alone (MLX today), as an exactness trial whose only output is "replies equal or not"? The
+    card assumes no: the gate holds for forks as for acting.
+8.2 Does history made by forks count as "the system's own recorded history" for the
+    with-history arm of G-SHIP part 2? The card assumes it may be read by that arm, and that
+    only a served acting comparison closes the gate.
+8.3 The unit of regret. Version 4 wins tokens and loses steps. Does the owner rank by
+    tokens, by steps, by the step a request ends on, or by time priced from a machine's
+    row-cost table? F has no per-step and no waiting term today.
+8.4 Unbuilt fork kinds (open suffix, MLX, draft lane, Off parent): typed refusals, as the
+    packet has them, or holes in om_ir::HoleId, which edits a crate with 24 dependents?
+8.5 The rule for outside inputs after the fork point: by completed-plan count, by logical
+    tick, or only with a recorded dependency between requests?
+8.6 Fork receipts and regulator state: ledger only (the card), or may a fork's Observe ever
+    feed a belief?
+8.7 The budget b: how many runs' worth of offline engine work per served run may a ledger
+    spend, and on which machine?
+8.8 Acting is not offered by the server and is refused on MLX at the scheduler points. Is
+    the reference executor an acceptable place for stage 1 of a fork-informed acting arm,
+    as it was for PR-REG-LEARN-1's counted stage?
+8.9 A counted fork that reads the reply tokens from the record and runs no engine would let
+    a Linux machine fork MLX records, as PR-REG-BETA-1's counted replay does at the
+    speculation point. It assumes exactness instead of checking it. Is that a labelled
+    count the owner allows at the scheduler points, or a scripted executor under 0.4? The
+    packet forbids it until answered.
+
+
+SOURCES OPENED FOR THIS CARD (2026-12-23)
+  S1  O'Callahan et al., Engineering Record And Replay For Deployability, USENIX ATC 2017.
+      https://ar5iv.labs.arxiv.org/html/1705.05937
+  S2  FoundationDB, Simulation and Testing (documentation).
+      https://apple.github.io/foundationdb/testing.html
+  S3  Bottou et al., Counterfactual Reasoning and Learning Systems, arXiv 1209.2355, 2013.
+      https://arxiv.org/pdf/1209.2355v5
+  S4  Alomar et al., CausalSim, NSDI 2023. https://www.arxiv.org/pdf/2201.01811
+  S5  Buesing et al., Woulda, Coulda, Shoulda, arXiv 1811.06272, 2018 (abstract).
+      https://arxiv.org/abs/1811.06272
+  S6  Mao et al., Variance Reduction for RL in Input-Driven Environments, arXiv 1807.02264,
+      2018 (abstract). https://arxiv.org/abs/1807.02264
+  S7  Zinkevich et al., Regret Minimization in Games with Incomplete Information, NIPS 2007.
+  https://proceedings.nips.cc/paper_files/paper/2007/file/08d98638c6fcd194a4b1e6992063e944-Paper.pdf
+  S8  Sun, Note on Performance Difference Lemma, 2021 (states Kakade and Langford 2002, whose
+      own text could not be read). https://wensun.github.io/CS4789_data_spring_2025/PDL.pdf
+  S9  Jain and Lin, Back to the Future (Hawkeye), ISCA 2016.
+      https://cs.utexas.edu/~akanksha/isca16.pdf
+  S10 Andrychowicz et al., Hindsight Experience Replay, arXiv 1707.01495, 2017 (abstract).
+      https://arxiv.org/abs/1707.01495
+  S11 Shah, Causal Agent Replay, arXiv 2606.08275, 2026. https://arxiv.org/pdf/2606.08275
+  S12 Pakhomov and Nijkamp, Attributing Agent Failures to Their History Needs an Executed
+      Counterfactual, arXiv 2611.05650, 2026. https://arxiv.org/pdf/2611.05650
+  S13 Cha, Weon, Kang, Knowledge-Based Zero-Replay Debugging of Multi-Agent LLM Traces,
+      arXiv 2606.14805, 2026. https://arxiv.org/pdf/2606.14805
+
+
+9. ADDED BY THE ORCHESTRATING THREAD (2026-12-23; parts 1 to 8 above are the research
+   agent's and are unchanged)
+
+9.1 Where the companion files are. packet.txt is evidence/review/fork-1-packet.txt, as
+    issued. prereg.txt is evidence/review/fork-prereg-draft.txt. It is NOT a block of
+    ONE_MIND section 6 yet: the draft says it cannot be frozen before the packet's types
+    exist, and the packet is not built.
+
+9.2 Nothing was built for this card in the run that filed it. The reason is not the
+    card's: FORK-1 changes the loop of verify_run and six call sites of the acting
+    policy, where every existing log must stay byte for byte what it was. The other
+    packets of the same run were additions beside existing code. This one is a change
+    inside the replay that everything else is verified by, and it was not rushed.
+    ONE_MIND 3.6.4 records the bounds; 8.4.39 carries FORK-1 as owed, as issued.

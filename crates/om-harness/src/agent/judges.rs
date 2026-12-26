@@ -2,7 +2,7 @@
 //!
 //! Provenance: the rules are `ablations/receipts.py` of
 //! `sbarteau2022/PLE-Harness` at `8dc2ff0`
-//! (`/Users/alexbutkovich/dev/src-ple-harness/ablations/receipts.py`). No
+//! (`ple-harness repository, ablations/receipts.py`). No
 //! Python is carried, and no threshold is added. Each judge is one slice of
 //! `validate_receipt`, `assert_parity` or `assert_mind_ab`, named in the
 //! packet:
@@ -187,7 +187,8 @@ pub struct Process {
 }
 
 /// One campaign receipt. `Option::None` on a field is a missing key.
-/// `provider_cost: None` is JSON null (the key is present).
+/// `provider_cost` is a [`NullOr`]: `NullOr::Null` is JSON null (the key is
+/// present).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CampaignReceipt {
     pub schema_version: Option<u64>,

@@ -1,0 +1,171 @@
+"""The Atlas paper's section 5 as written, and a redesign of it, as an EXPERIMENT.
+
+Nothing here protects anything. Python on top of the `cryptography` package (OpenSSL); no
+constant-time claim, no key handling, no review. It exists to measure what the scheme does.
+"""
+import hashlib, hmac, math, struct
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.exceptions import InvalidTag
+
+OMEGA = 32
+
+
+class Count:
+    """What an open costs: AES passes over the envelope's bytes, and HMAC calls."""
+    def __init__(self): self.aes_bytes = 0; self.hmac = 0; self.opens = 0
+
+
+def hm(c, k, m):
+    if c: c.hmac += 1
+    return hmac.new(k, m, hashlib.sha256).digest()
+
+
+def expand(c, prk, info, n):
+    out, t, i = b'', b'', 1
+    while len(out) < n:
+        t = hm(c, prk, t + info + bytes([i])); out += t; i += 1
+    return out[:n]
+
+
+def extract(salt, ikm): return hmac.new(salt, ikm, hashlib.sha256).digest()
+
+
+def ctr(c, key, iv, data):
+    if c: c.aes_bytes += len(data)
+    e = Cipher(algorithms.AES(key), modes.CTR(iv)).encryptor()
+    return e.update(data) + e.finalize()
+
+
+def seal_gcm(c, key, nonce, a, p):
+    if c: c.aes_bytes += len(p)
+    return AESGCM(key).encrypt(nonce, p, a)
+
+
+def open_gcm(c, key, nonce, a, x):
+    # The paper's algorithm runs the whole decryption; a GCM that checks the tag first does the
+    # GHASH pass only. Both read every byte. Counted as one pass over the bytes.
+    if c: c.aes_bytes += len(x) - 16
+    try: return AESGCM(key).decrypt(nonce, x, a)
+    except InvalidTag: return None
+
+
+def xor(a, b): return bytes(x ^ y for x, y in zip(a, b))
+def pad(p): x = struct.pack('<H', len(p)) + p; return x + bytes(-len(x) % 256)
+def strip(p): return p[2:2 + struct.unpack('<H', p[:2])[0]]
+
+
+# ---- the geodesic label -----------------------------------------------------------------------
+def mobius(u, w, dot):
+    uw, uu, ww = dot(u, w), dot(u, u), dot(w, w)
+    d = 1 + 2 * uw + uu * ww
+    return [((1 + 2 * uw + ww) * a + (1 - uu) * b) / d for a, b in zip(u, w)]
+
+
+def gamma(u0, vhat, t, tanh):
+    """exp_u0(t v0) with v0 of Riemannian length one along the Euclidean direction vhat."""
+    dot = lambda x, y: sum(a * b for a, b in zip(x, y))
+    r = tanh(t / 2)
+    return mobius(u0, [r * v for v in vhat], dot)
+
+
+def q32(x):
+    """Definition 11's quantizer: a grid of 2^-32, nearest, as 64-bit little-endian integers."""
+    return b''.join(struct.pack('<q', int(math.floor(float(a) * 2.0**32 + 0.5))) for a in x)
+
+
+class Geo:
+    def __init__(self, u0, vhat, delta, tanh=math.tanh): self.a = (u0, vhat, delta, tanh)
+    def label(self, j): u, v, d, th = self.a; return q32(gamma(u, v, j * d, th))
+
+
+# ---- A: as written ----------------------------------------------------------------------------
+# Choices the paper leaves open, made here in the scheme's favour: the sub-keys come from K_j
+# (Algorithm 1 line 6, not Definition 10), IV_j is j as 16 little-endian bytes.
+class AsWritten:
+    def __init__(self, k, geo, c=None): self.k, self.i, self.geo, self.c, self.dead = k, 0, geo, c, 0
+    def _step(self, k, j): return expand(self.c, k, b'coros/ratchet' + self.geo.label(j), 32)
+    def _sub(self, k):
+        return [expand(self.c, k, l, n) for l, n in ((b'coros/aead', 32), (b'coros/whiten', 32), (b'coros/nonce', 12))]
+    def seal(self, p, a=b''):
+        self.i += 1; self.k = self._step(self.k, self.i); ka, kw, n0 = self._sub(self.k)
+        x = seal_gcm(self.c, ka, xor(n0, self.i.to_bytes(12, 'little')), a, pad(p))
+        return ctr(self.c, kw, self.i.to_bytes(16, 'little'), x)
+    def open(self, e, a=b''):
+        if self.c: self.c.opens += 1
+        k, hit = self.k, None
+        for j in range(self.i + 1, self.i + OMEGA + 1):      # to the end, as Theorem 11(b) needs
+            k = self._step(k, j); ka, kw, n0 = self._sub(k)
+            r = open_gcm(self.c, ka, xor(n0, j.to_bytes(12, 'little')), a, ctr(self.c, kw, j.to_bytes(16, 'little'), e))
+            if r is not None: hit = (j, k, r)
+        if hit is None: return None
+        self.i, self.k = hit[0], hit[1]
+        return strip(hit[2])
+
+
+# ---- B: the redesign --------------------------------------------------------------------------
+# Keeps what the paper wants: the index is not readable on the wire, lengths are padded, loss is
+# survived, the two ends are held to one phase, old chain keys are gone. The index travels, masked
+# with one AES block keyed apart and sampled from the ciphertext (the shape of RFC 9001 5.4). The
+# phase is a claim inside the sealed bytes and not part of the key.
+class PhaseMismatch(Exception): pass
+
+
+class Redesign:
+    EPOCH, WINDOW, AHEAD = 1 << 12, 1024, 16      # AHEAD bounds the hashing a forged index can ask for
+    def __init__(self, k, ctx, direction, phase, c=None):
+        self.c, self.phase, self.j = c, phase, 0
+        self.top, self.seen = 0, 0
+        base = expand(c, k, b'atlas2/dir/' + direction + b'/' + hashlib.sha256(ctx).digest(), 32)
+        self.hp = expand(c, base, b'atlas2/index', 32)
+        self.epoch, self.chain = 0, expand(c, base, b'atlas2/chain', 32)
+        self.keys = {0: self._keys(self.chain)}
+    def _keys(self, ch): return expand(self.c, ch, b'atlas2/aead', 32), expand(self.c, ch, b'atlas2/iv', 12)
+    def _at(self, ep, commit):
+        """The key of epoch ep; a jump forward is hashed out, a past epoch keeps one step back."""
+        if ep in self.keys: return self.keys[ep], None
+        if ep < self.epoch or ep > self.epoch + self.AHEAD: return None, None
+        ch = self.chain
+        for e in range(self.epoch, ep): ch = expand(self.c, ch, b'atlas2/next' + struct.pack('<Q', e), 32)
+        return self._keys(ch), (ep, ch)
+    def _turn(self, new, keys):
+        if new is None: return
+        old = self.epoch
+        self.epoch, self.chain = new
+        self.keys = {e: k for e, k in self.keys.items() if e == self.epoch - 1}
+        self.keys[self.epoch] = keys
+    def _mask(self, sample):
+        e = Cipher(algorithms.AES(self.hp), modes.ECB()).encryptor()
+        if self.c: self.c.aes_bytes += 16
+        return e.update(sample)[:8]
+    def seal(self, p, a=b''):
+        self.j += 1; j8 = struct.pack('<Q', self.j)
+        (ka, iv), new = self._at(self.j // self.EPOCH, True); self._turn(new, (ka, iv))
+        x = seal_gcm(self.c, ka, xor(iv, j8 + bytes(4)), a + j8, pad(struct.pack('<Q', self.phase(self.j)) + p))
+        return xor(j8, self._mask(x[:16])) + x
+    def open(self, e, a=b''):
+        if self.c: self.c.opens += 1
+        if len(e) < 8 + 256 + 16: return None
+        j8 = xor(e[:8], self._mask(e[8:24])); j = struct.unpack('<Q', j8)[0]
+        if j == 0 or j + self.WINDOW <= self.top or (j <= self.top and self.seen >> (self.top - j) & 1): return None
+        got, new = self._at(j // self.EPOCH, False)
+        if got is None: return None
+        r = open_gcm(self.c, got[0], xor(got[1], j8 + bytes(4)), a + j8, e[8:])
+        if r is None: return None
+        self._turn(new, got)
+        if j > self.top: self.seen = ((self.seen << (j - self.top)) | 1) & ((1 << self.WINDOW) - 1); self.top = j
+        else: self.seen |= 1 << (self.top - j)
+        body = strip(r)
+        if struct.unpack('<Q', body[:8])[0] != self.phase(j): raise PhaseMismatch(j)
+        return body[8:]
+
+
+# ---- the reference: what TLS 1.3 does with the same bytes ---------------------------------------
+class Implicit:
+    def __init__(self, k, c=None): self.k, self.iv, self.i, self.c = expand(None, k, b'key', 32), expand(None, k, b'iv', 12), 0, c
+    def _n(self): self.i += 1; return xor(self.iv, self.i.to_bytes(12, 'big'))
+    def seal(self, p, a=b''): return seal_gcm(self.c, self.k, self._n(), a, pad(p))
+    def open(self, e, a=b''):
+        if self.c: self.c.opens += 1
+        r = open_gcm(self.c, self.k, self._n(), a, e)
+        return None if r is None else strip(r)

@@ -1,15 +1,21 @@
-//! The `engineering_verify` MCP tool (packet PH-2, ONE_MIND.md §8.4.8).
+//! `engineering_verify` (packet PH-2, ONE_MIND.md §8.4.8): the source tool's
+//! definition and its JSON edge, and the finish checker of that name, which
+//! `om-loop --verifier engineering_verify` uses. No server in this crate offers
+//! it as an MCP tool.
 //!
 //! Provenance: the tool is `engineering_verify.py` of `sbarteau2022/PLE-Harness`
-//! at `8dc2ff0` (`/Users/alexbutkovich/dev/src-ple-harness/engineering_verify.py`,
+//! at `8dc2ff0` (`ple-harness repository, engineering_verify.py`,
 //! lines 10-16 for the tool, 44-162 for `verify`). This module parses the
-//! JSON and calls [`om_harness::engineering::verify`]. The answer is the
-//! findings report, not a harness approval.
+//! JSON and calls [`om_harness::engineering::verify`]. The tool's answer is
+//! the findings report, not a harness approval; [`EngineeringVerifier`] takes
+//! a passing report as the pass receipt.
 //!
 //! The canonical bytes hashed into `input_sha256` are [`json::canonical`] of
 //! the manifest. For a document Python's `json.dumps(..., sort_keys=True,
-//! separators=(",", ":"))` already emitted, those bytes are the same bytes,
-//! so the digest matches. A number written in a form Python would re-emit
+//! separators=(",", ":"))` already emitted and whose strings are ASCII
+//! without DEL, those bytes are the same bytes, so the digest matches. Other
+//! characters are written here as UTF-8, where that call escapes them, so
+//! such a manifest hashes differently. A number written in a form Python would re-emit
 //! differently (`1e2` versus `100.0`) is hashed as written.
 
 use crate::json::{self, Node};
@@ -23,10 +29,13 @@ pub const TOOL_NAME: &str = "engineering_verify";
 /// `engineering_verify.py` line 12.
 pub const TOOL_DESCRIPTION: &str = "Check declared 3D boxes, connection routes, clearances and time-series flow balance. Returns findings, not CAD or physics certification.";
 
-/// The `inputSchema` of the tool (`engineering_verify.py` lines 13-15).
+/// The `inputSchema` of the tool (`engineering_verify.py` lines 13-15), but
+/// for the manifest's description: the source cites
+/// `docs/ENGINEERING-VERIFIER-DESIGN.md`, which this repository does not hold,
+/// so a model is pointed at the module that checks the manifest instead.
 pub const INPUT_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"manifest":{"type":"object","description":"#,
-    r#""Inline engineering manifest v1; see docs/ENGINEERING-VERIFIER-DESIGN.md."}},"required":["manifest"]}"#
+    r#""Inline engineering manifest v1, as crates/om-harness/src/engineering.rs checks it."}},"required":["manifest"]}"#
 );
 
 /// Runs the tool on a `tools/call` arguments object `{"manifest": ...}`.
@@ -41,7 +50,7 @@ pub fn engineering_verify(arguments: &[u8]) -> Vec<u8> {
 
 /// Checks a manifest document (the object itself, not wrapped in
 /// `{"manifest": ...}`). `Ok` is the report JSON. `Err` is the source's
-/// `ValueError` text.
+/// `ValueError` text, or this edge's own for bytes that are not JSON.
 pub fn verify_manifest_json(manifest_json: &[u8]) -> Result<Vec<u8>, String> {
     Ok(evaluate(manifest_json)?.1)
 }

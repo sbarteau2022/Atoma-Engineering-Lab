@@ -411,6 +411,98 @@ fn a_script_sees_its_own_copy_only() {
     assert_eq!(b.tree(), before);
 }
 
+/// A read sees the outputs of earlier steps, and nothing of another
+/// solution: the solutions of a look run side by side, so what one sees of
+/// another's files would depend on when it looked.
+#[test]
+fn a_read_sees_nothing_of_another_solution() {
+    let mut b = Bench::new("work-read-own");
+    let (passed, report) = b.call(plan(
+        "parallel",
+        &[],
+        vec![
+            vec![read("echo mine > $TMPDIR/mark; sleep 3; echo done")],
+            vec![read(
+                "for i in $(seq 25); do test -e $OUT/plan/1/solution-0/tmp/mark && break; sleep 0.1; done
+                 cat $OUT/plan/1/solution-0/tmp/mark && exit 3
+                 ls $OUT/plan/1 && exit 5
+                 echo hidden",
+            )],
+        ],
+    ));
+    assert!(passed, "{report}");
+    assert!(
+        report.contains("== solutions[1].steps[0] read: passed ==\n"),
+        "{report}"
+    );
+}
+
+/// Of the call it is in, a read sees its own solution's outputs and no other
+/// solution's, even one already finished: when that one finished is timing.
+#[test]
+fn a_read_sees_its_own_outputs_and_no_other_solutions() {
+    let mut b = Bench::new("work-read-outputs");
+    let (passed, report) = b.call(plan(
+        "parallel",
+        &[],
+        vec![
+            vec![read("echo theirs")],
+            vec![
+                read("sleep 1.5; echo mine"),
+                read(
+                    "cat ../plan/1/0.0.out && exit 3
+                     cat ../plan/1/1.0.out",
+                ),
+            ],
+        ],
+    ));
+    assert!(passed, "{report}");
+    let last = report
+        .split("== solutions[1].steps[1] read: passed ==\n")
+        .nth(1)
+        .unwrap_or_else(|| panic!("{report}"));
+    assert!(
+        last.ends_with("\nmine\n") && !last.contains("theirs"),
+        "{report}"
+    );
+}
+
+/// A solution whose read fails has its folder removed while the reads of
+/// the others are being granted the outputs: a folder gone between the
+/// listing and its kind is not there, and fails no call.
+#[test]
+fn a_folder_removed_while_a_read_starts_fails_no_call() {
+    let mut b = Bench::new("work-read-race");
+    let busy = |k: usize| (0..8).map(|t| read(&format!("echo {k}.{t}"))).collect();
+    for _ in 0..30 {
+        let (_, report) = b.call(plan(
+            "parallel",
+            &[],
+            vec![vec![read("exit 1")], busy(1), busy(2), busy(3)],
+        ));
+        assert!(
+            report.contains(
+                "solutions[0]: did not pass: solutions[0].steps[0] read exited with code 1"
+            ),
+            "{report}"
+        );
+    }
+}
+
+/// A read cut by head exits 141 and passes, and the rules the model reads
+/// say so.
+#[test]
+fn a_read_cut_by_head_passes_as_the_rules_say() {
+    let mut b = Bench::new("work-read-head");
+    let (passed, report) = b.call(one(&[], vec![read("yes | head -1")]));
+    assert!(passed, "{report}");
+    let rule = om_harness_model::work_tool::RULES
+        .lines()
+        .find(|l| l.starts_with("- read passes"))
+        .unwrap();
+    assert!(rule.contains("exits 0, or 141"), "{rule}");
+}
+
 /// W4: one plan run both ways keeps the same solution, leaves the same tree
 /// and gives the same report, but for the solutions that did not start.
 #[test]

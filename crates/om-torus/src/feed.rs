@@ -3,7 +3,8 @@
 //! Provenance: written in this repository (packets P7-01 and K-2, ONE_MIND.md
 //! §3.7.1). No source file is carried.
 //!
-//! This is the only caller of the receipt's surprise field. The gain of one
+//! This is where the ledger reads the receipt's surprise field
+//! ([`crate::flux`] reads the same field for the clock). The gain of one
 //! committed outcome is `p' / p`, computed with [`om_fixed::cordic::div`].
 //! A receipt that names no probability ([`Surprise::None`], for any of its
 //! three reasons) multiplies nothing into the ledger: the balance stays as

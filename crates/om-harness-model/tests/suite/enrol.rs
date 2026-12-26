@@ -136,7 +136,7 @@ fn the_command_writes_the_atoms_and_refuses_an_old_directory() {
     let (dir, _) = run_copy("enrol-command");
     let out = dir.path().join("atoms");
     let ask = || {
-        Command::new(env!("CARGO_BIN_EXE_om-loop"))
+        Command::new(super::common::recorder_path())
             .args(["mind", "enrol", "--run-dir"])
             .arg(dir.path())
             .arg("--accept")
@@ -169,7 +169,7 @@ fn the_command_writes_the_atoms_and_refuses_an_old_directory() {
     // that already stands is refused though it is empty, with its mode as
     // it was; a link at the name is refused and not followed.
     let ask_into = |out: &Path| {
-        let o = Command::new(env!("CARGO_BIN_EXE_om-loop"))
+        let o = Command::new(super::common::recorder_path())
             .args(["mind", "enrol", "--run-dir"])
             .arg(dir.path())
             .arg("--accept")

@@ -13,6 +13,7 @@
 //! are `om-harness`'s, and nothing in it is changed for this.
 
 pub mod delegate;
+pub mod deliverables;
 pub mod egress;
 pub mod mcp;
 pub mod model;
@@ -35,7 +36,8 @@ pub struct Server {
     pub settings: Settings,
     pub key: String,
     pub proxies: Proxies,
-    /// Each task's record goes in a new directory under this one.
+    /// Each task's record goes in a new directory under this one. That
+    /// directory is removed when the task ends.
     pub records: PathBuf,
 }
 

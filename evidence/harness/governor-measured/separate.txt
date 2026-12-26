@@ -1,0 +1,3 @@
+cached at 1000 permille: same as om-loop, chooses 800. One task left out at a time: it keeps the plan's trigger for 5 of 5. The held-out runs under its choices cost 583 permille of the others in all, and 5 were accepted against 5
+cached at 250 permille: same as om-loop, chooses 800. One task left out at a time: it keeps the plan's trigger for 5 of 5. The held-out runs under its choices cost 574 permille of the others in all, and 5 were accepted against 5
+cached at 100 permille: same as om-loop, chooses 800. One task left out at a time: it keeps the plan's trigger for 5 of 5. The held-out runs under its choices cost 562 permille of the others in all, and 5 were accepted against 5

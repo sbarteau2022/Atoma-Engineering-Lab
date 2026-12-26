@@ -1,6 +1,7 @@
 //! Four-point hyperbolicity figure `h` of PR-MEM-3.
 //!
-//! Called by [`crate::run_mem3_measure`] (packet P8-01, ONE_MIND.md §6, §8.4.4).
+//! Called by [`crate::run_mem3_measure`] (packet P8-01, ONE_MIND.md §6,
+//! §8.4.4). [`SplitMix64`] also draws for the controls and the fits.
 //!
 //! Provenance: formulas and sampling rule from PR-MEM-3 in §6 (blocks
 //! "Quantity" and "Sampling"). SplitMix64 is written here so the crate owns
@@ -9,8 +10,8 @@
 //! Values are kept as integers until the two divisions that produce `h`: the
 //! four-point value is `(largest − middle) / 2` where the largest and the
 //! middle are integer sums of integer shortest-path distances. The mean of a
-//! batch is the exact integer `sum_of_doubled_values / (2 · count)` as an
-//! `f64`. This module trains nothing and measures no quality.
+//! batch is the exact integer `sum_of_doubled_values` divided by `2 · count`
+//! in `f64`, and `h` is that mean over the component's mean distance. This module trains nothing and measures no quality.
 
 use crate::graph::Component;
 use sha2::{Digest, Sha256};
@@ -101,7 +102,9 @@ pub fn choose4(n: usize) -> u128 {
     n * (n - 1) * (n - 2) * (n - 3) / 24
 }
 
-/// Run twenty batches on the component, each seeded by [`batch_seed`].
+/// Run twenty batches on the component, each seeded by [`batch_seed`]. A
+/// component with no more than [`BATCH_SIZE`] quadruples is enumerated
+/// instead: nothing is drawn and the twenty values are equal.
 pub fn twenty_batches(comp: &Component, edge_file_sha256: &[u8; 32]) -> BatchReading {
     let total = choose4(comp.n);
 

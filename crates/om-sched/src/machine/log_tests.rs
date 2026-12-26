@@ -611,8 +611,8 @@ fn replay_reproduces_the_decision_log_byte_for_byte_and_the_state() {
 }
 
 // Every input is sealed before it is decided: the decision's `input` field is
-// the sequence number of the input receipt that caused it, in order, and
-// every input has at least its own decision or none for a no-op.
+// the sequence number of the input receipt that caused it, decisions come in
+// input order, and every receipt of both logs carries the policy digest.
 #[test]
 fn every_decision_names_the_input_that_caused_it() {
     let f = finished_run(0xBEE5, Shape::Recurrent, 400);
@@ -1157,6 +1157,12 @@ fn every_decision() -> Vec<Decision> {
     }
     v.push(Decision::SnapshotSpilled { hash: [0x22; 32] });
     v.push(Decision::PageSpilled { hash: [0x24; 32] });
+    for file in [DiskFile::Snapshot, DiskFile::Page] {
+        v.push(Decision::SpilledDropped {
+            hash: [0x26; 32],
+            file,
+        });
+    }
     v.push(Decision::PageRestored {
         request: 5,
         hash: [0x25; 32],
@@ -1243,11 +1249,27 @@ fn every_event() -> Vec<InputEvent> {
     ];
     e.push(InputEvent::Spilled { hash: [0x0b; 32] });
     e.push(InputEvent::PageSpilled { hash: [0x0c; 32] });
+    e.push(InputEvent::DiskBudget {
+        bytes: u64::MAX - 1,
+        page_bytes: 4096,
+        snapshot_bytes: 1 << 33,
+    });
     let mut spill = cfg(true, true);
     spill.spill_snapshots = true;
     let (pages, snapshots) = pool(&spill);
     e.push(InputEvent::Open {
         config: spill,
+        pages,
+        snapshots,
+    });
+    // Refused at open, but a value all the same: the codec takes it both
+    // ways (B19: the reader refused the 0x04 the writer wrote for it).
+    let mut both = cfg(true, true);
+    both.spill_snapshots = true;
+    both.persist = true;
+    let (pages, snapshots) = pool(&both);
+    e.push(InputEvent::Open {
+        config: both,
         pages,
         snapshots,
     });
@@ -1283,7 +1305,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(tags.len(), 26, "every decision tag was written: {tags:?}");
+    assert_eq!(tags.len(), 27, "every decision tag was written: {tags:?}");
     let mut etags = BTreeSet::new();
     for (i, e) in every_event().into_iter().enumerate() {
         let body = InputBody {
@@ -1298,7 +1320,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(etags.len(), 10, "every input tag was written: {etags:?}");
+    assert_eq!(etags.len(), 11, "every input tag was written: {etags:?}");
 }
 
 // Packet SC-3. The lane is part of the submit's canonical bytes, so the input
@@ -1576,9 +1598,71 @@ fn a_damaged_record_is_refused_with_its_offset() {
 // every plan's bytes carry it, so the decision head moved and the input head
 // did not. Previous decision head
 // 862f401cb3e157e83656aece51e97eaa8d872564027abcfed74c72dca0410af7.
+// Packet MEM-6 (2026-12-25): a run no longer keeps a state at each prompt's
+// exact end, and its config says so (tag 0x03 before the stride). The heads
+// above stay pinned under the old rule, which is what keeps older records
+// replaying; the new rule has its own.
 #[test]
 fn golden_chain_heads_for_a_fixed_script() {
-    let mut c = session(cfg(true, true));
+    let heads = |prompt_end_states| {
+        let c = SchedulerConfig {
+            prompt_end_states,
+            ..cfg(true, true)
+        };
+        golden(c)
+    };
+    let of = |a: &str, b: &str| (a.to_string(), b.to_string());
+    assert_eq!(
+        heads(true),
+        of(
+            "52e45a544155a730ff278b6aae5c806c813c46598a619b6a4204bea7259cd40f",
+            "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
+        )
+    );
+    assert_eq!(
+        heads(false),
+        of(
+            "daaa3657f580d4076dd7511891dcb6710cf31f27f3a9aa47efbd9ba0bf0fb9f9",
+            "7362b6e9fe5b5fb9d473005d40bae7611cf6cd50ffd91c5a512f39b32a9bbb96"
+        )
+    );
+}
+
+/// The tag before the stride is 0x02 or 0x03 (packet MEM-6). Any other is
+/// refused by name, whatever a later reader may give it.
+#[test]
+fn an_unknown_tag_before_the_checkpoint_stride_is_refused() {
+    let stride = 0x0123_4567u32;
+    let bytes = InputBody {
+        seq: 0,
+        prev: Digest32::ZERO,
+        policy: Digest32::ZERO,
+        event: InputEvent::Open {
+            config: SchedulerConfig {
+                checkpoint_stride: Some(stride),
+                ..cfg(true, true)
+            },
+            pages: Vec::new(),
+            snapshots: Vec::new(),
+        },
+    }
+    .encode();
+    let four = stride.to_le_bytes();
+    let at = bytes.windows(4).position(|w| w == four).unwrap() - 1;
+    for tag in 0..=u8::MAX {
+        let mut b = bytes.clone();
+        b[at] = tag;
+        let e = InputBody::decode(&b, 0).map_err(|e| e.to_string());
+        match tag {
+            2 | 3 => assert!(e.is_ok(), "{tag}"),
+            1 => assert!(e.is_err()), // no stride: its four bytes are left over
+            _ => assert!(e.unwrap_err().contains("checkpoint_stride"), "{tag}"),
+        }
+    }
+}
+
+fn golden(config: SchedulerConfig) -> (String, String) {
+    let mut c = session(config);
     c.submit(req(1, (1..=13).collect(), 3)).unwrap();
     let mut late = req(2, (1..=9).collect(), 2);
     late.deadline = Some(40);
@@ -1588,12 +1672,42 @@ fn golden_chain_heads_for_a_fixed_script() {
     c.cancel(3).unwrap();
     c.tick(3).unwrap();
     run(&mut c, scripted_answers);
-    assert_eq!(
-        c.input_head().to_string(),
-        "52e45a544155a730ff278b6aae5c806c813c46598a619b6a4204bea7259cd40f"
-    );
-    assert_eq!(
-        c.decision_head().to_string(),
-        "a4cd78bdba004fe0cf70532c7448db255f4dd5b11ff04e703c025280c4e05723"
-    );
+    (c.input_head().to_string(), c.decision_head().to_string())
+}
+
+/// Packet MEM-5. A log that gives its receipts away as it goes writes, piece
+/// by piece, the file a whole log writes, chains on from its head, and is
+/// refused where a whole log is needed.
+#[test]
+fn a_log_that_gives_its_frames_away_writes_the_same_file() {
+    fn check<B: crate::log::Body>(whole: &crate::log::Log<B>, every: usize) {
+        let mut log = crate::log::Log::<B>::new();
+        let mut file = crate::log::Log::<B>::encode_header();
+        for (k, r) in whole.receipts().iter().enumerate() {
+            if k > 0 && k % every == 0 {
+                file.extend(log.take_frames());
+                assert!(log.receipts().is_empty());
+                let e = log.whole().unwrap_err().to_string();
+                assert!(e.contains(&format!("taken={k}, held=0")), "{e}");
+                // The chain's rules hold across the gap.
+                assert!(log.push(whole.receipts()[k - 1].clone()).is_err());
+            }
+            log.push(r.clone()).unwrap();
+            assert_eq!((log.len(), log.is_empty()), (k + 1, false));
+            assert_eq!(log.head(), r.digest());
+        }
+        file.extend(log.take_frames());
+        assert!(log.take_frames().is_empty());
+        assert_eq!(file, whole.encode());
+        assert_eq!((log.len(), log.head()), (whole.len(), whole.head()));
+        assert!(!log.is_empty(), "it began, though it holds nothing");
+        let part = std::panic::AssertUnwindSafe(|| log.encode());
+        assert!(std::panic::catch_unwind(part).is_err(), "a part as a file");
+        assert!(whole.whole().is_ok());
+    }
+    let f = finished_run(0x3E35, Shape::Recurrent, 200);
+    for every in [1, 7] {
+        check(f.s.input_log(), every);
+        check(f.s.decision_log(), every);
+    }
 }

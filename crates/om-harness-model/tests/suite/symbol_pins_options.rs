@@ -192,11 +192,12 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
             serde_json::json!({"path": "k/src/kind.rs"}),
         ),
         &restate("r1"),
-        &json_call(
+        // The next reset waits for twice what the first one dropped.
+        &(json_call(
             "c2",
             "symbol_read",
             serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
-        ),
+        ) + "\t100"),
         &restate("r2"),
         "finish-call",
     ]);
@@ -216,11 +217,11 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
     assert!(text.contains("replay: the same chain"), "{text}");
 
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
-    assert_eq!(&plan.encode()[12..14], &[20, 0]);
+    assert_eq!(&plan.encode()[12..14], &[24, 0]);
     assert!(plan.parts().policy.graph.unwrap().symbol_pins);
     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head);
     facts_from_folder(&out).unwrap();
 
@@ -318,11 +319,12 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
             serde_json::json!({"path": "k/src/kind.rs"}),
         ),
         &restate("r1"),
-        &json_call(
+        // The next reset waits for twice what the first one dropped.
+        &(json_call(
             "c2",
             "symbol_read",
             serde_json::json!({"path": "k/src/kind.rs", "name": "Kind"}),
-        ),
+        ) + "\t100"),
         &restate("r2"),
         "finish-call",
     ]);
@@ -338,7 +340,7 @@ fn a_run_with_symbol_pins_hands_in_the_symbols_read_on_the_wire() {
         0,
     );
     let plan = LoopPlan::decode(&std::fs::read(plain.join("plan.bin")).unwrap()).unwrap();
-    assert_eq!(&plan.encode()[12..14], &[20, 0]);
+    assert_eq!(&plan.encode()[12..14], &[24, 0]);
     let text = std::fs::read_to_string(plain.join("run.txt")).unwrap();
     assert!(!text.contains("symbol_pin"), "{text}");
     let head = hex(&std::fs::read_to_string(plain.join("loop.head")).unwrap());

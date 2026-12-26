@@ -18,7 +18,7 @@
 //! It cannot change a folder: nothing here opens a file of a run folder for
 //! writing.
 //!
-//! - [`index`] and [`index_all`]: verify, then project into one transaction
+//! - [`index()`] and [`index_all`]: verify, then project into one transaction
 //!   per run; idempotent;
 //! - [`verify`]: build the rows again from the folders and prove the file
 //!   holds exactly those (hypothesis H-OBS-1: nothing lost, nothing
@@ -50,6 +50,7 @@ mod project;
 mod query;
 mod rows;
 pub mod schema;
+mod words;
 
 pub use index::{index, index_all, verify, Indexed, Verified};
 pub use project::project_folder;
@@ -59,3 +60,4 @@ pub use rows::{
     ToolCallRow, TurnRow,
 };
 pub use schema::{APPLICATION_ID, SCHEMA_VERSION};
+pub use words::{is_outcome, DISPOSITIONS, FAILURES, OUTCOMES, STOPS};

@@ -52,8 +52,7 @@ pub struct ToolOutcomeCount {
     pub run_id: Digest32,
     /// `None` for calls to a name the plan does not offer.
     pub tool_name: Option<String>,
-    /// `refused`, `gated`, `ran`, `executor_failed`, `finished`,
-    /// `finish_refused` or `recalled`.
+    /// The word of [`crate::ToolCallRow::disposition`].
     pub disposition: String,
     /// The reason, gate kind or way of ending, where the disposition has one.
     pub detail: Option<String>,
@@ -236,7 +235,7 @@ impl Database {
         })?;
         rows(
             &self.conn,
-            "SELECT role, digest FROM decision_input WHERE run_id = ?1 AND entry_seq = ?2 AND ordinal = ?3 ORDER BY role",
+            "SELECT role, digest FROM decision_input WHERE run_id = ?1 AND entry_seq = ?2 AND ordinal = ?3 ORDER BY role, digest",
             params![run_id.0.as_slice(), seq, ordinal],
             |r| {
                 Ok((

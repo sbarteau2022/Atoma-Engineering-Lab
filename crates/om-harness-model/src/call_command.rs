@@ -51,6 +51,8 @@ pub fn typecheck(arguments: &[u8]) -> Result<WorkPlan, String> {
     }
 }
 
+/// `om-loop call ...` (the arguments after `call`); the exit codes are in
+/// the module docs.
 pub fn call_command(args: &[String]) -> ExitCode {
     let [verb, file] = args else {
         return refuse("usage: om-loop call check FILE (one call's arguments a line)");

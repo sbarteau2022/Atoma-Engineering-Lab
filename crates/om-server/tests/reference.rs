@@ -784,13 +784,15 @@ async fn shutdown_drains_live_requests_and_writes_a_record_that_verifies_and_det
         // Packet SEAL: the record's id and the edge's admission log.
         om_server::edge_log::FILE_RECORD_ID,
         om_server::edge_log::FILE_EDGE_LOG,
+        // Packet TAP: when it happened, beside the record.
+        "times.log",
     ] {
         assert!(rec.dir.join(f).is_file(), "{f}");
     }
     // Packet WAL-1: the server journals its record as it goes; a closed run
     // keeps the logs and no journal (revision 2).
     assert!(!rec.dir.join(om_drive::journal::FILE_CHECKPOINTS).exists());
-    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 9);
+    assert_eq!(std::fs::read_dir(&rec.dir).unwrap().count(), 10);
     assert_eq!(rec.manifest.regulator_mode, Mode::Shadow);
     assert!(rec.manifest.counts.regulator_receipts > 0);
     let (_, core) = read_logs(&rec);
@@ -1402,7 +1404,8 @@ fn a_backend_given_a_memory_plan_follows_it_and_refuses_another_engine() {
         let (identity, spec) = attached(&checkpoint("planned-memory", 260));
         let cfg = ReferenceConfig::default();
         let sched = om_server::reference::scheduler_config(&spec, &cfg);
-        // A reference page holds one token count with om-intel's.
+        assert!(!sched.prompt_end_states); // packet MEM-6
+                                           // A reference page holds one token count with om-intel's.
         assert_eq!(sched.page_tokens, om_intel::PAGE_TOKENS);
         let page = om_intel::page_bytes(&spec.model.facts(), spec.kv_dtype);
         let planned = om_drive::PlannedMemory {

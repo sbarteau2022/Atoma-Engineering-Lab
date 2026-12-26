@@ -151,6 +151,7 @@ fn sched(
     max_running: u32,
 ) -> SchedulerConfig {
     SchedulerConfig {
+        prompt_end_states: false,
         page_tokens,
         page_count,
         snapshot_count,
@@ -244,7 +245,7 @@ fn run(spec: &EngineSpec, identity: &Identity, on: bool) -> Record {
         .enumerate()
         .map(|(i, t)| (t.clone(), steps(i)))
         .collect();
-    let decisions = driver.decision_log().encode();
+    let decisions = driver.decision_log().unwrap().encode();
     let engine = driver.engine_mut();
     Record {
         requests,

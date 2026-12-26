@@ -12,7 +12,10 @@ links = "om_rt"
 
 # This is the one crate that crosses into C, so it cannot inherit the
 # workspace's `unsafe_code = "forbid"`. Unsafe is denied crate-wide and
-# allowed only inside the `ffi` module.
+# allowed only where an `allow(unsafe_code)` names it: the modules
+# `lib.rs` `ffi` (the probe), `engine::sys` (the engine's C calls),
+# `sha256::common_crypto` (CommonCrypto on macOS), `sha256_lanes::x86`
+# (SHA-NI intrinsics), and the function `file_cache::fcntl_int`.
 [lints.rust]
 unsafe_code = "deny"
 

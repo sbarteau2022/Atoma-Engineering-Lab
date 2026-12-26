@@ -133,7 +133,8 @@ pub enum TokenAt {
 /// refusal removes what the call made. A crash leaves the old file or the new
 /// one; it can also leave `FILE.new`, and a token that no line names.
 ///
-/// The answer is how many principals the file names now.
+/// The answer is how many principals the file names now. A failure to sync the
+/// folder after that step is refused too, although the line then stands.
 pub fn issue(file: &Path, role: Role, name: &str, token: &TokenAt) -> Result<usize, OmError> {
     let file = &plain_name(file);
     let mut made = Vec::new();

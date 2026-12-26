@@ -11,13 +11,14 @@
 //! - [`run_loop`] is the state machine ([`run`]); [`replay_loop`] is the same
 //!   machine over recorded ports ([`replay`]).
 //! - [`ModelPort`], [`ToolPort`] and [`RunControl`] are what the loop is handed
-//!   ([`ports`]); the loop does no I/O and reads no clock. The one real model
-//!   port is the edge crate `om-harness-model`.
+//!   ([`ports`]), with the optional ports of [`LoopPorts`] and a store; the
+//!   loop reads no clock. The model ports that reach a model are outside this
+//!   crate (`om-harness-model`, `om-ple`).
 //! - [`LoopReceipt`] and [`LoopLog`] are the chain the loop writes ([`log`]).
 //!   The typed records and their canonical encodings are in
 //!   `crate::ir::harness_loop`.
 //!
-//! The wording the model is shown for each refusal is in [`shown`]; the
+//! The wording the model is shown for each refusal is in the private module `shown`; the
 //! rules of the loop and what it deliberately does not do are on [`run`] and
 //! [`replay`].
 //!
@@ -35,16 +36,18 @@
 //! [`crate::ir::harness_loop::Disposition::Finished`]. A plan that names no
 //! verifier keeps today's stop and today's receipt bytes. The nine campaign
 //! judges are [`judges`]. The outer loop, stages and brigade (C85 to C99)
-//! and skills (C105) are not built. Nothing in this module edits code
-//! (owner decision Q16).
+//! and skills (C105) are not in this module: `om-frontier` holds stage and
+//! brigade cycles and skills, and `om-coord` the brigade coordinator. Nothing
+//! in this module edits code (owner decision Q16).
 
 pub mod code;
 pub mod graph;
 pub mod judges;
-pub mod library;
+mod lean;
 pub mod log;
 pub mod ports;
 pub mod replay;
+pub mod resume;
 pub mod run;
 pub(crate) mod shown;
 pub mod sitrep;
@@ -52,14 +55,16 @@ pub mod slice;
 pub mod workspace;
 
 pub use crate::digest::argv_digest;
-pub use library::ShelfLibrary;
 pub use log::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
 pub use ports::{
-    BusPort, Dispatched, EnginePort, LibraryError, LibraryPort, LoopOption, LoopPorts, LoopVerdict,
-    MemoryPort, ModelError, ModelPort, Reading, RegulatorPort, RunControl, ToolPort, TurnAnswer,
-    TurnPort, VerifierPort, VerifyAnswer,
+    trigger_options, trigger_steps, BusPort, Dispatched, EnginePort, LibraryError, LibraryPort,
+    LoopOption, LoopPorts, LoopVerdict, MemoryPort, ModelError, ModelPort, Reading, RegulatorPort,
+    RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
 };
 pub use replay::replay_loop;
+pub use resume::{
+    may_start_from, run_facts, run_loop_from, start_of_turn, Origin, TurnStart, FILE_FROM,
+};
 pub use run::{
     approach_digest, run_loop, run_loop_ports, run_loop_verified, FaultSite, LoopAbort, LoopFault,
     LoopRun,

@@ -258,6 +258,13 @@ class Scope(Scratch):
         self.assertEqual((json.loads(out["touched"]), crates, out["full"]), (["om-core"], ["om-bench", "om-core", "om-server"], "false"))
         self.assertEqual(self.scope("bindings/Plan.ts", "bindings/Unread.ts")[1]["full"], "true")
 
+    def test_a_pages_source_touches_the_crate_that_works_the_page(self):
+        self.put("crates/om-core/src/lib.rs", 'const T: &str = "../../apps/ares/";\n')
+        self.commit()
+        crates, out = self.scope("apps/ares/src/run.ts")
+        self.assertEqual((json.loads(out["touched"]), crates, out["full"]), (["om-core"], ["om-bench", "om-core", "om-server"], "false"))
+        self.assertEqual(self.scope("apps/other/main.ts")[1]["full"], "true")
+
     LOCK = """version = 4
 
 [[package]]
@@ -588,6 +595,7 @@ import scope as rules  # noqa: E402
 
 STEP = '      - name: One more check\n        run: "true"\n\n'
 ALL = list(rules.JOBS)
+EVERY = list(rules.EVERY)
 
 
 class Workflow(Scratch):
@@ -651,6 +659,26 @@ class Workflow(Scratch):
                          [["- name: G-AI-2, the rule table of ONE_MIND §3.4.4 is the code's",
                            "run: cargo test --quiet --package om-intel --lib"]])
 
+    def test_no_check_of_the_scripts_job_has_a_condition_or_may_fail(self):
+        # A check there is a plain call of one script. Any other line stands here, word for word: a condition, a pipe, `|| true`,
+        # another shell or a value from GitHub could keep a check from running or from failing.
+        call = r"(python3 -I -B|bash) scripts/[\w/.-]+\.(py|sh)"
+        plain = re.compile(rf" {{6}}- name: .*| {{8}}run: ({call}|\|)| {{10}}{call}| *(#.*)?")
+        self.assertEqual([line.strip() for line in "\n".join(rules.workflow_jobs(self.text)["scripts"]).split("\n") if not plain.fullmatch(line)], [
+            "name: scripts and readers", "needs: scope", "if: contains(fromJSON(needs.scope.outputs.jobs), 'scripts')", "runs-on: ubuntu-latest",
+            "timeout-minutes: 15",
+            "uses: actions/checkout@v7", "with:", "fetch-depth: 0",
+            "env:", "MUTANTS: ${{ needs.scope.outputs.spec_s1_mutants == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'scripts') }}",
+            'if [ "$MUTANTS" = false ]; then',
+            'echo "mutants not run: none of the three files they are made from changed (scripts/ci/scope.py)"', "else",
+            "bash scripts/bench/tests/spec_s1_reader_mutants.sh", "fi",
+            "env:", "PYTHONPATH: ${{ runner.temp }}/kit",
+            'python3 -m pip install --quiet --no-deps --only-binary=:all: --require-hashes --target "$PYTHONPATH" -r scripts/repro/requirements.txt',
+            "bash scripts/repro/all.sh --verdicts"])
+        # Of the whole workflow only a report's upload may fail.
+        self.assertEqual(re.findall(r"- name: (.*)\n +continue-on-error: true\n", self.text), ["Keep the crate map"])
+        self.assertEqual(self.text.count("continue-on-error:"), 1)
+
     def test_what_brings_each_job_into_a_run(self):
         nothing = {"crates": set(), "touched": set(), "native": False, "native_suites": False}
         for cause, jobs in ((None, []), (("crates", {"om-memory"}), ["memory"]), (("crates", {"om-mind"}), ["mind"]),
@@ -662,7 +690,7 @@ class Workflow(Scratch):
                             *((("crates", {c}), ["mlx-cpu"]) for c in ("om-engine-sys", "om-core", "om-drive", "om-server")),
                             (("native", True), ["mlx-cpu", "metal-text", "metal-compile"]), (("native_suites", True), ["native"])):
             found = nothing | dict([cause] if cause else [])
-            self.assertEqual([job for job, runs in rules.JOBS.items() if runs(found)], ["gate"] + jobs, cause)
+            self.assertEqual([job for job, runs in rules.JOBS.items() if runs(found)], EVERY + jobs, cause)
 
     def test_what_a_run_leaves_to_the_gate_job_the_gate_job_of_that_run_does(self):
         """On this repository, for a change of each crate alone."""
@@ -676,7 +704,7 @@ class Workflow(Scratch):
                     found.add(name)
                     todo.extend(crates[name][1])
             return found
-        # The system gate's first leg is a test of the server, and a change that can reach the server brings it.
+        # Two legs of the system gate are tests of the server, and a change that can reach the server brings them.
         for crate in ("om-harness-model", "om-seal"):
             self.assertNotIn(crate, built_from("om-server"))
         for crate in crates:
@@ -698,12 +726,34 @@ class Workflow(Scratch):
         legs = [re.fullmatch(r"test --locked (--release )?-p (\S+) --test (\w+) -- (--ignored )?--exact (\S+)(?: --nocapture)?", line)
                 for line in by_hand]
         self.assertEqual([(leg[1] or "", leg[2], leg[3], leg[4] or "") for leg in legs],
-                         [first, (*first[:3], "--ignored "), *[("", "om-harness-model", "suite", "")] * 2])
+                         [first, (*first[:3], "--ignored "), (*first[:2], "limits_attack", "--ignored "),
+                          *[("", "om-harness-model", "suite", "")] * 2])
         for leg in legs:  # with --exact a name that no test has is no failure
             file, _, test = leg[5].rpartition("::")
             path = f"crates/{leg[2]}/tests/" + (f"suite/{file}.rs" if file else f"{leg[3]}.rs")
             ignored = r"#\[ignore.*\]\n" if leg[4] else ""
             self.assertRegex((ROOT / path).read_text(), rf"(?m)^#\[test\]\n{ignored}fn {test}\(")
+
+    def test_a_leg_that_fails_or_runs_no_test_fails_the_system_gate_and_the_step_that_runs_it(self):
+        script = "scripts/ci/system_gate.sh"
+        legs = [line.split("--exact ")[1].split()[0] for line in self.calls("cargo", script)]
+        self.assertEqual(len(set(legs)), 4)
+        self.put(script, (ROOT / script).read_text())
+        (self.root / script).chmod(0o755)
+        self.put("bin/cargo", """#!/bin/sh
+case "$*" in *"$LEG"*) echo "test result: $SAID"; exit "$STATUS" ;; esac
+echo "test result: ok. 1 passed; 0 failed"
+""")
+        (self.root / "bin/cargo").chmod(0o755)
+        good = ("ok. 1 passed; 0 failed", "0")
+        bad = (("FAILED. 0 passed; 1 failed", "101"), ("ok. 1 passed; 0 failed", "101"), ("ok. 0 passed; 0 failed; 11 filtered out", "0"))
+        for command in (script, self.step("system", "System gate")[0]):
+            for leg, (said, status) in [(legs[0], good), *((leg, answer) for leg in legs for answer in bad)]:
+                r = subprocess.run(["bash", "-e", "-c", command], cwd=self.root, capture_output=True, text=True,
+                                   env=os.environ | {"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}", "LEG": leg, "SAID": said,
+                                                     "STATUS": status, "GITHUB_STEP_SUMMARY": "/dev/null"})
+                self.assertEqual((r.returncode, r.stdout.count("\nFAIL  "), r.stdout.count("\npass  ")),
+                                 (0, 0, 4) if (said, status) == good else (1, 1, 3), (command, leg, said, r.stdout + r.stderr))
 
     def value(self, expression, outputs, main=False):
         """What GitHub makes of one of this workflow's expressions, from the scope job's outputs."""
@@ -740,7 +790,7 @@ class Workflow(Scratch):
                 self.assertIs(self.value(expression, full), True, (job, step))
                 self.assertIs(self.value(expression, one), False, (job, step))
                 self.assertIs(self.value(expression, one | {"whole": json.dumps([job])}), True, (job, step))
-        self.assertEqual(shorter, [("gate", "MUTANTS"), ("memory", "WHOLE"), ("code-c-family", "WHOLE"),
+        self.assertEqual(shorter, [("scripts", "MUTANTS"), ("memory", "WHOLE"), ("code-c-family", "WHOLE"),
                                    ("code-c-family", "WHOLE"), ("mlx-cpu", "WHOLE")])
         self.assertGreater(asked, 20)
         for job, parts in rules.workflow_jobs(self.text).items():  # what a step shortens by, it is told
@@ -797,33 +847,42 @@ class Workflow(Scratch):
                          {"gate", "memory", "system", "mind", "code-c-family", "mlx-cpu"})
         self.assertLess(rules.place(jobs["scope"], "scripts/ci/tested.py"), rules.place(jobs["scope"], rules.SCOPE_STEP))
 
-    def test_a_check_added_at_the_end_of_the_gate_job_runs_the_gate_job_for_no_crate(self):
-        self.runs(self.edit(("  native:\n", STEP + "  native:\n")), ["gate"])
+    def test_a_check_added_at_the_end_of_a_job_of_every_run_runs_no_crate(self):
+        self.runs(self.edit(("  scripts:\n", STEP + "  scripts:\n")), EVERY)
+        self.runs(self.edit(("  native:\n", STEP + "  native:\n")), EVERY)
 
     def test_a_change_at_or_above_the_gate_jobs_tests_runs_the_tests_of_every_crate(self):
         for old, new in (("      - name: Tests of the crates in scope\n", STEP + "      - name: Tests of the crates in scope\n"),
                          ("        run: cargo test $PACKAGES\n", "        run: cargo test $PACKAGES --quiet\n"),
                          ('(run 51662091640).\n      CARGO_PROFILE_DEV_DEBUG: "0"\n', '(run 51662091640).\n      CARGO_PROFILE_DEV_DEBUG: "1"\n')):
-            self.runs(self.edit((old, new)), ["gate"], ["gate"], CRATES)
+            self.runs(self.edit((old, new)), EVERY, ["gate"], CRATES)
 
     def test_a_change_below_the_gate_jobs_tests_and_above_a_step_with_a_condition_runs_those_steps(self):
-        out = self.edit(("      - name: om-freeze verify\n", STEP + "      - name: om-freeze verify\n"))
-        self.runs(out, ["gate"], ["gate"])
-        # The last such step, changed itself.
-        self.runs(self.edit(("if [ \"$MUTANTS\" = false ]", "if [ \"$MUTANTS\" == false ]")), ["gate"], ["gate"])
+        for old, new, whole in (("      - name: TypeScript 7.1 beta and the app edge", STEP + "      - name: TypeScript 7.1 beta and the app edge", ["gate"]),
+                                ("scripts/checks/ts_views.py", "scripts/checks/ts_views.py --all", ["gate"]),  # the last such step itself
+                                ("      - name: om-freeze verify\n", STEP + "      - name: om-freeze verify\n", [])):
+            self.runs(self.edit((old, new)), EVERY, whole)
+
+    def test_a_change_at_or_above_the_mutants_step_runs_the_mutants_and_one_below_it_does_not(self):
+        for name, whole in (("PR-AI-1 runner and reader tests", ["scripts"]), ('"SPEC-S1 reader: tests and mutants"', ["scripts"]),
+                            ('"GDN-REPLAY reader: tests"', []), ('"The CI\'s own scripts: tests"', [])):
+            self.runs(self.edit((f"      - name: {name}\n", f"      - name: {name} \n")), EVERY, whole)
+        self.runs(self.edit(("    name: scripts and readers\n", "    name: readers and scripts\n")), EVERY, ["scripts"])
 
     def test_the_first_change_of_a_job_counts_and_not_the_last(self):
+        self.put("scripts/ci/root_tests.sh", "# changed\n")
         self.put("scripts/ci/step_times.py", "# changed\n")
-        self.runs(self.edit(("        run: cargo test $PACKAGES\n", "        run: cargo test $PACKAGES --quiet\n")),
-                  ["gate"], ["gate"], CRATES)
+        self.runs(self.edit(("        run: cargo test $PACKAGES\n", "        run: cargo test $PACKAGES --quiet\n"),
+                            ("      - name: edge_table.py tests\n", "      - name: edge_table.py's tests\n")),
+                  EVERY, ["gate", "scripts"], CRATES)
 
     def test_a_job_whose_text_changed_runs_whole_and_no_other_does(self):
         for old, job in (("run: cargo clippy $EDGE", "memory"), ("run: cargo clippy $MIND", "mind"),
                          ("system_gate.sh 2>&1", "system"), ("run: cargo clippy -p om-code", "code-c-family"),
-                         ("gen_fx_tables.py --check", "native")):
-            self.runs(self.edit((old, old + " # ")), [j for j in ALL if j in ("gate", job)], [job])
+                         ("gen_fx_tables.py --check", "native"), ("if [ \"$MUTANTS\" = false ]", "scripts")):
+            self.runs(self.edit((old, old + " # ")), [j for j in ALL if j in (*EVERY, job)], [job])
         out = self.edit(("Build the PR-MLX-3 parity runner", "Build the parity runner"))
-        self.runs(out, ["gate", "mlx-cpu"], ["mlx-cpu"])
+        self.runs(out, [*EVERY, "mlx-cpu"], ["mlx-cpu"])
         self.assertEqual((out["mlx_packages"], out["parity"]), ("-p om-engine-sys -p om-core -p om-drive -p om-server", "true"))
 
     def listed(self, job, name, outputs):
@@ -839,7 +898,7 @@ class Workflow(Scratch):
 
     def calls(self, program, script, **env):
         """The arguments of each call of a program that a script makes in this repository, the program itself left out."""
-        self.put(f"bin/{program}", '#!/bin/sh\necho "$@" >> "$CALLS"\n')
+        self.put(f"bin/{program}", '#!/bin/sh\necho "$@" >> "$CALLS"\necho "test result: ok. 1 passed; 0 failed"\n')
         (self.root / f"bin/{program}").chmod(0o755)
         self.put("calls", "")
         r = subprocess.run(["bash", "-e", "-c", script], cwd=ROOT, capture_output=True, text=True,
@@ -919,12 +978,12 @@ class Workflow(Scratch):
 
     def test_jobs_that_hand_each_other_an_artifact_run_together(self):
         for old in ("Capture every kernel's text", "Compile every kernel text"):
-            self.runs(self.edit((old, old + " now")), ["gate", "metal-text", "metal-compile"], ["metal-compile", "metal-text"])
+            self.runs(self.edit((old, old + " now")), [*EVERY, "metal-text", "metal-compile"], ["metal-compile", "metal-text"])
 
     def test_the_crates_in_scope_run_beside_a_changed_job(self):
         self.put("crates/om-server/src/lib.rs", "// x\n")
         out = self.edit(("run: cargo clippy $MIND", "run: cargo clippy  $MIND"))
-        self.runs(out, ["gate", "system", "mind", "mlx-cpu"], ["mind"], ["om-server"])
+        self.runs(out, [*EVERY, "system", "mind", "mlx-cpu"], ["mind"], ["om-server"])
         self.assertEqual(out["crates"], ["om-server"])
         self.assertEqual(out["mlx_packages"], "-p om-server")
 
@@ -938,11 +997,11 @@ class Workflow(Scratch):
             self.runs(self.edit((old, new)), ALL, [], CRATES, "true")
 
     def test_the_scope_jobs_steps_below_the_one_that_decides_move_no_other_job(self):
-        self.runs(self.edit(("      - name: Crate map\n", STEP + "      - name: Crate map\n")), ["gate"])
+        self.runs(self.edit(("      - name: Crate map\n", STEP + "      - name: Crate map\n")), EVERY)
 
     def test_a_comment_is_no_change_and_a_line_of_a_script_that_looks_like_one_is(self):
-        self.runs(self.edit(("  # Packet SYS (", "  # The packet SYS ("), ("      # The suite builds the om-server binary with --offline (see the memory job).\n", "")), ["gate"])
-        self.runs(self.edit(("          src=$GEO_SRC\n", "          # one\n          src=$GEO_SRC\n")), ["gate", "mind"], ["mind"])
+        self.runs(self.edit(("  # Packet SYS (", "  # The packet SYS ("), ("      # The suite builds the om-server binary with --offline (see the memory job).\n", "")), EVERY)
+        self.runs(self.edit(("          src=$GEO_SRC\n", "          # one\n          src=$GEO_SRC\n")), [*EVERY, "mind"], ["mind"])
 
     def test_a_layout_the_rules_cannot_read_selects_everything_at_either_end(self):
         for old, new in (("  memory:\n", "  memory: # the short-term one\n"), ("  memory:\n", "  'memory':\n"),
@@ -969,19 +1028,19 @@ class Workflow(Scratch):
         return self.answer()
 
     def test_a_script_of_the_ci_changes_the_jobs_that_name_it(self):
-        self.runs(self.script("scripts/ci/system_gate.sh"), ["gate", "system"], ["system"])
-        self.runs(self.script("scripts/ci/rustdoc-codes"), ["gate"], ["gate"], CRATES)
-        self.runs(self.script("scripts/ci/metal_compile.sh"), ["gate", "metal-text", "metal-compile"], ["metal-compile", "metal-text"])
+        self.runs(self.script("scripts/ci/system_gate.sh"), [*EVERY, "system"], ["system"])
+        self.runs(self.script("scripts/ci/rustdoc-codes"), EVERY, ["gate"], CRATES)
+        self.runs(self.script("scripts/ci/metal_compile.sh"), [*EVERY, "metal-text", "metal-compile"], ["metal-compile", "metal-text"])
 
     def test_a_crate_that_reads_the_workflow_or_a_script_of_the_ci_is_selected_when_it_changes(self):
         self.put("crates/om-mind/tests/ci.rs", 'let p = "../../.github/workflows/gate.yml";\nlet q = "../../scripts/ci/step_times.py";\n')
         self.commit()
-        self.runs(self.script("scripts/ci/step_times.py"), ["gate", "mind"], [], ["om-mind"])
-        self.runs(self.edit(("  native:\n", STEP + "  native:\n")), ["gate", "mind"], [], ["om-mind"])
+        self.runs(self.script("scripts/ci/step_times.py"), [*EVERY, "mind"], [], ["om-mind"])
+        self.runs(self.edit(("  scripts:\n", STEP + "  scripts:\n")), [*EVERY, "mind"], [], ["om-mind"])
 
-    def test_a_script_that_only_its_test_runs_changes_no_job(self):
+    def test_a_script_that_only_its_test_runs_runs_no_crate(self):
         for path in ("scripts/ci/step_times.py", "scripts/ci/tests/test_step_times.py", "scripts/ci/tests/test_scope.py"):
-            self.runs(self.script(path), ["gate"])
+            self.runs(self.script(path), EVERY)
 
     def test_a_script_that_decides_or_that_nothing_names_selects_everything(self):
         for path in ("scripts/ci/scope.py", "scripts/ci/tested.py", "scripts/ci/new.sh"):
@@ -991,7 +1050,7 @@ class Workflow(Scratch):
         self.put("scripts/ci/legs.sh", "#\n")
         self.put("scripts/ci/system_gate.sh", ". scripts/ci/legs.sh\n")
         self.commit()
-        self.runs(self.script("scripts/ci/legs.sh"), ["gate", "system"], ["system"])
+        self.runs(self.script("scripts/ci/legs.sh"), [*EVERY, "system"], ["system"])
         # Two scripts that name each other, and that no step names, are not taken for known.
         self.put("scripts/ci/a.sh", "scripts/ci/b.sh\n")
         self.put("scripts/ci/b.sh", "scripts/ci/a.sh\n")
@@ -1007,7 +1066,7 @@ class Workflow(Scratch):
     def test_a_tested_change_runs_nothing_when_it_leaves_the_caches_as_they_are(self):
         self.runs(self.edit(("run: cargo clippy $EDGE", "run: cargo clippy  $EDGE"), tested=True), [], ["memory"])
         # A crate, its description, a document, and a dependency between two crates of the workspace.
-        for tested, jobs in ((True, []), (False, ["gate", "system", "mlx-cpu"])):
+        for tested, jobs in ((True, []), (False, [*EVERY, "system", "mlx-cpu"])):
             self.put("crates/om-server/src/lib.rs", "// x\n")
             self.put("crates/om-server/Cargo.toml", '[package]\nname = "om-server"\ndescription = "d"\n[dependencies]\n'
                      'om-core = { path = "../om-core" }\nom-mind = { path = "../om-mind" }\nserde = "1"\n')

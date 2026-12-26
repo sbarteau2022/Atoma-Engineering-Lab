@@ -33,7 +33,7 @@
 //! `content-null`, `content-absent`, `unknown-members`, `models`,
 //! `models-none`, `huge-header`, `status-garbage`, `content-encoding`,
 //! `reset`, `stall`, `hold`, `served`, `header`, `reasoned-call`, `reasoned-text`,
-//! `reasoning-not-text`, `needs`, `file`. See `fixture` below for each.
+//! `reasoning-not-text`, `stream`, `stream-cut`, `stream-bytes`, `needs`, `file`. See `fixture` below for each.
 //!
 //! `--route MARKER=FILE` (repeatable, packet DISPATCH) gives a second
 //! script, kept by itself: a connection whose request holds the bytes
@@ -150,6 +150,8 @@ enum Serve {
     Bytes(Vec<u8>),
     /// Sleep, then bytes.
     After(u64, Vec<u8>),
+    /// Send these one after another, this many milliseconds apart.
+    Paced(u64, Vec<Vec<u8>>),
     /// Send these bytes and close without finishing the message.
     Cut(Vec<u8>),
     /// Close with nothing sent.
@@ -165,6 +167,8 @@ fn fixture(fields: &[&str]) -> Serve {
     let ok_text = || completion(Some("protocol fixture text"), &[], "stop", Some((11, 7)));
     match fields[0] {
         "text" => Serve::Bytes(json_ok(&completion(Some(arg(1)), &[], "stop", Some((11, 7))))),
+        // One call: id, name, arguments, and the prompt tokens the reply
+        // reports, 20 when none are given.
         "call" => Serve::Bytes(json_ok(&completion(
             Some(""),
             &[Call {
@@ -173,7 +177,10 @@ fn fixture(fields: &[&str]) -> Serve {
                 arguments: arg(3),
             }],
             "tool_calls",
-            Some((20, 9)),
+            Some((
+                fields.get(4).map_or(20, |n| n.parse().expect("the prompt tokens of `call`")),
+                9,
+            )),
         ))),
         // Several calls in one reply: `calls`, then id, name and arguments
         // for each (packet HAR-ARGS).
@@ -428,6 +435,39 @@ fn fixture(fields: &[&str]) -> Serve {
             )
             .replacen("\"refusal\":null", "\"refusal\":null,\"reasoning_content\":7", 1),
         )),
+        // Packet TAP. `stream<TAB>MILLIS<TAB>EVENT...`: an event stream, one
+        // event a chunk, MILLIS between them. `stream-cut` leaves out the
+        // chunk that ends it; `stream-bytes<TAB>EVENT...` sends each byte as
+        // a chunk of its own.
+        "stream" | "stream-cut" | "stream-bytes" => {
+            let mut parts = vec![http(
+                "200 OK",
+                &[
+                    ("Content-Type", "text/event-stream; charset=utf-8".into()),
+                    ("Transfer-Encoding", "chunked".into()),
+                ],
+                b"",
+            )];
+            let chunk = |b: &[u8]| {
+                let mut out = format!("{:x}\r\n", b.len()).into_bytes();
+                out.extend_from_slice(b);
+                out.extend_from_slice(b"\r\n");
+                out
+            };
+            let bytes = fields[0] == "stream-bytes";
+            for event in &fields[if bytes { 1 } else { 2 }..] {
+                let event = format!("data: {event}\n\n");
+                if bytes {
+                    parts.extend(event.as_bytes().chunks(1).map(chunk));
+                } else {
+                    parts.push(chunk(event.as_bytes()));
+                }
+            }
+            if fields[0] != "stream-cut" {
+                parts.push(b"0\r\n\r\n".to_vec());
+            }
+            Serve::Paced(if bytes { 0 } else { arg(1).parse().unwrap_or(0) }, parts)
+        }
         "reset" => Serve::Reset,
         "stall" => Serve::Stall(arg(1).parse().unwrap_or(5000)),
         "hold" => Serve::Hold,
@@ -630,6 +670,15 @@ fn main() {
             Serve::After(ms, b) => {
                 std::thread::sleep(Duration::from_millis(ms));
                 let _ = stream.write_all(&b);
+            }
+            Serve::Paced(ms, parts) => {
+                let _ = stream.set_nodelay(true);
+                for (i, part) in parts.iter().enumerate() {
+                    if i > 0 && ms > 0 {
+                        std::thread::sleep(Duration::from_millis(ms));
+                    }
+                    let _ = stream.write_all(part);
+                }
             }
             Serve::Cut(b) => {
                 let _ = stream.write_all(&b);

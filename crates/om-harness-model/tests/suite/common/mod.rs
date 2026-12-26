@@ -174,6 +174,13 @@ pub fn om_server_path() -> PathBuf {
         .clone()
 }
 
+/// The app edge's `om-ares`, which starts this crate's `om-loop`.
+pub fn om_ares_path() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_target("om-ares", "--bin", "bin", "om-ares"))
+        .clone()
+}
+
 pub fn peer_path() -> PathBuf {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
     PATH.get_or_init(|| build_example("om-harness-model", "om-protocol-peer"))
@@ -186,14 +193,59 @@ pub fn mcp_server_path() -> PathBuf {
         .clone()
 }
 
+/// The MCP test server over Streamable HTTP (packet MCP-HTTP).
+pub fn mcp_http_server_path() -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| build_example("om-harness-mcp", "om-mcp-http-test-server"))
+        .clone()
+}
+
+/// `om-loop`, with the `om-report` it starts at every close (packet AGG-1)
+/// built beside it: cargo builds a dependency's library for the tests, not
+/// its program.
 pub fn recorder_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_BIN_EXE_om-loop"))
+    let me = PathBuf::from(env!("CARGO_BIN_EXE_om-loop"));
+    report_path_beside(&me);
+    me
+}
+
+/// Moves a record and the report om-loop compiled beside it at close
+/// (packet AGG-1) together, so the next run into `from` has neither.
+pub fn move_record(from: &Path, to: &Path) {
+    std::fs::rename(from, to).unwrap();
+    let report = |d: &Path| om_harness_model::aggregate::report_dir(d).unwrap();
+    if report(from).exists() {
+        std::fs::rename(report(from), report(to)).unwrap();
+    }
+}
+
+/// Builds `om-report` once and checks it stands beside `om_loop`.
+pub fn report_path_beside(om_loop: &Path) -> PathBuf {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    let built = PATH
+        .get_or_init(|| build_target("om-report", "--bin", "bin", "om-report"))
+        .clone();
+    assert_eq!(
+        built.parent(),
+        om_loop.parent(),
+        "om-report was built at {} and om-loop is at {}: the automatic report needs them side by side",
+        built.display(),
+        om_loop.display()
+    );
+    built
 }
 
 /// Runs `om-loop index` over `out` into `dir/telemetry.db`, once plain and
 /// once with `--verify`, asserting both succeed. Shared by the option suites
-/// that exercise indexing after a recorded run.
+/// that exercise indexing after a recorded run. A decision's inputs are told
+/// apart by their roles, so only those that name several things repeat.
 pub fn indexed(dir: &TempDir, out: &Path) {
+    let mut seen = std::collections::BTreeSet::new();
+    for i in om_telemetry::project_folder(out).unwrap().decision_inputs {
+        let several = ["handed", "cut", "tool"].contains(&i.role.as_str());
+        let new = seen.insert((i.entry_seq, i.ordinal, i.role.clone()));
+        assert!(new || several, "two inputs of role {}: {i:?}", i.role);
+    }
     let db = dir.path().join("telemetry.db");
     for flags in [&[][..], &["--verify"][..]] {
         let done = Command::new(recorder_path())
@@ -442,7 +494,17 @@ pub fn as_built_before_typed_calls(plan: &LoopPlan) -> LoopPlan {
     };
     let mut parts = plan.parts().clone();
     parts.policy.typed_calls = false;
+    parts.policy.lean_reset = false;
+    // Packet TAP-ON: every run reads the run control after each attempt
+    // and tool since the tap became the default; the build before did not.
+    parts.policy.hooks = false;
     for tool in &mut parts.tools {
+        if tool.offer.name == b"restate" {
+            for param in &mut tool.offer.params {
+                let now = String::from_utf8(param.description.clone()).unwrap();
+                param.description = now.replace("none if there is none", "empty if none").into();
+            }
+        }
         if tool.offer.name == b"shell" {
             tool.offer.description = was.offer.description.clone();
             let ToolTarget::Process(run) = &mut tool.target else {
@@ -460,7 +522,7 @@ pub fn read_run(out: &std::path::Path) -> (LoopPlan, LoopLog) {
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head, "replay gave another chain");
     (plan, log)
 }

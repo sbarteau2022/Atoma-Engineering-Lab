@@ -11,7 +11,7 @@
 //!
 //! # What this is
 //!
-//! Four pure functions over a verified record:
+//! The pure functions over a verified record:
 //!
 //! - [`facts`] (and [`facts_from_folder`]): the [`SitrepFacts`] of a run.
 //!   Every item carries the [`At`] of the chain entry that proves it: its
@@ -24,9 +24,10 @@
 //!   budget, every cut announced with a reference (H-SIT-3).
 //! - [`readback`]: the comparison run right after a reset (H-SIT-4).
 //!
-//! Nothing here is wired into the loop: the reset, the report as a receipt
-//! and a memory entry, and the model's own part of the report are packet
-//! CTX-1b.
+//! The loop uses them at a reset under a reset policy (packet CTX-1b,
+//! `run.rs`): it builds the facts, renders the report, commits it to the
+//! plan's memory when the plan names one, judges the model's restatement
+//! ([`readback`]) and serves recalls of cut sections.
 //!
 //! # The record read, and the checks made before anything is built
 //!
@@ -80,17 +81,20 @@
 //!   verifier judged under an attempt policy has its attempt entry. A
 //!   same-approach refusal names an earlier attempt whose approach is the
 //!   one the refused finish gives;
-//! - a `stalled` close exactly when an attempt reached the stall limit, and
-//!   no turn receipt after the turn of that attempt.
+//! - without a coordination policy, a `stalled` close exactly when an
+//!   attempt reached the stall limit, and no turn receipt after the turn of
+//!   that attempt. Under a coordination policy the limit triggers a redesign
+//!   instead, and `stalled` or `halted` closes are checked against the
+//!   redesigns and the answers taken in.
 //!
 //! Any of these failing is an error naming the entry and the digest; no fact
 //! is ever filled in around it.
 //!
 //! An entry kind this reader does not know cannot reach it silently: the
-//! entry decoder of `om_ir` refuses an unknown kind tag by name ("unknown
-//! entry kind tag", with the tag), so `read_verified` fails; and every match
-//! on [`EntryKind`] here is exhaustive with no wildcard arm, so a new kind
-//! added to `om_ir` stops this file compiling until it is read on purpose.
+//! entry decoder of `crate::ir::harness_loop` refuses an unknown kind tag by
+//! name ("unknown entry kind tag", with the tag), so `read_verified` fails;
+//! and every match on [`EntryKind`] here is exhaustive with no wildcard arm,
+//! so a new kind stops this file compiling until it is read on purpose.
 //!
 //! # What the facts hold
 //!
@@ -120,7 +124,8 @@
 //!   receipt (a call issued, no result recorded); a last finish attempt that
 //!   was not accepted; a `Close` whose outcome is not `finished` (a
 //!   `stalled` close is its own item, naming the attempts, the stalled count
-//!   and the limit).
+//!   and the limit; under a coordination policy with no attempt policy it
+//!   is an ordinary unfinished close).
 //!
 //! And, for packet LOOP-2 (empty, or `None`, for a plan that asks nothing):
 //!
@@ -177,12 +182,13 @@
 //!
 //! None of these is filled with a stand-in:
 //!
-//! - **Files touched.** No entry kind names a file. A process call's
-//!   argument vector is proven (below), but a script's text is only bytes:
-//!   reading file names out of `sh -c` text would be a guess about what the
-//!   shell did, not a fact. So there is no list of files, and a command is
-//!   reported by its digest and its bytes, never parsed. What a tool server
-//!   did with its argument bytes is likewise not in the record.
+//! - **Files a command touched.** A file read or symbol read by the loop's
+//!   own tools names its path in its call outcome. A process call does not:
+//!   its argument vector is proven (below), but a script's text is only
+//!   bytes, and reading file names out of `sh -c` text would be a guess
+//!   about what the shell did, not a fact. So a command is reported by its
+//!   digest and its bytes, never parsed. What a tool server did with its
+//!   argument bytes is likewise not in the record.
 //! - **The model's understanding**: why a step was taken, the next step,
 //!   whether a hypothesis is still believed. That is the model's part of
 //!   the report (CTX-1b). A hypothesis *record* is a fact (what was stated,
@@ -225,10 +231,11 @@
 //! reply's typed values exactly as the loop builds it; its digest is the
 //! loop's (`u32` count, then each argument as `u32` length and bytes) and
 //! must equal the receipt's. A tool server call's bytes are the reply's
-//! forward bytes, whose SHA-256 must equal the receipt's. This is a second
-//! statement of the loop's rule (the loop's own function is private to
-//! `run.rs`); it is checked against every call by digest, so a divergence
-//! is an error and never a wrong fact.
+//! forward bytes, whose SHA-256 must equal the receipt's. Building the
+//! vector here is a second statement of the loop's rule (the loop builds it
+//! inside `run.rs`; the digest function, [`argv_digest`], is shared); it is
+//! checked against every call by digest, so a divergence is an error and
+//! never a wrong fact.
 //!
 //! # The canonical encoding
 //!
@@ -238,11 +245,13 @@
 //! none or `0x02` and the value. No map, no clock, no path, no locale and no
 //! float enters it, so one run folder gives one byte string on any machine
 //! (H-SIT-1). The layout is [`SitrepFacts::encode`]'s, magic
-//! `om-sitrep-facts` and version 2 (packet SIT-2 appended the LOOP-2 facts
-//! and two standing fields, and added tags; every version 1 digest
-//! changed). Versions 3, 4 and 5 append, in turn, the resets (CTX-1b),
-//! the slice (CTX-3) and the turn policy with the user turns (HAR-TURN);
-//! each is used only when its run has what it appends. There is no decoder: the facts are
+//! `om-sitrep-facts` and a version. Version 2 (packet SIT-2) appended the
+//! LOOP-2 facts and two standing fields, and added tags; version 3 (CTX-1b)
+//! appended the resets and is the least this build writes. Versions 4, 5, 6
+//! and 7 add, in turn, the slice (CTX-3), the turn policy with the user
+//! turns (HAR-TURN), the text yields (HAR-YIELD) and the later tools
+//! (HAR-LATE); each is used only when its run has what it adds. There is no
+//! decoder: the facts are
 //! always derived from the record, and [`verify`] is how a held copy is
 //! checked.
 //!
@@ -277,7 +286,9 @@
 
 use super::code;
 use super::graph::{self, GraphSection};
+use super::lean::lean_line;
 use super::log::{LoopLog, LoopReceipt};
+use super::ports::trigger_options;
 use super::run::approach_digest;
 use super::shown;
 use super::workspace;
@@ -293,18 +304,18 @@ use crate::ir::harness_loop::{
     CallRecord, CallRefusal, CodeFault, CoordPolicy, Disposition, EntryKind, GateResult,
     GraphFault, InputPoint, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, LoopPoint,
     MemoryAnswer, MemoryOp, Message, ModelFailureKind, ModelReply, ModelRequest, NativeCall,
-    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, SchemaWhy, SkipCause, SummaryLabel,
-    TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
+    NoteKind, OnSilence, ParamType, PathFault, ResetMemory, RunPolicy, SchemaWhy, SkipCause,
+    SummaryLabel, TokenCeiling, ToolTarget, TurnBody, TurnFrom, TurnShape, TurnSource, YieldNext,
     MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::{DeliverableStore, DirStore};
 use om_ir::OmError;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// First bytes of the facts encoding.
 pub const SITREP_MAGIC: &[u8; 15] = b"om-sitrep-facts";
-/// The facts encoding version this build writes. Version 2 (packet SIT-2)
+/// The facts encoding version of a run with none of the things the later
+/// versions below add. Version 2 (packet SIT-2)
 /// adds the run policy, the phase records, the attempts at the gate, the
 /// memory calls and the hook readings of packet LOOP-2, and the new call
 /// outcomes, refusals, outcome and open item. Every facts digest of version
@@ -347,6 +358,17 @@ pub struct TextYieldFact {
     pub reply_len: u64,
     pub next: YieldNext,
     /// The `TextYield` entry.
+    pub at: At,
+}
+
+/// The worker's answer to one user turn, read from the store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnswerFact {
+    pub user_turn: u32,
+    /// The model turn that yielded.
+    pub turn: u32,
+    pub text: Vec<u8>,
+    /// The entry that holds the yield.
     pub at: At,
 }
 
@@ -611,7 +633,8 @@ pub enum CallClass {
     Ran,
     /// An executor was asked and the call failed: a non-zero exit, a
     /// signal, a timeout, the output limit, a tool error, or the executor
-    /// could not make it.
+    /// could not make it. Also a memory, library or turn source that gave
+    /// no usable answer.
     Failed,
     /// Not made: refused by the loop, at the capability gate, or a finish
     /// the verifier refused.
@@ -814,7 +837,8 @@ pub enum OpenItem {
         verdict: GateVerdict,
         at: At,
     },
-    /// The run closed with an outcome other than `finished` or `stalled`.
+    /// The run closed with an outcome other than `finished` or `stalled`, or
+    /// `stalled` under a coordination policy with no attempt policy.
     ClosedWithoutFinish { outcome: LoopOutcome, at: At },
     /// The run closed `stalled` (packet LOOP-2): `stalled_total` of its
     /// `attempts` attempts at the gate were stalled, reaching the plan's
@@ -866,6 +890,7 @@ pub struct PolicyFact {
 /// The reset rule of the plan (packet CTX-1b).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResetPolicyFact {
+    /// The trigger the run resets at: the governor's under an acting plan.
     pub trigger_permille: u16,
     pub budget_permille: u16,
     pub readback_limit: u32,
@@ -881,11 +906,16 @@ pub struct ResetFact {
     pub turn: u32,
     /// Digest of the facts the report was rendered from, in the store.
     pub facts: Digest32,
+    /// Digest of the rendered report, in the store, and its length in bytes.
     pub text: Digest32,
     pub text_len: u64,
+    /// The report's budget, in tokens and in bytes.
     pub budget_tokens: u64,
     pub budget_bytes: u64,
+    /// Sections the rendering cut.
     pub cuts: u32,
+    /// The history messages the reset dropped, `dropped_first..=dropped_last`,
+    /// and the digest of their encoded span in the store.
     pub dropped_first: u32,
     pub dropped_last: u32,
     pub dropped: Digest32,
@@ -1059,12 +1089,17 @@ pub struct SitrepFacts {
     /// Packet HAR-YIELD (facts version 6): every text yield, in order;
     /// empty under a plan without text yields.
     pub text_yields: Vec<TextYieldFact>,
+    /// Packet GOV-ACT: what the worker answered each user turn it yielded,
+    /// in order. Not in the encoding, which names each by its digest (the
+    /// yield call's or the text yield's). A lean report states them: a later
+    /// turn asks for what an earlier one promised, and the reset dropped it.
+    pub answers: Vec<AnswerFact>,
 }
 
 // ------------------------------------------------------- reading the folder
 
 fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
-    fs::read(path).map_err(|e| {
+    crate::files::read(path).map_err(|e| {
         refuse(
             "cannot read a run folder file",
             format!("path={}, error=\"{e}\"", path.display()),
@@ -1127,18 +1162,11 @@ fn open_folder(folder: &Path) -> Result<(LoopLog, LoopPlan, DirStore), OmError> 
 
 /// The facts of a run folder (`loop.log` and `loop.head`, or
 /// `loop.partial.log` and `loop.partial.head`; `plan.bin`; `store/`). Writes
-/// nothing. No path enters the facts.
+/// nothing. No path enters the facts. The record is read, not replayed: see
+/// [`facts`] for what that leaves open.
 pub fn facts_from_folder(folder: &Path) -> Result<SitrepFacts, OmError> {
     let (log, plan, store) = open_folder(folder)?;
     facts(&log, &plan, &store)
-}
-
-/// The work graph of a run folder (packet CTX-2), read as
-/// [`facts_from_folder`] reads the facts. Writes nothing; no path enters
-/// the graph.
-pub fn graph_from_folder(folder: &Path) -> Result<graph::WorkGraph, OmError> {
-    let (log, plan, store) = open_folder(folder)?;
-    graph::build(&log, &plan, &store)
 }
 
 /// Derives the facts of `folder` again and compares them with `held`.
@@ -2287,6 +2315,12 @@ fn latencies(readings: &[(u32, InputPoint, u64, At)]) -> (Vec<LatencyFact>, Vec<
 /// run of the loop or [`LoopLog::read_verified`]), so its chain is checked;
 /// `plan` must be the plan its `Open` entry names; `store` must hold every
 /// reply, summary, finding and span the chain names.
+///
+/// This reads a record; it does not replay it. The loop is not run again, so
+/// nothing here shows that the loop would have written these entries: a
+/// record whose chain holds and whose entries [`crate::replay_loop`] refuses
+/// (one edited and chained anew, for one) can still give facts. Who needs to
+/// know that the record is a run of the loop replays it first.
 pub fn facts<S: DeliverableStore + ?Sized>(
     log: &LoopLog,
     plan: &LoopPlan,
@@ -2400,7 +2434,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     let mut close: Option<CloseFact> = None;
 
     // Packet LOOP-2.
-    let policy = policy_fact(plan, open_at)?;
+    let mut policy = policy_fact(plan, open_at)?;
     let gate = parts.verifier.as_ref().map(|v| sha256(&v.name));
     let mut research: Vec<NoteFact> = Vec::new();
     let mut hypotheses: Vec<NoteFact> = Vec::new();
@@ -2425,6 +2459,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     // Packet CTX-2: under a graph policy, the handing each reset's
     // `Handed` entry must state (deep), and the reset whose entry is due.
     let graph_policy = parts.policy.graph;
+    let shown = Shown::to_the_model(&parts.policy);
     let mut handing_due: Option<(u32, u64, Option<graph::Handing>)> = None;
     // Packet HAR-TURN: the user turns, the turn whose entry waits for the
     // delivered yield of its model turn, the research and hypothesis
@@ -2432,6 +2467,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
     // per user turn), the turn port's identity, and the outcome a yield
     // ended the session with, with its model turn.
     let mut user_turns: Vec<UserTurnFact> = Vec::new();
+    let mut answers: Vec<AnswerFact> = Vec::new();
     let mut turn_due: Option<u32> = None;
     let mut phase_mark: (usize, usize) = (0, 0);
     let mut port_id: Option<Digest32> = None;
@@ -2659,6 +2695,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         "a text yield's reply in the store is not the length its entry recorded",
                     ));
                 }
+                answers.push(AnswerFact {
+                    user_turn: y.user_turn,
+                    turn: y.turn,
+                    text: reply,
+                    at,
+                });
                 text_yield_due = Some(text_yields.len());
                 text_yields.push(TextYieldFact {
                     turn: y.turn,
@@ -2859,8 +2901,18 @@ fn facts_at<S: DeliverableStore + ?Sized>(
             } => {
                 // Packet GOV: only a version 22 plan mints one; a reset point
                 // only under a reset policy, a recall point only under a
-                // memory; values within the point's range.
+                // memory; values within the point's range. Packet GOV-ACT:
+                // a version 23 plan mints one trigger, at turn 1, from the
+                // plan's own options, and no other point.
                 let fits = match point {
+                    LoopPoint::Trigger => {
+                        let options = trigger_options(plan, window);
+                        parts.policy.acting.is_some()
+                            && *turn == 1
+                            && options.first().is_some_and(|o| o.value == *default)
+                            && options.iter().any(|o| o.value == *proposed)
+                    }
+                    _ if parts.policy.acting.is_some() => false,
                     LoopPoint::Reset => policy.reset.is_some() && *default <= 1 && *proposed <= 1,
                     LoopPoint::Recall => policy.memory.is_some(),
                     LoopPoint::Nudge => false,
@@ -2873,6 +2925,10 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                             at.seq
                         ),
                     ));
+                }
+                // The trigger that ran, not the plan's, is the run's rule.
+                if let (LoopPoint::Trigger, Some(r)) = (point, &mut policy.reset) {
+                    r.trigger_permille = *proposed;
                 }
             }
             EntryKind::Sealed { turn, attempt, .. } => {
@@ -3069,7 +3125,8 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         handing = Some(graph::at_reset(&prior, &before, plan, store, gp, window)?);
                     }
                     let section = handing.as_ref().map(|h| h.section.clone());
-                    let rendered = render_with(&prior, section.as_ref(), b.budget_bytes as usize)?;
+                    let rendered =
+                        render_with(&prior, section.as_ref(), b.budget_bytes as usize, shown)?;
                     if sha256(rendered.text.as_bytes()) != b.text
                         || rendered.cuts.len() as u64 != u64::from(b.cuts)
                     {
@@ -3410,6 +3467,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                         &policy,
                         &mut resets,
                         &reset_facts,
+                        shown,
                         deep,
                         native,
                         record,
@@ -3542,6 +3600,12 @@ fn facts_at<S: DeliverableStore + ?Sized>(
                                     "a yield's stored reply is not the reply's reply argument",
                                 ));
                             }
+                            answers.push(AnswerFact {
+                                user_turn: *user_turn,
+                                turn: t.turn,
+                                text: stated.to_vec(),
+                                at,
+                            });
                             let delivered = turn_due.take();
                             match next {
                                 YieldNext::Delivered => {
@@ -4263,6 +4327,7 @@ fn facts_at<S: DeliverableStore + ?Sized>(
         }),
         user_turns,
         text_yields,
+        answers,
     })
 }
 
@@ -4274,6 +4339,7 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
     policy: &PolicyFact,
     resets: &mut [ResetFact],
     reset_facts: &[(SitrepFacts, Option<GraphSection>)],
+    shown: Shown,
     deep: bool,
     native: &NativeCall,
     record: &CallRecord,
@@ -4303,15 +4369,11 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
             .get(reset as usize - 1)
             .ok_or_else(|| place("a readback names a reset whose facts were not rebuilt"))?;
         let field = |name: &[u8]| text_value(native, name).unwrap_or_default();
-        Ok(Some(
-            parse_restated(
-                field(b"goal"),
-                field(b"gates"),
-                field(b"attempts"),
-                field(b"next_step"),
-            )
-            .and_then(|r| readback(held, &r).map_err(|e| e.to_string())),
-        ))
+        Ok(Some(judge_restated(
+            held,
+            shown,
+            [b"goal".as_slice(), b"gates", b"attempts", b"next_step"].map(field),
+        )))
     };
     match &record.disposition {
         Disposition::Restated { reset, next_step } => {
@@ -4392,8 +4454,14 @@ fn check_reset_call<S: DeliverableStore + ?Sized>(
                 let (held, section) = reset_facts.get(i).ok_or_else(|| {
                     place("a report recall names a reset whose facts were not rebuilt")
                 })?;
-                let again =
-                    recall_section_with(held, section.as_ref(), &cut.section, cut.first, cut.last)?;
+                let again = recall_section_with(
+                    held,
+                    section.as_ref(),
+                    &cut.section,
+                    cut.first,
+                    cut.last,
+                    shown,
+                )?;
                 if cut.facts != *facts || again.as_bytes() != stored.as_slice() {
                     return Err(place(
                         "a recalled section is not the section its cut names, rebuilt from the reset's facts",
@@ -5104,7 +5172,7 @@ impl SitrepFacts {
     /// The canonical bytes:
     ///
     /// ```text
-    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (=3)
+    /// facts    = "om-sitrep-facts" (15 bytes) version:u16 (3 to 7)
     ///            head:digest entries:u64
     ///            goal plan standing
     ///            call_count:u32 call*  failure_count:u32 failure*
@@ -5115,7 +5183,14 @@ impl SitrepFacts {
     ///            reset_policy:opt(trigger:u16 budget:u16 limit:u32 restate_tool:bytes
     ///                             report_recall_tool:opt(bytes))
     ///            reset_count:u32 reset*
-    ///            slice (version 4 only)
+    ///            slice (version 4), or opt(slice) (versions 5 to 7)
+    ///            yield_tool:bytes listed:opt(u32) port:opt(bytes)
+    ///            turn_count:u32 user_turn*                (versions 5 to 7)
+    ///            yield_count:u32 text_yield*              (versions 6 and 7)
+    ///            later_count:u32 (name:bytes from_turn:u32)*     (version 7)
+    /// user_turn  = index:u32 after_turn:u32 text:bytes digest:digest
+    ///              from:(0x01 | 0x02 port:digest) at
+    /// text_yield = turn:u32 user_turn:u32 reply:digest reply_len:u64 next:u8 at
     /// slice    = name:bytes decomposition:digest slice:digest
     ///            interior_count:u32 rule:bytes* boundary_count:u32 rule:bytes*
     ///            new_count:u32 rule:bytes*
@@ -5726,6 +5801,10 @@ pub fn verify<S: DeliverableStore + ?Sized>(
             Ok(())
         },
     )?;
+    same_list("answers", &held.answers, &d.answers, |n, h, d| {
+        same!(n, h, d, user_turn, turn, text, at);
+        Ok(())
+    })?;
     for (name, h, r) in [
         ("phases.research", &held.phases.research, &d.phases.research),
         (
@@ -5929,6 +6008,17 @@ fn user_turn_line(u: &UserTurnFact) -> String {
         u.digest,
         quote(&u.text),
         at_text(&u.at)
+    )
+}
+
+/// The worker's answer to one user turn.
+fn answer_line(a: &AnswerFact) -> String {
+    format!(
+        "  user turn {}, answered in turn {}: {}; {}\n",
+        a.user_turn,
+        a.turn,
+        quote(&a.text),
+        at_text(&a.at)
     )
 }
 
@@ -6430,28 +6520,34 @@ fn left(max: u64, used: u64) -> u64 {
     max.saturating_sub(used)
 }
 
-/// The standing lines, each with the entry that proves it.
-fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
-    let s = &f.standing;
-    let mut out = Vec::new();
-    let turn_at = s.turn_at.unwrap_or(f.plan.at);
-    match &s.close {
-        Some(c) => out.push((
-            format!(
-                "  outcome {}: turns {}, tool calls {}, tokens {}; {}\n",
-                outcome_name(&c.outcome),
-                c.turns,
-                c.tool_calls,
-                c.tokens,
-                at_text(&c.at)
-            ),
-            c.at,
-        )),
-        None => out.push((
-            "  outcome: none recorded (no Close entry)\n".to_string(),
-            f.plan.at,
-        )),
+/// Who a report is for (packet GOV-ACT).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Every fact.
+    Everything,
+    /// What the worker reads after a reset under [`RunPolicy::lean_reset`]:
+    /// no budget and no latency, no digest or chain entry but the goal's and
+    /// a cut's, the number of resets but not their history, and none of the
+    /// calls the readback itself made or refused; and, which no other report
+    /// holds, its answers to the earlier user turns. The work graph's section
+    /// (packet CTX-2) keeps its digests.
+    Lean,
+}
+
+impl Shown {
+    /// What the model reads under `policy`.
+    pub fn to_the_model(policy: &RunPolicy) -> Shown {
+        if policy.lean_reset {
+            Shown::Lean
+        } else {
+            Shown::Everything
+        }
     }
+}
+
+/// What the run used of its budget and what is left.
+fn budget_lines(f: &SitrepFacts, turn_at: At, out: &mut Vec<(String, At)>) {
+    let s = &f.standing;
     out.push((
         format!(
             "  turns: {} used of {}, {} left; {}\n",
@@ -6529,6 +6625,33 @@ fn standing_lines(f: &SitrepFacts) -> Vec<(String, At)> {
             ),
             f.plan.at,
         )),
+    }
+}
+
+/// The standing lines, each with the entry that proves it.
+fn standing_lines(f: &SitrepFacts, shown: Shown) -> Vec<(String, At)> {
+    let s = &f.standing;
+    let mut out = Vec::new();
+    let turn_at = s.turn_at.unwrap_or(f.plan.at);
+    match &s.close {
+        Some(c) => out.push((
+            format!(
+                "  outcome {}: turns {}, tool calls {}, tokens {}; {}\n",
+                outcome_name(&c.outcome),
+                c.turns,
+                c.tool_calls,
+                c.tokens,
+                at_text(&c.at)
+            ),
+            c.at,
+        )),
+        None => out.push((
+            "  outcome: none recorded (no Close entry)\n".to_string(),
+            f.plan.at,
+        )),
+    }
+    if shown == Shown::Everything {
+        budget_lines(f, turn_at, &mut out);
     }
     if let Some(c) = &s.close {
         if let Some(sum) = &c.summary {
@@ -6835,7 +6958,7 @@ fn cut_line(
 
 /// The sections of the report after its fixed part, in the order they are
 /// rendered, each item with its index in the facts' list for that section.
-fn sections(facts: &SitrepFacts) -> Vec<Section> {
+fn sections(facts: &SitrepFacts, shown: Shown) -> Vec<Section> {
     let mut sections = Vec::new();
     sections.push(Section {
         name: "open",
@@ -6861,6 +6984,19 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
                 .collect(),
         });
     }
+    if facts.policy.turns.is_some() && shown == Shown::Lean {
+        sections.push(Section {
+            name: "answers",
+            title: "what you answered the earlier user turns, newest first".to_string(),
+            items: facts
+                .answers
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(i, a)| (i, answer_line(a), a.at))
+                .collect(),
+        });
+    }
     // Packet HAR-YIELD: the replies that yielded, newest first.
     if facts.policy.turns.as_ref().is_some_and(|t| t.text_yields) {
         sections.push(Section {
@@ -6876,6 +7012,8 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
         });
     }
     let failures = facts.failures();
+    // The readback's own calls say nothing of the work.
+    let told = |c: &CallFact| shown == Shown::Everything || !is_readback(&c.outcome);
     sections.push(Section {
         name: "failures",
         title: "most recent failures, newest first".to_string(),
@@ -6883,6 +7021,10 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .iter()
             .enumerate()
             .rev()
+            .filter(|(_, f)| match f {
+                FailureRef::Call(c) => told(&facts.calls[*c]),
+                FailureRef::Model(_) => true,
+            })
             .map(|(i, f)| match f {
                 FailureRef::Call(c) => {
                     let call = &facts.calls[*c];
@@ -6975,7 +7117,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
     sections.push(Section {
         name: "standing",
         title: "standing".to_string(),
-        items: standing_lines(facts)
+        items: standing_lines(facts, shown)
             .into_iter()
             .enumerate()
             .map(|(i, (line, at))| (i, line, at))
@@ -7011,6 +7153,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .iter()
             .enumerate()
             .rev()
+            .filter(|(_, c)| told(c))
             .map(|(i, c)| (i, call_line(c), c.at))
             .collect(),
     });
@@ -7025,7 +7168,7 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
             .map(|(i, f)| (i, model_failure_line(f), f.at))
             .collect(),
     });
-    if facts.policy.hooks {
+    if facts.policy.hooks && shown == Shown::Everything {
         sections.push(Section {
             name: "hooks.served",
             title: "request ids the server gave, newest first".to_string(),
@@ -7064,18 +7207,39 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
         });
     }
 
+    if shown == Shown::Lean {
+        for item in sections.iter_mut().flat_map(|s| s.items.iter_mut()) {
+            item.1 = lean_line(&item.1);
+        }
+    }
     sections
 }
 
+/// A call that was a readback, or that the loop refused because of one.
+fn is_readback(outcome: &CallOutcome) -> bool {
+    matches!(
+        outcome,
+        CallOutcome::Restated { .. }
+            | CallOutcome::Refused(
+                CallRefusal::ReadbackDue { .. }
+                    | CallRefusal::ReadbackWrong { .. }
+                    | CallRefusal::ReadbackNotDue
+            )
+    )
+}
+
 /// The text the harness injects after a reset, at most `budget_bytes`
-/// bytes. Order: a header, the goal, the gate table and, under an attempt
-/// policy, one compact line per attempt at the gate (number, verdict, moved
-/// or stalled): these are never cut. Then open items, the most recent
-/// failures, and (packet LOOP-2, each only under the policy that makes it)
-/// the attempts' cause and changes, the hypothesis records, the research
-/// records and the memory calls, all newest first; then the verifier's
-/// findings, the standing, archives, commands, every call, every model
-/// failure and (under hooks) the request ids and latencies.
+/// bytes. Order: a header, the goal, the current user turn (turn policy),
+/// the slice, the gate table, under an attempt policy one compact line per
+/// attempt at the gate (number, verdict, moved or stalled), and the resets
+/// (reset policy): these are never cut. Then open items, the earlier user
+/// turns, the text yields, the most recent failures, and (packet LOOP-2,
+/// each only under the policy that makes it) the attempts' cause and
+/// changes, the hypothesis records, the research records and the memory
+/// calls; then the verifier's findings, the standing, archives, commands,
+/// every call, every model failure and (under hooks) the request ids and
+/// latencies. The lists are newest first, but the open items and the
+/// standing keep their record order.
 ///
 /// A goal with a line that begins `== ` or `SITUATION REPORT` is refused,
 /// naming its byte offset (see the module documentation).
@@ -7090,12 +7254,12 @@ fn sections(facts: &SitrepFacts) -> Vec<Section> {
 /// the bytes needed, since a rendering that cut silently would break
 /// H-SIT-3.
 pub fn render(facts: &SitrepFacts, budget_bytes: usize) -> Result<Rendered, OmError> {
-    render_with(facts, None, budget_bytes)
+    render_with(facts, None, budget_bytes, Shown::Everything)
 }
 
 /// The sections of a report: under a graph policy (packet CTX-2), the
 /// work graph section first among those that may be cut, then the others.
-fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Section> {
+fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>, shown: Shown) -> Vec<Section> {
     let mut all = Vec::new();
     if let Some(g) = graph {
         all.push(Section {
@@ -7104,16 +7268,18 @@ fn sections_with(facts: &SitrepFacts, graph: Option<&GraphSection>) -> Vec<Secti
             items: g.items.clone(),
         });
     }
-    all.extend(sections(facts));
+    all.extend(sections(facts, shown));
     all
 }
 
 /// [`render`] with the work graph section of a reset under a graph policy
-/// (packet CTX-2). Without one it is [`render`], byte for byte.
+/// (packet CTX-2), for the reader `shown` names (packet GOV-ACT). Without a
+/// graph, showing everything, it is [`render`], byte for byte.
 pub fn render_with(
     facts: &SitrepFacts,
     graph: Option<&GraphSection>,
     budget_bytes: usize,
+    shown: Shown,
 ) -> Result<Rendered, OmError> {
     let digest = facts.digest();
     let goal_text = std::str::from_utf8(&facts.goal.text).map_err(|_| {
@@ -7129,28 +7295,44 @@ pub fn render_with(
         ));
     }
     let mut fixed = String::new();
-    fixed.push_str(&format!(
-        "SITUATION REPORT, harness facts: sitrep={digest} chain head={} ({} entries)\n",
-        facts.head, facts.entries
-    ));
-    fixed.push_str(&format!(
-        "== goal (sha256={}, {} bytes; plan sha256={}; {}{})\n",
-        facts.goal.digest,
-        facts.goal.text.len(),
-        facts.plan.digest,
-        at_text(&facts.goal.at),
-        match &facts.goal.shown_at {
-            Some(at) => format!("; first shown in {}", at_text(at)),
-            None => "; no request recorded".to_string(),
-        }
-    ));
+    if shown == Shown::Lean {
+        fixed.push_str(&format!(
+            "SITUATION REPORT, harness facts\nThe earlier messages were dropped and this report stands for them.{}\n== goal (sha256={}, {} bytes)\n",
+            facts.policy.reset.as_ref().map_or(String::new(), |r| format!(
+                " Call {} first; other calls may follow it in the same reply.",
+                quote(&r.restate_tool)
+            )),
+            facts.goal.digest,
+            facts.goal.text.len()
+        ));
+    } else {
+        fixed.push_str(&format!(
+            "SITUATION REPORT, harness facts: sitrep={digest} chain head={} ({} entries)\n",
+            facts.head, facts.entries
+        ));
+        fixed.push_str(&format!(
+            "== goal (sha256={}, {} bytes; plan sha256={}; {}{})\n",
+            facts.goal.digest,
+            facts.goal.text.len(),
+            facts.plan.digest,
+            at_text(&facts.goal.at),
+            match &facts.goal.shown_at {
+                Some(at) => format!("; first shown in {}", at_text(at)),
+                None => "; no request recorded".to_string(),
+            }
+        ));
+    }
     fixed.push_str(goal_text);
     fixed.push('\n');
     // Packet HAR-TURN: the user turn the model is answering now, restated
     // every time and never cut; the earlier ones are the cuttable section
     // `user_turns`. Turn 1 is the goal above.
     if let Some(tp) = &facts.policy.turns {
-        fixed.push_str(&current_turn_text(facts, tp));
+        let text = current_turn_text(facts, tp);
+        fixed.push_str(&match shown {
+            Shown::Everything => text,
+            Shown::Lean => text.split_inclusive('\n').map(lean_line).collect(),
+        });
     }
     if let Some(sl) = &facts.slice {
         fixed.push_str(&format!(
@@ -7188,7 +7370,11 @@ pub fn render_with(
         ));
     }
     for r in &facts.gates.rows {
-        fixed.push_str(&gate_line(r));
+        let line = gate_line(r);
+        fixed.push_str(&match shown {
+            Shown::Everything => line,
+            Shown::Lean => lean_line(&line),
+        });
     }
     if let Some(limit) = facts.policy.stall_limit {
         fixed.push_str(&format!(
@@ -7211,12 +7397,14 @@ pub fn render_with(
                 None => "; no report recall tool".to_string(),
             }
         ));
-        for reset in &facts.resets {
-            fixed.push_str(&reset_line(reset));
+        if shown == Shown::Everything {
+            for reset in &facts.resets {
+                fixed.push_str(&reset_line(reset));
+            }
         }
     }
 
-    let sections = sections_with(facts, graph);
+    let sections = sections_with(facts, graph, shown);
 
     // What each section costs at the least: the whole section, or its title
     // and the line announcing all its items cut, whichever is shorter.
@@ -7356,27 +7544,19 @@ pub fn parse_cut(text: &[u8]) -> Result<CutRef, String> {
 
 /// The lines of section `name` whose indices in the facts are
 /// `first..=last`, uncut, in the order the report keeps them (packet
-/// CTX-1b: the recall a cut line names). Refuses a section the report does
-/// not have, or indices past its end.
-pub fn recall_section(
-    facts: &SitrepFacts,
-    name: &str,
-    first: usize,
-    last: usize,
-) -> Result<String, OmError> {
-    recall_section_with(facts, None, name, first, last)
-}
-
-/// [`recall_section`] of a report that holds a work graph section (packet
-/// CTX-2): `work_graph` names it.
+/// CTX-1b: the recall a cut line names). `graph` is the work graph section
+/// of a report that holds one (packet CTX-2), and `shown` is what the report
+/// was rendered with, so a cut names the same lines here. Refuses a section
+/// the report does not have, or indices past its end.
 pub fn recall_section_with(
     facts: &SitrepFacts,
     graph: Option<&GraphSection>,
     name: &str,
     first: usize,
     last: usize,
+    shown: Shown,
 ) -> Result<String, OmError> {
-    let all = sections_with(facts, graph);
+    let all = sections_with(facts, graph, shown);
     let Some(section) = all.iter().find(|s| s.name == name) else {
         return Err(refuse(
             "the report has no section of that name",
@@ -7496,6 +7676,7 @@ pub enum RestatedGoal {
 /// One gate attempt as the model restated it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RestatedGate {
+    /// The finish attempt ([`GateRow::attempt`]).
     pub attempt: u32,
     pub verdict: GateVerdict,
 }
@@ -7503,6 +7684,7 @@ pub struct RestatedGate {
 /// One attempt at the gate as the model restated it (packet LOOP-2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RestatedAttempt {
+    /// The attempt at the gate ([`AttemptFact::number`]).
     pub number: u32,
     pub verdict: GateVerdict,
     pub stalled: bool,
@@ -7521,11 +7703,33 @@ pub struct Restated {
     pub next_step: String,
 }
 
+/// Judges a restate call's strings, `[goal, gates, attempts, next_step]`,
+/// against the facts of the reset it reads back: [`parse_restated`], then
+/// [`readback`]. Under a lean reset a list with nothing in it may be the
+/// word `none`: a tool-call parser on the way was seen to garble empty
+/// strings, and three such readbacks ended a run (PR-GOV-2, first pilot).
+pub(crate) fn judge_restated(
+    facts: &SitrepFacts,
+    shown: Shown,
+    [goal, gates, attempts, next_step]: [&[u8]; 4],
+) -> Result<(), String> {
+    let list = |l: &[u8]| -> Vec<u8> {
+        if shown == Shown::Lean && l.trim_ascii() == b"none" {
+            Vec::new()
+        } else {
+            l.to_vec()
+        }
+    };
+    parse_restated(goal, &list(gates), &list(attempts), next_step)
+        .and_then(|r| readback(facts, &r).map_err(|e| e.to_string()))
+}
+
 /// Compares a restatement with the facts. The goal must be the goal's bytes
 /// exactly or its SHA-256 (see the module documentation for why nothing
-/// looser); the gate table must list every attempt of the record, in order,
-/// with its verdict, and nothing else. Every difference is named in the one
-/// refusal.
+/// looser); the gate table must list every finish attempt of the record, in
+/// order, with its verdict, and nothing else; the attempts likewise, each
+/// with its verdict and whether it stalled. Every difference is named in
+/// the one refusal. The next step is not compared.
 pub fn readback(facts: &SitrepFacts, restated: &Restated) -> Result<(), OmError> {
     let mut diffs: Vec<String> = Vec::new();
     match &restated.goal {

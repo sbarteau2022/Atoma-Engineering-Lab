@@ -1,5 +1,7 @@
 //! The mind-read operator (ONE_MIND.md §3.7.10 part 2, packet T-6 PR-DECOUPLE-1).
-//! Provenance: written for packet V2-2 / T-6 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt. Caller: tests/mind_read_vectors.rs.
+//! Provenance: written for packet V2-2 / T-6 by the owner's agent, 2026-12-16; certified in evidence/review/v2-R15.txt. Callers: tests only
+//! (tests/mind_read_vectors.rs, tests/ff_read.rs, and as the oracle of
+//! [`crate::mind_read_scaled`]).
 //!
 //! The §3.7.10 end state reads a feed-forward block as a soft top-K attention
 //! over key-value atoms: the rows of the layer's input projection `W_in` act as
@@ -13,9 +15,8 @@
 //! `scripts/verify/mind_read_vectors.txt`, produced by
 //! `scripts/verify/mind_read_check.py` in 60-digit decimal, rounded once.
 //! Cross-machine comparison is bounded at `1e-9` as §8.4.2 says of reference
-//! paths; no bit-exact claim at this stage. A Q32.31 companion path is added
-//! by a later preregistration when the mind read enters a kernel-registered
-//! executor code path.
+//! paths; no bit-exact claim at this stage. The integer path beside it is
+//! [`crate::mind_read_scaled`]; no served executor calls either.
 
 #![forbid(unsafe_code)]
 
@@ -29,7 +30,7 @@ pub enum Refuse {
     DimMismatch,
     /// `top_k` was 0 or above the atom count.
     TopK,
-    /// A scalar was not finite, or every atom's score was `-infinity`.
+    /// A scalar or a score was not finite.
     Input,
 }
 
@@ -47,8 +48,10 @@ pub enum Refuse {
 ///
 /// Numerical rule: softmax subtracts the top-`K` maximum before exponentiating
 /// (so `exp(0)` is always in the sum and the result is independent of a shift
-/// of every score by the same constant). Sums are in f64 in natural index
-/// order; no reordering, no re-association. `sqrt(d)` is `f64::sqrt`, which is
+/// of every score by the same constant). Sums are in f64 with no
+/// re-association: each dot product runs in index order, and the softmax and
+/// output sums run over the kept atoms from the largest score down, ties by
+/// the lower index. `sqrt(d)` is `f64::sqrt`, which is
 /// correctly rounded on IEEE-754 implementations (including Linux x86_64 and
 /// Apple arm64).
 pub fn read_f64(

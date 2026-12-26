@@ -142,10 +142,21 @@ struct Peer {
     repeat: bool,
     /// The reviewer answers this way.
     review: Option<bool>,
+    /// What the preregistration stage preregisters.
+    prereg: Prereg,
+    /// The gates of every order.
+    order_gates: Vec<Gate>,
+    /// Fail every stage's first attempt with the check the frontier makes
+    /// itself: two sources, a changed target, a short document, no skill.
+    fall_short: bool,
     /// Seen by the stage seats: (stage, attempt, feedback).
     feedback: Vec<(Stage, u8, Option<Vec<u8>>)>,
     /// Seen by the orchestrator: gate names of each report.
     reports: Vec<Vec<Vec<u8>>>,
+    /// Seen by the workers: the contract, and the names of the order's gates.
+    contracts: Vec<Vec<u8>>,
+    gates_shown: Vec<Vec<Vec<u8>>>,
+    /// Seen by the redesigner.
     lessons: Vec<Vec<u8>>,
 }
 
@@ -157,6 +168,11 @@ impl Peer {
             kill: None,
             repeat: false,
             review: Some(true),
+            prereg: prereg(),
+            order_gates: vec![gate("nonempty", "checks/nonempty.sh", None, None, false)],
+            contracts: Vec::new(),
+            gates_shown: Vec::new(),
+            fall_short: false,
             feedback: Vec::new(),
             reports: Vec::new(),
             lessons: Vec::new(),
@@ -202,22 +218,32 @@ impl FrontierPorts for Peer {
             Stage::Design | Stage::Preregistration => Some("math"),
             Stage::Audit => None,
         };
+        let short = self.fall_short && req.attempt == 1;
         let mut loaded = Vec::new();
-        if let Some(n) = need {
+        if let Some(n) = need.filter(|_| !(short && req.stage == Stage::Preregistration)) {
             if req.skills.load(n).is_ok() {
                 loaded.push(n.to_string());
             }
         }
         let mut sources = Vec::new();
         if req.stage == Stage::Research {
-            for f in ["src/score", "checks/score.sh", "checks/holdout.sh"] {
+            let named: &[&str] = if short {
+                &["src/score", "checks/score.sh"]
+            } else {
+                &["src/score", "checks/score.sh", "checks/holdout.sh"]
+            };
+            for f in named {
                 sources.push(SourceReceipt {
                     locator: f.as_bytes().to_vec(),
                     content: sha256(&fs::read(req.target.join(f)).unwrap()),
                 });
             }
         }
+        if short && req.stage == Stage::Audit {
+            fs::write(req.target.join("src/score"), "5").unwrap();
+        }
         let text = match req.stage {
+            Stage::Design if short => b"Design: too short.".to_vec(),
             Stage::Research => b"Research: the score lives in src/score.".to_vec(),
             Stage::Audit => b"Audit: one file decides the score.".to_vec(),
             Stage::Design => long(&format!("Design, attempt {}", req.attempt)),
@@ -227,7 +253,7 @@ impl FrontierPorts for Peer {
             text,
             sources,
             skills_loaded: loaded,
-            prereg: (req.stage == Stage::Preregistration).then(prereg),
+            prereg: (req.stage == Stage::Preregistration).then(|| self.prereg.clone()),
             usage: usage(),
         })
     }
@@ -268,7 +294,7 @@ impl FrontierPorts for Peer {
                 id: format!("o{}", req.round).into_bytes(),
                 objective: objective.into_bytes(),
                 allowed_paths: vec![b"src/score".to_vec()],
-                gates: vec![gate("nonempty", "checks/nonempty.sh", None, None, false)],
+                gates: self.order_gates.clone(),
             }],
             usage: usage(),
         })
@@ -278,6 +304,9 @@ impl FrontierPorts for Peer {
         self.trip("work")?;
         assert!(copy.join(CONTRACT_FILE).is_file());
         assert_eq!(fs::read(copy.join(CONTRACT_FILE)).unwrap(), req.contract);
+        self.contracts.push(req.contract.to_vec());
+        self.gates_shown
+            .push(req.order.gates.iter().map(|g| g.name.clone()).collect());
         let w = self.work_of(req.round);
         match w {
             Work::Set(n) | Work::Tamper(n) | Work::Outside(n) => {
@@ -469,6 +498,46 @@ fn a_goal_runs_through_every_stage_to_complete() {
 }
 
 #[test]
+fn a_failed_check_tells_the_next_attempt_why_and_names_no_holdout() {
+    let (_root, target, skills) = world("why");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.fall_short = true;
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    assert_eq!(score(&target), "3");
+    let retry = |stage: Stage| -> String {
+        let seen: Vec<_> = peer
+            .feedback
+            .iter()
+            .filter(|(s, _, _)| *s == stage)
+            .collect();
+        assert_eq!(seen.len(), 2, "{stage:?}");
+        assert_eq!(seen[0].2, None);
+        String::from_utf8(seen[1].2.clone().expect("the retry is told why")).unwrap()
+    };
+    let research = retry(Stage::Research);
+    assert!(
+        research.contains("2 distinct sources") && research.contains("at least 3"),
+        "{research}"
+    );
+    let design = retry(Stage::Design);
+    assert!(
+        design.contains("18 bytes") && design.contains("at least 200"),
+        "{design}"
+    );
+    let prereg = retry(Stage::Preregistration);
+    assert!(prereg.contains("`math`"), "{prereg}");
+    let audit = retry(Stage::Audit);
+    assert!(audit.contains("changed a file of the target"), "{audit}");
+    // The preregistered holdout gate is named in no text a retry receives.
+    for (_, _, f) in &peer.feedback {
+        let f = String::from_utf8_lossy(f.as_deref().unwrap_or_default());
+        assert!(!f.contains("hidden") && !f.contains("holdout"), "{f}");
+    }
+}
+
+#[test]
 fn the_owner_holds_a_stage_and_a_rejection_reaches_the_next_attempt() {
     let (_root, target, skills) = world("owner");
     let mut peer = Peer::new(vec![Work::Set(3)]);
@@ -516,11 +585,63 @@ fn a_gate_regression_rolls_back_and_a_holdout_vetoes_a_merge() {
     assert!(kinds(&target).contains(&"redesign"));
     assert_eq!(peer.lessons.len(), 2);
     assert!(String::from_utf8_lossy(&peer.lessons[0]).contains("metric fell"));
-    assert!(
-        String::from_utf8_lossy(&peer.lessons[1]).contains("gate hidden went from pass to fail")
+    // The second was the holdout's veto. The owner's log says so; the
+    // redesigner, a model, hears neither its name nor its values (C90 a).
+    assert_eq!(
+        String::from_utf8_lossy(&peer.lessons[1]),
+        "order o2: rolled back: none of the gates shown regressed"
     );
+    let log = fs::read_to_string(loop_dir(&target).join("LOG.md")).unwrap();
+    assert!(log.contains("gate hidden went from pass to fail"), "{log}");
     let design = fs::read_to_string(loop_dir(&target).join("DESIGN.md")).unwrap();
     assert!(design.contains("## Amendment, round 3"), "{design}");
+}
+
+#[test]
+fn a_visible_regression_is_the_lesson_when_a_holdout_regressed_before_it() {
+    let (_root, target, skills) = world("both");
+    let mut peer = Peer::new(vec![Work::Set(0), Work::Set(0), Work::Set(3)]);
+    // The holdout reads the same score and stands first, so the log's reason
+    // is the holdout's.
+    peer.prereg.gates = vec![
+        gate("hidden", "checks/score.sh", Some("score"), None, true),
+        gate("score", "checks/score.sh", Some("score"), Some(3.0), false),
+    ];
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    assert_eq!(peer.lessons.len(), 2);
+    assert_eq!(
+        String::from_utf8_lossy(&peer.lessons[0]),
+        "order o1: rolled back: gate score metric fell from 1 to 0, noise 0"
+    );
+    let log = fs::read_to_string(loop_dir(&target).join("LOG.md")).unwrap();
+    assert!(log.contains("gate hidden metric fell from 1 to 0"), "{log}");
+}
+
+#[test]
+fn an_order_gate_marked_holdout_is_named_to_no_model() {
+    let (_root, target, skills) = world("order-holdout");
+    // Seven fails the holdout, twice; then three passes both.
+    let mut peer = Peer::new(vec![Work::Set(7), Work::Set(7), Work::Set(3)]);
+    peer.order_gates
+        .push(gate("secret", "checks/holdout.sh", None, None, true));
+    let mut g = gates(&target);
+    let (end, _) = run_to_end(&target, &skills, &spec(), &mut peer, &mut g);
+    assert_eq!(end, RunEnd::Closed(Status::Complete));
+    let v = verdicts(&target);
+    assert_eq!(v[0], OrderVerdict::GateFailed(b"secret".to_vec()));
+    assert_eq!(peer.contracts.len(), 3);
+    assert_eq!(peer.gates_shown, vec![vec![b"nonempty".to_vec()]; 3]);
+    for c in &peer.contracts {
+        let c = String::from_utf8_lossy(c);
+        assert!(c.contains("- nonempty"), "{c}");
+        assert!(!c.contains("secret"), "{c}");
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&peer.lessons[0]),
+        "order o1: failed: order gate: none of the gates its contract names failed"
+    );
 }
 
 #[test]
@@ -831,4 +952,26 @@ fn entry_reasons_come_from_a_closed_agent_log() {
         window: 32_768,
     }]);
     assert_eq!(entry_reason(&open), None);
+}
+
+/// A gate's program that leaves a writer behind (a real shell and a real
+/// `sleep`): the writer ends with the gate, so it cannot change the workspace
+/// after the gate was read, nor hold the gate open to its deadline.
+#[test]
+fn what_a_gate_leaves_running_ends_with_the_gate() {
+    let dir = fresh("gate-tree");
+    let script = dir.0.join("gate.sh");
+    std::fs::write(
+        &script,
+        "(sleep 1; echo late > late.txt) >/dev/null &\nsleep 30 &\necho score=1\n",
+    )
+    .unwrap();
+    let mut g = gate("left", "gate.sh", Some("score"), Some(1.0), false);
+    g.timeout_millis = 5_000;
+    let start = std::time::Instant::now();
+    let read = process_gates().run(&g, &dir.0).unwrap();
+    assert!(read.passed, "{read:?}");
+    assert!(start.elapsed().as_millis() < 3_000, "{:?}", start.elapsed());
+    std::thread::sleep(std::time::Duration::from_millis(1_500));
+    assert!(!dir.0.join("late.txt").exists());
 }

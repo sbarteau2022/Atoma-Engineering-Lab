@@ -124,6 +124,9 @@ pub fn decision(rng: &mut Rng, point: DecisionPoint) -> Decision {
             DecisionPoint::Nudge => PlanAction::Nudge {
                 nudge: rng.below(2) == 1,
             },
+            DecisionPoint::ResetTrigger => PlanAction::Trigger {
+                permille: 1 + rng.below(1000) as u16,
+            },
         };
         if options.iter().any(|o| o.action() == action) {
             continue;

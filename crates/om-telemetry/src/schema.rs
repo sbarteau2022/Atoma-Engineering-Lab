@@ -18,6 +18,20 @@
 //! an older file's content is to delete it and index the run folders again.
 //! A file that has tables but no version is refused too.
 //!
+//! # Version 11
+//!
+//! Version 11 (2026-12-25) puts the digest into the key of `decision_input`,
+//! and gives the symbol that a `symbol_read` or `seam_walk` named the role
+//! `symbol`. A decision can be chosen from several things of one role:
+//! `files_handed` names every file it handed in (`handed`) and every file it
+//! cut (`cut`), `tools_offered` every tool it added (`tool`). Under the key
+//! without the digest the second file or tool was a duplicate, so a run that
+//! handed in two files, or offered two tools from one turn, could not be
+//! indexed at all. The same refusal met a run with a `symbol_read` or a
+//! `seam_walk`: the symbol had the role `name`, which is the called tool's.
+//! No other role repeats in a decision, and no row that a version 10 file
+//! held is changed. A version 10 file is refused like any other version.
+//!
 //! # Version 10
 //!
 //! Version 10 (packet COORD-1) adds the decision kinds `redesign` (one for
@@ -136,19 +150,20 @@
 //! model_call     one per model attempt of a turn: each failure, then the reply
 //! tool_call      one per call of a turn, with what became of it
 //! decision       one per decision the loop took, with the input point it acted on
-//! decision_input the digests a decision was chosen from, by role
+//! decision_input the digests a decision was chosen from, by role; a role can hold several
 //! ```
 //!
-//! The words of the closed vocabularies (dispositions, refusals, outcomes,
-//! decision kinds) are written in `project.rs`; a file holding a decision
-//! kind this build does not know is refused when it is read.
+//! The words of the closed vocabularies are written in `words.rs` (outcomes,
+//! failures, stops, dispositions), in `project.rs` (refusals and the rest)
+//! and in `rows.rs` ([`crate::DecisionKind::name`], the decision kinds); a file holding a
+//! decision kind this build does not know is refused when it is read.
 
 use om_ir::OmError;
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
 /// The schema version this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 10;
+pub const SCHEMA_VERSION: u32 = 11;
 
 /// `application_id` of a telemetry file: "OMT1" as a big-endian integer.
 pub const APPLICATION_ID: i32 = 0x4F4D_5431;
@@ -267,7 +282,7 @@ CREATE TABLE decision_input (
     ordinal   INTEGER NOT NULL,
     role      TEXT NOT NULL,
     digest    BLOB NOT NULL CHECK (length(digest) = 32),
-    PRIMARY KEY (run_id, entry_seq, ordinal, role)
+    PRIMARY KEY (run_id, entry_seq, ordinal, role, digest)
 ) WITHOUT ROWID;
 
 CREATE INDEX decision_by_kind ON decision (kind, choice);

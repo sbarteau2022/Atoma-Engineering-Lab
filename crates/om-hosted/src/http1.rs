@@ -8,7 +8,8 @@
 //! the model edge's strict reader is moved here unchanged in what it accepts,
 //! made to read from any [`Wire`] (a plain socket, or a TLS stream over one),
 //! and both edges call it. `om-harness-model` depends on this crate, so here
-//! is where both can reach it. No source file is carried.
+//! is where both can reach it. `om-ple`'s egress calls it too. No source file
+//! is carried.
 //!
 //! # What it does
 //!
@@ -176,6 +177,36 @@ struct Reader<'a> {
     buf: Vec<u8>,
     at: usize,
     eof: bool,
+    /// When the last bytes came.
+    last: Option<Instant>,
+}
+
+/// When a response came (packet TAP). Filled as it is read, so after a
+/// failure it says how far the response got.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Arrivals {
+    /// When the status line and the headers were whole.
+    pub headers: Option<Instant>,
+    /// The body's length after each read that added to it, and when those
+    /// bytes came. Both rise.
+    pub body: Vec<(usize, Instant)>,
+}
+
+impl Arrivals {
+    /// When the first `len` bytes of the body were there.
+    pub fn at(&self, len: usize) -> Option<Instant> {
+        let k = self.body.partition_point(|(have, _)| *have < len);
+        self.body.get(k).map(|(_, at)| *at)
+    }
+
+    fn grew(&mut self, len: usize, at: Option<Instant>) {
+        let Some(at) = at else { return };
+        match self.body.last_mut() {
+            // More of what one read brought: one entry says it.
+            Some((have, then)) if *then == at => *have = len,
+            _ => self.body.push((len, at)),
+        }
+    }
 }
 
 impl Reader<'_> {
@@ -198,6 +229,7 @@ impl Reader<'_> {
             }
             Ok(n) => {
                 self.buf.extend_from_slice(&chunk[..n]);
+                self.last = Some(Instant::now());
                 Ok(true)
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => Ok(true),
@@ -244,7 +276,13 @@ impl Reader<'_> {
     }
 
     /// Exactly `n` bytes, appended to `out`.
-    fn take(&mut self, n: usize, out: &mut Vec<u8>, what: &str) -> Result<(), HttpError> {
+    fn take(
+        &mut self,
+        n: usize,
+        out: &mut Vec<u8>,
+        what: &str,
+        when: &mut Arrivals,
+    ) -> Result<(), HttpError> {
         let mut need = n;
         while need > 0 {
             if self.available().is_empty() && !self.fill()? {
@@ -256,14 +294,23 @@ impl Reader<'_> {
             out.extend_from_slice(&self.available()[..take]);
             self.at += take;
             need -= take;
+            when.grew(out.len(), self.last);
         }
         Ok(())
     }
 
     /// Everything until the end of the connection, at most `max` bytes.
-    fn rest(&mut self, max: usize, out: &mut Vec<u8>) -> Result<(), HttpError> {
+    fn rest(
+        &mut self,
+        max: usize,
+        out: &mut Vec<u8>,
+        when: &mut Arrivals,
+    ) -> Result<(), HttpError> {
         loop {
-            out.extend_from_slice(self.available());
+            if !self.available().is_empty() {
+                out.extend_from_slice(self.available());
+                when.grew(out.len(), self.last);
+            }
             self.at = self.buf.len();
             if out.len() > max {
                 return Err(HttpError::TooLarge(format!(
@@ -323,7 +370,7 @@ fn parse_header(line: &[u8]) -> Result<(String, String), HttpError> {
     Ok((name.to_ascii_lowercase(), value.trim().to_string()))
 }
 
-fn chunked_body(r: &mut Reader<'_>, max: usize) -> Result<Vec<u8>, HttpError> {
+fn chunked_body(r: &mut Reader<'_>, max: usize, when: &mut Arrivals) -> Result<Vec<u8>, HttpError> {
     let mut body = Vec::new();
     loop {
         let Some(line) = r.line(1024)? else {
@@ -363,7 +410,7 @@ fn chunked_body(r: &mut Reader<'_>, max: usize) -> Result<Vec<u8>, HttpError> {
                 "the body is longer than {max} bytes"
             )));
         }
-        r.take(size, &mut body, "a chunk")?;
+        r.take(size, &mut body, "a chunk", when)?;
         match r.line(8)? {
             Some(l) if l.is_empty() => {}
             Some(_) => {
@@ -388,12 +435,30 @@ pub fn read_response(
     max_body: usize,
     has_body: bool,
 ) -> Result<Response, HttpError> {
+    read_response_timed(
+        stream,
+        deadline,
+        max_body,
+        has_body,
+        &mut Arrivals::default(),
+    )
+}
+
+/// [`read_response`], and in `when` the moments its parts came (packet TAP).
+pub fn read_response_timed(
+    stream: &mut dyn Wire,
+    deadline: &Deadline,
+    max_body: usize,
+    has_body: bool,
+    when: &mut Arrivals,
+) -> Result<Response, HttpError> {
     let mut r = Reader {
         stream,
         deadline,
         buf: Vec::new(),
         at: 0,
         eof: false,
+        last: None,
     };
     let Some(status_line) = r.line(MAX_HEADER_BYTES)? else {
         return Err(HttpError::Cut(
@@ -425,6 +490,7 @@ pub fn read_response(
         }
         headers.push(parse_header(&line)?);
     }
+    when.headers = r.last;
 
     let mut response = Response {
         status,
@@ -464,7 +530,7 @@ pub fn read_response(
                 "a transfer-encoding other than chunked ({transfer:?})"
             )));
         }
-        response.body = chunked_body(&mut r, max_body)?;
+        response.body = chunked_body(&mut r, max_body, when)?;
         return Ok(response);
     }
     if let Some(first) = lengths.first() {
@@ -487,12 +553,12 @@ pub fn read_response(
             )));
         }
         let mut body = Vec::with_capacity(n.min(1 << 20));
-        r.take(n, &mut body, "the body")?;
+        r.take(n, &mut body, "the body", when)?;
         response.body = body;
         return Ok(response);
     }
     let mut body = Vec::new();
-    r.rest(max_body, &mut body)?;
+    r.rest(max_body, &mut body, when)?;
     response.body = body;
     Ok(response)
 }

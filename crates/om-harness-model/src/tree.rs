@@ -10,8 +10,8 @@
 //! A path and a target are a `u32` length and bytes. Times, owners and the
 //! other permission bits are not in it.
 //!
-//! A copy keeps each file's permission bits and modification time and each
-//! directory's modification time: build tools decide by them what to build
+//! A copy keeps each file's and each directory's permission bits and
+//! modification time: build tools decide by them what to build
 //! again, and a copy whose files all look new or all look alike makes a check
 //! judge an old binary.
 //!
@@ -48,6 +48,7 @@ pub const TREE_SCHEME: &str = "om-loop tree v1";
 #[derive(Clone, Debug)]
 pub enum Node {
     Dir {
+        /// The permission bits, with set-id and sticky (`st_mode & 0o7777`).
         mode: u32,
         mtime: SystemTime,
     },
@@ -526,12 +527,33 @@ impl Tree {
     /// checked against the digest it was read with, with permissions and
     /// times.
     pub fn copy(&self, from: &Path, to: &Path) -> Result<(), Fault> {
+        self.write_by(to, |path, node| {
+            copy_file(&at(from, path), &at(to, path), node)
+        })
+    }
+
+    /// [`Tree::copy`] with each file's contents from `get`, by their digest.
+    pub fn write(
+        &self,
+        to: &Path,
+        get: &dyn Fn(&Digest32) -> Result<Vec<u8>, Fault>,
+    ) -> Result<(), Fault> {
+        self.write_by(to, |path, node| match node {
+            Node::File { mode, sha256, .. } => put(&at(to, path), &get(sha256)?, *mode),
+            _ => Ok(()),
+        })
+    }
+
+    fn write_by<F>(&self, to: &Path, file: F) -> Result<(), Fault>
+    where
+        F: Fn(&[u8], &Node) -> Result<(), Fault>,
+    {
         for (path, node) in &self.0 {
             let dst = at(to, path);
             match node {
                 Node::Dir { .. } => make_dir(&dst)?,
                 Node::File { mtime, .. } => {
-                    copy_file(&at(from, path), &dst, node)?;
+                    file(path, node)?;
                     set_mtime(&dst, *mtime)?;
                 }
                 Node::Link(target) => {

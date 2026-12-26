@@ -54,6 +54,7 @@ use om_harness::ir::harness_loop::{
     CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget, MAX_REDESIGNS,
     MAX_STALL_LIMIT,
 };
+use om_harness::LoopReceipt;
 use std::path::{Path, PathBuf};
 
 /// The default `--coord-max-redesigns`.
@@ -270,6 +271,13 @@ impl CoordRun {
             .map_err(|e| format!("--coord-spool {}: {e}", self.spool.display()))
     }
 
+    /// The endpoint of a run that goes on from a turn, whose chain before it
+    /// is `shared`.
+    pub fn reopen(&self, shared: &[LoopReceipt]) -> Result<SpoolEndpoint, String> {
+        SpoolEndpoint::reopen(&self.spool, &self.policy.agent, shared)
+            .map_err(|e| format!("--coord-spool {}: {e}", self.spool.display()))
+    }
+
     /// The `run.txt` line of a coordinated run.
     pub fn line(&self) -> String {
         let p = &self.policy;
@@ -349,8 +357,9 @@ pub const POLICY_HEADER: &str = "om-loop dispatch coord v1";
 ///          [ "seat " ("on" | "off") LF ] ]
 /// ```
 ///
-/// Every line exactly once, in this order; `n` a decimal. No JSON. Every
-/// refusal names the line. The last line is optional (absent is off):
+/// The lines stand once each, in this order; `n` a decimal. No JSON. Every
+/// refusal names the line. The `governed` and `seat` lines are optional
+/// (absent is off), and `seat` only follows a written `governed`.
 /// `governed on` shows each of the coordinator's nudges to a Shadow
 /// regulator before it is sent (packet GOV-5, ONE_MIND.md §8.4.51); its
 /// verdicts are in `coord/regulator.log` and the chain's `Governed`
@@ -557,7 +566,7 @@ impl DispatchCoord {
 
     /// Holds the children's settings to the rules a run holds them to,
     /// before a child starts: the template's arguments decide whether a
-    /// trigger exists and whether an older plan is asked for.
+    /// trigger exists and whether `propose` is named a build tool.
     pub fn check_against(&self, template_args: &[String], agent: &str) -> Result<(), String> {
         let mut flags = CoordFlags::default();
         let args = self.child_args(agent, Path::new(DISPATCH_SPOOL));

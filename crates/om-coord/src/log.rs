@@ -7,7 +7,7 @@
 //!
 //! A [`CoordReceipt`] is a [`CoordEntryBody`] and the SHA-256 of its
 //! encoding, with private fields and no public constructor. The coordinator
-//! is the only minter ([`CoordLog::mint`] is private to the crate); the other
+//! is the only minter (`CoordLog::mint` is private to the crate); the other
 //! door is [`CoordLog::decode_verified`].
 //!
 //! # The log file, `om-coord-log` version 1
@@ -36,15 +36,22 @@
 //!
 //! `Open` first and only first; `Close` only last, its totals the counts of
 //! `Sent` and `Took` entries; every agent named is one the `Open` entry
-//! lists; per agent, the `Sent` sequence numbers run 1, 2, ... without a gap,
+//! lists (but a `SeatRefused` for want of the agent names one it does not); per agent, the `Sent` sequence numbers run 1, 2, ... without a gap,
 //! and so do the `Took` ones; per agent, every `Read` names the same run and
 //! reads further than the one before; an `Asked` entry comes right after the
-//! `Took` of the proposal it names, from the same agent. What this detects is
+//! `Took` of the proposal it names, from the same agent. `Accept` epochs
+//! count 1, 2, ..., its messages are taken in the order accepted, and no
+//! read, accept, close or seat entry comes before the last is taken. Seat
+//! acts count 1, 2, ...; a `Seat` entry is followed by a `Sent` to its agent. A
+//! `Governed` entry is followed by the `Sent` of its nudge, and the nudges
+//! not sent for the seat are all governed or all not. What this detects is
 //! what the loop log detects: an edit, a truncation or a reordering relative
 //! to a head the caller holds.
 
 use om_harness::digest::sha256;
-use om_harness::ir::harness_loop::bus::{CoordEntryBody, CoordKind, COORD_ENTRY_MAGIC};
+use om_harness::ir::harness_loop::bus::{
+    CoordEntryBody, CoordKind, SeatRefusal, COORD_ENTRY_MAGIC,
+};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::collections::BTreeMap;
@@ -135,6 +142,7 @@ impl Order {
                     | CoordKind::Accept { .. }
                     | CoordKind::Close { .. }
                     | CoordKind::Seat { .. }
+                    | CoordKind::SeatRefused { .. }
             )
         {
             return Err(out(
@@ -184,10 +192,18 @@ impl Order {
             }
         }
         match &body.kind {
-            CoordKind::Seat { agent, seq, .. } => {
-                if !known(&self.agents, agent) {
+            CoordKind::Seat { agent, seq, .. } | CoordKind::SeatRefused { agent, seq, .. } => {
+                // One refused for want of the agent names none the open did.
+                let none = matches!(
+                    body.kind,
+                    CoordKind::SeatRefused {
+                        why: SeatRefusal::NoAgent,
+                        ..
+                    }
+                );
+                if known(&self.agents, agent) == none {
                     return Err(out(
-                        "a seat entry names an agent the open did not",
+                        "a seat entry names an agent the open did not, or refuses one it did",
                         String::new(),
                     ));
                 }
@@ -198,7 +214,9 @@ impl Order {
                     ));
                 }
                 self.seat_acts = *seq;
-                self.seat = Some(agent.clone());
+                if matches!(body.kind, CoordKind::Seat { .. }) {
+                    self.seat = Some(agent.clone());
+                }
             }
             CoordKind::Governed { agent, .. } => {
                 if !known(&self.agents, agent) {
@@ -353,6 +371,15 @@ impl CoordLog {
         Ok(index)
     }
 
+    /// The log's first `n` entries as a log of their own.
+    pub fn beginning(&self, n: usize) -> Result<CoordLog, OmError> {
+        let mut log = CoordLog::default();
+        for e in self.entries.iter().take(n) {
+            log.mint(e.body.kind.clone())?;
+        }
+        Ok(log)
+    }
+
     pub fn entries(&self) -> &[CoordReceipt] {
         &self.entries
     }
@@ -365,6 +392,7 @@ impl CoordLog {
         self.entries.is_empty()
     }
 
+    /// The last entry's digest, or zero for a log with no entry.
     pub fn head(&self) -> Digest32 {
         self.entries.last().map_or(Digest32::ZERO, |e| e.digest)
     }
@@ -531,6 +559,23 @@ impl CoordLog {
             .and_then(|()| file.sync_all())
             .map_err(|e| io("cannot write the coordinator log file", e))?;
         Ok(self.head())
+    }
+
+    /// The whole entries of a log its coordinator may still be writing, each
+    /// checked as [`CoordLog::decode_verified`] checks it; an entry that is
+    /// not finished yet is left out. No head is asked for: what was cut off
+    /// the end is not seen here. The file is only read.
+    pub fn read_so_far(path: &Path) -> Result<CoordLog, OmError> {
+        let bytes = fs::read(path).map_err(|e| {
+            refuse(
+                "cannot read the coordinator log",
+                format!("path={}, error=\"{e}\"", path.display()),
+            )
+        })?;
+        if bytes.len() < COORD_LOG_MAGIC.len() + 2 {
+            return Ok(CoordLog::default());
+        }
+        CoordLog::parse(&bytes, true).map(|(log, _)| log)
     }
 
     /// Reads a log file and verifies it with [`CoordLog::decode_verified`].
@@ -809,7 +854,40 @@ mod tests {
             body: 0x11,
             seq,
         };
+        let refused = |agent: &[u8], seq, why| CoordKind::SeatRefused {
+            agent: agent.to_vec(),
+            act: d(7),
+            seq,
+            why,
+        };
+        let seat = CoordKind::Seat {
+            agent: b"a".to_vec(),
+            act: d(7),
+            seq: 1,
+        };
+        let late = SeatRefusal::AgentNotOpen;
         let cases: Vec<(Vec<CoordKind>, &str)> = vec![
+            (
+                vec![open.clone(), refused(b"a", 1, SeatRefusal::NoAgent)],
+                "refuses one it did",
+            ),
+            (
+                vec![open.clone(), refused(b"z", 1, late)],
+                "the open did not",
+            ),
+            (
+                vec![open.clone(), refused(b"a", 2, late)],
+                "not the seat's next",
+            ),
+            // A refused act has its number, and nothing is sent for it.
+            (
+                vec![open.clone(), refused(b"a", 1, late), seat.clone()],
+                "not the seat's next",
+            ),
+            (
+                vec![open.clone(), seat, refused(b"a", 2, late)],
+                "not followed by a send",
+            ),
             (vec![sent(1)], "first entry"),
             (vec![open.clone(), open.clone()], "not the first"),
             (vec![open.clone(), sent(2)], "not the next"),
@@ -911,6 +989,32 @@ mod tests {
         assert_eq!(CoordLog::read_verified(&path, head).unwrap(), log);
         fs::remove_dir_all(&dir).ok();
     }
+    /// What a reader beside the coordinator sees is every whole entry and
+    /// nothing of one that is being written, and it changes no byte.
+    #[test]
+    fn a_log_that_is_being_written_is_read_so_far() {
+        let d = std::env::temp_dir().join(format!("om-coord-so-far-{}", std::process::id()));
+        fs::create_dir_all(&d).unwrap();
+        let path = d.join("coord.log");
+        assert!(CoordLog::read_so_far(&path).is_err());
+        let log = sample();
+        let bytes = log.encode();
+        let mut seen = Vec::new();
+        for cut in 0..=bytes.len() {
+            fs::write(&path, &bytes[..cut]).unwrap();
+            let got = CoordLog::read_so_far(&path).unwrap();
+            assert_eq!(got.entries(), &log.entries()[..got.len()]);
+            assert_eq!(fs::read(&path).unwrap(), &bytes[..cut]);
+            seen.push(got.len());
+        }
+        assert!(seen.is_sorted() && seen.last() == Some(&log.len()));
+        let mut edited = bytes.clone();
+        edited[60] ^= 1;
+        fs::write(&path, &edited).unwrap();
+        assert!(CoordLog::read_so_far(&path).is_err());
+        fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn a_journal_holds_each_entry_as_it_is_minted_and_drops_only_a_torn_tail() {
         let dir = std::env::temp_dir().join(format!("om-coord-journal-{}", std::process::id()));

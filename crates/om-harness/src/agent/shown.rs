@@ -321,6 +321,7 @@ fn notice_word(role: NoticeRole) -> String {
         NoticeRole::Redesign(i) => format!("redesign {i}"),
         NoticeRole::Answer(i) => format!("answer {i}"),
         NoticeRole::Untyped => "untyped".to_string(),
+        NoticeRole::Core => "core".to_string(),
     }
 }
 
@@ -481,6 +482,43 @@ pub(crate) fn gated_text(kind: RefusalKind) -> &'static str {
         RefusalKind::ToolNotOffered => "refused: the attached executor does not offer this tool",
         RefusalKind::ExecutorFailed => "error: the executor could not make the call",
     }
+}
+
+/// The most pinned entries the core view shows (C65: the last 20).
+pub const CORE_VIEW_ENTRIES: usize = 20;
+/// The most bytes of an entry's text the core view shows (C65: 120).
+pub const CORE_VIEW_TEXT_BYTES: usize = 120;
+
+/// The core view (C65, packet PIN-1): the newest [`CORE_VIEW_ENTRIES`]
+/// pinned entries, newest last, one per line as `m<id> <text>` with the
+/// text cut on a character boundary and its line breaks shown as spaces.
+/// `None` when nothing is pinned, so a run that pins nothing is the build
+/// before's.
+pub fn core_view(core: &[([u8; 16], Vec<u8>)]) -> Option<Vec<u8>> {
+    if core.is_empty() {
+        return None;
+    }
+    let shown = &core[core.len().saturating_sub(CORE_VIEW_ENTRIES)..];
+    let mut out =
+        String::from("[core memory] Entries you pinned with memory_commit(pin=true), newest last:");
+    for (entry, text) in shown {
+        let text = String::from_utf8_lossy(text);
+        let mut cut = text.len().min(CORE_VIEW_TEXT_BYTES);
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let id: String = entry[..6].iter().map(|b| format!("{b:02x}")).collect();
+        let line = text[..cut].replace(['\n', '\r'], " ");
+        let more = if cut < text.len() { " ..." } else { "" };
+        out.push_str(&format!("\nm{id} {line}{more}"));
+    }
+    if core.len() > shown.len() {
+        out.push_str(&format!(
+            "\n({} older pinned entries are not shown; memory_recall finds them.)",
+            core.len() - shown.len()
+        ));
+    }
+    Some(out.into_bytes())
 }
 
 /// The pointer notice that takes the place of an archived span (packet

@@ -410,6 +410,7 @@ pub fn p1_shape(pages: u32) -> Shape {
 
 pub fn sched_config(f: &Fixture, s: Shape) -> SchedulerConfig {
     SchedulerConfig {
+        prompt_end_states: false,
         page_tokens: 4,
         page_count: s.pages,
         snapshot_count: if f.recurrent { 16 } else { 0 },
@@ -641,9 +642,9 @@ pub fn run_requests(f: &Fixture, shape: Shape, mode: Mode, name: &str, reqs: Vec
     let ended = d.take_ended();
     let stats = d.core().stats();
     let drive = d.stats();
-    let inputs = d.input_log().encode();
-    let decisions = d.decision_log().encode();
-    let regulator_receipts = d.regulator_log().unwrap().receipts().len();
+    let inputs = d.input_log().unwrap().encode();
+    let decisions = d.decision_log().unwrap().encode();
+    let regulator_receipts = d.regulator_log().unwrap().unwrap().receipts().len();
     let dir = Dir::new(name);
     let record = d.finish(&dir.file("run")).unwrap();
     Run {
@@ -699,6 +700,7 @@ pub fn read_logs(rec: &om_drive::RunRecord) -> Logs {
 /// The pages the decision log granted to `seq`, in grant order.
 pub fn granted(d: &Driver, seq: u64) -> Vec<PageRef> {
     d.decision_log()
+        .unwrap()
         .receipts()
         .iter()
         .filter_map(|r| match &r.body().decision {

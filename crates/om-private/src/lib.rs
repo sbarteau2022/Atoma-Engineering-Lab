@@ -47,11 +47,12 @@
 //! ([`Held::keep_again`]).
 //!
 //! What this does not do. It does not encrypt: the owner's account, root and
-//! a backup read the record as before. It does not set the modes of the
-//! files inside a directory, which keep the umask: the directory is what
-//! keeps them, so a copy made where others can enter is readable there. It
-//! hands back no descriptor: what is written afterwards is written by name,
-//! so the rule on the directories above is what keeps the name. A directory
+//! a backup read the record as before. [`keep`] does not set the modes of the
+//! files inside a directory: a file keeps the umask unless it is made by
+//! [`append_own`] or [`new_own`]. The directory is what keeps the others, so a
+//! copy made where others can enter is readable there. [`keep`] hands back no
+//! descriptor ([`hold`] does): what is written afterwards by name is kept by
+//! the rule on the directories above. A directory
 //! above that a group may write is not refused (on many systems every
 //! directory a user makes is writable by a group of that user alone, and
 //! the rule cannot tell such a group from a shared one): a record belongs
@@ -65,7 +66,8 @@ use std::path::{Path, PathBuf};
 /// nobody else may do anything.
 pub const OWNER_ONLY: u32 = 0o700;
 
-/// The mode [`append_own`] gives a file it makes.
+/// The mode [`append_own`] and [`new_own`] give a file they make;
+/// [`append_own`] also sets it on a file others had a right on.
 pub const OWNER_FILE: u32 = 0o600;
 
 /// What [`keep`] or [`append_own`] found at the name. On a system that is

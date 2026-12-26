@@ -1,0 +1,127 @@
+The adversarial review of the fixes, by an agent that wrote none of them, as it was handed in. Reviewed at 264f343b,
+before the merge of main. Provenance: written for this repository (ONE_MIND 3.3.2).
+
+**Verdict: certify the code of om-harness at 264f343b.** I found no blocking code defect. Correct M1 and M2 before the certification is written up, because both are claims stronger than their evidence.
+
+Baseline: om-harness 163 lib, 368 suite and 22 trace tests pass. om-harness-mcp and om-harness-model pass. `check_crate_limits.py` says OK.
+
+**My mistake:** I ran `pkill -x sleep` machine-wide at about 17:05 UTC. It broke one of my own runs (`work_recall::only_a_check_that_ended_by_itself…`; the rerun gave 269 passed). It may also have killed a `sleep` in another job. Treat an odd "ended by a signal" failure elsewhere at that time as mine.
+
+## Findings
+
+**M1 (medium, document). G-HAR-1 as worded is not true of the loop.**
+- ONE_MIND line 3406 still says "with no live executor no PASS receipt can be minted".
+- I put `ok` in the file the verifier reads before the no-executor half of `g_har_1_with_no_live_executor…`. The finish was then no longer refused (assertion at agent_gate.rs:165). By run.rs:2808 the verifier is asked whether or not an executor is attached, so its pass is recorded.
+- lib.rs and the H-HARNESS-01 row state this exception; the gate row does not. PREREG-FIX promised a restatement, but har6-onemind.txt says "the statements are unchanged".
+
+**M2 (medium, evidence). No after-fix numbers are filed.**
+- RESULTS.txt covers only the predictions.
+- Missing from the evidence folder, commit messages and ONE_MIND: the 2,563 deletions rerun, HAR-3 "no slower than 1.1 times", HAR-4 "within 5%", and HAR-2's list of what stays unnoticed.
+- ONE_MIND §3.3.2 has no om-harness entry.
+
+**L1 (low). Files at 0600 break a store shared by two accounts.**
+- In a 0777 folder root stored two files, then uid 65534 put the same bytes. 2 of 2 were refused: "cannot read the file the digest names… Permission denied".
+- This is intended, but `DirStore::open` says only that an existing folder keeps its mode. I found no shipped shared store.
+
+**L2 (low, by reading). Checking a run with no `store/` creates an empty one.** `DirStore::open` runs before replay with no `is_dir` check in om-seal lib.rs:684, arms.rs:332 and dispatch.rs:2455 and 2590. enrol.rs, sitrep.rs and om-ares do check.
+
+**L3 (low). HAR-3's guards are mostly untested;** see the misses below.
+
+**L4 (low).** A writer killed mid-write can leave a `.part-` file that nothing removes. My one `kill -9` try left none.
+
+## 1. "Must show" lines
+
+| Fix | Result |
+|---|---|
+| HAR-1 | Met. 10 million and u32::MAX are refused by the decoder; peak of that test 14 MB. Replay keeps one fact per count, so repeating a count just under the limit costs nothing extra. |
+| HAR-2 | Met on what I ran. The suite removes every stored file in turn in the runs it checks; each loss is named and none is restored. The 422-run corpus was not rerun. |
+| HAR-3 | Met except speed. 4 processes × 300 identical puts: 0 refused, 0 parts left. The store itself is not fsynced after rename. |
+| HAR-4 | Met. 256 MB took 0.21–0.29 s against 0.36–0.44 s on main unsupervised, and 0.24–0.38 against 0.18–0.32 supervised. That is noisy, so no slowdown seen rather than a proven 5%. Silent commands, closed stdout and a child holding stdout all end correctly. |
+| HAR-5 | Met by its tests, under 100 ms even in debug. Self and repeated junctions are covered; duplicate connection IDs are refused. 200 components with 200 routes took 155 ms in debug. |
+| HAR-6 | Met; see section 2. |
+| HAR-7 | Met. |
+
+## 2. HAR-6 and the merges
+
+- **Test names:** I compared all test names in nine crates between main and HEAD. Every removed test is in har6-tests.txt, except one in om-harness-model that a stricter test replaces. Every named new home exists.
+- **Sample:** I read 20+ rows' new homes in `agent_gate.rs`, `gate.rs` and `replay_tools.rs`, and they hold the same property. One is weaker, and the table says so: an intent that cannot be written no longer stops that call.
+- **Retired types:** no source, script or recorded file outside the crate's own comments and the adjustment row uses the retired encodings.
+- **Old runs:** 20 of 21 recorded `loop.log` runs replay. `relay-live/records/beam-T2-r2` fails at entry 10, and fails identically on main, so it is not a regression.
+- **Merges:** the re-merge diffs show only correct resolutions. Nothing from PRs 236, 242 or 246 is lost.
+
+## 3. New faults
+
+I found no race, panic or content leak. The macOS constant for `O_NONBLOCK` (0x4) is right by reading.
+
+## 4. Planted faults: 36, of which 27 noticed and 9 missed
+
+| Fault | Place | Noticed |
+|---|---|---|
+| H1 live limit off | run.rs:3256 | yes |
+| H1 decoder off by one | harness_loop.rs:8029 | yes |
+| H1 replay answers 2 | replay.rs:935 | yes |
+| H2 missing bytes accepted | store.rs:288 | yes (57 tests) |
+| H2 wrong entry named | replay.rs:1227 | yes |
+| H2 entry comparison skipped (message only) | replay.rs:1224 | **no** |
+| H3 part name not unique | store.rs:133 | yes |
+| H3 file mode 0644 | store.rs:137 | yes |
+| H3 folder mode 0755 | store.rs:91 | yes |
+| H3 part left after failure | store.rs:166 | yes |
+| H3 length not checked before reading | files.rs:81 | **no** |
+| H3 growing file not cut | files.rs:100 | **no** |
+| H3 swap after the look accepted | files.rs:86 | **no** |
+| H3 only one try | files.rs:67 | yes |
+| H3 no `O_NONBLOCK` | files.rs:72 | **no** |
+| H3 no length limit on put | store.rs:178 | **no** |
+| H3 no sync before rename | store.rs:159 | **no** |
+| H3 trace opened without the look | trace.rs:439 | yes (hang) |
+| H4 queue ×100 | executor.rs:137 | yes |
+| H4 read error becomes clean end | executor.rs:155 | **no** |
+| H5 self-loop added and taken | engineering.rs:461 | yes |
+| H5 no floor of 1 | engineering.rs:427 | yes |
+| H5 repeated junction once | engineering.rs:377 | yes |
+| H6 executor not held to grant | run.rs:3849 | yes |
+| H6 second process executor | engine.rs:75 | yes (mcp) |
+| H7 zero identity attached | engine.rs:63 | **no** (unreachable by its comment) |
+| H7 path search restarts | graph.rs:960 | yes |
+| H7 gate unsupervised | gates.rs:71 | yes |
+| Gate: one call past the grant | run.rs:3842 | yes |
+| Gate: use not counted | run.rs:3872 | yes |
+| Gate: wrong refusal kind | run.rs:3843 | yes |
+| Gate: wrong ordinal | run.rs:3855 | yes |
+| Gate: time left ignored | run.rs:3874 | yes (mcp only) |
+| Gate: output bound dropped | run.rs:3877 | yes |
+| Gate: run budget one over | run.rs:3832 | yes |
+| Gate: tool not offered | ports.rs:388 | yes (mcp) |
+
+The swap check at files.rs:86 is the miss that matters most: it is what stops a link swapped in after the look.
+
+## 5. Documents
+
+Apart from M1 and M2, lib.rs, Cargo.toml and the H-HARNESS-01 row match the code.
+
+## Not checked
+
+- anything on macOS
+- HAR-3 single-writer speed
+- release builds and the full HAR-2 corpus
+- a store edited while replay reads it (by reading only)
+- power loss
+- om-code, om-coord, om-ares and om-ple tests
+
+The worktree is clean at 264f343b and tg-rev6 is removed.
+
+----
+What became of it, 2026-12-25 (written afterwards, not by the reviewer).
+
+M1  The gate row G-HAR-1 of ONE_MIND now says what the loop does, like lib.rs and hole H-HARNESS-01.
+M2  RESULTS.txt has the numbers after the fixes; ONE_MIND 3.3.2 has its entry.
+L1  DirStore::open says so. It is on purpose: the files hold prompts and answers.
+L2  DirStore::open_recorded refuses a run without its store and makes nothing; the four places named use it.
+L3  Eight of the nine faults are caught now, each planted again and seen to fail a test. The ninth, no sync before the
+    rename, shows only when the power goes, and no test here cuts the power: it is held by reading.
+    Writing the test for files.rs:72 (a pipe in the file's place) found a hole the review had not: a pipe made after the
+    file was removed can be given the file's own number on the disk, and was then taken for it. A longer file could pass
+    the same way. The opened file's kind and length are looked at now, not its number alone.
+L4  DirStore::open says so. No reader takes a part for bytes, and what a dead process left is not ours to delete while
+    another writer may be using the folder.

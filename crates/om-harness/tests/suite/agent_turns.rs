@@ -21,7 +21,7 @@ use super::agent_reset::{
 };
 use super::agent_slice::{sliced_plan, sliced_workspace};
 use om_harness::agent::graph::{self, LinkKind, Node};
-use om_harness::agent::sitrep::{self, facts, recall_section, render};
+use om_harness::agent::sitrep::{self, facts, recall_section_with, render, Shown};
 use om_harness::agent::{TurnAnswer, TurnPort};
 use om_harness::ir::harness_loop::{
     AttemptPolicy, CallRefusal, Disposition, EntryKind, GateResult, LoopOutcome, LoopPlan,
@@ -226,7 +226,7 @@ fn refused_by_facts_and_replay(
         Ok(_) => panic!("the facts accepted a forged turn"),
         Err(e) => e.to_string(),
     };
-    let r = match replay_loop(plan, &forged, &mut rig.store) {
+    let r = match replay_loop(plan, &forged, &rig.store) {
         Ok(_) => panic!("replay accepted a forged turn"),
         Err(e) => e.to_string(),
     };
@@ -828,12 +828,226 @@ fn h_turn_5_a_reset_mid_session_keeps_the_turns() {
     let f = sound(&mut rig, &plan2, &run2);
     assert_eq!(f.user_turns.len(), 3);
     // Directly from the facts: the earlier turns of the final facts.
-    let text = recall_section(&f, "user_turns", 0, 1).unwrap();
+    let text = recall_section_with(&f, None, "user_turns", 0, 1, Shown::Everything).unwrap();
     assert!(
         text.contains("user turn 2 after model turn 1, from the plan"),
         "{text}"
     );
     assert!(text.contains("\"the second message\""), "{text}");
+}
+
+/// A lean report holds what the worker answered the earlier turns, which a
+/// later turn builds on ("carry out your plan") and the reset dropped.
+#[test]
+fn a_lean_report_holds_the_worker_s_own_answers() {
+    for lean in [true, false] {
+        let mut rig = Rig::new("turn-lean");
+        let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["the second message"]);
+        p.policy.lean_reset = lean;
+        let plan = plan(p);
+        let mut model = HandBuilt::replies(vec![
+            calling(vec![yielding("y1", "my plan:\n1. \"split\"")]),
+            big(vec![echo("e1", "x")]),
+            calling(vec![restate("r1", GOAL, "", "")]),
+            calling(vec![yielding("y2", "done two")]),
+        ]);
+        let first = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(first.outcome, LoopOutcome::TurnsDone, "{:?}", first.faults);
+        let report = String::from_utf8(get(&rig, &resets_of(&first)[0].text)).unwrap();
+        for held in [
+            "newest first (1)\n  user turn 1, answered in turn 1: \"my plan:\\n1. \\\"split\\\"\"\n",
+            "== current user turn 2 of 2 received\n  \"the second message\"\n",
+            "for them. Call \"restate\" first; other calls may follow",
+        ] {
+            assert_eq!(report.contains(held), lean, "{held}\n{report}");
+        }
+        let f = sound(&mut rig, &plan, &first);
+        let said: Vec<&[u8]> = f.answers.iter().map(|a| a.text.as_slice()).collect();
+        assert_eq!(said, [b"my plan:\n1. \"split\"".as_slice(), b"done two"]);
+    }
+}
+
+/// Plan version 25: where a user turn starts, a lower trigger resets, once
+/// for each turn and without waiting for a doubled context; inside a turn
+/// the reset policy's own trigger still holds and the lower one does not.
+#[test]
+fn a_lower_trigger_resets_only_where_a_user_turn_starts() {
+    for (early, turns) in [(None, vec![]), (Some(300), vec![3, 5])] {
+        let mut rig = Rig::new("turn-start");
+        let mut p = with_listed(with_reset(parts(), 800, 100, 2), &["second", "third"]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = early;
+        let plan = plan(p);
+        let bytes = plan.encode();
+        assert_eq!(bytes[12], if early.is_some() { 25 } else { 24 });
+        let back = LoopPlan::decode(&bytes).unwrap();
+        assert_eq!((back.parts(), back.encode()), (plan.parts(), bytes));
+
+        // 40 000 of 100 000 tokens inside the first turn: no reset there.
+        let at = |calls| calling_with(calls, usage(40_000, 10));
+        let mut script = vec![at(vec![echo("e1", "x")]), at(vec![yielding("y1", "one")])];
+        if early.is_some() {
+            script.push(at(vec![restate("r1", GOAL, "none", "none")]));
+        }
+        script.push(at(vec![yielding("y2", "two")]));
+        if early.is_some() {
+            script.push(at(vec![restate("r2", GOAL, "none", "none")]));
+        }
+        script.push(at(vec![yielding("y3", "three")]));
+        let mut model = HandBuilt::replies(script);
+        let ran = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+        let at: Vec<u32> = resets_of(&ran).iter().map(|r| r.turn).collect();
+        assert_eq!(at, turns);
+        if early.is_some() {
+            let report = String::from_utf8(get(&rig, &resets_of(&ran)[0].text)).unwrap();
+            assert!(report.contains("== current user turn 2"), "{report}");
+            assert!(report.contains("\"second\""), "{report}");
+        }
+        sound(&mut rig, &plan, &ran);
+    }
+}
+
+/// One reset for a user turn, however large the context still is; and one
+/// made only because a turn starts leaves the bar inside a turn alone, so the
+/// policy's own trigger resets where it would have without it.
+#[test]
+fn a_turn_start_reset_comes_once_and_leaves_the_bar() {
+    for (early, turns) in [(None, vec![2]), (Some(300), vec![2, 4])] {
+        let mut rig = Rig::new("turn-bar");
+        let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["second"]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = early;
+        let plan = plan(p);
+        let at = |tokens, calls| calling_with(calls, usage(tokens, 10));
+        let again = |id| vec![restate(id, GOAL, "none", "none")];
+        // 80,000 inside the first turn resets and sets the bar there.
+        let mut script = vec![
+            at(80_000, vec![echo("e1", "x")]),
+            at(31_000, again("r1")),
+            at(31_000, vec![yielding("y1", "one")]),
+        ];
+        if early.is_some() {
+            script.push(at(45_000, again("r2")));
+        }
+        // Past 300 permille again, and past 500: still the same user turn,
+        // and under twice 80,000.
+        script.push(at(45_000, vec![echo("e2", "x")]));
+        script.push(at(63_000, vec![echo("e3", "x")]));
+        script.push(at(63_000, vec![yielding("y2", "two")]));
+        let mut model = HandBuilt::replies(script);
+        let ran = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+        let at: Vec<u32> = resets_of(&ran).iter().map(|r| r.turn).collect();
+        assert_eq!(at, turns);
+        sound(&mut rig, &plan, &ran);
+    }
+}
+
+/// An early reset whose report cannot hold the user's new message is not
+/// made: the run goes on as it would have without the lower trigger, and the
+/// refusal is among its faults.
+#[test]
+fn a_turn_start_reset_that_does_not_fit_stops_nothing() {
+    for early in [None, Some(300)] {
+        let mut rig = Rig::new("turn-long");
+        let long = "m".repeat(45_000);
+        let mut p = with_listed(with_reset(parts(), 800, 100, 2), &[&long]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = early;
+        let plan = plan(p);
+        let at = |calls| calling_with(calls, usage(40_000, 10));
+        let mut model = HandBuilt::replies(vec![
+            at(vec![yielding("y1", "one")]),
+            at(vec![yielding("y2", "two")]),
+        ]);
+        let ran = run(&mut rig, &plan, &mut model, None, None);
+        assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+        assert!(resets_of(&ran).is_empty());
+        let said: Vec<_> = ran.faults.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(said.len(), usize::from(early.is_some()), "{said:?}");
+        assert!(said.iter().all(|t| t.contains("cannot be rendered")));
+        sound(&mut rig, &plan, &ran);
+    }
+}
+
+/// Where the policy's own trigger is due at the same user turn's start, the
+/// reset is that trigger's: it raises the bar, and one that does not fit
+/// stops the run, as both do without the lower trigger.
+#[test]
+fn a_reset_due_by_both_triggers_is_the_policy_s_own() {
+    for early in [None, Some(300)] {
+        for fits in [true, false] {
+            let mut rig = Rig::new("turn-both");
+            let second = if fits { "m".into() } else { "m".repeat(45_000) };
+            let mut p = with_listed(with_reset(parts(), 500, 100, 2), &[&second]);
+            p.policy.lean_reset = true;
+            p.policy.turn_start_reset = early;
+            let plan = plan(p);
+            let at = |tokens, calls| calling_with(calls, usage(tokens, 10));
+            let mut script = vec![at(80_000, vec![yielding("y1", "one")])];
+            if fits {
+                // 63,000 is past 500 permille and under twice 80,000.
+                script.push(at(63_000, vec![restate("r1", GOAL, "none", "none")]));
+                script.push(at(63_000, vec![echo("e1", "x")]));
+                script.push(at(63_000, vec![yielding("y2", "two")]));
+            }
+            let mut model = HandBuilt::replies(script);
+            let ran = run(&mut rig, &plan, &mut model, None, None);
+            let at: Vec<u32> = resets_of(&ran).iter().map(|r| r.turn).collect();
+            if fits {
+                assert_eq!(ran.outcome, LoopOutcome::TurnsDone, "{:?}", ran.faults);
+                assert_eq!(at, [2]);
+            } else {
+                assert_eq!(ran.outcome, LoopOutcome::ReportUnrenderable);
+                assert!(at.is_empty());
+            }
+            sound(&mut rig, &plan, &ran);
+        }
+    }
+}
+
+/// The trigger counts the output allowance, so one at or under the
+/// allowance's share would reset at every user turn.
+#[test]
+fn a_turn_start_trigger_under_the_output_allowance_opens_no_run() {
+    let mut rig = Rig::new("turn-low");
+    let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["second"]);
+    p.policy.lean_reset = true;
+    p.policy.turn_start_reset = Some(100);
+    p.sampling.max_output_tokens = 10_000;
+    let plan = plan(p);
+    let mut model = HandBuilt::replies(vec![]);
+    let e = try_run(&mut rig, &plan, &mut model, None, None);
+    let e = e.err().unwrap().to_string();
+    assert!(e.contains("no room beyond the output allowance"), "{e}");
+}
+
+/// It needs a lean reset, a turn policy and a trigger below the policy's.
+#[test]
+fn a_turn_start_trigger_is_refused_where_it_means_nothing() {
+    let good = || {
+        let mut p = with_listed(with_reset(parts(), 500, 100, 2), &["second"]);
+        p.policy.lean_reset = true;
+        p.policy.turn_start_reset = Some(300);
+        p
+    };
+    LoopPlan::new(good()).unwrap();
+    let (mut old, mut above, mut zero, mut alone, mut acting) =
+        (good(), good(), good(), good(), good());
+    let mut shadow = good();
+    shadow.policy.governed = true;
+    old.policy.lean_reset = false;
+    above.policy.turn_start_reset = Some(500);
+    zero.policy.turn_start_reset = Some(0);
+    let one = with_reset(parts(), 500, 100, 2);
+    (alone.policy.turns, alone.tools) = (one.policy.turns, one.tools);
+    acting.policy.governed = true;
+    acting.policy.acting = Some(sha256(b"the past runs"));
+    for bad in [old, above, zero, alone, acting, shadow] {
+        let e = LoopPlan::new(bad).unwrap_err().to_string();
+        assert!(e.contains("where a user turn starts"), "{e}");
+    }
 }
 
 // ------------------------------------------------------------- H-TURN-6

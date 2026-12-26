@@ -11,15 +11,18 @@
 //! over that text once, so a token that straddles a literal and the content
 //! next to it is the token the reference makes, and cuts the ids into one
 //! span per turn at the added tokens that open the turns. Inside a turn, each
-//! tool call and each tool result after the first starts a span of its own, at
-//! its own added token.
+//! tool call starts a span of its own, and so does each tool result after the
+//! first of a run, each at its own added token. A tool list, with the system
+//! message when there is one, is a span of its own ahead of the turns.
 //!
 //! What the build does not carry is refused by name, before anything is
 //! rendered, with the hole `H-TOKENIZER-01` and a `feature=` key:
 //! `thinking`, `parts`, `image`, `video`, and `tools`,
 //! `tool_calls`, `tool_role` under a template that has no tool layout. What the template itself raises on (no messages, no
 //! user query, a system message that is not first) is an invalid request,
-//! with the same order of checks as the template.
+//! with the same order of checks as the template. Also invalid: a message
+//! that is not the assistant's with tool calls or `reasoning_content`, which
+//! the template would drop, and a tool result as the first message.
 //!
 //! An assistant message's `reasoning_content` field is rendered the way the
 //! checkpoint's own template renders it (packet HAR-LIVE; before it the

@@ -19,7 +19,7 @@
 use om_harness::ir::harness_loop::{CallArgs, Message, ModelRequest, Sampling, ToolOffer};
 use om_harness::ir::tool_args::check_arguments;
 use om_harness_mcp::{mcp_tool_id, tool_offer, ListedTool};
-use om_harness_model::wire::{parse_arguments_typed, render_request};
+use om_harness_model::wire::{parse_arguments_typed, render_request, Asked};
 use om_json as json;
 use serde_json::Value;
 
@@ -74,7 +74,7 @@ fn rendered(offer: &ToolOffer) -> (Value, Vec<u8>) {
             seed: None,
         },
     };
-    let body = render_request("m", &request, None).expect("the request renders");
+    let body = render_request("m", &request, None, Asked::Whole).expect("the request renders");
     let doc: Value = serde_json::from_slice(&body).expect("the request is JSON");
     let parameters = doc["tools"][0]["function"]["parameters"].clone();
     let node = json::parse(&body).expect("the request is JSON");
@@ -348,7 +348,7 @@ fn the_chat_edge_takes_a_typed_request_or_refuses_it_by_name() {
             seed: None,
         },
     };
-    let body = render_request("m", &request, None).expect("the request renders");
+    let body = render_request("m", &request, None, Asked::Whole).expect("the request renders");
     om_server::text::chat_history(&body).expect("the chat edge takes the typed request");
 
     // A bound whose decimal text Python and Rust write differently.
@@ -363,7 +363,7 @@ fn the_chat_edge_takes_a_typed_request_or_refuses_it_by_name() {
         max: None,
     };
     request.tools = vec![odd];
-    let body = render_request("m", &request, None).expect("the request renders");
+    let body = render_request("m", &request, None, Asked::Whole).expect("the request renders");
     let e = om_server::text::chat_history(&body)
         .expect_err("a guessed number is refused")
         .to_string();

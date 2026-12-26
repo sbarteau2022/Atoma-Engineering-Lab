@@ -12,7 +12,12 @@
 //! recorder").
 
 mod common;
+mod context;
 
+mod acp_edge;
+mod aggregate;
+mod app_edge;
+mod app_page;
 mod call_check;
 #[cfg(feature = "mind")]
 mod circuit;
@@ -25,7 +30,9 @@ mod dispatch;
 mod enrol;
 mod gate_runs;
 mod govern;
+mod govern_handback;
 mod governed;
+mod handbacks;
 mod har_args;
 mod har_live;
 mod http_client;
@@ -36,17 +43,24 @@ mod later_tools;
 mod library_tool;
 mod loop2_options;
 mod loop_e2e;
+mod mcp_url;
 mod no_builtin_tools;
+mod past_runs;
 mod real_endpoint;
 mod recorded_runs;
 mod recorder;
 mod reference_model;
 mod relay_e2e;
+mod report;
 mod run_folder;
 mod seal_e2e;
 mod shell_jail;
+mod slice_plan;
+mod steps;
+mod streamed;
 mod symbol_pins_options;
 mod system_gate;
+mod team_steps;
 mod text_yield;
 mod tree_turn;
 mod turn_options;

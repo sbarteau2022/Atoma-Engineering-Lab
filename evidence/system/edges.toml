@@ -8,7 +8,7 @@
 n = 1
 connects = "Loop log and the server's run logs"
 closed_by = "Run seal"
-state = "Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. Signing and the step-timing projection (SEAL-5) are owed."
+state = "Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. `om-seal sign` signs a seal and `verify --require` holds it to named keys; where a side keeps a `times.log`, the seal binds its head."
 receipts = ["crates/om-harness-model/tests/suite/seal_e2e.rs::a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name"]
 
 [[edge]]
@@ -25,19 +25,19 @@ receipts = [
 n = 3
 connects = "Regulator to agent loop"
 closed_by = "One governor"
-state = "Not built: the trace's regulator slot is always empty."
-receipts = []
+state = "Built: under `om-loop --governed` the regulator is asked at each reset, recall count and nudge, and its verdict is a chained entry that verifies. Under `om-loop --governor-acts FILE` it chooses the reset trigger from measured past runs and the run follows it; every other point still only records."
+receipts = ["crates/om-harness-model/tests/suite/coord_runs.rs::a_governed_coordinator_shows_its_nudge_to_the_regulator_first", "crates/om-harness-model/tests/suite/past_runs.rs::the_governor_acts_and_its_choice_is_proven_from_the_run_folder"]
 
 [[edge]]
 n = 4
 connects = "Finished run to mind to a later step"
 closed_by = "First circuit"
-state = "Not built: each part exists; hand steps sit between them."
-receipts = []
+state = "Built on the reference oracle (proves the path, not a model): a verified run's knowledge becomes atoms, the atoms a recall store, the store a later run's drafts, each hop bound by digest. The run against a real model (PR-CIRC-1) is owed."
+receipts = ["crates/om-harness-model/tests/suite/circuit.rs::a_verified_run_feeds_a_later_runs_drafts_and_every_hop_is_bound"]
 
 [[edge]]
 n = 5
 connects = "App and site to the agent loop"
 closed_by = "Typed edge"
-state = "Not built: no route and no generated type."
-receipts = []
+state = "Half built: `om-ares serve` shows closed runs, their events and receipts behind the sign-in gate, each verified before it is shown, replays one from its files, starts runs of the plans its deployer gives it, and lets a person follow and steer a coordinated one as it goes on; and with `--app` it serves the page a person does that in (`apps/ares`), worked in a real browser by a test. Owed: TLS, a budget over several runs, a second reader of the page (R15)."
+receipts = ["crates/om-ares/tests/serve.rs::every_role_on_every_route"]

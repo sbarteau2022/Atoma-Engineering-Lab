@@ -100,12 +100,11 @@ fn reference_binding(f: &Fixture, shape: Shape) -> KernelBinding {
 /// Runs the workload to the end with the page digest check on (packet
 /// B1-REC), failing on any step failure, and writes the run.
 fn run(f: &Fixture, shape: Shape, dir: &Dir) -> RunRecord {
-    let mut d = Driver::open(
-        drive_config(f, shape, Mode::Shadow),
-        &f.spec,
-        f.identity.clone(),
-    )
-    .unwrap();
+    run_with(f, drive_config(f, shape, Mode::Shadow), dir)
+}
+
+fn run_with(f: &Fixture, cfg: om_drive::DriveConfig, dir: &Dir) -> RunRecord {
+    let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
     d.set_page_digest_check(true);
     for r in workload() {
         d.submit(r).unwrap();
@@ -306,13 +305,24 @@ fn each_step_names_the_kernels_of_its_own_band() {
 /// leaves (core log version 2, 2026-12-23); a dense model has no states and
 /// its fold did not move. Previous fold:
 /// 672b84a7e3fdb2f88de65dfd0791313f3b9e5ca36afd84e49a845c69d2974405.
-const UNBOUND_RECEIPTS: [(bool, usize, &str); 2] = [
+/// Packet MEM-6 (2026-12-25): the third row is the recurrent run under the
+/// rule it ended, unchanged to the byte (`prompt_end_states`, the second
+/// field); the second is the same workload without the states nothing read.
+const UNBOUND_RECEIPTS: [(bool, bool, usize, &str); 3] = [
     (
+        false,
         false,
         155,
         "01f590523afe4e835aead32929e36053839b97cfa2c408d2b322cc120ede2cc3",
     ),
     (
+        true,
+        false,
+        194,
+        "ff96751682d09878ccfb09f5c231668ad7e6a3c70ab8b7d169916d91a4ce123a",
+    ),
+    (
+        true,
         true,
         195,
         "f0f49ad5ab5e1d725582c23778cee93f1edde2f0f1b84870ea850256714932a8",
@@ -336,11 +346,13 @@ fn receipts(log: &CoreLog) -> String {
 
 #[test]
 fn a_run_that_binds_no_kernels_writes_version_1_byte_for_byte() {
-    for (recurrent, entries, pinned) in UNBOUND_RECEIPTS {
+    for (recurrent, prompt_end_states, entries, pinned) in UNBOUND_RECEIPTS {
         let f = Fixture::new(recurrent);
         assert!(f.spec.kernels.is_none());
         let dir = Dir::new("kernels-unbound");
-        let rec = run(&f, Shape::small(), &dir);
+        let mut cfg = drive_config(&f, Shape::small(), Mode::Shadow);
+        cfg.sched.prompt_end_states = prompt_end_states;
+        let rec = run_with(&f, cfg, &dir);
         let log = core_log(&rec);
         assert!(log.kernels().is_none());
         for e in log.entries() {

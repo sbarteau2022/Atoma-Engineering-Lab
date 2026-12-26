@@ -19,7 +19,7 @@ mod hosted;
 
 use super::common::*;
 use super::dispatch as d;
-use super::text_yield::{indexed, ok, read_run, refused, run_txt, task_file};
+use super::text_yield::{ok, read_run, refused, run_txt, task_file};
 use hosted::{answer, capture, point_json, query_bodies, snapshot};
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, LibraryAnswer, LibraryFault, LoopOutcome, LoopPlan, ToolTarget,
@@ -280,7 +280,7 @@ fn a_query_is_answered_shown_recorded_and_replayed_with_no_network() {
 
     // A replay that would need the network is an error naming the entry.
     std::fs::remove_file(store.join(stored.to_string())).unwrap();
-    let e = match replay_loop(&plan, &log, &mut DirStore::open(&store).unwrap()) {
+    let e = match replay_loop(&plan, &log, &DirStore::open(&store).unwrap()) {
         Ok(_) => panic!("a replay with no stored answer passed"),
         Err(e) => e.to_string(),
     };

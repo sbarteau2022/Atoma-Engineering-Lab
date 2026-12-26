@@ -18,7 +18,7 @@
 
 use super::common::*;
 use super::text_yield::{
-    indexed, ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
+    ok, om_loop, read_run, refused, run_txt, server, strs, task_file, turn_tool_flags,
     turns_script, SECOND, TASK,
 };
 use om_harness::ir::harness::RefusalKind;
@@ -570,11 +570,16 @@ fn a_failure_that_arrives_after_the_wall_closes_the_run_at_the_wall() {
     assert!(text.contains("where I got to"), "{text}");
     assert_eq!(
         inputs(out),
+        // Every run reads the run control after each model attempt since the
+        // tap became the default (packet TAP-ON).
         vec![
             InputPoint::TurnStart,
+            InputPoint::AfterModel(1),
             InputPoint::TurnStart,
+            InputPoint::AfterModel(1),
             InputPoint::BeforeEnd(1),
             InputPoint::TurnStart,
+            InputPoint::AfterModel(1),
         ]
     );
     let (_, log) = read_run(out);

@@ -28,7 +28,7 @@ use om_harness::{
     replay_loop, run_loop, DirStore, Engine, EnginePort, Executor, FaultSite, LoopLog, LoopRun,
     ProcessConfig, ProcessExecutor, ToolExecutor,
 };
-use om_harness_mcp::{file_sha256, mcp_tool_id, McpConfig, McpStdio};
+use om_harness_mcp::{file_sha256, mcp_tool_id, McpClient, McpConfig};
 use om_harness_model::{HttpConfig, HttpModelPort, WallClock};
 
 const ECHO_SCHEMA: &[u8] =
@@ -98,7 +98,7 @@ impl World {
             work.clone(),
         );
         config.startup_millis = 20_000;
-        let mcp = McpStdio::start(config).unwrap();
+        let mcp = McpClient::start(config).unwrap();
         let echo_id = mcp.tool_id_of("echo").unwrap();
         let sleep_id = mcp.tool_id_of("sleep").unwrap();
         let fail_id = mcp.tool_id_of("fail").unwrap();
@@ -261,7 +261,7 @@ fn shown_in(peer: &Peer, request: usize, id: &str) -> String {
 }
 
 fn replays_to_the_same_chain(world: &mut World, run: &LoopRun) {
-    let again = replay_loop(&world.plan, &run.log, &mut world.store).unwrap();
+    let again = replay_loop(&world.plan, &run.log, &world.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
     assert_eq!(again.outcome, run.outcome);
 }
@@ -655,8 +655,8 @@ fn a_run_cannot_be_replayed_against_another_plan_or_with_a_store_that_lost_bytes
     let (run, _) = world.run(&peer);
     assert_eq!(run.outcome, LoopOutcome::Finished);
     // An empty store holds none of the bytes the log names.
-    let mut empty = DirStore::open(world.dir.path().join("elsewhere")).unwrap();
-    let err = replay_loop(&world.plan, &run.log, &mut empty)
+    let empty = DirStore::open(world.dir.path().join("elsewhere")).unwrap();
+    let err = replay_loop(&world.plan, &run.log, &empty)
         .unwrap_err()
         .to_string();
     assert!(err.starts_with("harness.loop"), "{err}");
@@ -665,7 +665,7 @@ fn a_run_cannot_be_replayed_against_another_plan_or_with_a_store_that_lost_bytes
         max_turns: 21,
         ..Shape::default()
     });
-    let err = replay_loop(&other.plan, &run.log, &mut world.store)
+    let err = replay_loop(&other.plan, &run.log, &world.store)
         .unwrap_err()
         .to_string();
     assert!(err.contains("plan"), "{err}");

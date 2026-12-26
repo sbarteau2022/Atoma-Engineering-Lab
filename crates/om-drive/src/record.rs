@@ -5,7 +5,7 @@
 //! rebuilt, not carried; it answers the audit findings of
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
-//! [`Recorder`] turns what the scheduler planned and what the engine
+//! `Recorder` turns what the scheduler planned and what the engine
 //! returned into `om_core` receipts, for plans that a scheduler built (it
 //! replaced the adapter `om_core::reference::ReferenceCore`, removed by
 //! DEL-3): the same reads of the context pages before the step
@@ -35,20 +35,21 @@
 //! |---|---|
 //! | `input_tokens`, `position_start`, `plan_id` | the scheduler's plan |
 //! | `phase` | `Decode` when `position_start` is at or after the attempt's prompt length, else `PrefillChunk` |
-//! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`); earlier rows `Unused` |
+//! | `outputs` | the token the engine returned, in the last row, when that row is the last known token of the attempt (`context_len + rows == tokens known`), a verify step also giving one per accepted draft in the rows after it; other rows `Unused` |
 //! | `engine_receipt` | `receipt_sha256` of the report |
-//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them: `pages_restored` stays empty, the driver has no store); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read |
-//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read) |
-//! | `state_after` | the plan's `snapshot_out`, copied after the step and digested by the writer's thread; `Value(None)` without one |
+//! | `pages_read` | the plan's context pages, as they are before the step (a prefix hit is among them, and so is a page restored from disk); a page's digest is reused while its id and the engine's write stamp of its slot are unchanged, else the page is read. At pipeline depth 2 the digest is the one taken from the step capture that last wrote the page |
+//! | `pages_appended` | the pages the step's rows landed in, read after it (their stamps moved, so they are read; at pipeline depth 2 from the step's capture) |
+//! | `state_after` | the plan's `snapshot_out` as the step left it (leased from the engine, else a copy, at pipeline depth 2 from the step's capture), digested on the writer's threads; `Value(None)` without one |
 //! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for logits |
-//! | `band` | for a run that binds kernels ([`StepKernels`]), the band of the executor pass the sequence ran in ([`PassRule`]); else `NotReported(NoKernelRegistry)` |
+//! | `band` | for a run that binds kernels (`StepKernels`), the band of the executor pass the sequence ran in (`PassRule`); else `NotReported(NoKernelRegistry)` |
 //! | `kernels` | the bound variants of that band, filled by the log (K-R3); a run that binds none writes version 1 steps, as before |
 //! | `launches`, `weight_bytes_read` | `NotReported(NoPerKernelCounters)` (no executor counts them) |
 //! | `store_calls`, `compiles`, `graph_builds` | `NotReported(NoStoreCounter)`, `NotReported(NoBuildCounters)` |
 //! | measured `wall_ns`, `encode_ns` | the engine's timeline (`done_ns - submit_ns`) and the report's `encode_ns` |
 //! | measured `gpu_ns`, `launch_times` | `NotReported(NoGpuTimer)`, `NotReported(NoPerKernelCounters)` |
 //! | `time_budget_ms` | `(deadline - now) * ms_per_tick` at admission; `u32::MAX` for a request with no deadline (the field has no "none") |
-//! | `SamplingRule` | the request's own (a seeded request's base seed; the plans carry seeds derived per step) |
+//! | `pages_restored`, `snapshots_restored` | always empty, and empty does not mean nothing was restored. A restore from disk (`RestorePage`, `RestoreSnapshot` in the pipeline's `do_io`) is a scheduler input that names no request and comes after the admission whose open is already written; `RestoreStore` checks the restored bytes against the SHA-256 it wrote, and the core log does not hold them |
+//! | `SamplingRule` | the request's own (a seeded request's base seed; the plans carry seeds derived per step); a forced request records greedy |
 //!
 //! A step the engine refused (the whole step or this sequence) writes no step
 //! receipt: the core log has no shape for a refused step that the scheduler
@@ -339,6 +340,10 @@ fn sampling_rule(s: &RequestSampling) -> Result<SamplingRule, OmError> {
 }
 
 impl Recorder {
+    pub(crate) fn identity_digest(&self) -> Digest32 {
+        self.identity.digest()
+    }
+
     pub fn new(
         identity: Identity,
         page_tokens: u32,
@@ -368,11 +373,11 @@ impl Recorder {
     /// is compared with did. Refused once a request has begun.
     pub fn record_states_as(&mut self, states: StateScheme) -> Result<(), OmError> {
         let log = self.log.copy()?;
-        if !log.entries().is_empty() || !self.live.is_empty() {
+        if log.entry_count() > 0 || !self.live.is_empty() {
             return Err(refuse(
                 "drive.record",
                 "the state digest is chosen after the log began",
-                format!("entries={}, live={}", log.entries().len(), self.live.len()),
+                format!("entries={}, live={}", log.entry_count(), self.live.len()),
             ));
         }
         if log.states() != states {
@@ -381,9 +386,12 @@ impl Recorder {
         Ok(())
     }
 
-    /// A copy of the log so far. Waits for the writer.
+    /// A copy of the log so far. Waits for the writer. Refused once a
+    /// checkpoint took entries from it (packet MEM-5).
     pub fn log(&self) -> Result<CoreLog, OmError> {
-        self.log.copy()
+        let log = self.log.copy()?;
+        log.whole()?;
+        Ok(log)
     }
 
     /// Packet WAL-1. Queues a checkpoint behind the steps sent so far.
@@ -460,6 +468,7 @@ impl Recorder {
             sampling: sampling_rule(&l.sampling)?,
             token_budget: l.max_new - l.generated.len() as u32,
             time_budget_ms,
+            // Not filled: restores are not recorded (module doc, the table).
             pages_restored: Vec::new(),
             snapshots_restored: Vec::new(),
         })?;
@@ -992,8 +1001,8 @@ impl Recorder {
 // cause (and hole when one applies). An offered set of fewer than two
 // options is `NoChoice`; one larger than `MAX_OPTIONS` (e.g. 17: 16 drafts
 // and the default) is `TooManyToAsk` with its count and digest; 2..=16
-// options is `Ask` with the regulator's proposal and the default taken by
-// Shadow. The plan is not in this log.
+// options is `Ask` with the regulator's proposal and the default taken.
+// The plan is not in this log.
 
 /// File magic of the forward log.
 pub const FORWARD_MAGIC: &[u8; 16] = b"om-drive-forward";
@@ -1008,8 +1017,8 @@ const HEADER_LEN: usize = 16 + 2 + 1;
 // hole(2), cause_tag(1).
 const FIXED_BODY_LEN: usize = 21 + 2 + 8 + 32 + 8 + 8 + 1 + 1 + 1 + 32 + 2 + 2 + 2 + 1;
 /// The longest cause text, in bytes, a forward record can carry. A longer
-/// cause is refused at [`ForwardLog::push`] / [`ForwardLog::from_records`]
-/// with [`CAUSE_TOO_LONG`]; it is never shortened.
+/// cause is refused with [`CAUSE_TOO_LONG`] when a record is added to a
+/// [`ForwardLog`] ([`ForwardLog::from_records`] too); it is never shortened.
 pub const MAX_CAUSE_BYTES: usize = 16_384;
 /// The refusal text, as the `what` of the `drive.forward` site, for a
 /// forward record whose cause is longer than [`MAX_CAUSE_BYTES`], on write
@@ -1033,8 +1042,9 @@ pub enum ForwardRecordClass {
     /// default): recorded with its count and digest, not handed to
     /// `Decision`, both answers absent.
     TooManyToAsk,
-    /// Two to `MAX_OPTIONS` options: eligible to consult the regulator in
-    /// `Shadow` (and refused in `Acting`).
+    /// Two to `MAX_OPTIONS` options. The regulator is consulted (`Shadow`,
+    /// or `Acting` where every option passes the lossless gate) once it has
+    /// measured costs; until then both answers are absent.
     Ask,
 }
 
@@ -1053,7 +1063,7 @@ pub struct ForwardRecord {
     /// Absent when no decision was handed to the regulator.
     pub regulator_answer: Option<u8>,
     /// Absent when no decision was handed to the regulator. When present
-    /// it is the default index Shadow took, not an option that was run.
+    /// it is the default index (in `Acting` a non-default choice is refused).
     pub taken_answer: Option<u8>,
     pub hole: Option<HoleId>,
     /// Present when `class == ForwardRecordClass::Refused`: the error or
@@ -1076,6 +1086,10 @@ struct Link {
 pub struct ForwardLog {
     mode: Mode,
     links: Vec<Link>,
+    /// Records given away before those in `links` ([`ForwardLog::take_frames`]).
+    taken: usize,
+    /// The digest of the last record, zero for an empty log.
+    head: Digest32,
 }
 
 fn sha256(bytes: &[u8]) -> Digest32 {
@@ -1398,6 +1412,8 @@ impl ForwardLog {
         ForwardLog {
             mode,
             links: Vec::new(),
+            taken: 0,
+            head: Digest32::ZERO,
         }
     }
 
@@ -1405,28 +1421,31 @@ impl ForwardLog {
         self.mode
     }
 
+    /// Records of the chain, those given away included.
     pub fn len(&self) -> usize {
-        self.links.len()
+        self.taken + self.links.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.links.is_empty()
+        self.len() == 0
     }
 
+    /// The records held: those the log gave away are not among them.
     pub fn records(&self) -> Vec<ForwardRecord> {
         self.links.iter().map(|l| l.record.clone()).collect()
     }
 
     /// The digest of the last record, or zero when the log is empty.
     pub fn head(&self) -> Digest32 {
-        self.links.last().map_or(Digest32::ZERO, |l| l.digest)
+        self.head
     }
 
     /// Appends a record. Refuses, and leaves the log as it was, a record
     /// whose cause is longer than [`MAX_CAUSE_BYTES`] ([`CAUSE_TOO_LONG`]).
     pub(crate) fn push(&mut self, record: ForwardRecord) -> Result<(), OmError> {
         check_record(&record)?;
-        self.links.push(self.seal(record));
+        let link = self.seal(record);
+        self.join(link);
         Ok(())
     }
 
@@ -1442,8 +1461,13 @@ impl ForwardLog {
         Ok(log)
     }
 
+    fn join(&mut self, link: Link) {
+        self.head = link.digest;
+        self.links.push(link);
+    }
+
     fn seal(&self, record: ForwardRecord) -> Link {
-        let seq = self.links.len() as u64;
+        let seq = self.len() as u64;
         let prev = self.head();
         let body = encode_body(seq, prev, &record);
         let digest = sha256(&body);
@@ -1455,10 +1479,13 @@ impl ForwardLog {
         }
     }
 
+    /// The file. Panics on a log that gave records away: its file would lack
+    /// its beginning.
     pub fn encode(&self) -> Vec<u8> {
+        assert_eq!(self.taken, 0, "the log gave records away");
         let mut out = Vec::with_capacity(HEADER_LEN + self.links.len() * (FIXED_BODY_LEN + 32));
         out.extend_from_slice(&self.encode_header());
-        out.extend_from_slice(&self.encode_frames(0));
+        self.put_frames(&mut out);
         out
     }
 
@@ -1471,22 +1498,23 @@ impl ForwardLog {
         out
     }
 
-    /// The frames of records `from..`, as they stand in the file; empty when
-    /// `from` is at or past the end.
-    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+    /// Gives away the records held, as the frames that follow those given
+    /// away before them in the file; the log goes on from its head.
+    pub(crate) fn take_frames(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
-        for (seq, link) in self.links.iter().enumerate().skip(from) {
-            let prev = if seq == 0 {
-                Digest32::ZERO
-            } else {
-                self.links[seq - 1].digest
-            };
-            let body = encode_body(seq as u64, prev, &link.record);
+        self.put_frames(&mut out);
+        self.taken += self.links.len();
+        self.links.clear();
+        out
+    }
+
+    fn put_frames(&self, out: &mut Vec<u8>) {
+        for link in &self.links {
+            let body = encode_body(link.seq, link.prev, &link.record);
             debug_assert_eq!(sha256(&body), link.digest);
             out.extend_from_slice(&body);
             out.extend_from_slice(&link.digest.0);
         }
-        out
     }
 
     /// Reads a log and accepts it only when every record hashes to the
@@ -1559,7 +1587,7 @@ impl ForwardLog {
                     ),
                 ));
             }
-            log.links.push(Link {
+            log.join(Link {
                 record,
                 seq,
                 prev,
@@ -1613,6 +1641,16 @@ mod tests {
         let filled: Vec<u8> = (0..bytes.len()).map(|i| (i % 251) as u8).collect();
         engine.write_page(page, &filled).unwrap();
         page
+    }
+
+    /// Packet MEM-5: without its first records a log is no file.
+    #[test]
+    #[should_panic(expected = "the log gave records away")]
+    fn a_forward_log_that_gave_records_away_is_no_file() {
+        let mut log = ForwardLog::new(Mode::Shadow);
+        assert_eq!(log.encode(), log.encode_header());
+        log.taken = 1;
+        log.encode();
     }
 
     #[test]

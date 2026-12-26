@@ -1,0 +1,42 @@
+F: a pool wide enough for a state at every page, with and without restore points.
+Program: `om-reuse mem4-sched` of commit 8256fa74712c7b402f220ce0896a35442eae1b7e3ad6431f0de08b22ef5d2168, which still holds the rule of few states
+("few"). It was taken out of the code after these runs, so on today's code only the rows "every" can be made again.
+Tokens "resumed" are prompt tokens less prompt tokens computed; below zero means more was computed again after preemptions than was saved.
+Corpus c1 (evidence/mem/corpus-c1), its two splits.
+Command: om-reuse mem4-sched --corpus c1.txt
+
+dev: 10 sessions, 10 in turn, 2009948 prompt tokens, context of 560 pages, 4 running
+  slots 2248 pages 2240 spill false every 1: resumed 964416 states made 14265 evicted 12423 pages evicted 12327 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 2248 pages 2240 spill false few: resumed 868032 states made 14633 evicted 14538 pages evicted 12797 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 2248 pages 2240 spill true every 1: resumed 1567808 states made 7316 evicted 5253 pages evicted 9106 preempted 0; written 5091 states 5127 pages 106877 MB; restored 34 4144
+  slots 2248 pages 2240 spill true few: resumed 1503168 states made 7580 evicted 7512 pages evicted 9929 preempted 0; written 366 states 5753 pages 11918 MB; restored 32 4588
+  slots 1128 pages 2240 spill false every 2: resumed 937344 states made 7381 evicted 6458 pages evicted 12712 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 1128 pages 2240 spill false few: resumed 868032 states made 14633 evicted 14538 pages evicted 12797 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 1128 pages 2240 spill true every 2: resumed 1560192 states made 3728 evicted 2699 pages evicted 9124 preempted 0; written 2539 states 5103 pages 55304 MB; restored 34 4122
+  slots 1128 pages 2240 spill true few: resumed 1503168 states made 7580 evicted 7512 pages evicted 9929 preempted 0; written 366 states 5753 pages 11918 MB; restored 32 4588
+  slots 568 pages 2240 spill false every 4: resumed 912384 states made 3753 evicted 3288 pages evicted 12759 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 568 pages 2240 spill false few: resumed 868032 states made 14633 evicted 14538 pages evicted 12797 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 568 pages 2240 spill true every 4: resumed 1558272 states made 1888 evicted 1434 pages evicted 9183 preempted 0; written 1276 states 5093 pages 29782 MB; restored 33 4277
+  slots 568 pages 2240 spill true few: resumed 1503168 states made 7580 evicted 7512 pages evicted 9929 preempted 0; written 366 states 5753 pages 11918 MB; restored 32 4588
+  slots 288 pages 2240 spill false every 8: resumed 929280 states made 1891 evicted 1653 pages evicted 12554 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 288 pages 2240 spill false few: resumed 868032 states made 14633 evicted 14538 pages evicted 12797 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 288 pages 2240 spill true every 8: resumed 1539072 states made 994 evicted 772 pages evicted 9275 preempted 0; written 615 states 4981 pages 16341 MB; restored 34 4327
+  slots 288 pages 2240 spill true few: resumed 1503168 states made 7580 evicted 7512 pages evicted 9929 preempted 0; written 366 states 5753 pages 11918 MB; restored 32 4588
+held: 14 sessions, 14 in turn, 2418781 prompt tokens, context of 560 pages, 4 running
+  slots 2248 pages 2240 spill false every 1: resumed 504576 states made 25105 evicted 23290 pages evicted 23193 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 2248 pages 2240 spill false few: resumed 497856 states made 25094 evicted 25048 pages evicted 23290 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 2248 pages 2240 spill true every 1: resumed 1805632 states made 9984 evicted 9059 pages evicted 18722 preempted 0; written 8819 states 8877 pages 185137 MB; restored 67 11108
+  slots 2248 pages 2240 spill true few: resumed 1731136 states made 10563 evicted 10569 pages evicted 19593 preempted 0; written 505 states 9652 pages 17792 MB; restored 66 11269
+  slots 1128 pages 2240 spill false every 2: resumed 497024 states made 12590 evicted 11677 pages evicted 23164 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 1128 pages 2240 spill false few: resumed 497856 states made 25094 evicted 25048 pages evicted 23290 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 1128 pages 2240 spill true every 2: resumed 1796864 states made 5066 evicted 4629 pages evicted 18710 preempted 0; written 4391 states 8846 pages 95661 MB; restored 67 11048
+  slots 1128 pages 2240 spill true few: resumed 1731136 states made 10563 evicted 10569 pages evicted 19593 preempted 0; written 505 states 9652 pages 17792 MB; restored 66 11269
+  slots 568 pages 2240 spill false every 4: resumed 479488 states made 6301 evicted 5837 pages evicted 22826 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 568 pages 2240 spill false few: resumed 497856 states made 25094 evicted 25048 pages evicted 23290 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 568 pages 2240 spill true every 4: resumed 1785088 states made 2592 evicted 2389 pages evicted 18774 preempted 0; written 2149 states 8691 pages 50247 MB; restored 67 11075
+  slots 568 pages 2240 spill true few: resumed 1731136 states made 10563 evicted 10569 pages evicted 19593 preempted 0; written 505 states 9652 pages 17792 MB; restored 66 11269
+  slots 288 pages 2240 spill false every 8: resumed 461312 states made 3196 evicted 2960 pages evicted 22869 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 288 pages 2240 spill false few: resumed 497856 states made 25094 evicted 25048 pages evicted 23290 preempted 0; written 0 states 0 pages 0 MB; restored 0 0
+  slots 288 pages 2240 spill true every 8: resumed 1755136 states made 1359 evicted 1287 pages evicted 18915 preempted 0; written 1045 states 8528 pages 27817 MB; restored 70 11063
+  slots 288 pages 2240 spill true few: resumed 1731136 states made 10563 evicted 10569 pages evicted 19593 preempted 0; written 505 states 9652 pages 17792 MB; restored 66 11269
+exit 0

@@ -16,7 +16,9 @@
 //!   under (the page digest's preimage contains the identity digest).
 //! - [`StepReceipt`] and [`RequestReceipt`] have private fields and no public
 //!   constructor. Only [`CoreLog`] mints them, while recording, after the
-//!   per-step rules, or hands them back from [`CoreLog::decode_verified`].
+//!   per-step rules, or hands them back from a log read and checked against
+//!   a held head ([`CoreLog::decode_verified`],
+//!   [`CoreLog::decode_verified_unclosed`], [`CoreLog::read_verified`]).
 //! - [`CoreLog`] chains steps within a request, requests within a session and
 //!   frames within the file, and accepts a file only if its last link is the
 //!   head the caller holds.
@@ -35,7 +37,7 @@
 //!
 //! # The two halves of a receipt
 //!
-//! A step body has 22 deterministic fields (hashed, chained, reproduced by
+//! A step body has 23 deterministic fields (hashed, chained, reproduced by
 //! replay) and a measured part (wall, encode and GPU time, per-launch times)
 //! that has its own encoding and is never in the digest preimage. The
 //! measured bytes are covered by the log frame's link, so a stored time cannot
@@ -45,7 +47,7 @@
 //! field of both halves, one at a time, and `match` over the field enums with
 //! no wildcard arm, so a field added without a test line does not compile.
 //!
-//! # What the reference engine fills, and what the kernel set must supply
+//! # What the reference engine reports, and what `om-drive` records
 //!
 //! The reference executor (`native/rt/rt_reference_executor.cpp`) is a
 //! hash-based toy: its pages, states, logits and tokens are deterministic
@@ -53,38 +55,38 @@
 //! sequence, final-row logits, a receipt hash, a step timeline, and the bytes
 //! of its pages and snapshots on request. It reports no kernel registry, no
 //! launch, no per-kernel byte count, no compile or graph-build counter and no
-//! store counter. The table is for the step receipt (22 deterministic fields,
-//! 4 measured); `reference` is the reference engine as `om-drive` records it.
+//! store counter. The table is for the step receipt (23 deterministic fields,
+//! 4 measured) as `om-drive`'s `Recorder` fills it; the module documentation
+//! of `om-drive/src/record.rs` states each source in full.
 //!
-//! | Field | Status with the reference engine |
+//! | Field | What the recorder writes |
 //! |---|---|
 //! | `identity` | not an engine fact: the identity digest the core attached |
-//! | `request_id`, `step_index`, `phase`, `position_start`, `input_tokens`, `sampling`, `prev` | not an engine fact: the caller's plan and the log's chain; the engine receives them in the plan |
-//! | `outputs` | **from the engine**: the token it returned per sequence |
-//! | `plan_id` | the plan id the caller assigned; the engine echoes it and the adapter checks it |
+//! | `request_id`, `step_index`, `phase`, `position_start`, `input_tokens`, `sampling`, `prev` | not an engine fact: the caller's plan and the log's chain |
+//! | `outputs` | **from the engine**: the token it returned for the sequence |
+//! | `plan_id` | the plan id the caller assigned |
 //! | `engine_receipt` | **from the engine**: `rt_step_result.receipt_sha256` |
-//! | `pages_appended` | **from the engine**: page bytes read after the step with `rt_page_read_raw`, tagged under the identity |
-//! | `state_after` | **from the engine**: snapshot bytes after the step, tagged under the identity |
-//! | `logits` | **from the engine** for a one-row step (its returned final-row logits, hashed); `NotReported(OnlyFinalRowLogits)` for a step of several rows, because the engine returns only the last row |
-//! | `pages_read` | derived: the sequence's context pages, bytes read before the step; the engine does not report which pages a kernel touched |
-//! | `band` | **not reported by the engine**: `NoKernelRegistry` |
-//! | `launches`, `weight_bytes_read` | **not reported by the engine**: `NoPerKernelCounters` (per-kernel operation, variant, layer, rows, bytes read and written) |
-//! | `store_calls` | **not reported by the engine**: `NoStoreCounter` |
-//! | `compiles`, `graph_builds` | **not reported by the engine**: `NoBuildCounters` |
-//! | `refusal` | no refusal path in the engine's step: a step the engine fails aborts the run with the engine's own message and records nothing |
+//! | `pages_appended` | **from the engine**: the bytes of the pages the step's rows landed in, read after it, tagged under the identity |
+//! | `state_after` | **from the engine**: the plan's `snapshot_out` after the step, tagged under the identity; `Value(None)` without one |
+//! | `logits` | `NotReported(LogitsNotRequested)`: the scheduler's plans never ask for them |
+//! | `pages_read` | derived: the sequence's context pages as they are before the step; the engine does not report which pages a kernel touched |
+//! | `band` | for a run that binds kernels, the band of the executor pass the sequence ran in; else `NotReported(NoKernelRegistry)` |
+//! | `kernels` | filled by the log: the variants bound for that band (K-R3); else `NotReported(NoKernelRegistry)` |
+//! | `launches`, `weight_bytes_read` | `NotReported(NoPerKernelCounters)` (no per-kernel operation, variant, layer, rows, bytes read and written) |
+//! | `store_calls` | `NotReported(NoStoreCounter)` |
+//! | `compiles`, `graph_builds` | `NotReported(NoBuildCounters)` |
+//! | `refusal` | none: a step the engine refuses writes no step receipt, and its request closes with `StopReason::Refusal` |
 //! | measured `wall_ns`, `encode_ns` | **from the engine**: its step timeline and `encode_ns` |
-//! | measured `gpu_ns` | **not reported**: `NoGpuTimer` (the engine's 0 on a CPU executor is not a time) |
-//! | measured `launch_times` | **not reported**: `NoPerKernelCounters` |
+//! | measured `gpu_ns` | `NotReported(NoGpuTimer)` (the engine's 0 on a CPU executor is not a time) |
+//! | measured `launch_times` | `NotReported(NoPerKernelCounters)` |
 //!
-//! The request receipt's `kv_bytes_read` is `NoKvByteCounter`; its restored
-//! pages and snapshots are empty because this adapter has no store. The
-//! kernel set (packet P2-04 onward) must supply: a kernel registry and the
-//! band choice, a launch list with operation, variant, layer, rows and bytes
-//! read and written per launch, compile and graph-build counters that read
-//! zero after warm-up, a store-call counter, K/V bytes read, per-launch and
-//! GPU times, and logits for every row of a multi-row step. Until then the
-//! derived metric ([`metric`]) says `NotReported` with the reason for the
-//! weight and total parts.
+//! The request receipt's `kv_bytes_read` is `NotReported(NoKvByteCounter)`,
+//! and its restored pages and snapshots are empty because the recorder lists
+//! none. Not supplied by any engine yet: a launch list with bytes read and
+//! written per launch, compile and graph-build counters that read zero after
+//! warm-up, a store-call counter, K/V bytes read, per-launch and GPU times,
+//! and logits in the receipt. Until then the derived metric ([`metric`]) says
+//! `NotReported` with the reason for the weight and total parts.
 //!
 //! # Stated limits
 //!
@@ -112,8 +114,9 @@
 //! - **`pages_read` over-approximates for a sliding window** and is the full
 //!   context for full attention; the engine does not say which pages a layer
 //!   read.
-//! - **No store.** Nothing is hydrated from a store, so `pages_restored` and
-//!   `snapshots_restored` are always empty here; `Identity::verify_page` is the
+//! - **Restores are not recorded.** `om-drive` can restore pages and
+//!   snapshots from disk (`restore.rs`), but `pages_restored` and
+//!   `snapshots_restored` are always empty; `Identity::verify_page` is the
 //!   check a store hydration must call and is tested on its own.
 //! - **Prompt ids are bound by digest.** The request receipt holds the prompt
 //!   length and the opening digest, whose preimage holds the prompt ids; the
@@ -124,13 +127,12 @@
 //! - **One engine step is recorded as one receipt per sequence.** A plan with
 //!   two sequences gives two step receipts that share a `plan_id` and an
 //!   `engine_receipt`.
-//! - **Not built:** the kernel set, the store, hydration, fork and continue,
-//!   speculative drafts (the binding cannot plan them), host spill, the real
-//!   weight executor, and any signature.
+//! - **Not here:** fork and continue of a log, and any signature.
 #![forbid(unsafe_code)]
 
 pub mod digest;
 pub mod identity;
+mod ids;
 pub mod ir;
 pub mod log;
 pub mod metric;

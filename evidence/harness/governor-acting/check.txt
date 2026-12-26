@@ -1,0 +1,10 @@
+past runs: taken=69 left_out_not_accepted=27 turns=2525 sha256=eb27f416eefe6a092ea7c5e0fea40754babfcf16c7a6e49b9c35bdec250f96a3
+budget_permille=100 cached_price_permille=1000 report=13107 files=0 runs=65 cost_permille_of_plans=861 dearer_runs=5 worst_run_permille=1117
+budget_permille=100 cached_price_permille=250 report=13107 files=0 runs=65 cost_permille_of_plans=912 dearer_runs=10 worst_run_permille=1215
+budget_permille=100 cached_price_permille=100 report=13107 files=0 runs=65 cost_permille_of_plans=970 dearer_runs=11 worst_run_permille=1174
+budget_permille=50 cached_price_permille=1000 report=6553 files=0 runs=65 cost_permille_of_plans=701 dearer_runs=0 worst_run_permille=1000
+budget_permille=50 cached_price_permille=250 report=6553 files=0 runs=65 cost_permille_of_plans=749 dearer_runs=1 worst_run_permille=1011
+budget_permille=50 cached_price_permille=100 report=6553 files=0 runs=65 cost_permille_of_plans=828 dearer_runs=3 worst_run_permille=1114
+budget_permille=16 cached_price_permille=1000 report=2097 files=0 runs=65 cost_permille_of_plans=509 dearer_runs=0 worst_run_permille=966
+budget_permille=16 cached_price_permille=250 report=2097 files=0 runs=65 cost_permille_of_plans=573 dearer_runs=1 worst_run_permille=1049
+budget_permille=16 cached_price_permille=100 report=2097 files=0 runs=65 cost_permille_of_plans=672 dearer_runs=5 worst_run_permille=1157

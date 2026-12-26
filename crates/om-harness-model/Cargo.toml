@@ -37,10 +37,13 @@ om-memory = { path = "../om-memory" }
 # the workspace by om-code's index and link steps. Its C-family parser is
 # behind its feature `c-family`, forwarded below.
 om-code = { path = "../om-code" }
+# A governed subagent answers for what its change touches (packet GOVERN-2).
+om-contract = { path = "../om-contract" }
 # `om-loop library` and `om-loop export`: the hosted research library client
 # and the OTLP export of the SQLite store of record. Off the network unless a
 # flag names an endpoint; TLS behind the feature `hosted-tls` below.
 om-hosted = { path = "../om-hosted" }
+om-times = { path = "../om-times" }
 # `om-loop mind`: the persistent embedded mind (MIND-1, PH-4). Its engine
 # (SurrealDB with SurrealKV) is behind its feature `surreal`, forwarded below;
 # without it every `om-loop mind` subcommand is refused by name.
@@ -63,6 +66,9 @@ mind = ["om-mind/surreal"]
 mind-ws = ["om-mind/surreal-ws"]
 
 [dev-dependencies]
+# Only builds of this crate's tests get `test-seam`: the code graph held in
+# memory (`agent::code::MemoryCode`).
+om-harness = { path = "../om-harness", features = ["test-seam"] }
 sha2 = "0.10.9"
 # Only to check the hand-written request writer and reply reader against an
 # independent implementation in tests.
@@ -75,11 +81,16 @@ om-server = { path = "../om-server" }
 om-seal = { path = "../om-seal" }
 # Packet EDGE-3: the app edge's events of the coordinated run the tests make.
 om-ares = { path = "../om-ares" }
+# Packet REPORT: the report of the runs and dispatches the tests make.
+om-report = { path = "../om-report" }
 om-discover = { path = "../om-discover" }
 om-transduce = { path = "../om-transduce" }
 # Packet SYS: the system gate verifies the killed and the closed server runs
 # by replay (`verify_unclosed`, `verify_run`).
 om-drive = { path = "../om-drive" }
+# B17: the seal of a typed-DAG run, its input log read and chained again with
+# a span changed.
+om-sched = { path = "../om-sched" }
 # Packet CIRC-5: the first circuit's end-to-end test serves run B with lane R
 # on a store built from run A's atoms (the read rule and store parameters).
 om-torus = { path = "../om-torus" }

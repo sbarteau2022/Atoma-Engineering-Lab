@@ -12,20 +12,24 @@
 //! on the same hyperbolic table.
 //!
 //! Circular [`sin_cos_pi`] and [`atan2_pi`] are the source's pi-unit CORDIC
-//! (`sandbox/scheduler/src/cordic.rs` in this repo, the same tables:
-//! `ATAN_PI`, `CIRCULAR_GAIN`). [`sin`], [`cos`] and [`atan2`] name them in
+//! (`sandbox/scheduler/src/cordic.rs` in this repo; the same [`ATAN_PI`] and
+//! [`CIRCULAR_GAIN`] as its `cordic_tables.rs`). [`sin`], [`cos`] and [`atan2`] name them in
 //! radians by dividing or multiplying by `from_f64(π)`. No constant of the
 //! torus is stored here.
 
 use om_ir::q32::Q32_31;
 
 const LIFT: i128 = 1i128 << 29;
+/// Reciprocal of the gain of the hyperbolic CORDIC iterations, scaled by
+/// 2^60; the start value of [`cosh_sinh`] and [`exp_neg`].
 pub const HYP_GAIN_60: i128 = 1_392_149_336_173_756_979;
+/// `ln 2` scaled by 2^60, for the range reduction of the hyperbolic functions.
 pub const LN2_60: i128 = 799_144_290_325_165_979;
 const ONE_60: i128 = 1i128 << 60;
 /// Source `cordic_tables.rs` `CIRCULAR_GAIN`, the circular CORDIC scale.
 pub const CIRCULAR_GAIN: i128 = 700_114_967_507_363_238;
 
+/// `atanh(2^-i)` scaled by 2^60, at index `i`. Index 0 is unused and zero.
 pub const ATANH: [i64; 48] = [
     0,
     633306866415404363,

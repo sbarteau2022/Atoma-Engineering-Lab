@@ -120,7 +120,7 @@ fn solo(f: &Fixture) -> Got {
 fn plans(d: &Driver) -> Vec<Vec<(u64, u32, u32)>> {
     let mut context: BTreeMap<u64, u32> = BTreeMap::new();
     let mut out = Vec::new();
-    for r in d.decision_log().receipts() {
+    for r in d.decision_log().unwrap().receipts() {
         match &r.body().decision {
             Decision::Planned { entries, .. } => {
                 out.push(

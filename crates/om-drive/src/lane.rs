@@ -1,7 +1,8 @@
-//! The first served draft lane (packet B1-LANE, ONE_MIND.md §8.4.15): lane S,
-//! the session suffix automaton (SPEC-D2), its proposals put to the
-//! regulator's binding rule, and the per-lane survival and cost tables built
-//! from logged events (SPEC-S2, part d).
+//! The served draft lane (packet B1-LANE, ONE_MIND.md §8.4.15): lane S, the
+//! session suffix automaton (SPEC-D2), or lane R, the toroidal recall store
+//! (packet TORUS-RECALL), its proposals put to the regulator's binding rule,
+//! and the per-lane survival and cost tables built from logged events
+//! (SPEC-S2, part d).
 //!
 //! Provenance: written in this repository (2026-12-18, packet B1-LANE). The
 //! suffix automaton is the textbook online construction (Blumer et al.,
@@ -15,10 +16,14 @@
 //!
 //! # What the lane does
 //!
-//! Off unless the operator asks (`om-server serve --draft lookup`, carried
-//! as [`EngineSpec::draft`](crate::EngineSpec)). When on, the scheduler asks
-//! the draft rule for a step that holds one greedy decode sequence
-//! (`om_sched::policy::DraftView`). The lane keeps, per sequence, an
+//! Off unless the operator asks (`om-server serve --draft lookup` or
+//! `--draft recall`, carried as [`EngineSpec::draft`](crate::EngineSpec)), and
+//! one lane only ([`DraftSource`]). When on, the scheduler asks the draft rule
+//! for a step that holds one greedy decode sequence
+//! (`om_sched::policy::DraftView`). Lane R reads its store with everything the
+//! sequence holds, chains each read into a per-sequence receipt chain that is
+//! not written to the run, and proposes what the read offers
+//! (`ProposalKind::Recall`). Lane S keeps, per sequence, an
 //! automaton over every token the sequence holds (its prompt, what it
 //! generated, and the tool results that are part of its prompt). It finds
 //! the longest suffix of those tokens that occurred before, at least three
@@ -26,7 +31,8 @@
 //! tokens that followed it: a fixed operator count, or as many as the match
 //! is long, at most the core's cap (16 or fewer).
 //!
-//! The proposal is typed (`om_regulator::ir::proposal::Proposal`, kind `Lookup`) and
+//! The proposal is typed (`om_regulator::ir::proposal::Proposal`, kind `Lookup`
+//! for lane S) and
 //! bound to the attached model's identity digest, to the chain hash of the
 //! prefix the lane saw, to the regulator's policy digest and to the step.
 //! The regulator judges it against the state the core hands the rule (a
@@ -37,14 +43,14 @@
 //!
 //! # Cost
 //!
-//! Amortized over a sequence, the lane's work per token does not grow with
-//! the sequence beyond a logarithm (LANE-LINEAR,
+//! For lane S. Amortized over a sequence, the lane's work per token does not
+//! grow with the sequence beyond a logarithm (LANE-LINEAR,
 //! `evidence/review/lane-linear.txt`): O(n log n) for a reply of n tokens,
 //! not O(n). One append can still cost as much as the sequence is long (a
 //! single splay); the bound is on the sum. Appending one token to an
 //! automaton is amortized O(log V) for its transitions plus amortized
 //! O(log n) for the most recent end positions, which are one path assignment
-//! on a link-cut forest over the suffix links ([`Recency`]: at most four
+//! on a link-cut forest over the suffix links (`Recency`: at most four
 //! splays or accesses per append, each O(log n) amortized by the standard
 //! link-cut analysis, and at most two nodes attached as leaves with no
 //! access, the new state and a clone, which the same potential charges
@@ -961,8 +967,8 @@ impl LaneState {
     }
 }
 
-/// The regulated policy with lane S as its draft rule. Every other decision
-/// point is the regulated policy's.
+/// The regulated policy with the draft lane (S or R) as its draft rule. Every
+/// other decision point is the regulated policy's.
 pub(crate) struct DraftingPolicy {
     inner: RegulatedPolicy,
     shared: Rc<RefCell<Shared>>,

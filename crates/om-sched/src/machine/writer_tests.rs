@@ -202,25 +202,28 @@ fn p2_the_same_ids_under_other_spans_are_not_reused() {
     assert!(o.bad.is_empty(), "{:?}", o.bad);
 }
 
+/// Packet MEM-6. The first prompt ends inside a page. Under the old rule a
+/// state stays there once the reply has filled the page, and neither a longer
+/// prompt nor the same one again asks for it; under
+/// the new one there is none, and the same tokens are resumed.
 #[test]
-fn p4_a_prompt_end_checkpoint_is_never_read_at_another_plan() {
-    let mut s = session(dag_cfg(true));
-    let mut o = Oracle::default();
-    let a: Vec<u32> = (1..=13).collect();
-    o.go(
-        &mut s,
-        req(1, a[..10].to_vec(), 2),
-        Some(vec![sp(SpanKind::System, 0, 10)]),
-    );
-    o.go(
-        &mut s,
-        req(2, a, 2),
-        Some(vec![
-            sp(SpanKind::System, 0, 10),
-            sp(SpanKind::UserTurn, 10, 13),
-        ]),
-    );
-    assert!(o.bad.is_empty(), "{:?}", o.bad);
+fn p4_a_prompt_end_checkpoint_is_never_read_and_is_no_longer_kept() {
+    let seen = [true, false].map(|prompt_end_states| {
+        let mut s = session(SchedulerConfig {
+            prompt_end_states,
+            ..dag_cfg(true)
+        });
+        let mut o = Oracle::default();
+        let a: Vec<u32> = (1..=13).collect();
+        let (one, two) = (sp(SpanKind::System, 0, 10), sp(SpanKind::UserTurn, 10, 13));
+        o.go(&mut s, req(1, a[..10].to_vec(), 5), Some(vec![one]));
+        o.go(&mut s, req(2, a.clone(), 2), Some(vec![one, two]));
+        assert!(o.bad.is_empty(), "{:?}", o.bad);
+        // The same prompt again: even the old rule does not find its state.
+        o.go(&mut s, req(3, a[..10].to_vec(), 2), Some(vec![one]));
+        (s.core().prompt_ends.len(), hit_of(&s, 2), hit_of(&s, 3))
+    });
+    assert_eq!(seen, [(1, 8, 8), (0, 8, 8)]);
 }
 
 #[test]

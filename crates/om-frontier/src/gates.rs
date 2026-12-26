@@ -2,19 +2,23 @@
 //! read a metric, compare with the baseline (C90 a, C91).
 //!
 //! Provenance: written in this repository for packet PH-3 against rules C88
-//! to C91 of `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`. Ruled here,
-//! recorded in ONE_MIND.md §8.4.8 PH-3 status:
+//! to C91 of `evidence/intake/harness/PLE_LOOP_CONTRACT.txt`. Ruled here for
+//! packet PH-3:
 //! - a gate is a program and its arguments, never `bash -c` text; it runs in
-//!   the directory named, with only the environment the caller gives;
+//!   the directory named, with only the environment the caller gives, and
+//!   what it leaves running is ended with it (a supervised executor);
 //! - only `Exited(0)` can pass; a program that cannot be started is
 //!   `NotRun`, a metric gate whose output has no `<metric>=<number>` line is
 //!   `NoMetric`, both a fail (fail closed);
 //! - a gate runs `repeats` times every time it is read: it passes when every
 //!   run passes and the mean value is at least `min`; its value is the mean;
 //!   its noise is max − min of the values (0 for one run);
-//! - a holdout gate is left out of what the model is shown and out of the
-//!   completion test, and it decides merges like any other gate (C90 a: a
-//!   holdout failure vetoes a merge);
+//! - a holdout gate is left out of what a model is shown (the report of a
+//!   plan, an order and its contract, the lessons of a redesign) and out of
+//!   the completion test, and it decides merges like any other gate (C90 a: a
+//!   holdout failure vetoes a merge). Its name, program and values are left
+//!   out. That one decided can still be told: a lesson whose order was rolled
+//!   back though no shown gate regressed leaves no other cause;
 //! - regression after a merge: a gate that passed in the reference and fails
 //!   now, or a metric that fell by more than the baseline's noise (strictly),
 //!   a missing value counting as minus infinity (C91).
@@ -26,7 +30,8 @@ use om_harness::{Executor, ProcessConfig, ProcessExecutor};
 use om_ir::OmError;
 use std::path::Path;
 
-/// Most stdout bytes kept from one gate run.
+/// Most stdout bytes kept from one gate run; a gate that passes it ends
+/// `OutputLimit`, a fail.
 pub const GATE_OUTPUT_LIMIT: u64 = 1 << 20;
 
 /// Runs gates. The production runner is [`ProcessGates`]; a test may give
@@ -37,6 +42,7 @@ pub trait GateRunner {
 
 /// Runs each gate as a process with a fixed environment.
 pub struct ProcessGates {
+    /// The whole environment of every gate process; nothing is inherited.
     pub env: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
@@ -66,7 +72,9 @@ fn one_run(env: &[(Vec<u8>, Vec<u8>)], gate: &Gate, dir: &Path) -> (GateEnd, Vec
         working_dir: abs,
         env: env.to_vec(),
         max_output_bytes: GATE_OUTPUT_LIMIT,
-    }) {
+    })
+    .and_then(ProcessExecutor::supervised)
+    {
         Ok(e) => e,
         Err(_) => return (GateEnd::NotRun, Vec::new()),
     };
@@ -157,8 +165,15 @@ pub fn visible_pass(readings: &[GateReading]) -> bool {
     readings.iter().filter(|r| !r.holdout).all(|r| r.passed)
 }
 
+/// The readings a model may be shown: the holdouts are left out (C90 a).
+pub fn visible(readings: &[GateReading]) -> Vec<GateReading> {
+    readings.iter().filter(|r| !r.holdout).cloned().collect()
+}
+
 /// The first regression of `now` against `reference`, holdouts included,
 /// with metric noise from `baseline` (C91). `None` when nothing regressed.
+/// The text names the gate and its values, so it is for the log and the
+/// owner; a model gets the text of the [`visible`] readings alone.
 pub fn regressed(
     reference: &[GateReading],
     now: &[GateReading],
@@ -189,8 +204,9 @@ pub fn regressed(
     None
 }
 
-/// Checks of a gate list (C88): names valid and unique, at least one visible
-/// gate when `need_visible`, no program or argument naming a path in `scope`.
+/// Checks of a gate list (C88): names valid and unique, a time limit on every
+/// gate, a `min` only beside a metric, no program or argument naming a path in
+/// `scope`, and at least one visible gate when `need_visible`.
 pub fn check_gates(gates: &[Gate], scope: &[Vec<u8>], need_visible: bool) -> Result<(), String> {
     let mut seen: Vec<&[u8]> = Vec::new();
     for g in gates {

@@ -10,8 +10,8 @@
 //! as server-sent events.
 //!
 //! This crate is outside the model boundary (ONE_MIND.md §3.2): JSON is
-//! allowed here and nowhere deeper. The engine is reached only through
-//! [`EngineHandle`], a bounded channel of typed [`Submission`]s.
+//! allowed here and nowhere deeper. The HTTP edge reaches the engine only
+//! through [`EngineHandle`], a bounded channel of typed [`Submission`]s.
 //!
 //! What is not built is a hole, never a stub: with no engine linked every
 //! generation request fails with `H-ENGINE-01`; the text routes tokenize and
@@ -24,7 +24,7 @@
 //! ([`backend`]). `--engine mlx` runs real weights, only for a checkpoint with
 //! a passing PR-MLX-3 row, in a build with the `mlx` feature (see [`mlx`]).
 //! `--engine reference` is the CPU reference executor, which loads no weights,
-//! and every reply it produces says what it is (see [`reference`]).
+//! and every reply it produces says what it is (see [`mod@reference`]).
 //!
 //! `om-server relay` links no engine: the chat route is forwarded to an API
 //! model and every exchange is recorded and chained (see [`relay`]).
@@ -45,7 +45,6 @@ pub mod http;
 pub mod ids;
 mod intake;
 pub mod intel;
-pub mod limits;
 pub mod mlx;
 pub mod private;
 pub mod reference;

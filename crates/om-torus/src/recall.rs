@@ -60,9 +60,9 @@ pub struct Answer {
 ///
 /// The digest binds every input of the answer, so a replay can check the
 /// answer against them: the kernel (degree, floor and leak as `f64` bits),
-/// the query phase (as `f64` bits), and `state`, the SHA-256 of the stored
-/// state words (z, s, weight sum, value sum, as raw Q32.31 words) the read
-/// was taken from.
+/// the query phase (as `f64` bits), and `state`, the SHA-256 of the slot
+/// count and the stored state words (z, s, weight sum, value sum, as raw
+/// Q32.31 words) the read was taken from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Receipt {
     pub prev: [u8; 32],
@@ -72,8 +72,11 @@ pub struct Receipt {
     pub leak_bits: u64,
     pub phase_bits: u64,
     pub state: [u8; 32],
+    /// 1 for a recall, 2 for a miss.
     pub read_tag: u8,
+    /// 1 for a recall, 3 for Hold.
     pub hold_tag: u8,
+    /// The raw Q32.31 readout; 0 on a miss.
     pub readout_raw: i64,
     pub digest: [u8; 32],
 }
@@ -165,7 +168,8 @@ fn tags(read: Read, hold: Hold) -> (u8, u8, i64) {
     (read_tag, hold_tag, raw)
 }
 
-/// SHA-256 of the state words, in the order z, s, weight sum, value sum.
+/// SHA-256 of the slot count, then the state words in the order z, s, weight
+/// sum, value sum.
 pub fn state_digest(state: &RunningQ) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update((state.slots() as u64).to_le_bytes());

@@ -1,7 +1,7 @@
 //! The om-harness test suite: one test binary, real programs, real files.
 //!
-//! No mock executor and no canned outputs: every executed packet is a real
-//! process (`/bin/sh`, `/bin/echo`, `/bin/cat`), present on Linux and macOS.
+//! No stand-in executor and no canned outputs: every command that runs is a
+//! real process (`/bin/sh`, `/bin/echo`, `/bin/cat`), present on Linux and macOS.
 //! Expected digests are computed in the tests from the known output bytes,
 //! by `sha2` directly or as hex literals taken from `sha256sum`, never from
 //! the code under test.
@@ -15,6 +15,7 @@ mod agent_archive;
 mod agent_code;
 mod agent_coord;
 mod agent_finish;
+mod agent_gate;
 mod agent_governed;
 mod agent_graph;
 mod agent_held;
@@ -38,14 +39,8 @@ mod agent_wall_end;
 mod campaign_judges;
 mod code_kit;
 mod digests;
-mod encoding;
 mod executor;
-mod fail_closed;
-mod judges;
-mod log_file;
-mod real_run;
-mod replay;
-mod resume;
+mod shelf_library;
 mod sitrep;
 mod slice_code;
 mod store;

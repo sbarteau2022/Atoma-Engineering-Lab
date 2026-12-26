@@ -933,8 +933,36 @@ pub fn build_from<S: DeliverableStore + ?Sized>(
     })
 }
 
+/// Whether `needle` stands in `haystack` (Knuth, Morris and Pratt): each byte
+/// of the text is read once, whatever the two hold. Both can be a model's own
+/// words, so a text and a path made to nearly match everywhere must not cost
+/// the product of their lengths.
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    needle.len() <= haystack.len() && haystack.windows(needle.len()).any(|w| w == needle)
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    // For each beginning of the needle, the length of its longest proper
+    // beginning that is also its end.
+    let mut falls = vec![0; needle.len()];
+    let mut held = 0;
+    for at in 1..needle.len() {
+        while held > 0 && needle[at] != needle[held] {
+            held = falls[held - 1];
+        }
+        held += usize::from(needle[at] == needle[held]);
+        falls[at] = held;
+    }
+    held = 0;
+    for byte in haystack {
+        if held == needle.len() {
+            break;
+        }
+        while held > 0 && *byte != needle[held] {
+            held = falls[held - 1];
+        }
+        held += usize::from(*byte == needle[held]);
+    }
+    held == needle.len()
 }
 
 /// Builds the graph of `log` again and compares it with `held`, naming the
@@ -1361,7 +1389,7 @@ fn symbol_rule(
 
 /// The neighbourhood at a reset and the files it hands in: for each path
 /// reached, its newest version read, from the stored bytes, in canonical
-/// order (path bytes, then commit), while the file budget
+/// order (path bytes, then file key), while the file budget
 /// (`window * file_budget_permille / 1000` tokens at
 /// [`REPORT_BYTES_PER_TOKEN`] bytes each) holds them; the first that does
 /// not fit and every one after it are cut and named by key, as are older
@@ -1622,6 +1650,49 @@ mod tests {
 
     fn rule(rec: &SymbolRecord) -> Result<PinRule, String> {
         symbol_rule(rec, b"p.rs", &d(9), TEXT).map_err(|e| e.to_string())
+    }
+
+    /// The search as it was, one comparison of the whole needle per place.
+    fn window_by_window(haystack: &[u8], needle: &[u8]) -> bool {
+        needle.len() <= haystack.len() && haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// Every text of up to 10 and every needle of 1 to 6 letters over two
+    /// letters: the search finds what it found before.
+    #[test]
+    fn a_path_is_found_where_it_was_found_before() {
+        let words = |longest: u32| -> Vec<Vec<u8>> {
+            (0..=longest)
+                .flat_map(|len| {
+                    (0..1_u32 << len)
+                        .map(move |bits| (0..len).map(|i| b'a' + (bits >> i & 1) as u8).collect())
+                })
+                .collect()
+        };
+        let needles = words(6);
+        let (mut found, mut asked) = (0, 0);
+        for text in words(10) {
+            for needle in needles.iter().filter(|n| !n.is_empty()) {
+                let now = contains(&text, needle);
+                assert_eq!(now, window_by_window(&text, needle), "{text:?} {needle:?}");
+                found += usize::from(now);
+                asked += 1;
+            }
+        }
+        assert_eq!(asked, 2_047 * 126);
+        assert!(found > 50_000 && asked - found > 50_000, "{found}");
+    }
+
+    /// 4 MiB of one letter and a path of 64 KiB of it that ends in another:
+    /// every place nearly matches. Window by window this compares 256 GiB.
+    #[test]
+    fn a_text_that_nearly_matches_everywhere_is_read_once() {
+        let text = vec![b'a'; 4 << 20];
+        let mut path = vec![b'a'; 64 << 10];
+        *path.last_mut().unwrap() = b'b';
+        let start = std::time::Instant::now();
+        assert!(!contains(&text, &path));
+        assert!(start.elapsed().as_secs() < 2, "{:?}", start.elapsed());
     }
 
     /// The order of the rule: stale first (another version read, or a stale

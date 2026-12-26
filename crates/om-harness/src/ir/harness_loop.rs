@@ -413,6 +413,22 @@ pub const LOOP_PLAN_VERSION_SEALED: u16 = 21;
 /// (`sealed:(0x01 no | 0x02 yes)` after the typed byte). Only a chain of a
 /// version 22 plan holds a [`EntryKind::Governed`] entry.
 pub const LOOP_PLAN_VERSION_GOVERNED: u16 = 22;
+/// The loop plan encoding version of a plan its governor acts on
+/// ([`RunPolicy::acting`], packet GOV-ACT): version 22's layout with the
+/// digest of the past runs the governor chooses from (not zero) after the
+/// sealed byte. Its chain holds one [`EntryKind::Governed`] entry, the [`LoopPoint::Trigger`] of
+/// turn 1, whose `proposed` is the trigger that ran.
+pub const LOOP_PLAN_VERSION_ACTING: u16 = 23;
+/// The loop plan encoding version of a plan with a lean reset
+/// ([`RunPolicy::lean_reset`], packet GOV-ACT): version 22's layout with the
+/// governed flag and the past runs as options after the sealed byte
+/// (`governed:(0x01 no | 0x02 yes) past_runs:(0x01 none | 0x02 digest)`). The version is the rule.
+pub const LOOP_PLAN_VERSION_LEAN_RESET: u16 = 24;
+/// The loop plan encoding version of a plan that resets earlier where a user
+/// turn starts ([`RunPolicy::turn_start_reset`], packet GOV-ACT): version 24's
+/// layout with that trigger (`u16`, thousandths of the window) after the past
+/// runs.
+pub const LOOP_PLAN_VERSION_TURN_START_RESET: u16 = 25;
 /// The session end byte of a version 19 plan that declares a finish tool.
 const SESSION_END_FINISH: u8 = 0x01;
 /// The model end byte of a version 19 plan that does not read the run
@@ -484,6 +500,12 @@ pub const MAX_SEAM_LINES: u32 = 4096;
 /// one is refused, naming its length: it is read by lines through the file
 /// read tool.
 pub const MAX_SYMBOL_READ_BYTES: u32 = 262_144;
+/// Most definitions of one name in one file a refused symbol read may count:
+/// as many as the longest file a run may read ([`MAX_WORKSPACE_FILE_BYTES`])
+/// has bytes. Each definition writes the name, at least one byte, at a place
+/// of its own, so no such file holds more. The loop refuses a code graph
+/// that counts more, and the decoder a record that says more.
+pub const MAX_SYMBOL_DEFINITIONS: u32 = MAX_WORKSPACE_FILE_BYTES as u32;
 /// Most user turns one session may hold, the task (turn 1) included
 /// (packet HAR-TURN).
 pub const MAX_USER_TURNS: u32 = 1024;
@@ -1747,6 +1769,35 @@ pub struct RunPolicy {
     /// ([`LoopPoint`]) the regulator port gives a shadow verdict, recorded
     /// as [`EntryKind::Governed`]; the plan's default always runs.
     pub governed: bool,
+    /// Packet GOV-ACT (plan version 23): the regulator chooses the reset
+    /// trigger of the run, at most the plan's own, and the loop resets at
+    /// the chosen one. Needs `governed` and `reset`. The shadow points of
+    /// version 22 are not asked. The digest is the past runs' it chooses
+    /// from, so the chain names what the choice was made on.
+    pub acting: Option<Digest32>,
+    /// Packet GOV-ACT (plan version 24): the reset as the first live pilot
+    /// of PR-GOV-2 asked for it (ONE_MIND.md section 8.4.57). Needs `reset`.
+    /// (1) What the model reads after a reset says nothing of the run's
+    /// budget: no turns, tool calls, tokens, idle turns, time or window used
+    /// or left, and no latency (owner's rule, 2026-12-24, section 8.4.68).
+    /// It also leaves out what only an auditor reads: digests, chain
+    /// entries, earlier resets, the readback's own calls. The facts keep
+    /// them all, and the report adds what the worker answered the earlier
+    /// user turns. (2) After one reset the next waits until the context holds
+    /// twice what that one dropped, or the next request would not fit. (3) A readback may say `none` for an empty list. `false` is
+    /// the reset of every plan of version 1 to 23.
+    pub lean_reset: bool,
+    /// Packet GOV-ACT (plan version 25): a lower reset trigger, in thousandths
+    /// of the window, that holds only before the first request of a new user
+    /// turn: the worker has just answered, so a reset there interrupts no
+    /// work. Anywhere else the reset policy's own trigger holds. It does not
+    /// wait for a doubled context, because a run has at most one such reset
+    /// for each user turn, and leaves that bar as it was. When its report does
+    /// not fit, the run goes on without the reset. Needs `lean_reset` and
+    /// `turns`, is below the reset policy's trigger and above the output
+    /// allowance's share of the window, and stands without a governor, acting
+    /// or in shadow.
+    pub turn_start_reset: Option<u16>,
     /// Read the run control after each model attempt and after each tool
     /// returns, and record the server's request id when the model port has
     /// one ([`InputPoint::AfterModel`], [`InputPoint::AfterTool`],
@@ -1801,6 +1852,9 @@ impl RunPolicy {
         !self.typed_calls
             && !self.sealed
             && !self.governed
+            && self.acting.is_none()
+            && !self.lean_reset
+            && self.turn_start_reset.is_none()
             && !self.hooks
             && self.phases.is_none()
             && self.attempts.is_none()
@@ -1933,6 +1987,9 @@ impl LoopPlan {
         let no_finish = p.policy.turns.as_ref().is_some_and(|t| t.no_finish);
         let wall_end = p.policy.live.is_some_and(|l| l.read_before_end);
         let version = match (&p.archive, &p.verifier) {
+            _ if p.policy.turn_start_reset.is_some() => LOOP_PLAN_VERSION_TURN_START_RESET,
+            _ if p.policy.lean_reset => LOOP_PLAN_VERSION_LEAN_RESET,
+            _ if p.policy.acting.is_some() => LOOP_PLAN_VERSION_ACTING,
             _ if p.policy.governed => LOOP_PLAN_VERSION_GOVERNED,
             _ if p.policy.sealed => LOOP_PLAN_VERSION_SEALED,
             _ if p.policy.typed_calls => LOOP_PLAN_VERSION_TYPED_CALLS,
@@ -2048,8 +2105,18 @@ impl LoopPlan {
             if version >= LOOP_PLAN_VERSION_SEALED {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.typed_calls));
             }
-            if version == LOOP_PLAN_VERSION_GOVERNED {
+            if version >= LOOP_PLAN_VERSION_GOVERNED {
                 put_u8(&mut out, 0x01 + u8::from(p.policy.sealed));
+            }
+            if version >= LOOP_PLAN_VERSION_LEAN_RESET {
+                put_u8(&mut out, 0x01 + u8::from(p.policy.governed));
+                put_u8(&mut out, 0x01 + u8::from(p.policy.acting.is_some()));
+            }
+            if let Some(past_runs) = &p.policy.acting {
+                put_digest(&mut out, past_runs);
+            }
+            if let Some(permille) = p.policy.turn_start_reset {
+                out.extend_from_slice(&permille.to_le_bytes());
             }
             if let Some(coord) = &p.policy.coord {
                 put_coord(&mut out, coord);
@@ -2308,7 +2375,10 @@ impl LoopPlan {
             LOOP_PLAN_VERSION_COORD
             | LOOP_PLAN_VERSION_TYPED_CALLS
             | LOOP_PLAN_VERSION_SEALED
-            | LOOP_PLAN_VERSION_GOVERNED => {
+            | LOOP_PLAN_VERSION_GOVERNED
+            | LOOP_PLAN_VERSION_ACTING
+            | LOOP_PLAN_VERSION_LEAN_RESET
+            | LOOP_PLAN_VERSION_TURN_START_RESET => {
                 // Packet COORD-1: version 18's layout with the session end
                 // and the model end each as written, then the coordination
                 // policy. The version is the coordination policy. Packet
@@ -2399,7 +2469,7 @@ impl LoopPlan {
                         other => return Err(r.unknown_tag("plan typed calls", at, other)),
                     };
                 }
-                if version == LOOP_PLAN_VERSION_GOVERNED {
+                if version >= LOOP_PLAN_VERSION_GOVERNED {
                     // Packet GOV: version 21's layout with the seal as an
                     // option; the version is the governed flag.
                     policy.governed = true;
@@ -2409,6 +2479,27 @@ impl LoopPlan {
                         0x02 => true,
                         other => return Err(r.unknown_tag("plan sealed", at, other)),
                     };
+                    let mut acting = version == LOOP_PLAN_VERSION_ACTING;
+                    if version >= LOOP_PLAN_VERSION_LEAN_RESET {
+                        policy.lean_reset = true;
+                        for (what, flag) in [
+                            ("plan governed", &mut policy.governed),
+                            ("plan acting", &mut acting),
+                        ] {
+                            let (at, tag) = r.tag(what)?;
+                            *flag = match tag {
+                                0x01 => false,
+                                0x02 => true,
+                                other => return Err(r.unknown_tag(what, at, other)),
+                            };
+                        }
+                    }
+                    if acting {
+                        policy.acting = Some(r.digest("plan past runs")?);
+                    }
+                    if version == LOOP_PLAN_VERSION_TURN_START_RESET {
+                        policy.turn_start_reset = Some(r.u16("plan turn start reset")?);
+                    }
                 }
                 if coord {
                     policy.coord = Some(read_coord(&mut r)?);
@@ -3306,6 +3397,9 @@ fn read_policy(r: &mut Reader<'_>) -> Result<RunPolicy, OmError> {
         typed_calls: false,
         sealed: false,
         governed: false,
+        acting: None,
+        lean_reset: false,
+        turn_start_reset: None,
         hooks,
         phases,
         attempts,
@@ -3359,12 +3453,15 @@ fn plan_header(r: &mut Reader<'_>) -> Result<u16, OmError> {
         && found != LOOP_PLAN_VERSION_TYPED_CALLS
         && found != LOOP_PLAN_VERSION_SEALED
         && found != LOOP_PLAN_VERSION_GOVERNED
+        && found != LOOP_PLAN_VERSION_ACTING
+        && found != LOOP_PLAN_VERSION_LEAN_RESET
+        && found != LOOP_PLAN_VERSION_TURN_START_RESET
     {
         return Err(r.refuse_at(
             at,
             "unknown loop plan encoding version",
             format!(
-                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED}"
+                "version={found}, supported={LOOP_PLAN_VERSION},{LOOP_PLAN_VERSION_ARCHIVE},{LOOP_PLAN_VERSION_VERIFIER},{LOOP_PLAN_VERSION_POLICY},{LOOP_PLAN_VERSION_RESET},{LOOP_PLAN_VERSION_WORK},{LOOP_PLAN_VERSION_SCOPE},{LOOP_PLAN_VERSION_TURNS},{LOOP_PLAN_VERSION_PREFIX},{LOOP_PLAN_VERSION_CODE},{LOOP_PLAN_VERSION_LIVE},{LOOP_PLAN_VERSION_TEXT_YIELDS},{LOOP_PLAN_VERSION_TYPED},{LOOP_PLAN_VERSION_LATER_TOOLS},{LOOP_PLAN_VERSION_SYMBOL_PINS},{LOOP_PLAN_VERSION_LIBRARY},{LOOP_PLAN_VERSION_NO_FINISH},{LOOP_PLAN_VERSION_WALL_END},{LOOP_PLAN_VERSION_COORD},{LOOP_PLAN_VERSION_TYPED_CALLS},{LOOP_PLAN_VERSION_SEALED},{LOOP_PLAN_VERSION_GOVERNED},{LOOP_PLAN_VERSION_ACTING},{LOOP_PLAN_VERSION_LEAN_RESET},{LOOP_PLAN_VERSION_TURN_START_RESET}"
             ),
         ));
     }
@@ -3733,11 +3830,20 @@ fn check_tool(index: usize, tool: &ToolDecl, attempts: bool) -> Result<(), Broke
             }
         }
         ToolTarget::MemoryCommit => {
-            if !exactly_strings(&tool.offer.params, &[b"summary"])
+            // Packet PIN-1 (C65): an optional boolean `pin` may come first.
+            let params = match tool.offer.params.as_slice() {
+                [p, rest @ ..]
+                    if p.name == b"pin" && matches!(p.ty, ParamType::Bool) && !p.required =>
+                {
+                    rest
+                }
+                all => all,
+            };
+            if !exactly_strings(params, &[b"summary"])
                 || !strings_within(&tool.offer.params, MAX_MEMORY_TEXT_BYTES)
             {
                 return Err(broken(
-                    "the memory commit tool takes exactly one required string of at most 65536 bytes, summary",
+                    "the memory commit tool takes exactly one required string of at most 65536 bytes, summary, after an optional boolean pin",
                     format!("tool={index}, params={}", tool.offer.params.len()),
                 ));
             }
@@ -4348,6 +4454,39 @@ fn check_reset(p: &LoopPlanParts, restate: usize, report_recall: usize) -> Resul
                 p.policy.reset.is_some()
             ),
         ));
+    }
+    if p.policy.acting == Some(Digest32::ZERO) {
+        return Err(broken(
+            "a plan its governor acts on names the past runs it chooses from",
+            "past_runs=zero",
+        ));
+    }
+    if p.policy.acting.is_some() && !(p.policy.governed && p.policy.reset.is_some()) {
+        return Err(broken(
+            "a plan its governor acts on is governed and has a reset policy (the trigger is what the governor chooses)",
+            format!("governed={}, reset={}", p.policy.governed, p.policy.reset.is_some()),
+        ));
+    }
+    if p.policy.lean_reset && p.policy.reset.is_none() {
+        return Err(broken(
+            "a plan with a lean reset has a reset policy",
+            "lean_reset=true, reset=none",
+        ));
+    }
+    if let Some(early) = p.policy.turn_start_reset {
+        let trigger = p.policy.reset.as_ref().map_or(0, |r| r.trigger_permille);
+        let fits = (1..trigger).contains(&early);
+        if !fits || !p.policy.lean_reset || p.policy.turns.is_none() || p.policy.governed {
+            return Err(broken(
+                "a reset where a user turn starts needs a lean reset, a turn policy, a trigger below the reset policy's, and no governor",
+                format!(
+                    "turn_start_permille={early}, trigger_permille={trigger}, lean_reset={}, turns={}, governed={}",
+                    p.policy.lean_reset,
+                    p.policy.turns.is_some(),
+                    p.policy.governed
+                ),
+            ));
+        }
     }
     let Some(reset) = &p.policy.reset else {
         return Ok(());
@@ -5502,6 +5641,10 @@ pub enum NoticeRole {
     /// What did not typecheck in the last reply (packet KIT-3), under a
     /// policy of typed calls only.
     Untyped,
+    /// The core view (C65, packet PIN-1): the newest entries the model
+    /// pinned with `memory_commit`, kept in the pinned head and rewritten
+    /// only by an archive step.
+    Core,
 }
 
 /// A call as it appears in the history: what the endpoint produced, verbatim
@@ -5601,6 +5744,7 @@ fn put_role(out: &mut Vec<u8>, role: NoticeRole) {
             out.extend_from_slice(&n.to_le_bytes());
         }
         NoticeRole::Untyped => put_u8(out, 0x0e),
+        NoticeRole::Core => put_u8(out, 0x0f),
     }
 }
 
@@ -5647,6 +5791,7 @@ fn read_role(r: &mut Reader<'_>) -> Result<NoticeRole, OmError> {
             "an answer notice names redesign 0",
         )?),
         0x0e => NoticeRole::Untyped,
+        0x0f => NoticeRole::Core,
         other => return Err(r.unknown_tag("notice role", at, other)),
     })
 }
@@ -6647,8 +6792,8 @@ pub enum CodeFault {
     /// The file holds no symbol of that name.
     NoSuchSymbol,
     /// The name has this many definitions in the file (at least 2: `cfg`
-    /// twins, or several `impl` blocks of one type); a symbol read shows
-    /// exactly one.
+    /// twins, or several `impl` blocks of one type; at most
+    /// [`MAX_SYMBOL_DEFINITIONS`]); a symbol read shows exactly one.
     Ambiguous { definitions: u32 },
     /// The workspace's bytes are not the bytes the graph was built from:
     /// `key` is the file key of what the workspace answered and `content`
@@ -7092,6 +7237,9 @@ pub enum LoopPoint {
     /// The coordinator's monitor: send the nudge (1) or wait (0). Only in
     /// the coordinator's chain (`CoordKind::Governed`), never a loop's.
     Nudge,
+    /// The reset trigger of an acting plan (packet GOV-ACT), in thousandths
+    /// of the window: asked once, at turn 1, and the answer runs.
+    Trigger,
 }
 
 impl LoopPoint {
@@ -7100,6 +7248,7 @@ impl LoopPoint {
             LoopPoint::Reset => 0x01,
             LoopPoint::Recall => 0x02,
             LoopPoint::Nudge => 0x03,
+            LoopPoint::Trigger => 0x04,
         }
     }
 }
@@ -7458,15 +7607,16 @@ pub enum EntryKind {
         request_id: Option<u64>,
         at: Option<(Digest32, u64)>,
     },
-    /// The regulator's shadow verdict at one loop decision point of a
-    /// governed plan (packet GOV, version 22). `default` is what the plan
-    /// does, and runs; `proposed` what the regulator would have chosen;
+    /// The regulator's verdict at one loop decision point of a governed plan
+    /// (packet GOV, version 22). `default` is what the plan does, and runs;
+    /// `proposed` what the regulator would have chosen. At a `Trigger` point
+    /// (packet GOV-ACT, version 23) `proposed` runs and the default does not;
     /// `receipt` the digest of the regulator's Decide receipt, which the
     /// regulator log holds. Never part of a request, a reset report or a
     /// recall: the worker does not see it.
     ///
     /// ```text
-    /// 0x12 turn:u32 (>= 1) point:(0x01 reset | 0x02 recall)
+    /// 0x12 turn:u32 (>= 1) point:(0x01 reset | 0x02 recall | 0x04 trigger)
     ///      default:u16 proposed:u16 receipt:digest (not zero)
     /// ```
     Governed {
@@ -8003,6 +8153,13 @@ fn read_reason(r: &mut Reader<'_>) -> Result<CallRefusal, OmError> {
                             dat,
                             "an ambiguous symbol names fewer than 2 definitions",
                             format!("definitions={definitions}"),
+                        ));
+                    }
+                    if definitions > MAX_SYMBOL_DEFINITIONS {
+                        return Err(r.refuse_at(
+                            dat,
+                            "an ambiguous symbol names more definitions than a readable file can hold",
+                            format!("definitions={definitions}, max={MAX_SYMBOL_DEFINITIONS}"),
                         ));
                     }
                     CodeFault::Ambiguous { definitions }
@@ -9165,6 +9322,7 @@ impl LoopEntryBody {
                     0x01 => LoopPoint::Reset,
                     0x02 => LoopPoint::Recall,
                     0x03 => LoopPoint::Nudge,
+                    0x04 => LoopPoint::Trigger,
                     other => return Err(r.unknown_tag("governed point", at, other)),
                 };
                 let default = r.u16("governed default")?;
@@ -10201,7 +10359,7 @@ mod tests {
             "{e}"
         );
         let mut bytes = LoopPlan::new(parts()).unwrap().encode();
-        bytes[12] = 23;
+        bytes[12] = 26;
         let e = message(LoopPlan::decode(&bytes).unwrap_err());
         assert!(e.contains("version") && e.contains("offset=12"), "{e}");
     }
@@ -11344,6 +11502,9 @@ mod tests {
             CodeFault::FileLevelOnly,
             CodeFault::NoSuchSymbol,
             CodeFault::Ambiguous { definitions: 2 },
+            CodeFault::Ambiguous {
+                definitions: MAX_SYMBOL_DEFINITIONS,
+            },
             CodeFault::Stale {
                 key: d(26),
                 content: d(27),
@@ -12006,6 +12167,9 @@ mod tests {
             typed_calls: false,
             sealed: false,
             governed: false,
+            acting: None,
+            lean_reset: false,
+            turn_start_reset: None,
             hooks: true,
             phases: Some(PhasePolicy {
                 build_tools: vec![b"plain".to_vec(), b"run".to_vec()],
@@ -12599,6 +12763,15 @@ mod tests {
                     graph: d(6),
                 }),
                 "an ambiguous symbol names fewer than 2 definitions",
+            ),
+            (
+                Disposition::Refused(CallRefusal::CodeRefused {
+                    fault: CodeFault::Ambiguous {
+                        definitions: MAX_SYMBOL_DEFINITIONS + 1,
+                    },
+                    graph: d(6),
+                }),
+                "an ambiguous symbol names more definitions than a readable file can hold",
             ),
             (
                 Disposition::Refused(CallRefusal::CodeRefused {
@@ -14752,11 +14925,11 @@ mod tests {
         );
         // A version this build does not know is refused naming 17 among
         // the ones it does.
-        // (Packet GOV made 22 a known version, so the unknown one is 23.)
+        // (Packet GOV-ACT made 25 a known version, so the unknown one is 26.)
         let mut unknown = bytes.clone();
-        unknown[12] = 23;
+        unknown[12] = 26;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
-        assert!(e.contains("version=23") && e.contains(",16,17"), "{e}");
+        assert!(e.contains("version=26") && e.contains(",16,17"), "{e}");
     }
 
     /// A plan with no finish tool and a live policy: version 17, or version
@@ -14927,12 +15100,12 @@ mod tests {
         }
         // A version this build does not know is refused naming 18 among
         // the ones it does.
-        // (Packet GOV made 22 a known version, so the unknown one is 23.)
+        // (Packet GOV-ACT made 25 a known version, so the unknown one is 26.)
         let mut unknown = bytes.clone();
-        unknown[12] = 23;
+        unknown[12] = 26;
         let e = message(LoopPlan::decode(&unknown).unwrap_err());
         assert!(
-            e.contains("version=23") && e.contains(",16,17,18,19,20,21,22"),
+            e.contains("version=26") && e.contains(",16,17,18,19,20,21,22"),
             "{e}"
         );
     }
@@ -15681,6 +15854,7 @@ mod tests {
             (NoticeRole::Nudge(1), 0x0bu8),
             (NoticeRole::Redesign(2), 0x0c),
             (NoticeRole::Answer(3), 0x0d),
+            (NoticeRole::Core, 0x0f),
         ] {
             let mut out = Vec::new();
             put_role(&mut out, role);

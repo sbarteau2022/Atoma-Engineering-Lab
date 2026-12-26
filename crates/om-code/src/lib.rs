@@ -4,6 +4,11 @@
 //! [`crate::code_graph::UnitFacts`]. Rust files always; C-family files
 //! ([`c_family_unit`]) when the cargo feature `c-family` is on.
 //!
+//! The rest of the crate works on those facts: [`link`] joins them across a
+//! workspace read by [`manifest`], [`seams`] says where a change reaches,
+//! [`port::LinkedCode`] answers queries over the linked graph, and
+//! [`contract`] issues and checks subagent contracts from it.
+//!
 //! Provenance: written in this repository, packet CODE-1, 2026-12-19; no
 //! source carried. The R22 probe (`evidence/harness/r22-probe/code-parse`)
 //! showed that `syn` reads every tracked `.rs` file of this repository; it
@@ -15,7 +20,8 @@
 //! macro expanded, no `cfg` evaluated (both sides are kept), no type
 //! inferred (D9): every reference is the path as written. The steps:
 //!
-//! 1. A file longer than [`MAX_UNIT_BYTES`] is refused (line 1).
+//! 1. A file longer than [`MAX_UNIT_BYTES`] is refused, naming the line of
+//!    the byte at the limit.
 //! 2. Bytes that are not UTF-8 are refused, naming the line of the first
 //!    bad byte.
 //! 3. A byte-order mark and a shebang line are blanked with spaces of the
@@ -31,7 +37,7 @@
 //! 7. The facts are collected ([`rust`]), sorted into the canonical order
 //!    and checked against the rules of [`crate::code_graph`].
 //!
-//! Steps 3 to 7 run on a thread of their own with a stack of
+//! All the steps run on a thread of their own with a stack of
 //! [`PARSE_STACK_BYTES`]; the bounds of step 5 keep the parser's recursion
 //! inside it (the hostile-input tests run at the bounds). The thread also
 //! takes the lexer's per-thread source map with it when it ends, so a long
@@ -51,6 +57,7 @@ pub mod bounds;
 pub mod c_family;
 pub mod code_graph;
 pub mod code_link;
+pub mod contract;
 pub mod link;
 pub mod manifest;
 pub mod port;
@@ -177,9 +184,10 @@ fn on_parse_thread(
 
 /// The unit facts of one C-family file (packet CODE-3): its declarations
 /// when the pinned grammar reads it with no error, the file floor
-/// otherwise, and always the floor for `.mm` and `.metal`
-/// ([`c_family`]'s module documentation states both). The path must be of
-/// class [`FileClass::CFamily`] or [`FileClass::CFamilyUncovered`].
+/// otherwise, and always the floor for `.mm` and `.metal`; a file past a
+/// bound is refused
+/// (the `c_family` module's documentation states all three). The path must be
+/// of class [`FileClass::CFamily`] or [`FileClass::CFamilyUncovered`].
 ///
 /// Without the cargo feature `c-family` this is an error of kind
 /// [`CodeErrorKind::CFamilyFeatureOff`] for every such file.

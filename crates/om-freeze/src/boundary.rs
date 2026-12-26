@@ -6,10 +6,11 @@
 //!
 //! Which crates are inside is read from the document, not from a list in
 //! this file. §3.3 names every crate of the repository in its layout block;
-//! §3.2, under "Allowed at the edge", names the crates that may hold JSON
-//! (`om-server`, `om-discover`). A crate named in §3.3 and not at the edge is
-//! inside, which is how H-1 states the boundary ("the crates of §3.3"). Adding
-//! a crate to the document is the only way to change the boundary.
+//! §3.2, from "Allowed at the edge" to "Outside the boundary entirely", names
+//! the crates that may hold JSON (every backticked `om-` name in those lines
+//! counts). A crate named in §3.3 and not at the edge is inside, which is how
+//! H-1 states the boundary ("the crates of §3.3"). Editing the two sections of
+//! the document is the only way to change the boundary.
 //!
 //! The check fails, naming the path and the rule, when
 //! - a crate named in §3.3 or in the edge list is missing on disk;

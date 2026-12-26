@@ -20,8 +20,8 @@
 //!
 //! # Why the executor stays sealed
 //!
-//! [`Executor`] is sealed so that a Pass can only come from code in this
-//! crate that runs the engine's own judging. An edge crate (MCP, HTTP) has to
+//! [`Executor`] is sealed so that a receipt that says a call ran can only come
+//! from code in this crate. An edge crate (MCP, HTTP) has to
 //! talk to a process or a service, which this crate cannot do for every
 //! protocol, so it implements [`ToolTransport`], which is not sealed, and
 //! hands it to [`ToolExecutor::new`]. What a transport can say is bounded by
@@ -31,19 +31,19 @@
 //! - for a call, one of four replies ([`TransportReply`]): the result bytes it
 //!   received and whether the tool flagged them as an error, a timeout, or
 //!   that the reply passed the byte bound. It cannot say "exited 0", it
-//!   cannot name a verdict, it cannot name an outcome, and it cannot build a
-//!   [`crate::Receipt`] (which has no public constructor).
+//!   cannot decide a finish, and it cannot build a [`crate::LoopReceipt`]
+//!   (which has no public constructor).
 //!
-//! [`ToolExecutor`] checks the bytes against the bound, the engine hashes them
-//! (nothing a transport says about a digest is used), runs the plan's judges
-//! on them and mints the receipt.
+//! [`ToolExecutor`] checks the bytes against the bound; the loop hashes them
+//! (nothing a transport says about a digest is used) and mints the receipt.
 //!
-//! What this does not give: a transport that returns canned bytes still
-//! satisfies a judge that looks for those bytes. The executor identity in the
-//! receipt names which transport answered (for MCP: the pinned program
-//! digest, its arguments and environment, the server's name and version, the
-//! digest of its tool list); that the work behind the bytes was done is not
-//! something any client-side check establishes.
+//! What this does not give: a transport may return canned bytes. The executor
+//! identity in the receipt names which transport answered (for MCP over
+//! stdio: the pinned program digest, its arguments and environment, the
+//! server's name and version, the digest of its tool list; over HTTP: the
+//! URL, the protocol version, the server's name and version, the digest of its
+//! tool list and the message size bound); that the work behind the bytes was
+//! done is not something any client-side check establishes.
 
 pub use crate::digest::argv_digest;
 use crate::digest::sha256;
@@ -93,7 +93,7 @@ pub(crate) fn tool_label(tool: &ToolId) -> String {
 }
 
 /// What a transport answers for one call. The bytes are what it received as
-/// the result, unaltered; the engine hashes them itself.
+/// the result, unaltered; the loop hashes them itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransportReply {
     /// A result the tool did not flag as an error.
@@ -118,7 +118,7 @@ pub trait ToolTransport: Send {
     /// The tools this transport offers, each once.
     fn tools(&self) -> Vec<ToolId>;
 
-    /// Makes one call. `arguments` are the packet's argument bytes. The
+    /// Makes one call. `arguments` are the call's argument bytes. The
     /// transport enforces `limits` while it reads, and answers `Err` when it
     /// cannot make the call or the other side broke the protocol; the text
     /// names what was seen and where.

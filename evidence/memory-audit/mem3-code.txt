@@ -1,0 +1,64 @@
+Provenance: written in this repository (packet MEM-3, PREREG-MEM-3.txt), 2026-12-25.
+
+THE CODE (N1, N3, N4). `OM_STATE_DUMP=DIR cargo test --release -p om-drive --test page_code -- --ignored --nocapture` at commit
+b9f4ba58b16d7e98bee630869eebbe5b1d14e5f40d2f2f42c8005bd41c977e4a, taken out of the code since. DIR holds the dumps that the head of
+scripts/bench/state_bytes.py says how to make: 256 tokens of each of two held texts, four pages of 64 tokens each. x86-64 of 4 cores with
+SHA instructions, other work running beside it (load 7 to 12), so read the ratios and not the microseconds.
+First arrangement of the bits (groups after one another, each as long as it needs):
+held-c: 1.381 times smaller; microseconds a page, middle of 800: write 2954 raw, 37035 coded (12.54); restore 698 raw, 1212 coded (1.735); decode alone 774
+held-d: 1.381 times smaller; microseconds a page, middle of 800: write 2125 raw, 34318 coded (16.15); restore 715 raw, 1404 coded (1.965); decode alone 904
+Second (the 3 low bits of all groups at fixed places, the fourth bit and the rest apart; the reader does the same to a whole row):
+held-c: 1.395 times smaller; microseconds a page, middle of 1600: write 1958 raw, 4892 coded (2.50); restore 672 raw, 697 coded (1.038); decode alone 205
+held-d: 1.395 times smaller; microseconds a page, middle of 1600: write 1949 raw, 4986 coded (2.56); restore 689 raw, 727 coded (1.055); decode alone 226
+
+THE SCHEDULER ALONE (N5), commit 42bd6cdf2a8c8bec9b5ae4a3a2c49e9920d9252412ce45ed16d83bbac34061f0. No byte is coded: a coded size is a number the scheduler is given.
+$ om-reuse mem4-sched --corpus c1.txt --budget-gb 4 --from-stride 64 --disk
+dev: 10 sessions, 10 in turn, 2009948 prompt tokens, context of 560 pages, 4 running
+  a state every 64 pages, room for all: 2829 pages and 50 states written, 3234889728 bytes: resumed 1294336
+    1/5 of it, raw: resumed 1294336 preempted 0
+    1/5 of it, pages coded: resumed 1294336 preempted 0
+    1/5 of it, both coded: resumed 1294336 preempted 0
+    1/10 of it, raw: resumed 1294336 preempted 0
+    1/10 of it, pages coded: resumed 1294336 preempted 0
+    1/10 of it, both coded: resumed 1294336 preempted 0
+    1/20 of it, raw: resumed 1290240 preempted 0
+    1/20 of it, pages coded: resumed 1290240 preempted 0
+    1/20 of it, both coded: resumed 1290240 preempted 0
+held: 14 sessions, 14 in turn, 2418781 prompt tokens, context of 560 pages, 4 running
+  a state every 64 pages, room for all: 4677 pages and 81 states written, 5314461696 bytes: resumed 1548288
+    1/5 of it, raw: resumed 1544192 preempted 0
+    1/5 of it, pages coded: resumed 1544192 preempted 0
+    1/5 of it, both coded: resumed 1544192 preempted 0
+    1/10 of it, raw: resumed 1523712 preempted 0
+    1/10 of it, pages coded: resumed 1536000 preempted 0
+    1/10 of it, both coded: resumed 1536000 preempted 0
+    1/20 of it, raw: resumed 1478656 preempted 0
+    1/20 of it, pages coded: resumed 1519616 preempted 0
+    1/20 of it, both coded: resumed 1519616 preempted 0
+exit 0
+$ om-reuse mem4-sched --corpus c3-24.txt --budget-gb 4 --in-turn 12 --from-stride 64 --disk
+held: 24 sessions, 12 in turn, 17047614 prompt tokens, context of 656 pages, 4 running
+  a state every 64 pages, room for all: 14606 pages and 282 states written, 17183440896 bytes: resumed 13963264
+    1/5 of it, raw: resumed 13963264 preempted 0
+    1/5 of it, pages coded: resumed 13963264 preempted 0
+    1/5 of it, both coded: resumed 13963264 preempted 0
+    1/10 of it, raw: resumed 13963264 preempted 0
+    1/10 of it, pages coded: resumed 13963264 preempted 0
+    1/10 of it, both coded: resumed 13963264 preempted 0
+    1/20 of it, raw: resumed 13840384 preempted 0
+    1/20 of it, pages coded: resumed 13914112 preempted 0
+    1/20 of it, both coded: resumed 13930496 preempted 0
+exit 0
+$ om-reuse mem4-sched --corpus c3-b.txt --budget-gb 4 --in-turn 12 --from-stride 64 --disk
+held: 24 sessions, 12 in turn, 19850115 prompt tokens, context of 720 pages, 4 running
+  a state every 64 pages, room for all: 21760 pages and 424 states written, 25678184448 bytes: resumed 16138240
+    1/5 of it, raw: resumed 16138240 preempted 0
+    1/5 of it, pages coded: resumed 16138240 preempted 0
+    1/5 of it, both coded: resumed 16138240 preempted 0
+    1/10 of it, raw: resumed 15994880 preempted 0
+    1/10 of it, pages coded: resumed 16138240 preempted 0
+    1/10 of it, both coded: resumed 16138240 preempted 0
+    1/20 of it, raw: resumed 15368192 preempted 0
+    1/20 of it, pages coded: resumed 15728640 preempted 0
+    1/20 of it, both coded: resumed 15536128 preempted 0
+exit 0

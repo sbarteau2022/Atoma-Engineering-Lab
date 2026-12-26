@@ -69,7 +69,8 @@ pub const INPUT_LOG_MAGIC: &[u8; 18] = b"om-sched-input-log";
 pub const DECISION_LOG_MAGIC: &[u8; 21] = b"om-sched-decision-log";
 /// The log file version this build writes and reads.
 pub const LOG_VERSION: u16 = 1;
-/// The longest body a log frame may hold. A prompt may be 16 Mi tokens, 64 MiB.
+/// The longest body a log frame may hold; [`Log::decode_verified`] refuses a
+/// longer one. A prompt may be 16 Mi tokens, 64 MiB.
 pub const MAX_BODY_BYTES: usize = 1 << 28;
 
 /// SHA-256 of `bytes`.
@@ -260,9 +261,17 @@ impl Chain {
 }
 
 /// An ordered, chained list of receipts.
+///
+/// A log being written may give its receipts away as the frames of a file
+/// ([`Log::take_frames`]). It goes on from their count and the last digest,
+/// and [`Log::whole`] then refuses it by name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Log<B: Body> {
     receipts: Vec<Receipt<B>>,
+    /// Receipts given away before those in `receipts`.
+    taken: usize,
+    /// The digest of the last receipt, zero for an empty log.
+    head: Digest32,
 }
 
 /// The log of inputs.
@@ -284,38 +293,51 @@ impl<B: Body> Log<B> {
     pub fn new() -> Self {
         Log {
             receipts: Vec::new(),
+            taken: 0,
+            head: Digest32::ZERO,
         }
     }
 
+    /// The receipts held: all of a whole log ([`Log::whole`]).
     pub fn receipts(&self) -> &[Receipt<B>] {
         &self.receipts
     }
 
+    /// Receipts of the chain, those given away included.
     pub fn len(&self) -> usize {
-        self.receipts.len()
+        self.taken + self.receipts.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.receipts.is_empty()
+        self.len() == 0
+    }
+
+    /// This log, if it holds every receipt of its chain. Refuses one that
+    /// gave receipts away: what is left would read as a run cut short.
+    pub fn whole(&self) -> Result<&Self, OmError> {
+        if self.taken > 0 {
+            return Err(log_refuse(
+                B::NAME,
+                "the log gave its first receipts away and is not whole",
+                format!("taken={}, held={}", self.taken, self.receipts.len()),
+            ));
+        }
+        Ok(self)
     }
 
     /// The digest of the last receipt, or zero for an empty log.
     pub fn head(&self) -> Digest32 {
-        self.receipts.last().map_or(Digest32::ZERO, |r| r.digest)
+        self.head
     }
 
     /// Appends a receipt that was minted by a core, refusing one that does not
     /// follow this log's head: a gap, a repeat or another chain.
     pub fn push(&mut self, receipt: Receipt<B>) -> Result<(), OmError> {
-        if receipt.body.seq() != self.receipts.len() as u64 {
+        if receipt.body.seq() != self.len() as u64 {
             return Err(log_refuse(
                 B::NAME,
                 "a receipt does not continue the log",
-                format!(
-                    "seq={}, expected={}",
-                    receipt.body.seq(),
-                    self.receipts.len()
-                ),
+                format!("seq={}, expected={}", receipt.body.seq(), self.len()),
             ));
         }
         if receipt.body.prev() != self.head() {
@@ -330,15 +352,18 @@ impl<B: Body> Log<B> {
                 ),
             ));
         }
+        self.head = receipt.digest;
         self.receipts.push(receipt);
         Ok(())
     }
 
     /// The log file bytes (see the module documentation): the header, then
-    /// every frame. Equal to `encode_header()` followed by `encode_frames(0)`.
+    /// every frame. Panics for a log that is not whole ([`Log::whole`]): its
+    /// file would lack its beginning.
     pub fn encode(&self) -> Vec<u8> {
+        assert_eq!(self.taken, 0, "the log gave receipts away");
         let mut out = Self::encode_header();
-        out.extend_from_slice(&self.encode_frames(0));
+        self.put_frames(&mut out);
         out
     }
 
@@ -350,19 +375,25 @@ impl<B: Body> Log<B> {
         out
     }
 
-    /// The frames of receipts `from..`, as they stand in the file. A log
-    /// written as it grows appends these after the frames it already holds;
-    /// the file is then byte for byte the one [`Log::encode`] writes. Empty
-    /// when `from` is at or past the end.
-    pub fn encode_frames(&self, from: usize) -> Vec<u8> {
+    /// Gives away the receipts held, as the frames that follow those given
+    /// away before them in the file. The header and every such piece in order
+    /// are byte for byte what [`Log::encode`] writes of a log that gave
+    /// nothing away. The log goes on from its head.
+    pub fn take_frames(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
-        for r in self.receipts.iter().skip(from) {
+        self.put_frames(&mut out);
+        self.taken += self.receipts.len();
+        self.receipts.clear();
+        out
+    }
+
+    fn put_frames(&self, out: &mut Vec<u8>) {
+        for r in &self.receipts {
             let body = r.body.encode();
             out.extend_from_slice(&(body.len() as u32).to_le_bytes());
             out.extend_from_slice(&body);
             out.extend_from_slice(&r.digest.0);
         }
-        out
     }
 
     /// Reads a log back and accepts it only if the bytes are a well-formed
@@ -480,7 +511,11 @@ impl<B: Body> Log<B> {
             });
             pos = end;
         }
-        let log = Log { receipts };
+        let log = Log {
+            head: receipts.last().map_or(Digest32::ZERO, |r| r.digest),
+            receipts,
+            taken: 0,
+        };
         if log.head() != expected_head {
             return Err(log_refuse(
                 B::NAME,

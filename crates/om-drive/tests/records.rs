@@ -89,11 +89,18 @@ fn a_refused_input_is_a_decision_before_it_is_an_error() {
     shape.max_waiting = 1;
     let mut d = open(&f, shape, Mode::Shadow);
     d.submit(request(1, prompt(1, 8), 3)).unwrap();
-    let last =
-        |d: &om_drive::Driver| match &d.decision_log().receipts().last().unwrap().body().decision {
-            Decision::Refused { refusal } => *refusal,
-            other => panic!("{other:?}"),
-        };
+    let last = |d: &om_drive::Driver| match &d
+        .decision_log()
+        .unwrap()
+        .receipts()
+        .last()
+        .unwrap()
+        .body()
+        .decision
+    {
+        Decision::Refused { refusal } => *refusal,
+        other => panic!("{other:?}"),
+    };
 
     // The queue is full.
     let Err(DriveError::Refused(full)) = d.submit(request(2, prompt(2, 8), 3)) else {
@@ -136,6 +143,7 @@ fn a_refused_input_is_a_decision_before_it_is_an_error() {
     // Every refused input is also an input of the log, so a replay meets it.
     let refusals = d
         .decision_log()
+        .unwrap()
         .receipts()
         .iter()
         .filter(|r| matches!(r.body().decision, Decision::Refused { .. }))
@@ -165,6 +173,7 @@ fn a_hold_a_cancel_and_a_finish_are_records_with_their_reasons() {
     run_checked(&mut d).unwrap();
     let decisions: Vec<Decision> = d
         .decision_log()
+        .unwrap()
         .receipts()
         .iter()
         .map(|r| r.body().decision.clone())

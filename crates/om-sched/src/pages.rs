@@ -164,7 +164,8 @@ impl BlockManager {
 }
 
 /// Packet SV-2, ONE_MIND.md §8.4.9.
-/// Each entry is one layer group's deepest stored checkpoint, in pages.
+/// Each entry is one layer group's hit, in pages: the matched page prefix for
+/// the page group, the deepest stored checkpoint for the recurrent group.
 /// `None` is a group with no checkpoint and contributes 0. The prefix hit is
 /// the minimum. No groups is 0.
 pub fn prefix_hit_pages(groups: &[Option<u32>]) -> u32 {

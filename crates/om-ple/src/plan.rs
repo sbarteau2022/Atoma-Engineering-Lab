@@ -4,12 +4,13 @@
 //! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
 //! source file is carried. The loop is `om_harness::run_loop`, unchanged.
 //!
-//! The run stops [`margin`] before the evaluator would stop it: the loop
-//! then asks for a summary, which has until [`CLOSING`] before the end. What
-//! the task leaves in its container counts whatever `done` says; `done`
-//! always says something.
+//! The run stops `margin` before the evaluator would stop it: the loop
+//! then asks for a summary, which has until `CLOSING` before the end (a
+//! twentieth of the limit, where that is less). What the task leaves in its
+//! container counts whatever `done` says.
 
 use crate::delegate::Packet;
+use crate::deliverables::{self, Watch};
 use crate::egress::Proxies;
 use crate::mcp::McpClient;
 use crate::model::{Settings, StreamPort};
@@ -44,7 +45,7 @@ Nobody can answer questions: decide, state your assumption, and go on. Act throu
 
 How to work:
 1. Read the whole task and list every deliverable, with its path, format, units and acceptance criteria. Look at every input file the task names before you rely on it; open drawings and pictures if you can look at them, and otherwise extract their text and geometry with programs.
-2. Compute with programs, not in your head. Keep scripts in files so they can be fixed and run again. Check units, signs, coordinate systems and orders of magnitude, and check a key result a second, independent way.
+2. Never do arithmetic in your head. Enter each value you read as a given in the calc tool, with its source, and work every engineering quantity there as a line with its unit; recheck each result you hand in by a second route, and run open before you finish. Use programs for data handling, geometry and files; keep scripts in files so they can be fixed and run again. Check units, signs, coordinate systems and orders of magnitude.
 3. Use the standards, tools and applications the task names. If one is missing, look for it before you replace it, and say so when you do.
 4. Write a first complete version of each deliverable early, at the exact path asked for, then improve it. Work that is not in the named file does not count.
 5. Before you end, open each deliverable again as its reader would: it exists, it parses, it is complete, its numbers agree with each other and with the inputs, and it meets each criterion of the task. Fix what does not.
@@ -307,6 +308,27 @@ pub fn run_agent(
             }
         }
     }
+    // The lead watches the files the task asks for (packet DELIV-1); a path
+    // that exists already is an input. A subagent writes what its packet says.
+    let deliverables = match packet {
+        Some(_) => Vec::new(),
+        None => {
+            let named = deliverables::named(&task.instruction, &task.workdir);
+            match deliverables::sizes(session, &named) {
+                Ok(sizes) => named
+                    .into_iter()
+                    .zip(sizes)
+                    .filter(|(_, s)| s.is_none())
+                    .map(|(p, _)| p)
+                    .collect(),
+                Err(e) => {
+                    session.log(&format!("om-ple: {e}"));
+                    named
+                }
+            }
+        }
+    };
+    let watch = (!deliverables.is_empty()).then(|| Watch::new(deliverables.clone(), started, work));
     let transport = PleTools::new(
         session.clone(),
         task.limits,
@@ -317,9 +339,16 @@ pub fn run_agent(
             ends: started + work,
             packet: packet.cloned(),
             desk: leads.then(|| desk.clone()),
+            watch,
         },
     )?;
-    let task_text = task_text(task, packet, &transport, work) + &lost;
+    let mut task_text = task_text(task, packet, &transport, work) + &lost;
+    if !deliverables.is_empty() {
+        task_text.push_str(&format!(
+            "Files the task asks for, which do not exist yet: {}. Write a first complete version of each within the first quarter of the time, then improve it; the harness checks.\n",
+            deliverables.join(", ")
+        ));
+    }
     let declared = transport.declarations();
     let shelf = transport.shelf();
     let walls = transport.walls();
@@ -385,8 +414,10 @@ pub fn run_agent(
     match run.summary {
         Some((_, bytes)) if !bytes.is_empty() => Ok(String::from_utf8_lossy(&bytes).into_owned()),
         _ => Err(format!(
-            "the run ended with no summary (outcome={:?}, turns={}); what it wrote is in the working directory",
-            run.outcome, run.turns
+            "the run ended with no summary (outcome={:?}, turns={}); what it wrote is in the working directory.{}",
+            run.outcome,
+            run.turns,
+            deliverables::status(session, &deliverables)
         )),
     }
 }

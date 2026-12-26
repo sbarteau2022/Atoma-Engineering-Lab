@@ -28,6 +28,8 @@ pub enum Refuse {
     /// A phase, a weight or a value was not finite, or a weight was negative.
     Input,
     /// No positive weight has been stored, so there is no readout.
+    /// [`RunningQ::readout_q`] also returns this when the rounded normaliser
+    /// is not positive.
     Empty,
     /// A Q32.31 value, product or sum left the representable range. The
     /// state is unchanged. Nothing is clamped.
@@ -46,7 +48,8 @@ pub struct Kernel {
 }
 
 impl Kernel {
-    /// `n ≥ 1`, `ε > 0`, `ρ` in `[0, 1)`. Anything else is a refusal.
+    /// `1 ≤ n ≤ MAX_DEGREE`, `ε > 0`, `ρ` in `[0, 1)`. Anything else is a
+    /// refusal.
     pub fn new(n: u32, eps: f64, leak: f64) -> Result<Self, Refuse> {
         if n == 0 || n > MAX_DEGREE {
             return Err(Refuse::Degree);
@@ -114,6 +117,8 @@ impl Running {
         self.z.len() + self.s.len() + 2
     }
 
+    /// Leak, then add the key. The arguments are checked; the sums are not
+    /// checked for staying finite.
     pub fn push(
         &mut self,
         kernel: Kernel,
@@ -170,7 +175,7 @@ impl Running {
 
 /// The same recurrence in Q32.31, using [`om_fixed`] `sin` and `cos`.
 ///
-/// **T3 state bound** (§3.7.9 T3, ONE_MIND.md line 1039).  The accumulator
+/// **T3 state bound** (§3.7.9 T3).  The accumulator
 /// count is `2 · (2n + 1) + 2` (vectors `z` and `s` of length `2n+1`, plus
 /// scalars `w` and `wv`).  With all key weights in `[0, W_max]`, all stored
 /// values in `[-V_max, V_max]`, and leak `ρ = 0` over `N` tokens, each
@@ -184,7 +189,7 @@ impl Running {
 /// ```
 ///
 /// where `c_max = max_m c_m(n)` is the largest coefficient from [`coeffs`].
-/// At `ρ > 0` the geometric decay replaces `N` by `W_max / (1 − (1−ρ))`.
+/// At `ρ > 0` the geometric decay replaces `N` by `1/ρ`.
 /// All these values must fit in Q32.31, whose range is `[−2^32, 2^32)`;
 /// inputs outside Q32.31 are refused with [`Refuse::Overflow`] before the
 /// state is modified.
@@ -282,7 +287,8 @@ impl RunningQ {
         if z.0 <= 0 {
             return Err(Refuse::Empty);
         }
-        // The quotient lies inside the hull of the values (K4), which fit.
+        // K4 keeps the exact quotient inside the hull of the values. The sums
+        // here are cut a product at a time, so this one can leave it (§3.7.12).
         Ok(om_fixed::cordic::div(num, z))
     }
 
@@ -292,7 +298,7 @@ impl RunningQ {
 }
 
 /// Q32.31 holds magnitudes below `2^32`. Outside that is a refusal, not a clamp.
-fn q(x: f64) -> Result<Q32_31, Refuse> {
+pub(crate) fn q(x: f64) -> Result<Q32_31, Refuse> {
     if !x.is_finite() || x.abs() >= 4_294_967_296.0 {
         return Err(Refuse::Overflow);
     }
@@ -759,7 +765,7 @@ mod tests {
         }
     }
 
-    /// **Gate T3 (§3.7.9, ONE_MIND.md line 1039): Fixed-size state.**
+    /// **Gate T3 (§3.7.9): Fixed-size state.**
     ///
     /// Feed 10,000 tokens and assert:
     /// 1. The accumulator count at step 10,000 equals the count at step 1

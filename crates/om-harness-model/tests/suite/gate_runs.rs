@@ -174,8 +174,8 @@ fn a_test_command_gate_fails_then_passes_and_replay_never_runs_it() {
     // Replay does not run the gate: with the workspace back at its start the
     // gate would fail, and the replayed chain is still the run's.
     write(&work.join("src/a.rs"), "pub fn a() -> u32 {\n    1\n}\n");
-    let mut store = DirStore::open(out.join("store")).unwrap();
-    let again = replay_loop(&plan, &log, &mut store).unwrap();
+    let store = DirStore::open(out.join("store")).unwrap();
+    let again = replay_loop(&plan, &log, &store).unwrap();
     assert_eq!(again.log.head(), log.head());
     assert_eq!(again.outcome, LoopOutcome::Finished);
 }

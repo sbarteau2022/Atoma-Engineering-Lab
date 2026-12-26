@@ -26,11 +26,16 @@
 # A rehearsal of the recorder itself: C3_REHEARSAL=1 records a listing that is NOT the corpus
 # family (pilot tasks), with every other guard and the same code; it refuses a corpus listing.
 #
+# Pairs (packet GOV-ACT, scripts/bench/gov2_record.sh): with C3_REHEARSAL=1 and C3_PAIRS=1 the sessions go
+# two by two in their order, the two of a pair one after the other in one slot. Whatever its exit code, a
+# session that ended is counted and never recorded again; one the upstream stopped three times is left out.
+#
 # Usage: mem_corpus_c3_record.sh OUT_DIR UPSTREAM_URL MODEL_ID WORKSPACE COMMIT [JOBS]
 set -euo pipefail
 out="$1"; url="$2"; model="$3"; ws="$4"; commit="$5"; jobs="${6:-3}"
 case "$out$ws" in *[[:space:]]*) echo "no spaces in OUT_DIR or WORKSPACE" >&2; exit 2;; esac
-rehearsal="${C3_REHEARSAL:-}"; resume="${C3_RESUME:-}"
+rehearsal="${C3_REHEARSAL:-}"; resume="${C3_RESUME:-}"; pairs="${C3_PAIRS:-}"
+[ -z "$pairs" ] || [ -n "$rehearsal" ] || { echo "C3_PAIRS is not for the corpus" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(git -C "$here" rev-parse --show-toplevel)"
 if [ -n "$rehearsal" ]; then
@@ -68,7 +73,8 @@ elif [ -e "$out/excluded.txt" ] || ls "$out"/sessions/*/RUN.txt >/dev/null 2>&1 
   echo "corpus c3 is recorded once: $out already holds a recording" >&2; exit 2
 fi
 # Preflight: the one recording is not spent on a setup fault.
-[ -x "$root/target/release/om-server" ] && [ -x "$root/target/release/om-loop" ] || { echo "build om-server and om-loop (release) first" >&2; exit 2; }
+# om-loop compiles its own report at close and needs om-report beside it (packet AGG-1); without it every session exits 4.
+for b in om-server om-loop om-report; do [ -x "$root/target/release/$b" ] || { echo "build $b (release) first" >&2; exit 2; }; done
 help="$("$root/target/release/om-loop" --help 2>&1 || true)"; case "$help" in *--shell-seconds*) ;; *) false;; esac || { echo "om-loop is older than --shell-seconds" >&2; exit 2; }
 [ -d "$ws" ] || { echo "workspace $ws is missing" >&2; exit 2; }
 case "$ws" in /srv/*/*) echo "WORKSPACE must be /srv/NAME" >&2; exit 2;; /srv/?*) ;; *) echo "WORKSPACE must be /srv/NAME" >&2; exit 2;; esac
@@ -80,10 +86,10 @@ rm -f "$out/.tree.want" "$out/.tree.got" "$out/.tree.paths"
 grep -q 'unshare -m -n -p -i -f --mount-proc' /opt/c3tool/bin/c3ns && grep -q C3_WS /opt/c3tool/bin/c3ns && [ -d /c3w ] && [ -x /opt/c3tool/bin/c3bridge ] && [ -d /c3s ] || { echo "c3ns is older than the session sandbox: run mem_corpus_c3_setup.sh" >&2; exit 2; }
 # The binaries every session runs: copied once (not again on a resume), hashes in each RUN.txt.
 if [ -n "$resume" ]; then
-  sha256sum -c --quiet "$out/BINARIES" || { echo "the installed om-loop or om-server is not the one this recording started with" >&2; exit 2; }
+  sha256sum -c --quiet "$out/BINARIES" || { echo "an installed om-loop, om-server or om-report is not the one this recording started with" >&2; exit 2; }
 else
-  install -m 755 "$root/target/release/om-loop" "$root/target/release/om-server" /opt/c3tool/bin/
-  sha256sum /opt/c3tool/bin/om-loop /opt/c3tool/bin/om-server > "$out/BINARIES"
+  install -m 755 "$root"/target/release/om-{loop,server,report} /opt/c3tool/bin/
+  sha256sum /opt/c3tool/bin/om-{loop,server,report} > "$out/BINARIES"
 fi
 for p in 18079 $(seq 18080 $((18079 + jobs))) $(seq 18090 $((18089 + jobs))); do
   ! python3 -c 'import socket,sys; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1])))' "$p" 2>/dev/null && { echo "port $p is in use" >&2; exit 2; }
@@ -123,13 +129,14 @@ rm -rf "$out/sessions/preflight"
 case "$url" in *nvidia*) export RL_KEY_PLACEHOLDER='nvapi-placeholder-not-a-key';; *) export RL_KEY_PLACEHOLDER='placeholder-not-a-key';; esac
 probe() {
   pport="$1"; pd="$(mktemp -d "$out/.probe.XXXXXX")"; code=000
-  /opt/c3tool/bin/om-server relay --listen "127.0.0.1:$pport" --edge-threads 2 --upstream-url "$url" --upstream-model "$model" \
+  /opt/c3tool/bin/om-server relay --listen "127.0.0.1:$pport" --edge-threads 2 --unauthenticated-listen --upstream-url "$url" --upstream-model "$model" \
     --context-window 131072 --run-dir "$pd/rec" --api-key-env RL_KEY_PLACEHOLDER --timeout-seconds 120 2> "$pd/relay.err" & ppid=$!
   for _ in $(seq 1 100); do grep -q 'listening on ' "$pd/relay.err" && break; sleep 0.1; done
   code="$(curl -s -m 150 -o "$pd/out.json" -w '%{http_code}' -H 'content-type: application/json' \
     -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the word ok.\"}],\"max_tokens\":64}" \
     "http://127.0.0.1:$pport/v1/chat/completions" || true)"
   kill -TERM $ppid 2>/dev/null || true; wait $ppid 2>/dev/null || true
+  [ "$code" = 200 ] || { tail -n 3 "$pd/relay.err"; head -c 400 "$pd/out.json" 2>/dev/null; echo; } >&2
   rm -rf "$pd"
   [ "$code" = 200 ]
 }
@@ -151,7 +158,12 @@ aside() {
 one() {
   name="$1"; slot="$2"; d="$out/sessions/$name"; port=$((18080 + slot))
   [ -e "$out/STOP" ] && return 0
+  if [ -n "$last" ] && [[ "$name" > "$last" ]]; then return 0; fi
   if grep -q 'om-loop exit 0 ' "$d/RUN.txt" 2>/dev/null && ! limited "$d"; then echo "kept $name"; return 0; fi
+  if [ -n "$pairs" ]; then
+    if [ -e "$d/RUN.txt" ] && ! limited "$d"; then echo "kept $name"; return 0; fi
+    if [ "$(find "$out" -maxdepth 1 -name "outage-$name-*" | wc -l)" -ge 3 ]; then echo "BROKEN $name: the upstream stopped it three times"; return 0; fi
+  fi
   if grep -qx "$name" "$out/excluded.txt"; then echo "stays excluded $name"; return 0; fi
   # Left by an earlier run that the allowance cut: set aside, recorded from the start.
   if limited "$d"; then aside "$d" "$out/outage-$name-$(date -u +%Y%m%dT%H%M%S)"; fi
@@ -172,6 +184,7 @@ one() {
       echo "local fault at $name attempt $attempt $(date -u +%FT%TZ): see sessions/$name.rec$attempt.log" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"
       echo "FAULT $name"; return 0
     fi
+    if [ -n "$pairs" ]; then echo "ended $name"; return 0; fi
     # A failure while the upstream does not answer is an outage, not an attempt: what it left
     # is set aside, every slot stops, and the recording is resumed (C3_RESUME=1) later.
     if ! probe $((18090 + slot)); then
@@ -186,9 +199,16 @@ one() {
   done
   echo "$name" >> "$out/excluded.txt"; echo "EXCLUDED $name"
 }
-export -f one probe limited aside; export out url model ws commit here
-ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | xargs -P "$jobs" -I{} --process-slot-var=SLOT bash -c 'one {} "$SLOT"'
+# C3_LAST=sNNN records no session after that one and pauses there, for an upstream with a daily
+# allowance shared with other work; the same command with a later one, or none, goes on.
+last="${C3_LAST:-}"
+[[ "$last" =~ ^(s[0-9]{3})?$ ]] || { echo "C3_LAST is a session's name, like s010" >&2; exit 2; }
+export -f one probe limited aside; export out url model ws commit here pairs last
+ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | xargs -P "$jobs" -n "$([ -n "$pairs" ] && echo 2 || echo 1)" --process-slot-var=SLOT bash -c 'for s in "$@"; do one "$s" "$SLOT"; done' _
 sort -o "$out/excluded.txt" "$out/excluded.txt"
+if [ ! -e "$out/STOP" ] && [ -n "$last" ] && [[ "$(ls "$out/sessions" | grep -E '^s[0-9]+$' | sort | tail -1)" > "$last" ]]; then
+  echo "paused after $last $(date -u +%FT%TZ)" >> "$out/INTERRUPTED.txt"; : > "$out/STOP"; echo "paused after $last"; exit 0
+fi
 if [ -e "$out/STOP" ]; then echo "stopped by an outage or a local fault (INTERRUPTED.txt): run again with C3_RESUME=1 when it is mended" >&2; exit 3; fi
 n=$(ls "$out/sessions" | grep -cE '^s[0-9]+$'); x=$(wc -l < "$out/excluded.txt")
 date -u +%FT%TZ > "$out/DONE"

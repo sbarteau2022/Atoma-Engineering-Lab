@@ -23,13 +23,17 @@
 //! # What is taken from it
 //!
 //! - The root manifest: `[workspace] members`, a list of directories (a
-//!   glob is refused).
+//!   glob is refused). A `[package]` in the root manifest is a member too,
+//!   listed or not, and then `[workspace]` or its `members` may be absent.
 //! - Each member: `[package] name`, `build`, `autobins`, `autotests`,
 //!   `autoexamples`, `autobenches`; `[lib] name, path`; `[[bin]]`,
 //!   `[[test]]`, `[[example]]`, `[[bench]]` `name, path`; and the keys of
 //!   `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]` with
-//!   their `path` and `package`. Other keys are read for their syntax and
-//!   not used.
+//!   their `path`, a `[dependencies.NAME]` table read as `NAME = { .. }`
+//!   (a deeper header such as `[dependencies.NAME.features]` is refused).
+//!   Other keys, `package` among them, are read for their
+//!   syntax and not used; `workspace = true` and a dotted dependency key are
+//!   refused.
 //!
 //! Targets follow cargo's rules, applied to the manifest's file list (not
 //! the disk): the library at `src/lib.rs` unless `[lib] path` says
@@ -347,7 +351,8 @@ pub struct Package {
     /// Repository-relative directory, no trailing `/`.
     pub dir: String,
     pub name: String,
-    /// Library first, then the other targets in the order kind, name.
+    /// Library first, then the build script, binaries, tests, examples and
+    /// benches, each kind by name.
     pub targets: Vec<Target>,
     pub deps: Vec<Dep>,
     pub dev_deps: Vec<Dep>,
@@ -364,6 +369,8 @@ impl Package {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
     pub packages: Vec<Package>,
+    /// The directories with a manifest of their own that no member has.
+    pub apart: BTreeSet<String>,
 }
 
 /// What a name in a target's extern prelude is.
@@ -376,12 +383,15 @@ pub enum Extern {
 }
 
 impl Workspace {
-    /// The member whose directory holds `path`, the longest match.
+    /// The member whose directory holds `path`, the longest match. The
+    /// package at the root has no file of a crate that is no member.
     pub fn package_of(&self, path: &str) -> Option<&Package> {
-        self.packages
-            .iter()
-            .filter(|p| path.starts_with(&format!("{}/", p.dir)))
-            .max_by_key(|p| p.dir.len())
+        let under = |dir: &str| path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
+        let named = self.packages.iter().filter(|p| under(&p.dir));
+        named.max_by_key(|p| p.dir.len()).or_else(|| {
+            let mut root = self.packages.iter().filter(|p| p.dir.is_empty());
+            root.next().filter(|_| !self.apart.iter().any(|d| under(d)))
+        })
     }
 
     pub fn package(&self, name: &str) -> Option<&Package> {
@@ -475,16 +485,21 @@ pub fn read_workspace(
         what: "the root manifest is not in the list".to_string(),
     })?;
     let tables = read_toml(root_file, root_text)?;
-    let ws = tables
-        .iter()
-        .find(|t| t.header == "workspace" && !t.array)
+    let table = |name: &str| tables.iter().find(|t| t.header == name && !t.array);
+    // A package at the root is a member of its workspace, listed or not, and
+    // without a [workspace] table it is the whole of one (packet GOVERN-2).
+    let package_at_root = table("package").is_some();
+    let ws = table("workspace")
+        .or(table("package"))
         .ok_or_else(|| ManifestError {
             file: root_file.to_string(),
             line: 0,
-            what: "no [workspace] table".to_string(),
+            what: "no [workspace] table and no [package] table".to_string(),
         })?;
+    let none = Vec::new();
     let members = match ws.get("members") {
         Some(Value::Array(items)) => items,
+        None if package_at_root => &none,
         _ => {
             return Err(ManifestError {
                 file: root_file.to_string(),
@@ -494,6 +509,9 @@ pub fn read_workspace(
         }
     };
     let mut dirs = Vec::new();
+    if package_at_root {
+        dirs.push(String::new());
+    }
     for m in members {
         match m {
             Value::Str(s) if !s.contains('*') && !s.contains('?') => {
@@ -502,7 +520,10 @@ pub fn read_workspace(
                     line: ws.line,
                     what: format!("the member {s} climbs above the root"),
                 })?;
-                dirs.push(d);
+                // `.` is the package at the root, which is in already.
+                if !(d.is_empty() && package_at_root) {
+                    dirs.push(d);
+                }
             }
             other => {
                 return Err(ManifestError {
@@ -563,7 +584,12 @@ pub fn read_workspace(
         let file = join(dir, "Cargo.toml");
         packages.push(package(dir, name, tables, &file, &by_dir, paths)?);
     }
-    Ok(Workspace { packages })
+    let manifests = paths.iter().filter_map(|p| p.strip_suffix("/Cargo.toml"));
+    let apart = manifests.filter(|d| !by_dir.contains_key(*d));
+    Ok(Workspace {
+        packages,
+        apart: apart.map(str::to_string).collect(),
+    })
 }
 
 fn deps_of(
@@ -573,11 +599,37 @@ fn deps_of(
     file: &str,
     by_dir: &BTreeMap<String, (String, Vec<Table>)>,
 ) -> Result<Vec<Dep>, ManifestError> {
-    let Some(t) = tables.iter().find(|t| t.header == header && !t.array) else {
-        return Ok(Vec::new());
-    };
+    // `[header] NAME = ..` and cargo's table form `[header.NAME]`, read as
+    // `NAME = { .. }` at the header's line.
+    let mut given: Vec<(String, Value, u32)> = tables
+        .iter()
+        .filter(|t| t.header == header && !t.array)
+        .flat_map(|t| t.entries.iter().cloned())
+        .collect();
+    for t in tables.iter().filter(|t| !t.array) {
+        let Some(name) = t
+            .header
+            .strip_prefix(header)
+            .and_then(|r| r.strip_prefix('.'))
+        else {
+            continue;
+        };
+        let fail = |what: String| ManifestError {
+            file: file.to_string(),
+            line: t.line,
+            what,
+        };
+        if name.contains('.') {
+            return Err(fail(format!("the table [{}] is not read", t.header)));
+        }
+        if given.iter().any(|g| g.0 == name) {
+            return Err(fail(format!("the dependency {name} is given twice")));
+        }
+        let entries = t.entries.iter().map(|(k, v, _)| (k.clone(), v.clone()));
+        given.push((name.to_string(), Value::Table(entries.collect()), t.line));
+    }
     let mut out = Vec::new();
-    for (key, value, line) in &t.entries {
+    for (key, value, line) in &given {
         let fail = |what: String| ManifestError {
             file: file.to_string(),
             line: *line,

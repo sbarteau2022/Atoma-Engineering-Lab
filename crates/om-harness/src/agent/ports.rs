@@ -1,6 +1,7 @@
 //! What the loop is handed: a model, tools and a run control. The loop owns no
 //! I/O and reads no clock; everything it learns from outside comes through
-//! these three traits.
+//! these three traits, the optional ports of [`LoopPorts`] and the store it
+//! is given.
 //!
 //! Provenance: written in this repository (the agent loop, 2026-12-13,
 //! ONE_MIND.md §3.6 and the §11 log), against the 110 rules of
@@ -8,8 +9,9 @@
 //! the loop of `sbarteau2022/PLE-Harness` at `8dc2ff0b39`). The rules are
 //! carried as a contract; no code of that loop is carried.
 //!
-//! - [`ModelPort`]: typed request in, typed reply out. The one real
-//!   implementation is the HTTP edge crate `om-harness-model`.
+//! - [`ModelPort`]: typed request in, typed reply out. The implementations
+//!   that reach a model are outside this crate: `om-harness-model` (the HTTP
+//!   edge) and `om-ple` (its stream port).
 //! - [`ToolPort`]: dispatches the calls the loop has already validated and
 //!   gated. [`EnginePort`] sends them to the executors of an [`Engine`] (the
 //!   process executor, and tool executors such as the MCP stdio one); replay
@@ -23,7 +25,7 @@ use crate::engine::Engine;
 use crate::executor::{CallLimits, Execution};
 use crate::ir::harness::{Budget, Capability, Command, Digest32, RefusalKind, ToolCall};
 use crate::ir::harness_loop::{
-    LibraryAnswer, LibraryFault, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply,
+    LibraryAnswer, LibraryFault, LoopPlan, LoopPoint, MemoryAnswer, ModelFailureKind, ModelReply,
     ModelRequest,
 };
 use om_ir::OmError;
@@ -195,15 +197,59 @@ pub trait MemoryPort {
 
 /// One option the loop shows the regulator at a loop point (packet GOV):
 /// the plan's own value (0 continue or 1 reset; a count of recalled entries
-/// kept) and what it costs in tokens, from what the run measured.
+/// kept) and what it costs in tokens, from what the run measured. At a
+/// [`LoopPoint::Trigger`] the value is thousandths of the window and `tokens`
+/// the request size that is, not a cost: the port prices it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoopOption {
     pub value: u16,
     pub tokens: u64,
 }
 
-/// The regulator's shadow verdict at a loop point (packet GOV): the value it
-/// would have chosen, one of the options', and the digest of its Decide
+/// The reset triggers an acting plan's governor may choose (packet GOV-ACT):
+/// the plan's own first, then lower ones in up to 15 even steps down to the
+/// least at which a request holds all a reset may put in it (a full report,
+/// a graph policy's files) and a full reply. Never a higher one: the
+/// governor can reset earlier than the plan, not later.
+pub fn trigger_options(plan: &LoopPlan, window: u32) -> Vec<LoopOption> {
+    let parts = plan.parts();
+    let Some(reset) = &parts.policy.reset else {
+        return Vec::new();
+    };
+    let files = parts.policy.graph.map_or(0, |g| g.file_budget_permille);
+    trigger_steps(
+        window,
+        reset.trigger_permille,
+        u32::from(reset.budget_permille) + u32::from(files),
+        parts.sampling.max_output_tokens,
+    )
+}
+
+/// [`trigger_options`] of a trigger and of what a reset puts in the window,
+/// both in thousandths of it, and an output allowance in tokens.
+pub fn trigger_steps(window: u32, trigger: u16, filled: u32, output: u32) -> Vec<LoopOption> {
+    let window = u64::from(window.max(1));
+    let top = u64::from(trigger);
+    let least = u64::from(filled) + (u64::from(output) * 1000).div_ceil(window) + 1;
+    let mut values = vec![trigger];
+    let span = top.saturating_sub(least);
+    for k in 1..=15 {
+        let v = u16::try_from(top - span * k / 15).unwrap_or(trigger);
+        if values.last() != Some(&v) {
+            values.push(v);
+        }
+    }
+    values
+        .into_iter()
+        .map(|value| LoopOption {
+            value,
+            tokens: window * u64::from(value) / 1000,
+        })
+        .collect()
+}
+
+/// The regulator's verdict at a loop point (packet GOV): the value it would
+/// have chosen (at a [`LoopPoint::Trigger`], the one that runs), one of the options', and the digest of its Decide
 /// receipt (never zero).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoopVerdict {
@@ -212,8 +258,9 @@ pub struct LoopVerdict {
 }
 
 /// The regulator a governed plan (packet GOV, plan version 22) shows its
-/// loop decision points to. Shadow only: the plan's default always runs,
-/// the verdict is recorded as an `EntryKind::Governed` entry and never
+/// loop decision points to. The plan's default always runs, but for the
+/// reset trigger of an acting plan (packet GOV-ACT, version 23), where the
+/// proposal does; the verdict is recorded as an `EntryKind::Governed` entry and never
 /// reaches a request, a reset report or a recall. A port error ends the run
 /// (fail loud): a governed run without its verdicts is not the run the plan
 /// asked for.
@@ -271,9 +318,10 @@ impl std::error::Error for LibraryError {}
 /// ([`LibraryAnswer::encode`]) and the receipt names that digest, so replay
 /// reads the stored answer and never asks a library.
 ///
-/// The two implementations are the hosted client of `om-harness-model`
-/// (Qdrant REST through `om-hosted`) and [`super::library::ShelfLibrary`],
-/// which holds its entries in memory.
+/// The client of a real library is `HostedLibrary` of `om-hosted` (Qdrant
+/// REST), which `om-loop` of `om-harness-model` opens. Replay answers from
+/// the record, and this crate's tests have one that holds its entries in
+/// memory (`tests/suite/shelf_library.rs`).
 pub trait LibraryPort {
     /// A digest of what this library is (where it is reached and what it
     /// holds entries as; never a key). Not zero. It must be the plan's

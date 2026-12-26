@@ -1,0 +1,252 @@
+REVIEW (R15): packet BLOCK-1, om-torus::block and ONE_MIND 3.7.11, at commit 98d83ea0
+Reviewer: an agent that did not write the change. Reviewed: `git diff main..HEAD` in the worktree
+review/block (main c8267477; commits cf1e00f7 and 98d83ea0; 14 files, +1989 -6). The reviewer
+edited nothing there. Experiments ran in a scratch clone with its own target directory. Nothing
+here trains a model or measures quality.
+
+VERDICT: REJECT as submitted. Two blockers, both small: F1 and F2.
+The mathematics of B1 to B7 holds as stated; three sentences around B3, B5 and B7 say more than
+is proved (F6). With F1 and F2 fixed the change is acceptable with the remaining findings, and
+the proofs need no second review. F5 must be fixed before PR-BLOCK-1 is frozen, not before a
+merge.
+
+Counts measured: 17 unit tests in block.rs, 3 tests in tests/block_vectors.rs, 14 report() calls
+in the script, 14 PASS lines identical to the committed output, vector file sha256 76f5d043...
+equal to the pin. These match ONE_MIND 3.7.11 and 8.4.36 and the commit message. Mismatches: F8.
+
+-------------------------------------------------------------------------------------------------
+PART 1  THE MATHEMATICS (3.7.11, re-derived; my scripts are not the author's)
+
+B1 (PROVED, CHECKED). Holds. The inner product of tensor products is the product of the inner
+  products, and K2 gives each factor. The coefficients in the product-of-cosines basis are
+  products of K1's. My own f64 model at the widest accepted widths (to 3,969): error at most
+  5e-17 of the peak. The "coefficients positive" check cannot fail (a binomial is positive).
+B2 (PROVED, CHECKED). Holds in exact arithmetic, with K4's "whenever any weight is positive".
+  The code does not compute what B2 bounds: see F1. The check is weaker than it reads: see F7.
+B3 (PROVED, CHECKED). Holds. Mixed difference: 10,000 random quadruples, n = 1, 3, 5, 7, 16: the
+  sum gives 4.4e-16 of the peak, the product matches [g(a)-g(b)][g(c)-g(d)] to 2.2e-16. The best
+  additive fit h1(x)+h2(y) to g(x)g(y) on a grid leaves 11%, 24%, 39%, 53% of the energy at
+  n = 1, 2, 4, 8, so no sum over pairs equals it, whatever its two functions. Narrowing in F6 c.
+B4 (PROVED, CHECKED). Holds. 2^(nb) at zero, norm 2^(nb), integer sum 4^(nb).
+B5 (PROVED, CHECKED). Holds. 37,500 draws inside the stated domain, n to 32, b to 12, with x = 0
+  and x = 1/2 exactly mixed in: no violation. The upper bound holds on the whole circle; the lower
+  one holds to x = 0.6838 (111.6 deg), so the stated domain is safe, not tight. The bracket is
+  loose at the edge: upper/lower = e^(nb/4), 7.4 at (4,2), 2,980 at (8,4). Overuse: F6 b.
+B6 (PROVED). Holds. slots() and the state lengths in code equal 2(P/b)(2n+1)^b + 2.
+B7 (PROVED, CHECKED). The diagonal identity and the cost comparison hold ((2n+1)^b >= 2nb+1,
+  equality only at b = 1). The two closing sentences are not proved off the diagonal: F6 a.
+
+-------------------------------------------------------------------------------------------------
+PART 2  FINDINGS
+
+F1 (blocking). crates/om-torus/src/block.rs:108-135 (new), :303-319 (readout), :411-432
+  (readout_q); comments at :24-26, :43-45, :56-58, :430.
+  What. new() accepts (n, b, eps) at which the computed readout is not a convex combination of the
+  stored values, in both paths, and nothing refuses. The code reaches K through the feature map.
+  That inner product equals K only to a rounding error that grows with the peak 2^(nb): in my
+  f64 model 5e-17 of the peak, which is 5e-3 at (24,2) and 91 at (31,2), and it is negative in
+  up to 35 of 60 draws near reversal (nine of the ten sizes tried). Only the floor keeps Z
+  positive, and only while eps * sum(w) is far above that error. new() does not enforce it.
+  How I know. Public API, leak 0, query [0,0], eps 1e-3 unless said:
+  a. f64, new(24,2,2,..): four keys, weight 1, phases [pi+0.1(j+1), pi-0.07(j+1)], values j/3:
+     readout 3.9588; at n = 28: -0.3010. Hull [0,1]. Random keys within 0.2 rad of reversal: 150
+     of 200 states outside the hull at (24,2), 18 of 200 at (22,2), none at the sizes tried with
+     n*b <= 42.
+  b. Q32.31, one key (weight 1, value 0.5, so the hull is the point 0.5): key [pi,pi] reads 0.4466
+     at (16,2) and 0.3209 at (17,2); key [pi+0.25, pi-0.25] reads -0.2180 at (18,2). Four keys
+     with values in [0,1]: 33 of 200 states outside the hull at (17,2), by up to 32.4.
+  c. Q32.31 against f64 near reversal, worst of 200 states: 5e-6 at (1,2), 6e-5 at (4,2), 1.8e-4
+     at (2,4), 1.3e-3 at (8,2), 0.9 at (16,2). The 1e-7 that q32_readout_against_f64 prints is a
+     bound on its own inputs ("away from the reversal"), not on the path.
+  d. A silent clamp. new(2,2,2,1e-9,0): one key, weight 1, value 1e9, phases [pi+0.0858,
+     pi+0.1716]: readout_q is Ok with raw word i64::MAX. om_fixed::cordic::div saturates
+     (om-fixed cordic.rs:151-161) and line 431 calls it unchecked. Lines 56-58: "Nothing is
+     clamped". Line 430: "The quotient lies inside the hull".
+  e. A floor below the Q32.31 step. new(1,2,2,1e-10,0) is accepted and q(eps) is 0: one key at
+     [pi,pi] reads Err(Empty) from a non-empty state (:427-429). At eps 1e-9 the same key, value
+     0.75, reads 0.5.
+  f. :43-45, "B1 is checked to that width and no further". The tests check B1 directly to width
+     243 and through one readout to 729; the script to 243. MAX_WIDTH is 4,096.
+  g. The f64 push has no range check: two keys of weight 1e308 read Ok(NaN).
+  Same cause at b = 1 (P = 2), n = 24 and 32: Empty from a non-empty state in 87 and 101 of 200
+  states, outside the hull in 10 and 14. kernel::RunningQ, whose readout block.rs copies,
+  returned Empty at n = 24 and at n = 32 in the one state I tried at each. That part is not in
+  this diff; it is owed to kernel.rs.
+  Smallest fix. (1) Refuse by name every (n, b) whose n*b is above the largest product at which a
+  reversal test passes in both paths at the smallest floor accepted; today's tests and vectors
+  stop at n*b = 8. (2) Refuse a floor below a stated multiple of 2^-31. (3) A checked quotient in
+  place of cordic::div, and its own refusal for "z <= 0 with w > 0". (4) State the tolerance of
+  the Q32.31 readout in place of "inside the hull". (5) Correct the Width comment. (6) Add the
+  reversal test to the Q32.31 path.
+
+F2 (blocking). FRONTIER.md:1881. The new block takes id LIT-A-ATTN-37. That id exists at
+  FRONTIER.md:1398 (mlx-mfa) and is cited with that meaning at ONE_MIND.md:997 and :1062 and in
+  A-ATTN.5 ("only an unreviewed package, 37"). ONE_MIND.md:5770 (8.4.36), card 2.2 and the new
+  A-ATTN.5 line ("restates 37") now use it for PolySketchFormer.
+  How I know. grep '^id  *LIT-A-ATTN-' FRONTIER.md | sort | uniq -d prints LIT-A-ATTN-37; there
+  are 38 blocks and 37 distinct ids.
+  Smallest fix. Renumber the new block LIT-A-ATTN-38 and its references.
+  The block's content is honest about what was read (two abstract pages and search excerpts; body
+  and tables not read in full). I fetched both pages: title, authors, pages 22748-22770, dates
+  and the 2x figure are right. The arXiv listing itself carries the 2.5 to 4x figure too, so
+  `conflicts` should name it beside the Google page. "Degree 4 or more", "GPT-2-small" and
+  "Wiki-40B" are on neither abstract page; they rest on the excerpts, and `claims` does not say
+  which is which. Card 2.4 ("need not be re-measured") rests on that depth of reading.
+
+F3 (should fix). The tests. Six of my seven mutants pass all 167 tests of the crate (Part 4).
+  Not pinned: the checked product wf*v and the checked sum wv (R2, R7), so "every product and sum
+  checked" is tested on one route, the add into z; that a refused f64 push leaves the state (R3);
+  the state/kernel guard beyond the order field (R4); the z <= 0 branch (R5); P = MAX_PAIRS (R6).
+  Also: the last assertion of causality_q32_readout_is_bit_identical_under_suffix compares `again`
+  with the snapshot after only a clone of it was pushed, so it cannot fail.
+  a_one_word_change_is_refused tests the diff helper, not the pin (as kernel_vectors.rs does). The
+  vector file is written by the code it pins: it catches change, not error, and the Python
+  script has no Q32.31 model.
+  Smallest fix. Six tests: a push on a fresh state with |wf*v| >= 2^32 refused and the state
+  equal (n = 2, weight 1, phase 0, value 3.5e9); the wv overflow of F4; a refused f64 push at
+  leak > 0 compared before and after; a kernel that differs in degree only, floor only, leak
+  only; the z <= 0 readout; new(1,1,MAX_PAIRS) accepted. Mine are in review-scratch-py
+  (review_kill.rs and the unit test of F4): they pass on the committed code and each kills its
+  mutant.
+
+F4 (should fix). evidence/review/block-audit.txt, M4; ONE_MIND 8.4.36 "one shown equivalent".
+  What. M4 is not equivalent for n >= 2. The reason given covers w (z[0] >= w: true) and says
+  nothing of wv, which is signed. Where the first-feature weight floor(wq * sqrt(c_0)^b) equals wq
+  (wq <= 4 words at n = 2), s[0] and wv move together and s[0] keeps the lead earlier keys gave
+  it, so wv leaves the range alone.
+  How I know. n = 2, b = 1, P = 1, leak 0. Key 0: weight 2, phase pi/2, value 1. Then 2^29 keys:
+  weight 4 * 2^-31, phase atan2(0.8, 0.6), value -(2^32 - 1). Then one key of value -1717986918.
+  Committed code: Err(Overflow), state equal. With M4 applied: Err(Overflow), z changed in all
+  five words. The state after the 2^29 keys was set from the exact per-key increment (equal to
+  200,000 real pushes). It was also reached by 2^29 real pushes: on the committed code that run
+  passes (778 s: the pushed state equals the closed form, the last push is refused, the state
+  is equal); with M4 applied the same run fails (736 s). M4 does not alter an accepted push,
+  so the assertion that fails there is the last one.
+  For n = 1 M4 is equivalent: sqrt(c_0) = 1, so s[0] = wv exactly.
+  The committed order (assign after every check) is right. The record is wrong.
+  Smallest fix. Correct the record and 8.4.36; keep the case as a unit test (it needs the fields).
+
+F5 (should fix; blocks the freeze). PR-BLOCK-1, ONE_MIND.md:4485-4509. Not sound as drafted.
+  a. The decision measure M rewards concentration, not interaction. On a synthetic head that is
+     exactly arm A1 (the sum over pairs of (1+cos)^4: no pair conditions another, and A1's
+     Spearman is 1.0000), M(A1) = 0.237 and M(A2) = 0.326 at P = 6; 0.203 and 0.258 at P = 12
+     (1,200 positions, 64 keys). The rule at :4502 would record H-BLOCK-1 on a head with no
+     conjunction. The head scored against itself gets 0.237; an arm one-hot on the head's top key
+     gets 1. B7's own condition, "only on a measure that sees interaction", is not met by M.
+     Fix: decide on a distance between the two weight vectors, or on the Spearman already
+     measured, and add the additive head as a null that A1 must win.
+  b. A2 cannot be built on the named model. D = 256 (ONE_MIND.md:3768), so P = 128, and 3 does not
+     divide 128: BlockKernel::new(1,3,128,..) is Err(Pairs). The draft does not say which pairs
+     are dropped, or from which arms.
+  c. :4496, "state words per head": 9P, 4.5P, 5P, 12.5P, 13P are feature counts (P/b)(2n+1)^b.
+     By B6 the state is twice that plus 2. The arms are matched either way; the label is wrong.
+  d. CEIL, "B5's bracket; no arm can pass it in expectation": not shown. B5 bounds the
+     unnormalised score of one block. For b < P the head score is a sum of blocks and exceeds the
+     whole-head numerator (1.25 against 0.37 at offsets 0, 0, 90, 90 deg, n = 1, b = 2). For
+     normalised weights the bound does not transfer: the kernel put more mass on its own top 8
+     than softmax at beta = n/2 in 1,500 of 1,500 draws. The criterion that chooses beta is not
+     written; if it is M, beta runs to the end of any grid (three synthetic heads of four) and
+     CEIL measures sharpness.
+  e. SHUF permutes the key's pairs against the query's, which removes all alignment. It shows
+     the reader reads alignment; it is not a control for interaction. Missing arms: b = 1, n = 1
+     (the additive part of A2) and b = 1, n = 3 (A2's diagonal degree).
+  f. Three thresholds are <owner>. "The two named scalars" (:4494) names one, beta. The falsifier
+     (:4504: any block arm, any layer, unequal state allowed) and the rule (:4502: A2 against A1)
+     leave results that are neither. No rule for the number of heads and layers compared. Which
+     two dimensions make a pair under the executor's rotary layout is not written.
+
+F6 (should fix, wording). ONE_MIND.md:2367, :2371, :2373, :4492; card 3.2 and 3.3.
+  a. "on a measure of sharpness alone, order must lose" and "order can never win on sharpness"
+     are proved on the diagonal only. Along one coordinate axis the sum over pairs never falls
+     to half its peak for P >= 3 at any degree (minimum (P-1)/P); the product does, at the K5
+     width. Share of the torus at or above half the peak, at equal feature count, product n = 1
+     against the sum: 0.204 vs 0.298 (P = 2), 0.070 vs 0.148 (P = 3), 0.021 vs 0.030 (P = 4);
+     the sum is the smaller from P = 6. Write "diagonal half-width".
+  b. "B5 bounds every (n, b) by a phase-only softmax": per block only (F5 d).
+  c. B3, "a tie for every P and n": P must be even. For 1 < b < P the witness depends on which
+     pairs share a block: with the aligned pairs in the first half, A beats B by 2 to 32
+     (P = 12, b = 2, 3, 4, 6). That supports open point (2) and should be said in B3.
+
+F7 (note). scripts/verify/block_kernel_check.py:103-131. Both B2 checks are computed on the direct
+  sum, where Z >= eps * sum(w) and the hull hold by construction for any non-negative score, and
+  "at phase reversal" is within 0.16 rad of it. They fail for a wrong score (my script mutants),
+  not for the feature path, where F1 lives. The mark is earned in the letter.
+
+F8 (note). Counts and wording. crate_limits.toml:41 and commit 98d83ea0 say "640 of them its unit
+  tests"; block.rs:484-1060 is 577 lines. README row: "bit-equal to the pair kernel at b = 1"; the
+  claim tested is b = 1, P = 1. 8.8 row: "B1 to B7 CHECKED"; 3.7.11 marks B6 PROVED only (the
+  script does check it). 8.4.36 names evidence/review/block-1-R15.txt, absent at this commit.
+
+F9 (note). block.rs:33, "The name is the cause". A state read with a kernel of another degree,
+  floor or leak returns Order; a non-empty state with z <= 0 returns Empty. Weights and leaks
+  below 2^-32 vanish in the Q32.31 path without refusal.
+
+Nothing wrong found in: the statements of B1 to B7 (subject to F6); the edit to kernel.rs
+(four `fn` to `pub(crate) fn`, nothing else; its vector pin passes); the bit-for-bit claim at
+b = 1, P = 1 (Part 3); chunking (new() refuses P not a multiple of b, so every chunk is full;
+features, features_q and head_value cut the same way); width_of (checked product, stops at the
+first excess; no (n, b) gives exactly 4,096); the Q32.31 push (z, s, w, wv are built before any
+assignment); defaults (none); stubs, mocks or canned returns (none); provenance headers on
+block.rs, block_vectors.rs and the script; the 8.7 row for the unserved module; the reason beside
+the raised crate limit (its count aside, F8).
+
+-------------------------------------------------------------------------------------------------
+PART 3  WHAT I RAN
+
+In the worktree, target directory /home/claude/target-review, nothing written to the tree:
+  cargo test -p om-torus                              167 passed, 1 ignored, 0 failed
+  cargo clippy -p om-torus --all-targets -- -D warnings      exit 0
+  cargo fmt --all -- --check                                 exit 0
+  om-freeze check wiring | holes | boundary | doc | prov syn      ok, five times
+  gen_index.py --check; check_readme.py; check_crate_limits.py    exit 0; README OK; limits OK
+  block_kernel_check.py                               14 PASS, byte-identical to the evidence file
+  git status in the worktree after all of it          clean
+In the scratch clone (staging/block/review-scratch) and staging/block/review-scratch-py:
+  break_b3.py, break_b5.py, break_b7.py, b1_wide.py   Part 1 and F6
+  m_measure.py, ceil_not_ceiling.py                   F5 a and d
+  review_probe.rs, review_cite.rs, review_sat.rs      F1 (integration tests, public API only)
+  review_bits.rs      block at b = 1, P = 1 against kernel::Running and RunningQ: n = 1 to 32,
+                      four leaks, three floors, 46,080 steps: f64 readout bits, Q32.31 state
+                      words and readout words equal, refusals equal
+  mutate_script.py    eleven mutants of a copy of the author's script: nine make one to nine
+                      checks FAIL, one raises, one (tensor index order) is not seen, as expected
+  run_mutants.py, run_kill.py, review_kill.rs         Part 4
+  block.rs.with_m4_test                               F4 (a unit test added to a copy of block.rs)
+Sources opened for F2: arxiv.org/abs/2310.01655 and proceedings.mlr.press/v235/kacham24a.html,
+abstract pages only, and one web search whose excerpts show the degree 4 and degree 8 rows.
+
+-------------------------------------------------------------------------------------------------
+PART 4  MY MUTANTS (block.rs alone, one at a time, `cargo test -p om-torus --no-fail-fast`,
+        file restored and `git status` clean after each)
+
+R1  f64 features(): every pair of a block uses the block's first phase.
+    CAUGHT by four tests: b1_feature_map_equals_block_product,
+    b3_the_sum_ties_what_the_product_separates, q32_readout_against_f64,
+    running_state_equals_the_direct_sum.
+R2  BlockRunningQ::push: wf*v through the saturating om_fixed mul, a silent clamp.   SURVIVED.
+R3  BlockRunning::push (f64): phases validated after the leak is applied, so a refused push
+    changes the state.                                                              SURVIVED.
+R4  The state/kernel guard compares the order only.                                 SURVIVED.
+R5  readout_q: the `z <= 0` refusal removed.                                        SURVIVED.
+R6  BlockKernel::new: `pairs >= MAX_PAIRS` for `>`.                                 SURVIVED.
+R7  BlockRunningQ::push: wv summed with wrapping_add.                               SURVIVED.
+One caught, six survive. None is equivalent: I wrote a test for each survivor that passes on the
+committed code and fails on the mutant (R2 and R7 bite only at n >= 2; R7 only through the
+state of F4).
+The author's M1 to M3: I did not re-run them; their fate as recorded is plausible from the tests.
+The author's M4: re-planted; not equivalent (F4).
+
+-------------------------------------------------------------------------------------------------
+PART 5  WHAT I DID NOT CHECK
+
+- Any model, any capture, any Metal or MLX code. Linux x86_64 only.
+- The body of PolySketchFormer. I read two abstract pages and search excerpts, as the author did.
+- Whether the R22 card was written before the build: card and code arrive in one commit.
+- P for the served model from the checkpoint; I took D = 256 from ONE_MIND.md:3768 and :801.
+- The workspace beyond om-torus: no other crate was tested (om-freeze was built only to run its
+  checks), and CI was not run.
+- ONE_MIND.md outside 3.7.1 Part K, 3.7.11, PR-BLOCK-1, 8.4.36 and the two table rows; the index
+  only through gen_index.py --check.
+- The author's mutants M1 to M3, and whether the adjustment-log row folds correctly.
+- A bound for F1 fix (1). I measured where the readout fails, not a proof of where it holds.
+- F5 a on a real head. The synthetic heads show what M rewards; they are not a measurement.

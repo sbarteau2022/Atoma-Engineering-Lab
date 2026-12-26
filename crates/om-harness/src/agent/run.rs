@@ -233,10 +233,9 @@
 //!
 //! # Stated limits
 //!
-//! - The capability gate re-states the order of checks of [`crate::Engine`]
-//!   (grant found, grant calls left, executor attached and offering the tool).
-//!   It is a second statement of the same rule, tested against the same
-//!   cases; the engine's gate was not refactored to share code.
+//! - The capability gate checks, in this order: grant found, grant calls
+//!   left, executor attached and offering the tool. An executor other than
+//!   the one the grant names is an error, live and at replay.
 //! - The window check uses the token counts the endpoint reported for the
 //!   last call, so it lags by the tool results added since; a call that does
 //!   overrun is reported by the endpoint as a typed `ContextLength` failure.
@@ -273,11 +272,12 @@ use super::code::{self, CodePort, CodeRefusal};
 use super::graph::{self, GraphSection, LinkKind, Node};
 use super::log::LoopLog;
 use super::ports::{
-    BusPort, Dispatched, LibraryError, LibraryPort, LoopOption, LoopPorts, MemoryPort, ModelPort,
-    RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort, VerifyAnswer,
+    trigger_options, BusPort, Dispatched, LibraryError, LibraryPort, LoopOption, LoopPorts,
+    MemoryPort, ModelPort, RegulatorPort, RunControl, ToolPort, TurnAnswer, TurnPort, VerifierPort,
+    VerifyAnswer,
 };
 use super::shown;
-use super::sitrep::{self, SitrepFacts};
+use super::sitrep::{self, Shown, SitrepFacts};
 use super::workspace::{self, WorkspaceFault, WorkspacePort};
 pub use crate::digest::argv_digest;
 use crate::digest::sha256;
@@ -297,8 +297,8 @@ use crate::ir::harness_loop::{
     ModelFailureKind, ModelReply, ModelRequest, NativeCall, NoteKind, NoticeRole, NoticeWhen,
     OnSilence, ParamType, PathFault, ReplyRecord, ResetBody, ResetMemory, ResetPolicy, SchemaWhy,
     SkipCause, SummaryLabel, SummaryRecord, TextYieldBody, TokenCeiling, ToolDecl, ToolTarget,
-    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_READ_BYTES,
-    MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
+    TurnBody, TurnFrom, TurnShape, TurnSource, UserTurnBody, YieldNext, MAX_SYMBOL_DEFINITIONS,
+    MAX_SYMBOL_READ_BYTES, MAX_USER_TURN_BYTES, MIN_MODEL_CALL_MILLIS, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::DeliverableStore;
 use crate::tool::args_digest;
@@ -360,7 +360,7 @@ pub struct LoopAbort {
 }
 
 impl LoopAbort {
-    fn unopened(error: OmError) -> Box<LoopAbort> {
+    pub(super) fn unopened(error: OmError) -> Box<LoopAbort> {
         Box::new(LoopAbort {
             error,
             log: LoopLog::empty(),
@@ -467,6 +467,12 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     idle: u32,
     /// Prompt plus completion tokens of the last reply.
     last_context: Option<u64>,
+    /// Packet GOV-ACT: the tokens in context when the last reset dropped
+    /// them, 0 before the first.
+    reset_at: u64,
+    /// Packet GOV-ACT: the user turn the last request answered, so a turn
+    /// that starts another one is known.
+    turn_begun: u32,
     elapsed: u64,
     cancelled: bool,
     out_of_time: bool,
@@ -491,6 +497,9 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     pinned_len: usize,
     /// The digest of the encoding of the pinned head, checked every turn.
     pinned: Digest32,
+    /// The entries the model pinned (C65, packet PIN-1), oldest first: the
+    /// entry's id and its summary text. The core view shows the newest.
+    core: Vec<([u8; 16], Vec<u8>)>,
     /// Each archive of the run, in order: the span's digest and how many
     /// messages it holds.
     archives: Vec<(Digest32, u32)>,
@@ -529,6 +538,8 @@ struct Machine<'a, S: DeliverableStore + ?Sized> {
     /// until a turn after it has completed, so a report is never followed
     /// by a report with no work between.
     restated_turn: Option<u32>,
+    /// Packet GOV-ACT: the reset trigger the governor chose, in thousandths.
+    trigger: Option<u16>,
     /// Packet CTX-2: present only when the plan names a workspace.
     workspace: Option<&'a mut dyn WorkspacePort>,
     /// Packet LIB-PORT: present only when the plan names a library, with
@@ -675,7 +686,6 @@ pub fn approach_digest(
     sha256(&bytes)
 }
 
-/// The text of a string argument the schema check has passed, or `None`.
 /// The record of a refused call, and of what the model was told of it.
 fn refusal(native: &NativeCall, reason: CallRefusal, text: &str) -> CallRecord {
     CallRecord {
@@ -687,6 +697,14 @@ fn refusal(native: &NativeCall, reason: CallRefusal, text: &str) -> CallRecord {
     }
 }
 
+fn bool_arg(values: &[(Vec<u8>, ArgValue)], name: &[u8]) -> Option<bool> {
+    values.iter().find_map(|(n, v)| match v {
+        ArgValue::Bool(b) if n.as_slice() == name => Some(*b),
+        _ => None,
+    })
+}
+
+/// The text of a string argument the schema check has passed, or `None`.
 fn text_arg<'v>(values: &'v [(Vec<u8>, ArgValue)], name: &[u8]) -> Option<&'v [u8]> {
     values.iter().find_map(|(n, v)| match v {
         ArgValue::Str(s) if n.as_slice() == name => Some(s.as_slice()),
@@ -837,6 +855,17 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             )))
         }
     };
+    if let Some(early) = parts.policy.turn_start_reset {
+        // The trigger counts the output allowance: at or under it alone, the
+        // run would reset at every user turn whatever its context holds.
+        let least = u64::from(parts.sampling.max_output_tokens);
+        if u64::from(window) * u64::from(early) / 1000 <= least {
+            return Err(LoopAbort::unopened(refuse(
+                "the reset trigger where a user turn starts leaves no room beyond the output allowance",
+                format!("window={window}, turn_start_permille={early}, max_output_tokens={least}"),
+            )));
+        }
+    }
     if let Some(named) = &parts.verifier {
         if verifier.is_none() {
             return Err(LoopAbort::unopened(refuse(
@@ -1040,6 +1069,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         store,
         log,
         pinned_len: head.len(),
+        core: Vec::new(),
         messages: head,
         window,
         completed: 0,
@@ -1047,6 +1077,8 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         tool_calls: 0,
         idle: 0,
         last_context: None,
+        reset_at: 0,
+        turn_begun: user_turn,
         elapsed: 0,
         cancelled: false,
         out_of_time: false,
@@ -1077,6 +1109,7 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         readback: None,
         readback_failed: false,
         restated_turn: None,
+        trigger: None,
         workspace,
         code,
         library,
@@ -1301,6 +1334,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         if self.completed >= budget.max_turns {
             return Ok(After::Stop(LoopOutcome::TurnLimit));
         }
+        if plan.parts().policy.acting.is_some() && self.trigger.is_none() {
+            // Packet GOV-ACT: the governor's choice, once, before the first
+            // request, and it is what the rest of the run resets at.
+            let options = trigger_options(plan, self.window);
+            let default = options.first().map_or(0, |o| o.value);
+            self.trigger = self.govern(LoopPoint::Trigger, default, &options)?;
+        }
         if let Some(outcome) = self.pause()? {
             return Ok(After::Stop(outcome));
         }
@@ -1330,7 +1370,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 _ => false,
             };
             if let Some(policy) = &plan.parts().policy.reset {
-                if self.reset_allowed() {
+                if self.reset_allowed(context, needed > allowed)
+                    && plan.parts().policy.acting.is_none()
+                {
                     // Packet GOV, decision point "reset or continue": the
                     // next request as it stands, or a reset's report at its
                     // token budget beside the same output allowance.
@@ -1353,13 +1395,31 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     )?;
                 }
             }
-            let reset = match &plan.parts().policy.reset {
-                Some(policy)
-                    if needed > window * u64::from(policy.trigger_permille) / 1000
-                        && self.reset_allowed() =>
-                {
+            let chosen = self.trigger;
+            let starts = self.turn_begun != self.user_turn;
+            self.turn_begun = self.user_turn;
+            let past = |permille: u16| needed > window * u64::from(permille) / 1000;
+            let at_start = starts
+                && plan.parts().policy.turn_start_reset.is_some_and(past)
+                && self.reset_ready();
+            let due = |policy: &ResetPolicy| {
+                past(chosen.unwrap_or(policy.trigger_permille))
+                    && self.reset_allowed(context, needed > allowed)
+            };
+            let policy = plan.parts().policy.reset.as_ref();
+            let due = policy.is_some_and(due);
+            let reset = match policy {
+                Some(policy) if at_start || due => {
+                    let bar = self.reset_at;
                     match self.reset(policy)? {
-                        Ok(number) => Some(number),
+                        Ok(number) => {
+                            if !due {
+                                // It came early, in no one's way: the bar
+                                // inside a turn stays where it was.
+                                self.reset_at = bar;
+                            }
+                            Some(number)
+                        }
                         Err(words) => {
                             self.fault(
                                 FaultSite::Reset {
@@ -1367,7 +1427,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                                 },
                                 words,
                             );
-                            return Ok(After::Stop(LoopOutcome::ReportUnrenderable));
+                            if due {
+                                return Ok(After::Stop(LoopOutcome::ReportUnrenderable));
+                            }
+                            // The run did not need the early reset: it goes on
+                            // with its context, the refusal on its faults.
+                            None
                         }
                     }
                 }
@@ -1463,6 +1528,49 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         // fails the check that follows it.
         let mut head = self.messages[..start].to_vec();
         head.push(pointer.clone());
+        // Packet PIN-1 (C65): the core view is refreshed with the head, in
+        // the place it holds, or put before the first archive pointer.
+        let mut start = start;
+        if let Some(core) = shown::core_view(&self.core) {
+            let core = Message::Notice {
+                role: NoticeRole::Core,
+                text: core,
+            };
+            let held = head.iter().position(|m| {
+                matches!(
+                    m,
+                    Message::Notice {
+                        role: NoticeRole::Core,
+                        ..
+                    }
+                )
+            });
+            match held {
+                Some(at) => {
+                    head[at] = core.clone();
+                    self.messages[at] = core;
+                }
+                None => {
+                    let at = head
+                        .iter()
+                        .position(|m| {
+                            matches!(
+                                m,
+                                Message::Notice {
+                                    role: NoticeRole::Archived(_),
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap_or(start);
+                    head.insert(at, core.clone());
+                    self.messages.insert(at, core);
+                    self.pinned_len += 1;
+                    start += 1;
+                    cut += 1;
+                }
+            }
+        }
         self.pinned = span_digest(&head)?;
         self.pinned_len += 1;
         self.messages.splice(start..cut, [pointer]);
@@ -1479,17 +1587,18 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
     }
 
     /// Packet GOV: shows a loop point to the regulator of a governed plan
-    /// and records its shadow verdict. The default runs whatever the verdict
-    /// says; nothing of it joins a request. Not governed: nothing.
+    /// and records its verdict, which it returns. Only an acting plan's
+    /// trigger runs it; at the other points the default runs whatever it
+    /// says. Nothing of it joins a request. Not governed: nothing.
     fn govern(
         &mut self,
         point: LoopPoint,
         default: u16,
         options: &[LoopOption],
-    ) -> Result<(), OmError> {
+    ) -> Result<Option<u16>, OmError> {
         let turn = self.turn_number();
         let Some(port) = self.regulator.as_mut() else {
-            return Ok(());
+            return Ok(None);
         };
         if !options.iter().any(|o| o.value == default) {
             return Err(refuse(
@@ -1515,12 +1624,30 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             proposed: verdict.proposed,
             receipt: verdict.receipt,
         });
-        Ok(())
+        Ok(Some(verdict.proposed))
     }
 
     /// True when a reset may be made now (packet CTX-1b): no readback is
     /// due, and a turn after the last matched readback has completed.
-    fn reset_allowed(&self) -> bool {
+    ///
+    /// Under a lean reset ([`RunPolicy::lean_reset`], packet GOV-ACT) the
+    /// context must also hold twice what the last reset dropped, or be too
+    /// large for the next request (`stopping`). A trigger below what a task
+    /// needs in view at once would otherwise loop for ever: read, reset, read
+    /// again. The bar never comes down, and a reset where a user turn starts
+    /// ([`RunPolicy::turn_start_reset`]) leaves it as it was, so what fits the
+    /// window is in view together after at most the binary logarithm of its
+    /// size over the trigger resets.
+    fn reset_allowed(&self, context: u64, stopping: bool) -> bool {
+        let grown = !self.plan.parts().policy.lean_reset
+            || stopping
+            || context >= self.reset_at.saturating_mul(2);
+        grown && self.reset_ready()
+    }
+
+    /// No readback is due, and a turn after the last matched one has
+    /// completed.
+    fn reset_ready(&self) -> bool {
         self.readback.is_none() && self.restated_turn.is_none_or(|t| self.completed > t)
     }
 
@@ -1569,7 +1696,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
             )?),
         };
         let section = handing.as_ref().map(|h| h.section.clone());
-        let rendered = match sitrep::render_with(&facts, section.as_ref(), budget) {
+        let shown = Shown::to_the_model(&plan.parts().policy);
+        let rendered = match sitrep::render_with(&facts, section.as_ref(), budget, shown) {
             Ok(r) => r,
             Err(e) => {
                 return Ok(Err(format!(
@@ -1647,6 +1775,13 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 });
             }
         }
+        // Packet PIN-1 (C65): what the model pinned outlives a reset.
+        if let Some(core) = shown::core_view(&self.core) {
+            self.messages.push(Message::Notice {
+                role: NoticeRole::Core,
+                text: core,
+            });
+        }
         self.messages.push(Message::Notice {
             role: NoticeRole::Reset(number),
             text,
@@ -1656,6 +1791,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
         self.resets.push((facts_digest, facts));
         self.reset_graphs.push(section);
         self.readback = Some((number, 0));
+        self.reset_at = self.last_context.unwrap_or(self.reset_at);
         Ok(Ok(number))
     }
 
@@ -2893,15 +3029,15 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         )
                     })?;
                 }
-                let [goal, gates, attempts, next_step] = fields;
+                let next_step = fields[3];
                 let Some((_, facts)) = self.resets.get(reset as usize - 1) else {
                     return Err(refuse(
                         "a readback is due for a reset whose facts the run does not hold",
                         format!("reset={reset}"),
                     ));
                 };
-                let verdict = sitrep::parse_restated(goal, gates, attempts, next_step)
-                    .and_then(|r| sitrep::readback(facts, &r).map_err(|e| e.to_string()));
+                let verdict =
+                    sitrep::judge_restated(facts, Shown::to_the_model(&parts.policy), fields);
                 match verdict {
                     Ok(()) => {
                         let kept = self.store.put(next_step)?;
@@ -2950,7 +3086,8 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         .ok_or_else(|| format!("no reset of this run stored sitrep={}", c.facts))?;
                     let facts = &self.resets[i].1;
                     let section = self.reset_graphs.get(i).and_then(Option::as_ref);
-                    sitrep::recall_section_with(facts, section, &c.section, c.first, c.last)
+                    let shown = Shown::to_the_model(&self.plan.parts().policy);
+                    sitrep::recall_section_with(facts, section, &c.section, c.first, c.last, shown)
                         .map(|text| (c.facts, text))
                         .map_err(|e| e.to_string())
                 });
@@ -3181,22 +3318,29 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         text,
                     ));
                 }
-                let found = match port.symbol(path, name) {
+                let found = match port.first_symbol(path, name) {
                     Ok(found) => found,
                     Err(refusal) => return Ok(code_refused(hole(&refusal)?)),
                 };
-                let fact = match found.as_slice() {
-                    [one] => one,
-                    [] => {
+                let fact = match found {
+                    (Some(one), 1) => one,
+                    (None, _) | (Some(_), 0) => {
                         return Err(refuse(
                             "the code graph answered a symbol with no definition",
                             format!("turn={}, call={index}", self.turn_number()),
                         ))
                     }
-                    many => {
-                        return Ok(code_refused(CodeFault::Ambiguous {
-                            definitions: u32::try_from(many.len()).unwrap_or(u32::MAX),
-                        }))
+                    (Some(_), definitions) if definitions > MAX_SYMBOL_DEFINITIONS => {
+                        return Err(refuse(
+                            "the code graph counted more definitions of a symbol than a readable file can hold",
+                            format!(
+                                "turn={}, call={index}, definitions={definitions}, max={MAX_SYMBOL_DEFINITIONS}",
+                                self.turn_number()
+                            ),
+                        ))
+                    }
+                    (Some(_), definitions) => {
+                        return Ok(code_refused(CodeFault::Ambiguous { definitions }))
                     }
                 };
                 if fact.start >= fact.end {
@@ -3258,7 +3402,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                 let content = self.store.put(cut.as_bytes())?;
                 let path_digest = self.store.put(path)?;
                 let name_digest = self.store.put(name)?;
-                let full = shown::symbol_text(path, name, fact, &graph, &content, cut);
+                let full = shown::symbol_text(path, name, &fact, &graph, &content, cut);
                 let text = shown::clip(
                     &full,
                     parts.result_clip_bytes as usize,
@@ -3441,7 +3585,9 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     let bytes = answer.encode()?;
                     Ok((answer, bytes))
                 });
-                if let Ok((MemoryAnswer::Recalled { hits, .. }, _)) = &checked {
+                if let (Ok((MemoryAnswer::Recalled { hits, .. }, _)), false) =
+                    (&checked, self.plan.parts().policy.acting.is_some())
+                {
                     // Packet GOV, decision point "recall count": keep the
                     // first k hits, for each k up to all of them (at most
                     // 16 options: the last is all), at the harness's bytes
@@ -3478,6 +3624,15 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                         } = answer
                         {
                             self.new_entries += 1;
+                        }
+                        // Packet PIN-1 (C65): a pinned commit joins the core
+                        // view at the next archive step; a pin of an entry
+                        // already pinned moves it to the newest place.
+                        if let MemoryAnswer::Committed { entry, .. } = &answer {
+                            if bool_arg(values, b"pin") == Some(true) {
+                                self.core.retain(|(e, _)| e != entry);
+                                self.core.push((*entry, text.to_vec()));
+                            }
                         }
                         if let (MemoryOp::Commit, Some(c)) = (op, self.coord.as_mut()) {
                             c.commits.push(digest);
@@ -3770,6 +3925,12 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     Ok(executor) => executor,
                     Err(kind) => return Ok(gated(kind)),
                 };
+                if executor != grant.executor {
+                    return Err(refuse(
+                        "the tool port resolved a grant to an executor the grant does not name",
+                        format!("grant={}, resolved={executor}", grant.executor),
+                    ));
+                }
                 let ordinal = self.grant_calls[grant_index] + 1;
                 let dispatch = tool_dispatch(
                     *tool_id,

@@ -22,7 +22,7 @@
 //!   by whoever recorded it, and a request here runs the engine or spends an
 //!   upstream's key. It is not taken, and nothing is sent before the client's
 //!   last handshake message has come.
-//! - **The hybrid group first** ([`listener_groups`]): with a client that has
+//! - **The hybrid group first** (`listener_groups`): with a client that has
 //!   it, X25519MLKEM768 is the exchange even where the client's first message
 //!   offers a share of a curve only; that costs such a client one round trip.
 //!   A recording of the connection is then not opened by breaking the curve

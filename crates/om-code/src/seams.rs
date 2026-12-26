@@ -13,12 +13,11 @@
 //!   passes and the new case falls through), and a claimed `matches_on`
 //!   link whose candidates include the enum or one of its variants.
 //! - FILE (the sound floor, D7): every file where the graph cannot rule a
-//!   dependency out: a claimed link of any kind whose ambiguous candidates
-//!   include the enum or a variant; an unresolved link whose path names the
-//!   enum or a variant by any segment; a macro hole, an unplaced file or a
-//!   module-file hole whose names include one of them; and every refused
-//!   file. An ambiguous or unresolved site is never dropped: it widens to
-//!   its file.
+//!   dependency out: a claimed link of any kind whose ambiguous or unproven
+//!   candidates include the enum or a variant; an unresolved link whose path
+//!   names the enum or a variant by any segment; a hole of any kind whose
+//!   names include one of them; and every refused file. An ambiguous or
+//!   unresolved site is never dropped: it widens to its file.
 //!
 //! # For a changed symbol ([`symbol_seams`])
 //!
@@ -51,7 +50,8 @@
 //! find: [`refuse_c_family_enum`] is the typed refusal the command line
 //! gives, and the function itself answers with the C-family floor above.
 //!
-//! The names are compared as written, after a leading `r#`; an alias that
+//! Unresolved paths, method calls and hole names are compared after a
+//! leading `r#` is stripped; an alias that
 //! renames a variant through an import that did resolve is followed by the
 //! resolution itself, so only a renaming hidden in a hole escapes, and a
 //! hole is file level already only when it writes one of the names (a
@@ -412,8 +412,11 @@ fn file_floor(
         }
     }
     for h in &g.holes {
-        let hit =
-            h.kind == HoleKind::RefusedFile || h.names.iter().any(|n| names.contains(n.as_slice()));
+        let hit = h.kind == HoleKind::RefusedFile
+            || h.names.iter().any(|n| {
+                let n = n.strip_prefix(b"r#").unwrap_or(n);
+                names.contains(n)
+            });
         if hit {
             out.push(file(
                 h.unit,

@@ -1,6 +1,6 @@
 //! Tests of the MCP edge on real processes: the test server in
 //! `examples/test_server.rs`, built by these tests and spawned and hashed by the same code a
-//! deployment uses, behind the real engine. No fakes: every misbehaviour is
+//! deployment uses, behind the real engine and the agent loop. No fakes: every misbehaviour is
 //! a mode of a real server program.
 //!
 //! Provenance: written in this repository (first added in commit 39f8f03,
@@ -9,11 +9,11 @@
 
 mod common;
 
-mod audit;
 mod calls;
 mod determinism;
 mod gate;
 mod handshake;
+mod http;
 mod identity;
 mod protocol;
 mod replay_tools;

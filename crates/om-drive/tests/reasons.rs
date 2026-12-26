@@ -29,6 +29,7 @@ fn serial() -> Shape {
 /// The failed plans the decision log names, in order: `(plan_id, status)`.
 fn failed_plans(d: &Driver) -> Vec<(u64, i32)> {
     d.decision_log()
+        .unwrap()
         .receipts()
         .iter()
         .filter_map(|r| match &r.body().decision {
@@ -53,6 +54,7 @@ fn break_one(d: &mut Driver, id: u64) {
         if !broken && d.core().running_ids() == vec![id] {
             let page = d
                 .decision_log()
+                .unwrap()
                 .receipts()
                 .iter()
                 .rev()

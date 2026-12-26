@@ -308,11 +308,12 @@ fn run_coord(
 /// bus messages included), the facts walk accepts it, and the desk got the
 /// done message last: the `Close` digest and the chain's length.
 fn holds(rig: &mut Rig, plan: &LoopPlan, run: &LoopRun, desk: &Desk) {
-    let again = replay_loop(plan, &run.log, &mut rig.store)
+    let again = replay_loop(plan, &run.log, &rig.store)
         .unwrap_or_else(|e| panic!("the run does not replay: {e}"));
     assert_eq!(again.log.encode(), run.log.encode());
     assert_eq!(again.log.head(), run.log.head());
     assert_eq!(again.outcome, run.outcome);
+    misses_every_file(rig, plan, run);
     facts(&run.log, plan, &rig.store).unwrap_or_else(|e| panic!("the facts walk refused: {e}"));
     assert_eq!(run.log.entries()[0].digest(), desk.run);
     let (_, done) = desk.sent.last().expect("no done message");
@@ -963,7 +964,7 @@ fn a_coordinated_plan_needs_a_bus_and_a_lost_done_message_is_a_fault() {
     assert_eq!(run.faults.len(), 1);
     assert_eq!(run.faults[0].site, FaultSite::Bus);
     assert!(run.faults[0].text.contains("the desk is closed"));
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.encode(), run.log.encode());
 }
 
@@ -1053,4 +1054,72 @@ fn a_tap_that_cannot_take_an_entry_stops_the_run_at_the_next_read_of_the_bus() {
     assert_eq!(desk.tapped.len(), 2);
     // Turn 1's start read the bus once; turn 2's start never did.
     assert_eq!(desk.reads, vec![None]);
+}
+
+/// A desk whose tap leaves a file when it is handed an `Intent`.
+struct Marks {
+    desk: Desk,
+    mark: std::path::PathBuf,
+}
+
+impl BusPort for Marks {
+    fn identity(&self) -> Digest32 {
+        self.desk.identity()
+    }
+
+    fn send(&mut self, message: &[u8]) -> Result<(), OmError> {
+        self.desk.send(message)
+    }
+
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError> {
+        self.desk.poll()
+    }
+
+    fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError> {
+        self.desk.wait(millis)
+    }
+
+    fn sealed(&mut self, entry: &LoopReceipt) -> Result<(), OmError> {
+        if matches!(entry.body().kind, EntryKind::Intent { .. }) {
+            std::fs::write(&self.mark, b"seen").unwrap();
+        }
+        self.desk.sealed(entry)
+    }
+}
+
+/// The write-ahead order, seen from the call: the tap holds the `Intent`
+/// before the command it announces starts. The command itself says so.
+#[test]
+fn the_tap_has_the_intent_before_the_call_it_announces_is_made() {
+    let mut rig = Rig::new("coord-intent-first");
+    let plan = plan(coord_parts(policy(OnSilence::Own, 2, true)));
+    let mut model = HandBuilt::replies(vec![
+        calling(vec![shell("c1", "cat intent")]),
+        calling(vec![attempt("a1", 0, "start", "first", "first")]),
+    ]);
+    let mut verifier = Scripted::passing_after(&[]);
+    let mut bus = Marks {
+        desk: Desk::new(&plan, Vec::new()),
+        mark: rig.work().join("intent"),
+    };
+    let mut tools = EnginePort::new(&rig.engine);
+    let ports = LoopPorts {
+        verifier: Some(&mut verifier as &mut dyn VerifierPort),
+        bus: Some(&mut bus as &mut dyn BusPort),
+        ..Default::default()
+    };
+    let run = run_loop_ports(
+        &plan,
+        &mut model,
+        &mut tools,
+        &mut Clock::ticking(5),
+        &mut rig.store,
+        ports,
+    )
+    .unwrap();
+    let Disposition::Ran { output, .. } = dispositions(&run)[0] else {
+        panic!("{:?}", dispositions(&run)[0]);
+    };
+    assert_eq!(output, sha256(b"seen"));
+    holds(&mut rig, &plan, &run, &bus.desk);
 }

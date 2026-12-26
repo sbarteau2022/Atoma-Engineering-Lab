@@ -1,4 +1,5 @@
-//! The task set of `om-loop arms --task-set FILE` (packet COORD-4): tasks
+//! The task set of `om-loop arms --task-set FILE` (packet COORD-4), which
+//! `om-loop kit trial --task-set` reads too: tasks
 //! that each start from their own workspace and are checked by their own
 //! gate ([`crate::gate`]), so every task of PR-COORD-1 has a verifier
 //! (card `evidence/review/coord-r22.txt` section 7).
@@ -25,8 +26,8 @@
 //! `[A-Za-z0-9_-]`, each task once; `len` a
 //! decimal with no leading zero (1 to 1 MiB) and `bytes` exactly that many
 //! bytes of UTF-8, the task as a developer is handed it. A `path` is
-//! relative to the directory holding the set file, with no `..` component,
-//! not absolute, and no control character or space.
+//! relative to the directory holding the set file, with no `..` or empty
+//! component, not absolute, and no control character or space.
 //!
 //! - `source commit C PATCH SHA`: the workspace starts as the tree of
 //!   commit C of the repository `--repo DIR` names (`git archive`, then
@@ -56,7 +57,7 @@
 //! # Fresh copies
 //!
 //! The start state is made once, under OUT/start/NAME, and each run gets a
-//! copy of it (files, directories and symbolic links, modes kept) whose
+//! copy of it (files, directories and symbolic links, modes and modification times kept) whose
 //! tree digest must equal the start's before the run begins.
 
 use crate::tree::Tree;
@@ -156,8 +157,9 @@ fn line(bytes: &[u8], at: usize) -> Result<(&str, usize), String> {
     Ok((text, at + len + 1))
 }
 
-/// Reads a task set (the module text). Checks the grammar only; the files
-/// it names are read and checked against their digests by [`load_task`].
+/// Reads a task set (the module text). Checks the grammar only. The files
+/// it names are checked against their digests later: a task's source by
+/// `materialize`, and its gate and patch files by `read_pinned`.
 pub fn parse_task_set(bytes: &[u8]) -> Result<TaskSet, String> {
     if !bytes.starts_with(TASK_SET_HEADER) {
         return Err(fault(

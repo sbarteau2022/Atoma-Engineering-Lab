@@ -37,7 +37,8 @@
 //! - a name is longer than the encoding holds (`name_bound`);
 //! - a construct this build does not model stands where a fact would be: a
 //!   function definition whose declarator names nothing, two symbols with
-//!   one span, an `#include` with no readable operand (`not_modelled`).
+//!   one span, an `#include` with no readable operand, or more symbols or
+//!   references than a unit may hold (`not_modelled`).
 //!
 //! The floor keeps the identifiers the file writes ([`identifiers`]): every
 //! maximal run of ASCII letters, digits and `_` that does not start with a

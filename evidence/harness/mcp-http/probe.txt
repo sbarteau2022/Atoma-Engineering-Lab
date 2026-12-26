@@ -1,0 +1,28 @@
+== http://127.0.0.1:8931/mcp
+server "sdk-conformance" "1.32.3" protocol 2025-11-25 identity 1a4bc6296eeef814be0a972dd6bcae1d34fc9551e97377c5fd5ca24079744afb
+tool echo schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"text":{"type":"string"}},"required":["text"],"type":"object"}
+tool add schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"type":"object"}
+call 0 returned {"content":[{"type":"text","text":"42"}]}
+call 1 returned {"content":[{"type":"text","text":"42"}]}
+server "sdk-conformance" "1.32.3" protocol 2025-11-25 identity 1a4bc6296eeef814be0a972dd6bcae1d34fc9551e97377c5fd5ca24079744afb
+tool echo schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"text":{"type":"string"}},"required":["text"],"type":"object"}
+tool add schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"type":"object"}
+call 0 failed {"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool echo: Required at text"}],"isError":true}
+call 1 failed {"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool echo: Required at text"}],"isError":true}
+== http://127.0.0.1:8932/mcp
+server "sdk-conformance" "1.32.3" protocol 2025-11-25 identity a2dbfa5652bf097addf64dbcd0d83c2859c3aaee9ba71d9387e45e5564b091e6
+tool echo schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"text":{"type":"string"}},"required":["text"],"type":"object"}
+tool add schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"type":"object"}
+call 0 returned {"content":[{"type":"text","text":"42"}]}
+call 1 returned {"content":[{"type":"text","text":"42"}]}
+server "sdk-conformance" "1.32.3" protocol 2025-11-25 identity a2dbfa5652bf097addf64dbcd0d83c2859c3aaee9ba71d9387e45e5564b091e6
+tool echo schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"text":{"type":"string"}},"required":["text"],"type":"object"}
+tool add schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"type":"object"}
+call 0 failed {"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool echo: Required at text"}],"isError":true}
+call 1 failed {"content":[{"type":"text","text":"MCP error -32602: Input validation error: Invalid arguments for tool echo: Required at text"}],"isError":true}
+== expiry (server restarted between the calls)
+server "sdk-conformance" "1.32.3" protocol 2025-11-25 identity 1a4bc6296eeef814be0a972dd6bcae1d34fc9551e97377c5fd5ca24079744afb
+tool echo schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"text":{"type":"string"}},"required":["text"],"type":"object"}
+tool add schema={"$schema":"http://json-schema.org/draft-07/schema#","additionalProperties":false,"properties":{"a":{"type":"number"},"b":{"type":"number"}},"required":["a","b"],"type":"object"}
+call 0 returned {"content":[{"type":"text","text":"2"}]}
+call 1 refused: harness.mcp: the server's session expired (404 after a session id); it is not restarted (stream_offset=902, status=404, body="unknown session", url=http://127.0.0.1:8931/mcp)

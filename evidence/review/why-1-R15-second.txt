@@ -1,0 +1,190 @@
+REVIEW (R15, second read): packet WHY-1 version 2; commit 4016653f, submit/why-1-bound-contract
+Reviewer: the same agent as the first read; I wrote none of either version. Read in
+/home/claude/review/why at that commit; nothing there was edited. Experiments and planted faults
+ran in a scratch clone at the same commit, sources touched, own empty build folder.
+2026-12-24, cloud CPU, 2 cores.
+
+VERDICT: ACCEPT WITH FINDINGS.
+The five blockers are closed on the built command in the form I raised them. My old attacks are
+refused, the five lost callers are places, and a rename, a move, a split and a deletion pass once
+the contract names what moved. What is left is narrower, and I hold none of it blocking for a
+tool run by hand. Two things should be mended before the next contract goes out. An agent whose
+touched symbol needed no change has to write up a limit it never met (S1). And the trait rule
+brings the flood back: 24 of 59 types that implement a workspace trait now get over 100 places,
+while the filed bound says "tens of places and not hundreds" and `kept` (S2).
+
+COUNTS. 14 findings: 0 blocking, 9 should fix, 5 notes. 18 faults planted: 9 caught, 9 survived.
+One control fault: caught. Files are under /home/claude/staging/why/attacks/v2/. `cases.py` names
+the cases (o old, n new, h honest, t trait, i issue), `v2.py` runs them.
+
+-------------------------------------------------------------------------------------------
+PART 1. THE FIVE BLOCKERS (all run on the built command)
+F1  CLOSED for sites, not for whole files. Naming the symbol no longer passes. See S5.
+F2  CLOSED as raised: nothing done and no bound is refused (o1). One bound about anything
+    excuses every untouched symbol (o2, n12). See S3.
+F3  CLOSED for a symbol with nothing inside it: comments called `changed` (o3) and a swapped
+    import called `holds` (o4) are refused. Open for a symbol that holds others. See S4.
+F4  CLOSED for the instrument (c03 refused). The rest is form, as the author says. See S6.
+F5  CLOSED: run.rs and slice.rs are places of all seven contracts I tried, and my counter gives
+    20 of 291 as filed. The price is S2.
+F6, F7, F10, F11, F13 hold where I tried them; the edges are in S7 and N3.
+
+-------------------------------------------------------------------------------------------
+PART 2. FINDINGS
+S1  SHOULD FIX, before the next contract. An honest "it needed no change" cannot be handed in.
+    Where: om-harness coord/contract.rs, check_handback, the `h.bounds.is_empty()` block.
+    How I know (ran): h5 touches two symbols and one turns out to need nothing: refused, "was to
+    be changed and was not, and no bound says why". h6 corrects only the doc comment of the
+    touched function: the same words, though that symbol's text did change. The way through is a
+    bound report. No limit was met, so its claim, cause, redesign and end are invented; h18 does
+    that and is TAKEN. Such reports are what WHY-3 would mint as atoms. The message does not
+    mention the honest way, a contract issued again without the symbol, and for h6 that leaves
+    none, since `issue` needs a --touch.
+    Smallest fix: an `untouched PATH SYMBOL` line with a reason, printed by the check. Count a
+    changed comment inside a touched symbol as a change of it.
+
+S2  SHOULD FIX, before the next contract. The trait start floods the contracts of types.
+    Where: om-code port.rs, reach(): it starts from every link into the trait's FILE.
+    How I know (ran, sizes.rs, this commit's tree, places in one contract):
+      a method of a workspace trait (291)    median 14, 90th percentile 58, most 164
+      a type that implements one (59)        median 99, 75th 129, 90th 179, most 304
+      LinkedCode     225 places, 184 of them whole files that name neither the type nor the
+                     trait. Version 1 gave 39.
+      ShelfLibrary   304 places, 286 such files.      HttpModelPort: 91, version 1 gave 32.
+    Files that name neither can still be tied by a chain, so I do not say all 184 are noise. But
+    graph-without-types.bound predicts "still tens of places and not hundreds" and files the
+    redesign as `kept` on traits.txt, which counts no places. Version 1's audit gives the reason
+    this matters: nobody answers 377 places honestly.
+    Smallest fix: measure it and mark that half of the prediction as failed. Then start the chain
+    from links into the trait itself, not into its file (my suggestion, not tried).
+
+S3  SHOULD FIX. One bound report excuses every untouched symbol, and nobody is told which.
+    How I know (ran): n12 leaves `halve` untouched and sends a bound about a macro table: TAKEN.
+    o2 changes nothing, with three touched symbols and one filler bound: TAKEN. The output says
+    "symbols changed 0" and does not name the untouched ones.
+    Smallest fix: print each untouched symbol whatever else is there; with S1, ask for its line.
+
+S4  SHOULD FIX. `holds` and `changed` can still both be untrue.
+    Where: contract.rs, `moved` in check_handback; om-code contract.rs, moved() names only the
+    innermost symbol.
+    How I know (ran):
+      n2 the site is the header `pub trait Valve: Strict {`. The change makes it `: Lax` and also
+         edits the touched method inside. The place answers `holds`: TAKEN.
+      n3 only the method changes, the header does not, and the place answers `changed`: TAKEN.
+      n9 a `use` line is swapped, but the same line also stands in a test module, so it is "still
+         there". `holds`: TAKEN.
+    In n2 and n9 the file must have an `also` line, but its reason may say anything ("a line was
+    tidied there"). Real contracts have such places: 2 of BLOCK-1c's 13, 1 of SEC-1's 127.
+    Smallest fix: for a symbol that holds others, and for a `-` place, compare the site's own
+    line in both trees, counting how often it stands in the file.
+
+S5  SHOULD FIX (words). A whole-file place is answered without opening the file.
+    Where: contract.rs header ("the quotes cannot be written from the contract"); 3.6.5 ("a
+    guesser gets 2 of SEC-1's 127"); ledger row 6159 ("a quote proves the line was fetched").
+    How I know (ran, guess.py): one fixed guess, `#[cfg(test)]` under src and `mod common;` under
+    tests, answers 9 of SEC-1's 11 whole-file places, and 10 of 127 in all. BLOCK-1c: 1 of 13.
+    The command takes that line (n13).
+    S2 makes these the commonest kind: 194 of LinkedCode's 225.
+    Smallest fix: for a whole file, ask for a line that writes the name the place was issued for.
+    Correct the three sentences.
+
+S6  SHOULD FIX (words, and one rule). Turning away still has a form.
+    Where: 3.6.5, first paragraph, "turning away has no form here"; second paragraph, "none, I
+    stopped" named as what version 1 let through; the response on F4, b01 to b10 "refused".
+    How I know (ran, bounds/): c01, approach "none, I stopped" with the other lines padded to
+    three words: TAKEN. c02 `ends owner I am blocked, will you close this?`: TAKEN. c05 a law
+    whose one refuted redesign is filler on LICENSE: TAKEN. 3.6.5 admits this further
+    down, so the first two sentences contradict it. Also c04: the instrument was never tried,
+    and the report goes on with the OTHER redesign: TAKEN, though the judge's own words are "a
+    redesign goes at that first".
+    Smallest fix: strike the two sentences. With an open instrument point, `iterate N` must name
+    the redesign that attacks the instrument, unless that one is `kept`.
+
+S7  SHOULD FIX. Three differences pass unsaid.
+    Where: om-code contract.rs, seen() (white space is dropped); contract_command.rs, `both` in
+    check_cmd (std::fs::read follows links, and a failed read equals an absent file).
+    How I know (ran, all TAKEN, "files also 0"):
+      n4 `rm -rf ./out` becomes `rm -rf . /out` in a string inside a macro call.
+      n5 a listed link to /etc is added.   n6 a source is replaced by a link out of the tree, and
+      another file is made executable.
+    3.6.5 says "one `also` line for every file that differs in anything but the touched symbols"
+    and "byte by byte". Both are untrue here.
+    Smallest fix: drop white space only outside string literals, or say white space is ignored;
+    compare kind and mode, and treat a listed path that cannot be read as a difference.
+
+S8  SHOULD FIX. A change inside a touched symbol is refused as "not in the contract".
+    How I know (ran): h7 touches the enum Kind and changes a field of its variant, h8 touches a
+    trait and changes its method, h9 touches an impl and changes its method. Each is refused with
+    "its neighbourhood was never read". For h7 that is false: Kind's places were issued and
+    answered. Issuing again with `Kind::Small` works (i3), so nobody has to lie, but the refusal
+    states an untruth. The rule for untouched symbols already counts what is inside.
+    Smallest fix: use the same `inside` test, for enums at least; elsewhere say "name the inner
+    symbol".
+
+S9  SHOULD FIX. Evidence may be a file nobody will keep.
+    How I know (ran): n7 cites junk.txt, present in the submitted folder and in no list: TAKEN,
+    with no `also` line asked for. A commit made from the list would not hold it.
+    Smallest fix: evidence in a handback must be in the submitted list.
+
+N1  NOTE. Repeated reasons: "it holds here 1", "... 2" count as four reasons (n1), so "seen and
+    counted" is too strong. Compare letters only.
+N2  NOTE. F21 is not wholly fixed. U+3164 prints nothing and is a letter, so reasons made of it
+    alone pass as words (n11). A reason in a script without spaces is refused (h16).
+N3  NOTE. A caller's line with a tab inside it cannot be quoted (h11): `holds` is impossible. No
+    source line in this repository has one today.
+N4  NOTE. A trait imported under another name (`use a::Valve as Tap; impl Tap for Spring`) still
+    loses its caller, 0 places (t2). I found none here; 3.6.5 does not list it as a limit.
+N5  NOTE. No contract can be issued for something a macro makes (i1) or for a packet that only
+    adds files (i2). R24 has no exception for them.
+
+-------------------------------------------------------------------------------------------
+PART 3. HONEST SITUATIONS (ran)
+  Taken   a rename, contract issued again with the callers (h1b); refused before that with the
+          right advice (h1). A function moved to another file (h2). A file split in two (h3). A
+          deleted symbol whose callers all changed (h4b). White space moved in another function
+          (h14, h15). A helper added (h12). A comment beside a real change (h13). One reason for
+          several places with `as N` (h17).
+  Refused no change needed (h5), a doc comment only (h6): untruth needed, S1. Inner symbols (h7,
+          h8, h9): S8. A derive added to a touched enum (h10) needs an `also` line although only
+          the touched symbol differs: harmless, the words are off. h11 and h16: notes.
+  Bounds  a kept redesign beside a question, a broken instrument with a wrong question, a proof
+          with one premise: taken (g02 to g04).
+
+-------------------------------------------------------------------------------------------
+PART 4. FAULTS I PLANTED IN VERSION 2 (mut2.py; om-code suite, modules contract, port, cli, seam,
+link_seams; om-harness-model suite, context)
+  V1  a `-` place with two lines has moved only if both are gone                    SURVIVED
+  V2  a symbol of that name moved in ANOTHER file counts as the touched one         SURVIVED
+  V3  a comment changed inside an untouched symbol is not reported                  caught
+  V4  evidence may be a link                                                        caught
+  V5  no limit on the size of evidence                                              SURVIVED
+  V6  another commit is not refused by name                                         caught
+  V7  `as N` may name any place                                                     caught
+  V8  an attribute line answers for a definition                                    SURVIVED
+  V9  a generic trait keeps its brackets, so its file is not found                  caught
+  V10 numbers count as words                                                        caught
+  V11 what a bound leaves open is not printed                                       SURVIVED
+  V12 a REFUTED redesign at the instrument is enough                                SURVIVED
+  V13 an `unread` needs no reason                                                   SURVIVED
+  V14 a file only the submitted tree has is not compared                            SURVIVED
+  V15 a whole-file place may quote a line that is gone                              caught
+  V16 the reasons are not counted                                                   caught
+  V17 `context` drops a call without a result                                       SURVIVED
+  V18 `context` names no unreached node                                             caught
+  Control, `changed` taken on its word: caught. V2, V12 and V14 matter most: each opens a rule
+  this version was written for.
+
+-------------------------------------------------------------------------------------------
+PART 5. FOUND RIGHT
+  Ran: an unsaid manifest, build script, new impl or macro constant is refused (o6b, o7). The four
+  filed bounds are taken and their open points printed. `context` now prints the time budget end,
+  the finish not accepted and the unreached gates (runs r3, r8, r10, r12 of my first list). 21
+  and 3 tests, as 8.4.41 says; my selection of 44 and those 3 pass.
+  Read: 3.5.5 and RUN.txt now say what the first review measured, and relation.txt holds the
+  same figures I got.
+
+PART 6. NOT REACHED
+  The whole test suites, clippy and the check scripts. A real handback under version 2: none
+  exists. BLOCK-1c's own code, which came in with this branch. That SEC-1's handback failed on
+  `T1,`: its files are on another branch. recall.py and relation.py were not run again. Which of
+  the whole-file places of S2 are true uses.

@@ -246,6 +246,7 @@ impl MindView {
         self.atoms.len()
     }
 
+    /// Served links only; a dangling one is not counted ([`MindView::loose`]).
     pub fn link_count(&self) -> usize {
         self.links.len()
     }

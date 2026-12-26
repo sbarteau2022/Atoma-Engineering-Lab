@@ -1,0 +1,202 @@
+TC-0: the first build packet of the R22 cycle "tc" (ONE_MIND 8.2 format). DRAFT for the
+orchestrator; written 2026-12-23 at main c826747 by the research subagent "tc"; not built.
+
+Why this packet and not a training one. The card's bound (card.txt part 4) kills the
+transcoder mint at published widths, so nothing is trained first. What every surviving arm
+needs, and what the repository lacks, is (a) a reference of the served model's GATED
+feed-forward block, (b) the linear top-k reads over it, and (c) a meter that counts the rows
+a read touched, so the kill line of 3.7.10 is read off the code path. Today the counts in
+`om-torus::mind_read` are formulas for a two-matrix block at f64 that no read path feeds.
+
+Grounding (R22, in a few lines). Lands in: crates/om-torus beside `mind_read` (softmax
+read, T-6) and `mind_read_scaled`; consumer: PR-DECOUPLE-1 stage (a) and the draft
+PR-FFREAD-1; nothing on the served path calls it (8.7 row below). Frontier: gate-selected
+reads over a block's own units are published with their fidelity on 7B models (CATS, arXiv
+2404.08763); top-k of a gated block by coefficient misses without a fit (arXiv 2610.24521).
+Hypothesis served: H-TC-1 of the card. This packet measures nothing about a model.
+
+-----------------------------------------------------------------------------------------
+ID          TC-0
+Goal        Give `om-torus` the gated feed-forward block as rows per unit, the linear top-k
+            reads over it and over a fitted single-key table, and a byte meter fed by the
+            read path, with the block's own cost and the break-even width as closed forms.
+Tier        T-CPU (Linux x86-64, Rust only, no checkpoint, no GPU). The T-M1 run of the same
+            Accept command stays owed and is recorded as owed.
+Reads       ONE_MIND 3.7.10 (lines 2341 to 2354); section 6 PR-DECOUPLE-1 (draft); line 798
+            (shapes and bytes a weight); 3.3 crate rules; 8.7.
+            crates/om-torus/src/mind_read.rs (conventions: Refuse, tie rule, f64, order of
+            sums); crates/om-torus/src/mind_read_scaled.rs (row cost at :691).
+            evidence/m1/bytes/4bit-per-tensor.tsv (the three mlp rows of a layer).
+            The card of this cycle (staging: card.txt; in the repository it would be
+            evidence/review/tc-r22.txt once the orchestrator admits it).
+Writes      crates/om-torus/src/ff_read.rs      new; at most 330 lines
+            crates/om-torus/src/lib.rs          one line: `pub mod ff_read;`
+            crates/om-torus/tests/ff_read.rs    new; at most 190 lines
+            ONE_MIND.md                         its own rows only: one 8.7 row and its 8.4 row
+            adjustment-log/<date>-tc-0.row      its section 11 row
+            Nothing else. No Cargo.toml. No scripts/checks/crate_limits.toml.
+Contract    (rules cited: 0.4 no canned answers; 3.2 model boundary; 3.3 crate graph;
+            8.4.2 reference paths; G-WIRE; G-PROV; G-SYN)
+
+            #![forbid(unsafe_code)]
+
+            /// Why a call was refused. The name is the cause.
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            pub enum Refuse { Empty, DimMismatch, TopK, Input, Cost }
+
+            /// One gated block, one row per unit. `value[j]` is column j of the output
+            /// projection, held as a row of length d.
+            pub struct Gated<'a> {
+                pub gate: &'a [Vec<f64>],
+                pub up: &'a [Vec<f64>],
+                pub value: &'a [Vec<f64>],
+            }
+
+            /// A fitted single-key table (the transcoder form).
+            pub struct Keyed<'a> {
+                pub key: &'a [Vec<f64>],
+                pub key_bias: &'a [f64],
+                pub value: &'a [Vec<f64>],
+                pub out_bias: &'a [f64],
+            }
+
+            /// Which units a gated read keeps.
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            pub enum Select { All, GateTopK(usize), CoefTopK(usize) }
+
+            /// Rows and scalars one read touched. Incremented where a row is read.
+            #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+            pub struct Touched { pub key_rows: u64, pub value_rows: u64, pub scalars: u64 }
+
+            /// What a row costs in a store: codes of `bits` bits, and `side` bytes for
+            /// every group of `group` elements (scale and bias).
+            #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+            pub struct RowCost { pub bits: u8, pub group: u32, pub side: u32 }
+
+            pub fn read_gated(h: &[f64], ff: &Gated<'_>, select: Select)
+                -> Result<(Vec<f64>, Touched), Refuse>;
+            pub fn read_keyed(h: &[f64], ff: &Keyed<'_>, top_k: usize)
+                -> Result<(Vec<f64>, Touched), Refuse>;
+            impl RowCost { pub fn row_bytes(self, len: usize) -> Result<u64, Refuse>; }
+            impl Touched {
+                pub fn bytes(self, d: usize, key: RowCost, value: RowCost, scalar_bytes: u32)
+                    -> Result<u64, Refuse>;
+            }
+            pub fn block_bytes(d: usize, units: usize, gated: bool, cost: RowCost)
+                -> Result<u64, Refuse>;
+            pub fn break_even_width(d: usize, k: usize, block: u64, key: RowCost,
+                value: RowCost, scalar_bytes: u32) -> Result<Option<u64>, Refuse>;
+
+            Semantics, with nothing left open:
+            1. Coefficient of unit j: a_j = silu(gate[j].h) * (up[j].h), silu(x) =
+               x / (1 + exp(-x)) in f64. `All`: y = sum over j ascending of a_j * value[j],
+               elements in index order, no re-association (as mind_read.rs sums).
+            2. `GateTopK(k)`: score |silu(gate[j].h)|; keep the k largest, ties to the lower
+               index; read up[j] only for kept units; sum kept units in ascending index.
+               `CoefTopK(k)`: score |a_j|; same tie rule and order. So GateTopK(n) and
+               CoefTopK(n) equal All bit for bit.
+            3. `read_keyed`: p_i = key[i].h + key_bias[i] for every i; keep the top_k
+               largest p_i (signed), ties to the lower index; coefficient max(p_i, 0);
+               y = out_bias + sum over kept i ascending of coefficient * value[i]. A kept
+               feature whose coefficient is 0 reads no value row.
+            4. The meter. Every row is read through one private helper that increments
+               `Touched`; no count is computed from n and k after the fact. Gated: All =
+               (2n, n, 0); GateTopK(k) = (n + k, k, 0); CoefTopK(k) = (2n, k, 0). Keyed:
+               (m, kept features with p_i > 0, m + d).
+            5. Costs, in integers. row_bytes(len) = ceil(len * bits / 8) +
+               ceil(len / group) * side. block_bytes = (2 if gated else 1) * units *
+               row_bytes(d) + d * row_bytes(units): the checkpoint's own layout.
+               Touched::bytes = key_rows * key.row_bytes(d) + value_rows *
+               value.row_bytes(d) + scalars * scalar_bytes. break_even_width = the largest
+               m >= k with m * (key.row_bytes(d) + scalar_bytes) + k * value.row_bytes(d) +
+               d * scalar_bytes < block; None when there is none.
+            6. Refusals, by name: Empty (d = 0, no unit); DimMismatch (a row, a table or a
+               bias of the wrong length); TopK (0, or above the unit count); Input (any
+               scalar or score not finite); Cost (bits 0 or above 32, group 0, or a count
+               that leaves u64).
+            7. No shape is a constant in src: 1,024 and 3,584 appear in tests only, as the
+               pins below (ONE_MIND line 798: shapes are read at attach).
+
+            Tests (tests/ff_read.rs). Inputs are written out, or computed from indices by a
+            stated integer formula. No random numbers. No model claim.
+            T1 oracle     a slow second definition written in the test file agrees with
+                          read_gated(All) within 1e-12 relative on three written cases,
+                          one with negative gates and negative up products.
+            T2 identity   GateTopK(n) and CoefTopK(n) equal All bit for bit; read_keyed at
+                          top_k = m equals the written ReLU definition.
+            T3 selection  a case whose largest |a_j| is negative: CoefTopK(1) keeps it; a
+                          case where gate order and coefficient order differ: GateTopK(1)
+                          and CoefTopK(1) keep different units.
+            T4 ties       equal scores keep the lower index, in all three selections.
+            T5 meter      the five counts of rule 4; a keyed case with one kept feature at
+                          p_i <= 0 reads top_k - 1 value rows.
+            T6 pins       with RowCost {4, 64, 4}: row_bytes(1024) = 576, row_bytes(3584) =
+                          2,016, block_bytes(1024, 3584, true) = 6,193,152 (three matrices
+                          of 3,670,016 codes at 0.5625 B, evidence/m1/bytes), times 24 =
+                          148,635,648; ungated = 4,128,768. With {8, 64, 4}: 1,088 and
+                          11,698,176. Touched (3584 + 1792, 1792, 0).bytes = 4,128,768;
+                          (7168, 1792, 0).bytes = 5,160,960. break_even_width(1024, 64, ..,
+                          scalar 2): 4-bit block, 4-bit atoms = 10,647; 4-bit block, 8-bit
+                          atoms = 5,616; 4-bit block, 16-bit atoms {16, 64, 0} = 2,956;
+                          8-bit block, 8-bit atoms = 10,666; 8-bit block, 4-bit atoms =
+                          20,171.
+            T7 hull       a written case where |read_gated(All)| exceeds every |value[j]|,
+                          while `mind_read::read_f64` on the same keys and values does not
+                          and cannot (convex weights).
+            T8 refusals   each variant of Refuse, by name.
+
+            Three planted faults the tests must catch (the reviewer plants each on a
+            scratch copy; the named test must fail):
+            F1 "the scan is free": key_rows counts only the kept units (k in place of
+               n + k), the shape of `bytes_read_per_token_indexed`. Caught by T5, and by
+               T6's 4,128,768.
+            F2 "signed selection": top-k taken on the signed score in place of its
+               magnitude. Caught by T3.
+            F3 "two matrices": a gated block costed as gate plus down, the shape of
+               `bytes_read_per_token_ff`. Caught by T6: 4,128,768 is not 6,193,152, and the
+               break-even moves from 10,647 to 7,075.
+
+            The 8.7 row this packet adds (G-WIRE):
+            | om-torus::ff_read | module | TC-0: the gated feed-forward reference, the
+            linear top-k reads and their byte meter (R22 card tc); tests only | TC-1 the
+            block tap and PR-FFREAD-1's sitting, then T-6 on the served path |
+
+            Every new file opens with a head comment that names its section (3.7.10 part 2),
+            its packet, and a line "Provenance: written in this repository (<date>, packet
+            TC-0); no source counterpart. Callers: tests/ff_read.rs; owed: ONE_MIND 8.7."
+Accept      cargo test -p om-torus --test ff_read
+            Gates that must stay green:
+              cargo fmt --all -- --check
+              cargo clippy --workspace --all-targets -- -D warnings
+              cargo test -p om-torus
+              python3 -I -B scripts/checks/check_crate_limits.py
+                  (om-torus: 7,199 src lines today, limit 7,600)
+              cargo run --quiet --package om-freeze -- check wiring
+              cargo run --quiet --package om-freeze -- check boundary
+              cargo run --quiet --package om-freeze -- check prov syn
+              cargo run --quiet --package om-freeze -- check holes
+              cargo run --quiet --package om-freeze -- check doc
+Size        About 520 changed lines (src at most 330, tests at most 190, rows 3). That is
+            over 8.2's target of 400 and inside this cycle's cap of 600. Split line if the
+            reviewer holds to 400: `Keyed`, `read_keyed` and their tests move to TC-0b.
+Depends     None to build. Consumers: PR-DECOUPLE-1 stage (a) and PR-FFREAD-1 (both drafts).
+            Follows it: TC-1 (a tap of every block's feed-forward input and output on a
+            machine with the checkpoints), TC-2 (the value store by unit, card 4.6).
+Not allowed Canned returns or a second copy of the answer in the test in place of the slow
+            definition. A count computed from n and k in place of the meter. Any new
+            dependency or dependency edge (std only; `om-fixed`, `om-ir` and `sha2` are
+            not needed). Raising om-torus's limit: split in place of it. serde, JSON or
+            Python under crates/. Random numbers. The words G-SYN forbids in src. Edits to
+            mind_read.rs, mind_read_scaled.rs, their vectors or their tests. A shape of
+            the served model as a constant in src. Any sentence in a doc comment that says
+            a read is accurate or fast: this packet shows neither. Edits to ONE_MIND.md
+            beyond its own rows. Pinned 60-digit vectors are NOT part of this packet; they
+            are owed before any sitting compares machines (8.4.2) and that debt goes in the
+            8.4 row.
+-----------------------------------------------------------------------------------------
+
+What a pass of TC-0 shows, and what it does not. It shows that the repository can state,
+from the code path, how many bytes each kind of feed-forward read touches, and that the
+block's own cost and the break-even width are the card's figures. It shows nothing about
+whether any read is close to the block on a real hidden state: that needs TC-1 and a
+sitting under a frozen block.

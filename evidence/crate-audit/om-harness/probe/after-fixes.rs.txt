@@ -1,0 +1,117 @@
+//! Probe of the crate audit, after the fixes (HAR-1, HAR-2, HAR-5). Provenance: written in this repository (ONE_MIND 3.3.2).
+use om_harness::ir::harness_loop::*; use om_harness::*; use om_ir::digest::Digest32; use std::collections::*;
+fn hex(h:&str)->Digest32{let mut d=[0u8;32];for i in 0..32{d[i]=u8::from_str_radix(&h[2*i..2*i+2],16).unwrap();}Digest32(d)}
+#[test] fn a3(){
+ let dir=std::env::var("PROBE_CORPUS").unwrap();
+ let store: HashMap<Digest32,Vec<u8>> = std::fs::read_dir(format!("{dir}/store")).unwrap().map(|e|{let e=e.unwrap();(hex(&e.file_name().into_string().unwrap()),std::fs::read(e.path()).unwrap())}).collect();
+ let tmp=std::env::temp_dir().join(format!("c6a-{}",std::process::id()));
+ let (mut runs,mut files,mut un,mut dead)=(0,0,0,0); let mut added=0; let mut kinds:BTreeMap<String,u32>=BTreeMap::new();
+ for n in std::fs::read_dir(format!("{dir}/runs")).unwrap(){ let n=n.unwrap().path();
+  let Ok(plan)=LoopPlan::decode(&std::fs::read(n.join("plan.bin")).unwrap()) else {continue};
+  let bytes=std::fs::read(n.join("loop.log")).unwrap();
+  let Ok(log)=LoopLog::decode_verified(&bytes,hex(&std::fs::read_to_string(n.join("loop.head")).unwrap())) else{continue};
+  if log.entries().len()<8 {continue}
+  let mut need:BTreeMap<Digest32,Vec<u8>>=BTreeMap::new(); let mut todo=vec![bytes.clone(),plan.encode()];
+  while let Some(b)=todo.pop(){ if b.len()<32{continue} for i in 0..=b.len()-32{let mut d=[0u8;32];d.copy_from_slice(&b[i..i+32]);let d=Digest32(d); if let Some(x)=store.get(&d){ if need.insert(d,x.clone()).is_none(){todo.push(x.clone())}}}}
+  let _=std::fs::remove_dir_all(&tmp); let mut st=DirStore::open(&tmp).unwrap(); need.insert(sha256(b""),vec![]); for b in need.values(){st.put(b).unwrap();}
+  while let Err(e)=replay_loop(&plan,&log,&st){ let e=e.to_string(); let Some(i)=e.find("digest=") else {println!("DEAD {e}");break}; let d=hex(&e[i+7..i+71]); let Some(x)=store.get(&d) else {println!("DEAD {e}");break}; added+=1; st.put(x).unwrap(); need.insert(d,x.clone()); }
+  runs+=1;
+  for (d,b) in &need{ files+=1; let p=tmp.join(d.to_string()); std::fs::remove_file(&p).unwrap();
+   if replay_loop(&plan,&log,&st).is_ok(){un+=1; let named=bytes.windows(32).any(|w|w==d.0); *kinds.entry(format!("named_in_log={named} {:?}",String::from_utf8_lossy(&b[..b.len().min(40)]))).or_default()+=1;}
+   assert!(!p.exists()); std::fs::write(&p,b).unwrap(); }
+ }
+ println!("runs={runs} files={files} unnoticed={un} not_replaying_first={dead} added={added}"); let mut k:Vec<_>=kinds.into_iter().collect(); k.sort_by_key(|x|std::cmp::Reverse(x.1)); for (a,b) in k.iter().take(40){println!("{b} {a}");}
+}
+
+fn mem(k: &str) -> u64 {
+    std::fs::read_to_string("/proc/self/status").unwrap().lines().find(|l| l.starts_with(k)).unwrap()
+        .split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+fn rechain(kinds: &[EntryKind]) -> (Vec<u8>, Digest32) {
+    let mut out = b"om-loop-log".to_vec();
+    out.extend_from_slice(&1u16.to_le_bytes());
+    let mut prev = Digest32::ZERO;
+    for (seq, kind) in kinds.iter().enumerate() {
+        let e = LoopEntryBody { prev, seq: seq as u64, kind: kind.clone() }.encode();
+        out.extend_from_slice(&(e.len() as u32).to_le_bytes());
+        out.extend_from_slice(&e);
+        prev = sha256(&e);
+        out.extend_from_slice(&prev.0);
+    }
+    (out, prev)
+}
+#[test]
+fn a1() {
+    // The edit of A1: a count of 2 definitions becomes `n`, the chain made
+    // consistent again by hand, since the encoder's own reader refuses it.
+    let dir = std::env::var("PROBE_CORPUS").unwrap();
+    for run in std::fs::read_dir(format!("{dir}/runs")).unwrap() {
+        let run = run.unwrap().path();
+        let bytes = std::fs::read(run.join("loop.log")).unwrap();
+        let Ok(log) = LoopLog::decode_verified(&bytes, hex(&std::fs::read_to_string(run.join("loop.head")).unwrap())) else { continue };
+        let kinds: Vec<EntryKind> = log.entries().iter().map(|e| e.body().kind.clone()).collect();
+        let Some(at) = kinds.iter().position(|k| format!("{k:?}").contains("Ambiguous { definitions: 2 }")) else { continue };
+        for n in [3u32, 10_000_000, i32::MAX as u32, u32::MAX] {
+            let (whole, _) = rechain(&kinds);
+            assert_eq!(whole, bytes);
+            let (before, _) = rechain(&kinds[..at]);
+            let e = log.entries()[at].body().encode();
+            for i in 0..e.len() - 3 {
+                if e[i..i + 4] != 2u32.to_le_bytes() { continue; }
+                let mut b = e.clone();
+                b[i..i + 4].copy_from_slice(&n.to_le_bytes());
+                // Which of the 2s is the count shows with a small one.
+                let mut three = e.clone();
+                three[i..i + 4].copy_from_slice(&3u32.to_le_bytes());
+                let Ok(x) = LoopEntryBody::decode(&three, 0) else { continue };
+                if !format!("{:?}", x.kind).contains("definitions: 3 ") { continue; }
+                let mut out = before.clone();
+                out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+                out.extend_from_slice(&b);
+                let mut prev = sha256(&b);
+                out.extend_from_slice(&prev.0);
+                for (seq, k) in kinds.iter().enumerate().skip(at + 1) {
+                    let e = LoopEntryBody { prev, seq: seq as u64, kind: k.clone() }.encode();
+                    out.extend_from_slice(&(e.len() as u32).to_le_bytes());
+                    out.extend_from_slice(&e);
+                    prev = sha256(&e);
+                    out.extend_from_slice(&prev.0);
+                }
+                let m0 = mem("VmHWM");
+                let read = LoopLog::decode_verified(&out, prev);
+                println!("A1 n={n} peak_added_kb={} {}", mem("VmHWM") - m0, match read { Ok(_) => "the reader takes it".into(), Err(e) => e.to_string() });
+                break;
+            }
+        }
+        return;
+    }
+    panic!("no such run");
+}
+#[test]
+fn a7() {
+    let st = |s: &str| om_harness::engineering::Value::Str(s.to_string());
+    let id = |i: usize| format!("{i:02x}");
+    let m = |v: Vec<(&str, om_harness::engineering::Value)>| om_harness::engineering::Value::Map(v.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+    let states = 165usize;
+    let man = m(vec![
+        ("units", st("mm")), ("time_unit", st("s")), ("flow_unit", st("l")),
+        ("components", om_harness::engineering::Value::List(vec![m(vec![("id", st("a")), ("box", m(["x","y","z","dx","dy","dz"].iter().map(|k| (*k, om_harness::engineering::Value::Int(1))).collect())), ("source", st("d"))])])),
+        ("connections", om_harness::engineering::Value::List((0..200).map(|i| m(vec![("id", st(&id(i))), ("from", st("a")), ("to", st("a"))])).collect())),
+        ("junctions", om_harness::engineering::Value::List(vec![st("a"); 200])),
+        ("states", om_harness::engineering::Value::List((0..states).map(|t| m(vec![("time", om_harness::engineering::Value::Int(t as i64)), ("flows", om_harness::engineering::Value::Map((0..200).map(|i| (id(i), om_harness::engineering::Value::Int(0))).collect()))])).collect())),
+    ]);
+    fn json(v: &om_harness::engineering::Value, o: &mut String) {
+        match v {
+            om_harness::engineering::Value::Int(i) => o.push_str(&i.to_string()),
+            om_harness::engineering::Value::Str(s) => { o.push('"'); o.push_str(s); o.push('"') }
+            om_harness::engineering::Value::List(x) => { o.push('['); for (i, y) in x.iter().enumerate() { if i > 0 { o.push(',') } json(y, o) } o.push(']') }
+            om_harness::engineering::Value::Map(x) => { o.push('{'); for (i, (k, y)) in x.iter().enumerate() { if i > 0 { o.push(',') } o.push_str(&format!("\"{k}\":")); json(y, o) } o.push('}') }
+            _ => unreachable!(),
+        }
+    }
+    let mut j = String::new();
+    json(&man, &mut j);
+    let t = std::time::Instant::now();
+    let r = om_harness::engineering::verify(&man, j.as_bytes());
+    println!("A7 states={states} bytes={} ms={} result={:.200}", j.len(), t.elapsed().as_millis(), format!("{r:?}"));
+}

@@ -12,34 +12,42 @@
 //! [`run`] opens the goal's log, or creates it with an `Open` entry, folds the
 //! entries into a [`Progress`], and takes the one next step the progress
 //! calls for, appending what the step did. It repeats until the log closes
-//! or a stage waits for the owner. Every decision is made from the log alone,
-//! so a run killed at any point resumes from its receipts: the steps already
-//! logged are not redone, and a step that was cut off is redone from the
-//! start. A merge is the one step that changes the target before its entry is
-//! written; its `MergeIntent` entry is written first, and a resumed run
-//! restores the target from the intent's snapshot before it redoes the merge.
+//! or a stage waits for the owner. Which step comes next is read from the log,
+//! so a run killed between two appends resumes from its receipts: the steps
+//! already logged are not redone, and a step that was cut off is redone from
+//! the start. A kill inside an append can leave a frame cut short, which
+//! opening the log refuses (see [`crate::log`]). A merge is the one step that
+//! changes the target before its entry is written; its `MergeIntent` entry is
+//! written first, and a resumed run restores the target from the intent's
+//! snapshot before it redoes the merge.
 //!
 //! # Rulings recorded here (each is reversible; none is the owner's)
 //!
 //! - Stage checks are typed (C86 a): research names at least
-//!   [`MIN_SOURCES`] distinct source receipts; research and audit change no
-//!   file of the target (a change is restored and the attempt fails); design
+//!   [`MIN_SOURCES`] distinct source receipts; a change any stage made to the
+//!   target is restored, and for research and audit it fails the attempt;
+//!   design
 //!   and preregistration write at least [`MIN_DOCUMENT_BYTES`]; the
 //!   preregistration is typed and meets C88; a required skill must be among
 //!   the skills the answer says it loaded and pinned when the goal opened.
 //! - An attempt that fails its checks, or that the owner rejects, counts
-//!   against [`MAX_ATTEMPTS`]; the reason is shown to the next attempt.
+//!   against [`MAX_ATTEMPTS`]. The next attempt is shown the reason of a
+//!   failed answer, an invalid preregistration or a rejection; after the
+//!   other failed checks it is told which check failed and by how much
+//!   (sources named, bytes written, the skill not loaded, a changed target).
 //! - BLOCKED is a typed answer (C87 a); a blocked stage, plan or order closes
 //!   the run `Blocked` with the decision needed.
 //! - The reviewer fails closed (C95 a): an error or no verdict is a
 //!   rejection.
 //! - A port error other than the reviewer's is returned to the caller as is,
-//!   with nothing logged for the step; the run resumes from the log.
-//! - Budgets are checked before every port call that spends them (C98 a);
-//!   0 means unlimited and is recorded as such in `Open`.
+//!   with nothing logged for the step; the run resumes from the log. A stage
+//!   port that errs leaves its changes to the target in place.
+//! - Token and time budgets are checked before a stage attempt, a redesign, a
+//!   plan, an order and a new round (C98 a); a review has no check of its
+//!   own. 0 means unlimited and is recorded as such in `Open`.
 
 use crate::codec::{refuse, sha};
-use crate::gates::{check_gates, check_readings, regressed, visible_pass, GateRunner};
+use crate::gates::{check_gates, check_readings, regressed, visible, visible_pass, GateRunner};
 use crate::log::{Blobs, FrontierLog};
 use crate::skills::SkillSet;
 use crate::tree::{self, LOOP_DIR};
@@ -65,15 +73,21 @@ pub const CONTRACT_FILE: &str = "FRONTIER_CONTRACT.md";
 /// What a goal is opened with.
 #[derive(Clone, Debug)]
 pub struct GoalSpec {
+    /// A resumed run refuses a goal whose digest is not the logged one.
     pub goal: Vec<u8>,
     pub entry: EntryReason,
+    /// Most brigade cycles; 0 runs none. This and the two budgets are read
+    /// only when the goal opens; a resumed run uses the logged values.
     pub max_rounds: u32,
+    /// Tokens the ports may report before the run is capped; 0 is unlimited.
     pub max_tokens: u64,
+    /// Agent time the ports may report, in milliseconds, not wall time; 0 is
+    /// unlimited.
     pub max_millis: u64,
     /// Skills pinned when the goal opens, by name.
     pub skills: Vec<String>,
     /// A skill research must have loaded (C105: `deep-research` in the
-    /// Python). `None`: no requirement.
+    /// Python). It must also be in `skills`. `None`: no requirement.
     pub research_skill: Option<String>,
     /// A skill design and preregistration must have loaded (C105:
     /// `math-olympiad-unified` in the Python). `None`: no requirement.
@@ -85,12 +99,14 @@ pub struct StageRequest<'a> {
     pub stage: Stage,
     pub attempt: u8,
     pub goal: &'a [u8],
-    /// Why the last attempt of this stage failed or was rejected.
+    /// Why the last attempt of this stage failed or was rejected, where the
+    /// log keeps a reason (see the module text).
     pub feedback: Option<Vec<u8>>,
     /// The approved documents of the earlier stages.
     pub approved: Vec<(Stage, Vec<u8>)>,
     pub skills: &'a SkillSet,
-    /// The target, to read. Research and audit must not change it.
+    /// The target, to read. A change is undone; research and audit also fail
+    /// for it.
     pub target: &'a Path,
 }
 
@@ -133,7 +149,8 @@ pub enum PlanAnswer {
     Blocked { decision: Vec<u8>, usage: Usage },
 }
 
-/// What a worker is asked: the order and its pinned contract.
+/// What a worker is asked: the order without its holdout gates
+/// ([`Order::shown`]) and its pinned contract.
 pub struct OrderRequest<'a> {
     pub round: u32,
     pub order: &'a Order,
@@ -163,9 +180,9 @@ pub struct ReviewVerdict {
     pub usage: Usage,
 }
 
-/// The seats of the loop. In production each is an agent run of
-/// `om-harness` behind a model; none is attached yet (part of hole H-HARNESS-01),
-/// so a caller supplies its own ports.
+/// The seats of the loop, meant to be agent runs of `om-harness` behind a
+/// model and the owner's answers. No such implementation exists yet (hole
+/// H-HARNESS-01), so a caller supplies its own ports.
 pub trait FrontierPorts {
     fn stage(&mut self, req: &StageRequest) -> Result<StageAnswer, OmError>;
     /// The owner's answer; `Ok(None)` is "not yet" and pauses the run.
@@ -175,11 +192,19 @@ pub trait FrontierPorts {
         attempt: u8,
         document: &[u8],
     ) -> Result<Option<Approval>, OmError>;
+    /// Asked after `approve` returned `Rejected`. This text is logged as the
+    /// reason; the digest `approve` gave is not used.
     fn approval_reason(&mut self, _stage: Stage, _attempt: u8) -> Vec<u8> {
         Vec::new()
     }
     fn plan(&mut self, req: &PlanRequest) -> Result<PlanAnswer, OmError>;
     /// Change files in `copy`, the order's isolated copy of the target.
+    ///
+    /// Whoever puts a model behind this must keep its tools inside `copy`.
+    /// The copy lies in the loop's own folder, where the log and the blobs
+    /// hold what every gate read, the holdouts too. And the copy is the whole
+    /// target: a holdout gate whose program must stay unseen has to keep it
+    /// outside the target.
     fn work(&mut self, req: &OrderRequest, copy: &Path) -> Result<WorkAnswer, OmError>;
     /// `Ok(None)` and `Err` are both "no usable verdict" (C95 a).
     fn review(&mut self, req: &ReviewRequest) -> Result<Option<ReviewVerdict>, OmError>;
@@ -211,6 +236,7 @@ pub struct Progress {
     /// Per stage: attempts, failed attempts, approved document digest,
     /// last attempt passed its checks and awaits a decision.
     pub stages: [StageProgress; 4],
+    /// The approved preregistration document and its typed encoding.
     pub pinned: Option<(Digest32, Digest32)>,
     pub baseline: Option<Vec<GateReading>>,
     /// Latest readings of the preregistered gates on the target.
@@ -226,11 +252,24 @@ pub struct Progress {
     pub kept_this_round: bool,
     pub failed_signatures: Vec<Digest32>,
     /// Every failed order so far, for the redesigner (C97).
-    pub lessons: Vec<(Vec<u8>, OrderVerdict)>,
+    pub lessons: Vec<Lesson>,
     /// The DESIGN.md amendments so far, by round and text digest.
     pub amendments: Vec<(u32, Digest32)>,
+    /// A merge logged and not yet finished: round, order id, the target's
+    /// snapshot and the order's usage.
     pub intent: Option<(u32, Vec<u8>, Digest32, Usage)>,
     pub closed: Option<Status>,
+}
+
+/// A failed order, for the redesigner.
+#[derive(Clone, Debug)]
+pub struct Lesson {
+    pub order: Vec<u8>,
+    pub verdict: OrderVerdict,
+    /// What the gates said, when a gate decided the verdict. It is read from
+    /// the visible readings alone: the verdict's own reason may name a
+    /// holdout gate and its values, which no model is shown (C90 a).
+    pub gates: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -240,8 +279,51 @@ pub struct StageProgress {
     pub approved: Option<Digest32>,
     /// The approved attempt's typed preregistration (preregistration only).
     pub approved_typed: Option<Digest32>,
+    /// A passed attempt the owner has not answered: its number, document and
+    /// typed preregistration.
     pub awaiting: Option<(u8, Digest32, Option<Digest32>)>,
-    pub feedback: Option<Digest32>,
+    /// Why the last attempt did not pass, for the next attempt.
+    pub feedback: Option<StageFeedback>,
+}
+
+/// Why a stage attempt did not pass. A reason someone wrote is a stored blob;
+/// a check the frontier made itself is worded from the check already in the
+/// log, so nothing new is stored and a run recorded earlier tells its next
+/// attempt the same words.
+#[derive(Clone, Debug)]
+pub enum StageFeedback {
+    /// The worker's report, the preregistration check's or the owner's reason.
+    Written(Digest32),
+    /// TooFewSources, TargetChanged, DocumentShort or SkillMissing.
+    Check(StageCheck),
+}
+
+impl StageFeedback {
+    fn text(&self, blobs: &Blobs) -> Result<Vec<u8>, OmError> {
+        let said = match self {
+            StageFeedback::Written(d) => return blobs.get(d),
+            StageFeedback::Check(StageCheck::TooFewSources(n)) => {
+                format!("the research named {n} distinct sources; it needs at least {MIN_SOURCES}")
+            }
+            StageFeedback::Check(StageCheck::TargetChanged) => "the attempt changed a file of the \
+                target; research and audit leave the target as it is (the change was put back)"
+                .to_string(),
+            StageFeedback::Check(StageCheck::DocumentShort(n)) => {
+                format!("the document is {n} bytes; it needs at least {MIN_DOCUMENT_BYTES}")
+            }
+            StageFeedback::Check(StageCheck::SkillMissing(name)) => format!(
+                "the attempt did not load the skill `{}` at its pinned digest",
+                String::from_utf8_lossy(name)
+            ),
+            StageFeedback::Check(c) => {
+                return Err(refuse(
+                    "a stage check with no feedback of its own",
+                    format!("{c:?}"),
+                ))
+            }
+        };
+        Ok(said.into_bytes())
+    }
 }
 
 fn add(u: &mut Usage, x: &Usage) {
@@ -259,7 +341,7 @@ impl Progress {
     }
 
     /// Apply one log entry to this progress, dispatching to a handler per
-    /// event variant. Behaviour is identical to the former single `fold` body.
+    /// event variant.
     fn apply_entry(&mut self, event: &Event) {
         use crate::types::Event;
         match event {
@@ -339,11 +421,11 @@ impl Progress {
             StageCheck::Passed => s.awaiting = Some((attempt, document, typed)),
             StageCheck::AttemptFailed(r) | StageCheck::PreregInvalid(r) => {
                 s.failed += 1;
-                s.feedback = Some(*r);
+                s.feedback = Some(StageFeedback::Written(*r));
             }
             other => {
                 s.failed += 1;
-                s.feedback = Some(sha(format!("{other:?}").as_bytes()));
+                s.feedback = Some(StageFeedback::Check(other.clone()));
             }
         }
     }
@@ -358,7 +440,7 @@ impl Progress {
             }
             Approval::Rejected(r) => {
                 s.failed += 1;
-                s.feedback = Some(*r);
+                s.feedback = Some(StageFeedback::Written(*r));
             }
         }
     }
@@ -426,7 +508,31 @@ impl Progress {
             self.reference = readings.to_vec();
         } else {
             self.failed_signatures.push(signature);
-            self.lessons.push((order.to_vec(), verdict.clone()));
+            self.lessons.push(Lesson {
+                order: order.to_vec(),
+                verdict: verdict.clone(),
+                gates: self.gate_lesson(verdict, readings),
+            });
+        }
+    }
+
+    /// What the visible gates say about a verdict a gate decided. When only a
+    /// holdout decided it, the text says that none of those shown did.
+    fn gate_lesson(&self, verdict: &OrderVerdict, readings: &[GateReading]) -> Option<String> {
+        let now = visible(readings);
+        match verdict {
+            OrderVerdict::RolledBack(_) => {
+                let baseline = self.baseline.as_deref().unwrap_or_default();
+                Some(
+                    regressed(&visible(&self.reference), &now, baseline)
+                        .unwrap_or_else(|| "none of the gates shown regressed".into()),
+                )
+            }
+            OrderVerdict::GateFailed(_) => Some(match now.iter().find(|r| !r.passed) {
+                Some(r) => String::from_utf8_lossy(&r.name).into_owned(),
+                None => "none of the gates its contract names failed".into(),
+            }),
+            _ => None,
         }
     }
 
@@ -485,7 +591,9 @@ pub fn loop_dir(target: &Path) -> PathBuf {
 /// Run the goal of `target` until it closes or waits for the owner.
 ///
 /// `skills` must hold the folders to search; the goal's skills are pinned
-/// into it when the goal opens and re-pinned from the log when it resumes.
+/// into it when the goal opens. On resume they are re-pinned from the log
+/// only if the set has no pin yet. GOAL.md and LOG.md are written when this
+/// returns `Ok`.
 pub fn run(
     target: &Path,
     spec: &GoalSpec,
@@ -672,14 +780,14 @@ fn step(
         // leaves the same file once it is redone.
         let design = design_text(cx, p, &[])?;
         let mut lessons = Vec::new();
-        for (order, verdict) in &p.lessons {
+        for lesson in &p.lessons {
             let mut l = format!(
                 "order {}: {}",
-                String::from_utf8_lossy(order),
-                verdict.label()
+                String::from_utf8_lossy(&lesson.order),
+                lesson.verdict.label()
             )
             .into_bytes();
-            if let Some(why) = verdict_reason(cx, verdict) {
+            if let Some(why) = lesson_reason(cx, lesson) {
                 l.extend_from_slice(b": ");
                 l.extend_from_slice(&why);
             }
@@ -714,7 +822,7 @@ fn step(
             round,
             attempt,
             goal: &cx.spec.goal,
-            report: p.reference.iter().filter(|r| !r.holdout).cloned().collect(),
+            report: visible(&p.reference),
             scope: &prereg.scope,
             failed_signatures: &p.failed_signatures,
             feedback,
@@ -768,14 +876,15 @@ fn step(
     Ok(None)
 }
 
-fn verdict_reason(cx: &Ctx, v: &OrderVerdict) -> Option<Vec<u8>> {
-    match v {
+fn lesson_reason(cx: &Ctx, l: &Lesson) -> Option<Vec<u8>> {
+    match &l.verdict {
         OrderVerdict::Blocked(d)
         | OrderVerdict::Failed(d)
         | OrderVerdict::VoidPaths(d)
-        | OrderVerdict::Rejected(d)
-        | OrderVerdict::RolledBack(d) => cx.blobs.get(d).ok(),
-        OrderVerdict::GateFailed(name) => Some(name.clone()),
+        | OrderVerdict::Rejected(d) => cx.blobs.get(d).ok(),
+        OrderVerdict::RolledBack(_) | OrderVerdict::GateFailed(_) => {
+            l.gates.clone().map(String::into_bytes)
+        }
         OrderVerdict::VoidContract | OrderVerdict::NoChange | OrderVerdict::Kept => None,
     }
 }
@@ -878,13 +987,9 @@ fn check_plan(orders: &[Order], prereg: &Prereg, failed: &[Digest32]) -> Result<
 
 type TargetTree = std::collections::BTreeMap<String, Vec<u8>>;
 
-fn stage_feedback(cx: &Ctx, p: &Progress, stage: Stage) -> Option<Vec<u8>> {
+fn stage_feedback(cx: &Ctx, p: &Progress, stage: Stage) -> Result<Option<Vec<u8>>, OmError> {
     let s = &p.stages[stage as usize];
-    s.feedback.as_ref().map(|d| {
-        cx.blobs
-            .get(d)
-            .unwrap_or_else(|_| b"the last attempt did not pass".to_vec())
-    })
+    s.feedback.as_ref().map(|f| f.text(&cx.blobs)).transpose()
 }
 
 fn approved_stage_documents(
@@ -979,7 +1084,7 @@ fn stage_attempt(
     attempt: u8,
     ports: &mut dyn FrontierPorts,
 ) -> Result<(), OmError> {
-    let feedback = stage_feedback(cx, p, stage);
+    let feedback = stage_feedback(cx, p, stage)?;
     let approved = approved_stage_documents(cx, p, stage)?;
     let (before, snap) = read_target_and_snapshot(cx)?;
     let req = StageRequest {
@@ -1101,13 +1206,14 @@ fn run_order(
     let base = tree::read_tree(&cx.target)?;
     tree::write_tree(&copy, &base)?;
     let pinned_doc = p.pinned.map(|x| x.0).unwrap_or(Digest32([0u8; 32]));
-    let contract = contract_text(&cx.spec.goal, round, order, &pinned_doc);
+    let shown = order.shown();
+    let contract = contract_text(&cx.spec.goal, round, &shown, &pinned_doc);
     let contract_digest = cx.blobs.put(&contract)?;
     fs::write(copy.join(CONTRACT_FILE), &contract)
         .map_err(|e| refuse("cannot write the contract", e))?;
     let req = OrderRequest {
         round,
-        order,
+        order: &shown,
         contract: &contract,
     };
     let answer = ports.work(&req, &copy)?;

@@ -170,6 +170,34 @@ fn the_extern_prelude_has_dependencies_by_their_code_names() {
     );
 }
 
+/// `[dependencies.NAME]` is cargo's table form of `NAME = { .. }`: the
+/// dependency is in the extern prelude, its `path` names the member, and a
+/// name given in both forms is refused.
+#[test]
+fn a_dependency_in_table_form_is_read() {
+    let a = "[package]\nname = \"om-a\"\n";
+    let b = "[package]\nname = \"b\"\n\n[dependencies]\nserde = \"1\"\n\n[dependencies.om-a]\npath = \"../a\"\n\n[dev-dependencies.tempdir]\nversion = \"0.3\"\n";
+    let files = |b: &'static str| {
+        [
+            ("Cargo.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"),
+            ("a/Cargo.toml", a),
+            ("b/Cargo.toml", b),
+        ]
+    };
+    let w = ws(&files(b), &["a/src/lib.rs", "b/src/lib.rs"]).expect("reads");
+    let pb = w.package("b").expect("b");
+    let lib = w.extern_prelude(pb, TargetKind::Lib);
+    let names: Vec<&str> = lib.keys().map(String::as_str).collect();
+    assert_eq!(names, vec!["om_a", "serde", "tempdir"]);
+    assert_eq!(lib["om_a"], Extern::Member("om-a".into()));
+    let twice = "[package]\nname = \"b\"\n\n[dependencies]\nom-a = \"1\"\n\n[dependencies.om-a]\npath = \"../a\"\n";
+    let e = ws(&files(twice), &["a/src/lib.rs", "b/src/lib.rs"]).expect_err("refused");
+    assert!(e.contains("om-a") && e.contains("twice"), "{e}");
+    let deep = "[package]\nname = \"b\"\n\n[dependencies.om-a.features]\nx = true\n";
+    let e = ws(&files(deep), &["a/src/lib.rs", "b/src/lib.rs"]).expect_err("refused");
+    assert!(e.contains("dependencies.om-a.features"), "{e}");
+}
+
 #[test]
 fn a_workspace_that_does_not_hold_together_is_refused() {
     let e = ws(
@@ -207,4 +235,29 @@ fn a_workspace_that_does_not_hold_together_is_refused() {
     )
     .expect_err("lib path not listed");
     assert!(e.starts_with("a/Cargo.toml:"), "{e}");
+}
+
+/// Review of 2026-12-25 of packet GOVERN-2, 10: the package at the root has
+/// the files under it, and not those of a crate that is no member.
+#[test]
+fn the_package_at_the_root_does_not_take_another_crates_files() {
+    let root = (
+        "Cargo.toml",
+        "[package]\nname = \"top\"\n[workspace]\nmembers = [\"a\"]\n",
+    );
+    let a = ("a/Cargo.toml", "[package]\nname = \"a\"\n");
+    let paths = [
+        "src/lib.rs",
+        "a/src/lib.rs",
+        "a/fuzz/Cargo.toml",
+        "own/Cargo.toml",
+    ];
+    let ws = ws(&[root, a], &paths).unwrap();
+    let of = |p: &str| ws.package_of(p).map(|p| p.name.as_str());
+    assert_eq!(of("src/deep/x.rs"), Some("top"));
+    assert_eq!(of("ownership.rs"), Some("top"));
+    assert_eq!(of("a/src/x.rs"), Some("a"));
+    assert_eq!(of("own/src/lib.rs"), None);
+    // As before the root could be a package: a member has what is under it.
+    assert_eq!(of("a/fuzz/x.rs"), Some("a"));
 }

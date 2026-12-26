@@ -6,7 +6,8 @@
 //! `evidence/intake/scheduler/AUDIT.txt`. No source file is carried.
 //!
 //! [`Driver`] owns one scheduler core, one engine, one core log and one
-//! regulator (through its [`Pipeline`]). There is no runtime and no thread:
+//! regulator (through its pipeline). There is no runtime and the loop has no
+//! thread of its own (only the core log is written on other threads):
 //! the caller submits, cancels and ticks, and calls [`Driver::step`] (or
 //! [`Driver::run_until_idle`]) to run the engine. Time enters only as the
 //! `now` of [`Driver::tick`], recorded as an input like every other.
@@ -19,7 +20,7 @@
 //! `FinishReason::StepFailed(status)`; every other request goes on. A
 //! sequence the engine refuses alone would end that sequence alone (the
 //! mapping keeps each status per sequence), but no plan the scheduler builds
-//! can make this engine refuse one sequence and not another: the scheduler
+//! can make the reference engine refuse one sequence and not another: the scheduler
 //! validates every sequence the way the engine does, so that path is covered
 //! by a test of the mapping on a constructed report and by no run of the
 //! engine.
@@ -36,7 +37,7 @@ use crate::pipeline::{build_engine, Pipeline, Ran, StepFailure};
 use crate::policy::{refuse, RegSide};
 use crate::record::StepKernels;
 use crate::record::MAX_REQUEST_ID;
-use crate::run::{manifest_of, write_run, RunRecord};
+use crate::run::{manifest_of, write_manifest, write_run, RunRecord};
 use om_core::Identity;
 use om_engine_ir::substrate::Backend;
 use om_engine_sys::engine::{Engine, OverlapStats, StepProgramStats};
@@ -51,6 +52,12 @@ use om_sched::{Completion, DecisionLog, InputLog, Output, Refusal, SchedulerCore
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+/// Packet MEM-5. Entries that no step follows leave memory for the journal
+/// when they come to this many bytes, by [`ENTRY_BYTES`] and their tokens.
+const HELD_BYTES: u64 = 1 << 20;
+/// What an entry of the record takes beside its tokens, about.
+const ENTRY_BYTES: u64 = 512;
 
 /// Why a call of the driver did not do what it was asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +131,9 @@ pub struct StepReport {
     pub kind: StepKind,
     pub plan_id: Option<u64>,
     pub sequences: u32,
+    /// The sum of the plan's query lengths.
     pub tokens_in: u32,
+    /// 0 when the engine refused the plan.
     pub tokens_out: u32,
     /// Requests that ended during this step.
     pub ended: u32,
@@ -133,12 +142,17 @@ pub struct StepReport {
 /// Totals of a run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DriveStats {
+    /// Plans concluded, the ones the engine refused included.
     pub steps: u64,
     pub steps_failed: u64,
+    /// Query tokens of the steps that ran; a failed step adds none.
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// Submits the scheduler queued.
     pub submitted: u64,
+    /// Submits the scheduler refused; a refused cancel or tick is not counted.
     pub refused: u64,
+    /// Outcomes filed, `DriverStopped` included.
     pub ended: u64,
     /// Packet ASYNC-1. Steps planned ahead, while the step before them ran.
     pub ahead_planned: u64,
@@ -173,12 +187,31 @@ pub struct Driver {
     journal_every: u32,
     /// Steps since the last checkpoint.
     since_checkpoint: u32,
+    /// Packet MEM-5. About how many bytes of submits, cancels and ticks the
+    /// logs took since then.
+    since_bytes: u64,
+    /// Packet TAP. When each request was admitted and ended and each step
+    /// concluded, beside a journaled run's record; none without a journal.
+    times: Option<om_times::Writer>,
+}
+
+/// How many tokens a step gave each request, in the order it gave them.
+fn per_request(produced: &[(u64, u32)]) -> Vec<(u64, u32)> {
+    let mut out: Vec<(u64, u32)> = Vec::new();
+    for (ticket, _) in produced {
+        match out.iter_mut().find(|(t, _)| t == ticket) {
+            Some((_, n)) => *n += 1,
+            None => out.push((*ticket, 1)),
+        }
+    }
+    out
 }
 
 impl Driver {
-    /// Opens a driver: builds the reference engine for `spec` under
-    /// `identity`, allocates its pools, opens the scheduler on them with the
-    /// regulated default policy, and starts the four logs.
+    /// Opens a driver: builds the engine `spec` names under `identity`,
+    /// allocates its pools, opens the scheduler on them with `cfg`'s
+    /// scheduler policy under the regulator (and the draft lane, when `spec`
+    /// has one), and starts the five logs.
     pub fn open(
         cfg: DriveConfig,
         spec: &EngineSpec,
@@ -244,18 +277,25 @@ impl Driver {
             flying: VecDeque::new(),
             journal_every: 0,
             since_checkpoint: 0,
+            since_bytes: 0,
+            times: None,
         })
     }
 
     /// Packet WAL-1. Writes the run into `dir` as it goes (see
     /// [`crate::journal`]): the journal with the five log headers, a record
-    /// now and one after every `every` steps that ran or failed a plan (the
-    /// frames gained and a checkpoint, one sync), so a
+    /// now, one after every `every` steps that ran or failed a plan, and one
+    /// when the submits, cancels and ticks since the last come to about 1 MiB
+    /// (the frames gained and a checkpoint, one sync), so a
     /// run that faults or is killed leaves a record that
     /// [`crate::run::verify_unclosed`] checks up to its last checkpoint.
     /// [`Driver::finish`] must then be given the same directory. Call it
     /// right after opening, before any request; `dir` must be absent or
     /// empty.
+    ///
+    /// Packet TAP. The directory also gets a `times.log` ([`om_times`]): no
+    /// part of the record, which is the same without it. If it can no longer
+    /// be written, the driver stops as for a journal that cannot.
     pub fn attach_journal(&mut self, dir: &Path, every: u32) -> Result<(), OmError> {
         if every == 0 {
             return Err(refuse(
@@ -264,9 +304,24 @@ impl Driver {
                 "every=0",
             ));
         }
+        let identity = self.pipe.identity_digest();
         self.pipe.attach_journal(dir, self.cfg.ms_per_tick)?;
+        self.times = Some(om_times::Writer::create(
+            dir,
+            om_times::Side::Server,
+            identity,
+        )?);
         self.journal_every = every;
         Ok(())
+    }
+
+    /// For a test: ends the times log, so the next reading cannot be written.
+    #[cfg(feature = "test-seam")]
+    pub fn break_times(&mut self) -> Result<(), OmError> {
+        match &mut self.times {
+            Some(t) => t.close().map(|_| ()),
+            None => Err(refuse("drive.times", "the run is not timed", "")),
+        }
     }
 
     /// Packet WAL-1. The directory the run is written into as it goes.
@@ -274,6 +329,14 @@ impl Driver {
         self.pipe
             .journal()
             .and_then(|j| j.lock().ok().map(|j| j.dir().to_path_buf()))
+    }
+
+    /// Packet TAP. Writes one reading, when the run is timed.
+    fn time(&mut self, what: &om_times::What) -> Result<(), OmError> {
+        match &mut self.times {
+            Some(t) => t.append(what).map(|_| ()),
+            None => Ok(()),
+        }
     }
 
     fn alive(&self) -> Result<(), DriveError> {
@@ -311,6 +374,16 @@ impl Driver {
                 }
             }
         }
+        // Unless the times log is what failed, or fails now: it says so.
+        if self.times.as_ref().is_some_and(|t| t.check().is_ok()) {
+            let live: Vec<u64> = self.live.iter().copied().collect();
+            for ticket in live {
+                if let Err(m) = self.time(&om_times::What::Ended { ticket }) {
+                    why = format!("{why}; and the times log: {m}");
+                    break;
+                }
+            }
+        }
         self.drain_stopped(&why);
         DriveError::Fault { why }
     }
@@ -338,6 +411,7 @@ impl Driver {
                     format!("request={}", c.id),
                 ));
             }
+            self.time(&om_times::What::Ended { ticket: c.id })?;
             self.stats.ended += 1;
             n += 1;
             self.ended.push_back(Ended {
@@ -380,6 +454,9 @@ impl Driver {
             return Err(DriveError::IdTooLarge { id: req.id });
         }
         let id = req.id;
+        let bytes = ENTRY_BYTES
+            + 4 * req.prompt.len() as u64
+            + spans.as_ref().map_or(0, |s| 16 * s.len() as u64);
         let event = match spans {
             None => InputEvent::Submit(req),
             Some(spans) => InputEvent::SubmitTyped {
@@ -387,11 +464,16 @@ impl Driver {
                 spans,
             },
         };
-        match self.apply(event)? {
+        let output = self.apply(event)?;
+        self.took(bytes)?;
+        match output {
             Output::Queued => {
                 self.live.insert(id);
                 self.stats.submitted += 1;
-                Ok(())
+                match self.time(&om_times::What::Admitted { ticket: id }) {
+                    Ok(()) => Ok(()),
+                    Err(e) => Err(self.die(&e)),
+                }
             }
             Output::Refused(r) => {
                 self.stats.refused += 1;
@@ -409,7 +491,9 @@ impl Driver {
     /// `FinishReason::Cancelled`, and its pages go back to the pool at once.
     pub fn cancel(&mut self, id: u64) -> Result<(), DriveError> {
         self.alive()?;
-        match self.apply(InputEvent::Cancel { request: id })? {
+        let output = self.apply(InputEvent::Cancel { request: id })?;
+        self.took(ENTRY_BYTES)?;
+        match output {
             Output::Cancelled { .. } => Ok(()),
             Output::Refused(r) => Err(DriveError::Refused(r)),
             other => Err(self.die(&refuse(
@@ -424,7 +508,9 @@ impl Driver {
     /// deadline is not after it end with `FinishReason::Deadline`.
     pub fn tick(&mut self, now: u64) -> Result<(), DriveError> {
         self.alive()?;
-        match self.apply(InputEvent::Tick { now })? {
+        let output = self.apply(InputEvent::Tick { now })?;
+        self.took(ENTRY_BYTES)?;
+        match output {
             Output::Ticked { .. } => Ok(()),
             Output::Refused(r) => Err(DriveError::Refused(r)),
             other => Err(self.die(&refuse(
@@ -446,13 +532,29 @@ impl Driver {
         if report.plan_id.is_some() && self.journal_every > 0 {
             self.since_checkpoint += 1;
             if self.since_checkpoint >= self.journal_every {
-                self.since_checkpoint = 0;
-                if let Err(e) = self.pipe.checkpoint(self.cfg.ms_per_tick) {
-                    return Err(self.die(&e));
-                }
+                self.checkpoint()?;
             }
         }
         Ok(report)
+    }
+
+    /// Packet MEM-5. A submit, a cancel or a tick is an entry of the record
+    /// too, also a refused one, and no step need follow it: their entries go
+    /// to the journal when they come to [`HELD_BYTES`].
+    fn took(&mut self, bytes: u64) -> Result<(), DriveError> {
+        self.since_bytes += bytes;
+        if self.journal_every > 0 && self.since_bytes >= HELD_BYTES {
+            self.checkpoint()?;
+        }
+        Ok(())
+    }
+
+    fn checkpoint(&mut self) -> Result<(), DriveError> {
+        (self.since_checkpoint, self.since_bytes) = (0, 0);
+        match self.pipe.checkpoint(self.cfg.ms_per_tick) {
+            Ok(()) => Ok(()),
+            Err(e) => Err(self.die(&e)),
+        }
     }
 
     fn step_once(&mut self) -> Result<StepReport, DriveError> {
@@ -530,10 +632,26 @@ impl Driver {
             Ok(x) => x,
             Err(e) => return Err(self.die(&e)),
         };
+        let stamps = self.times.is_some().then(|| executed.stamps());
         let ran = match self.pipe.conclude(&ran_plan, executed) {
             Ok(r) => r,
             Err(e) => return Err(self.die(&e)),
         };
+        if let Some(engine) = stamps {
+            let (status, tokens) = match &ran {
+                Ran::Result { produced, .. } => (0, per_request(produced)),
+                Ran::Failed { status } => (*status, Vec::new()),
+            };
+            let step = om_times::What::Step {
+                plan: plan_id,
+                status,
+                engine,
+                tokens,
+            };
+            if let Err(e) = self.time(&step) {
+                return Err(self.die(&e));
+            }
+        }
         self.stats.steps += 1;
         match ran {
             Ran::Result { result, produced } => {
@@ -643,7 +761,8 @@ impl Driver {
     }
 
     /// The engine. A test uses this to break the engine's state behind the
-    /// scheduler's back; nothing in the driver does.
+    /// scheduler's back; nothing in the driver does. The thread front reads
+    /// the engine's memory, state and row counts through it.
     pub fn engine_mut(&mut self) -> &mut Engine {
         &mut self.pipe.engine
     }
@@ -667,10 +786,17 @@ impl Driver {
         self.pipe.restore_points().map(|r| r.stats)
     }
 
-    /// Stage OFF. The wall time of each spill and restore so far, in order
+    /// Stage OFF. The wall times of the last spills and restores, in order
     /// (measurement only; see [`crate::restore::IoTime`]).
     pub fn restore_times(&self) -> Option<Vec<crate::restore::IoTime>> {
-        self.pipe.restore_points().map(|r| r.times.clone())
+        self.pipe.restore_points().map(|r| r.times())
+    }
+
+    /// Packet MEM-2, for tests: what the disk is said to have left, in place
+    /// of asking the file system.
+    #[cfg(any(test, feature = "test-seam"))]
+    pub fn set_disk_room(&mut self, room: crate::restore::Room) {
+        self.pipe.set_room(Some(room));
     }
 
     /// Context pages the receipt recorder read and digested, and digests it
@@ -718,14 +844,16 @@ impl Driver {
         self.pipe.engine.step_program_stats()
     }
 
-    /// The scheduler's input log so far.
-    pub fn input_log(&self) -> &InputLog {
-        &self.pipe.inputs
+    /// The scheduler's input log so far. As the other logs here, refused once
+    /// a checkpoint took entries from it: a journaled run's record is read
+    /// from its directory (packet MEM-5).
+    pub fn input_log(&self) -> Result<&InputLog, OmError> {
+        self.pipe.inputs.whole()
     }
 
     /// The scheduler's decision log so far.
-    pub fn decision_log(&self) -> &DecisionLog {
-        &self.pipe.decisions
+    pub fn decision_log(&self) -> Result<&DecisionLog, OmError> {
+        self.pipe.decisions.whole()
     }
 
     /// A copy of the persistent core's log so far, once the log writer has
@@ -785,14 +913,14 @@ impl Driver {
     /// Writes the run: the five logs and the manifest, into a new directory
     /// `dir`. Requires an idle, unfaulted driver. With a journal (packet
     /// WAL-1) `dir` must be the journal's: the last frames and a checkpoint
-    /// are journaled, the five logs and the manifest are written as without
-    /// a journal, and the journal is removed; the files are then the ones
-    /// written without one.
+    /// are journaled, the five logs are written from the journal and the
+    /// manifest after them, and the journal is removed; the files are then
+    /// the ones written without one.
     pub fn finish(mut self, dir: &Path) -> Result<RunRecord, OmError> {
         let ms = self.cfg.ms_per_tick;
         let Some(journal) = self.pipe.journal() else {
             let logs = self.pipe.into_logs()?;
-            return write_run(logs, ms, dir, false);
+            return write_run(logs, ms, dir);
         };
         let at = journal
             .lock()
@@ -808,21 +936,23 @@ impl Driver {
         }
         self.pipe.alive_for_finish()?;
         self.pipe.checkpoint(ms)?;
+        if let Some(t) = &mut self.times {
+            t.close()?;
+        }
         // Joins the writer: every checkpoint queued is on disk after this.
         let logs = self.pipe.into_logs()?;
         let manifest = manifest_of(&logs, ms);
-        let j = journal
+        let mut j = journal
             .lock()
             .map_err(|_| refuse("drive.journal", "the journal's lock is poisoned", ""))?;
         j.check_close(&manifest)?;
-        let rec = write_run(logs, ms, dir, true)?;
-        let b = rec.bytes;
-        j.retire([b[0], b[1], b[2], b[3], b[4]])?;
+        let rec = write_manifest(manifest, j.write_logs()?, dir)?;
+        j.retire()?;
         Ok(rec)
     }
 
     /// The regulator's log so far, for a test that reads it mid-run.
-    pub fn regulator_log(&self) -> Option<RegulatorLog> {
+    pub fn regulator_log(&self) -> Result<Option<RegulatorLog>, OmError> {
         self.pipe.regulator_log()
     }
 }

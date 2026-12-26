@@ -203,7 +203,8 @@ fn under_a_prefix_stable_plan_the_pointer_stays_in_the_head_and_quotes_its_names
         }
         other => panic!("not the pointer: {other:?}"),
     }
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    misses_every_file(&rig, &plan, &run);
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.log.head(), run.log.head());
 }
 
@@ -211,7 +212,7 @@ fn under_a_prefix_stable_plan_the_pointer_stays_in_the_head_and_quotes_its_names
 fn an_archived_run_replays_to_the_same_chain_and_a_changed_span_is_refused() {
     let mut rig = Rig::new("archive-replay");
     let (plan, run, _m) = archived_run(&mut rig);
-    let again = replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    let again = replay_loop(&plan, &run.log, &rig.store).unwrap();
     assert_eq!(again.outcome, run.outcome);
     assert_eq!(again.log.head(), run.log.head());
 
@@ -228,7 +229,7 @@ fn an_archived_run_replays_to_the_same_chain_and_a_changed_span_is_refused() {
     let last = changed.len() - 1;
     changed[last] ^= 0x01;
     std::fs::write(&file, &changed).unwrap();
-    let e = replay_loop(&plan, &run.log, &mut rig.store).unwrap_err();
+    let e = replay_loop(&plan, &run.log, &rig.store).unwrap_err();
     assert!(e.to_string().contains(&span.to_string()), "{e}");
 }
 
@@ -282,7 +283,7 @@ fn an_archive_entry_changed_in_the_log_is_refused() {
         .iter()
         .position(|k| matches!(k, EntryKind::Archive { .. }))
         .expect("the run archived");
-    let mut forge = |edit: &dyn Fn(&mut EntryKind)| {
+    let forge = |edit: &dyn Fn(&mut EntryKind)| {
         let mut kinds = kinds.clone();
         edit(&mut kinds[at]);
         let (bytes, head) = rechain(kinds);
@@ -290,7 +291,7 @@ fn an_archive_entry_changed_in_the_log_is_refused() {
         // run's.
         assert!(LoopLog::decode_verified(&bytes, run.log.head()).is_err());
         let log = LoopLog::decode_verified(&bytes, head).unwrap();
-        replay_loop(&plan, &log, &mut rig.store)
+        replay_loop(&plan, &log, &rig.store)
             .unwrap_err()
             .to_string()
     };
@@ -324,7 +325,7 @@ fn an_archive_entry_changed_in_the_log_is_refused() {
     kinds_without.remove(at);
     let (bytes, head) = rechain(kinds_without);
     let log = LoopLog::decode_verified(&bytes, head).unwrap();
-    let e = replay_loop(&plan, &log, &mut rig.store)
+    let e = replay_loop(&plan, &log, &rig.store)
         .unwrap_err()
         .to_string();
     assert!(e.contains(&format!("entry={at},")), "{e}");
@@ -415,7 +416,7 @@ fn the_pinned_head_and_a_standing_rule_survive_five_archive_rounds() {
         "[assistant] \n[call id={} name=echo]",
         String::from_utf8_lossy(&calls[0].id)
     )));
-    replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    replay_loop(&plan, &run.log, &rig.store).unwrap();
 }
 
 #[test]
@@ -436,7 +437,7 @@ fn a_recall_of_an_archive_that_does_not_exist_is_refused_by_type() {
         m.shown("r0"),
         "refused: no such archived message in this run (archive=1, message=0, archives=0)"
     );
-    replay_loop(&plan, &run.log, &mut rig.store).unwrap();
+    replay_loop(&plan, &run.log, &rig.store).unwrap();
 }
 
 #[test]
@@ -512,8 +513,8 @@ fn paired_the_same_replies_stop_without_a_policy_and_finish_with_one() {
     for (qa, qb) in a.requests.iter().zip(&b.requests).take(4) {
         assert_eq!(qa.messages, qb.messages);
     }
-    replay_loop(&without, &run_a.log, &mut rig_a.store).unwrap();
-    replay_loop(&with, &run_b.log, &mut rig_b.store).unwrap();
+    replay_loop(&without, &run_a.log, &rig_a.store).unwrap();
+    replay_loop(&with, &run_b.log, &rig_b.store).unwrap();
     println!(
         "PAIRED without_policy outcome={:?} turns={} | with_policy outcome={:?} turns={} archives={}",
         run_a.outcome,
@@ -522,4 +523,127 @@ fn paired_the_same_replies_stop_without_a_policy_and_finish_with_one() {
         run_b.turns,
         archives(&run_b).len()
     );
+}
+
+// ------------------------------------------------------------- PIN-1 (C65)
+
+/// The archive plan with a memory whose commit tool takes `pin`.
+fn pinning_parts() -> LoopPlanParts {
+    let mut p = super::agent_policy::with_memory(archive_parts(600, 2));
+    let commit = p
+        .tools
+        .iter_mut()
+        .find(|t| matches!(t.target, ToolTarget::MemoryCommit))
+        .unwrap();
+    commit.offer.params.insert(
+        0,
+        ParamDecl {
+            name: b"pin".to_vec(),
+            ty: ParamType::Bool,
+            description: b"keep it in view".to_vec(),
+            required: false,
+            default: None,
+            format: None,
+        },
+    );
+    p
+}
+
+fn pinned_commit(id: &str, summary: &str, pin: bool) -> om_harness::ir::harness_loop::NativeCall {
+    use om_harness::ir::harness_loop::ArgValue;
+    native(
+        id,
+        "memory_commit",
+        &[
+            ("pin", ArgValue::Bool(pin)),
+            ("summary", ArgValue::Str(summary.as_bytes().to_vec())),
+        ],
+    )
+}
+
+fn core_of(messages: &[Message]) -> Vec<(usize, String)> {
+    messages
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| match m {
+            Message::Notice {
+                role: NoticeRole::Core,
+                text,
+            } => Some((i, String::from_utf8(text.clone()).unwrap())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The model pins an entry; nothing changes until the archive step, which
+/// puts the core view before the first pointer, in the pinned head; an
+/// unpinned commit stays out of it; and the run replays from its log.
+#[test]
+fn a_pinned_entry_joins_the_core_view_at_the_archive_step_and_replays() {
+    use om_harness::{run_loop_ports, EnginePort, LoopPorts, MemoryPort};
+    let mut rig = Rig::new("pin-core-view");
+    let plan = plan(pinning_parts());
+    let mut m = model(vec![
+        calling_with(
+            vec![pinned_commit("m1", "the answer key is 42", true)],
+            usage(100, 5),
+        ),
+        calling_with(
+            vec![pinned_commit("m2", "a passing remark", false)],
+            usage(150, 5),
+        ),
+        calling_with(vec![echo("e3", "gamma")], usage(200, 5)),
+        calling_with(vec![echo("e4", "delta")], usage(500, 5)),
+        calling_with(vec![echo("e5", "epsilon")], usage(300, 5)),
+        calling_with(vec![finish("f", "done")], usage(320, 5)),
+    ]);
+    let mut notebook = super::agent_policy::Notebook::new();
+    let run = {
+        let mut tools = EnginePort::new(&rig.engine);
+        let ports = LoopPorts {
+            library: None,
+            code: None,
+            verifier: None,
+            memory: Some(&mut notebook as &mut dyn MemoryPort),
+            workspace: None,
+            turns: None,
+            bus: None,
+            regulator: None,
+        };
+        run_loop_ports(
+            &plan,
+            &mut m,
+            &mut tools,
+            &mut Clock::ticking(10),
+            &mut rig.store,
+            ports,
+        )
+        .unwrap_or_else(|e| panic!("the run aborted: {e}"))
+    };
+    assert_eq!(run.outcome, LoopOutcome::Finished);
+    assert_eq!(archives(&run).len(), 1, "{:?}", archives(&run));
+    // Before the archive step no request holds a core view.
+    for r in &m.requests[..4] {
+        assert!(core_of(&r.messages).is_empty());
+    }
+    // After it: one core view, at index 2, before the pointer, naming the
+    // pinned entry only.
+    let after = &m.requests[4].messages;
+    let core = core_of(after);
+    assert_eq!(core.len(), 1, "{core:?}");
+    assert_eq!(core[0].0, 2);
+    assert!(core[0].1.starts_with("[core memory]"), "{}", core[0].1);
+    assert!(core[0].1.contains("the answer key is 42"));
+    assert!(!core[0].1.contains("a passing remark"));
+    assert!(matches!(
+        after[3],
+        Message::Notice {
+            role: NoticeRole::Archived(1),
+            ..
+        }
+    ));
+    // It stays in the pinned head on the next turn.
+    assert_eq!(core_of(&m.requests[5].messages), core);
+    drop(notebook);
+    replays(&mut rig, &plan, &run);
 }

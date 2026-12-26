@@ -811,7 +811,7 @@ mod kernels {
 
     /// Plain data for the log's rules: which variant is bound where claims
     /// nothing about a machine.
-    fn binding() -> KernelBinding {
+    pub(super) fn binding() -> KernelBinding {
         KernelBinding::new(vec![(
             band(1, 3),
             vec![
@@ -963,4 +963,55 @@ mod kernels {
             "{m}"
         );
     }
+}
+
+/// Packet MEM-5. The two requests recorded into a log that gives its entries
+/// away after each one: the pieces are the file of a log that kept them, the
+/// rules hold across the gap, and the log is refused as a file of its own.
+#[test]
+fn a_log_that_gives_its_frames_away_writes_the_same_file() {
+    let whole = two_requests();
+    let mut l = log();
+    let mut file = l.encode_header();
+    let take = |l: &mut CoreLog, file: &mut Vec<u8>| {
+        file.extend(l.take_frames());
+        assert!(l.entries().is_empty());
+    };
+    l.begin(open(1, 10)).unwrap();
+    for (i, (tok, out)) in [(3u32, 4u32), (4, 5), (5, 6)].iter().enumerate() {
+        l.record_step(1, draft(i as u32, *tok, *out), measured(10 + i as u64))
+            .unwrap();
+        take(&mut l, &mut file);
+        assert_eq!(l.entry_count(), i + 1);
+    }
+    l.finish(
+        1,
+        close(StopReason::Budget),
+        RequestMeasured { total_wall_ns: 99 },
+    )
+    .unwrap();
+    take(&mut l, &mut file);
+    // A closed id stays closed when its receipt is gone.
+    refused(l.begin(open(1, 10)));
+    l.begin(open(2, 10)).unwrap();
+    l.record_step(2, draft(0, 7, 8), measured(5)).unwrap();
+    l.finish(
+        2,
+        close(StopReason::EndToken),
+        RequestMeasured { total_wall_ns: 7 },
+    )
+    .unwrap();
+    take(&mut l, &mut file);
+    assert!(l.take_frames().is_empty());
+    assert_eq!(file, whole.encode().unwrap());
+    assert_eq!((l.entry_count(), l.head()), (6, whole.head()));
+    let e = refused(l.encode());
+    assert!(e.contains("not whole") && e.contains("taken=6"), "{e}");
+    // It began, though it holds nothing.
+    let e = refused(l.bind_kernels(kernels::binding()));
+    assert!(
+        e.contains("after the log began") && e.contains("entries=6"),
+        "{e}"
+    );
+    assert!(whole.whole().is_ok());
 }

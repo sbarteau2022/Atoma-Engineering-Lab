@@ -1,5 +1,5 @@
 //! The in-process bus, for one-process brigades and tests (card section
-//! 3.4, "an in-process bus").
+//! 3.4, "an in-process bus"). No binary runs a brigade on it; the tests do.
 //!
 //! Provenance: written in this repository 2026-12-22, packet COORD-2, from
 //! evidence/review/coord-r22.txt (section 3.4). No source file is carried.
@@ -8,6 +8,7 @@
 //! to the coordinator), down (the coordinator's to the agent) and tap (the
 //! agent's sealed chain entries, as tap frames). Each queue is first in,
 //! first out, and a take empties what it returns: nothing is answered twice.
+//! The bus also holds one seat queue (packet EDGE-4, [`MemBus::put_seat`]).
 //!
 //! - The subagent's side is a [`MemEndpoint`] per agent, which implements
 //!   the loop's [`BusPort`]: the loop hands it each entry as it is minted
@@ -23,12 +24,12 @@
 //! are not `Send`, and a brigade on this bus runs in one thread, the driver
 //! interleaving the subagents and the coordinator. Nothing blocks: in one
 //! thread a wait for the other party would never end. So
-//! [`BusPort::wait`] does not sleep for `millis`: it first runs the pump the
-//! driver set with [`MemBus::set_pump`] (typically the coordinator's
-//! `pump`), which is how an in-process coordinator answers a proposal while
-//! the agent pauses, and then answers what is queued, as `poll` does. With
-//! no pump set, `wait` answers what is queued. A pump that fails is the
-//! wait's error.
+//! [`BusPort::wait`] does not sleep for `millis`: when nothing is queued
+//! down it first runs the pump the driver set with [`MemBus::set_pump`]
+//! (typically the coordinator's `pump`), which is how an in-process
+//! coordinator answers a proposal while the agent pauses, and then answers
+//! what is queued, as `poll` does. With no pump set, `wait` answers what is
+//! queued. A pump that fails is the wait's error.
 
 use super::coordinator::{tap_frame, CoordinatorBus, Delivery};
 use om_harness::agent::ports::BusPort;
@@ -119,7 +120,8 @@ impl MemBus {
         })
     }
 
-    /// Sets what [`BusPort::wait`] runs before it answers (module text).
+    /// Sets what [`BusPort::wait`] runs when nothing is queued down (module
+    /// text).
     pub fn set_pump(&self, pump: impl FnMut() -> Result<(), OmError> + 'static) {
         *self.pump.borrow_mut() = Some(Box::new(pump));
     }

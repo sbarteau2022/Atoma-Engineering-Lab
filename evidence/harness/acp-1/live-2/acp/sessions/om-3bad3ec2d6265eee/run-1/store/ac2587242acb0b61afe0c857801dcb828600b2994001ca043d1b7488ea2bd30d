@@ -1,0 +1,18 @@
+The first step succeeded: I appended `5` to `numbers.txt`, which now contains:
+
+```
+1
+2
+4
+5
+```
+
+However, the second step could not be completed — the shell executor repeatedly returned "the executor could not make the call" when I tried to run `sh ./check.sh`, so I was unable to execute the check.
+
+Based on the change, here's what would happen: the mean of 1, 2, 4, 5 is 12/4 = 3, so `stats.sh` would now print `3.00`. Since `check.sh` expects exactly `2.33`, it would print:
+
+```
+FAIL: expected 2.33, got 3.00
+```
+
+and exit with code 1.

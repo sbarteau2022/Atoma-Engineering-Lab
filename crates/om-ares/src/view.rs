@@ -1,7 +1,7 @@
 //! The view types of the app edge (ONE_MIND.md §3.4.2.1) and their JSON.
 //!
-//! Every response the edge sends is one of these, and every request body it
-//! reads is [`StartRun`] or [`SeatAct`]; no handler writes a field that is
+//! Every JSON response the edge sends is one of these, and every request body
+//! it reads is [`StartRun`] or [`SeatAct`]; no handler writes a field that is
 //! not here (API3). The TypeScript in `bindings/ares/view.ts` is generated
 //! from these types and never edited (G-BND-2, G-APP-1).
 //!
@@ -429,11 +429,15 @@ macro_rules! record {
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct RunSummary {
     pub id: RunId,
-    /// The plan's digest in the plan library.
-    pub plan: Digest,
-    /// The name of the principal that started it (the token file's name).
+    /// The digest of the plan its record names (in a coordinated run, of the
+    /// coordinator's policy); `null` while it has no whole record.
+    pub plan: Option<Digest>,
+    /// For a run started here, the plan's digest in the plan library.
+    pub library: Option<Digest>,
+    /// The name, in the principals file, of the one who started it; for a run
+    /// added by `om-ares runs add`, the name given with `--as`.
     pub started_by: String,
-    /// The `edge.log` place of the start act.
+    /// The `edge.log` place of the entry that started or added it.
     #[cfg_attr(test, ts(type = "string"))]
     pub started_seq: u64,
     pub state: RunState,
@@ -441,6 +445,7 @@ pub struct RunSummary {
 record!(RunSummary {
     id,
     plan,
+    library,
     started_by,
     started_seq,
     state
@@ -452,9 +457,10 @@ record!(RunSummary {
 pub enum RunState {
     Starting,
     Running,
-    /// The loop log closed. `outcome` is the loop's own word for why
-    /// (`LoopOutcome`); a finish is a claim by the model, not a verdict
-    /// (C41 b), so the edge does not call it one.
+    /// The run's record is whole. `outcome` is the loop's own word for why it
+    /// closed (`LoopOutcome`), or `coordinated` for a coordinated run; a finish
+    /// is a claim by the model, not a verdict (C41 b), so the edge does not
+    /// call it one.
     Closed {
         head: Digest,
         outcome: String,
@@ -462,7 +468,8 @@ pub enum RunState {
     Stopped {
         by: StopBy,
     },
-    /// The run could not go on; `hole` names what is missing.
+    /// The run has no record that can be shown; `hole` is a word for why:
+    /// `not_started`, `not_closed` or `record_does_not_verify`.
     Failed {
         hole: String,
     },
@@ -524,10 +531,16 @@ impl View for RunState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename_all = "snake_case"))]
 pub enum StopBy {
+    /// No answer of this edge says it yet.
     Coordinator,
+    /// No answer of this edge says it yet.
     Seat,
+    /// The edge that started it was stopped.
+    Edge,
+    /// The wall its plan gives.
+    Wall,
 }
-words!(StopBy { Coordinator => "coordinator", Seat => "seat" });
+words!(StopBy { Coordinator => "coordinator", Seat => "seat", Edge => "edge", Wall => "wall" });
 
 /// One agent of a run: the head of its chain and how many entries it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -544,6 +557,46 @@ record!(AgentStatus {
     entries
 });
 
+/// A proposal that waits for a person's `answer`, which names it. The texts are the agent's own words, for a person to read; they
+/// prove nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct OpenProposal {
+    pub agent: String,
+    /// The coordinator's entry that took it in: its receipt.
+    pub entry: Digest,
+    pub proposal: Digest,
+    pub why: String,
+    pub approach: String,
+    /// What it asks the coordinator, when it asks something.
+    pub ask: Option<String>,
+}
+record!(OpenProposal {
+    agent,
+    entry,
+    proposal,
+    why,
+    approach,
+    ask
+});
+
+/// A nudge an agent was sent: what a person's `order` names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct SentNudge {
+    pub agent: String,
+    /// The coordinator's entry that sent it: its receipt.
+    pub entry: Digest,
+    pub nudge: Digest,
+    pub text: String,
+}
+record!(SentNudge {
+    agent,
+    entry,
+    nudge,
+    text
+});
+
 /// One run's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -553,14 +606,20 @@ pub struct RunStatus {
     /// The `seq` of the last entry of the run's `events.log`.
     #[cfg_attr(test, ts(type = "string"))]
     pub events_head: u64,
-    /// Whether the run's coordinator reads a seat queue.
+    /// The run is under way and its plan has a seat; `false` once it has closed.
     pub seat: bool,
+    /// Both only while a person can act on the run, oldest first; of the
+    /// nudges the newest [`MAX_NUDGES`](crate::seat::MAX_NUDGES).
+    pub proposals: Vec<OpenProposal>,
+    pub nudges: Vec<SentNudge>,
 }
 record!(RunStatus {
     summary,
     agents,
     events_head,
-    seat
+    seat,
+    proposals,
+    nudges
 });
 
 /// A page of runs in start order; `next` is the id to ask after, or `null`
@@ -580,7 +639,8 @@ pub struct StartRun {
     pub plan: Digest,
     /// The task, 1 to `MAX_TASK_BYTES` bytes of UTF-8.
     pub task: String,
-    /// Turn the coordinator's seat queue on (a coordinated plan only).
+    /// Must say what the plan says ([`PlanRow::seat`]); a request that differs
+    /// is refused and nothing is started.
     pub seat: bool,
 }
 
@@ -625,6 +685,7 @@ pub enum EventSource {
     },
     Coord,
     /// An engine call, joined to its turn through the run's seal (SEAL-5).
+    /// Nothing in this build writes it.
     Engine {
         #[cfg_attr(test, ts(type = "string"))]
         request_id: u64,
@@ -692,7 +753,7 @@ pub enum EventBody {
     CoordEntry { entry: String },
     /// One model call as the seal binds it: the loop's turn and attempt, the
     /// server's ticket and admission frame, and the core log's receipt when
-    /// the run record closed it.
+    /// the run record closed it. Nothing in this build writes it.
     EngineCall {
         turn: u32,
         attempt: u32,
@@ -982,7 +1043,8 @@ record!(SeatReceipt {
 
 // ---- receipts and replay -------------------------------------------------
 
-/// Which log of a run an entry is in.
+/// Which log of a run an entry is in. The receipt route finds entries of
+/// `loop`, `coord` and `tap` only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(tag = "kind", rename_all = "snake_case"))]
 pub enum LogName {
@@ -1063,11 +1125,13 @@ record!(ReceiptView {
 pub enum LegVerdict {
     Pass,
     Fail,
+    /// Not checked here, so neither.
+    NotRun,
 }
-words!(LegVerdict { Pass => "pass", Fail => "fail" });
+words!(LegVerdict { Pass => "pass", Fail => "fail", NotRun => "not_run" });
 
-/// One leg of a replay (`replay_loop`, `dispatch verify`, `om-seal verify`)
-/// and the first fault it named.
+/// One leg of a replay ([`crate::replay`] names them) and the first fault it
+/// named, or why it was not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReplayLeg {
@@ -1081,15 +1145,24 @@ record!(ReplayLeg {
     first_fault
 });
 
-/// A closed run replayed from its files.
+/// A closed run replayed from its files. `verdict` is `fail` when a leg
+/// failed, else `not_run` when one was not run, else `pass`; `edge_seq` is the
+/// replay's entry in `edge.log`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ReplayVerdict {
     pub run: RunId,
     pub legs: Vec<ReplayLeg>,
     pub verdict: LegVerdict,
+    #[cfg_attr(test, ts(type = "string"))]
+    pub edge_seq: u64,
 }
-record!(ReplayVerdict { run, legs, verdict });
+record!(ReplayVerdict {
+    run,
+    legs,
+    verdict,
+    edge_seq
+});
 
 /// The facts sheet (R-4): its digest, the commit it was generated from, and
 /// its text.
@@ -1111,6 +1184,7 @@ record!(FactsSheet {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(rename_all = "snake_case"))]
 pub enum Method {
+    /// A `HEAD` is taken as this.
     Get,
     Post,
 }
@@ -1142,23 +1216,42 @@ record!(Limits {
     task_bytes
 });
 
-/// `GET /v1/edge`: the route table (API9), the limits, the edge's version.
+/// A plan of the plan library: what `StartRun.plan` may be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub struct PlanRow {
+    pub name: String,
+    pub digest: Digest,
+    /// A run of it has a seat, and `StartRun.seat` must say so.
+    pub seat: bool,
+}
+record!(PlanRow { name, digest, seat });
+
+/// `GET /v1/edge`: the route table (API9), the limits, the plans a run can be
+/// started of (none when the edge starts no runs), the edge's version and its page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EdgeInfo {
     pub version: String,
     pub routes: Vec<RouteRow>,
     pub limits: Limits,
+    pub plans: Vec<PlanRow>,
+    /// The page the edge serves: the digest of its manifest.
+    pub app: Option<Digest>,
 }
 record!(EdgeInfo {
     version,
     routes,
-    limits
+    limits,
+    plans,
+    app
 });
 
-/// Every refusal: the status, one stable word per cause, the hole's name
-/// when the cause is one, and words for the developer that never echo a
-/// token, a path outside the run root or a request byte.
+/// Every refusal of a route: the status, one stable word per cause, the hole's
+/// name when the cause is one, and words for the developer. They never echo a
+/// token or a query. A refused body is answered with the member's path, which
+/// for an unknown member is the name that was sent, and for a word or number
+/// out of range with the value sent. A 421 names the host that is not served.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 pub struct EdgeError {

@@ -18,6 +18,9 @@
 //! acceptance record made outside the run: a text file of `PASS <command>`
 //! and `FAIL <command>` lines, other lines ignored. That the file is about
 //! this run is the caller's claim; the receipt names the file by digest.
+//! One verifier's pass is not enough alone: `handback` (packet GOVERN-2)
+//! says that a contract was answered, not that the work is right, so a run
+//! it passed gives atoms only with an acceptance record.
 //!
 //! From an accepted run:
 //!
@@ -36,6 +39,7 @@
 //! The atoms and the receipt are functions of the run folder and the
 //! acceptance record alone: a second enrolment writes the same bytes.
 
+use crate::handback::HANDBACK;
 use crate::shell;
 use om_harness::ir::harness::{Digest32, Ended};
 use om_harness::ir::harness_loop::{
@@ -335,8 +339,19 @@ fn derive<S: DeliverableStore>(
     let (turn, summary, pass) = s
         .finish
         .ok_or("the chain is closed as finished and holds no finish")?;
+    let answered_only = plan
+        .parts()
+        .verifier
+        .as_ref()
+        .is_some_and(|v| v.name == HANDBACK.as_bytes());
     let evidence = match (record, pass) {
         (Some(r), _) => r.as_bytes().to_vec(),
+        (None, Some(_)) if answered_only => {
+            return Err(Refusal::NotKnowledge(format!(
+                "the {HANDBACK} checker passed this run: its contract was answered, which does \
+                 not say the work is right. Give the acceptance record (--accept)"
+            )))
+        }
         (None, Some(p)) => format!(
             "verifier {} pass {p}",
             plan.parts()
@@ -573,6 +588,64 @@ pub fn enrol(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, String>
 /// [`enrol`], saying whether a refusal is a fault or a run that is not
 /// knowledge.
 pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolment, Refusal> {
+    let (plan, log, store) = replayed(run_dir)?;
+    derive(&plan, &log, &store, accept)
+}
+
+/// What is known of how a run ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Judged {
+    /// [`enrol`] takes it, or it answered its last user turn without a finish
+    /// and an acceptance record of passed checks was given.
+    Accepted,
+    /// Its acceptance record holds a failed check, or a limit of its own plan
+    /// ended it before an accepted finish.
+    Failed,
+    /// Nobody said: no verifier and no record, a chain cut short, a run its
+    /// caller cancelled or whose model could not be reached, a session that
+    /// answered its last user turn and started no call with an effect.
+    Unjudged,
+}
+
+/// The plan, chain and store of a run that replays, and how it was judged:
+/// for a caller that wants the run and not its atoms (packet GOV-ACT).
+pub fn judged(
+    run_dir: &Path,
+    accept: Option<&[u8]>,
+) -> Result<(LoopPlan, LoopLog, DirStore, Judged), String> {
+    let (plan, log, store) = replayed(run_dir).map_err(|r| r.to_string())?;
+    let failed_check =
+        accept.is_some_and(|r| r.split(|b| *b == b'\n').any(|l| l.starts_with(b"FAIL ")));
+    let verdict = match log.closed() {
+        None | Some(LoopOutcome::Cancelled | LoopOutcome::ModelFailed(_)) => Judged::Unjudged,
+        Some(LoopOutcome::Finished) if !failed_check => match derive(&plan, &log, &store, accept) {
+            Ok(_) => Judged::Accepted,
+            Err(Refusal::NotKnowledge(_)) => Judged::Unjudged,
+            Err(Refusal::Fault(why)) => return Err(why),
+        },
+        // The worker answered its last user turn and did not call finish. Its
+        // own word is missing, not the outside checks'.
+        Some(LoopOutcome::TurnsDone) if !failed_check => match accept.map(std::str::from_utf8) {
+            None => Judged::Unjudged,
+            Some(record) => {
+                accepted_checks(record.map_err(|e| format!("the acceptance record: {e}"))?)?;
+                // Checks that pass on the tree as it was say nothing of a
+                // session that never started a call with an effect.
+                let mut entries = log.entries().iter();
+                if entries.any(|e| matches!(e.body().kind, EntryKind::Intent { .. })) {
+                    Judged::Accepted
+                } else {
+                    Judged::Unjudged
+                }
+            }
+        },
+        Some(_) => Judged::Failed,
+    };
+    Ok((plan, log, store, verdict))
+}
+
+/// Reads a run folder, checks its chain and replays it.
+fn replayed(run_dir: &Path) -> Result<(LoopPlan, LoopLog, DirStore), Refusal> {
     let plan = LoopPlan::decode(&read(&run_dir.join("plan.bin"))?).map_err(|e| e.to_string())?;
     let head = String::from_utf8_lossy(&read(&run_dir.join("loop.head"))?).into_owned();
     let head = om_mind::command::parse_digest("loop.head", head.trim())?;
@@ -581,8 +654,8 @@ pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolme
     if !at.is_dir() {
         return Err(format!("the run has no store (dir={})", at.display()).into());
     }
-    let mut store = DirStore::open(at).map_err(|e| e.to_string())?;
-    let again = replay_loop(&plan, &log, &mut store).map_err(|e| e.to_string())?;
+    let store = DirStore::open(at).map_err(|e| e.to_string())?;
+    let again = replay_loop(&plan, &log, &store).map_err(|e| e.to_string())?;
     if again.log.head() != head {
         return Err(format!(
             "the run replays to another chain (recorded={head}, replayed={})",
@@ -590,7 +663,13 @@ pub fn enrol_classified(run_dir: &Path, accept: Option<&[u8]>) -> Result<Enrolme
         )
         .into());
     }
-    derive(&plan, &log, &store, accept)
+    // Packet GOV-ACT: a run its governor acted on, only by the choice its
+    // past runs give.
+    if plan.parts().policy.acting.is_some() {
+        let kinds: Vec<_> = log.entries().iter().map(|e| &e.body().kind).collect();
+        crate::regulate::verify_acting(run_dir, &plan, &kinds).map_err(|e| e.to_string())?;
+    }
+    Ok((plan, log, store))
 }
 
 /// Makes the folder the atoms are written to. Second review, finding

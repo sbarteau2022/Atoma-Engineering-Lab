@@ -9,10 +9,12 @@
 
 use super::common::*;
 use super::dispatch::{
-    code, decomposition, dispatch, edits, repo, s, shown, template_with, RoutedPeer, ALPHA,
-    A_SCRIPT, BRAVO, B_SCRIPT, SLICES, TASK_A, TASK_B,
+    code, decomposition, dispatch, repo, s, shell, shown, two_packets, write, RoutedPeer, ALPHA,
+    A_SCRIPT, BRAVO, B_SCRIPT, SLICES,
 };
-use om_harness_model::govern::{parse_record, record_text, verify_governed};
+use super::handbacks::{finish, Work};
+use om_harness_model::govern::{parse_governed_block, parse_record, record_text, verify_governed};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -80,8 +82,14 @@ fn review(
     ] {
         std::fs::write(d.join("ev").join(f), text).unwrap();
     }
+    // The tree has no Cargo package, so nobody could say what else uses the
+    // files: an accept rules on that (packet GOVERN-2).
+    let graph = match verdict {
+        "accept" => "point graph:1 settled ev/try.txt no other file of the tree names a or b\n",
+        _ => "",
+    };
     let text = format!(
-        "om-govern review v1\nreviewer {who}\nreviewer-model {model}\ndispatch-head {head}\nverdict {verdict}\nprediction P1 held ev/p1.txt\nprediction P2 {p2} ev/p2.txt\nattempt ev/try.txt removed the ledger line and re-ran the merge check\nfinding F1 minor fixed ev/f1.txt the ledger line was missing in a draft\n"
+        "om-govern review v1\nreviewer {who}\nreviewer-model {model}\ndispatch-head {head}\nverdict {verdict}\nprediction P1 held ev/p1.txt\nprediction P2 {p2} ev/p2.txt\nattempt ev/try.txt removed the ledger line and re-ran the merge check\nfinding F1 minor fixed ev/f1.txt the ledger line was missing in a draft\n{graph}"
     );
     let path = d.join("review.txt");
     std::fs::write(&path, text).unwrap();
@@ -105,19 +113,54 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let dir = TempDir::new("govern");
     let root = repo(dir.path());
     let decomp = decomposition(dir.path(), &root, SLICES);
-    let runs = 2;
-    let peer = RoutedPeer::start(&[
-        (ALPHA, (0..runs).flat_map(|_| edits(A_SCRIPT)).collect()),
-        (BRAVO, (0..runs).flat_map(|_| edits(B_SCRIPT)).collect()),
-    ]);
-    let tpl = template_with(
-        dir.path(),
-        "run.template",
-        &peer.base(),
-        120,
-        &[("packet-a", TASK_A), ("packet-b", TASK_B)],
-        &[],
+    // Each child hands back what its slice asks for (packet GOVERN-2).
+    let after = |name: &str, files: &[(&str, &str)]| -> PathBuf {
+        let at = dir.path().join(name);
+        copy_tree(&root, &at);
+        for (path, text) in files {
+            write(&at, path, text);
+        }
+        at
+    };
+    let after_a = after(
+        "after-a",
+        &[
+            ("src/a.rs", "pub fn a() -> u32 {\n    10\n}\n"),
+            ("src/a/extra.rs", "pub fn extra() {}\n"),
+            ("ledger.md", "# ledger\n- packet zero\n- packet a\n"),
+        ],
     );
+    let after_b = after(
+        "after-b",
+        &[("src/b.rs", "pub fn b() -> u32 {\n    20\n}\n")],
+    );
+    let predictions = parse_governed_block(BLOCK).unwrap().predictions;
+    let replies = |slice: &str, script: &str, after: &Path| {
+        let work = Work {
+            id: ID,
+            slice,
+            predictions: &predictions,
+            touched: &[],
+            earlier: &[],
+            base: &root,
+            after,
+        };
+        let (_, last) = work.contracts();
+        let text = work.answers(&last).render();
+        vec![shell("c1", script), finish("c2", &text)]
+    };
+    // One child's command opens OUT to the other accounts of the machine (no
+    // jail governs a mode): the dispatcher closes it, says so in the summary,
+    // and the governed record holds that summary like any other.
+    let opens = format!(
+        "chmod 755 {} && {B_SCRIPT}",
+        s(&dir.path().join("governed"))
+    );
+    let peer = RoutedPeer::start(&[
+        (ALPHA, replies("packet-a", A_SCRIPT, &after_a)),
+        (BRAVO, replies("packet-b", &opens, &after_b)),
+    ]);
+    let tpl = two_packets(dir.path(), "run.template", &peer.base(), &[]);
     let gov = |r: &Path| -> Vec<String> {
         vec![
             "--prereg".into(),
@@ -169,6 +212,10 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     let out = dir.path().join("governed");
     let o = call(&out, &gov(&plan));
     assert_eq!(code(&o), 0, "{}", shown(&o));
+    let summary = std::fs::read_to_string(out.join("dispatch.txt")).unwrap();
+    assert!(summary.contains("\nrun-folder: "), "{summary}");
+    let mode = std::fs::metadata(&out).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
     let head = head_of(&out);
     // G2: the claim is entry 1 and binds the block and each prediction.
     let (bodies, _) =
@@ -305,9 +352,13 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
         "kind integrating\nreview {}\nbase {base_d}\nmerged {merged_d}",
         b2.len()
     ));
+    // The intent is in the record and not in the head yet, which is where a
+    // kill between the two writes leaves it: every command still reads the
+    // folder. It could not be read at all before (2026-12-25).
     let (text, gh) = record_text(&b2);
+    let head_before = std::fs::read(out.join("govern/govern.head")).unwrap();
+    assert_ne!(head_before, format!("{gh}\n").into_bytes());
     std::fs::write(out.join("govern/govern.record"), text).unwrap();
-    std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
     std::fs::copy(out.join("merged/src/a.rs"), root.join("src/a.rs")).unwrap();
     let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
     assert!(o.status.success(), "{}", shown(&o));
@@ -329,6 +380,192 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     assert!(o.status.success(), "{}", shown(&o));
     assert!(String::from_utf8_lossy(&o.stdout)
         .contains("review: accept by challenger\nintegrated: yes"));
+
+    // A command stopped after its entry and before the head file: `verify`
+    // says it, and the next command sets the head right though it refuses.
+    let head = out.join("govern/govern.head");
+    let right = std::fs::read_to_string(&head).unwrap();
+    let all = parse_record(&std::fs::read(out.join("govern/govern.record")).unwrap()).unwrap();
+    std::fs::write(
+        &head,
+        format!("{}\n", record_text(&all.0[..all.0.len() - 1]).1),
+    )
+    .unwrap();
+    let o = om_loop(&["govern", "verify", s(&out)]);
+    let said = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(
+        o.status.success() && said.contains("one entry behind the record"),
+        "{said}"
+    );
+    let o = om_loop(&["govern", "integrate", s(&out), "--into", s(&root)]);
+    assert!(err(&o).contains("already integrated"), "{}", shown(&o));
+    assert_eq!(std::fs::read_to_string(&head).unwrap(), right);
+    let o = om_loop(&["govern", "verify", s(&out)]);
+    assert!(
+        !String::from_utf8_lossy(&o.stdout).contains("behind"),
+        "{}",
+        shown(&o)
+    );
+
+    // Packet DEC-1: the report made at close has the claim and no review;
+    // each review and the integration compiled one of their own, whose
+    // decision log holds them. A finding's words are not in it.
+    let decisions = |suffix: &str| {
+        let at = dir
+            .path()
+            .join(format!("governed.report{suffix}/task.json"));
+        let v: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(&at).unwrap_or_else(|e| panic!("{}: {e}", at.display())),
+        )
+        .unwrap();
+        v["decisions"].clone()
+    };
+    let at_close = decisions("");
+    assert_eq!(
+        at_close["reviews"].as_array().unwrap().len(),
+        0,
+        "{at_close}"
+    );
+    assert_eq!(at_close["integrated"], false);
+    let rejected = decisions(".govern-3");
+    assert_eq!(rejected["reviews"][0]["verdict"], "reject", "{rejected}");
+    let last = decisions(".govern-6");
+    let reviews = last["reviews"].as_array().unwrap();
+    assert_eq!(reviews.len(), 2, "{last}");
+    assert_eq!(reviews[1]["verdict"], "accept");
+    assert_eq!(reviews[1]["reviewer"], "challenger");
+    assert_eq!(last["integrated"], true);
+    assert!(last["predictions"]
+        .as_array()
+        .is_some_and(|p| !p.is_empty()));
+    assert!(!dir.path().join("governed.report.govern-5").exists());
+
+    // Packet AGG-2: the index of the folder holds the latest report to the
+    // record and says the earlier ones no longer hold, since it has grown.
+    let o = Command::new(report_path_beside(&recorder_path()))
+        .args(["index", s(dir.path())])
+        .output()
+        .unwrap();
+    let table = String::from_utf8_lossy(&o.stdout).into_owned();
+    assert!(o.status.success(), "{}", shown(&o));
+    let line = |name: &str| {
+        table
+            .lines()
+            .find(|l| l.starts_with(&format!("{name}\t")))
+            .unwrap_or_else(|| panic!("{name} not in {table}"))
+            .to_string()
+    };
+    assert!(
+        line("governed.report.govern-6").contains("\tholds sums="),
+        "{table}"
+    );
+    assert!(
+        line("governed.report.govern-6").contains("integrated=yes"),
+        "{table}"
+    );
+    assert!(
+        line("governed.report").contains("\tdoes-not-hold"),
+        "{table}"
+    );
+
+    // Packet DEC-2: a rollback undoes the integration and is the decision
+    // log's rollback. Refused while the tree moved since the integration, or
+    // with a cause that is not one of the four.
+    let rb = |name: &str, cause: &str| {
+        let f = revs.join(name);
+        std::fs::write(revs.join("why-back.txt"), "the merge broke the build\n").unwrap();
+        std::fs::write(
+            &f,
+            format!("om-govern rollback v1\nby owner\ncause {cause}\nevidence why-back.txt\n"),
+        )
+        .unwrap();
+        f
+    };
+    let o = om_loop(&[
+        "govern",
+        "rollback",
+        s(&out),
+        s(&rb("bad", "boredom")),
+        "--into",
+        s(&root),
+    ]);
+    assert!(
+        err(&o).contains("is not a cause of a rollback"),
+        "{}",
+        shown(&o)
+    );
+    let b_now = std::fs::read_to_string(root.join("src/b.rs")).unwrap();
+    std::fs::write(root.join("src/b.rs"), "edited after\n").unwrap();
+    let file = rb("rollback", "regression");
+    let o = om_loop(&["govern", "rollback", s(&out), s(&file), "--into", s(&root)]);
+    assert!(
+        err(&o).contains("changed since the integration"),
+        "{}",
+        shown(&o)
+    );
+    std::fs::write(root.join("src/b.rs"), &b_now).unwrap();
+    let o = om_loop(&["govern", "rollback", s(&out), s(&file), "--into", s(&root)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert_eq!(
+        std::fs::read_to_string(root.join("src/a.rs")).unwrap(),
+        before
+    );
+    assert!(!root.join("src/a/extra.rs").exists());
+    let v = verify_governed(&out, Some(&plan)).unwrap();
+    let r = v.rollback.as_ref().unwrap();
+    assert!(!v.integrated && r.finished && r.entry == 7, "{v:?}");
+    assert_eq!(
+        (r.file.by.as_str(), r.file.cause.as_str()),
+        ("owner", "regression")
+    );
+    let o = om_loop(&["govern", "verify", s(&out)]);
+    assert!(String::from_utf8_lossy(&o.stdout)
+        .contains("integrated: no\nrollback: entry 7 by owner (regression)\n"));
+    let back = decisions(".govern-8");
+    assert_eq!(back["integrated"], false, "{back}");
+    let rolled = &back["rollbacks"][0];
+    assert_eq!(rolled["entry"], 7, "{back}");
+    assert_eq!(rolled["by"], "owner");
+    assert_eq!(rolled["cause"], "regression");
+    assert_eq!(rolled["finished"], true);
+    assert!(!back.to_string().contains("broke the build"));
+    for again in [
+        &["govern", "rollback", s(&out), s(&file), "--into", s(&root)][..],
+        &["govern", "integrate", s(&out), "--into", s(&root)][..],
+    ] {
+        let o = om_loop(again);
+        assert!(err(&o).contains("rolled back"), "{}", shown(&o));
+    }
+    // A rollback killed after its intent and one file finishes on the next
+    // call: the record without its last entry, the tree half way.
+    let mut cut = parse_record(&std::fs::read(out.join("govern/govern.record")).unwrap())
+        .unwrap()
+        .0;
+    cut.pop();
+    let (text, gh) = record_text(&cut);
+    std::fs::write(out.join("govern/govern.record"), text).unwrap();
+    std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
+    std::fs::copy(out.join("merged/src/b.rs"), root.join("src/b.rs")).unwrap();
+    std::fs::remove_dir_all(dir.path().join("governed.report.govern-8")).unwrap();
+    let o = om_loop(&["govern", "rollback", s(&out), s(&file), "--into", s(&root)]);
+    assert!(o.status.success(), "{}", shown(&o));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("finished an interrupted rollback"));
+    assert!(
+        verify_governed(&out, None)
+            .unwrap()
+            .rollback
+            .unwrap()
+            .finished
+    );
+    let o = Command::new(report_path_beside(&recorder_path()))
+        .args(["index", s(dir.path())])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .any(|l| l.starts_with("governed.report.govern-8\t")
+            && l.contains("\tholds sums=")
+            && l.contains("integrated=no rolled_back=yes")));
 
     // G5: stored evidence, a stored review and the bound block are proven
     // again by digest; a forged accept by the author is refused even with a
@@ -364,7 +601,8 @@ fn governed_work_needs_frozen_predictions_and_an_independent_accept_to_land() {
     std::fs::write(out.join("govern/govern.head"), format!("{gh}\n")).unwrap();
     assert!(verify_governed(&out, None).is_err());
     let _ = std::fs::remove_dir_all(&moved);
-    assert_ne!(
+    // The rollback left the base in place.
+    assert_eq!(
         before,
         std::fs::read_to_string(root.join("src/a.rs")).unwrap()
     );

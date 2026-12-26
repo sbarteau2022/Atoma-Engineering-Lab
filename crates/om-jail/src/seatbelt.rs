@@ -40,6 +40,10 @@
 //! terminal. So is an operation a later macOS adds, unless that system too
 //! leaves it out of the first rule.
 //!
+//! Of a folder whose control files are kept, `regex-quote` puts the path
+//! into a pattern as it is, as Firefox's SandboxPolicyContent.h does with the
+//! home folder's.
+//!
 //! Provenance: written in this repository (2026-12-25). No source file is
 //! carried. The operations and filters are ones that published profiles for
 //! current macOS use: OpenAI's description of the Codex sandbox
@@ -56,7 +60,7 @@
 //! mschulkind-oss/yolo-jail pull request 61 (Xcode's licence record) and
 //! anthropics/claude-code issue 116328 (the `sysctl.` names).
 
-use super::Network;
+use super::{Network, CONTROL_NAMES};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -183,10 +187,23 @@ impl Profile {
 /// it as well, as the Linux jail's read grant lets it.
 const READ: &str = "file-read* file-map-executable process-exec*";
 
-/// The profile that grants `full` (every right on files) and `read` (read,
-/// list and execute) beside the system directories, with the sockets of
-/// `network`. Every path is as the kernel names it.
-pub fn profile(full: &[PathBuf], read: &[PathBuf], network: Network) -> Profile {
+/// What follows a folder's own path in the path of one of its control files:
+/// [`CONTROL_NAMES`] at any depth, in any case, since a Mac's volume usually
+/// takes `.GIT` for `.git`.
+fn control_files() -> String {
+    let either = |c: char| match c.is_ascii_alphabetic() {
+        true => format!("[{c}{}]", c.to_ascii_uppercase()),
+        false => format!("[{c}]"),
+    };
+    let names = CONTROL_NAMES.map(|name| name.chars().map(either).collect::<String>());
+    format!("/(.*/)?({})(/|$)", names.join("|"))
+}
+
+/// The profile that grants `full` (every right on files), `kept` (the same,
+/// but its control files are only read) and `read` (read, list and execute)
+/// beside the system directories, with the sockets of `network`. Every path
+/// is as the kernel names it.
+pub fn profile(full: &[PathBuf], kept: &[PathBuf], read: &[PathBuf], network: Network) -> Profile {
     let mut lines: Vec<String> = BASE.iter().map(|line| line.to_string()).collect();
     let quoted = |filter: &str, names: &[&str]| -> String {
         names
@@ -212,6 +229,7 @@ pub fn profile(full: &[PathBuf], read: &[PathBuf], network: Network) -> Profile 
     let mut params = Vec::new();
     for (kind, operations, paths) in [
         ("FULL", format!("{READ} file-write*"), full),
+        ("KEPT", READ.to_string(), kept),
         ("READ", READ.to_string(), read),
     ] {
         for (at, path) in paths.iter().enumerate() {
@@ -219,6 +237,18 @@ pub fn profile(full: &[PathBuf], read: &[PathBuf], network: Network) -> Profile 
             lines.push(format!("(allow {operations} (subpath (param \"{name}\")))"));
             params.push((name, path.clone()));
         }
+    }
+    // Allowed but for the control files, and not refused after: so a grant
+    // of one of them by its own path holds, in whatever order they stand.
+    let control = control_files();
+    for at in 0..kept.len() {
+        let folder = format!("(param \"KEPT_{at}\")");
+        lines.push(format!(
+            "(allow file-write* (require-all (subpath {folder}) (require-not (regex (string-append \"^\" (regex-quote {folder}) \"{control}\")))))"
+        ));
+        // Moved into another grant, the folder's files would have paths that
+        // no rule names.
+        lines.push(format!("(deny file-write-unlink (literal {folder}))"));
     }
     if network == Network::Internet {
         lines.extend(INTERNET.iter().map(|line| line.to_string()));
@@ -237,9 +267,15 @@ mod tests {
     fn sample(network: Network) -> Profile {
         profile(
             &["/private/w (1)\")", "/t"].map(PathBuf::from),
+            &[],
             &[PathBuf::from("/r")],
             network,
         )
+    }
+
+    /// With a folder whose control files are kept.
+    fn keeping() -> Profile {
+        profile(&[], &[PathBuf::from("/p.q (1)")], &[], Network::Closed)
     }
 
     /// FNV-1a, 64 bits: enough to notice an edit.
@@ -273,6 +309,96 @@ mod tests {
                 crate::SEATBELT
             );
         }
+        let kept = crate::CONTROL_FILES_KEPT;
+        let mark = mark(&keeping().text);
+        assert_eq!(
+            mark, 744_927_188_911_091_317,
+            "the rule changed; give {kept} and its sister new names"
+        );
+    }
+
+    /// The rule for the control files, read by `grep -E`: which paths of a
+    /// granted folder a command may not change.
+    #[test]
+    fn the_control_files_are_kept_at_any_depth_and_in_any_case() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let kept = [
+            "/.git",
+            "/.GIT/hooks/x",
+            "/a/b/.git",
+            "/a/.vscode/tasks.json",
+        ];
+        let kept = [
+            &kept[..],
+            &[
+                "/.zed/a b",
+                "/.mcp.json",
+                "/.Claude/x",
+                "/.codex",
+                "/.agents/",
+            ],
+        ];
+        let open = [
+            "",
+            "/",
+            "/a.git",
+            "/.gitignore",
+            "/.github/x",
+            "/xgit/y",
+            "/git",
+            "/.zedx",
+        ];
+        let open = [&open[..], &["/a/mcp.json", "/.mcp.json5", "/src/.git-keep"]];
+        // A folder that lies in one so named itself: only what follows counts.
+        for folder in ["/p", "/h/.claude/worktrees/w"] {
+            let mut grep = Command::new("grep")
+                .args(["-E", &format!("^{folder}{}", control_files())])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let lines = |of: [&[&str]; 2]| -> String {
+                of.concat()
+                    .iter()
+                    .map(|p| format!("{folder}{p}\n"))
+                    .collect()
+            };
+            let asked = lines(open) + &lines(kept);
+            grep.stdin
+                .take()
+                .unwrap()
+                .write_all(asked.as_bytes())
+                .unwrap();
+            let said = grep.wait_with_output().unwrap().stdout;
+            assert_eq!(String::from_utf8(said).unwrap(), lines(kept));
+        }
+    }
+
+    /// A kept folder's files are written by one rule only, which leaves the
+    /// control files out; its path is asked for and never text.
+    #[test]
+    fn a_kept_folder_is_written_by_one_rule_that_leaves_its_control_files_out() {
+        let made = keeping();
+        assert_eq!(
+            made.params,
+            [("KEPT_0".to_string(), PathBuf::from("/p.q (1)"))]
+        );
+        assert!(!made.text.contains("p.q"), "{}", made.text);
+        let rules: Vec<&str> = made.text.lines().filter(|l| l.contains("KEPT_0")).collect();
+        let written = concat!(
+            r#"(allow file-write* (require-all (subpath (param "KEPT_0")) (require-not "#,
+            r#"(regex (string-append "^" (regex-quote (param "KEPT_0")) "PATTERN")))))"#
+        );
+        assert_eq!(
+            rules,
+            [
+                format!(r#"(allow {READ} (subpath (param "KEPT_0")))"#).as_str(),
+                &written.replace("PATTERN", &control_files()),
+                r#"(deny file-write-unlink (literal (param "KEPT_0")))"#,
+            ]
+        );
+        assert_eq!(made.text.matches("file-write*").count(), 1);
     }
 
     /// No path is in the text, so none can add a rule to it.
@@ -298,8 +424,11 @@ mod tests {
     /// close on each line, outside of quotes.
     #[test]
     fn every_line_is_one_whole_rule_and_the_first_closes_everything() {
-        for network in [Network::Closed, Network::Internet] {
-            let text = sample(network).text;
+        for (text, moves) in [
+            (sample(Network::Closed).text, 0),
+            (sample(Network::Internet).text, 0),
+            (keeping().text, 1),
+        ] {
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(
                 lines[..5],
@@ -327,9 +456,9 @@ mod tests {
             let denied: Vec<usize> = (5..lines.len())
                 .filter(|at| !lines[*at].starts_with("(allow "))
                 .collect();
-            let [taken_back] = denied[..] else {
-                panic!("{text}")
-            };
+            // The last keeps a folder whose control files are kept in its place.
+            assert_eq!(denied.len(), 1 + moves, "{text}");
+            let taken_back = denied[0];
             assert_eq!(
                 lines[taken_back],
                 r#"(deny file-read-data (subpath "/opt/homebrew/var") (subpath "/usr/local/var"))"#

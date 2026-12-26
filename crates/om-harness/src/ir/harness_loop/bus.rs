@@ -45,14 +45,18 @@
 //! opt-ask  = 0x01 | 0x02 kind:u8 (0x01 question | 0x02 tools | 0x03 slice | 0x04 well
 //!                                 | 0x05 budget) text:bytes (1 ..= 16384 UTF-8)
 //! done     = head:digest (not zero) entries:u64 (>= 2)
-//! nudge    = signal evidence_count:u32 (1 ..= 16) call_at* text:bytes (1 ..= 4096 UTF-8)
-//! order    = signal nudge:digest (not zero) evidence_count:u32 (1 ..= 16) call_at*
+//! nudge    = signal evidence_count:u32 (<= 16) call_at* text:bytes (1 ..= 4096 UTF-8)
+//! order    = signal nudge:digest (not zero) evidence_count:u32 (<= 16) call_at*
 //! answer   = proposal:digest (not zero) verdict
 //! verdict  = 0x01 approve | 0x02 amend text:bytes (1 ..= 16384 UTF-8)
 //!          | 0x03 stop text:bytes (1 ..= 16384 UTF-8)
 //! cancel   = (nothing)
 //! signal   = 0x01 repeated_call | 0x02 failing_calls | 0x03 spend_without_movement
+//!          | 0x04 seat
 //! ```
+//!
+//! `evidence_count` is 0 for the signal `seat` (packet EDGE-4) and at least 1
+//! for every other. Call lists are strictly ascending.
 //!
 //! # The coordinator's chain
 //!
@@ -66,6 +70,13 @@
 //!       | 0x05 close sent:u32 took:u32
 //!       | 0x06 asked agent:bytes proposal:digest (not zero) request:digest (not zero)
 //!              reply:opt-digest                     (packet COORD-2, the model answerer)
+//!       | 0x07 accept epoch:u64 (>= 1) member_count:u32 (1 ..= 4096)
+//!              (agent:bytes message:digest (not zero))*       agents in name order
+//!       | 0x08 governed agent:bytes signal nudge:u8 (0 | 1) receipt:digest (not zero)
+//!       | 0x09 seat agent:bytes act:digest (not zero) seq:u32 (>= 1)
+//!       | 0x0a seat_refused agent:bytes act:digest (not zero) seq:u32 (>= 1) why
+//! why   = 0x01 no_agent | 0x02 agent_not_open | 0x03 no_nudge | 0x04 no_proposal
+//!       | 0x05 not_the_answerer
 //! ```
 //!
 //! `read` records that the coordinator has read the subagent's chain up to
@@ -164,8 +175,8 @@ pub enum Trigger {
     StallLimit { stalled: u32 },
     /// The same-approach refusal was reached this many times in the run.
     SameApproach { refusals: u32 },
-    /// The coordinator ordered it after a nudge was ignored; the digest of
-    /// the order message.
+    /// The coordinator ordered it, after a nudge was ignored or on the
+    /// seat's act; the digest of the order message.
     Ordered { order: Digest32 },
 }
 
@@ -929,7 +940,8 @@ pub enum CoordKind {
         body: u8,
         seq: u32,
     },
-    /// Last entry.
+    /// Last entry. `sent` and `took` count the chain's `Sent` and `Took`
+    /// entries; a log check refuses other totals.
     Close { sent: u32, took: u32 },
     /// Packet COORD-2: the coordinator's model answerer was asked about
     /// the proposal of digest `proposal` from `agent`. `request` is the
@@ -977,6 +989,45 @@ pub enum CoordKind {
         act: Digest32,
         seq: u32,
     },
+    /// Packet EDGE-5: the seat's act number `seq` was taken in, stored and
+    /// not acted on, because of `why`. No message follows from it. `agent`
+    /// is the one the act names, whom the open entry may not.
+    SeatRefused {
+        agent: Vec<u8>,
+        act: Digest32,
+        seq: u32,
+        why: SeatRefusal,
+    },
+}
+
+/// Why a seat's act was not acted on: it came too late, or names what is
+/// not there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeatRefusal {
+    /// The coordinator does not watch such an agent.
+    NoAgent,
+    /// The agent's chain was not read, or it has closed or sent `Done`.
+    AgentNotOpen,
+    /// The order names no nudge sent to the agent.
+    NoNudge,
+    /// The answer names no proposal of the agent that is still open.
+    NoProposal,
+    /// The policy's answerer is not the seat.
+    NotTheAnswerer,
+}
+
+impl SeatRefusal {
+    pub const ALL: [SeatRefusal; 5] = [
+        SeatRefusal::NoAgent,
+        SeatRefusal::AgentNotOpen,
+        SeatRefusal::NoNudge,
+        SeatRefusal::NoProposal,
+        SeatRefusal::NotTheAnswerer,
+    ];
+
+    fn tag(self) -> u8 {
+        self as u8 + 1
+    }
 }
 
 /// Most messages one `Accept` entry may name.
@@ -1099,7 +1150,10 @@ impl CoordEntryBody {
                     return Err(bad("a governed entry names the zero receipt", ""));
                 }
             }
-            CoordKind::Seat { agent, act, seq } => {
+            CoordKind::Seat { agent, act, seq }
+            | CoordKind::SeatRefused {
+                agent, act, seq, ..
+            } => {
                 check_agent(agent)?;
                 if zero(act) || *seq == 0 {
                     return Err(bad(
@@ -1208,6 +1262,18 @@ impl CoordEntryBody {
                 put_bytes(&mut out, agent);
                 put_digest(&mut out, act);
                 out.extend_from_slice(&seq.to_le_bytes());
+            }
+            CoordKind::SeatRefused {
+                agent,
+                act,
+                seq,
+                why,
+            } => {
+                put_u8(&mut out, 0x0a);
+                put_bytes(&mut out, agent);
+                put_digest(&mut out, act);
+                out.extend_from_slice(&seq.to_le_bytes());
+                put_u8(&mut out, why.tag());
             }
         }
         Ok(out)
@@ -1340,7 +1406,7 @@ impl CoordEntryBody {
                     receipt: read_nonzero(&mut r, "receipt")?,
                 }
             }
-            0x09 => {
+            tag @ (0x09 | 0x0a) => {
                 let agent = read_agent(&mut r)?;
                 let act = read_nonzero(&mut r, "act")?;
                 let at = r.at();
@@ -1348,7 +1414,19 @@ impl CoordEntryBody {
                 if seq == 0 {
                     return Err(r.refuse_at(at, "a seat entry names act 0", "seq=0"));
                 }
-                CoordKind::Seat { agent, act, seq }
+                if tag == 0x09 {
+                    CoordKind::Seat { agent, act, seq }
+                } else {
+                    let (at, t) = r.tag("why")?;
+                    let why = SeatRefusal::ALL.into_iter().find(|w| w.tag() == t);
+                    let why = why.ok_or_else(|| r.unknown_tag("seat refusal", at, t))?;
+                    CoordKind::SeatRefused {
+                        agent,
+                        act,
+                        seq,
+                        why,
+                    }
+                }
             }
             other => return Err(r.unknown_tag("coordinator entry kind", tat, other)),
         };
@@ -1399,8 +1477,9 @@ pub const MAX_GRACE_TURNS: u32 = 1024;
 /// and `margin_permille` beside it as the record of how it was computed.
 /// The spends themselves are not in the policy: they are the history of
 /// other runs, which the policy's digest should not have to carry, and the
-/// monitor needs only the number. [`SpendEnvelope::from_spends`] is the one
-/// way this build computes one; a policy decoded from bytes is taken as it
+/// monitor needs only the number. [`SpendEnvelope::from_spends`] is what
+/// the number means, and no shipped program calls it yet (every policy one
+/// writes has no envelope); a policy decoded from bytes is taken as it
 /// was written (nothing here can re-check `tokens` without the spends).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendEnvelope {
@@ -1478,7 +1557,7 @@ pub enum AnswererPolicy {
 /// coordinator chain's `Open` entry.
 ///
 /// ```text
-/// policy   = "om-coord-policy" (15 bytes) version:u16 (=1)
+/// policy   = "om-coord-policy" (15 bytes) version:u16 (1 | 2)
 ///            repeat_window:u32 (repeat_count ..= 64) repeat_count:u32 (2 ..= 16)
 ///            failing_streak:u32 (1 ..= 16) grace_turns:u32 (1 ..= 1024)
 ///            envelope:(0x01 none | 0x02 tokens:u64 (>= 1) runs:u32 (>= 1)
@@ -1497,9 +1576,14 @@ pub enum AnswererPolicy {
 /// calls that make a signal always fit a nudge's evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CoordinatorPolicy {
+    /// How many of the newest calls are searched for a repeat.
     pub repeat_window: u32,
+    /// Occurrences of one call in that window that fire `repeated_call`.
     pub repeat_count: u32,
+    /// Failing calls in a row that fire `failing_calls`.
     pub failing_streak: u32,
+    /// Turns after a nudge was taken in within which the same signal brings
+    /// an order.
     pub grace_turns: u32,
     /// No envelope, no spend signal.
     pub envelope: Option<SpendEnvelope>,
@@ -1989,8 +2073,15 @@ mod tests {
                 seq: 1,
             },
         ];
+        let refused = SeatRefusal::ALL.map(|why| CoordKind::SeatRefused {
+            agent: b"a".to_vec(),
+            act: d(9),
+            seq: 2,
+            why,
+        });
         kinds
             .into_iter()
+            .chain(refused)
             .enumerate()
             .map(|(i, kind)| CoordEntryBody {
                 prev: d(i as u8 + 20),

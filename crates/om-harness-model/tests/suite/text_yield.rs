@@ -97,7 +97,7 @@ pub(super) fn read_run(out: &Path) -> (LoopPlan, LoopLog) {
     let plan = LoopPlan::decode(&std::fs::read(out.join("plan.bin")).unwrap()).unwrap();
     let head = hex(&std::fs::read_to_string(out.join("loop.head")).unwrap());
     let log = LoopLog::read_verified(&out.join("loop.log"), head).unwrap();
-    let again = replay_loop(&plan, &log, &mut DirStore::open(out.join("store")).unwrap()).unwrap();
+    let again = replay_loop(&plan, &log, &DirStore::open(out.join("store")).unwrap()).unwrap();
     assert_eq!(again.log.head(), head, "replay gave another chain");
     assert_eq!(again.log.encode(), log.encode());
     (plan, log)
@@ -131,20 +131,6 @@ fn outcome(log: &LoopLog) -> LoopOutcome {
     match log.entries().last().unwrap().body().kind {
         EntryKind::Close { outcome, .. } => outcome,
         ref other => panic!("{other:?}"),
-    }
-}
-
-pub(super) fn indexed(dir: &TempDir, out: &Path) {
-    let db = dir.path().join("telemetry.db");
-    for flags in [&[][..], &["--verify"][..]] {
-        let done = Command::new(recorder_path())
-            .arg("index")
-            .args(flags)
-            .arg(&db)
-            .arg(out)
-            .output()
-            .unwrap();
-        ok(&done);
     }
 }
 
@@ -517,7 +503,7 @@ fn the_server_arguments_and_environment_reach_the_child_and_are_bound() {
         let shown = String::from_utf8(peer.request_body(2)).unwrap();
         let (plan, _) = read_run(&out);
         let text = run_txt(&out);
-        std::fs::rename(&out, dir.path().join(format!("run-{}", ran.get()))).unwrap();
+        move_record(&out, &dir.path().join(format!("run-{}", ran.get())));
         ran.set(ran.get() + 1);
         (shown, text, plan)
     };
@@ -577,7 +563,7 @@ fn a_variable_given_by_name_reaches_the_server_and_no_record() {
         let done = om_loop_with_env(&peer, &out, &task, &flags, &[("OM_TEST_SECRET", value)]);
         let kept = dir.path().join(name);
         if out.exists() {
-            std::fs::rename(&out, &kept).unwrap();
+            move_record(&out, &kept);
         }
         (done, kept, peer)
     };

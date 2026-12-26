@@ -1,0 +1,290 @@
+Memory audit: results against PREREG.txt (2026-12-25).
+Provenance: written in this repository; every number is printed by a script or test named beside it.
+Machine: 4-core cloud processor, MLX 0.32.5's CPU backend, Qwen3.5-0.8B 8-bit. Not measured on Metal or CUDA. The machine was
+shared with other jobs, so times are rough; byte counts are exact.
+
+VERDICTS
+M1  HOLDS.  bf16 pages: 11.40 of 16 bits, 1.403 times smaller, bases chosen on another text. Byte planes and xz: 1.462.
+            Exponent entropy 2.93 of 8 bits, mantissa 6.97 of 7: the gain is all in the exponent.
+M2  HOLDS.  float32 state: best 1.164 times (byte planes, xz); exponent groups 1.124 to 1.142.
+M3  HOLDS.  Against the state 64 tokens earlier: xor and xz 1.170, difference and xz 1.165, groups 1.033. No gain of 10%.
+M4  WRONG.  Fixed-point pages code to 0.943 of their size (0.931 with xz), not 0.80. The second half held: they stay 1.89
+            times the bf16 page. The low byte of a number carries 8.000 bits. State: 54.73 of 64 bits a number.
+M5  HOLDS for fixed-point math: 0 of 39,077,208 state bytes and 0 of 394,752 page bytes differ after a rebuild in chunks of 16
+            and of 5. The library-math half is WRONG on this machine: 0 of 20,201,472 and 0 of 786,432 bytes differ
+            with chunks of 16, 5 and 1, where other bytes were expected. That is one device and one text, not a promise.
+            Added after the independent review, which found that the rebuild from tokens alone had never been run: it is
+            now in the same test. Fixed-point math, from token 0 with nothing kept, chunks of 5: 0 of 39,077,208 state
+            bytes and 0 of 789,504 page bytes differ; in one chunk of 32: the same. One text of 32 tokens, pages of 16.
+M6  WRONG.  At a limit of 8,192 tokens 3,174 of 9,335 recorded turns fit and the median fitting turn uses 0.664 of what it
+            reserves (mean 0.591), not under half. Seen beside it, not predicted: at 32,768, 8,546 fit, median 0.330,
+            mean 0.405.
+M7  HOLDS.  See the list: ten stores, one of them in the memory of the running server.
+
+Scripts: scripts/bench/state_bytes.py (M1 to M4), crates/om-core/tests/mlx_real_model/rebuild.rs (the dumps and M5),
+scripts/bench/context_used.py (M6), crates/om-drive/tests/record_growth.rs and reading (M7).
+
+M7, STORES THAT GROW WITH USE AND HAVE NO BYTE LIMIT (read at main 2ec4ae23)
+In memory, for as long as the server runs
+ 1  CoreLog.entries            crates/om-core/src/log.rs:460
+ 2  InputLog and DecisionLog   crates/om-sched/src/log.rs:265
+On disk
+ 3  Restore points and pages   crates/om-drive/src/restore.rs        (this packet: no longer across runs)
+ 4  Run journal                crates/om-drive/src/journal.rs        (removed only when the run closes)
+ 5  Edge and relay records     crates/om-server/src/relay.rs:522, 592
+ 6  Harness content store      crates/om-harness/src/store.rs
+ 7  Telemetry tables           crates/om-telemetry/src/rows.rs       (inserts, no delete)
+ 8  Mind blobs                 crates/om-mind/src/blob.rs            (put only)
+ 9  Sign-in log                crates/om-gate/src/gate.rs
+10  Coordinator log            crates/om-coord/src/log.rs
+Bounded already: the typed graph (om-dag, a node ceiling and eviction), the width store (a stated largest size), the
+page pool and the state store (allocated whole at start).
+
+THE RECORD IN MEMORY (1 and 2). Encoded bytes a step, one sequence, reference engine (record_growth.rs):
+  pages read   inputs  decisions  core    together
+  12           360     424        657     1,441
+  40           374     434        1,768   2,576
+  128          407     464        4,915   5,786
+Resident memory grew by 0.6 to 19.6 KB a step, 4 to 6 KB at most readings: the allocator grows in jumps, so the encoded sizes
+are the firmer figure. At 30 steps a second and 128 pages the encoded record alone is 0.62 GB an hour (5,786 x 30 x
+3,600). The memory plan counts none of it. This is the audit's most serious open finding. Packet MEM-5.
+
+PACKET MEM-1 (PREREG-MEM-1.txt)
+P1  WRONG.  Start with 32 checkpoints (646,447,104 bytes): 704.5 ms before, 152.3 ms after, 4.6 times and not 20. The files
+            were still in the file cache, so before is a best case; after is the cost of deleting them. Above the kill
+            line of 3.
+P2  HOLDS.  0 bytes of the earlier run left.
+P3  HOLDS.  The six tests of tests/restore_points.rs pass unchanged; two unit tests that stated the old rule were replaced and a third
+            was shortened.
+
+PACKET MEM-5 (PREREG-MEM-5.txt; tests/record_growth.rs record_leaves_memory; reference engine, a checkpoint every step,
+the journal on this machine's disk; before is main 843b105b with the same test)
+                                                     before                after
+  held after  10,032 steps                         84.71 MB              9.02 MB
+  held after 100,023 steps (3,031 requests)       757.70 MB              9.03 MB
+  growth from the first to the last             +794.5 %               +0.14 %
+  acting regulator, draft lane, width control,
+  4 queued, 10,032 to 100,056 steps                  -                +0.63 %  (3,785 preemptions; after the review)
+  contention: 20 pages, up to 4 running, 7 sent
+  at a time, 10,010 to 100,030 steps                 -                +1.08 %  (5,716 preemptions, 8,574 refused;
+                                                                               9.22 MB; after the review)
+  close: added to the peak, time             +504.18 MB, 1.27 s     +0.18 MB, 0.87 s     (record 304.3 MB)
+  a step, CPU time, 20 pairs of 4,000 steps    543.0 us median       525.9 us median      paired median -1.75 %
+R1  HOLDS after a correction.  0.14 %, 0.63 % and 1.08 % against the 5 % line. As first built it did NOT hold under contention:
+            the review measured up to +11.9 % (finding 1 below), a shape this packet's own test did not have.
+R2  HOLDS.  verify_run accepts the closed runs, and the frames given away piece by piece are the file of a log that kept them, byte
+            for byte, in each of the log types tested alone (input, decision, core, regulator).
+R3  HOLDS.  0.18 MB against 8 MB; 0.69 times the time.
+R4  HOLDS.  Two stores. The closed request ids in CoreLog, by reading: now ranges of whole groups of 64 ids, and one word for
+            a group with a gap. Growth is small, not zero: refused ids leave gaps, 16 bytes and a map entry for 64 ids. The width controller's receipts, by the measurement: +67.8 % from 4,092 to 40,128 steps under the
+            acting regulator with everything else done; dropped now after each step, since a replay writes them again.
+R5  HOLDS, as far as this machine shows: the quartiles of the pairs are -5.4 % and +4.3 %, so a cost under 2 % is not excluded by one
+            pair, only by the median of 20.
+Not covered: a run without a journal keeps its record in memory until it closes, as before. om-server always has a journal when it
+has a run directory. A disk that cannot keep up holds the driver at the writer's queue (4 checkpoints); it does not grow.
+The measurement is of the driver, not of the HTTP edge in front of it.
+With restore points on (--restore-points) memory still grows: +90 % from 4,008 to 40,008 steps (13.93 to 26.47 MB, the
+review's measurement), from the store's own list of its files. Closed by packet MEM-2, below.
+Found beside it: a test of tests/journal.rs copied the open journal while the writer was still appending (red on main,
+run 51827914564, 1,342 bytes of a record half written). It now waits for the writer.
+What the independent review of MEM-5 found (not to be certified as first written; no wrong or lost record found):
+ 1  The ranges of closed ids split at every gap, and a refused request is a gap: +11.9 %, +10.8 % and +3.9 % in three shapes
+    under preemption and refusal. Fixed (above), and the test has the shape now (TIGHT=1).
+ 2  Only a step started a checkpoint, so refused requests and cancels on a driver with nothing to run stayed in memory.
+    Fixed: a checkpoint is also taken when about 1 MB has gathered; a test refuses seven prompts of 40,000 ids.
+ 3  "4 at a time" ran one: a request needs 40 of the 48 pages. Corrected in the text; TIGHT=1 runs up to four.
+ 4  The journal was said to be in a memory file system and was on the disk. Corrected.
+ 5  The forward log gave a partial file without a word once entries had left. It refuses now, like the other four.
+ 6  Of 34 faults planted by hand 12 went unnoticed. Five now fail a test: a partial file of the input, decision or regulator
+    log, a kernel binding after the entries left, and width receipts kept. Not covered by a test: a closed log not synced
+    before the journal goes, the writer's counts moved on before a write that fails, and four checks inside the
+    close that repeat what the digests already hold.
+Older than this packet and left: a torn manifest.bin makes both verifiers refuse the run; on a full disk fault.txt is empty.
+
+PACKET MEM-2 (PREREG-MEM-2.txt; mem2-b3.txt; reference engine and the scheduler alone, made workloads from fixed seeds)
+B1  HOLDS.  Tokens equal without a budget, with room for all and with the budget cut in the middle of a run, and each run
+            replays. The runs were made at pipeline depth 1 and 2; that adds nothing, a recurrent model never runs ahead.
+B2  HOLDS.  At or under the budget after each input but for that input's own spills, checked after every input of the random test.
+B3  KILLED. Budget a quarter of what the run would write, 20 seeds, hit tokens, by cost against oldest used first:
+              typed index, a state every  1, 10, 100 tokens   645,620 / 647,240 / 647,436  against  647,144 / 647,864 / 648,056
+              page index                                       660,868 / 663,144 / 663,276  against  662,504 / 663,292 / 663,420
+            By cost was ahead on 1 to 6 seeds of 20. As written before the measurement, the priority is removed and what was
+            used longest ago goes first. Seen beside it and NOT predicted: at a sixteenth, by cost was ahead on 20 of 20
+            (592,012 against 559,364; 604,696 against 564,820). That is a lead for a packet with its own prediction, no result.
+            This table cannot be made again from the repository: the order by cost was removed with the prediction. Its
+            output is kept in mem2-b3.txt.
+B4  HOLDS.  The random test found a fault in the first version (the file of a parent that nobody needed any more was left). After the fixes 3,000 seeds in both forms: no difference, no stall, 45,276 files dropped.
+B5  HOLDS.  A 2 MB file system, tests/restore_points.rs a_full_disk_stops_a_run_without_a_budget_and_not_one_with: without a
+            measured budget the run stops after 52 requests ("database or disk is full"); with it all 6,000 are
+            served, 55,624 files dropped, 337,664 bytes at the most, read after the drops of each input.
+            What this does NOT show: that no disk can stop a server. The run's journal grows on the same disk, and the
+            spills of one input are written before the drops they cause. Another program that left 20,000 to 300,000
+            bytes free did not stop the run; one that left none did.
+Memory (tests/restore_points.rs a_run_that_spills_holds_its_memory; a folder of at most 1 MB, a journal, release build): 12.23 MB after
+            4,000 steps, 12.30 MB after 40,000 (+0.50 %), 36,554 files dropped. MEM-5's review had measured +90 % over the same
+            steps without a budget, on its own workload. The scheduler keeps an entry for each file, so memory follows the budget.
+Two faults older than this packet, found by it and fixed:
+ 1  A request running alone was ended for want of pages while 18 idle pages stood there: each idle block had a cached child, so none was
+    a leaf. Now, as a last resort, such blocks go too, deepest first. Only under a disk budget: without one
+    the request still ends, so that older records replay. That case is a lead for the audit of om-sched.
+ 2  The typed index raised its ceiling by every page spilled and evicted by age alone, so it could lose the entry
+    of a block still on disk. Under a budget it never evicts an entry that a cached or stored block needs: hit tokens 552,172
+    to 649,320 (+17.6 %) with room for every file. Without a budget it is as before, so that older records replay.
+The files are counted by their length; a disk gives whole blocks. The next measurement of free space corrects for it.
+
+WHAT THE INDEPENDENT REVIEW OF MEM-2 FOUND (at 5ab9b8a6; not certified until these were fixed, all in 7ad5f65d)
+F1  Without a disk budget a new last resort changed decisions, so some records made before this packet did not replay. It now acts
+    only under a budget. 202 of 202 runs recorded by main before the packet verify, 62 of them with a request ended for want of pages.
+F2  index.sqlite was not in the budget and grew by a row for each read and write for ever. The times are now kept in memory, the
+    last 4,096, and the index's own bytes count.
+F3  A disk with room for less than one page and one saved state made the scheduler write and drop the same file for ever. It now
+    writes nothing until there is room for one.
+F4  A damaged index.sqlite stopped each start. The index says nothing that a start needs: it is made anew each time.
+F5  A file removed by hand stopped the run at its drop. A drop now accepts that the file is gone.
+F6  Cost of a drop. Free space that falls to nothing drops all files in one step: 4,647, 8,880 and 17,166 files took 907, 921 and
+    1,770 ms, during which nothing is served. Left as it is and named here. The set of blocks still needed is counted again only
+    when the typed index has grown by an eighth, no longer at each request.
+F7  Not this packet's, also on main: with the typed index and very few pages, two requests can take each other's pages for ever.
+    A lead for the audit of om-sched.
+Of 31 faults planted by hand 14 went unnoticed. Planted again after new tests: 11 fail a test. Three do not, because the state they
+need was never reached in 3,000 random runs with a probe in place: the last resort with two or more running, a saved state on disk
+when the same one is computed again (only one still being written was seen, 486 times), and a second write of a state in flight.
+A longer run of the random test (3,000 seeds, 400 in CI) then failed once: the test, not the scheduler, was wrong. A page file
+that is being written again is no loss when its old copy goes.
+
+PACKET MEM-4, FIRST HALF: WHICH STATES TO KEEP (PREREG-MEM-4.txt; om-reuse mem4; mem4-states.txt; corpus c1, 24 sessions, 349
+prompts of 12,690 tokens on average; counted, no model run)
+                          dev, 10 sessions                       held, 14 sessions
+  a state at every page   1,596,288 tokens reused, 494 states    1,882,624 tokens reused, 548 states
+  lost with K =           2       3       8                      2       3       8
+  doubling                2.54 %  2.54 %  2.48 %                 4.22 %  4.22 %  2.46 %
+  even spacing            4.57 %  3.64 %  1.28 %                 4.80 %  3.08 %  1.04 %
+  the newest boundaries   2.54 %  2.54 %  2.54 %                 4.22 %  4.22 %  4.22 %
+  the exact prompt end    100 %   100 %   100 %                  100 %   100 %   100 %
+D1  HOLDS.  2.48 % and 2.46 % with 8 states.
+D2  HOLDS.  136 of 146 and 168 of 179 prompts depart within 64 tokens of the end of the one before; the median is 3 tokens.
+D3  WRONG.  Even spacing loses less than doubling with 8 states, on both splits, and with 3 on one.
+D4  HOLDS.  2.54 % and 4.22 % with 3 states. 2 do the same.
+D5  HOLDS, by far: a state at the exact prompt end was never of use, 0 of 325 times. The template opens the turn with a few tokens that
+            are gone or changed once the turn is history, so each next prompt departs just before that state.
+What it says. Two states, at the last page boundary and one page before it, keep 95.8 to 97.5 % of what 500 states keep. More states only
+buy the 21 prompts in 325 whose history was rewritten far back. The doubling rule stands against its kill line, but nothing here
+prefers it: two states are as good as eight of them, and even spacing is better than both at eight.
+Not shown: branching workloads, another template, another harness, the replies' own ids (not in the corpus), and time.
+
+PACKET MEM-4, SECOND HALF: THE SCHEDULER ITSELF OVER THE RECORDED SESSIONS (2026-12-25; no model, no time measured)
+Read: which prompt tokens need not be computed when the scheduler keeps few recurrent states for each request, against one state every s pages.
+Files: mem4-sched.txt (F), mem4-bytes-c1.txt (G), mem4-bytes-c3.txt (H), mem4-bytes-c3b.txt (I). Lines in millions of tokens.
+  best row at the same bytes      plain stride          rule of few states
+  c1 dev, 2 / 4 / 8 GB            0.16 / 1.06 / 1.46    0.39 / 1.21 / 1.52
+  c1 held, 2 / 4 / 8 GB           0.01 / 0.83 / 1.47    0.22 / 1.12 / 1.55
+  c3 sessions 1-24, 2 / 4 / 8 GB  1.01 / 3.74 / 6.01    1.71 / 4.55 / 8.27
+  c3 sessions 25-48, 4 / 8 GB     2.33 / 5.73           4.47 / 7.24
+F2  WRONG.  In the pools the MLX server plans for 4 sequences the rule loses 10.0 % (dev) and 1.3 % (held) and wins nothing: slots were never short.
+F3  HOLDS.  9.0 and 10.4 times fewer bytes written to restore points. A plain state at every 8th page already gives 6.5 times on dev.
+G1  HOLDS.  A state at every page cannot hold the longest prompt of c1 in 2, 4 or 8 GB, so the server refuses it.
+G2  HOLDS.  G3  WRONG.
+H1  WRONG.  The guess for a stride the server chooses alone resumes 51 % and 77 % of the best plain stride at 4 and 8 GB. Not built.
+H2  HOLDS.
+I1  WRONG, by 1.7 points in one case of four.  I2  HOLDS.
+E1  WRONG (the last two alone lose 0.00 % on both splits).  E2 HOLDS.  E3 has nothing left to reduce.  E4 is in mem4-states.txt.
+F1 (equal tokens) was not run: the rule went before it was due.
+H1 also gave 49,075 against 1,009,153 at 2 GB: 4.9 %.
+WHAT WAS NOT SAID, found by the independent review. The two arms differed in one more thing. A plain stride also makes the scheduler keep a state at each
+prompt's exact end, off every page boundary (machine.rs, "unfull"), which D5 above found useful 0 of 325 times; the rule's arm switched it off (commit 6579efcb) and
+neither this file nor the prereg said so. The reviewer ran c3 sessions 25-48 with that state alone switched off (tokens resumed):
+  budget, pages for a state    plain stride    the same without that state    rule of few states
+  4 GB, 64                     2,002,944       2,711,552                      2,169,600
+  4 GB, 128                    2,334,720       3,866,624                      4,465,088
+  8 GB, 64                     5,718,016       7,651,328                      7,139,712
+  8 GB, 128                    1,892,352       7,241,728                      7,238,912
+So most of the rule's lead in these rows, and in the table above for all we know, is that state and not the choice of few; at 8 GB a plain stride without it is ahead of the rule.
+It takes the slots the useful states need. Dropping it is the next packet (MEM-6), with its own prediction. The "64" of the help text was measured with it on.
+The measuring programs had few tests of their own. Seven faults planted by hand (the last token not run, twice; tool texts left out of the head; the
+scheduler's hit count read in place of tokens not computed; the running states or their slots left out of the budget; a stall taken for the end): six
+fail a new test. The stall does not: a pool too small is refused by the scheduler before one can happen.
+DECIDED: the rule is dropped, by the line written before the last run. In the table above it is ahead everywhere, and it is dropped all the same:
+the line was mine to set and was set before the numbers. Coming back to it takes a new packet with another ground (for instance measured time on a
+device), not these numbers read again.
+What stays is a fact about a setting that exists: --checkpoint-stride 1 serves the longest recorded prompts in none of these budgets, and 64 pages is the best
+plain stride in 5 of the 11 cases read (split and budget), within 16 % of the best in 4 more, at 64 % of it in one (c1 dev, 8 GB, where 16 is
+best), and no use in one (c1 held, 2 GB, where none is). The help text says so.
+Prediction C3 (ONE_MIND 3.5.6), "under 5 % lost against a state at every page", is WRONG for the scheduler: 10.0 % on dev.
+What it says for MEM-3: at one state for 64 pages, 71 % of a restore point's bytes are pages. Coded at 1.40 and 1.16 times it becomes 1.32 times smaller,
+under MEM-3's line of 1.35 if states are counted too.
+The pools are a budget cut in two, not the server's plan: `--max-running 4` with a context of 560 pages plans 2,240 pages, these runs have 87 to 8,301.
+Read "9 of 11" and "cannot hold the longest prompt" as of such a cut; "in 2, 4 and 8 GB" was read on c1 alone. Each round waits for all sessions before
+the next, which is hard on a policy that drops what was used longest ago.
+Not shown: branching workloads, another harness, another model's sizes of page and state, time.
+
+PACKET MEM-6: THE STATE AT EACH PROMPT'S EXACT END IS GONE (PREREG-MEM-6.txt; mem6-bytes.txt; no model, no time measured)
+Best distance between states in each case, before and after (distance in pages), and the distance of 64 against today's best:
+  sessions       budget      before            after            change      at 64 today
+  c1 dev          2 GB     163,840 (128)     319,488 (128)    +95.0 %      253,952   -20.5 %
+  c1 dev          4 GB   1,064,960 ( 64)   1,236,992 ( 64)    +16.2 %    1,236,992    +0.0 %
+  c1 dev          8 GB   1,457,152 ( 16)   1,481,728 ( 16)     +1.7 %    1,298,432   -12.4 %
+  c1 held         2 GB       8,192 (128)      81,920 (128)   +900.0 %       47,341   -42.2 %
+  c1 held         4 GB     831,488 ( 64)   1,130,496 ( 64)    +36.0 %    1,130,496    +0.0 %
+  c1 held         8 GB   1,466,368 ( 16)   1,585,152 ( 32)     +8.1 %    1,536,000    -3.1 %
+  c3 1-24 held    2 GB   1,009,153 ( 64)   1,373,697 ( 64)    +36.1 %    1,373,697    +0.0 %
+  c3 1-24 held    4 GB   3,739,648 ( 64)   4,493,312 ( 64)    +20.2 %    4,493,312    +0.0 %
+  c3 1-24 held    8 GB   6,012,928 ( 64)   7,847,936 (128)    +30.5 %    7,794,688    -0.7 %
+  c3 25-48 held   4 GB   2,334,720 (128)   3,866,624 (128)    +65.6 %    2,711,552   -29.9 %
+  c3 25-48 held   8 GB   5,728,256 ( 32)   7,651,328 ( 64)    +33.6 %    7,651,328    +0.0 %
+Rows that can be compared (same sessions, budget and distance): 49. More resumed in 44, equal in 1, less in 4: c3 1-24 at 4 GB and 32 pages -1.6 %,
+at 8 GB and 8 pages -2.5 %, at 8 GB and 16 pages -2.6 %; c1 held at 8 GB and 16 pages -0.1 %. Why was not read; which
+blocks are dropped differs from before, and with a state so often a freed slot is worth least. None of the four is the best distance of its case today.
+P1  HOLDS.  The four rows come out to the token: 2,711,552; 3,866,624; 7,651,328; 7,241,728.
+P2  WRONG by one row: c1 held, 8 GB, 16 pages, resumes 2,048 tokens fewer (0.14 %). Its line was 1 %. On c3, which P2 did not name, three rows lose more
+    than 1 %, as said above; had the line named c3, the gain would have to be reported as none. It is reported with these rows beside it.
+P3  HOLDS.  c3 1-24: +20.2 % at 4 GB, +30.5 % at 8 GB.
+P4  HALF.   202 of 202 recordings made before MEM-2 replay. But four expected values that count no state moved too: the pinned heads of a scripted
+    run in om-sched's log_tests.rs (the old ones stay pinned, under the old rule), the totals of prompt and
+    decode work in acting_cost.rs (evidence/review/length-history.txt, part 6; its conclusions H-2 and H-3 stand), the fold of a kernel record in
+    kernels.rs, and the printed configuration compared in om-server. Each moved because fewer slots are taken or the configuration has one more field.
+P5  HOLDS over the suites: no expected token changed. Not shown with a real model.
+The help text of --checkpoint-stride is made from the last columns: 64 pages is best or at most 13 % behind in 8 of the 11 cases; in the other three
+128 is best and 64 is 20 to 42 % behind.
+Read the figures as of a budget cut in pages and slots by hand (see MEM-4), on three sets of recorded sessions of one harness.
+Independent review, 2026-12-25 (another agent, the code at b4c8e12b): no fault in the scheduler or in replay. 400 pairs of runs of the reference engine
+with the rule on and off, with preemption, restore from disk and small pools: tokens and end reasons differ in none, scheduler counts in 389 (that test
+is not kept here). 12 rows of mem6-bytes.txt came out again to the token. It found the best "before" of c3 25-48 at 8 GB misread (+33.8 % was written for
++33.6 %) and distances 16 and 32 not rerun there; both are put right above, and the four rows are at the end of mem6-bytes.txt. It planted 16 faults; the
+tests caught 12. Three of the other four have a test now. The fourth is older than this packet: under the old rule, which only replay uses, a state also
+kept where a prompt ends on a boundary would pass the unit tests.
+LEFT: om-intel still plans one state more for each sequence than there are boundaries in its context. It is a spare slot in the shared pool now, and is
+left for the plan's own next change, since the served pools follow the plan.
+
+PACKET MEM-3: PAGES CODED WITHOUT LOSS ON DISK (PREREG-MEM-3.txt; mem3-code.txt): MEASURED AND DROPPED
+N1  HOLDS.  1.395 times smaller on both texts, bases included, every byte back.
+N2  Not read by itself. From N1 and M2: 1.30 times, page and state together, one state for 64 pages.
+N3  WRONG, inside its kill line: a restore of a coded page takes 1.04 and 1.06 times a raw one (line 1.10), on a busy machine. The first arrangement
+    of the same bits took 1.7 to 2.0 times.
+N4  WRONG.  Writing takes 2.5 times as long, not 1.5. No work was put into the writer.
+N5  WRONG.  Prompt tokens resumed, sum of the four sets of recorded sessions, 4 GB for pages and states, a state every 64 pages:
+      no disk (MEM-6's rows)              9,572,352
+      a disk with room for all           32,944,128
+      a fifth of what that writes        32,940,032 raw    32,940,032 coded
+      a tenth                            32,776,192 raw    32,931,840 coded    +0.5 % (asked for: 10 %)
+      a twentieth                        31,977,472 raw    32,452,608 coded    +1.5 %
+N6  Not built.
+DECIDED: dropped, by the line written before. Fewer bytes on a disk that is not short resume nothing more. The code is out of the tree; a commit named in
+mem3-code.txt holds it.
+WHAT IT SHOWS INSTEAD. The restore folder itself is the gain: 3.4 times the tokens resumed, 80 % of all prompt tokens, and a twentieth of what it
+would write (0.2 to 1.3 GB a set) keeps 97 % of that. The folder is off unless --restore-points names one.
+Not shown: time (a restore of a page against computing its 64 tokens), a disk shared with much other work, many more sessions on one disk (there the
+budget is shorter and coding could come back, as a new packet), pages in main memory, another model.
+
+WHAT WAS DECIDED
+M1: a coded page was worth a packet, on disk first (MEM-3, measured and dropped). M2, M3: no coded state; fewer states was measured and dropped (MEM-4), rebuilding across a restart not begun.
+M4: no code brings fixed-point serving under 1.7 times the memory; only a narrower number format could. M6: at 8,192
+tokens promising pages by need is not worth its risk by the stated line; at 32,768 it is asked again with its own line.
+
+WHAT THE INDEPENDENT REVIEW FOUND (at 21187b2e; the code certified, the design text not until corrected)
+ 1  The text let a saved state stand in for the pages before it. Attention reads those pages, so it cannot. Corrected.
+ 2  The exact rebuild was called proven; it is a small sample. Corrected, and the missing case measured (above).
+ 3  Of 14 faults planted by hand 5 went unnoticed. Three now fail a test: no unlock on drop, a removal error ignored, the
+    lock file truncated. Two do not: an ignored error of a file system without locks (none at hand) and a size read
+    through a link (the server refuses links before the store opens).
+Left as they are, each a refusal by name or a hand's work in a live run's folder: a directory with a restore point's name stops each start until it is removed; deleting the lock file under a running server, or
+starting a server older than this packet there, lets two runs share the folder.
