@@ -609,6 +609,7 @@ fn a_pinned_entry_joins_the_core_view_at_the_archive_step_and_replays() {
             turns: None,
             bus: None,
             regulator: None,
+            journal: None,
         };
         run_loop_ports(
             &plan,

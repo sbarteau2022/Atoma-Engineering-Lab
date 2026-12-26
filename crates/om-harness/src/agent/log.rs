@@ -287,6 +287,12 @@ impl LoopReceipt {
     pub fn digest(&self) -> Digest32 {
         self.digest
     }
+
+    /// This receipt's frame of the log file, the bytes [`LoopLog::encode`]
+    /// writes for it (packet LOOP-WAL).
+    pub fn frame(&self) -> Vec<u8> {
+        frame_bytes(&self.body.encode(), &self.digest)
+    }
 }
 
 /// An ordered, chained list of loop receipts. Obtained only from a run of the
@@ -306,7 +312,8 @@ pub struct LoopLog {
     entries: Vec<LoopReceipt>,
 }
 
-fn header_bytes() -> Vec<u8> {
+/// The first bytes of a log file: its kind and version, before any frame.
+pub fn header_bytes() -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(LOOP_LOG_MAGIC);
     out.extend_from_slice(&LOOP_LOG_VERSION.to_le_bytes());

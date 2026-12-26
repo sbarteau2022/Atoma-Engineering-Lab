@@ -49,6 +49,7 @@
 //! in); and `--build-tool propose` (a redesign refuses build tools until the
 //! proposal is taken, so the tool that takes it cannot be one).
 
+use crate::coord_sources::{AnswererEndpoint, EnvelopeFrom};
 use om_coord::SpoolEndpoint;
 use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
 use om_harness::ir::harness_loop::{
@@ -346,8 +347,11 @@ pub const POLICY_HEADER: &str = "om-loop dispatch coord v1";
 ///        "repeat-count " n LF       repeats in the window that nudge
 ///        "failing-streak " n LF     failing calls in a row that nudge
 ///        "grace-turns " n LF        turns a nudge may go unheeded before an order
-///        "envelope none" LF         the spend signal: not built for a dispatch
-///        "answerer " ("rule" | "seat") LF   the rule, or a person on the seat (a model answerer is not built here)
+///        "envelope " ("none" | "past " sha256 " " margin) LF
+///                                   the spend signal: none, or the envelope over a
+///                                   past-runs file (`--past-runs FILE`)
+///        "answerer " ("rule" | "seat" | "model " endpoint " " model " " window " " key-env-or-"-") LF
+///                                   the rule, a person on the seat, or a model
 ///        "redesign-bound " n LF     the brigade's redesigns past which a proposal is stopped
 ///        "wait-ms " n LF            each child's --coord-wait-ms
 ///        "on-silence " ("own" | "close") LF
@@ -368,7 +372,9 @@ pub const POLICY_HEADER: &str = "om-loop dispatch coord v1";
 /// EDGE-4, ONE_MIND.md §3.4.2.1) opens the spool's seat queue
 /// `spool/.seat/in/`, where the edge writes a person's nudges, orders,
 /// answers and cancels; each is a `Seat` entry of the coordinator's chain
-/// before the message it causes. `answerer seat` needs it.
+/// before the message it causes. `answerer seat` needs it. `envelope past`
+/// and `answerer model` are read by [`crate::coord_sources`] (findings 4
+/// and 1 of the outside review, ONE_MIND.md §8.4.74).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DispatchCoord {
     pub coordinator: CoordinatorPolicy,
@@ -379,6 +385,13 @@ pub struct DispatchCoord {
     pub nudges: bool,
     /// Packet GOV-5: the coordinator's nudges are governed.
     pub governed: bool,
+    /// `envelope past`: the policy's envelope is `None` until
+    /// [`DispatchCoord::bind_past_runs`] is given the file.
+    pub envelope_from: Option<EnvelopeFrom>,
+    /// The bytes of the past-runs file, once bound.
+    pub past_runs: Option<Vec<u8>>,
+    /// `answerer model`: where the coordinator's model answers.
+    pub answerer_endpoint: Option<AnswererEndpoint>,
 }
 
 /// The spool's directory under a dispatch's output directory.
@@ -435,24 +448,38 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
     let (n, v) = field("grace-turns")?;
     let grace_turns: u32 = num(n, "grace-turns", &v)?;
     let (n, v) = field("envelope")?;
-    if v != "none" {
-        return Err(fault(
-            n,
-            "the envelope is `none`: the spend envelope is computed from earlier finished runs' spends, which a dispatch does not hold, so it is not built for a dispatch",
-        ));
-    }
+    let envelope_from =
+        match v.as_str() {
+            "none" => None,
+            v => match v.strip_prefix("past ") {
+                Some(rest) => Some(EnvelopeFrom::parse(rest).map_err(|e| fault(n, &e))?),
+                None => return Err(fault(
+                    n,
+                    "the envelope is `none` or `past SHA256 MARGIN_PERMILLE` (a past-runs file)",
+                )),
+            },
+        };
     let (n, v) = field("answerer")?;
     let answerer_line = n;
+    let mut answerer_endpoint = None;
     let answerer = match v.as_str() {
         "rule" => AnswererPolicy::Rule,
         // Packet EDGE-4: a person on the seat answers (needs `seat on`).
         "seat" => AnswererPolicy::Seat,
-        _ => {
-            return Err(fault(
-                n,
-                "the answerer is `rule` or `seat`: a model answerer needs a model port in the dispatcher, which is not built",
-            ))
-        }
+        v => match v.strip_prefix("model ") {
+            Some(rest) => {
+                let e = AnswererEndpoint::parse(rest).map_err(|e| fault(n, &e))?;
+                let identity = e.identity().map_err(|e| fault(n, &e))?;
+                answerer_endpoint = Some(e);
+                AnswererPolicy::Model { identity }
+            }
+            None => {
+                return Err(fault(
+                    n,
+                    "the answerer is `rule`, `seat` or `model ENDPOINT MODEL WINDOW KEY_ENV`",
+                ))
+            }
+        },
     };
     let (n, v) = field("redesign-bound")?;
     let redesign_bound: u32 = num(n, "redesign-bound", &v)?;
@@ -538,10 +565,49 @@ pub fn parse_dispatch_coord(bytes: &[u8]) -> Result<DispatchCoord, String> {
         same_approach,
         nudges,
         governed,
+        envelope_from,
+        past_runs: None,
+        answerer_endpoint,
     })
 }
 
 impl DispatchCoord {
+    /// Binds the past-runs file of an `envelope past` policy: the envelope
+    /// is computed from it and set in the coordinator's policy. Refuses a
+    /// file for a policy without the line, and a file that is not the one
+    /// named. Until this is done the policy has no envelope, so every caller
+    /// that opens, recovers or replays the coordinator calls it first
+    /// ([`DispatchCoord::needs_past_runs`]).
+    pub fn bind_past_runs(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        let Some(from) = &self.envelope_from else {
+            return Err("--past-runs is given and the policy's envelope is `none`".to_string());
+        };
+        self.coordinator.envelope = Some(from.envelope(&bytes)?);
+        self.past_runs = Some(bytes);
+        Ok(())
+    }
+
+    /// Refuses `envelope past` and `answerer model` where `what` does not
+    /// open them (a coordinated plan of the edge, an arms run).
+    pub fn without_outside_sources(&self, what: &str) -> Result<(), String> {
+        if self.envelope_from.is_some() {
+            return Err(format!(
+                "the coordinator policy's `envelope past` is built for `om-loop dispatch` only, not for {what}"
+            ));
+        }
+        if self.answerer_endpoint.is_some() {
+            return Err(format!(
+                "the coordinator policy's `answerer model` is built for `om-loop dispatch` only, not for {what}"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The policy names a past-runs file and none is bound yet.
+    pub fn needs_past_runs(&self) -> bool {
+        self.envelope_from.is_some() && self.past_runs.is_none()
+    }
+
     /// The `--coord-*` arguments of the child named `agent`, whose spool is
     /// `spool` (relative to the child's working directory).
     pub fn child_args(&self, agent: &str, spool: &Path) -> Vec<String> {
@@ -634,7 +700,13 @@ mod tests {
     fn every_line_of_a_policy_file_is_held_to_its_rule_and_named() {
         for (from, to, want) in [
             ("envelope none", "envelope 100 3 1200", "line 6"),
+            ("envelope none", "envelope past 12 1200", "line 6"),
             ("answerer rule", "answerer model", "line 7"),
+            (
+                "answerer rule",
+                "answerer model http://127.0.0.1:1 m 10 -",
+                "line 7",
+            ),
             ("nudges off", "nudges maybe", "line 13"),
             ("repeat-count 3", "repeat-count 03", "line 3"),
             ("max-redesigns 2", "max-redesigns 9", "line 11"),

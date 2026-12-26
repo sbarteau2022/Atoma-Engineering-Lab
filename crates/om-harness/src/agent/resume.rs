@@ -19,8 +19,8 @@
 use super::code::{CodePort, CodeRefusal, CodeSeam, FileFact, SymbolFact};
 use super::log::{LoopLog, LoopReceipt};
 use super::ports::{
-    BusPort, Dispatched, LibraryError, LibraryPort, LoopPorts, ModelError, ModelPort, Reading,
-    RunControl, ToolPort, VerifierPort, VerifyAnswer,
+    BusPort, Dispatched, JournalPort, LibraryError, LibraryPort, LoopPorts, ModelError, ModelPort,
+    Reading, RunControl, ToolPort, VerifierPort, VerifyAnswer,
 };
 use super::replay::{
     recorded, refuse_replay, replay_loop, RecordedBus, RecordedCode, RecordedControl,
@@ -465,6 +465,15 @@ pub fn may_start_from(plan: &LoopPlan) -> Result<(), OmError> {
     }
 }
 
+/// The caller's journal, held for the shorter borrow of the ports below.
+struct Forward<'j>(&'j mut dyn JournalPort);
+
+impl JournalPort for Forward<'_> {
+    fn append(&mut self, receipt: &super::log::LoopReceipt) -> Result<(), OmError> {
+        self.0.append(receipt)
+    }
+}
+
 /// Runs `plan` from the start of `turn` of the finished run `log`, whose
 /// bytes are in `kept`; nothing is written there. The ports are as for
 /// [`run_loop_ports`], except that only the verifier, the workspace, the
@@ -542,6 +551,7 @@ where
         (None, None) => None,
         _ => return Err(lacks("code")),
     };
+    let mut journal = ports.journal.map(Forward);
     let sent = |e: &LoopReceipt| match &e.body().kind {
         EntryKind::Outbox { message, .. } => Some(*message),
         _ => None,
@@ -561,6 +571,9 @@ where
         workspace: workspace.as_mut().map(|w| w as &mut dyn WorkspacePort),
         library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
         code: code.as_ref().map(|c| c as &dyn CodePort),
+        // Packet LOOP-WAL: the entries made again from the old run go to
+        // the journal too, so it starts at entry 0 like any run's.
+        journal: journal.as_mut().map(|j| j as &mut dyn JournalPort),
         bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
         ..LoopPorts::default()
     };
