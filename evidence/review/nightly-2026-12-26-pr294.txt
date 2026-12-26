@@ -34,4 +34,4 @@ Checks at this head (repo gates, no Rust code changed so no cargo test is in sco
 Scoped CI at 59dcccd2: scope, scripts and readers, fmt/clippy/test/freeze: success (other jobs skipped by scope).
 Metal: the run is GitHub's hosted M1, not the owner's M1; nothing was measured on Metal in this session.
 
-CERTIFIED: PR 294 at 59dcccd2c2fe0a4ea9b7f40c0a00e13ac9d2ae7b MLX-unverified (not measured on Metal)
+CERTIFIED: PR 294 at 59dcccd2b8df055a200f683777027602306f2ee0fb7ac95a24af644dbe285b5b MLX-unverified (not measured on Metal)
