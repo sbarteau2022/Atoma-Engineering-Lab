@@ -19,6 +19,7 @@
 
 use crate::coord_run::CoordRun;
 use crate::port::run_lane;
+use crate::shell::LEAD;
 use crate::steps::{Step, Steps, FOLDERS};
 use crate::wire::{render_request, Asked};
 use om_coord::SpoolEndpoint;
@@ -462,10 +463,11 @@ pub struct From {
 }
 
 /// The lines of `run.txt` that say what a run's shell reaches.
-const REACH: [&str; 4] = [
+const REACH: [&str; 5] = [
     "shell-confinement: ",
     "shell-env: ",
     "shell-grants: ",
+    LEAD,
     "control-files: ",
 ];
 
@@ -547,12 +549,16 @@ impl From {
     /// Refuses a shell that reaches more or less than the first run's: its
     /// jail, the paths and the variables given to it are not in the plan.
     /// `lines` are this run's of `run.txt`, held to that run's file, which no
-    /// chain covers. A variable's value is in neither.
+    /// chain covers. A variable's value is in neither. A run recorded before
+    /// 2026-12-26 does not say where its paths led ([`LEAD`]), and then that
+    /// is not asked.
     pub fn same_reach(&self, lines: &str) -> Result<(), String> {
         let of = |l: &&str| REACH.iter().any(|name| l.starts_with(name));
-        let now: Vec<&str> = lines.lines().filter(of).collect();
         let facts = run_facts(&self.past.dir).map_err(|e| e.to_string())?;
         let was: Vec<&str> = facts.iter().map(String::as_str).filter(of).collect();
+        let led = was.iter().any(|l| l.starts_with(LEAD));
+        let asked = |l: &&str| of(l) && (led || !l.starts_with(LEAD));
+        let now: Vec<&str> = lines.lines().filter(asked).collect();
         match was == now {
             true => Ok(()),
             false => Err(format!(

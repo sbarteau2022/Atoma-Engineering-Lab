@@ -67,7 +67,7 @@ use om_harness::jail::{Network, CONTROL_NAMES, KEEPS_CONTROL_FILES};
 use om_harness::Jail;
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const PROGRAM: &str = "/bin/bash";
@@ -110,15 +110,14 @@ pub struct JailChoice {
 
 impl JailChoice {
     /// The jail of this choice, which grants `read` and `write` beyond the
-    /// workspace. On a system whose jail can, the control files of what
-    /// `write` names are kept ([`control_line`]). Refuses, naming the option
-    /// to give, a machine that cannot hold it.
+    /// workspace ([`also`]). Refuses, naming the option to give, a machine
+    /// that cannot hold it.
     pub fn jail(self, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Result<Jail, String> {
-        let keep = KEEPS_CONTROL_FILES && !write.is_empty();
-        let mut jail = Jail::new(read, write, self.network)?;
-        if keep {
-            jail = jail.keep_control_files(false)?;
-        }
+        let jail = also(
+            Jail::new(Vec::new(), Vec::new(), self.network)?,
+            read,
+            write,
+        )?;
         match self.gpu {
             true => jail.with_gpu(),
             false => Ok(jail),
@@ -168,6 +167,70 @@ impl JailChoice {
                 format!("{shown} closes={}{gpu}", jail.closes().join(","))
             }
         }
+    }
+}
+
+/// `jail` with `read` and `write` granted too. On a system whose jail can,
+/// the control files of what may be written are kept ([`control_line`]).
+pub fn also(jail: Jail, read: Vec<PathBuf>, write: Vec<PathBuf>) -> Result<Jail, String> {
+    let jail = jail.also(read, write)?;
+    match KEEPS_CONTROL_FILES && jail.write().len() != 0 {
+        true => jail.keep_control_files(false),
+        false => Ok(jail),
+    }
+}
+
+/// How the line of `run.txt` begins that says where the operator's paths led
+/// when the run was given them (audit JAI-1, 2026-12-26). A run holds its
+/// paths from its start, but a run started later follows the same names
+/// anew, after the commands of the first may have put links there. So
+/// whoever starts one after another says where they led at first, and a run
+/// they lead elsewhere for refuses to start ([`same_lead`]).
+pub const LEAD: &str = "shell-grants-lead: ";
+
+/// Set for the runs of a dispatch, an arms run and a trial: their [`LEAD`]
+/// line, as the command found it before its first run.
+pub const LEAD_VAR: &str = "OM_LOOP_SHELL_GRANTS_LEAD";
+
+fn lead(leads: [Vec<&Path>; 2]) -> String {
+    if leads.iter().all(Vec::is_empty) {
+        return String::new();
+    }
+    let [read, write] = leads;
+    format!("{LEAD}read={read:?} write={write:?} (where those paths led when the run began, which is what every command had)\n")
+}
+
+/// The [`LEAD`] line of a run whose commands are given `grants`. Empty when
+/// the operator gave no path.
+pub fn lead_line(grants: &Jail) -> String {
+    lead(grants.leads())
+}
+
+/// The [`LEAD`] line of a run with the options `args`, were it started now.
+pub fn lead_of(args: &[String]) -> Result<String, String> {
+    let of = |flag: &str| {
+        args.windows(2)
+            .filter(|w| w[0] == flag)
+            .map(|w| std::fs::canonicalize(&w[1]).map_err(|e| format!("{flag} {}: {e}", w[1])))
+            .collect::<Result<Vec<PathBuf>, String>>()
+    };
+    let (read, write) = (of("--shell-read")?, of("--shell-write")?);
+    // As the line of a jail, which has the same paths by the same names.
+    Ok(lead(
+        [&read, &write].map(|of| of.iter().map(PathBuf::as_path).collect()),
+    ))
+}
+
+/// Refuses paths that lead elsewhere than `was`, the line of a run or a
+/// command before this one.
+pub fn same_lead(was: &str, now: &str) -> Result<(), String> {
+    match was.trim_end() == now.trim_end() {
+        true => Ok(()),
+        false => Err(format!(
+            "a path of --shell-read or --shell-write does not lead where it led before, so a command may have put something else at its name; then: {:?}, now: {:?}",
+            was.trim_end(),
+            now.trim_end()
+        )),
     }
 }
 

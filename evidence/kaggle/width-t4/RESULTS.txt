@@ -1,0 +1,17 @@
+WIDTH-T4, results. 2026-12-26. Provenance: written in this repository. Kaggle kernel atoma-width-t4 v1, one Tesla T4, main 2b38ca3e, every step
+exit 0 (summary.txt). Table as printed by width_t4.py: table.txt; every run: runs.tar.gz.
+
+                     1 stream          4 streams         8 streams
+8-bit  ours          24.2 ms  41 t/s   75.1 ms  53 t/s   178.8 ms  45 t/s
+       mlx-lm        17.4     58       41.8     96       594.6     14
+4-bit  ours          30.0     33       95.9     42       220.4     36
+       mlx-lm        18.4     54       63.3     63       585.6     14
+ms between tokens of one stream; t/s is all streams together.
+
+W1  holds: T(8)/T(4) is 2.38 and 2.30, under 2.5. The prediction of 1.7 to 2.2 missed: the cliff of 9 to 15 times is gone, a slope is left.
+W2  holds for ours: every stream's tokens are the same alone, among 4 and among 8. In mlx-lm one of the first four streams changes on each checkpoint.
+W3  holds: mlx-lm's T(8)/T(4) is 14.2 and 9.3. It has the cliff in the product it calls.
+W4  holds: at 8 streams ours gives 3.3 and 2.6 times mlx-lm's tokens a second, at 1 and 4 streams 0.56 to 0.72 of them.
+Not good enough: ours gives FEWER tokens a second in all at 8 streams than at 4 (45 against 53, 36 against 42). A batch of 8 should not be opened on this chip
+while 4 streams serve more, or the 8 rows need a product of their own on CUDA. That is a cost for the width rule to read from its own timings
+(om-drive width.rs), not a fixed limit.

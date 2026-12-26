@@ -1,0 +1,22 @@
+8bit: ms between tokens of one stream (each run), tokens a second in all
+  mlxlm  1 streams    17.39  (17.41 17.37 16.29 17.15 17.83 17.48)     57.5
+  mlxlm  4 streams    41.77  (40.16 42.84 41.77)     95.8
+  mlxlm  8 streams   594.57  (594.57 594.22 594.57)     13.5
+  ours   1 streams    24.24  (23.69 24.41 23.98 24.72 24.61 24.06)     41.3
+  ours   4 streams    75.10  (74.03 75.80 75.10)     53.3
+  ours   8 streams   178.80  (179.08 178.80 178.28)     44.7
+  ours   T(8)/T(4) = 2.38
+  ours   streams whose tokens change with the width: none
+  mlxlm  T(8)/T(4) = 14.23
+  mlxlm  streams whose tokens change with the width: [1]
+4bit: ms between tokens of one stream (each run), tokens a second in all
+  mlxlm  1 streams    18.43  (17.87 18.34 18.01 18.51 18.60 18.62)     54.3
+  mlxlm  4 streams    63.28  (63.28 64.57 63.11)     63.2
+  mlxlm  8 streams   585.63  (585.63 585.39 586.27)     13.7
+  ours   1 streams    30.03  (30.16 30.04 30.03 29.95 30.14 29.85)     33.3
+  ours   4 streams    95.93  (95.14 96.25 95.93)     41.7
+  ours   8 streams   220.39  (220.39 217.49 220.67)     36.3
+  ours   T(8)/T(4) = 2.30
+  ours   streams whose tokens change with the width: none
+  mlxlm  T(8)/T(4) = 9.25
+  mlxlm  streams whose tokens change with the width: [2]

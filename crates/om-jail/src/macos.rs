@@ -47,6 +47,17 @@ const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 #[derive(Debug)]
 pub struct Held(Profile);
 
+/// A granted path as the kernel names it: a profile's rules are on those
+/// names, so a link put at the caller's name later leads to one that no rule
+/// allows.
+pub type Opened = PathBuf;
+
+/// Follows `path` once.
+pub fn open(path: &Path) -> std::io::Result<(Opened, PathBuf)> {
+    let real = std::fs::canonicalize(path)?;
+    Ok((real.clone(), real))
+}
+
 /// 0: there is no Landlock here ([`Jail::abi`]).
 pub fn ready() -> Result<u32, String> {
     static CHECKED: OnceLock<Result<(), String>> = OnceLock::new();
@@ -160,25 +171,16 @@ pub fn closes(jail: &Jail) -> Vec<&'static str> {
     ]
 }
 
-/// The profile of `jail` around `working_dir`, with every path as the kernel
-/// names it. One that cannot be followed is an error naming it.
-pub fn hold(jail: &Jail, working_dir: &Path) -> Result<Held, String> {
-    let real = |path: &PathBuf| {
-        std::fs::canonicalize(path).map_err(|e| {
-            refuse(
-                "a path the jail grants cannot be followed",
-                format!("{}: {e}", path.display()),
-            )
-        })
-    };
-    let all = |paths: Vec<&PathBuf>| paths.into_iter().map(real).collect::<Result<Vec<_>, _>>();
-    let working_dir = working_dir.to_path_buf();
-    let read = all(jail.read.iter().collect())?;
-    let (mut full, mut kept) = (all(jail.tmp.iter().collect())?, Vec::new());
-    let work = all(vec![&working_dir])?;
+/// The profile of `jail` around `work`, with every path as the kernel named
+/// it when it was granted.
+pub fn hold(jail: &Jail, work: &Grant) -> Result<Held, String> {
+    let all =
+        |grants: &[Grant]| -> Vec<PathBuf> { grants.iter().map(|g| g.held.clone()).collect() };
+    let read = all(&jail.read);
+    let (mut full, mut kept) = (all(jail.tmp.as_slice()), Vec::new());
     for (paths, keep) in [
-        (work, jail.kept == Some(true)),
-        (all(jail.write.iter().collect())?, jail.kept.is_some()),
+        (vec![work.held.clone()], jail.kept == Some(true)),
+        (all(&jail.write), jail.kept.is_some()),
     ] {
         for path in paths {
             let named = path.file_name().is_some_and(|name| {

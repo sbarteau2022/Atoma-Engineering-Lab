@@ -1,0 +1,43 @@
+om-jail: what the predictions became, and what the fixes showed. 2026-12-26.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 531a84bb with probe/audit.rs.txt; Linux 6.18,
+cloud machine of 4 CPUs with other work running, so times are read as ratios.
+
+STATUS: NOT CERTIFIED. The seven fixes are built and their own tests pass. The independent attack review that every crate gets before it is
+certified was begun and not finished. The owner decided on 2026-12-26 to merge the fixes so marked, because the code before them is weaker.
+
+PREDICTIONS (PREREG.txt, list A; readings in PREREG-READ.txt)
+A1 to A5  HOLD. A4 is the good news: a jailed start cost 0.996 ms against 0.764.
+A6, A7    NOT MEASURED. The filter's table is held by tests for the calls it names, not for every number from 0 to 600; a process with a
+          stopped clock was not tried by itself.
+
+FIXES (PREREG-FIX.txt)
+Id     Line                                                        Before      After
+JAI-1  a swapped grant (read, write, temporary folder, working     followed    not followed; in a new run, refused
+       folder) gives the next command nothing
+JAI-2  a sweep leaves none alive, 50 of 50                         31 of 50    50 of 50
+JAI-3  a chain that forks and leaves its session, 0 of 200 outlive 4 of 20     0 of 200
+JAI-4  a daemon that lost its parent before any look, 0 of 200     200 of 200  0 of 200; a server the harness started lives on
+JAI-5  a command whose harness is gone does not start              it ran      does not start
+JAI-6  administering and profiling calls closed; python, git,      open        closed, and the five tools work as outside
+       cargo, node, gdb work                                                   A CUDA START WAS NOT TRIED (no GPU here): this line is open.
+JAI-7  a look takes under 1 ms beside 1,000 other processes        6.3 ms      1.2 ms: THE PREDICTION MISSED. No process was missed.
+
+COST, medians in ms, release build, old and new in turn                       Old     New
+one look, alone / beside 1,000 others                                         0.64 / 6.3    0.66 / 1.2
+the end of a command that had exited                                          1.34 / 12.6   0.75 / 1.34
+the end of a command that still ran                                           1.5 / 14      5.8 / 25     SLOWER, the price of stopping first
+a jailed start                                                                0.91          1.00
+making a ruleset                                                              0.056         0.08, now once for each executor
+
+PLANTED FAULTS
+26 were planted in the fixes. 13 were noticed by the first tests and 13 were not. Plain regression tests written afterwards (tree.rs, arms.rs,
+suites work_run and acp_edge) are for twelve of the thirteen; each was written for its fault, and the faults were not all planted again. One
+has no test: a dispatch that forgets its last sweep.
+
+WHAT CHANGED FOR CALLERS
+The executor's scheme is om-harness-process-executor-tree-v2, the work runner is v5, and a jail on Linux names om-jail-administration-closed-v1.
+Records under the old names replay. Going on from a run recorded under an old Linux jail is refused, since it closed less. run.txt says where
+the granted names led. A command leads its own session and has no terminal. A granted folder replaced during a run is not seen by later commands.
+
+NOT DONE: the end of the review; CUDA (T4); a run on macOS (the crate compiles for it, nothing ran); JAI-8 and JAI-9 (PREREG-FIX.txt). Nine
+smaller leads from reading are with the owner's audit notes and not in this public file; each comes here with its fix.
