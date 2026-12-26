@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Both engines in process, where om-server does not attach (a virtual Apple GPU has no row in its kernel registry):
+# ours by the test `step_stream` of crates/om-drive, mlx-lm's by rows_share_inproc.py, on the same token ids.
+# Provenance: written in this repository, 2026-12-26. Readers: rows_share.py, ttft_pieces.py.
+#   share  each part of a decode step computed twice, at 1, 4 and 8 streams (evidence/metal4/share-m1/PREREG.txt)
+#   ttft   the first token by the length of a prompt's pieces, one stream (evidence/metal4/ttft-m1/PREREG.txt)
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft <out dir>
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+[ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 7p "$0" >&2; exit 2; }
+WIDTH=${MODEL##*-} STREAMS=${STREAMS:-"1 4 8"} PIECES=${PIECES:-"64 256 512 1024"} SIZES=${SIZES:-"4000 16000"}
+mkdir -p "$2"; OUT=$(cd "$2" && pwd); W=$(mktemp -d); TREE=$PWD
+trap '[ ! -e "$W/tree" ] || git worktree remove --force "$W/tree"; rm -rf "$W"' EXIT
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$W/target}
+git show 651cb11:ONE_MIND.md > "$W/text"
+ids() { RT_SHARE=none "$PY" scripts/bench/rows_share_inproc.py --prompts "$MODEL" "$W/text" "$1" "$2" > "$W/ids-$1"; }
+{
+    echo "commit=$(git rev-parse HEAD) patch=$(git hash-object scripts/bench/rows_share.patch)"; uname -srm
+    "$PY" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__, mx.device_info())'
+} > "$OUT/env.txt"
+
+one() { # name engine ids part streams piece new
+    local cmd=("$PY" "$TREE/scripts/bench/rows_share_inproc.py" "$MODEL" "$3")
+    [ "$2" = mlxlm ] || cmd=(cargo test --release --offline --quiet -p om-drive --features om-drive/mlx --test mlx_residency
+        step_stream -- --ignored --nocapture --test-threads=1)
+    echo "$(date -u +%H:%M:%SZ) $1"
+    RT_SHARE=$4 OM_STEP_STREAMS=$5 OM_STEP_PIECE=$6 OM_STEP_PAGE=$6 OM_STEP_NEW=$7 OM_STEP_PROMPTS=$3 OM_STEP_MODEL=$MODEL \
+        "${cmd[@]}" 2> "$OUT/$1.stderr" > "$W/said" || { tail -20 "$OUT/$1.stderr" "$W/said" >&2; exit 1; }
+    grep chunk_ns "$W/said" > "$OUT/$1.jsonl"
+}
+
+if [ "$1" = share ]; then
+    # Ours is built with the probe's patch in a tree of its own; the patch is never on main.
+    git worktree add -q --detach "$W/tree" HEAD
+    git -C "$W/tree" apply "$TREE/scripts/bench/rows_share.patch"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    cd "$W/tree"
+    PARTS=(${PARTS:-none matrices head attention recurrence rotation convolution all})
+    for r in 1 2; do
+        order=("${PARTS[@]}")
+        [ $r = 1 ] || for ((i = 0; i < ${#PARTS[@]}; i++)); do order[i]=${PARTS[${#PARTS[@]} - 1 - i]}; done
+        for p in "${order[@]}"; do for e in ours mlxlm; do
+            [ $e = ours ] && piece=64 || piece=2048
+            one "$WIDTH-$e-r$r-$p" $e "$W/ids-${BYTES:-4000}" "$p" "$STREAMS" $piece "${NEW:-128}"
+            grep -q "RT_SHARE part=$p " "$OUT/$WIDTH-$e-r$r-$p.stderr" || { echo "$e did not say it repeated $p" >&2; exit 1; }
+        done; done
+    done
+    cd "$TREE"
+    [ "${#PARTS[@]}" -lt 8 ] || python3 -I scripts/bench/rows_share.py "$OUT" | tee "$OUT/summary.txt"
+else
+    for s in $SIZES; do ids "$s" 1; done
+    for r in 1 2 3; do for s in $SIZES; do for p in $PIECES 2048; do for e in ours mlxlm; do
+        # Our page is a power of two up to 1024 (rt_paged_sdpa.h), so ours has no arm at 2048.
+        [ "$e-$p" = ours-2048 ] || one "$s-$e-$p-r$r" $e "$W/ids-$s" none "1 1 1" "$p" 4
+    done; done; done; done
+    python3 -I scripts/bench/ttft_pieces.py "$OUT" | tee "$OUT/summary.txt"
+fi

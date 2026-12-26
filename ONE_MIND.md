@@ -7228,7 +7228,7 @@ Rule for the next packet: it changes the part with the largest difference betwee
 - The parts are the same work: a decode step of one stream repeats 186 products, 1 head, 6 attention calls, 18 recurrences, 12 rotations and 18 convolutions in both servers.
 - Not checked in the cloud: the paged attention and row kernels, which are Metal's, and `rows_share.sh` itself, because om-server refuses to attach off Metal until PORT-1.
 
-**Next.** `rows_share.sh` on the M1.
+**Next (changed 2026-12-26).** GitHub's hosted M1 in place of an M1 of our own, and in process, since om-server does not attach to a virtual chip: `scripts/bench/step_inproc.sh share`, by `evidence/metal4/share-m1/PREREG.txt`. In the same run, `step_inproc.sh ttft` times the first token against the length of a prompt's pieces (`evidence/metal4/ttft-m1/PREREG.txt`), as the owner asked.
 ### 8.4.29 Packet COORD: the active brigade coordinator (2026-12-22)
 
 Owner, 2026-12-22 18:50Z (project chat): the coordinator monitors subagents and nudges them in motion or when thrashing; a stuck subagent stops, reassesses the task, what failed and why, and redesigns its approach with the coordinator's input through a two-way bus. 18:55Z: fresh build, an improvement to the brigade protocol. R22 card with the frontier (OpenHands stuck detector, Magentic-One progress ledger, the telemetry-monitor repair paper, Loop-Back Authority, MAST): `evidence/review/coord-r22.txt`. Test: PR-COORD-1 (§6, draft until frozen).

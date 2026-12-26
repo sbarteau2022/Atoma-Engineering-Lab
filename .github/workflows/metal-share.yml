@@ -1,5 +1,6 @@
 # What each part of a decode step costs inside a running step, ours and mlx-lm's, on a hosted Apple GPU (PR-SHARE-M1,
-# evidence/metal4/share-m1/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+# evidence/metal4/share-m1/PREREG.txt), and the first token by the length of a prompt's pieces (PR-TTFT-PIECES,
+# evidence/metal4/ttft-m1/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
 name: metal-share
 
 on:
@@ -22,10 +23,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The checkpoint's commit on the Hub and the SHA-256 of its model.safetensors. This is the file's own hash, not
+          # the weights digest of R-012 and R-017, which om-server computes over the tensors.
           - width: 8bit
-            weights: 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+            revision: 87e768fbfa03994095f3d14527c80c5ae70c5758
+            weights: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
           - width: 4bit
-            weights: b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+            revision: da28692b5f139cb0ec58a356b437486b7dac7462
+            weights: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
     steps:
       # SHA-256 repository: see the first step of the first job of gate.yml. The prompts are read from the history.
       - name: Check out
@@ -37,12 +42,13 @@ jobs:
         env:
           WIDTH: ${{ matrix.width }}
           WEIGHTS: ${{ matrix.weights }}
+          REVISION: ${{ matrix.revision }}
         run: |
           python3 -m venv "$RUNNER_TEMP/base/mlx-lm"
           py="$RUNNER_TEMP/base/mlx-lm/bin/python"
           "$py" -m pip install --quiet "mlx==0.32.5" "mlx-lm==0.32.2"
-          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])" \
-            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH"
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" "$REVISION"
           echo "$WEIGHTS  $RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH/model.safetensors" | shasum -a 256 -c -
           root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
           echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
@@ -52,12 +58,21 @@ jobs:
       - name: Fetch the crates
         run: cargo fetch --locked
 
-      - name: Every part twice, both servers
+      # In process: the server attaches only to a chip its kernel registry has a row for, and a virtual one has none.
+      - name: Time to first token by the length of a piece
         env:
-          WIDTHS: ${{ matrix.width }}
-          STREAMS: 1 4 8
+          WIDTH: ${{ matrix.width }}
         run: |
-          BASE="$RUNNER_TEMP/base" MODELS="$RUNNER_TEMP/models" scripts/bench/rows_share.sh "$RUNNER_TEMP/share"
+          PY="$RUNNER_TEMP/base/mlx-lm/bin/python" MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/step_inproc.sh ttft "$RUNNER_TEMP/share/ttft"
+
+      - name: Every part twice, both engines
+        if: ${{ !cancelled() }}
+        env:
+          WIDTH: ${{ matrix.width }}
+        run: |
+          PY="$RUNNER_TEMP/base/mlx-lm/bin/python" MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" \
+            CARGO_TARGET_DIR="$RUNNER_TEMP/target-share" scripts/bench/step_inproc.sh share "$RUNNER_TEMP/share/parts"
 
       - name: Keep the record
         if: always()

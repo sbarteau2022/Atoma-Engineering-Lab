@@ -20,3 +20,8 @@ What the design takes from it
   The matrices lead: the fused kernel starts with the row product. The recurrence or the rest leads: it starts with the state that is
   read in 8 bits and written once in a window (state-forms/PREREG.txt), since that is what those bytes are. Attention leads: with the
   split-KV read. M4 wrong: attention over 4-bit K/V moves to the front whatever leads.
+
+Changed before any number was read (2026-12-26). The first run (51874424252) stopped at the checkpoint's hash, which was given as the
+weights digest of R-012 and not the file's SHA-256. A dry run in the cloud then showed that om-server attaches only to a chip its kernel
+registry has a row for, so the parts are timed in process, by `scripts/bench/step_inproc.sh share` as on the T4 (kaggle0.py, share):
+128 tokens a stream and no server in either arm. Lines and predictions stand.

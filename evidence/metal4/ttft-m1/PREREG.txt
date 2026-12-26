@@ -1,0 +1,29 @@
+PR-TTFT-PIECES: is the length of a prompt's pieces why our first token is late? 2026-12-26, before any run.
+Provenance: written in this repository. Script `scripts/bench/step_inproc.sh ttft`, reader scripts/bench/ttft_pieces.py.
+
+The owner's ask (2026-12-26 01:21Z): "We have to attack the ttft as well".
+Where it stands (evidence/m1/inf1d/summary.txt, a real M1): first token at 8-bit, one stream, 1,391.8 ms against mlx-lm's 1,226.5 at
+4,000 bytes and 5,595.5 against 4,487.6 at 16,000: 13 and 25 % longer. 4-bit: 12 and 21 %.
+Read in the code: om-sched gives a recurrent model pieces of at most one page (policy.rs, `take`), 64 tokens as served, because its state
+is kept at page ends. mlx-lm's piece is 2,048 tokens, so it reads the short prompt at one go.
+
+What is changed. Each engine by its own setting, no line of either touched: mlx-lm by its prefill step size (64, 256, 512, 1024, 2048),
+ours by its page size (64, 256, 512, 1024), since our piece is a page. In process, without the servers, one stream, both checkpoints,
+prompts of 4,000 and 16,000 bytes, six timed prompts an arm in three processes. Machine: GitHub's hosted M1, as PR-SHARE-M1.
+
+Predictions
+  P1  mlx-lm at 64 is 1.08 to 1.25 times itself at 2048 at 4,000 bytes and 1.12 to 1.35 at 16,000.
+  P2  Ours at 512 is at most 0.88 of ours at 64 at 16,000 bytes, and within 8 % of mlx-lm as served.
+  The owner's own, 01:37Z, before any run: "My guess is that we land about 512 and decouple recurrence to to page coupling or something".
+      Read as: ours is within 3 % of its best arm at 512 on the long prompt.
+  P3  The first four tokens stay the same in every arm.
+Lines, at 16,000 bytes on both checkpoints
+  Ours at 512 or 1024 at most 0.90 of ours at 64: the pieces are a main cause. Next: a piece of several pages, the page itself staying 64 so
+    that reuse keeps its grain, the state handed over at the page ends reuse needs. That changes the cut and so the bits: PR-MLX-3 is
+    run again on it before it is served.
+    First design (his decoupling): matrices and attention take the whole piece in one launch; the recurrence runs inside it in runs of one
+    page, each handing its state on, so a state stands at every page end as now. Its price is a launch a page a recurrent layer.
+  Over 0.97: killed. Next is the pass inside a piece: the gather of K/V, the recurrence, the run record.
+  Between: the pieces and the pass are both looked at, and nothing is built on this evidence alone.
+Limits. A virtual GPU: ratios inside one runner only. A larger page also makes fewer, larger K/V writes and state copies, so our arms show
+the whole saving a longer piece could bring, not the kernels' part of it alone.
