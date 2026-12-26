@@ -19,6 +19,7 @@ mod agent_gate;
 mod agent_governed;
 mod agent_graph;
 mod agent_held;
+mod agent_journal;
 mod agent_kit;
 mod agent_later_tools;
 mod agent_library;

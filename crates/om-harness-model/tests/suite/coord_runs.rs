@@ -1262,6 +1262,154 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
     assert!(shown(&o).contains("closed"), "{}", shown(&o));
 }
 
+/// Findings 1 and 4 of the outside review (ONE_MIND.md §8.4.74): a
+/// dispatch whose coordinator's own model answers, on another endpoint than
+/// the children's and another model, with the spend envelope taken over a
+/// past-runs file. The child stalls and proposes; the answerer's reply is
+/// the amend the child takes in; the question and the reply are an `Asked`
+/// entry of the coordinator's chain, and `dispatch verify` replays it from
+/// the store and calls no model (the answerer's peer is gone by then). The
+/// envelope is in the recorded policy; the kept past-runs file is held to
+/// the policy's digest. Refused by name: the answerer as the children's own
+/// model, an envelope with no file, a file that is not the named one.
+#[test]
+fn a_dispatch_s_model_answerer_amends_and_its_envelope_comes_from_past_runs() {
+    use om_harness::sha256;
+    let peer = RoutedPeer::start(&[(ALPHA, stall_redesign_finish())]);
+    let judge_dir = TempDir::new("coord-judge");
+    let judge_script = judge_dir.path().join("judge.txt");
+    std::fs::write(
+        &judge_script,
+        "text\tAmend: edit a() and the ledger together, then send the clean manifest.\n",
+    )
+    .unwrap();
+    let mut judge = Command::new(peer_path())
+        .arg("--script")
+        .arg(&judge_script)
+        .arg("--log-dir")
+        .arg(judge_dir.path())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(
+        &mut std::io::BufReader::new(judge.stdout.as_mut().unwrap()),
+        &mut line,
+    )
+    .unwrap();
+    let judge_base = format!("http://{}", line.trim().strip_prefix("listening ").unwrap());
+
+    let dir = TempDir::new("coord-model-answerer");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, ONE_SLICE);
+    let tpl = template_with(
+        dir.path(),
+        "template.txt",
+        &peer.base(),
+        120,
+        &[("packet-a", TASK)],
+        &["--verifier", "engineering_verify", "--stall-limit", "1"],
+    );
+    let past = "om-past-runs 1\ncached_price_permille 100\n\
+                run 0101010101010101010101010101010101010101010101010101010101010101 1\n90000 10000 0\n";
+    let past_file = dir.path().join("past.txt");
+    std::fs::write(&past_file, past).unwrap();
+    let file_hex = sha256(past.as_bytes()).to_string();
+    let policy_with = |answerer_model: &str, envelope: &str| {
+        let p = policy_file(dir.path(), 16, 30_000, "close", "off");
+        let t = std::fs::read_to_string(&p)
+            .unwrap()
+            .replace(
+                "answerer rule",
+                &format!("answerer model {judge_base} {answerer_model} 8192 -"),
+            )
+            .replace("envelope none", envelope);
+        let q = dir.path().join(format!("coord-{answerer_model}.txt"));
+        std::fs::write(&q, t).unwrap();
+        q
+    };
+    let envelope = format!("envelope past {file_hex} 1200");
+
+    // Refused before anything is written.
+    let same = policy_with("peer-model", &envelope);
+    let out = dir.path().join("refused");
+    let o = dispatch(
+        &root,
+        &decomp,
+        &tpl,
+        &out,
+        &["--coord", s(&same), "--past-runs", s(&past_file)],
+    );
+    assert_ne!(code(&o), 0);
+    assert!(shown(&o).contains("own proposals"), "{}", shown(&o));
+    let policy = policy_with("judge-model", &envelope);
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--coord", s(&policy)]);
+    assert!(shown(&o).contains("--past-runs FILE"), "{}", shown(&o));
+    let wrong = dir.path().join("wrong.txt");
+    std::fs::write(&wrong, past.replace("90000", "90001")).unwrap();
+    let o = dispatch(
+        &root,
+        &decomp,
+        &tpl,
+        &out,
+        &["--coord", s(&policy), "--past-runs", s(&wrong)],
+    );
+    assert!(
+        shown(&o).contains("not the one the policy names"),
+        "{}",
+        shown(&o)
+    );
+    assert!(!out.exists());
+
+    let out = dir.path().join("out");
+    let o = dispatch(
+        &root,
+        &decomp,
+        &tpl,
+        &out,
+        &["--coord", s(&policy), "--past-runs", s(&past_file)],
+    );
+    assert_eq!(code(&o), 0, "{}", shown(&o));
+    let (_, log) = read_run(&out.join("slices/packet-a/run"));
+    assert_eq!(outcome(&log), LoopOutcome::Finished);
+    let clog = coord_log(&out);
+    let sent = sent_bodies(&out, &clog);
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [BusBody::Answer { verdict: Verdict::Amend(t), .. }]
+                if t.starts_with(b"Amend: edit a()")
+        ),
+        "{sent:?}"
+    );
+    let asked = clog
+        .entries()
+        .iter()
+        .filter(|e| matches!(e.body().kind, CoordKind::Asked { .. }))
+        .count();
+    assert_eq!(asked, 1);
+    // The answerer was asked once, and the proposal was in its question.
+    let request = std::fs::read(judge_dir.path().join("request-1.bin")).unwrap();
+    assert!(String::from_utf8_lossy(&request).contains("judge-model"));
+    assert!(!judge_dir.path().join("request-2.bin").exists());
+    assert_eq!(
+        std::fs::read(out.join("plan/past-runs.txt")).unwrap(),
+        past.as_bytes()
+    );
+
+    // Replay calls no model: the answerer's peer is gone.
+    let _ = judge.kill();
+    let _ = judge.wait();
+    let v = verify(&out).unwrap();
+    assert!(v.coordinator.unwrap().contains("replayed to"));
+    // The kept past runs are held to the policy's digest.
+    let copy = dir.path().join("tamper-past");
+    copy_tree(&out, &copy);
+    std::fs::write(copy.join("plan/past-runs.txt"), past.replace("90000", "1")).unwrap();
+    let e = verify(&copy).err().unwrap();
+    assert!(e.contains("not the one the policy names"), "{e}");
+}
+
 /// Cuts the last whole frame off a tap.
 fn cut_newest_entry(tap: &Path) {
     let bytes = std::fs::read(tap).unwrap();

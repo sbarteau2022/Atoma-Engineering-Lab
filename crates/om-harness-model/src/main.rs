@@ -625,7 +625,12 @@
 //! - `store/`: the content-addressed store of the run (requests, replies, tool
 //!   outputs, the summary), which replay reads;
 //! - `loop.log` and `loop.head`: the chained loop log and its head digest in
-//!   hex, which a later reader must hold to verify the log;
+//!   hex, which a later reader must hold to verify the log. While the run
+//!   lives the log is `loop.journal`, written and synced entry by entry
+//!   (packet LOOP-WAL, `om_harness_model::journal`); at the end it is
+//!   checked against the log and renamed. A folder left with a
+//!   `loop.journal` and no `run.txt` is a run whose process died:
+//!   `om-loop recover DIR` writes its partial log and `run.txt`;
 //! - `run.txt`: the outcome and counts, the result of the replay check,
 //!   whether the run may open a goal of the frontier loop
 //!   (`om_frontier::entry_reason`; this command does not open one), the
@@ -672,9 +677,9 @@ use om_harness::ir::harness_loop::{
     MAX_LIBRARY_SHOWN_BYTES, MIN_LIBRARY_SHOWN_BYTES, MIN_MODEL_CALL_MILLIS,
 };
 use om_harness::{
-    replay_loop, run_loop, run_loop_from, run_loop_ports, run_loop_verified, sha256, CallLimits,
-    DirStore, Engine, EnginePort, Executor, Jail, LoopFault, LoopLog, LoopPorts, ModelPort,
-    ProcessConfig, ProcessExecutor, RunControl, ToolExecutor, ToolPort, VerifierPort, FILE_FROM,
+    replay_loop, run_loop_from, run_loop_ports, sha256, CallLimits, DirStore, Engine, EnginePort,
+    Executor, Jail, LoopFault, LoopLog, LoopPorts, ModelPort, ProcessConfig, ProcessExecutor,
+    RunControl, ToolExecutor, ToolPort, VerifierPort, FILE_FROM,
 };
 use om_harness_mcp::{
     file_sha256, split as mcp_split, tool_offer, EngineeringVerifier, EnvFrom, McpClient,
@@ -690,6 +695,7 @@ use om_harness_model::gate::{
 };
 use om_harness_model::handback::{HandbackVerifier, HANDBACK, MAX_HANDBACK_BYTES};
 use om_harness_model::http::Url;
+use om_harness_model::journal::{FileJournal, FILE_JOURNAL};
 use om_harness_model::mcp_http::HostedPost;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
@@ -965,8 +971,9 @@ const SCRIPT_PATH: &[u8] = b"/usr/bin:/bin:/usr/local/bin";
 
 /// The files a finished or failed run leaves in its folder. A folder that
 /// holds one holds an earlier run.
-const RUN_FILES: [&str; 9] = [
+const RUN_FILES: [&str; 10] = [
     "loop.log",
+    om_harness_model::journal::FILE_JOURNAL,
     "loop.head",
     "loop.partial.log",
     "loop.partial.head",
@@ -976,6 +983,62 @@ const RUN_FILES: [&str; 9] = [
     om_harness_model::steps::FILE_STEPS,
     FILE_FROM,
 ];
+
+/// Checks the journal against the run's `log` and renames it to `name` in
+/// `out` (packet LOOP-WAL): the bytes are the ones [`LoopLog::write_new`]
+/// wrote before, so a finished `loop.log` is unchanged. A journal that does
+/// not hold the log fails the recorder by name; nothing is rewritten.
+fn finish_journal(
+    journal: FileJournal,
+    log: &LoopLog,
+    out: &Path,
+    name: &str,
+) -> Result<Digest32, String> {
+    // `out` is the folder by the way the recorder holds it, which may not be
+    // the name the journal was made under.
+    let from = out.join(FILE_JOURNAL);
+    let head = journal.finish(log, &from).map_err(|e| e.to_string())?;
+    let to = out.join(name);
+    if fs::symlink_metadata(&to).is_ok() {
+        return Err(format!(
+            "{} already exists; the journal is left at {}",
+            to.display(),
+            from.display()
+        ));
+    }
+    fs::rename(&from, &to)
+        .and_then(|()| fs::File::open(out).and_then(|d| d.sync_all()))
+        .map_err(|e| format!("cannot name the journal {}: {e}", to.display()))?;
+    Ok(head)
+}
+
+/// `om-loop recover RUN`: see [`om_harness_model::journal`].
+fn recover_command(rest: &[String]) -> ExitCode {
+    let [dir] = rest else {
+        eprintln!(
+            "om-loop recover: usage: om-loop recover RUN (the folder of a run whose process died)"
+        );
+        return ExitCode::from(2);
+    };
+    // Packet AGG-1: a recovered run's report is compiled like any run's,
+    // beside the record; a report that cannot be made exits 4 by name.
+    let dir = Path::new(dir);
+    let recovered = om_harness_model::journal::recover(dir);
+    let recovered = match recovered {
+        Ok(text) => {
+            print!("{text}");
+            om_harness_model::aggregate::at_close(dir, false, Ok(()))
+        }
+        Err(why) => Err(why),
+    };
+    match recovered {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("om-loop recover: {why}");
+            ExitCode::from(om_harness_model::aggregate::exit_code(&why))
+        }
+    }
+}
 
 /// Refuses a folder that holds an earlier run. Nothing is made or changed
 /// here: a refused run leaves the folder as it found it (review finding
@@ -4044,6 +4107,11 @@ fn run_in(
         write(&out.join(FILE_FROM), from.origin.text().as_bytes())?;
     }
     write(&out.join("plan.bin"), &plan.encode())?;
+    // Packet LOOP-WAL: the chain is written entry by entry as the loop
+    // mints it, so a process that dies mid-run leaves it (`om-loop
+    // recover`). At the end the journal is checked against the log and
+    // renamed to `loop.log` (or `loop.partial.log`).
+    let mut journal = FileJournal::create(&out.join(FILE_JOURNAL)).map_err(|e| e.to_string())?;
     // Before the loop opens: it records the port's identity, which names the
     // lane (packet SC-3).
     if args.no_lane {
@@ -4209,15 +4277,11 @@ fn run_in(
         Some(e) => acp_clock.insert(e.control(WallClock::new(None))),
         None => &mut clock,
     };
-    let ran = if from.is_some()
-        || memory.is_some()
-        || regulator.is_some()
-        || workspace.is_some()
-        || turn_port.is_some()
-        || acp_turns.is_some()
-        || library.is_some()
-        || bus.is_some()
-    {
+    // Every run goes through `run_loop_ports` so the journal is given to
+    // each (packet LOOP-WAL); a port the plan does not name is `None` and
+    // never asked, so this is the chain `run_loop` and `run_loop_verified`
+    // made before.
+    let ran = {
         let ports = LoopPorts {
             verifier: if plan.parts().verifier.is_some() {
                 Some(checker.as_mut())
@@ -4234,6 +4298,7 @@ fn run_in(
             library: library.as_mut().map(|l| l as &mut dyn LibraryPort),
             bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
             regulator: regulator.as_mut().map(|r| r.as_mut() as _),
+            journal: Some(&mut journal),
         };
         match &from {
             None => run_loop_ports(&plan, model, tools_dyn, clock_dyn, &mut store, ports),
@@ -4249,19 +4314,6 @@ fn run_in(
                 ports,
             ),
         }
-    } else if plan.parts().verifier.is_some() {
-        // A run with no workspace: the checker of packet PH-2 (the test
-        // command needs a workspace, which the argument check holds).
-        run_loop_verified(
-            &plan,
-            model,
-            tools_dyn,
-            clock_dyn,
-            &mut store,
-            checker.as_mut(),
-        )
-    } else {
-        run_loop(&plan, model, tools_dyn, clock_dyn, &mut store)
     };
     drop((acp_model, acp_tools, acp_clock, acp_turns));
     if let (Some(e), Ok(run)) = (edge.as_mut(), &ran) {
@@ -4360,10 +4412,9 @@ fn run_in(
                 text.push_str(&graph_lines(code));
             }
             if !abort.log.is_empty() {
-                let head = abort
-                    .log
-                    .write_new(&out.join("loop.partial.log"))
-                    .map_err(|e| e.to_string())?;
+                // Packet LOOP-WAL: the journal holds these entries already;
+                // it is checked against them and takes the partial name.
+                let head = finish_journal(journal, &abort.log, &out, "loop.partial.log")?;
                 write(
                     &out.join("loop.partial.head"),
                     format!("{head}\n").as_bytes(),
@@ -4386,10 +4437,7 @@ fn run_in(
         }
     };
 
-    let head = run
-        .log
-        .write_new(&out.join("loop.log"))
-        .map_err(|e| e.to_string())?;
+    let head = finish_journal(journal, &run.log, &out, "loop.log")?;
     write(&out.join("loop.head"), format!("{head}\n").as_bytes())?;
 
     // The log read back against its head, and replayed.
@@ -4974,6 +5022,11 @@ fn main() -> ExitCode {
         Some("dispatch") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             return om_harness_model::dispatch::dispatch_command(&rest);
+        }
+        // Packet LOOP-WAL: the record of a run whose process died.
+        Some("recover") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return recover_command(&rest);
         }
         // Packet STEP: a finished run opened at a turn.
         Some("step") => {
