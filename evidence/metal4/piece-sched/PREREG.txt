@@ -1,0 +1,19 @@
+PACKET PIECE-SCHED, preregistration. 2026-12-26. Written before the runs below and before any served byte. Provenance: written in this repository.
+The scheduler ends a prompt's pieces at every 512th token and at the last page edge inside every span (the choice of PR-PIECE-PLAN).
+
+What is built. `SchedulerConfig::piece_tokens`. A piece ends at a multiple of it, or earlier at the last page edge inside the span it is in
+(`om_dag::turn_edges`). The cut depends on the prompt and its spans only, never on load or on what is cached, so a resumed prompt is cut as a
+fresh one is. A state is kept at every piece's end. Two prompts can share ids and be cut differently, since a span may end elsewhere; the name
+of a block therefore holds the ends of the pieces it was computed in, and a block computed in other pieces is another block. Refused at open:
+no recurrent state, a piece that is not whole pages, a prefix cache other than the typed one, a stride other than 1.
+Off everywhere until PR-MLX-3 passes at this cut on the M1: a 512 piece has other bits than eight pieces of 64.
+
+Predictions, `om-reuse mem4-sched --no-think --replies`, corpora c1, c3-24 and c3-b, new rule of MEM-7.
+  B1  400 GB: the tokens resumed are within 1 % of those with a piece of one page, on every split. (PR-PIECE-PLAN, on paper: 0 to 0.7 % more
+      tokens computed. The scheduler adds four running at once and the block names.)
+  B2  40 GB, pools split for a state every 4 pages: at least as many tokens resumed as one-page pieces do with a state every page, on every
+      split, for a state is 26 pages' worth of bytes and four times fewer are made.
+  B3  The oracle of the fuzz tests, which states the plan a second time in its own words, finds no reused token whose pieces differ from a fresh
+      run's, over 1,600 seeds with pieces of 2 and 3 pages, with and without a folder of restore points.
+Kill line: B3 false stops the change. B1 false by more than 3 % on any split sends the plan back, for then the block names split what the plan
+on paper counts as shared.

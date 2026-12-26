@@ -1,0 +1,16 @@
+PR-TTFT-PIECES, results. 2026-12-26. Provenance: written in this repository. Run 51879771759, GitHub's hosted M1, one stream, medians of six prompts
+an arm. Tables: 4bit/summary.txt, 8bit/summary.txt. Milliseconds to the first token; mlx-lm as served reads pieces of 2,048.
+
+pieces of           64       256      512      1024     mlx-lm as served
+4-bit   4,000 B   1482.0   1138.7   1108.9   1100.8   1229.4
+       16,000 B   6061.0   4323.3   4106.5   4048.5   4575.2
+8-bit   4,000 B   1456.9   1186.8   1135.4   1142.2   1244.2
+       16,000 B   8963.5   4173.8   4008.8   4056.9   4557.8
+The 8-bit arm at 64 is disturbed on the long prompt: its six are 5,387 to 10,183. Its best is 5,387.4, and 512 is 0.74 of that.
+
+Read by the predictions
+  P1 wrong, on the safe side: mlx-lm at 64 is 1.57 to 1.89 times itself as served, where 1.08 to 1.35 was foreseen. Short pieces cost more than thought.
+  P2 holds: ours at 512 is 0.68 of ours at 64 (4-bit) and at most 0.74 (8-bit), and 10 and 12 % AHEAD of mlx-lm as served.
+  The owner's guess of 512 holds: 1.4 % behind the best arm at 4 bits, the best arm at 8.
+  P3 holds: the first four tokens are the same in every arm.
+Line: 512 at most 0.90 of 64 on both: the pieces are a main cause. What follows is evidence/metal4/piece-plan and piece-sched.

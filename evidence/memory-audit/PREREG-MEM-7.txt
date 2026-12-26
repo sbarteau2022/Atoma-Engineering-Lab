@@ -1,0 +1,34 @@
+PACKET MEM-7, preregistration. 2026-12-26. Written before the code. Provenance: written in this repository.
+Under the typed index, pages that decoding wrote are not put in the cache.
+
+What was read. The typed index (--prefix dag) lets a prompt resume only from pages a planned prefill wrote. Decoding still puts its full pages in
+the page cache under the hash of their tokens. Nothing may resume from them there. The next turn repeats the reply, so its prefill computes the
+same tokens; it finds the hash held, and its own page and state are not kept (`register_full_blocks`; test p1 of writer_tests.rs says so in a
+comment). The walk of a third turn then stops at the first reply. So a conversation can resume no further than the end of its first prompt for as
+long as the first reply's pages stay cached, and each decoded page edge also takes a slot of the recurrent states, 20 MB, for nothing.
+Why the record did not show it: `om-reuse mem4-sched` makes the replies up, so no prompt of its runs repeats one.
+
+The change. A block goes in the cache only when the typed index would list it. The page index (`Pages`) is as before. A record made before this
+replays with the old rule: the config byte of the index is 2 in it and 3 from now on.
+
+Nearest others. vLLM and SGLang keep decoded pages and hand them to later prompts; a reply then depends on who wrote the page. The rule here
+(§3.5.2 rule 2) refuses that, so for us such a page has no reader.
+
+Predictions, on the recorded sessions c1, c3-24 and c3-b, the scheduler alone, a state at every page, a pool wide enough that nothing is evicted
+for want of room (--budget-gb 400) and at 8 GB. The reply given to a request is what the next prompt of its session repeats after it, where that
+prompt starts with this one; else it is made up as before.
+  R1  Old rule, wide pool: with the real replies the tokens resumed fall below 0.80 of those with made-up replies on at least two of the three.
+  R2  New rule, wide pool: with the real replies they are within 2 % of the old rule's with made-up replies, on all three.
+  R3  New rule at 8 GB with the real replies: at least as many as the old rule with made-up replies, less 1 %, on all three, for the states that
+      decoding no longer makes leave room.
+  R4  The writer oracle and the fuzz tests stay quiet, and every recorded log of the old rule replays to the same bytes.
+Kill line: if R2 fails, the cause named above is not the whole cause, and the change waits until the rest is found.
+If R1 fails the fault is real but small; the change is still made, because it only takes away what nothing reads.
+
+AMENDED 2026-12-26 after the first runs, before the runs below. R1 cannot be read on the sessions as recorded: no reply is repeated behind its
+prompt (0 of 146 and 0 of 179 on c1). The prompts end with an empty thought, as the template writes it with thinking off, and the recorded
+replies come from a model that did think, so the next prompt parts from this one three ids before its end. A reply of our own server does
+continue its prompt: with thinking off the template writes the same empty thought into the history, with thinking on the same opening.
+So one more arm, `--no-think`: every thought in a prompt is replaced by the empty one its own last four ids are, spans moved along. It is what
+these sessions' prompts would be had the replies not thought. R1 to R3 are read on it, with 8 GB replaced by the smallest pool that serves
+the longest prompt (the runs at 8 GB refuse c1 at a state every page): 40 GB. Nothing else changes.

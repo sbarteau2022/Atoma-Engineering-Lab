@@ -288,3 +288,27 @@ WHAT THE INDEPENDENT REVIEW FOUND (at 21187b2e; the code certified, the design t
     through a link (the server refuses links before the store opens).
 Left as they are, each a refusal by name or a hand's work in a live run's folder: a directory with a restore point's name stops each start until it is removed; deleting the lock file under a running server, or
 starting a server older than this packet there, lets two runs share the folder.
+
+PACKET MEM-7, results. 2026-12-26. Pages that decoding wrote are no longer cached under the typed index. Output: mem7-sched.txt.
+Prompt tokens resumed, a state at every page. "Made up" is the way every run before this one gave the replies.
+                                      old rule,        old rule,       new rule,
+                      prompt tokens   made up          real replies    real replies
+  400 GB  c1 dev          1,975,619   1,577,728          744,704       1,577,728
+          c1 held         2,368,724   1,855,616          679,808       1,855,616
+          c3-24          15,742,887  14,656,640        7,803,008      14,656,640
+          c3-b           18,380,902  17,172,544        9,955,584      17,172,544
+   40 GB  c1 dev          1,975,619     619,520          353,600         678,016
+          c1 held         2,368,724     388,032          227,968         420,416
+          c3-24          15,742,887   1,849,514        2,762,732       1,956,238
+          c3-b           18,380,902   1,706,666        1,386,282       1,817,119
+  R1 holds: with real replies the old rule resumed 0.47, 0.37, 0.53 and 0.58 of what the runs with made-up replies had said.
+  R2 holds: the new rule gives those tokens back, to the token.
+  R3 holds as written: 6 to 9 % more than the old rule with made-up replies at 40 GB.
+  R4 holds: oracle and fuzz tests quiet with both rules; a record names its rule by the index byte, 2 before and 3 from now on.
+Not foreseen: at 40 GB on c3-24 the old rule with real replies resumes MORE than the new one, 2.76 against 1.96 million, though on the other
+three it resumes less. The pool there holds an eighth of what the twelve sessions need and each turns the others out; the old rule keeps fewer
+blocks of one session, so more of another's stay. That is what an eviction rule has to win on purpose (the packet on which states to keep).
+What it means. Under --prefix dag every earlier number of this audit for reuse with made-up replies was right only from this packet on. A served
+conversation of many turns computed 1.09 million prompt tokens on paper where the server would have computed 7.94 (c3-24, wide pool). It
+holds for replies that the next prompt repeats, thus with thinking off or thoughts kept; where a template drops thoughts from the history the
+next prompt parts from this one at the reply and nothing changes. The default is --prefix off, so no served default moves.

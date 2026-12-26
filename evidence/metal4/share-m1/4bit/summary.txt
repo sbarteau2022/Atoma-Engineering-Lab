@@ -1,0 +1,66 @@
+replies: 26 requests, 0 differ between parts
+
+4bit mlxlm streams=1: step 11.94 ms (runs 11.29 12.59)
+  matrices        8.22 ms  (runs 8.73 7.70)
+  head            3.14 ms  (runs 3.17 3.11)
+  attention       1.42 ms  (runs 1.40 1.44)
+  recurrence      0.97 ms  (runs 1.40 0.54)
+  rotation        0.45 ms  (runs 0.03 0.86)
+  convolution     0.91 ms  (runs 0.96 0.85)
+  sum 15.10 ms, all at once 12.10 ms: DOES NOT ADD UP, do not use this split
+  rest of the step (norms, gates, copies, idle) -3.16 ms
+
+4bit mlxlm streams=4: step 19.43 ms (runs 18.82 20.04)
+  matrices        6.34 ms  (runs 7.34 5.35)
+  head            1.84 ms  (runs 2.26 1.42)
+  attention       1.38 ms  (runs 1.93 0.82)
+  recurrence      2.14 ms  (runs 2.84 1.44)
+  rotation       -0.98 ms  (runs -0.89 -1.07)
+  convolution    -1.02 ms  (runs -1.29 -0.75)
+  sum 9.70 ms, all at once 15.50 ms: DOES NOT ADD UP, do not use this split
+  rest of the step (norms, gates, copies, idle) 9.73 ms
+
+4bit mlxlm streams=8: step 24.26 ms (runs 24.89 23.63)
+  matrices        7.31 ms  (runs 6.77 7.85)
+  head            4.60 ms  (runs 4.96 4.23)
+  attention       4.23 ms  (runs 4.32 4.14)
+  recurrence      5.47 ms  (runs 6.60 4.33)
+  rotation       -0.51 ms  (runs -1.23 0.21)
+  convolution     0.07 ms  (runs -0.45 0.59)
+  sum 21.16 ms, all at once 23.21 ms: adds up
+  rest of the step (norms, gates, copies, idle) 3.10 ms
+
+4bit ours streams=1: step 15.98 ms (runs 14.86 17.09)
+  matrices       14.92 ms  (runs 5.02 24.82)
+  head            1.41 ms  (runs 2.05 0.78)
+  attention      -1.61 ms  (runs -0.33 -2.89)
+  recurrence     -0.43 ms  (runs -0.43 -0.44)
+  rotation       -1.85 ms  (runs -1.62 -2.07)
+  convolution    -2.01 ms  (runs -1.79 -2.24)
+  sum 10.43 ms, all at once 10.00 ms: adds up
+  rest of the step (norms, gates, copies, idle) 5.54 ms
+
+4bit ours streams=4: step 30.15 ms (runs 30.16 30.13)
+  matrices       12.34 ms  (runs 11.58 13.09)
+  head            5.55 ms  (runs 5.84 5.27)
+  attention       2.07 ms  (runs 2.22 1.93)
+  recurrence      6.77 ms  (runs 6.92 6.61)
+  rotation        3.99 ms  (runs -0.24 8.21)
+  convolution     1.87 ms  (runs -0.17 3.91)
+  sum 32.59 ms, all at once 25.94 ms: DOES NOT ADD UP, do not use this split
+  rest of the step (norms, gates, copies, idle) -2.44 ms
+
+4bit ours streams=8: step 65.80 ms (runs 73.81 57.80)
+  matrices       13.90 ms  (runs 14.92 12.88)
+  head            0.90 ms  (runs 0.92 0.88)
+  attention       2.32 ms  (runs 0.27 4.37)
+  recurrence      4.17 ms  (runs 5.06 3.28)
+  rotation        2.52 ms  (runs 3.04 2.00)
+  convolution    -9.87 ms  (runs -9.72 -10.02)
+  sum 13.94 ms, all at once 43.22 ms: DOES NOT ADD UP, do not use this split
+  rest of the step (norms, gates, copies, idle) 51.86 ms
+
+ours less mlx-lm, ms
+  4bit streams=1: step +4.03; matrices +6.70, head -1.73, attention -3.03, recurrence -1.40, rotation -2.29, convolution -2.92, rest +8.70
+  4bit streams=4: step +10.71; matrices +5.99, head +3.71, attention +0.70, recurrence +4.63, rotation +4.97, convolution +2.89, rest -12.17
+  4bit streams=8: step +41.54; matrices +6.59, head -3.69, attention -1.91, recurrence -1.29, rotation +3.03, convolution -9.94, rest +48.76

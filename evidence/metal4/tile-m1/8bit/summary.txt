@@ -1,0 +1,16 @@
+1 streams served   step  22.40 ms (runs 21.00 23.24 23.18 21.61),   45 tok/s, 1.000 of served
+1 streams library  step  22.40 ms (runs 22.10 22.33 23.26 22.48),   45 tok/s, 1.000 of served
+1 streams tile     step  23.64 ms (runs 23.87 24.44 23.42 23.14),   42 tok/s, 1.056 of served
+1 streams mlxlm    step  22.07 ms (runs 29.12 20.91 23.23 19.51),   45 tok/s, 0.986 of served
+4 streams served   step  33.18 ms (runs 31.18 36.85 33.30 33.05),  121 tok/s, 1.000 of served
+4 streams library  step  29.44 ms (runs 29.31 29.58 32.46 28.66),  136 tok/s, 0.888 of served
+4 streams tile     step  31.25 ms (runs 36.85 31.94 30.56 28.85),  128 tok/s, 0.942 of served
+4 streams mlxlm    step  25.11 ms (runs 26.50 25.80 24.27 24.42),  159 tok/s, 0.757 of served
+8 streams served   step  56.01 ms (runs 52.27 53.59 60.10 58.43),  143 tok/s, 1.000 of served
+8 streams library  step  47.69 ms (runs 48.95 48.66 42.04 46.71),  168 tok/s, 0.851 of served
+8 streams tile     step  53.41 ms (runs 54.09 52.74 55.88 52.20),  150 tok/s, 0.954 of served
+8 streams mlxlm    step  30.59 ms (runs 31.34 32.62 29.83 29.45),  262 tok/s, 0.546 of served
+requests whose tokens change between runs of one arm: 0
+library: 4 of 13 requests give the served tokens
+tile: 3 of 13 requests give the served tokens
+mlxlm: 3 of 13 requests give the served tokens

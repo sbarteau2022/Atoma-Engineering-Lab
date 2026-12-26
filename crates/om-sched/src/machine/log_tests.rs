@@ -16,6 +16,7 @@ use crate::abi::{RT_INTERNAL, RT_UNSUPPORTED};
 use crate::determinism::{derive_seed, splitmix64};
 use crate::log::{Body, Chain, DecisionBody, DecisionLog, InputBody, InputLog, Log};
 use crate::replay::{replay, verify};
+use crate::types::PrefixIndex;
 use std::collections::{BTreeMap, BTreeSet};
 
 // ------------------------------------------------------------------ the rng
@@ -1657,6 +1658,52 @@ fn an_unknown_tag_before_the_checkpoint_stride_is_refused() {
             2 | 3 => assert!(e.is_ok(), "{tag}"),
             1 => assert!(e.is_err()), // no stride: its four bytes are left over
             _ => assert!(e.unwrap_err().contains("checkpoint_stride"), "{tag}"),
+        }
+    }
+}
+
+/// The byte that names the prefix index also says whether a piece length
+/// follows (PR-PIECE-PLAN). Every config written reads back, and no other
+/// byte is read.
+#[test]
+fn the_piece_length_reads_back_and_other_index_tags_are_refused() {
+    let body = |prefix_index, piece_tokens| InputBody {
+        seq: 0,
+        prev: Digest32::ZERO,
+        policy: Digest32::ZERO,
+        event: InputEvent::Open {
+            config: SchedulerConfig {
+                prefix_index,
+                piece_tokens,
+                ..cfg(true, true)
+            },
+            pages: Vec::new(),
+            snapshots: Vec::new(),
+        },
+    };
+    let piece = 0x0123_4567u32;
+    let indexes = [
+        PrefixIndex::Pages,
+        PrefixIndex::DagDecoded,
+        PrefixIndex::Dag,
+    ];
+    for index in indexes {
+        for p in [None, Some(piece)] {
+            let b = body(index, p);
+            assert_eq!(InputBody::decode(&b.encode(), 0).unwrap(), b);
+        }
+    }
+    let bytes = body(PrefixIndex::Dag, Some(piece)).encode();
+    let four = piece.to_le_bytes();
+    let at = bytes.windows(4).position(|w| w == four).unwrap() - 1;
+    for tag in 0..=u8::MAX {
+        let mut b = bytes.clone();
+        b[at] = tag;
+        let e = InputBody::decode(&b, 0).map_err(|e| e.to_string());
+        match tag {
+            0x11..=0x13 => assert!(e.is_ok(), "{tag}"),
+            1..=3 => assert!(e.is_err()), // no length: its bytes are left over
+            _ => assert!(e.unwrap_err().contains("prefix_index"), "{tag}"),
         }
     }
 }

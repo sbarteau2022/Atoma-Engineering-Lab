@@ -182,7 +182,9 @@ dependents = ["om-harness-model", "om-seal", "om-server"]
 [om-sched]
 # 19900 -> 21000 with packet MEM-2, 2026-12-25: what is on disk is counted and dropped by recorded decisions (machine/disk.rs),
 # and the tests its review asked for. 21000 -> 21100 with packet MEM-6, 2026-12-25: the test of the tag before the stride.
-src_lines = 21100
+# 21100 -> 21500 on 2026-12-26: pieces that end where a later prompt resumes (`piece_tokens`, §8.4.76) and the rule that only a
+# page a planned prefill wrote is cached (MEM-7), half of it tests.
+src_lines = 21500
 # + om-reuse with packet MEM-4, 2026-12-25: it runs the scheduler itself over the recorded sessions (mem4_sched.rs).
 # + om-harness-model as a dev-dependency (B17, 2026-12-25): the seal test of a typed-DAG run reads the server's input
 # log and chains it again with a span changed.
