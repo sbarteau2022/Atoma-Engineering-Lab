@@ -1,5 +1,6 @@
 # om-server against mlx_lm.server on GitHub's hosted M1 (2026-12-26, asked for by the owner). A DIAGNOSTIC, not a merge
 # check and not a ledger row: the M1 is virtual and shared. Both servers of a round run on one machine, so the paired
+# (xcode-27: the M1 pool that gave machines on 2026-12-26 when macos-26 and macos-15 timed out unassigned.)
 # ratio is the figure to read; absolute speeds are this machine's. The runner is scripts/bench/inf1_hosted.sh.
 name: m1-throughput
 
@@ -19,7 +20,7 @@ jobs:
   build:
     name: Build om-server
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       # SHA-256 repository: see the first step of the first job of gate.yml.
@@ -38,7 +39,7 @@ jobs:
   round:
     name: Round ${{ matrix.round }}
     needs: build
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     strategy:
       fail-fast: false
