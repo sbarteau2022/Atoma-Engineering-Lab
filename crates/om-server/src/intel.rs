@@ -222,7 +222,11 @@ pub fn arch_report(
                 }
                 if *b == Backend::Mlx {
                     let receipt = match network_rows(&key) {
-                        Ok(rows) => format!("receipts {}", rows.join(", ")),
+                        Ok(rows) => format!(
+                            "receipts {}; proven: {}",
+                            rows.join(", "),
+                            mlx::on_this_engine(&rows)
+                        ),
                         Err(e) => format!("refused: {e}"),
                     };
                     let _ = writeln!(out, "  {key}  mlx-network  {receipt}");
@@ -1186,7 +1190,11 @@ pub fn kernel_sets_json(
     let rows = if s.backends.has(Backend::Mlx) {
         cert_key(Backend::Mlx, s, arch).and_then(|key| {
             let rows = network_rows(&key)?;
-            Ok(format!("ledger rows {} under key {key}", rows.join(", ")))
+            Ok(format!(
+                "ledger rows {} under key {key}; proven: {}",
+                rows.join(", "),
+                mlx::on_this_engine(&rows)
+            ))
         })
     } else {
         Err(OmError::Refused(
@@ -1415,7 +1423,8 @@ mod tests {
                 "backend": "mlx",
                 "storage": null,
                 "usable": true,
-                "detail": "ledger rows R-030, R-036 under key mlx@applegpu_g13g",
+                "detail": "ledger rows R-030, R-036 under key mlx@applegpu_g13g; proven: \
+                           none for this engine (read on older native sources: R-030|R-036)",
             })
         );
         let other = list(&machine, "applegpu_g15s");

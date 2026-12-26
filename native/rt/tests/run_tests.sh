@@ -174,10 +174,19 @@ plan() {
     fi
 }
 
-# The object of source file $1 under the flags named $2.
+# Sets o to the object of source file $1 under the flags named $2.
 object() {
     local name="${1##*/}"
-    echo "$WORK/$2/${name%.*}.o"
+    o="$WORK/$2/${name%.*}.o"
+}
+
+# Counts the compilers at work in at_work. Not with $(...), nor object above: an interrupt that comes while bash 5.2 is in
+# a $(...) can be lost, and the run then goes on to its end and answers 0. Both run once per file while compilers work.
+working() {
+    local line
+    at_work=0
+    jobs -rp >"$WORK/jobs"
+    while read -r line; do at_work=$((at_work + 1)); done <"$WORK/jobs"
 }
 
 # Starts the compiler for the object $1 with the arguments after it, beside the others, at most JOBS at a time. What it
@@ -186,7 +195,7 @@ object() {
 compile() {
     local made="$1"
     shift
-    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.05; done
+    while working; [ "$at_work" -ge "$JOBS" ]; do sleep 0.05; done
     set -m
     { "$CXX" "$@" -o "$made.part" && mv "$made.part" "$made"; } </dev/null >"$made.log" 2>&1 &
     set +m
@@ -198,8 +207,8 @@ ended() {
     rm -rf "$WORK"
 }
 trap ended EXIT
-# Without this, bash forgets an interrupt that comes while a short program of its own runs in front (the `sleep` or the
-# `wc` above) and that program ends well: the run then went on to its end and could answer 0.
+# Without this, bash forgets an interrupt that comes while a short program of its own runs in front (the `sleep`
+# above) and that program ends well: the run then went on to its end and could answer 0.
 trap 'exit 130' INT
 
 if [ "$#" -gt 0 ]; then TESTS=("$@"); else TESTS=("${ALL_TESTS[@]}"); fi
@@ -216,7 +225,7 @@ for t in "${TESTS[@]}"; do
     plan "$t" || continue
     mkdir -p "$WORK/$kind"
     for f in "${files[@]}"; do
-        o=$(object "$f" "$kind")
+        object "$f" "$kind"
         case "$begun" in *" $o "*) continue ;; esac
         begun="$begun$o "
         own=()
@@ -238,7 +247,7 @@ for t in "${TESTS[@]}"; do
     objects=()
     built=1
     for f in "${files[@]}"; do
-        o=$(object "$f" "$kind")
+        object "$f" "$kind"
         objects+=("$o")
         cat "$o.log" || true  # none for a file that was missing above and is there now
         [ -f "$o" ] || built=0

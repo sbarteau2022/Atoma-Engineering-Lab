@@ -8,9 +8,12 @@
 //! that exist only in a source repository are not rows here: selecting
 //! something that cannot be linked would be a guess.
 
+use crate::calibration::EngineDigest;
 use crate::kernels::BoundBands;
 use om_engine_ir::model::{Dtype, FfnKind, LayerKind, ModelFacts};
-use om_engine_ir::substrate::{AcceleratorArch, Arch, ArchId, Backend, CertKey, Os, Substrate};
+use om_engine_ir::substrate::{
+    AcceleratorArch, AcceleratorKind, Arch, ArchId, Backend, CertKey, Os, Substrate,
+};
 use om_ir::HoleId;
 use om_ir::OmError;
 use std::collections::BTreeSet;
@@ -266,6 +269,11 @@ pub struct ArchReceipt {
     pub arch_id: &'static str,
     /// The §9 ledger row.
     pub row: &'static str,
+    /// The native sources the row was read on ([`native_sources`]), in hex:
+    /// `scripts/verify/native_sources.py` gives them for the commit the row's
+    /// run files name, and its `--rows` holds these pins to it. `None`: not
+    /// pinned (the oracle's rows).
+    pub sources: Option<&'static str>,
 }
 
 /// Every receipt under rule AI-S2. The reference oracle's two rows are its
@@ -283,23 +291,93 @@ pub const ARCH_RECEIPTS: &[ArchReceipt] = &[
         set: KernelSetId::ReferenceOracle,
         arch_id: "cpu:linux-x86_64",
         row: "R-001",
+        sources: None,
     },
     ArchReceipt {
         set: KernelSetId::ReferenceOracle,
         arch_id: "cpu:macos-arm64",
         row: "R-003",
+        sources: None,
     },
     ArchReceipt {
         set: KernelSetId::MlxNetwork,
         arch_id: "applegpu_g13g",
         row: "R-030",
+        // Read at commit eadef0cf.
+        sources: Some("98151202243cf154882b67f12ee0694b1b1ea5b71e7554c954c600fce430d480"),
     },
     ArchReceipt {
         set: KernelSetId::MlxNetwork,
         arch_id: "applegpu_g13g",
         row: "R-036",
+        // Read at commit d2c3cec8.
+        sources: Some("48d357a2e4fabb375bbd77c66849fc37db00aa9485498b2107afa28d3391e6be"),
     },
 ];
+
+/// The native sources of a build: [`EngineDigest::of`] over the parts of
+/// `om_engine_sys::ENGINE_BUILD` under `native/rt/`. The compiler, its
+/// switches and MLX's files are left out, since a row's commit does not state
+/// them (the server checks MLX's version apart), and so is the torus kernel,
+/// which no served step runs.
+pub fn native_sources(build: &[(&str, &[u8])]) -> Result<EngineDigest, OmError> {
+    let native: Vec<(&str, &[u8])> = build
+        .iter()
+        .filter(|(name, _)| {
+            name.starts_with("native/rt/") && !name.starts_with("native/rt/rt_torus_kernel")
+        })
+        .copied()
+        .collect();
+    EngineDigest::of(&native)
+}
+
+/// Rows of the network on one key, parted by whether they were read on the
+/// native sources of the build that asks. Only `current` rows prove that
+/// build. The server still runs on `older` ones, and says so: a changed
+/// comment gives another digest, so refusing would stop it at every edit, and
+/// its known answer and joint-step checks at start stay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Standing {
+    pub current: Vec<&'static str>,
+    pub older: Vec<&'static str>,
+}
+
+impl Standing {
+    /// `rows` against the build's `sources`. A row with no pin is older.
+    pub fn of(rows: &[&'static str], sources: &EngineDigest) -> Standing {
+        let here = sources.to_string();
+        let (current, older) = rows.iter().partition(|row| {
+            ARCH_RECEIPTS.iter().any(|r| {
+                r.set == KernelSetId::MlxNetwork
+                    && r.row == **row
+                    && r.sources == Some(here.as_str())
+            })
+        });
+        Standing { current, older }
+    }
+}
+
+impl std::fmt::Display for Standing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let current = if self.current.is_empty() {
+            "none for this engine".to_owned()
+        } else {
+            self.current.join("|")
+        };
+        f.write_str(&current)?;
+        if !self.older.is_empty() {
+            write!(
+                f,
+                " (read on older native sources: {})",
+                self.older.join("|")
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// How every Apple GPU's architecture string starts.
+const APPLE_GPU: &str = "applegpu_";
 
 /// Rule AI-S2: the certification key of `backend` on this machine.
 ///
@@ -307,7 +385,9 @@ pub const ARCH_RECEIPTS: &[ArchReceipt] = &[
 /// the substrate record. A device backend (MLX) is keyed by the accelerator's
 /// own architecture string; a probe that was not run, a platform that
 /// reported no device, or a device that stated no arch id gives no key, and
-/// the refusal says which.
+/// the refusal says which. Nor does a Metal device whose string names no Apple
+/// GPU: a virtual Mac answers `air64_v27`, a format of compiled shader code
+/// that Macs with other chips can share, so a row under it would cover them.
 pub fn cert_key(
     backend: Backend,
     substrate: &Substrate,
@@ -325,6 +405,17 @@ pub fn cert_key(
                 )))
             }
             Ok(Some(a)) => match &a.arch_id {
+                Some(id)
+                    if a.kind == AcceleratorKind::Metal && !id.as_str().starts_with(APPLE_GPU) =>
+                {
+                    return Err(OmError::Refused(format!(
+                        "cert_key: backend {} needs the name of the GPU and the {} device \
+                         answered {id}, which names none ({APPLE_GPU}...), so no parity row can \
+                         be read on it",
+                        backend.name(),
+                        a.kind.name()
+                    )))
+                }
                 Some(id) => id.clone(),
                 None => {
                     return Err(OmError::Refused(format!(
@@ -439,7 +530,7 @@ mod arch_key_tests {
     use crate::kernels::{Entry, VARIANTS};
     use om_engine_ir::ids::Phase;
     use om_engine_ir::kernel::{Band, Operation};
-    use om_engine_ir::substrate::{AcceleratorKind, Backends};
+    use om_engine_ir::substrate::Backends;
     use om_ir::HoleId;
 
     fn machine(os: Os, arch: Arch) -> Substrate {
@@ -486,6 +577,9 @@ mod arch_key_tests {
             if r.arch_id.starts_with("cpu:") {
                 assert!(oracle_keys.iter().any(|k| k.as_str() == r.arch_id), "{r:?}");
             } else {
+                // Every row the server runs on says which engine it was read on.
+                let pin = r.sources.unwrap_or_else(|| panic!("{r:?} has no pin"));
+                assert!(om_ir::digest::unhex::<32>(pin).is_some(), "{r:?}");
                 assert_eq!(ArchId::new(r.arch_id).unwrap().as_str(), r.arch_id);
             }
         }
@@ -537,6 +631,62 @@ mod arch_key_tests {
             "kernel set reference-oracle: key mlx@applegpu_g13s names backend mlx, the set runs \
              on reference"
         );
+    }
+
+    /// A virtual Mac's answer names a code format and not a chip.
+    #[test]
+    fn a_metal_device_that_names_no_gpu_gives_no_key() {
+        let e = cert_key(
+            Backend::Mlx,
+            &machine(Os::Macos, Arch::Arm64),
+            &metal(Some("air64_v27")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("answered air64_v27, which names none"), "{e}");
+    }
+
+    /// The digest is `scripts/verify/native_sources.py`'s for the same files,
+    /// and nothing outside `native/rt` moves it.
+    #[test]
+    fn the_native_sources_are_the_scripts_digest_and_nothing_else() {
+        use sha2::{Digest, Sha256};
+        let (one, two) = (Sha256::digest(b"one"), Sha256::digest(b"two"));
+        let native: [(&str, &[u8]); 2] = [("native/rt/b.h", &two), ("native/rt/a.cpp", &one)];
+        let digest = native_sources(&native).unwrap();
+        assert_eq!(
+            digest.to_string(),
+            "d9eae4f981f6e48cb0373876cfeaeac233df0320537bd28ae1a082eb7c8377f1"
+        );
+        let mut more = native.to_vec();
+        more.push(("switch/compiler", b"another"));
+        more.push(("mlx/library", &one));
+        more.push(("native/rt/rt_torus_kernel.mm", &one));
+        more.push(("crates/om-engine-sys/build.rs", &two));
+        assert_eq!(native_sources(&more).unwrap(), digest);
+        let changed: [(&str, &[u8]); 2] = [("native/rt/b.h", &one), ("native/rt/a.cpp", &one)];
+        assert_ne!(native_sources(&changed).unwrap(), digest);
+        assert!(native_sources(&more[2..4]).is_err(), "nothing native");
+    }
+
+    /// A row counts for the sources it was read on and for no others.
+    #[test]
+    fn a_row_counts_only_for_the_engine_it_was_read_on() {
+        let one = |name: &str| native_sources(&[(name, b"x")]).unwrap();
+        let other = Standing::of(&["R-030", "R-036"], &one("native/rt/a.cpp"));
+        assert_eq!(other.current, Vec::<&str>::new());
+        assert_eq!(
+            other.to_string(),
+            "none for this engine (read on older native sources: R-030|R-036)"
+        );
+        let pin = |row: &str| ARCH_RECEIPTS.iter().find(|r| r.row == row).unwrap().sources;
+        let at = EngineDigest::from_hex(pin("R-036").unwrap()).unwrap();
+        let then = Standing::of(&["R-030", "R-036"], &at);
+        assert_eq!(
+            then.to_string(),
+            "R-036 (read on older native sources: R-030)"
+        );
+        assert_eq!(Standing::of(&["R-036"], &at).to_string(), "R-036");
     }
 
     #[test]

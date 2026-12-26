@@ -91,8 +91,9 @@ use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, T
 use om_engine_sys::weights::{GatedDeltaGeometry, NormOffsets, WeightConventions, WeightsDesc};
 use om_intel::kernels::{bind_bands, bound_storage, needs, BoundBands, Machine, Registry};
 use om_intel::{
-    certify_bound, device_budget, fit, per_sequence_bytes, served_bands, size_memory, Certified,
-    DeviceBudget, Evidence, Note, Operator, PoolLayout, PoolUnits, Purpose, RuleId, Storage,
+    certify_bound, device_budget, fit, native_sources, per_sequence_bytes, served_bands,
+    size_memory, Certified, DeviceBudget, Evidence, Note, Operator, PoolLayout, PoolUnits, Purpose,
+    RuleId, Standing, Storage,
 };
 use om_ir::digest::Digest32;
 use om_ir::digest::{hex, unhex};
@@ -870,12 +871,28 @@ pub struct ServedKernels {
 }
 
 impl ServedKernels {
-    /// The receipts line of the start line and `GET /v1/engine`.
+    /// The rows read on this machine's key: a line of the start line, of
+    /// `GET /v1/engine` and of a run's record. Which engine they were read on
+    /// is [`Self::engine_line`]'s to say.
     fn line(&self) -> AttachFact {
         AttachFact::new(
             "parity_receipts",
             self.certified.receipts.join("|"),
             format!("rule AI-S2, key {}", self.certified.key),
+        )
+    }
+
+    /// Which of those rows prove the engine this build runs. Not in a run's
+    /// record, which holds the build itself (`engine_build`).
+    fn engine_line(&self) -> AttachFact {
+        AttachFact::new(
+            "parity_of_this_engine",
+            on_this_engine(&self.certified.receipts),
+            format!(
+                "each row's native sources against this build's {}",
+                native_sources(om_engine_sys::ENGINE_BUILD)
+                    .map_or("not known".to_owned(), |d| d.to_string())
+            ),
         )
     }
 
@@ -903,6 +920,41 @@ impl ServedKernels {
                 .collect::<Vec<(BandId, Vec<KernelChoice>)>>(),
         )
     }
+}
+
+/// `rows` of the ledger, parted by whether they were read on the native
+/// sources this build was compiled from ([`Standing`]).
+pub(crate) fn on_this_engine(rows: &[&'static str]) -> String {
+    match native_sources(om_engine_sys::ENGINE_BUILD) {
+        Ok(here) => Standing::of(rows, &here).to_string(),
+        Err(e) => format!("not known: {e}"),
+    }
+}
+
+/// Refuses a process that tells MLX its GPU is another than the device says.
+/// MLX picks kernels by the name in `MLX_METAL_GPU_ARCH` when it is set, and
+/// the certification key is the device's own name, so the rows would be read
+/// for kernels that do not run.
+fn check_told_arch(
+    told: Option<&str>,
+    arch: &Result<Option<AcceleratorArch>, OmError>,
+) -> Result<(), OmError> {
+    let Some(told) = told.filter(|t| !t.is_empty()) else {
+        return Ok(());
+    };
+    let device = match arch {
+        Ok(Some(a)) if a.kind == AcceleratorKind::Metal => a.arch_id.as_ref(),
+        // No Metal device: MLX does not read the name.
+        _ => return Ok(()),
+    };
+    if device.is_some_and(|d| d.as_str() == told) {
+        return Ok(());
+    }
+    Err(OmError::Refused(format!(
+        "server.mlx: MLX is told another GPU than the device names, so it may run kernels no \
+         parity row was read on; unset MLX_METAL_GPU_ARCH (told={told}, device={})",
+        device.map_or("not-reported", |d| d.as_str())
+    )))
 }
 
 /// Binds the served kernels through the registry (K-R3, K-R6): every
@@ -1124,12 +1176,15 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     // (K-R3); the executor's attention read follows from the choice.
     let substrate = om_engine_sys::describe()?;
     let accelerator = om_engine_sys::describe_accelerator()?;
+    let arch = om_engine_sys::describe_accelerator_arch();
+    let told = std::env::var_os("MLX_METAL_GPU_ARCH");
+    check_told_arch(told.as_ref().map(|t| t.to_string_lossy()).as_deref(), &arch)?;
     let kernels = served_kernels(
         &Machine {
             substrate: &substrate,
             accelerator: accelerator.as_ref(),
         },
-        &om_engine_sys::describe_accelerator_arch(),
+        &arch,
         &checkpoint.description.facts(),
         facts.page_tokens.value,
     )?;
@@ -1532,6 +1587,7 @@ pub(crate) fn attach_lines(
     let mut lines = facts.lines();
     lines.extend(planned.lines());
     lines.push(kernels.line());
+    lines.push(kernels.engine_line());
     lines
 }
 
@@ -2284,7 +2340,9 @@ mod tests {
             };
             let k = served_kernels(&machine, &arch_of(&machine), &dense_4bit(), page()).unwrap();
             let lines = attach_lines(&mlx(), &planned, &k);
-            let line = lines.last().unwrap();
+            let [.., line, engine] = lines.as_slice() else {
+                panic!("{lines:?}")
+            };
             assert_eq!(
                 (
                     line.name.as_str(),
@@ -2297,8 +2355,50 @@ mod tests {
                     &*format!("rule AI-S2, key {source}")
                 )
             );
-            assert_eq!(lines.len(), mlx().lines().len() + planned.lines().len() + 1);
+            assert_eq!(lines.len(), mlx().lines().len() + planned.lines().len() + 2);
+            // The rows are older than this build, and the server says so and
+            // still binds.
+            assert_eq!(engine.name, "parity_of_this_engine");
+            assert_eq!(
+                engine.value,
+                "none for this engine (read on older native sources: R-030|R-036)"
+            );
         }
+    }
+
+    /// The digest a served build states is the one the script gives for the
+    /// same files, so a row pinned by the script can match a build.
+    #[cfg(all(feature = "mlx", target_os = "macos"))]
+    #[test]
+    fn a_served_builds_native_sources_are_the_scripts() {
+        let run = std::process::Command::new("python3")
+            .args(["-I", "-B", "scripts/verify/native_sources.py", "--tree"])
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        let here = native_sources(om_engine_sys::ENGINE_BUILD).unwrap();
+        assert_eq!(
+            here.to_string(),
+            String::from_utf8(run.stdout).unwrap().trim()
+        );
+    }
+
+    /// The proof is of the kernels MLX runs on the device's own name.
+    #[test]
+    fn a_name_told_to_mlx_must_be_the_devices_own() {
+        let metal = arch_on(&m1_metal(), "applegpu_g13g");
+        for told in [None, Some(""), Some("applegpu_g13g")] {
+            assert_eq!(check_told_arch(told, &metal), Ok(()), "{told:?}");
+        }
+        let e = check_told_arch(Some("applegpu_g17s"), &metal)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("(told=applegpu_g17s, device=applegpu_g13g)"),
+            "{e}"
+        );
+        assert_eq!(check_told_arch(Some("applegpu_g17s"), &Ok(None)), Ok(()));
     }
 
     /// AI-S2 at the server's own binding: a Metal architecture no certifying
