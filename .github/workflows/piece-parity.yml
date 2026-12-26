@@ -1,0 +1,120 @@
+# PR-MLX-3's judge on a prompt read in pieces of 512 tokens, on a hosted Apple GPU (packet PIECE-PARITY,
+# evidence/metal4/piece-parity/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+name: piece-parity
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/piece-parity-m1]
+    paths:
+      - .github/workflows/piece-parity.yml
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Pieces of 512 against the reference, ${{ matrix.width }} (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      # As metal-tile.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+      WIDTH: ${{ matrix.width }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The checkpoint's commit on the Hub, the SHA-256 of its file, and the weights digest of R-012 and R-017.
+          - width: 8bit
+            revision: 87e768fbfa03994095f3d14527c80c5ae70c5758
+            weights: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+            digest: 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+          - width: 4bit
+            revision: da28692b5f139cb0ec58a356b437486b7dac7462
+            weights: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
+            digest: b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install MLX, mlx-lm and the checkpoint
+        env:
+          WEIGHTS: ${{ matrix.weights }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx-lm"
+          py="$RUNNER_TEMP/mlx-lm/bin/python"
+          "$py" -m pip install --quiet mlx==0.32.5 mlx-metal==0.32.5 mlx-lm==0.32.2 transformers==5.27.1 tokenizers==0.23.3 numpy==2.5.5
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/model" "$REVISION"
+          echo "$WEIGHTS  $RUNNER_TEMP/model/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/text"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; df -h "$RUNNER_TEMP"
+            "$py" -I -c 'import mlx.core as mx; print(mx.device_info())'
+            env -u MLX_METAL_GPU_ARCH "$py" -I -c 'import mlx.core as mx; print("without the name:", mx.device_info())'
+          } | tee "$RUNNER_TEMP/text/env-$WIDTH.txt"
+
+      - name: Build the runner
+        run: cargo build --release --locked --manifest-path sandbox/mlx-executor/parity/Cargo.toml
+
+      - name: Ours, then the reference on ours, then the judge
+        env:
+          DIGEST: ${{ matrix.digest }}
+          HF_HUB_OFFLINE: "1"
+        run: |
+          py="$RUNNER_TEMP/mlx-lm/bin/python" text="$RUNNER_TEMP/text" cases=evidence/m1/mlx3/cases-mlx3.txt
+          for s in paged-decode-served paged-decode-512 paged-decode-512-turns; do
+            d="$RUNNER_TEMP/$s"; mkdir -p "$d"/{A,B,ref} "$text/$s"
+            for ab in A B; do
+              sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 "$RUNNER_TEMP/model" "$DIGEST" \
+                "$cases" "$d/$ab" "$WIDTH" "$s" "$(git rev-parse HEAD)" vision_tower.
+              cp "$d/$ab/$WIDTH-ours.txt" "$text/$s/$WIDTH-ours-$ab.txt"
+              (cd "$d/$ab" && shasum -a 256 ./*) | tee "$text/$s/$WIDTH-SHA256SUMS-ours-$ab"
+            done
+            "$py" -I -B sandbox/mlx-executor/parity/reference.py mlx3 "$RUNNER_TEMP/model" "$cases" "$d/A" "$d/ref" "$WIDTH"
+            cp "$d/ref/$WIDTH-reference3.txt" "$text/$s/"
+            # 1 is a FAIL, which is a result; 2 is a refusal.
+            rc=0; "$py" -I -B scripts/verify/pr_mlx3_judge.py judge "$cases" "$d/ref/$WIDTH-reference3.txt" "$d/ref" \
+              "$d/A" "$d/B" "$WIDTH" "$text/$s/$WIDTH-judgement.txt" || rc=$?
+            [ "$rc" -le 1 ] || exit "$rc"
+            echo "== $s $WIDTH"; grep -E '^(gate|part_result|server_width|checkpoint_result)' "$text/$s/$WIDTH-judgement.txt"
+            [ "$s" != paged-decode-served ] || for c in $(awk '$1 == "case" {print $2}' "$text/$s/$WIDTH-ours-A.txt"); do
+              sha() { awk -v c="$c" '$1 == "case" {on = $2 == c} on && $1 == "OURS_sha256" {print $2}' "$1"; }
+              [ "$(sha "$text/$s/$WIDTH-ours-A.txt")" = "$(sha "evidence/m1/s2b/$s/$WIDTH-ours-A.txt")" ] && same=equal || same=other
+              echo "control against R-034, $c: $same"
+            done | tee "$text/$s/$WIDTH-against-R-034.txt"
+            rm -rf "$d"
+          done
+          # The text files in the log too, for a reader who cannot fetch the artifact.
+          echo "TEXT-BEGIN"; tar -C "$text" -czf - . | base64 -b 200; echo "TEXT-END"
+
+      - name: Keep the text files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: piece-parity-${{ matrix.width }}
+          path: ${{ runner.temp }}/text
+          retention-days: 90
+
+  verdict:
+    name: The verdict on each setting
+    needs: run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "piece-parity-*", path: text, merge-multiple: true }
+      - name: The judge's verdict
+        run: |
+          python3 -m pip install --quiet numpy==2.5.5
+          bad=0
+          for s in paged-decode-served paged-decode-512 paged-decode-512-turns; do
+            python3 -B scripts/verify/pr_mlx3_judge.py verdict "text/$s/8bit-judgement.txt" "text/$s/4bit-judgement.txt" || bad=1
+          done
+          exit "$bad"

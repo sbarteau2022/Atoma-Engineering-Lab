@@ -5,7 +5,7 @@
 //!
 //! Usage:
 //!   parity mlx2 <checkpoint dir> <weights digest hex> <cases file> <out dir>
-//!          <label> <gather-sdpa|paged-decode|paged-decode-served> <commit hex>
+//!          <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns> <commit hex>
 //!          [--only <case>]
 //!          [ignored prefix ...]
 //!
@@ -22,6 +22,12 @@
 //! `om-server` feeds a prompt: om-sched's `take` gives a recurrent model one
 //! page of tokens a step, then what is left. Row 0 is still the last position
 //! of the case. The pieces before the last ask for no logits.
+//!
+//! `paged-decode-512` and `paged-decode-512-turns` (packet PIECE-SCHED) feed
+//! the case as om-sched would with `piece_tokens` = 512, by its own function
+//! (`om_dag::next_turn_cut`): the first with the case as one span, the second
+//! with a turn ending at every 300th id, so that pieces of other lengths come
+//! up too (a case of 1,024 ids ends its pieces at 256, 512, 576, 896, 1,024).
 //!
 //! Then p1-64 and chat-b02 are stepped together, both in every plan, each on
 //! its own ids, and their rows are written as the JOINT files.
@@ -45,8 +51,10 @@
 //! writes no `<label>-ours.txt`.
 
 use super::{hex, stop, Runner, Seq, PAGE_TOKENS};
+use om_dag::{next_turn_cut, turn_edges};
 use om_discover::discover;
 use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan};
+use om_ir::text::{Span, SpanKind};
 use sandbox_mlx_executor_parity_files::{
     free_run, joint_run, read_cases, Case, Head, Rows, Run, FED, JOINT,
 };
@@ -99,30 +107,69 @@ pub(crate) fn gpu_architecture() -> String {
     }
 }
 
-/// The tokens to the engine, in `om-server`'s pieces of one page if `served`:
-/// the last piece's logits and token.
+/// How a case reaches the engine.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Feed {
+    /// In one step.
+    Whole,
+    /// In `om-server`'s pieces of one page.
+    Page,
+    /// In the pieces of `piece_tokens` = 512, a turn ending at every
+    /// `turn`-th id and at the end.
+    Pieces { turn: usize },
+}
+
+impl Feed {
+    /// Where the pieces of `total` ids end.
+    fn ends(self, total: usize) -> Vec<usize> {
+        let n = u32::try_from(total).unwrap_or_else(|_| stop("a case is too long"));
+        let (chunk, edges) = match self {
+            Feed::Whole => return vec![total],
+            Feed::Page => (PAGE_TOKENS, Vec::new()),
+            Feed::Pieces { turn } => {
+                let spans: Vec<Span> = (0..total)
+                    .step_by(turn)
+                    .map(|start| Span {
+                        kind: SpanKind::UserTurn,
+                        start: start as u32,
+                        end: start.saturating_add(turn).min(total) as u32,
+                    })
+                    .collect();
+                (512, turn_edges(&spans, PAGE_TOKENS))
+            }
+        };
+        let (mut at, mut ends) = (0, Vec::new());
+        while at < n {
+            at = next_turn_cut(at, n, chunk, &edges);
+            ends.push(at as usize);
+        }
+        ends
+    }
+}
+
+/// The tokens to the engine in the pieces of `feed`: the last piece's logits
+/// and token. A decode step is one id, which every plan leaves whole.
 pub(crate) fn feed_then_step(
     run: &mut Runner,
     seq: &mut Seq,
     tokens: &[u32],
-    served: bool,
+    feed: Feed,
 ) -> Result<(Vec<f32>, u32), String> {
-    let mut left = tokens;
-    while served && left.len() > PAGE_TOKENS as usize {
-        let (piece, rest) = left.split_at(PAGE_TOKENS as usize);
-        run.feed(seq, piece)?;
-        left = rest;
+    let (mut at, mut ends) = (0, feed.ends(tokens.len()));
+    ends.pop();
+    for end in ends {
+        run.feed(seq, &tokens[at..end])?;
+        at = end;
     }
-    run.step(seq, left)
+    run.step(seq, &tokens[at..])
 }
 
 /// One case alone, free-running through the engine: 33 rows and the 32 ids
 /// ours fed (`free_run` holds the loop and its checks).
-/// `served` feeds the case in pieces of one page.
-fn solo(run: &mut Runner, case: &Case, served: bool) -> Rows {
+fn solo(run: &mut Runner, case: &Case, feed: Feed) -> Rows {
     let mut seq = run.new_seq(case.ids.len() + FED);
     let out = free_run(case, run.vocab, |tokens| {
-        feed_then_step(run, &mut seq, tokens, served)
+        feed_then_step(run, &mut seq, tokens, feed)
     });
     // The step's own refusal first: a failed run can leave its ticket's pages pinned, and the free would then
     // report the pin instead of the cause.
@@ -172,7 +219,7 @@ fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
 
 pub fn main(args: &[String]) -> ! {
     const USAGE: &str = "usage: parity mlx2 <checkpoint dir> <weights digest hex> <cases file> \
-                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served> <commit hex> \
+                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns> <commit hex> \
                          [--only <case>] \
                          [ignored prefix ...]";
     if args.len() < 7 || (args.get(7).map(String::as_str) == Some("--only") && args.len() < 9) {
@@ -195,10 +242,12 @@ pub fn main(args: &[String]) -> ! {
     let (criterion, cases, cases_sha) = read_cases(&case_bytes).unwrap_or_else(|e| stop(&e));
     let out_dir = PathBuf::from(&args[3]);
     let label = &args[4];
-    let (attn_read, served) = match args[5].as_str() {
-        "gather-sdpa" => (AttnRead::GatherSdpa, false),
-        "paged-decode" => (AttnRead::PagedDecode, false),
-        "paged-decode-served" => (AttnRead::PagedDecode, true),
+    let (attn_read, feed) = match args[5].as_str() {
+        "gather-sdpa" => (AttnRead::GatherSdpa, Feed::Whole),
+        "paged-decode" => (AttnRead::PagedDecode, Feed::Whole),
+        "paged-decode-served" => (AttnRead::PagedDecode, Feed::Page),
+        "paged-decode-512" => (AttnRead::PagedDecode, Feed::Pieces { turn: usize::MAX }),
+        "paged-decode-512-turns" => (AttnRead::PagedDecode, Feed::Pieces { turn: 300 }),
         other => stop(&format!("unknown attention read (got={other})")),
     };
     let commit = &args[6];
@@ -292,10 +341,14 @@ pub fn main(args: &[String]) -> ! {
     };
     let mut out = Run::new(&out_dir, &head, only.is_some()).unwrap_or_else(|e| stop(&e));
     for case in cases.iter().filter(|c| only.is_none_or(|n| n == c.name)) {
-        let (rows, fed) = solo(&mut run, case, served);
+        let (rows, fed) = solo(&mut run, case, feed);
         out.case(&case.name, &rows, &fed)
             .unwrap_or_else(|e| stop(&e));
-        eprintln!("parity mlx2: case {} written", case.name);
+        eprintln!(
+            "parity mlx2: case {} written, pieces end at {:?}",
+            case.name,
+            feed.ends(case.ids.len())
+        );
     }
     if only.is_none() {
         let find = |n: &str| {
@@ -306,7 +359,7 @@ pub fn main(args: &[String]) -> ! {
         };
         // Both fit in one page, so the served schedule feeds them whole too.
         let pair = [find(JOINT[0]), find(JOINT[1])];
-        if served && pair.iter().any(|c| c.ids.len() > PAGE_TOKENS as usize) {
+        if pair.iter().any(|c| feed.ends(c.ids.len()).len() != 1) {
             stop("a joint case is longer than one served piece");
         }
         let both = joint(&mut run, pair[0], pair[1]);
@@ -328,4 +381,29 @@ pub fn main(args: &[String]) -> ! {
     }
     println!("parity mlx2: wrote {}", text_path.display());
     std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Feed;
+
+    #[test]
+    fn a_case_is_cut_as_its_setting_says() {
+        let (plain, turns) = (
+            Feed::Pieces { turn: usize::MAX },
+            Feed::Pieces { turn: 300 },
+        );
+        assert_eq!(Feed::Whole.ends(1024), [1024]);
+        assert_eq!(Feed::Page.ends(130), [64, 128, 130]);
+        assert_eq!(plain.ends(1024), [512, 1024]);
+        assert_eq!(plain.ends(1000), [512, 960, 1000]);
+        assert_eq!(turns.ends(1024), [256, 512, 576, 896, 1024]);
+        assert_eq!(turns.ends(512), [256, 512]);
+        // A decode step, and the two joint cases: one piece.
+        for feed in [Feed::Page, plain, turns] {
+            for n in [1, 13, 64] {
+                assert_eq!(feed.ends(n), [n]);
+            }
+        }
+    }
 }
