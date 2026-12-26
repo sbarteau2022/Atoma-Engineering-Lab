@@ -109,6 +109,21 @@ pub(crate) struct LogWriter {
     spare: Receiver<Vec<u8>>,
 }
 
+/// PROBE hash_share (evidence/metal4/hash-share/PREREG.txt), never on main. `OM_HASH`: `on`; `one`, one digest thread;
+/// `off`, the first 4,096 bytes of a state in place of all of it. With `off` a record proves nothing.
+fn probe() -> &'static str {
+    static ARM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ARM.get_or_init(|| {
+        let arm = std::env::var("OM_HASH").unwrap_or_else(|_| "on".into());
+        assert!(
+            ["on", "one", "off"].contains(&arm.as_str()),
+            "OM_HASH={arm}"
+        );
+        eprintln!("OM_HASH arm={arm}");
+        arm
+    })
+}
+
 /// Digests states until the driver has gone, taking one at a time.
 fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<Vec<u8>>) {
     loop {
@@ -128,7 +143,13 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
             }
             State::Leased(mut lease) => lease
                 .parts()
-                .map(|parts| identity.tag_state_parts(scheme, &parts).digest()),
+                .map(|parts| match probe() {
+                    "off" => {
+                        identity.tag_state_parts(scheme, &[&parts[0][..parts[0].len().min(4096)]])
+                    }
+                    _ => identity.tag_state_parts(scheme, &parts),
+                })
+                .map(|tag| tag.digest()),
         };
         // The writer has gone, or dropped the step after a refusal.
         let _ = to.send(digest);
@@ -266,7 +287,11 @@ impl LogWriter {
         let taken = Arc::new(Mutex::new(taken));
         let cores = std::thread::available_parallelism().map_or(1, usize::from);
         // A thread already started ends when `jobs` is dropped by an error.
-        let digesters = (0..cores.min(DIGESTERS))
+        let digesters = (0..if probe() == "one" {
+            1
+        } else {
+            cores.min(DIGESTERS)
+        })
             .map(|i| {
                 let (identity, taken) = (identity.clone(), Arc::clone(&taken));
                 let spare = give_back.clone();

@@ -529,7 +529,7 @@ public:
         // Packet FX-5a: RT_MATH_FIXED is known here because it sizes the pools (rt_abi.h, rt_mlx_settings.math).
         fixed_ = st.math == RT_MATH_FIXED;
         if (fixed_) refuse_unbuilt_fixed(m, st);
-        profile_ = st.profile != 0;
+        profile_ = st.profile != 0 || std::getenv("OM_OUT_PROFILE") != nullptr;
         for (uint32_t i = 0; i < st.ignored_prefix_count; ++i) ignored_.emplace_back(st.ignored_prefixes[i]);
         if (page_tokens == 0) fail(RT_INVALID_ARGUMENT, Diag("mlx executor: page_tokens is 0"));
         layers_.assign(m.layers, m.layers + m.layer_count);
@@ -622,8 +622,10 @@ public:
         if (rows_ && !verify_arm_) {
             // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
             if (!rt::kMlxMetal) check_linear_widths();
-            check_gated_delta_widths();
-            if (rt::kMlxMetal) check_attention_widths();
+            // The checks compare whole layers; an arm that takes one out leaves them nothing to compare.
+            const bool whole = out_ == "served" || out_ == "wired";
+            if (whole) check_gated_delta_widths();
+            if (rt::kMlxMetal && whole) check_attention_widths();
             CacheBound::hand_back();  // the check's buffers, of every width
         }
         if (fixed_) fx_freeze();
@@ -1103,8 +1105,30 @@ private:
         }
     }
 
+    // PROBE step_out (scripts/bench/step_out.patch), never on main. OM_OUT names what a decode step leaves out, or
+    // `wired`: MLX told to keep its memory resident, as mlx-lm tells it. A prompt's pieces are left whole.
+    static std::string out_arm() {
+        const char* v = std::getenv("OM_OUT");
+        const std::string arm = v ? v : "served";
+        if (arm != "served" && arm != "wired" && arm != "states" && arm != "recurrence" && arm != "attention" && arm != "bare")
+            throw std::invalid_argument("OM_OUT=" + arm);
+        if (arm == "wired" && rt::kMlxMetal)
+            mx::set_wired_limit(std::get<size_t>(mx::device_info(mx::Device::gpu).at("max_recommended_working_set_size")));
+        std::fprintf(stderr, "OM_OUT arm=%s\n", arm.c_str());
+        return arm;
+    }
+    const std::string out_ = out_arm();
+    // [N, 1, H] or [N, H] single rows, or one sequence's piece of a prompt.
+    bool leaves_out(const char* part, int tokens) const { return tokens == 1 && (out_ == part || out_ == "bare"); }
+    mx::array no_product(const mx::array& x, const QLinear& q) const {
+        auto shape = x.shape();
+        shape.back() = q.weight.shape(0);
+        return mx::zeros(shape, x.dtype(), *s_);
+    }
+
     // ---- forward building blocks (stream s_, native bfloat16) -------------
     mx::array linear(const mx::array& x, const QLinear& q) const {
+        if (leaves_out("matrices", x.shape(-2))) return no_product(x, q);
         if (exact_) {
             ++pinned_nodes_;
             return rt::exact_qmv(x, q.weight, q.scales, q.biases, q.group, q.bits, *s_);
@@ -1162,6 +1186,7 @@ private:
     // x [N, 1, H], N rows of one or of several sequences: each row's result has the bits linear() gives it alone.
     mx::array linear_rows(const mx::array& x, const QLinear& q) const {
         const int N = x.shape(0), H = x.shape(-1);
+        if (leaves_out("matrices", 1)) return mx::reshape(no_product(x, q), {N, 1, q.weight.shape(0)}, *s_);
         auto flat = mx::reshape(x, {N, H}, *s_);
         // The exact product takes each row on its own already, at any count of rows.
         if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
@@ -1341,6 +1366,7 @@ private:
     }
 
     mx::array sdpa(const mx::array& q, const mx::array& k, const mx::array& v, float scale, const char* mask) const {
+        if (leaves_out("attention", q.shape(2)) && k.shape(2) > 1) return mx::depends({q}, {k, v})[0];
 #if defined(MLX_VERSION_NUMERIC) && MLX_VERSION_NUMERIC >= 32005
         return mx::fast::scaled_dot_product_attention(q, k, v, scale, -1, mask, std::nullopt, std::nullopt, false, *s_);
 #else
@@ -1420,7 +1446,7 @@ private:
                                        uint32_t(layout_.page_floats()), uint32_t(kv_base)};
             auto kr = mx::reshape(k, {Hkv, n_new, D}, *s_);
             auto vr = mx::reshape(v, {Hkv, n_new, D}, *s_);
-            auto o = rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_, n_ctx_in);
+            auto o = leaves_out("attention", L) ? q : rt::paged_sdpa(q, kr, vr, view, Ld.attn_scale, sel, *s_, n_ctx_in);
             y = mx::reshape(o, {1, 1, Hq * D}, *s_);
         } else {
             auto keys = past_k ? mx::concatenate({*past_k, k}, 2, *s_) : k;
@@ -1455,8 +1481,10 @@ private:
         q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
         k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
         auto gb = gd_gates(a, b, lw);
-        auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
-        state = res[1];
+        const bool none = leaves_out("recurrence", L);
+        auto res = none ? std::vector<mx::array>{v, state}
+                        : mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
+        if (L != 1 || out_ != "states") state = res[1];
         auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
         return linear(o, *lw.out_proj);
     }
@@ -1479,8 +1507,9 @@ private:
         auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
         conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
         return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
+            if (leaves_out("recurrence", 1)) return in.v;
             auto res = mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, state, std::nullopt, *s_);
-            state = res[1];
+            if (out_ != "states") state = res[1];
             return res[0];
         });
     }
@@ -1682,8 +1711,8 @@ private:
         streams.page_tokens = layout_.page_tokens;
         streams.page_floats = uint32_t(layout_.page_floats());
         streams.slot_base = uint32_t(slot.base);
-        const auto o = rt::paged_sdpa_streams(turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos), kr, vr, streams,
-                                              Ld.attn_scale, arch_, *s_);
+        const auto qr = turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos);
+        const auto o = leaves_out("attention", 1) ? qr : rt::paged_sdpa_streams(qr, kr, vr, streams, Ld.attn_scale, arch_, *s_);
         for (int i = 0; i < N; ++i) {
             so[size_t(i)].kv_out.push_back({li, row_of(kn, i), row_of(vn, i), StateRow{kn, i}, StateRow{vn, i}});
             ++so[size_t(i)].attn_paged;

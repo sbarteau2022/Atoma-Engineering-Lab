@@ -1,0 +1,30 @@
+PR-HASH-SHARE: how much of our decode step is the digest of the recurrent state. 2026-12-26, before any run.
+Provenance: written in this repository. Asked for by the owner: "Audit the memory and the speed gap".
+
+Seen before this was written
+  Our record digests every stream's whole recurrent state (20,971,520 bytes) after every step, on up to four threads beside the step. On an
+  M1 that is 8.6 ms a stream a step on one core (evidence/m1/recordcost). mlx-lm keeps no such record. The digest was never left out of a
+  timed run beside mlx-lm.
+  PR-OUT-M1's 8-bit half, run 51891621939, read from its job's log (its 4-bit half was cancelled): with no recurrence, no attention read and
+  no matrix product our step still takes 5.2 / 21.5 / 37.9 ms at 1 / 4 / 8 streams, mlx-lm's 2.7 / 2.1 / 1.7. Whole steps: 23.0 / 32.7 / 56.7
+  against 20.4 / 24.8 / 30.1. Keeping memory resident changed nothing (1.00). The bare arms are not alike: mlx-lm's may leave out more, since
+  its replies then depend on nothing. That ours grows by about 5 ms a stream, and that three cores need 8.6 / 3 = 2.9 ms a stream at best,
+  is what makes the digest the suspect.
+
+What is run (.github/workflows/metal-hash.yml, scripts/bench/hash_share.sh): GitHub's hosted M1 (3 cores), one runner a checkpoint, in process,
+prompts of 4,000 bytes, 128 tokens, 1, 4 and 8 streams, three runs an arm in an order and its reverse.
+  on        the step as it is
+  off       4,096 bytes of each state digested in place of all of it; everything else as it is
+  one       the whole digest on one thread in place of three
+  bare-on, bare-off   the same two with the arithmetic left out, as in PR-OUT-M1
+  mlxlm     mlx-lm's step
+
+Hypotheses at 8 streams, both checkpoints, with what kills each
+  H1  off is at most 0.80 of on. 65 %. Over 0.95 on both: the digest is not a cause.
+  H2  bare-off is at most half of bare-on. 80 %. Over 0.8 on both: the time around the arithmetic is something else.
+  H3  one is at least 1.15 times on. 70 %.
+  H4  tokens are the same in on, off and one. 99 %.
+  H5  off still takes over 1.10 times mlx-lm's step on both. 70 %: the digest is not the whole gap.
+What follows. H1 holds: the record's digest is redesigned, never dropped: what a record proves is the owner's and the certifier's to decide.
+H1 killed: the step is traced on the GPU's own clock.
+Read with care: a virtual M1 with 3 cores; a real M1 has 8, so the digest's share there is smaller. Only ratios within a runner are read.
