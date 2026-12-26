@@ -1,0 +1,57 @@
+# Does the served engine give R-030's tokens on GitHub's hosted M1? (2026-12-26, asked for by the owner: "Audit the safety
+# checks".) A look, not a receipt: it runs the committed acceptance test of packet S-2 (crates/om-server/tests/mlx_server.rs)
+# and is not PR-MLX-3. On the speed test's branch only, which serves there without a receipt; never merged.
+name: m1-answers
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [submit/m1-cloud-throughput]
+    paths: [.github/workflows/m1-answers.yml]
+
+permissions:
+  contents: read
+
+env:
+  PINS: mlx==0.32.5 mlx-metal==0.32.5 mlx-lm==0.32.2 transformers==5.27.1 tokenizers==0.23.3 numpy==2.5.5 huggingface_hub==2.7.0
+
+jobs:
+  answers:
+    name: Tokens, ${{ matrix.width }}
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { width: 8bit, var: OM_MLX_MODEL_8BIT, rev: 87e768fbfa03994095f3d14527c80c5ae70c5758, sha: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c }
+          - { width: 4bit, var: OM_MLX_MODEL_4BIT, rev: da28692b5f139cb0ec58a356b437486b7dac7462, sha: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e }
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: MLX and the checkpoint
+        run: |
+          python3 -m venv "$HOME/mlx-lm" && "$HOME/mlx-lm/bin/pip" install -q $PINS
+          M="$HOME/models/Qwen3.5-0.8B-${{ matrix.width }}"
+          "$HOME/mlx-lm/bin/python" -c "import sys; from huggingface_hub import snapshot_download as d; d(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-${{ matrix.width }}" "${{ matrix.rev }}" "$M"
+          echo "${{ matrix.sha }}  $M/model.safetensors" | shasum -a 256 -c -
+          echo "${{ matrix.var }}=$M" >> "$GITHUB_ENV"
+          echo "OM_MLX_ROOT=$HOME/mlx-lm/lib/python3.12/site-packages/mlx" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/s2" && echo "OM_S2_REPORT=$RUNNER_TEMP/s2" >> "$GITHUB_ENV"
+      - name: The chip as the engine reads it
+        run: |
+          cargo build --release --locked -p om-server --features mlx
+          target/release/om-server intel || true
+      - name: Serve, and compare with R-030's tokens
+        run: cargo test --release --locked -p om-server --features mlx --test mlx_server ${{ matrix.width }} -- --nocapture --test-threads=1
+      - name: The engine's own refusals and steps on the real checkpoint
+        if: always()
+        run: cargo test --release --locked -p om-core --features mlx --test mlx_real_model ${{ matrix.width }} -- --nocapture --test-threads=1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "answers-${{ matrix.width }}", path: "${{ runner.temp }}/s2", retention-days: 90 }
