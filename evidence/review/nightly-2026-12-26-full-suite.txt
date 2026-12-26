@@ -1,0 +1,32 @@
+Night run 2026-12-26, full end-to-end suite (step g).
+
+The 1 AM (07:00Z) schedule of gate.yml had not fired by 08:22Z (as on earlier nights it fires near 14:2xZ). The last
+scheduled run, 51798905505 on 2026-12-25 at 91d4f4e0, failed in 7 s in its scope job while GitHub refused jobs for
+billing (02:57Z-15:43Z that day); no test ran in it.
+
+Before merging: dispatched gate.yml on main 96151b8f29fbebeb80d0ef87aaab3874a590c78335c3ab25a19bafc5b70d389d,
+  run 51921198430: success, all 12 jobs (scope, fmt/clippy/test/freeze, scripts and readers, system gate, om-mind surreal,
+  om-memory edge, om-code c-family, MLX executor CPU (PORT-0), native engine suites portable and MLX CPU, Metal kernel
+  text, Metal kernels compile).
+  https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/51921198430
+
+Merged tonight: PR 294 (text only; main ce7703da, folded 34f10635).
+
+After the merge: dispatched gate.yml on main 34f106359a7db9544cad22e62fd7cf79c2426eca59579b2f9fa21f747b78c50c,
+  run 51922561138.
+  Attempt 1: 11 of 12 jobs green; fmt/clippy/test/freeze failed on ONE test:
+    om-harness-model suite team_steps::a_nudge_is_taken_in_once_from_every_turn
+    (crates/om-harness-model/tests/suite/team_steps.rs:139, assert_ne!(was.head(), is.head()) for slice packet-a resumed
+    from turn 6, entry=32: the resumed run's log ended with the same head as the first run's). 369 passed, 1 failed in
+    that binary.
+  Attempt 2 (re-run of the failed job only, same commit): success.
+  https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/51922561138
+  The commit between the two runs changes no code (PR 294: evidence and text), and 96151b8f passed this test, so this
+  is not an integration failure between merges: it is a test whose outcome depends on timing (the team holds a
+  `sleep 1.5` turn and runs with --parallel 2). Not loosened, not skipped. First failure seen on main; by the kill line
+  in /ci-private-runner (one test failing twice in a full run on main), a second failure sends it back to its author
+  (TEAM-STEP, PR 268/275; last touched by e8f27b9d, the om-coord audit, PR 286).
+
+Run in this session: nothing beyond the workflow. gate.yml already runs native/rt/tests/run_tests.sh plain
+(UNOPTIMIZED=1 on dispatch) and with the MLX CPU settings (all nine mlx suites, line 508), so no part was uncovered.
+Not measured on Metal: the Metal jobs compile kernel text only.
