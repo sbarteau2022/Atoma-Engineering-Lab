@@ -13,7 +13,6 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 const BUDGET: Budget = Budget {
-    tool_calls: 1,
     wall_millis: 10_000,
 };
 
@@ -167,10 +166,7 @@ fn output_exactly_at_the_limit_is_not_an_overflow() {
 fn a_wall_budget_kills_a_sleeping_process_in_bounded_time() {
     let dir = TempDir::new("wall");
     let exec = executor(dir.path());
-    let budget = Budget {
-        tool_calls: 1,
-        wall_millis: 200,
-    };
+    let budget = Budget { wall_millis: 200 };
     let started = Instant::now();
     let done = exec.execute(&sh("sleep 10"), &budget).unwrap();
     let took = started.elapsed();
@@ -187,10 +183,7 @@ fn a_wall_budget_kills_a_sleeping_process_in_bounded_time() {
 fn a_command_that_finishes_inside_its_budget_is_not_timed_out() {
     let dir = TempDir::new("inside");
     let exec = executor(dir.path());
-    let budget = Budget {
-        tool_calls: 1,
-        wall_millis: 5_000,
-    };
+    let budget = Budget { wall_millis: 5_000 };
     let done = exec.execute(&sh("echo quick"), &budget).unwrap();
     assert_eq!(done.ended, Ended::Exited(0));
     assert_eq!(done.output, b"quick\n".to_vec());
@@ -200,10 +193,7 @@ fn a_command_that_finishes_inside_its_budget_is_not_timed_out() {
 fn a_wall_budget_outside_one_millisecond_to_24_hours_is_refused_before_anything_runs() {
     let dir = TempDir::new("wall-range");
     let exec = executor(dir.path());
-    let with = |wall_millis| Budget {
-        tool_calls: 1,
-        wall_millis,
-    };
+    let with = |wall_millis| Budget { wall_millis };
     for bad in [0, MAX_WALL_MILLIS + 1, u64::MAX] {
         let text = refusal(
             exec.execute(&sh("echo x >> ran.txt"), &with(bad))
@@ -748,10 +738,7 @@ fn a_jailed_identity_names_what_is_closed_and_the_jail_closes_it() {
 fn a_supervised_call_ends_the_background_processes_its_command_started() {
     use om_harness::PROCESS_EXECUTOR_TREE_SCHEME;
     let dir = TempDir::new("tree");
-    let budget = Budget {
-        tool_calls: 1,
-        wall_millis: 3_000,
-    };
+    let budget = Budget { wall_millis: 3_000 };
     // A descendant that lets go of stdout and writes a file after 1 s.
     let script = "(sleep 1; echo late > late.txt) >/dev/null & echo started";
 
@@ -797,10 +784,7 @@ fn a_supervised_call_ends_the_background_processes_its_command_started() {
     );
 
     // At the deadline the whole tree goes, not only the shell.
-    let short = Budget {
-        tool_calls: 1,
-        wall_millis: 200,
-    };
+    let short = Budget { wall_millis: 200 };
     let done = supervised
         .execute(&sh("(sleep 1; echo late > late2.txt) & sleep 10"), &short)
         .unwrap();

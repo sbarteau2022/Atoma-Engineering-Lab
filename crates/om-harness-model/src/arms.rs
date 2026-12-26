@@ -236,7 +236,7 @@ pub fn not_run(cell: Cell) -> Option<&'static str> {
             arm: Arm::C0,
             nudges: true,
         } => Some(
-            "not run: the card asks for nudges with no redesign, and this build's coordinated plan (version 19) turns an order and its own stall limit into redesigns; no plan has nudges alone",
+            "not run: the card asks for nudges with no redesign, and this build's coordinated plan (version 20 or later; the policy came in version 19) turns an order and its own stall limit into redesigns; no plan has nudges alone",
         ),
         _ => None,
     }
@@ -1107,7 +1107,11 @@ mod tests {
     fn each_cell_gives_its_runs_the_arm_s_settings() {
         let dc = parse_dispatch_coord(FILE.as_bytes()).unwrap();
         assert!(cell_args(CELLS[0], &dc, "t").is_empty());
-        assert!(not_run(CELLS[1]).is_some());
+        // The plans this build makes have typed calls, so a coordinated one
+        // is version 20 or later, whatever the coordination policy's own.
+        let why = not_run(CELLS[1]).unwrap();
+        let v = om_harness::ir::harness_loop::LOOP_PLAN_VERSION_TYPED_CALLS;
+        assert!(why.contains(&format!("(version {v} or later;")), "{why}");
         let c1 = cell_args(CELLS[3], &dc, "t").join(" ");
         assert_eq!(
             c1,
