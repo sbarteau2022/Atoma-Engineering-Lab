@@ -631,7 +631,13 @@ fn root_with_an_empty_bounding_set_still_makes_a_jail() {
     let open = <fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755);
     fs::set_permissions(&root_dir, open).unwrap();
     let program = root_dir.join("program");
-    fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    // By `cp`: a file this process had open to write could still be open in
+    // a child another test was starting, and would be too busy to run.
+    let copied = Command::new("cp")
+        .arg(std::env::current_exe().unwrap())
+        .arg(&program)
+        .status();
+    assert!(copied.unwrap().success());
     let helper = |drop: &str| {
         let out = Command::new(capsh)
             .arg(format!("--drop={drop}"))
