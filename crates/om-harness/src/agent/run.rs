@@ -769,8 +769,8 @@ pub fn run_loop_verified<S: DeliverableStore + ?Sized>(
 
 /// As [`run_loop`], with every other port the plan may name (packet
 /// LOOP-2): a finish verifier, a memory. A plan that names a port that is
-/// not given does not open; a port that is given and not named is never
-/// asked.
+/// not given does not open, and neither does a plan given a port it does
+/// not name, except a verifier, which is never asked (as [`run_loop_verified`]).
 pub fn run_loop_ports<'a, S: DeliverableStore + ?Sized>(
     plan: &'a LoopPlan,
     model: &'a mut dyn ModelPort,
@@ -879,8 +879,16 @@ fn open<'a, S: DeliverableStore + ?Sized>(
             )));
         }
     }
+    // A memory or workspace beside a plan that names none is refused, as a
+    // stray code graph, library or bus is: nothing would ask it.
     let memory = match (&parts.policy.memory, memory) {
-        (None, _) => None,
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(LoopAbort::unopened(refuse(
+                "a memory port was given and the plan names no memory",
+                "memory=none",
+            )))
+        }
         (Some(named), None) => {
             return Err(LoopAbort::unopened(refuse(
                 "the plan names a memory and no memory port was given",
@@ -899,7 +907,13 @@ fn open<'a, S: DeliverableStore + ?Sized>(
         }
     };
     let workspace = match (&parts.policy.workspace, workspace) {
-        (None, _) => None,
+        (None, None) => None,
+        (None, Some(_)) => {
+            return Err(LoopAbort::unopened(refuse(
+                "a workspace port was given and the plan names no workspace",
+                "workspace=none",
+            )))
+        }
         (Some(named), None) => {
             return Err(LoopAbort::unopened(refuse(
                 "the plan names a workspace and no workspace port was given",
