@@ -16,6 +16,13 @@ pub const DEVICE_FILES: &[&str] = &[];
 #[derive(Debug)]
 pub enum Held {}
 
+/// A path is followed, though no jail is made of it.
+pub type Opened = ();
+
+pub fn open(path: &Path) -> std::io::Result<(Opened, PathBuf)> {
+    Ok(((), std::fs::canonicalize(path)?))
+}
+
 pub fn ready() -> Result<u32, String> {
     Err(refuse(
         "the shell cannot be confined to the run's workspace",
@@ -34,7 +41,7 @@ pub fn keeps() -> Result<(), String> {
     Err("there is no jail here".to_string())
 }
 
-pub fn hold(_jail: &Jail, _working_dir: &Path) -> Result<Held, String> {
+pub fn hold(_jail: &Jail, _working_dir: &Grant) -> Result<Held, String> {
     ready().and_then(|_| Err("no jail is made on this system".to_string()))
 }
 

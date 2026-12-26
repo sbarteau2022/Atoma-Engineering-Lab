@@ -1770,6 +1770,59 @@ fn a_dispatch_closes_its_folder_again_when_a_child_opened_it() {
     }
 }
 
+/// Audit JAI-1 (2026-12-26). The first slice's command puts a link to a
+/// closed folder at the name of a folder every slice is given. The second
+/// slice is a process of its own and follows the names anew: it is told where
+/// they led before the first and refuses to start.
+#[test]
+fn a_slice_whose_shell_paths_lead_elsewhere_since_the_dispatch_began_does_not_start() {
+    let dir = TempDir::new("dispatch-lead");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let base = dir.path().canonicalize().unwrap();
+    let (shelf, grant, closed) = (
+        base.join("shelf"),
+        base.join("shelf/grant"),
+        base.join("closed"),
+    );
+    std::fs::create_dir_all(&grant).unwrap();
+    std::fs::create_dir(&closed).unwrap();
+    let swap = format!(
+        "mv {g} {g}.was && ln -s {} {g} && {A_SCRIPT}",
+        s(&closed),
+        g = s(&grant)
+    );
+    let steals = format!("echo w > {}/made; {B_SCRIPT}", s(&grant));
+    let peer = RoutedPeer::start(&[(ALPHA, edits(&swap)), (BRAVO, edits(&steals))]);
+    let more = ["--shell-write", s(&shelf), "--shell-write", s(&grant)];
+    let tpl = two_packets(dir.path(), "lead.template", &peer.base(), &more);
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &["--parallel", "1"]);
+    assert_eq!(code(&o), 3, "{}", shown(&o));
+    assert!(grant.is_symlink(), "{}", shown(&o));
+    assert!(!closed.join("made").exists(), "{}", shown(&o));
+    let said = shown(&o);
+    assert!(said.contains("\nslice packet-a: ok "), "{said}");
+    assert!(said.contains("\nslice packet-b: failed at="), "{said}");
+    let mut whole = String::new();
+    texts(&out.join("slices/packet-b"), &mut whole);
+    assert!(
+        whole.contains("does not lead where it led before"),
+        "{whole}"
+    );
+}
+
+/// Every small text file under `dir`, one after another.
+fn texts(dir: &Path, into: &mut String) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        match p.is_dir() {
+            true => texts(&p, into),
+            false => into.push_str(&String::from_utf8_lossy(&std::fs::read(&p).unwrap())),
+        }
+    }
+}
+
 const FOLDER_CLOSED_BEFORE_A_CHILD: &str = "run-folder: a command changed its mode during the run; closed again before the next run was started (mode 0700). Other accounts could read what it held if that mode let them.";
 
 /// A template for the two packets, whose children also take `more`.

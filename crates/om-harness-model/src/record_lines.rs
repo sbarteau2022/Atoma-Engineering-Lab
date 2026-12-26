@@ -375,6 +375,9 @@ pub struct CommandFolder {
     checked: Option<Look>,
     /// The command's record stands, with these lines in it.
     recorded: bool,
+    /// Where the paths its template grants led before its first run
+    /// ([`crate::shell::LEAD`]). Empty when it grants none.
+    pub lead: String,
 }
 
 impl CommandFolder {
@@ -390,6 +393,7 @@ impl CommandFolder {
             lost: None,
             checked: None,
             recorded: false,
+            lead: String::new(),
         })
     }
 

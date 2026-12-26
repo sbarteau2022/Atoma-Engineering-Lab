@@ -58,6 +58,12 @@
 //!   `request_key` and `keyctl` fail with EPERM. Keyrings are the user's,
 //!   not the process's, so a command read the keys of the account's other
 //!   sessions;
+//! - administration ([`ADMINISTRATION_CLOSED`]), by the same filter: the
+//!   calls that administer or profile the whole machine (`bpf`, `mount` and
+//!   its family, loading a module or a kernel, `perf_event_open` and the
+//!   rest of [`ADMINISTRATION`], which says what was left open and why) fail
+//!   with EPERM. The kernel refuses most of them to a process without
+//!   capabilities, some only deep inside and some not at all;
 //! - on Landlock version 6 and later ([`SCOPED`]): the command cannot send
 //!   a signal to a process outside the jail, nor connect to an abstract
 //!   Unix socket made outside it;
@@ -200,7 +206,6 @@
 use super::*;
 use std::ffi::{CString, OsStr};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -351,6 +356,7 @@ pub fn closes(jail: &Jail) -> Vec<&'static str> {
         DESCRIPTORS_CLOSED,
         NAMESPACES_CLOSED,
         KEYRINGS_CLOSED,
+        ADMINISTRATION_CLOSED,
     ];
     if jail.scoped() != 0 {
         names.push(SCOPED);
@@ -370,22 +376,48 @@ pub fn keeps() -> Result<(), String> {
     Err("Landlock grants a folder whole; grant the folders inside it one by one".to_string())
 }
 
-/// The jail of `jail` around `working_dir`. Every rule must be added; one
-/// that cannot be is an error naming its path. Refuses, as root, a working
-/// or temporary directory the command could not use: it holds no
-/// capability, so it is held to file modes.
-pub fn hold(jail: &Jail, working_dir: &Path) -> Result<Held, String> {
-    for (what, dir) in std::iter::once(("working", working_dir))
-        .chain(jail.tmp.as_deref().map(|tmp| ("temporary", tmp)))
+/// A path that was followed once: a descriptor that names what it led to and
+/// opens nothing (`O_PATH`), shared by every copy of the jail.
+pub type Opened = Arc<OwnedFd>;
+
+/// Opens `path`, and says what the kernel calls what was opened.
+pub fn open(path: &Path) -> std::io::Result<(Opened, PathBuf)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)?;
+    let real = std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd()))?;
+    Ok((Arc::new(file.into()), real))
+}
+
+/// The jail of `jail` around `work`. Every rule must be added; one that
+/// cannot be is an error naming its path. Refuses, as root, a working or
+/// temporary directory the command could not use: it holds no capability, so
+/// it is held to file modes.
+pub fn hold(jail: &Jail, work: &Grant) -> Result<Held, String> {
+    for (what, dir) in
+        std::iter::once(("working", work)).chain(jail.tmp.as_ref().map(|tmp| ("temporary", tmp)))
     {
-        usable_without_capabilities(dir).map_err(|why| {
+        usable_without_capabilities(&dir.path).map_err(|why| {
             refuse(
                 &format!("the jail's command could not use its {what} directory"),
                 why,
             )
         })?;
     }
-    build(jail.handled(), jail.scoped(), &jail.rules(working_dir))
+    let system = |(path, rights): (PathBuf, u64)| {
+        let (held, real) = open(&path).map_err(|e| format!("open {}: {e}", path.display()))?;
+        Ok((Grant { path, real, held }, rights))
+    };
+    let granted = jail.granted(work);
+    let granted = granted
+        .into_iter()
+        .map(|(g, rights)| Ok((g.clone(), rights)));
+    granted
+        .chain(jail.system().into_iter().map(system))
+        .collect::<Result<Vec<_>, String>>()
+        .and_then(|rules| build(jail.handled(), jail.scoped(), &rules))
         .map(|fd| Held {
             fd: Arc::new(fd),
             filter: filter_for(jail.network, !jail.gpu.is_empty()),
@@ -512,27 +544,29 @@ impl Jail {
         }
     }
 
-    /// The rules, in order: the working directory, the temporary directory,
-    /// the write paths, the read paths, the system directories that exist,
-    /// the [`DEVICE_FILES`] that exist, the GPU's where they were asked for,
-    /// and last, with the internet open, the file `/etc/resolv.conf` leads
-    /// to where the system directories do not hold it. No rule grants making
-    /// a device node. Rights a path cannot carry (a directory right on a
-    /// file) or the kernel does not handle are masked off.
-    pub fn rules(&self, working_dir: &Path) -> Vec<(PathBuf, u64)> {
-        let handled = self.handled();
-        let full = full_without_device_nodes(handled);
-        let mut rules = vec![(working_dir.to_path_buf(), full)];
-        rules.extend(self.tmp.iter().map(|p| (p.clone(), full)));
-        rules.extend(self.write.iter().map(|p| (p.clone(), full)));
-        rules.extend(self.read.iter().map(|p| (p.clone(), READ)));
-        rules.extend(
-            SYSTEM_READ
-                .iter()
-                .map(PathBuf::from)
-                .filter(|p| p.exists())
-                .map(|p| (p, READ)),
-        );
+    /// What the caller grants, in order: the working directory, the
+    /// temporary directory, the write paths and the read paths. No rule
+    /// grants making a device node.
+    fn granted<'a>(&'a self, work: &'a Grant) -> Vec<(&'a Grant, u64)> {
+        let full = full_without_device_nodes(self.handled());
+        let all = std::iter::once(work).chain(&self.tmp).chain(&self.write);
+        let mut rules: Vec<_> = all.map(|grant| (grant, full)).collect();
+        rules.extend(self.read.iter().map(|grant| (grant, READ & self.handled())));
+        rules
+    }
+
+    /// What every jail grants of the system, in order: the directories that
+    /// exist, the [`DEVICE_FILES`] that exist, the GPU's where they were
+    /// asked for, and last, with the internet open, the file
+    /// `/etc/resolv.conf` leads to where the system directories do not hold
+    /// it.
+    fn system(&self) -> Vec<(PathBuf, u64)> {
+        let mut rules: Vec<_> = SYSTEM_READ
+            .iter()
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .map(|p| (p, READ))
+            .collect();
         rules.extend(
             DEVICE_FILES
                 .iter()
@@ -544,17 +578,24 @@ impl Jail {
         if self.network == Network::Internet {
             rules.extend(resolver_file(Path::new(RESOLVER)).map(|p| (p, access::READ_FILE)));
         }
+        rules.iter_mut().for_each(|rule| rule.1 &= self.handled());
         rules
-            .into_iter()
-            .map(|(path, rights)| {
-                let on = if path.is_dir() {
-                    rights
-                } else {
-                    rights & access::ON_FILE
-                };
-                (path, on & handled)
-            })
-            .collect()
+    }
+
+    /// The rules of this jail around `working_dir`, by their paths: what the
+    /// caller grants, then the system's. A rule on a file carries only the
+    /// rights a file has ([`access::ON_FILE`]).
+    pub fn rules(&self, working_dir: &Path) -> Result<Vec<(PathBuf, u64)>, String> {
+        let (held, real) =
+            open(working_dir).map_err(|e| format!("open {}: {e}", working_dir.display()))?;
+        let path = working_dir.to_path_buf();
+        let work = Grant { path, real, held };
+        let granted = self.granted(&work).into_iter();
+        let mut rules: Vec<_> = granted
+            .map(|(g, rights)| (g.path.clone(), rights))
+            .collect();
+        rules.extend(self.system());
+        Ok(rules)
     }
 }
 
@@ -598,8 +639,9 @@ fn abi() -> Result<u32, String> {
 
 /// A ruleset holding `rules`, made in the parent so the child only
 /// restricts itself. Every rule must be added; one that cannot be is an
-/// error naming its path.
-fn build(handled: u64, scoped: u64, rules: &[(PathBuf, u64)]) -> Result<OwnedFd, String> {
+/// error naming its path. A right a file cannot carry is left out of its
+/// rule, by what was opened.
+fn build(handled: u64, scoped: u64, rules: &[(Grant, u64)]) -> Result<OwnedFd, String> {
     let attr = RulesetAttr {
         handled_access_fs: handled,
         handled_access_net: 0,
@@ -630,26 +672,18 @@ fn build(handled: u64, scoped: u64, rules: &[(PathBuf, u64)]) -> Result<OwnedFd,
     }
     // SAFETY: the kernel returned a new descriptor that nothing else owns.
     let ruleset = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
-    for (path, rights) in rules {
-        if *rights == 0 {
+    for (Grant { path, held, .. }, rights) in rules {
+        let rights = match is_dir(held) {
+            Ok(true) => *rights,
+            Ok(false) => rights & access::ON_FILE,
+            Err(e) => return Err(format!("fstat {}: {e}", path.display())),
+        };
+        if rights == 0 {
             continue;
         }
-        let c = CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| format!("path holds NUL: {}", path.display()))?;
-        // SAFETY: c is a NUL-terminated path.
-        let parent = unsafe { libc::open(c.as_ptr(), libc::O_PATH | libc::O_CLOEXEC) };
-        if parent < 0 {
-            return Err(format!(
-                "open {}: {}",
-                path.display(),
-                std::io::Error::last_os_error()
-            ));
-        }
-        // SAFETY: open returned a new descriptor that nothing else owns.
-        let parent = unsafe { OwnedFd::from_raw_fd(parent) };
         let beneath = PathBeneathAttr {
-            allowed_access: *rights,
-            parent_fd: parent.as_raw_fd(),
+            allowed_access: rights,
+            parent_fd: held.as_raw_fd(),
         };
         // SAFETY: both descriptors are open; beneath is a path-beneath
         // attribute.
@@ -714,6 +748,16 @@ fn restrict_self(ruleset: RawFd, filter: &'static [libc::sock_filter]) -> std::i
     close_inherited_at_exec()?;
     drop_capabilities()?;
     install(filter)
+}
+
+fn is_dir(held: &OwnedFd) -> std::io::Result<bool> {
+    // SAFETY: an all-zero `stat` is a valid value of a plain C struct.
+    let mut about: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: held is open and `about` is the struct the call fills in.
+    if unsafe { libc::fstat(held.as_raw_fd(), &mut about) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(about.st_mode & libc::S_IFMT == libc::S_IFDIR)
 }
 
 fn is_char_device(path: &Path) -> bool {
@@ -1045,6 +1089,84 @@ const HEAD: [libc::sock_filter; 13] = [
     errno(libc::EPERM),
 ];
 
+/// The calls that administer a machine or watch the kernel at work, which no
+/// ordinary command makes: they fail with EPERM, what the kernel says itself
+/// to most of them from a process without capabilities, and are refused here
+/// so that none of the code behind them is reached.
+///
+/// Left open, each for a reason: `ptrace`, `process_vm_readv`,
+/// `process_vm_writev` and `kcmp`, which debuggers use on a command's own
+/// processes (Landlock keeps them from others); `personality`, by which a
+/// debugger turns address randomisation off; `mbind`, `set_mempolicy`,
+/// `migrate_pages` and `move_pages`, which CUDA and NUMA libraries call;
+/// `adjtimex` and `clock_adjtime`, which also only read the clock's state;
+/// `chroot`, which gives nothing without a capability; `name_to_handle_at`,
+/// which names a file and opens none; `fanotify_init`, which without a
+/// capability is another `inotify`; and `modify_ldt`, which old programs and
+/// Wine use.
+const ADMINISTRATION: [libc::c_long; if cfg!(target_arch = "x86_64") { 34 } else { 32 }] = [
+    // Programs, probes and page faults of the kernel's own.
+    libc::SYS_bpf,
+    libc::SYS_perf_event_open,
+    libc::SYS_userfaultfd,
+    libc::SYS_lookup_dcookie,
+    libc::SYS_syslog,
+    // Mounts. `open_tree_attr` (Linux 6.15) has the same number everywhere
+    // and no name in libc yet.
+    libc::SYS_mount,
+    libc::SYS_umount2,
+    libc::SYS_pivot_root,
+    libc::SYS_fsopen,
+    libc::SYS_fsconfig,
+    libc::SYS_fsmount,
+    libc::SYS_fspick,
+    libc::SYS_move_mount,
+    libc::SYS_open_tree,
+    467,
+    libc::SYS_mount_setattr,
+    // A file by its handle, past every directory above it.
+    libc::SYS_open_by_handle_at,
+    // Modules and other kernels.
+    libc::SYS_init_module,
+    libc::SYS_finit_module,
+    libc::SYS_delete_module,
+    libc::SYS_kexec_load,
+    libc::SYS_kexec_file_load,
+    // The machine's disks, clock and power.
+    libc::SYS_quotactl,
+    libc::SYS_quotactl_fd,
+    libc::SYS_swapon,
+    libc::SYS_swapoff,
+    libc::SYS_acct,
+    libc::SYS_reboot,
+    libc::SYS_settimeofday,
+    libc::SYS_clock_settime,
+    libc::SYS_vhangup,
+    libc::SYS_nfsservctl,
+    // The machine's ports.
+    #[cfg(target_arch = "x86_64")]
+    libc::SYS_iopl,
+    #[cfg(target_arch = "x86_64")]
+    libc::SYS_ioperm,
+];
+
+/// What every filter puts after the head: each call of [`ADMINISTRATION`]
+/// jumps to the last instruction, which refuses, and any other number goes
+/// past it.
+const NO_ADMINISTRATION: [libc::sock_filter; ADMINISTRATION.len() + 1] = {
+    let mut all = [errno(libc::EPERM); ADMINISTRATION.len() + 1];
+    let last = ADMINISTRATION.len() - 1;
+    assert!(last <= u8::MAX as usize, "a jump is at most 255");
+    let mut at = 0;
+    while at < last {
+        all[at] = call(ADMINISTRATION[at], (last - at) as u8, 0);
+        at += 1;
+    }
+    all[last] = call(ADMINISTRATION[last], 0, 1);
+    all
+};
+const ADMIN: usize = NO_ADMINISTRATION.len();
+
 /// What every filter ends with, six instructions: `unshare` and `clone`
 /// fail with EPERM when their flags ask for a new user namespace, and
 /// everything that reached here is allowed. It comes last because it
@@ -1136,15 +1258,23 @@ const fn joined<const N: usize>(parts: &[&[libc::sock_filter]]) -> [libc::sock_f
 }
 
 /// The filter with the internet open.
-static INTERNET_NETWORK: [libc::sock_filter; 36] =
-    joined(&[&HEAD, &INTERNET_SOCKETS, &PAIRS, &TAIL]);
+static INTERNET_NETWORK: [libc::sock_filter; 36 + ADMIN] =
+    joined(&[&HEAD, &NO_ADMINISTRATION, &INTERNET_SOCKETS, &PAIRS, &TAIL]);
 /// The filter with the network closed.
-static CLOSED_NETWORK: [libc::sock_filter; 31] = joined(&[&HEAD, &NO_SOCKET, &PAIRS, &TAIL]);
+static CLOSED_NETWORK: [libc::sock_filter; 31 + ADMIN] =
+    joined(&[&HEAD, &NO_ADMINISTRATION, &NO_SOCKET, &PAIRS, &TAIL]);
 /// The two for a jail with the GPU.
-static INTERNET_AND_CUDA: [libc::sock_filter; 44] =
-    joined(&[&HEAD, &CUDA_SOCKET, &INTERNET_SOCKETS, &PAIRS, &TAIL]);
-static CLOSED_BUT_CUDA: [libc::sock_filter; 41] = joined(&[
+static INTERNET_AND_CUDA: [libc::sock_filter; 44 + ADMIN] = joined(&[
     &HEAD,
+    &NO_ADMINISTRATION,
+    &CUDA_SOCKET,
+    &INTERNET_SOCKETS,
+    &PAIRS,
+    &TAIL,
+]);
+static CLOSED_BUT_CUDA: [libc::sock_filter; 41 + ADMIN] = joined(&[
+    &HEAD,
+    &NO_ADMINISTRATION,
     &CUDA_SOCKET,
     &NO_CONNECTION,
     &NO_SOCKET,
@@ -1309,6 +1439,18 @@ mod tests {
         let (thread, fork) = (0x003d_0f00u32, 0x0120_0011u32);
         let (cloexec, nonblock) = (0x8_0000u32, 0x800u32);
         let connect = nr(libc::SYS_connect);
+        // The refused calls by the numbers of the kernel's own tables, not by
+        // the filter's list.
+        #[cfg(target_arch = "x86_64")]
+        let administration = [
+            103, 153, 155, 163, 164, 165, 166, 167, 168, 169, 172, 173, 175, 176, 179, 180, 212,
+            227, 246, 298, 304, 313, 320, 321, 323, 428, 429, 430, 431, 432, 433, 442, 443, 467u32,
+        ];
+        #[cfg(not(target_arch = "x86_64"))]
+        let administration = [
+            18, 39, 40, 41, 42, 58, 60, 89, 104, 105, 106, 112, 116, 142, 170, 224, 225, 241, 265,
+            273, 280, 282, 294, 428, 429, 430, 431, 432, 433, 442, 443, 467u32,
+        ];
         for (name, network, gpu) in [
             ("internet", Network::Internet, false),
             ("closed", Network::Closed, false),
@@ -1440,12 +1582,38 @@ mod tests {
                 socket, uring, pair, unshare, clone, clone3, keys[0], keys[1], keys[2], setns,
             ];
             let to_nobody = closed && gpu;
-            for n in (0..4096).filter(|n| !named.contains(n) && !(to_nobody && *n == connect)) {
+            let refused_too = |n: &u32| administration.contains(n);
+            let open =
+                |n: &u32| !named.contains(n) && !refused_too(n) && !(to_nobody && *n == connect);
+            for n in (0..4096).filter(open) {
                 for args in [[0, 0], [CLONE_NEWUSER, datagram], [u32::MAX; 2]] {
                     assert_eq!(ask(n, args), ALLOW, "{name} {n}");
                 }
             }
-            for n in [libc::SYS_io_uring_enter, libc::SYS_pidfd_open] {
+            for n in administration {
+                for args in [[0, 0], [CLONE_NEWUSER, datagram], [u32::MAX; 2]] {
+                    assert_eq!(ask(n, args), refused(libc::EPERM), "{name} {n}");
+                }
+            }
+            // What debuggers, CUDA and reading the clock need, by name.
+            for n in [
+                libc::SYS_ptrace,
+                libc::SYS_process_vm_readv,
+                libc::SYS_process_vm_writev,
+                libc::SYS_kcmp,
+                libc::SYS_personality,
+                libc::SYS_mbind,
+                libc::SYS_set_mempolicy,
+                libc::SYS_migrate_pages,
+                libc::SYS_move_pages,
+                libc::SYS_adjtimex,
+                libc::SYS_clock_adjtime,
+                libc::SYS_chroot,
+                libc::SYS_name_to_handle_at,
+                libc::SYS_fanotify_init,
+                libc::SYS_io_uring_enter,
+                libc::SYS_pidfd_open,
+            ] {
                 assert_eq!(ask(nr(n), [CLONE_NEWUSER, datagram]), ALLOW, "{name} {n}");
             }
             assert_eq!(
@@ -1530,6 +1698,7 @@ mod tests {
             Jail::new(Vec::new(), Vec::new(), network)
                 .unwrap()
                 .rules(Path::new("/tmp"))
+                .unwrap()
         };
         let (open, closed) = (rules(Network::Internet), rules(Network::Closed));
         let file = resolver_file(Path::new(RESOLVER));

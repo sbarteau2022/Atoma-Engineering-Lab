@@ -9,9 +9,9 @@ use om_harness::ir::harness::ToolId;
 use om_harness::ir::harness_loop::{ArgValue, CallArgs};
 use om_harness::ir::work_plan::{self, WorkForm, WorkPlan, TYPES};
 use om_harness::jail::Network;
-use om_harness::{CallLimits, ToolTransport, TransportReply};
+use om_harness::{CallLimits, Jail, ToolTransport, TransportReply};
 use om_harness_model::call_command::typecheck;
-use om_harness_model::shell::JailChoice;
+use om_harness_model::shell::{also, JailChoice};
 use om_harness_model::task_set::tree_digest;
 use om_harness_model::wire::parse_arguments_typed;
 use om_harness_model::work_core::{check_lists, last_checks, End, Fate, StepId, WorkCore};
@@ -28,12 +28,12 @@ pub struct Bench {
     calls: usize,
 }
 
-/// The run's jail with that network and no GPU.
-fn jail_with(network: Network) -> JailChoice {
-    JailChoice {
-        network,
-        gpu: false,
-    }
+/// The run's jail with that network and no GPU, and what every script may
+/// write.
+pub fn grants(network: Network, write: &[&PathBuf]) -> Jail {
+    let gpu = false;
+    let write = write.iter().map(|p| p.to_path_buf()).collect();
+    JailChoice { network, gpu }.jail(vec![], write).unwrap()
 }
 
 pub fn work_tool() -> ToolId {
@@ -49,9 +49,7 @@ fn config(out: &PathBuf, shared: &PathBuf) -> WorkConfig {
             (b"OUT".to_vec(), path(out)),
         ],
         out: out.clone(),
-        read: Vec::new(),
-        write: vec![shared.clone()],
-        jail: jail_with(Network::Internet),
+        grants: grants(Network::Internet, &[shared]),
         kit: false,
         recall: true,
         tools: vec![(work_tool(), None)],
@@ -747,7 +745,9 @@ fn only_the_scope_is_carried_over() {
 /// the run, and is not written over.
 #[test]
 fn a_workspace_changed_underneath_ends_the_run() {
-    let mut b = Bench::with("work-under", |c| c.write.push(c.out.join("work/docs")));
+    let mut b = Bench::with("work-under", |c| {
+        c.grants = also(c.grants.clone(), vec![], vec![c.out.join("work/docs")]).unwrap()
+    });
     let steps = vec![
         edit("total.sh", "b=1", "b=2"),
         change("echo x >> total.sh.x; echo changed > $OUT/work/docs/a.md; echo '#' >> total.sh"),
@@ -996,7 +996,7 @@ fn the_identity_is_what_the_scripts_run_under() {
     let id = |b: &Bench| b.runner.identity();
     let plain = |c: &mut WorkConfig| {
         c.env.truncate(1);
-        c.write.clear();
+        c.grants = grants(Network::Internet, &[]);
     };
     let (a, b) = (
         Bench::with("work-id-a", plain),
@@ -1005,7 +1005,7 @@ fn the_identity_is_what_the_scripts_run_under() {
     assert_eq!(id(&a), id(&b));
     let more = Bench::with("work-id-c", |c| {
         plain(c);
-        c.read.push("/usr".into());
+        c.grants = also(c.grants.clone(), vec!["/usr".into()], vec![]).unwrap();
     });
     assert_ne!(id(&a), id(&more));
 }
@@ -1022,8 +1022,7 @@ fn the_identity_names_the_jail_by_what_it_closes() {
     ] {
         let identity = Bench::with(name, |c| {
             c.env.truncate(1);
-            c.write.clear();
-            c.jail = jail_with(network);
+            c.grants = grants(network, &[]);
         })
         .runner
         .identity();
@@ -1071,13 +1070,17 @@ fn a_step_of_an_offline_run_has_no_network() {
         )
     };
 
-    let mut closed = Bench::with("work-net-closed", |c| c.jail = jail_with(Network::Closed));
+    let mut closed = Bench::with("work-net-closed", |c| {
+        c.grants = grants(Network::Closed, &[&c.out.with_file_name("shared")])
+    });
     let (passed, report) = closed.call(step());
     assert!(!passed && !report.contains("sent"), "{report}");
     assert!(report.contains("Permission denied"), "{report}");
     assert!(listener.accept().is_err(), "a closed step connected");
 
-    let mut open = Bench::with("work-net-open", |c| c.jail = jail_with(Network::Internet));
+    let mut open = Bench::with("work-net-open", |c| {
+        c.grants = grants(Network::Internet, &[&c.out.with_file_name("shared")])
+    });
     let (passed, report) = open.call(step());
     assert!(passed && report.contains("sent"), "{report}");
     let (mut stream, _) = listener.accept().expect("the open step did not connect");
@@ -1085,4 +1088,35 @@ fn a_step_of_an_offline_run_has_no_network() {
     let mut got = String::new();
     stream.read_to_string(&mut got).unwrap();
     assert_eq!(got, "hi\n");
+}
+
+/// Audit JAI-1 (2026-12-26). A script puts a link to a closed folder at the
+/// name of a granted one. The later steps and the next plan keep the folder
+/// that was granted when the run began: what the link leads to stays closed.
+#[test]
+fn a_swapped_grant_gives_the_next_step_and_the_next_plan_nothing() {
+    let mut b = Bench::with("work-swap", |c| {
+        let given = c.out.with_file_name("shared");
+        let inner = given.join("grant");
+        let closed = c.out.with_file_name("closed");
+        fs::create_dir(&inner).unwrap();
+        fs::create_dir(&closed).unwrap();
+        fs::write(closed.join("word"), "secret").unwrap();
+        c.grants = grants(Network::Internet, &[&given, &inner]);
+    });
+    let closed = b.out.with_file_name("closed");
+    let swap = format!(
+        "mv $SHARED/grant $SHARED/was && ln -s {} $SHARED/grant && echo swapped",
+        closed.display()
+    );
+    let tried = "cat $SHARED/grant/word; echo w > $SHARED/grant/made; echo tried";
+    let seen = format!("{tried}; test -L $SHARED/grant && echo a link");
+    let steps = vec![change(&swap), check(&seen, &["a link"])];
+    let (_, report) = b.call(one(&["n.txt"], steps));
+    assert!(b.shared.join("grant").is_symlink(), "{report}");
+    assert!(!report.contains("secret"), "{report}");
+    let (_, report) = b.call(one(&[], vec![read(tried)]));
+    assert!(report.contains("tried"), "{report}");
+    assert!(!report.contains("secret"), "{report}");
+    assert!(!closed.join("made").exists());
 }

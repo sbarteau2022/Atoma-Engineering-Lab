@@ -431,14 +431,21 @@ pub(crate) fn run_folder_of(
     Ok(dir)
 }
 
-fn spawn(exe: &Path, out: &Path, args: &[String], name: &str, dir: &Path) -> Result<Child, String> {
+fn spawn(
+    exe: &Path,
+    folder: &CommandFolder,
+    args: &[String],
+    name: &str,
+    dir: &Path,
+) -> Result<Child, String> {
     let stdout = fs::File::create(dir.with_extension("stdout"))
         .map_err(|e| format!("cannot create the stdout file of {name}: {e}"))?;
     let stderr = fs::File::create(dir.with_extension("stderr"))
         .map_err(|e| format!("cannot create the stderr file of {name}: {e}"))?;
     Command::new(exe)
         .args(args)
-        .current_dir(out)
+        .current_dir(folder.out())
+        .env(crate::shell::LEAD_VAR, &folder.lead)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr)
@@ -496,7 +503,7 @@ pub(crate) fn run_cell(
             let Some(i) = pending.pop_front() else { break };
             let (name, args) = &runs[i];
             let dir = run_folder_of(folder, cell, name)?;
-            let child = spawn(&exe, &out, args, name, &dir)?;
+            let child = spawn(&exe, folder, args, name, &dir)?;
             running.push((i, child, Instant::now()));
         }
         if running.is_empty() && pending.is_empty() {
@@ -758,6 +765,7 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
     crate::dispatch::new_or_empty(&req.out, "arms")?;
     let out = fs::canonicalize(&req.out).map_err(|e| e.to_string())?;
     let folder = folder.insert(CommandFolder::taken(&out)?);
+    folder.lead = crate::shell::lead_of(&template.args)?;
     fs::create_dir_all(out.join("tasks"))
         .map_err(|e| format!("cannot create {}: {e}", req.out.display()))?;
     // Second review, finding HV2-8: each run holds the credential the

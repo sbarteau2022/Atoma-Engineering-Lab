@@ -120,11 +120,13 @@ dependents = ["om-ares", "om-server"]
 # and their unit tests. 2125 lines, a quarter of them comment. From 2250 to 3300 on 2026-12-25 (packet JAIL-2, §8.4.58):
 # the jail of a Mac (seatbelt.rs, macos.rs) and the GPU grant came, the first jail went. 3211 lines, a quarter of them
 # tests. From 3300 to 3600 the same day: the rule that keeps a project's control files (§8.4.58, "Control files"), half of
-# it tests. 3455 lines.
+# it tests. 3455 lines. From 3600 to 4200 on 2026-12-26 (crate audit, JAI-1 to JAI-7): a grant is held as it was followed
+# and not by its name, the calls that administer a machine are closed, and the end of a process tree finds what ran away
+# from it. 4016 lines: 191 of the 559 new ones are code, the rest tests and comment.
 # om-ares, packet EDGE-5, 2026-12-25: a run started from the app is ended with everything it started, by the one rule for
 # the end of a process tree (`tree`); a second copy of it is what this avoids.
 [om-jail]
-src_lines = 3600
+src_lines = 4200
 dependents = ["om-ares", "om-harness", "om-harness-model"]
 
 [om-json]

@@ -9,6 +9,7 @@
 use super::work_run::*;
 use om_harness::ir::harness_loop::{ArgValue, CallArgs};
 use om_harness::ir::work_plan::{KitTool, WorkForm};
+use om_harness::jail::Network;
 use om_harness_model::call_command::typecheck;
 use om_harness_model::wire::parse_arguments_typed;
 use om_harness_model::work_recall::checks_of;
@@ -308,7 +309,7 @@ fn a_change_ends_every_result_when_scripts_share_a_path() {
     for shared in [true, false] {
         let mut b = Bench::with(&format!("recall-shared-{shared}"), |c| {
             if !shared {
-                c.write.clear();
+                c.grants = grants(Network::Internet, &[]);
             }
         });
         b.call(plain());

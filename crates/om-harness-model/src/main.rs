@@ -673,7 +673,7 @@ use om_harness::ir::harness_loop::{
 };
 use om_harness::{
     replay_loop, run_loop, run_loop_from, run_loop_ports, run_loop_verified, sha256, CallLimits,
-    DirStore, Engine, EnginePort, Executor, LoopFault, LoopLog, LoopPorts, ModelPort,
+    DirStore, Engine, EnginePort, Executor, Jail, LoopFault, LoopLog, LoopPorts, ModelPort,
     ProcessConfig, ProcessExecutor, RunControl, ToolExecutor, ToolPort, VerifierPort, FILE_FROM,
 };
 use om_harness_mcp::{
@@ -832,6 +832,10 @@ struct Args {
     shell_read: Vec<PathBuf>,
     /// `--shell-write PATH`: every right under PATH in the jail.
     shell_write: Vec<PathBuf>,
+    /// The [`shell::LEAD`] line these paths must have, where a run before this
+    /// one had them: set by the editor's session and by whoever starts one
+    /// run after another ([`shell::LEAD_VAR`]).
+    lead: Option<String>,
     /// `--shell-env VAR`: the variables of this process the run's commands
     /// also have, with their values ([`shell::passed`]).
     shell_env: Vec<(Vec<u8>, Vec<u8>)>,
@@ -2191,6 +2195,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         shell_jail,
         shell_read,
         shell_write,
+        lead: std::env::var(shell::LEAD_VAR).ok(),
         shell_env,
         code,
         live_grace_millis,
@@ -3198,7 +3203,7 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 ///   named devices and, of the network, the internet only (none under
 ///   `--offline-shell`; the GPUs too under `--shell-gpu`). `--unjailed-shell`
 ///   runs it with no jail. Each command's process tree (the group it leads
-///   and every descendant seen) is ended and checked gone when its call ends
+///   and every process it started) is ended and checked gone when its call ends
 ///   (`om_jail::tree`, finding H-04). The executor's identity binds both
 ///   (schemes `om-harness-process-executor-jail-v2` and `-tree-v1`).
 fn executor_lines(args: &Args) -> String {
@@ -3313,7 +3318,7 @@ fn work_lines(args: &Args) -> String {
 
 /// Packets KIT-1 and KIT-3: the runner of `work` and of the kit's tools,
 /// with what the plan declares and grants for them.
-fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
+fn work_tools(args: &Args, out: &Path, grants: &Jail) -> Result<Option<Offered>, String> {
     let wall_millis = args.work_seconds.min(args.wall_seconds) * 1000;
     let mut tools = Vec::new();
     if args.work_plans {
@@ -3336,9 +3341,7 @@ fn work_tools(args: &Args, out: &Path) -> Result<Option<Offered>, String> {
     let on = WorkConfig {
         out: out.to_path_buf(),
         env: commands_env(args),
-        read: args.shell_read.clone(),
-        write: args.shell_write.clone(),
-        jail: args.shell_jail,
+        grants: grants.clone(),
         kit: args.kit.is_some(),
         recall: !args.rerun_checks,
         tools: Vec::new(),
@@ -3544,20 +3547,13 @@ fn frontier_line(log: &LoopLog) -> &'static str {
     }
 }
 
-/// The jail of the run's commands as the shell gets it: it grants `read`
-/// and `write` beyond the workspace, has `tmp` as its temporary directory
-/// when one is given, and is the jail `choice` names. Second review,
+/// The jail of the run's commands as the shell gets it: it grants what
+/// `jail` does beyond the workspace, has `tmp` as its temporary directory
+/// when one is given. Second review,
 /// finding HV2-6: the check before the run's folder is made and the shell's
 /// own jail are both built here, so the two cannot disagree about a path
 /// the operator gave.
-fn commands_jail(
-    read: Vec<PathBuf>,
-    write: Vec<PathBuf>,
-    tmp: Option<PathBuf>,
-    choice: shell::JailChoice,
-    in_work: bool,
-) -> Result<om_harness::Jail, String> {
-    let mut jail = choice.jail(read, write)?;
+fn commands_jail(mut jail: Jail, tmp: Option<PathBuf>, in_work: bool) -> Result<Jail, String> {
     // Packet ACP-1: a `--work-dir` is the person's own project; where this
     // system's jail can, its control files are kept from the commands too
     // (`shell::work_control_line`).
@@ -3673,14 +3669,10 @@ fn check_jail(args: &Args) -> Result<(), String> {
     let stands_or_must =
         |path: &&PathBuf| fs::symlink_metadata(path).is_ok() || !led(path).starts_with(&folder);
     let now = |paths: &[PathBuf]| paths.iter().filter(stands_or_must).cloned().collect();
-    commands_jail(
-        now(&args.shell_read),
-        now(&args.shell_write),
-        None,
-        args.shell_jail,
-        args.work_dir.is_some(),
-    )
-    .map(drop)
+    let jail = args
+        .shell_jail
+        .jail(now(&args.shell_read), now(&args.shell_write))?;
+    commands_jail(jail, None, args.work_dir.is_some()).map(drop)
 }
 
 /// Every refusal of a template's run that follows from the template and this
@@ -3975,6 +3967,21 @@ fn run_in(
         Some(kit) => Some(kit.lay_out(&out, &args.model)?),
         None => None,
     };
+    // Audit JAI-1: the operator's paths are followed here, once, before any
+    // command of the run, and each of its commands is given what they led to.
+    let commands = !(args.no_builtin_tools || args.no_executor || args.unjailed_shell);
+    let grants = match commands || args.work_plans || args.kit.is_some() {
+        true => Some(
+            args.shell_jail
+                .jail(args.shell_read.clone(), args.shell_write.clone())?,
+        ),
+        false => None,
+    };
+    let lead = grants.as_ref().map(shell::lead_line).unwrap_or_default();
+    if let Some(was) = &args.lead {
+        shell::same_lead(was, &lead)?;
+    }
+    let grant_lines = format!("{}{lead}", grant_lines(&args));
     let (mut port, note) = HttpModelPort::connect(config).map_err(|e| e.to_string())?;
     say!("endpoint: {note}");
     let max_output_tokens = args
@@ -4005,7 +4012,11 @@ fn run_in(
             return Err("--turns-tool and --turns: give one turn source".to_string())
         }
     };
-    let (work_decls, work_executor) = match work_tools(&args, &out)? {
+    let offered = match &grants {
+        Some(grants) => work_tools(&args, &out, grants)?,
+        None => None,
+    };
+    let (work_decls, work_executor) = match offered {
         None => (Vec::new(), None),
         Some(offered) => {
             let mut grants = mcp_tools.capabilities.grants().to_vec();
@@ -4029,7 +4040,7 @@ fn run_in(
     )?;
     if let Some(from) = &from {
         from.same_plan(&plan)?;
-        from.same_reach(&format!("{}{}", executor_lines(&args), grant_lines(&args)))?;
+        from.same_reach(&format!("{}{}", executor_lines(&args), grant_lines))?;
         write(&out.join(FILE_FROM), from.origin.text().as_bytes())?;
     }
     write(&out.join("plan.bin"), &plan.encode())?;
@@ -4081,16 +4092,14 @@ fn run_in(
             Some(label) => ProcessExecutor::labelled(config, label.as_bytes()),
         }
         .map_err(|e| e.to_string())?;
-        let executor = if args.unjailed_shell {
-            executor
-        } else {
+        let executor = if let Some(grants) = grants.filter(|_| !args.unjailed_shell) {
             // Finding F-C1: the jailed shell's own temporary directory
             // (`TMPDIR`), beside `work`, so temporary files neither leave the
             // jail nor enter the workspace the run is judged by.
             let shell_tmp = out.join("shell-tmp");
             fs::create_dir_all(&shell_tmp)
                 .map_err(|e| format!("cannot create {}: {e}", shell_tmp.display()))?;
-            let (mut read, mut write) = (args.shell_read.clone(), args.shell_write.clone());
+            let (mut read, mut write) = (Vec::new(), Vec::new());
             if let Some((kit, draft)) = &kit_dirs {
                 // The report of a kit tool's call names files of its record.
                 read.extend([
@@ -4101,13 +4110,8 @@ fn run_in(
                 ]);
                 write.push(draft.clone());
             }
-            let jail = commands_jail(
-                read,
-                write,
-                Some(shell_tmp),
-                args.shell_jail,
-                args.work_dir.is_some(),
-            )?;
+            let jail = shell::also(grants, read, write)?;
+            let jail = commands_jail(jail, Some(shell_tmp), args.work_dir.is_some())?;
             say!(
                 "shell jail: abi={} handled={:#x} read={} write={} tmp=shell-tmp os={}",
                 jail.abi(),
@@ -4117,6 +4121,8 @@ fn run_in(
                 args.shell_jail.shown(),
             );
             executor.jailed(jail).map_err(|e| e.to_string())?
+        } else {
+            executor
         };
         // Finding H-04: each call's process tree ends with the call.
         let executor = executor.supervised().map_err(|e| e.to_string())?;
@@ -4340,7 +4346,7 @@ fn run_in(
             text.push_str(&mcp_lines(&args, turn_port.as_ref()));
             text.push_str(&library_lines(&plan, library.as_ref()));
             text.push_str(&executor_lines(&args));
-            text.push_str(&grant_lines(&args));
+            text.push_str(&grant_lines);
             text.push_str(&reach);
             text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
             text.push_str(&work_lines(&args));
@@ -4468,7 +4474,7 @@ fn run_in(
     text.push_str(&mcp_lines(&args, turn_port.as_ref()));
     text.push_str(&library_lines(&plan, library.as_ref()));
     text.push_str(&executor_lines(&args));
-    text.push_str(&grant_lines(&args));
+    text.push_str(&grant_lines);
     text.push_str(&reach);
     text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
     text.push_str(&work_lines(&args));
@@ -4686,9 +4692,16 @@ fn acp_command(rest: &[String]) -> ExitCode {
     if let Err(why) = parse_args(check.into_iter()) {
         return usage(&format!("om-loop acp: {why}"));
     }
+    let lead = match shell::lead_of(&run_opts) {
+        Ok(lead) => lead,
+        Err(why) => return usage(&format!("om-loop acp: {why}")),
+    };
     STDOUT_IS_PROTOCOL.store(true, Ordering::SeqCst);
     let wire = Arc::new(acp::Wire::new(Box::new(std::io::stdout())));
-    let launcher = Arc::new(LoopLauncher { opts: run_opts });
+    let launcher = Arc::new(LoopLauncher {
+        opts: run_opts,
+        lead,
+    });
     eprintln!(
         "om-loop acp: serving ACP {} on stdio, sessions in {}",
         acp::PROTOCOL_VERSION,
@@ -4707,6 +4720,9 @@ fn acp_command(rest: &[String]) -> ExitCode {
 /// The runs of `om-loop acp`: each is an ordinary run of these options.
 struct LoopLauncher {
     opts: Vec<String>,
+    /// Where the paths of the options led when the edge started: a run's
+    /// commands do not change what the next run is given.
+    lead: String,
 }
 
 impl acp::Launcher for LoopLauncher {
@@ -4729,6 +4745,17 @@ impl acp::Launcher for LoopLauncher {
         let mut args = parse_args(argv.into_iter())?;
         // A reply with no tool call hands the turn back to the editor.
         args.text_yields = true;
+        args.lead = Some(self.lead.clone());
+        // The session's folder was followed when the session was made.
+        match fs::canonicalize(&edge.cwd) {
+            Ok(now) if now == edge.cwd => {}
+            now => {
+                return Err(format!(
+                    "the session's folder {} does not lead where it led when the session began (now: {now:?})",
+                    edge.cwd.display()
+                ))
+            }
+        }
         run_edge(args, Some(edge))
     }
 }

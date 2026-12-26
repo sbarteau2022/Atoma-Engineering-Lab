@@ -1648,6 +1648,7 @@ fn run_children(
                 command
                     .args(&s.args)
                     .current_dir(judge.out)
+                    .env(crate::shell::LEAD_VAR, &folder.lead)
                     .stdin(Stdio::null())
                     .stdout(stdout)
                     .stderr(stderr);
@@ -2107,6 +2108,7 @@ fn dispatch_in(
         Some(kept) => kept,
         None => slot.insert(CommandFolder::taken(&out)?),
     };
+    kept.lead = crate::shell::lead_of(&template.args)?;
     // Packet GOVERN-1: a governed dispatch records its frozen predictions,
     // its authors and (GOVERN-2) its contracts before anything else is
     // written or started.

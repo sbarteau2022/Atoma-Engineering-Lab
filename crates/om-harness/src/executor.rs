@@ -62,6 +62,10 @@
 //! executor's identity never equals an unjailed one's, nor one of another
 //! system's jail, whose names differ.
 //!
+//! The working directory and the jail's paths are followed once, by
+//! `jailed`: every command of the executor gets the folders they led to
+//! then, whatever an earlier command put at their names.
+//!
 //! Scheme `-jail-v1` was the jail of 2026-12-23, which limited files only
 //! and bound no names. No command runs in it since 2026-12-25; the
 //! identities recorded under it stay as they are, and a run that holds one
@@ -255,7 +259,8 @@ pub struct ProcessConfig {
 pub struct ProcessExecutor {
     config: ProcessConfig,
     identity: Digest32,
-    jail: Option<Jail>,
+    /// The jail and its ruleset around the working directory, made once.
+    jail: Option<(Jail, Ruleset)>,
     supervised: bool,
 }
 
@@ -327,9 +332,9 @@ impl ProcessExecutor {
     }
 
     /// This executor with every command confined by `jail`
-    /// ([`PROCESS_EXECUTOR_JAIL_SCHEME`]). Builds the ruleset once here, so
-    /// a path it cannot hold is refused now rather than at the first call.
-    /// Refuses an executor that is already jailed.
+    /// ([`PROCESS_EXECUTOR_JAIL_SCHEME`]). Builds the ruleset of every call
+    /// here, so a path it cannot hold is refused now rather than at the first
+    /// call, and no call follows a path anew. Refuses an executor that is already jailed.
     pub fn jailed(mut self, jail: Jail) -> Result<ProcessExecutor, OmError> {
         if self.jail.is_some() {
             return Err(refuse("the executor is already jailed", "jailed twice"));
@@ -340,15 +345,17 @@ impl ProcessExecutor {
                 "TMPDIR",
             ));
         }
-        ruleset_of(&jail, &self.config.working_dir)?;
+        let ruleset = jail
+            .ruleset(&self.config.working_dir)
+            .map_err(OmError::Refused)?;
         self.identity = jailed_identity_of(self.identity, &jail, &self.config.working_dir);
-        self.jail = Some(jail);
+        self.jail = Some((jail, ruleset));
         Ok(self)
     }
 
     /// The jail every command runs under, if any.
     pub fn jail(&self) -> Option<&Jail> {
-        self.jail.as_ref()
+        self.jail.as_ref().map(|(jail, _)| jail)
     }
 
     /// This executor with every command's process tree ended and checked
@@ -409,10 +416,6 @@ impl Running {
     }
 }
 
-fn ruleset_of(jail: &Jail, working_dir: &Path) -> Result<Ruleset, OmError> {
-    jail.ruleset(working_dir).map_err(OmError::Refused)
-}
-
 /// A path as the jail identity binds it: relative to the working directory's
 /// parent when it lies under it, else absolute.
 fn bound_path(path: &Path, working_dir: &Path) -> Vec<u8> {
@@ -432,8 +435,12 @@ fn jailed_identity_of(base: Digest32, jail: &Jail, working_dir: &Path) -> Digest
     hasher.update([0u8]);
     hasher.update(base.0);
     hasher.update(jail.handled().to_le_bytes());
-    let tmp: Vec<PathBuf> = jail.tmp().map(Path::to_path_buf).into_iter().collect();
-    for paths in [jail.read(), jail.write(), &tmp[..]] {
+    let paths: [Vec<&Path>; 3] = [
+        jail.read().collect(),
+        jail.write().collect(),
+        jail.tmp().into_iter().collect(),
+    ];
+    for paths in paths {
         hasher.update((paths.len() as u32).to_le_bytes());
         for path in paths {
             put_field(&mut hasher, &bound_path(path, working_dir));
@@ -553,7 +560,7 @@ impl Executor for ProcessExecutor {
         let start = OsStr::from_bytes(program);
         let mut spawn = match &self.jail {
             None => std::process::Command::new(start),
-            Some(jail) => ruleset_of(jail, &self.config.working_dir)?.command(start),
+            Some((_, ruleset)) => ruleset.command(start),
         };
         if self.supervised {
             om_jail::tree::prepare(&mut spawn);
@@ -570,8 +577,7 @@ impl Executor for ProcessExecutor {
             )
             // A jail's temporary directory, after the configured entries.
             .envs(
-                self.jail
-                    .as_ref()
+                self.jail()
                     .and_then(Jail::tmp)
                     .map(|tmp| (OsStr::new("TMPDIR"), tmp.as_os_str())),
             )
