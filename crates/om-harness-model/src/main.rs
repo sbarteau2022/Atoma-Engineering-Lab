@@ -3202,10 +3202,10 @@ fn library_lines(plan: &LoopPlan, port: Option<&HostedLibrary>) -> String {
 ///   in `DIR/work` and `DIR/shell-tmp`, read the system directories, use the
 ///   named devices and, of the network, the internet only (none under
 ///   `--offline-shell`; the GPUs too under `--shell-gpu`). `--unjailed-shell`
-///   runs it with no jail. Each command's process tree (the group it leads
+///   runs it with no jail. Each command's process tree (the session it leads
 ///   and every process it started) is ended and checked gone when its call ends
 ///   (`om_jail::tree`, finding H-04). The executor's identity binds both
-///   (schemes `om-harness-process-executor-jail-v2` and `-tree-v1`).
+///   (schemes `om-harness-process-executor-jail-v2` and `-tree-v2`).
 fn executor_lines(args: &Args) -> String {
     // Under `--work-plans` there is no shell executor to label: the runner's
     // identity never holds the scratch directory's path.

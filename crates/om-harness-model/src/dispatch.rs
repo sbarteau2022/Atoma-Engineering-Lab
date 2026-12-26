@@ -1557,8 +1557,8 @@ fn child_folder(folder: &mut CommandFolder, name: &str) -> String {
 struct Running {
     index: usize,
     child: Child,
-    /// Finding H-04: the child leads its own process group; everything it
-    /// starts is recorded here and ended with it.
+    /// Finding H-04: the child leads its own session, and everything it
+    /// started is ended with it.
     tree: om_jail::tree::Tree,
     deadline: Instant,
 }
@@ -1595,10 +1595,6 @@ fn run_children(
     folder: &mut CommandFolder,
 ) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot name this program: {e}"))?;
-    // Finding H-04: orphans a child leaves become this process's children,
-    // so the sweep below finds what left a child's group unobserved.
-    // Off Linux there is no subreaper; the groups are still ended.
-    let subreaper = om_jail::tree::become_subreaper().is_ok();
     let mut pending: VecDeque<usize> = (0..slices.len())
         .filter(|i| slices[*i].fate.is_none())
         .collect();
@@ -1623,7 +1619,7 @@ fn run_children(
             let s = &mut slices[i];
             let rel = PathBuf::from("slices").join(s.name());
             let dir = judge.out.join(&rel);
-            let started = (|| -> Result<Child, String> {
+            let started = (|| -> Result<_, String> {
                 // Second review, finding HV2-5: the child's run folder is
                 // made closed here, before the copy is put in it. Made by
                 // the copy it had the umask's mode, and every child would
@@ -1652,15 +1648,13 @@ fn run_children(
                     .stdin(Stdio::null())
                     .stdout(stdout)
                     .stderr(stderr);
-                om_jail::tree::prepare(&mut command);
-                command
-                    .spawn()
+                om_jail::tree::start(&mut command)
                     .map_err(|e| format!("cannot start the child: {e}"))
             })();
             match started {
-                Ok(child) => running.push(Running {
+                Ok((child, tree)) => running.push(Running {
                     index: i,
-                    tree: om_jail::tree::Tree::of(&child),
+                    tree,
                     child,
                     deadline: Instant::now() + Duration::from_secs(wall),
                 }),
@@ -1710,7 +1704,6 @@ fn run_children(
         let mut k = 0;
         while k < running.len() {
             let r = &mut running[k];
-            r.tree.observe();
             let ended = r
                 .child
                 .try_wait()
@@ -1789,12 +1782,11 @@ fn run_children(
             });
         }
     }
-    if subreaper {
-        // Every child is reaped here: any child of this process left is an
-        // orphan of a slice. None may outlive the dispatch's judgement.
-        om_jail::tree::sweep_orphans(&[], om_jail::tree::END_BOUND)
-            .map_err(|why| format!("the slices left processes that cannot be ended: {why}"))?;
-    }
+    // Every child was ended with what it started. What a slice still left is
+    // an orphan of this process, and none may outlive the dispatch's
+    // judgement.
+    om_jail::tree::sweep_orphans(om_jail::tree::END_BOUND)
+        .map_err(|why| format!("the slices left processes that cannot be ended: {why}"))?;
     Ok(())
 }
 

@@ -71,13 +71,18 @@
 //! identities recorded under it stay as they are, and a run that holds one
 //! replays, since a replay starts no command.
 //!
-//! # Identity, scheme `om-harness-process-executor-tree-v1` (a supervised tree)
+//! # Identity, scheme `om-harness-process-executor-tree-v2` (a supervised tree)
 //!
 //! [`ProcessExecutor::supervised`] ends every process a command started when
 //! the command ends (audit finding H-04, `om_jail::tree`). Its identity is
 //! SHA-256 over this scheme's text, one 0x00 byte and the identity the
 //! executor had before (any scheme above, jailed or not), so a supervised
 //! executor's identity never equals an unsupervised one's.
+//!
+//! Scheme `-tree-v1` was the same until 2026-12-26: the command led a process
+//! group and not a session, and what left the group between two looks was
+//! not found. No command runs under it since; the identities recorded under
+//! it stay as they are, and a run that holds one replays.
 //!
 //! # What the wall budget does and does not bound
 //!
@@ -91,9 +96,9 @@
 //! The thread that read the pipe then ends with the next byte or when that
 //! process closes it, not before; supervised calls leave no such thread.
 //!
-//! Supervised, the command leads its own process group, and its tree (the
-//! group and every descendant seen, see `om_jail::tree`) is killed and checked
-//! gone whenever the call ends: at the deadline, at the output limit, on an
+//! Supervised, the command leads its own session (so it has no terminal),
+//! and its tree (every process it started, see `om_jail::tree`) is killed and
+//! checked gone whenever the call ends: at the deadline, at the output limit, on an
 //! error, and also when the command exits by itself. So a background process
 //! (`server &`) does not outlive the call that started it, cannot write into
 //! the workspace after the call's result is recorded, and cannot hold stdout
@@ -129,10 +134,7 @@ pub const PROCESS_EXECUTOR_JAIL_SCHEME: &str = "om-harness-process-executor-jail
 
 /// Hashed first in the identity of a process executor made with
 /// [`ProcessExecutor::supervised`].
-pub const PROCESS_EXECUTOR_TREE_SCHEME: &str = "om-harness-process-executor-tree-v1";
-
-/// How often a supervised call records the command's descendants.
-const OBSERVE_EVERY: Duration = Duration::from_millis(25);
+pub const PROCESS_EXECUTOR_TREE_SCHEME: &str = "om-harness-process-executor-tree-v2";
 
 /// The most bytes one read of a command's stdout takes.
 const CHUNK_BYTES: usize = 8192;
@@ -384,19 +386,9 @@ impl ProcessExecutor {
 struct Running {
     child: Child,
     tree: Option<om_jail::tree::Tree>,
-    observed: Instant,
 }
 
 impl Running {
-    fn observe(&mut self) {
-        if let Some(tree) = &mut self.tree {
-            if self.observed.elapsed() >= OBSERVE_EVERY {
-                tree.observe();
-                self.observed = Instant::now();
-            }
-        }
-    }
-
     /// Ends the call's processes: the whole tree when supervised, else the
     /// direct process only (and only if it has not exited).
     fn end(&mut self, program: &[u8], exited: bool) -> Result<(), OmError> {
@@ -562,10 +554,7 @@ impl Executor for ProcessExecutor {
             None => std::process::Command::new(start),
             Some((_, ruleset)) => ruleset.command(start),
         };
-        if self.supervised {
-            om_jail::tree::prepare(&mut spawn);
-        }
-        let child = spawn
+        spawn
             .args(command.args.iter().map(|a| OsStr::from_bytes(a)))
             .current_dir(&self.config.working_dir)
             .env_clear()
@@ -583,20 +572,19 @@ impl Executor for ProcessExecutor {
             )
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| {
-                refuse(
-                    "the program cannot be started",
-                    format!("program={}, error=\"{e}\"", shown(program)),
-                )
-            })?;
+            .stderr(Stdio::null());
+        let (child, tree) = match self.supervised {
+            true => om_jail::tree::start(&mut spawn).map(|(child, tree)| (child, Some(tree))),
+            false => spawn.spawn().map(|child| (child, None)),
+        }
+        .map_err(|e| {
+            refuse(
+                "the program cannot be started",
+                format!("program={}, error=\"{e}\"", shown(program)),
+            )
+        })?;
         let started = Instant::now();
-        let mut running = Running {
-            tree: self.supervised.then(|| om_jail::tree::Tree::of(&child)),
-            child,
-            observed: started,
-        };
+        let mut running = Running { child, tree };
         let Some(stdout) = running.child.stdout.take() else {
             running.end(program, false)?;
             return Err(refuse(
@@ -623,7 +611,6 @@ impl Executor for ProcessExecutor {
         let mut closed = false;
         let mut tree_ended = false;
         let ended = loop {
-            running.observe();
             if closed {
                 thread::sleep(POLL);
             } else {

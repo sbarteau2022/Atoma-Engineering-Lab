@@ -641,6 +641,25 @@ fn a_swapped_grant_gives_the_next_command_of_an_executor_nothing() {
     }
 }
 
+/// Audit A2 (JAI-4) through the executor: a daemon that left the session
+/// twice, its parents gone at once, does not outlive its call. It writes
+/// again and again, and after the call nothing is written.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_daemon_of_a_supervised_call_does_not_outlive_it() {
+    let dir = TempDir::new("daemon");
+    let supervised = executor(dir.path()).supervised().unwrap();
+    let script =
+        "setsid --fork setsid --fork sh -c 'while :; do echo x >> beat; sleep 0.01; done' \
+                  >/dev/null 2>&1; while [ ! -s beat ]; do sleep 0.01; done; echo started";
+    let (ended, out) = run(&supervised, &sh(script));
+    assert_eq!((ended, out), (Ended::Exited(0), b"started\n".to_vec()));
+    let size = || std::fs::metadata(dir.path().join("beat")).unwrap().len();
+    let at_the_end = size();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(size(), at_the_end, "the daemon wrote after its call ended");
+}
+
 /// HARDEN-1 finding H-7: the identity of a jailed executor binds the names of
 /// what its jail closes, so two networks have two identities. With the
 /// network closed a command reaches no listener, and in either jail it holds
@@ -872,7 +891,12 @@ fn a_supervised_call_ends_the_background_processes_its_command_started() {
     std::thread::sleep(Duration::from_millis(1_500));
     assert!(!dir.path().join("late2.txt").exists());
 
-    // The identity: the tree scheme over the identity before.
+    // The identity: the tree scheme over the identity before. Its text is
+    // written out: `-tree-v1` is what recorded runs before 2026-12-26 hold.
+    assert_eq!(
+        PROCESS_EXECUTOR_TREE_SCHEME,
+        "om-harness-process-executor-tree-v2"
+    );
     let mut h = Sha256::new();
     h.update(PROCESS_EXECUTOR_TREE_SCHEME.as_bytes());
     h.update([0u8]);

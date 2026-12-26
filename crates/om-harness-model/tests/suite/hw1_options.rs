@@ -183,7 +183,7 @@ fn the_run_of_the_build_before_replays_and_today_s_differs_in_what_was_added_sin
     })
     .unwrap()
     // Finding H-04: om-loop's shell ends each call's process tree, and the
-    // executor's identity says so (scheme `-tree-v1`).
+    // executor's identity says so (scheme `-tree-v2`).
     .supervised()
     .unwrap()
     .identity();

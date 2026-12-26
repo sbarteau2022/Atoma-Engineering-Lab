@@ -69,8 +69,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// Hashed first in the runner's identity. `v4` followed the names of what it
-/// granted anew for each step; the runs recorded under it replay, since a
-/// replay runs no step.
+/// granted anew for each step, and ended a step's processes as
+/// `om-harness-process-executor-tree-v1` did; the runs recorded under it
+/// replay, since a replay runs no step.
 pub const RUNNER_SCHEME: &str = "om-loop work runner v5";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
