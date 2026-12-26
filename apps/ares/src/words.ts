@@ -50,7 +50,7 @@ const COORD: Record<string, string> = {
   took: "took in an agent's message", close: "closed its record", asked: "asked its model",
   accept: "settled an order among messages", governed: "asked the governor",
   seat: "took in a person's act", seat_refused: "refused a person's act",
-  lost: "does not watch an agent any more",
+  lost: "stopped watching an agent",
 };
 
 export function act(a: SeatAct): string {
