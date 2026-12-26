@@ -563,6 +563,31 @@ fn a_session_s_next_run_does_not_follow_a_swapped_grant() {
     editor.close();
 }
 
+/// The session's folder is the one its name led to when the session began. A
+/// prompt sent once the name leads elsewhere is refused.
+#[test]
+fn a_session_s_folder_that_leads_elsewhere_is_refused() {
+    let dir = TempDir::new("acp-cwd-lead");
+    let base = dir.path().canonicalize().unwrap();
+    let (project, other) = (base.join("project"), base.join("other"));
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let peer = Peer::start(&[
+        &call("c1", "shell", json!({"script": "echo w > made"})),
+        "text\tDone.",
+    ]);
+    let mut editor = Editor::start(&peer, &dir.path().join("sessions"), &[]);
+    let session = open_session(&mut editor, &project);
+    std::fs::rename(&project, base.join("was")).unwrap();
+    std::os::unix::fs::symlink(&other, &project).unwrap();
+    prompt(&mut editor, 2, &session, "Write it.");
+    let (done, notes) = editor.until(2, None);
+    let said = format!("{done} {notes:?}");
+    assert!(said.contains("does not lead where it led"), "{said}");
+    assert!(!other.join("made").exists(), "{said}");
+    editor.close();
+}
+
 /// What the editor sends wrong is answered with a JSON-RPC error, and the
 /// agent keeps serving.
 #[test]

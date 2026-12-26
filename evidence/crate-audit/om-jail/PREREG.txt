@@ -1,0 +1,54 @@
+om-jail: predictions, written before they were measured, but for the ones marked SEEN.
+Written 2026-12-26 on 531a84bb. Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does: it holds the commands a model runs. A command may use its work folder, the folders granted to it, the system's
+programs and the network asked for, by the means of the kernel that already runs (Landlock and a call filter on Linux, Seatbelt on
+macOS), and it ends a command with everything the command started.
+
+SEEN while reading, by a probe run the same hour, and so no predictions:
+  S1  A grant is a name, followed anew for every command. A read grant inside the work folder was swapped by one command for a link
+      to a folder outside, and the next command read that folder. The record's identity binds the name, so it says nothing changed.
+  S2  sweep_orphans lists once. It answered "one stopped" while that one's child, in a session of its own, lived on.
+  S3  A chain that forks and takes a new session outlived Tree::end and the sweep in 4 of 20 tries.
+  S4  The crate knows Landlock up to version 6. The kernel's text (read 2026-12-26) has 9 (Unix sockets by path), 10 (UDP ports),
+      12 (namespaces and capabilities) and a list of repaired faults a program can ask for. Metadata rights are a patch (v13, Oct 2026).
+
+LIST A. What this repository should do next. Each is checked before any fix is built.
+A1  The swap of S1 also works for a WRITE grant and for the temporary folder, and for a grant swapped for a link to /dev.
+    Predicted: all three; the last, because the devices are asked about once, when the jail is made. Wrong for each that is refused.
+A2  A supervised command of a harness that is no subreaper (om-loop, om-plan: only a dispatch is one) leaves a process alive that
+    left the group and lost its parent before the first look. Check: 20 tries of `setsid` twice over. Predicted: 20 of 20 survive.
+    Wrong under 15.
+A3  The filter lets calls through that no ordinary command needs and that reach much kernel code.
+    Check: each call that Docker's default profile refuses a process without capabilities, asked in the jail with null arguments; those
+    whose answer is not the filter's. Predicted: at least 8 reach the kernel, bpf, perf_event_open and userfaultfd among them.
+    Wrong under 4.
+A4  The jail is cheap. Check: 300 starts of /bin/true, jailed and not, in turns. Predicted: the median start grows by under 1 ms.
+    Wrong over 3 ms.
+A5  Watching a command costs by the machine's processes, not the command's. Check: Tree::observe with 50 and with 1,000 other
+    processes. Predicted: over 10 ms with 1,000, at 40 looks a second a third of a processor or more. Wrong under 5 ms.
+A6  No byte pattern in the filters is dead or wrong: the filter's answer in the kernel equals the reader's in the tests for every call
+    number of the table. Check: every number from 0 to 600 through both. Predicted: no difference. Wrong with one.
+A7  A command can hide a process from the end by stopping the clock on it: SIGSTOP, a vfork child, a process in state D.
+    Predicted: none survives but one in state D, which no signal ends and which is an error that names it. Wrong with any other.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. The project's own forecast is F1 to F5 of its
+    frontier report (2026-12-24). These ask one question: what holds an agent's commands? Read as abstracts and advisories only.
+B1  The jail becomes a deciding program beside the kernel, not a list of paths.                    (65 %, by end of 2028)
+    Pattern: a fixed kernel rule first, then a supervisor that is asked for what the rule cannot say. Sandlock (2605.26298) splits
+    static Landlock from calls a supervisor answers through seccomp's user notification.
+    The step not taken: the supervisor's answers are recorded and replayed with the run, so a jail's decisions are evidence too.
+    Wrong if no widely used coding agent answers its commands' system calls through a supervisor by 31 Dec 2028.
+B2  The boundary moves from the command to what it leaves behind.                                     (70 %, by end of 2028)
+    Pattern: the escapes of 2026 did not break isolation. A link left in the work folder was followed by the program outside
+    (CVE-2026-39861), a settings file that did not exist yet was not protected (CVE-2026-25725), and a survey names the hand-over
+    as the common fault (Cloud Security Alliance, 2026-07-22). bubblewrap itself followed a link in its set-up (CVE-2026-87766).
+    The step not taken: a command works on a copy, and only a checked difference is taken over (2612.20339 argues for it).
+    Wrong if no leading coding agent runs commands on a copy-on-write view and merges a checked change by default by 31 Dec 2028.
+B3  Folders are granted by open handles, not by names.                                                 (50 %, by end of 2028)
+    Pattern: every link race above ends when the name is resolved once. Landlock's own rules take a handle already.
+    The step not taken: the agent's file tools and its shell share one set of handles for the life of a run.
+    Wrong if no published agent sandbox documents this by 31 Dec 2028.
+B4  Unprivileged Linux closes what is still open by path: modes, owners, times, Unix sockets.        (75 %, by end of 2028)
+    Pattern: one right a version since 2021; sockets by path are in version 9, and metadata rights are at their second patch.
+    Wrong if no released kernel has a Landlock right for changing a file's mode by 31 Dec 2028.

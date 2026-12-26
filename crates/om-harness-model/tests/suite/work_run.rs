@@ -1027,6 +1027,8 @@ fn the_identity_names_the_jail_by_what_it_closes() {
         .runner
         .identity();
 
+        // A changed rule gets a new name: the records of `v4` keep theirs.
+        assert_eq!(RUNNER_SCHEME, "om-loop work runner v5");
         let mut h = RUNNER_SCHEME.as_bytes().to_vec();
         h.push(0);
         let mut put = |b: &[u8]| {
@@ -1119,4 +1121,17 @@ fn a_swapped_grant_gives_the_next_step_and_the_next_plan_nothing() {
     assert!(report.contains("tried"), "{report}");
     assert!(!report.contains("secret"), "{report}");
     assert!(!closed.join("made").exists());
+}
+
+/// A step that only reads may read what the run was granted to write, and
+/// writes nothing there.
+#[test]
+fn a_read_step_cannot_write_what_the_run_may_write() {
+    let mut b = Bench::with("work-look", |_| {});
+    fs::write(b.shared.join("word"), "given").unwrap();
+    let tried = "cat $SHARED/word; echo w > $SHARED/made; echo tried";
+    let (_, report) = b.call(one(&[], vec![read(tried)]));
+    assert!(report.contains("given"), "{report}");
+    assert!(report.contains("tried"), "{report}");
+    assert!(!b.shared.join("made").exists(), "{report}");
 }

@@ -434,6 +434,50 @@ mod sys {
             });
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn with(state: u8, threads: u32) -> Stat {
+            Stat {
+                ppid: 1,
+                session: 1,
+                start: 1,
+                state,
+                threads,
+            }
+        }
+
+        #[test]
+        fn a_process_whose_first_thread_ended_is_dead_only_without_others() {
+            assert!(with(b'Z', 1).dead());
+            assert!(!with(b'Z', 2).dead());
+            assert!(!with(b'S', 1).dead());
+        }
+
+        #[test]
+        fn what_a_stop_cannot_move_counts_as_still() {
+            for state in *b"TtDZ" {
+                assert!(with(state, 1).still(), "{}", state as char);
+            }
+            for state in *b"RS" {
+                assert!(!with(state, 1).still(), "{}", state as char);
+            }
+        }
+
+        /// A number used again by a later process is not signalled.
+        #[test]
+        fn a_process_with_another_start_is_not_killed() {
+            let mut child = Command::new("sleep").arg("600").spawn().unwrap();
+            let start = stat(child.id()).unwrap().start;
+            kill_if_same(child.id(), start + 1);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(child.try_wait().unwrap().is_none(), "it was killed");
+            kill_if_same(child.id(), start);
+            assert!(!child.wait().unwrap().success());
+        }
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -823,6 +867,103 @@ ctypes.CDLL(None).pthread_exit(None)
         harness.wait().unwrap();
         std::thread::sleep(Duration::from_millis(500));
         assert!(!d.join("started").exists(), "it ran without a harness");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A shell that leaves `sleep` running and exits, already waited for.
+    fn left_behind(d: &Path) -> (Child, Tree, u32) {
+        let pidfile = d.join("pid");
+        let script = format!("sleep 600 & echo $! > {}", pidfile.display());
+        let (mut child, tree) = start(&mut sh(&script)).unwrap();
+        child.wait().unwrap();
+        (child, tree, pid_in(&pidfile))
+    }
+
+    /// Start times are counted in ticks of 10 ms.
+    fn a_tick_later() {
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    /// What an older and a younger command left running, their leaders gone,
+    /// is not ended with the one between them.
+    #[test]
+    fn the_end_of_one_command_leaves_what_others_left_running() {
+        let _alone = alone();
+        let (d, e) = (tmp("older"), tmp("younger"));
+        let (mut older, mut older_tree, first) = left_behind(&d);
+        a_tick_later();
+        let (mut child, mut tree) = start(&mut sh("exec sleep 600")).unwrap();
+        a_tick_later();
+        let (mut younger, mut younger_tree, last) = left_behind(&e);
+        assert_eq!(tree.end(&mut child, END_BOUND).unwrap().strays, 0);
+        assert!(alive(first) && alive(last));
+        older_tree.end(&mut older, END_BOUND).unwrap();
+        assert!(!alive(first) && alive(last));
+        younger_tree.end(&mut younger, END_BOUND).unwrap();
+        assert!(!alive(last));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&e);
+    }
+
+    /// The same when no tree leads to the older one any more: what is older
+    /// than a command is not the command's.
+    #[test]
+    fn a_dropped_tree_s_processes_end_with_the_sweep_and_not_with_a_younger_command() {
+        let _alone = alone();
+        let d = tmp("dropped");
+        let (_child, tree, left) = left_behind(&d);
+        drop(tree);
+        a_tick_later();
+        let (mut child, mut tree) = start(&mut sh("exec sleep 600")).unwrap();
+        assert_eq!(tree.end(&mut child, END_BOUND).unwrap().strays, 0);
+        assert!(alive(left));
+        assert_eq!(sweep_orphans(END_BOUND).unwrap(), 1);
+        assert!(!alive(left));
+        // A leader that still runs is ended too once its tree is dropped.
+        let (child, tree) = start(&mut sh("exec sleep 600")).unwrap();
+        drop(tree);
+        assert_eq!(sweep_orphans(END_BOUND).unwrap(), 1);
+        assert!(!alive(child.id()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn an_end_out_of_time_is_an_error_and_still_kills() {
+        let _alone = alone();
+        let (mut child, mut tree) = start(&mut sh("exec sleep 600")).unwrap();
+        let why = tree.end(&mut child, Duration::ZERO).unwrap_err();
+        let leader = child.id();
+        assert!(why.contains(&format!("alive=[{leader}]")), "{why}");
+        assert!(!child.wait().unwrap().success());
+        tree.end(&mut child, END_BOUND).unwrap();
+    }
+
+    /// The harness here is this test's own program, killed while its command
+    /// runs.
+    #[test]
+    fn a_running_command_dies_with_its_harness() {
+        const AT: &str = "OM_TREE_TEST_DIES_AT";
+        if let Some(d) = std::env::var_os(AT).map(PathBuf::from) {
+            let script = format!("echo $$ > {}; exec sleep 600", d.join("pid").display());
+            let (mut child, _tree) = start(&mut sh(&script)).unwrap();
+            let _ = child.wait();
+            return;
+        }
+        let _alone = alone();
+        let d = tmp("dies");
+        let me = "tree::tests::a_running_command_dies_with_its_harness";
+        let mut harness = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", me])
+            .env(AT, &d)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let command = pid_in(&d.join("pid"));
+        assert!(alive(command));
+        harness.kill().unwrap();
+        harness.wait().unwrap();
+        wait_for(&d, || (!alive(command)).then_some(()));
         let _ = std::fs::remove_dir_all(&d);
     }
 }

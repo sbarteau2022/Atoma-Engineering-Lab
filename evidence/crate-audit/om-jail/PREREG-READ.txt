@@ -1,0 +1,8 @@
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+A1 HOLDS, all three: a write grant, the temporary folder and a link to /dev swapped in the work folder are each followed for the next command
+   (as root, 113 entries of /dev listed, one more folder written).
+A2 HOLDS: 20 of 20 survive, and Tree::end answers Ok, strays 0.
+A3 HOLDS: bpf, perf_event_open, userfaultfd (which succeeds), the mount family, quotactl, open_by_handle_at and more reach the kernel.
+A4 HOLDS: a start costs 0.996 ms against 0.764 (medians of 300); making the ruleset is 0.088 of it more.
+A5 HOLDS: one look takes 2.3 ms on an idle machine and 23 ms with 1,000 more processes, at up to 40 looks a second.
+A6, A7 not run when the fixes began.

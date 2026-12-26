@@ -1065,6 +1065,30 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 | A damaged or shortened record | the frame rule, the chain and its head | replay, which decides again, and the close | zeros from an entry's start over it and any number of whole entries after it, up to 64 KB, taken for an unfinished write: the bytes are kept beside it, and `recovery.txt` warns with the count when they are more than one entry's worth; a record cut at an entry under a new head, shown as not closed; invented outside inputs, unless the run is sealed |
 | Another account on the machine | the dispatch's folder is made for its owner alone, by its caller | none | root |
 
+**8. `om-jail` (audited on main `531a84bb`). Fixed, NOT CERTIFIED.** 4,157 lines, `unsafe` for the calls to the kernel, 3 dependents. It holds the commands a model runs: a command may use its folder, the folders granted to it, the system's programs and the network asked for, and it is ended with everything it started.
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| JAI-1 | high | A granted folder was a name, followed anew for every command: a command that put a link at the name gave the next one the folder behind it, for reading, writing and the temporary folder | a path is followed once, when it is granted, and held open; every command of a run gets that folder; a new run whose names lead elsewhere is refused |
+| JAI-2 | high | The sweep after a dispatch looked once and left what an orphan had started | it looks until it finds none |
+| JAI-3 | high | A chain of short processes outlived the end of its command in 4 of 20 tries | everything found is stopped first, until a look finds nothing new, and then killed |
+| JAI-4 | high | A daemon that lost its parent before the first look was never seen: 200 of 200 lived on | a command leads its own session and the harness adopts its orphans |
+| JAI-5 | medium | A command could start after its harness had died | it asks who its parent is, and does not start |
+| JAI-6 | medium | Calls that only an administrator or a profiler needs reached the kernel | closed on Linux, under a name of their own in the jail's identity |
+| JAI-7 | medium | Watching a command cost by the machine's processes: 23 ms a look beside 1,000 others, up to 40 times a second | nothing is watched while a command runs; one look takes 1.2 ms |
+
+*Why it is not certified.* Every crate gets an independent attack review before it is certified. This one's was begun and not finished. The owner decided on 2026-12-26 at 03:12Z: "Merge, marked not certified". The code before the fixes is weaker in every line of the table. Until the review is finished, no text of this project may call the jail certified.
+
+*Predictions checked* (`evidence/crate-audit/om-jail/`, preregistered). Five of seven were measured and all five hold; a jailed start costs a quarter of a millisecond. Two were not measured. Of the fixes' lines one missed: a look was to take under 1 ms beside 1,000 others and takes 1.2. One is open: that a CUDA program still starts was not tried, for want of a GPU. Ending a command that still runs became slower, from 1.5 to 5.8 ms: stopping everything before killing it is what that buys.
+
+*One crate or two.* One. The rules of the kernel and the end of the process tree are used together by every caller, and the parts for each system share the names of what is closed.
+
+*Tests.* Of 26 faults planted in the fixes the first tests noticed 13. Tests for twelve of the others were added; a dispatch that forgets its last sweep is still noticed by none.
+
+*What changes for callers.* The executor's scheme is `om-harness-process-executor-tree-v2`, the work runner is `v5`, and a jail on Linux names `om-jail-administration-closed-v1`. Records under the old names replay. A run cannot go on from one recorded under an old Linux jail, since that closed less. `run.txt` says where the granted names led. A command has no terminal.
+
+*Security card (§3.9).* Opens: nothing; it closes. For whom: the commands a model writes, on Linux; on a Mac JAI-1 applies and was compiled, not run. Held by: the kernel's rules first, then the filter of calls, then the end of the process tree. If a layer fails: a kernel without these rules refuses the start. Off by: `--unjailed-shell`, as before. Shown by: `crates/om-jail/tests/closes.rs`, the tests of `tree.rs` and the swap tests of the executor, the work plans, `dispatch`, `acp` and `--from`. Left open: modes, owners and times of files outside the grants, for which no released Landlock has a right.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).

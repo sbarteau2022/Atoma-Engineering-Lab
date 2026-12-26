@@ -1145,6 +1145,23 @@ mod tests {
         assert!(cells_named("C0-off,C0-off").unwrap_err().contains("twice"));
     }
 
+    /// Every run is told where the granted paths led before the first one.
+    #[test]
+    fn a_run_is_told_where_the_shell_s_paths_led() {
+        let base = std::env::temp_dir().join(format!("om-arms-lead-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        om_private::keep(&base).unwrap();
+        let mut folder = CommandFolder::taken(&base).unwrap();
+        folder.lead = "read=[] write=[\"/x\"]".into();
+        let args = ["-c", "printf %s \"$OM_LOOP_SHELL_GRANTS_LEAD\""].map(String::from);
+        let dir = base.join("run");
+        let mut child = spawn(Path::new("/bin/sh"), &folder, &args, "a run", &dir).unwrap();
+        assert!(child.wait().unwrap().success());
+        let told = fs::read_to_string(dir.with_extension("stdout")).unwrap();
+        assert_eq!(told, folder.lead);
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn passed_per_million_tokens_is_exact_to_three_places() {
         assert_eq!(per_million(1, 1_000_000), "1.000");
