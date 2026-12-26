@@ -33,7 +33,7 @@
 //!   agent implements the loop's `BusPort`; the bus itself is the
 //!   coordinator's side.
 //! - [`spool`]: the spool bus between `om-loop` processes (packet COORD-3):
-//!   a directory per agent with `up/`, `down/` and `tap/`, a
+//!   a directory per agent with `up/`, `down/` and `tap.log`, a
 //!   [`SpoolEndpoint`] per agent (the loop's `BusPort`, which also writes
 //!   each sealed chain entry to the tap) and [`SpoolCoordinator`] (the
 //!   coordinator's side).
@@ -60,8 +60,9 @@ pub mod spool;
 
 pub use answer::ModelAnswerer;
 pub use coordinator::{
-    replay_coordinator, tap_frame, BusPosition, Closed, Coordinator, CoordinatorBus, Delivery,
-    DeliveryState, MessageState, Pumped, Reconciled, Recovery, Replayed,
+    patiently, replay_coordinator, tap_frame, BusPosition, Closed, Coordinator, CoordinatorBus,
+    Delivery, DeliveryState, Fault, MessageState, Pumped, Reconciled, Recovery, Replayed,
+    FELL_SHORT,
 };
 pub use line::{line, reads_past, Line, Place};
 pub use log::{
@@ -69,4 +70,7 @@ pub use log::{
 };
 pub use membus::{MemBus, MemEndpoint};
 pub use seat::{SeatAct, SeatKind, SEAT_ACT_MAGIC, SEAT_ACT_VERSION};
-pub use spool::{read_tap_chain, SeatWriter, SpoolCoordinator, SpoolEndpoint, SEAT_DIR};
+pub use spool::{
+    read_recorded_tap, read_tap, read_tap_chain, SeatWriter, SpoolCoordinator, SpoolEndpoint,
+    TapRead, SEAT_DIR,
+};

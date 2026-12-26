@@ -1123,3 +1123,15 @@ fn the_tap_has_the_intent_before_the_call_it_announces_is_made() {
     assert_eq!(output, sha256(b"seen"));
     holds(&mut rig, &plan, &run, &bus.desk);
 }
+
+/// The words of a lost agent's entry come from a path or a message the agent
+/// chose: a control character in them is a blank, and the rest stands.
+#[test]
+fn the_reason_of_a_loss_holds_no_control_character() {
+    use om_harness::ir::harness_loop::bus::CoordKind;
+    let said = CoordKind::lost(b"a", "a\nb\u{1b}[2Jc\u{7f}\u{85}\u{20ac}");
+    let CoordKind::Lost { why, .. } = said else {
+        panic!("{said:?}")
+    };
+    assert_eq!(why, "a b [2Jc  \u{20ac}".as_bytes());
+}

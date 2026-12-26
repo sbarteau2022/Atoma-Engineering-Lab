@@ -1,0 +1,27 @@
+  SMALL   new/old at 1 to 4 rows [1.152, 1.245, 1.236, 1.204]: not met
+  CODE    rows with stack_store: old None, new None
+CONTROL holds
+##[group]Run native/rt/tests/run_tests.sh test_qmv_rows
+[36;1mnative/rt/tests/run_tests.sh test_qmv_rows[0m
+shell: /bin/bash -e {0}
+env:
+  OM_MLX_ROOT: /Users/runner/work/_temp/mlx/lib/python3.15/site-packages/mlx
+  APPLEGPU_DIR: /Users/runner/work/_temp/applegpu
+##[endgroup]
+=== building 1 suites, 3 compilers at a time
+=== test_qmv_rows
+8-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+4-bit: rows 1 to 16 and 32: 0 outputs differ; 7336 sums of eight depend on the order
+PASS at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone
+RU 8-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+RU 4-bit: 0 outputs differ; 3602 sums of eight depend on the order
+PASS ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone
+PASS ru_refuses_the_planted_faults_before_launch
+5 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_qmv_rows
+##[group]Run actions/upload-artifact@v7
+with:

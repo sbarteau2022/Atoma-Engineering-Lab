@@ -1,0 +1,6 @@
+PR-SPLITKV-M1, read 2026-12-26. Provenance: written in this repository from the run named here.
+Run: GitHub Actions 51873311091 at commit 6a1578bef2259f097b899fe2d1a378afca997bc1919dcaa0a9ad0bc4e7e49999, Apple M1 (Virtual), macOS 27.0.1.
+S1  No. Predicted yes at 55 %: wrong. The smoke test ends with "Metal 4.1 unsupported: MTL4 command queue/allocator unavailable".
+S2, S3  Not run, since S1 failed. The kernel's speed on an M1 is not measured, here or anywhere.
+What follows, as written before the run: the kernel cannot be this machine's path in this form, and a fused kernel needs a form in plain
+Metal beside it. A virtual GPU is not a real M1: that a real one also refuses is not shown.

@@ -1,0 +1,28 @@
+PR-ROWS-2, read 2026-12-26. Provenance: written in this repository from the run named here.
+Run: GitHub Actions 51871221518, attempt 2 (attempt 1 got no machine), at commit 2ce47cb187e9f5adcea3f79ae9687b4f2f6bacc284b76bd22d0a54be242115a1.
+Machine: VirtualMac2,1, Apple M1 (Virtual), 7 GB, macOS 27.0.1. Read: python3 -I -B scripts/verify/rows_flat_read.py old/rows_probe.csv new/rows_probe.csv
+(read.txt). The probe's own text says "warmup 5 + samples 30"; samples.csv.gz holds every sample.
+
+T(r), the launches of one step of Qwen3.5-0.8B, sum of medians, ms:
+              4 rows    8 rows   16 rows   32 rows
+  8-bit old    91.97    314.15        -         -
+  8-bit new    81.12     96.98    126.19    209.96
+  4-bit old    59.47    237.59        -         -
+  4-bit new    71.59     96.22    144.49    219.72
+
+  CONTROL  holds: old T(8)/T(4) = 3.42 at 8-bit, 4.00 at 4-bit. The fault shows on this machine.
+  FLAT     holds: new T(8)/T(4) = 1.20 at 8-bit, 1.34 at 4-bit (line 2, kill 3). Predicted 1.6 to 2.0: better than predicted.
+  STEPS    not met, as predicted it might be. 8-bit steps over twice the median at rows 2, 7, 10, 11, 13, 15; 4-bit at 6, 11, 13. They are
+           a few ms on a shared machine whose two passes differ by as much, and none is a cliff.
+  SMALL    holds at 8-bit (0.95, 1.03, 1.05, 0.88). NOT MET at 4-bit: 1.15, 1.25, 1.24, 1.20. Predicted to hold: wrong.
+  CODE     not shown. The virtual machine serialises no binary archive ("contains no items eligible"), so nothing was disassembled.
+           The absence of spill code in the new kernel rests on the times alone.
+  BITS     holds: test_qmv_rows passes on this GPU, 0 outputs differ at 1 to 16 and 32 rows at both widths (bits.txt).
+
+What it settles. H-ROWS-FLAT's kill (an 8-row pass over 3 times a 4-row pass) is not met, by a wide margin, for the matrix launches timed
+alone. The cliff between 4 and 8 streams is gone on a virtual M1. A whole verify pass is not timed here.
+What it leaves open. At 4-bit the block kernel is a fifth slower than the old body at 1 to 4 rows here. On a real M1 on 2026-12-22 a whole
+step at 4 streams was the same with both (34.16 against 34.24 ms, untimed look), so whether a step feels it is not known. By the rule of
+8.4.27 the matrices' share inside a running step is read first (share-m1/PREREG.txt), then the remedy is chosen. The first candidate,
+written before that is read: inside a block of four rows keep the old order (the block's rows held, weights streamed), which is bounded at
+about 98 registers at 4-bit whatever the rows, below the 5 rows at which the old body began to spill.

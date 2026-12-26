@@ -72,6 +72,14 @@ pub(crate) fn open_regular(path: &Path, options: &mut OpenOptions) -> Result<Fil
     open_up_to(path, options, MAX_FILE_BYTES, || {})
 }
 
+/// Opens the file at `path` to be read, for a crate that reads a folder other
+/// programs write to: a regular file, not reached by a link, of at most
+/// `largest` bytes, all of it checked on the opened file. The open does not
+/// wait. A file can still grow: read no further than `largest`.
+pub fn open_to_read(path: &Path, largest: u64) -> Result<File> {
+    open_up_to(path, OpenOptions::new().read(true), largest, || {})
+}
+
 /// [`open_regular`] with its bound, and with what happens between the look
 /// at the name and the open: nothing, except in the tests of that moment.
 fn open_up_to(

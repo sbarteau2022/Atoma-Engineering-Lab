@@ -114,7 +114,8 @@ fn about(kind: &CoordKind) -> Option<String> {
         | CoordKind::Asked { agent, .. }
         | CoordKind::Governed { agent, .. }
         | CoordKind::Seat { agent, .. }
-        | CoordKind::SeatRefused { agent, .. } => name(agent),
+        | CoordKind::SeatRefused { agent, .. }
+        | CoordKind::Lost { agent, .. } => name(agent),
         CoordKind::Open { .. } | CoordKind::Accept { .. } | CoordKind::Close { .. } => None,
     }
 }

@@ -4,12 +4,18 @@
 
 # Packet REPORT (ONE_MIND.md §8.4.65), 2026-12-25: first entry at 3 dependents: the edge that shows a coordinated run, the
 # harness that makes one and the report that reads its chain. 7793 lines.
-# 8000 -> 8500, packet TEAM-STEP (ONE_MIND.md §8.4.66.1), 2026-12-25: where a finished team stands when an agent is put
+# 8000 -> 9800 with the crate audit, 2026-12-25: a journal with one writer that tells damage from an unfinished write, files of
+# an agent opened within bounds, a tap that is one file. About 1100 of the 1750 lines are unit tests.
+# 9800 -> 10900 after its first review, 2026-12-25: a lost agent in the journal, bounded looks, and mostly the tests of both.
+# With packet TEAM-STEP (ONE_MIND.md §8.4.66.1), 2026-12-25: where a finished team stands when an agent is put
 # back to a turn (line.rs) and an agent's queues laid and opened again (spool.rs). Both read the coordinator's own chain
-# and queue form, so they sit with them. 8,295 lines.
-# 8500 -> 8700, the join of TEAM-STEP with DOCS-1, 2026-12-25: DOCS-1's doc comments on what is public. 8,546 lines.
+# and queue form, so they sit with them. DOCS-1 added doc comments.
+# 11600 -> 12400 after its second review, 2026-12-25: one reading rule for a tap, the coordinator's own errors told apart, and
+# mostly the tests of both and of the faults no test had noticed.
+# 12400 -> 12900 after its third review, 2026-12-26: 394 lines, 282 of them in tests, for an error of the reader that is no
+# word on a tap, what was never read of one counted in every form, and the messages laid held to the ones taken.
 [om-coord]
-src_lines = 8700
+src_lines = 12900
 dependents = ["om-ares", "om-harness-model", "om-report"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
@@ -55,8 +61,10 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # review planted and no test had noticed; the count is 50,668.
 # 52000 to 52100, packet GOV-ACT joined with TEAM-STEP, 2026-12-25: the reset where a user turn starts (plan version 25) and
 # what its review asked for. The loop, its replay and its plan check decide with it. The count is 52,017.
+# 52100 to 52200, the audit of om-coord, 2026-12-25: 66 lines for what a coordinator needs of an agent's log and bus: the words of a
+# loss, a file opened within bounds, the order of a chain asked entry by entry. The count is 52,158.
 [om-harness]
-src_lines = 52100
+src_lines = 52200
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).

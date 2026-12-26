@@ -10,7 +10,8 @@ use super::coord_runs::{attempt, clean_manifest, policy_file};
 use super::dispatch::{code, copy_dir, s, shown, B_SCRIPT};
 use super::report::{call, copy_tree, flip, redesigned, shell, team, text, Team};
 use om_coord::spool::lay;
-use om_coord::{CoordLog, Place, SpoolEndpoint};
+use om_coord::{tap_frame, CoordLog, Place, SpoolEndpoint};
+use om_harness::ir::harness_loop::bus::CoordKind;
 use om_harness::LoopLog;
 use om_harness_model::dispatch::{parse_record_of, record_text_of};
 use om_harness_model::tree::Tree;
@@ -21,10 +22,23 @@ use std::process::{Command, Output};
 const KEEP: &[&str] = &["--keep-steps"];
 const AGENTS: [&str; 2] = ["packet-a", "packet-b"];
 
-/// `packet-b` stalls too, later than `packet-a`, and is answered.
-fn late() -> Vec<String> {
-    vec![
-        shell("bc1", "sleep 1.5; echo look"),
+/// The two agents of a team that both stall and are answered, `packet-b` the
+/// second: its first command waits for the sign that `packet-a` gives in
+/// `sign` once it has its answer. The turns these tests go back to need that
+/// order. Had the coordinator read the start of `packet-b`'s turn 4 before it
+/// answered `packet-a`, no line would have `packet-a` past its answer and
+/// `packet-b` before its own, and turn 5 of `packet-a` would be refused, as it
+/// must be (`om_coord::line`, where both orders are tested). Until 2026-12-25
+/// a sleep of 1.5 s stood for the order, and a loaded machine broke it once.
+fn both(sign: &Path) -> [Vec<String>; 2] {
+    std::fs::create_dir(sign).unwrap();
+    let sign = s(&sign.join("answered")).to_string();
+    let mut a = redesigned();
+    let edit = format!("{} && touch '{sign}'", super::dispatch::A_SCRIPT);
+    a[4] = shell("c2", &edit);
+    let wait = format!("until [ -e '{sign}' ]; do sleep 0.02; done; echo look");
+    let b = vec![
+        shell("bc1", &wait),
         attempt("bf0", 0, "{}"),
         attempt("bf1", 1, "{}"),
         call(
@@ -35,12 +49,15 @@ fn late() -> Vec<String> {
         ),
         shell("bc2", B_SCRIPT),
         attempt("bf2", 2, &clean_manifest()),
-    ]
+    ];
+    [a, b]
 }
 
 fn answered(dir: &Path) -> Team {
     let policy = policy_file(dir, 16, 30_000, "close", "off");
-    team(dir, [redesigned(), late()], KEEP, Some(&policy))
+    let sign = dir.join("sign");
+    let more = [KEEP, &["--shell-write", s(&sign)]].concat();
+    team(dir, both(&sign), &more, Some(&policy))
 }
 
 fn again(prev: &Path, root: &Path, agent: &str, turn: u32, out: &Path, more: &[&str]) -> Output {
@@ -159,7 +176,9 @@ fn a_team_goes_on_from_every_turn_of_every_agent() {
     om_report::compile(&first, &[], &dir.path().join("report")).unwrap();
     om_ares::record::events_of(&first).unwrap();
     let second = Team { out: first, ..team };
-    held(&second, "packet-a", 5, &dir.path().join("twice"));
+    // Here the two went on at once, and nothing says who was answered first:
+    // turn 4, in which `packet-a` proposes, fits either order.
+    held(&second, "packet-a", 4, &dir.path().join("twice"));
     let to = dir.path().join("before");
     let o = again(&second.out, &second.root, "packet-a", 2, &to, &[]);
     let e = refused(&o, 1);
@@ -286,8 +305,15 @@ fn an_agent_stopped_before_its_first_new_entry_is_verified() {
     // then refuse their options, before their runs begin.
     let set = "CARGO_PKG_NAME";
     let policy = policy_file(dir.path(), 16, 30_000, "close", "off");
-    let more = ["--keep-steps", "--api-key-env", set];
-    let team = team(dir.path(), [redesigned(), late()], &more, Some(&policy));
+    let sign = dir.path().join("sign");
+    let more = [
+        "--keep-steps",
+        "--api-key-env",
+        set,
+        "--shell-write",
+        s(&sign),
+    ];
+    let team = team(dir.path(), both(&sign), &more, Some(&policy));
     let start = |name: &str, more: &[&str]| {
         let out = dir.path().join(name);
         let o = Command::new(recorder_path())
@@ -317,6 +343,7 @@ fn an_agent_stopped_before_its_first_new_entry_is_verified() {
     )
     .unwrap();
     ok(&verify(&one));
+    an_agent_lost_before_what_was_laid_was_read_is_verified(&one, &dir.path().join("lost"));
     // What is said of such an agent is held to what was laid for it.
     let was = text(&one.join("from.txt"));
     let b = was
@@ -338,9 +365,8 @@ fn an_agent_stopped_before_its_first_new_entry_is_verified() {
     }
     // The same of one that had gone on for a while: of every place in its
     // chain only the true one passes.
-    let tap = "spool/packet-b/tap";
-    std::fs::remove_dir_all(one.join(tap)).unwrap();
-    copy_dir(&whole.join(tap), &one.join(tap));
+    let tap = "spool/packet-b/tap.log";
+    std::fs::copy(whole.join(tap), one.join(tap)).unwrap();
     let log = run_log(&whole, "packet-b");
     assert!(log.entries().len() > n + 5);
     let (start, _) = b.split_once(" entry=").unwrap();
@@ -350,6 +376,107 @@ fn an_agent_stopped_before_its_first_new_entry_is_verified() {
     };
     let passed: Vec<usize> = (1..=log.entries().len()).filter(passes).collect();
     assert_eq!(passed, [n]);
+}
+
+/// Review 2 of om-coord: `packet-b` spoiled the tap laid for it before the
+/// coordinator had read it, and is lost there. The record of the team stands.
+/// The coordinator of `one` is made to die where the first run's was put back
+/// to, and recovered.
+fn an_agent_lost_before_what_was_laid_was_read_is_verified(one: &Path, out: &Path) {
+    copy_tree(one, out);
+    let kept = number(&text(&out.join("from.txt")), "coordinator: ", "entries=").unwrap();
+    let journal = out.join("coord/coord.log");
+    let bytes = std::fs::read(&journal).unwrap();
+    let frames = |mut at: usize, bytes: &[u8], n: usize| {
+        for _ in 0..n {
+            at += 36 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        }
+        at
+    };
+    std::fs::write(&journal, &bytes[..frames(14, &bytes, kept)]).unwrap();
+    std::fs::remove_file(out.join("coord/coord.head")).unwrap();
+    let tap = out.join("spool/packet-b/tap.log");
+    let laid = std::fs::read(&tap).unwrap();
+    let spoiled = [&laid[..frames(0, &laid, 3)], &[0; 40]].concat();
+    std::fs::write(&tap, spoiled).unwrap();
+    let args = ["dispatch", "recover-coord", s(out)];
+    ok(&Command::new(recorder_path()).args(args).output().unwrap());
+    let log = coord_log(out);
+    assert!(log.lost(b"packet-b").is_some() && log.lost(b"packet-a").is_none());
+    assert_eq!(log.read_of(b"packet-b").unwrap().0, 3);
+
+    let CoordKind::Close { sent, took } = log.entries().last().unwrap().body().kind else {
+        panic!("not closed");
+    };
+    let done = format!(
+        "head {}\nentries {}\nsent {sent}\ntook {took}\n",
+        log.head(),
+        log.len()
+    );
+    let record = std::fs::read(out.join("dispatch.record")).unwrap();
+    let (coordinated, mut bodies, _) = parse_record_of(&record).unwrap();
+    let of = |b: &&mut String| b.starts_with("kind coordinator\n");
+    let body = bodies.iter_mut().find(of).unwrap();
+    let from = body.find("\nhead ").unwrap() + 1;
+    let to = body.find("faults ").unwrap();
+    body.replace_range(from..to, &done);
+    let (now, head) = record_text_of(coordinated, &bodies);
+    std::fs::write(out.join("dispatch.record"), now).unwrap();
+    std::fs::write(out.join("dispatch.head"), format!("{head}\n")).unwrap();
+    let o = verify(out);
+    ok(&o);
+    let said = shown(&o);
+    assert!(
+        said.contains("agent packet-b not watched to its end"),
+        "{said}"
+    );
+    // The turn it was put to is still held to the one it was told.
+    let was = text(&out.join("from.txt"));
+    let with = was.replace("slice packet-b: turn=4 ", "slice packet-b: turn=3 ");
+    assert_ne!(was, with);
+    let e = shown(&forged(out, &with));
+    assert!(
+        e.contains("slice packet-b is not what the record holds"),
+        "{e}"
+    );
+}
+
+/// Review 3 of om-coord, finding 8: a run whose up queue no longer holds what
+/// its coordinator took is not gone on from.
+#[test]
+fn a_run_whose_sent_messages_were_changed_is_not_gone_on_from() {
+    let dir = TempDir::new("team-steps-up");
+    let team = answered(dir.path());
+    let up = team.out.join("spool/packet-a/up");
+    let mut files: Vec<_> = std::fs::read_dir(&up)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let done = files.last().unwrap();
+    let bytes = std::fs::read(done).unwrap();
+    std::fs::remove_file(done).unwrap();
+    let place = files.len();
+    let other = up.join(om_coord::spool::file_name(
+        place as u64,
+        &om_harness::sha256(b"x"),
+    ));
+    std::fs::write(&other, b"x").unwrap();
+    for out in ["changed", "gone"] {
+        let out = dir.path().join(out);
+        let o = again(&team.out, &team.root, "packet-b", 4, &out, &[]);
+        let e = shown(&o);
+        assert!(!o.status.success(), "{e}");
+        let said = "an agent's message is not there as its coordinator took it (agent=packet-a, ";
+        assert!(
+            e.contains(said) && e.contains(&format!("message={place})")),
+            "{e}"
+        );
+        std::fs::remove_file(&other).ok();
+    }
+    std::fs::write(done, bytes).unwrap();
+    let out = dir.path().join("whole");
+    ok(&again(&team.out, &team.root, "packet-b", 4, &out, &[]));
 }
 
 /// Writes `from.txt` of the dispatch in `out`, with a record forged to name
@@ -439,7 +566,7 @@ fn an_edit_of_what_was_laid_is_refused() {
     let laid = |name: &str| {
         let to = dir.path().join(name);
         std::fs::create_dir(&to).unwrap();
-        lay(&old, &to, agent, Some(&place)).unwrap();
+        lay(&old, &to, agent, Some(&place), &[]).unwrap();
         // The coordinator puts its answers back; here they are copied.
         copy_dir(&old.join("packet-a/down"), &to.join("packet-a/down"));
         to
@@ -453,8 +580,25 @@ fn an_edit_of_what_was_laid_is_refused() {
         names.sort();
         names
     };
+    // Its tap: the last entry cut off, a byte of it changed, bytes after it.
+    let whole = std::fs::read(laid("tap").join("packet-a/tap.log")).unwrap();
+    let last = tap_frame(shared.last().unwrap()).len();
+    let mut edit = whole.clone();
+    *edit.last_mut().unwrap() ^= 1;
+    for (i, bytes) in [
+        whole[..whole.len() - last].to_vec(),
+        edit,
+        [&whole[..], &[1]].concat(),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let to = laid(&format!("tap-{i}"));
+        std::fs::write(to.join("packet-a/tap.log"), bytes).unwrap();
+        let e = SpoolEndpoint::reopen(&to, agent, shared);
+        assert!(e.err().unwrap().to_string().contains("tap"), "{i}");
+    }
     for (queue, why) in [
-        ("tap", "tap"),
         ("up", "the agent's messages before the turn"),
         ("down", "the agent's messages before the turn"),
     ] {
@@ -476,7 +620,7 @@ fn an_edit_of_what_was_laid_is_refused() {
     let early = &log.entries()[..om_harness::start_of_turn(&log, 3).unwrap().entry];
     let to = dir.path().join("sent-early");
     std::fs::create_dir(&to).unwrap();
-    lay(&old, &to, agent, Some(&Place::before(3, early))).unwrap();
+    lay(&old, &to, agent, Some(&Place::before(3, early)), &[]).unwrap();
     SpoolEndpoint::reopen(&to, agent, early).unwrap();
     copy_dir(&old.join("packet-a/up"), &to.join("packet-a/up"));
     let e = SpoolEndpoint::reopen(&to, agent, early)

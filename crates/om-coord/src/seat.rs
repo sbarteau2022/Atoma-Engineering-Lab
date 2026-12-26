@@ -35,6 +35,7 @@
 //! or tag, a zero digest, a field out of range, input that ends inside a
 //! field and bytes after the last, each at its offset.
 
+use super::spool::valid_agent;
 use om_harness::ir::harness_loop::bus::{
     BusBody, Signal, Verdict, MAX_BUS_TEXT_BYTES, MAX_NUDGE_TEXT_BYTES,
 };
@@ -78,12 +79,6 @@ pub struct SeatAct {
 
 fn refused(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.coord.seat: {what} ({detail})"))
-}
-
-fn valid_agent(a: &[u8]) -> bool {
-    (1..=64).contains(&a.len())
-        && a.iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
 }
 
 fn check_text(field: &str, t: &[u8], max: usize) -> Result<(), OmError> {
