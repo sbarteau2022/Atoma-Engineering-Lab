@@ -1,0 +1,56 @@
+# Does GitHub hand out an M1 runner, and can MLX use its GPU? (2026-12-26, asked for by the owner.)
+# A probe: it builds nothing of this repository, and its times are a check of how steady the machine is, not a result.
+name: m1-runner-probe
+on:
+  push:
+    branches: [claude/m1-runner-probe]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: The machine
+        run: |
+          sw_vers; sysctl hw.model hw.memsize hw.ncpu machdep.cpu.brand_string vm.loadavg vm.swapusage
+          system_profiler SPDisplaysDataType || true
+      - name: The Metal device
+        run: |
+          cat > "$RUNNER_TEMP/d.swift" <<'S'
+          import Metal
+          guard let d = MTLCreateSystemDefaultDevice() else { print("no Metal device"); exit(1) }
+          print("name", d.name)
+          if #available(macOS 14.0, *) { print("architecture", d.architecture.name) }
+          print("workingSet", d.recommendedMaxWorkingSetSize, "maxBuffer", d.maxBufferLength, "unified", d.hasUnifiedMemory)
+          for (n, f) in [("apple5", MTLGPUFamily.apple5), ("apple6", .apple6), ("apple7", .apple7), ("apple8", .apple8), ("mac2", .mac2), ("metal3", .metal3)] { print(n, d.supportsFamily(f)) }
+          S
+          swift "$RUNNER_TEMP/d.swift"
+      - name: Install the versions of R-047
+        run: |
+          python3 -m venv "$RUNNER_TEMP/v" || exit 1
+          "$RUNNER_TEMP/v/bin/pip" -q install mlx==0.32.5 mlx-lm==0.32.2
+          "$RUNNER_TEMP/v/bin/python" -c 'import mlx.core as mx; print(mx.__version__, mx.default_device(), mx.device_info())'
+      - name: MLX on the GPU, ten repeats of one matmul and of one short generation
+        run: |
+          cat > "$RUNNER_TEMP/p.py" <<'S'
+          import time, mlx.core as mx
+          from mlx_lm import load, stream_generate
+          mx.set_default_device(mx.gpu)
+          a = mx.random.normal((2048, 2048)); mx.eval(a)
+          t = []
+          for _ in range(10):
+              s = time.perf_counter(); mx.eval(a @ a); t.append(round((time.perf_counter() - s) * 1e3, 2))
+          print("matmul ms", t)
+          m, tok = load("mlx-community/Qwen3.5-0.8B-4bit")
+          for i in range(10):
+              r = None
+              for r in stream_generate(m, tok, "The history of the bridge begins " * 100, max_tokens=128): pass
+              print(i, "prompt tok/s", round(r.prompt_tps, 1), "decode tok/s", round(r.generation_tps, 2), "tokens", r.generation_tokens, r.finish_reason)
+          S
+          "$RUNNER_TEMP/v/bin/python" "$RUNNER_TEMP/p.py"
