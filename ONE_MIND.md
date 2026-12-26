@@ -3838,6 +3838,39 @@ So the rule is known and no novelty is claimed. What is not known is whether it 
 - *Limits.* Changes here are other people's harnesses, 3 to 7 to a model, coming back again and again; a system's own changes are new each time and may be worse on average. The task mix does not drift. The hidden tests are taken as right. Nothing about our own harness or model is measured.
 - *Beside it, no line:* how many pairs the account needs on SkillsBench 1.1 (87 tasks, three models with and without the skills written for them; Apache-2.0). Its overall rates were seen before this was written.
 - *Runner.* `scripts/bench/self_update.sh OUT`.
+- **RESULT (2026-12-26, criterion pushed as `158e4a24` before the run; `evidence/harness/self-update/`).** 12 models, 2,400 lives an arm. All eight lines pass. The gains are real and small. A second run gave the same bytes. The `today` arms are the verdict acting alone, without the independent accept that stands behind it now.
+
+| From a random start, points of 100 | delivered, first 500 tasks | delivered, 2,000 tasks | in force at the end | landed a life | of those false | runs for one accepted result, up to 3 tries |
+|---|---|---|---|---|---|---|
+| never change | 41.63 | 41.63 | 41.63 | 0 | 0 | 4.02 |
+| `today-20` | 43.50 | 43.67 | 43.67 | 35.3 | 22.8 | 3.82 |
+| `today-50` | 43.71 | 44.23 | 44.43 | 14.3 | 9.3 | 3.74 |
+| `today-100` | 43.33 | 44.40 | 44.86 | 7.1 | 4.6 | 3.70 |
+| `sign-test` | 42.88 | 44.14 | 44.94 | 0.8 | 0.2 | 3.70 |
+| `one-stake` (PACE's form) | 42.93 | 44.02 | 44.74 | 0.6 | 0.1 | 3.71 |
+| `account` | 43.43 | 44.57 | 45.23 | 1.1 | 0.4 | 3.67 |
+| `account-life` | 42.83 | 43.70 | 44.16 | 0.2 | 0.01 | 3.77 |
+| `account-real` | 42.64 | 43.44 | 44.44 | 1.2 | 0.6 | 3.74 |
+| the best version | 45.87 | 45.87 | 45.87 | | | 3.63 |
+
+  - **A1: PASS.** 0.48 % of useless changes land under `account`, 0.01 % under `account-life`, 0.36 % under `account-real`; the bound is 5 %.
+  - **A2, it holds what is won: PASS.** From the best version, after 2,000 tasks: 0.17 points lost under `account`, 1.0, 1.4 and 2.2 under `today-100`, `-50` and `-20`.
+  - **A3, correctness compounds: PASS.** Delivered: +0.90 [+0.51, +1.31], +0.34 [+0.21, +0.49] and +0.17 [+0.07, +0.27] points against `today-20`, `-50`, `-100`.
+  - **A4, the slow start: PASS**, and there is one: 0.28 points *behind* `today-50` over the first 500 tasks. **A5: PASS**, +1.56, +0.80 and +0.37 at the end.
+  - **A6: PASS**, +0.43 against `sign-test`, +0.55 against `one-stake`. **A7: PASS**: a guarantee for life costs 0.87 points. **A8: PASS**, +1.81 [+0.78, +3.02] with no extra run.
+  - *The owner's measure.* Against never changing, the version in force at the end needs 3.67 runs for an accepted result instead of 4.02, 8.5 % fewer, if a failed task is simply tried again up to three times. This is computed from the recorded pass rates and takes the tries as independent.
+  - *Attack: what if good changes are rare? (exploratory, after the result.)* Published self-proposals improve in 4 to 39 % of cases. With 1 good proposal in 20, today's verdict on 20, 50 or 100 tasks ends *below never changing at all* (39.4, 40.8 and 41.3 against 41.7), and the account above it (43.2). With 1 in 10 the account ends at 44.0, the best `today` at 42.5. This is where the rule matters most (`rare.txt`).
+  - *Attack: what the proof does not say.* It bounds how many useless changes land. It does not say that 19 of 20 landed changes are good. With 1 good proposal in 20, about 7 in 10 landings were no better than what they replaced. They cost little, since the version in force still rose, but each is one more thing to carry. The bar for life all but removes them (0.01 a life) and still ends above never changing (42.8).
+  - *Attack: testing on real work is not free either.* `account-real` hands half the tasks to unproven changes. From the best version it delivers 1.1 points less than leaving it alone, and with 1 good proposal in 20 it delivers 0.2 points less than never changing. It pays where changes are often good.
+  - *Attack: the price of testing.* A shadow run a task almost doubles the runs while testing goes on. The 8.5 % is what remains after it stops.
+  - *Skills as one change (SkillsBench 1.1, no line).* Skills written for each task: +22.2 points on one model land in every order, half of them by pair 39; +8.9 points on another land in 66 % of orders within 257 pairs. Taking the skills away again never landed.
+  - *Odds.* All eight passed; A3 was given 65 %, A4 60 %. The lines were shaped on FIT with the same kind of data, so this shows that the rule carries over to other models on this benchmark, not to other work.
+
+**What follows.**
+- *K10 (§8.4.42) is to be replaced* by the account, kept across trials of the same change and opened anew for a changed one. The kit belongs to another thread, so this is a packet, not done here. Until then a *worthy* verdict is read as a count and no proof.
+- *Not yet autonomous.* K11 still asks for an independent accept. Whether a proof at the bar may stand in for it is the owner's decision.
+- *What an update still needs from us:* a steady supply of fresh tasks with a check that is not the model's own. A change worth 10 points needs hundreds. That supply, not the rule, is what limits how fast the system can improve itself.
+- *Training* is outside this rule until Q12 is reopened. The same account can judge a trained model against the one before it, on outcomes neither was trained on.
 
 ### 3.8 Hardware tiers (R13)
 
@@ -7888,7 +7921,7 @@ Scoped: `om-harness-model` lib tests and the kit, govern, dispatch and shell jai
 
 *What this does not show.*
 - That any change is worthy on a real model: the tests drive the protocol peer, which shows the machinery and the rule, not a measured gain. The first live trial needs a real task set and an endpoint (the NVIDIA and Beam keys are on the cloud environment).
-- Statistical strength: the verdict counts gates and tokens, with no test of significance; the receipt states the number of repeats, and a sampling model on one repeat is a small sample.
+- Statistical strength (measured since: a change that does nothing is *worthy* half the time, §3.7.19, which holds the rule to replace K10): the verdict counts gates and tokens, with no test of significance; the receipt states the number of repeats, and a sampling model on one repeat is a small sample.
 - A change to a skill is counted as exercised by any `skill` call, because the call's argument is kept only as a digest.
 - The verdict compares totals; it does not stop a change that wins one task and loses another, if the sum is higher.
 

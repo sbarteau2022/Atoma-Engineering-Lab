@@ -16,6 +16,7 @@ over the 89 tasks), and a landing can be called false: the new version is no bet
 Provenance: written for ONE_MIND.md section 3.7.19 (2026-12-26).
 Usage: self_update_replay.py table  A.parquet B.parquet OUT.tsv   (needs pyarrow)
        self_update_replay.py run    TABLE.tsv fit|test OUT.txt [LIVES]
+       self_update_replay.py rare   TABLE.tsv OUT.txt
        self_update_replay.py skills SELECTED_RUNS.jsonl OUT.txt
 """
 
@@ -97,8 +98,10 @@ def sign_test(up, down):
     return n > 0 and 20 * sum(comb(n, k) for k in range(up, n + 1)) <= 1 << n
 
 
-def lineage(world, seed, arm, start="any", write=0):
-    """One life under one rule. Returns what was in force and what landed."""
+def lineage(world, seed, arm, start="any", write=0, better=None):
+    """One life under one rule. Returns what was in force and what landed. With `better`
+    set, a proposal is better than the version in force with that chance only (as long as
+    there is a better one), else it is one that is no better."""
     kind, opt = arm
     pick = random.Random(f"{seed}/changes")
     draw = random.Random(f"{seed}/draws")
@@ -117,11 +120,18 @@ def lineage(world, seed, arm, start="any", write=0):
     seen_pass, seen = 1, 2
     wait = write
 
+    def proposal():
+        if better is None:
+            return pick.randrange(n)
+        up = [v for v in range(n) if truth[v] > truth[force]]
+        rest = [v for v in range(n) if truth[v] <= truth[force]]
+        return pick.choice(up if up and pick.random() < better else rest)
+
     def new():
         nonlocal opened
         opened += 1
         bar = opt["alpha_inverse"] * opened * (opened + 1) if opt.get("life", True) else opt["alpha_inverse"]
-        return {"v": pick.randrange(n), "k": opened, "held": [UNIT] * 4, "n": 0, "bar": bar}
+        return {"v": proposal(), "k": opened, "held": [UNIT] * 4, "n": 0, "bar": bar}
 
     def stake(c, num, den):
         c["held"] = [h * (8 * den + s * num) // (8 * den) for h, s in zip(c["held"], opt.get("stakes", STAKES))]
@@ -151,7 +161,7 @@ def lineage(world, seed, arm, start="any", write=0):
         elif kind == "exam":
             if cand is None:
                 opened += 1
-                cand = {"v": pick.randrange(n), "n": 0, "d": 0, "p": 0, "tok": 0, "up": 0, "blind": False}
+                cand = {"v": proposal(), "n": 0, "d": 0, "p": 0, "tok": 0, "up": 0, "blind": False}
                 useless += truth[cand["v"]] <= truth[force]
             q = draw.randrange(world.tasks)
             a = draw.choice(world.runs[force][q])
@@ -361,6 +371,37 @@ def run(path, which, out, lives=200):
     print("\n".join(text))
 
 
+def rare_job(a):
+    model, versions, arm, better, lives = a
+    w = World(versions)
+    rows = [lineage(w, f"RARE/{model}/{i}", ARMS[arm], "any", WRITE, better)[1] for i in range(lives)]
+    return (model, arm, better), rows
+
+
+def rare(path, out, lives=100):
+    """After the trial, exploratory: the same lives when good changes are rare."""
+    g = groups(path)
+    _, models = side(g)
+    arms = ("never", *TODAY, "sign-test", "account", "account-life", "account-real")
+    chances = (0.05, 0.10, 0.25)
+    with Pool(4) as p:
+        got = dict(p.imap_unordered(rare_job, [(m, g[m], a, b, lives) for b in chances for m in models for a in arms],
+                                    chunksize=4))
+    text = [f"Exploratory, after UPDATE-1: {len(models)} TEST models, {lives} lives each, random start",
+            f"{'':14s}" + "".join(f"| after {m:<5d}deliv force land false " for m in (500, 2000))]
+    for b in chances:
+        text.append(f"a proposal is better than the version in force with chance {b}")
+        for arm in arms:
+            line = f"  {arm:12s}"
+            for m in (500, 2000):
+                rows = [r[MARKS.index(m)] for k in models for r in got[k, arm, b]]
+                x = [sum(r[f] for r in rows) / len(rows) for f in range(4)]
+                line += f"| {100 * x[0]:16.2f} {100 * x[1]:5.2f} {x[2]:4.1f} {x[3]:5.2f} "
+            text.append(line)
+    open(out, "w").write("\n".join(text) + "\n")
+    print("\n".join(text))
+
+
 def skills(path, out):
     """SkillsBench 1.1: three models with and without the skills written for each task.
     Pairs are met in a random order, no recorded run twice; 1000 orders."""
@@ -403,6 +444,8 @@ def skills(path, out):
 if __name__ == "__main__":
     if sys.argv[1] == "table":
         table(sys.argv[2:4], sys.argv[4])
+    elif sys.argv[1] == "rare":
+        rare(sys.argv[2], sys.argv[3])
     elif sys.argv[1] == "skills":
         skills(sys.argv[2], sys.argv[3])
     else:

@@ -1,0 +1,133 @@
+UPDATE-1 test: 12 models, 200 lives each a cell
+deliv = true pass rate of the versions that did the tasks so far, force = of the one in force,
+land / false = changes landed / that were no better, runs = runs for one accepted result
+  claude-opus-4-1: claude-code 34.8, mini-swe-agent 35.1, openhands 36.9, terminus-2 38.0
+  claude-opus-4-5: Factory-Droid 63.1, claude-code 52.1, goose 54.3, letta-code 59.1, openhands 51.9, terminus-2 57.8
+  claude-sonnet-4-5: TerminalBenchAgent 46.5, claude-code 40.1, goose 43.1, mini-swe-agent 42.5, openhands 42.6, terminus-2 42.8
+  gemini-2-5-flash: gemini-cli 15.4, mini-swe-agent 17.1, openhands 16.4, terminus-2 16.9
+  gemini-3-flash: Junie 64.3, gemini-cli 49.2, terminus-2 51.7
+  gemini-3-pro: Factory-Droid 61.1, ante 64.7, ii-agent-simple 61.8, letta-code 56.0, ruley 62.2, sage 65.2, terminus-2 56.9
+  gpt-5-1-codex: codex 57.8, letta-code 53.5, terminus-2 36.9
+  gpt-5-2: Factory-Droid 64.9, codex 62.9, terminus-2 54.0
+  gpt-5-codex: codex 44.3, mini-swe-agent 41.3, terminus-2 43.4
+  gpt-5-mini: codex 31.9, mini-swe-agent 22.2, openhands 29.2, spoox-m 34.8, terminus-2 24.0
+  grok-4-0709: mini-swe-agent 25.4, openhands 27.2, terminus-2 23.1
+  qwen3-coder-480b-a35b-instruct-fp8: aone-agent 27.2, openhands 25.5, terminus-2 23.9
+
+A1 at most 5 % of useless changes land: PASS
+   account        2180 of 456196 useless changes landed, 0.48 %
+   account-life   25 of 407949 useless changes landed, 0.01 %
+   account-real   2935 of 815858 useless changes landed, 0.36 %
+A2 it holds what is won: in force after 2000, from the best start: PASS
+   account - today-20                          +2.03 [+1.42, +2.67]
+   account - today-50                          +1.26 [+0.90, +1.64]
+   account - today-100                         +0.84 [+0.59, +1.08]
+A3 correctness compounds: delivered over 2000 tasks: PASS
+   account - today-20                          +0.90 [+0.51, +1.31]
+   account - today-50                          +0.34 [+0.21, +0.49]
+   account - today-100                         +0.17 [+0.07, +0.27]
+A4 the slow start costs less than 1 point: delivered over 500: PASS
+   account - today-20                          -0.07 [-0.15, +0.01]
+   account - today-50                          -0.28 [-0.37, -0.19]
+   account - today-100                         +0.10 [-0.18, +0.45]
+A5 where it ends: in force after 2000: PASS
+   account - today-20                          +1.56 [+0.97, +2.19]
+   account - today-50                          +0.80 [+0.52, +1.10]
+   account - today-100                         +0.37 [+0.25, +0.50]
+A6 against the published forms: delivered over 2000: PASS
+   account - sign-test                         +0.43 [+0.24, +0.63]
+   account - one-stake                         +0.55 [+0.35, +0.77]
+A7 what a lifetime guarantee costs: delivered over 2000: PASS
+   account - account-life                      +0.87 [+0.60, +1.14]
+A8 tested on real work, no extra run: delivered over 2000: PASS
+   account-real - never                        +1.81 [+0.78, +3.02]
+
+start: any; writing a change takes 5 tasks
+             | after 250  deliv force land false tried  runs | after 500  deliv force land false tried  runs | after 1000 deliv force land false tried  runs | after 2000 deliv force land false tried  runs 
+never        |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 
+best         |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+today-20     |            43.26 43.74  4.6  2.84    10  4.16 |            43.50 43.73  8.9  5.69    20  4.14 |            43.62 43.83 17.7 11.34    40  4.13 |            43.67 43.67 35.3 22.79    80  4.12 
+today-50     |            43.13 44.12  1.8  1.01     5  4.41 |            43.71 44.40  3.8  2.33     9  4.35 |            44.09 44.44  7.3  4.67    19  4.32 |            44.23 44.43 14.3  9.34    37  4.31 
+today-100    |            42.55 43.74  0.9  0.47     3  4.56 |            43.33 44.41  1.8  0.97     5  4.50 |            44.00 44.80  3.6  2.16    10  4.43 |            44.40 44.86  7.1  4.58    19  4.39 
+sign-test    |            42.23 43.12  0.2  0.03     3  4.59 |            42.88 43.87  0.3  0.05     5  4.55 |            43.55 44.47  0.5  0.11    10  4.48 |            44.14 44.94  0.8  0.21    19  4.42 
+one-stake    |            42.42 43.04  0.2  0.02     3  4.57 |            42.93 43.75  0.3  0.03     5  4.54 |            43.49 44.30  0.4  0.06    10  4.48 |            44.02 44.74  0.6  0.12    19  4.43 
+account      |            42.76 43.67  0.3  0.04    12  4.09 |            43.43 44.40  0.5  0.09    24  4.04 |            44.05 44.87  0.7  0.21    49  3.98 |            44.57 45.23  1.1  0.43   100  3.93 
+account-life |            42.32 42.98  0.1  0.00    11  4.18 |            42.83 43.62  0.2  0.01    21  4.17 |            43.33 43.97  0.2  0.01    42  4.12 |            43.70 44.16  0.2  0.01    85  4.09 
+account-real |            42.28 42.63  0.2  0.06    24  2.37 |            42.64 43.29  0.3  0.12    47  2.35 |            43.03 43.95  0.6  0.26    95  2.32 |            43.44 44.44  1.2  0.55   192  2.30 
+
+start: best; writing a change takes 5 tasks
+             | after 250  deliv force land false tried  runs | after 500  deliv force land false tried  runs | after 1000 deliv force land false tried  runs | after 2000 deliv force land false tried  runs 
+never        |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+best         |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+today-20     |            44.25 43.76  4.2  3.07    10  4.07 |            44.00 43.75  8.6  5.92    20  4.09 |            43.87 43.85 17.4 11.57    40  4.10 |            43.79 43.67 35.0 23.03    80  4.11 
+today-50     |            45.18 44.67  1.4  1.15     5  4.20 |            44.87 44.50  3.3  2.47     9  4.23 |            44.69 44.43  6.8  4.81    19  4.26 |            44.53 44.44 13.8  9.48    37  4.28 
+today-100    |            45.64 45.31  0.6  0.54     3  4.25 |            45.40 45.03  1.2  1.06     5  4.30 |            45.17 44.88  3.0  2.26    10  4.32 |            45.00 44.87  6.5  4.67    19  4.33 
+sign-test    |            45.86 45.85  0.0  0.03     3  4.23 |            45.85 45.83  0.1  0.05     5  4.25 |            45.83 45.79  0.1  0.11    10  4.26 |            45.80 45.75  0.3  0.23    19  4.26 
+one-stake    |            45.86 45.85  0.0  0.02     3  4.23 |            45.85 45.83  0.0  0.04     5  4.25 |            45.83 45.80  0.1  0.07    10  4.25 |            45.81 45.78  0.1  0.12    19  4.26 
+account      |            45.85 45.83  0.0  0.05    14  3.72 |            45.83 45.78  0.1  0.12    28  3.76 |            45.80 45.74  0.3  0.24    54  3.77 |            45.76 45.70  0.5  0.48   107  3.79 
+account-life |            45.87 45.86  0.0  0.00    14  3.73 |            45.86 45.86  0.0  0.01    27  3.77 |            45.86 45.86  0.0  0.01    52  3.79 |            45.86 45.86  0.0  0.01   103  3.80 
+account-real |            45.03 45.75  0.1  0.07    26  2.22 |            44.98 45.62  0.2  0.16    51  2.22 |            44.88 45.42  0.4  0.34   102  2.23 |            44.78 45.23  0.8  0.67   202  2.23 
+
+start: any; writing a change takes 0 tasks
+             | after 250  deliv force land false tried  runs | after 500  deliv force land false tried  runs | after 1000 deliv force land false tried  runs | after 2000 deliv force land false tried  runs 
+never        |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 
+best         |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+today-20     |            43.36 43.75  5.4  3.40    13  4.61 |            43.54 43.69 11.1  7.12    25  4.59 |            43.64 43.84 22.1 14.20    50  4.58 |            43.68 43.74 44.2 28.54   100  4.58 
+today-50     |            43.22 44.20  2.2  1.28     5  4.63 |            43.77 44.42  4.2  2.59    10  4.57 |            44.12 44.44  8.1  5.18    20  4.53 |            44.25 44.44 15.9 10.40    40  4.52 
+today-100    |            42.61 43.74  0.9  0.47     3  4.69 |            43.38 44.58  2.1  1.20     5  4.61 |            44.04 44.78  3.9  2.41    10  4.54 |            44.42 44.83  7.5  4.83    20  4.50 
+sign-test    |            42.27 43.12  0.2  0.03     3  4.73 |            42.93 44.01  0.4  0.06     5  4.66 |            43.60 44.56  0.5  0.12    10  4.59 |            44.18 44.98  0.8  0.22    20  4.53 
+one-stake    |            42.46 43.11  0.2  0.02     3  4.71 |            42.98 43.80  0.3  0.04     5  4.65 |            43.54 44.36  0.4  0.07    10  4.59 |            44.06 44.76  0.6  0.13    21  4.54 
+account      |            42.95 43.91  0.3  0.06    17  4.66 |            43.62 44.55  0.5  0.12    33  4.59 |            44.22 45.01  0.9  0.28    67  4.52 |            44.71 45.35  1.4  0.59   136  4.47 
+account-life |            42.40 43.08  0.1  0.01    15  4.72 |            42.92 43.71  0.2  0.01    28  4.66 |            43.40 44.00  0.2  0.01    55  4.61 |            43.75 44.19  0.2  0.01   111  4.57 
+account-real |            42.41 43.07  0.3  0.11    48  2.36 |            42.68 43.72  0.6  0.24    94  2.34 |            42.98 44.34  1.1  0.52   189  2.33 |            43.23 44.59  2.0  1.13   383  2.31 
+
+start: best; writing a change takes 0 tasks
+             | after 250  deliv force land false tried  runs | after 500  deliv force land false tried  runs | after 1000 deliv force land false tried  runs | after 2000 deliv force land false tried  runs 
+never        |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+best         |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+today-20     |            44.15 43.74  5.1  3.63    13  4.53 |            43.94 43.71 10.8  7.35    25  4.55 |            43.84 43.83 21.8 14.43    50  4.56 |            43.77 43.74 43.9 28.78   100  4.57 
+today-50     |            45.14 44.57  1.8  1.42     5  4.43 |            44.84 44.49  3.7  2.73    10  4.46 |            44.66 44.44  7.6  5.33    20  4.48 |            44.52 44.43 15.4 10.54    40  4.49 
+today-100    |            45.63 45.31  0.6  0.54     3  4.38 |            45.38 44.99  1.6  1.29     5  4.41 |            45.15 44.86  3.3  2.51    10  4.43 |            45.00 44.82  6.8  4.92    20  4.44 
+sign-test    |            45.86 45.85  0.0  0.03     3  4.36 |            45.85 45.82  0.1  0.07     5  4.36 |            45.82 45.79  0.1  0.13    10  4.36 |            45.80 45.75  0.3  0.24    20  4.37 
+one-stake    |            45.86 45.85  0.0  0.02     3  4.36 |            45.85 45.83  0.0  0.04     5  4.36 |            45.83 45.80  0.1  0.07    10  4.36 |            45.81 45.78  0.1  0.13    20  4.37 
+account      |            45.84 45.81  0.1  0.07    21  4.36 |            45.81 45.77  0.2  0.15    39  4.37 |            45.78 45.71  0.4  0.32    75  4.37 |            45.73 45.67  0.7  0.66   147  4.37 
+account-life |            45.87 45.86  0.0  0.00    20  4.36 |            45.86 45.86  0.0  0.01    37  4.36 |            45.86 45.86  0.0  0.01    72  4.36 |            45.86 45.86  0.0  0.01   140  4.36 
+account-real |            44.05 45.62  0.2  0.16    56  2.27 |            44.00 45.41  0.4  0.34   107  2.27 |            43.94 45.21  0.8  0.67   209  2.28 |            43.83 44.92  1.7  1.33   409  2.28 
+
+start: any; writing a change takes 20 tasks
+             | after 250  deliv force land false tried  runs | after 500  deliv force land false tried  runs | after 1000 deliv force land false tried  runs | after 2000 deliv force land false tried  runs 
+never        |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 |            41.63 41.63  0.0  0.00     0  2.40 
+best         |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+today-20     |            43.01 43.57  2.8  1.69     6  3.44 |            43.36 43.75  5.4  3.40    12  3.41 |            43.54 43.69 11.1  7.12    25  3.44 |            43.64 43.84 22.1 14.20    50  3.44 
+today-50     |            42.88 43.93  1.4  0.75     4  3.92 |            43.53 44.29  3.0  1.81     7  3.91 |            43.98 44.51  5.8  3.62    14  3.87 |            44.19 44.38 11.2  7.26    29  3.87 
+today-100    |            42.38 43.74  0.9  0.47     2  4.25 |            43.18 44.41  1.8  0.97     4  4.17 |            43.90 44.73  3.2  1.92     9  4.15 |            44.34 44.85  6.1  3.86    17  4.13 
+sign-test    |            42.10 43.12  0.2  0.03     2  4.28 |            42.74 43.87  0.3  0.05     4  4.21 |            43.43 44.39  0.5  0.10     9  4.19 |            44.03 44.85  0.7  0.18    17  4.16 
+one-stake    |            42.30 42.96  0.1  0.02     2  4.24 |            42.80 43.64  0.2  0.03     4  4.21 |            43.37 44.19  0.4  0.05     9  4.20 |            43.91 44.64  0.5  0.11    17  4.16 
+account      |            42.39 43.23  0.2  0.02     7  3.37 |            43.03 44.00  0.3  0.06    14  3.35 |            43.69 44.59  0.5  0.11    28  3.30 |            44.26 45.02  0.8  0.25    56  3.25 
+account-life |            42.15 42.75  0.1  0.00     7  3.44 |            42.62 43.36  0.2  0.01    13  3.48 |            43.14 43.85  0.2  0.01    25  3.46 |            43.57 44.09  0.2  0.01    50  3.43 
+account-real |            41.96 42.12  0.1  0.02     9  2.38 |            42.23 42.66  0.2  0.05    19  2.37 |            42.62 43.27  0.3  0.10    38  2.35 |            43.08 43.88  0.6  0.22    78  2.32 
+
+start: best; writing a change takes 20 tasks
+             | after 250  deliv force land false tried  runs | after 500  deliv force land false tried  runs | after 1000 deliv force land false tried  runs | after 2000 deliv force land false tried  runs 
+never        |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+best         |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 |            45.87 45.87  0.0  0.00     0  2.18 
+today-20     |            44.55 43.75  2.4  1.90     6  3.32 |            44.15 43.74  5.1  3.63    12  3.35 |            43.94 43.71 10.8  7.35    25  3.41 |            43.84 43.83 21.8 14.43    50  3.42 
+today-50     |            45.31 44.81  1.0  0.89     4  3.71 |            44.97 44.51  2.5  1.95     7  3.78 |            44.74 44.51  5.2  3.76    14  3.80 |            44.58 44.37 10.7  7.40    29  3.84 
+today-100    |            45.69 45.31  0.6  0.54     2  3.94 |            45.45 45.03  1.2  1.06     4  3.96 |            45.21 44.89  2.6  2.02     9  4.03 |            45.03 44.87  5.4  3.95    17  4.06 
+sign-test    |            45.86 45.85  0.0  0.03     2  3.92 |            45.85 45.83  0.1  0.05     4  3.93 |            45.83 45.80  0.1  0.10     9  3.97 |            45.81 45.76  0.2  0.19    17  4.00 
+one-stake    |            45.86 45.85  0.0  0.02     2  3.92 |            45.85 45.84  0.0  0.03     4  3.93 |            45.84 45.81  0.1  0.06     9  3.97 |            45.82 45.79  0.1  0.11    17  3.99 
+account      |            45.86 45.85  0.0  0.02     8  2.98 |            45.85 45.82  0.1  0.07    15  3.04 |            45.82 45.78  0.1  0.14    30  3.06 |            45.79 45.74  0.3  0.27    59  3.07 
+account-life |            45.87 45.86  0.0  0.00     8  2.99 |            45.87 45.86  0.0  0.00    15  3.05 |            45.86 45.86  0.0  0.01    29  3.08 |            45.86 45.86  0.0  0.01    58  3.09 
+account-real |            45.56 45.83  0.0  0.02    10  2.19 |            45.52 45.77  0.1  0.06    20  2.20 |            45.47 45.69  0.1  0.13    40  2.20 |            45.38 45.47  0.3  0.28    80  2.20 
+
+up to three independent tries at a task (computed from the recorded pass rate of each task)
+never         accepted 52.22 %, runs for one accepted result 4.015
+best          accepted 55.59 %, runs for one accepted result 3.629
+today-20      accepted 53.94 %, runs for one accepted result 3.815
+today-50      accepted 54.61 %, runs for one accepted result 3.741
+today-100     accepted 54.95 %, runs for one accepted result 3.703
+sign-test     accepted 55.00 %, runs for one accepted result 3.697
+one-stake     accepted 54.85 %, runs for one accepted result 3.714
+account       accepted 55.21 %, runs for one accepted result 3.673
+account-life  accepted 54.35 %, runs for one accepted result 3.769
+account-real  accepted 54.64 %, runs for one accepted result 3.738

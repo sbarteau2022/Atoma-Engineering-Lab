@@ -26,4 +26,5 @@ fetch "$SK/selected_runs.jsonl" selected_runs.jsonl 54dbaff8fd8aae8a191dd734bcf8
 "$PY" -I "$HERE/self_update_replay.py" table "$OUT/data/0.parquet" "$OUT/data/1.parquet" "$OUT/data/table.tsv"
 echo "5ebac81b283ff6bbd226d98fa8a796db4af4fa0d14062f2ebd4bf1d598436a1f  $OUT/data/table.tsv" | sha256sum -c --quiet
 python3 -I "$HERE/self_update_replay.py" run "$OUT/data/table.tsv" "$SIDE" "$OUT/$SIDE.txt"
+python3 -I "$HERE/self_update_replay.py" rare "$OUT/data/table.tsv" "$OUT/rare.txt"
 python3 -I "$HERE/self_update_replay.py" skills "$OUT/data/selected_runs.jsonl" "$OUT/skills.txt"

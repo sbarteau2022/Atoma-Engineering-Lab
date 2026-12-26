@@ -1,0 +1,7 @@
+SkillsBench 1.1, skills as one change to the harness: when does the account land it?
+  gemini-3.5-flash     with for without   +8.9 points on 86 tasks, 257 pairs: lands in 66.1 % of orders, half of them by pair 160
+  gemini-3.5-flash  without for with      -8.9 points on 86 tasks, 257 pairs: lands in 0.0 % of orders
+  minimax-m3           with for without  +22.2 points on 85 tasks, 242 pairs: lands in 100.0 % of orders, half of them by pair 39
+  minimax-m3        without for with     -22.2 points on 85 tasks, 242 pairs: lands in 0.0 % of orders
+  opus-4.8             with for without   +9.5 points on 7 tasks, 9 pairs: lands in 0.0 % of orders
+  opus-4.8          without for with      -9.5 points on 7 tasks, 9 pairs: lands in 0.0 % of orders
