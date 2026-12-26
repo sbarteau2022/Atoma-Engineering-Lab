@@ -1,0 +1,37 @@
+Night review 2026-12-26, PR 294 (claude/piece-parity-results), PIECE-PARITY results.
+Main merged up to: 96151b8f29fbebeb80d0ef87aaab3874a590c78335c3ab25a19bafc5b70d389d (already an ancestor; no merge commit needed).
+Diff: 43 files, all under evidence/metal4/piece-parity/, plus one sentence in ONE_MIND §8.4.76 item 5 and one adjustment-log row. No code.
+
+Claims checked against the committed files (cloud container, no Mac; the run itself was GitHub's hosted M1):
+- "PR-MLX-3 passes on both checkpoints, all three settings": scripts/verify/pr_mlx3_judge.py verdict re-read on the six
+  committed judgements: PR-MLX-3 PASS in all three settings (old PASS, held-out PASS each).
+- RESULTS.txt table: every mean offset and bound re-parsed from the judgement files; all six rows match to 5 digits,
+  every mean under its bound.
+- "A and B are equal in each": the SHA256SUMS-ours-A and -B files are byte-identical in all six (setting, width).
+- Q4 "the control's logits are R-034's byte for byte in all 13 cases": recomputed with the workflow's own rule against
+  evidence/m1/s2b/paged-decode-served/<w>-ours-A.txt: 13 equal of 13, both widths.
+- "pieces of 512 differ from 64 in 8 of 13 cases": OURS hashes of paged-decode-512 against paged-decode-served: 8 of 13
+  differ, both widths.
+- Provenance: the p1-1024 OURS hash of the 8-bit 512 run appears in the log of job 160444702562 (fetched tonight).
+
+Mutants (scratch copies, one at a time):
+- M1 checkpoint_result PASS -> FAIL in the 8-bit judgement: verdict prints PR-MLX-3 FAIL, rc=1. CAUGHT.
+- M2 the recorded old mean offset set to 0.0400 (over its bound 0.02967), words left PASS: verdict still PASS, rc=0.
+  SURVIVED. Finding F1 below.
+
+Findings
+- F1 (not fixed, frozen file): the verdict reader of pr_mlx3_judge.py reads the words of a judgement, not its numbers,
+  so a recorded judgement whose numbers contradict its words would still read PASS. The file is frozen by digest in
+  recorded judgements (an edit, even a comment, fails the reproduction kit), so it is not changed here. For this PR the
+  numbers were checked by hand above and agree with the words. Owed elsewhere: a separate number-against-bound reader
+  of recorded judgements that does not touch the frozen judge.
+- No other finding. G-WIRE: nothing to wire (results only; piece_tokens stays off, as the PR says). §8.8: no inventory
+  row changes, no code changed. No ledger row written, as the PR states.
+
+Checks at this head (repo gates, no Rust code changed so no cargo test is in scope):
+  fold_log --check-pr origin/main ok; om-freeze verify (25 entries ok), check holes, boundary, doc, prov syn, claims,
+  wiring, intake parity: all ok; check_readme.py: README OK.
+Scoped CI at 59dcccd2: scope, scripts and readers, fmt/clippy/test/freeze: success (other jobs skipped by scope).
+Metal: the run is GitHub's hosted M1, not the owner's M1; nothing was measured on Metal in this session.
+
+CERTIFIED: PR 294 at 59dcccd2c2fe0a4ea9b7f40c0a00e13ac9d2ae7b MLX-unverified (not measured on Metal)
