@@ -496,6 +496,13 @@ impl Pipeline {
                     format!("executor={}", backend.name()),
                 ));
             }
+            if l.pools().is_some() && reg.mode() == Mode::Off {
+                return Err(refuse(
+                    "drive.lane",
+                    "the draft pools need the regulator, which is off",
+                    format!("lane={:?}", l.source),
+                ));
+            }
             let need = cfg.sched.max_running.saturating_mul(2);
             if cfg.regulator.max_entries() < need {
                 return Err(refuse(
@@ -1608,6 +1615,12 @@ impl Pipeline {
                     self.conclude_lane(plan, &report, p, lane)?;
                 }
                 let mut sh = self.shared.borrow_mut();
+                for (id, token) in &produced {
+                    if let Some(l) = sh.lane.as_mut() {
+                        l.follow(*id, *token);
+                    }
+                    sh.settle_chances(*id)?;
+                }
                 if report.status == RT_OK {
                     let tokens: u64 = plan.seqs().iter().map(|s| u64::from(s.query_len)).sum();
                     sh.know.measure(

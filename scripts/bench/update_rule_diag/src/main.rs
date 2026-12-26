@@ -980,6 +980,9 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "balance") {
         return balance::main(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "parity") {
+        return balance::parity(&args[1..]);
+    }
     if args.first().is_some_and(|a| a == "law") {
         return law::main(&args[1..]);
     }

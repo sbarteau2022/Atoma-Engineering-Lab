@@ -154,8 +154,10 @@ src_lines = 1450
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-ares", "om-gate", "om-harness-model", "om-mind", "om-report", "om-server", "om-times"]
 
+# Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
+# receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.
 [om-regulator]
-src_lines = 14600
+src_lines = 15300
 dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # + om-harness-model, packet GOV-2, 2026-12-24 (DOC-6): the Shadow regulator of a governed plan
 # (`om-loop --governed`) decides the loop's decision points and writes regulator.log in the run folder.
@@ -170,7 +172,9 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
 # With both, 17300.
 # 17500 -> 17900 with packet MEM-2, 2026-12-25: the restore folder's moving budget, its drops and what a full disk does.
-src_lines = 17900
+# 17900 -> 18300 with packet POOLS, 2026-12-26: lane R asks the regulator how much of an offer to draft and tells it how many
+# of the tokens were right (lane.rs). The count is 18,094.
+src_lines = 18300
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -203,8 +207,9 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Crate audit 4 (om-intel), 2026-12-25: 24750 -> 25250. The server compares the opened engine's pools with the plan and
 # reports working memory to the owner (mlx.rs, http.rs). PR 248 merged without this line while CI was refused.
 # Packet EDGE-2, 2026-12-25: the limits, the accept loop and the gate's answers left for om-edge. With both, 24700.
+# Packet POOLS, 2026-12-26: 24700 -> 24850 for the flag --draft-pools and its tests (main.rs). The count is 24,717.
 [om-server]
-src_lines = 24700
+src_lines = 24850
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
@@ -221,8 +226,10 @@ dependents = ["om-harness-model", "om-hosted", "om-report", "om-reuse"]
 # 10400 since packet TC-0 (2026-12-23): ff_read.rs adds 365 lines beside mind_read.rs, whose counts it corrects for a
 # gated block. Third raise of one stack (BLOCK-1, FLUX-CLK-1, TC-0): whether the three leave this crate together is
 # put to the owner in ONE_MIND 8.4.40. No dependent was added.
+# 10400 -> 10500, packet POOLS, 2026-12-26: a read also says what stands behind its offer (`read_freq`, 35 lines). The count
+# is 10,429. No dependent was added.
 [om-torus]
-src_lines = 10400
+src_lines = 10500
 dependents = ["om-drive", "om-harness-model", "om-regulator", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small

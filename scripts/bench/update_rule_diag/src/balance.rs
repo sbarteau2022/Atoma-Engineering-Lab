@@ -28,13 +28,21 @@
 //!
 //! Usage: update-rule-diag balance, with the arguments of `law`.
 //!
+//! `parity`, with the same arguments, asks and tells the rule as it is built
+//! (`om_regulator::balance`, packet POOLS) beside [`Pool`] at every chance of
+//! TEST, and stops where the two differ in a leak, a number or a length.
+//!
 //! Provenance: written in this repository, 2026-12-26.
 
 use super::law::{
-    change, fit_suffix, fit_table, paying, read_text, run, run_plain, run_suffix, run_ucb, total,
-    Arm, Choose, Clock, Env, Life, Out, Session, Text, Value, KINDS, LEAK, VALVE,
+    change, fit_suffix, fit_table, paying, read_text, run, run_plain, run_suffix, run_ucb,
+    served_kind, total, Arm, Choose, Clock, Env, Life, Out, Session, Text, Value, KINDS, LEAK,
+    VALVE,
 };
 use super::{Rng, BOOT, BOOT_SEED, CENTI};
+use om_regulator::balance::Pools;
+use om_regulator::ir::chance::{ChanceBody, Price};
+use om_regulator::ir::regulator::{Mode, ProposerKey, SeqId};
 use std::collections::{HashMap, VecDeque};
 use std::process::ExitCode;
 
@@ -294,6 +302,74 @@ fn hedge(env: &Env, sessions: &[Session], kinds: bool, seed: u64) -> Out {
             }
         },
     )
+}
+
+pub fn parity(args: &[String]) -> ExitCode {
+    let Text {
+        table, beta, test, ..
+    } = read_text(args);
+    let mut menu = vec![0u8];
+    menu.extend(paying(&table));
+    let env = Env {
+        table: &table,
+        menu,
+        beta,
+    };
+    let prices = |most: u8| -> Vec<Price> {
+        let fits = env.menu[1..].iter().filter(|l| **l <= most);
+        fits.map(|&length| Price {
+            length,
+            hundredths: env.table[&length] as u32,
+        })
+        .collect()
+    };
+    let mut state = (vec![Pool::default(); KINDS], Pools::default());
+    let built = walk(
+        &env,
+        &test,
+        &mut state,
+        |_| (),
+        |(pools, built), z, most| {
+            let (pool, prices) = (&pools[z], prices(most));
+            let i = pool.acting(Flux::Measured);
+            let (leak, says) = built.says(served_kind(z), &prices);
+            let ours: Vec<i128> = prices.iter().map(|p| pool.says(i, p.length)).collect();
+            let says = &says[..prices.len()];
+            assert_eq!(usize::from(leak.tag()), i + 1);
+            assert_eq!(
+                says.iter().map(|s| i128::from(*s)).collect::<Vec<_>>(),
+                ours
+            );
+            let (seq, key) = (SeqId(0), ProposerKey([0; 32]));
+            ChanceBody::new(
+                seq,
+                key,
+                served_kind(z),
+                Mode::Acting,
+                leak,
+                &prices,
+                says,
+                0,
+            )
+            .expect("a chance")
+            .chosen()
+        },
+        |(pools, built), z, most, right| {
+            pools[z].take(&env, most, right);
+            built.take(served_kind(z), &prices(most), right);
+        },
+    );
+    let tested = balance(&env, &test, Flux::Measured, true).0;
+    assert_eq!(built.costs, tested.costs);
+    let tokens: usize = test.iter().map(|x| x.pos.len()).sum();
+    println!(
+        "ARM {:<12} steps/token {:.5} drafts {:.1} chances {:.1}",
+        "balance",
+        total(&built) as f64 / CENTI / tokens as f64,
+        built.drafts as f64,
+        built.chances as f64
+    );
+    ExitCode::SUCCESS
 }
 
 pub fn main(args: &[String]) -> ExitCode {

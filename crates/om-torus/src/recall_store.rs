@@ -222,6 +222,17 @@ impl Rule {
     }
 }
 
+/// What stands behind the tokens a read under [`Rule::Freq`] offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Behind {
+    /// Tokens the longest matches share with the context.
+    pub longest: usize,
+    /// How many matches are that long.
+    pub voters: usize,
+    /// How many of them hold the first token offered.
+    pub agree: usize,
+}
+
 /// What one read found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -660,6 +671,9 @@ impl Store {
             cur.advance(self, ctx);
             return self.read_scoped(ctx, &cur, exclude);
         }
+        if rule == Rule::Freq {
+            return self.read_freq(ctx, exclude).0;
+        }
         let cands = self.candidates(ctx, exclude);
         if cands.is_empty() {
             return Verdict::Miss;
@@ -683,20 +697,6 @@ impl Store {
                     from: p as u32,
                 }
             }
-            Rule::Freq => {
-                let lens: Vec<usize> = cands
-                    .iter()
-                    .map(|&p| self.match_len(ctx, p as usize))
-                    .collect();
-                let top = *lens.iter().max().unwrap_or(&0);
-                let voters: Vec<(u32, i64)> = cands
-                    .iter()
-                    .zip(&lens)
-                    .filter(|(_, &m)| m == top)
-                    .map(|(&p, _)| (p, 1))
-                    .collect();
-                self.consensus(voters)
-            }
             Rule::Torus => {
                 let mut q = vec![0u32; self.params.dims as usize];
                 address(&self.params, ctx, &mut q);
@@ -707,8 +707,43 @@ impl Store {
                 self.consensus(voters)
             }
             Rule::Flat => self.consensus(cands.iter().map(|&p| (p, 1)).collect()),
-            Rule::Scope => unreachable!("read answers Rule::Scope before the exact bucket"),
+            Rule::Freq | Rule::Scope => unreachable!("read answers both before this match"),
         }
+    }
+
+    /// [`Store::read`] under [`Rule::Freq`], with what stands behind the
+    /// tokens it offers; `None` with no offer.
+    pub fn read_freq(&self, ctx: &[u32], exclude: Option<u32>) -> (Verdict, Option<Behind>) {
+        let cands = self.candidates(ctx, exclude);
+        if cands.is_empty() {
+            return (Verdict::Miss, None);
+        }
+        let lens: Vec<usize> = cands
+            .iter()
+            .map(|&p| self.match_len(ctx, p as usize))
+            .collect();
+        let longest = *lens.iter().max().unwrap_or(&0);
+        let voters: Vec<(u32, i64)> = cands
+            .iter()
+            .zip(&lens)
+            .filter(|(_, &m)| m == longest)
+            .map(|(&p, _)| (p, 1))
+            .collect();
+        // Every candidate has a token after it.
+        let next: Vec<u32> = voters
+            .iter()
+            .map(|v| self.tokens[v.0 as usize + 1])
+            .collect();
+        let verdict = self.consensus(voters);
+        let behind = match &verdict {
+            Verdict::Recall { tokens, .. } => Some(Behind {
+                longest,
+                voters: next.len(),
+                agree: next.iter().filter(|t| **t == tokens[0]).count(),
+            }),
+            Verdict::Hold | Verdict::Miss => None,
+        };
+        (verdict, behind)
     }
 
     /// [`Rule::Scope`]'s read with a cursor the caller keeps and has advanced

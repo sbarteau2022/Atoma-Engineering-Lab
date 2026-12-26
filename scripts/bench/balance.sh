@@ -6,6 +6,7 @@
 # Usage: scripts/bench/balance.sh <c1|c2|c3|p1|p2> <out dir>
 # c1, c2 and c3 were read before the criterion. The verdict is read from p1 and p2 with:
 #   python3 -I -B scripts/verify/balance.py read OUT/p*-*.txt
+# MODE=parity holds the rule built in om-regulator (packet POOLS) against the arm tested, at every chance.
 set -euo pipefail
 if [ $# -ne 2 ]; then
   echo "usage: balance.sh <c1|c2|c3|p1|p2> <out dir>" >&2
@@ -43,7 +44,7 @@ for store in fixed grow; do
   {
     echo "CELL $corpus-$store"
     cat "$work/lists.txt"
-    "$bin" balance "$work/tok" evidence/m1/spec-s1/summary.txt 8bit 512 0.148 \
+    "$bin" "${MODE:-balance}" "$work/tok" evidence/m1/spec-s1/summary.txt 8bit 512 0.148 \
       "$work/streams/home.list" "$work/streams/fit.list" "$work/streams/test.list" "$store"
   } > "$out/$corpus-$store.txt" &
 done

@@ -39,8 +39,10 @@
 use super::{beta_weights, en_a, read_table, Rng, Table, BOOT, BOOT_SEED, CARD_PARAMS, CENTI};
 use om_ir::q32::Q32_31;
 use om_regulator::belief::{AcceptanceBelief, KEEP, PRIOR};
+use om_regulator::ir::chance;
+use om_regulator::ir::regulator::{Matched, Votes};
 use om_regulator::learning::{KeyLearning, Learning, StreamLearning};
-use om_torus::recall_store::{Rule, Store, Verdict};
+use om_torus::recall_store::{Store, Verdict};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -98,6 +100,14 @@ fn kind(matched: usize, voters: usize, agree: usize) -> u8 {
         _ => 1,
     };
     long * 3 + vote
+}
+/// Kind `z` as the regulator names it.
+pub(super) fn served_kind(z: usize) -> chance::Held {
+    use Matched::*;
+    chance::Held {
+        matched: [Three, FourToFive, SixToEight, NineToSixteen, More][z / 3],
+        votes: [Votes::One, Votes::Split, Votes::Same][z % 3],
+    }
 }
 /// The store and its streams laid end to end, as it numbers its positions.
 struct Home {
@@ -167,7 +177,8 @@ fn positions(home: &Home, text: &[u32], ends: &[usize]) -> Session {
     let mut from = 0;
     for &end in ends {
         for p in from..end {
-            let tokens = match home.store.read(&text[..p], Rule::Freq, None) {
+            let (verdict, behind) = home.store.read_freq(&text[..p], None);
+            let tokens = match verdict {
                 Verdict::Recall { tokens, .. } => tokens,
                 Verdict::Hold | Verdict::Miss => Vec::new(),
             };
@@ -177,12 +188,15 @@ fn positions(home: &Home, text: &[u32], ends: &[usize]) -> Session {
                 .zip(&text[p..end])
                 .take_while(|(a, b)| a == b)
                 .count();
+            let held = behind.map_or(Held::default(), |b| {
+                let held = home.held(&text[..p], &tokens);
+                // The kind the served lane gives this offer (packet POOLS).
+                let served = chance::Held::of(b.longest, b.voters, b.agree);
+                assert_eq!(served, served_kind(held.kind.into()), "at {p}");
+                held
+            });
             pos.push(Pos {
-                held: if tokens.is_empty() {
-                    Held::default()
-                } else {
-                    home.held(&text[..p], &tokens)
-                },
+                held,
                 fit: tokens.len().min(15) as u8,
                 right: right.min(15) as u8,
             });
