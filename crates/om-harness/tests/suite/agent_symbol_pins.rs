@@ -128,6 +128,7 @@ fn run(
         turns: None,
         bus: None,
         regulator: None,
+        journal: None,
     };
     let run = run_loop_ports(
         plan,

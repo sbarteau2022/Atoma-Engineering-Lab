@@ -64,7 +64,7 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 # 52100 to 52200, the audit of om-coord, 2026-12-25: 66 lines for what a coordinator needs of an agent's log and bus: the words of a
 # loss, a file opened within bounds, the order of a chain asked entry by entry. The count is 52,158.
 [om-harness]
-src_lines = 52200
+src_lines = 52300
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
@@ -82,6 +82,9 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # src_lines 50700 -> 51350, packet GOV-ACT, 2026-12-25: the lean reset of plan version 24 (lean.rs, the report's two
 # readers, what the worker answered earlier turns). The loop, replay and the audit all render that report. The count is
 # 51,122 before main's joined changes and 51,757 with them; the limit, 52000, is that plus 200, rounded up to the next 50.
+# 52100 -> 52300, packet LOOP-WAL, 2026-12-25: the journal port (each entry handed to it before the loop acts) joined
+# with packet TEAM-STEP's restarted bus in resume.rs and GOV-ACT's turn-start reset; the count with main joined is
+# 52,094, the limit that plus 200, rounded up to the next 50.
 
 # 24 to 25 dependents, 2026-12-24: om-coord, cut out of om-harness, which was one already. Its errors and digests are
 # om-ir's, so the dependency is direct; the tests an om-ir edit runs are the ones it ran before the cut. 26 with om-ple,

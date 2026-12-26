@@ -729,6 +729,7 @@ pub fn arms(req: &ArmsRequest) -> Result<String, String> {
 fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<String, String> {
     let (template, tasks, set) = read_tasks(req)?;
     let dc = parse_dispatch_coord(&req.coord)?;
+    dc.without_outside_sources("`om-loop arms`")?;
     let names: Vec<String> = tasks.iter().map(|(n, _)| n.clone()).collect();
     // Packet COORD-4: every file the set names is checked against its
     // digest and every gate read, before anything is written.
