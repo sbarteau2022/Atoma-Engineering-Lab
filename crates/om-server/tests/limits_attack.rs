@@ -20,6 +20,19 @@ use std::time::{Duration, Instant};
 const SECOND: Duration = Duration::from_secs(1);
 const LONG: Duration = Duration::from_secs(10);
 
+/// The two tests that park a whole body budget (64 MiB) in loopback socket
+/// buffers take this lock, so they never hold it at once. Together they need
+/// 128 MiB of kernel buffers, which is the whole mbuf cluster pool of an 8 GB
+/// M1 (kern.ipc.nmbclusters 65536 x 2 KiB): run side by side there, a write
+/// fails with ENOBUFS (errno 55) and the test fails for the host, not the
+/// server. Linux CI has room for both, which is why only the Mac saw it
+/// (night of 2026-12-26).
+static WHOLE_BUDGET: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn whole_budget() -> std::sync::MutexGuard<'static, ()> {
+    WHOLE_BUDGET.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn server() -> (Server, SocketAddr) {
     let mut srv = Server::start(&["--listen", "127.0.0.1:0"]);
     let addr = listen_addr(&srv.wait_for("listening on"));
@@ -113,6 +126,7 @@ fn a_body_of_one_byte_chunks_costs_its_bytes() {
 /// it holds their share.
 #[test]
 fn a_relayed_body_keeps_its_share_until_the_upstream_answers() {
+    let _whole = whole_budget();
     let upstream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", upstream.local_addr().unwrap());
     let dir = std::env::temp_dir().join(format!("om-limits-relay-{}", std::process::id()));
@@ -346,6 +360,7 @@ fn a_body_that_stalls_is_answered_408_at_the_deadline() {
 
 #[test]
 fn bodies_over_the_budget_are_refused_before_a_byte_is_read_and_the_budget_comes_back() {
+    let _whole = whole_budget();
     let (srv, addr) = server();
     let body = 8 * 1024 * 1024;
     let most = EdgeLimits::STATED.body_budget_bytes as usize / body;
