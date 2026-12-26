@@ -366,6 +366,11 @@ pub fn proxy_line(
 /// directory.", byte for byte.
 pub const JAILED_SYSTEM_OPENING: &str = "You are a careful assistant working in a scratch directory, the shell's current directory; use paths relative to it.";
 
+/// The opening under `--work-dir` (packet ACP-1): the shell's directory is
+/// the person's own project, not a scratch directory, and the model is told
+/// so.
+pub const PROJECT_SYSTEM_OPENING: &str = "You are a careful assistant working in the user's own project, the shell's current directory; use paths relative to it, and change only what the task needs.";
+
 /// Whether a process tool runs its script with `pipefail` set, by its declared
 /// program and arguments.
 pub fn has_pipefail(tool: &ProcessTool) -> bool {

@@ -9113,9 +9113,9 @@ Two passes of one task are a smoke test of the edge, not a measure of the model 
 }
 ```
 
-Format checked against zed.dev/docs/ai/external-agents on 2026-12-25 (custom agents need `"type": "custom"`; `dev: open acp logs` shows the messages). The endpoint is a relay (`om-server relay ... --api-key-env VAR`, the key in that variable) or a local `om-server`. The sessions folder must not be inside the project.
+Format checked against zed.dev/docs/ai/external-agents on 2026-12-25 (custom agents need `"type": "custom"`; `dev: open acp logs` shows the messages). The endpoint is a relay (`om-server relay ... --api-key-env VAR`, the key in that variable) or a local `om-server`. A relay writes its record only to a new or empty folder, so each start takes a fresh `--run-dir` (for example `~/acp-relay-$(date +%Y%m%d-%H%M%S)`); a restart into the last folder is refused. The sessions folder must not be inside the project.
 
-**Not done.** `session/load`; streaming; images; the editor's MCP servers; read-only control files inside the jail on Linux (Landlock cannot; on a Mac `keep_control_files` does it, untested there); F-A2, F-A3; a run in Zed itself.
+**Not done.** `session/load`; streaming; images; the editor's MCP servers; read-only control files inside the jail on Linux (Landlock cannot; on a Mac `keep_control_files` does it); F-A2, F-A3. **Mac and Zed (2026-12-25, owner's M1, macOS 27.2.1 arm64, Apple clang 21):** `cargo test -p om-jail` 19 of 19 at `40b2a7c`; `acp_edge` 19 passed at `7eaa4236` (the merged PR 260), the live test ignored as everywhere; the test added after it (the MCP note) has run on Linux only; the jail kept `.git`, `.claude` and `.mcp.json` from a session's writes, as the tests now require on a Mac. The first session in Zed opened on Beam-1.0 through `om-server relay` (owner, 19:41Z); its notice about the editor's MCP servers named `--mcp-server`, which `acp` refuses, and now says why they are not attached. Attaching them would need each server run inside the jail, pinned by hash as `--mcp-server` pins one; not built.
 
 ### 8.4.71 Packet LOOP-1: one engineering loop, its five policies, and the line planner (2026-12-25; PLAN-L built, the rest designed)
 
