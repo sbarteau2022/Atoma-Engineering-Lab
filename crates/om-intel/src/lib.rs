@@ -54,8 +54,8 @@ pub use calibration::{
     MAX_WIDTH, MODEL_MISMATCH, REGISTRY_MISMATCH, STORE_MAGIC, STORE_VERSION,
 };
 pub use registry::{
-    cert_key, certify_bound, network_rows, ArchReceipt, Certified, KernelClass, KernelSet,
-    KernelSetId, Storage, SubstrateClass, ARCH_RECEIPTS, REGISTRY,
+    cert_key, certify_bound, native_sources, network_rows, ArchReceipt, Certified, KernelClass,
+    KernelSet, KernelSetId, Standing, Storage, SubstrateClass, ARCH_RECEIPTS, REGISTRY,
 };
 pub use resolve::{
     choice_values, device_budget, fit, page_bytes, per_sequence_bytes, resolve, reuse_checkpoints,

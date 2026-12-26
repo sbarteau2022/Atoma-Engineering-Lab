@@ -172,6 +172,12 @@ impl EngineDigest {
         }
         Ok(EngineDigest(h.finalize().into()))
     }
+
+    /// A digest a test pins, from its text.
+    #[cfg(test)]
+    pub(crate) fn from_hex(text: &str) -> Option<EngineDigest> {
+        om_ir::digest::unhex(text).map(EngineDigest)
+    }
 }
 
 impl fmt::Display for EngineDigest {
