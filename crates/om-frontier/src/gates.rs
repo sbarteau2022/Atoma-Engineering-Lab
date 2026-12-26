@@ -83,7 +83,6 @@ fn one_run(env: &[(Vec<u8>, Vec<u8>)], gate: &Gate, dir: &Path) -> (GateEnd, Vec
         args: gate.args.clone(),
     };
     let budget = Budget {
-        tool_calls: 1,
         wall_millis: gate.timeout_millis,
     };
     match exec.execute(&cmd, &budget) {

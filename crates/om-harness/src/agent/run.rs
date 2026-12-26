@@ -3921,10 +3921,7 @@ impl<'a, S: DeliverableStore + ?Sized> Machine<'a, S> {
                     program: process.program.clone(),
                     args: argv,
                 };
-                let budget = Budget {
-                    tool_calls: 1,
-                    wall_millis: wall,
-                };
+                let budget = Budget { wall_millis: wall };
                 let dispatched = self.tools.call_process(&command, &budget);
                 self.after_tool(index)?;
                 self.after_dispatch(

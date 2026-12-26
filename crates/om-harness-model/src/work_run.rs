@@ -1100,7 +1100,6 @@ impl Call<'_> {
                 .to_vec(),
         };
         let budget = Budget {
-            tool_calls: 1,
             wall_millis: lane.left.as_millis() as u64,
         };
         let started = Instant::now();
