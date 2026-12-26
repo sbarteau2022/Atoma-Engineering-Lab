@@ -12,8 +12,10 @@
 # and queue form, so they sit with them. DOCS-1 added doc comments.
 # 11600 -> 12400 after its second review, 2026-12-25: one reading rule for a tap, the coordinator's own errors told apart, and
 # mostly the tests of both and of the faults no test had noticed.
+# 12400 -> 12900 after its third review, 2026-12-26: 394 lines, 282 of them in tests, for an error of the reader that is no
+# word on a tap, what was never read of one counted in every form, and the messages laid held to the ones taken.
 [om-coord]
-src_lines = 12400
+src_lines = 12900
 dependents = ["om-ares", "om-harness-model", "om-report"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;

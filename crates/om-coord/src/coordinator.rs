@@ -124,7 +124,16 @@
 //! `Governed` entry and its nudge's `Sent`, since only the tap says what the
 //! nudge was.
 //!
+//! What is good before a fault is taken, with one limit: a message waits for
+//! its agent's tap to be read to the end, so where the tap is broken behind
+//! what a waiting message rests on, that message goes with the agent.
+//!
 //! What the coordinator is itself short of loses nobody ([`Fault::Ours`]).
+//! The bus is asked again for 10 s; the store and the journal are not, and
+//! end the run at once with their own error, to be recovered. A recovery
+//! that cannot read a tap ([`patiently`]) is refused before it has written:
+//! a device that fails for ever under one agent's tap keeps the whole record
+//! from being recovered until that file can be read or is taken away.
 //!
 //! What a recovery cannot know: whether an agent read a message it has not
 //! yet acknowledged in its chain. That message is Delivered, and stays so.

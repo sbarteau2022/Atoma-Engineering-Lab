@@ -126,3 +126,31 @@ A FINDING OF ANOTHER THREAD, in TEAM-STEP: a_team_goes_on_from_every_turn_of_eve
    test had only a sleep of 1.5 s for the order. Now packet-b waits for a file that packet-a writes once it has its answer. The one place where the
    order stays open, a run started from a run, asks for a turn that fits either order.
    After it, eight copies of the TEAM-STEP tests at once on four cores, twice: 16 of 16 pass.
+
+AFTER REVIEW 3 (2026-12-26; review-3.txt; predictions PREREG-FIX-4.txt). Debug build of the tests. "Before" is each old behaviour put back alone
+into the new code: its test then fails, for F1 to F5 and F8 alike.
+F1 HOLDS. One EMFILE or EIO at b's tap, by a preloaded library that fails its first open: recovery ends well, b is watched to its end (before: b
+   lost for good, the chain closed). With a limit of 4 files, and with EIO for ever at the open or ENOMEM at the look: refused after 10.0 s, the
+   journal byte for byte as it was, a torn end too, and the next call recovers both. A tap that is gone is told at once. What the first
+   reading found is in recovery.txt as `at_first`, and in the refusal. In the tests a process of its own with a limit of 32 files does the same
+   to the queue, to both forms of a tap and to the opening of a side.
+F2 HOLDS. A tap in the folder form: every byte behind the read part is counted, whatever its name. More than was asked for: a wrong name behind the
+   read part no longer keeps an old record from being read.
+F3 HOLDS. Nothing read of a tap of 160 bytes: 160 said (0 before). A link at its place is counted by its own length. Ares says both in a leg
+   `unread:NAME`, which is `not_run`; the other legs stand.
+F4 HOLDS. Ares shows the run whose child outlived recover-coord and ended well (refused before). `dispatch verify` says that such an agent ran on
+   after its coordinator's last look. This holds too for an agent of which nothing was read; that was refused before.
+F5 HOLDS. A gap, a wrong name, two files for one place, a bad file: 2 of 2 good messages taken in each (0 of 2 in three of them before), then the fault is met
+   and the agent is lost. The second pass in `take_up` is gone.
+F8 HOLDS. The done message taken away or exchanged for a made up proposal in PREV: refused by the agent and the number (before: gone on from, with
+   the made up message taken). A changed message that the asked line does not lay is not looked at, and stops nothing.
+KH HOLDS, by hand with the preloaded library (EIO at the look at down/): refused at once, the journal as it was, the next call works. No test in the suite: a stat
+   needs no descriptor, so the limit does not reach it.
+P  P1 to P22 planted again: 22 of 22 caught, P2 by the time limit. P10 as the reviewer had it changes nothing, as predicted: the order of the seals means nothing. The comment that
+   said it did is gone, and the planted fault is now a tap that ends at the seal. P17 and the first half of P18 do something and have a test. `waiting` of a lost agent
+   was read by nobody: removed. 15 more of our own: 13 caught at once; one (a done message taken and the tap only a beginning) got a test and is
+   caught; one changed nothing, and its line was removed.
+LEFT, as stated limits in the code: a good message that waits is lost with its agent when the tap is broken behind what it rests on (F6). An error of the
+   coordinator's own that meets the store or the journal ends the run at once and not after 10 s; recovery then loses nothing (F7). A device that fails
+   for ever under one agent's tap keeps the whole record from being recovered, loudly, until the file can be read or is taken away: to lose the agent
+   for it would be the fault of F1 again.

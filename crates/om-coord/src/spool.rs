@@ -38,7 +38,7 @@
 //! taken, and refuse, naming the file: a name of any other form, a
 //! sequence number of 0, two files of one place, a gap (a file whose place
 //! is past the next while the next is missing, in a second listing too: see
-//! `Queue::read_listed`), and bytes whose SHA-256 is not the name's.
+//! `Queue::refill`), and bytes whose SHA-256 is not the name's.
 //!
 //! Every file is opened without following a link and without waiting, and
 //! must be a regular file no longer than the longest its queue can hold
