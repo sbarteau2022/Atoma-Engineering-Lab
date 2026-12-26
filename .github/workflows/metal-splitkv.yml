@@ -1,0 +1,63 @@
+# The Metal 4.1 split-KV kernel of sandbox/metal4 against MLX's product on a hosted Apple GPU (PR-SPLITKV-M1,
+# evidence/metal4/splitkv-m1/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+name: metal-splitkv
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-hvnjld]
+    paths:
+      - .github/workflows/metal-splitkv.yml
+
+permissions:
+  contents: read
+
+jobs:
+  splitkv:
+    name: Split-KV kernel against MLX (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Name the machine
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize; system_profiler SPDisplaysDataType; } | tee "$RUNNER_TEMP/out/machine.txt"
+
+      - name: Install MLX 0.32.5 (Metal)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          "$RUNNER_TEMP/mlx/bin/pip" install --quiet "mlx==0.32.5"
+          root=$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "MLX_ROOT=$root" >> "$GITHUB_ENV"
+
+      - name: Build the kernel and its bench, unchanged
+        run: |
+          flags=(-std=c++20 -O2 -Inative/rt -isystem "$MLX_ROOT/include")
+          cd sandbox/metal4
+          clang++ "${flags[@]}" -fobjc-arc -c native/rt/rt_metal4_tensorops.mm -o "$RUNNER_TEMP/kernel.o"
+          clang++ "${flags[@]}" -c native/rt/tests/bench_m4_splitkv_vs_sdpa.cpp -o "$RUNNER_TEMP/bench.o"
+          clang++ "$RUNNER_TEMP/kernel.o" "$RUNNER_TEMP/bench.o" -o "$RUNNER_TEMP/bench" \
+            -L"$MLX_ROOT/lib" -lmlx -Wl,-rpath,"$MLX_ROOT/lib" -framework Metal -framework Foundation
+
+      - name: Does it run at all, and are its results right
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/bench" --smoke 2>&1 | tee "$RUNNER_TEMP/out/smoke.txt"
+
+      - name: Time it
+        run: |
+          set -o pipefail
+          "$RUNNER_TEMP/bench" 2>&1 | tee "$RUNNER_TEMP/out/bench.jsonl"
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: splitkv
+          path: ${{ runner.temp }}/out
+          retention-days: 30
