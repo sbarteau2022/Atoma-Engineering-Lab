@@ -1,0 +1,34 @@
+PR-PIECE-PLAN: how long the pieces of a prompt should be when later prompts reuse the states at their ends.
+2026-12-26, before the command that answers it was written. Provenance: written in this repository. No model runs here.
+
+Why. PR-TTFT-PIECES (4-bit, hosted M1): a prompt nothing is reused from is read a quarter to a third faster in pieces of 512 tokens than in
+our 64, and 256 has nine tenths of that gain. But a recurrent model can only resume where a piece ended, so longer pieces also mean fewer
+places to resume from, and an agent's next prompt computes more of its predecessor again. The owner's words, before the measurement: "about
+512 and decouple recurrence to page coupling". The page of K/V stays 64 tokens; what is asked is where the pieces end.
+
+The rule that stays (crates/om-dag/src/chunk.rs, S-2b): float prefill gives other bits for other cuts, so a state may stand in for a fresh
+prefill only where both would have cut the prompt the same way up to it. A plan is admissible only if the cuts up to a point follow from the
+tokens and spans up to that point, never from the prompt's end or the load.
+
+The plans
+  grid C     a cut at every multiple of C: 64 (today), 128, 256, 512, 1024.
+  turns C    the same, and a cut at the last page edge inside every span of the prompt (a turn, a tool's result, a tool's schema), since the
+             next prompt of a session usually departs where a turn ended. A cut nearer than 64 tokens to another cannot arise.
+The data: the recorded agent sessions c1, c3-24 and c3-b (ONE_MIND 8.4.13, MEM-4), their dev and held splits, all sessions in one store
+that never drops a state, so a plan is judged by where it cuts and not by what a small cache loses.
+The time of a piece of L tokens is a + b L, by least squares from ours in PR-TTFT-PIECES, prompt of 16,000 bytes. Its fit error is printed.
+Reported: tokens computed, pieces, states made, and the prefill time of all prompts over that of grid 64.
+
+Read before: mlx-lm, vLLM and SGLang keep states or blocks on a fixed grid of the block (vLLM's hybrid cache, SGLang's Mamba radix cache:
+a state only at chunk ends), and the wins of 2025 and 2026 came from choosing the few places a state is worth (Marconi, 2411.19379: at
+branch points and at the last token of a request). Turn ends are the places a chat template gives away for nothing.
+
+Predictions
+  Q1  grid 512 is slower than grid 256 over the recorded sessions, in every split. 65 %.
+  Q2  grid 256 takes at most 0.90 of grid 64's time in every split. 50 %.
+  Q3  a turns plan is the fastest of all in every split. 75 %. It takes at most 0.85 of grid 64's time. 60 %.
+  Q4  turns 512 is within 5 % of turns 256. 70 %.
+What is built: the fastest plan, if it takes at most 0.90 of grid 64's time in every split. If none does, today's pieces stay for prompts that
+resume, and only a prompt nothing is reused from gets longer ones, which needs its own rule for the bits.
+What this cannot show: how long other streams wait while a piece runs (about 0.5 s for 512 tokens on this virtual GPU and 0.27 s for 256),
+which is reported beside the choice, and the 8-bit checkpoint, whose times are still owed.
