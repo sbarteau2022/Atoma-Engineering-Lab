@@ -46,6 +46,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+mod balance;
 mod law;
 
 /// The draft lengths R-042 sat (rows 2, 4, 8, 16), longest first: the
@@ -976,6 +977,9 @@ fn change(a: &[u64], b: &[u64]) -> (f64, f64, f64) {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "balance") {
+        return balance::main(&args[1..]);
+    }
     if args.first().is_some_and(|a| a == "law") {
         return law::main(&args[1..]);
     }

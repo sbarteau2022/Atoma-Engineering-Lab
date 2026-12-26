@@ -47,7 +47,7 @@ use std::process::ExitCode;
 
 /// The lengths that can pay with every token accepted (`1 + L > T(L)`),
 /// longest first. The others are no arm's option.
-fn paying(table: &Table) -> Vec<u8> {
+pub(super) fn paying(table: &Table) -> Vec<u8> {
     let mut out: Vec<u8> = table
         .iter()
         .filter(|(l, t)| **l > 0 && (1.0 + f64::from(**l)) * CENTI > **t as f64)
@@ -60,30 +60,30 @@ fn paying(table: &Table) -> Vec<u8> {
 /// One token position: how many tokens the store proposes there, how many of
 /// them, from the first, are right, and what the held continuations look like.
 #[derive(Clone, Copy)]
-struct Pos {
-    fit: u8,
-    right: u8,
-    held: Held,
+pub(super) struct Pos {
+    pub(super) fit: u8,
+    pub(super) right: u8,
+    pub(super) held: Held,
 }
 #[derive(Clone, Copy, Default)]
-struct Held {
-    kind: u8,
+pub(super) struct Held {
+    pub(super) kind: u8,
     /// Length of the longest match, at most 64.
     matched: u8,
     /// `score[l]`: the sum over the first `l` tokens of the share of the
     /// voters that hold the proposal so far (SuffixDecoding's `D`, summed).
     score: [f32; 16],
 }
-struct Session {
-    pos: Vec<Pos>,
+pub(super) struct Session {
+    pub(super) pos: Vec<Pos>,
     /// Where each reply after the first starts.
-    cuts: Vec<usize>,
+    pub(super) cuts: Vec<usize>,
 }
 
 /// The kinds of held evidence: how long the longest match is (3, 4 to 5, 6 to
 /// 8, 9 to 16, more) by how the matches of that length vote on the next token
 /// (one match, split, all the same).
-const KINDS: usize = 15;
+pub(super) const KINDS: usize = 15;
 fn kind(matched: usize, voters: usize, agree: usize) -> u8 {
     let long = match matched {
         0..=3 => 0,
@@ -196,7 +196,7 @@ fn positions(home: &Home, text: &[u32], ends: &[usize]) -> Session {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Timing {
+pub(super) enum Timing {
     /// Held chance `n` of a kind, when `frac(b + n·φ⁻¹)` falls below the rate.
     Golden,
     /// The rate is summed over the kind's held chances; a look at one.
@@ -205,7 +205,7 @@ enum Timing {
     Coin,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Choose {
+pub(super) enum Choose {
     Never,
     Cost,
     /// Information at `beta` per nat (today's rule).
@@ -217,7 +217,7 @@ enum Choose {
     Look(Timing, f64, u32),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Life {
+pub(super) enum Life {
     /// `Beta(1, 1)` at every reply, as served.
     Reply,
     /// Kept across the session's replies (the owner's valve kept across turns).
@@ -227,7 +227,7 @@ enum Life {
 }
 /// When a belief that is given no trial leaks toward its prior.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Clock {
+pub(super) enum Clock {
     Never,
     /// On every decode step that drafts nothing.
     Step,
@@ -235,36 +235,36 @@ enum Clock {
     Chance,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Arm {
-    choose: Choose,
-    life: Life,
-    held: Clock,
+pub(super) struct Arm {
+    pub(super) choose: Choose,
+    pub(super) life: Life,
+    pub(super) held: Clock,
     /// One belief per kind of held evidence, or one for all.
-    kinds: bool,
+    pub(super) kinds: bool,
     /// The share of a belief a chance forgets; what a draft teaches is worth
     /// `1 / leak` later chances.
-    leak: f64,
+    pub(super) leak: f64,
 }
 
 #[derive(Default, Clone)]
-struct Out {
-    costs: Vec<u64>,
+pub(super) struct Out {
+    pub(super) costs: Vec<u64>,
     /// Chances (a proposal that fits) at which cost alone drafts nothing,
     /// the drafts taken there, and what they cost over their tokens.
     held: u64,
     looks: u64,
     look_excess: i64,
-    drafts: u64,
-    chances: u64,
+    pub(super) drafts: u64,
+    pub(super) chances: u64,
     /// Per kind: its chances, its drafts, and the chance the last draft was at.
-    tried: [[u64; 3]; KINDS],
+    pub(super) tried: [[u64; 3]; KINDS],
 }
 
 /// The value of information in steps at a belief, over the paying lengths.
 /// A pure function of the belief rounded to 1/32 and of the options.
-struct Value<'a> {
-    table: &'a Table,
-    memo: HashMap<(i64, i64, usize), Vec<f64>>,
+pub(super) struct Value<'a> {
+    pub(super) table: &'a Table,
+    pub(super) memo: HashMap<(i64, i64, usize), Vec<f64>>,
 }
 const GRAIN: u32 = 26;
 impl Value<'_> {
@@ -382,19 +382,19 @@ fn unit(seed: u64, t: u64) -> f64 {
 }
 const PHASES: u32 = 16;
 
-struct Env<'a> {
-    table: &'a Table,
+pub(super) struct Env<'a> {
+    pub(super) table: &'a Table,
     /// No draft, then the paying lengths, longest first.
-    menu: Vec<u8>,
-    beta: f64,
+    pub(super) menu: Vec<u8>,
+    pub(super) beta: f64,
 }
 
 /// The holding governor's slow valve, as built, and the leak of `law`,
 /// chosen on the development corpus.
-const VALVE: f64 = 0.02;
-const LEAK: f64 = 0.005;
+pub(super) const VALVE: f64 = 0.02;
+pub(super) const LEAK: f64 = 0.005;
 
-fn run(env: &Env, value: &mut Value, sessions: &[Session], arm: Arm) -> Out {
+pub(super) fn run(env: &Env, value: &mut Value, sessions: &[Session], arm: Arm) -> Out {
     let mut out = Out::default();
     let keep = if arm.leak == VALVE {
         KEEP
@@ -631,7 +631,11 @@ fn run_curve(env: &Env, sessions: &[Session], curve: &[f64]) -> Out {
     })
 }
 /// Walks with a rule that sees only the options and the reply's start.
-fn run_plain(env: &Env, sessions: &[Session], mut choose: impl FnMut(&[u8], Pos) -> u8) -> Out {
+pub(super) fn run_plain(
+    env: &Env,
+    sessions: &[Session],
+    mut choose: impl FnMut(&[u8], Pos) -> u8,
+) -> Out {
     let mut out = Out::default();
     for session in sessions {
         let (mut p, mut cost) = (0usize, 0u64);
@@ -670,7 +674,7 @@ fn mean(plays: &Plays, l: u8) -> f64 {
 }
 /// UCB1 over the options (BanditSpec's rule, written from the paper, arXiv
 /// 2505.15141): emptied at every session, or per kind and kept.
-fn run_ucb(env: &Env, sessions: &[Session], kinds: bool) -> Out {
+pub(super) fn run_ucb(env: &Env, sessions: &[Session], kinds: bool) -> Out {
     let mut all = Out::default();
     let mut tables = vec![Plays::new(); KINDS];
     for session in sessions {
@@ -702,13 +706,13 @@ fn run_ucb(env: &Env, sessions: &[Session], kinds: bool) -> Out {
     }
     all
 }
-fn total(out: &Out) -> u64 {
+pub(super) fn total(out: &Out) -> u64 {
     out.costs.iter().sum()
 }
 /// SuffixDecoding's two rules on this drafter's one chain (arXiv 2411.04975
 /// v3): at most `alpha` times the match length, and only when the summed
 /// score of what is drafted is above `tau`.
-fn run_suffix(env: &Env, sessions: &[Session], alpha: f64, tau: f64) -> Out {
+pub(super) fn run_suffix(env: &Env, sessions: &[Session], alpha: f64, tau: f64) -> Out {
     run_plain(env, sessions, |opts, at| {
         let most = alpha * f64::from(at.held.matched);
         let len = opts.iter().copied().filter(|l| f64::from(*l) <= most).max();
@@ -720,7 +724,7 @@ fn run_suffix(env: &Env, sessions: &[Session], alpha: f64, tau: f64) -> Out {
         }
     })
 }
-fn fit_suffix(env: &Env, fit: &[Session]) -> (f64, f64) {
+pub(super) fn fit_suffix(env: &Env, fit: &[Session]) -> (f64, f64) {
     let mut best = (u64::MAX, 0.0, 0.0);
     for alpha in [0.25, 0.5, 1.0, 2.0, 4.0] {
         for quarter in 0..12 {
@@ -735,7 +739,7 @@ fn fit_suffix(env: &Env, fit: &[Session]) -> (f64, f64) {
 }
 /// The length of least summed steps per token for each kind over FIT's
 /// positions, each option where it fits.
-fn fit_table(env: &Env, fit: &[Session]) -> [u8; KINDS] {
+pub(super) fn fit_table(env: &Env, fit: &[Session]) -> [u8; KINDS] {
     let mut sums = vec![[(0u64, 0u64); 16]; KINDS];
     for at in fit.iter().flat_map(|s| &s.pos).filter(|at| at.fit > 0) {
         for &l in env.menu.iter().filter(|l| **l <= at.fit) {
@@ -806,7 +810,7 @@ fn run_nightjar(env: &Env, sessions: &[Session], seed: u64) -> Out {
 }
 
 /// Relative change of the summed steps, paired bootstrap over sessions.
-fn change(a: &[f64], b: &[f64]) -> (f64, f64, f64) {
+pub(super) fn change(a: &[f64], b: &[f64]) -> (f64, f64, f64) {
     let point = a.iter().sum::<f64>() / b.iter().sum::<f64>() - 1.0;
     let mut rng = Rng(BOOT_SEED);
     let mut draws: Vec<f64> = (0..BOOT)
@@ -824,11 +828,15 @@ fn change(a: &[f64], b: &[f64]) -> (f64, f64, f64) {
     (point, draws[BOOT * 25 / 1000], draws[BOOT * 975 / 1000 - 1])
 }
 
-pub fn main(args: &[String]) -> ExitCode {
-    if args.len() != 9 || !matches!(args[8].as_str(), "fixed" | "grow") {
-        eprintln!("usage: update-rule-diag law <tokenizer dir> <R-042 summary.txt> <checkpoint> <context> <beta> <home.list> <fit.list> <test.list> <fixed|grow>");
-        return ExitCode::FAILURE;
-    }
+/// A recorded corpus as positions: the store's proposal at each one.
+pub(super) struct Text {
+    pub(super) table: Table,
+    pub(super) beta: f64,
+    pub(super) home: Vec<Vec<u32>>,
+    pub(super) fit: Vec<Session>,
+    pub(super) test: Vec<Session>,
+}
+pub(super) fn read_text(args: &[String]) -> Text {
     let dir = PathBuf::from(&args[0]);
     let program = om_discover::vocabulary(&dir)
         .and_then(|v| om_transduce::compile(&v))
@@ -886,6 +894,27 @@ pub fn main(args: &[String]) -> ExitCode {
     done.sort_by_key(|(i, _)| *i);
     let mut fit: Vec<Session> = done.into_iter().map(|(_, s)| s).collect();
     let test = fit.split_off(split);
+    Text {
+        table,
+        beta,
+        home,
+        fit,
+        test,
+    }
+}
+
+pub fn main(args: &[String]) -> ExitCode {
+    if args.len() != 9 || !matches!(args[8].as_str(), "fixed" | "grow") {
+        eprintln!("usage: update-rule-diag law <tokenizer dir> <R-042 summary.txt> <checkpoint> <context> <beta> <home.list> <fit.list> <test.list> <fixed|grow>");
+        return ExitCode::FAILURE;
+    }
+    let Text {
+        table,
+        beta,
+        home,
+        fit,
+        test,
+    } = read_text(args);
     let mut menu = vec![0u8];
     menu.extend(paying(&table));
     let env = Env {
