@@ -1,0 +1,31 @@
+A task is a pair: the same task done by the candidate and by the version in force.
+q = share of pairs with different outcomes, 30 % unless said otherwise.
+
+1. Today's verdict (more passes, or as many on fewer tokens)
+   no effect         10 tasks: lands  50.0 % once,  96.9 % if tried five times
+   no effect         20 tasks: lands  50.0 % once,  96.9 % if tried five times
+   no effect         50 tasks: lands  50.0 % once,  96.9 % if tried five times
+   5 points worse    10 tasks: lands  38.9 % once,  91.5 % if tried five times
+   5 points worse    20 tasks: lands  34.3 % once,  87.8 % if tried five times
+   5 points worse    50 tasks: lands  26.0 % once,  77.7 % if tried five times
+   10 points worse   10 tasks: lands  28.5 % once,  81.2 % if tried five times
+   10 points worse   20 tasks: lands  20.6 % once,  68.5 % if tried five times
+   10 points worse   50 tasks: lands   9.6 % once,  39.5 % if tried five times
+ok   a change with no effect lands about every second time
+ok   2. after every past of 4 tasks, no outcome with mean 0 raises the account on average
+ok   3. the whole-number account is never above the exact one (4096 patterns): short by 0e+00 of itself after 12 wins
+4. A change with no effect, looked at after every task, bar 1/a = 20
+   landed by task  50: 1.1 %
+   landed by task 100: 1.8 %
+   landed by task 200: 2.4 %
+   landed by task 400: 2.9 %
+ok   at most 5 % however often one looks
+ok   5. the shares 1/(k(k+1)) add up to less than one, so all changes together stay at the allowance
+   with the bar at 20 for every change instead, 20 useless ones land 0.6 on average, and at least one with 44.1 %
+6. Tasks until a true gain lands in 8 of 10 cases (each task is two runs)
+                bar 20 for   or, for life, by the change's number
+   gain        every change      1st     10th    100th   (bars 40, 2200, 202000)
+   20 points            73       89      160      237
+   10 points           336      397      718     >900
+    5 points          1393     1637    >2600    >2600
+ok   7. the account is the Bayes factor of 'wins more often than it loses' against 'an even coin': 14 wins to 5: 4.9, or 1.59 nats

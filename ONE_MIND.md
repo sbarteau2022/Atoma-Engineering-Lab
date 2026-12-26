@@ -3774,6 +3774,71 @@ The owner's papers already ask for that judge: only a checked outcome may move t
 - *Logged to investigate:* near misses as the test noise for the mind's recall.
 - *Limits.* Papers were read in full only where quoted by theorem, equation or section (JMLR 2016, ICLR 2026, COLM 2026, eLife 2015); the rest from their abstracts. No citation index was available to look for later disputes.
 
+#### 3.7.19 The update rule: when the system may change its own state (owner's order, 2026-12-26)
+
+**The order.** Owner, 2026-12-26 03:37Z: "It's not going to be faster , initially, it's going to compound correctness more frequently , requiring less generations or iterations , then we continuously improve it through training or we need the update rule that allows the model to hit a confidence ranking and information accumulation proof that allows the state update autonomously".
+
+*State* here is what the first build may change about itself: skills, tools, policies and memory (Q12, Q16, KIT-1). Weights are not in it. The drafting loop of §3.7.17 is not in it either: it never changes a token, so it can lower steps but cannot make an answer more correct. Correctness can only compound where outcomes can change, which is the harness.
+
+**What decides today.** KIT-2's verdict (§8.4.42, K10): *worthy* if the candidate passed more gates than the version in force, or as many on fewer tokens. No count of how sure that is, and nothing limits how often a change is tried again. By exact counting (`scripts/verify/self_update_rule.py`, `evidence/harness/self-update/math.txt`), with 3 pairs in 10 differing:
+
+| A change that | 10 tasks | 20 tasks | 50 tasks | 20 tasks, tried up to five times |
+|---|---|---|---|---|
+| does nothing | 50 % worthy | 50 % | 50 % | 96.9 % |
+| costs 5 points | 39 % | 34 % | 26 % | 87.8 % |
+| costs 10 points | 29 % | 21 % | 10 % | 68.5 % |
+
+What stops such a change today is K11, an independent accept, and that no step proposes or applies by itself. So the verdict may not be made to act alone as it stands.
+
+**The rule.** Each change under test has an *account*. It starts at 1. For every task done by both the candidate and the version in force, and checked by something that is not the author:
+
+`E <- mean over the stakes s in {1/8, 1/4, 1/2, 3/4} of the products of (1 + s D)`, with `D = score(candidate) - score(in force)`, between -1 and 1.
+
+| Part | Rule | Status |
+|---|---|---|
+| Land | when `E >= 20` | PROVED: a change that does not help lands with a chance of at most 1 in 20, whenever and however often one looks |
+| Give up | when `E < 1`, or after 400 tasks | free to choose: giving up can only lower the chance of a false landing. *Below where it started* is the best stopping rule in print for searching among many sources one at a time (Lai et al. 2011) |
+| Evidence | outcomes only, never the model's own confidence, and never tasks the change was written from | PREMISE of the proof: given all that went before, a useless change must have `D <= 0` on average |
+| Confidence ranking | the account itself ranks what is held. `ln E` is a sum of evidence in nats, the log Bayes factor of *it wins more often than it loses* | proved (check 7); the dream state's threshold `ln 20` (§8.4.23) is the same number |
+| Undo | the version it replaced is kept (K4) and may be put forward like any other change | design |
+| Not in reach | the judge, the bar, the task source and this rule are never a change's subject | design, as KIT-1 |
+
+*Proof.* For a useless change the average of `D` given the past is at most 0, so the average of each factor `1 + s D` is at most 1, and `E` cannot rise on average. The chance that such a quantity ever reaches 20 times its start is at most 1/20 (Ville 1939). Rounding down keeps this. For many changes the chances add: `n` useless changes land at most `n/20` times on average. A bar of `20 k (k+1)` for the `k`-th change ever opened instead holds *all of them together* under 1 in 20 for life, since `1/(k(k+1))` adds up to less than 1.
+
+*Forced and chosen.* The product form is forced: every rule that stays right at any stopping time is of this kind (Ramdas et al. 2020), and for bounded scores the factors are these (Waudby-Smith and Ramdas 2024). The stakes, the bar of 20, 400, and pass or fail as the score are CHOSEN. A score that counts the tries to an accepted result fits the same rule unchanged and is not tested here.
+
+**What it costs (exact, 3 pairs in 10 differing, landing in 8 cases of 10).** A gain of 20 points takes 73 tasks, 10 points 336, 5 points 1,393, each done twice. No rule escapes this by more than a constant: the evidence a task can carry is fixed. Small gains cannot be proved from a few dozen runs.
+
+**Published ground.**
+
+| Point | Source | Kind |
+|---|---|---|
+| A running product of evidence with a bar | Wald, Ann. Math. Stat. 1945; Ramdas et al., Statistical Science 2023; Grünwald et al., JRSS-B 2024 | peer reviewed |
+| Bets on a bounded score | Waudby-Smith and Ramdas, JRSS-B 2024 | peer reviewed |
+| Many tests for life | Tian and Ramdas, Stat. Methods Med. Res. 2021 | peer reviewed |
+| Give up below the start | Lai, Poor, Xin, Georgiadis, IEEE Trans. Inf. Theory 2011 | peer reviewed |
+| A program that updates itself drifts if each step is only compared with the last under a tolerance | Feng et al., Biometrics 2021 ("bio-creep") | peer reviewed |
+| Training on one's own output without outside data decays | Shumailov et al., Nature 2024 | peer reviewed |
+| Off-policy proof before a policy is changed | Thomas et al., AAAI 2015 | peer reviewed |
+| This account as a gate for agents that change themselves | PACE, arXiv 2606.08106; Statistical Gödel Machine, 2510.10232; skill admission, 2611.40028 | preprints |
+| **Against:** such gates did not beat "keep it if it scored higher" over whole runs on small reused test sets | arXiv 2610.09239, preregistered | preprint |
+| **Against:** with many options, plain greed is close to the best | Bayati et al., arXiv 2002.10121 | preprint as read |
+
+So the rule is known and no novelty is claimed. What is not known is whether it makes correctness compound, and the last two rows say it may not. That is the trial.
+
+**Trial UPDATE-1 (PREREGISTERED 2026-12-26, before the TEST models were read).** A replay of recorded outcomes. No model runs.
+
+- *Outcomes.* `yoonholee/terminalbench-trajectories` on Hugging Face, revision `04e8940f`, two files pinned by sha256 in the runner: 52,104 runs of public agents on the 89 Terminal-Bench 2 tasks, each passed or failed by the task's hidden tests. The set names no licence, so it is fetched and not committed. Runs are grouped by model. Inside a group the weights are the same and only the harness differs, which is the kind of change in question. Models with 3 or more harnesses of 400 or more runs: 18. Every third by name is FIT (6), the others TEST (12). No outcome of a TEST model has been read; their run counts have.
+- *A life.* 2,000 tasks arrive one by one; the version in force does each. Changes come one after another, each a harness of the group at random, the one in force included. Writing one takes 5 tasks. A rule tests them, one shadow run a task, and lands what it lands. Each draw is one recorded run at random, so the true pass rate of every version is known exactly, and *false* means the new one is no better. 200 lives a model and arm, from a random start and from the best version.
+- *Arms.* `today-20`, `-50`, `-100` (K10 with that many tasks); `account` (the rule); `account-life` (the bar for life); `account-real` (no shadow run: each real task goes to the candidate or the version in force by a fair coin, with `D = ±(score - running mean)`); `sign-test` (one usual test at 5 % on 100 tasks); `one-stake` (PACE's form: stake 1/2, bar 20, no early end, at most 100 tasks); `never`; `best`, which knows the truth and is no arm.
+- *Reading.* Means over lives, then over models. Intervals of 95 % from drawing the 12 models again, 10,000 times. A line passes only if every comparison in it holds.
+- *Lines, with the author's odds.* **A1 (99 %):** at most 5 % of useless changes land, for all three accounts. This checks the code; the bound is proved. **A2, it holds what is won (90 %):** started at the best version, after 2,000 tasks the version in force is better than under each `today`. **A3, correctness compounds (65 %):** the pass rate delivered over 2,000 tasks is higher than under each `today`. **A4, the slow start (60 %):** over the first 500 tasks it is less than 1 point behind any `today`. **A5 (80 %):** the version in force at the end is better than under each `today`. **A6 (75 %):** more delivered than `sign-test` and `one-stake`. **A7, the price of a guarantee for life (85 %):** `account` delivers more than `account-life`. **A8 (85 %):** `account-real` delivers more than `never`, with no extra run.
+- *Seen on FIT (exploratory, about 40 settings).* All eight would pass. Delivered over 2,000 tasks, `account` against `today-50` +0.59 and `today-100` +0.36 points; over the first 500 it is 0.38 *behind* `today-50`. It lands 1.2 changes a life, 0.3 of them false; `today-20` lands 30, 19 of them false. The first form tried, a bar for life and giving up late, did worse than today's verdict (43.2 against 45.0 % delivered): the literature's warning came true. Giving up below the start and one bar for every change repaired it. Holding four changes at once and paying the bar back after each success did not help and were dropped.
+- *What a pass clears.* A packet that replaces the count in K10 by the account and keeps it across trials. It does not remove the independent accept of K11: whether the proof may stand in for it is the owner's to decide.
+- *Limits.* Changes here are other people's harnesses, 3 to 7 to a model, coming back again and again; a system's own changes are new each time and may be worse on average. The task mix does not drift. The hidden tests are taken as right. Nothing about our own harness or model is measured.
+- *Beside it, no line:* how many pairs the account needs on SkillsBench 1.1 (87 tasks, three models with and without the skills written for them; Apache-2.0). Its overall rates were seen before this was written.
+- *Runner.* `scripts/bench/self_update.sh OUT`.
+
 ### 3.8 Hardware tiers (R13)
 
 | Tier | Machine | What may be gated here |
