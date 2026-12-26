@@ -24,19 +24,23 @@ mod common;
 
 use common::*;
 use om_drive::lane::prefix_digest;
-use om_drive::{DraftLane, DraftLength, Driver, EngineSpec, LaneTables};
+use om_drive::{DraftLane, DraftLength, DraftSource, Driver, EngineSpec, LaneTables, RecallLane};
 use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StepPlan};
+use om_regulator::balance::Pools;
+use om_regulator::ir::chance::{Held as Kind, Price};
 use om_regulator::ir::proposal::ProposalVerdict;
 use om_regulator::ir::regulator::{EventBody, Mode};
 use om_sched::types::Request;
-use std::collections::BTreeMap;
+use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
 
 fn lane_spec(f: &Fixture, length: DraftLength) -> EngineSpec {
     EngineSpec {
         draft: Some(DraftLane {
             length,
-            source: om_drive::DraftSource::Session,
+            source: DraftSource::Session,
             efe_beta: None,
         }),
         ..f.spec.clone()
@@ -83,7 +87,17 @@ fn drive(
     spec: &EngineSpec,
     reqs: &[Request],
 ) -> (Driver, BTreeMap<u64, Vec<u32>>) {
-    let mut d = Driver::open(lane_config(f, s, Mode::Shadow), spec, f.identity.clone()).unwrap();
+    drive_in(Mode::Shadow, f, s, spec, reqs)
+}
+
+fn drive_in(
+    mode: Mode,
+    f: &Fixture,
+    s: Shape,
+    spec: &EngineSpec,
+    reqs: &[Request],
+) -> (Driver, BTreeMap<u64, Vec<u32>>) {
+    let mut d = Driver::open(lane_config(f, s, mode), spec, f.identity.clone()).unwrap();
     // The digest check reads pages live, so it checks nothing while the
     // engine captures steps (two in flight). The lane never plans a step
     // ahead and is served one (packet F3-CAPTURE); under ASYNC-1's depth 2
@@ -298,6 +312,205 @@ fn the_tables_rebuilt_from_the_written_logs_equal_the_live_ones_and_the_run_repl
             );
         }
     }
+}
+
+/// Packet POOLS. The store holds each request's text as it will be, and a copy
+/// whose reply is wrong at every fifth token, so offers are right and wrong.
+/// Shadow plans the drafts of the run without pools; Acting plans the length
+/// the pools take, and the tokens are the same in all of them. What was told
+/// to the regulator is what the replies say. Each run replays from its record.
+#[test]
+fn the_pools_decide_the_length_in_acting_and_change_no_token() {
+    let f = Fixture::new(true);
+    // Pages to spare, so the free ones never cut a draft (`DraftView::cap`):
+    // the count by hand below does not follow them.
+    let shape = Shape {
+        pages: 64,
+        prefix_cache: false,
+        ..one_at_a_time()
+    };
+    // A page is 4 tokens, so the last step of each prompt feeds one token, as
+    // the steps after it do, and the lane is asked from there on.
+    let reqs: Vec<Request> = (0..6)
+        .map(|i| request(i + 1, prompt(3 + i as u32, 9 + 4 * (i as u32 % 3)), 30))
+        .collect();
+    let (_, plain) = drive(&f, shape, &f.spec, &reqs);
+    let texts: BTreeMap<u64, Vec<u32>> = reqs
+        .iter()
+        .map(|r| (r.id, [r.prompt.clone(), plain[&r.id].clone()].concat()))
+        .collect();
+    let wrong = |r: &Request| {
+        let mut t = texts[&r.id].clone();
+        t.iter_mut()
+            .skip(r.prompt.len())
+            .step_by(5)
+            .for_each(|t| *t = 250 - *t % 7);
+        t
+    };
+    let sessions: Vec<Vec<u32>> = reqs
+        .iter()
+        .map(|r| {
+            if r.id % 2 == 0 {
+                wrong(r)
+            } else {
+                texts[&r.id].clone()
+            }
+        })
+        .collect();
+    let store = Arc::new(Store::build(CARD_PARAMS, &sessions).unwrap());
+    let spec = |pools: Option<Vec<Price>>| EngineSpec {
+        draft: Some(DraftLane {
+            length: DraftLength::MatchLength,
+            source: DraftSource::Recall(RecallLane {
+                store: Arc::clone(&store),
+                rule: Rule::Freq,
+                pools,
+            }),
+            efe_beta: None,
+        }),
+        ..f.spec.clone()
+    };
+    let prices = [(3, 216), (1, 163)].map(|(length, hundredths)| Price { length, hundredths });
+    let with = spec(Some(prices.to_vec()));
+    let drafts = |d: &Driver| -> Vec<(u64, u32, u8)> {
+        let log = d.regulator_log().unwrap().unwrap();
+        let admitted = |r: &om_regulator::Receipt| match &r.body().event {
+            EventBody::Propose(b) => {
+                assert_eq!(b.verdict, ProposalVerdict::Admitted);
+                Some((b.seq.0, b.header.fields().prefix_len, b.header.len()))
+            }
+            _ => None,
+        };
+        log.receipts().iter().filter_map(admitted).collect()
+    };
+    let (without, got) = drive(&f, shape, &spec(None), &reqs);
+    assert_eq!(got, plain);
+    let mut chosen = Vec::new();
+    for mode in [Mode::Shadow, Mode::Acting] {
+        let (d, got) = drive_in(mode, &f, shape, &with, &reqs);
+        assert_eq!(got, plain, "{mode:?}");
+        if mode == Mode::Shadow {
+            assert_eq!(drafts(&d), drafts(&without));
+        }
+        let live = d.lane_tables().unwrap();
+        let log = d.regulator_log().unwrap().unwrap();
+        // The run again by hand: where the store has an offer, how much of it
+        // is drafted, and, once its tokens exist, how many were right.
+        let (mut asked, mut told) = (Vec::new(), Vec::new());
+        let mut pools = Pools::default();
+        for r in &reqs {
+            let text = &texts[&r.id];
+            let mut p = r.prompt.len();
+            let mut waiting = VecDeque::new();
+            while p < text.len() || !waiting.is_empty() {
+                let due = |w: &(usize, Kind, usize, u8)| w.0 <= p.min(text.len());
+                while let Some((_, held, fit, right)) = waiting.pop_front_if(|w| due(w)) {
+                    pools.take(held, &prices[fit..], right);
+                    told.push((r.id, right));
+                }
+                let (verdict, behind) = store.read_freq(&text[..p.min(text.len())], None);
+                // The reply's last token is never drafted: a step gives one.
+                let left = text.len().saturating_sub(p + 1);
+                let offer = match verdict {
+                    Verdict::Recall { tokens, .. } => tokens[..tokens.len().min(left)].to_vec(),
+                    _ => Vec::new(),
+                };
+                let same = offer.iter().zip(text.get(p..).unwrap_or(&[]));
+                let right = same.take_while(|(a, b)| a == b).count();
+                let mut length = 0;
+                if !offer.is_empty() {
+                    let b = behind.unwrap();
+                    let held = Kind::of(b.longest, b.voters, b.agree);
+                    let fit = usize::from(offer.len() < 3);
+                    let says = pools.says(held, &prices[fit..]).1;
+                    length = match mode {
+                        Mode::Acting if says[0] > 0 && says[0] >= says[1] => [3, 1][fit],
+                        Mode::Acting if says[1] > 0 => 1,
+                        Mode::Acting => 0,
+                        _ => offer.len(),
+                    };
+                    asked.push((r.id, length as u8));
+                    let most = [3, 1][fit];
+                    let seen = (right + 1).min(most);
+                    waiting.push_back((
+                        (p + seen).min(text.len()),
+                        held,
+                        fit,
+                        right.min(most) as u8,
+                    ));
+                }
+                p += 1 + right.min(length);
+            }
+        }
+        let events = |pick: fn(&EventBody) -> Option<(u64, u8)>| -> Vec<(u64, u8)> {
+            let all = log.receipts().iter();
+            all.filter_map(|r| pick(&r.body().event)).collect()
+        };
+        let chances = events(|e| match e {
+            EventBody::Chance(c) => Some((c.seq().0, c.chosen())),
+            _ => None,
+        });
+        assert_eq!(chances, asked, "{mode:?}");
+        let settled = events(|e| match e {
+            EventBody::Settled(s) => Some((s.seq().0, s.right())),
+            _ => None,
+        });
+        assert_eq!(settled, told, "{mode:?}");
+        let taken: Vec<u8> = chances.iter().map(|c| c.1).collect();
+        assert_eq!(
+            LaneTables::rebuild(&log, d.input_log().unwrap()).unwrap(),
+            live
+        );
+        let dir = Dir::new(&format!("lane-pools-{mode:?}"));
+        let rec = d.finish(&dir.file("run")).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &with, None).unwrap();
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &spec(None), None);
+        assert!(e.unwrap_err().to_string().contains("scheduler policy"));
+        chosen.push(taken);
+    }
+    // Replies that end at a stop token, inside a right offer and inside a
+    // wrong one: no chance is left open.
+    let stopped: Vec<Request> = reqs[..2]
+        .iter()
+        .map(|r| Request {
+            stop_tokens: vec![plain[&r.id][9]],
+            ..r.clone()
+        })
+        .collect();
+    for mode in [Mode::Shadow, Mode::Acting] {
+        let (d, got) = drive_in(mode, &f, shape, &with, &stopped);
+        assert!(got.values().all(|t| t.len() <= 10), "{got:?}");
+        let log = d.regulator_log().unwrap().unwrap();
+        let of = |pick: fn(&EventBody) -> Option<u64>| -> Vec<u64> {
+            let all = log.receipts().iter();
+            all.filter_map(|r| pick(&r.body().event)).collect()
+        };
+        let chances = of(|e| match e {
+            EventBody::Chance(c) => Some(c.seq().0),
+            _ => None,
+        });
+        assert!(chances.contains(&1) && chances.contains(&2), "{chances:?}");
+        let settled = of(|e| match e {
+            EventBody::Settled(s) => Some(s.seq().0),
+            _ => None,
+        });
+        assert_eq!(settled, chances, "{mode:?}");
+    }
+    // Acting drafted nothing at some chances and each length at others.
+    for length in [0, 1, 3] {
+        assert!(
+            chosen[1].contains(&length),
+            "never {length}: {:?}",
+            chosen[1]
+        );
+    }
+    assert!(chosen[0].iter().any(|l| *l > 3), "Shadow drafts the offer");
+    let e = Driver::open(lane_config(&f, shape, Mode::Off), &with, f.identity.clone());
+    let e = e.err().unwrap().to_string();
+    assert!(
+        e.starts_with("drive.lane: the draft pools need the regulator"),
+        "{e}"
+    );
 }
 
 #[test]

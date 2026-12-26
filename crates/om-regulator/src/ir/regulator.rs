@@ -45,6 +45,7 @@
 //!            policy:digest  prev:digest  seq:u64  payload
 //! kind     = 0x01 admit | 0x02 observe | 0x03 skip | 0x04 release | 0x05 decide
 //!          | 0x06 propose | 0x07 outcome | 0x08 scored
+//!          | 0x09 chance | 0x0a settled
 //! admit    = seq:u64  count:u8 (1..=8)  key:digest*          (strictly ascending)
 //! observe  = seq:u64  key:digest  source  state  q:u64  mu_prev:opt<u64>
 //!            e:opt<u64>  law:opt<w:u64 dir:u8 z_prev:u64>  reading  surprise
@@ -83,6 +84,22 @@
 //!            what happened, -ln p; added under version 2 as kind 6 was,
 //!            refused in any other version, and a reader before it refuses
 //!            it as an unknown kind)
+//! chance   = seq:u64  key:digest  held  mode:u8 (shadow|acting)
+//!            leak:u8 (0x01 none | 0x02 1/2048 | 0x03 1/512 | 0x04 1/128
+//!                     | 0x05 1/32 | 0x06 1/8)
+//!            count:u8 (1..=4)  (length:u8 (1..=16, strictly descending)
+//!            price:u32 (hundredths of a plain step)  says:i64)*
+//!            default:u8  proposed:u8  returned:u8
+//!            (packet POOLS: one place a stored draft could go, the steps the
+//!            pool of its kind says each length saves, in 1/256 hundredths,
+//!            and the length chosen; read under version 2 only, as kind 7)
+//! settled  = seq:u64  key:digest  chance:u64 (that receipt's seq)  held
+//!            most:u8  right:u8 (<= most)
+//!            (packet POOLS: how many of the chance's first `most` tokens the
+//!            sequence went on to produce, drafted or not)
+//! held     = matched:u8 (0x01 3 | 0x02 4 to 5 | 0x03 6 to 8 | 0x04 9 to 16
+//!                        | 0x05 more)
+//!            votes:u8 (0x01 one | 0x02 split | 0x03 same)
 //! decide   = mode:u8 (shadow|acting)  point:u8  subject  count:u8 (1..=16)
 //!            (action cost)*  default:u8  returned:u8  proposed:opt<u8>
 //!            (admissible:u8 surprise:i64 tokens:i64 micros:i64 pages:i64 total:i64)*
@@ -131,6 +148,7 @@
 //! the offset of the field. `decode(encode(x)) == x` and
 //! `encode(decode(b)) == b` for every accepted `b`.
 
+use crate::ir::chance::{ChanceBody, Held, Price, SettledBody, MAX_LENGTHS};
 use crate::ir::proposal::{
     ProposalBinding, ProposalFields, ProposalHeader, ProposalKind, ProposalVerdict,
 };
@@ -380,6 +398,25 @@ tagged! {
         AskedAgain = 2,
     }
 }
+tagged! {
+    /// Packet POOLS. How long the longest stored match is, in tokens.
+    Matched { Three = 1, FourToFive = 2, SixToEight = 3, NineToSixteen = 4, More = 5 }
+}
+tagged! {
+    /// Packet POOLS. How the matches of that length vote on the next token.
+    Votes {
+        /// There is one match.
+        One = 1,
+        /// Some hold another next token than the one proposed.
+        Split = 2,
+        /// All hold the one proposed.
+        Same = 3,
+    }
+}
+tagged! {
+    /// Packet POOLS. The share of what a pool holds that each chance drains.
+    Leak { None = 1, Per2048 = 2, Per512 = 3, Per128 = 4, Per32 = 5, Per8 = 6 }
+}
 
 /// The kind of one event, and of one receipt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -395,6 +432,10 @@ pub enum EventKind {
     /// Packet SC-1c. One settled eviction scored under every candidate
     /// predictor.
     Scored,
+    /// Packet POOLS. One place a stored draft could go, and what was chosen.
+    Chance,
+    /// Packet POOLS. What the sequence went on to produce there.
+    Settled,
 }
 
 impl EventKind {
@@ -408,6 +449,8 @@ impl EventKind {
             EventKind::Propose => 6,
             EventKind::Outcome => 7,
             EventKind::Scored => 8,
+            EventKind::Chance => 9,
+            EventKind::Settled => 10,
         }
     }
 }
@@ -1915,6 +1958,10 @@ pub enum EventBody {
     Outcome(OutcomeBody),
     /// Packet SC-1c.
     Scored(ScoredBody),
+    /// Packet POOLS.
+    Chance(ChanceBody),
+    /// Packet POOLS.
+    Settled(SettledBody),
 }
 
 impl EventBody {
@@ -1928,6 +1975,8 @@ impl EventBody {
             EventBody::Propose(_) => EventKind::Propose,
             EventBody::Outcome(_) => EventKind::Outcome,
             EventBody::Scored(_) => EventKind::Scored,
+            EventBody::Chance(_) => EventKind::Chance,
+            EventBody::Settled(_) => EventKind::Settled,
         }
     }
 }
@@ -1983,6 +2032,11 @@ fn put_outcome_surprise<S: ByteSink + ?Sized>(s: &mut S, x: OutcomeSurprise) {
             pi64(s, n.0);
         }
     }
+}
+
+fn put_held<S: ByteSink + ?Sized>(s: &mut S, h: Held) {
+    p8(s, h.matched.tag());
+    p8(s, h.votes.tag());
 }
 
 fn put_keys<S: ByteSink + ?Sized>(s: &mut S, k: &KeyList) {
@@ -2121,6 +2175,30 @@ impl ReceiptBody {
                     pi64(s, sc.predicted.0);
                     put_outcome_surprise(s, sc.surprise);
                 }
+            }
+            EventBody::Chance(b) => {
+                p64(s, b.seq().0);
+                s.put(&b.key().0);
+                put_held(s, b.held());
+                p8(s, b.mode().tag());
+                p8(s, b.leak().tag());
+                p8(s, b.prices().len() as u8);
+                for (price, says) in b.prices().iter().zip(b.says()) {
+                    p8(s, price.length);
+                    p32(s, price.hundredths);
+                    pi64(s, *says);
+                }
+                p8(s, b.default());
+                p8(s, b.proposed());
+                p8(s, b.chosen());
+            }
+            EventBody::Settled(b) => {
+                p64(s, b.seq().0);
+                s.put(&b.key().0);
+                p64(s, b.chance());
+                put_held(s, b.held());
+                p8(s, b.most());
+                p8(s, b.right());
             }
             EventBody::Outcome(b) => {
                 p8(s, b.point.tag());
@@ -2468,6 +2546,73 @@ impl ReceiptBody {
                 }
                 EventBody::Scored(
                     ScoredBody::new(point, block, (hits_bucket, age_bucket), happened, &scores)
+                        .map_err(|e| r.wrap(at, e))?,
+                )
+            }
+            9 if version != RECEIPT_VERSION_V1 => {
+                let at = r.at();
+                let seq = SeqId(r.u64("sequence")?);
+                let key = ProposerKey(r.digest("key")?.0);
+                let held = r.held()?;
+                let mode = r.tagged::<Mode>("chance mode")?;
+                let leak = r.tagged::<Leak>("leak")?;
+                let nat = r.at();
+                let n = usize::from(r.u8("length count")?);
+                if n > MAX_LENGTHS {
+                    return Err(r.refuse_at(
+                        nat,
+                        "a chance has more lengths than a table prices",
+                        format!("count={n}, max={MAX_LENGTHS}"),
+                    ));
+                }
+                let mut prices = [Price::default(); MAX_LENGTHS];
+                let mut says = [0i64; MAX_LENGTHS];
+                for i in 0..n {
+                    prices[i] = Price {
+                        length: r.u8("priced length")?,
+                        hundredths: r.u32("price")?,
+                    };
+                    says[i] = r.i64("what the pool says")?;
+                }
+                let default = r.u8("default length")?;
+                let body = ChanceBody::new(
+                    seq,
+                    key,
+                    held,
+                    mode,
+                    leak,
+                    &prices[..n],
+                    &says[..n],
+                    default,
+                )
+                .map_err(|e| r.wrap(at, e))?;
+                let cat = r.at();
+                let read = (r.u8("proposed length")?, r.u8("returned length")?);
+                if read != (body.proposed(), body.chosen()) {
+                    return Err(r.refuse_at(
+                        cat,
+                        "the lengths are not the ones the rule takes",
+                        format!(
+                            "proposed={}, returned={}, rule_proposed={}, rule_returned={}",
+                            read.0,
+                            read.1,
+                            body.proposed(),
+                            body.chosen()
+                        ),
+                    ));
+                }
+                EventBody::Chance(body)
+            }
+            10 if version != RECEIPT_VERSION_V1 => {
+                let at = r.at();
+                let seq = SeqId(r.u64("sequence")?);
+                let key = ProposerKey(r.digest("key")?.0);
+                let chance = r.u64("chance receipt")?;
+                let held = r.held()?;
+                let most = r.u8("tokens compared")?;
+                let right = r.u8("tokens right")?;
+                EventBody::Settled(
+                    SettledBody::new(seq, key, chance, held, most, right)
                         .map_err(|e| r.wrap(at, e))?,
                 )
             }
@@ -3486,6 +3631,13 @@ impl<'a> Reader<'a> {
         KeyList::new(&keys[..n]).map_err(|e| self.wrap(at, e))
     }
 
+    fn held(&mut self) -> Result<Held, OmError> {
+        Ok(Held {
+            matched: self.tagged::<Matched>("match length")?,
+            votes: self.tagged::<Votes>("votes")?,
+        })
+    }
+
     fn state(&mut self) -> Result<SpecState, OmError> {
         let at = self.at();
         let z = f64::from_bits(self.u64("z")?);
@@ -3780,7 +3932,10 @@ from_tag!(
     WeightsVersion,
     VictimRule,
     Happened,
-    Predictor
+    Predictor,
+    Matched,
+    Votes,
+    Leak
 );
 
 #[cfg(test)]
@@ -3985,7 +4140,58 @@ mod tests {
                 4,
             ),
             decide_body(),
+            header(EventBody::Chance(chance_body()), 6),
+            header(
+                EventBody::Settled(
+                    SettledBody::new(
+                        SeqId(3),
+                        ProposerKey([4; 32]),
+                        6,
+                        chance_body().held(),
+                        3,
+                        2,
+                    )
+                    .unwrap(),
+                ),
+                7,
+            ),
         ]
+    }
+
+    fn chance_body() -> ChanceBody {
+        let price = |length, hundredths| Price { length, hundredths };
+        ChanceBody::new(
+            SeqId(3),
+            ProposerKey([4; 32]),
+            Held {
+                matched: Matched::SixToEight,
+                votes: Votes::Split,
+            },
+            Mode::Shadow,
+            Leak::Per512,
+            &[price(3, 216), price(1, 163)],
+            &[-900, 1200],
+            9,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_chance_whose_lengths_are_not_the_rules_is_refused() {
+        let body = chance_body();
+        assert_eq!((body.proposed(), body.chosen()), (1, 9));
+        let bytes = header(EventBody::Chance(body), 6).encode();
+        for back in [1, 2] {
+            let mut bad = bytes.clone();
+            let at = bad.len() - back;
+            bad[at] = 3;
+            let text = message(ReceiptBody::decode(&bad, 0).unwrap_err());
+            assert!(text.contains("not the ones the rule takes"), "{text}");
+        }
+        // The two kinds are version 2's: a version-1 reader does not know them.
+        let mut old = bytes;
+        old[20] = 1;
+        assert!(message(ReceiptBody::decode(&old, 0).unwrap_err()).contains("offset=22"));
     }
 
     fn message(e: OmError) -> String {
@@ -4096,7 +4302,7 @@ mod tests {
             );
         }
         let mut bad = bytes.clone();
-        bad[22] = 9;
+        bad[22] = 11;
         assert!(message(ReceiptBody::decode(&bad, 0).unwrap_err()).contains("offset=22"));
         let mut bad = bytes;
         bad[26] = 2;

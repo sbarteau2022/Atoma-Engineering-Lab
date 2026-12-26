@@ -1,0 +1,95 @@
+P-9 TPPE as a recall address (model-free). hit@10 / hit@1 per arm and cell; M=2048, Q=1000.
+TREE    JOINT    sc=0.05 sp=0.05  HC 0.852/0.454  HL 0.918/0.651  EC 0.918/0.585  EL 0.960/0.807  HC-res 0.969/0.578  HC-rd 0.068/0.026  HC-rp 0.848/0.468
+    HC vs EC: BEHIND diff -0.066 [-0.081, -0.051]
+    HC vs HL: BEHIND diff -0.066 [-0.082, -0.051]
+    HC vs HC-rd: AHEAD  diff +0.784 [+0.758, +0.810]
+    HC-res vs HC: AHEAD  diff +0.117 [+0.098, +0.137]
+TREE    JOINT    sc=0.05 sp=0.3   HC 0.820/0.349  HL 0.890/0.491  EC 0.890/0.382  EL 0.934/0.543  HC-res 0.772/0.335  HC-rd 0.049/0.007  HC-rp 0.828/0.341
+    HC vs EC: BEHIND diff -0.070 [-0.088, -0.052]
+    HC vs HL: BEHIND diff -0.070 [-0.086, -0.054]
+    HC vs HC-rd: AHEAD  diff +0.771 [+0.744, +0.798]
+    HC-res vs HC: BEHIND diff -0.048 [-0.072, -0.025]
+TREE    JOINT    sc=0.2  sp=0.05  HC 0.289/0.093  HL 0.423/0.164  EC 0.417/0.136  EL 0.559/0.278  HC-res 0.669/0.154  HC-rd 0.071/0.021  HC-rp 0.290/0.087
+    HC vs EC: BEHIND diff -0.128 [-0.148, -0.108]
+    HC vs HL: BEHIND diff -0.134 [-0.154, -0.113]
+    HC vs HC-rd: AHEAD  diff +0.218 [+0.186, +0.249]
+    HC-res vs HC: AHEAD  diff +0.380 [+0.351, +0.412]
+TREE    JOINT    sc=0.2  sp=0.3   HC 0.278/0.070  HL 0.372/0.115  EC 0.376/0.104  EL 0.518/0.155  HC-res 0.308/0.065  HC-rd 0.049/0.010  HC-rp 0.286/0.061
+    HC vs EC: BEHIND diff -0.098 [-0.117, -0.079]
+    HC vs HL: BEHIND diff -0.094 [-0.114, -0.074]
+    HC vs HC-rd: AHEAD  diff +0.229 [+0.201, +0.259]
+    HC-res vs HC: AHEAD  diff +0.030 [+0.007, +0.053]
+TREE    CONTENT  sc=0.05 sp=-     HC 0.381/0.058  HL 0.381/0.058  EC 0.419/0.059  EL 0.419/0.059  HC-res 0.381/0.058  HC-rd 0.022/0.006  HC-rp 0.381/0.058
+    HC vs EC: BEHIND diff -0.038 [-0.051, -0.027]
+    HC vs HL: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HC-rd: AHEAD  diff +0.359 [+0.327, +0.389]
+    HC-res vs HC: LEVEL  diff +0.000 [+0.000, +0.000]
+TREE    CONTENT  sc=0.2  sp=-     HC 0.055/0.008  HL 0.055/0.008  EC 0.065/0.011  EL 0.065/0.011  HC-res 0.055/0.008  HC-rd 0.012/0.002  HC-rp 0.055/0.008
+    HC vs EC: BEHIND diff -0.010 [-0.016, -0.004]
+    HC vs HL: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HC-rd: AHEAD  diff +0.043 [+0.028, +0.059]
+    HC-res vs HC: LEVEL  diff +0.000 [+0.000, +0.000]
+TREE    POSITION sc=-    sp=0.05  HC 0.515/0.056  HL 1.000/0.708  EC 0.515/0.056  EL 1.000/0.708  HC-res 0.512/0.054  HC-rd 0.515/0.056  HC-rp 0.514/0.056
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: BEHIND diff -0.485 [-0.516, -0.454]
+    HC vs HC-rd: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC-res vs HC: LEVEL  diff -0.003 [-0.022, +0.016]
+TREE    POSITION sc=-    sp=0.3   HC 0.101/0.012  HL 0.299/0.041  EC 0.101/0.012  EL 0.299/0.041  HC-res 0.094/0.016  HC-rd 0.101/0.012  HC-rp 0.101/0.012
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: BEHIND diff -0.198 [-0.227, -0.169]
+    HC vs HC-rd: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC-res vs HC: LEVEL  diff -0.007 [-0.024, +0.011]
+CLUSTER JOINT    sc=0.05 sp=0.05  HC 1.000/0.958  HL 1.000/0.992  EC 1.000/0.959  EL 1.000/0.992  HC-res 1.000/0.939  HC-rd 0.072/0.013  HC-rp 1.000/0.955
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HC-rd: AHEAD  diff +0.928 [+0.911, +0.944]
+    HC-res vs HC: LEVEL  diff +0.000 [+0.000, +0.000]
+CLUSTER JOINT    sc=0.05 sp=0.3   HC 0.990/0.677  HL 0.991/0.707  EC 0.987/0.670  EL 0.990/0.697  HC-res 0.998/0.799  HC-rd 0.060/0.004  HC-rp 0.984/0.682
+    HC vs EC: LEVEL  diff +0.003 [+0.000, +0.007]
+    HC vs HL: LEVEL  diff -0.001 [-0.008, +0.006]
+    HC vs HC-rd: AHEAD  diff +0.930 [+0.914, +0.945]
+    HC-res vs HC: LEVEL  diff +0.008 [+0.002, +0.015]
+CLUSTER JOINT    sc=0.2  sp=0.05  HC 0.938/0.553  HL 0.971/0.815  EC 0.938/0.558  EL 0.973/0.822  HC-res 0.977/0.578  HC-rd 0.050/0.013  HC-rp 0.935/0.557
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: BEHIND diff -0.033 [-0.045, -0.023]
+    HC vs HC-rd: AHEAD  diff +0.888 [+0.867, +0.908]
+    HC-res vs HC: AHEAD  diff +0.039 [+0.028, +0.051]
+CLUSTER JOINT    sc=0.2  sp=0.3   HC 0.913/0.389  HL 0.963/0.527  EC 0.909/0.384  EL 0.963/0.526  HC-res 0.847/0.321  HC-rd 0.069/0.005  HC-rp 0.915/0.363
+    HC vs EC: LEVEL  diff +0.004 [-0.001, +0.009]
+    HC vs HL: BEHIND diff -0.050 [-0.064, -0.037]
+    HC vs HC-rd: AHEAD  diff +0.844 [+0.820, +0.867]
+    HC-res vs HC: BEHIND diff -0.066 [-0.085, -0.048]
+CLUSTER CONTENT  sc=0.05 sp=-     HC 0.958/0.420  HL 0.958/0.420  EC 0.958/0.420  EL 0.958/0.420  HC-res 0.958/0.420  HC-rd 0.011/0.000  HC-rp 0.958/0.420
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HC-rd: AHEAD  diff +0.947 [+0.933, +0.960]
+    HC-res vs HC: LEVEL  diff +0.000 [+0.000, +0.000]
+CLUSTER CONTENT  sc=0.2  sp=-     HC 0.388/0.058  HL 0.388/0.058  EC 0.388/0.058  EL 0.388/0.058  HC-res 0.388/0.058  HC-rd 0.010/0.003  HC-rp 0.388/0.058
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HC-rd: AHEAD  diff +0.378 [+0.347, +0.411]
+    HC-res vs HC: LEVEL  diff +0.000 [+0.000, +0.000]
+CLUSTER POSITION sc=-    sp=0.05  HC 0.522/0.049  HL 1.000/0.719  EC 0.522/0.049  EL 1.000/0.719  HC-res 0.517/0.059  HC-rd 0.522/0.049  HC-rp 0.522/0.049
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: BEHIND diff -0.478 [-0.510, -0.447]
+    HC vs HC-rd: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC-res vs HC: LEVEL  diff -0.005 [-0.021, +0.011]
+CLUSTER POSITION sc=-    sp=0.3   HC 0.083/0.009  HL 0.288/0.029  EC 0.083/0.009  EL 0.288/0.029  HC-res 0.077/0.009  HC-rd 0.083/0.009  HC-rp 0.084/0.009
+    HC vs EC: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC vs HL: BEHIND diff -0.205 [-0.235, -0.176]
+    HC vs HC-rd: LEVEL  diff +0.000 [+0.000, +0.000]
+    HC-res vs HC: LEVEL  diff -0.006 [-0.023, +0.011]
+
+R3 sanity: HC vs HC-rd in CONTENT cells: ['AHEAD', 'AHEAD', 'AHEAD', 'AHEAD']
+R1 hyperbolic sheet vs flat: HC AHEAD in 0 of 6 TREE cells, BEHIND in 6 of 12 -> FAILS
+R2 2:1 clock vs ladder, POSITION cells: clock AHEAD 0, ladder AHEAD 4 of 4 -> LADDER HOLDS
+R4 superposition vs mix, JOINT cells: resonance AHEAD 4, BEHIND 2 of 8 -> MIXED
+
+R5 moved pages (port of tppe_page.rs; share of f32 words equal, largest difference in ulp):
+  two_angle_v2          one move        equal 0.6732  max 1307.0 ulp
+  two_angle_v2          100-move chain  equal 0.1142  max 2000.0 ulp
+  two_angle_v2          round trip      equal 0.8108  max 2359.0 ulp
+  multiscale_spiral_v3  one move        equal 0.6896  max 4841.0 ulp
+  multiscale_spiral_v3  100-move chain  equal 0.1205  max 14033.0 ulp
+  multiscale_spiral_v3  round trip      equal 0.8505  max 2314.0 ulp
+R5 -> NOT EXACT

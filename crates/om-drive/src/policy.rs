@@ -785,6 +785,19 @@ pub fn acting_gate(
 }
 
 impl Shared {
+    /// Packet POOLS. Tells the regulator of the chances of `seq` that are
+    /// over.
+    pub fn settle_chances(&mut self, seq: u64) -> Result<(), OmError> {
+        let Some(lane) = self.lane.as_mut() else {
+            return Ok(());
+        };
+        let key = lane.key;
+        for right in lane.over(seq) {
+            self.reg.event(|r| r.settle(SeqId(seq), key, right))?;
+        }
+        Ok(())
+    }
+
     /// Asks the regulator at a scheduler point. In `Acting` every option is
     /// gated first ([`acting_gate`]); only then is the regulator asked.
     fn ask(

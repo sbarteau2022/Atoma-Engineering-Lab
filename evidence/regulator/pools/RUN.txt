@@ -1,0 +1,13 @@
+Packet POOLS (ONE_MIND.md section 3.7.17): the rule built in om-regulator (balance.rs) held against the arm `balance` of trial BALANCE-1.
+Run 2026-12-26. Machine: cloud container, Linux x86_64, 4 cores. A count; no model runs and nothing is timed. About 30 seconds for the ten cells.
+Command, once for each of c1 c2 c3 p1 p2: MODE=parity scripts/bench/balance.sh <corpus> OUT
+parity.txt is the ARM line of each cell. The program walks TEST with both rules and stops at the first chance where they differ in the leak in
+force, in what a length is said to save or in the length taken, or where the served store's reading of an offer (its longest match and
+its votes) names another kind than the trial's. It stopped nowhere, at 823,742 chances.
+Each line equals the `ARM balance` line of the same cell in evidence/regulator/balance/, so the change of the store's read moved nothing.
+All five corpora had been read before: this is a check of the build, not a second trial.
+
+Faults planted one at a time, 2026-12-26, and the scoped test run on each (cargo test, om-regulator's own tests or om-drive's `lane`). All nine
+were noticed: another default leak; the floor of 3 standard errors ignored; no leak on the savings; only the longest price fed; a wrong
+token counted as right; Acting drafting the whole offer; the regulator off let through; a stop token left in an offer; a step's last token
+not compared. A tenth, not settling at a reply's end, was not noticed, because nothing can be open there. That code was removed.

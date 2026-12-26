@@ -1,0 +1,108 @@
+P-10 (ONE_MIND §3.7.13), scripts/verify/tit_role.py. Linux x86-64 CPU, 2026-12-26. Criterion pushed at 8e037782 before the run.
+The first run of j1 stopped short of a verdict: one series (7,046 steps) holds no window of 8,192, the score was undefined and the printed FAIL meant nothing.
+Repair: leave out the cells that have no window. The other repair (the whole short series as the one window) gives (a) 0.834 (b) 0.963 (c) 0.643, also PASS.
+
+== j1, first run, as printed
+J1  series (steps): inf1/mlxlm/recorded 35695, inf1/mlxlm/cut 12431, inf1/omlx/recorded 10502, inf1/omlx/cut 7046, inf1/ours/recorded 35840, inf1/ours/cut 12449, inf1d/mlxlm/recorded 35695, inf1d/mlxlm/cut 12431, inf1d/now/recorded 35840, inf1d/now/cut 12449
+geometric mean of the relative RMS error, by query, then over all; largest gap in units of m
+           arm     w512    w2048    w8192      p95     page      ALL    gap
+        golden   1.1282   0.6005      nan      nan   0.2662      nan   1.72
+          hash   1.2308   0.6592      nan      nan   0.3274      nan  12.23
+ vdc-scrambled   1.3748   0.8777      nan      nan   0.4614      nan   1.00
+         sqrt2   1.2470   0.6992      nan      nan   0.2821      nan   1.81
+       every-m   1.1861   0.7688      nan      nan   0.4886      nan   1.00
+     every-m+1   1.2486   0.6696      nan      nan   0.2822      nan   1.25
+golden's error over each arm's, by rate 1/m, and by version of the series
+          hash m=4:nan m=8:nan m=16:nan m=32:nan m=64:nan  recorded:0.778 cut:nan
+ vdc-scrambled m=4:nan m=8:nan m=16:nan m=32:nan m=64:nan  recorded:0.351 cut:nan
+         sqrt2 m=4:nan m=8:nan m=16:nan m=32:nan m=64:nan  recorded:0.859 cut:nan
+       every-m m=4:nan m=8:nan m=16:nan m=32:nan m=64:nan  recorded:0.449 cut:nan
+     every-m+1 m=4:nan m=8:nan m=16:nan m=32:nan m=64:nan  recorded:0.983 cut:nan
+(a) over hash nan (<= 0.90)  (b) over the best with the same properties nan (<= 1.05)  (c) over every m-th nan (<= 1.05)
+J1 FAIL
+
+== j0
+J0  least gap in w items in a row, times w, worst over 65,536 starts
+             arm w=2     w=3     w=5     w=8     w=13    w=16    w=21    w=32    w=64     worst
+          golden  0.7639  0.7082  0.7295  0.7214  0.7245  0.5511  0.7233  0.6812  0.5204  0.5204
+           sqrt2  0.8284  0.5147  0.8579  0.5685  0.3827  0.4710  0.6182  0.3902  0.7804  0.3827
+             vdc  0.0000  0.0001  0.0001  0.0002  0.0003  0.0004  0.0005  0.0007  0.0015  0.0000
+   vdc-scrambled  0.0186  0.0279  0.0119  0.0191  0.0163  0.0201  0.0264  0.0242  0.0103  0.0103
+  deBruijn-Erdos  0.0000  0.0001  0.0001  0.0002  0.0003  0.0004  0.0005  0.0007  0.0014  0.0000
+best constant step of 200,000 over n <= 2000, no angle assumed: 0.382065 (1/phi^2 = 0.381966), guarantee 0.33286
+J0 HOLDS
+
+== j1
+J1  series (steps): inf1/mlxlm/recorded 35695, inf1/mlxlm/cut 12431, inf1/omlx/recorded 10502, inf1/omlx/cut 7046, inf1/ours/recorded 35840, inf1/ours/cut 12449, inf1d/mlxlm/recorded 35695, inf1d/mlxlm/cut 12431, inf1d/now/recorded 35840, inf1d/now/cut 12449
+geometric mean of the relative RMS error, by query, then over all; largest gap in units of m
+           arm     w512    w2048    w8192      p95     page      ALL    gap
+        golden   1.1282   0.6005   0.3264   0.0082   0.2662   0.2304   1.72
+          hash   1.2308   0.6592   0.3646   0.0134   0.3274   0.2797  12.23
+ vdc-scrambled   1.3748   0.8777   0.5629   0.0282   0.4614   0.4069   1.00
+         sqrt2   1.2470   0.6992   0.3457   0.0068   0.2821   0.2398   1.81
+       every-m   1.1861   0.7688   0.4949   0.0235   0.4886   0.3667   1.00
+     every-m+1   1.2486   0.6696   0.3424   0.0075   0.2822   0.2418   1.25
+golden's error over each arm's, by rate 1/m, and by version of the series
+          hash m=4:0.764 m=8:0.848 m=16:0.915 m=32:0.886 m=64:0.721  recorded:0.778 cut:0.877
+ vdc-scrambled m=4:0.651 m=8:0.700 m=16:0.505 m=32:0.523 m=64:0.484  recorded:0.351 cut:0.953
+         sqrt2 m=4:0.863 m=8:0.923 m=16:1.044 m=32:1.047 m=64:0.940  recorded:0.859 cut:1.085
+       every-m m=4:0.642 m=8:0.756 m=16:0.557 m=32:0.500 m=64:0.724  recorded:0.449 cut:0.905
+     every-m+1 m=4:0.884 m=8:0.950 m=16:0.942 m=32:1.050 m=64:0.945  recorded:0.983 cut:0.921
+(a) over hash 0.824 (<= 0.90)  (b) over the best with the same properties 0.961 (<= 1.05)  (c) over every m-th 0.628 (<= 1.05)
+J1 PASS
+
+== j3
+J3  share of others over the best constant step's; greedy's turn in degrees (median, share within 10 of 137.5)
+  n   H   tuned    step    golden     sqrt2     sqrt3    0.1rad   0.05rad  1/(2n+1)       vdc deBruijn-    random    greedy   turn
+  2   4  0.5545  0.2441     1.025     1.039     1.004     1.474     1.489     1.031     1.030     1.495     1.127     1.020    132.0 1.00
+  2   8  0.7824  0.3750     1.000     1.003     1.001     1.148     1.165     1.005     1.001     1.173     1.024     1.000    131.9 1.00
+  2  16  0.8929  0.3118     1.000     1.000     1.000     1.048     1.063     1.000     1.000     1.075     1.005     1.000    131.8 1.00
+  2  32  0.9469  0.3440     1.000     1.000     1.000     1.011     1.022     1.000     1.000     1.035     1.001     1.000    131.8 1.00
+  2  64  0.9736  0.3280     1.000     1.000     1.000     1.000     1.005     1.000     1.000     1.017     1.000     1.000    131.8 1.00
+  4   4  0.3955  0.2376     1.107     1.133     1.025     2.043     2.080     1.457     1.126     2.096     1.366     1.102    138.8 1.00
+  4   8  0.7035  0.3764     1.001     1.007     1.003     1.260     1.288     1.007     1.003     1.305     1.053     1.004    101.2 0.00
+  4  16  0.8531  0.1871     1.000     1.001     1.001     1.081     1.106     1.002     1.000     1.125     1.011     1.001    101.2 0.00
+  4  32  0.9271  0.2186     1.000     1.000     1.000     1.018     1.037     1.000     1.000     1.057     1.002     1.000    139.0 1.00
+  4  64  0.9637  0.2031     1.000     1.000     1.000     1.000     1.009     1.000     1.000     1.027     1.001     1.000    139.0 1.00
+  8   4  0.2478  0.2216     1.164     1.144     1.066     3.202     3.298     2.546     1.252     3.346     1.819     1.106    100.9 0.00
+  8   8  0.5874  0.1229     1.013     1.028     1.040     1.479     1.530     1.206     1.023     1.563     1.134     1.022    134.2 0.00
+  8  16  0.7957  0.1242     1.002     1.002     1.002     1.134     1.174     1.003     1.001     1.206     1.025     1.002    133.9 0.00
+  8  32  0.8986  0.1561     1.000     1.000     1.000     1.029     1.058     1.001     1.000     1.091     1.005     1.000    133.8 0.00
+  8  64  0.9495  0.1562     1.000     1.000     1.000     1.001     1.014     1.000     1.000     1.042     1.001     1.000    133.5 0.00
+ 16   4  0.1396  0.2198     1.095     1.093     1.179     5.524     5.788     4.978     1.320     5.938     2.619     1.000     79.2 0.00
+ 16   8  0.4298  0.1204     1.054     1.120     1.154     1.959     2.063     1.751     1.093     2.135     1.348     1.084     78.6 0.40
+ 16  16  0.7147  0.4377     1.007     1.005     1.005     1.219     1.289     1.117     1.004     1.343     1.057     1.006    103.1 0.00
+ 16  32  0.8577  0.0936     1.001     1.001     1.001     1.045     1.091     1.001     1.000     1.142     1.012     1.001    137.1 1.00
+ 16  64  0.9291  0.0938     1.000     1.000     1.000     1.001     1.021     1.000     1.000     1.065     1.003     1.000    116.0 0.00
+ 32   4  0.0679  0.4183     1.023     1.114     1.247    10.859    11.681    10.917     1.421    12.201     4.215     1.091    107.1 0.00
+ 32   8  0.2746  0.1175     1.075     1.224     1.259     2.918     3.165     2.935     1.224     3.342     1.771     1.051    113.8 0.12
+ 32  16  0.5977  0.0617     1.026     1.021     1.016     1.384     1.506     1.392     1.027     1.605     1.140     1.016    150.5 0.00
+ 32  32  0.7997  0.0621     1.002     1.002     1.002     1.071     1.142     1.075     1.002     1.225     1.027     1.002    152.3 0.00
+ 32  64  0.9002  0.0781     1.000     1.000     1.000     1.001     1.031     1.001     1.000     1.099     1.006     1.000    157.4 0.00
+  worst                     1.164     1.224     1.259    10.859    11.681    10.917     1.421    12.201     4.215     1.106
+J3 PASS (conditional)
+EMERGENCE NO: greedy settles at 137.5 degrees in 4 of 25 cells
+
+== j4
+J4  40 questions, 128 replies each; share right 0.060; different answers a question 32.6; tokens 359816
+           arm      G    95% interval  worst n vote 2..32    n=8   n=32 seen n=8
+        golden  0.752 [0.690, 0.837]    0.971     0.0991  0.080  0.121     6.24
+         sqrt2  0.737 [0.619, 0.903]    0.951     0.0988  0.082  0.124     6.25
+           vdc  0.729 [0.601, 0.859]    0.983     0.0974  0.084  0.124     6.19
+ vdc-scrambled  0.800 [0.770, 0.841]    0.982     0.0951  0.084  0.114     6.20
+ i/32 in order  0.902 [0.736, 1.077]    1.128     0.0967  0.082  0.127     5.86
+   i/n (bound)  0.768 [0.719, 0.825]    0.996     0.0972  0.085  0.127     6.19
+   independent  1.000 [1.000, 1.000]    1.000     0.0906  0.080  0.107     5.97
+golden over vdc (the best that does not know the count): 1.031 [0.866, 1.259] (<= 1.05)
+after the verdict, the same ratio over the whole spread of answers: golden 0.776, sqrt2 0.777, vdc 0.802, vdc-scrambled 0.811, i/32 in order 0.923, i/n (bound) 0.777, independent 1.000
+replies cut at 96 tokens: 0.558; questions never answered right: 8 of 40
+J4 PASS
+
+== attack (written after j1's verdict, not preregistered)
+longest wait between kept steps x rate, over every rate 1/64..1/2: golden 1.908, sqrt2 2.070; best of 999 steps 1.946, at 0.3820 turns; a coin has no bound
+all steps, recorded: golden beats 83 of 100 random constant steps (golden over their best 1.106, over their median 0.911); golden over hash 0.740, vdc-scrambled 0.634, sqrt2 0.898, every-m 0.420, every-m+1 0.985
+all steps, cut: golden beats 20 of 100 random constant steps (golden over their best 1.274, over their median 1.069); golden over hash 0.834, vdc-scrambled 1.058, sqrt2 1.123, every-m 1.034, every-m+1 0.939
+all steps, worst cell over the best random step there: golden 11.85, ahead of 68 of 100 random steps; hash 466.27, vdc-scrambled 104.50, sqrt2 8.48, every-m 8554.24, every-m+1 17.16
+first step of each stream set aside, recorded: golden beats 92 of 100 random constant steps (golden over their best 1.116, over their median 0.862); golden over hash 0.562, vdc-scrambled 0.765, sqrt2 0.944, every-m 0.802, every-m+1 0.913
+first step of each stream set aside, cut: golden beats 61 of 100 random constant steps (golden over their best 1.135, over their median 0.971); golden over hash 0.751, vdc-scrambled 0.959, sqrt2 1.013, every-m 0.969, every-m+1 1.011
+first step of each stream set aside, worst cell over the best random step there: golden 5.87, ahead of 97 of 100 random steps; hash 14.70, vdc-scrambled 94.87, sqrt2 19.13, every-m 102.75, every-m+1 23.40

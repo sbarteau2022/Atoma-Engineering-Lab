@@ -1,0 +1,7 @@
+F3 n=1: peak/mean=2.0000  sqrt(pi n)=1.7725
+F3 n=32: peak/mean=10.0658  sqrt(pi n)=10.0265
+TAK-4 Fejer n=32 peak/mean = 33.0 / mean 1
+F13 sums 578 bytes@16 9248 +gain/lag 12 = 9260 ; main RunningQ per 32 pairs bytes@8 5120
+H-F7 sums 296321 bytes 4.741 MB; KV tokens at d_k=2P=256,d_v=256: fp16 4630, fp32 2315, int8 9260
+rank bound F+1 = 2081 ; with the P equal constant features merged with eps: 2nP+2 = 2050
+A-P5 negative word magnitude start->stuck: [(1, 1), (100, 100), (4095, 4095), (4096, 4095), (4097, 4095), (5000, 4095), (1000000, 4095), (2147483648, 4095)]

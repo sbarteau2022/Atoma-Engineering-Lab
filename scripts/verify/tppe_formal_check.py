@@ -202,7 +202,7 @@ def gaps(turn, n):
 GA = 2 - PHI                                     # golden turn as a fraction of a circle (137.507... degrees)
 def worst_ratio(turn, upto=3000):
     w = 0.0
-    for n in range(2, upto+1, 7):
+    for n in range(2, upto+1):
         lo, hi = gaps(turn, n)
         w = max(w, hi/lo if lo > 1e-12 else float("inf"))
     return w
@@ -268,7 +268,10 @@ def mean_ratio(k_scale, n=60000):
 kcrit = (2-PHI)*WS / K
 r_hi, r_lo = mean_ratio(1.0), mean_ratio(0.5*kcrit)
 check("R4", abs(r_hi - 2.0) < 1e-3 and abs(r_lo - PHI) < 0.05, f"golden pair under the 2:1 coupling: at coded strength ratio becomes {r_hi:.4f}; at half the critical strength it stays {r_lo:.4f} (critical K = {kcrit*K:.4f})")
-# R5. A golden pair has no restoring force: a phase error put on it stays. A locked 2:1 pair removes it.
+# R5. A golden pair has no restoring force: a phase error put on it stays. A locked 2:1 pair removes the error from
+# the lock offset psi, not from the clock: the recurrence keeps Ks*f + Kf*s fixed, so a kick k on the fast phase
+# is shared by the two hands in ratio 2:1 (fast 2k*Ks/K, slow k*Ks/K). Corrected 2026-12-25 (audit A-1): the first
+# version compared psi for the locked pair with the raw phase for the golden pair and read that as "gone".
 def err_after(locked_pair, kick=0.3, n=400):
     f = s = 0.0; g = h = 0.0; g += kick
     for _ in range(n):
@@ -278,9 +281,12 @@ def err_after(locked_pair, kick=0.3, n=400):
             g, h = g + 0.1 - Kf*math.sin(p2), h + 0.05 + Ks*math.sin(p2)
         else:
             f, s, g, h = f + PHI*WS, s + WS, g + PHI*WS, h + WS
-    return abs(wrap((g - 2*h) - (f - 2*s))) if locked_pair else abs(wrap(g - f))
-e_l, e_g = err_after(True), err_after(False)
-check("R5", e_l < 1e-9 and abs(e_g - 0.3) < 1e-9, f"a 0.3 rad error on the fast phase after 400 steps: locked 2:1 pair {e_l:.1e}, uncoupled golden pair {e_g:.3f}")
+    return abs(wrap((g - 2*h) - (f - 2*s))), wrap(g - f), wrap(h - s)
+(e_l, df_l, ds_l), (_, df_g, ds_g) = err_after(True), err_after(False)
+kf_end, ks_end = 2*0.3*Ks/K, 0.3*Ks/K
+check("R5", e_l < 1e-9 and abs(df_l - kf_end) < 1e-9 and abs(ds_l - ks_end) < 1e-9 and abs(df_g - 0.3) < 1e-9 and ds_g == 0.0,
+      f"a 0.3 rad kick on the fast phase, 400 steps: locked 2:1 pair lock error {e_l:.1e}, but the hands stay moved "
+      f"(fast {df_l:.4f}, slow {ds_l:.4f}; the lock restores the ratio, not the clock); uncoupled golden pair fast {df_g:.3f}")
 
 print(f"\n{len(fails)} failed" if fails else "\nall checks pass")
 sys.exit(1 if fails else 0)

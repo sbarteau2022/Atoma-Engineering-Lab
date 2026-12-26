@@ -20,6 +20,9 @@
 //! - [`belief`] and [`learning`]: each stream's Beta belief of the draft
 //!   acceptance (packet J-10e) and what a proposer key carries from one
 //!   stream to the next (packet J-11, withheld by default);
+//! - [`balance`]: how long a stored draft should be, by what drafts of its
+//!   kind would have saved so far (packet POOLS); a caller asks it by the
+//!   Chance event and pays in what followed by the Settled event;
 //! - [`retired`]: the probability an observed outcome had before and after
 //!   the law's update (§3.7.1 L7a), recorded by the Observe receipt;
 //! - [`proposal`]: the one admission rule for a draft proposal (packet
@@ -90,6 +93,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod balance;
 pub mod belief;
 pub mod benefit;
 pub mod cordic;

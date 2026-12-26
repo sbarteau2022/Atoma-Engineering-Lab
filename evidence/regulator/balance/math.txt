@@ -1,0 +1,26 @@
+H-1 leak 1/2048 holds 2048.0 outcomes; a mean of 1/10 of the spread stands 6.4 standard errors from zero
+H-1 leak 1/512  holds  512.0 outcomes; a mean of 1/10 of the spread stands 3.2 standard errors from zero
+H-1 leak 1/128  holds  128.0 outcomes; a mean of 1/10 of the spread stands 1.6 standard errors from zero
+H-1 leak 1/32   holds   32.0 outcomes; a mean of 1/10 of the spread stands 0.8 standard errors from zero
+H-1 leak 1/8    holds    8.0 outcomes; a mean of 1/10 of the spread stands 0.4 standard errors from zero
+H-2 best leak 1/2048 at drift/noise 0.00049: drift missed is 0.9995 of noise let in; a leak four times too small has 2.13 times the error
+H-3 the paper's estimator passes its own floor at this leak after 6.33e+14 outcomes
+H-2 best leak 1/512  at drift/noise 0.00196: drift missed is 0.9980 of noise let in; a leak four times too small has 2.13 times the error
+H-3 the paper's estimator passes its own floor at this leak after 2.46e+12 outcomes
+H-2 best leak 1/128  at drift/noise 0.00784: drift missed is 0.9922 of noise let in; a leak four times too small has 2.13 times the error
+H-3 the paper's estimator passes its own floor at this leak after 9.51e+09 outcomes
+H-2 best leak 1/32   at drift/noise 0.03175: drift missed is 0.9688 of noise let in; a leak four times too small has 2.17 times the error
+H-3 the paper's estimator passes its own floor at this leak after 3.55e+07 outcomes
+H-2 best leak 1/8    at drift/noise 0.13363: drift missed is 0.8750 of noise let in; a leak four times too small has 2.31 times the error
+H-3 the paper's estimator passes its own floor at this leak after 1.15e+05 outcomes
+H-4 a belief with an outflow and no inflow, after 1000 chances passed over, from 90 right in 100:
+    fade 0.005: mean 0.600, evidence held 0.67 of 100
+    fade 0.020: mean 0.500, evidence held 0.00 of 100
+H-5 a kind that was always wrong (-1.16 steps a draft of 3) turns always right (+1.84):
+    leak 1/2048 drafts again after 1001 chances, whatever came before
+    leak 1/512  drafts again after 251 chances, whatever came before
+    leak 1/128  drafts again after 63 chances, whatever came before
+    leak 1/32   drafts again after 16 chances, whatever came before
+    leak 1/8    drafts again after 4 chances, whatever came before
+    no leak   drafts again after 64 chances, if 100 came before
+    no leak   drafts again after 13371 chances, if 21209 came before

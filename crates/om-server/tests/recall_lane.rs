@@ -15,6 +15,7 @@ mod common;
 use common::*;
 use hyper::{StatusCode, Version};
 use om_drive::{DraftLane, DraftLength, DraftSource, EngineSpec, LaneTables, RecallLane};
+use om_regulator::ir::chance::Price;
 use om_regulator::ir::proposal::{ProposalKind, ProposalVerdict};
 use om_regulator::ir::regulator::EventBody;
 use om_regulator::RegulatorLog;
@@ -55,11 +56,13 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
     let scoped_store = Arc::new(Store::build_with_pieces(CARD_PARAMS, &sessions, table()).unwrap());
     let scoped_other =
         Arc::new(Store::build_with_pieces(CARD_PARAMS, &sessions[..2], table()).unwrap());
-    for (rule, length) in [
-        (Rule::Freq, DraftLength::MatchLength),
-        (Rule::Torus, DraftLength::MatchLength),
-        (Rule::Recent, DraftLength::Fixed(3)),
-        (Rule::Scope, DraftLength::MatchLength),
+    let prices = [(3, 216), (1, 163)].map(|(length, hundredths)| Price { length, hundredths });
+    for (rule, length, pools) in [
+        (Rule::Freq, DraftLength::MatchLength, None),
+        (Rule::Freq, DraftLength::MatchLength, Some(prices.to_vec())),
+        (Rule::Torus, DraftLength::MatchLength, None),
+        (Rule::Recent, DraftLength::Fixed(3), None),
+        (Rule::Scope, DraftLength::MatchLength, None),
     ] {
         let (store, other) = if rule == Rule::Scope {
             (&scoped_store, &scoped_other)
@@ -71,6 +74,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
             source: DraftSource::Recall(RecallLane {
                 store: Arc::clone(store),
                 rule,
+                pools: pools.clone(),
             }),
             efe_beta: None,
         };
@@ -161,6 +165,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                 source: DraftSource::Recall(RecallLane {
                     store: Arc::clone(other),
                     rule,
+                    pools: pools.clone(),
                 }),
                 efe_beta: None,
             }),
@@ -180,12 +185,42 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                     } else {
                         Rule::Flat
                     },
+                    pools: None,
                 }),
                 efe_beta: None,
             }),
             ..spec.clone()
         };
         assert!(verify(&dir.0, rec.digest, &another_rule).is_err());
+        // Packet POOLS: the record holds what the pools said and what came of
+        // it, and does not verify as a run without them.
+        let chances = |r: &&om_regulator::Receipt| matches!(r.body().event, EventBody::Chance(_));
+        let settled = |r: &&om_regulator::Receipt| matches!(r.body().event, EventBody::Settled(_));
+        let counts = (
+            reg.receipts().iter().filter(chances).count(),
+            reg.receipts().iter().filter(settled).count(),
+        );
+        assert_eq!(counts.0 > 0, pools.is_some(), "{rule:?}: {counts:?}");
+        // Every reply ended by its length, so every chance is settled.
+        assert_eq!(counts.0, counts.1);
+        if pools.is_some() {
+            let without = EngineSpec {
+                draft: Some(DraftLane {
+                    length,
+                    source: DraftSource::Recall(RecallLane {
+                        store: Arc::clone(store),
+                        rule,
+                        pools: None,
+                    }),
+                    efe_beta: None,
+                }),
+                ..spec.clone()
+            };
+            let e = verify(&dir.0, rec.digest, &without)
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains("scheduler policy"), "{e}");
+        }
         if rule == Rule::Scope {
             // The same streams without the byte table are another store.
             let untabled = EngineSpec {
@@ -194,6 +229,7 @@ async fn a_served_recall_lane_answers_the_tokens_of_a_run_without_it_and_its_rec
                     source: DraftSource::Recall(RecallLane {
                         store: Arc::clone(&plain_store),
                         rule,
+                        pools: None,
                     }),
                     efe_beta: None,
                 }),

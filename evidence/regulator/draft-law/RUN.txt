@@ -1,0 +1,9 @@
+Trial LAW-1 (ONE_MIND.md section 3.7.16): one law for the drafting loop, counted over recorded agent sessions.
+Criterion, arms, runner and reader: commit 1d22c72e, pushed before corpora c2 and c3 were read by any drafting count.
+Run 2026-12-26 01:57Z. Machine: cloud container, Linux x86_64, 4 cores. A count; no model runs and nothing is timed. About 45 seconds.
+Commands: scripts/bench/draft_law.sh c1 OUT; ... c2 OUT; ... c3 OUT
+          python3 -I -B scripts/verify/draft_law.py read OUT/c2-fixed.txt OUT/c2-grow.txt OUT/c3-fixed.txt OUT/c3-grow.txt  (verdict.txt)
+          python3 -I -B scripts/verify/draft_law.py math  (math.txt)
+c1-*.txt is the development corpus the law was chosen on, not a result. c2-*.txt and c3-*.txt are the four cells of the verdict.
+After the run the program got the TRIED lines (chances and drafts of each kind, for arms law and frozen), to see why line A3 failed.
+All three corpora were then run again: with the TRIED lines taken out, the c2 and c3 files are byte for byte those of the first run.

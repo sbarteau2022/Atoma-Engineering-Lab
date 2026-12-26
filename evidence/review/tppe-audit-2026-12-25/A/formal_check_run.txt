@@ -1,0 +1,34 @@
+PASS  H1a  cosh d = 1 + sinh^2 u (1 - cos D), worst relative gap 1.7e-12
+PASS  H1b  at u = 0 every phase is the same point
+PASS  H1c  distance per radian of phase = sinh u: 0.0100, 1.1752, 74.19
+PASS  T1  chord^2 = 2[(1-cos Df)+(1-cos Ds)], worst gap 3.6e-15; the resolution does not depend on any radius
+PASS  T2  df^2+ds^2 = along^2 + across^2 with across = psi/sqrt5, worst gap 7.1e-15
+PASS  C1a  200 random detunings inside |delta| < 0.9 K (K = 0.6): sin psi* = delta/K, worst gap 4.4e-13
+PASS  C1b  locked step ratio fast:slow = 2, worst gap 1.8e-12
+PASS  C1c  coded rates 0.1 / 0.05 with no drive: delta = 0, psi = 0 exactly at every step (the clock at rest)
+PASS  C1d  |delta| > K: no lock in 100 of 100 (the phase slips)
+PASS  C2a  both phases step 0.066667 = (ks wf + kf ws)/(kf+ks) = 0.066667: ratio 1, not 2
+PASS  C2b  held apart by 0.035441 with sin(pi x) = (wf-ws)/(kf+ks); the source run printed 0.066667 and 0.035441
+PASS  C2c  psi = f - 2s is not held: -273.019412 at 4,096 (source run: -273.019411)
+PASS  K1a  harmonic identity, worst gap 4.4e-16
+PASS  K1b  least weight: locked 0.0e+00, unlocked -1.000
+PASS  Q1  m:1 lock at q levels per phase tells min(m q, q^2) places a slow turn (2:1 gives 2q: one more bit, same range)
+PASS  A1  the paper's Poincare-ball distance equals the Lorentz-sheet distance (ball radius tanh(u/2)), worst relative gap 7.8e-14
+PASS  A2  the paper's composite distance: triangle inequality broken in 0 of 20,000 random triples
+PASS  A3  the source's joint_well_cost (d_H + 0.25 torus chord term) is NOT a distance: triangle broken in 128 of 20,000; e.g. direct 0.1149 > by a midpoint 0.0612
+PASS  A4  the paper's curve l(t) = (t, 2t): winding vector (1, 2), largest step 0.100 rad, inside the Nyquist gate pi
+PASS  P1  on one lock the weight is (1 + cos Ds)^2, a function of the fundamental alone; worst gap 3.3e-15
+PASS  P2  under P-K the least amplitude that holds 2:1 is |delta|/K (bisection on 4 pushes, worst gap 1.1e-04)
+PASS  P3  locked, no lift: every state on the one closed curve (largest psi 0.0e+00); unlocked: psi visits all 8 of 8 sectors
+PASS  G1  turn 3/8: 8 directions ever used in 5,000 steps (repeats after 8)
+PASS  G2  golden turn: largest/smallest gap at most 2.6180 at every count to 3,000 (phi^2 = 2.6180)
+PASS  G3  worst gap ratio: sqrt2-1 3.41, pi-3 293.63, e-2 9.52; golden 2.62
+PASS  G4  sheet distance between consecutive positions: u=0.5 0.937, u=1.0 1.894, u=3.0 5.860, u=5.0 9.859 (tends to 2u - 0.141)
+PASS  G5  600 directions on the sphere, least separation / even spacing: one angle only 0.052; with height stepped 1/N 0.564
+PASS  R1  locked octave stack at 16 levels: 2 phases 32 states, 4 phases 128 states (a full 4-phase grid has 65536)
+PASS  R2  two channels with slow rates 1 : phi at 16 levels: 256 of 256 states used
+PASS  R3  two golden-spaced 2:1 clocks: 1024 states (octave stack of the same size 128); nearest return 0.0583 against 0.00013 for one clock
+PASS  R4  golden pair under the 2:1 coupling: at coded strength ratio becomes 2.0000; at half the critical strength it stays 1.6650 (critical K = 0.0191)
+PASS  R5  a 0.3 rad error on the fast phase after 400 steps: locked 2:1 pair 0.0e+00, uncoupled golden pair 0.300
+
+all checks pass

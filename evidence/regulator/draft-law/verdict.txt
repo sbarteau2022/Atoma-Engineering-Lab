@@ -1,0 +1,34 @@
+A1, the law against published and present rules
+  law     vs never     c2-fixed win -6.213 [-7.066, -5.504]   c2-grow win -6.664 [-7.537, -5.938]   c3-fixed win -6.398 [-7.197, -5.689]   c3-grow win -7.475 [-8.400, -6.658]
+  law     vs served    c2-fixed win -3.163 [-3.472, -2.862]   c2-grow win -3.344 [-3.725, -2.996]   c3-fixed win -3.275 [-3.795, -2.807]   c3-grow win -4.030 [-4.725, -3.405]
+  law     vs select    c2-fixed win -4.222 [-4.810, -3.720]   c2-grow win -4.638 [-5.290, -4.095]   c3-fixed win -5.300 [-5.979, -4.681]   c3-grow win -6.177 [-7.006, -5.440]
+  law     vs curve     c2-fixed win -5.850 [-6.215, -5.479]   c2-grow win -6.746 [-7.129, -6.377]   c3-fixed win -6.072 [-6.362, -5.788]   c3-grow win -6.471 [-6.828, -6.118]
+  law     vs suffix    c2-fixed win -0.601 [-0.747, -0.462]   c2-grow win -0.598 [-0.781, -0.408]   c3-fixed win -0.673 [-0.854, -0.492]   c3-grow win -0.754 [-0.943, -0.573]
+  law     vs ucb       c2-fixed win -3.863 [-4.064, -3.665]   c2-grow win -4.359 [-4.578, -4.146]   c3-fixed win -4.170 [-4.449, -3.903]   c3-grow win -4.564 [-4.874, -4.252]
+  law     vs nightjar  c2-fixed win -5.008 [-5.350, -4.673]   c2-grow win -5.622 [-5.999, -5.275]   c3-fixed win -5.455 [-5.868, -5.065]   c3-grow win -6.122 [-6.609, -5.664]
+A1: PASS
+A2, holding: the belief is named by what is held
+  law     vs one       c2-fixed win -4.321 [-4.672, -3.988]   c2-grow win -4.780 [-5.181, -4.400]   c3-fixed win -3.641 [-4.014, -3.291]   c3-grow win -4.027 [-4.425, -3.653]
+A2: PASS
+A3, holding: a belief that is passed over leaks
+  law     vs frozen    c2-fixed loss +0.118 [+0.008, +0.219]   c2-grow loss +0.208 [+0.069, +0.352]   c3-fixed win -0.249 [-0.416, -0.088]   c3-grow win -1.899 [-2.309, -1.537]
+A3: KILLED
+  law     vs step      c2-fixed win -2.453 [-2.572, -2.324]   c2-grow win -2.513 [-2.635, -2.378]   c3-fixed win -2.613 [-2.743, -2.471]   c3-grow win -2.555 [-2.703, -2.398]
+  law     vs session   c2-fixed win -0.469 [-0.565, -0.381]   c2-grow win -0.528 [-0.663, -0.403]   c3-fixed win -0.192 [-0.296, -0.100]   c3-grow win -0.179 [-0.250, -0.108]
+A4, free energy: information priced in steps
+  law     vs ucb-kind  c2-fixed win -1.120 [-1.385, -0.894]   c2-grow win -1.141 [-1.408, -0.893]   c3-fixed win -0.766 [-0.999, -0.569]   c3-grow win -0.757 [-0.953, -0.583]
+  valve   vs nats      c2-fixed win -0.391 [-0.465, -0.318]   c2-grow win -0.407 [-0.476, -0.340]   c3-fixed win -0.335 [-0.395, -0.276]   c3-grow win -0.469 [-0.523, -0.414]
+  valve   vs ratio     c2-fixed loss +0.245 [+0.169, +0.318]   c2-grow loss +0.237 [+0.155, +0.311]   c3-fixed loss +0.262 [+0.205, +0.322]   c3-grow loss +0.275 [+0.224, +0.330]
+  law     vs valve     c2-fixed win -0.483 [-0.571, -0.388]   c2-grow win -0.496 [-0.577, -0.403]   c3-fixed win -0.438 [-0.520, -0.354]   c3-grow win -0.498 [-0.575, -0.420]
+A4: PASS
+A5, TIT: when to look
+  golden  vs coin      c2-fixed win -0.032 [-0.060, -0.008]   c2-grow tie -0.025 [-0.058, +0.003]   c3-fixed tie +0.004 [-0.013, +0.022]   c3-grow tie -0.011 [-0.026, +0.003]
+  law     vs golden    c2-fixed tie +0.071 [-0.014, +0.152]   c2-grow tie +0.030 [-0.033, +0.091]   c3-fixed tie +0.035 [-0.024, +0.091]   c3-grow loss +0.104 [+0.069, +0.140]
+  golden  vs even      c2-fixed win -0.022 [-0.039, -0.005]   c2-grow tie -0.004 [-0.035, +0.025]   c3-fixed tie +0.000 [-0.017, +0.018]   c3-grow tie -0.012 [-0.026, +0.002]
+  law     vs even      c2-fixed tie +0.049 [-0.032, +0.124]   c2-grow tie +0.026 [-0.042, +0.089]   c3-fixed tie +0.035 [-0.018, +0.086]   c3-grow loss +0.092 [+0.058, +0.128]
+  law     vs coin      c2-fixed tie +0.039 [-0.065, +0.131]   c2-grow tie +0.005 [-0.072, +0.073]   c3-fixed tie +0.039 [-0.026, +0.095]   c3-grow loss +0.092 [+0.057, +0.128]
+A5a, golden beats a coin: NOT SHOWN
+A5b, a job for golden inside this loop: A STAND-IN, not told apart from the belief's own timing
+A6, the price of learning while serving
+  law     vs table     c2-fixed tie +0.070 [-0.053, +0.180]   c2-grow loss +0.225 [+0.143, +0.319]   c3-fixed tie -0.078 [-0.159, +0.010]   c3-grow tie -0.045 [-0.145, +0.059]
+A6: PASS

@@ -1,0 +1,17 @@
+L-1: what a draft teaches, over 64 beliefs a menu
+  menu (0, 1)    least value: linear -5.6e-17; the ratio form of PR-REG-VOI-1 -1.7e-04 (length 1, Beta(1, 1))
+    at the prior Beta(1, 1): linear {1: 0.0183}; ratio {1: -0.0002}; steps saved now {1: -0.13}
+  menu (0, 3, 1) least value: linear -4.4e-16; the ratio form of PR-REG-VOI-1 -3.4e-02 (length 1, Beta(1, 1.5))
+    at the prior Beta(1, 1): linear {3: 0.23, 1: 0.2033}; ratio {3: 0.0587, 1: 0.0261}; steps saved now {3: -0.0767, 1: -0.13}
+L-2: a kind whose drafts all fail
+  leak 0.005 menu (0, 1)    passed over after 1 failures, looked at again 359 chances later; from the strongest failing belief 1416; failing for ever costs 0.0016 steps a chance (52 looks in 20,000)
+  leak 0.005 menu (0, 3, 1) passed over after 2 failures, looked at again 22 chances later; from the strongest failing belief 941; failing for ever costs 0.0132 steps a chance (227 looks in 20,000)
+  leak 0.020 menu (0, 1)    passed over after 1 failures, looked at again 98 chances later; from the strongest failing belief 291; failing for ever costs 0.0060 steps a chance (191 looks in 20,000)
+  leak 0.020 menu (0, 3, 1) passed over after 2 failures, looked at again 17 chances later; from the strongest failing belief 177; failing for ever costs 0.0431 steps a chance (743 looks in 20,000)
+L-4: mean wait to the next look, in units of 1/rate (equal gaps 1/2, a coin 1 - r/2)
+  rate 0.010 golden 0.5525 coin 0.9950   least cost of watching, golden over coin 0.745
+  rate 0.050 golden 0.5478 coin 0.9750   least cost of watching, golden over coin 0.750
+  rate 0.080 golden 0.5495 coin 0.9600   least cost of watching, golden over coin 0.757
+  rate 0.200 golden 0.5541 coin 0.9000   least cost of watching, golden over coin 0.785
+  golden's worst over rates 0.005 to 0.499: 0.5589 at rate 0.499
+  equal gaps over a coin at small rates: 0.707

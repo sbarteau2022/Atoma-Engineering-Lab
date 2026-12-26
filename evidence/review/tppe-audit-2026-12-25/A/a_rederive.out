@@ -1,0 +1,54 @@
+== S-2: distance per radian vs distance of one radian
+u=0.01: sinh u (rate) = 0.0100; actual geodesic distance between directions 1 rad apart = 0.0096
+u=1.0: sinh u (rate) = 1.1752; actual geodesic distance between directions 1 rad apart = 1.0744
+u=5.0: sinh u (rate) = 74.2032; actual geodesic distance between directions 1 rad apart = 8.5300
+== S-1 in H3 (the checker used H2): ball vs sheet distance, 3D directions
+H3 ball vs Lorentz worst relative gap 3.0e-14
+== C-1: lock condition is dist(delta, 2piZ) <= K, not |delta| <= K
+delta=6.5832 (|delta|>K=0.6): wrapped psi moves by 8.25e-12 over 1000 steps; unwrapped advance per step 6.2832
+delta=12.3664 (|delta|>K=0.6): wrapped psi moves by 7.05e-11 over 1000 steps; unwrapped advance per step 12.5664
+K=2.5, delta=0.1 (|delta|<=K, lock 'exists'): wrapped psi sequence [-1.0287, 1.2129, -1.0287, 1.2129, -1.0287, 1.2129, -1.0287, 1.2129]
+K=4.0, delta=0.1 (|delta|<=K, lock 'exists'): wrapped psi sequence [2.1806, -0.9984, 2.464, 0.0564, -0.0692, 0.3073, -0.8027, 2.1742]
+== P-3: unlocked (|delta|>K) can still be a CLOSED orbit (Arnold tongue p/q), not dispersal
+delta in (K, pi], K=0.6: 131 of 2000 grid pushes give a periodic (closed) psi orbit with period <= 40
+first delta seen for some (p,q): {(1, 2): 3.0545, (1, 3): 2.1205, (1, 4): 1.649, (1, 5): 1.372, (2, 5): 2.5348, (1, 6): 1.1916, (1, 7): 1.0683, (2, 7): 1.8625}
+== C-2: the clock/deviation split is local; around the psi-circle the clock shifts
+one turn of psi along (1,-2) lands on the clock curve at along-offset -19.6695 of its length 14.0496 = -1.400 of a clock turn
+== C-4/K1: nonnegativity does not pick out the 2:1 line
+line Dfast = 0 Dslow: least weight +0.0000
+line Dfast = 1 Dslow: least weight -1.0000
+line Dfast = 2 Dslow: least weight +0.0000
+line Dfast = 3 Dslow: least weight -1.0000
+line Dfast = 4 Dslow: least weight -0.5225
+line Dfast = 5 Dslow: least weight -1.0000
+fraction of the (Dslow, Dfast) torus with weight >= 0: 0.791
+== R5: what a locked pair does with a 0.3 rad kick on the fast phase
+after 400 steps: psi error 0.0e+00; fast-phase error 0.150000; slow-phase error 0.075000
+predicted from the invariant Ks*f + Kf*s: fast 0.150000, slow 0.075000
+== R2: is 256/256 special to golden?
+ratio phi: 256 of 256
+ratio sqrt2: 256 of 256
+ratio e-1: 256 of 256
+ratio 1.6 (=8/5): 192 of 256
+ratio 1.5 (=3/2): 64 of 256
+ratio 2 (octave): 32 of 256
+== R4: critical K
+(2 - phi) * 0.05 = 0.01910
+== G4 limit
+2 ln sin(a/2) = -0.1408
+== P-6 / G2-G3: evenness measures over EVERY count (the checker samples every 7th)
+golden 2-phi        : sup gap ratio n<=3000 (every n) 2.6180; sup n*maxgap 1.8937
+sqrt2-1             : sup gap ratio n<=3000 (every n) 3.4142; sup n*maxgap 2.0598
+e-2                 : sup gap ratio n<=3000 (every n) 9.5227; sup n*maxgap 2.9015
+pi-3                : sup gap ratio n<=3000 (every n) 293.6346; sup n*maxgap 24.2934
+noble 1/(2+1/phi)   : sup gap ratio n<=3000 (every n) 2.6180; sup n*maxgap 1.8937
+sqrt3-1             : sup gap ratio n<=3000 (every n) 3.7321; sup n*maxgap 2.1537
+== star discrepancy N*D*_N/ln N (another 'evenness at every count')
+golden 2-phi        : max over N in [100,6000] of N D*_N / ln N = 0.5177
+sqrt2-1             : max over N in [100,6000] of N D*_N / ln N = 0.4866
+e-2                 : max over N in [100,6000] of N D*_N / ln N = 0.6024
+sqrt3-1             : max over N in [100,6000] of N D*_N / ln N = 0.4526
+== search: any alpha with sup gap ratio (n<=600) below golden's?
+golden sup to 600: 2.6180; best of 1500 random alpha: 3.5247 at alpha=0.380142
+== lemniscate: is l(t)=(t,2t) self-intersecting on T2?
+repeated points of (t, 2t) mod 2pi over one period, 100000 samples: 0

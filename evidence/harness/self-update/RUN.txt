@@ -1,0 +1,8 @@
+Trial UPDATE-1 (ONE_MIND 3.7.19), 2026-12-26, cloud Linux, 4 cores.
+Criterion: commit 158e4a24, pushed before the TEST models were read.
+test.txt    scripts/bench/self_update.sh OUT test   (run twice, the same bytes)
+fit.txt     the same on the FIT models, seen before the criterion
+rare.txt    exploratory, written after test.txt was read
+skills.txt  SkillsBench 1.1, no line
+math.txt    scripts/verify/self_update_rule.py
+Data: pinned by revision and sha256 in the runner; fetched, not kept here.

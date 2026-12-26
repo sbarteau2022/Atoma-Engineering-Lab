@@ -14,6 +14,7 @@ mod common;
 use common::*;
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
+use om_regulator::ir::chance::{Held, Price};
 use om_regulator::ir::regulator::{
     Bases, Calibration, Decision, DecisionPoint, EventBody, FreeEnergyTerms, Mode,
     ObservationSource, PlanAction, PlanCost, PlanOption, SeqId, SkipReason, Subject, ThrottleRule,
@@ -1256,4 +1257,74 @@ fn a_log_that_gives_its_frames_away_writes_the_same_file() {
         assert!(std::panic::catch_unwind(part).is_err(), "a part as a file");
     }
     assert!(run.log.whole().is_ok());
+}
+
+/// Packet POOLS: chances and what came of them, over two sequences.
+#[test]
+fn the_pools_answer_from_every_chance_replay_and_outlive_the_sequence() {
+    let key = key(7);
+    let price = |length, hundredths| Price { length, hundredths };
+    let prices = [price(3, 216), price(1, 163)];
+    let held = Held::of(5, 3, 3);
+    for mode in [Mode::Shadow, Mode::Acting] {
+        let mut reg = Regulator::new(policy(mode, ThrottleRule::Proportional));
+        let mut log = RegulatorLog::new(policy(mode, ThrottleRule::Proportional));
+        let mut keep = |r: om_regulator::Receipt| log.append(r).unwrap();
+        keep(reg.admit(SeqId(1), &[key]).unwrap());
+        // Nothing is known: no draft in Acting, the caller's own in Shadow.
+        let own = 9;
+        let acts = |length| if mode == Mode::Acting { length } else { own };
+        let (length, receipt) = reg.chance(SeqId(1), key, held, &prices, own).unwrap();
+        let EventBody::Chance(first) = receipt.body().event else {
+            panic!("not a chance");
+        };
+        assert_eq!(
+            (length, first.proposed(), first.says()),
+            (acts(0), 0, &[0i64, 0][..])
+        );
+        keep(receipt);
+        // A second waits behind it: they settle in the order they came.
+        keep(reg.chance(SeqId(1), key, held, &prices, own).unwrap().1);
+        keep(reg.settle(SeqId(1), key, 3).unwrap());
+        let (length, receipt) = reg.chance(SeqId(1), key, held, &prices, own).unwrap();
+        // Three right: 400 - 216 against 200 - 163 hundredths saved.
+        let EventBody::Chance(next) = receipt.body().event else {
+            panic!("not a chance");
+        };
+        assert_eq!(next.says(), &[184 * 256, 37 * 256]);
+        assert_eq!((length, next.proposed()), (acts(3), 3));
+        keep(receipt);
+        // Another kind has learned nothing; only the length that fits is asked.
+        let other = Held::of(5, 3, 2);
+        let (_, receipt) = reg.chance(SeqId(1), key, other, &prices[1..], own).unwrap();
+        let EventBody::Chance(alone) = receipt.body().event else {
+            panic!("not a chance");
+        };
+        assert_eq!((alone.most(), alone.proposed()), (1, 0));
+        keep(receipt);
+        assert!(msg(reg.settle(SeqId(1), key, 4)).contains("more tokens are right"));
+        for right in [0, 1, 1] {
+            keep(reg.settle(SeqId(1), key, right).unwrap());
+        }
+        assert!(msg(reg.settle(SeqId(1), key, 0)).contains("no chance is open"));
+        // A chance open at release is dropped, and what was learned is not.
+        keep(reg.chance(SeqId(1), key, held, &prices, own).unwrap().1);
+        keep(reg.release(SeqId(1)).unwrap());
+        assert!(msg(reg.chance(SeqId(1), key, held, &prices, own)).contains("seq=1"));
+        keep(reg.admit(SeqId(2), &[key]).unwrap());
+        assert!(msg(reg.settle(SeqId(2), key, 0)).contains("no chance is open"));
+        for _ in 0..16 {
+            let (length, receipt) = reg.chance(SeqId(2), key, held, &prices, own).unwrap();
+            assert_eq!(length, acts(3));
+            keep(receipt);
+        }
+        let e = msg(reg.chance(SeqId(2), key, held, &prices, own));
+        assert!(e.contains("more chances wait"), "{e}");
+        let bytes = log.encode();
+        let back = RegulatorLog::decode_verified(&bytes, log.head()).unwrap();
+        assert_eq!(replay(&back).unwrap().head(), reg.head());
+    }
+    let mut off = Regulator::new(policy(Mode::Off, ThrottleRule::Proportional));
+    off.admit(SeqId(1), &[key]).unwrap();
+    assert!(msg(off.chance(SeqId(1), key, held, &prices, 3)).contains("mode=Off"));
 }
