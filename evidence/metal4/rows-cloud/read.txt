@@ -1,0 +1,93 @@
+8-bit, T in ms (the two passes)
+  old   1 rows    82.12   (   80.42    106.15)     82.12 a row
+  old   2 rows    81.74   (   79.09    141.94)     40.87 a row
+  old   3 rows    77.42   (   78.20    105.75)     25.81 a row
+  old   4 rows    91.97   (   87.50    109.29)     22.99 a row
+  old   5 rows    90.67   (   75.96    195.31)     18.13 a row
+  old   6 rows    90.44   (   89.62    101.98)     15.07 a row
+  old   7 rows   271.69   (  254.03    286.75)     38.81 a row
+  old   8 rows   314.15   (  314.20    323.34)     39.27 a row
+  new   1 rows    78.17   (  132.96     66.81)     78.17 a row
+  new   2 rows    84.31   (   88.40     80.30)     42.15 a row
+  new   3 rows    80.94   (   92.43     75.50)     26.98 a row
+  new   4 rows    81.12   (   93.88     77.41)     20.28 a row
+  new   5 rows    81.05   (   89.52     76.34)     16.21 a row
+  new   6 rows    83.08   (   84.54     78.77)     13.85 a row
+  new   7 rows    93.00   (  106.85     85.61)     13.29 a row
+  new   8 rows    96.98   (  112.80     93.38)     12.12 a row
+  new   9 rows    96.96   (   99.85     93.92)     10.77 a row
+  new  10 rows   105.79   (   97.48    112.19)     10.58 a row
+  new  11 rows   110.99   (  109.26    113.24)     10.09 a row
+  new  12 rows   107.96   (  108.71    105.45)      9.00 a row
+  new  13 rows   118.41   (  127.11    114.88)      9.11 a row
+  new  14 rows   120.29   (  124.72    116.70)      8.59 a row
+  new  15 rows   130.64   (  142.13    123.45)      8.71 a row
+  new  16 rows   126.19   (  130.35    122.97)      7.89 a row
+  new  17 rows   135.37   (  136.35    133.69)      7.96 a row
+  new  18 rows   141.76   (  138.42    148.63)      7.88 a row
+  new  19 rows   151.46   (  157.26    147.88)      7.97 a row
+  new  20 rows   152.06   (  149.17    154.39)      7.60 a row
+  new  21 rows   151.77   (  151.39    152.46)      7.23 a row
+  new  22 rows   165.97   (  175.08    163.61)      7.54 a row
+  new  23 rows   166.61   (  166.40    168.82)      7.24 a row
+  new  24 rows   177.98   (  177.30    174.32)      7.42 a row
+  new  25 rows   173.37   (  173.02    180.82)      6.93 a row
+  new  26 rows   190.24   (  200.79    180.48)      7.32 a row
+  new  27 rows   196.44   (  205.60    197.55)      7.28 a row
+  new  28 rows   201.98   (  199.90    206.69)      7.21 a row
+  new  29 rows   221.08   (  208.40    232.43)      7.62 a row
+  new  30 rows   206.40   (  210.65    202.75)      6.88 a row
+  new  31 rows   199.76   (  209.38    194.53)      6.44 a row
+  new  32 rows   209.96   (  210.19    210.06)      6.56 a row
+  CONTROL old T(8)/T(4) = 3.42
+  FLAT    new T(8)/T(4) = 1.20: holds
+  STEPS   median 2.03 ms, over twice that at rows [2, 7, 10, 11, 13, 15]
+  SMALL   new/old at 1 to 4 rows [0.952, 1.031, 1.046, 0.882]: holds
+  CODE    rows with stack_store: old None, new None
+4-bit, T in ms (the two passes)
+  old   1 rows    52.09   (   53.15     51.83)     52.09 a row
+  old   2 rows    47.54   (   47.94     49.00)     23.77 a row
+  old   3 rows    53.36   (   52.72     53.92)     17.79 a row
+  old   4 rows    59.47   (   60.19     59.32)     14.87 a row
+  old   5 rows   162.35   (  165.69    160.46)     32.47 a row
+  old   6 rows   191.65   (  190.73    193.81)     31.94 a row
+  old   7 rows   212.35   (  211.51    214.97)     30.34 a row
+  old   8 rows   237.59   (  236.15    239.42)     29.70 a row
+  new   1 rows    60.01   (   58.60     62.27)     60.01 a row
+  new   2 rows    59.19   (   56.92     63.19)     29.59 a row
+  new   3 rows    65.96   (   60.71     72.99)     21.99 a row
+  new   4 rows    71.59   (   70.25     72.48)     17.90 a row
+  new   5 rows    71.79   (   70.52     73.62)     14.36 a row
+  new   6 rows    84.12   (   84.52     85.85)     14.02 a row
+  new   7 rows    89.41   (   86.49     89.31)     12.77 a row
+  new   8 rows    96.22   (   96.67    101.77)     12.03 a row
+  new   9 rows   101.43   (   98.02    104.87)     11.27 a row
+  new  10 rows   105.51   (  100.40    106.14)     10.55 a row
+  new  11 rows   118.16   (  119.91    131.24)     10.74 a row
+  new  12 rows   114.09   (  121.53    111.68)      9.51 a row
+  new  13 rows   129.43   (  130.47    129.45)      9.96 a row
+  new  14 rows   134.74   (  139.93    132.55)      9.62 a row
+  new  15 rows   134.12   (  139.32    133.11)      8.94 a row
+  new  16 rows   144.49   (  146.69    138.92)      9.03 a row
+  new  17 rows   149.18   (  150.89    148.93)      8.78 a row
+  new  18 rows   146.87   (  145.39    149.93)      8.16 a row
+  new  19 rows   154.53   (  153.76    156.01)      8.13 a row
+  new  20 rows   162.63   (  162.45    161.31)      8.13 a row
+  new  21 rows   167.56   (  170.48    168.13)      7.98 a row
+  new  22 rows   168.95   (  172.20    167.96)      7.68 a row
+  new  23 rows   169.83   (  168.64    171.76)      7.38 a row
+  new  24 rows   179.35   (  180.13    179.66)      7.47 a row
+  new  25 rows   184.56   (  186.70    185.23)      7.38 a row
+  new  26 rows   184.38   (  182.17    187.96)      7.09 a row
+  new  27 rows   189.01   (  185.67    193.28)      7.00 a row
+  new  28 rows   197.08   (  194.34    200.97)      7.04 a row
+  new  29 rows   201.94   (  203.67    202.66)      6.96 a row
+  new  30 rows   208.42   (  208.50    210.89)      6.95 a row
+  new  31 rows   213.81   (  212.26    218.37)      6.90 a row
+  new  32 rows   219.72   (  219.40    221.10)      6.87 a row
+  CONTROL old T(8)/T(4) = 4.00
+  FLAT    new T(8)/T(4) = 1.34: holds
+  STEPS   median 5.32 ms, over twice that at rows [6, 11, 13]
+  SMALL   new/old at 1 to 4 rows [1.152, 1.245, 1.236, 1.204]: not met
+  CODE    rows with stack_store: old None, new None
+CONTROL holds

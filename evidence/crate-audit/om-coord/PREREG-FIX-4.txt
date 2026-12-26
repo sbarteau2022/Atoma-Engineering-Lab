@@ -1,0 +1,27 @@
+om-coord: the fixes of the third independent review, what each must show, and what would drop it.
+Written 2026-12-26 before any of them was built, on 10acea5c. Provenance: written in this repository (ONE_MIND 3.3.2).
+No byte of a record changes form; records of every earlier form must still replay.
+
+F1  An error of this process while it reads a tap (Fault::Ours) is kept apart from what is wrong with the tap, all the way to who asked.
+    recover-coord reads the taps after it holds the journal and before it cuts or writes a byte of it, asks again for the 10 s a look has,
+    and is then refused. What the first reading found is in recovery.txt. verify, Ares and --from say whose error it was; Ares calls the leg
+    not run, not failed.
+    PREDICTION: one EMFILE or EIO at the tap loses nobody. With no descriptor left for the tap, recover-coord ends in an error after 10 s, every file
+    under coord/ has the bytes it had, a torn end too, and a second call with descriptors recovers all.
+    WRONG IF an agent is lost, a byte is changed, or a tap that is truly gone is no longer lost.
+F2  Of a tap in the folder form, all that lies behind the read part is counted. PREDICTION: a forged file there is said by verify, recovery and
+    Ares. WRONG IF an old record that is whole gets words, or the forged file changes the chain.
+F3  A tap of which nothing was read is looked at for its length. PREDICTION: said by all three. WRONG IF one spoils the record.
+F4  One rule for verify and Ares, in om-coord: with the done message taken the tap is the agent's own log; without it, a beginning of it.
+    PREDICTION: the record of a child that outlived recover-coord is shown by Ares. WRONG IF a tap that goes another way, or is longer than the
+    own log, passes, or one that lacks the end though the done message was taken.
+F5  A queue hands over the files that are in order before a gap, a name that is none, two files for one place or a bad file; the fault is met at
+    the next reading, after a seal too. PREDICTION: 2 of 2 in each of the reviewer's cases, and the second pass in `take_up` goes away.
+    WRONG IF a fault is not met, or a message is handed over twice or out of order.
+F8  --from holds each message it lays to the one PREV's journal took at that place. PREDICTION: one that is gone or replaced is refused by its
+    agent and number. WRONG IF a whole PREV is refused.
+KH  A stat error of this process, for the folder of a down queue or the form of a tap, refuses the opening and loses nobody.
+F6, F7, and a device error for ever behind one tap: words, as stated limits.
+P   A test for P12, P16, P20, P11, and for P22 unless F5 removes its line. P10: read, the end of tap.log is taken at the first look after the seal,
+    so the order of the two seals should change nothing; the test is of that. P17 and P18 (first half): expected to do something, so a test.
+    `waiting` of a lost agent: expected to do nothing, so removed.

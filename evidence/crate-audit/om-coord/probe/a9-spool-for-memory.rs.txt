@@ -1,0 +1,49 @@
+// Provenance: written in this repository (crate audit, om-coord); probe A9: the tests' bus, made of the spool.
+use super::{BusPort, CoordinatorBus, Delivery, LoopLog, LoopReceipt, SpoolCoordinator, SpoolEndpoint, SeatWriter, SeatAct};
+use om_ir::{digest::Digest32, OmError};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::{AtomicUsize, Ordering}};
+static N: AtomicUsize = AtomicUsize::new(0);
+type Pump = Box<dyn FnMut() -> Result<(), OmError>>;
+#[derive(Clone)]
+pub struct MemBus { root: PathBuf, side: Rc<RefCell<SpoolCoordinator>>, seat: Rc<RefCell<SeatWriter>>, pump: Rc<RefCell<Option<Pump>>> }
+impl MemBus {
+    pub fn new(agents: &[Vec<u8>]) -> Result<MemBus, OmError> {
+        let root = std::env::temp_dir().join(format!("spoolbus-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let side = SpoolCoordinator::open(&root, agents)?.with_seat()?;
+        let seat = SeatWriter::open(&root)?;
+        Ok(MemBus { root, side: Rc::new(RefCell::new(side)), seat: Rc::new(RefCell::new(seat)), pump: Rc::default() })
+    }
+    pub fn endpoint(&self, a: &[u8]) -> Result<MemEndpoint, OmError> { Ok(MemEndpoint { end: SpoolEndpoint::open(&self.root, a)?, published: 0, bus: self.clone() }) }
+    pub fn put_seat(&self, act: &[u8]) { self.seat.borrow_mut().write(&SeatAct::decode(act).unwrap()).unwrap(); }
+    #[allow(dead_code)]
+    pub fn set_pump(&self, p: impl FnMut() -> Result<(), OmError> + 'static) { *self.pump.borrow_mut() = Some(Box::new(p)); }
+    #[allow(dead_code)]
+    pub fn clear_pump(&self) { *self.pump.borrow_mut() = None; }
+}
+impl CoordinatorBus for MemBus {
+    fn send_down(&mut self, a: &[u8], s: u32, m: &[u8]) -> Result<Delivery, OmError> { self.side.borrow_mut().send_down(a, s, m) }
+    fn take_up(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> { self.side.borrow_mut().take_up(a) }
+    fn tap(&mut self, a: &[u8]) -> Result<Vec<Vec<u8>>, OmError> { self.side.borrow_mut().tap(a) }
+    fn take_seat(&mut self) -> Result<Vec<Vec<u8>>, OmError> { self.side.borrow_mut().take_seat() }
+}
+pub struct MemEndpoint { end: SpoolEndpoint, published: usize, bus: MemBus }
+impl MemEndpoint {
+    #[allow(dead_code)]
+    pub fn publish(&mut self, log: &LoopLog) -> Result<usize, OmError> {
+        let new = &log.entries()[self.published..];
+        for e in new { self.end.sealed(e)?; }
+        self.published = log.len();
+        Ok(new.len())
+    }
+}
+impl BusPort for MemEndpoint {
+    fn identity(&self) -> Digest32 { self.end.identity() }
+    fn send(&mut self, m: &[u8]) -> Result<(), OmError> { self.end.send(m) }
+    fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError> { self.end.poll() }
+    fn wait(&mut self, _: u64) -> Result<Vec<Vec<u8>>, OmError> {
+        let p = self.bus.pump.borrow_mut().take();
+        if let Some(mut p) = p { p()?; *self.bus.pump.borrow_mut() = Some(p); }
+        self.end.wait(0)
+    }
+    fn sealed(&mut self, e: &LoopReceipt) -> Result<(), OmError> { self.published += 1; self.end.sealed(e) }
+}

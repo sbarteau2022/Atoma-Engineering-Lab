@@ -79,6 +79,7 @@ use om_harness::ir::harness_loop::bus::{CallAt, CoordinatorPolicy, Signal, MAX_E
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, InputPoint, LoopEntryBody, LoopOutcome,
 };
+use std::collections::BTreeMap;
 
 /// One call of the prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +109,8 @@ pub struct TakenIn {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChainFacts {
     pub calls: Vec<CallSeen>,
+    /// How many of the last calls failed in a row.
+    pub failing_streak: usize,
     /// The tokens of the last `Turn` receipt.
     pub tokens_total: u64,
     /// The turn of the last attempt that moved, if any.
@@ -128,15 +131,27 @@ fn failing(d: &Disposition) -> bool {
     }
 }
 
-/// Reads the facts the signals are made of from a chain prefix.
-pub fn read_chain(prefix: &[LoopEntryBody]) -> ChainFacts {
-    let mut facts = ChainFacts::default();
-    let mut turn_tokens: Vec<(u32, u64)> = Vec::new();
-    let mut last_input: Option<(u32, InputPoint)> = None;
-    for entry in prefix {
+/// The facts of a chain, kept while it grows: an entry costs the same
+/// however long the chain is.
+#[derive(Clone, Debug, Default)]
+pub struct ChainReader {
+    facts: ChainFacts,
+    /// The tokens each turn's receipt names.
+    turn_tokens: BTreeMap<u32, u64>,
+    last_input: Option<(u32, InputPoint)>,
+}
+
+impl ChainReader {
+    pub fn facts(&self) -> &ChainFacts {
+        &self.facts
+    }
+
+    /// Adds the chain's next entry.
+    pub fn push(&mut self, entry: &LoopEntryBody) {
+        let facts = &mut self.facts;
         match &entry.kind {
             EntryKind::Inbox { message, .. } => {
-                let (turn, mark) = match last_input {
+                let (turn, mark) = match self.last_input {
                     None => (0, CallAt { turn: 1, call: 0 }),
                     Some((turn, point)) => (turn, mark_after(turn, point)),
                 };
@@ -147,9 +162,11 @@ pub fn read_chain(prefix: &[LoopEntryBody]) -> ChainFacts {
                     seq: entry.seq,
                 });
             }
-            EntryKind::Input { turn, point, .. } => last_input = Some((*turn, *point)),
+            EntryKind::Input { turn, point, .. } => self.last_input = Some((*turn, *point)),
             EntryKind::Turn(body) => {
                 for (i, c) in body.calls.iter().enumerate() {
+                    let failing = failing(&c.disposition);
+                    facts.failing_streak = if failing { facts.failing_streak + 1 } else { 0 };
                     facts.calls.push(CallSeen {
                         at: CallAt {
                             turn: body.turn,
@@ -157,29 +174,32 @@ pub fn read_chain(prefix: &[LoopEntryBody]) -> ChainFacts {
                         },
                         name: c.name,
                         args: c.args,
-                        failing: failing(&c.disposition),
+                        failing,
                     });
                 }
                 facts.tokens_total = body.tokens_total;
-                turn_tokens.push((body.turn, body.tokens_total));
+                self.turn_tokens.insert(body.turn, body.tokens_total);
             }
             EntryKind::Attempt(a) if a.moved => facts.moved_turn = Some(a.turn),
             EntryKind::Close { outcome, .. } => facts.closed = Some(*outcome),
-            _ => {}
+            _ => return,
         }
+        let baseline = match facts.moved_turn {
+            None => 0,
+            // The attempt is minted before its turn's receipt; a chain that
+            // ends between the two has spent nothing since.
+            Some(t) => *self.turn_tokens.get(&t).unwrap_or(&facts.tokens_total),
+        };
+        facts.spend_since = facts.tokens_total.saturating_sub(baseline);
     }
-    let baseline = match facts.moved_turn {
-        None => 0,
-        // The attempt is minted before its turn's receipt; a prefix that
-        // ends between the two has spent nothing since.
-        Some(t) => turn_tokens
-            .iter()
-            .rev()
-            .find(|(turn, _)| *turn == t)
-            .map_or(facts.tokens_total, |(_, tokens)| *tokens),
-    };
-    facts.spend_since = facts.tokens_total.saturating_sub(baseline);
-    facts
+}
+
+/// The facts of a whole chain prefix.
+#[cfg(test)]
+pub fn read_chain(prefix: &[LoopEntryBody]) -> ChainFacts {
+    let mut r = ChainReader::default();
+    prefix.iter().for_each(|e| r.push(e));
+    r.facts
 }
 
 fn mark_after(turn: u32, point: InputPoint) -> CallAt {
@@ -222,10 +242,14 @@ pub struct Fired {
     pub detail: FiredDetail,
 }
 
-fn newest(mut calls: Vec<CallAt>) -> Vec<CallAt> {
-    if calls.len() > MAX_EVIDENCE {
-        calls.drain(..calls.len() - MAX_EVIDENCE);
-    }
+/// The one maker of a signal's evidence: the newest calls, in order, each
+/// once, no more than a message may name. `calls` are given newest first. It
+/// changes nothing on a chain in the order of a run, which is all that comes
+/// here; a message made of it encodes whatever came.
+fn evidence(calls: impl Iterator<Item = CallAt>) -> Vec<CallAt> {
+    let mut calls: Vec<CallAt> = calls.filter(|c| c.turn > 0).take(MAX_EVIDENCE).collect();
+    calls.sort_unstable();
+    calls.dedup();
     calls
 }
 
@@ -258,28 +282,32 @@ pub fn fired(facts: &ChainFacts, policy: &CoordinatorPolicy) -> Vec<Fired> {
                 count: hits.len() as u32,
                 window: window.len() as u32,
             },
-            evidence: newest(hits),
+            evidence: evidence(hits.into_iter().rev()),
         });
     }
 
-    let streak = calls.iter().rev().take_while(|c| c.failing).count();
+    let streak = facts.failing_streak;
     if streak >= policy.failing_streak as usize {
         out.push(Fired {
             signal: Signal::FailingCalls,
             detail: FiredDetail::Failing {
                 streak: streak as u32,
             },
-            evidence: newest(calls[calls.len() - streak..].iter().map(|c| c.at).collect()),
+            evidence: evidence(calls.iter().rev().take(streak).map(|c| c.at)),
         });
     }
 
     if let Some(envelope) = &policy.envelope {
         if facts.spend_since > envelope.tokens {
-            let after: Vec<CallAt> = calls
-                .iter()
-                .filter(|c| facts.moved_turn.is_none_or(|t| c.at.turn > t))
-                .map(|c| c.at)
-                .collect();
+            // Turns only go up, so the first call that is not after the move
+            // ends the search.
+            let after = evidence(
+                calls
+                    .iter()
+                    .rev()
+                    .take_while(|c| facts.moved_turn.is_none_or(|t| c.at.turn > t))
+                    .map(|c| c.at),
+            );
             if !after.is_empty() {
                 out.push(Fired {
                     signal: Signal::SpendWithoutMovement,
@@ -288,7 +316,7 @@ pub fn fired(facts: &ChainFacts, policy: &CoordinatorPolicy) -> Vec<Fired> {
                         envelope: envelope.tokens,
                         since_moved: facts.moved_turn.is_some(),
                     },
-                    evidence: newest(after),
+                    evidence: after,
                 });
             }
         }
@@ -545,6 +573,93 @@ pub(crate) mod tests {
         }
     }
 
+    /// The facts as they were read before finding COO-7: from the whole
+    /// prefix at every entry.
+    fn whole(prefix: &[LoopEntryBody]) -> ChainFacts {
+        let mut facts = ChainFacts::default();
+        let mut turn_tokens: Vec<(u32, u64)> = Vec::new();
+        let mut last_input: Option<(u32, InputPoint)> = None;
+        for entry in prefix {
+            match &entry.kind {
+                EntryKind::Inbox { message, .. } => {
+                    let (turn, mark) = match last_input {
+                        None => (0, CallAt { turn: 1, call: 0 }),
+                        Some((turn, point)) => (turn, mark_after(turn, point)),
+                    };
+                    facts.taken.push(TakenIn {
+                        message: *message,
+                        turn,
+                        mark,
+                        seq: entry.seq,
+                    });
+                }
+                EntryKind::Input { turn, point, .. } => last_input = Some((*turn, *point)),
+                EntryKind::Turn(body) => {
+                    for (i, c) in body.calls.iter().enumerate() {
+                        facts.calls.push(CallSeen {
+                            at: CallAt {
+                                turn: body.turn,
+                                call: i as u32,
+                            },
+                            name: c.name,
+                            args: c.args,
+                            failing: failing(&c.disposition),
+                        });
+                    }
+                    facts.tokens_total = body.tokens_total;
+                    turn_tokens.push((body.turn, body.tokens_total));
+                }
+                EntryKind::Attempt(a) if a.moved => facts.moved_turn = Some(a.turn),
+                EntryKind::Close { outcome, .. } => facts.closed = Some(*outcome),
+                _ => {}
+            }
+        }
+        let baseline = match facts.moved_turn {
+            None => 0,
+            // The attempt is minted before its turn's receipt; a prefix that
+            // ends between the two has spent nothing since.
+            Some(t) => turn_tokens
+                .iter()
+                .rev()
+                .find(|(turn, _)| *turn == t)
+                .map_or(facts.tokens_total, |(_, tokens)| *tokens),
+        };
+        facts.failing_streak = facts.calls.iter().rev().take_while(|c| c.failing).count();
+        facts.spend_since = facts.tokens_total.saturating_sub(baseline);
+        facts
+    }
+
+    #[test]
+    fn the_facts_kept_are_the_facts_of_the_whole_chain_after_every_entry() {
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut r = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n) as u32
+        };
+        for _ in 0..10_000 {
+            let mut kinds = vec![open()];
+            // Turns in and out of order, attempts before and after their
+            // receipt: the reader is given what an agent wrote.
+            for _ in 0..r(12) {
+                let t = r(5);
+                kinds.push(match r(6) {
+                    0 => start(t),
+                    1 => attempt(t, r(2) == 0),
+                    2 => inbox(r(4) as u8),
+                    _ => turn(t, &[C(r(3) as u8, 1, r(2) == 0)], u64::from(r(100))),
+                });
+            }
+            let c = chain(kinds);
+            let mut kept = ChainReader::default();
+            for (i, e) in c.iter().enumerate() {
+                kept.push(e);
+                assert_eq!(*kept.facts(), whole(&c[..=i]), "{:?}", &c[..=i]);
+            }
+        }
+    }
+
     fn policy() -> CoordinatorPolicy {
         CoordinatorPolicy::with_defaults(4)
     }
@@ -743,6 +858,71 @@ pub(crate) mod tests {
             assert_eq!(x.evidence[0], CallAt { turn: 1, call: 4 });
             assert!(nudge_text(x).len() <= 4096);
         }
+    }
+
+    /// Review 1, finding 7: the spend evidence as it was chosen before, by
+    /// looking at every call of the chain.
+    fn looked_at_all(facts: &ChainFacts) -> Vec<CallAt> {
+        let after = |c: &&CallSeen| facts.moved_turn.is_none_or(|t| c.at.turn > t);
+        let calls = facts.calls.iter().rev().filter(after);
+        let mut newest: Vec<_> = calls.take(MAX_EVIDENCE).map(|c| c.at).collect();
+        newest.reverse();
+        newest
+    }
+
+    #[test]
+    fn the_spend_evidence_is_what_a_look_at_every_call_gives() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut r = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % n) as u32
+        };
+        let p = CoordinatorPolicy {
+            envelope: Some(SpendEnvelope {
+                tokens: 1,
+                runs: 4,
+                margin_permille: 1000,
+            }),
+            ..policy()
+        };
+        let (mut full, mut short) = (0, 0);
+        for _ in 0..10_000 {
+            let mut kept = ChainReader::default();
+            let mut kinds = vec![open()];
+            for t in 1..=1 + r(16) {
+                if r(8) == 0 {
+                    kinds.push(attempt(t, r(2) == 0));
+                }
+                let calls: Vec<C> = (0..r(5)).map(|_| C(r(4) as u8, 1, r(2) == 0)).collect();
+                kinds.push(turn(t, &calls, u64::from(t) * 10));
+            }
+            for e in chain(kinds) {
+                kept.push(&e);
+                let facts = kept.facts();
+                let want = looked_at_all(facts);
+                let spend = |f: &Fired| f.signal == Signal::SpendWithoutMovement;
+                let got = fired(facts, &p).into_iter().find(spend);
+                if facts.spend_since > 1 && !want.is_empty() {
+                    full += usize::from(want.len() == MAX_EVIDENCE);
+                    short += usize::from(facts.moved_turn.is_some());
+                    assert_eq!(got.expect("it fires").evidence, want);
+                } else {
+                    assert_eq!(got, None);
+                }
+            }
+        }
+        assert!(full > 1000 && short > 1000, "{full} {short}");
+    }
+
+    /// Calls in any order and number make evidence that a message can hold.
+    #[test]
+    fn evidence_is_in_order_and_each_once_whatever_calls_come() {
+        let at = |turn, call| CallAt { turn, call };
+        let given = [at(3, 1), at(2, 9), at(3, 1), at(0, 4), at(7, 0)];
+        assert_eq!(evidence(given.into_iter()), [at(2, 9), at(3, 1), at(7, 0)]);
+        assert_eq!(evidence((1..99).map(|t| at(t, 0))).len(), MAX_EVIDENCE);
     }
 
     fn fire(kinds: &[EntryKind]) -> (ChainFacts, Fired) {

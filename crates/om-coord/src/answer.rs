@@ -368,6 +368,52 @@ mod tests {
         assert!(t.contains("5 redesigns") && t.contains("bound of 4"), "{t}");
     }
 
+    /// The longest proposal an agent can send.
+    #[test]
+    fn the_request_of_the_longest_proposal_encodes() {
+        use om_harness::ir::harness_loop::bus::{
+            BusBody, BusMessage, MAX_FAILED_CALLS, MAX_PROPOSAL_LIST,
+        };
+        let words = vec![b'w'; MAX_BUS_TEXT_BYTES];
+        let mut p = Proposal {
+            goal: d(1),
+            number: u32::MAX,
+            trigger: Trigger::Ordered { order: d(2) },
+            tried: (1..=MAX_PROPOSAL_LIST as u32).map(|n| (n, d(2))).collect(),
+            findings: vec![d(3); MAX_PROPOSAL_LIST],
+            failed_calls: (1..=MAX_FAILED_CALLS as u32)
+                .map(|turn| CallAt { turn, call: 1 })
+                .collect(),
+            known: vec![d(3); MAX_PROPOSAL_LIST],
+            why: words.clone(),
+            approach: words.clone(),
+            research: Some(d(5)),
+            hypothesis: Some(d(6)),
+            ask: Some(Ask {
+                kind: AskKind::Question,
+                text: words,
+            }),
+        };
+        let user = render_proposal(&[b'a'; 64], d(9), &p, None, u64::MAX, u32::MAX);
+        assert!(user.len() > 3 * MAX_BUS_TEXT_BYTES);
+        let sampling = Sampling {
+            temperature_milli: 0,
+            top_p_milli: 1000,
+            max_output_tokens: 512,
+            seed: None,
+        };
+        model_request(user, sampling).encode().unwrap();
+        // One byte more is no message.
+        p.why.push(b'x');
+        let message = BusMessage {
+            agent: b"a".to_vec(),
+            run: d(1),
+            seq: 1,
+            body: BusBody::Proposal(Box::new(p)),
+        };
+        assert!(message.encode().is_err());
+    }
+
     #[test]
     fn the_request_renders_every_field_and_encodes() {
         let p = Proposal {

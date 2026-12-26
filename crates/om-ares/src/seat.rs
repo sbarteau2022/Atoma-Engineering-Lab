@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use om_coord::{read_tap_chain, CoordLog, SeatKind, SeatWriter};
+use om_coord::{read_recorded_tap, CoordLog, SeatKind, SeatWriter};
 use om_harness::ir::harness_loop::bus::{AnswererPolicy, BusBody, BusMessage};
 use om_harness::ir::harness_loop::bus::{CoordKind, SeatRefusal, Verdict};
 use om_harness::ir::harness_loop::EntryKind;
@@ -178,16 +178,14 @@ fn named<'a>(entries: &Entries<'a>) -> Vec<Named<'a>> {
 
 /// Whether the coordinator has read the close of `agent`'s chain: such an
 /// agent takes no act any more, though it never sent `Done`.
-fn read_to_its_close(spool: &Path, entries: &Entries<'_>, agent: &[u8]) -> Result<bool, String> {
-    let last = entries.iter().rev().find_map(|(_, kind)| match kind {
-        CoordKind::Read { agent: a, upto, .. } if a == agent => Some(*upto),
-        _ => None,
-    });
-    let Some(upto) = last.and_then(|n| usize::try_from(n).ok()) else {
+fn read_to_its_close(spool: &Path, log: &CoordLog, agent: &[u8]) -> Result<bool, String> {
+    let Some((read, _)) = log.read_of(agent) else {
         return Ok(false);
     };
-    let tap = read_tap_chain(spool, agent).map_err(|e| e.to_string())?;
-    let at = tap.as_ref().and_then(|t| t.entries().get(upto));
+    let tap =
+        read_recorded_tap(spool, agent, log).map_err(|e| om_ir::OmError::from(e).to_string())?;
+    let last = usize::try_from(read).ok().and_then(|n| n.checked_sub(1));
+    let at = tap.chain.as_ref().and_then(|t| t.entries().get(last?));
     Ok(at.is_some_and(|e| matches!(e.body().kind, EntryKind::Close { .. })))
 }
 
@@ -208,7 +206,7 @@ pub(crate) fn asks(
     let mut over = BTreeMap::new();
     for n in &named {
         if !over.contains_key(n.agent) {
-            let is = read_to_its_close(&run.join("spool"), &entries, n.agent)?;
+            let is = read_to_its_close(&run.join("spool"), log, n.agent)?;
             over.insert(n.agent, is);
         }
     }
@@ -432,6 +430,50 @@ mod tests {
         assert!(store_of(&run).err().unwrap().contains("is not there"));
         assert!(!run.join("coord").exists());
         std::fs::remove_dir(&run).unwrap();
+    }
+
+    /// Review 2 of om-coord: what an agent left behind the read part of its
+    /// tap does not hide whether it closed.
+    #[test]
+    fn bytes_behind_the_read_part_of_a_tap_hide_nothing() {
+        use om_coord::{Coordinator, SpoolCoordinator};
+        use om_harness::ir::harness_loop::bus::CoordinatorPolicy;
+        use om_harness::ir::harness_loop::{LoopEntryBody, LoopOutcome};
+        let run = std::env::temp_dir().join(format!("om-ares-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&run);
+        let (spool, names) = (run.join("spool"), [b"a".to_vec()]);
+        let mut side = SpoolCoordinator::open(&spool, &names).unwrap();
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let store = DirStore::open(run.join("coord/store")).unwrap();
+        let journal = run.join("coord/coord.log");
+        let mut c = Coordinator::open_journaled(policy, &names, store, None, &journal).unwrap();
+        let open = EntryKind::Open {
+            plan: Digest32([1; 32]),
+            model: Digest32([9; 32]),
+            window: 1000,
+        };
+        let close = EntryKind::Close {
+            outcome: LoopOutcome::Cancelled,
+            turns: 0,
+            tool_calls: 0,
+            tokens: 0,
+            summary: None,
+        };
+        let (mut tap, mut prev) = (Vec::new(), Digest32::ZERO);
+        assert!(!read_to_its_close(&spool, c.log(), b"a").unwrap());
+        for (seq, kind, closed) in [(0, open, false), (1, close, true)] {
+            let body = LoopEntryBody { prev, seq, kind }.encode();
+            prev = om_harness::sha256(&body);
+            tap.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            tap.extend_from_slice(&body);
+            tap.extend_from_slice(&prev.0);
+            std::fs::write(spool.join("a/tap.log"), &tap).unwrap();
+            c.pump(&mut side).unwrap();
+            let junk = [&tap[..], &[0; 40]].concat();
+            std::fs::write(spool.join("a/tap.log"), junk).unwrap();
+            assert_eq!(read_to_its_close(&spool, c.log(), b"a"), Ok(closed));
+        }
+        std::fs::remove_dir_all(&run).unwrap();
     }
 
     fn seat(n: u8, seq: u32) -> CoordKind {

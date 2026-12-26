@@ -31,7 +31,8 @@ UTILS="$MLX/include/mlx/backend/metal/kernels/utils.h"
 [ -f "$UTILS" ] || fail E_NO_MLX_HEADERS "$UTILS missing; set OM_MLX_ROOT to the MLX install (include/ and lib/)"
 # H-ROWS-SPILL is a question about the kernel R-042 timed (x_thread[ROWS][...], launched at up to 8 rows), not about
 # the weight-stationary kernel that replaced it in b6880a8 (its cost is G3's timed question). The probe therefore
-# reads that body from git at R-042's commit, whatever the checkout holds. Override with ROWS_PROBE_COMMIT.
+# reads that body from git at R-042's commit, whatever the checkout holds. ROWS_PROBE_COMMIT=HEAD probes the block
+# kernel instead: pass `--arms served`, since it has no array for the half arm (E_HALF_VARIANT otherwise).
 BODY_COMMIT=${ROWS_PROBE_COMMIT:-659464b}
 
 MLX_VERSION="unknown"

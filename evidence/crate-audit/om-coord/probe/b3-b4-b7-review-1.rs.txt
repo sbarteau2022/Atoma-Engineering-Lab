@@ -1,0 +1,147 @@
+// Probes for the fixes of review 1 of om-coord. Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+// Not a test of the crate: put `#[path = ".../b3-b4-b7-review-1.rs.txt"] mod probe_b;` into `coordinator::tests` and run
+//   cargo test -p om-coord --lib probe_b -- --nocapture --test-threads=1
+// b3 is the repaired a3: a3 writes into the folder `tap/`, which a new spool no longer has.
+use super::*;
+use crate::monitor::tests::attempt;
+use crate::spool::file_name;
+use std::time::{Duration, Instant};
+
+fn raw(kinds: impl Iterator<Item = EntryKind>) -> Vec<u8> {
+    let (mut head, mut out) = (Digest32::ZERO, Vec::new());
+    for (i, k) in (0..).zip(kinds) {
+        let (frame, digest) = frame_of(head, i, k);
+        out.extend_from_slice(&frame);
+        head = digest;
+    }
+    out
+}
+
+fn median(mut one: impl FnMut()) -> Duration {
+    let time = |_| {
+        let t = Instant::now();
+        one();
+        t.elapsed()
+    };
+    let mut all: Vec<_> = (0..21).map(time).collect();
+    all.sort();
+    all[10]
+}
+
+fn opened_side(tag: &str) -> (Dir, PathBuf, SpoolCoordinator, Coordinator<'static, DirStore>) {
+    let (dir, st) = store(tag);
+    let root = dir.0.join("spool");
+    let side = SpoolCoordinator::open(&root, &agents()).unwrap();
+    let c = Coordinator::open(CoordinatorPolicy::with_defaults(4), &agents(), st, None).unwrap();
+    (dir, root, side, c)
+}
+
+/// Pumps until nothing comes; says when b had its nudge and how long the looks were.
+fn looks(root: &Path, side: &mut SpoolCoordinator, c: &mut Coordinator<'static, DirStore>, what: &str) {
+    let (begin, mut longest, mut n, mut b) = (Instant::now(), Duration::ZERO, 0, None);
+    loop {
+        let t = Instant::now();
+        let p = c.pump(side).unwrap();
+        longest = longest.max(t.elapsed());
+        n += 1;
+        if b.is_none() && std::fs::read_dir(root.join("b/down")).unwrap().next().is_some() {
+            b = Some((n, begin.elapsed()));
+        }
+        if p.read + p.took == 0 {
+            break;
+        }
+    }
+    println!("{what}: {n} looks, all {:?}, longest {longest:?}, b nudged in look and after {b:?}, faults {:?}", begin.elapsed(), c.faults());
+}
+
+#[test]
+fn b3() {
+    for n in [1_000u32, 10_000, 50_000] {
+        let (_dir, root, mut side, mut c) = opened_side("b3");
+        std::fs::write(root.join("a/tap.log"), raw(std::iter::once(open()).chain((1..n).map(|_| start(1))))).unwrap();
+        while c.pump(&mut side).unwrap().read > 0 {}
+        std::thread::sleep(Duration::from_millis(2100));
+        c.pump(&mut side).unwrap();
+        let tap = median(|| assert!(side.tap(b"a").unwrap().is_empty()));
+        let up = median(|| assert!(side.take_up(b"a").unwrap().is_empty()));
+        let all = median(|| assert_eq!(c.pump(&mut side).unwrap(), Pumped::default()));
+        println!("B3 {n} entries read: idle look at a's tap {tap:?}, at a's up {up:?}, a whole idle pump over 2 agents {all:?} (medians of 21)");
+    }
+}
+
+#[test]
+fn b4_long_tap() {
+    let (_dir, root, mut side, mut c) = opened_side("b4");
+    let all = raw(std::iter::once(open()).chain((0..1_500_000).map(|_| start(1))));
+    println!("B4 a's tap: {} MB", all.len() / 1_000_000);
+    std::fs::write(root.join("a/tap.log"), all).unwrap();
+    std::fs::write(root.join("b/tap.log"), frames(&repeats(), 0..).concat()).unwrap();
+    looks(&root, &mut side, &mut c, "B4 long tap");
+}
+
+fn flood(root: &Path, k: u32, long: usize) {
+    let la = repeats();
+    std::fs::write(root.join("a/tap.log"), frames(&la, 0..1).concat()).unwrap();
+    std::fs::write(root.join("b/tap.log"), frames(&repeats(), 0..).concat()).unwrap();
+    for n in 1..=k {
+        let mut p = proposal(9, 1, "x");
+        p.number = n;
+        if long > 0 {
+            (p.why, p.approach) = (vec![b'w'; long], vec![b'a'; long]);
+        }
+        let m = up(b"a", la.entries()[0].digest(), n, BusBody::Proposal(Box::new(p)));
+        std::fs::write(root.join("a/up").join(file_name(u64::from(n), &sha256(&m))), &m).unwrap();
+    }
+}
+
+#[test]
+fn b4_small_messages() {
+    for k in [500, 1000, 2000] {
+        let (_dir, root, mut side, mut c) = opened_side("b4s");
+        flood(&root, k, 0);
+        looks(&root, &mut side, &mut c, &format!("B4 {k} small messages"));
+    }
+}
+
+#[test]
+fn b4_many_messages() {
+    let (_dir, root, mut side, mut c) = opened_side("b4m");
+    flood(&root, 6000, 16384);
+    looks(&root, &mut side, &mut c, "B4 6000 messages of 33 KB");
+    std::thread::sleep(Duration::from_millis(2100));
+    c.pump(&mut side).unwrap();
+    println!("B4 idle look after them {:?}", median(|| assert_eq!(c.pump(&mut side).unwrap().took, 0)));
+    for n in 0..200_000 {
+        std::fs::File::create(root.join("a/up").join(format!(".tmp-{n}"))).unwrap();
+    }
+    let t = Instant::now();
+    c.pump(&mut side).unwrap();
+    println!("B4 look with 200000 .tmp- names {:?}, the next {:?}, faults {:?}", t.elapsed(), median(|| assert_eq!(c.pump(&mut side).unwrap().took, 0)), c.faults());
+}
+
+#[test]
+fn b7() {
+    for n in [4_000u32, 16_000] {
+        let (_dir, st) = store("b7");
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut policy = CoordinatorPolicy::with_defaults(4);
+        policy.envelope = Some(om_harness::ir::harness_loop::bus::SpendEnvelope::from_spends(&[1], 1000).unwrap());
+        let mut c = Coordinator::open(policy, &agents(), st, None).unwrap();
+        // Many calls, a move, and then turns that spend and call nothing.
+        let mut kinds = vec![open()];
+        for t in 1..=n / 2 {
+            kinds.extend([start(t), turn(t, &[C((t % 250) as u8 + 1, 1, false)], 1)]);
+        }
+        let t = n / 2 + 1;
+        kinds.extend([start(t), attempt(t, true), turn(t, &[], 2)]);
+        for t in t + 1..=n {
+            kinds.extend([start(t), turn(t, &[], 1000 + u64::from(t))]);
+        }
+        let f = frames(&loop_log(kinds), 0..);
+        let t = Instant::now();
+        for x in &f {
+            c.step(&mut bus, b"a", std::slice::from_ref(x)).unwrap();
+        }
+        println!("B7 {} entries {:?}", f.len(), t.elapsed());
+    }
+}

@@ -1,0 +1,17 @@
+PR-SPLITKV-M1: does the Metal 4.1 split-KV kernel run on an M1, and does it win there? Written 2026-12-26 before any run.
+Provenance: written in this repository. The kernel and its bench are the owner's, from Rust-TS-Tokio-Inference-Engine, as kept
+byte for byte in sandbox/metal4 (MANIFEST.sha256). Its own admitted run was made on an M5 Pro.
+
+Machine: GitHub's hosted M1 with macOS 27 (label xcode-27), a virtual GPU. Read as ratios within one run, never as speed of a product.
+Shape: that of the bench (16 query heads, 2 K/V heads, 256 wide, one stream), which is not the served model's. Contexts of 512 to
+131,072. Arms: B0 exact bf16 product of MLX, B1 with the join the engine does, M4 the split-KV kernel over 4-bit K/V.
+
+S1  The kernels compile, the device gives a Metal 4 queue and tensors, and the bench's own parity suite is green.
+    Predicted: yes, 55 %. When no, the refusal is the result: the kernel cannot be the M1's path in this form, and the fused kernel needs
+    a form in plain Metal beside it.
+S2  At 32,768 tokens M4 takes less time than B0 (chain32 medians). This is audit finding F6's guess that an M1 is short of memory
+    bandwidth far earlier than an M5 Pro, where M4 took 2.08 times B0. Predicted: no, 60 %, since half of its work is padding and an M1
+    has no matrix units in the GPU, so that the 4-bit unpacking is done by its ordinary ones.
+S3  At 512 tokens M4 is slower than B0. Predicted: yes, 90 % (fixed cost of four dispatches and two barriers).
+What follows. S2 yes: fuse it as it is for long contexts first, then fill its tile. S2 no: only a filled tile (two streams) is worth
+building, and it is timed by itself before anything of the engine changes.

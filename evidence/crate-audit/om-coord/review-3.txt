@@ -1,0 +1,21 @@
+om-coord, independent review 3 (of the fixes of review 2, 2026-12-26), and what was done with each finding.
+Provenance: findings by a reviewer that had the code and the claims, not the author's reasons; told here as they were handled. Predictions
+were written before the fixes: PREREG-FIX-4.txt. Numbers are in RESULTS.txt.
+
+VERDICT OF THE REVIEW: certify after small fixes.
+
+F1  HIGH, worse than main. recover-coord took any error in reading a tap for a tap that is gone: one EMFILE or EIO lost a healthy agent for
+    good. FIXED: whose error it is stays known up to the caller. One of this process is tried again for 10 s and then refused, before a byte is
+    written. `dispatch verify`, Ares and `--from` say it as their own.
+F2  MEDIUM. Behind the read part of a tap in the old folder form a forged file passed in silence. FIXED: all bytes there are counted and said.
+F3  Of an agent of which nothing was read, the unread tap was not mentioned. FIXED, and Ares says it too.
+F4  Ares refused a run whose child outlived recover-coord and ended well. FIXED: one rule in om-coord for both readers. With the done
+    message taken the tap is the agent's own log, without it a beginning of it.
+F5  Good messages before a gap or a wrong name were dropped with it. FIXED for every kind of fault.
+F6  A finished agent whose done message waits is lost with it when its tap is broken behind its whole chain. WORDS: a stated limit.
+F7  An error of the coordinator's own that meets the store ends the run at once and not after 10 s. WORDS.
+F8  `--from` laid what stood in PREV's up queue without comparing. FIXED: each message is held to the one the journal took.
+F9  By reading: an error in the look at a down queue's folder read as a folder that is gone. FIXED. A device error for ever behind
+    one agent's tap: WORDS.
+P   22 planted faults, of which 8 were caught by no test (P10, P11, P12, P16, P17, P18, P20, P22). All are caught now, P10 in another form; the code of
+    half of P18 and of P22 did nothing or is gone.

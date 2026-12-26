@@ -1,0 +1,46 @@
+E5: is the recurrent state nearly lossless in FP8, and which smaller form of it is?
+Provenance: written in this repository, 2026-12-26, before any run of this block.
+Asked by the owner on 2026-12-26: the Metal 4.1 split-K/V design "already uses your idea of kv quant at one level and
+recurrence at fp8 being nearly lossless". E1 (evidence/crate-audit/om-engine-ir/e1-precision.txt) tested 8 bits as affine
+groups, not FP8, and that was not nearly lossless: 0.078 nats a token, growing along the text.
+
+Script   sandbox/crate-audit/om-engine-ir/state_forms.py; model, texts and number as in E1 (Qwen3.5-0.8B in float32 on a
+         CPU, 8 recorded sessions, 1,024 tokens read, 512 fed). The K/V cache stays as computed in every arm.
+Arms     rounded after the read and after every token: affine8 (E1's, repeated), e4m3 and e5m2 (OCP FP8, blocks of 32
+         under one power-of-two scale), affine8-unbiased and e4m3-unbiased (rounded up or down at random with the right
+         mean), bf16, f16.  Rounded once, after the read, then carried in float32: affine8-once, e4m3-once. That is
+         a saved state taken up again, the restore folder's case.
+NEARLY LOSSLESS, fixed now: no worse than the 4-bit K/V arm of E1, that is at most 0.011 nats a token AND at least 0.966 of
+the top tokens the same AND the last 64 tokens at most 1.5 times the mean.
+
+Predictions, with why:
+  P1  e4m3 at every token is NOT nearly lossless, and is worse than affine8 (0.078): its step near a block's greatest value is
+      1/16 of the value against 1/255 of the range, and most of a state survives a token, so the error is added again.
+  P2  e5m2 is worse than e4m3.
+  P3  unbiased rounding takes at least a third off affine8's loss: a change under half a step is dropped every time by
+      nearest rounding, and on average kept by unbiased rounding.
+  P4  f16 is nearly lossless; bf16 is not (run 05 of PR-MLX-1 moved the reference with it).
+  P5  affine8-once is nearly lossless; e4m3-once is at most three times worse.
+What follows. An arm at every token that passes is a form the fused kernel may hold the running state in. If only the
+once arms pass, 8 bits are for saved states and the running state stays wider. If P1 is wrong the owner's premise holds as
+said and the fused kernel is designed on it. Any lossy form served by default is the owner's decision (Q12).
+Fault models: one small model; one seed for the unbiased arms; the state's rounding is simulated, not a kernel's.
+
+AMENDMENT 1, 2026-12-26, written while the arms above were running and before any of their numbers was printed.
+The literature since E1 separates the state that is READ from the state that is CARRIED:
+  ReplaySSM (NVIDIA technical blog; in vLLM): for L tokens the outputs come from a checkpoint and a buffer of the tokens' small
+    updates, and the checkpoint is written once. Two precisions: a full-width checkpoint for the recurrence, a small copy for
+    the reads. On Qwen3.5-4B at 128K tokens the error of a 4-bit read copy is 0.0038 against 0.136 for a shared one.
+  LeapQuant (arXiv 2609.38166): rounding once per 16 tokens lowers the state error of INT8 39 times at 64K tokens; "stochastic
+    rounding helps little" per token and "makes INT8 diverge" (this speaks against P3; P3 stays as written).
+Arms added, window L = 16, run after the others:
+  affine8-w16, e4m3-w16                 the state itself rounded every 16 tokens
+  affine8-read, e4m3-read, affine4-read  the state carried in float32; the outputs, and the corrections inside a window, taken
+                                        from a rounded copy that is made anew from the float32 state every 16 tokens
+Predictions:
+  P6  affine8-w16 is nearly lossless by the line above; e4m3-w16 loses more than it.
+  P7  affine8-read and e4m3-read are nearly lossless, and the last 64 tokens lose no more than 1.2 times the mean.
+  P8  affine4-read stays at or under 0.05 nats (affine 4-bit at every token lost 8.7).
+What follows. If P7 holds, the owner's premise holds in this form: FP8 is what a step READS, and the full state is written
+once in 16 steps. A step then reads a quarter of today's state bytes and writes about a sixteenth. That, not a state
+rounded at every token, is the design the fused kernel is built on.
