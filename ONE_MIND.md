@@ -3628,6 +3628,28 @@ Owner (2026-12-24): "Let us re derive the proper formalization. 2:1 is the phase
 - *What a pass clears.* A packet that builds the parts that passed into `om-regulator`, off by default, with its own parity check, after the other thread is told of the changed keys. It is no speed result, and it does not close G-SHIP part 2.
 - *Limits.* One drafter with one chain; one model wrote all of the text, at temperature 0; one cost table; choices in f64 outside `decide`; sessions in `grow` depend on the ones before, so the intervals hold for this order; nothing on Metal or CUDA.
 - *Runner.* `scripts/bench/draft_law.sh c2 OUT` and `c3 OUT`, then the reader. Byte for byte the same on a second run on c1.
+- **RESULT (2026-12-26, criterion pushed as `1d22c72e` before the run; `evidence/regulator/draft-law/`).** 96 TEST sessions, 663,535 tokens. On TEST the law starts from an empty belief; `suffix`, `curve` and `table` start with numbers fitted on FIT.
+
+| Steps a token | c2 fixed | c2 grow | c3 fixed | c3 grow |
+|---|---|---|---|---|
+| `law` | 0.9379 | 0.9334 | 0.9360 | 0.9253 |
+| `never` | 1.0000 | 1.0000 | 1.0000 | 1.0000 |
+| `served`, today's rule | 0.9685 | 0.9657 | 0.9677 | 0.9641 |
+| `suffix`, the best rule in print | 0.9435 | 0.9390 | 0.9424 | 0.9323 |
+| `one`, no kinds | 0.9802 | 0.9802 | 0.9714 | 0.9641 |
+| `frozen`, no fade | 0.9368 | 0.9314 | 0.9384 | 0.9432 |
+| `golden` | 0.9372 | 0.9331 | 0.9357 | 0.9243 |
+| `coin` | 0.9375 | 0.9333 | 0.9357 | 0.9244 |
+| `known-token`, no arm | 0.8807 | 0.8687 | 0.8701 | 0.8474 |
+
+  - **A1, the whole: PASS.** 6.2 to 7.5 % fewer steps than no drafting, 3.2 to 4.0 % fewer than today's rule, 0.60 to 0.75 % fewer than `suffix`. All 28 intervals lie below zero.
+  - **A2, holding names the belief: PASS.** 3.6 to 4.8 % fewer steps than one belief. More than half of the whole gain is here.
+  - **A3, the fade: KILLED by its line.** It costs 0.12 % [0.01, 0.22] and 0.21 % [0.07, 0.35] on c2, and saves 0.25 % [0.09, 0.42] and 1.90 % [1.54, 2.31] on c3. The line asked for no loss anywhere, and that is the verdict. What the `TRIED` lines show (exploratory): on c3 `grow` the arm without a fade tried the kind "17 or more tokens, one match" three times, gave it up, and passed over the next 21,209 chances of a kind whose first token is right 87.5 % of the time. That is L-2 on real text. In that cell the arm without a fade also ends 1.2 % above `suffix`. The fade works like an insurance, and a line that forbids any premium is a poor test of one. To test it as insurance takes a new line and new text.
+  - **A4, free energy: PASS.** 0.76 to 1.14 % fewer steps than the bandit given the same kinds and the same memory, and the price in steps beats today's price in nats by 0.34 to 0.47 %. *What it does not show:* at the leak as built (0.02) the older `ratio` rule was 0.24 to 0.28 % ahead of the new one in all four cells. L-1 proves the new term is sound, not that it is better at every leak, and `ratio` at 0.005 was no arm here.
+  - **A5a, golden against a coin: NOT SHOWN.** One win of 0.03 % and three ties. **A5b, a job for golden in this loop: A STAND-IN.** Three ties and one cell where golden was 0.10 % ahead of the law; there even spacing and the coin were 0.09 % ahead too, so it is not golden's doing. L-4 gives the reason: the looks cost 0.12 to 0.16 % of all steps, so no timing rule could earn more than about 0.05 % against a coin. How often to look matters (`nats`, today's price with the same kinds, looks at 26 to 27 % of the chances that saving alone passes over, the law at 2.5 to 2.7 %). When to look does not, on this text.
+  - **A6, the price of learning while serving: PASS.** Between 0.08 % below and 0.23 % above a table fitted in advance.
+  - *Odds.* A1, A2, A4 and A6 passed as expected; A3 (40 %) failed; A5a (50 %) was not shown; a job for golden (25 %) was not found.
+  - *What follows.* Holding and free energy have earned a packet in `om-regulator`, off by default. The golden step has not earned one in this loop; its places are those of P-10. The fade needs its own test first, and a build without it must say that a kind given up is given up for ever.
 
 ### 3.8 Hardware tiers (R13)
 

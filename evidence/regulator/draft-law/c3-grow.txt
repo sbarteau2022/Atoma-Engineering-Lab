@@ -1,0 +1,101 @@
+CELL c3-grow
+evidence/mem/corpus-c3/sessions.tar.xz: sessions 96, replies 3669, unreadable 1
+  home sessions 32 (s001 to s032) bytes 1129789 sha256 d4b51808136510b82d544210ef268b94961bc85dfef2df01fa1b7e9b006fdb39
+  fit  sessions 16 (s033 to s048) bytes 699368 sha256 817b839cfaa4a66c748b74b058ce9fb1ed1831ef29058a04fb283ca9af3475eb
+  test sessions 48 (s049 to s096) bytes 1823601 sha256 674ec025604e1eafa2babedaddeb457f1c8a912fd18595d8756626c443cd4064
+table {0: 100, 1: 163, 3: 216, 7: 1443, 15: 2839} options [0, 3, 1] beta 0.148 leak 0.005 valve 0.02 phases 16 bootstrap 10000 seed 0x5eed0c01
+store grow home sessions 32 tokens 295245  fit sessions 16 tokens 188341  test sessions 48 replies 1742 tokens 485466
+FIT: law looks 885 of 33076 held chances, rate 0.02676; curve [0.5488, 0.6837, 0.7673]; suffix alpha 0.5 tau 2; table [0, 0, 3, 0, 0, 3, 3, 0, 3, 3, 3, 3, 3, 3, 3]
+ARM law          steps/token 0.92525 drafts 61311.0 chances 150219.0 held 91280.0 looks 2372.0 look-rate 0.02599 look-excess/tok +0.00159 spread 0.00000
+ARM one          steps/token 0.96407 drafts 76448.0 chances 151853.0 held 78027.0 looks 2622.0 look-rate 0.03360 look-excess/tok +0.00108 spread 0.00000
+ARM frozen       steps/token 0.94315 drafts 30150.0 chances 190145.0 held 160039.0 looks 44.0 look-rate 0.00027 look-excess/tok +0.00000 spread 0.00000
+ARM step         steps/token 0.94950 drafts 83653.0 chances 136084.0 held 80587.0 looks 28156.0 look-rate 0.34939 look-excess/tok +0.01984 spread 0.00000
+ARM session      steps/token 0.92691 drafts 60368.0 chances 151784.0 held 95765.0 looks 4349.0 look-rate 0.04541 look-excess/tok +0.00088 spread 0.00000
+ARM valve        steps/token 0.92988 drafts 65812.0 chances 146964.0 held 88437.0 looks 7285.0 look-rate 0.08238 look-excess/tok +0.00526 spread 0.00000
+ARM ratio        steps/token 0.92733 drafts 62429.0 chances 150246.0 held 92616.0 looks 4799.0 look-rate 0.05182 look-excess/tok +0.00323 spread 0.00000
+ARM nats         steps/token 0.93426 drafts 81322.0 chances 140764.0 held 81932.0 looks 22490.0 look-rate 0.27450 look-excess/tok +0.00918 spread 0.00000
+ARM cost         steps/token 1.00000 drafts 0.0 chances 249556.0 held 249556.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM never        steps/token 1.00000 drafts 0.0 chances 249556.0 held 249556.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM served       steps/token 0.96409 drafts 39528.0 chances 193089.0 held 165427.0 looks 11866.0 look-rate 0.07173 look-excess/tok +0.00177 spread 0.00000
+ARM golden       steps/token 0.92429 drafts 59874.0 chances 151977.6 held 94634.8 looks 2531.2 look-rate 0.02675 look-excess/tok +0.00128 spread 0.00099
+ARM even         steps/token 0.92440 drafts 60005.6 chances 151873.9 held 94397.6 looks 2529.2 look-rate 0.02679 look-excess/tok +0.00130 spread 0.00057
+ARM coin         steps/token 0.92439 drafts 59587.5 chances 152426.8 held 95388.1 looks 2548.9 look-rate 0.02672 look-excess/tok +0.00129 spread 0.00073
+ARM select       steps/token 0.98616 drafts 10031.0 chances 232120.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM curve        steps/token 0.98926 drafts 104710.0 chances 124658.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM suffix       steps/token 0.93227 drafts 42412.0 chances 168484.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM votes        steps/token 0.98338 drafts 116155.0 chances 121454.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM table        steps/token 0.92566 drafts 67456.0 chances 144118.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM ucb          steps/token 0.96949 drafts 101211.0 chances 140740.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM ucb-kind     steps/token 0.93231 drafts 74438.0 chances 146629.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM nightjar     steps/token 0.98559 drafts 75367.7 chances 174837.1 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00397
+ARM fixed-3      steps/token 0.98709 drafts 120518.0 chances 120518.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM fixed-1      steps/token 1.00503 drafts 159856.0 chances 159856.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+ARM known-token  steps/token 0.84735 drafts 67703.0 chances 120518.0 held 0.0 looks 0.0 look-rate 0.00000 look-excess/tok +0.00000 spread 0.00000
+KIND match 3     votes one   positions  15051 first right 0.304 two 0.138 three 0.075
+KIND match 3     votes split positions  20514 first right 0.387 two 0.146 three 0.078
+KIND match 3     votes same  positions  12645 first right 0.692 two 0.354 three 0.213
+KIND match 4-5   votes one   positions  23132 first right 0.436 two 0.238 three 0.149
+KIND match 4-5   votes split positions  19485 first right 0.416 two 0.186 three 0.108
+KIND match 4-5   votes same  positions  19198 first right 0.787 two 0.497 three 0.334
+KIND match 6-8   votes one   positions  18608 first right 0.577 two 0.382 three 0.275
+KIND match 6-8   votes split positions   9993 first right 0.435 two 0.236 three 0.160
+KIND match 6-8   votes same  positions  15898 first right 0.869 two 0.631 three 0.471
+KIND match 9-16  votes one   positions  18729 first right 0.737 two 0.580 three 0.477
+KIND match 9-16  votes split positions   5438 first right 0.507 two 0.342 three 0.263
+KIND match 9-16  votes same  positions  19206 first right 0.940 two 0.810 three 0.711
+KIND match 17+   votes one   positions  22723 first right 0.875 two 0.775 three 0.693
+KIND match 17+   votes split positions   4427 first right 0.590 two 0.476 three 0.378
+KIND match 17+   votes same  positions  24509 first right 0.976 two 0.858 three 0.759
+TRIED law     match 3     votes one   chances  15051 drafts    333 last at chance  15042
+TRIED law     match 3     votes split chances  20513 drafts    578 last at chance  20486
+TRIED law     match 3     votes same  chances  12610 drafts  10315 last at chance  12608
+TRIED law     match 4-5   votes one   chances  22366 drafts    915 last at chance  22350
+TRIED law     match 4-5   votes split chances  13978 drafts    731 last at chance  13962
+TRIED law     match 4-5   votes same  chances  10870 drafts  10238 last at chance  10870
+TRIED law     match 6-8   votes one   chances  14724 drafts   3760 last at chance  14679
+TRIED law     match 6-8   votes split chances   4794 drafts    300 last at chance   4722
+TRIED law     match 6-8   votes same  chances   5883 drafts   5883 last at chance   5883
+TRIED law     match 9-16  votes one   chances   6798 drafts   6798 last at chance   6798
+TRIED law     match 9-16  votes split chances   1910 drafts    831 last at chance   1910
+TRIED law     match 9-16  votes same  chances   5771 drafts   5771 last at chance   5771
+TRIED law     match 17+   votes one   chances   6577 drafts   6508 last at chance   6577
+TRIED law     match 17+   votes split chances   1615 drafts   1591 last at chance   1615
+TRIED law     match 17+   votes same  chances   6759 drafts   6759 last at chance   6759
+TRIED frozen  match 3     votes one   chances  15051 drafts      3 last at chance      3
+TRIED frozen  match 3     votes split chances  20513 drafts      2 last at chance      2
+TRIED frozen  match 3     votes same  chances  12640 drafts    141 last at chance    143
+TRIED frozen  match 4-5   votes one   chances  23117 drafts      2 last at chance      2
+TRIED frozen  match 4-5   votes split chances  19441 drafts      5 last at chance      6
+TRIED frozen  match 4-5   votes same  chances  19003 drafts     80 last at chance     88
+TRIED frozen  match 6-8   votes one   chances  18325 drafts     19 last at chance     19
+TRIED frozen  match 6-8   votes split chances   7032 drafts      9 last at chance      9
+TRIED frozen  match 6-8   votes same  chances   8930 drafts   8928 last at chance   8930
+TRIED frozen  match 9-16  votes one   chances   7446 drafts   7446 last at chance   7446
+TRIED frozen  match 9-16  votes split chances   2162 drafts      8 last at chance      8
+TRIED frozen  match 9-16  votes same  chances   6011 drafts   6011 last at chance   6011
+TRIED frozen  match 17+   votes one   chances  21212 drafts      3 last at chance      3
+TRIED frozen  match 17+   votes split chances   1771 drafts      2 last at chance      2
+TRIED frozen  match 17+   votes same  chances   7491 drafts   7491 last at chance   7491
+CMP law vs never -7.475% [-8.400%, -6.658%]
+CMP law vs served -4.030% [-4.725%, -3.405%]
+CMP law vs select -6.177% [-7.006%, -5.440%]
+CMP law vs curve -6.471% [-6.828%, -6.118%]
+CMP law vs suffix -0.754% [-0.943%, -0.573%]
+CMP law vs ucb -4.564% [-4.874%, -4.252%]
+CMP law vs nightjar -6.122% [-6.609%, -5.664%]
+CMP law vs one -4.027% [-4.425%, -3.653%]
+CMP law vs frozen -1.899% [-2.309%, -1.537%]
+CMP law vs step -2.555% [-2.703%, -2.398%]
+CMP law vs session -0.179% [-0.250%, -0.108%]
+CMP law vs valve -0.498% [-0.575%, -0.420%]
+CMP valve vs ratio +0.275% [+0.224%, +0.330%]
+CMP valve vs nats -0.469% [-0.523%, -0.414%]
+CMP law vs cost -7.475% [-8.400%, -6.658%]
+CMP law vs ucb-kind -0.757% [-0.953%, -0.583%]
+CMP law vs table -0.045% [-0.145%, +0.059%]
+CMP law vs votes -5.912% [-6.254%, -5.569%]
+CMP law vs golden +0.104% [+0.069%, +0.140%]
+CMP law vs even +0.092% [+0.058%, +0.128%]
+CMP law vs coin +0.092% [+0.057%, +0.128%]
+CMP golden vs coin -0.011% [-0.026%, +0.003%]
+CMP golden vs even -0.012% [-0.026%, +0.002%]

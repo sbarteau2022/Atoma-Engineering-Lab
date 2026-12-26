@@ -256,6 +256,8 @@ struct Out {
     look_excess: i64,
     drafts: u64,
     chances: u64,
+    /// Per kind: its chances, its drafts, and the chance the last draft was at.
+    tried: [[u64; 3]; KINDS],
 }
 
 /// The value of information in steps at a belief, over the paying lengths.
@@ -431,6 +433,7 @@ fn run(env: &Env, value: &mut Value, sessions: &[Session], arm: Arm) -> Out {
             let mut len = 0u8;
             if opts.len() > 1 {
                 out.chances += 1;
+                out.tried[z][0] += 1;
                 let least = |score: &dyn Fn(usize) -> f64, from: usize| {
                     let mut best = from;
                     for i in from..opts.len() {
@@ -516,6 +519,8 @@ fn run(env: &Env, value: &mut Value, sessions: &[Session], arm: Arm) -> Out {
             let n = at.right.min(len);
             if len > 0 {
                 out.drafts += 1;
+                out.tried[z][1] += 1;
+                out.tried[z][2] = out.tried[z][0];
                 beliefs[z]
                     .observe_toward((PRIOR, PRIOR), keep, len, n)
                     .expect("observe");
@@ -930,6 +935,7 @@ pub fn main(args: &[String]) -> ExitCode {
             .collect::<Vec<_>>()
     );
     let mut arms: Vec<(String, Vec<f64>)> = Vec::new();
+    let mut tried: Vec<(String, [[u64; 3]; KINDS])> = Vec::new();
     let total = tokens(&test) as f64;
     let mut add = |name: &str, runs: Vec<Out>| {
         let k = runs.len() as f64;
@@ -956,6 +962,9 @@ pub fn main(args: &[String]) -> ExitCode {
             }
         );
         arms.push((name.to_string(), costs));
+        if ["law", "frozen"].contains(&name) {
+            tried.push((name.to_string(), runs[0].tried));
+        }
     };
     let one_change = [
         ("law", law),
@@ -1111,6 +1120,15 @@ pub fn main(args: &[String]) -> ExitCode {
             share(2),
             share(3)
         );
+    }
+    for (name, kinds) in &tried {
+        for (z, [chances, drafts, last]) in kinds.iter().enumerate() {
+            println!(
+                "TRIED {name:<7} match {:<5} votes {:<5} chances {chances:>6} drafts {drafts:>6} last at chance {last:>6}",
+                ["3", "4-5", "6-8", "9-16", "17+"][z / 3],
+                ["one", "split", "same"][z % 3],
+            );
+        }
     }
     let of = |n: &str| &arms.iter().find(|(a, _)| a == n).expect("arm").1;
     for (x, y) in [
