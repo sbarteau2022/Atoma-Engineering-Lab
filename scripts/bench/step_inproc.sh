@@ -4,11 +4,12 @@
 # Provenance: written in this repository, 2026-12-26. Readers: rows_share.py, ttft_pieces.py.
 #   share  each part of a decode step computed twice, at 1, 4 and 8 streams (evidence/metal4/share-m1/PREREG.txt)
 #   ttft   the first token by the length of a prompt's pieces, one stream (evidence/metal4/ttft-m1/PREREG.txt)
+#   out    the step with a part left out, and with MLX's memory kept resident or not (evidence/metal4/out-m1/PREREG.txt)
 #   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile <out dir>
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-[ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 8p "$0" >&2; exit 2; }
+[ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 9p "$0" >&2; exit 2; }
 WIDTH=${MODEL##*-} STREAMS=${STREAMS:-"1 4 8"} PIECES=${PIECES:-"64 256 512 1024"} SIZES=${SIZES:-"4000 16000"}
 mkdir -p "$2"; OUT=$(cd "$2" && pwd); W=$(mktemp -d); TREE=$PWD
 trap '[ ! -e "$W/tree" ] || git worktree remove --force "$W/tree"; rm -rf "$W"' EXIT
@@ -16,12 +17,12 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$W/target}
 git show 651cb11:ONE_MIND.md > "$W/text"
 ids() { RT_SHARE=none "$PY" scripts/bench/rows_share_inproc.py --prompts "$MODEL" "$W/text" "$1" "$2" > "$W/ids-$1"; }
 {
-    echo "commit=$(git rev-parse HEAD) patch=$(git hash-object scripts/bench/rows_share.patch) tile=$(git hash-object scripts/bench/rows_tile.patch)"; uname -srm
+    echo "commit=$(git rev-parse HEAD) patch=$(git hash-object scripts/bench/rows_share.patch) tile=$(git hash-object scripts/bench/rows_tile.patch) out=$(git hash-object scripts/bench/step_out.patch)"; uname -srm
     "$PY" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__, mx.device_info())'
 } > "$OUT/env.txt"
 
 one() { # name engine ids part streams piece new
-    local cmd=("$PY" "$TREE/scripts/bench/rows_share_inproc.py" "$MODEL" "$3")
+    local cmd=("$PY" "$TREE/scripts/bench/$([ "$1" = "${1#mlxlm-}" ] && echo rows_share_inproc || echo step_out_mlxlm).py" "$MODEL" "$3")
     [ "$2" = mlxlm ] || cmd=(cargo test --release --offline --quiet -p om-drive --features om-drive/mlx --test mlx_residency
         step_stream -- --ignored --nocapture --test-threads=1)
     echo "$(date -u +%H:%M:%SZ) $1"
@@ -64,6 +65,29 @@ elif [ "$1" = tile ]; then
     done
     cd "$TREE"
     python3 -I scripts/bench/rows_tile_read.py "$OUT" | tee "$OUT/summary.txt"
+elif [ "$1" = out ]; then
+    git worktree add -q --detach "$W/tree" HEAD
+    git -C "$W/tree" apply "$TREE/scripts/bench/step_out.patch"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    cd "$W/tree"
+    ARMS=(ours-served mlxlm-served ours-wired mlxlm-unwired ours-states mlxlm-states ours-recurrence mlxlm-recurrence
+        ours-attention mlxlm-attention ours-bare mlxlm-bare)
+    run() { # arm run
+        [ "${1%%-*}" = ours ] && piece=64 || piece=2048
+        OM_OUT=${1#*-} one "$1-r$2" "${1%%-*}" "$W/ids-${BYTES:-4000}" none "$STREAMS" $piece "${NEW:-128}"
+        grep -q "OM_OUT arm=${1#*-}\$" "$OUT/$1-r$2.stderr" || { echo "$1 did not say its arm" >&2; exit 1; }
+    }
+    for r in 1 2 3; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
+        [ $((r % 2)) = 1 ] && run "${ARMS[i]}" $r || run "${ARMS[${#ARMS[@]} - 1 - i]}" $r
+    done; done
+    # The host's part of our step. It counts the graph's nodes too, so its times are read by themselves.
+    mkdir -p "$OUT/host"
+    OM_OUT_PROFILE=1 run ours-served 0 && mv "$OUT"/ours-served-r0.* "$OUT/host/"
+    cd "$TREE"
+    { for e in ours mlxlm; do
+        [ $e = ours ] && w=wired || w=unwired
+        python3 -I scripts/bench/rows_tile_read.py "$OUT" $e-served $e-$w $e-states $e-recurrence $e-attention $e-bare
+    done; python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served mlxlm-served; } | tee "$OUT/summary.txt"
 else
     for s in $SIZES; do ids "$s" 1; done
     for r in 1 2 3; do for s in $SIZES; do for p in $PIECES 2048; do for e in ours mlxlm; do
