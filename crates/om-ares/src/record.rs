@@ -306,30 +306,23 @@ fn agent_name(agent: &[u8]) -> String {
     String::from_utf8_lossy(agent).into_owned()
 }
 
-/// The tap against the log the agent's own run left, when it closed: it ends
-/// where that does, and the tap of an agent that was `lost`, which is read as
-/// far as the coordinator read it, is a beginning of it.
-fn same_as_own_log(run: &Path, agent: &[u8], tap: &LoopLog, lost: bool) -> Result<(), String> {
+/// The tap against the log the agent's own run left, when it closed
+/// ([`CoordLog::as_its_own`]).
+fn same_as_own_log(run: &Path, agent: &[u8], tap: &LoopLog, log: &CoordLog) -> Result<(), String> {
     let of = agent_name(agent);
     let own = run.join("slices").join(&of).join("run");
     if std::fs::symlink_metadata(own.join("loop.head")).is_err() {
         return Ok(());
     }
     let head = Digest32(head_file(&own.join("loop.head"))?.0);
-    let same = if lost {
-        let log = LoopLog::read_verified(&own.join("loop.log"), head).map_err(|e| e.to_string())?;
-        let there = log.entries().get(tap.len() - 1);
-        there.is_some_and(|e| e.digest() == tap.head())
-    } else {
-        head == tap.head()
-    };
-    if !same {
+    let read = || LoopLog::read_verified(&own.join("loop.log"), head);
+    if !log
+        .as_its_own(agent, tap, head, read)
+        .map_err(|e| e.to_string())?
+    {
         return Err(at(
             "an agent's tap does not go as its own log does",
-            format!(
-                "agent={of}, tap={}, loop.head={head}, lost={lost}",
-                tap.head()
-            ),
+            format!("agent={of}, tap={}, loop.head={head}", tap.head()),
         ));
     }
     Ok(())
@@ -374,10 +367,11 @@ fn walk(run: &Path, log: &CoordLog, closed: bool) -> Result<Walk, String> {
             } => {
                 plan = Some(Digest(policy.0));
                 for agent in named {
-                    let tap = read_recorded_tap(&spool, agent, log).map_err(|e| e.to_string())?;
+                    let tap = read_recorded_tap(&spool, agent, log)
+                        .map_err(|e| om_ir::OmError::from(e).to_string())?;
                     if let Some(tap) = tap.chain {
                         if closed {
-                            same_as_own_log(run, agent, &tap, log.lost(agent).is_some())?;
+                            same_as_own_log(run, agent, &tap, log)?;
                         }
                         taps.insert(agent.clone(), (tap, 0));
                     }

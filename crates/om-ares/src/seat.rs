@@ -182,7 +182,8 @@ fn read_to_its_close(spool: &Path, log: &CoordLog, agent: &[u8]) -> Result<bool,
     let Some((read, _)) = log.read_of(agent) else {
         return Ok(false);
     };
-    let tap = read_recorded_tap(spool, agent, log).map_err(|e| e.to_string())?;
+    let tap =
+        read_recorded_tap(spool, agent, log).map_err(|e| om_ir::OmError::from(e).to_string())?;
     let last = usize::try_from(read).ok().and_then(|n| n.checked_sub(1));
     let at = tap.chain.as_ref().and_then(|t| t.entries().get(last?));
     Ok(at.is_some_and(|e| matches!(e.body().kind, EntryKind::Close { .. })))

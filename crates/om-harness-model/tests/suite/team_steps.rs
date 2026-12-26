@@ -430,6 +430,53 @@ fn an_agent_lost_before_what_was_laid_was_read_is_verified(one: &Path, out: &Pat
         said.contains("agent packet-b not watched to its end"),
         "{said}"
     );
+    // The turn it was put to is still held to the one it was told.
+    let was = text(&out.join("from.txt"));
+    let with = was.replace("slice packet-b: turn=4 ", "slice packet-b: turn=3 ");
+    assert_ne!(was, with);
+    let e = shown(&forged(out, &with));
+    assert!(
+        e.contains("slice packet-b is not what the record holds"),
+        "{e}"
+    );
+}
+
+/// Review 3 of om-coord, finding 8: a run whose up queue no longer holds what
+/// its coordinator took is not gone on from.
+#[test]
+fn a_run_whose_sent_messages_were_changed_is_not_gone_on_from() {
+    let dir = TempDir::new("team-steps-up");
+    let team = answered(dir.path());
+    let up = team.out.join("spool/packet-a/up");
+    let mut files: Vec<_> = std::fs::read_dir(&up)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    files.sort();
+    let done = files.last().unwrap();
+    let bytes = std::fs::read(done).unwrap();
+    std::fs::remove_file(done).unwrap();
+    let place = files.len();
+    let other = up.join(om_coord::spool::file_name(
+        place as u64,
+        &om_harness::sha256(b"x"),
+    ));
+    std::fs::write(&other, b"x").unwrap();
+    for out in ["changed", "gone"] {
+        let out = dir.path().join(out);
+        let o = again(&team.out, &team.root, "packet-b", 4, &out, &[]);
+        let e = shown(&o);
+        assert!(!o.status.success(), "{e}");
+        let said = "an agent's message is not there as its coordinator took it (agent=packet-a, ";
+        assert!(
+            e.contains(said) && e.contains(&format!("message={place})")),
+            "{e}"
+        );
+        std::fs::remove_file(&other).ok();
+    }
+    std::fs::write(done, bytes).unwrap();
+    let out = dir.path().join("whole");
+    ok(&again(&team.out, &team.root, "packet-b", 4, &out, &[]));
 }
 
 /// Writes `from.txt` of the dispatch in `out`, with a record forged to name
@@ -519,7 +566,7 @@ fn an_edit_of_what_was_laid_is_refused() {
     let laid = |name: &str| {
         let to = dir.path().join(name);
         std::fs::create_dir(&to).unwrap();
-        lay(&old, &to, agent, Some(&place)).unwrap();
+        lay(&old, &to, agent, Some(&place), &[]).unwrap();
         // The coordinator puts its answers back; here they are copied.
         copy_dir(&old.join("packet-a/down"), &to.join("packet-a/down"));
         to
@@ -573,7 +620,7 @@ fn an_edit_of_what_was_laid_is_refused() {
     let early = &log.entries()[..om_harness::start_of_turn(&log, 3).unwrap().entry];
     let to = dir.path().join("sent-early");
     std::fs::create_dir(&to).unwrap();
-    lay(&old, &to, agent, Some(&Place::before(3, early))).unwrap();
+    lay(&old, &to, agent, Some(&Place::before(3, early)), &[]).unwrap();
     SpoolEndpoint::reopen(&to, agent, early).unwrap();
     copy_dir(&old.join("packet-a/up"), &to.join("packet-a/up"));
     let e = SpoolEndpoint::reopen(&to, agent, early)

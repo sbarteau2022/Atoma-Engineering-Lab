@@ -899,7 +899,8 @@ fn arms_in(req: &ArmsRequest, folder: &mut Option<CommandFolder>) -> Result<Stri
                 // names it.
                 let mut taps = Vec::new();
                 for a in &agents {
-                    let tap = read_recorded_tap(&spool, a, &closed.log).map_err(err)?;
+                    let tap =
+                        read_recorded_tap(&spool, a, &closed.log).map_err(|e| err(e.into()))?;
                     if let Some(t) = tap.chain {
                         taps.push((a.clone(), t));
                     }

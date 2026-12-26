@@ -218,10 +218,27 @@ impl From<OmError> for Fault {
     }
 }
 
+/// How the words begin of a [`Fault::Ours`] that was made an error.
+pub const FELL_SHORT: &str = "this process could not look, which says nothing of what is there: ";
+
 impl From<Fault> for OmError {
     fn from(f: Fault) -> OmError {
-        let (Fault::Theirs(e) | Fault::Ours(e)) = f;
-        e
+        match f {
+            Fault::Theirs(e) => e,
+            Fault::Ours(e) => OmError::Refused(format!("{FELL_SHORT}{e}")),
+        }
+    }
+}
+
+/// Asks again while the answer is [`Fault::Ours`], for as long as looks may
+/// fail: for a caller that would take what it cannot see for gone.
+pub fn patiently<T>(mut ask: impl FnMut() -> Result<T, Fault>) -> Result<T, Fault> {
+    let since = Instant::now();
+    loop {
+        match ask() {
+            Err(Fault::Ours(_)) if since.elapsed() < PATIENCE => std::thread::sleep(RETRY_STEP),
+            answer => return answer,
+        }
     }
 }
 
@@ -1871,7 +1888,8 @@ impl<'m, S: DeliverableStore> Coordinator<'m, S> {
             return Ok(());
         };
         let again = std::mem::replace(&mut a.lost, true);
-        (a.waiting, a.unsent) = (Vec::new(), VecDeque::new());
+        // Not tried again: that could end the run over an agent nobody watches.
+        a.unsent.clear();
         let lost = CoordKind::lost(agent, &why);
         if let CoordKind::Lost { why, .. } = &lost {
             self.faults.push(format!(
@@ -5097,5 +5115,36 @@ pub(super) mod tests {
         bus.2 = true;
         c.pump_rest(&mut bus).unwrap();
         assert!(c.log().lost(b"a").is_none() && c.faults().is_empty());
+    }
+
+    /// Review 3, faults 12, 17 and 18: how long looks may fail; a chain that
+    /// was closed is not gone on with though its agents are; and a message
+    /// for a lost agent is not tried again.
+    #[test]
+    fn a_closed_chain_and_a_lost_agent_are_let_be() {
+        assert_eq!(PATIENCE, Duration::from_secs(10));
+        let (dir, _) = store("let-be");
+        let (root, journal) = (dir.0.join("spool"), dir.0.join("coord.log"));
+        let at = || DirStore::open(dir.0.join("store")).unwrap();
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let mut side = SpoolCoordinator::open(&root, &agents()).unwrap();
+        let mut c = Coordinator::open_journaled(policy, &agents(), at(), None, &journal).unwrap();
+        let mut a = SpoolEndpoint::open(&root, b"a").unwrap();
+        let log = repeats();
+        a.sealed(&log.entries()[0]).unwrap();
+        c.pump_rest(&mut side).unwrap();
+        c.agent_mut(b"b").unwrap().unsent.push_back((1, vec![1]));
+        c.lose(b"b", &refuse("spoiled", "test")).unwrap();
+        c.pump(&mut side).unwrap();
+        assert!(c.faults().len() == 1 && root.join("b/down").read_dir().unwrap().count() == 0);
+        let head = c.close().unwrap().log.head();
+
+        log.entries()[1..].iter().for_each(|e| a.sealed(e).unwrap());
+        let read = [(&b"a"[..], &log.prefix(1).unwrap())];
+        let (mut c, _) =
+            Coordinator::recover(&journal, policy, &agents(), at(), None, &read).unwrap();
+        let (mut side, _) = SpoolCoordinator::reopen(&root, &c.positions()).unwrap();
+        c.pump_rest(&mut side).unwrap();
+        assert_eq!((c.head(), c.faults().len()), (head, 1));
     }
 }

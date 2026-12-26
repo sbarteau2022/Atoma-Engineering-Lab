@@ -70,6 +70,7 @@
 //! what the loop log detects: an edit, a truncation or a reordering relative
 //! to a head the caller holds.
 
+use om_harness::agent::LoopLog;
 use om_harness::digest::sha256;
 use om_harness::ir::harness_loop::bus::{
     CoordEntryBody, CoordKind, SeatRefusal, COORD_ENTRY_MAGIC,
@@ -485,6 +486,26 @@ impl CoordLog {
         })
     }
 
+    /// Whether what was read of `agent`'s tap goes as the log its run left,
+    /// which ends at `head` and is read by `own`: to its end when its done
+    /// message was taken, else as a beginning of it. An agent may outlive the
+    /// coordinator that watched it.
+    pub fn as_its_own<E>(
+        &self,
+        agent: &[u8],
+        tap: &LoopLog,
+        head: Digest32,
+        own: impl FnOnce() -> Result<LoopLog, E>,
+    ) -> Result<bool, E> {
+        let done = |e: &CoordReceipt| matches!(&e.body.kind, CoordKind::Took { agent: a, body: 0x02, .. } if a == agent);
+        if tap.head() == head || self.entries.iter().any(done) {
+            return Ok(tap.head() == head);
+        }
+        let own = own()?;
+        let there = own.entries().get(tap.len() - 1);
+        Ok(there.is_some_and(|e| e.digest() == tap.head()))
+    }
+
     /// The log file bytes. Every body was encoded when it was minted, so
     /// this cannot fail.
     pub fn encode(&self) -> Vec<u8> {
@@ -785,6 +806,17 @@ impl Journal {
     /// fault is refused with nothing written. The file that was locked and
     /// read is the one the returned journal appends to.
     pub fn recover(path: &Path) -> Result<(Journal, JournalRead), OmError> {
+        let (journal, read, ()) = Journal::recover_with(path, |_| Ok(()))?;
+        Ok((journal, read))
+    }
+
+    /// [`Journal::recover`], and what `look` finds beside the whole entries
+    /// while the journal is held and not a byte of it is changed yet. An
+    /// error of `look` leaves it as it was.
+    pub fn recover_with<T>(
+        path: &Path,
+        look: impl FnOnce(&CoordLog) -> Result<T, OmError>,
+    ) -> Result<(Journal, JournalRead, T), OmError> {
         let mut journal = Journal::hold(path, &mut OpenOptions::new(), "cannot open")?;
         let mut bytes = Vec::new();
         journal.file.read_to_end(&mut bytes).map_err(|e| {
@@ -796,6 +828,7 @@ impl Journal {
         let header = header_bytes();
         let cut_short = bytes.len() < header.len() && header.starts_with(&bytes);
         if cut_short || torn_header(&bytes) {
+            let found = look(&CoordLog::default())?;
             let mut torn_kept = None;
             if !cut_short {
                 torn_kept = Some(keep_torn(path, &bytes)?);
@@ -808,9 +841,10 @@ impl Journal {
                 torn_kept,
                 no_header: true,
             };
-            return Ok((journal, read));
+            return Ok((journal, read, found));
         }
         let (log, good) = CoordLog::parse(&bytes, true)?;
+        let found = look(&log)?;
         let torn = &bytes[good..];
         let mut torn_kept = None;
         if !torn.is_empty() {
@@ -824,7 +858,7 @@ impl Journal {
             torn_kept,
             no_header: false,
         };
-        Ok((journal, read))
+        Ok((journal, read, found))
     }
 
     /// Cuts the file back to `len` bytes and syncs it.

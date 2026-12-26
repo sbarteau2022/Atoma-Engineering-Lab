@@ -1194,6 +1194,32 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
     std::fs::remove_file(&answer[0]).unwrap();
     std::fs::write(down.join(format!(".tmp-{name}")), b"half").unwrap();
 
+    // Review 3 of om-coord, finding 1: with a descriptor for the journal and
+    // none for a tap, recovery waits 10 s and is refused, and has changed
+    // nothing: no agent is lost, and a torn end is not cut off.
+    let journal = out.join("coord/coord.log");
+    let whole = std::fs::read(&journal).unwrap();
+    let torn = [&whole[..], &[7, 0]].concat();
+    std::fs::write(&journal, &torn).unwrap();
+    let started = std::time::Instant::now();
+    let o = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -n 4 && exec \"$0\" dispatch recover-coord \"$1\"",
+        ])
+        .args([recorder_path().as_os_str(), out.as_os_str()])
+        .output()
+        .unwrap();
+    let said = shown(&o);
+    assert!(!o.status.success(), "{said}");
+    assert!(said.contains("this process could not look"), "{said}");
+    assert!(said.contains("a/tap.log"), "{said}");
+    let took = started.elapsed().as_secs();
+    assert!((10..60).contains(&took), "{took}");
+    assert_eq!(std::fs::read(&journal).unwrap(), torn);
+    assert_eq!(std::fs::read_dir(out.join("coord")).unwrap().count(), 2);
+    std::fs::write(&journal, &whole).unwrap();
+
     let o = om_loop_args(&["dispatch", "recover-coord", out.to_str().unwrap()]);
     assert!(o.status.success(), "{}", shown(&o));
     let text = String::from_utf8_lossy(&o.stdout).into_owned();

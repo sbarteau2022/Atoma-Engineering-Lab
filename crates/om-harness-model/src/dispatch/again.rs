@@ -20,6 +20,7 @@ use om_coord::spool::lay;
 use om_coord::{line, read_recorded_tap, read_tap_chain, reads_past, Place};
 use om_harness::{DeliverableStore, LoopReceipt, Origin, FILE_FROM};
 use om_ir::OmError;
+use std::collections::BTreeMap;
 
 const SCHEME: &str = "om-loop dispatch from v1";
 
@@ -46,6 +47,8 @@ pub(super) struct Again {
     stands: Vec<Stand>,
     /// The coordinator's chain as it is kept.
     chain: Option<CoordLog>,
+    /// Each agent's messages that PREV's coordinator took.
+    took: BTreeMap<Vec<u8>, Vec<Digest32>>,
     /// `from.txt`.
     text: String,
 }
@@ -115,6 +118,7 @@ impl Again {
                 prev.display()
             ));
         };
+        let mut took: BTreeMap<Vec<u8>, Vec<Digest32>> = BTreeMap::new();
         // Without a coordinator the agents share nothing.
         let (chain, places) = match &policy {
             None => {
@@ -137,6 +141,11 @@ impl Again {
                             "slice {}: its coordinator was not given its whole run",
                             String::from_utf8_lossy(name)
                         ));
+                    }
+                }
+                for e in log.entries() {
+                    if let CoordKind::Took { agent, message, .. } = &e.body().kind {
+                        took.entry(agent.clone()).or_default().push(*message);
                     }
                 }
                 (Some(log.beginning(line.kept).map_err(words)?), line.places)
@@ -189,6 +198,7 @@ impl Again {
                 prev,
                 stands,
                 chain,
+                took,
                 text,
             }),
         };
@@ -233,7 +243,8 @@ impl Again {
             if self.chain.is_some() {
                 let (from, to) = (self.prev.join(DISPATCH_SPOOL), out.join(DISPATCH_SPOOL));
                 om_private::keep(&to)?;
-                lay(&from, &to, &slice.name, stand.place.as_ref()).map_err(words)?;
+                let took = self.took.get(&slice.name).map_or(&[][..], Vec::as_slice);
+                lay(&from, &to, &slice.name, stand.place.as_ref(), took).map_err(words)?;
             }
             let rel = Path::new("slices").join(&stand.name);
             let (old, new) = (self.prev.join(&rel), out.join(&rel));
@@ -410,7 +421,7 @@ pub(super) fn check(dir: &Path, bodies: &[String], names: &[&[u8]]) -> Result<()
             Some(LoopLog::read_verified(&run.join("loop.log"), head).map_err(|e| at(words(e)))?)
         } else if let Some(chain) = &chain {
             let tap = read_recorded_tap(&dir.join(DISPATCH_SPOOL), bytes, chain);
-            tap.map_err(|e| at(words(e)))?.chain
+            tap.map_err(|e| at(words(e.into())))?.chain
         } else {
             None
         };
