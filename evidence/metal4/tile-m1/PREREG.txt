@@ -1,0 +1,43 @@
+PR-TILE-M1: is our row product why the decode step doubles from 4 to 8 streams, and can a full tile of rows keep every row's bits?
+2026-12-26, before any run. Provenance: written in this repository.
+
+Seen (metal-share run 51879771759, 4-bit, hosted M1, one runner): a decode step at 1, 4 and 8 streams takes ours 15.98, 30.15 and
+65.80 ms and mlx-lm 11.94, 19.43 and 24.26 ms. The parts of our step at 4 and 8 streams do not add up, so by that probe's own rule
+they choose nothing. Replacing a part inside the step does not need them to add up.
+
+Read before this was written
+  MLX 0.32.5, backend/metal/quantized.cpp, use_qmv_mma, and kernels/quantized.h, affine_qmv_mma: from 3 rows on this generation of GPU,
+  for matrices of 512 or more by 512 or more and at least 2^21 values, MLX leaves the vector kernel for one that unpacks the weights once
+  into 8x8 blocks and multiplies them by a tile of 8 rows with the GPU's matrix instruction. Rows that are not there are zeros. Smaller
+  matrices stay in the vector kernel, a row at a time.
+  lablup/mlxcel issue 2751 and its pull request 2752: the same doubling seen on an M1 Ultra from per-row products, removed by an 8-row tile.
+  Ours, native/rt/rt_qmv_rows.h: one launch for all rows, but every row is multiplied in ordinary arithmetic and the weights are unpacked
+  again for every row. It was built so because MLX's matrix kernel of the time gave a row other bits than its vector kernel does.
+The wins of the last two years in this place have one shape: the rows are gathered into the unit the chip multiplies in, and the weights
+are unpacked once for all of them. The next in line, by the same shape: one tile for rows of several sequences and several drafted tokens.
+
+What is run (.github/workflows/metal-tile.yml): GitHub's hosted M1, one runner for each checkpoint, in process, prompts of 4,000 bytes, 128
+tokens, 1, 4 and 8 streams, four runs an arm in an order and its reverse. The arms:
+  served    our step as it is
+  library   the products of a pass of several rows asked of MLX as mlx-lm asks them (bits may change with the width)
+  tile      every product of a decode step, at one stream too, asked of MLX as 8 rows with zeros for the missing ones
+  mlxlm     mlx-lm's own step
+and scripts/bench/rows_tile_bits.py, for one matrix of every shape of the checkpoint with its own weights: does a row of a full tile
+keep its bits in every place, beside zeros, and beside other rows? The patch scripts/bench/rows_tile.patch is never on main.
+
+The virtual GPU calls itself air64_v27, which MLX reads as generation 2. Its rule for the tile is the same there as on an M1 (from 3 rows),
+but others are not, so this run names the GPU applegpu_g13g to MLX. The share and first-token runs before it did not.
+
+Hypotheses, with what kills each
+  T1  A row of a tile of 8 has the same bits in every place and beside any neighbours, for every shape. 85 %. Killed by one value that differs.
+  T2  At 8 streams library takes at most 0.60 of served, both checkpoints. 65 %. Over 0.85 on either, the row product is not the cause.
+  T3  At 4 streams library takes at most 0.90 of served. 60 %. Over 1.00, killed.
+  T4  At one stream tile takes 1.05 to 1.40 of served: a tile with seven empty rows is paid in full. 70 %.
+  T5  At 8 streams library still takes at least 1.2 of mlxlm: the recurrence and the idle time are left. 60 %.
+What is built from it
+  T1 holds and T2 is not killed: a tile kernel of ours. It is checked at start-up as the present one is, and the present one is removed.
+  Then T4 decides one stream. At most 1.05: the tile kernel at every width, so a stream alone and in company still agree in every bit.
+  Over 1.05: that agreement costs a lone stream its speed, and what to give up is written down as its own question before any code.
+  T1 killed: no tile built from MLX's kernel; the order of the sums is looked into first.
+  T2 killed: nothing is built for the matrices, and the next probe replaces the recurrence.
+Times are of a virtual GPU: only ratios within one runner are read.

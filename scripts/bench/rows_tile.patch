@@ -1,0 +1,40 @@
+diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_executor.cpp
+index 44dc40a2..8c7f017c 100644
+--- a/native/rt/rt_mlx_model_executor.cpp
++++ b/native/rt/rt_mlx_model_executor.cpp
+@@ -1109,8 +1109,27 @@ private:
+             ++pinned_nodes_;
+             return rt::exact_qmv(x, q.weight, q.scales, q.biases, q.group, q.bits, *s_);
+         }
++        // PROBE rows_tile (scripts/bench/rows_tile.patch), never on main. OM_ROWS=tile: a product of up to 8 single rows
++        // is asked of MLX as 8 rows, the rest zero, so one shape of launch serves every width.
++        if (rows_arm_ == "tile" && x.ndim() >= 2 && x.shape(-2) == 1 && x.size() / size_t(x.shape(-1)) <= 8) {
++            const int n = int(x.size() / size_t(x.shape(-1)));
++            auto flat = mx::reshape(x, {n, x.shape(-1)}, *s_);
++            if (n < 8) flat = mx::concatenate({flat, mx::zeros({8 - n, x.shape(-1)}, x.dtype(), *s_)}, 0, *s_);
++            auto y = mx::quantized_matmul(flat, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
++            auto shape = x.shape();
++            shape.back() = y.shape(-1);
++            return mx::reshape(mx::slice(y, {0, 0}, {n, y.shape(-1)}, *s_), shape, *s_);
++        }
+         return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
+     }
++    static std::string rows_arm() {
++        const char* v = std::getenv("OM_ROWS");
++        const std::string arm = v ? v : "served";
++        if (arm != "served" && arm != "library" && arm != "tile") throw std::invalid_argument("OM_ROWS=" + arm);
++        std::fprintf(stderr, "OM_ROWS arm=%s\n", arm.c_str());
++        return arm;
++    }
++    const std::string rows_arm_ = rows_arm();
+     // The first matrix of the checkpoint the exact kernel cannot take, named, or empty. A stacked group's weights are
+     // row views of its members, so the members' check covers it.
+     std::string exact_refusal() const {
+@@ -1166,6 +1185,7 @@ private:
+         // The exact product takes each row on its own already, at any count of rows.
+         if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
+         if (!rt::kMlxMetal) return library_rows(x, q);
++        if (rows_arm_ != "served") return linear(x, q);
+         // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
+         // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
+         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists

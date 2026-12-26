@@ -9314,6 +9314,8 @@ Owner, 2026-12-26 (thread "Refactor and improve the existing code"): fuse his Me
 
 **2. Where a decode step loses to mlx-lm (PR-SHARE-M1, §8.4.28), and 3. the first token by the length of a prompt's pieces (PR-TTFT-PIECES).** Running on GitHub's hosted M1. What is fused first is decided by 2, not before it.
 
+**4. Is it the row product? (PR-TILE-M1, `evidence/metal4/tile-m1/PREREG.txt`, 2026-12-26; running.)** The 4-bit half of 2 is back: from 4 to 8 streams our step doubles and mlx-lm's grows by a quarter, but the parts of ours do not add up, so by their own rule they choose nothing. MLX 0.32.5's source gives a candidate: from 3 rows on, for its large matrices, it leaves the vector kernel for one that unpacks the weights once and multiplies them by a tile of 8 rows with the GPU's matrix instruction, where `rt_qmv_rows` multiplies every row in ordinary arithmetic. The probe replaces the product inside our running step, and asks whether a row of such a tile keeps its bits in every place and beside every neighbour. A tile kernel of ours is built only if both answers hold.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.

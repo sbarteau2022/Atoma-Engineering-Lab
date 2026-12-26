@@ -4,10 +4,11 @@
 # Provenance: written in this repository, 2026-12-26. Readers: rows_share.py, ttft_pieces.py.
 #   share  each part of a decode step computed twice, at 1, 4 and 8 streams (evidence/metal4/share-m1/PREREG.txt)
 #   ttft   the first token by the length of a prompt's pieces, one stream (evidence/metal4/ttft-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft <out dir>
+#   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-[ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 7p "$0" >&2; exit 2; }
+[ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 8p "$0" >&2; exit 2; }
 WIDTH=${MODEL##*-} STREAMS=${STREAMS:-"1 4 8"} PIECES=${PIECES:-"64 256 512 1024"} SIZES=${SIZES:-"4000 16000"}
 mkdir -p "$2"; OUT=$(cd "$2" && pwd); W=$(mktemp -d); TREE=$PWD
 trap '[ ! -e "$W/tree" ] || git worktree remove --force "$W/tree"; rm -rf "$W"' EXIT
@@ -15,7 +16,7 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$W/target}
 git show 651cb11:ONE_MIND.md > "$W/text"
 ids() { RT_SHARE=none "$PY" scripts/bench/rows_share_inproc.py --prompts "$MODEL" "$W/text" "$1" "$2" > "$W/ids-$1"; }
 {
-    echo "commit=$(git rev-parse HEAD) patch=$(git hash-object scripts/bench/rows_share.patch)"; uname -srm
+    echo "commit=$(git rev-parse HEAD) patch=$(git hash-object scripts/bench/rows_share.patch) tile=$(git hash-object scripts/bench/rows_tile.patch)"; uname -srm
     "$PY" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__, mx.device_info())'
 } > "$OUT/env.txt"
 
@@ -47,6 +48,22 @@ if [ "$1" = share ]; then
     done
     cd "$TREE"
     [ "${#PARTS[@]}" -lt 8 ] || python3 -I scripts/bench/rows_share.py "$OUT" | tee "$OUT/summary.txt"
+elif [ "$1" = tile ]; then
+    "$PY" scripts/bench/rows_tile_bits.py "$MODEL" | tee "$OUT/bits.txt"
+    git worktree add -q --detach "$W/tree" HEAD
+    git -C "$W/tree" apply "$TREE/scripts/bench/rows_tile.patch"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    cd "$W/tree"
+    for r in 1 2 3 4; do
+        [ $((r % 2)) = 1 ] && order="served library tile mlxlm" || order="mlxlm tile library served"
+        for a in $order; do
+            [ $a = mlxlm ] && e=mlxlm piece=2048 || e=ours piece=64
+            OM_ROWS=$a one "$a-r$r" $e "$W/ids-${BYTES:-4000}" none "$STREAMS" $piece "${NEW:-128}"
+            [ $a = mlxlm ] || grep -q "OM_ROWS arm=$a\$" "$OUT/$a-r$r.stderr" || { echo "ours did not say its arm is $a" >&2; exit 1; }
+        done
+    done
+    cd "$TREE"
+    python3 -I scripts/bench/rows_tile_read.py "$OUT" | tee "$OUT/summary.txt"
 else
     for s in $SIZES; do ids "$s" 1; done
     for r in 1 2 3; do for s in $SIZES; do for p in $PIECES 2048; do for e in ours mlxlm; do
