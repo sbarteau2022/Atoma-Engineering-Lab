@@ -1463,6 +1463,7 @@ pub fn plan_sourced(
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
     let sched = SchedulerConfig {
         prompt_end_states: false,
+        piece_tokens: None,
         page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
         snapshot_count: product(max_running, per_sequence_snapshots, "the snapshot count")?,
@@ -2892,6 +2893,7 @@ mod tests {
                                     format!("{s:?}")
                                         .replace(", spill_snapshots: false", "")
                                         .replace(", prompt_end_states: false", "")
+                                        .replace(", piece_tokens: None", "") // PR-PIECE-PLAN
                                 });
                                 let line = format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",

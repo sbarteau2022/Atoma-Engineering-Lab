@@ -367,6 +367,7 @@ fn probe_and_model_facts_failures_go_into_the_record_with_their_cause() {
         DriveConfig {
             sched: om_sched::types::SchedulerConfig {
                 prompt_end_states: false,
+                piece_tokens: None,
                 page_tokens: 4,
                 page_count: 24,
                 snapshot_count: 0,

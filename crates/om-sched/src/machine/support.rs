@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
     SchedulerConfig {
         prompt_end_states: false,
+        piece_tokens: None,
         page_tokens: 4,
         page_count: 32,
         snapshot_count: 8,
@@ -335,4 +336,15 @@ pub(super) fn planned_cuts(len: usize, chunk: u32) -> Vec<u32> {
         .step_by(chunk as usize)
         .chain(Some(len))
         .collect()
+}
+
+/// The same where pieces also end at spans: as well where the next whole page
+/// would pass the end of the span an id is in.
+pub(super) fn planned_turn_cuts(spans: &[Span], piece: u32, page: u32) -> Vec<u32> {
+    let len = spans.last().unwrap().end;
+    let ends = |at: u32| {
+        let span = spans.iter().find(|s| s.end >= at).unwrap();
+        at == len || at.is_multiple_of(piece) || (at.is_multiple_of(page) && at + page > span.end)
+    };
+    (1..=len).filter(|&at| ends(at)).collect()
 }

@@ -310,6 +310,7 @@ pub fn prefix_name(s: &SchedulerConfig) -> &'static str {
         (false, _) => "off",
         (true, PrefixIndex::Pages) => "pages",
         (true, PrefixIndex::Dag) => "dag",
+        (true, PrefixIndex::DagDecoded) => "dag-decoded",
     }
 }
 

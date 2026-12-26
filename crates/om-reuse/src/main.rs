@@ -61,7 +61,7 @@ fn die(e: OmError) -> ! {
 const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out FILE SESSION_DIR...
        om-reuse mem1 --corpus FILE [options, see sim.rs]
        om-reuse mem4 --corpus FILE
-       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--disk]
+       om-reuse mem4-sched --corpus FILE --budget-gb N [--in-turn N] [--from-stride N] [--to-stride N] [--disk] [--replies] [--no-think] [--decoded] [--piece N]
        om-reuse pieces --corpus FILE --tokens N --ms L:MS,...
        om-reuse mem2 LOAD [--arms [--diag]]
        om-reuse mem2x LOAD [--arms]
@@ -186,7 +186,7 @@ mod tests {
             .filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>"))
             .map(|(c, _)| c)
             .collect();
-        assert_eq!(cmds.len(), 12, "{cmds:?}");
+        assert_eq!(cmds.len(), 13, "{cmds:?}");
         for c in cmds {
             assert!(
                 super::USAGE.contains(&format!("om-reuse {c} ")),

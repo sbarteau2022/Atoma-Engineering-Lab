@@ -1,0 +1,85 @@
+PACKET MEM-7, output of om-reuse mem4-sched (scheduler alone, no model). Provenance: written in this repository, 2026-12-26.
+Arms: --decoded = the rule before the packet; --replies = a reply is what the next prompt repeats. All with --no-think; c3 files --in-turn 12.
+Corpora: c1 4a3778dcdb78ca06, c3-24 4847c476ec995c3a, c3-b 982f1286617e0287 (first 16 digits of the files' SHA-256).
+== c1, 400 GB, --decoded
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1577728 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1855616 preempted 0
+== c1, 400 GB, --decoded --replies
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 744704 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 679808 preempted 0
+== c1, 400 GB, --replies
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1577728 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1855616 preempted 0
+== c3-24, 400 GB, --decoded
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 14656640 preempted 0
+== c3-24, 400 GB, --decoded --replies
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 7803008 preempted 0
+== c3-24, 400 GB, --replies
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 14656640 preempted 0
+== c3-b, 400 GB, --decoded
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 17172544 preempted 0
+== c3-b, 400 GB, --decoded --replies
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 9955584 preempted 0
+== c3-b, 400 GB, --replies
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 17172544 preempted 0
+== c1, 40 GB, --decoded
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 619520 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 388032 preempted 1
+== c1, 40 GB, --decoded --replies
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 353600 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 227968 preempted 1
+== c1, 40 GB, --replies
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 678016 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 420416 preempted 0
+== c3-24, 40 GB, --decoded
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1849514 preempted 3
+== c3-24, 40 GB, --decoded --replies
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 2762732 preempted 3
+== c3-24, 40 GB, --replies
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1956238 preempted 3
+== c3-b, 40 GB, --decoded
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1706666 preempted 5
+== c3-b, 40 GB, --decoded --replies
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1386282 preempted 5
+== c3-b, 40 GB, --replies
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1817119 preempted 3

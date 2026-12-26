@@ -152,6 +152,7 @@ fn sched(
 ) -> SchedulerConfig {
     SchedulerConfig {
         prompt_end_states: false,
+        piece_tokens: None,
         page_tokens,
         page_count,
         snapshot_count,

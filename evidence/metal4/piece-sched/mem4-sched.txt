@@ -1,0 +1,108 @@
+== c1-40-512
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 621056 preempted 0
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 1558464 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 1577728 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 1577728 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 350936 preempted 5
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 1502336 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 1855616 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 1855616 preempted 0
+== c1-40-64
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 678016 preempted 0
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 1572352 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 1561856 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 1544704 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 420416 preempted 0
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 1601152 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 1835520 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 1808896 preempted 0
+== c1-400-512
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1577728 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 1577728 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 1577728 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 1577728 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1855616 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 1855616 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 1855616 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 1855616 preempted 0
+== c1-400-64
+dev: 10 sessions, 10 in turn, 1975619 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 130 of 146
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1577728 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 1572352 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 1561856 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 1544704 preempted 0
+held: 14 sessions, 14 in turn, 2368724 prompt tokens, context of 544 pages, 4 running
+  the reply is in the next prompt: 163 of 179
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 1855616 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 1848832 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 1835776 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 1808896 preempted 0
+== c3-24-40-512
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1084159 preempted 40
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 6458688 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 9208512 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 11495872 preempted 0
+== c3-24-40-64
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1956238 preempted 3
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 6473600 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 9152512 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 13267968 preempted 0
+== c3-24-400-512
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 14650240 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 14650240 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 14650240 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 14650240 preempted 0
+== c3-24-400-64
+held: 24 sessions, 12 in turn, 15742887 prompt tokens, context of 656 pages, 4 running
+  the reply is in the next prompt: 844 of 916
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 14656640 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 14624384 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 14567680 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 14452224 preempted 0
+== c3-b-40-512
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 2087564 preempted 31
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 5845568 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 8752640 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 10824256 preempted 0
+== c3-b-40-64
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  40000000000 bytes, a state every 1 pages: pages 1898 slots 1906: resumed 1817119 preempted 3
+  40000000000 bytes, a state every 2 pages: pages 3659 slots 1837: resumed 6045184 preempted 0
+  40000000000 bytes, a state every 4 pages: pages 6825 slots 1714: resumed 8687616 preempted 0
+  40000000000 bytes, a state every 8 pages: pages 12029 slots 1511: resumed 12659712 preempted 0
+== c3-b-400-512
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 17166144 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 17166144 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 17166144 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 17166144 preempted 0
+== c3-b-400-64
+held: 24 sessions, 12 in turn, 18380902 prompt tokens, context of 672 pages, 4 running
+  the reply is in the next prompt: 891 of 963
+  400000000000 bytes, a state every 1 pages: pages 19050 slots 19058: resumed 17172544 preempted 0
+  400000000000 bytes, a state every 2 pages: pages 36725 slots 18370: resumed 17138944 preempted 0
+  400000000000 bytes, a state every 4 pages: pages 68503 slots 17133: resumed 17078272 preempted 0
+  400000000000 bytes, a state every 8 pages: pages 120738 slots 15100: resumed 16955904 preempted 0

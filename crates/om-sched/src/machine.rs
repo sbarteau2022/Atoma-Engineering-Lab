@@ -102,8 +102,10 @@ use crate::types::{
     RequestSampling, SchedStats, SchedulerConfig, MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS,
     MAX_SALT_BYTES, MAX_STOP_TOKENS,
 };
+use om_dag::{next_turn_cut, turn_edges};
 use om_ir::digest::Digest32;
 use om_ir::text::Span;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod disk;
@@ -146,7 +148,7 @@ impl NoAhead {
 pub fn never_ahead(cfg: &SchedulerConfig, drafts: bool) -> Option<NoAhead> {
     if cfg.has_recurrent {
         Some(NoAhead::RecurrentLayers)
-    } else if cfg.prefix_index == PrefixIndex::Dag {
+    } else if cfg.prefix_index.typed() {
         Some(NoAhead::TypedIndex)
     } else if drafts {
         Some(NoAhead::DraftLane)
@@ -480,6 +482,9 @@ pub struct SchedulerCore {
     calibration: ReuseCalibration,
     /// The typed-DAG prefix index, under `PrefixIndex::Dag` only (DAG-2).
     typed: Option<typed::TypedIndex>,
+    /// Where the pieces of each live request's prompt also end, with
+    /// `piece_tokens` and no typed index, which holds them itself.
+    edges: BTreeMap<u64, Vec<u32>>,
     /// Requests put back by preemption, at the front of `waiting`.
     requeued: BTreeSet<u64>,
     /// Packet SC-2. Per waiting request, how many requests behind it were
@@ -543,9 +548,11 @@ pub struct SchedulerCore {
 }
 
 /// The prefill chunk length the batching rule uses: a page for a recurrent
-/// model, `prefill_chunk` otherwise. The typed index plans with the same.
+/// model, `prefill_chunk` otherwise, or the length of a piece. The typed index plans with the same.
 fn eff_chunk(cfg: &SchedulerConfig) -> u32 {
-    if cfg.has_recurrent {
+    if let Some(piece) = cfg.piece_tokens {
+        piece
+    } else if cfg.has_recurrent {
         cfg.page_tokens
     } else {
         cfg.prefill_chunk
@@ -557,7 +564,7 @@ fn validate_open(
     pages: &[PageRef],
     snapshots: &[SnapRef],
 ) -> Result<(), Refusal> {
-    if cfg.prefix_index == PrefixIndex::Dag && (!cfg.prefix_cache || cfg.persist) {
+    if cfg.prefix_index.typed() && (!cfg.prefix_cache || cfg.persist) {
         return Err(Refusal::new(
             RefusalKind::ConfigPrefixIndex,
             0,
@@ -567,7 +574,7 @@ fn validate_open(
     // A planned chunk is never trimmed, and decodes are planned first, so a
     // budget below chunk + (max_running - 1) can hold a prompt back while
     // other requests decode (outside review of DAG-2a, N1). Refused here.
-    if cfg.prefix_index == PrefixIndex::Dag
+    if (cfg.prefix_index.typed() || cfg.piece_tokens.is_some())
         && u64::from(cfg.token_budget)
             < u64::from(eff_chunk(cfg)) + u64::from(cfg.max_running.saturating_sub(1))
     {
@@ -587,6 +594,24 @@ fn validate_open(
             0,
             [u64::from(cfg.page_tokens), 0, 0],
         ));
+    }
+    if let Some(piece) = cfg.piece_tokens {
+        let every = cfg.prefix_index == PrefixIndex::Dag && cfg.checkpoint_stride == Some(1);
+        if !cfg.has_recurrent
+            || piece == 0
+            || !piece.is_multiple_of(cfg.page_tokens)
+            || (cfg.prefix_cache && !every)
+        {
+            return Err(Refusal::new(
+                RefusalKind::ConfigPieces,
+                0,
+                [
+                    u64::from(piece),
+                    u64::from(cfg.page_tokens),
+                    cfg.checkpoint_stride.map_or(0, u64::from),
+                ],
+            ));
+        }
     }
     let cap = MAX_SEQS_PER_PLAN as u64;
     if cfg.max_running == 0
@@ -703,12 +728,13 @@ impl SchedulerCore {
         validate_open(&cfg, &pages, &snapshots)?;
         let typed = match cfg.prefix_index {
             PrefixIndex::Pages => None,
-            PrefixIndex::Dag => Some(
+            PrefixIndex::Dag | PrefixIndex::DagDecoded => Some(
                 typed::TypedIndex::new(
                     eff_chunk(&cfg),
                     cfg.page_tokens,
                     u64::from(cfg.page_count) * u64::from(cfg.page_tokens),
                 )
+                .map(|t| t.with_turns(cfg.piece_tokens.is_some()))
                 .map_err(|_| inv(InvariantSite::Dag, 0, 0))?,
             ),
         };
@@ -754,6 +780,7 @@ impl SchedulerCore {
             calibration: ReuseCalibration::new(),
             blocks_info: BTreeMap::new(),
             typed,
+            edges: BTreeMap::new(),
             requeued: BTreeSet::new(),
             overtaken: BTreeMap::new(),
             width: max_running,
@@ -1131,6 +1158,10 @@ impl SchedulerCore {
             let spans = spans.unwrap_or_else(|| typed::TypedIndex::raw_span(req.prompt.len()));
             t.add(req.id, spans, &req.prompt, &req.cache_salt)
                 .map_err(|_| inv(InvariantSite::Dag, req.id, 1))?;
+        } else if self.cfg.piece_tokens.is_some() {
+            let whole = typed::TypedIndex::raw_span(req.prompt.len());
+            let edges = turn_edges(spans.as_ref().unwrap_or(&whole), self.cfg.page_tokens);
+            self.edges.insert(req.id, edges);
         }
         let position = self.waiting.len() as u32;
         let (prompt_len, max_new, id) = (req.prompt.len() as u32, req.max_new_tokens, req.id);
@@ -1146,13 +1177,23 @@ impl SchedulerCore {
         Ok(Output::Queued)
     }
 
-    /// Packet DAG-2. A typed submit needs the typed index, and its spans must
-    /// tile the prompt.
+    /// The end of the planned piece that starts at `at`, for a request whose
+    /// tokens are `total` long. `None`: no plan, the policy sizes the piece.
+    fn planned_cut(&self, id: u64, at: u32, total: u32) -> Option<u32> {
+        if let Some(t) = &self.typed {
+            return t.next_cut(id, at, total);
+        }
+        let edges = self.edges.get(&id)?;
+        Some(next_turn_cut(at, total, eff_chunk(&self.cfg), edges))
+    }
+
+    /// Packet DAG-2. A typed submit needs the typed index or pieces that end
+    /// where spans end, and its spans must tile the prompt.
     fn check_spans(&self, req: &Request, spans: Option<&[Span]>) -> Result<(), Refusal> {
         let Some(spans) = spans else {
             return Ok(());
         };
-        if self.typed.is_none() {
+        if self.typed.is_none() && self.cfg.piece_tokens.is_none() {
             return Err(Refusal::new(RefusalKind::TypedNeedsDag, req.id, [0; 3]));
         }
         if !typed::TypedIndex::tiles(spans, req.prompt.len()) {
@@ -1412,7 +1453,8 @@ impl SchedulerCore {
             let mut parent: Option<&BlockHash> = None;
             for (i, h) in hit.hashes.iter().enumerate() {
                 let ids = &req.prompt[i * pt..(i + 1) * pt];
-                if BlockManager::chain_hash(parent, ids, &req.cache_salt) != *h {
+                let salt = t.block_salt(req.id, i as u32, &req.cache_salt);
+                if BlockManager::chain_hash(parent, ids, &salt) != *h {
                     return Err(inv(InvariantSite::Dag, req.id, 6).into());
                 }
                 parent = Some(h);
@@ -2157,11 +2199,7 @@ impl SchedulerCore {
         let hit_pages: Vec<PageRef> = hit_slots.iter().flatten().copied().collect();
         let restored_pages = hit_slots.len() - hit_pages.len();
         let hit_tokens = (hit_slots.len() as u32) * pt;
-        let first_q = match self
-            .typed
-            .as_ref()
-            .and_then(|t| t.next_cut(request, hit_tokens, prompt_len))
-        {
+        let first_q = match self.planned_cut(request, hit_tokens, prompt_len) {
             Some(cut) => cut - hit_tokens,
             None => (prompt_len - hit_tokens).min(eff_chunk(&self.cfg)).max(1),
         };
@@ -2608,11 +2646,9 @@ impl SchedulerCore {
                     cut: if phase_decode {
                         None
                     } else {
-                        self.typed.as_ref().and_then(|t| {
-                            let s = &self.running[i];
-                            t.next_cut(seq_id, s.computed, s.tokens.len() as u32)
-                                .map(|c| c - s.computed)
-                        })
+                        let s = &self.running[i];
+                        self.planned_cut(seq_id, s.computed, s.tokens.len() as u32)
+                            .map(|c| c - s.computed)
                     },
                 };
                 let mut q = match self.policy.take(&view) {
@@ -3236,17 +3272,30 @@ impl SchedulerCore {
                 .tokens
                 .get(b * pt..(b + 1) * pt)
                 .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, seq.req.id, 1))?;
-            let h = BlockManager::chain_hash(seq.hashes.last(), block, &seq.req.cache_salt);
+            let salt = match &self.typed {
+                Some(t) => t.block_salt(seq.req.id, b as u32, &seq.req.cache_salt),
+                None => Cow::Borrowed(&seq.req.cache_salt[..]),
+            };
+            let h = BlockManager::chain_hash(seq.hashes.last(), block, &salt);
             let page = *seq
                 .pages
                 .get(b)
                 .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, seq.req.id, 2))?;
             let k = pkey(page);
-            let ok = !self.hash_page.contains_key(&h) && !self.cached_pages.contains_key(&k);
+            // Packet MEM-7: under the typed index only a page it lists is kept.
+            let (id, computed) = (seq.req.id, seq.computed);
+            let read = match &self.typed {
+                Some(t) if self.cfg.prefix_index == PrefixIndex::Dag => {
+                    t.lists(id, b as u32, computed)
+                }
+                _ => true,
+            };
+            let ok =
+                read && !self.hash_page.contains_key(&h) && !self.cached_pages.contains_key(&k);
             if ok {
                 let parent = seq.hashes.last().copied();
                 let tokens = block.to_vec();
-                let salt = seq.req.cache_salt.clone();
+                let salt = salt.into_owned();
                 if self.cfg.persist {
                     self.io.push(IoAction::PersistBlock {
                         hash: h,
@@ -3277,7 +3326,6 @@ impl SchedulerCore {
                 count += 1;
             }
             last_registered_here = ok;
-            let (id, computed) = (self.running[idx].req.id, self.running[idx].computed);
             if ok {
                 // Stage OFF: computed again rather than restored. What is on
                 // disk for `h`, page and checkpoint, may be another writer's
@@ -3320,6 +3368,7 @@ impl SchedulerCore {
         if let Some(t) = self.typed.as_mut() {
             t.remove(id);
         }
+        self.edges.remove(&id);
         let orig_len = self
             .orig_prompt_len
             .remove(&id)
@@ -3385,6 +3434,7 @@ impl SchedulerCore {
         if let Some(t) = self.typed.as_mut() {
             t.remove(id);
         }
+        self.edges.remove(&id);
         let orig_len = self
             .orig_prompt_len
             .remove(&id)
