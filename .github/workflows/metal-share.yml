@@ -1,0 +1,68 @@
+# What each part of a decode step costs inside a running step, ours and mlx-lm's, on a hosted Apple GPU (PR-SHARE-M1,
+# evidence/metal4/share-m1/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+name: metal-share
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-hvnjld]
+    paths:
+      - .github/workflows/metal-share.yml
+
+permissions:
+  contents: read
+
+jobs:
+  share:
+    name: Parts of a step, ${{ matrix.width }} (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - width: 8bit
+            weights: 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+          - width: 4bit
+            weights: b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml. The prompts are read from the history.
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install MLX, mlx-lm and the checkpoint
+        env:
+          WIDTH: ${{ matrix.width }}
+          WEIGHTS: ${{ matrix.weights }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/base/mlx-lm"
+          py="$RUNNER_TEMP/base/mlx-lm/bin/python"
+          "$py" -m pip install --quiet "mlx==0.32.5" "mlx-lm==0.32.2"
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH"
+          echo "$WEIGHTS  $RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/share"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; } | tee "$RUNNER_TEMP/share/machine.txt"
+
+      - name: Fetch the crates
+        run: cargo fetch --locked
+
+      - name: Every part twice, both servers
+        env:
+          WIDTHS: ${{ matrix.width }}
+          STREAMS: 1 4 8
+        run: |
+          BASE="$RUNNER_TEMP/base" MODELS="$RUNNER_TEMP/models" scripts/bench/rows_share.sh "$RUNNER_TEMP/share"
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: share-${{ matrix.width }}
+          path: ${{ runner.temp }}/share
+          retention-days: 30
