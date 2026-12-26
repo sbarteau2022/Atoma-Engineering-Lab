@@ -87,6 +87,19 @@ fn a_run_killed_during_a_call_is_recovered_with_that_call_in_flight() {
     // The second call's effect is on disk; the run never saw its result.
     assert!(out.join("work").join("b.txt").exists());
 
+    // A journal whose lock is held is a live run's: refused, nothing read.
+    let held = std::fs::File::open(out.join("loop.journal")).unwrap();
+    held.try_lock().unwrap();
+    let live = recover(&out);
+    assert_eq!(live.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&live.stderr).contains("held by a live run"),
+        "{}",
+        String::from_utf8_lossy(&live.stderr)
+    );
+    assert!(!out.join("run.txt").exists());
+    drop(held);
+
     let r = recover(&out);
     let text = ok_stdout(&r);
     assert!(
@@ -205,10 +218,36 @@ fn every_cut_of_a_journal_recovers_the_frames_before_it() {
             .count();
         assert_eq!(s.started.len(), after, "cut={cut}");
     }
+    // A journal that holds the Close of a run whose files were never written
+    // is recovered as it is: the Close is kept, not minted again, and said.
+    let r = recover_bytes(&bytes).unwrap();
+    let s = stopped(&r.log);
+    assert_eq!(s.last_kind, "Close");
+    let text = om_harness_model::journal::recovered_lines(&r, &s);
+    assert!(text.contains("the run's Close entry is on disk"), "{text}");
     // A whole frame that was changed is refused, not forgiven as torn.
     let mut bad = bytes.clone();
     bad[ends[2] + 10] ^= 1;
-    assert!(recover_bytes(&bad).is_err());
+    let e = recover_bytes(&bad).unwrap_err().to_string();
+    assert!(e.contains("damaged, not cut short"), "{e}");
+    // A changed length with whole frames after it is damage, not a torn
+    // end, and nothing is kept past it as if it were (the coordinator
+    // journal's rule, om-coord finding COO-1).
+    let mut bad = bytes.clone();
+    bad[ends[1]..ends[1] + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let e = recover_bytes(&bad).unwrap_err().to_string();
+    assert!(e.contains("damaged, not cut short"), "{e}");
+    // What one interrupted append leaves is forgiven: the last frame's
+    // digest wrong, or zeros where it would be.
+    let last = ends[ends.len() - 2];
+    let mut torn = bytes.clone();
+    *torn.last_mut().unwrap() ^= 1;
+    let r = recover_bytes(&torn).unwrap();
+    assert_eq!((r.whole_len, r.torn_bytes), (last, bytes.len() - last));
+    let mut zeros = bytes.clone();
+    zeros[last..].fill(0);
+    let r = recover_bytes(&zeros).unwrap();
+    assert_eq!((r.whole_len, r.torn_bytes), (last, bytes.len() - last));
 }
 
 /// What one synced append costs on this machine, printed (not asserted):

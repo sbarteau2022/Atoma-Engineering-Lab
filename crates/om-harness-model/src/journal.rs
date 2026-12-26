@@ -29,12 +29,17 @@
 //! # Recovery, `om-loop recover RUN`
 //!
 //! For a folder whose run did not end (no `run.txt`, no `loop.log`, no
-//! `loop.partial.log`) and that holds `loop.journal`, [`recover`] keeps
-//! the whole frames: they must verify as a chain in the order of a run,
-//! against their own last digest; bytes after the last whole frame are a
-//! torn write, counted and not read. A torn header, a whole frame that does
-//! not verify, or a frame length no writer writes is refused by name: only
-//! a torn tail is forgiven. It writes:
+//! `loop.partial.log`) and that holds `loop.journal`, [`recover`] first
+//! takes the journal's exclusive lock, which the writer holds for the run's
+//! life: a lock held elsewhere is a live run and is refused, and a failure
+//! to lock is this process's own and is refused too, never read as a dead
+//! run. It then keeps the whole frames: they must verify as a chain in the
+//! order of a run, against their own last digest. Bytes after the last whole
+//! frame are counted and not read only when they are what one interrupted
+//! append leaves (the coordinator journal's rule, om-coord finding COO-1);
+//! damage (a whole frame further on, a length no writer writes, a frame
+//! whole but for its length) and a torn header are refused by name. A Close
+//! already on disk is kept as it is and said; nothing is minted. It writes:
 //!
 //! - `loop.partial.log` and `loop.partial.head`: the whole frames, the
 //!   bytes the journal held up to them, unchanged (the journal itself is
@@ -72,10 +77,10 @@
 use om_harness::agent::header_bytes;
 use om_harness::agent::MAX_ENTRY_BYTES;
 use om_harness::ir::harness::Digest32;
-use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody};
+use om_harness::ir::harness_loop::{EntryKind, LoopEntryBody, ENTRY_MAGIC};
 use om_harness::{JournalPort, LoopLog, LoopReceipt};
 use om_ir::OmError;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -107,6 +112,9 @@ impl FileJournal {
             refuse(what, format!("path={}, error=\"{e}\"", path.display()))
         };
         let mut file = om_private::new_own(path).map_err(|e| io("cannot make the journal", e))?;
+        // Held for the run's life, so `om-loop recover` cannot read a run
+        // that is still going (the lock goes with the process).
+        lock(&file, path)?;
         file.write_all(&header_bytes())
             .and_then(|()| file.sync_all())
             .map_err(|e| io("cannot write the journal's header", e))?;
@@ -218,7 +226,77 @@ pub struct Recovered {
     pub torn_bytes: usize,
 }
 
-/// Keeps the whole frames of a journal's bytes and verifies them.
+/// Takes the journal's exclusive lock, or says why not. A lock held by
+/// another process is a live run; any other failure is this process's own
+/// and is not read as a dead run.
+fn lock(file: &File, path: &Path) -> Result<(), OmError> {
+    file.try_lock().map_err(|e| match e {
+        TryLockError::WouldBlock => refuse(
+            "the journal is held by a live run; there is nothing to recover while it runs",
+            format!("path={}", path.display()),
+        ),
+        TryLockError::Error(e) => refuse(
+            "cannot lock the journal",
+            format!("path={}, error=\"{e}\"", path.display()),
+        ),
+    })
+}
+
+/// A disk writes whole sectors; one of a frame's may not have reached it.
+const SECTOR: usize = 512;
+
+/// The longest frame a writer writes: length, body and digest.
+const MAX_FRAME_BYTES: usize = 4 + MAX_ENTRY_BYTES + 32;
+
+fn stated_len(frame: &[u8]) -> Option<usize> {
+    frame
+        .first_chunk::<4>()
+        .map(|l| u32::from_le_bytes(*l) as usize)
+}
+
+/// A whole frame of a loop entry starts at `bytes`: a length no writer
+/// exceeds, the entry magic, and a digest that is its body's.
+fn starts_whole_frame(bytes: &[u8]) -> bool {
+    let Some(len) = stated_len(bytes).filter(|len| *len <= MAX_ENTRY_BYTES) else {
+        return false;
+    };
+    bytes[4..].starts_with(ENTRY_MAGIC)
+        && bytes
+            .get(4..4 + len + 32)
+            .and_then(|b| b.split_last_chunk::<32>())
+            .is_some_and(|(body, digest)| om_harness::sha256(body).0 == *digest)
+}
+
+/// Whether `rest`, the bytes after the last whole frame at file offset
+/// `offset`, are what one interrupted append leaves (the same rule as the
+/// coordinator's journal, om-coord `log.rs`, finding COO-1): the start of a
+/// frame, a last frame of its stated length whose digest is wrong, zeros
+/// where a frame would be, or a frame whose first bytes are zeros up to a
+/// sector's end. Damage otherwise: a whole frame further on, a length no
+/// entry can have, or a frame whole but for its length.
+fn torn_end(rest: &[u8], offset: usize) -> bool {
+    let Some(len) = stated_len(rest) else {
+        return true;
+    };
+    if rest.len() <= MAX_FRAME_BYTES && rest.iter().all(|b| *b == 0) {
+        return true;
+    }
+    if (1..rest.len()).any(|at| starts_whole_frame(&rest[at..])) {
+        return false;
+    }
+    let zeros = rest.iter().take_while(|b| **b == 0).count();
+    if (offset + zeros) / SECTOR > offset / SECTOR && rest.len() <= MAX_FRAME_BYTES {
+        return true;
+    }
+    let whole_but_its_length = rest[4..]
+        .split_last_chunk::<32>()
+        .is_some_and(|(body, digest)| om_harness::sha256(body).0 == *digest);
+    !whole_but_its_length && len <= MAX_ENTRY_BYTES && 4 + len + 32 >= rest.len()
+}
+
+/// Keeps the whole frames of a journal's bytes and verifies them. What
+/// follows the last whole frame is kept out only when it is what one
+/// interrupted append leaves ([`torn_end`]); damage is refused by name.
 pub fn recover_bytes(bytes: &[u8]) -> Result<Recovered, OmError> {
     let header = header_bytes().len();
     if bytes.len() < header {
@@ -229,19 +307,18 @@ pub fn recover_bytes(bytes: &[u8]) -> Result<Recovered, OmError> {
     }
     let mut pos = header;
     let mut head = Digest32::ZERO;
-    while bytes.len() - pos >= 4 {
-        let len = u32::from_le_bytes([bytes[pos], bytes[pos + 1], bytes[pos + 2], bytes[pos + 3]])
-            as usize;
-        if len > MAX_ENTRY_BYTES {
+    while pos < bytes.len() {
+        if !starts_whole_frame(&bytes[pos..]) {
+            if torn_end(&bytes[pos..], pos) {
+                break;
+            }
             return Err(refuse(
-                "a frame names a body longer than any writer writes; this is not a torn tail",
-                format!("offset={pos}, len={len}, max={MAX_ENTRY_BYTES}"),
+                "the journal is damaged, not cut short by an unfinished write",
+                format!("offset={pos}, rest={}", bytes.len() - pos),
             ));
         }
+        let len = stated_len(&bytes[pos..]).unwrap_or(0);
         let end = pos + 4 + len + 32;
-        if end > bytes.len() {
-            break;
-        }
         let mut d = [0u8; 32];
         d.copy_from_slice(&bytes[pos + 4 + len..end]);
         head = Digest32(d);
@@ -345,10 +422,19 @@ pub fn recovered_lines(r: &Recovered, s: &Stopped) -> String {
         r.torn_bytes
     ));
     t.push_str(&format!("last_entry: {}\n", s.last_kind));
-    t.push_str(&format!(
-        "partial_log_head: {} (no closing entry; replay refuses it)\n",
-        r.log.head()
-    ));
+    if s.last_kind == "Close" {
+        // The run closed on disk and died before its files were written:
+        // the Close is kept as it is, never minted again.
+        t.push_str(&format!(
+            "partial_log_head: {} (the run's Close entry is on disk; the process died before the run's files were written)\n",
+            r.log.head()
+        ));
+    } else {
+        t.push_str(&format!(
+            "partial_log_head: {} (no closing entry; replay refuses it)\n",
+            r.log.head()
+        ));
+    }
     if s.started.is_empty() {
         t.push_str("calls_in_flight: none (no call was started after the last turn receipt)\n");
     } else {
@@ -374,15 +460,25 @@ const ENDED: [&str; 3] = ["run.txt", "loop.log", "loop.partial.log"];
 /// text written to `run.txt`. Nothing in the folder is changed or removed;
 /// three files are added.
 pub fn recover(dir: &Path) -> Result<String, String> {
-    for name in ENDED {
-        if std::fs::symlink_metadata(dir.join(name)).is_ok() {
-            return Err(format!(
-                "{} holds {name}: the run there ended, so there is nothing to recover",
-                dir.display()
-            ));
+    let ended = || {
+        for name in ENDED {
+            if std::fs::symlink_metadata(dir.join(name)).is_ok() {
+                return Err(format!(
+                    "{} holds {name}: the run there ended, so there is nothing to recover",
+                    dir.display()
+                ));
+            }
         }
-    }
+        Ok(())
+    };
+    ended()?;
+    // The journal's lock before anything is read: a run that still holds it
+    // is live. Then the ended files again, for a run that ended meanwhile.
     let journal = dir.join(FILE_JOURNAL);
+    let held =
+        File::open(&journal).map_err(|e| format!("cannot open {}: {e}", journal.display()))?;
+    lock(&held, &journal).map_err(|e| e.to_string())?;
+    ended()?;
     let bytes = om_private::read_own(&journal, MAX_JOURNAL_BYTES)
         .map_err(|e| format!("cannot read the journal: {e}"))?;
     let r = recover_bytes(&bytes).map_err(|e| e.to_string())?;
