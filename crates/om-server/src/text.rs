@@ -69,7 +69,10 @@
 use std::path::Path;
 
 use om_ir::lane::{Lane, LaneClass};
-use om_ir::text::{ChatMessage, ChatRequest, Content, ContentPart, Role, Template, TokenId};
+use om_ir::text::{
+    ChatMessage, ChatRequest, Content, ContentPart, Role, Template, TemplateParts, TokenId,
+    TurnLayout, TurnPiece,
+};
 use om_ir::OmError;
 use om_transduce::{compile, TransducerProgram};
 use serde::Deserialize;
@@ -293,6 +296,11 @@ impl TextEdge {
         })
     }
 
+    /// The ids that end a reply.
+    pub fn stop_tokens(&self) -> &[TokenId] {
+        &self.stop_tokens
+    }
+
     /// Packet SYS-1 (RELAY-2): a recorded chat exchange in this server's
     /// token space. `request` is the body the client sent; `reply` is the
     /// assistant message the upstream answered (`choices[0].message`). The
@@ -305,10 +313,20 @@ impl TextEdge {
     /// with the reply other than as the prompt followed by more tokens (it
     /// rewrites the turn the generation prompt opened) is refused with the
     /// first token that differs: such an exchange cannot be forced.
+    ///
+    /// A reply that holds reasoning was written by a model that thinks, so
+    /// its prompt ends where the template's own answered turn has the
+    /// reasoning begin ([`opened_to_think`]), not after an empty one.
     pub fn forced_reply(&self, request: &[u8], reply: &Value) -> Result<ForcedReply, OmError> {
         let body: ChatBody = parse(request)?;
         let (asked, _) = body.to_request()?;
-        let prompt = self.program.render_chat(&self.template, &asked, b"")?;
+        let thought = (reply.get("reasoning_content").and_then(Value::as_str))
+            .is_some_and(|r| !r.trim().is_empty());
+        let open = thought
+            .then(|| opened_to_think(&self.template))
+            .transpose()?;
+        let template = open.as_ref().unwrap_or(&self.template);
+        let prompt = self.program.render_chat(template, &asked, b"")?;
         // The request's own bytes are read again, not re-serialized: the tool
         // list renders as the client wrote it, key order included.
         let mut body: ChatBody = parse(request)?;
@@ -386,6 +404,31 @@ impl TextEdge {
             ))),
         }
     }
+}
+
+/// `t` with a generation prompt that leaves the reasoning open: the literal
+/// text `t` writes before the reasoning of an answered turn. The renderer has
+/// no `enable_thinking` switch (`H-TOKENIZER-01`), so no served request gets
+/// this; it is for a recorded reply that holds reasoning.
+fn opened_to_think(t: &Template) -> Result<Template, OmError> {
+    let answered = t.assistant_after_query();
+    let before = |p: &&TurnPiece| **p != TurnPiece::Reasoning;
+    Template::new(TemplateParts {
+        source_digest: *t.source_digest(),
+        system: t.system().clone(),
+        user: t.user().clone(),
+        assistant: t.assistant().clone(),
+        assistant_after_query: answered.clone(),
+        generation_prompt: TurnLayout {
+            kind: answered.kind,
+            pieces: answered.pieces.iter().take_while(before).cloned().collect(),
+        },
+        reasoning_open: t.reasoning_open().into(),
+        reasoning_close: t.reasoning_close().into(),
+        response_open: t.response_open().into(),
+        response_close: t.response_close().into(),
+        tools: t.tools().cloned(),
+    })
 }
 
 /// Wire form of the `lane` member (see the module docs). Wider integers than

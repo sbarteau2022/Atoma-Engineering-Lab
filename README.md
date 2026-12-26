@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=55 prereg=25 crates=41 -->
+<!-- readme-facts: ledger=56 prereg=26 crates=41 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -52,7 +52,7 @@ The five edges between the engine and the harness, and what closes each (generat
 | 1 | Loop log and the server's run logs | Run seal | Built: `om-seal` joins every model call to the server record, ticket and admission frame; an edit to any log is refused by name. `om-seal sign` signs a seal and `verify --require` holds it to named keys; where a side keeps a `times.log`, the seal binds its head. | [seal_e2e.rs](crates/om-harness-model/tests/suite/seal_e2e.rs) |
 | 2 | Agent loop to step loop | System gate | Built on the reference oracle (proves the path, not a model): recorded sessions served by our engine with replies forced; `om-loop --seal` against a server process killed mid-request, restarted, every log replayed, four planted faults refused. Nightly in CI. Not run: two-slice `dispatch --coord`; the M1 leg (held, no-Mac order). | [relay_load.rs](crates/om-server/tests/relay_load.rs), [system_gate.rs](crates/om-harness-model/tests/suite/system_gate.rs) |
 | 3 | Regulator to agent loop | One governor | Built: under `om-loop --governed` the regulator is asked at each reset, recall count and nudge, and its verdict is a chained entry that verifies. Under `om-loop --governor-acts FILE` it chooses the reset trigger from measured past runs and the run follows it; every other point still only records. | [coord_runs.rs](crates/om-harness-model/tests/suite/coord_runs.rs), [past_runs.rs](crates/om-harness-model/tests/suite/past_runs.rs) |
-| 4 | Finished run to mind to a later step | First circuit | Built on the reference oracle (proves the path, not a model): a verified run's knowledge becomes atoms, the atoms a recall store, the store a later run's drafts, each hop bound by digest. The run against a real model (PR-CIRC-1) is owed. | [circuit.rs](crates/om-harness-model/tests/suite/circuit.rs) |
+| 4 | Finished run to mind to a later step | First circuit | Built on the reference oracle (proves the path, not a model): a verified run's knowledge becomes atoms, the atoms a recall store, the store a later run's drafts, each hop bound by digest. On recorded replies of a real model, a task's own earlier run saves at most 1.4 % of draft steps beyond the request's own text, another task's run 0.4 % (R-056). A served run on a real model (PR-CIRC-1) is owed. | [circuit.rs](crates/om-harness-model/tests/suite/circuit.rs) |
 | 5 | App and site to the agent loop | Typed edge | Half built: `om-ares serve` shows closed runs, their events and receipts behind the sign-in gate, each verified before it is shown, replays one from its files, starts runs of the plans its deployer gives it, and lets a person follow and steer a coordinated one as it goes on; and with `--app` it serves the page a person does that in (`apps/ares`), worked in a real browser by a test. Owed: TLS, a budget over several runs, a second reader of the page (R15). | [serve.rs](crates/om-ares/tests/serve.rs) |
 <!-- edge-table:end -->
 

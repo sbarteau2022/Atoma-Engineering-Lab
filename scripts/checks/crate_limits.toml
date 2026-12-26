@@ -176,7 +176,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 17500 -> 17900 with packet MEM-2, 2026-12-25: the restore folder's moving budget, its drops and what a full disk does.
 # 17900 -> 18300 with packet POOLS, 2026-12-26: lane R asks the regulator how much of an offer to draft and tells it how many
 # of the tokens were right (lane.rs). The count is 18,094.
-src_lines = 18300
+# 18300 -> 18350, with POOLS with packet CIRC (PR-CIRC-2), 2026-12-26: lane S's read of recorded text with no engine (SessionRead).
+src_lines = 18350
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -212,8 +213,10 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # reports working memory to the owner (mlx.rs, http.rs). PR 248 merged without this line while CI was refused.
 # Packet EDGE-2, 2026-12-25: the limits, the accept loop and the gate's answers left for om-edge. With both, 24700.
 # Packet POOLS, 2026-12-26: 24700 -> 24850 for the flag --draft-pools and its tests (main.rs). The count is 24,717.
+# Packet CIRC (PR-CIRC-2), 2026-12-26: 24850 -> 25250, with POOLS. relay-draft (draft_walk.rs) reads recorded replies against recall
+# stores, and a recorded reply that holds reasoning can be forced (text.rs).
 [om-server]
-src_lines = 24850
+src_lines = 25250
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

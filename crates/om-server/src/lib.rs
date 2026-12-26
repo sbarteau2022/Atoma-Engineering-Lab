@@ -39,6 +39,7 @@ pub mod atom_store;
 pub mod auth;
 pub mod backend;
 pub mod d2;
+pub mod draft_walk;
 pub mod edge_log;
 pub mod engine;
 pub mod http;
