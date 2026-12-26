@@ -5147,4 +5147,29 @@ pub(super) mod tests {
         c.pump_rest(&mut side).unwrap();
         assert_eq!((c.head(), c.faults().len()), (head, 1));
     }
+
+    /// Review 3, finding 4: a tap whose done message was taken is the agent's
+    /// own log to its end, and any other a beginning of it.
+    #[test]
+    fn a_tap_is_its_agents_own_log_or_a_beginning_of_it_when_no_done_was_taken() {
+        let (_dir, s) = store("own");
+        let mut bus = MemBus::new(&agents()).unwrap();
+        let mut c = Coordinator::open(CoordinatorPolicy::with_defaults(4), &agents(), s, None);
+        let c = c.as_mut().unwrap();
+        let of = |plan| loop_log(vec![opened(plan), start(1), closing(0, 0, 0)]);
+        let (own, other) = (of(1), of(2));
+        for (agent, n) in [(b"a", 3), (b"b", 2)] {
+            c.step(&mut bus, agent, &frames(&own, 0..n)).unwrap();
+        }
+        let sent = up(b"a", own.entries()[0].digest(), 1, done(&own));
+        c.take(&mut bus, b"a", &sent).unwrap();
+        let goes = |agent: &[u8], tap: &LoopLog, left: &LoopLog| {
+            let read = || Ok::<_, OmError>(left.clone());
+            c.log().as_its_own(agent, tap, left.head(), read).unwrap()
+        };
+        let part = own.prefix(2).unwrap();
+        assert!(goes(b"a", &own, &own) && goes(b"b", &own, &own) && goes(b"b", &part, &own));
+        assert!(!goes(b"a", &part, &own) && !goes(b"b", &own, &part));
+        assert!(!goes(b"a", &other, &own) && !goes(b"b", &other.prefix(2).unwrap(), &own));
+    }
 }

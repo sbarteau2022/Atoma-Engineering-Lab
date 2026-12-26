@@ -595,7 +595,7 @@ impl Queue {
         mut list: impl FnMut(&Queue) -> Result<(Listed, Option<OmError>), Fault>,
     ) -> Result<(), Fault> {
         (self.found, self.fault) = (Listed::new(), None);
-        // Trusted again only once this listing is known to be good.
+        // Trusted again only once this listing was read to its end.
         let times = self.times.take();
         let (mut found, mut fault) = list(self)?;
         if let Some((&last, _)) = found.last_key_value() {
@@ -614,8 +614,7 @@ impl Queue {
                 )
             }));
         }
-        self.times = times.filter(|_| fault.is_none());
-        (self.found, self.fault) = (found, fault);
+        (self.found, self.fault, self.times) = (found, fault, times);
         Ok(())
     }
 
