@@ -59,6 +59,18 @@ impl Past {
             let path = dir.join(name);
             fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
         };
+        // Packet LOOP-WAL: a run `om-loop recover` closed has a partial log
+        // and no closed record; it is refused by name, not by a missing file.
+        let recovered = !dir.join("loop.head").exists()
+            && dir.join("loop.partial.head").exists()
+            && fs::read_to_string(dir.join("run.txt"))
+                .is_ok_and(|t| t.lines().next() == Some(crate::journal::RECOVERED_OUTCOME));
+        if recovered {
+            return Err(format!(
+                "{} was recovered after its process died (om-loop recover) and has no closed record, so it is not opened at a turn",
+                dir.display()
+            ));
+        }
         let head = read("loop.head").map_err(|e| {
             format!("{e} (a run that ended in an error has none, and is not opened at a turn)")
         })?;

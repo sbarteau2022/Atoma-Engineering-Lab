@@ -104,6 +104,22 @@ impl Again {
             false => {
                 let bytes = read(&prev.join(COORD_FILE), "coordinator policy file")?;
                 let dc = parse_dispatch_coord(&bytes)?;
+                // Packet LOOP-WAL, findings 1 and 4: a model's answers after
+                // the turn would be new calls, and the past runs are bound
+                // to the dispatch that read them; neither is built for a
+                // run gone on from a turn.
+                if dc.answerer_endpoint.is_some() {
+                    return Err(format!(
+                        "--from {}: its coordinator's answers come from a model (`answerer model`); going on from a turn with a model answerer is not built",
+                        prev.display()
+                    ));
+                }
+                if dc.envelope_from.is_some() {
+                    return Err(format!(
+                        "--from {}: its coordinator's envelope comes from past runs (`envelope past`); going on from a turn with it is not built",
+                        prev.display()
+                    ));
+                }
                 Some((bytes, dc))
             }
         };

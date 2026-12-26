@@ -1242,6 +1242,8 @@ pub fn replay_loop<S: DeliverableStore + ?Sized>(
         regulator: policy
             .governed
             .then_some(&mut was.regulator as &mut dyn RegulatorPort),
+        // Replay writes nothing: it re-derives a chain already on disk.
+        journal: None,
     };
     let mut held = ReplayStore::for_loop(store);
     let ran = run_loop_ports(
