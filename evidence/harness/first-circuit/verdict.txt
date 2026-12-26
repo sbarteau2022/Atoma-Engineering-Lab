@@ -1,0 +1,69 @@
+P2 bytes HOLDS: two runs from the archive gave the same stores and the same reads
+session s001 task=decode_verified walked=39 refused=0 skipped=0 reply=9259 self_steps=4526 own=s002
+  store s002 own h=802/9259 both_steps=4402 saved=0.027397
+  store s003 h=399/9259 both_steps=4480 saved=0.010163
+  store s006 h=359/9259 both_steps=4495 saved=0.006849
+  store s007 h=367/9259 both_steps=4493 saved=0.007291
+  store s010 h=194/9259 both_steps=4513 saved=0.002872
+session s002 task=decode_verified walked=45 refused=0 skipped=0 reply=18707 self_steps=10718 own=s001
+  store s001 own h=822/18707 both_steps=10607 saved=0.010356
+  store s004 h=287/18707 both_steps=10704 saved=0.001306
+  store s005 h=623/18707 both_steps=10671 saved=0.004385
+  store s008 h=333/18707 both_steps=10688 saved=0.002799
+  store s009 h=252/18707 both_steps=10706 saved=0.001120
+D decode_verified = +0.014279
+session s004 task=render_request walked=26 refused=0 skipped=0 reply=5996 self_steps=3475 own=s003
+  store s002 h=320/5996 both_steps=3424 saved=0.014676
+  store s003 own h=702/5996 both_steps=3367 saved=0.031079
+  store s006 h=335/5996 both_steps=3428 saved=0.013525
+  store s007 h=291/5996 both_steps=3433 saved=0.012086
+  store s010 h=175/5996 both_steps=3454 saved=0.006043
+session s003 task=render_request walked=53 refused=0 skipped=0 reply=15408 self_steps=9444 own=s004
+  store s001 h=448/15408 both_steps=9417 saved=0.002859
+  store s004 own h=759/15408 both_steps=9382 saved=0.006565
+  store s005 h=677/15408 both_steps=9390 saved=0.005718
+  store s008 h=421/15408 both_steps=9412 saved=0.003388
+  store s009 h=386/15408 both_steps=9423 saved=0.002224
+D render_request = +0.011257
+session s005 task=check_reset_call walked=41 refused=0 skipped=0 reply=15386 self_steps=7026 own=s006
+  store s002 h=590/15386 both_steps=6970 saved=0.007970
+  store s003 h=517/15386 both_steps=6982 saved=0.006262
+  store s006 own h=931/15386 both_steps=6923 saved=0.014660
+  store s007 h=376/15386 both_steps=6995 saved=0.004412
+  store s010 h=221/15386 both_steps=7013 saved=0.001850
+session s006 task=check_reset_call walked=88 refused=0 skipped=0 reply=21789 self_steps=11953 own=s005
+  store s001 h=579/21789 both_steps=11928 saved=0.002092
+  store s004 h=688/21789 both_steps=11927 saved=0.002175
+  store s005 own h=2052/21789 both_steps=11810 saved=0.011964
+  store s008 h=522/21789 both_steps=11918 saved=0.002928
+  store s009 h=466/21789 both_steps=11934 saved=0.001590
+D check_reset_call = +0.009652
+session s008 task=decode walked=41 refused=0 skipped=0 reply=9914 self_steps=6022 own=s007
+  store s002 h=526/9914 both_steps=5958 saved=0.010628
+  store s003 h=465/9914 both_steps=5981 saved=0.006808
+  store s006 h=446/9914 both_steps=5982 saved=0.006642
+  store s007 own h=826/9914 both_steps=5869 saved=0.025407
+  store s010 h=400/9914 both_steps=5976 saved=0.007639
+session s007 task=decode walked=61 refused=0 skipped=0 reply=17004 self_steps=10592 own=s008
+  store s001 h=382/17004 both_steps=10571 saved=0.001983
+  store s004 h=375/17004 both_steps=10575 saved=0.001605
+  store s005 h=661/17004 both_steps=10546 saved=0.004343
+  store s008 own h=1091/17004 both_steps=10455 saved=0.012934
+  store s009 h=529/17004 both_steps=10569 saved=0.002171
+D decode = +0.013943
+session s009 task=encode_into walked=49 refused=0 skipped=0 reply=12626 self_steps=6769 own=s010
+  store s002 h=459/12626 both_steps=6722 saved=0.006943
+  store s003 h=399/12626 both_steps=6733 saved=0.005318
+  store s006 h=404/12626 both_steps=6741 saved=0.004137
+  store s007 h=563/12626 both_steps=6716 saved=0.007830
+  store s010 own h=681/12626 both_steps=6671 saved=0.014478
+session s010 task=encode_into walked=78 refused=0 skipped=0 reply=19315 self_steps=11687 own=s009
+  store s001 h=349/19315 both_steps=11663 saved=0.002054
+  store s004 h=379/19315 both_steps=11663 saved=0.002054
+  store s005 h=592/19315 both_steps=11638 saved=0.004193
+  store s008 h=600/19315 both_steps=11626 saved=0.005219
+  store s009 own h=938/19315 both_steps=11568 saved=0.010182
+D encode_into = +0.007612
+P1 HOLDS: mean D = +0.011348, above 0 on 5 of 5 tasks
+P2 sources HOLDS: 0 accepted atoms are not their store's run's
+P3 HOLDS: steps 82212 alone, 81054 with the task's own run, 81864.50 with another task's
