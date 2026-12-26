@@ -89,7 +89,7 @@ PREDICTIONS (the author's, before the run). J0 holds 97 %. J1 passes 40 %: (a) 7
   J3 passes 45 %. Emergence YES 35 %. J4 passes 40 %. J1 or J4 passes 62 %.
 NOT COVERED: speed; Metal; a model of useful size in J4; joined streams stand in for a batched step in J1.
 
-USAGE: tit_role.py j0 | j1 | j3 | bank OUT.json QUESTIONS.jsonl FROM TO | j4 BANK.json... | smoke
+USAGE: tit_role.py j0 | j1 | attack | j3 | bank OUT.json QUESTIONS.jsonl FROM TO | j4 BANK.json... | smoke
 """
 import hashlib
 import json
@@ -209,6 +209,8 @@ def keeps(arm, n, m, rep):
         return mix(k.astype(U) ^ U(key("h", rep))) < lim
     if arm == "vdc-scrambled":
         return owen(vdc(k), key("o", rep), 8) < lim
+    if arm.startswith("step:"):  # attack only
+        return rot(k, int(arm[5:]), key("b", rep)) < lim
     m += arm == "every-m+1"
     return (k + key("e", rep) % m) % m == 0
 
@@ -222,13 +224,13 @@ def p95(v):
 
 
 def j1_one(args):
-    name, x, page, reps, ms = args
+    name, x, page, reps, ms, arms = args
     n, res = len(x), {}
     c = np.concatenate([[0.0], np.cumsum(x)])
     wins = {w: np.arange(0, n - w + 1, w // 4) for w in (512, 2048, 8192)}
     truth95 = [p95(x[s:s + 8192]) for s in wins[8192]]
     ratio = x[page].mean() / x[~page].mean()
-    for arm in ARMS1:
+    for arm in arms:
         for m in ms:
             err, gap = {q: [] for q in ("w512", "w2048", "w8192", "p95", "page")}, 0
             for rep in range(reps):
@@ -245,9 +247,11 @@ def j1_one(args):
                 err["p95"].append(e)
                 a, b = x[keep & page], x[keep & ~page]
                 err["page"].append([(a.mean() / b.mean() / ratio - 1) ** 2 if len(a) and len(b) else 1.0])
-                gap = max(gap, np.diff(np.flatnonzero(keep)).max() / m)
+                gap = max(gap, np.diff(np.flatnonzero(keep)).max(initial=0) / m)
             for q, v in err.items():
-                res[name, arm, m, q] = math.sqrt(np.mean(np.concatenate([np.ravel(z) for z in v])))
+                v = np.concatenate([np.ravel(z) for z in v])
+                if len(v):  # a series shorter than the window has no such window (repair after the first run, §3.7.13)
+                    res[name, arm, m, q] = math.sqrt(np.mean(v))
             res[name, arm, m, "gap"] = gap
     return res
 
@@ -255,7 +259,7 @@ def j1_one(args):
 def j1(reps=32, ms=(4, 8, 16, 32, 64), only=None):
     from multiprocessing import Pool
     data = series()
-    jobs = [(k, *v, reps, ms) for k, v in data.items() if only is None or k in only]
+    jobs = [(k, *v, reps, ms, ARMS1) for k, v in data.items() if only is None or k in only]
     res = {}
     with Pool(4) as pool:
         for r in pool.imap_unordered(j1_one, jobs):
@@ -267,13 +271,14 @@ def j1(reps=32, ms=(4, 8, 16, 32, 64), only=None):
     print(f"{'arm':>14} " + " ".join(f"{q:>8}" for q in qs) + f" {'ALL':>8} {'gap':>6}")
     score = {}
     for arm in ARMS1:
-        by = [gm([res[s, arm, m, q] for s in names for m in ms]) for q in qs]
-        score[arm] = gm(by)
+        by = [[res[s, arm, m, q] for s in names for m in ms if (s, arm, m, q) in res] for q in qs]
+        score[arm], by = gm(np.concatenate(by)), [gm(v) for v in by]
         print(f"{arm:>14} " + " ".join(f"{v:8.4f}" for v in by)
               + f" {score[arm]:8.4f} {max(res[s, arm, m, 'gap'] for s in names for m in ms):6.2f}")
     print("golden's error over each arm's, by rate 1/m, and by version of the series")
     for arm in ARMS1[1:]:
-        r = lambda ss, mm: gm([res[s, "golden", m, q] / res[s, arm, m, q] for s in ss for m in mm for q in qs])
+        r = lambda ss, mm: gm([res[s, "golden", m, q] / res[s, arm, m, q] for s in ss for m in mm for q in qs
+                               if (s, arm, m, q) in res])
         print(f"{arm:>14} " + " ".join(f"m={m}:{r(names, [m]):.3f}" for m in ms) + "  "
               + " ".join(f"{v}:{r([s for s in names if s.endswith(v)], ms):.3f}" for v in ("recorded", "cut")))
     g = score["golden"]
@@ -281,6 +286,61 @@ def j1(reps=32, ms=(4, 8, 16, 32, 64), only=None):
     print(f"(a) over hash {a:.3f} (<= 0.90)  (b) over the best with the same properties {b:.3f} (<= 1.05)  "
           f"(c) over every m-th {c:.3f} (<= 1.05)")
     print("J1", "PASS" if a <= 0.90 and b <= 1.05 and c <= 1.05 else "FAIL")
+
+
+def longest_wait(a, lo=1 / 64, hi=0.5, grid=2000):
+    """Largest (longest wait between kept steps) x (rate) over the rates lo..hi, step `a`, by the three-gap theorem:
+    the waits are p, q and p + q, the first n with frac(n a) < rate and with frac(-n a) < rate."""
+    n = np.arange(1, 4001)
+    up, down = np.mod(n * a, 1), np.mod(-n * a, 1)
+    rates = np.geomspace(lo, hi, grid)
+    p, q = (1 + (v[None] < rates[:, None]).argmax(1) for v in (up, down))
+    seen = (up.min() < rates) & (down.min() < rates)
+    return float(((p + q) * rates).max()) if seen.all() else math.inf
+
+
+def attack(reps=8, ms=(4, 8, 16, 32, 64)):
+    """AFTER J1's verdict, not preregistered: is golden special, and does the win outlive the first steps?"""
+    from multiprocessing import Pool
+    data, cuts = series(), reply_lengths()
+    rng = np.random.default_rng(SEED + 2)
+    steps = [f"step:{int(v) | 1}" for v in rng.integers(0, 2**63, 100, dtype=np.uint64) * U(2)]
+    kinds = {"all steps": data, "first step of each stream set aside": {}}
+    for k, (x, page) in data.items():
+        tag, arm, version = k.split("/")
+        path = "evidence/m1/inf1/sitting/raw.jsonl" if tag == "inf1" else "evidence/m1/inf1d/raw.jsonl"
+        rows = [r for r in map(json.loads, open(os.path.join(ROOT, path))) if r["arm"] == arm]
+        n = [len(r["chunk_ns"]) if version == "recorded" else min(len(r["chunk_ns"]), max(8, cuts[i % len(cuts)]))
+             for i, r in enumerate(rows)]
+        rest = np.ones(len(x), dtype=bool)
+        rest[np.concatenate([[0], np.cumsum(n)[:-1]])] = False
+        assert sum(n) == len(x)
+        kinds["first step of each stream set aside"][k] = (x[rest], page[rest])
+    waits = [longest_wait(i / 2000 + 1e-6 * math.pi, grid=300) for i in range(1, 1000)]
+    print(f"longest wait between kept steps x rate, over every rate 1/64..1/2: golden {longest_wait(1 / PHI**2):.3f}, sqrt2 "
+          f"{longest_wait(math.sqrt(2) - 1):.3f}; best of 999 steps {min(waits):.3f}, at {(1 + int(np.argmin(waits))) / 2000:.4f} turns; "
+          "a coin has no bound")
+    for kind, d in kinds.items():
+        jobs = [(k, *v, reps, ms, ARMS1 + steps) for k, v in d.items()]
+        res = {}
+        with Pool(4) as pool:
+            for r in pool.imap_unordered(j1_one, jobs):
+                res.update(r)
+        for part in ("recorded", "cut"):
+            score = {}
+            for arm in ARMS1 + steps:
+                v = [e for (s, a, m, q), e in res.items() if a == arm and q != "gap" and s.endswith(part)]
+                score[arm] = math.exp(np.mean(np.log(np.maximum(v, 1e-12))))
+            rnd = sorted(score[a] for a in steps)
+            print(f"{kind}, {part}: golden beats {sum(v > score['golden'] for v in rnd)} of 100 random constant steps "
+                  f"(golden over their best {score['golden'] / rnd[0]:.3f}, over their median {score['golden'] / rnd[50]:.3f}); golden over "
+                  + ", ".join(f"{a} {score['golden'] / score[a]:.3f}" for a in ARMS1[1:]))
+        cells = sorted({(s, m, q) for (s, _, m, q) in res if q != "gap"})  # what the theorem speaks of: the worst case
+        best = {c: min(res[c[0], a, c[1], c[2]] for a in steps) for c in cells}
+        worst = {a: max(res[c[0], a, c[1], c[2]] / best[c] for c in cells) for a in ARMS1 + steps}
+        print(f"{kind}, worst cell over the best random step there: golden {worst['golden']:.2f}, ahead of "
+              f"{sum(worst[a] > worst['golden'] for a in steps)} of 100 random steps; "
+              + ", ".join(f"{a} {worst[a]:.2f}" for a in ARMS1[1:]))
 
 
 # ---------------------------------------------------------------- J3
@@ -441,6 +501,7 @@ def j4(paths):
     sq = {a: np.zeros((len(items), len(ns))) for a in cells}
     vote = {a: np.zeros((len(items), len(ns))) for a in cells}
     seen = {a: np.zeros((len(items), len(ns))) for a in cells}
+    dist = {a: np.zeros((len(items), len(ns))) for a in cells}  # after the verdict: error over every answer, not only the right one
     for qi, r in enumerate(items):
         labels = sorted(set(r["answers"]))
         lab = np.array([labels.index(a) for a in r["answers"]])
@@ -456,6 +517,8 @@ def j4(paths):
                 pick = (count * (n + 1) - first).argmax(1)
                 vote[a][qi, ni] = right[pick].mean()
                 seen[a][qi, ni] = (count > 0).sum(1).mean()
+                share = np.bincount(lab) / CODES
+                dist[a][qi, ni] = (1 - share @ share) / n if a == "independent" else np.mean(((count / n - share) ** 2).sum(1))
     ind = sq["independent"]
     g = lambda a, w: math.exp(np.mean(np.log((w @ sq[a]) / (w @ ind))))
     one, rng = np.ones(len(items)), np.random.default_rng(SEED + 1)
@@ -475,6 +538,10 @@ def j4(paths):
     b = sorted(g("golden", w) / g(rival, w) for w in boots)
     ratio = score["golden"] / score[rival]
     print(f"golden over {rival} (the best that does not know the count): {ratio:.3f} [{b[50]:.3f}, {b[1949]:.3f}] (<= 1.05)")
+    after = {a: math.exp(np.mean(np.log((one @ dist[a]) / (one @ dist["independent"])))) for a in cells}
+    print("after the verdict, the same ratio over the whole spread of answers: " + ", ".join(f"{a} {v:.3f}" for a, v in after.items()))
+    print(f"replies cut at {CAP} tokens: {np.mean([t >= CAP for r in items for t in r['tokens']]):.3f}; questions never answered right: "
+          f"{sum(r['gold'] not in r['answers'] for r in items)} of {len(items)}")
     print("J4", "PASS" if score["golden"] <= 0.90 and high < 1 and ratio <= 1.05 else "FAIL")
 
 
@@ -500,7 +567,7 @@ if __name__ == "__main__":
         bank(a[1], a[2], int(a[3]), int(a[4]))
     elif a[:1] == ["j4"] and len(a) > 1:
         j4(a[1:])
-    elif len(a) == 1 and a[0] in ("j0", "j1", "j3", "smoke"):
-        {"j0": j0, "j1": j1, "j3": j3, "smoke": smoke}[a[0]]()
+    elif len(a) == 1 and a[0] in ("j0", "j1", "attack", "j3", "smoke"):
+        {"j0": j0, "j1": j1, "attack": attack, "j3": j3, "smoke": smoke}[a[0]]()
     else:
         sys.exit(__doc__.splitlines()[-1])
