@@ -1,0 +1,95 @@
+# om-server against mlx_lm.server on GitHub's hosted M1 (2026-12-26, asked for by the owner). A DIAGNOSTIC, not a merge
+# check and not a ledger row: the M1 is virtual and shared. Both servers of a round run on one machine, so the paired
+# ratio is the figure to read; absolute speeds are this machine's. The runner is scripts/bench/inf1_hosted.sh.
+name: m1-throughput
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [submit/m1-cloud-throughput]
+    paths: [.github/workflows/m1-throughput.yml, scripts/bench/inf1_hosted.sh, crates/**, native/**, Cargo.lock]
+
+permissions:
+  contents: read
+
+env:
+  PINS: mlx==0.32.5 mlx-metal==0.32.5 mlx-lm==0.32.2 transformers==5.27.1 tokenizers==0.23.3 numpy==2.5.5 huggingface_hub==2.7.0
+
+jobs:
+  build:
+    name: Build om-server
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: MLX and the build
+        run: |
+          python3 -m venv "$HOME/mlx-lm" && "$HOME/mlx-lm/bin/pip" install -q $PINS
+          export OM_MLX_ROOT="$HOME/mlx-lm/lib/python3.12/site-packages/mlx"
+          cargo build --release --locked -p om-server --features mlx
+      - uses: actions/upload-artifact@v7
+        with: { name: om-server, path: target/release/om-server, if-no-files-found: error, retention-days: 30 }
+
+  round:
+    name: Round ${{ matrix.round }}
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: { round: [0, 1, 2, 3, 4] }
+    steps:
+      # Full history: the prompts are read from commit 651cb11.
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12" }
+      - uses: actions/download-artifact@v8
+        with: { name: om-server, path: bin }
+      - name: The baseline and the two checkpoints, at the pinned revisions
+        run: |
+          python3 -m venv "$HOME/mlx-lm" && "$HOME/mlx-lm/bin/pip" install -q $PINS
+          "$HOME/mlx-lm/bin/python" - <<'P'
+          import os
+          from huggingface_hub import snapshot_download
+          for q, rev in (("8", "87e768fbfa03994095f3d14527c80c5ae70c5758"), ("4", "da28692b5f139cb0ec58a356b437486b7dac7462")):
+              name = "Qwen3.5-0.8B-%sbit" % q
+              snapshot_download("mlx-community/" + name, revision=rev, local_dir=os.path.expanduser("~/models/" + name))
+          P
+          cd "$HOME/models" && shasum -a 256 -c - <<'S'
+          9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c  Qwen3.5-0.8B-8bit/model.safetensors
+          f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e  Qwen3.5-0.8B-4bit/model.safetensors
+          S
+      - name: One round, both servers
+        run: |
+          chmod +x bin/om-server
+          export OM_MLX_ROOT="$HOME/mlx-lm/lib/python3.12/site-packages/mlx"
+          scripts/bench/inf1_hosted.sh "$RUNNER_TEMP/out" ${{ matrix.round }} "$PWD/bin/om-server" "$HOME/mlx-lm" "$HOME/models"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: "round-${{ matrix.round }}", path: "${{ runner.temp }}/out", retention-days: 90 }
+
+  read:
+    name: Read the five rounds
+    needs: [build, round]
+    if: ${{ always() && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { pattern: "round-*", path: rounds }
+      - name: Join and read, by PR-INF-1-M1d's reader
+        run: |
+          mkdir all
+          for f in raw.jsonl therm.txt apps.txt gate.txt footprint.txt verify-run.txt; do cat rounds/round-*/$f > all/$f || true; done
+          cat all/gate.txt all/therm.txt all/footprint.txt all/verify-run.txt
+          python3 -I scripts/bench/inf1_read.py all m1d | tee all/summary.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: joined, path: all, retention-days: 90 }
