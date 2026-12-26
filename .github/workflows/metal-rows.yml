@@ -1,0 +1,74 @@
+# The row kernel of the served engine timed on a hosted Apple GPU, with no Mac of ours (PR-ROWS-2,
+# evidence/metal4/rows-cloud/PREREG.txt). By hand, or when the kernel, the probe or this file changes on the thread's
+# branch. Not a merge check: a shared virtual GPU's times decide nothing by themselves.
+name: metal-rows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-hvnjld]
+    paths:
+      - .github/workflows/metal-rows.yml
+      - native/rt/rt_qmv_rows.h
+      - native/rt/tools/**
+
+permissions:
+  contents: read
+
+jobs:
+  rows:
+    name: Row kernel, old against new (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml. The old kernel is read from the history.
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Name the machine
+        run: |
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize
+          system_profiler SPDisplaysDataType
+
+      - name: Install MLX 0.32.5 (Metal)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          "$RUNNER_TEMP/mlx/bin/pip" install --quiet "mlx==0.32.5"
+          root=$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+
+      - name: Fetch the disassembler
+        run: |
+          git clone --quiet https://github.com/dougallj/applegpu.git "$RUNNER_TEMP/applegpu"
+          git -C "$RUNNER_TEMP/applegpu" checkout --quiet 28dd804
+          echo "APPLEGPU_DIR=$RUNNER_TEMP/applegpu" >> "$GITHUB_ENV"
+
+      - name: Old kernel, 1 to 8 rows
+        run: native/rt/tools/run_rows_probe.sh "$RUNNER_TEMP/rows/old" --arms served --rows-max 8 --warmup 5 --samples 30
+
+      - name: New kernel, 1 to 32 rows
+        env:
+          ROWS_PROBE_COMMIT: HEAD
+        run: native/rt/tools/run_rows_probe.sh "$RUNNER_TEMP/rows/new" --arms served --rows-max 32 --warmup 5 --samples 30
+
+      - name: Read them by the lines set before the run
+        run: python3 -I scripts/verify/rows_flat_read.py "$RUNNER_TEMP/rows/old/rows_probe.csv" "$RUNNER_TEMP/rows/new/rows_probe.csv"
+
+      - name: Bits, every row against MLX's one-row product
+        if: always()
+        run: native/rt/tests/run_tests.sh test_qmv_rows
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rows
+          path: |
+            ${{ runner.temp }}/rows/**/*.txt
+            ${{ runner.temp }}/rows/**/*.csv
+            !${{ runner.temp }}/rows/**/src/**
+            !${{ runner.temp }}/rows/**/disasm/**
+          retention-days: 30

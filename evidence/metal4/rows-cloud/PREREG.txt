@@ -1,0 +1,35 @@
+PR-ROWS-2: the rebuilt row kernel at 5 to 32 rows on Metal, on GitHub's hosted M1
+Provenance: written in this repository, 2026-12-26, before any run of this block.
+Asked by the owner on 2026-12-26: confirm that the kernel spill between 4 and 8 streams is fixed and on main.
+
+What is open. H-ROWS-FLAT and gates G1 to G3 of PR-ROWS-1 (ONE_MIND.md, R-042). The kernel of b6880a8 is on main and is the
+default; its bits were checked on the M1, its speed only at up to 4 streams, its machine code never.
+
+Machine. Standing order: not the owner's Mac. GitHub's M1 runner (3 cores, 7 GB) gives a virtual Apple GPU. Its times are
+not the ledger's M1 times and no tok/s is claimed from them. What is read is a ratio inside one run on one machine, and
+the instructions of the compiled kernel.
+
+Runs, one job, the same MLX headers (0.32.5) and probe:
+  old  the body of 659464b (R-042's kernel), arm `served`, rows 1 to 8, both widths, the six shapes
+  new  the body of the commit under test, arm `served`, rows 1 to 32, both widths, the six shapes
+  30 samples after 5 warm-up launches, two passes (rows ascending, then descending), every output checked against the CPU.
+  Then test_qmv_rows (every row equal to MLX's one-row product, byte for byte).
+
+The number read. T(r) = the sum over a pass of the median time of each launch at r rows, with the launches of
+Qwen3.5-0.8B whose shapes the probe has: 24 layers, gate_up x2 and down x1 in each; q, k, v, o in the 6 attention layers
+(q_proj x1, kv_proj x2, o_proj x1); the head x1. The gated-delta projections are not in it. Each width by itself.
+
+Lines, fixed now (the first two are PR-ROWS-1's own):
+  CONTROL  old T(8)/T(4) >= 3 at one width or more. If not, this machine does not show the fault, and the times of the new
+           kernel here prove nothing about it. The machine code is still read.
+  FLAT     new T(8)/T(4) <= 2 at both widths. Prediction: holds, 1.6 to 2.0. KILLED above 3 at either width.
+  STEPS    no step T(r) - T(r-1), r = 2 to 16, is over twice the median step. Prediction: may fail at r = 5, 9 and 13,
+           where a new row block joins the threadgroup; the frozen line stays as it was written.
+  SMALL    new T(r) <= 1.05 x old T(r) at r = 1 to 4. Prediction: holds within noise, since the M1 saw no change.
+  CODE     no stack_store in any new pipeline, 1 to 32 rows, both widths, and stack_store in the old one at 8 rows.
+  BITS     test_qmv_rows passes.
+FLAT killed, or a stack_store in the new kernel, means the fix does not hold and rows per launch go back to a measured
+choice until it does. FLAT held with CONTROL held is what the independent review of 2026-12-23 asked for, on a virtual M1.
+
+Fault models: a cliff outside this kernel (other parts of a pass) is not seen here; a noisy shared machine is seen as a
+spread between the two passes, printed beside each T.
