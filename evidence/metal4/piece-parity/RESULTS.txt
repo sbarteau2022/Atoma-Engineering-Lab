@@ -1,0 +1,28 @@
+PACKET PIECE-PARITY, results. 2026-12-26. Provenance: written in this repository.
+Run: GitHub Actions 51894912715 at commit e3e71345 (.github/workflows/piece-parity.yml), hosted M1. 8-bit: job 160444702562, 04:20 to 04:45 UTC.
+4-bit: GitHub found no machine for the job in the first attempt, so nothing of it ran; the second attempt is job 160469951073, 05:26 to 05:46.
+Verdict job: 160476487847. The files here are the text files both jobs printed into their logs; the logits themselves are not kept, their hashes are.
+
+Read by the lines of PREREG.txt
+  Q1 holds. paged-decode-512 passes PR-MLX-3 on both checkpoints, old cases and held-out prompts alone.
+  Q2 holds. paged-decode-512-turns passes the same way.
+  Q3 holds. The control in pieces of 64 passes the same way.
+  Q4 holds. The control's logits are R-034's byte for byte in all 13 cases of both checkpoints.
+No position fails a gate in any of the six judgements, and A and B are equal in each.
+
+  setting                  width  word  mean offset, old / held-out, and its bound   positions decided, old, held-out
+  paged-decode-served     4bit  PASS  0.01309 / 0.01023  of 0.02847   248 of 297, 114 of 132
+  paged-decode-served     8bit  PASS  0.01265 / 0.01090  of 0.02967   221 of 297, 110 of 132
+  paged-decode-512        4bit  PASS  0.01344 / 0.01036  of 0.02847   248 of 297, 114 of 132
+  paged-decode-512        8bit  PASS  0.01310 / 0.01116  of 0.02967   229 of 297, 113 of 132
+  paged-decode-512-turns  4bit  PASS  0.01334 / 0.01084  of 0.02847   248 of 297, 114 of 132
+  paged-decode-512-turns  8bit  PASS  0.01293 / 0.01039  of 0.02967   227 of 297, 114 of 132
+
+The logits of pieces of 512 are not those of 64: they differ in the 8 of 13 cases that are longer than a page (the same 8 on both checkpoints).
+Both are within the judge's bounds of the reference, and the mean offset is of the same size. So turning `piece_tokens` on changes the bits served.
+
+What it settles. By the decision written before the run, the correctness debt of PIECE-SCHED is paid for this hosted machine. That Q4 holds says
+that this machine, told the M1's name, gave the real M1's bits on these cases at 64; it does not say so for 512, which the real M1 has not run.
+What it does not settle. `piece_tokens` stays off everywhere. A ledger row and turning it on are the owner's and a reviewer's to decide. Still
+owed: the server's memory plan and kernel bands for a longer piece, and the wait of other streams (about 0.5 s a piece). Not covered: several
+sequences reading long pieces at once, prefix reuse, prompts over 1,024 ids, other models, speed. The runner's two settings have had no second author.
