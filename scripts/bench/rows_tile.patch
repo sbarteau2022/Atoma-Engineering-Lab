@@ -1,8 +1,20 @@
 diff --git a/native/rt/rt_mlx_model_executor.cpp b/native/rt/rt_mlx_model_executor.cpp
-index 44dc40a2..8c7f017c 100644
+index 44dc40a2..df6369de 100644
 --- a/native/rt/rt_mlx_model_executor.cpp
 +++ b/native/rt/rt_mlx_model_executor.cpp
-@@ -1109,8 +1109,27 @@ private:
+@@ -622,8 +622,9 @@ public:
+         if (rows_ && !verify_arm_) {
+             // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
+             if (!rt::kMlxMetal) check_linear_widths();
+-            check_gated_delta_widths();
+-            if (rt::kMlxMetal) check_attention_widths();
++            // The probe's other arms change a row's bits with the width of a pass, which these checks refuse by design.
++            if (rows_arm_ == "served") check_gated_delta_widths();
++            if (rt::kMlxMetal && rows_arm_ == "served") check_attention_widths();
+             CacheBound::hand_back();  // the check's buffers, of every width
+         }
+         if (fixed_) fx_freeze();
+@@ -1109,8 +1110,27 @@ private:
              ++pinned_nodes_;
              return rt::exact_qmv(x, q.weight, q.scales, q.biases, q.group, q.bits, *s_);
          }
@@ -30,7 +42,7 @@ index 44dc40a2..8c7f017c 100644
      // The first matrix of the checkpoint the exact kernel cannot take, named, or empty. A stacked group's weights are
      // row views of its members, so the members' check covers it.
      std::string exact_refusal() const {
-@@ -1166,6 +1185,7 @@ private:
+@@ -1166,6 +1186,7 @@ private:
          // The exact product takes each row on its own already, at any count of rows.
          if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
          if (!rt::kMlxMetal) return library_rows(x, q);

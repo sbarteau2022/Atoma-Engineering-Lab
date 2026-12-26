@@ -41,3 +41,8 @@ What is built from it
   T1 killed: no tile built from MLX's kernel; the order of the sums is looked into first.
   T2 killed: nothing is built for the matrices, and the next probe replaces the recurrence.
 Times are of a virtual GPU: only ratios within one runner are read.
+
+Amended 2026-12-26 after run 51886020242, before any step time of a changed arm was read. T1 was answered there: no value differs, for all
+nine shapes of both checkpoints. The library arm then did not start: the engine checks at start that a row of a pass has the bits it has
+alone, and refused, as it should (in MLX's own rule about one value in 2,000 to 8,000 of a large matrix differs between a row alone and a
+row in a tile). The patch now leaves that check out in the two changed arms only. The served arm keeps it. T2 to T5 stand as written.

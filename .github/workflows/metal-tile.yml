@@ -1,6 +1,6 @@
 # Three ways to take the matrices of several streams inside a running step on a hosted Apple GPU, and mlx-lm beside them
 # (PR-TILE-M1, evidence/metal4/tile-m1/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a
-# merge check. In process, as metal-share.yml and for its reason.
+# merge check. In process, as metal-share.yml and for its reason. Its first run (51886020242) answered for the bits only.
 name: metal-tile
 
 on:
