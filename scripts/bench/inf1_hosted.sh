@@ -4,7 +4,7 @@
 # block. It takes one round of PR-INF-1-M1d's cells, with that block's arms, order, client and prompts.
 #   scripts/bench/inf1_hosted.sh <out dir> <round 0-4> <om-server> <mlx-lm venv> <models dir>
 # What differs from inf1_m1.sh: a virtual M1 with 3 cores and 7 GB, a machine of its own for each round, and no power or
-# GPU gate. Before each server it waits, at most 5 minutes, for a 1-minute load under 3.0, and writes down what it got.
+# GPU gate. Before each server it waits, at most 10 minutes, for a 1-minute load under 3.0, and writes down what it got.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 OUT="${1:?out dir}"; R="${2:?round}"; OURS="${3:?om-server}"; VENV="${4:?venv}"; MODELS="${5:?models}"; PORT=4811
@@ -25,10 +25,11 @@ git show 651cb11:ONE_MIND.md > "$W/prompts"
     "$VENV/bin/python" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__, mx.device_info())'
 } > "$OUT/env.txt"
 cat "$OUT/env.txt"
+echo "UNCERTIFIED: this branch serves without a parity receipt on air64_v27 (om-intel certify_bound); a speed test only"
 state() { echo "=== $1 ==="; date -u +%Y-%m-%dT%H:%M:%SZ; sysctl vm.loadavg vm.swapusage; pmset -g therm || true
     ps -Aro pcpu=,rss=,comm= | awk 'NR <= 5'; }
 settle() { # tag
-    local load end=$((SECONDS + 300))
+    local load end=$((SECONDS + 600))
     while load=$(sysctl -n vm.loadavg | awk '{print $2}'); ! awk -v l="$load" 'BEGIN { exit !(l < 3.0) }'; do
         [ "$SECONDS" -lt "$end" ] || { echo "$1 NOT SETTLED load=$load" >> "$OUT/gate.txt"; return 0; }
         sleep 5

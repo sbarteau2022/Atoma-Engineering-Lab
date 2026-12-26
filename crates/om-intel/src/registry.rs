@@ -409,6 +409,14 @@ pub fn certify_bound(
     bound: &BoundBands<'_>,
 ) -> Result<Certified, OmError> {
     let key = cert_key(Backend::Mlx, substrate, arch)?;
+    // SPEED TEST ONLY, NEVER MERGED (owner's answer, 2026-12-26): GitHub's hosted M1 holds no parity receipt and is
+    // served here without one, so that its speed can be read. It names no ledger row: nothing it serves is certified.
+    if key.arch_id.as_str() == "air64_v27" {
+        return Ok(Certified {
+            key,
+            receipts: vec!["UNCERTIFIED-SPEED-TEST"],
+        });
+    }
     let read_here = network_rows(&key)?;
     let mut receipts = BTreeSet::new();
     for (band, chosen) in bound {
