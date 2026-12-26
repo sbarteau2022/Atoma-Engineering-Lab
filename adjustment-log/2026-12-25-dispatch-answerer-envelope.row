@@ -1,1 +1,0 @@
-| 2026-12-25 | A coordinated dispatch may have a model answerer (`answerer model`, never the children's model) and a spend envelope over a past-runs file (`envelope past`, `--past-runs`); the spend nudge no longer tells the child its tokens or the envelope (§8.4.74) | The owner chose to build both for V1 (card, 19:58Z); the nudge broke his rule that subagents see no budget |
