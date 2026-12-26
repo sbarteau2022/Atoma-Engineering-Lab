@@ -1,0 +1,33 @@
+PACKET PIECE-PARITY, preregistration. 2026-12-26. Written before any run below. Provenance: written in this repository.
+Does the engine still compute the model its weights define when a prompt is read in pieces of up to 512 tokens (`piece_tokens`, packet
+PIECE-SCHED, off everywhere), as it does in pieces of 64 (R-034)?
+
+How it is judged. PR-MLX-3 as frozen: its thirteen cases, reference program, judge, bounds and calibration, none of them changed. Only the way a
+prompt is fed changes, as in R-034. The runner takes the ends of the pieces from the scheduler's own function (`om_dag::next_turn_cut`).
+  paged-decode-served      control: pieces of 64, the plan served today
+  paged-decode-512         pieces of 512, the prompt one span
+  paged-decode-512-turns   pieces of 512 and a turn ending at every 300th id; 1,024 ids end at 256, 512, 576, 896 and 1,024
+Each setting on both checkpoints, twice (A and B), then the reference on A's ids, then the judge.
+
+What was known before. R-030 passed with every case fed in one piece, up to 1,024 ids, on the real M1, and R-034 in pieces of 64. The bounds and
+all thirteen cases were seen by those runs, so a pass is expected and nothing here is blind. In paged-decode-512 only three cases (1,024 ids) are
+fed otherwise than in R-030; the turns are where most of the new cuts are.
+
+Machine. GitHub's hosted M1 (label xcode-27), a virtual GPU. MLX is told the M1's name (MLX_METAL_GPU_ARCH=applegpu_g13g), so it takes the kernels
+it takes on an M1; the `arch` line of a run therefore shows that name and not the GPU's own, air64_v27. The bounds were calibrated on the real M1.
+The control tells how far the machine can stand for the real one.
+
+Predictions
+  Q1  paged-decode-512 passes on both checkpoints, old cases and held-out prompts alone. 93 %
+  Q2  paged-decode-512-turns passes the same way. 90 %
+  Q3  the control passes the same way. 93 %
+  Q4  the control's logits are R-034's byte for byte, by the hashes in evidence/m1/s2b. 50 %: the engine changed since.
+Decision, by the judge's word alone
+  Q1 or Q2 false: `piece_tokens` stays off, and the failing positions are written down. No second run at another length to find one that passes.
+  Q3 false: this machine or the engine since R-034 is at fault, and Q1 and Q2 decide nothing.
+  All three hold: the correctness debt of PIECE-SCHED is paid for this hosted machine. A ledger row for the M1 and turning it on remain the
+  owner's and a reviewer's to decide. The memory plan, the kernel bands and the wait of other streams stay owed.
+Not covered: several sequences reading long pieces at once, prefix reuse, prompts over 1,024 ids, other models, speed.
+
+Departures from the block's order of a run. It asks that our text files be committed before the reference runs. Here one job does both, and prints
+the hashes of our files into its log before the reference starts. The runner's two new settings are not yet reviewed by a second author.

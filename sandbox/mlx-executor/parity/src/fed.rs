@@ -139,7 +139,7 @@ pub fn main(args: &[String]) -> ! {
     for (case, fed) in cases.iter().zip(&fed) {
         let mut seq = run.new_seq(case.ids.len() + FED);
         let out = fed_run(case, fed, vocab, |tokens| {
-            mlx2::feed_then_step(&mut run, &mut seq, tokens, true)
+            mlx2::feed_then_step(&mut run, &mut seq, tokens, mlx2::Feed::Page)
         });
         run.engine
             .end_sequence(seq.id)
