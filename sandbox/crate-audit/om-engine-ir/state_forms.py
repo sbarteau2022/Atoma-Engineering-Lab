@@ -12,6 +12,7 @@ import time
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.models.qwen3_5 import modeling_qwen3_5 as qwen
 
 import precision
 
@@ -63,7 +64,51 @@ ARMS = {
 }
 
 
-def run(model, ids, form, against):
+WINDOW = 16
+WINDOWED = {
+    # name: (the form, whether the recurrence itself is carried in float32 beside the rounded copy)
+    "affine8-w16": (affine8, False),
+    "e4m3-w16": (lambda x: fp8(x, "e4m3"), False),
+    "affine8-read": (affine8, True),
+    "e4m3-read": (lambda x: fp8(x, "e4m3"), True),
+    "affine4-read": (lambda x: precision.rounded(x, 4), True),
+}
+
+
+class Carried:
+    """The float32 states beside the rounded copies: each step's update is applied to both, the output is the copy's."""
+
+    def __init__(self):
+        self.step, self.states, self.at = qwen.torch_recurrent_gated_delta_rule, [], 0
+
+    def __call__(self, query, key, value, g, beta, initial_state=None, **more):
+        if self.states:
+            _, self.states[self.at] = self.step(query, key, value, g=g, beta=beta, initial_state=self.states[self.at], **more)
+            self.at = (self.at + 1) % len(self.states)
+        return self.step(query, key, value, g=g, beta=beta, initial_state=initial_state, **more)
+
+
+def run_windowed(model, ids, name, against):
+    form, carry = WINDOWED[name]
+    carried = Carried()
+
+    def rounded(state, layer, step):
+        if step % WINDOW:
+            return state
+        if not carry:
+            return form(state)
+        if step == 0:
+            carried.states.append(state.clone())
+        return form(carried.states[layer])
+
+    qwen.torch_recurrent_gated_delta_rule = carried
+    try:
+        return run(model, ids, None, against, rounded)
+    finally:
+        qwen.torch_recurrent_gated_delta_rule = carried.step
+
+
+def run(model, ids, form, against, windowed=None):
     out, kept = [], []
     cache = model(ids[:, : precision.READ], use_cache=True, logits_to_keep=1).past_key_values
     for at in range(precision.READ, precision.READ + precision.FED):
@@ -71,7 +116,9 @@ def run(model, ids, form, against):
         for _, state in precision.layers(cache):
             if state is not None:
                 states += 1
-                if form is not None:
+                if windowed is not None:
+                    state.copy_(windowed(state, states - 1, at - precision.READ))
+                elif form is not None:
                     state.copy_(form(state, at == precision.READ))
         assert states == 18, states
         p = torch.log_softmax(model(ids[:, at : at + 1], past_key_values=cache, use_cache=True).logits[:, -1].float(), -1)
@@ -102,9 +149,9 @@ def main():
     ids = precision.texts(sys.argv[2], tokenizer)
     ref = run(model, ids, None, None)
     print("state form          nats/token  worst text  first 64  last 64   same top token  seconds", flush=True)
-    for name in sys.argv[3:] or ARMS:
+    for name in sys.argv[3:] or [*ARMS, *WINDOWED]:
         t = time.time()
-        nats, same = run(model, ids, ARMS[name], ref)
+        nats, same = run_windowed(model, ids, name, ref) if name in WINDOWED else run(model, ids, ARMS[name], ref)
         print(f"{name:18}  {nats.mean():.6f}    {nats.mean(1).max():.6f}    {nats[:, :64].mean():.6f}  "
               f"{nats[:, -64:].mean():.6f}  {same.mean():.4f}          {time.time() - t:.0f}", flush=True)
 
