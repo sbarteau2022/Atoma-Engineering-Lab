@@ -104,4 +104,5 @@ def main():
               f"{same.mean():.4f}          {size(kv, state) / size(32, 32):.3f}                  {time.time() - t:.0f}", flush=True)
 
 
-main()
+if __name__ == "__main__":
+    main()
