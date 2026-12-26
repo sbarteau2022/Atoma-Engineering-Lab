@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """P-9 (ONE_MIND §3.7.13): is the TPPE construction a good ADDRESS for recall? Model-free.
 
+Provenance: written in this repository (2026-12-26, thread "Research and redesign the toroidal kernel").
+Standard library and numpy only. R5 ports the arithmetic of PLE-Harness runtime/globalmind-runtime/src/tppe_page.rs
+(read-only source); the HC-res score ports Dynanic-Hyperbolic-Neural-Graph src/core/resonance.ts (read-only source).
+
 PREREGISTERED 2026-12-26, committed and pushed before the first run. Nothing below the line
 "# ---- run ----" changes the criterion; a change to the criterion is a new block in §3.7.13.
 
