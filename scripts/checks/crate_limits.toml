@@ -170,7 +170,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 16700 -> 16850 with packet TAP, 2026-12-25: the times log beside the journal, and a run that stops when it cannot be timed.
 # With both, 17300.
 # 17500 -> 17900 with packet MEM-2, 2026-12-25: the restore folder's moving budget, its drops and what a full disk does.
-src_lines = 17900
+# 17900 -> 17950 with packet CIRC (PR-CIRC-2), 2026-12-26: lane S's read of recorded text with no engine (SessionRead).
+src_lines = 17950
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -203,8 +204,10 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Crate audit 4 (om-intel), 2026-12-25: 24750 -> 25250. The server compares the opened engine's pools with the plan and
 # reports working memory to the owner (mlx.rs, http.rs). PR 248 merged without this line while CI was refused.
 # Packet EDGE-2, 2026-12-25: the limits, the accept loop and the gate's answers left for om-edge. With both, 24700.
+# Packet CIRC (PR-CIRC-2), 2026-12-26: 24700 -> 25050. relay-draft (draft_walk.rs) reads recorded replies against recall
+# stores, and a recorded reply that holds reasoning can be forced (text.rs).
 [om-server]
-src_lines = 24700
+src_lines = 25050
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

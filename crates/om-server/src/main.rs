@@ -78,6 +78,7 @@ const USAGE: &str =
                  --tokenizer-dir DIR [engine flags]
        om-server relay-report DIR [--tokenizer-dir DIR]
                  [--recall-store FILE [--recall-rule R]] [--harness-run DIR]
+       om-server relay-draft RECORD --tokenizer-dir DIR --store NAME=FILE...
        om-server recall-store --out FILE [--tokenizer-dir DIR] (IDS_FILE... | --atoms DIR)
        om-server d2 verify --vectors FILE [--receipt PATH] [--replay PATH]
        om-server readout --run-dir DIR [--ledger RHO,DRIVE,THRESHOLD,OCTAVE,AMPLITUDE]
@@ -419,6 +420,10 @@ const USAGE: &str =
                   against each reply (a counterfactual on text, not a served
                   run); with --harness-run, the om-loop run folder's requests
                   matched to the record by digest.
+  relay-draft     what each recall store and the request's own text would
+                  have drafted of the replies a relay record holds, exchange
+                  by exchange, and the atom each accepted token came from (a
+                  counterfactual on text: no model runs).
   recall-store    write a toroidal recall store (lane R) from id files, one
                   stream each, later files more recent; prints its digest.
                   --tokenizer-dir DIR adds that tokenizer's byte table, which
@@ -753,6 +758,12 @@ enum Command {
         /// `--atoms DIR` (packet CIRC-2): the text atoms `om-loop mind
         /// export` wrote, read through the served tokenizer, one stream each.
         atoms: Option<PathBuf>,
+    },
+    /// `relay-draft`: recorded replies read against recall stores.
+    RelayDraft {
+        record: PathBuf,
+        tokenizer_dir: PathBuf,
+        stores: Vec<(String, PathBuf)>,
     },
     /// `relay`: an API model behind the edge, every exchange recorded.
     Relay(RelayArgs),
@@ -1134,6 +1145,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
     if args.peek().map(String::as_str) == Some("recall-store") {
         args.next();
         return parse_recall_store(args);
+    }
+    if args.peek().map(String::as_str) == Some("relay-draft") {
+        args.next();
+        return parse_relay_draft(args);
     }
     if args.peek().map(String::as_str) == Some("readout") {
         args.next();
@@ -1649,6 +1664,57 @@ fn parse_tap(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
         unjudged,
         prompts,
     }))
+}
+
+/// The arguments after `relay-draft`.
+fn parse_relay_draft(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let (mut record, mut tokenizer_dir, mut stores) = (None, None, Vec::new());
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--tokenizer-dir" => {
+                let v = args.next().ok_or("--tokenizer-dir needs a directory")?;
+                tokenizer_dir = Some(PathBuf::from(v));
+            }
+            "--store" => {
+                let v = args.next().ok_or("--store needs NAME=FILE")?;
+                let (name, file) = v
+                    .split_once('=')
+                    .filter(|(n, _)| !n.is_empty() && !n.contains(char::is_whitespace))
+                    .ok_or("--store needs NAME=FILE, the name without spaces")?;
+                if stores.iter().any(|(n, _)| n == name) {
+                    return Err(format!("relay-draft: two stores are named {name}"));
+                }
+                stores.push((name.to_string(), PathBuf::from(file)));
+            }
+            other if !other.starts_with('-') && record.is_none() => {
+                record = Some(PathBuf::from(other));
+            }
+            other => return Err(format!("relay-draft: unknown argument {other}")),
+        }
+    }
+    Ok(Command::RelayDraft {
+        record: record.ok_or("relay-draft needs the relay record's directory")?,
+        tokenizer_dir: tokenizer_dir.ok_or("relay-draft needs --tokenizer-dir DIR")?,
+        stores,
+    })
+}
+
+/// `relay-draft`: loads the tokenizer and the stores and reads the record.
+fn relay_draft(
+    record: &std::path::Path,
+    tokenizer_dir: &std::path::Path,
+    stores: &[(String, PathBuf)],
+) -> Result<String, String> {
+    let edge = TextEdge::load(tokenizer_dir)
+        .map_err(|e| format!("--tokenizer-dir {}: {e}", tokenizer_dir.display()))?;
+    let mut read = Vec::with_capacity(stores.len());
+    for (name, p) in stores {
+        let bytes = std::fs::read(p).map_err(|e| format!("--store {}: {e}", p.display()))?;
+        let store = om_torus::recall_store::Store::decode(&bytes)
+            .map_err(|e| format!("--store {}: {e}", p.display()))?;
+        read.push((name.clone(), store));
+    }
+    om_server::draft_walk::report(record, &edge, &read)
 }
 
 /// The arguments after `recall-store`: `--out FILE` and one or more id files.
@@ -2675,6 +2741,23 @@ fn main() -> ExitCode {
     {
         return d2_verify(vectors, receipt.as_deref(), replay.as_deref());
     }
+    if let Command::RelayDraft {
+        record,
+        tokenizer_dir,
+        stores,
+    } = &command
+    {
+        return match relay_draft(record, tokenizer_dir, stores) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("om-server: relay-draft: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Command::RecallStore {
         out,
         inputs,
@@ -2868,6 +2951,7 @@ fn main() -> ExitCode {
         | Command::VerifyRun { .. }
         | Command::D2Verify { .. }
         | Command::RecallStore { .. }
+        | Command::RelayDraft { .. }
         | Command::Readout { .. }
         | Command::Decisions { .. }
         | Command::AuthIssue { .. }

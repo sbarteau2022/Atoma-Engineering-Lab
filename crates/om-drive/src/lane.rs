@@ -557,6 +557,32 @@ impl Automaton {
     }
 }
 
+/// Lane S's read of one sequence with no engine under it, for a counterfactual
+/// on recorded text: the draft the lane makes at [`DraftLength::MatchLength`].
+pub struct SessionRead(Automaton);
+
+impl SessionRead {
+    /// The read once the sequence holds `tokens`.
+    pub fn new(tokens: &[u32]) -> SessionRead {
+        let mut read = SessionRead(Automaton::new(u32::MAX, b""));
+        tokens.iter().for_each(|&t| read.push(t));
+        read
+    }
+
+    pub fn push(&mut self, token: u32) {
+        self.0.push(token);
+    }
+
+    /// The tokens the lane would draft next, at most 16; none on no match.
+    pub fn draft(&self) -> &[u32] {
+        let Some((len, end)) = self.0.longest_match() else {
+            return &[];
+        };
+        let rest = &self.0.tokens[end as usize + 1..];
+        &rest[..rest.len().min(len.min(u32::from(MAX_DRAFTS)) as usize)]
+    }
+}
+
 /// The chain hash of a prefix: the page chain hash (`BlockManager::chain_hash`,
 /// the id the prefix cache and the DAG use) over its full pages, then over
 /// the partial last page if there is one. Computed from the tokens given.
@@ -1392,6 +1418,23 @@ mod tests {
         lane.propose(&view(tokens, &chain, stop, cap))
             .unwrap()
             .map(|p| p.tokens().to_vec())
+    }
+
+    // The read a counterfactual uses is the draft the served lane makes.
+    #[test]
+    fn a_session_read_drafts_what_the_lane_proposes() {
+        let mut read = super::SessionRead::new(&[]);
+        let (mut tokens, mut x, mut drafted) = (Vec::new(), 7u32, 0);
+        for _ in 0..600 {
+            x = x.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            tokens.push((x >> 16) % 3);
+            read.push((x >> 16) % 3);
+            let lane = proposed(DraftLength::MatchLength, &tokens, &[], 16).unwrap_or_default();
+            assert_eq!(read.draft(), lane, "tokens={tokens:?}");
+            drafted += lane.len();
+        }
+        assert!(drafted > 0);
+        assert_eq!(super::SessionRead::new(&tokens).draft(), read.draft());
     }
 
     /// Lane R's proposal for `tokens` over a store of `sessions`.
