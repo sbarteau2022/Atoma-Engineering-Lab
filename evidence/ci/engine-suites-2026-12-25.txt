@@ -1,0 +1,531 @@
+The C++ engine's own suites (native/rt/tests/run_tests.sh), for ONE_MIND §3.3.1, Result 16. 2026-12-25.
+
+"Here" is the container of the session, four processors. GitHub's machine for a public repository has four too, and builds with GCC 15. The old
+runner is the one of main 4fd804b8. The suites with "mlx" in their names are the MLX half, which runs with MLX's CPU library
+(scripts/verify/mlx_cpu_root.sh); the others are the portable half.
+
+1. Where the time went
+
+  GitHub, 13 full runs, seconds for a suite, built and run, median and range, from the time stamps of the job's log:
+
+    test_mlx_fx_qmv   286 (149 to 405)      test_fx_kernels   218 (169 to 290)
+    test_mlx_fx_gdn   264 (174 to 348)      test_fx_gdn        86  (59 to 113)
+    test_mlx_step_program  75  (56 to 87)   test_fx_attn       41  (29 to 55)
+    test_mlx_fx_step       59  (43 to 69)   test_fx_ops        32  (22 to 42)
+    test_mlx_model_executor 45 (34 to 53)   test_diag          19  (16 to 25)
+    test_mlx_exact_qmv     39  (20 to 191)  the other nineteen, 19 at most each
+    test_mlx_fx_ops 16, test_mlx_fx_attn 11, test_mlx_pmath 6
+
+  Here, the old runner, GCC 13.3, the build and the run apart: the MLX half 213 s building and 493 running, of which test_mlx_fx_qmv 198 and
+  test_mlx_fx_gdn 225; the portable half 252 and 417, of which test_fx_kernels 78 and 253, test_fx_gdn 10 and 80, test_fx_attn 3 and 33, test_fx_ops
+  1 and 24, test_fx 1 and 11.
+
+2. The same suites at three levels, GCC 15.3, seconds to run (to build)
+
+                              -O0           -O1           -O2
+    test_mlx_fx_qmv       205 ( 5)       78 ( 9)       60 (12)
+    test_mlx_fx_gdn       216 ( 9)       40 (13)       35 (18)
+    test_mlx_exact_qmv     23 ( 4)       11 ( 6)       10 ( 7)
+    test_mlx_fx_ops         9 ( 6)        2 ( 9)        2 (17)
+    test_mlx_fx_attn        4 ( 7)        1 (10)        1 (21)
+    test_mlx_pmath          1 ( 4)        0 ( 7)        0 (11)     left as it was: the build would cost more than the run gains
+    test_fx_attn           40 ( 4)        9 ( 7)        9 (13)
+    test_fx_ops            24 ( 2)        5 ( 4)        3 ( 4)
+    test_fx                 9 ( 1)        3 ( 3)        2 ( 3)
+    test_pmath              5 ( 1)        1 ( 3)        0 ( 3)
+    test_fx_kernels                     277 (80)      260 (99)     had -O2 already, without the checks of the library's containers
+    test_fx_gdn                          99 ( 9)       79 (11)     the same
+
+  All of them printed the same lines at every level, times apart. test_exact_qmv, test_sampling, test_fx_qmv and test_qmv_rows_emulated run for a
+  second or less, or build for longer than they run; they and the suites that check bookkeeping stay unoptimized.
+
+3. The runner, old and new, seconds for a half, nothing else running
+
+                         GCC 13.3          GCC 15.3
+                        old    new        old    new
+    MLX half            707    163        694    169
+    portable half       669    434        692    453
+
+  Every run ended with 0 and passed all its suites (9 and 24). With GCC 13.3 the new runner's test_mlx_fx_qmv ran for 53 and test_mlx_fx_gdn
+  for 31. Its parts with GCC 15.3: MLX half 51 building, test_mlx_fx_qmv 52,
+  test_mlx_fx_gdn 34, test_mlx_step_program 12, test_mlx_exact_qmv 9, test_mlx_fx_step 7, the other four 4 together; portable half 100 building,
+  test_fx_kernels 254, test_fx_gdn 71, test_fx_attn 9, the other twenty-one 19 together. test_fx_kernels runs the text of the GPU kernels in 256 threads and
+  spends 521 of its 588 processor seconds in the system here; on GitHub it runs for at least 100 s (from its first printed block to its end).
+
+  What the two runners printed, compared line by line for both halves: the same but for one line with a time in it (H6, ns per head) and the
+  lines of RT_PROFILE, and the compiler's lines.
+
+  The runner as it is after the review, both halves again with GCC 15.3, nothing else running (23:24Z to 23:42Z; the machine was a little faster then,
+  test_fx_kernels alone 236 s in place of 254): MLX half 151, portable half 412. With UNOPTIMIZED=1, as the nightly run sets it: 445 and 446, of which
+  test_mlx_fx_qmv 188, test_mlx_fx_gdn 174, test_mlx_exact_qmv 22, test_fx_attn 27, test_fx_ops 21. Every run ended with 0 and passed its 9 or 24
+  suites, and printed what the old runner's suites printed, but for times and the test added to test_fx_qmv.
+
+  Other compilers, the new runner. GCC 11, which Kaggle's image has, builds all 33 suites, and the five optimized MLX suites also with the
+  flags of the GPU build. clang 23 with its own sanitizers builds and passes the optimized suites of the portable half (test_fx_kernels was not
+  tried), test_fx_qmv and test_pools. With clang 18 and GCC 13's library here the MLX suites do not build under either runner: a deprecated
+  std::result_of, which MLX's header brings into use in that library, is an error there.
+
+  Memory: the two largest compilers, rt_mlx_model_executor.cpp and test_fx_kernels.cpp, take 1.2 and 1.1 GB at their peak; four at a time stay under 5.
+
+4. The wait of a full run
+
+  The thirteen full runs that had been created since 2026-12-25T15:43Z (the repository public again) and had passed at the first attempt when they were read,
+  20:50Z. Seconds. Columns: the run; the step of the MLX half; the step of the portable half; the end of the gate job after the scope job's end
+  (less the 75 s that Result 15 has since moved out of it, in the runs without the job `scripts`); the wait as it was and the job waited for; the same
+  with the two steps at .244 and .655 of their time, the shares of table 3 with GCC 15.3.
+
+    51836905003    505    690    471    743  native engine suites (portable)    622  Metal kernels compile (Apple's compiler)
+    51834465297   1134    536    538   1148  native engine suites (MLX CPU)     538  fmt / clippy / test / freeze
+    51832444332    504    461    589    589  fmt / clippy / test / freeze       589  fmt / clippy / test / freeze
+    51832438659    754    534    657    767  native engine suites (MLX CPU)     657  fmt / clippy / test / freeze
+    51829621195    860    545    776   1195  native engine suites (MLX CPU)     776  fmt / clippy / test / freeze
+    51826967489    740    726    652    787  native engine suites (portable)    652  fmt / clippy / test / freeze
+    51823108076    921    468    711    938  native engine suites (MLX CPU)     711  fmt / clippy / test / freeze
+    51822068714    896    433    409    919  native engine suites (MLX CPU)     409  fmt / clippy / test / freeze
+    51821076501    897    566    570    921  native engine suites (MLX CPU)     570  fmt / clippy / test / freeze
+    51819006857    968    466    692    987  native engine suites (MLX CPU)     692  fmt / clippy / test / freeze
+    51816931415    731    699    500    755  native engine suites (portable)    514  native engine suites (portable)
+    51813514581   1129    688    571   1143  native engine suites (MLX CPU)     571  fmt / clippy / test / freeze
+    51810975593    852    568    526    868  native engine suites (MLX CPU)     526  fmt / clippy / test / freeze
+    medians 919 589
+
+  GitHub's machines differ by up to 2.3 times on the same step, so a share taken here is not a time there. The wait after the change hardly
+  depends on it: with the MLX half at .4 and the portable half at .8 the median is 615 s in place of 589.
+
+  The kill line is over 691 s at the median of five runs. Of the 1,287 ways to choose five of the thirteen, 45 (3.5%) have a median over it.
+
+    # replay.py <share of the MLX half> <share of the portable half> <seconds of the checks> <run> ...
+    import json, statistics, subprocess, sys
+    from datetime import datetime
+    NAMES = {"native engine suites (MLX CPU)": "MLX executor suites on MLX's CPU library", "native engine suites (portable)": "Portable suites"}
+    GATE, API = "fmt / clippy / test / freeze", "repos/sbarteau2022/atoma-engineering-lab/actions/runs/"
+    at = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    share, checks, rows = dict(zip(NAMES, map(float, sys.argv[1:3]))), float(sys.argv[3]), []
+    for run in sys.argv[4:]:
+        r = subprocess.run(["gh", "api", f"{API}{run}/jobs?per_page=100"], capture_output=True, text=True, check=True)
+        jobs = {j["name"]: j for j in json.loads(r.stdout)["jobs"]}
+        if any(j["conclusion"] != "success" or j["run_attempt"] > 1 for j in jobs.values()):
+            sys.exit(f"{run} is not a full run that passed at the first attempt")
+        start = at(jobs["scope"]["completed_at"])
+        was = {name: at(j["completed_at"]) - start for name, j in jobs.items() if name != "scope"}
+        if "scripts and readers" not in jobs: was[GATE] -= checks
+        took = {n: next(at(s["completed_at"]) - at(s["started_at"]) for s in jobs[n]["steps"] if s["name"] == step) for n, step in NAMES.items()}
+        now = {name: t - took.get(name, 0) * (1 - share.get(name, 1)) for name, t in was.items()}
+        rows.append((max(was.values()), max(now.values())))
+        print(run, *(f"{took[n]:5.0f}" for n in NAMES), f"{was[GATE]:5.0f}", *(f"{max(d.values()):5.0f}  {max(d, key=d.get):31}" for d in (was, now)), sep="  ")
+    print("medians", *(round(statistics.median(c)) for c in zip(*rows)))
+
+5. Faults put into the engine's headers, one at a time, with the old runner and with the new (GCC 15.3)
+
+  Twenty-six faults: eleven touch memory they must not, or are undefined, and leave the printed results as they are; fifteen give wrong results. Each ran
+  under the suite named after it. The suites of the MLX half compare the device with the host's copy of the same header, so a wrong header can pass
+  them; those faults, and the one the new runner lost, ran under the portable suite of the same header as well.
+
+    read one past a heap buffer                    test_mlx_fx_qmv     ASan: heap-buffer-overflow
+    read one past a heap buffer, value unused      test_mlx_fx_qmv     before: ASan: heap-buffer-overflow; after: not noticed
+                                                   test_fx_qmv         ASan: heap-buffer-overflow
+    write one past a heap buffer                   test_mlx_fx_qmv     ASan: heap-buffer-overflow
+    64-bit read at a 4-byte address                test_mlx_fx_qmv     UBSan: load of misaligned address
+    vector read at its size                        test_mlx_fx_gdn     container check: '__n < this->size()' failed.
+    vector write past its size, inside its capacity test_mlx_fx_gdn     container check: '__n < this->size()' failed.
+    shift by a negative count                      test_mlx_fx_gdn     UBSan: shift exponent -1 is negative
+    signed overflow that comes back                test_fx_ops         UBSan: signed integer overflow: 28 * 2147483640
+    read of freed memory                           test_fx_attn        ASan: heap-use-after-free
+    memory never freed                             test_fx_attn        ASan: 620800 byte(s) leaked in 1217 allocation(s).
+    write one past a stack array                   test_mlx_exact_qmv  UBSan: index 15 out of bounds
+    tie goes to the highest index                  test_mlx_fx_qmv     not noticed
+                                                   test_fx_qmv         red: argmax_is_exact_with_ties_to_the_lowest_index
+    grid one bit too coarse                        test_mlx_fx_qmv     not noticed
+                                                   test_fx_qmv         red: requantization_is_one_ties_to_even_shift_of_the_exact_value and others
+    top taken without the last row                 test_mlx_fx_qmv     not noticed
+                                                   test_fx_qmv         not noticed
+    a bad vector keeps its token                   test_mlx_fx_qmv     red: a_vector_with_an_infinite_input_gives_no_token
+    every row takes the first vector               test_mlx_fx_qmv     red: a_vector_has_one_set_of_bits_alone_batched_and_compiled and others
+    the first vector's exponent decides for all    test_mlx_fx_qmv     red: a_vector_with_an_infinite_input_gives_no_token
+    sticky bit of the conv sum dropped             test_mlx_fx_gdn     not noticed
+                                                   test_fx_gdn         not noticed
+    state word one bit too coarse                  test_mlx_fx_gdn     not noticed
+                                                   test_fx_gdn         red: the_digest_of_the_fixed_cases
+    an exponent stays behind when its row moves    test_mlx_fx_gdn     not noticed
+                                                   test_fx_gdn         red: h_fx_3_state_drift_to_4096_tokens and others
+    sticky bit of the sum dropped                  test_fx_ops         red: the_digest_of_the_fixed_cases and others
+    mean taken over one element fewer              test_fx_ops         red: the_digest_of_the_fixed_cases and others
+    a bad part does not make the whole bad         test_fx_attn        red: bad_inputs_propagate_by_head
+    exponent of the block read from the wrong head test_fx_attn        red: the_digest_of_the_fixed_cases and others
+    window one bit short                           test_mlx_exact_qmv  not noticed
+                                                   test_exact_qmv      red: pack_reads_a_bf16_as_its_windowed_integer
+    the last group left out                        test_mlx_exact_qmv  red: error_against_double_with_the_library_beside_it
+
+  Under its first suite the old runner noticed 19 and the new one 18; with the portable suite 24 and 24. What was lost: a read past the end of a
+  buffer whose value nobody uses, in test_mlx_fx_qmv. The optimizer removes the read before the sanitizer sees it. test_fx_qmv, unoptimized,
+  runs the same function in the other half of the same run and stops at it.
+
+  That fault stands for a class. A reviewer counted with gcov (GCC 13, -O0): suites built without -O2 ran 274 functions and 1,412 lines of the
+  fixed-point headers before, and run 255 and 1,292 now. Four more faults, on lines that only optimized suites run: with the old runner, the new
+  one, test_mlx_fx_step (the suite without -O2 that runs most of the rest), and the new runner with UNOPTIMIZED=1, as the nightly run sets it:
+
+    read one past the vector, fx_requant             test_fx      old: ASan: heap-buffer-overflow; new: not noticed; step: not noticed; nightly: ASan: heap-buffer-overflow
+    signed overflow, fx_requant                      test_fx      old: UBSan: signed integer overflow: 49 * 2147483640; new: not noticed; step: not noticed; nightly: UBSan: signed integer overflow: 49 * 2147483640
+    read one past the vector, fx_rope, interleaved   test_fx_attn old: ASan: heap-buffer-overflow; new: not noticed; step: not noticed; nightly: ASan: heap-buffer-overflow
+    read one past the vector, fx_smx_merge           test_fx_attn old: ASan: heap-buffer-overflow; new: not noticed; step: not noticed; nightly: ASan: heap-buffer-overflow
+
+  Neither runner noticed two. "Top taken without the last row": among 96 random rows the last is seldom the largest. A test added to
+  test_fx_qmv.cpp, the_grid_is_taken_from_the_largest_row_wherever_it_stands, fails with it. "Sticky bit of the conv sum dropped" is open: it
+  moves the last of 62 bits, and only where the sum is a tie; nothing here shows whether an output can carry that.
+
+    """Plants one fault at a time in a copy of the engine's headers and runs the suite that covers the header, with the
+    runner as it was (given as a file: git show <main>:native/rt/tests/run_tests.sh) and with the checkout's.
+    Usage: faults.py <checkout> <old runner> <work dir> <jobs> [fault ...]     (CXX and OM_MLX_ROOT as for the runner)
+    PORTABLE=1: under the portable suite of the header. HIDDEN=1: the faults of HIDDEN, also under test_mlx_fx_step and as the nightly run builds."""
+    import os, re, shutil, subprocess, sys, time
+    from concurrent.futures import ThreadPoolExecutor
+
+    SRC, OLD, WORK, JOBS, ONLY = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5:]
+    Q, G, O, A, X = ("rt_fx_qmv.h", "test_mlx_fx_qmv"), ("rt_fx_gdn.h", "test_mlx_fx_gdn"), ("rt_fx_ops.h", "test_fx_ops"), \
+        ("rt_fx_attn.h", "test_fx_attn"), ("rt_exact_qmv.h", "test_mlx_exact_qmv")
+    N = ("rt_fx_qmv_mlx.h", "test_mlx_fx_qmv")
+    # The portable suite of the same header: the MLX suites compare the device with the host's copy of the same header, so
+    # a wrong header is the portable suites' to notice (their digests and their exact arithmetic).
+    TWIN = {"test_mlx_fx_qmv": "test_fx_qmv", "test_mlx_fx_gdn": "test_fx_gdn", "test_mlx_exact_qmv": "test_exact_qmv"}
+
+    FAULTS = [
+        # Memory and undefined behaviour that leaves the printed result as it is: only a sanitizer can see it.
+        ("read one past a heap buffer", Q, "        if (top == -100000) {\n",
+         "        if (emin[out] == 123456789) top += 1;\n        if (top == -100000) {\n"),
+        ("read one past a heap buffer, value unused", Q, "        if (top == -100000) {\n",
+         "        const rtfx_i32 unused = emin[out];\n        (void)unused;\n        if (top == -100000) {\n"),
+        ("write one past a heap buffer", Q, "            R[(size_t(v) * out + r) * 2 + 1] = acc.hi;\n",
+         "            R[(size_t(v) * out + r) * 2 + 1] = acc.hi;\n"
+         "            if (v == m - 1 && r == out - 1) R[(size_t(v) * out + r) * 2 + 2] = 0;\n"),
+        ("64-bit read at a 4-byte address", Q, "                const rtfx_i64 s = bits == 8",
+         "                if (*reinterpret_cast<const rtfx_i64*>(xg + 1 + (reinterpret_cast<size_t>(xg) & 4) / 4) == 123456789)\n"
+         "                    acc.lo += 1;\n                const rtfx_i64 s = bits == 8"),
+        ("vector read at its size", G, "    const int kd = L.Hk * L.Dk;\n",
+         "    const int kd = L.Hk * L.Dk;\n    if (Pe[size_t(cd)] == 123456789) P[0].lo += 1;\n"),
+        ("vector write past its size, inside its capacity", G, "    std::vector<rtfx_i64> dl(static_cast<size_t>(Dv));\n",
+         "    std::vector<rtfx_i64> dl(static_cast<size_t>(Dv));\n    dl.reserve(size_t(Dv) + 1);\n    dl[size_t(Dv)] = 0;\n"),
+        ("shift by a negative count", G, "    const rtfx_i32 e1 = eS + ge, e2 = ke + de;\n",
+         "    const rtfx_i32 e1 = eS + ge, e2 = ke + de;\n"
+         "    const rtfx_i32 count = Dv > 0 ? -1 : 1;\n    if ((rtfx_u64(1) << count) == 3) *Se += 1;\n"),
+        ("signed overflow that comes back", O, "    const rtfx_i32 u = std::max(0, msb - 54);\n",
+         "    const rtfx_i32 u = std::max(0, msb - 54);\n    if (msb * 2147483640 == n) return false;\n"),
+        ("read of freed memory", A, "        const rtfx_u128* b = &from.n[size_t(j) * 3];\n",
+         "        const rtfx_u128* b;\n        {\n            const std::vector<rtfx_u128> c(from.n);\n"
+         "            b = &c[size_t(j) * 3];\n        }\n"),
+        ("memory never freed", A,
+         "    std::vector<rtfx_i64> S(static_cast<size_t>(h)), Cs(static_cast<size_t>(h));\n",
+         "    std::vector<rtfx_i64> Cs(static_cast<size_t>(h));\n    rtfx_i64* S = new rtfx_i64[static_cast<size_t>(h)];\n"),
+        ("write one past a stack array", X, "    rtpm_u32 wq[16];\n", "    rtpm_u32 wq[15];\n"),
+        # Wrong results.
+        ("tie goes to the highest index", Q, "            if (rtfxq_gt(a, emin[r], b, emin[best])) best",
+         "            if (!rtfxq_gt(b, emin[best], a, emin[r])) best"),
+        ("grid one bit too coarse", Q, "        const rtfx_i32 grid = top - 29;", "        const rtfx_i32 grid = top - 28;"),
+        ("top taken without the last row", Q, "        for (int r = 0; r < out; ++r) {\n            const rtfx_u128 a = rtfx_mk(R[(size_t(v) * out + r) * 2 + 1], R[(size_t(v) * out + r) * 2]);\n            top =",
+         "        for (int r = 0; r + 1 < out; ++r) {\n            const rtfx_u128 a = rtfx_mk(R[(size_t(v) * out + r) * 2 + 1], R[(size_t(v) * out + r) * 2]);\n            top ="),
+        ("a bad vector keeps its token", N, "                        if (ex[v] == RTFX_BAD) idx[v] = RTFX_NO_TOKEN;\n", "                        (void)ex;\n"),
+        ("every row takes the first vector", N, "fx_from_bf16(x + size_t(i) * k, size_t(k), v)", "fx_from_bf16(x, size_t(k), v)"),
+        ("the first vector's exponent decides for all", N, "                        if (ex[v] == RTFX_BAD) {\n", "                        if (ex[0] == RTFX_BAD) {\n"),
+        ("sticky bit of the conv sum dropped", G, "rtfx_gdn_c62(sum, sticky, W, &Ce)", "rtfx_gdn_c62(sum, 0, W, &Ce)"),
+        ("state word one bit too coarse", G, "        const rtfx_i32 y = T - 59;\n", "        const rtfx_i32 y = T - 58;\n"),
+        ("an exponent stays behind when its row moves", G, "            st.conv_e[size_t(j)] = st.conv_e[size_t(j + 1)];\n", ""),
+        ("sticky bit of the sum dropped", O, "            if (k >= 128 ? v != 0 : !rtfx_eq(back, w)) sticky = true; \\\n","            if (false && !rtfx_eq(back, w)) sticky = true; \\\n"),
+        ("mean taken over one element fewer", O, "mean ? rtfx_u64(n) : 1", "mean ? rtfx_u64(n) - (n > 1) : 1"),
+        ("a bad part does not make the whole bad", A, "    into.bad = into.bad || from.bad;\n    if (into.bad) return;\n",
+         "    if (from.bad) return;\n"),
+        ("exponent of the block read from the wrong head", A, "rtfx_gate_out(P[i], ye[i / size_t(D)], grid)",
+         "rtfx_gate_out(P[i], ye[0], grid)"),
+        ("window one bit short", X, "    if (sh < 0) return 0; \\\n", "    if (sh < 1) return 0; \\\n"),
+        ("the last group left out", X, "            rtex_tree(acc.data(), g_count);", "            rtex_tree(acc.data(), g_count - (g_count > 1));"),
+    ]
+    # Faults whose value nothing uses, in functions that no unoptimized suite reaches.
+    _S = "    const rtfx_i32 s = rtfx_norm_shift(msb);\n    out.e = e_in + s;\n"
+    _ROPE = "    const rtfx_i32 sft = msb - 29;  // the grid 2^(xe - 60 + sft)\n"
+    _KN = "    into.kn = rtfx_smx_kjoin(into.kn, from.kn);\n}\n"
+    R = ("rt_fx.h", "test_fx")
+    HIDDEN = [
+        ("read one past the vector, fx_requant", R, _S, _S + "    { const rtfx_u64 past = v.data()[v.size()].lo; (void)past; }\n"),
+        ("signed overflow, fx_requant", R, _S, _S + "    { const rtfx_i32 past = (msb + 8) * 2147483640; (void)past; }\n"),
+        ("read one past the vector, fx_rope, interleaved", A, _ROPE,
+         "    if (r.interleaved) { const rtfx_i64 past = S.data()[h]; (void)past; }\n" + _ROPE),
+        ("read one past the vector, fx_smx_merge", A, _KN,
+         "    if (into.kn != kFxSmxEmpty && from.kn != kFxSmxEmpty) { const rtfx_u64 past = from.n.data()[size_t(into.dim) * 3].lo; (void)past; }\n"
+         + _KN),
+    ]
+    LEVELS = ("before", "after")
+    if os.environ.get("HIDDEN"): FAULTS, LEVELS = HIDDEN, ("before", "after", "step", "nightly")
+
+
+    def verdict(log, rc):
+        if re.search(r"^\S+: (fatal )?error: |error: ", log, re.M) and "(build)" in log: return "does not build"
+        for mark, name in (("AddressSanitizer: ", None), ("LeakSanitizer: ", "LeakSanitizer: leak"), ("runtime error: ", None),
+                           ("Assertion '", None)):
+            m = re.search(re.escape(mark) + r"([^\n]*)", log)
+            if m:
+                if name: return name
+                said = m[1].split(" on address")[0].split(" for type")[0]
+                return {"AddressSanitizer: ": "ASan: ", "runtime error: ": "UBSan: ", "Assertion '": "container check: '"}[mark] + said[:70]
+        fails = re.findall(r"^FAIL[: ]+(\S+)", log, re.M)
+        if rc == 0: return "not noticed"
+        return "red: " + (", ".join(sorted(set(fails) - {re.search(r"=== (\S+)", log)[1]})) or "no test named")
+
+
+    def one(job):
+        name, (header, suite), old, new, level = job
+        tag = re.sub(r"\W+", "-", name) + "." + level
+        d = os.path.join(WORK, tag)
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.copytree(os.path.join(SRC, "native"), os.path.join(d, "native"))
+        os.makedirs(os.path.join(d, "crates/om-fixed/src"))
+        shutil.copy(os.path.join(SRC, "crates/om-fixed/src/cordic.rs"), os.path.join(d, "crates/om-fixed/src"))  # test_fx_attn reads it
+        if name != "none":
+            p = os.path.join(d, "native/rt", header)
+            text = open(p).read()
+            assert text.count(old) == 1, (name, text.count(old))
+            open(p, "w").write(text.replace(old, new))
+        if level == "before": shutil.copy(OLD, os.path.join(d, "native/rt/tests/run_tests.sh"))
+        if level == "step": suite = "test_mlx_fx_step"  # the one suite left without -O2 that reads these headers
+        env = dict(os.environ, OUT_DIR=os.path.join(d, "out"), UNOPTIMIZED="1" if level == "nightly" else "")
+        t = time.time()
+        r = subprocess.run([os.path.join(d, "native/rt/tests/run_tests.sh"), suite], env=env, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace")
+        open(os.path.join(WORK, tag + ".log"), "w").write(r.stdout)
+        shutil.rmtree(d)
+        return name, suite, level, verdict(r.stdout, r.returncode), time.time() - t
+
+
+    os.makedirs(WORK, exist_ok=True)
+    for f in FAULTS:
+        text = open(os.path.join(SRC, "native/rt", f[1][0])).read()
+        assert text.count(f[2]) == 1, (f[0], text.count(f[2]))
+    if os.environ.get("PORTABLE"): FAULTS = [(n, (h, TWIN.get(t, t)), a, b) for n, (h, t), a, b in FAULTS]
+    jobs = [f + (lv,) for f in FAULTS if not ONLY or f[0] in ONLY for lv in LEVELS]
+    got = {}
+    for suite in sorted({j[1][1] for j in jobs}):  # a suite that is red without a fault says nothing about one
+        said = one(("none", ("", suite), "", "", "after"))[3]
+        assert said == "not noticed", (suite, said)
+    with ThreadPoolExecutor(JOBS) as ex:
+        for name, suite, level, said, s in ex.map(one, jobs):
+            got[name, level] = said
+            print(f"{level:6}  {suite:18}  {name:46}  {said}  ({s:.0f} s)", flush=True)
+    seen = {lv: {n for (n, l), v in got.items() if l == lv and v != "not noticed"} for lv in LEVELS}
+    print(f"{len(got) // len(LEVELS)} faults; noticed before: {len(seen['before'])}, after: {len(seen['after'])}; "
+          f"only before: {sorted(seen['before'] - seen['after'])}; only after: {sorted(seen['after'] - seen['before'])}")
+
+6. Faults put into the runner, one at a time, and what scripts/ci/tests/test_engine_suites.py says
+
+    noticed      a suite that is red is counted as passed: test_a_suite_that_does_not_link_or_is_red_is_no_pass, test_two_runs_in_one_directory_keep_their_own_verdicts
+    noticed      a failed link is not looked at: test_a_suite_that_does_not_link_or_is_red_is_no_pass
+    noticed      a missing object is not looked at: test_a_compiler_that_a_killed_run_left_makes_no_pass, test_a_file_that_does_not_compile_fails_every_suite_that_takes_it, test_two_runs_in_one_directory_keep_their_own_verdicts
+    noticed      a half written object counts: test_a_compiler_that_a_killed_run_left_makes_no_pass, test_a_file_that_does_not_compile_fails_every_suite_that_takes_it, test_two_runs_in_one_directory_keep_their_own_verdicts
+    noticed      one directory for the objects of all runs: test_a_compiler_that_a_killed_run_left_makes_no_pass, test_two_runs_in_one_directory_keep_their_own_verdicts
+    noticed      the run's directory is left there: test_two_runs_in_one_directory_keep_their_own_verdicts
+    noticed      a stopped run leaves its compilers: test_a_run_that_is_stopped_stops_its_compilers
+    noticed      only the shell that waits is stopped: test_a_run_that_is_stopped_stops_its_compilers
+    noticed      no process group of its own: test_a_run_that_is_stopped_stops_its_compilers
+    noticed      the exit status is lost: test_a_compiler_that_a_killed_run_left_makes_no_pass, test_a_file_that_does_not_compile_fails_every_suite_that_takes_it, test_a_file_that_is_not_there_and_a_changed_metal_text_are_named, test_a_suite_that_does_not_link_or_is_red_is_no_pass, test_two_runs_in_one_directory_keep_their_own_verdicts, test_what_cannot_be_built_is_named
+    noticed      the runs do not wait for the compilers: test_a_compiler_that_a_killed_run_left_makes_no_pass, test_a_file_that_is_not_there_and_a_changed_metal_text_are_named, test_no_more_compilers_at_a_time_than_asked, test_suites_run_alone_after_every_compiler_has_ended, test_two_runs_in_one_directory_keep_their_own_verdicts, test_what_cannot_be_built_is_named
+    noticed      no limit on the compilers: test_no_more_compilers_at_a_time_than_asked
+    noticed      one compiler at a time: test_a_run_that_is_stopped_stops_its_compilers, test_no_more_compilers_at_a_time_than_asked
+    noticed      each suite builds its files again: test_a_file_is_built_once_for_one_set_of_flags
+    noticed      optimized without the library checks: test_no_suite_loses_the_sanitizers_or_the_library_checks
+    noticed      optimized without libc++'s checks: test_no_suite_loses_the_sanitizers_or_the_library_checks
+    noticed      no address sanitizer: test_no_suite_loses_the_sanitizers_or_the_library_checks, test_the_suites_that_compute_are_optimized_and_no_other, test_what_macos_builds, test_what_the_cuda_library_builds
+    noticed      sanitizers recover: test_no_suite_loses_the_sanitizers_or_the_library_checks, test_the_suites_that_compute_are_optimized_and_no_other, test_what_the_cuda_library_builds
+    noticed      asserts off when optimized: test_no_suite_loses_the_sanitizers_or_the_library_checks
+    NOT NOTICED  optimized suites share the plain objects:
+    noticed      UNOPTIMIZED does nothing: test_the_suites_that_compute_are_optimized_and_no_other
+    noticed      UNOPTIMIZED takes -O2 from every suite: test_the_suites_that_compute_are_optimized_and_no_other
+    noticed      any word for UNOPTIMIZED is taken: test_a_setting_that_says_nothing_is_refused
+    noticed      the nightly run builds as a pull request does: test_the_nightly_run_builds_without_the_optimizer
+    noticed      a pull request builds as the nightly run does: test_the_nightly_run_builds_without_the_optimizer
+    noticed      the job does not say how to build: test_the_nightly_run_builds_without_the_optimizer
+    noticed      MLX suites share the plain objects: test_a_file_is_built_once_for_one_set_of_flags
+    noticed      a suite left out of the list: test_every_suite_is_built_and_run_once_in_the_order_of_the_list, test_the_suites_that_compute_are_optimized_and_no_other
+    noticed      an MLX suite left out off macOS: test_every_suite_is_built_and_run_once_in_the_order_of_the_list
+    noticed      an unknown suite is passed over: test_a_file_that_is_not_there_and_a_changed_metal_text_are_named, test_what_cannot_be_built_is_named
+    noticed      the runs in another order: test_a_file_that_does_not_compile_fails_every_suite_that_takes_it
+    NOT NOTICED  a source file of the engine left out:
+    noticed      the compilers' number is not checked: test_a_setting_that_says_nothing_is_refused
+    noticed      the runs wait for the last compiler only: test_suites_run_alone_after_every_compiler_has_ended
+    noticed      warnings not asked for: test_no_suite_loses_the_sanitizers_or_the_library_checks, test_the_suites_that_compute_are_optimized_and_no_other, test_what_the_cuda_library_builds
+    noticed      no suite is optimized: test_the_suites_that_compute_are_optimized_and_no_other
+    noticed      test_fx_kernels no longer optimized: test_the_suites_that_compute_are_optimized_and_no_other
+    noticed      other suites optimized too: test_a_file_is_built_once_for_one_set_of_flags, test_the_suites_that_compute_are_optimized_and_no_other
+    noticed      the seams for tests are off: test_no_suite_loses_the_sanitizers_or_the_library_checks, test_the_suites_that_compute_are_optimized_and_no_other, test_what_the_cuda_library_builds
+    noticed      CUDA: no sanitizer at all: test_what_the_cuda_library_builds
+    noticed      CUDA: ASan stays: test_what_the_cuda_library_builds
+    noticed      CUDA: built for the CPU: test_what_the_cuda_library_builds
+    noticed      macOS: accelerator file left out: test_what_macos_builds
+    noticed      macOS: built without ARC: test_what_macos_builds
+    noticed      macOS: frameworks not linked: test_what_macos_builds
+    noticed      macOS: the paged comparison runs in full: test_what_macos_builds
+    noticed      no MLX library linked: test_what_macos_builds
+    noticed      a missing file is passed over: test_a_file_that_is_not_there_and_a_changed_metal_text_are_named
+    noticed      the Metal texts are not counted: test_a_file_that_is_not_there_and_a_changed_metal_text_are_named
+    noticed      an empty Metal text is taken: test_a_file_that_is_not_there_and_a_changed_metal_text_are_named
+    noticed      the note on what did not run is gone: test_what_cannot_be_built_is_named
+    noticed      a failed suite is not told: test_a_compiler_that_a_killed_run_left_makes_no_pass, test_a_file_that_does_not_compile_fails_every_suite_that_takes_it, test_a_file_that_is_not_there_and_a_changed_metal_text_are_named, test_a_suite_that_does_not_link_or_is_red_is_no_pass, test_two_runs_in_one_directory_keep_their_own_verdicts, test_what_cannot_be_built_is_named
+    50 of 52
+
+  The two that pass: no file is built with both sets of flags, so sharing the objects changes nothing today; and a suite without one of its
+  source files is stopped by the real linker, which the stand-in does not play.
+
+    """Plants one fault at a time in run_tests.sh, or in the job that calls it, and runs its test. Usage: runner_faults.py <checkout> [first fault]"""
+    import pathlib, re, shutil, subprocess, sys, tempfile
+    SRC=pathlib.Path(sys.argv[1]); R="native/rt/tests/run_tests.sh"; Y=".github/workflows/gate.yml"
+    F=[
+    ("a suite that is red is counted as passed",'        failed+=("$t (run)")','        passed+=("$t")'),
+    ("a failed link is not looked at",'|| ! "$CXX" "${flags[@]}" "${objects[@]}" "${extra[@]+"${extra[@]}"}" -o "$WORK/$t"; then','|| { "$CXX" "${flags[@]}" "${objects[@]}" "${extra[@]+"${extra[@]}"}" -o "$WORK/$t"; false; }; then'),
+    ("a missing object is not looked at",'        [ -f "$o" ] || built=0\n',''),
+    ("a half written object counts",'-o "$made.part" && mv "$made.part" "$made"; }','-o "$made"; }'),
+    ("one directory for the objects of all runs",'WORK=$(mktemp -d "$OUT_DIR/run.XXXXXX")\n','WORK=$OUT_DIR/obj; mkdir -p "$WORK"\n'),
+    ("the run's directory is left there",'    rm -rf "$WORK"\n',''),
+    ("a stopped run leaves its compilers",'    for group in $(jobs -rp); do kill -- "-$group" 2>/dev/null || true; done\n    wait 2>/dev/null || true\n',''),
+    ("only the shell that waits is stopped",'kill -- "-$group"','kill "$group"'),
+    ("no process group of its own",'    set -m\n',''),
+    ("the exit status is lost",'[ "${#failed[@]}" -eq 0 ]','true'),
+    ("the runs do not wait for the compilers",'done\nwait\n','done\n'),
+    ("no limit on the compilers",'    while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.05; done\n',''),
+    ("one compiler at a time",'-ge "$JOBS" ]; do','-ge 1 ]; do'),
+    ("each suite builds its files again",'        case "$begun" in *" $o "*) continue ;; esac\n',''),
+    ("optimized without the library checks",'-O2 -D_GLIBCXX_ASSERTIONS -D_LIBCPP','-O2 -D_LIBCPP'),
+    ("optimized without libc++'s checks",' -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)',')'),
+    ("no address sanitizer",'-fsanitize=address,undefined -fno','-fsanitize=undefined -fno'),
+    ("sanitizers recover",' -fno-sanitize-recover=all',''),
+    ("asserts off when optimized",'flags+=(-O2 ','flags+=(-O2 -DNDEBUG '),
+    ("optimized suites share the plain objects",'_HARDENING_MODE_FAST)\n','_HARDENING_MODE_FAST)\n        kind=plain\n'),
+    ("UNOPTIMIZED does nothing",'[ "${UNOPTIMIZED:-}" = 1 ] || kind','kind'),
+    ("UNOPTIMIZED takes -O2 from every suite",'test_fx_gdn | test_fx_kernels) kind','test_fx_gdn | test_fx_kernels) [ "${UNOPTIMIZED:-}" = 1 ] || kind'),
+    ("any word for UNOPTIMIZED is taken",'in "" | 1) ;;','in *) ;;'),
+    ("the nightly run builds as a pull request does","github.event_name == 'schedule' || ",'',Y),
+    ("a pull request builds as the nightly run does","github.event_name == 'schedule' ||","true ||",Y),
+    ("the job does not say how to build","      UNOPTIMIZED: ${{","      UNOPTIMISED: ${{",Y),
+    ("MLX suites share the plain objects",'        kind="mlx-$kind"\n',''),
+    ("a suite left out of the list",' test_fx_ops test_fx_attn test_fx_gdn test_qmv_rows_emulated)',' test_fx_ops test_fx_attn test_qmv_rows_emulated)'),
+    ("an MLX suite left out off macOS",'test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)\n        MLX_LINK','test_mlx_fx_attn test_mlx_fx_gdn)\n        MLX_LINK'),
+    ("an unknown suite is passed over",'        echo "$why"\n        failed+=("$t ($short)")\n','        echo "$why"\n'),
+    ("the runs in another order",'for t in "${TESTS[@]}"; do\n    echo "=== $t"','for t in $(printf "%s\\n" "${TESTS[@]}" | sort); do\n    echo "=== $t"'),
+    ("a source file of the engine left out",'echo "rt_engine.cpp rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp','echo "rt_sha256.cpp rt_plan_validator.cpp rt_page_pool.cpp'),
+    ("the compilers' number is not checked",'if ! [ "$JOBS" -ge 1 ]; then','if false; then'),
+    ("the runs wait for the last compiler only",'done\nwait\n','done\nwait $!\n'),
+    ("warnings not asked for",' -Wall -Wextra -Werror -fsanitize',' -Werror -fsanitize'),
+    ("no suite is optimized",'flags+=(-O2 -D','flags+=(-D'),
+    ("test_fx_kernels no longer optimized","test_fx_gdn | test_fx_kernels) kind","test_fx_gdn) kind"),
+    ("other suites optimized too",'        test_pmath | test_fx | test_fx_ops |','        test_engine | test_fault | test_pools | test_pmath | test_fx | test_fx_ops |'),
+    ("the seams for tests are off",' -DRT_TESTING',''),
+    ("CUDA: no sanitizer at all",'/-fsanitize=undefined}','/}'),
+    ("CUDA: ASan stays",'            flags=("${flags[@]/-fsanitize=address,undefined/-fsanitize=undefined}")\n','            :\n'),
+    ("CUDA: built for the CPU",'MLX_FLAGS+=(-DRT_MLX_DEVICE_CUDA)','MLX_FLAGS+=(-DRT_MLX_DEVICE_CPU)'),
+    ("macOS: accelerator file left out",'        files+=("native/rt/rt_accel_metal.mm")\n',''),
+    ("macOS: built without ARC",'own=(-fobjc-arc)','own=()'),
+    ("macOS: frameworks not linked",'extra=(-framework Metal -framework Foundation)','extra=()'),
+    ("macOS: the paged comparison runs in full",'            args=(--quick)\n',''),
+    ("no MLX library linked",'extra=("${MLX_LINK[@]}")','extra=()'),
+    ("a missing file is passed over",'        why="missing:$why"\n        short="missing files"\n        return 1\n','        why=""\n'),
+    ("the Metal texts are not counted",'END { if (n != 1) exit 1 }',''),
+    ("an empty Metal text is taken",'[ ! -s "$gen/rt_qmv_rows_body.inc" ]','false'),
+    ("the note on what did not run is gone",'[ -z "$MLX_NOTE" ] || echo "  $MLX_NOTE"\n',''),
+    ("a failed suite is not told",'for t in "${failed[@]+"${failed[@]}"}"; do echo "  FAIL $t"; done\n',''),
+    ]
+    seen=0; F=[f if len(f)==4 else (*f,R) for f in F]
+    for name,old,new,at in F[int(sys.argv[2]) if len(sys.argv)>2 else 0:]:
+        text=(SRC/at).read_text(); n=text.count(old); assert n>=1,(name,n)
+        d=pathlib.Path(tempfile.mkdtemp())
+        shutil.copytree(SRC/"native",d/"native"); (d/"scripts/ci/tests").mkdir(parents=True); shutil.copy(SRC/"scripts/ci/tests/test_engine_suites.py",d/"scripts/ci/tests"); (d/Y).parent.mkdir(parents=True); shutil.copy(SRC/Y,d/Y)
+        (d/at).write_text(text.replace(old,new,1))
+        try:
+            r=subprocess.run([sys.executable,"-I","-B",d/"scripts/ci/tests/test_engine_suites.py"],capture_output=True,text=True,timeout=90)
+            bad=re.findall(r"^(?:FAIL|ERROR): (\w+)",r.stderr,re.M)
+        except subprocess.TimeoutExpired: bad=["does not end"]
+        seen+=bool(bad); print(f"{'noticed' if bad else 'NOT NOTICED':12} {name}: {', '.join(bad)}",flush=True); shutil.rmtree(d)
+    print(f"{seen} of {len(F)}")
+
+7. What later runs say about the stop lines of Results 12, 14 and 15 (read 2026-12-25, 22:05Z)
+
+  Result 15, the seconds the job `scripts` won: won.py, the script in evidence/ci/scripts-beside-2026-12-25.txt, over every run created from
+  19:31Z (its merge) that had passed at the first attempt. Columns: the run; its kind; the wait with the checks back in the gate job, the wait,
+  the difference, the checks; the longest job.
+
+    51836905003  measured  full        743    743      0     94  native engine suites (portab
+    51837487609  measured  crates      412    325     87     87  fmt / clippy / test / freeze
+    51837563060  measured  crates      476    389     87     87  fmt / clippy / test / freeze
+    51837659030  measured  crates      334    268     66     66  fmt / clippy / test / freeze
+    51838271850  measured  crates      375    308     67     67  fmt / clippy / test / freeze
+    51838560133  measured  crates      358    259     99     99  fmt / clippy / test / freeze
+    51838617304  measured  crates      299    229     70     70  fmt / clippy / test / freeze
+    51838927843  measured  crates      351    264     87     87  fmt / clippy / test / freeze
+    51839226173  not read: no gate job, a job that did not pass, or not the first attempt
+    51839414678  measured  crates      396    396      0     83  om-code with the c-family fe
+    51840310611  not read: no gate job, a job that did not pass, or not the first attempt
+    51840391541  measured  no crate    174    116     58     93  scripts and readers
+    51841003513  measured  crates      413    313    100    100  fmt / clippy / test / freeze
+    51841016452  measured  no crate    167    105     62     83  scripts and readers
+    51841202037  measured  no crate    162    120     42     99  scripts and readers
+    51841358014  not read: no gate job, a job that did not pass, or not the first attempt
+    51841741607  measured  crates      417    347     70     70  fmt / clippy / test / freeze
+    51842828598  measured  crates      788    720     68     68  fmt / clippy / test / freeze
+    51843151379  measured  crates      323    238     85     85  fmt / clippy / test / freeze
+    51843746221  not read: no gate job, a job that did not pass, or not the first attempt
+    51844227746  measured  crates      331    246     85     85  fmt / clippy / test / freeze
+    51844610070  measured  crates      458    361     97     97  fmt / clippy / test / freeze
+    51844848601  not read: no gate job, a job that did not pass, or not the first attempt
+    51845446004  measured  crates      327    260     67     67  fmt / clippy / test / freeze
+    51846962315  measured  crates      456    357     99     99  fmt / clippy / test / freeze
+    51848184326  measured  crates      368    301     67     67  fmt / clippy / test / freeze
+    51848250313  measured  crates      478    393     85     85  fmt / clippy / test / freeze
+    51849159291  replayed  crates      502    502      0      0  fmt / clippy / test / freeze
+    51849210539  measured  crates      438    348     90     90  fmt / clippy / test / freeze
+    51849413093  measured  crates      748    748      0     92  native engine suites (MLX CP
+    51851083826  not read: no gate job, a job that did not pass, or not the first attempt
+    51851546630  measured  crates      438    355     83     83  fmt / clippy / test / freeze
+    51851891932  measured  crates      427    358     69     69  fmt / clippy / test / freeze
+    51852150119  measured  crates      354    266     88     88  fmt / clippy / test / freeze
+    51853542647  not read: no gate job, a job that did not pass, or not the first attempt
+    scoped: 27 runs; medians: together 396, apart 313, won 70, checks 85; of all the waiting 17.4%
+    scoped, a crate tested: 24 runs; medians: together 412, apart 336, won 84, checks 85; of all the waiting 16.7%
+    full: 1 runs; medians: together 743, apart 743, won 0, checks 94; of all the waiting 0.0%
+
+  The first five printed as `measured` and `crates`: 87, 87, 66, 67, 99.
+
+  Results 12 and 14, the seconds of test programs in the gate job's log: programs.py below. The first runs created after each merge (02:53:49Z
+  and 17:29:22Z) that had passed at the first attempt and hold the program:
+
+    51712747817  limits_attack 30.1  om_harness_model's suite 58.4  om_code's suite 54.5  acting_cost 48.1  om-code / acting_cost 1.13
+    51809826178  limits_attack 30.1  om_harness_model's suite 23.4  om_code's suite 17.5  acting_cost 14.7  om-code / acting_cost 1.19
+    51810930144  limits_attack -  om_harness_model's suite 25.4  om_code's suite 25.6  acting_cost 18.9  om-code / acting_cost 1.35
+    51810975593  limits_attack 30.1  om_harness_model's suite 24.8  om_code's suite 26.1  acting_cost 19.0  om-code / acting_cost 1.37
+    51812471422  limits_attack 30.1  om_harness_model's suite 30.9  om_code's suite -  acting_cost 27.4
+    51812471934  limits_attack 30.1  om_harness_model's suite 28.6  om_code's suite -  acting_cost 25.2
+    51812473773  limits_attack 30.1  om_harness_model's suite 21.5  om_code's suite -  acting_cost 16.3
+    51812474674  limits_attack -  om_harness_model's suite 21.4  om_code's suite 16.8  acting_cost 15.0  om-code / acting_cost 1.12
+    51822068714  limits_attack 2.4  om_harness_model's suite 21.6  om_code's suite 17.4  acting_cost 13.4  om-code / acting_cost 1.30
+    51822131943  limits_attack -  om_harness_model's suite 28.5  om_code's suite 30.6  acting_cost -
+    51822342912  limits_attack 4.4  om_harness_model's suite 29.5  om_code's suite 31.5  acting_cost 24.0  om-code / acting_cost 1.31
+    51823108076  limits_attack 4.3  om_harness_model's suite 52.2  om_code's suite 30.9  acting_cost 24.4  om-code / acting_cost 1.27
+    51825112218  limits_attack 2.1  om_harness_model's suite 22.6  om_code's suite 19.0  acting_cost 16.1  om-code / acting_cost 1.18
+    51826678147  limits_attack -  om_harness_model's suite 23.9  om_code's suite 21.8  acting_cost 17.9  om-code / acting_cost 1.22
+    51826966189  limits_attack 2.0  om_harness_model's suite 20.9  om_code's suite 18.8  acting_cost 16.1  om-code / acting_cost 1.17
+
+  Result 12, the suite of om-harness-model in the first five: 58.4 (the last run on two processors), 23.4, 25.4, 24.8, 30.9; om-code / acting_cost:
+  1.13, 1.19, 1.35, 1.37, 1.12. Result 14, limits_attack: 2.4, 4.4, 4.3, 2.1, 2.0. The system gate's job was the longest in none of the 43 scoped
+  runs from 17:29Z that won.py read; the gate job was in 37, a feature's job in 2, the job `scripts` in the 3 that test no crate, and an engine half in 1.
+
+    """Seconds of three test programs in the gate job, from a `Running` line of its log to the next. Usage: programs.py RUN ..."""
+    import datetime, json, re, subprocess, sys
+    R = "repos/sbarteau2022/atoma-engineering-lab/actions"
+    gh = lambda path: subprocess.run(["gh", "api", f"{R}/{path}"], capture_output=True, text=True, check=True).stdout
+    for run in sys.argv[1:]:
+        gate = [j for j in json.loads(gh(f"runs/{run}/jobs?per_page=100"))["jobs"] if j["name"].startswith("fmt / clippy") and j["conclusion"] == "success"]
+        if not gate: continue
+        took, crate, last = {}, "", None
+        for line in gh(f"jobs/{gate[0]['id']}/logs").split("\n"):
+            line = re.sub(r"\x1b\[[0-9;]*m", "", line)
+            m = re.match(r"\ufeff?(\S{19})(\.\d{1,6})\d*Z\s+(Running (?:unittests )?\S+ \(\S*/(\w+)-\w+\)|Doc-tests|##\[(?:end)?group\])", line)
+            if not m: continue
+            now = datetime.datetime.fromisoformat(m[1] + m[2]).timestamp()
+            if last: took.setdefault(last[0], round(now - last[1], 1))
+            if m[4] in ("om_code", "om_harness_model"): crate = m[4] + "'s "
+            last = (crate + m[4] if m[4] == "suite" else m[4], now)
+        code, acting = took.get("om_code's suite"), took.get("acting_cost")
+        print(run, *(f"{k} {took.get(k, '-')}" for k in ("limits_attack", "om_harness_model's suite", "om_code's suite", "acting_cost")),
+              f"om-code / acting_cost {code / acting:.2f}" if code and acting else "", sep="  ")

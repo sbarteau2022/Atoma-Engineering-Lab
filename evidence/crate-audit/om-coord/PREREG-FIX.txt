@@ -1,0 +1,38 @@
+om-coord: the fixes, what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built. Provenance: written in this repository (ONE_MIND 3.3.2).
+No record, digest or encoding of a coordinator's chain changes: every check added here is made while a run is live, and
+replay keeps the rules the records were made under.
+
+COO-1 (high)  A damaged length byte cuts the rest of the journal off (A1).
+      Fix: a torn end is only what one interrupted write can leave: the start of a single frame. Refused as damage, with nothing
+      written: a length no entry can have, any whole entry further on, and a last frame that is whole but for its length. What is cut
+      off is first kept beside the journal.
+      Must show: the 312 edits of A1, 0 accepted; a journal cut at every byte still recovers. Dropped if a real cut is refused.
+COO-2 (high)  Two processes can write one journal (A2).
+      Fix: the writer holds an exclusive lock on the journal's file for as long as it lives; recovery takes it before it reads
+      or cuts anything. The system drops it when the process dies. A failed write closes the journal for good.
+      Must show: recovery beside a live coordinator refused, file unchanged, in one process and in two; after a kill -9 it works.
+COO-3 (high)  One agent's fault ends the watch over all, and the dispatcher then ends every agent (A6).
+      Fix: what is wrong with an agent's own tap or messages is found before anything of it enters the chain, and that agent alone
+      is not watched any more; its fault is named in the summary. A fault of the coordinator's own store, journal or sending still
+      ends the run.
+      Must show: a wrong message, a broken tap and a wrong done of agent a, while b is nudged as before; the record replays.
+COO-4 (medium)  Files of an agent's folder are opened and read whatever they are (A6).
+      Fix: opened without following a link and without waiting, a regular file, of at most the largest message, looked at on
+      the opened file. Must show: pipe, link and 2 GB file refused in under 50 ms and with under 20 MB.
+COO-5 (medium)  A message can overtake its chain (A5).
+      Fix: a look takes the messages first and the chains after, and then acts on the chains first. An agent seals before it
+      sends, so everything a message rests on is then there. Must show: A5's order passes; the same records as before.
+COO-6 (medium)  Looking costs as much as all that was read, and writing three times one file (A3, A10).
+      Fix: an agent's tap is one file, appended and synced once an entry, read on from where the last look stopped. A tap in the
+      old form (one file an entry) is still read. Must show: an idle look at 50,000 entries under 0.1 ms; 2,000 entries in at
+      most half the old time; an unfinished last frame waits and is not an error; a damaged one is refused.
+COO-7 (medium)  Watching a run costs the square of its length (A4).
+      Fix: the facts are kept and added to. Must show: 4 times the entries in at most 6 times the time; on 10,000 random chains the
+      same facts after every entry as reading the whole chain gives.
+COO-8 (medium)  A done message is believed (A7).
+      Fix: it is taken only if the chain read so far is closed and has that head and length; else it is that agent's fault (COO-3).
+COO-9 (low)  A batch longer than an entry can name waits in part for the next epoch. Replay says whether the record was closed.
+      A log written whole syncs its folder. One rule for an agent's name, not two copies; the text about positions stands at its function.
+COO-10 (medium; added 2026-12-25 while COO-1 was built, before its fix) A coordinator that dies between its close and coord.head cannot be recovered.
+      Fix: a recovered record that ends with its close is not closed again. Must show: the second recovery adds nothing and names the same head.

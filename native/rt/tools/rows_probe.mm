@@ -169,13 +169,7 @@ const char* const kHalfHeader =
     "};\n\n";
 
 std::string half_variant(const std::string& body) {
-    // The probe generates the R-042 kernel's template list (T, BITS, COLS, OUT, ROWS) and its 2-D launch. The
-    // weight-stationary kernel that replaced it (b6880a8) takes RB and GROUP_BLOCKS and a 3-D grid; its flat cost is
-    // G3's timed question, not this probe's. run_rows_probe.sh hands this probe the R-042 body pinned from git.
-    if (body.find("GROUP_BLOCKS") != std::string::npos || body.find("RB") != std::string::npos)
-        die(kInput, "E_BODY_NOT_R042",
-            "the body names RB / GROUP_BLOCKS: it is the weight-stationary kernel (b6880a8), which this probe does not "
-            "generate; probe the R-042 body (run_rows_probe.sh pins it from git)");
+    // Only the R-042 body holds x_thread[ROWS][...]; the block kernel (b6880a) has no such array, so no half arm.
     const size_t at = body.find(kXThreadFloat);
     if (at == std::string::npos || body.find(kXThreadFloat, at + 1) != std::string::npos)
         die(kInput, "E_HALF_VARIANT",
@@ -246,7 +240,44 @@ std::string build_preamble(const std::string& include_root) {
 
 struct Config {
     int bits, cols, out, rows;
+    // The block kernel's two further template arguments (b6880a: RB, GROUP_BLOCKS), 0 for the R-042 body.
+    int row_block = 0, group_blocks = 0;
 };
+
+// The block kernel's constants, read from the header the body came from, so the probe never holds a copy of them.
+struct BlockRule {
+    int row_block = 0, max_group_blocks = 0;  // both 0: the R-042 body, launched on a 2-D grid
+};
+
+int header_constant(const std::string& header_text, const std::string& name) {
+    const std::string key = "constexpr int " + name + " = ";
+    const size_t at = header_text.find(key);
+    if (at == std::string::npos || header_text.find(key, at + 1) != std::string::npos)
+        die(kInput, "E_HEADER_CONSTANT", "the header does not define " + name + " exactly once");
+    const long v = std::strtol(header_text.c_str() + at + key.size(), nullptr, 10);
+    if (v <= 0 || v > 64) die(kInput, "E_HEADER_CONSTANT", name + " is not a small positive number");
+    return int(v);
+}
+
+BlockRule block_rule(const std::string& header_text, const std::string& body) {
+    const bool rb = body.find("RB") != std::string::npos, gb = body.find("GROUP_BLOCKS") != std::string::npos;
+    if (rb != gb) die(kInput, "E_BODY_UNKNOWN", "the body names only one of RB and GROUP_BLOCKS");
+    if (!rb) return {};
+    return {header_constant(header_text, "kQmvRowsBlock"), header_constant(header_text, "kQmvRowsGroupBlocks")};
+}
+
+// rt_qmv_rows(): blocks = min(ceil(rows / kQmvRowsBlock), kQmvRowsGroupBlocks).
+Config make_config(int bits, int cols, int out, int rows, const BlockRule& rule) {
+    Config c{bits, cols, out, rows};
+    if (rule.row_block > 0) {
+        c.row_block = rule.row_block;
+        c.group_blocks = std::min((rows + rule.row_block - 1) / rule.row_block, rule.max_group_blocks);
+    }
+    return c;
+}
+
+// Threads along z of the launch grid and of the threadgroup; 1 for the R-042 body.
+[[maybe_unused]] int launch_depth(const Config& c) { return std::max(1, c.group_blocks); }
 
 // fast::metal_kernel's attribute list, in its order; an attribute is declared when its name occurs in the source.
 const char* const kMetalAttributes[][2] = {
@@ -278,6 +309,7 @@ const char* const kMetalAttributes[][2] = {
 std::string kernel_name(const Config& c) {
     return "custom_kernel_rt_qmv_rows_bfloat16_t_" + std::to_string(c.bits) + "_" + std::to_string(c.cols) + "_" +
            std::to_string(c.out) + "_" + std::to_string(c.rows) +
+           (c.row_block > 0 ? "_" + std::to_string(c.row_block) + "_" + std::to_string(c.group_blocks) : "") +
            "_uint32_t_bfloat16_t_bfloat16_t_bfloat16_t_bfloat16_t";
 }
 
@@ -294,7 +326,8 @@ std::string kernel_source(const std::string& body, const Config& c, const std::s
         if (body.find(a[0]) != std::string::npos)
             attributes.push_back(std::string("  ") + a[1] + " " + a[0] + " [[" + a[0] + "]]");
     const std::string name = kernel_name(c);
-    std::string s = header + "template <typename T, int BITS, int COLS, int OUT, int ROWS>\n";
+    std::string s = header + "template <typename T, int BITS, int COLS, int OUT, int ROWS" +
+                    (c.row_block > 0 ? ", int RB, int GROUP_BLOCKS" : "") + ">\n";
     s += "[[kernel]] void " + name + "(\n";
     int index = 0;
     for (int i = 0; i < 4; ++i, ++index)
@@ -306,7 +339,11 @@ std::string kernel_source(const std::string& body, const Config& c, const std::s
     s += body;
     s += "\n}\n";
     const std::string tdef = name + "<bfloat16_t, " + std::to_string(c.bits) + ", " + std::to_string(c.cols) + ", " +
-                             std::to_string(c.out) + ", " + std::to_string(c.rows) + ">";
+                             std::to_string(c.out) + ", " + std::to_string(c.rows) +
+                             (c.row_block > 0
+                                  ? ", " + std::to_string(c.row_block) + ", " + std::to_string(c.group_blocks)
+                                  : "") +
+                             ">";
     s += "\ntemplate [[host_name(\"" + name + "\")]] [[kernel]] decltype(" + tdef + ") " + tdef + ";\n";
     return s;
 }
@@ -519,7 +556,9 @@ int main(int argc, char** argv) {
     std::string header_text;
     if (!read_file(a.header, &header_text)) die(kInput, "E_HEADER_MISSING", a.header);
     const std::string body = extract_body(header_text, a.header);
-    const std::string body_half = half_variant(body);
+    const bool with_half = std::count(a.arms.begin(), a.arms.end(), "half") > 0;
+    const std::string body_half = with_half ? half_variant(body) : "";
+    const BlockRule rule = block_rule(header_text, body);
     const std::string preamble = build_preamble(a.mlx_include);
     make_dir(a.out_dir);
     make_dir(a.out_dir + "/src");
@@ -527,9 +566,10 @@ int main(int argc, char** argv) {
     for (int bits : a.bits)
         for (const auto& s : a.shapes)
             for (int r = 1; r <= a.rows_max; ++r) {
-                const Config c{bits, s.cols, s.out, r};
+                const Config c = make_config(bits, s.cols, s.out, r, rule);
                 write_file(a.out_dir + "/src/" + kernel_name(c) + ".metal.txt", kernel_source(body, c));
-                write_file(a.out_dir + "/src/half_" + kernel_name(c) + ".metal.txt", kernel_source(body_half, c, kHalfHeader));
+                if (with_half)
+                    write_file(a.out_dir + "/src/half_" + kernel_name(c) + ".metal.txt", kernel_source(body_half, c, kHalfHeader));
             }
     std::printf("%stext-only build: sources written to %s/src\n",
                 summary_header_text(a, sha256_hex(header_text), sha256_hex(body), sha256_hex(preamble)).c_str(),
@@ -695,7 +735,9 @@ int main(int argc, char** argv) {
         std::string header_text;
         if (!read_file(a.header, &header_text)) die(kInput, "E_HEADER_MISSING", a.header);
         const std::string body = extract_body(header_text, a.header);
-        const std::string body_half = half_variant(body);
+        const bool with_half = std::count(a.arms.begin(), a.arms.end(), "half") > 0;
+        const std::string body_half = with_half ? half_variant(body) : "";
+        const BlockRule rule = block_rule(header_text, body);
         const std::string preamble = build_preamble(a.mlx_include);
         make_dir(a.out_dir);
         make_dir(a.out_dir + "/src");
@@ -728,7 +770,8 @@ int main(int argc, char** argv) {
         head << summary_header_text(a, sha256_hex(header_text), sha256_hex(body), sha256_hex(preamble));
         head << "compile: newLibraryWithSource, languageVersion " << lang_label << ", " << math_label
              << " (MLX device.cpp, MathMode::Safe default)\n";
-        head << "launch: dispatchThreads grid {32, OUT/4, 1} threadgroup {32, 2, 1}; one launch per command buffer; "
+        head << "launch: dispatchThreads grid {32, OUT/4, B} threadgroup {32, 2, B}, B = 1 for the R-042 body and "
+             << "min(ceil(ROWS / RB), GROUP_BLOCKS) for the block kernel; one launch per command buffer; "
              << "time = GPUEndTime - GPUStartTime\n";
         head << "warmup " << a.warmup << " + samples " << a.samples << " per pass, passes " << a.passes
              << " (odd passes ROWS ascending, even passes descending)\n";
@@ -750,7 +793,7 @@ int main(int argc, char** argv) {
         for (int bits : a.bits)
             for (const auto& s : a.shapes)
                 for (int r = 1; r <= a.rows_max; ++r) {
-                    const Config c{bits, s.cols, s.out, r};
+                    const Config c = make_config(bits, s.cols, s.out, r, rule);
                     // One library per body variant, as MLX makes one library per kernel: "float" is the served body,
                     // "half" the control with x_thread in half precision.
                     std::map<std::string, id<MTLFunction>> fns;
@@ -835,9 +878,9 @@ int main(int argc, char** argv) {
                         }
                         p.archive_file = arm + "_" + kernel_name(c) + ".metallib";
                         archive_pipeline(dev, fn, &p, a.archive_dir + "/" + p.archive_file);
-                        if (p.pso.maxTotalThreadsPerThreadgroup < 64)
+                        if (p.pso.maxTotalThreadsPerThreadgroup < NSUInteger(64 * launch_depth(p.c)))
                             std::fprintf(stderr,
-                                         "rows_probe: note %s %s: maxTotalThreadsPerThreadgroup %lu < 64, the served "
+                                         "rows_probe: note %s %s: maxTotalThreadsPerThreadgroup %lu is under the served "
                                          "launch (MLX would throw); not timed\n",
                                          arm.c_str(), kernel_name(c).c_str(),
                                          (unsigned long)p.pso.maxTotalThreadsPerThreadgroup);
@@ -884,7 +927,7 @@ int main(int argc, char** argv) {
                                 const int r = pass % 2 == 1 ? k + 1 : a.rows_max - k;
                                 Row& row = row_at(arm_i, r);
                                 Pipe& p = *row.p;
-                                if (!p.pso || p.pso.maxTotalThreadsPerThreadgroup < 64) continue;
+                                if (!p.pso || p.pso.maxTotalThreadsPerThreadgroup < NSUInteger(64 * launch_depth(p.c))) continue;
                                 std::vector<double> pass_us;
                                 for (int it = 0; it < a.warmup + a.samples; ++it) {
                                     id<MTLCommandBuffer> cb = [queue commandBuffer];
@@ -897,8 +940,9 @@ int main(int argc, char** argv) {
                                     [enc setBuffer:y offset:0 atIndex:4];
                                     // CustomKernel::eval_gpu: group dims min(threadgroup, grid) per axis.
                                     const NSUInteger gy = NSUInteger(s.out / 4);
-                                    [enc dispatchThreads:MTLSizeMake(32, gy, 1)
-                                        threadsPerThreadgroup:MTLSizeMake(32, std::min<NSUInteger>(2, gy), 1)];
+                                    [enc dispatchThreads:MTLSizeMake(32, gy, NSUInteger(launch_depth(p.c)))
+                                        threadsPerThreadgroup:MTLSizeMake(32, std::min<NSUInteger>(2, gy),
+                                                                          NSUInteger(launch_depth(p.c)))];
                                     [enc endEncoding];
                                     [cb commit];
                                     [cb waitUntilCompleted];
@@ -925,8 +969,9 @@ int main(int argc, char** argv) {
                                     [enc setBuffer:x offset:0 atIndex:3];
                                     [enc setBuffer:y offset:0 atIndex:4];
                                     const NSUInteger gy = NSUInteger(s.out / 4);
-                                    [enc dispatchThreads:MTLSizeMake(32, gy, 1)
-                                        threadsPerThreadgroup:MTLSizeMake(32, std::min<NSUInteger>(2, gy), 1)];
+                                    [enc dispatchThreads:MTLSizeMake(32, gy, NSUInteger(launch_depth(p.c)))
+                                        threadsPerThreadgroup:MTLSizeMake(32, std::min<NSUInteger>(2, gy),
+                                                                          NSUInteger(launch_depth(p.c)))];
                                     [enc endEncoding];
                                     [cb commit];
                                     [cb waitUntilCompleted];

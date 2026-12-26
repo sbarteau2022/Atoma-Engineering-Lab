@@ -9,6 +9,8 @@
 //! - `coord`: a coordinated run's decisions made again from its policy, its
 //!   store and the taps ([`om_coord::replay_coordinator`]), and `loop:NAME`
 //!   for the own run of each agent that closed;
+//! - `unread:NAME`, never run: an agent's tap holds bytes the coordinator did
+//!   not read, and how many;
 //! - `regulator` and `seal`: there when a chain of the run shows a
 //!   regulator's verdicts or sealed calls (`regulator:NAME` and `seal:NAME`
 //!   for an agent's tap), and `dispatch`: there for every coordinated run.
@@ -25,7 +27,7 @@
 
 use std::path::Path;
 
-use om_coord::{read_tap_chain, replay_coordinator, CoordLog};
+use om_coord::{read_recorded_tap, replay_coordinator, CoordLog, FELL_SHORT};
 use om_harness::agent::LoopLog;
 use om_harness::ir::harness_loop::bus::{CoordKind, CoordinatorPolicy};
 use om_harness::ir::harness_loop::LoopPlan;
@@ -44,8 +46,9 @@ fn at(what: &str, detail: impl std::fmt::Display) -> String {
 fn leg(name: impl Into<String>, done: Result<(), String>) -> ReplayLeg {
     ReplayLeg {
         name: name.into(),
-        verdict: match done {
+        verdict: match &done {
             Ok(()) => LegVerdict::Pass,
+            Err(why) if why.starts_with(FELL_SHORT) => LegVerdict::NotRun,
             Err(_) => LegVerdict::Fail,
         },
         first_fault: done.err(),
@@ -147,26 +150,47 @@ pub(crate) fn policy_of(
     CoordinatorPolicy::decode(&bytes).map_err(|e| e.to_string())
 }
 
-fn coordinated(run: &Path, head: Digest32, agents: &[AgentStatus]) -> Result<(), String> {
+/// Also a leg for each tap that holds more than was read of it.
+fn coordinated(
+    run: &Path,
+    head: Digest32,
+    agents: &[AgentStatus],
+) -> Result<Vec<ReplayLeg>, String> {
     let dir = run.join("coord");
     let log = CoordLog::read_verified(&dir.join("coord.log"), head).map_err(|e| e.to_string())?;
     let store = store(&dir.join("store"))?;
     let policy = policy_of(&log, &store)?;
-    let mut taps = Vec::new();
+    let (mut taps, mut unread) = (Vec::new(), Vec::new());
     for agent in agents {
         let name = agent.name.as_bytes();
-        let tap = read_tap_chain(&run.join("spool"), name).map_err(|e| e.to_string())?;
-        taps.extend(tap.map(|t| (name, t)));
+        let tap = read_recorded_tap(&run.join("spool"), name, &log)
+            .map_err(|e| om_ir::OmError::from(e).to_string())?;
+        if tap.left_over > 0 {
+            unread.push(not_run(
+                format!("unread:{}", agent.name),
+                &format!(
+                    "{} bytes of the agent's tap were never read by the coordinator",
+                    tap.left_over
+                ),
+            ));
+        }
+        taps.extend(tap.chain.map(|t| (name, t)));
     }
     let chains: Vec<(&[u8], &LoopLog)> = taps.iter().map(|(a, t)| (*a, t)).collect();
     let again = replay_coordinator(&log, &policy, &store, &chains).map_err(|e| e.to_string())?;
+    if !again.closed {
+        return Err(at(
+            "the coordinator's record stops before its close",
+            format!("entries={}", again.entries),
+        ));
+    }
     if again.head != head {
         return Err(at(
             "the coordinator made another chain",
             format!("recorded={head}, replayed={}", again.head),
         ));
     }
-    Ok(())
+    Ok(unread)
 }
 
 /// The run `act` added, replayed now: its legs, `record` first. When that one
@@ -184,7 +208,10 @@ pub fn replay(root: &Path, act: &Added) -> Vec<ReplayLeg> {
         legs.extend(beside(&record, &EventSource::Loop, ""));
         return legs;
     }
-    legs.push(leg("coord", coordinated(&run, head, &record.agents)));
+    let mut unread = Vec::new();
+    let done = coordinated(&run, head, &record.agents).map(|legs| unread = legs);
+    legs.push(leg("coord", done));
+    legs.append(&mut unread);
     legs.extend(beside(&record, &EventSource::Coord, ""));
     for agent in &record.agents {
         let name = format!(":{}", agent.name);
@@ -249,8 +276,121 @@ mod tests {
             legs.into_iter().map(|l| l.name).collect()
         };
         assert_eq!(names(&EventSource::Loop, ""), ["seal"]);
+        // An error of this process is no word on the run.
+        let own = leg("coord", Err(format!("{FELL_SHORT}x")));
+        assert_eq!(own.verdict, LegVerdict::NotRun);
+        assert_eq!(leg("coord", Err("x".into())).verdict, LegVerdict::Fail);
         assert_eq!(names(&tap("a"), ":a"), ["regulator:a", "seal:a"]);
         assert!(names(&tap("b"), ":b").is_empty());
         assert!(names(&EventSource::Coord, "").is_empty());
+    }
+
+    /// Reviews 1 and 2 of om-coord: a coordinator's record is replayed beside
+    /// what broke behind the read part of a tap, whether or not it says it
+    /// lost that agent. It is refused when the read part changed, when a lost
+    /// agent's tap is no beginning of its own log, and when it was cut before
+    /// its close.
+    #[test]
+    fn a_lost_agents_broken_tap_is_replayed_and_an_unclosed_record_is_refused() {
+        use om_coord::{Coordinator, SpoolCoordinator};
+        use om_harness::ir::harness_loop::{EntryKind, InputPoint, LoopEntryBody};
+        let out = std::env::temp_dir().join(format!("om-ares-lost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        let names = [b"a".to_vec(), b"b".to_vec()];
+        let open = |plan: u8| EntryKind::Open {
+            plan: Digest32([plan; 32]),
+            model: Digest32([9; 32]),
+            window: 1000,
+        };
+        let input = |elapsed_millis| EntryKind::Input {
+            turn: 1,
+            point: InputPoint::TurnStart,
+            elapsed_millis,
+            cancelled: false,
+        };
+        // Adds the frames of a chain to `bytes`; its head.
+        fn chain(bytes: &mut Vec<u8>, kinds: &mut dyn Iterator<Item = EntryKind>) -> Digest32 {
+            let mut prev = Digest32::ZERO;
+            for (seq, kind) in (0..).zip(kinds) {
+                let body = LoopEntryBody { prev, seq, kind }.encode();
+                prev = om_harness::sha256(&body);
+                bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+                bytes.extend_from_slice(&body);
+                bytes.extend_from_slice(&prev.0);
+            }
+            prev
+        }
+        let frame = |plan: u8| {
+            let mut bytes = Vec::new();
+            chain(&mut bytes, &mut std::iter::once(open(plan)));
+            bytes
+        };
+        let garbage = |agent: &str| {
+            let tap = out.join("spool").join(agent).join("tap.log");
+            let whole = std::fs::read(&tap).unwrap();
+            std::fs::write(&tap, [&whole[..], &[0; 40]].concat()).unwrap();
+            whole
+        };
+        let mut side = SpoolCoordinator::open(&out.join("spool"), &names).unwrap();
+        std::fs::write(out.join("spool/a/tap.log"), frame(1)).unwrap();
+        std::fs::write(out.join("spool/b/tap.log"), frame(2)).unwrap();
+        let policy = CoordinatorPolicy::with_defaults(4);
+        let store = DirStore::open(out.join("coord/store")).unwrap();
+        let journal = out.join("coord/coord.log");
+        let mut c = Coordinator::open_journaled(policy, &names, store, None, &journal).unwrap();
+        c.pump(&mut side).unwrap();
+        garbage("a");
+        c.pump(&mut side).unwrap();
+        let agents = ["a", "b"].map(|name| AgentStatus {
+            name: name.into(),
+            chain_head: Digest([0; 32]),
+            entries: 1,
+        });
+        let e = coordinated(&out, c.head(), &agents).unwrap_err();
+        assert!(e.contains("stops before its close"), "{e}");
+        let head = c.close().unwrap().log.head();
+        // What was never read of a tap has a leg that says so.
+        let unread = |of: &[&str]| {
+            let legs = coordinated(&out, head, &agents).unwrap();
+            let said = |l: &ReplayLeg| {
+                assert_eq!(l.verdict, LegVerdict::NotRun);
+                assert!(l.first_fault.as_ref().unwrap().starts_with("40 bytes"));
+                l.name.clone()
+            };
+            assert_eq!(legs.iter().map(said).collect::<Vec<_>>(), of);
+        };
+        unread(&["unread:a"]);
+        std::fs::write(out.join("coord/coord.head"), format!("{head}\n")).unwrap();
+        let shown = crate::record::events_of(&out).unwrap();
+        let lost =
+            |s: &&Shown| matches!(&s.body, EventBody::CoordEntry { entry } if entry == "lost");
+        assert_eq!(shown.iter().filter(lost).count(), 1);
+        // The own log of a, which was lost, and of b, which was not and ran
+        // on: of another run, then of its run.
+        for (of, plan, holds) in [
+            ("a", 3, false),
+            ("a", 1, true),
+            ("b", 3, false),
+            ("b", 2, true),
+        ] {
+            let own = out.join("slices").join(of).join("run");
+            std::fs::create_dir_all(&own).unwrap();
+            let mut bytes = om_harness::agent::LOOP_LOG_MAGIC.to_vec();
+            bytes.extend_from_slice(&om_harness::agent::LOOP_LOG_VERSION.to_le_bytes());
+            let mut kinds = [open(plan), input(1), input(2)].into_iter();
+            let head = chain(&mut bytes, &mut kinds);
+            std::fs::write(own.join("loop.log"), bytes).unwrap();
+            std::fs::write(own.join("loop.head"), format!("{head}\n")).unwrap();
+            assert_eq!(crate::record::events_of(&out).is_ok(), holds, "{of} {plan}");
+        }
+        garbage("b");
+        unread(&["unread:a", "unread:b"]);
+        let tap = out.join("spool/b/tap.log");
+        let mut changed = std::fs::read(&tap).unwrap();
+        changed[20] ^= 1;
+        std::fs::write(&tap, changed).unwrap();
+        let e = coordinated(&out, head, &agents).unwrap_err();
+        assert!(e.contains("b/tap.log"), "{e}");
+        std::fs::remove_dir_all(&out).unwrap();
     }
 }

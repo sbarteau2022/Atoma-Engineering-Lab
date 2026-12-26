@@ -172,6 +172,21 @@ RT_TEST(requantization_is_one_ties_to_even_shift_of_the_exact_value) {
     }
 }
 
+// The grid is the largest row's, wherever it stands: among 96 random rows the last one is seldom the largest, and a
+// scan that stopped one row early passed the test above and the digest below.
+RT_TEST(the_grid_is_taken_from_the_largest_row_wherever_it_stands) {
+    const int out = 5;
+    const std::vector<int32_t> emin(size_t(out), 0), ex = {0};
+    for (int at = 0; at < out; ++at) {
+        std::vector<uint64_t> R(size_t(out) * 2, 0);
+        for (int row = 0; row < out; ++row) R[size_t(row) * 2] = row == at ? 1ull << 60 : 1ull << 20;
+        std::vector<int32_t> ym(static_cast<size_t>(out)), ye(1);
+        rt::fx_requant_rows_cpu(R.data(), emin.data(), ex.data(), ym.data(), ye.data(), 1, out);
+        for (int row = 0; row < out; ++row) CHECK(ym[size_t(row)] == (row == at ? 1 << 29 : 0));
+        CHECK(ye[0] == 60 - 29 - 134);
+    }
+}
+
 RT_TEST(argmax_is_exact_with_ties_to_the_lowest_index) {
     Rng r{8};
     Mat a = make(r, 200, 1024, 8);

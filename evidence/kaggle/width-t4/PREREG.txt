@@ -1,0 +1,17 @@
+WIDTH-T4: our engine and mlx-lm at 1, 4 and 8 streams on a Kaggle T4
+Provenance: written in this repository, 2026-12-26, before the run. Fix under test: ESY-11 of the om-engine-sys crate audit
+(evidence/crate-audit/om-engine-sys), rows given to MLX's CUDA matrix product in calls of at most 7.
+
+Why  On CUDA the 4-to-8-stream cliff was in MLX's own product: 9 to 15 times slower at 8 rows than at 4 (check S4). The
+     pieces were timed alone (sevens_t4.py); the whole engine at 8 streams was not. This is owed since 2026-12-24.
+Run  scripts/kaggle/width_t4.py on main 2b38ca3e. Prompts of 2,000 bytes of ONE_MIND.md, 128 tokens each, the same first
+     prompt and first four prompts in every width; both checkpoints; three rounds, engines and widths in turned order.
+Read T(n) = the median over rounds of the median time between tokens of stream 0 while all n streams run.
+Lines
+  W1  ours: T(8)/T(4) <= 2.5. Prediction 1.7 to 2.2. Killed above 3: the cliff is still in the engine at 8 streams.
+  W2  every stream's tokens are the same alone, among 4 and among 8. One other token fails it.
+  W3  mlx-lm: T(8)/T(4) >= 4 (it has the cliff in the product it calls). If it is under 2.5 the cause named by S4 does not
+      reach mlx-lm's own decode and must be read again.
+  W4  at 8 streams ours gives more tokens a second in all than mlx-lm on this chip. At 1 and 4 streams it gives fewer
+      (2026-12-24: 24 to 31 against 18 to 20 ms at 1, 73 to 98 against 47 to 68 ms at 4).
+Faults  a T4 is not a Mac: nothing here speaks of the Metal row kernel (evidence/metal4/rows-cloud). One prompt length.

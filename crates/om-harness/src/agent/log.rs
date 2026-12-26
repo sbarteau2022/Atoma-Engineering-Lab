@@ -58,6 +58,187 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.loop.log: {what} ({detail})"))
 }
 
+/// The order of a run's entries, asked entry by entry: the one rule of
+/// [`LoopLog::decode_verified`] and of a reader that follows a chain while it
+/// grows. After a refusal it must not be asked again.
+#[derive(Clone, Debug, Default)]
+pub struct ChainOrder {
+    /// The entries admitted.
+    entries: u64,
+    last: Last,
+    turn_seen: u32,
+    archives_seen: u32,
+    /// Packet CTX-1b: the resets so far, and the latest one read back.
+    resets_seen: u32,
+    restated_seen: u32,
+    user_turns_seen: u32,
+    /// Packet HAR-YIELD: the model turn of the last text yield entry.
+    text_yield_seen: Option<u32>,
+    /// Packet COORD-1: the last redesign and the last bus message each way.
+    redesigns_seen: u32,
+    sent_seen: u32,
+    taken_seen: u32,
+}
+
+/// What the entry before may matter for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Last {
+    #[default]
+    Other,
+    /// The turn-start reading of this turn.
+    TurnStart(u32),
+    /// The reset of this number.
+    Reset(u32),
+    Close,
+}
+
+impl ChainOrder {
+    /// Takes the chain's next entry, or says which rule it breaks.
+    pub fn admit(&mut self, kind: &EntryKind) -> Result<(), &'static str> {
+        let index = self.entries;
+        match kind {
+            EntryKind::Open { .. } => {
+                if index != 0 {
+                    return Err("an Open entry that is not the first");
+                }
+            }
+            _ if index == 0 => return Err("the first entry is not an Open"),
+            EntryKind::Input { turn, .. } | EntryKind::Intent { turn, .. } => {
+                if *turn != self.turn_seen + 1 {
+                    return Err("an input or intent that does not belong to the turn in progress");
+                }
+            }
+            EntryKind::Attempt(a) => {
+                if a.turn != self.turn_seen + 1 {
+                    return Err("an attempt record that does not belong to the turn in progress");
+                }
+            }
+            EntryKind::Governed { turn, .. } => {
+                if *turn != self.turn_seen + 1 {
+                    return Err("a governed point that does not belong to the turn in progress");
+                }
+            }
+            EntryKind::Served { turn, .. } | EntryKind::Sealed { turn, .. } => {
+                if *turn != self.turn_seen + 1 {
+                    return Err("a served request id that does not belong to the turn in progress");
+                }
+            }
+            EntryKind::Turn(t) => {
+                if t.turn != self.turn_seen + 1 {
+                    return Err("a turn receipt that is not the next turn");
+                }
+                self.turn_seen = t.turn;
+                for call in &t.calls {
+                    if let Disposition::Restated { reset, .. } = call.disposition {
+                        if reset != self.resets_seen || self.restated_seen == self.resets_seen {
+                            return Err(
+                                "a readback that is not the first readback of the latest reset",
+                            );
+                        }
+                        self.restated_seen = reset;
+                    }
+                }
+            }
+            EntryKind::Reset(b) => {
+                if b.turn != self.turn_seen + 1 {
+                    return Err("a reset that does not belong to the turn in progress");
+                }
+                if b.number != self.resets_seen + 1 {
+                    return Err("a reset that is not the next reset");
+                }
+                let after_turn_start = self.last == Last::TurnStart(b.turn);
+                if !after_turn_start {
+                    return Err("a reset that does not follow the turn-start reading of its turn");
+                }
+                self.resets_seen = b.number;
+            }
+            EntryKind::Handed(h) => {
+                let after_its_reset = self.last == Last::Reset(h.reset);
+                if !after_its_reset {
+                    return Err(
+                        "a handed entry that does not directly follow the reset of its number",
+                    );
+                }
+                if h.entries != index - 1 {
+                    return Err("a handed entry's graph is not of the entries before its reset");
+                }
+            }
+            EntryKind::Archive {
+                turn, index: step, ..
+            } => {
+                if *turn != self.turn_seen + 1 {
+                    return Err("an archive step that does not belong to the turn in progress");
+                }
+                if *step != self.archives_seen + 1 {
+                    return Err("an archive step that is not the next archive");
+                }
+                self.archives_seen = *step;
+            }
+            EntryKind::UserTurn(u) => {
+                // Packet HAR-TURN: turn 1 directly after `Open`; every
+                // later one in the turn in progress, numbered in order.
+                let in_place = if u.index == 1 {
+                    index == 1
+                } else {
+                    u.after_turn == self.turn_seen + 1
+                };
+                if !in_place || u.index != self.user_turns_seen + 1 {
+                    return Err("a user turn entry that is not the next user turn, or not in its place (turn 1 directly after Open, a later one in the turn in progress)");
+                }
+                self.user_turns_seen = u.index;
+            }
+            EntryKind::TextYield(y) => {
+                // Packet HAR-YIELD: in the turn in progress, for the
+                // user turn received last, once per model turn.
+                if y.turn != self.turn_seen + 1
+                    || y.user_turn != self.user_turns_seen
+                    || self.text_yield_seen == Some(y.turn)
+                {
+                    return Err("a text yield entry that is not in the turn in progress, does not answer the user turn received last, or is the second of its model turn");
+                }
+                self.text_yield_seen = Some(y.turn);
+            }
+            // Packet COORD-1: redesigns numbered in order; each
+            // direction of the bus counts its messages from 1 without
+            // a gap.
+            EntryKind::Redesign { number, .. } => {
+                if *number != self.redesigns_seen + 1 {
+                    return Err("a redesign that is not the next redesign");
+                }
+                self.redesigns_seen = *number;
+            }
+            EntryKind::Outbox { seq, .. } => {
+                if *seq != self.sent_seen + 1 {
+                    return Err("an outbox entry that is not the next sent message");
+                }
+                self.sent_seen = *seq;
+            }
+            EntryKind::Inbox { seq, .. } => {
+                if *seq != self.taken_seen + 1 {
+                    return Err("an inbox entry that is not the next taken message");
+                }
+                self.taken_seen = *seq;
+            }
+            EntryKind::Close { .. } => {}
+        }
+        if self.last == Last::Close {
+            return Err("an entry after the Close");
+        }
+        self.last = match kind {
+            EntryKind::Input {
+                turn,
+                point: InputPoint::TurnStart,
+                ..
+            } => Last::TurnStart(*turn),
+            EntryKind::Reset(b) => Last::Reset(b.number),
+            EntryKind::Close { .. } => Last::Close,
+            _ => Last::Other,
+        };
+        self.entries += 1;
+        Ok(())
+    }
+}
+
 /// A receipt of the loop: a body and the SHA-256 of its encoding. Only the
 /// loop mints one, and a verified log hands out the ones it holds.
 ///
@@ -291,19 +472,7 @@ impl LoopLog {
 
         let mut log = LoopLog::empty();
         let mut pos = header;
-        let mut turn_seen: u32 = 0;
-        let mut archives_seen: u32 = 0;
-        // Packet CTX-1b: the resets so far, and the latest one read back.
-        let mut resets_seen: u32 = 0;
-        let mut restated_seen: u32 = 0;
-        let mut user_turns_seen: u32 = 0;
-        // Packet HAR-YIELD: the model turn of the last text yield entry.
-        let mut text_yield_seen: Option<u32> = None;
-        // Packet COORD-1: the last redesign and the last bus message each
-        // way.
-        let mut redesigns_seen: u32 = 0;
-        let mut sent_seen: u32 = 0;
-        let mut taken_seen: u32 = 0;
+        let mut order = ChainOrder::default();
         while pos < bytes.len() {
             let index = log.entries.len();
             let frame_at = pos;
@@ -363,166 +532,9 @@ impl LoopLog {
                     ),
                 ));
             }
-            let place = |what: &str| refuse(what, format!("entry={index}, offset={body_at}"));
-            match &body.kind {
-                EntryKind::Open { .. } => {
-                    if index != 0 {
-                        return Err(place("an Open entry that is not the first"));
-                    }
-                }
-                _ if index == 0 => return Err(place("the first entry is not an Open")),
-                EntryKind::Input { turn, .. } | EntryKind::Intent { turn, .. } => {
-                    if *turn != turn_seen + 1 {
-                        return Err(place(
-                            "an input or intent that does not belong to the turn in progress",
-                        ));
-                    }
-                }
-                EntryKind::Attempt(a) => {
-                    if a.turn != turn_seen + 1 {
-                        return Err(place(
-                            "an attempt record that does not belong to the turn in progress",
-                        ));
-                    }
-                }
-                EntryKind::Governed { turn, .. } => {
-                    if *turn != turn_seen + 1 {
-                        return Err(place(
-                            "a governed point that does not belong to the turn in progress",
-                        ));
-                    }
-                }
-                EntryKind::Served { turn, .. } | EntryKind::Sealed { turn, .. } => {
-                    if *turn != turn_seen + 1 {
-                        return Err(place(
-                            "a served request id that does not belong to the turn in progress",
-                        ));
-                    }
-                }
-                EntryKind::Turn(t) => {
-                    if t.turn != turn_seen + 1 {
-                        return Err(place("a turn receipt that is not the next turn"));
-                    }
-                    turn_seen = t.turn;
-                    for call in &t.calls {
-                        if let Disposition::Restated { reset, .. } = call.disposition {
-                            if reset != resets_seen || restated_seen == resets_seen {
-                                return Err(place(
-                                    "a readback that is not the first readback of the latest reset",
-                                ));
-                            }
-                            restated_seen = reset;
-                        }
-                    }
-                }
-                EntryKind::Reset(b) => {
-                    if b.turn != turn_seen + 1 {
-                        return Err(place(
-                            "a reset that does not belong to the turn in progress",
-                        ));
-                    }
-                    if b.number != resets_seen + 1 {
-                        return Err(place("a reset that is not the next reset"));
-                    }
-                    let after_turn_start = matches!(
-                        log.entries.last().map(|e| &e.body.kind),
-                        Some(EntryKind::Input {
-                            turn,
-                            point: InputPoint::TurnStart,
-                            ..
-                        }) if *turn == b.turn
-                    );
-                    if !after_turn_start {
-                        return Err(place(
-                            "a reset that does not follow the turn-start reading of its turn",
-                        ));
-                    }
-                    resets_seen = b.number;
-                }
-                EntryKind::Handed(h) => {
-                    let after_its_reset = matches!(
-                        log.entries.last().map(|e| &e.body.kind),
-                        Some(EntryKind::Reset(b)) if b.number == h.reset
-                    );
-                    if !after_its_reset {
-                        return Err(place(
-                            "a handed entry that does not directly follow the reset of its number",
-                        ));
-                    }
-                    if h.entries != index as u64 - 1 {
-                        return Err(place(
-                            "a handed entry's graph is not of the entries before its reset",
-                        ));
-                    }
-                }
-                EntryKind::Archive { turn, index, .. } => {
-                    if *turn != turn_seen + 1 {
-                        return Err(place(
-                            "an archive step that does not belong to the turn in progress",
-                        ));
-                    }
-                    if *index != archives_seen + 1 {
-                        return Err(place("an archive step that is not the next archive"));
-                    }
-                    archives_seen = *index;
-                }
-                EntryKind::UserTurn(u) => {
-                    // Packet HAR-TURN: turn 1 directly after `Open`; every
-                    // later one in the turn in progress, numbered in order.
-                    let in_place = if u.index == 1 {
-                        index == 1
-                    } else {
-                        u.after_turn == turn_seen + 1
-                    };
-                    if !in_place || u.index != user_turns_seen + 1 {
-                        return Err(place(
-                            "a user turn entry that is not the next user turn, or not in its place (turn 1 directly after Open, a later one in the turn in progress)",
-                        ));
-                    }
-                    user_turns_seen = u.index;
-                }
-                EntryKind::TextYield(y) => {
-                    // Packet HAR-YIELD: in the turn in progress, for the
-                    // user turn received last, once per model turn.
-                    if y.turn != turn_seen + 1
-                        || y.user_turn != user_turns_seen
-                        || text_yield_seen == Some(y.turn)
-                    {
-                        return Err(place(
-                            "a text yield entry that is not in the turn in progress, does not answer the user turn received last, or is the second of its model turn",
-                        ));
-                    }
-                    text_yield_seen = Some(y.turn);
-                }
-                // Packet COORD-1: redesigns numbered in order; each
-                // direction of the bus counts its messages from 1 without
-                // a gap.
-                EntryKind::Redesign { number, .. } => {
-                    if *number != redesigns_seen + 1 {
-                        return Err(place("a redesign that is not the next redesign"));
-                    }
-                    redesigns_seen = *number;
-                }
-                EntryKind::Outbox { seq, .. } => {
-                    if *seq != sent_seen + 1 {
-                        return Err(place("an outbox entry that is not the next sent message"));
-                    }
-                    sent_seen = *seq;
-                }
-                EntryKind::Inbox { seq, .. } => {
-                    if *seq != taken_seen + 1 {
-                        return Err(place("an inbox entry that is not the next taken message"));
-                    }
-                    taken_seen = *seq;
-                }
-                EntryKind::Close { .. } => {}
-            }
-            if matches!(
-                log.entries.last().map(|e| &e.body.kind),
-                Some(EntryKind::Close { .. })
-            ) {
-                return Err(place("an entry after the Close"));
-            }
+            order
+                .admit(&body.kind)
+                .map_err(|what| refuse(what, format!("entry={index}, offset={body_at}")))?;
             log.entries.push(LoopReceipt {
                 body,
                 digest: stored_digest,

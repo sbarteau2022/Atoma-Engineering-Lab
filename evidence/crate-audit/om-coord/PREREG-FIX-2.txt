@@ -1,0 +1,27 @@
+om-coord: the fixes of the first independent review (review-1.txt), what each must show, and what would drop it.
+Written 2026-12-25, before any of them was built. Provenance: written in this repository (ONE_MIND 3.3.2).
+The rules old records were made under do not change. One entry kind is new, `lost` (an agent is not watched any more, and why);
+no old record holds one, so every old record must replay as before.
+
+R1    One rule for the order of a chain, used by the reader of a whole log and, entry by entry, by the live coordinator; evidence of
+      a signal is ordered and bounded where it is made. Must show: 2,000 random chains, right and wrong, are taken live exactly when
+      read_tap takes them; probe p1 (a turn twice, turns going back) loses that agent, named, and b is nudged.
+      Dropped if one chain is taken by one and not by the other.
+R2    What cannot be written into an agent's down/ loses that agent; the entry `lost` says so. Must show: the place taken, the folder
+      removed, the folder replaced by a file or by a link to b's: the pump goes on and b is nudged. Dropped if a crash in the middle
+      of any of it recovers to another chain.
+R3    A lost agent's tap is read to the entry the journal names, by recover-coord, dispatch verify and Ares replay.
+      Must show: all three accept the run whose tap is BROKEN, naming the fault; they still refuse a tap broken before that entry,
+      and a broken tap of an agent not recorded as lost. Dropped if the latter is accepted.
+R4    A look takes at most 1 MiB, 1,024 entries and 16 messages of one agent. Names of one listing are kept; an idle look asks for the
+      folder's times only, and trusts them only once they are 2 s old. down/ is listed once, and again only when something else changed it.
+      Must show: b is answered within one look beside a 177 MB tap and beside 6,000 messages, that look under 1 s (before: 10.2 s and
+      46.8 s); 2,000 messages at most 2.5 times 1,000; an idle look after 6,000 messages under 0.1 ms (before: 12 ms). Nothing lost:
+      the last look takes all that is left, and ends though a writer goes on. Dropped if a message or an entry is missed.
+R5    A last frame that begins with a hole of zeros up to a 512-byte boundary of the file is torn, and so is a header of zeros.
+      Must show: p6 recovers with the bytes kept; 312 edits, 0 taken; a hole in any earlier frame that leaves a whole frame after it is
+      refused. Dropped if one of those is taken.
+R7    The evidence of the spend signal is looked for from the end, and the looking stops at the last move. Must show: on 10,000 random
+      ordered chains the same evidence as before; 32,002 entries in at most 6 times the time of 8,002 (before: 11 times).
+R10   Each of the reviewer's faults 1 to 10, planted, fails a test. A fault that no test sees is said.
+Not changed: the shared redesign bound (old records replay it); ONE_MIND says what it lets through.

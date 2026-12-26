@@ -458,13 +458,7 @@ fn a_dispatched_child_that_stalls_is_approved_by_the_coordinator_and_finishes() 
     {
         let copy = dir.path().join("tamper-tap");
         copy_tree(&out, &copy);
-        let tap = copy.join("spool/packet-a/tap");
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&tap)
-            .unwrap()
-            .map(|e| e.unwrap().path())
-            .collect();
-        files.sort();
-        std::fs::remove_file(files.last().unwrap()).unwrap();
+        cut_newest_entry(&copy.join("spool/packet-a/tap.log"));
         let e = verify(&copy).err().unwrap();
         assert!(e.contains("agent packet-a"), "{e}");
     }
@@ -585,15 +579,9 @@ fn a_person_on_the_seat_nudges_a_running_child() {
     let out = dir.path().join("out");
     let spool = out.join("spool");
     let edge = std::thread::spawn(move || {
-        let tap = spool.join("packet-a/tap");
+        let tap = spool.join("packet-a/tap.log");
         let start = std::time::Instant::now();
-        while std::fs::read_dir(&tap)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .all(|e| e.file_name().to_string_lossy().starts_with(".tmp-"))
-            })
-            .unwrap_or(true)
-        {
+        while std::fs::metadata(&tap).map_or(true, |m| m.len() == 0) {
             assert!(
                 start.elapsed().as_secs() < 60,
                 "the child's tap never filled"
@@ -743,16 +731,10 @@ fn the_app_edge_shows_the_run(out: &Path, clog: &CoordLog, act: Digest32) {
     std::fs::write(&stored, &bad).unwrap();
     assert!(events_of(out).unwrap_err().contains(&act.to_string()));
     std::fs::write(&stored, &bytes).unwrap();
-    let tap = out.join("spool/packet-a/tap");
-    let mut frames: Vec<_> = std::fs::read_dir(&tap)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    frames.sort();
-    std::fs::remove_file(frames.last().unwrap()).unwrap();
+    cut_newest_entry(&out.join("spool/packet-a/tap.log"));
     assert!(events_of(out)
         .unwrap_err()
-        .contains("does not end where its own log does"));
+        .contains("holds fewer entries than were read of it"));
     // With the child's own head gone too, the coordinator's reads or the
     // events already written still tell.
     std::fs::remove_file(out.join("slices/packet-a/run/loop.head")).unwrap();
@@ -1184,8 +1166,20 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
         )
         .unwrap();
         c.pump(&mut side).unwrap();
+        // Beside the live coordinator recovery is refused, nothing changed.
+        let journal = out.join("coord/coord.log");
+        let before = std::fs::read(&journal).unwrap();
+        let o = om_loop_args(&["dispatch", "recover-coord", out.to_str().unwrap()]);
+        assert!(!o.status.success());
+        assert!(shown(&o).contains("live coordinator"), "{}", shown(&o));
+        assert_eq!(std::fs::read(&journal).unwrap(), before);
         // The process dies here: the chain is never closed.
     }
+    // Agent b dies too, in the middle of its next entry.
+    let tap = spool.join("b/tap.log");
+    let mut bytes = std::fs::read(&tap).unwrap();
+    bytes.extend_from_slice(&[9, 0, 0, 0, 1]);
+    std::fs::write(&tap, bytes).unwrap();
     let down = spool.join("a/down");
     let answer: Vec<_> = std::fs::read_dir(&down)
         .unwrap()
@@ -1200,6 +1194,32 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
     std::fs::remove_file(&answer[0]).unwrap();
     std::fs::write(down.join(format!(".tmp-{name}")), b"half").unwrap();
 
+    // Review 3 of om-coord, finding 1: with a descriptor for the journal and
+    // none for a tap, recovery waits 10 s and is refused, and has changed
+    // nothing: no agent is lost, and a torn end is not cut off.
+    let journal = out.join("coord/coord.log");
+    let whole = std::fs::read(&journal).unwrap();
+    let torn = [&whole[..], &[7, 0]].concat();
+    std::fs::write(&journal, &torn).unwrap();
+    let started = std::time::Instant::now();
+    let o = Command::new("sh")
+        .args([
+            "-c",
+            "ulimit -n 4 && exec \"$0\" dispatch recover-coord \"$1\"",
+        ])
+        .args([recorder_path().as_os_str(), out.as_os_str()])
+        .output()
+        .unwrap();
+    let said = shown(&o);
+    assert!(!o.status.success(), "{said}");
+    assert!(said.contains("this process could not look"), "{said}");
+    assert!(said.contains("a/tap.log"), "{said}");
+    let took = started.elapsed().as_secs();
+    assert!((10..60).contains(&took), "{took}");
+    assert_eq!(std::fs::read(&journal).unwrap(), torn);
+    assert_eq!(std::fs::read_dir(out.join("coord")).unwrap().count(), 2);
+    std::fs::write(&journal, &whole).unwrap();
+
     let o = om_loop_args(&["dispatch", "recover-coord", out.to_str().unwrap()]);
     assert!(o.status.success(), "{}", shown(&o));
     let text = String::from_utf8_lossy(&o.stdout).into_owned();
@@ -1209,6 +1229,7 @@ fn recover_coord_finishes_a_coordinator_that_died_between_persist_and_delivery()
         "stale_tmp_removed 1",
         "sent_again 1",
         "already_there 0",
+        "tap_left_over b 5",
     ] {
         assert!(text.contains(line), "{line}: {text}");
     }
@@ -1387,4 +1408,15 @@ fn a_dispatch_s_model_answerer_amends_and_its_envelope_comes_from_past_runs() {
     std::fs::write(copy.join("plan/past-runs.txt"), past.replace("90000", "1")).unwrap();
     let e = verify(&copy).err().unwrap();
     assert!(e.contains("not the one the policy names"), "{e}");
+}
+
+/// Cuts the last whole frame off a tap.
+fn cut_newest_entry(tap: &Path) {
+    let bytes = std::fs::read(tap).unwrap();
+    let (mut last, mut at) = (0, 0);
+    while at < bytes.len() {
+        last = at;
+        at += 36 + u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    }
+    std::fs::write(tap, &bytes[..last]).unwrap();
 }

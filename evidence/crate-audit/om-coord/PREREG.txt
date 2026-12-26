@@ -1,0 +1,101 @@
+om-coord: predictions, written before they were measured.
+Written 2026-12-25 on 84c8987e (main).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does: it watches the agents of one dispatch. It reads each agent's sealed chain as it grows, nudges or orders
+an agent that repeats a call, keeps failing or spends without moving, answers its proposals, takes a person's acts, and keeps
+its own chain, from which every decision can be rebuilt. Agents and coordinator are separate processes that exchange files in
+a folder (the spool), one file a message.
+
+Already seen while reading, and so not predictions: no unsafe code; the folder a dispatch gives it is closed to other accounts
+by the caller (om_private), and this crate itself makes its folders with the process's own mask; the chain has no key.
+
+LIST A. What this repository should do next. Each is checked before any fix is built.
+
+A1  One damaged byte in the middle of the coordinator's journal silently deletes everything after it.
+    A frame whose length field is damaged upward is taken for the torn last write of a dead process, whatever follows it, and
+    recovery then cuts the file there.
+    Check: a real journal; every byte of every frame's length field set to each of three other values; read_journal.
+    Predicted: at least a third of the edits before the last frame are accepted as a torn end, and the entries after them
+    are gone from the file. Wrong if under 5 %.
+
+A2  Recovering a coordinator that is still alive is not refused.
+    Nothing locks the journal. Check: a coordinator is open, its journal is recovered and closed beside it, then the first goes on.
+    Predicted: both succeed, and the file is afterwards refused by the log's own reader. Wrong if either is refused.
+    (2608.03836 found the same in five agent frameworks: k processes resuming one run fire its effect k times.)
+
+A3  Looking for news costs as much as everything already read.
+    Every look lists the whole folder again, and the dispatcher looks every 10 ms.
+    Check: one agent, a tap of 1,000, 10,000 and 50,000 entries all taken; the time of a look that finds nothing.
+    Predicted: over 5 ms at 10,000 and growing in proportion. Wrong if under 1 ms at 10,000.
+
+A4  Watching a run costs the square of its length.
+    Every step reads the agent's whole chain again.
+    Check: chains of 1,000, 4,000 and 16,000 entries given one entry at a time; time in all.
+    Predicted: 4 times the entries take 10 times the time or more. Wrong if under 6.
+
+A5  A message can overtake the chain it belongs to, and that ends the whole dispatch.
+    A pump reads all taps first and all messages after. An agent that opens and sends between the two is refused as "an agent
+    whose chain the coordinator has not read". Check: a bus where that happens between the two looks.
+    Predicted: the pump fails. Wrong if the message waits or is taken.
+
+A6  One agent's folder can hold up or end the coordinator for all.
+    Files are read whole, with no largest size, and whatever stands at the name is opened.
+    Check: in an agent's up queue: a pipe of a valid name; a file of 2 GB of zeros named by its digest; a symbolic link; an
+    agent's wrong message. Predicted: the pipe hangs it, the file takes over 2 GB of memory, the link is followed and the
+    wrong message ends the watch over every other agent. Wrong for each that is refused at once and named to that agent.
+
+A7  A done message is believed.
+    It states its chain's head and length; nobody compares them. Check: a done of a wrong head, early, and then ten equal
+    failing calls. Predicted: accepted, and the agent is not watched any more. Wrong if refused or still watched.
+
+A8  A recorded run cannot be made to say something else by editing the store or the chain.
+    Check: 20,000 edits of real records (fields of entries changed, entries dropped, repeated, swapped, the chain made anew;
+    each stored file damaged or removed) through replay_coordinator.
+    Predicted: no crash, and nothing accepted but edits of what comes from outside (an act's words, a model's answer).
+    Wrong with one panic, or one decision accepted that the rules did not make.
+
+A9  The two buses behave alike. The bus in memory is used by tests alone, so a rule tested on it alone is not tested on the
+    bus that ships. Check: the tests of the coordinator run on the spool. Predicted: at least one test that passes in memory
+    fails on the spool. Wrong if none.
+
+A10 One file a message costs an agent more than one appended file.
+    Each entry is a new file, two syncs, a link and a removal. Check: 2,000 entries of 1 KB, the spool against one file appended and
+    synced once an entry, on the same disk. Predicted: the spool takes at least 2 times as long. Wrong if under 1.3.
+    (2612.25264 reads an append-only log from a cursor: a send and its wake take 2 ms whatever the log's size.)
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+    The field-wide forecast is F1 to F5 of the project's frontier report (2026-12-24). These ask one question: what becomes of the
+    program that watches many agents? Read as abstracts only.
+
+B1  The coordinator stops being a talker and becomes a scheduler of compute.                   (60 %, by end of 2028)
+    Pattern: first fixed, then adaptive. Teams of agents raise pass rates by about 1 point at equal cost on drawn tasks
+    (2611.33893), one of six workflows beat its single agent (2606.05670), and the question has already moved to where the next
+    unit of compute goes (2610.17471, 2610.37700).
+    The step not taken: the number of agents is decided while they run, from the measured gain of the last one, as a batch
+    size is decided today; most tasks then get one agent.
+    Wrong if no widely used coding agent chooses its number of parallel agents by itself during a task, from measured
+    progress, by 31 Dec 2028.
+
+B2  Interventions are bought by their proven worth, not by a signal.                             (50 %, by end of 2028)
+    Pattern: a cheap rule watches and a dear model speaks only when called (2608.06701, the shape of this crate); 58 % of the
+    tokens of warned failed runs came after the first warning (2606.01365); but no signal says at which step help helps
+    (2610.09115, 82,000 replayed continuations), and agents often recover by themselves (2610.36471).
+    The step not taken: a harness that can replay a run exactly forks it at the warning, runs both ways, and learns from its own
+    runs when to stay silent. Exact replay turns the counterfactual from a study into a routine.
+    Wrong if no agent platform documents automatic replayed or forked trials of its own interventions by 31 Dec 2028.
+
+B3  Resuming an agent becomes a contract with a test suite, as transactions did.                (55 %, by end of 2028)
+    Pattern: a failure study, then a formal contract, then a conformance suite. Five frameworks disagree about what resume
+    means and none passed all six properties (2608.03836); 185 crash faults were found in two leading coding agents
+    (2612.18011); a key on every write cut duplicates from 28 to 4 % (2609.29095).
+    The step not taken: a public suite that kills an agent platform at every step and grades it, quoted by vendors.
+    Wrong if no two vendors publish results of one shared crash-and-resume suite by 31 Dec 2028.
+
+B4  A delegated budget becomes a token that cannot be spent twice.                                (45 %, by end of 2028)
+    Pattern: from identity to authority. Limits are moving from the parent's bookkeeping to escrowed credits a gateway checks
+    (2610.00349), and an approval to one that survives a lost reply (2608.01710, 2608.21159).
+    The step not taken: the model provider itself honours such a budget, so a subagent cannot overspend whatever its
+    harness does.
+    Wrong if no major model API accepts a delegated, spend-limited credential a client can mint for a subagent offline
+    by 31 Dec 2028.

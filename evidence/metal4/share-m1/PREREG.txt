@@ -1,0 +1,22 @@
+PR-SHARE-M1: what each part of a decode step costs inside a running step on Apple's GPU, ours and mlx-lm's. 2026-12-26, before any run.
+Provenance: written in this repository. The probe, its two checks and its rule are those of ONE_MIND 8.4.28 (2026-12-22), which was
+never run for want of a Mac. This text adds the machine, a width of 8 streams, and what the fused kernel takes from the answer.
+
+Why now. A fused kernel (the matrices of several streams, the recurrence, attention over 4-bit K/V) is to be designed. 8.4.27 failed
+because its cause was read from a kernel timed alone, and the rule from there is that a part is first measured in a running step.
+
+Machine: GitHub's hosted M1, macOS 27 (label xcode-27), a virtual GPU with 7 GB, one runner for each checkpoint. MLX 0.32.5, mlx-lm 0.32.2.
+Both servers on the same runner, the same requests, each arm twice in an order and its reverse. Only comparisons inside one runner are
+read. Prompts of 4,000 bytes, 256 tokens, 1, 4 and 8 streams.
+
+H-SHARE-1 to 3 and the two checks stand as written in 8.4.28. A cell whose parts do not add up within a fifth chooses nothing.
+Predictions added:
+  M1  At 4 streams our step is 1.15 to 1.6 times mlx-lm's on both checkpoints (R-047 and the sittings since: 1.2 and 1.5).
+  M2  At 8 streams our step is at most 2.5 times our own at 4 (the row kernel's cliff is gone in a whole step). Killed over 3.
+  M3  The largest difference to mlx-lm at 4 streams is "the rest" (states and K/V copied, idle time, gates), 45 %; the matrices,
+      35 %; the recurrence, 15 %; anything else, 5 %.
+  M4  Attention is under a tenth of our step at this context, so 4-bit K/V cannot pay in time here, only in bytes held.
+What the design takes from it
+  The matrices lead: the fused kernel starts with the row product. The recurrence or the rest leads: it starts with the state that is
+  read in 8 bits and written once in a window (state-forms/PREREG.txt), since that is what those bytes are. Attention leads: with the
+  split-KV read. M4 wrong: attention over 4-bit K/V moves to the front whatever leads.

@@ -1089,3 +1089,63 @@ fn a_lean_reset_waits_no_longer_than_the_window_lasts() {
         replays(&mut rig, &plan, &run);
     }
 }
+
+/// A handed entry follows the reset of its own number, the second as the
+/// first.
+#[test]
+fn a_handed_entry_follows_the_reset_of_its_own_number() {
+    use om_harness::agent::ChainOrder;
+    use om_harness::ir::harness_loop::{HandedBody, InputPoint};
+    let mut order = ChainOrder::default();
+    let d = |n| Digest32([n; 32]);
+    let handed = |reset, entries| {
+        EntryKind::Handed(HandedBody {
+            reset,
+            graph: d(1),
+            entries,
+            neighbourhood: d(2),
+            file_bytes: 0,
+            budget_bytes: 4000,
+            handed: Vec::new(),
+            cut: Vec::new(),
+            pins: None,
+        })
+    };
+    let open = EntryKind::Open {
+        plan: d(3),
+        model: d(4),
+        window: 8192,
+    };
+    order.admit(&open).unwrap();
+    for number in 1..=2 {
+        let turn = EntryKind::Input {
+            turn: 1,
+            point: InputPoint::TurnStart,
+            elapsed_millis: 0,
+            cancelled: false,
+        };
+        order.admit(&turn).unwrap();
+        let reset = EntryKind::Reset(ResetBody {
+            turn: 1,
+            number,
+            facts: d(5),
+            text: d(6),
+            text_len: 400,
+            budget_tokens: 100,
+            budget_bytes: 400,
+            cuts: 0,
+            dropped_first: 1,
+            dropped_last: 9,
+            dropped: d(7),
+            memory: ResetMemory::None,
+        });
+        order.admit(&reset).unwrap();
+        let entries = u64::from(number) * 3 - 1;
+        if number == 2 {
+            // The first reset's own, once more.
+            let e = order.clone().admit(&handed(1, entries)).unwrap_err();
+            assert!(e.contains("directly follow the reset of its number"), "{e}");
+        }
+        order.admit(&handed(number, entries)).unwrap();
+    }
+}

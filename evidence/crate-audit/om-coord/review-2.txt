@@ -1,0 +1,24 @@
+om-coord, independent review 2 (of the fixes of review 1, 2026-12-25), and what was done with each finding.
+Provenance: findings by a reviewer that had the code and the claims, not the author's reasons; told here as they were handled. Predictions
+were written before the fixes: PREREG-FIX-3.txt. Numbers are in RESULTS.txt.
+
+VERDICT OF THE REVIEW: NOT certified. Fix 1 to 3, correct 4 to 9, test the missed faults.
+
+1  HIGH. A coordinator that died before the loss of an agent was in its journal could not be recovered: that agent's tap blocked all. In
+   444 of 6,200 crash points. FIXED: a tap is read as far as the last `read` entry, lost or not. What lies behind it is met by the last
+   look, which loses that agent alone and journals it.
+2  HIGH. The same when the recorded part itself is gone, or when something else stands beside a good tap.log. FIXED: tap.log is the tap where it
+   stands, and a folder counts only without it. Recovery takes an agent whose recorded part is gone or changed as the journal and
+   the store have it, and loses it. Verification stays strict there, since the tap is the evidence. One case is refused by name (RESULTS, S1).
+3  HIGH. An error of the coordinator's own process (no descriptor left, a full disk) lost every agent. FIXED: told apart by the system's
+   number, tried again at the next look, ends the run loudly after 10 s. A message that could not be written waits, in order.
+4  MEDIUM. The claim about zeros over the end of a journal was too small: they can hide any number of whole entries, up to 64 KiB. CORRECTED
+   in log.rs, RESULTS and ONE_MIND. `recover-coord` warns with the count when more is cut than the journal's longest entry.
+5  MEDIUM. The part read of a lost agent was compared with nothing, and junk after an accepted done lost an agent that had finished. FIXED:
+   `dispatch verify` and Ares hold it to be a beginning of the agent's own log; a finished agent is not looked at.
+6  LOW. A folder that keeps changing costs a listing at every look. WORDS: about 40 ms at the most names.
+7  LOW. Good messages before a bad file were dropped with it. FIXED, for the entries before a bad frame of a tap too.
+8  LOW. 19 planted faults no test had noticed, by the review's count; its logs name 18, and those were planted again. 16 are caught now. One changes nothing (a list emptied that nobody reads any more). One has no
+   test: the dispatcher's own last look taken once and not to the end. It shows only when a child seals over 1,024 entries in its last 10 ms,
+   which no run of the suite can be made to do; the same call in recovery has a test.
+9  LOW. down/ exchanged for a link between the check and the write. WORDS: a stated limit, one message of that agent's own.
