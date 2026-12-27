@@ -121,11 +121,7 @@ impl Url {
 
     /// The `host:port` this URL is reached at.
     pub fn authority(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        om_hosted::endpoint::authority(&self.host, self.port)
     }
 
     /// The same host and port with another request target.

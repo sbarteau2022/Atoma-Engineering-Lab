@@ -949,26 +949,6 @@ pub fn verify_unclosed(
     spec: &EngineSpec,
     attached: Option<&[ActivationEntry]>,
 ) -> Result<VerifiedUnclosed, OmError> {
-    verify_unclosed_inner(dir, spec, attached, None)
-}
-
-/// As [`verify_unclosed`] with `env` for the forward-pass enumerator. Only
-/// under the `test-seam` feature.
-#[cfg(feature = "test-seam")]
-pub fn verify_unclosed_with(
-    dir: &Path,
-    spec: &EngineSpec,
-    env: &ForwardEnv,
-) -> Result<VerifiedUnclosed, OmError> {
-    verify_unclosed_inner(dir, spec, None, Some(env))
-}
-
-fn verify_unclosed_inner(
-    dir: &Path,
-    spec: &EngineSpec,
-    attached: Option<&[ActivationEntry]>,
-    env: Option<&ForwardEnv>,
-) -> Result<VerifiedUnclosed, OmError> {
     if dir.join(FILE_MANIFEST).exists() {
         return Err(refuse(
             "drive.verify",
@@ -1002,7 +982,7 @@ fn verify_unclosed_inner(
         digest,
         spec,
         attached,
-        env,
+        None,
         Some((&last, &journal.logs)),
     )?;
     Ok(VerifiedUnclosed {

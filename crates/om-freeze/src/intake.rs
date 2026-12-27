@@ -414,18 +414,6 @@ pub fn extract_section_4(doc: &str) -> Result<String, String> {
     Ok(tail[..(after_hdr.as_ptr() as usize - tail.as_ptr() as usize) + end_in_tail].to_string())
 }
 
-/// Each distinct `sandbox/<name>/MANIFEST.sha256` token in `text`. The check
-/// itself does not call this; it takes the directory names a row gives.
-pub fn find_manifest_references(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for raw in extract_path_tokens(text, SANDBOX_PREFIX) {
-        if raw.ends_with(MANIFEST_SUFFIX) && !out.contains(&raw) {
-            out.push(raw);
-        }
-    }
-    out
-}
-
 /// Each distinct token of `text` that starts with `evidence/intake/` and holds
 /// `/parity/`.
 pub fn find_parity_references(text: &str) -> Vec<String> {
@@ -568,23 +556,6 @@ fn split_hash_and_path(line: &str) -> Option<(&str, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn find_manifest_references_pulls_from_backticked_text() {
-        let text =
-            "cell: `sandbox/torus-attn/MANIFEST.sha256`, next cell: `sandbox/engine-core/MANIFEST.sha256`.";
-        let refs = find_manifest_references(text);
-        assert_eq!(refs.len(), 2);
-        assert!(refs.contains(&"sandbox/torus-attn/MANIFEST.sha256".to_string()));
-        assert!(refs.contains(&"sandbox/engine-core/MANIFEST.sha256".to_string()));
-    }
-
-    #[test]
-    fn find_manifest_references_de_duplicates() {
-        let text = "a `sandbox/x/MANIFEST.sha256` also `sandbox/x/MANIFEST.sha256`";
-        let refs = find_manifest_references(text);
-        assert_eq!(refs, vec!["sandbox/x/MANIFEST.sha256"]);
-    }
 
     #[test]
     fn find_parity_references_pulls_the_parity_paths() {

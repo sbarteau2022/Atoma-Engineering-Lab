@@ -10,7 +10,6 @@
 //!
 //! ```text
 //! outputs      H(tag("om-core-outputs-v1") + u32(n) + u32(t) for each token)
-//! logits       H(tag("om-core-logits-v1") + u32(rows) + u32(vocab) + u32(bits) per float)
 //! page content H(tag("om-core-page-content-v1") + lp(bytes))
 //! state content H(tag("om-core-state-content-v1") + lp(bytes))
 //!               v2: H(tag("om-core-state-content-v2") + u64(len) + H(leaf)...),
@@ -41,8 +40,8 @@ mod common;
 
 use common::*;
 use om_core::digest::{
-    geometry_digest, identity_digest, logits_digest, outputs_digest, page_content_digest,
-    state_content_digest, StateScheme,
+    geometry_digest, identity_digest, outputs_digest, page_content_digest, state_content_digest,
+    StateScheme,
 };
 use om_core::ir::{
     AdapterDigest, Geometry, IdentityParts, IdentityRecord, PageRef, SamplingRule, TieRule,
@@ -136,90 +135,6 @@ fn outputs_digest_matches_an_independent_statement_of_the_layout() {
     assert_eq!(
         hex(outputs_digest(&TOKENS)),
         "2b8bd4448cf1de1f3623d2365346e21d31d3cd4dfec3f85cf7c5869efaeafae6"
-    );
-}
-
-// ------------------------------------------------------------------- logits
-
-// 1.0, -2.5, +0.0, a NaN with a payload, -0.0, the largest finite f32.
-const LOGIT_BITS: [u32; 6] = [
-    0x3f80_0000,
-    0xc020_0000,
-    0,
-    0x7fc0_0001,
-    0x8000_0000,
-    0x7f7f_ffff,
-];
-
-fn logits(bits: &[u32]) -> Vec<f32> {
-    bits.iter().map(|b| f32::from_bits(*b)).collect()
-}
-
-#[test]
-fn logits_digest_depends_on_every_bit_of_every_float() {
-    let base = logits_digest(2, 3, &logits(&LOGIT_BITS)).unwrap();
-    let mut variants = Vec::new();
-    for i in 0..LOGIT_BITS.len() {
-        for b in 0..32 {
-            let mut bits = LOGIT_BITS;
-            bits[i] ^= 1 << b;
-            variants.push(logits_digest(2, 3, &logits(&bits)).unwrap());
-        }
-    }
-    assert_eq!(variants.len(), 192);
-    all_distinct("logits, one flipped bit", base, &variants);
-}
-
-#[test]
-fn logits_digest_depends_on_the_shape_and_the_order_of_the_rows() {
-    let data = logits(&LOGIT_BITS);
-    let base = logits_digest(2, 3, &data).unwrap();
-    let mut variants = vec![
-        logits_digest(3, 2, &data).unwrap(),
-        logits_digest(1, 6, &data).unwrap(),
-        logits_digest(6, 1, &data).unwrap(),
-    ];
-    // the two rows exchanged
-    let mut swapped = data.clone();
-    swapped.rotate_left(3);
-    variants.push(logits_digest(2, 3, &swapped).unwrap());
-    // two elements of one row exchanged
-    let mut one = data.clone();
-    one.swap(0, 1);
-    variants.push(logits_digest(2, 3, &one).unwrap());
-    all_distinct("logits, shape and order", base, &variants);
-    // +0.0 and -0.0 are different bits and so different digests
-    let a = logits_digest(1, 1, &[0.0]).unwrap();
-    let b = logits_digest(1, 1, &[-0.0]).unwrap();
-    assert_ne!(a, b);
-}
-
-#[test]
-fn logits_digest_refuses_a_count_that_is_not_rows_times_vocab() {
-    let data = logits(&LOGIT_BITS);
-    for (rows, vocab, slice) in [
-        (2u32, 3u32, &data[..5]),
-        (2, 3, &data[..0]),
-        (2, 2, &data[..]),
-        (0, 3, &data[..]),
-        (2, 0, &data[..]),
-    ] {
-        let e = logits_digest(rows, vocab, slice).unwrap_err().to_string();
-        assert!(
-            e.starts_with("core.logits:") && e.contains(&format!("rows={rows}")),
-            "{e}"
-        );
-    }
-    let mut longer = data.clone();
-    longer.push(0.0);
-    assert!(logits_digest(2, 3, &longer).is_err());
-}
-
-#[test]
-fn logits_digest_matches_an_independent_statement_of_the_layout() {
-    assert_eq!(
-        hex(logits_digest(2, 3, &logits(&LOGIT_BITS)).unwrap()),
-        "ea8e05a2fa611f3db4f1f18d20c55cd88c10225cc8b9f3f0cb4b61a987f73efb"
     );
 }
 

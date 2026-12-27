@@ -18,7 +18,6 @@
 //! | state content, version 1 | `om-core-state-content-v1` | `u64 length`, the snapshot bytes |
 //! | state content, version 2 | `om-core-state-content-v2` | `u64 length`, then the SHA-256 of every 4096 bytes of the snapshot in order, the last of what is left |
 //! | state | `om-core-state-v1` | identity digest, state content digest |
-//! | logits | `om-core-logits-v1` | `u32 rows`, `u32 vocab`, every logit of every row as its `f32` bits |
 //! | request (opening) | `om-core-request-open-v1` | identity digest, `u64 id`, sampling rule bytes, `u32` token budget, `u32` time budget, `u32` prompt length and ids, `u32` count of restored pages and each id and digest, `u32` count of restored snapshots and each digest |
 //! | outputs | `om-core-outputs-v1` | `u32 count` and the output token ids |
 //! | step | none | the step's canonical encoding, which starts `om-core-step` |
@@ -60,7 +59,6 @@ pub const STATE_CONTENT_SCHEME_V2: &str = "om-core-state-content-v2";
 /// Bytes of a snapshot under one leaf digest of version 2.
 pub const STATE_LEAF_BYTES: usize = 4096;
 pub const STATE_SCHEME: &str = "om-core-state-v1";
-pub const LOGITS_SCHEME: &str = "om-core-logits-v1";
 pub const REQUEST_OPEN_SCHEME: &str = "om-core-request-open-v1";
 pub const OUTPUTS_SCHEME: &str = "om-core-outputs-v1";
 pub const LOG_LINK_SCHEME: &str = "om-core-log-link-v1";
@@ -234,26 +232,6 @@ pub(crate) fn state_digest(identity: Digest32, content: Digest32) -> Digest32 {
     h.update(identity.0);
     h.update(content.0);
     finish(h)
-}
-
-/// The digest over the logits of every row: `rows * vocab` floats, row after
-/// row, hashed as their bits. Refuses a slice of any other length.
-pub fn logits_digest(rows: u32, vocab: u32, logits: &[f32]) -> Result<Digest32, OmError> {
-    let expected = u64::from(rows) * u64::from(vocab);
-    if rows == 0 || vocab == 0 || logits.len() as u64 != expected {
-        return Err(OmError::Refused(format!(
-            "core.logits: the logits are not rows x vocab floats (rows={rows}, vocab={vocab}, \
-             expected={expected}, got={})",
-            logits.len()
-        )));
-    }
-    let mut h = tagged(LOGITS_SCHEME);
-    h.update(rows.to_le_bytes());
-    h.update(vocab.to_le_bytes());
-    for v in logits {
-        h.update(v.to_bits().to_le_bytes());
-    }
-    Ok(finish(h))
 }
 
 /// What a request is opened with. Its digest is step 0's `prev`.

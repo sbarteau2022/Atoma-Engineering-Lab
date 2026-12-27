@@ -1,5 +1,5 @@
-//! The in-process bus, for one-process brigades and tests (card section
-//! 3.4, "an in-process bus"). No binary runs a brigade on it; the tests do.
+//! The in-process bus of the tests (card section 3.4, "an in-process bus").
+//! Compiled for tests only: `om-loop` runs brigades over the spool bus.
 //!
 //! Provenance: written in this repository 2026-12-22, packet COORD-2, from
 //! evidence/review/coord-r22.txt (section 3.4). No source file is carried.

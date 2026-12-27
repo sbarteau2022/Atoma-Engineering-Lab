@@ -45,8 +45,8 @@ pub use freeze::{
 };
 pub use holes::{check_holes, hole_rows};
 pub use intake::{
-    check_intake_parity, check_intake_parity_with_doc, extract_section_4, find_manifest_references,
-    find_parity_references, Finding as IntakeFinding,
+    check_intake_parity, check_intake_parity_with_doc, extract_section_4, find_parity_references,
+    Finding as IntakeFinding,
 };
 pub use prov::{
     check_prov_syn, check_prov_syn_with, read_forbidden_words, Finding as ProvFinding, SCAN_ROOTS,

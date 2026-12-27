@@ -20,8 +20,8 @@ use om_regulator::ir::regulator::{
     Bases, Calibration, Mode, Policy, PolicyVersion, ThrottleRule, Weights,
 };
 use om_regulator::selection::{
-    require_receipt, Candidate, Controller, Decision, ExplorationShare, InitialRule,
-    LosslessReceipt, Reason, SelectionTable, Site, Tie, Tuning, MAX_COST,
+    Candidate, Controller, Decision, ExplorationShare, InitialRule, LosslessReceipt, Reason,
+    SelectionTable, Site, Tie, Tuning, MAX_COST,
 };
 
 fn policy() -> Policy {
@@ -1141,13 +1141,6 @@ fn misuse_is_refused_by_name() {
     let e = c.record(MAX_COST + 1).unwrap_err();
     assert!(e.to_string().contains("above the largest cost"), "{e}");
     c.record(MAX_COST).unwrap();
-
-    let e = require_receipt(b(), None).unwrap_err();
-    assert!(e.to_string().contains("without a lossless receipt"), "{e}");
-    assert_eq!(
-        require_receipt(b(), Some(LosslessReceipt::FamilyEqualRows)).unwrap(),
-        LosslessReceipt::FamilyEqualRows
-    );
 }
 
 #[test]

@@ -118,8 +118,8 @@ pub mod selection;
 pub use receipt::{body_digest, policy_digest, Receipt, RegulatorLog, LOG_MAGIC, LOG_VERSION};
 pub use regulator::{replay, replay_with, Decided, Proposed, Regulator};
 pub use selection::{
-    require_receipt, selection_body_digest, Candidate, Controller, Decision, ExplorationShare,
-    InitialRule, LosslessReceipt, Reason, SelectionHeader, SelectionLedger, SelectionReceipt,
+    selection_body_digest, Candidate, Controller, Decision, ExplorationShare, InitialRule,
+    LosslessReceipt, Reason, SelectionHeader, SelectionLedger, SelectionReceipt,
     SelectionReceiptBody, SelectionTable, Site, Tie, Tuning, Vocabulary, MAX_COST, SELECTION_MAGIC,
     SELECTION_VERSION, WIDTH_SITE,
 };
