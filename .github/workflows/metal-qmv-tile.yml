@@ -1,0 +1,37 @@
+# The tile and lone kernels of a quantized product (PR-QMV-TILE, evidence/metal4/qmv-tile/PREREG.txt). A probe branch,
+# never merged as it is. Nothing here starts the server.
+name: metal-qmv-tile
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/qmv-tile]
+    paths:
+      - .github/workflows/metal-qmv-tile.yml
+      - scripts/bench/qmv_tile_probe.py
+      - native/rt/rt_qmv_tile.h
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: The instruction and the two kernels (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      # As piece-parity.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Probe
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          "$RUNNER_TEMP/mlx/bin/pip" install --quiet mlx==0.32.5 mlx-metal==0.32.5 numpy==2.5.5
+          "$RUNNER_TEMP/mlx/bin/python" -B scripts/bench/qmv_tile_probe.py

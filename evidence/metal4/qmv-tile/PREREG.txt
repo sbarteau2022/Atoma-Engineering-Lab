@@ -1,0 +1,24 @@
+PR-QMV-TILE: products of a decode step on the GPU's matrix instruction, with a lone row's bits kept. 2026-12-27, before any run.
+Provenance: written in this repository. It follows PR-TILE-M1 and PR-GPU-CLOCK (branch claude/gpu-clock-m1, run 52160981175).
+
+Seen before this was written
+  PR-TILE-M1: MLX's own product in our step takes 0.776 (4-bit) and 0.851 (8-bit) of it at 8 streams; its kill line (0.85 on either) was
+  crossed by a hair and nothing was built. A row of a full tile keeps its bits in every place. A full tile for a lone row costs 1.30 / 1.06.
+  Packet UNP (8.4.27): unpacking once in ordinary arithmetic did not help a step.
+  PR-GPU-CLOCK: about nine tenths of the gap at 8 streams is the GPU at work, and the products are the largest part of it (81.5 against 53.0
+  ms at 8-bit, 64.2 against 57.3 at 4-bit, an operation a buffer). PR-GDN-TOKEN took 8 and 4 ms off a step of 53 and 56.
+  So the products are taken up again although PR-TILE-M1 ruled them out as THE cause: they are a part, and no cause of the whole is left.
+What is new against PR-TILE-M1: a lone row does not pay for a tile. If the matrix instruction is a fixed chain of fused multiply-adds, a
+  second kernel can give one row the same bits in ordinary arithmetic. Nobody is known to have published such a pair for this GPU.
+
+Stage 1 (scripts/bench/qmv_tile_probe.py), GitHub's hosted M1, no checkpoint, random matrices of the checkpoint's shapes
+  Q1  simdgroup_multiply_accumulate on 8x8 floats equals, in every bit, one fixed order of eight fused multiply-adds from C. 65 %.
+      Killed when no order of the eight fits, fused or not, from C or from zero. Then no pair is built.
+  Q2  tile and lone kernels agree in every bit at 1 to 33 rows, 4 and 8 bits, all nine shapes. 60 %. One value differing kills it.
+  Read, not judged: microseconds a launch. A kernel alone does not decide (rule of 8.4.27).
+Stage 2, only if Q1 and Q2 hold: both kernels in the executor behind a switch, the real step at 1 and 8 streams, before and after.
+  Q3  step at 8 streams, ours over before: at most 0.85 on both checkpoints. 55 %. Over 0.95 on both kills it.
+  Q4  step at 1 stream grows by at most 5 % on both. 50 %. Over 15 % on either kills it as it is: the lone kernel is then worked on first.
+  Q5  PR-MLX-3's judge passes on both checkpoints. 85 %. A FAIL kills it.
+  Then the same step with the one-token recurrence of claude/gdn-one-token as well; the two gains are expected to add. 70 %.
+Not touched: the server and its check of the chip, what counts as proof of correctness, main.
