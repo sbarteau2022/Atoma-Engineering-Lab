@@ -16,7 +16,7 @@ jobs:
   out:
     name: The step on the GPU's clock, ${{ matrix.width }} (M1)
     if: ${{ !github.event.repository.private }}
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 120
     env:
       # The virtual GPU calls itself air64_v27, which MLX reads as generation 2. It is told the M1's own name, so that

@@ -28,3 +28,7 @@ What follows
   G1 killed: the idle time is split between building the step, handing it over and reading it back.
 Read with care: a virtual M1 with 3 cores. A virtual GPU may give no times or times of the host's making; the reader refuses missing ones, and
 the sum of the each arm is held against the step to see whether they mean anything. Only ratios within a runner are read.
+
+AMENDMENT 1, 2026-12-27, before any number was read. Two runs on the label xcode-27 (macOS 27) got no machine, and the first run stopped after one
+round by a fault of the script, its summary never made. The run moves to the label macos-26: the same hosted M1 with macOS 26. The steps in
+"Seen" are of macOS 27, so our gap is read again from this run's own ours and mlxlm and not from them.
