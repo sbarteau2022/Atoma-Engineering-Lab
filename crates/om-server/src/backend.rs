@@ -378,7 +378,11 @@ impl Backend {
             liveness: Liveness::default(),
             record: None,
         };
-        let typed = sched.prefix_cache && sched.prefix_index.typed();
+        // Requests go with their spans under the typed DAG, and with pieces
+        // (packet PIECE-SERVE), whose ends also fall at the last page edge
+        // inside each span.
+        let typed =
+            (sched.prefix_cache && sched.prefix_index.typed()) || sched.piece_tokens.is_some();
         let salt = identity.digest().0.to_vec();
         let identity_digest = identity.digest();
         let activation_digest = drive
@@ -591,8 +595,9 @@ fn restore_points_dir(dir: &Path) -> Result<(), String> {
 struct Bridge {
     handle: ServiceHandle,
     salt: Vec<u8>,
-    /// The scheduler's prefix index is the typed DAG: requests go with their
-    /// spans (packet DAG-2b).
+    /// Requests go with their spans: the scheduler's prefix index is the
+    /// typed DAG (packet DAG-2b), or it reads prompts in pieces that also end
+    /// inside spans (packet PIECE-SERVE).
     typed: bool,
     ingress: usize,
     /// Most positions one request may take (prompt plus new tokens less the

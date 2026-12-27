@@ -5,7 +5,8 @@
 //! folders of R-030. With a variable unset its test prints `not run` and
 //! checks nothing. `OM_S2_REPORT` names a directory that gets a report
 //! and the raw replies of each checkpoint (read by `scripts/verify/s2_accept.py`);
-//! unset, the report goes to stdout only.
+//! unset, the report goes to stdout only. `OM_S2_PIECE` is passed as
+//! `--piece-tokens` (packet PIECE-SERVE); unset, the server's default.
 //!
 //! The prompts are passages of the committed PR-MLX-3 texts
 //! (`evidence/m1/mlx3/held-out/*.u32`), tokenized there by the checkpoint's
@@ -261,6 +262,7 @@ fn acceptance(variable: &str, bits: &str) {
     };
     let model = model.to_str().unwrap().to_string();
     let width = std::env::var("OM_S2_WIDTH").unwrap_or_else(|_| "4".to_string());
+    let piece_asked = std::env::var("OM_S2_PIECE").ok();
     let mut report = Report(String::new());
     writeln!(report, "S-2 acceptance, {bits}, width {width}").unwrap();
     // What the verdict is taken from: every prompt and reply, and the token
@@ -270,22 +272,26 @@ fn acceptance(variable: &str, bits: &str) {
     let run_path = run_dir.0.to_str().unwrap();
     let listen = format!("127.0.0.1:{}", free_port());
     let context = CONTEXT.to_string();
-    let mut srv = Server::start(&[
+    let mut args = vec![
         "--engine",
         "mlx",
         "--model",
-        &model,
+        model.as_str(),
         "--tokenizer-dir",
-        &model,
+        model.as_str(),
         "--run-dir",
         run_path,
         "--listen",
-        &listen,
+        listen.as_str(),
         "--context",
-        &context,
+        context.as_str(),
         "--max-running",
-        &width,
-    ]);
+        width.as_str(),
+    ];
+    if let Some(v) = &piece_asked {
+        args.extend(["--piece-tokens", v.as_str()]);
+    }
+    let mut srv = Server::start(&args);
     let listening = srv.wait_for("listening on");
     let addr = listen_addr(&listening);
     // Packet B1-FACTS: the page size is the one the server attached with, read
@@ -303,6 +309,28 @@ fn acceptance(variable: &str, bits: &str) {
         )),
         "{width_line}"
     );
+    // Packet PIECE-SERVE: how long a prefill piece is, as the server says;
+    // `page` is one page a piece.
+    let piece_line = srv.wait_for("om-server: attached with piece_tokens=");
+    let piece: usize = match piece_line
+        .split("piece_tokens=")
+        .nth(1)
+        .and_then(|t| t.split(' ').next())
+    {
+        Some("page") => page,
+        Some(n) => n.parse().expect("a count of tokens"),
+        None => panic!("{piece_line}"),
+    };
+    // A prompt with no spans is one span, so its pieces also end at its last
+    // page edge: it is read in one step when it is at most a page, or a whole
+    // number of pages no longer than a piece.
+    let one_step = |n: usize| n <= page || (n <= piece && n % page == 0);
+    writeln!(
+        report,
+        "prefill piece: {piece} tokens, pages of {page} ({})",
+        piece_line.trim_start_matches("om-server: attached with ")
+    )
+    .unwrap();
 
     // 1. Each prompt served alone, then all of them twice with arrivals in the
     // middle of other replies, the second time in the opposite order.
@@ -352,7 +380,7 @@ fn acceptance(variable: &str, bits: &str) {
             .unwrap();
             // One prefill step, as R-030 had it: then nothing differs, the bits included.
             assert!(
-                ids.len() > page,
+                !one_step(ids.len()),
                 "R-030 case {name} fits one prefill step and its reply still differs"
             );
         }
@@ -440,11 +468,13 @@ fn acceptance(variable: &str, bits: &str) {
             let (m0, x0) = median_and_max(gaps(&times, times[0], 0));
             let during = gaps(&times, 0, i64::from(micros(&first)));
             let n = during.len();
-            // 1,024 tokens are 16 chunks, so 16 steps, and every running
-            // stream is in each.
+            // 1,024 tokens are a whole number of pages, so 1,024 / piece
+            // pieces (16 of a page of 64, 2 of 512) and as many steps, and
+            // every running stream is in each.
+            let steps = long.len().div_ceil(piece);
             assert!(
-                (15..=18).contains(&n),
-                "stream {i} had {n} tokens during the prefill"
+                (steps.saturating_sub(1)..=steps + 2).contains(&n),
+                "stream {i} had {n} tokens during the prefill of {steps} pieces"
             );
             let (m1, x1) = median_and_max(during);
             writeln!(
