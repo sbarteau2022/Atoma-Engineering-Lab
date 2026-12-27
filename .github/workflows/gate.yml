@@ -250,7 +250,7 @@ jobs:
           n=0
           while IFS= read -r f; do
             # The files that are MLX graph code, and their suites, need MLX's headers (the mlx-cpu job compiles them).
-            case "$(basename "$f")" in rt_mlx_model_executor.cpp|*paged_sdpa*.cpp|metal_text_*|test_mlx_*|test_paged_decode.cpp|test_qmv_rows.cpp) continue ;; esac
+            case "$(basename "$f")" in rt_mlx_model_executor.cpp|*paged_sdpa*.cpp|metal_text_*|test_mlx_*|test_paged_decode.cpp|test_qmv_rows.cpp|test_gdn_token.cpp) continue ;; esac
             echo "$f"
             clang++ -std=c++20 -Wall -Wextra -Werror -fsyntax-only -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests -I"$gen" "$f" || { echo "FAILED $f"; exit 1; }
             n=$((n + 1))
