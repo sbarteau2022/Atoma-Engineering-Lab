@@ -18,12 +18,17 @@
 //!   `tool_choice: none`: an endpoint refuses a history of calls beside no
 //!   tools.
 //! - A picture a tool result names goes after the results as a user message.
+//! - A request that failed in a way asking the same again cannot mend is
+//!   asked again changed, inside the one call the loop made
+//!   ([`StreamPort::change`]): without a picture the endpoint refuses, with
+//!   a word about the empty reply it gave, or whole where its stream counts
+//!   no tokens.
 //! - For Claude, the first and the newest message are marked for its cache.
 
 use crate::delegate::MAX_PACKETS;
 use crate::egress::{Egress, Proxies};
 use crate::session::Session;
-use crate::stream::{assemble, Fields, Held, Kept};
+use crate::stream::{assemble, Fields, Held, Kept, NO_USAGE};
 use crate::tools::{image_keys, Image, ImageShelf};
 use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::{
@@ -32,7 +37,7 @@ use om_harness::ir::harness_loop::{
 use om_harness::{sha256, ModelError, ModelPort};
 use om_harness_model::wire;
 use om_hosted::http1::HttpError;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Hashed first in the port's identity.
@@ -41,6 +46,8 @@ pub const MODEL_SCHEME: &str = "om-ple-model-v1";
 /// that the request keeps its prefix, and the endpoint its cache, between.
 const MAX_IMAGES: usize = 20;
 const IMAGE_STEP: usize = 10;
+/// The wait before a refused request is asked once more as it was.
+const REFUSED_WAIT: Duration = Duration::from_secs(1);
 
 /// What a model takes, by its name or as the environment states it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,6 +155,53 @@ pub struct StreamPort {
     named: u64,
     /// The offers of the last request that had any.
     offered: Vec<ToolOffer>,
+    /// Pictures of a request the endpoint took.
+    taken: HashSet<String>,
+    /// Pictures it refused: said to be left out, and not sent again.
+    refused: HashSet<String>,
+    /// The last reply was empty, and the next request says so.
+    silent: bool,
+    /// Replies are asked for whole, because a streamed one had no usage.
+    whole: bool,
+}
+
+/// Why an ask gave no reply.
+enum Failed {
+    /// The endpoint refused the request.
+    Refused(ModelError),
+    /// The reply holds neither text nor a call.
+    Empty(ModelError),
+    NoUsage(ModelError),
+    Other(ModelError),
+}
+
+impl From<ModelError> for Failed {
+    fn from(e: ModelError) -> Failed {
+        match e.kind {
+            ModelFailureKind::BadRequest | ModelFailureKind::Unsupported => Failed::Refused(e),
+            _ if e.detail == NO_USAGE => Failed::NoUsage(e),
+            _ => Failed::Other(e),
+        }
+    }
+}
+
+impl Failed {
+    fn error(self) -> ModelError {
+        match self {
+            Failed::Refused(e) | Failed::Empty(e) | Failed::NoUsage(e) | Failed::Other(e) => e,
+        }
+    }
+}
+
+/// What one call has changed so far about a request the endpoint refuses.
+#[derive(Default)]
+struct Tried {
+    /// It was asked without the pictures not taken before.
+    without_new: bool,
+    /// It was asked once more as it was.
+    again: bool,
+    /// It was asked without any picture.
+    without_all: bool,
 }
 
 /// The key a reply's extras are held under.
@@ -176,15 +230,79 @@ impl StreamPort {
             kept: HashMap::new(),
             named: 0,
             offered: Vec::new(),
+            taken: HashSet::new(),
+            refused: HashSet::new(),
+            silent: false,
+            whole: false,
         })
     }
 
-    fn render(&self, request: &ModelRequest) -> Result<Vec<u8>, ModelError> {
+    /// Changes what the next request says, by why this one failed. `false`
+    /// when there is nothing left to change: the failure is the loop's.
+    ///
+    /// A refusal does not say what it is about, so the likeliest cause goes
+    /// first: a picture the endpoint has not taken before, then an accident
+    /// of the endpoint, then any picture. If the last of these fails too, it
+    /// was not the pictures, and they are kept.
+    fn change(
+        &mut self,
+        failed: &Failed,
+        shown: &HashSet<String>,
+        before: &HashSet<String>,
+        tried: &mut Tried,
+    ) -> bool {
+        match failed {
+            Failed::Empty(_) => !std::mem::replace(&mut self.silent, true),
+            Failed::NoUsage(_) => !std::mem::replace(&mut self.whole, true),
+            Failed::Other(_) => false,
+            Failed::Refused(e) => {
+                let new: Vec<String> = shown.difference(&self.taken).cloned().collect();
+                if !tried.without_new && !tried.again && !new.is_empty() {
+                    tried.without_new = true;
+                    self.refused.extend(new);
+                    return true;
+                }
+                self.refused.clone_from(before);
+                if !tried.again && e.kind == ModelFailureKind::BadRequest {
+                    tried.again = true;
+                    std::thread::sleep(REFUSED_WAIT);
+                    return true;
+                }
+                // Without its new pictures there may be none to see here;
+                // `shown` is of the last ask, so the shelf's are named.
+                if !tried.without_all && (tried.without_new || !shown.is_empty()) {
+                    tried.without_all = true;
+                    self.refused.extend(self.shelf.keys());
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
+    /// The request's body, and the pictures it carries.
+    fn render(&self, request: &ModelRequest) -> Result<(Vec<u8>, HashSet<String>), ModelError> {
         let mut messages = Vec::new();
         for (i, message) in request.messages.iter().enumerate() {
             messages.push(self.message(message, i)?);
         }
-        let mut messages = self.with_images(&request.messages, messages);
+        let (mut messages, shown) = self.with_images(&request.messages, messages);
+        if self.silent {
+            let ask = if request.tools.is_empty() {
+                "Reply with the final answer, in plain text."
+            } else {
+                "Go on with the work by making the next tool call, or call finish if every deliverable is written and checked."
+            };
+            messages.push(vec![
+                ("role".to_string(), Held::Text("user".to_string())),
+                (
+                    "content".to_string(),
+                    Held::Text(format!(
+                        "Your last reply was empty: it held neither text nor a tool call. {ask}"
+                    )),
+                ),
+            ]);
+        }
         if self.settings.cache_marks {
             let last = messages.len() - 1;
             for at in [0, last] {
@@ -211,8 +329,12 @@ impl StreamPort {
             out.extend_from_slice(b",\"reasoning_effort\":");
             om_json::write_string(&mut out, effort);
         }
-        out.extend_from_slice(b",\"stream\":true,\"stream_options\":{\"include_usage\":true}}");
-        Ok(out)
+        out.extend_from_slice(if self.whole {
+            b",\"stream\":false}"
+        } else {
+            b",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
+        });
+        Ok((out, shown))
     }
 
     fn message(&self, message: &Message, at: usize) -> Result<Fields, ModelError> {
@@ -296,8 +418,14 @@ impl StreamPort {
     }
 
     /// The messages with, after each run of tool results, a user message of
-    /// the pictures the run names.
-    fn with_images(&self, messages: &[Message], rendered: Vec<Fields>) -> Vec<Fields> {
+    /// the pictures the run names. A refused one is named and left out.
+    /// Gives the keys of those it shows too.
+    fn with_images(
+        &self,
+        messages: &[Message],
+        rendered: Vec<Fields>,
+    ) -> (Vec<Fields>, HashSet<String>) {
+        let mut sent = HashSet::new();
         let mut runs: Vec<Vec<(String, Image)>> = vec![Vec::new(); messages.len()];
         let mut end = 0;
         if self.settings.images {
@@ -333,28 +461,122 @@ impl StreamPort {
                 ])
             };
             let mut parts = Vec::new();
-            let mut names = Vec::new();
+            let (mut names, mut left_out) = (Vec::new(), Vec::new());
             for (key, image) in shown {
-                names.push(key[..12.min(key.len())].to_string());
+                let name = key[..12.min(key.len())].to_string();
+                if self.refused.contains(&key) {
+                    left_out.push(name);
+                    continue;
+                }
+                names.push(name);
+                sent.insert(key);
                 let url = format!("data:{};base64,{}", image.media, image.base64);
                 parts.push(part(
                     "image_url",
                     Held::Map(vec![("url".to_string(), Held::Text(url))]),
                 ));
             }
-            parts.push(part(
-                "text",
-                Held::Text(format!(
+            let mut words = Vec::new();
+            if !names.is_empty() {
+                words.push(format!(
                     "The pictures of the tool results above, in order (sha256 {}).",
                     names.join(", ")
-                )),
-            ));
+                ));
+            }
+            if !left_out.is_empty() {
+                words.push(format!(
+                    "Not shown, because refused by the model's endpoint: sha256 {}. You have not seen these. Look at a copy made by a program in another format or size, or read the file with a program.",
+                    left_out.join(", ")
+                ));
+            }
+            parts.push(part("text", Held::Text(words.join(" "))));
             out.push(vec![
                 ("role".to_string(), Held::Text("user".to_string())),
                 ("content".to_string(), Held::List(parts)),
             ]);
         }
-        out
+        (out, sent)
+    }
+
+    /// Asks once, with the wall that is left.
+    fn ask(&mut self, body: &[u8], ends: Instant) -> Result<ModelReply, Failed> {
+        let wall = ends.saturating_duration_since(Instant::now());
+        if wall.is_zero() || self.session.over() {
+            return Err(http_failure(HttpError::TimedOut).into());
+        }
+        let failed = |e: ModelError| {
+            self.session.log(&format!("om-ple: {e}"));
+            Failed::from(e)
+        };
+        let answer = self
+            .egress
+            .post(body, wall)
+            .map_err(|e| failed(http_failure(e)))?;
+        if !(200..300).contains(&answer.status) {
+            // The failure's own words hold only the head of this.
+            let said = String::from_utf8_lossy(&answer.body);
+            let said: String = said.chars().take(2000).collect();
+            self.session
+                .log(&format!("om-ple: the model endpoint said {said}"));
+            return Err(failed(wire::status_failure(answer.status, &answer.body)));
+        }
+        let streamed = answer
+            .header("content-type")
+            .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+        self.named += 1;
+        let (reply_number, mut n) = (self.named, 0);
+        let mut got = assemble(&answer.body, streamed, || {
+            n += 1;
+            format!("r{reply_number}.{}", n - 1)
+        })
+        .map_err(failed)?;
+        let reply = wire::parse_reply(
+            &got.body,
+            wire::Reading {
+                reasoned: false,
+                typed: true,
+                left_form: false,
+            },
+        )
+        .map_err(failed)?;
+        self.session.usage(
+            &self.settings.model,
+            u64::from(reply.usage.prompt_tokens),
+            u64::from(reply.usage.completion_tokens),
+            got.cached,
+        );
+        self.session.log(&format!(
+            "om-ple: a model call took {} tokens in and {} out",
+            reply.usage.prompt_tokens, reply.usage.completion_tokens
+        ));
+        if got.empty {
+            let e = ModelError::new(
+                ModelFailureKind::ServerError,
+                "the reply holds neither text nor a call",
+            );
+            self.session.log(&format!("om-ple: {e}"));
+            return Err(Failed::Empty(e));
+        }
+        if got.dropped_calls > 0 {
+            self.session.log(&format!(
+                "om-ple: {} calls past the most one reply may make were not made",
+                got.dropped_calls
+            ));
+        }
+        if !got.text.trim().is_empty() {
+            self.session.last_words(&got.text);
+        }
+        let ids: Vec<&CallRef> = reply.calls.iter().map(|c| &c.call).collect();
+        // An id the endpoint left out or gave twice is this port's own.
+        for (at, given) in ids.iter().enumerate().take(got.kept.calls.len()) {
+            let id = got.kept.calls[at].id.clone();
+            if id.is_empty() || got.kept.calls[..at].iter().any(|c| c.id == id) {
+                got.kept.calls[at].id = String::from_utf8_lossy(&given.id).replace('.', "_");
+            }
+        }
+        let key = kept_key(&reply.text, ids.first().map(|c| c.id.as_slice()));
+        self.kept.insert(key, got.kept);
+        Ok(reply)
     }
 }
 
@@ -416,79 +638,28 @@ impl ModelPort for StreamPort {
         if !request.tools.is_empty() {
             self.offered.clone_from(&request.tools);
         }
-        let mut wall = Duration::from_millis(wall_millis);
+        let mut ends = Instant::now() + Duration::from_millis(wall_millis);
         if let Some(cutoff) = self.cutoff {
-            wall = wall.min(cutoff.saturating_duration_since(Instant::now()));
+            ends = ends.min(cutoff);
         }
-        if wall.is_zero() || self.session.over() {
-            return Err(http_failure(HttpError::TimedOut));
-        }
-        let body = self.render(request)?;
-        let failed = |e: ModelError| {
-            self.session.log(&format!("om-ple: {e}"));
-            e
-        };
-        let answer = self
-            .egress
-            .post(&body, wall)
-            .map_err(|e| failed(http_failure(e)))?;
-        if !(200..300).contains(&answer.status) {
-            // The failure's own words hold only the head of this.
-            let said = String::from_utf8_lossy(&answer.body);
-            let said: String = said.chars().take(2000).collect();
-            self.session
-                .log(&format!("om-ple: the model endpoint said {said}"));
-            return Err(failed(wire::status_failure(answer.status, &answer.body)));
-        }
-        let streamed = answer
-            .header("content-type")
-            .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
-        self.named += 1;
-        let (reply_number, mut n) = (self.named, 0);
-        let mut got = assemble(&answer.body, streamed, || {
-            n += 1;
-            format!("r{reply_number}.{}", n - 1)
-        })
-        .map_err(failed)?;
-        let reply = wire::parse_reply(
-            &got.body,
-            wire::Reading {
-                reasoned: false,
-                typed: true,
-                left_form: false,
-            },
-        )
-        .map_err(failed)?;
-        self.session.usage(
-            &self.settings.model,
-            u64::from(reply.usage.prompt_tokens),
-            u64::from(reply.usage.completion_tokens),
-            got.cached,
-        );
-        self.session.log(&format!(
-            "om-ple: a model call took {} tokens in and {} out",
-            reply.usage.prompt_tokens, reply.usage.completion_tokens
-        ));
-        if got.dropped_calls > 0 {
-            self.session.log(&format!(
-                "om-ple: {} calls past the most one reply may make were not made",
-                got.dropped_calls
-            ));
-        }
-        if !got.text.trim().is_empty() {
-            self.session.last_words(&got.text);
-        }
-        let ids: Vec<&CallRef> = reply.calls.iter().map(|c| &c.call).collect();
-        // An id the endpoint left out or gave twice is this port's own.
-        for (at, given) in ids.iter().enumerate().take(got.kept.calls.len()) {
-            let id = got.kept.calls[at].id.clone();
-            if id.is_empty() || got.kept.calls[..at].iter().any(|c| c.id == id) {
-                got.kept.calls[at].id = String::from_utf8_lossy(&given.id).replace('.', "_");
+        let before = self.refused.clone();
+        let mut tried = Tried::default();
+        loop {
+            let (body, shown) = self.render(request)?;
+            let failed = match self.ask(&body, ends) {
+                Ok(reply) => {
+                    self.silent = false;
+                    self.taken.extend(shown);
+                    return Ok(reply);
+                }
+                Err(failed) => failed,
+            };
+            if !self.change(&failed, &shown, &before, &mut tried) {
+                return Err(failed.error());
             }
+            self.session
+                .log("om-ple: the request is changed and asked again");
         }
-        let key = kept_key(&reply.text, ids.first().map(|c| c.id.as_slice()));
-        self.kept.insert(key, got.kept);
-        Ok(reply)
     }
 }
 

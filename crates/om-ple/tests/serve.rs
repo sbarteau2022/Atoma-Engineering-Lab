@@ -9,6 +9,9 @@
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use om_harness::ir::harness::Digest32;
+use om_harness::ir::harness_loop::LoopPlan;
+use om_harness::{replay_loop, DirStore, LoopLog};
 use om_ple::egress::Proxies;
 use om_ple::model::Settings;
 use om_ple::Server;
@@ -16,6 +19,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tungstenite::{Message, WebSocket};
@@ -104,6 +108,16 @@ fn connect(name: &str, base: &str) -> WebSocket<TcpStream> {
 }
 
 fn connect_with(name: &str, base: &str, subagents: &str) -> WebSocket<TcpStream> {
+    connect_keeping(name, base, subagents, false).0
+}
+
+/// Gives the folder of the records too.
+fn connect_keeping(
+    name: &str,
+    base: &str,
+    subagents: &str,
+    keep: bool,
+) -> (WebSocket<TcpStream>, PathBuf) {
     let settings = Settings::read(|key| match key {
         "OM_PLE_SUBAGENTS" => Some(subagents.to_string()),
         "MODEL_NAME" => Some(name.to_string()),
@@ -113,11 +127,17 @@ fn connect_with(name: &str, base: &str, subagents: &str) -> WebSocket<TcpStream>
     .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
+    let records = std::env::temp_dir().join(format!(
+        "om-ple-test-{}-{}",
+        std::process::id(),
+        address.port()
+    ));
     let server = Server {
         settings,
         key: "test-key".to_string(),
         proxies: Proxies::default(),
-        records: std::env::temp_dir().join(format!("om-ple-test-{}", address.port())),
+        records: records.clone(),
+        keep,
     };
     std::thread::spawn(move || server.serve(&listener));
     let stream = TcpStream::connect(address).unwrap();
@@ -125,7 +145,7 @@ fn connect_with(name: &str, base: &str, subagents: &str) -> WebSocket<TcpStream>
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let (ws, _) = tungstenite::client(format!("ws://{address}/"), stream).unwrap();
-    ws
+    (ws, records)
 }
 
 fn send(ws: &mut WebSocket<TcpStream>, value: Value) {
@@ -614,5 +634,254 @@ fn the_lead_gives_out_packets_and_checks_what_comes_back() {
         "no packet owned them; check these:\n- /app/stray.txt",
     ] {
         assert!(report.contains(part), "{part:?} is not in {report}");
+    }
+}
+
+/// A task that asks for `/app/results.json`.
+fn results_task(seconds: u64) -> Value {
+    let mut first = task(seconds, json!([]));
+    first["instruction"] = json!("Write the mass to `/app/results.json`.");
+    first
+}
+
+#[test]
+fn a_finish_is_refused_until_the_file_is_there() {
+    let (base, asked) = model(|n, _| match n {
+        0 => call("a", "finish", json!({"summary": "Done, trust me."})),
+        1 => call(
+            "b",
+            "write_file",
+            json!({"path": "/app/results.json", "content": "{\"kg\": 19.6}"}),
+        ),
+        _ => call("c", "finish", json!({"summary": "The mass is 19.6 kg."})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, results_task(3600));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "The mass is 19.6 kg.", "logs: {:?}", seen.logs);
+    assert_eq!(seen.files["/app/results.json"], b"{\"kg\": 19.6}");
+    let asked = asked.lock().unwrap();
+    let last = asked.last().unwrap()["messages"].to_string();
+    assert!(
+        last.contains("missing or empty: /app/results.json"),
+        "{last}"
+    );
+}
+
+#[test]
+fn a_file_the_model_never_writes_does_not_hold_it_for_ever() {
+    let (base, asked) = model(|n, _| {
+        call(
+            &format!("c{n}"),
+            "finish",
+            json!({"summary": "No such file is asked for."}),
+        )
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, results_task(3600));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(
+        seen.done, "No such file is asked for.",
+        "logs: {:?}",
+        seen.logs
+    );
+    assert_eq!(asked.lock().unwrap().len(), 4, "three refusals, then taken");
+    assert!(
+        seen.logs
+            .concat()
+            .contains("finish is taken with /app/results.json missing or empty"),
+        "logs: {:?}",
+        seen.logs
+    );
+}
+
+fn pictures(body: &Value) -> usize {
+    body["messages"].to_string().matches("data:image/").count()
+}
+
+#[test]
+fn a_picture_the_endpoint_refuses_is_left_out_and_the_task_goes_on() {
+    let bad = [PNG, b"-broken"].concat();
+    let bad_b64 = B64.encode(&bad);
+    let (base, asked) = model(move |_, body| {
+        if body["messages"].to_string().contains(&bad_b64) {
+            return (
+                400,
+                r#"{"error":{"message":"could not process image"}}"#.to_string(),
+            );
+        }
+        match body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .count()
+        {
+            0 => call("a", "view_image", json!({"path": "good.png"})),
+            1 => call("b", "view_image", json!({"path": "bad.png"})),
+            2 => call("c", "bash", json!({"command": "ls"})),
+            _ => call("d", "finish", json!({"summary": "ok"})),
+        }
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let files = HashMap::from([
+        ("good.png".to_string(), PNG.to_vec()),
+        ("bad.png".to_string(), bad),
+    ]);
+    let seen = evaluate(&mut ws, files);
+    assert_eq!(seen.done, "ok", "logs: {:?}", seen.logs);
+    let asked = asked.lock().unwrap();
+    // Refused once, never sent again; the good picture stays.
+    let sent: Vec<usize> = asked.iter().map(pictures).collect();
+    assert_eq!(sent, [0, 1, 2, 1, 1]);
+    let last = asked.last().unwrap()["messages"].to_string();
+    assert!(last.contains("refused by the model's endpoint"), "{last}");
+}
+
+#[test]
+fn pictures_taken_before_are_left_out_if_nothing_else_is_taken() {
+    let (base, asked) = model(|n, body| match n {
+        0 => call("a", "view_image", json!({"path": "good.png"})),
+        1 => call("b", "bash", json!({"command": "ls"})),
+        _ if pictures(body) > 0 => (400, r#"{"error":{"message":"no"}}"#.to_string()),
+        _ => call("c", "finish", json!({"summary": "ok"})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let files = HashMap::from([("good.png".to_string(), PNG.to_vec())]);
+    let seen = evaluate(&mut ws, files);
+    assert_eq!(seen.done, "ok", "logs: {:?}", seen.logs);
+    let sent: Vec<usize> = asked.lock().unwrap().iter().map(pictures).collect();
+    assert_eq!(sent, [0, 1, 1, 1, 0]);
+}
+
+#[test]
+fn a_request_refused_once_is_asked_once_more() {
+    let (base, asked) = model(|n, _| match n {
+        0 => (400, r#"{"error":{"message":"try later"}}"#.to_string()),
+        _ => call("a", "finish", json!({"summary": "ok"})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "ok", "logs: {:?}", seen.logs);
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+/// A reply with neither text nor a call.
+fn silence() -> (u16, String) {
+    sse(&[
+        json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+        usage(),
+    ])
+}
+
+#[test]
+fn an_empty_reply_is_asked_again_with_a_word_about_it() {
+    let (base, asked) = model(|_, body| {
+        if body["messages"]
+            .to_string()
+            .contains("Your last reply was empty")
+        {
+            call("a", "finish", json!({"summary": "ok"}))
+        } else {
+            silence()
+        }
+    });
+    let mut ws = connect("gemini-test", &base);
+    let started = Instant::now();
+    send(&mut ws, task(60, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "ok", "logs: {:?}", seen.logs);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(asked.lock().unwrap().len(), 2);
+    assert_eq!(seen.usage.len(), 2, "the empty reply was paid for too");
+}
+
+#[test]
+fn an_empty_last_answer_is_asked_for_again() {
+    let (base, _) = model(|n, body| {
+        if body["tool_choice"] == "none" {
+            return if body["messages"]
+                .to_string()
+                .contains("Your last reply was empty")
+            {
+                say("The mass is 19.6 kg.")
+            } else {
+                silence()
+            };
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        call(
+            &format!("c{n}"),
+            "bash",
+            json!({"command": format!("step {n}")}),
+        )
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(10, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "The mass is 19.6 kg.", "logs: {:?}", seen.logs);
+}
+
+#[test]
+fn a_stream_without_usage_is_asked_for_whole() {
+    let (base, asked) = model(|_, body| {
+        if body["stream"] == true {
+            return sse(&[
+                json!({"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}),
+            ]);
+        }
+        assert!(body.get("stream_options").is_none());
+        let whole = json!({"choices": [{"message": {"role": "assistant", "content": null,
+            "tool_calls": [{"id": "a", "type": "function", "function":
+                {"name": "finish", "arguments": "{\"summary\":\"ok\"}"}}]},
+            "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 10}});
+        // 201 keeps the stand-in's content type from saying it is a stream.
+        (201, whole.to_string())
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(60, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "ok", "logs: {:?}", seen.logs);
+    assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+/// The folders under `dir`, once the server has let go of the task.
+fn records_after(ws: WebSocket<TcpStream>, dir: &PathBuf) -> Vec<PathBuf> {
+    drop(ws);
+    std::thread::sleep(Duration::from_millis(1500));
+    std::fs::read_dir(dir)
+        .map(|d| d.map(|e| e.unwrap().path()).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_kept_record_replays_and_one_not_kept_is_removed() {
+    for keep in [true, false] {
+        let (base, _) = model(|n, _| match n {
+            0 => call("a", "bash", json!({"command": "ls"})),
+            _ => call("b", "finish", json!({"summary": "ok"})),
+        });
+        let (mut ws, dir) = connect_keeping("gemini-test", &base, "0", keep);
+        send(&mut ws, task(3600, json!([])));
+        assert_eq!(evaluate(&mut ws, HashMap::new()).done, "ok");
+        let kept = records_after(ws, &dir);
+        assert_eq!(kept.len(), usize::from(keep), "{kept:?}");
+        if keep {
+            let run = kept[0].join("0");
+            let plan = LoopPlan::decode(&std::fs::read(run.join("plan.bin")).unwrap()).unwrap();
+            let store = DirStore::open_recorded(run.join("store")).unwrap();
+            let bytes = std::fs::read(run.join("loop.log")).unwrap();
+            let head = std::fs::read_to_string(run.join("loop.head")).unwrap();
+            let last: [u8; 32] = bytes[bytes.len() - 32..].try_into().unwrap();
+            assert_eq!(head.trim(), Digest32(last).to_string());
+            let log = LoopLog::decode_verified(&bytes, Digest32(last)).unwrap();
+            let again = replay_loop(&plan, &log, &store).unwrap();
+            assert_eq!(again.summary.unwrap().1, b"ok");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

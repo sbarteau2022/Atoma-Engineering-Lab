@@ -67,6 +67,14 @@ pub struct Image {
 pub struct ImageShelf(Arc<Mutex<HashMap<String, Image>>>);
 
 impl ImageShelf {
+    /// The keys of every picture.
+    pub fn keys(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .map(|shelf| shelf.keys().cloned().collect())
+            .unwrap_or_default()
+    }
+
     fn put(&self, media: &str, bytes: &[u8]) -> String {
         let key = sha256(bytes).to_string();
         let image = Image {

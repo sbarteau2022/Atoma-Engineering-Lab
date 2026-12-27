@@ -2,7 +2,7 @@
 //! the words `done` carries.
 //!
 //! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
-//! source file is carried. The loop is `om_harness::run_loop`, unchanged.
+//! source file is carried. The loop is `om-harness`'s, unchanged.
 //!
 //! The run stops `margin` before the evaluator would stop it: the loop
 //! then asks for a summary, which has until `CLOSING` before the end (a
@@ -10,7 +10,7 @@
 //! container counts whatever `done` says.
 
 use crate::delegate::Packet;
-use crate::deliverables::{self, Watch};
+use crate::deliverables::{self, FinishCheck, Watch, FINISH_CHECK};
 use crate::egress::Proxies;
 use crate::mcp::McpClient;
 use crate::model::{Settings, StreamPort};
@@ -18,13 +18,14 @@ use crate::session::{Session, Task};
 use crate::tools::{PleTools, Seat};
 use om_harness::ir::harness::{Capability, CapabilitySet};
 use om_harness::ir::harness_loop::{
-    ArchivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ParamDecl, ParamType,
-    RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    ArchivePolicy, FinishVerifier, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ParamDecl,
+    ParamType, RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
 use om_harness::{
-    run_loop, DirStore, Engine, EnginePort, Executor, ModelPort, Reading, RunControl, ToolExecutor,
+    run_loop, run_loop_verified, DirStore, Engine, EnginePort, Executor, LoopLog, ModelPort,
+    Reading, RunControl, ToolExecutor,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -195,6 +196,7 @@ fn plan(
     work: Duration,
     mut tools: Vec<ToolDecl>,
     capabilities: CapabilitySet,
+    verifier: Option<FinishVerifier>,
 ) -> Result<LoopPlan, String> {
     let wall_millis = u64::try_from(work.as_millis())
         .unwrap_or(u64::MAX)
@@ -245,7 +247,7 @@ fn plan(
             keep_recent_turns: 10,
             pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
         }),
-        verifier: None,
+        verifier,
         policy: RunPolicy {
             hooks: true,
             prefix_stable: true,
@@ -264,8 +266,27 @@ pub struct Desk {
     pub proxies: Proxies,
     /// The directory of the task's records, one below it for each run.
     pub records: PathBuf,
+    /// Whether the records outlive the task, so each run's plan and log are
+    /// written beside its store.
+    pub keep: bool,
     /// Runs opened so far.
     pub runs: AtomicU64,
+}
+
+/// Writes a run's plan, log and the log's head beside its store, under the
+/// names and in the form `om-harness-model` reads a run back by. A record is
+/// evidence and not the work: what cannot be written is said in the log.
+fn keep_run(session: &Session, dir: &Path, plan: &LoopPlan, log: &LoopLog) {
+    let files = [
+        ("plan.bin", plan.encode()),
+        ("loop.log", log.encode()),
+        ("loop.head", format!("{}\n", log.head()).into_bytes()),
+    ];
+    for (name, bytes) in files {
+        if let Err(e) = std::fs::write(dir.join(name), bytes) {
+            session.log(&format!("om-ple: the record's {name} was not kept: {e}"));
+        }
+    }
 }
 
 /// Runs the task and gives the final answer. An `Err` is a run that made no
@@ -309,23 +330,15 @@ pub fn run_agent(
         }
     }
     // The lead watches the files the task asks for (packet DELIV-1); a path
-    // that exists already is an input. A subagent writes what its packet says.
+    // that holds something already is an input. A subagent writes what its packet says.
     let deliverables = match packet {
         Some(_) => Vec::new(),
         None => {
             let named = deliverables::named(&task.instruction, &task.workdir);
-            match deliverables::sizes(session, &named) {
-                Ok(sizes) => named
-                    .into_iter()
-                    .zip(sizes)
-                    .filter(|(_, s)| s.is_none())
-                    .map(|(p, _)| p)
-                    .collect(),
-                Err(e) => {
-                    session.log(&format!("om-ple: {e}"));
-                    named
-                }
-            }
+            deliverables::missing(session, &named).unwrap_or_else(|e| {
+                session.log(&format!("om-ple: {e}"));
+                named
+            })
         }
     };
     let watch = (!deliverables.is_empty()).then(|| Watch::new(deliverables.clone(), started, work));
@@ -345,7 +358,7 @@ pub fn run_agent(
     let mut task_text = task_text(task, packet, &transport, work) + &lost;
     if !deliverables.is_empty() {
         task_text.push_str(&format!(
-            "Files the task asks for, which do not exist yet: {}. Write a first complete version of each within the first quarter of the time, then improve it; the harness checks.\n",
+            "Files the task asks for, which do not exist yet: {}. Write a first complete version of each within the first quarter of the time, then improve it; the harness checks, and refuses a finish while one is missing.\n",
             deliverables.join(", ")
         ));
     }
@@ -371,7 +384,13 @@ pub fn run_agent(
         None if leads => [SYSTEM, LEAD].concat(),
         None => SYSTEM.to_string(),
     };
-    let plan = plan(system, task_text, settings, work, declared, grants)?;
+    let verifier = (!deliverables.is_empty()).then(|| FinishVerifier {
+        name: FINISH_CHECK.to_vec(),
+    });
+    let gated = verifier.is_some();
+    let plan = plan(
+        system, task_text, settings, work, declared, grants, verifier,
+    )?;
 
     let mut model = StreamPort::new(
         settings.clone(),
@@ -392,8 +411,8 @@ pub fn run_agent(
         cutoff,
     };
     let run = desk.runs.fetch_add(1, Ordering::Relaxed);
-    let mut store =
-        DirStore::open(desk.records.join(run.to_string())).map_err(|e| e.to_string())?;
+    let record = desk.records.join(run.to_string());
+    let mut store = DirStore::open(record.join("store")).map_err(|e| e.to_string())?;
     session.log(&format!(
         "om-ple: run opens (model={}, identity={}, work_sec={}, tools={})",
         settings.model,
@@ -401,8 +420,19 @@ pub fn run_agent(
         work.as_secs(),
         plan.parts().tools.len()
     ));
-    let run = run_loop(&plan, &mut model, &mut tools, &mut clock, &mut store)
-        .map_err(|e| e.to_string())?;
+    let ran = if gated {
+        let mut check = FinishCheck::new(session.clone(), deliverables.clone());
+        run_loop_verified(
+            &plan, &mut model, &mut tools, &mut clock, &mut store, &mut check,
+        )
+    } else {
+        run_loop(&plan, &mut model, &mut tools, &mut clock, &mut store)
+    };
+    if desk.keep {
+        let log = ran.as_ref().map_or_else(|abort| &abort.log, |run| &run.log);
+        keep_run(session, &record, &plan, log);
+    }
+    let run = ran.map_err(|e| e.to_string())?;
     session.log(&format!(
         "om-ple: run closes (outcome={:?}, turns={}, tool_calls={}, tokens={}, faults={})",
         run.outcome,

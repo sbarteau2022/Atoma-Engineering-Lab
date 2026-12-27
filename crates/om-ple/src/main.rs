@@ -6,12 +6,15 @@
 //! Everything it needs is in the environment the evaluator sets (`PORT`,
 //! `MODEL_NAME`, `MODEL_BASE_URL`, `MODEL_API_KEY`, the proxy variables) and
 //! the optional `OM_PLE_*` settings ([`om_ple::model::Settings`]). The key is
-//! never printed.
+//! never printed. `OM_PLE_RECORDS` names a folder to keep each task's record
+//! in (plan, log and store of every run, which hold the task's text);
+//! without it a record is removed when its task ends.
 
 use om_ple::egress::Proxies;
 use om_ple::model::Settings;
 use om_ple::Server;
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn start() -> Result<(Server, TcpListener), String> {
@@ -20,11 +23,13 @@ fn start() -> Result<(Server, TcpListener), String> {
         .and_then(|p| p.trim().parse().ok())
         .ok_or("PORT is not a port number")?;
     let settings = Settings::read(env)?;
+    let kept = env("OM_PLE_RECORDS").filter(|v| !v.trim().is_empty());
     let server = Server {
         settings,
         key: env("MODEL_API_KEY").unwrap_or_default().trim().to_string(),
         proxies: Proxies::from_env(),
-        records: std::env::temp_dir().join("om-ple"),
+        keep: kept.is_some(),
+        records: kept.map_or_else(|| std::env::temp_dir().join("om-ple"), PathBuf::from),
     };
     let listener = TcpListener::bind(("0.0.0.0", port))
         .map_err(|e| format!("cannot listen on {port}: {e}"))?;

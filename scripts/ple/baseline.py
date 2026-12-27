@@ -227,7 +227,7 @@ def main():
                        "REASONING_EFFORT": a.effort, "OM_PLE_REASONING_EFFORT": a.effort,
                        "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
                        "COMPACT_AT_TOKENS": str(a.window * 209 // 262), "OM_PLE_CONTEXT_WINDOW": str(a.window),
-                       "OM_PLE_SUBAGENTS": subagents, "TMPDIR": str(d)}
+                       "OM_PLE_SUBAGENTS": subagents, "TMPDIR": str(d), "OM_PLE_RECORDS": str(d / "records")}
                 log = open(d / "serve.log", "wb")
                 server = subprocess.Popen([str(x) for x in argv], env=env, stdout=log, stderr=log)
                 servers.append(server)
