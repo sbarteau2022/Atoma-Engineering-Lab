@@ -225,8 +225,8 @@ use super::workspace::{self, listable, WorkspacePort};
 use crate::digest::sha256;
 use crate::ir::harness::{put_bytes, Digest32};
 use crate::ir::harness_loop::{
-    slice_rule_fault, slice_rule_matches, slice_rules_overlap, Exclusion, SliceRef, SymbolRule,
-    MAX_SLICE_SYMBOLS,
+    slice_rule_fault, slice_rule_matches, slice_rules_overlap, valid_name, Exclusion, SliceRef,
+    SymbolRule, MAX_SLICE_SYMBOLS,
 };
 use om_ir::digest::{hex, unhex};
 use om_ir::OmError;
@@ -254,14 +254,6 @@ fn shown(bytes: &[u8]) -> String {
 
 fn digest_of(text: &str) -> Option<Digest32> {
     unhex(text).map(Digest32)
-}
-
-fn valid_name(name: &[u8]) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
 }
 
 /// The lines of a text, each with its number from 1; a final `\n` ends

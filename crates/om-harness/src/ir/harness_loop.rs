@@ -636,7 +636,10 @@ fn site_refuse(what: &str, detail: impl fmt::Display) -> OmError {
     refuse("harness.loop", what, detail)
 }
 
-fn valid_name(name: &[u8]) -> bool {
+/// Whether `name` is a plain name: 1 to [`MAX_NAME_BYTES`] bytes of ASCII
+/// letters, digits, `_` and `-`. The one rule for the names of tools, agents,
+/// workspaces and tasks, some of which name folders.
+pub fn valid_name(name: &[u8]) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_BYTES
         && name
