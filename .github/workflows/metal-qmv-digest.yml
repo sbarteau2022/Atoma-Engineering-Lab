@@ -64,7 +64,7 @@ jobs:
 
       - name: Both kernels and mlx-lm, by command buffer and by kernel
         run: |
-          ARMS="before before-off both both-off mlxlm" CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/qmv_tile_step.sh "$RUNNER_TEMP/share"
+          ARMS="before tile both both-off mlxlm" CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/qmv_tile_step.sh "$RUNNER_TEMP/share"
           test -s "$RUNNER_TEMP/share/summary.txt"
 
       - name: Keep the record
@@ -74,3 +74,69 @@ jobs:
           name: qmv-digest-${{ matrix.width }}
           path: ${{ runner.temp }}/share
           retention-days: 30
+
+  judge:
+    name: PR-MLX-3's judge, ${{ matrix.width }}, ${{ matrix.arm }} (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      # As piece-parity.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+      WIDTH: ${{ matrix.width }}
+      # tile: the products alone. both: with the one-token recurrence.
+      RT_GDN_TOKEN: ${{ matrix.arm == 'tile' && 'off' || 'on' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [8bit]
+        arm: [tile, both]
+        include:
+          # As piece-parity.yml: the checkpoint's commit on the Hub, its file's SHA-256, the weights digest of R-012 and R-017.
+          - width: 8bit
+            revision: 87e768fbfa03994095f3d14527c80c5ae70c5758
+            weights: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+            digest: 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+            model: OM_MLX_MODEL_8BIT
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install MLX, mlx-lm and the checkpoint
+        env:
+          WEIGHTS: ${{ matrix.weights }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx-lm"
+          py="$RUNNER_TEMP/mlx-lm/bin/python"
+          "$py" -m pip install --quiet mlx==0.32.5 mlx-metal==0.32.5 mlx-lm==0.32.2 transformers==5.27.1 tokenizers==0.23.3 numpy==2.5.5
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" "$REVISION"
+          echo "$WEIGHTS  $RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          { echo "OM_MLX_ROOT=$root"; echo "PY=$py"; echo "MODEL=$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH"; } >> "$GITHUB_ENV"
+          sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu
+
+      - name: Build the runner
+        run: cargo build --release --locked --manifest-path sandbox/mlx-executor/parity/Cargo.toml
+
+      - name: Ours, then the reference on ours, then the judge
+        env:
+          DIGEST: ${{ matrix.digest }}
+          HF_HUB_OFFLINE: "1"
+        run: |
+          cases=evidence/m1/mlx3/cases-mlx3.txt d="$RUNNER_TEMP/judge"; mkdir -p "$d"/{A,B,ref}
+          for ab in A B; do
+            sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 "$MODEL" "$DIGEST" \
+              "$cases" "$d/$ab" "$WIDTH" paged-decode-served "$(git rev-parse HEAD)" vision_tower.
+            cat "$d/$ab/$WIDTH-ours.txt"
+          done
+          "$PY" -I -B sandbox/mlx-executor/parity/reference.py mlx3 "$MODEL" "$cases" "$d/A" "$d/ref" "$WIDTH"
+          # 1 is a FAIL, which is a result; 2 is a refusal.
+          rc=0; "$PY" -I -B scripts/verify/pr_mlx3_judge.py judge "$cases" "$d/ref/$WIDTH-reference3.txt" "$d/ref" \
+            "$d/A" "$d/B" "$WIDTH" "$d/$WIDTH-judgement.txt" || rc=$?
+          cat "$d/$WIDTH-judgement.txt"
+          exit "$rc"

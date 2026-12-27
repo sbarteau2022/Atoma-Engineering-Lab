@@ -51,3 +51,17 @@ Stage 3 (.github/workflows/metal-qmv-digest.yml): before and both, each with the
   Q6  both-off is at most 0.88 of both at 8 streams on both checkpoints. 70 %. Over 0.96 on both: the wait is something else.
   Q7  both-off leaves the GPU idle at most 3 ms a step at 8 streams. 60 %.
   Read with care: this runner has 3 cores, a real M1 has 8, so the digest weighs less there.
+
+Read after stage 3 (run 52184696533, digest/) and four of stage 2's jobs (run 52181646264, judge/), before stage 4 ran
+  Q5, the products alone at 4 bits: FAIL. Gate 2 fails at 2 of 297 positions (chat-b02, 21 and 26: 1.12 and 1.27 of the bound); the other
+  gates pass. By the rule above that kills the products alone at 4 bits. With the recurrence as well, 4 and 8 bits PASS (largest error
+  0.95 and 0.86 of the bound; main's own kernels 0.97 and 0.88). The mean of error over bound is 0.461, 0.464 and, on main, 0.460: the
+  kernel is not less exact on average, the largest of 429 positions moves. No order of sums is searched for one that passes.
+  Q6 on both checkpoints: both-off over both at 8 streams 0.592 at 4 bits (44.1 to 26.1 ms) and 0.875 at 8 (37.9 to 33.2). Holds.
+  Q7 holds: 0.87 and 1.19 ms idle. Without the digest the step takes 1.12 (4 bits) and 1.03 (8 bits) of mlx-lm's.
+  Q4: one stream with both kernels takes 1.317 at 4 bits and 1.148 at 8 of before. Over the line at 4 bits: the lone kernel is worked on.
+  Cause: the one lone form kept for both widths is slower than the two it replaced (probe/fifth.txt against probe/third.txt: at 4 bits
+  1.3 to 1.7 of MLX's one-row kernel on the layers' matrices, before 0.84 to 1.07). The two forms and the third probe's order of codes
+  come back; at 4 bits the arithmetic does not change, at 8 bits it does, so the judge runs again at 8 bits only.
+Stage 4 (.github/workflows/metal-qmv-digest.yml): before, tile, both, both-off, mlxlm, three rounds, both checkpoints; the 8-bit judge.
+  Q8  one stream, both over before: at most 1.10 on both checkpoints. 65 %. Over 1.15 on either: the pair is not offered for main.
