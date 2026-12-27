@@ -33,7 +33,7 @@ order = mx.fast.metal_kernel(name="mma_order", input_names=["a", "b", "c"], outp
   d[at] = v.x; d[at + 1] = v.y;""")
 rng = np.random.default_rng(20261227)
 a, b, c = (rng.standard_normal((n, 8, 8)).astype(np.float32) for _ in range(3))
-d = np.array(order(inputs=[mx.array(v) for v in (a, b, c)], grid=(32 * n, 1, 1), threadgroup_size=(32, 1, 1),
+d = np.array(order(inputs=[mx.array(v) for v in (a, b, c)], grid=(32 * n, 1, 1), threadgroup=(32, 1, 1),
                    output_shapes=[(n, 8, 8)], output_dtypes=[mx.float32])[0])
 prod = a.astype(np.float64)[:, :, None, :] * b.astype(np.float64).transpose(0, 2, 1)[:, None, :, :]  # exact in float64
 
@@ -72,7 +72,7 @@ def launch(arm, m, x, bits):
         grid, group, t = (32 * (out // (8 * tn)), 4, (rows + 7) // 8), (32, 4, 1), t + [("TN", tn)]
     else:
         grid, group = (32 * ((out + 31) // 32), 1, rows), (32, 1, 1)
-    return kernels[arm](inputs=[*m, x], grid=grid, threadgroup_size=group, template=t, output_shapes=[(rows, out)], output_dtypes=[mx.bfloat16])[0]
+    return kernels[arm](inputs=[*m, x], grid=grid, threadgroup=group, template=t, output_shapes=[(rows, out)], output_dtypes=[mx.bfloat16])[0]
 
 
 def differ(p, q):
@@ -83,7 +83,7 @@ bad = 0
 for bits in (4, 8):
     for out, cols in ((248320, 1024), (3584, 1024), (1024, 3584), (6144, 1024), (1024, 2048), (2048, 1024), (4096, 1024), (512, 1024), (16, 1024)):
         mx.random.seed(out + cols + bits)
-        m = (mx.random.randint(0, 2**32 - 1, (out, cols * bits // 32), mx.uint32),
+        m = (mx.array(rng.integers(0, 2**32, (out, cols * bits // 32), np.uint32)),
              (mx.random.normal((out, cols // 64)) * 0.01).astype(mx.bfloat16), (mx.random.normal((out, cols // 64)) * 0.08).astype(mx.bfloat16))
         x = mx.random.normal((33, cols)).astype(mx.bfloat16)
         mx.eval(m, x)
