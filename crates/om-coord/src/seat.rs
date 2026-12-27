@@ -35,10 +35,10 @@
 //! or tag, a zero digest, a field out of range, input that ends inside a
 //! field and bytes after the last, each at its offset.
 
-use super::spool::valid_agent;
 use om_harness::ir::harness_loop::bus::{
     BusBody, Signal, Verdict, MAX_BUS_TEXT_BYTES, MAX_NUDGE_TEXT_BYTES,
 };
+use om_harness::ir::harness_loop::valid_name;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 
@@ -111,7 +111,7 @@ impl SeatAct {
         if self.seq == 0 {
             return Err(refused("a seat act's sequence number is 0", "seq=0"));
         }
-        if !valid_agent(&self.agent) {
+        if !valid_name(&self.agent) {
             return Err(refused(
                 "a seat act's agent name is not 1 to 64 bytes of [A-Za-z0-9_-]",
                 format!("bytes={}", self.agent.len()),
@@ -195,7 +195,7 @@ impl SeatAct {
         }
         let at = r.at;
         let agent = r.bytes("agent", 64)?;
-        if !valid_agent(&agent) {
+        if !valid_name(&agent) {
             return Err(r.refuse_at(
                 at,
                 "a seat act's agent name is not 1 to 64 bytes of [A-Za-z0-9_-]",
