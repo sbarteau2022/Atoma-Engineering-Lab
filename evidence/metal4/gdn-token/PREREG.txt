@@ -1,0 +1,29 @@
+PR-GDN-TOKEN: a kernel of its own for the recurrence of one token (native/rt/rt_gdn_token.h). 2026-12-27, before any run.
+Provenance: written in this repository. It follows PR-GPU-CLOCK (branch claude/gpu-clock-m1, run 52160981175). Never merged with its probe parts.
+
+Seen before this was written
+  PR-GPU-CLOCK, 8 streams, 8-bit / 4-bit: our step 57.3 / 56.5 ms, mlx-lm's 31.4 / 23.7, nearly all of the gap the GPU at work. The recurrence
+  is not one kernel in both engines, as PR-GPU-CLOCK's text said: ours is MLX's for blocks of 8 tokens, which the engine fixes at start, with
+  7 of 8 places empty in decode; mlx-lm's is its packed kernel. A buffer an operation: ours 34.6 / 24.1 ms of 204.6 / 132.9, mlx-lm's 13.0 / 13.5.
+  PIECE-PARITY's control: main passes PR-MLX-3 on a hosted M1, 13 cases a checkpoint.
+
+What is run (.github/workflows/metal-gdn-token.yml), GitHub's hosted M1, macOS 26, told the M1's name as in PIECE-PARITY
+  bits   native/rt/tests/test_gdn_token.cpp and the executor's own suites; the record tests of crates/om-drive/tests/mlx_residency.rs on both
+         checkpoints, whose start holds every width of 2 to 8 rows of the loaded layer to the bits of each row alone.
+  judge  PR-MLX-3's runner and judge, setting paged-decode-served, A and B, both checkpoints. A result on a hosted machine and not a ledger row.
+  speed  as PR-GPU-CLOCK: prompts of 4,000 bytes, 128 tokens, 1 and 8 streams, three runs an arm in an order and its reverse, on the GPU's
+         clock. ours: the new kernel. before: MLX's kernel, the same build with RT_GDN_TOKEN=off. mlxlm. And ours-each, before-each: a buffer an
+         operation.
+The server is not started: its check of the chip is lifted for the speed test of submit/m1-cloud-throughput alone, and no part here goes through it.
+
+Hypotheses, with what kills each
+  T1  bits: no value of a row differs from the row alone, or from MLX's sequential kernel. 85 %. One value against the row alone kills the kernel.
+      Values against MLX's sequential kernel only: the port is read again before anything else is believed.
+  T2  judge: PASS on both checkpoints. 90 %. A FAIL kills the kernel.
+  T3  the recurrence's GPU time in ours-each is at most 0.6 of before-each at 8 streams, both checkpoints. 70 %. Over 0.9 on both, killed.
+  T4  the step at 8 streams, ours over before: at most 0.92 on both checkpoints. 55 %. Over 0.97 on both: not worth a parity proof.
+  T5  at 1 stream the step does not grow by more than 3 %. 80 %.
+What follows
+  T1, T2 and T4 hold: the owner is asked whether to take it to main, with the parity run and new kernel-answer pins that needs.
+  T4 killed: the kernel stays on its branch, and the matrix product is next.
+Read with care: a virtual M1 with 3 cores; only ratios within one runner are read, and the each arms as shares.

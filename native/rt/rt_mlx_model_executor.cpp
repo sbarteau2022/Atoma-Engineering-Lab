@@ -1469,7 +1469,9 @@ private:
     // (rt_gdn_token.h), in a prompt, a step, a verify row and its replay alike, so the four agree on its bits. Longer
     // calls, other geometries and other devices keep MLX's.
     std::vector<mx::array> gd_update(const GdInputs& in, const mx::array& state) const {
-        if (rt::kMlxMetal && in.q.shape(1) == 1 &&
+        // PROBE gdn-token: the arm `before` of scripts/bench/gdn_token.sh. Not for main.
+        static const bool off = std::getenv("RT_GDN_TOKEN") && std::string(std::getenv("RT_GDN_TOKEN")) == "off";
+        if (rt::kMlxMetal && !off && in.q.shape(1) == 1 &&
             rt_gdn_token_takes(in.q.shape(2), in.v.shape(2), in.q.shape(3), in.v.shape(3))) {
             auto [y, after] = rt_gdn_token(in.q, in.k, in.v, in.g, in.beta, state, *s_);
             return {y, after};

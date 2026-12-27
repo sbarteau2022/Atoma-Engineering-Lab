@@ -585,6 +585,11 @@ fn step_stream() {
         for (i, p) in prompts[..streams].iter().enumerate() {
             driver.submit(request(i, p.clone(), new)).unwrap();
         }
+        // PROBE gpu_clock: the zero of `chunk_ns` as a time of day.
+        let start_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
         let start = std::time::Instant::now();
         let mut out = vec![(Vec::new(), Vec::new()); streams];
         while !driver.core().is_idle() {
@@ -599,7 +604,7 @@ fn step_stream() {
         for (i, (tokens, at)) in out.iter().enumerate() {
             println!(
                 "{{\"label\": \"{streams}\", \"stream\": {i}, \"status\": 200, \"done\": true, \
-                 \"text\": \"{tokens:?}\", \"chunk_ns\": {at:?}}}"
+                 \"text\": \"{tokens:?}\", \"start_ns\": {start_ns}, \"chunk_ns\": {at:?}}}"
             );
         }
     }

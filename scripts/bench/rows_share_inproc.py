@@ -33,6 +33,7 @@ runs = [int(n) for n in os.environ.get("OM_STEP_STREAMS", f"1 {len(prompts)}").s
 for streams in runs:
     batch = BatchGenerator(model, max_tokens=NEW, prefill_step_size=int(os.environ.get("OM_STEP_PIECE", "2048")))
     uids = batch.insert(prompts[:streams])
+    start_ns = time.time_ns()  # PROBE gpu_clock
     start, tokens, at = time.perf_counter_ns(), {u: [] for u in uids}, {u: [] for u in uids}
     while any(len(t) < NEW for t in tokens.values()):
         for r in batch.next_generated():
@@ -40,6 +41,6 @@ for streams in runs:
             at[r.uid].append(time.perf_counter_ns() - start)
     batch.close()
     for i, u in enumerate(uids):
-        print(json.dumps({"label": str(streams), "stream": i, "status": 200, "done": True, "text": str(tokens[u]),
+        print(json.dumps({"label": str(streams), "stream": i, "status": 200, "done": True, "text": str(tokens[u]), "start_ns": start_ns,
                           "chunk_ns": at[u]}), flush=True)
 print(f"RT_SHARE part={share.PART} computed_again={share.count[0]}", file=sys.stderr)
