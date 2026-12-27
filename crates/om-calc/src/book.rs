@@ -12,21 +12,26 @@
 //! ```
 //!
 //! A line never changes; a correction is a new line under a new name. A
-//! computed line is `computed` until a recheck by another formula reaches the
-//! same value (exactly, or within a fraction 1e-30 of it when either is not exact, or
-//! within its `within`, a fraction, which needs a `because`); then it is
+//! computed line is `computed` until a recheck by another formula (not the
+//! same one reordered, see [`crate::same`]) reaches the same value (exactly, or within a fraction 1e-30 of it when either is not exact, or
+//! within its `within`, a fraction to [`WIDEST`], which needs a `because`); then it is
 //! `recomputed`. The book file holds one entry per line with what it showed
 //! and used; when it is read back every line is worked again, and a line that
 //! does not come out the same is refused as changed by hand.
 
 use crate::expr::{self, Expr};
 use crate::num::{refuse, written, Rat, Refused};
+use crate::same::Form;
 use crate::units::{parse_unit, Quantity};
 use om_json::{Node, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Significant figures a value is shown with when it does not end.
 pub const SHOWN: u32 = 12;
+
+/// The widest `within` a recheck may give: past a tenth, a wrong formula
+/// agrees too.
+pub const WIDEST: (i64, i64) = (1, 10);
 
 /// One entry of a book, as given.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,8 +98,11 @@ pub struct Shown {
 struct Kept {
     entry: Entry,
     state: State,
-    formula: Option<Expr>,
+    /// The formula with its order and padding taken out.
+    form: Option<Form>,
     uses: Vec<String>,
+    /// The lines each agreeing recheck read.
+    rechecks: Vec<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -300,25 +308,32 @@ impl Book {
         )?;
         let shows = written(&q.si.div(&scale)?, SHOWN);
         self.values.insert(e.name.clone(), q);
-        self.keep(e, State::Computed, Some(tree), uses.clone());
+        let form = self.form(&tree)?;
+        self.keep(e, State::Computed, Some(form), uses.clone());
         Ok(Shown { shows, uses })
     }
 
     fn recheck(&mut self, e: &Entry) -> Result<Shown, Refused> {
         let name = &e.name;
-        let Some(first) = self.lines.get(name).filter(|k| k.formula.is_some()) else {
+        let Some(first) = self.lines.get(name).filter(|k| k.form.is_some()) else {
             return refuse(format!("there is no computed line {name} to recheck"));
         };
         let Some(formula) = &e.formula else {
             return refuse(format!("the recheck of {name} has no formula"));
         };
         let tree = expr::parse(formula)?;
-        if first.formula.as_ref() == Some(&tree) {
-            return refuse(format!("the recheck of {name} is the same formula again"));
-        }
         let (q, uses) = expr::evaluate(&tree, &self.values)?;
         if uses.contains(name) {
             return refuse(format!("the recheck of {name} uses {name}"));
+        }
+        if let Some(by) = uses.iter().find(|u| self.rests_on(u, name)) {
+            return refuse(format!("the recheck of {name} uses {name}, through {by}"));
+        }
+        let unnamed = |f: &Form| self.unnamed(f).clone();
+        if first.form.as_ref().map(unnamed) == Some(unnamed(&self.form(&tree)?)) {
+            return refuse(format!(
+                "the recheck of {name} is the same formula again; reach it another way"
+            ));
         }
         let was = &self.values[name];
         q.like(was, &format!("the recheck of {name}"))?;
@@ -326,6 +341,9 @@ impl Book {
             None => Rat::int(0),
             Some(t) => Rat::parse(t)?,
         };
+        if within.is_negative() || within > Rat::ratio(WIDEST.0, WIDEST.1) {
+            return refuse("`within` is a fraction from 0 to 0.1");
+        }
         if !within.is_zero() && e.because.as_deref().is_none_or(|b| b.trim().is_empty()) {
             return refuse("`within` needs a `because`");
         }
@@ -344,22 +362,56 @@ impl Book {
                 written(&q.si.div(&k)?, SHOWN)
             ));
         }
-        self.lines.get_mut(name).expect("checked").state = State::Recomputed;
+        let line = self.lines.get_mut(name).expect("checked");
+        line.state = State::Recomputed;
+        line.rechecks.push(uses.clone());
         Ok(Shown {
             shows: "agrees".to_string(),
             uses,
         })
     }
 
-    fn keep(&mut self, e: &Entry, state: State, formula: Option<Expr>, uses: Vec<String>) {
+    /// A formula's form, lines that only rename another put back.
+    fn form(&self, e: &Expr) -> Result<Form, Refused> {
+        Form::read(e, &|name: &str| {
+            let form = self.lines.get(name)?.form.as_ref()?;
+            form.as_name().is_some().then_some(form)
+        })
+    }
+
+    /// A form that is only the name of a line, as that line's own form.
+    fn unnamed<'a>(&'a self, form: &'a Form) -> &'a Form {
+        form.as_name()
+            .and_then(|n| self.lines.get(n)?.form.as_ref())
+            .unwrap_or(form)
+    }
+
+    /// Whether the line `from` is worked from `name`, at any remove.
+    fn rests_on(&self, from: &str, name: &str) -> bool {
+        let (mut todo, mut seen) = (vec![from], HashSet::new());
+        while let Some(at) = todo.pop() {
+            if at == name {
+                return true;
+            }
+            if seen.insert(at) {
+                if let Some(k) = self.lines.get(at) {
+                    todo.extend(k.uses.iter().map(String::as_str));
+                }
+            }
+        }
+        false
+    }
+
+    fn keep(&mut self, e: &Entry, state: State, form: Option<Form>, uses: Vec<String>) {
         self.order.push(e.name.clone());
         self.lines.insert(
             e.name.clone(),
             Kept {
                 entry: e.clone(),
                 state,
-                formula,
+                form,
                 uses,
+                rechecks: Vec::new(),
             },
         );
     }
@@ -409,26 +461,48 @@ impl Book {
         q.si.div(&scale)
     }
 
-    /// Lines that may not be used yet in what is handed in: computed with no
-    /// second route, or resting on such a line; with the reason.
+    /// Lines that may not be used yet in what is handed in, with the reason:
+    /// computed with no second route, resting on such a line, or rechecked
+    /// only by way of such a line.
     pub fn open(&self) -> Vec<(String, String)> {
-        let mut bad: Vec<(String, String)> = Vec::new();
-        for name in &self.order {
-            let k = &self.lines[name];
-            if k.state == State::Computed {
-                bad.push((name.clone(), "no second route".to_string()));
-            } else {
-                let rests: Vec<&str> = k
-                    .uses
-                    .iter()
-                    .filter(|u| bad.iter().any(|(b, _)| b == *u))
-                    .map(String::as_str)
-                    .collect();
-                if !rests.is_empty() {
-                    bad.push((name.clone(), format!("rests on {}", rests.join(", "))));
+        let mut bad: HashSet<&str> = HashSet::new();
+        // A recheck may read lines entered after the line it checks, so this
+        // goes round until nothing more is found.
+        loop {
+            let before = bad.len();
+            for name in &self.order {
+                if self.why_open(&self.lines[name], &bad).is_some() {
+                    bad.insert(name);
                 }
             }
+            if bad.len() == before {
+                break;
+            }
         }
-        bad
+        self.order
+            .iter()
+            .filter_map(|n| Some((n.clone(), self.why_open(&self.lines[n], &bad)?)))
+            .collect()
+    }
+
+    fn why_open(&self, k: &Kept, bad: &HashSet<&str>) -> Option<String> {
+        let among = |uses: &[String]| -> Vec<String> {
+            uses.iter()
+                .filter(|u| bad.contains(u.as_str()))
+                .cloned()
+                .collect()
+        };
+        if k.state == State::Computed {
+            return Some("no second route".to_string());
+        }
+        let rests = among(&k.uses);
+        if !rests.is_empty() {
+            return Some(format!("rests on {}", rests.join(", ")));
+        }
+        let by: Vec<Vec<String>> = k.rechecks.iter().map(|r| among(r)).collect();
+        if by.is_empty() || by.iter().any(Vec::is_empty) {
+            return None;
+        }
+        Some(format!("its recheck rests on {}", by[0].join(", ")))
     }
 }

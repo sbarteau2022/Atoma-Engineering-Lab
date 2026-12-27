@@ -195,9 +195,9 @@ fn offer(kind: Kind, limits: &Limits, subagents: u32) -> ToolOffer {
         Kind::Calc => (
             "calc",
             "The calculator: every number you hand in is worked here, never in your head. It keeps a workbook file whose lines never change. \
-Each of `lines` is a given (a value read from a document, with its source), a line (a formula over earlier names; its only bare numbers are 0, 1, 2 and whole powers, so any other number is a given with a source) or a recheck (the same quantity by another formula; it must agree, or give `within`, a fraction, with `because`). \
-Arithmetic is exact and units are carried and must agree; `unit` converts the result. sqrt, exp, ln, log10, sin, cos, abs, min, max, floor, ceil and pi are known; ** is a power. \
-A line is computed until a recheck agrees, then recomputed. Run open before you hand in: it lists what has no second route yet. A correction is a new line under a new name.",
+Each of `lines` is a given (a value read from a document, with its source), a line (a formula over earlier names; its only bare numbers are 0, 1, 2 and whole powers, so any other number is a given with a source) or a recheck (the same quantity reached another way: the first formula reordered or padded is refused; it must agree, or give `within`, a fraction to 0.1, with `because`). \
+Arithmetic is exact and units are carried and must agree; `unit` converts the result. sqrt, exp, ln, log10, sin, cos, tan, asin, acos, atan (angles in rad), abs, min, max, floor, ceil and pi are known; interp(x, x0, y0, x1, y1) reads between two rows of a table; ** is a power. \
+A line is computed until a recheck agrees, then recomputed. Run open before you hand in: it lists what has no second route yet, or one that rests on an unchecked line. A correction is a new line under a new name.",
             vec![
                 param("action", ParamType::StrEnum { values: vec![b"run".to_vec(), b"show".to_vec(), b"open".to_vec()] }, true, "run adds lines; show prints lines with value, unit, state and formula or source; open lists what may not be used yet."),
                 param("book", text(4096), true, "The workbook file, for example notes/workbook.jsonl; made on the first run. Keep one per task and hand it in if a workbook is asked for."),
@@ -205,7 +205,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                     "lines",
                     ParamType::Array {
                         items: Box::new(ParamType::UncheckedObject),
-                        items_description: b"One given, line or recheck. Units: m mm cm km ft in yd mi sf sy cf cy gal L s min hr day gpm cfm cfs fps kg lbm N kN lb lbf kip Pa kPa MPa GPa psf psi ksi pcf W kW MW VA kVA MVA J kWh A kA V kV ohm rad deg pct, joined with * / ^ (lb/ft, m^4); another name is a unit of its own kind.".to_vec(),
+                        items_description: b"One given, line or recheck. Units: m um mm cm km ft in yd mi sf sy acre ha cf cy gal L s ms min hr day Hz gpm cfm cfs fps mph g kg t lbm K N kN MN lb lbf kip plf klf Pa kPa MPa GPa bar atm psf ksf psi ksi pcf W kW MW VA kVA MVA var kvar Mvar hp J kJ MJ Wh kWh MWh Btu A mA kA V kV ohm rad deg pct, joined with * / ^ (lb/ft, m^4); another name is a unit of its own kind, and the report says so.".to_vec(),
                         min_items: 0,
                         max_items: 200,
                     },

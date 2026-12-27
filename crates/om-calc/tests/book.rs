@@ -142,3 +142,207 @@ fn steel_and_functions_in_a_book() {
     assert_eq!(report, "Pcr = agrees\n");
     assert_eq!(entries(json)[0].kind, Kind::Given);
 }
+
+/// `entries` one after the other in one book: the last report and the book.
+fn run(json: &str) -> (String, String) {
+    call("", Action::Run, &entries(json), &[]).unwrap()
+}
+
+fn open(book: &str) -> String {
+    call(book, Action::Open, &[], &[]).unwrap().1
+}
+
+const AB: &str = r#"{"given":"a","value":"3","unit":"m","source":"plan"},
+ {"given":"b","value":"4","unit":"m","source":"plan"},
+ {"given":"c","value":"5","unit":"m","source":"plan"}"#;
+
+#[test]
+fn a_reordered_formula_is_not_a_second_route() {
+    for (line, unit, again) in [
+        ("a*b", "m^2", "b*a"),
+        ("a*b", "m^2", "a*b*1"),
+        ("a*b", "m^2", "2*a*b/2"),
+        ("a*b", "m^2", "-(-a*b)"),
+        ("a*a", "m^2", "a**2"),
+        ("a/b", "", "a*b**(-1)"),
+        ("a/b/c", "m^-1", "a/(c*b)"),
+        ("a + b", "m", "b + a"),
+        ("a - b", "m", "-b + a + 0*c"),
+        ("(a + b)*c", "m^2", "c*(b + a)"),
+        ("sqrt(a*b)", "m", "(b*a)**(1/2)"),
+        ("max(a, b)", "m", "max(b, a)"),
+    ] {
+        let (book, report) = run(&format!(
+            r#"[{AB}, {{"line":"x","formula":"{line}","unit":"{unit}"}},
+                {{"recheck":"x","formula":"{again}"}}]"#
+        ));
+        assert!(
+            report.contains("same formula again"),
+            "{line} by {again}: {report}"
+        );
+        assert!(open(&book).contains("x: no second route"), "{again}");
+    }
+}
+
+#[test]
+fn a_formula_worked_another_way_is_a_second_route() {
+    for (line, unit, again) in [
+        ("(a + b)*c", "m^2", "a*c + b*c"),
+        ("a**2 - b**2", "m^2", "(a - b)*(a + b)"),
+        ("sqrt(a**2 + b**2)", "m", "a/sin(atan(a/b))"),
+    ] {
+        let (_, report) = run(&format!(
+            r#"[{AB}, {{"line":"x","formula":"{line}","unit":"{unit}"}},
+                {{"recheck":"x","formula":"{again}"}}]"#
+        ));
+        assert!(
+            report.ends_with("x = agrees\n"),
+            "{line} by {again}: {report}"
+        );
+    }
+}
+
+#[test]
+fn a_recheck_may_not_rest_on_the_line_it_checks() {
+    let (_, report) = run(&format!(
+        r#"[{AB}, {{"line":"x","formula":"a*b","unit":"m^2"}},
+            {{"line":"half","formula":"x/2","unit":"m^2"}},
+            {{"recheck":"x","formula":"half + half"}}]"#
+    ));
+    assert!(
+        report.contains("the recheck of x uses x, through half"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_recheck_by_an_unchecked_line_leaves_the_line_open() {
+    let (book, report) = run(&format!(
+        r#"[{AB}, {{"line":"x","formula":"(a + b)*c","unit":"m^2"}},
+            {{"line":"w","formula":"a*c + b*c","unit":"m^2"}},
+            {{"recheck":"x","formula":"w"}}]"#
+    ));
+    assert!(report.ends_with("x = agrees\n"), "{report}");
+    assert_eq!(
+        open(&book),
+        "x: its recheck rests on w\nw: no second route\n5 lines, 2 may not be used yet\n"
+    );
+    // Once w has a route of its own, both may be used.
+    let more = entries(r#"[{"recheck":"w","formula":"c*(b + a)"}]"#);
+    let (book, _) = call(&book, Action::Run, &more, &[]).unwrap();
+    assert_eq!(open(&book), "5 lines, 0 may not be used yet\n");
+}
+
+#[test]
+fn a_tolerance_that_lets_anything_agree_is_refused() {
+    for within in ["1000", "0.11", "-0.01"] {
+        let (book, report) = run(&format!(
+            r#"[{AB}, {{"line":"x","formula":"a*b","unit":"m^2"}},
+                {{"recheck":"x","formula":"a*a","within":"{within}","because":"ok"}}]"#
+        ));
+        assert!(
+            report.contains("`within` is a fraction from 0 to 0.1"),
+            "{report}"
+        );
+        assert!(open(&book).contains("x: no second route"));
+    }
+}
+
+#[test]
+fn angles_and_a_table_between_two_rows() {
+    // References worked apart from this crate, with mpmath at 60 digits.
+    let (_, report) = run(r#"[{"given":"h","value":"0.5","source":"x"},
+        {"given":"k","value":"0.75","source":"x"},
+        {"given":"big","value":"200","source":"x"},
+        {"given":"o","value":"0.6","source":"x"},
+        {"line":"t","formula":"tan(h)"},
+        {"line":"at","formula":"atan(k)"},
+        {"line":"ab","formula":"atan(big)"},
+        {"line":"as","formula":"asin(o)"},
+        {"line":"ac","formula":"acos(-o)"},
+        {"line":"one","formula":"asin(1) + acos(1)"},
+        {"line":"d","formula":"atan(1)","unit":"deg"}]"#);
+    for says in [
+        "t = 0.546302489844\n",
+        "at = 0.643501108793\n",
+        "ab = 1.56579636846\n",
+        "as = 0.643501108793\n",
+        "ac = 2.21429743559\n",
+        "one = 1.57079632679\n",
+        "d = 45\n",
+    ] {
+        assert!(report.contains(says.trim_end()), "{says}: {report}");
+    }
+    let table = r#"{"given":"x","value":"12","unit":"ft","source":"plan"},
+        {"given":"x0","value":"10","unit":"ft","source":"table row 1"},
+        {"given":"y0","value":"50","unit":"psf","source":"table row 1"},
+        {"given":"x1","value":"20","unit":"ft","source":"table row 2"},
+        {"given":"y1","value":"40","unit":"psf","source":"table row 2"}"#;
+    let (_, report) = run(&format!(
+        r#"[{table}, {{"line":"y","formula":"interp(x, x0, y0, x1, y1)","unit":"psf"}}]"#
+    ));
+    assert!(report.ends_with("y = 48 psf\n"), "{report}");
+    for (formula, says) in [
+        ("interp(x + x, x0, y0, x1, y1)", "outside the two rows"),
+        ("interp(x, x0, y0, x0, y1)", "the same place"),
+        ("interp(y0, x0, y0, x1, y1)", "units do not agree"),
+        ("interp(x, x0, y0)", "interp takes"),
+        ("asin(2)", "between -1 and 1"),
+    ] {
+        let (_, report) = run(&format!(
+            r#"[{table}, {{"line":"y","formula":"{formula}","unit":"psf"}}]"#
+        ));
+        assert!(report.contains(says), "{formula}: {report}");
+    }
+}
+
+#[test]
+fn trade_units_convert_and_a_strange_one_is_named() {
+    for (value, from, to, shows) in [
+        ("1", "hp", "ft*lbf/s", "550"),
+        ("1", "Btu", "J", "1055.05585262"),
+        ("12000", "Btu/hr", "W", "3516.85284207"),
+        ("1", "klf", "plf", "1000"),
+        ("1", "t", "kg", "1000"),
+        ("1", "tonne", "kg", "1000"),
+        ("1", "acre", "sf", "43560"),
+        ("1", "ha", "m^2", "10000"),
+        ("1", "bar", "kPa", "100"),
+        ("1", "atm", "Pa", "101325"),
+        ("1", "ksf", "psf", "1000"),
+        ("1", "MWh", "kWh", "1000"),
+        ("60", "mph", "fps", "88"),
+        ("60", "Hz", "1/s", "60"),
+        ("1", "MJ", "kJ", "1000"),
+        ("5", "mA", "A", "0.005"),
+        ("1", "kvar", "kVA", "1"),
+    ] {
+        let to = to.replace("1/s", "s^-1");
+        let (_, report) = run(&format!(
+            r#"[{{"given":"v","value":"{value}","unit":"{from}","source":"x"}},
+                {{"line":"w","formula":"v","unit":"{to}"}}]"#
+        ));
+        assert!(
+            report.ends_with(&format!("w = {shows} {to}\n")),
+            "{from}: {report}"
+        );
+    }
+    // A scale with its own zero cannot be carried by a factor.
+    for name in ["degC", "degF", "C", "F", "\u{b0}C"] {
+        let (_, report) = run(&format!(
+            r#"[{{"given":"v","value":"20","unit":"{name}","source":"x"}}]"#
+        ));
+        assert!(
+            report.contains("give a temperature in K"),
+            "{name}: {report}"
+        );
+    }
+    // Short, long and metric tons differ, and so do force and mass.
+    let (_, report) = run(r#"[{"given":"v","value":"20","unit":"ton","source":"x"}]"#);
+    assert!(report.contains("which ton"), "{report}");
+    let (_, report) = run(r#"[{"given":"v","value":"20","unit":"piles/day","source":"x"}]"#);
+    assert_eq!(
+        report,
+        "v = 20 piles/day (piles is not a unit known here: a kind of its own)\n"
+    );
+}

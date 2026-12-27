@@ -414,6 +414,30 @@ mod fx {
             .clone()
     }
 
+    /// atan(t) for 0 <= t <= 1: halved until at most 1/8, then its series.
+    pub fn atan(t: &BigInt) -> BigInt {
+        let s = s();
+        let eighth = round_div(&s, &BigInt::from(8));
+        let (mut t, mut halvings) = (t.clone(), 0u32);
+        while t > eighth {
+            // atan t = 2 atan(t / (1 + sqrt(1 + t^2)))
+            let root = (&s * &s + &t * &t).sqrt();
+            t = round_div(&(&t * &s), &(&s + root));
+            halvings += 1;
+        }
+        let t2 = round_div(&(&t * &t), &s);
+        let (mut sum, mut power, mut k) = (t.clone(), t, 3u32);
+        loop {
+            power = -round_div(&(&power * &t2), &s);
+            let term = round_div(&power, &BigInt::from(k));
+            if term.is_zero() {
+                return sum << halvings as usize;
+            }
+            sum += term;
+            k += 2;
+        }
+    }
+
     /// ln 2 = 2 atanh(1/3); worked once.
     pub fn ln2() -> BigInt {
         static LN2: std::sync::OnceLock<BigInt> = std::sync::OnceLock::new();
@@ -535,6 +559,48 @@ pub fn wave(x: &Rat, odd: bool) -> Result<Rat, Refused> {
     let xf = x.to_fixed(WORK);
     let r = xf.mod_floor(&two_pi);
     kept(fx::wave(&r, odd))
+}
+
+/// The angle in radians, between -pi/2 and pi/2, whose tangent is x.
+pub fn atan(x: &Rat) -> Result<Rat, Refused> {
+    if x.is_zero() {
+        return Ok(Rat::int(0));
+    }
+    if x.is_negative() {
+        return Ok(atan(&x.neg())?.neg());
+    }
+    if x <= &Rat::int(1) {
+        return kept(fx::atan(&x.to_fixed(WORK)));
+    }
+    let rest = fx::atan(&Rat::int(1).div(x)?.to_fixed(WORK));
+    kept(round_div(&fx::pi(), &BigInt::from(2)) - rest)
+}
+
+/// The angle in radians, between -pi/2 and pi/2, whose sine is x.
+pub fn asin(x: &Rat) -> Result<Rat, Refused> {
+    let one = Rat::int(1);
+    if x.abs() > one {
+        return refuse("asin of a number not between -1 and 1");
+    }
+    if x.abs() == one {
+        return pi()?.mul(&x.mul(&Rat::ratio(1, 2))?);
+    }
+    let (other, _) = sqrt(&one.sub(&x.mul(x)?)?)?;
+    atan(&x.div(&other)?.round_sig(KEEP)?)
+}
+
+/// The angle in radians, between 0 and pi, whose cosine is x.
+pub fn acos(x: &Rat) -> Result<Rat, Refused> {
+    let one = Rat::int(1);
+    if x.abs() > one {
+        return refuse("acos of a number not between -1 and 1");
+    }
+    if x == &one.neg() {
+        return pi();
+    }
+    // acos x = 2 atan(sqrt((1 - x) / (1 + x))): no digits lost near 1.
+    let (root, _) = sqrt(&one.sub(x)?.div(&one.add(x)?)?)?;
+    atan(&root)?.mul(&Rat::int(2))
 }
 
 /// x^b for a broken power b: exp(b ln x); x must not be below zero.
