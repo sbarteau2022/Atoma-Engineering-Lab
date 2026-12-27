@@ -1,0 +1,145 @@
+# The scheduler crates and PR-SCHED-4 (ONE_MIND.md §6, packet PB-1) on GitHub's hosted M1 VM (macos-15, arm64), with no Mac of ours.
+# By hand, or on a push to a test branch `submit/m1-pb1-*` (a push needs only contents access, which the owner's
+# token has; a re-run of a job does not). Not a merge check.
+#
+# Before PR-SCHED-4 is frozen it runs with `read: false` and reads no outcome. It runs the whole suites of the
+# three crates packet PB-1 touches, in their order of dependence: om-sched, om-drive, om-server. PR-SCHED-4's
+# gate and precondition are tests in om-drive's suite. A suite with a failure stops the job, so nothing after a
+# red suite runs and no result is read from one (R12). It keeps the SHA-256 of the sitting's outcome rows (a
+# digest says nothing of what the rows hold) and compares it with the same digest made on Linux: the block's
+# gate asks the same rows on both machines. Reading the rows is for the sitting after the freeze: by hand with
+# `read: true`, or by a push to a branch named `submit/m1-pb1-read-*` (the owner's token can push but cannot
+# dispatch). It also writes the rows.
+name: sched-m1
+
+on:
+  workflow_dispatch:
+    inputs:
+      read:
+        description: "Write PR-SCHED-4's outcome rows (only after the block is frozen by someone other than its author)"
+        type: boolean
+        default: false
+  push:
+    branches: ["submit/m1-pb1-**"]
+
+permissions:
+  contents: read
+
+env:
+  # Whether this run reads PR-SCHED-4's outcome rows (only after the block is frozen).
+  PB1_READ: ${{ inputs.read == true || startsWith(github.ref_name, 'submit/m1-pb1-read-') }}
+
+jobs:
+  m1:
+    name: Scheduler suites and PR-SCHED-4 (M1)
+    if: ${{ !github.event.repository.private }}
+    # macos-15 (arm64) is an Apple M1 VM, which is what this job needs; the first step records the chip. Not
+    # xcode-27: these suites use no GPU, and on 2026-12-27 xcode-27 runners were not acquired in 15 minutes, twice.
+    runs-on: macos-15
+    timeout-minutes: 150
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Name the machine
+        run: |
+          mkdir -p "$RUNNER_TEMP/pb1"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; rustc --version; cargo --version; git rev-parse HEAD; } \
+            | tee "$RUNNER_TEMP/pb1/machine.txt"
+
+      - name: om-sched, the whole suite
+        run: |
+          set -o pipefail
+          cargo test -p om-sched --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/pb1/om-sched.txt"
+
+      - name: om-drive, the whole suite (PR-SCHED-4's gate and precondition are in it)
+        env:
+          OM_PB1_DIGEST: ${{ runner.temp }}/pb1/rows-m1.sha256
+        run: |
+          set -o pipefail
+          cargo test -p om-drive --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/pb1/om-drive.txt"
+          test -s "$OM_PB1_DIGEST"
+
+      - name: om-server, the whole suite
+        run: |
+          set -o pipefail
+          cargo test -p om-server --locked --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/pb1/om-server.txt"
+
+      - name: PR-SCHED-4's outcome rows (only after the freeze)
+        if: ${{ env.PB1_READ == 'true' }}
+        env:
+          OM_PB1_READ: "1"
+          OM_PB1_OUT: ${{ runner.temp }}/pb1/rows-m1.tsv
+        run: |
+          set -o pipefail
+          cargo test -p om-drive --locked --test pb1_prefix_depth pr_sched_4 -- --nocapture 2>&1 \
+            | tee "$RUNNER_TEMP/pb1/read-m1.txt"
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sched-m1
+          path: ${{ runner.temp }}/pb1/
+
+  linux:
+    name: PR-SCHED-4's rows digest (Linux)
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install the stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: PR-SCHED-4's sitting, gate and precondition
+        env:
+          OM_PB1_DIGEST: ${{ runner.temp }}/pb1/rows-linux.sha256
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/pb1"
+          cargo test -p om-drive --locked --test pb1_prefix_depth -- --nocapture 2>&1 | tee "$RUNNER_TEMP/pb1/om-drive-pb1.txt"
+          test -s "$OM_PB1_DIGEST"
+
+      - name: PR-SCHED-4's outcome rows (only after the freeze)
+        if: ${{ env.PB1_READ == 'true' }}
+        env:
+          OM_PB1_READ: "1"
+          OM_PB1_OUT: ${{ runner.temp }}/pb1/rows-linux.tsv
+        run: cargo test -p om-drive --locked --test pb1_prefix_depth pr_sched_4 -- --nocapture
+
+      - name: Keep the logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sched-linux
+          path: ${{ runner.temp }}/pb1/
+
+  same-rows:
+    name: The same rows on the M1 and on Linux
+    needs: [m1, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: rows
+
+      - name: Compare the digests (and the rows, when they were written)
+        run: |
+          m1=$(cat rows/sched-m1/rows-m1.sha256)
+          linux=$(cat rows/sched-linux/rows-linux.sha256)
+          echo "M1    $m1"
+          echo "Linux $linux"
+          test "$m1" = "$linux"
+          if [ -f rows/sched-m1/rows-m1.tsv ] && [ -f rows/sched-linux/rows-linux.tsv ]; then
+            cmp rows/sched-m1/rows-m1.tsv rows/sched-linux/rows-linux.tsv
+          fi
