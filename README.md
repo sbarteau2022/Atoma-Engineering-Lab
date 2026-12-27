@@ -125,7 +125,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-intel` | engine | hardware, model facts and operator statement to an activation; kernel registry and selection |
 | `om-pmath` | engine | pinned float32 math, twin of `native/rt/rt_pmath.h` |
 | `om-regulator` | engine | the free-energy regulator outside the model: shadow or acting decisions as chained receipts |
-| `om-sched` | engine | deterministic scheduler core: three policies, chained decision records |
+| `om-sched` | engine | deterministic scheduler core: four policies (one an unmeasured challenger), chained decision records |
 | `om-server` | engine | the process edge: HTTP/1.1, h2c, TLS 1.3, token and OpenAI-shaped routes, relay to an API model |
 | `om-torus` | engine | D-2 toroidal kernels, clock, ledger, hold, and the recall store draft lane R reads |
 | `om-transduce` | engine | boundary transducer: one tokenizer program per vocabulary, typed hashed spans |

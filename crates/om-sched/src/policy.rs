@@ -1,6 +1,6 @@
 //! The decision points of the scheduler, as a typed interface, the default
-//! policy that implements them, the reuse policy of packet SC-1 and the lane
-//! policy of packet SC-2.
+//! policy that implements them, the reuse policy of packet SC-1, the lane
+//! policy of packet SC-2 and the prefix-depth challenger of packet PB-1.
 //!
 //! Provenance: the rules are the source's (table below;
 //! `sandbox/scheduler/src/rt/scheduler.rs` and `policy.rs` at `e2ef7dc524` of
@@ -70,6 +70,19 @@
 //! still preempt, so the core cannot stall on it). The class quota is the
 //! overtake bound: a background request is overtaken by at most 8
 //! admissions of any class, then nothing behind it is admitted before it.
+//!
+//! Packet PB-1 adds [`FcfsPrefixDepth`] (`fcfs-prefix-depth`, version 1),
+//! the challenger of PR-SCHED-4 (ONE_MIND.md §6): `fcfs-reuse` with one
+//! rule replaced, ablated against `fcfs-reuse` itself:
+//!
+//! | Method | Rule |
+//! |---|---|
+//! | [`Policy::evict`] | lowest [`prefix_value`] first: Laplace's ratio times `prefix_depth + 1`, exact ratios; ties by LRU, then page index |
+//! | every other method | `fcfs-reuse`'s |
+//!
+//! Its rules text is [`PREFIX_DEPTH_RULES`] followed by the whole of
+//! [`REUSE_RULES`] ([`prefix_depth_rules`]). It is off unless a run names
+//! it, and nothing measures it before PR-SCHED-4 is frozen.
 //!
 //! Packet SC-4 adds [`Policy::width`], answered by no policy of this crate
 //! (default `None`: `max_running`, so every decision head above is
@@ -1004,6 +1017,104 @@ impl Policy for FcfsReuse {
     }
 }
 
+// ------------------------------------------------ packet PB-1: prefix depth
+
+/// Packet PB-1, the challenger of PR-SCHED-4 (ONE_MIND.md §6): `fcfs-reuse`
+/// with the eviction value of a candidate multiplied by its prefix depth
+/// plus one. Version 1. Off by default; a run takes it only by name.
+///
+/// What it claims and what it does not. Its author's reason (branch
+/// `codex/prefix-bundle-policy`, 2026-12-27, there named
+/// `fcfs-prefix-bundle`): a deeper page stands for more earlier context, so
+/// keeping it keeps more reusable prefix tokens. Against that, read in this
+/// crate: the candidates are leaves ([`EvictionView::candidates`]), so
+/// keeping a leaf at depth `d` saves its own `page_tokens` whatever `d` is,
+/// and [`reuse_probability`] leaves `prefix_depth` unread on purpose, for
+/// want of a measurement. It models no bundle of K/V pages and recurrent
+/// checkpoint and no restore cost: [`PageMeta`] holds neither. It is renamed
+/// for what it reads. Whether the depth term helps is PR-SCHED-4's question,
+/// answered against [`FcfsReuse`] (the same rules with the term removed),
+/// not assumed here.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FcfsPrefixDepth;
+
+/// The name of the prefix-depth policy.
+pub const PREFIX_DEPTH_POLICY_NAME: &str = "fcfs-prefix-depth";
+/// The version of the prefix-depth policy.
+pub const PREFIX_DEPTH_POLICY_VERSION: u32 = 1;
+/// The rules of [`FcfsPrefixDepth`]: its own eviction rule, then the whole
+/// of [`REUSE_RULES`], whose evict rule its own replaces; so a change to
+/// `fcfs-reuse` changes its digest.
+pub const PREFIX_DEPTH_RULES: &str = "\
+evict (replaces fcfs-reuse's evict below): lowest prefix value first, where the prefix value of a cached leaf page is the exact ratio (hits + 1) x (prefix_depth + 1) / (hits + age + 2), with age = the scheduler's access counter now minus the page's last access and prefix_depth = the page's block position in its prefix (0 = first block), compared exactly as integers; ties by least recently used, then by page index and generation; a hashed page asked for a host tier; \
+everything else is fcfs-reuse's: ";
+
+/// The prefix value of a candidate: [`reuse_probability`] times
+/// `prefix_depth + 1`, an exact ratio (it may exceed one; it is an order,
+/// not a probability).
+pub fn prefix_value(meta: &PageMeta, now: u64) -> Ratio {
+    let p = reuse_probability(meta, now);
+    Ratio {
+        num: p.num * (u128::from(meta.prefix_depth) + 1),
+        den: p.den,
+    }
+}
+
+impl FcfsPrefixDepth {
+    /// Every candidate index, lowest [`prefix_value`] first, ties by
+    /// `last_access`, then by `(index, generation)`: [`FcfsReuse::rank_by`]
+    /// with the depth term.
+    pub fn rank(view: &EvictionView<'_>) -> Vec<usize> {
+        FcfsReuse::rank_by(view, |m| prefix_value(m, view.now))
+    }
+}
+
+impl Policy for FcfsPrefixDepth {
+    fn id(&self) -> PolicyId {
+        PolicyId {
+            name: PREFIX_DEPTH_POLICY_NAME,
+            version: PREFIX_DEPTH_POLICY_VERSION,
+        }
+    }
+
+    fn rules(&self) -> &'static str {
+        prefix_depth_rules()
+    }
+
+    fn admission(&self, view: &AdmissionView) -> Admission {
+        FcfsReuse.admission(view)
+    }
+
+    fn evict(&self, view: &EvictionView<'_>) -> Vec<Victim> {
+        Self::rank(view)
+            .into_iter()
+            .take(view.need as usize)
+            .map(|candidate| Victim {
+                candidate,
+                placement: Placement::Host,
+            })
+            .collect()
+    }
+
+    fn take(&self, view: &SeqView) -> Take {
+        FcfsReuse.take(view)
+    }
+
+    fn shrink(&self, view: &ShrinkView) -> Option<u32> {
+        FcfsReuse.shrink(view)
+    }
+
+    fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
+        FcfsReuse.preempt(view)
+    }
+}
+
+/// [`PREFIX_DEPTH_RULES`] followed by [`REUSE_RULES`], built once.
+pub fn prefix_depth_rules() -> &'static str {
+    static RULES: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| format!("{PREFIX_DEPTH_RULES}{REUSE_RULES}"))
+}
+
 // ------------------------------------------------------- packet SC-2: lanes
 
 /// Packet SC-2. How many waiting requests one admission round considers:
@@ -1482,6 +1593,114 @@ mod tests {
         });
         assert_eq!(all.len(), 4);
         assert!(all.iter().all(|v| v.placement == Placement::Host));
+    }
+
+    fn ev_depth(cands: &[PageMeta], need: u32, now: u64) -> Vec<u32> {
+        FcfsPrefixDepth
+            .evict(&EvictionView {
+                need,
+                candidates: cands,
+                now,
+                page_tokens: 4,
+                calibration: &ReuseCalibration::new(),
+                class: 0,
+            })
+            .iter()
+            .map(|v| cands[v.candidate].page.index)
+            .collect()
+    }
+
+    fn at_depth(m: PageMeta, prefix_depth: u32) -> PageMeta {
+        PageMeta { prefix_depth, ..m }
+    }
+
+    /// Packet PB-1. The prefix value is Laplace's ratio times depth + 1,
+    /// exactly; it orders where `fcfs-reuse` does not; with every depth 0 it
+    /// is `fcfs-reuse`'s order, ties included.
+    #[test]
+    fn prefix_depth_evicts_lowest_prefix_value_then_lru_then_page_index() {
+        // now 20. Page 4: depth 0, hits 0, last 19: 1 x 1 / 3 = 1/3.
+        // Page 5: depth 3, hits 0, last 10: 1 x 4 / 12 = 1/3, older.
+        // Page 6: depth 0, hits 3, last 17: 4 x 1 / 8 = 1/2.
+        // Page 7: depth 9, hits 0, last 2: 1 x 10 / 20 = 1/2, older.
+        let cands = [
+            at_depth(meta(4, 19, 0), 0),
+            at_depth(meta(5, 10, 0), 3),
+            at_depth(meta(6, 17, 3), 0),
+            at_depth(meta(7, 2, 0), 9),
+        ];
+        assert_eq!(
+            prefix_value(&cands[1], 20).cmp_exact(&r(1, 3)),
+            std::cmp::Ordering::Equal
+        );
+        // Equal values break by the older access: 5 before 4, 7 before 6.
+        assert_eq!(ev_depth(&cands, 4, 20), vec![5, 4, 7, 6]);
+        assert_eq!(ev_depth(&cands, 1, 20), vec![5], "stops at need");
+        // fcfs-reuse (no depth term) takes the deep, old page 7 first.
+        assert_eq!(ev(&cands, 4, 20), vec![7, 5, 4, 6]);
+        // The case the audit named: a hot shallow page against a stale deep
+        // one. Page 8: depth 0, hits 3, last 10 = 4/15; page 9: depth 30,
+        // hits 0, last 0 = 31/22. The challenger evicts the hot page.
+        let hot = [at_depth(meta(8, 10, 3), 0), at_depth(meta(9, 0, 0), 30)];
+        assert_eq!(ev_depth(&hot, 1, 20), vec![8]);
+        assert_eq!(ev(&hot, 1, 20), vec![9]);
+        // Every depth 0: the challenger's order is fcfs-reuse's.
+        let flat = [
+            meta(3, 10, 5),
+            meta(1, 18, 0),
+            meta(2, 12, 0),
+            meta(0, 16, 1),
+        ];
+        assert_eq!(ev_depth(&flat, 4, 20), ev(&flat, 4, 20));
+        // No overflow at the extremes of the view's fields.
+        let big = [at_depth(
+            PageMeta {
+                hits: u64::MAX,
+                last_access: 0,
+                ..pm(1, 0)
+            },
+            u32::MAX,
+        )];
+        assert_eq!(ev_depth(&big, 1, u64::MAX), vec![1]);
+    }
+
+    /// Packet PB-1. The challenger has an identity of its own, its rules
+    /// are its evict rule followed by the whole of `fcfs-reuse`'s, and every
+    /// other decision is `fcfs-reuse`'s.
+    #[test]
+    fn prefix_depth_has_its_own_digest_and_follows_reuse_rules() {
+        assert_eq!(
+            FcfsPrefixDepth.rules(),
+            format!("{PREFIX_DEPTH_RULES}{REUSE_RULES}")
+        );
+        let d = policy_digest(&FcfsPrefixDepth);
+        assert_ne!(d, policy_digest(&FcfsReuse));
+        assert_ne!(d, policy_digest(&FcfsLazyLru));
+        assert_ne!(d, policy_digest(&FcfsLane));
+        assert_eq!(
+            d,
+            policy_digest_of(
+                PREFIX_DEPTH_POLICY_NAME,
+                PREFIX_DEPTH_POLICY_VERSION,
+                &format!("{PREFIX_DEPTH_RULES}{REUSE_RULES}"),
+                None
+            )
+        );
+        let runs = [rv(1, 40, 0, 20), rv(2, 8, 0, 20), rv(3, 16, 1, 2)];
+        let view = PreemptView {
+            growing: 9,
+            candidates: &runs,
+            grower: rv(9, 8, 0, 5),
+            step_empty: false,
+        };
+        assert_eq!(FcfsPrefixDepth.preempt(&view), FcfsReuse.preempt(&view));
+        let shrink = ShrinkView {
+            seq_id: 9,
+            asked: 8,
+            fits: 3,
+            pending: 20,
+        };
+        assert_eq!(FcfsPrefixDepth.shrink(&shrink), FcfsReuse.shrink(&shrink));
     }
 
     fn rv(seq_id: u64, computed: u32, times_preempted: u32, steps: u32) -> RunView {

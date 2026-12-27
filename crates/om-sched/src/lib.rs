@@ -27,7 +27,8 @@
 //! - [`policy`]: the decision points as a trait, the source's rules as the
 //!   default implementation, [`policy::FcfsLazyLru`], the reuse policy of
 //!   packet SC-1, [`policy::FcfsReuse`], and the lane policy of packet
-//!   SC-2, [`policy::FcfsLane`].
+//!   SC-2, [`policy::FcfsLane`], and the challenger of PR-SCHED-4 (packet
+//!   PB-1), [`policy::FcfsPrefixDepth`].
 //! - [`record`], [`log`], [`mod@replay`]: the records, the chained logs, replay.
 //! - [`refusal`]: every way the core says no, as data.
 //! - [`determinism`], [`pages`]: the source's seed derivation and block hash.
@@ -35,7 +36,7 @@
 //!
 //! # Stated limits
 //!
-//! - **Three policies.** The decision points are a trait; the default is the
+//! - **Four policies.** The decision points are a trait; the default is the
 //!   source's rules (`fcfs-lazy-lru`, version 1, digest unchanged), and
 //!   packet SC-1 adds `fcfs-reuse` (version 3: the lowest predicted reuse
 //!   evicted, the lowest expected loss preempted with anti-thrash
@@ -52,7 +53,11 @@
 //!   interactive, the own-class victim cost check, whole-recompute
 //!   re-admission): P1 in 49 steps and 5 preemptions, worst victim 2, still
 //!   not met on preemptions; the mixed-lane interactive request's first
-//!   token in 1 step, its stated bound of 3 met. The B4 and M6 flags
+//!   token in 1 step, its stated bound of 3 met. Packet PB-1 adds
+//!   `fcfs-prefix-depth`, PR-SCHED-4's challenger: `fcfs-reuse` with each
+//!   eviction candidate's value multiplied by its prefix depth plus one.
+//!   It is not a default and is unmeasured until PR-SCHED-4 is frozen and
+//!   sat. The B4 and M6 flags
 //!   of the source (calibrated budget, superpage, SRPT, prefix-hit order,
 //!   weighted budget, session hazard, spill) are off by default there, have
 //!   no caller, and rest on simulated evidence; they are not here. Stage OFF's
@@ -96,7 +101,7 @@ pub mod types;
 pub use abi::{StepPlan, StepResult};
 pub use log::{DecisionLog, DecisionReceipt, InputLog, InputReceipt};
 pub use machine::{never_ahead, Applied, NoAhead, Output, SchedulerCore, Session};
-pub use policy::{FcfsLane, FcfsLazyLru, FcfsReuse, Policy};
+pub use policy::{FcfsLane, FcfsLazyLru, FcfsPrefixDepth, FcfsReuse, Policy};
 pub use record::{Decision, InputEvent};
 pub use refusal::{Refusal, RefusalKind};
 pub use replay::{replay, verify, Replayed};

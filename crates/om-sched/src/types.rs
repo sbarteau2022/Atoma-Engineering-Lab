@@ -274,6 +274,15 @@ pub struct SchedStats {
     /// Packet SC-1. Tokens recompute preemptions threw away: the sum of the
     /// victims' computed tokens at each preemption.
     pub preempted_tokens: u64,
+    /// Packet PB-1. The sum of the evicted pages' `prefix_depth` (block
+    /// position in its prefix, 0 = first): with `evicted_pages`, the mean
+    /// depth of what a policy threw out. Counted at every page eviction,
+    /// whichever rule chose it. Not encoded in any record.
+    pub evicted_depth_sum: u64,
+    /// Packet PB-1. Evicted pages that had served at least one prefix hit
+    /// (`PageMeta::hits > 0`) when they were evicted. Not encoded in any
+    /// record.
+    pub evicted_hit_pages: u64,
 }
 
 /// Copy work the core asks its driver to do (sans-IO). The `Persist` actions

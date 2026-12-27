@@ -1901,6 +1901,10 @@ impl SchedulerCore {
         self.drop_prompt_ends_for_page(meta.page)?;
         self.free_pages.insert(k);
         self.stats.evicted_pages += 1;
+        self.stats.evicted_depth_sum += u64::from(meta.prefix_depth);
+        if meta.hits > 0 {
+            self.stats.evicted_hit_pages += 1;
+        }
         self.remember_evicted(meta);
         Ok(())
     }

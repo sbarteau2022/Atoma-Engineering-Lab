@@ -305,3 +305,87 @@ fn the_default_policy_sees_the_same_kind_of_counts_and_keeps_its_digest() {
         "d0881f6ca1f1f3dd09748412f8fa89585ea78bd4d29a16d9efa38b8c85eb0cc6"
     );
 }
+
+// ----------------------------------------------------------- packet PB-1
+
+/// A policy that answers as `inner` and keeps the prefix depth and hits of
+/// every candidate it names as a victim. A test double: what it keeps is
+/// the test's, not a rule.
+struct NamesVictims<P> {
+    inner: P,
+    named: Rc<std::cell::RefCell<Vec<(u32, u64)>>>,
+}
+
+impl<P: Policy> Policy for NamesVictims<P> {
+    fn id(&self) -> PolicyId {
+        self.inner.id()
+    }
+    fn rules(&self) -> &'static str {
+        self.inner.rules()
+    }
+    fn admission(&self, v: &crate::policy::AdmissionView) -> Admission {
+        self.inner.admission(v)
+    }
+    fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
+        let victims = self.inner.evict(v);
+        let mut named = self.named.borrow_mut();
+        for x in &victims {
+            let m = v.candidates[x.candidate];
+            named.push((m.prefix_depth, m.hits));
+        }
+        victims
+    }
+    fn take(&self, v: &SeqView) -> Take {
+        self.inner.take(v)
+    }
+    fn preempt(&self, v: &PreemptView<'_>) -> Option<usize> {
+        self.inner.preempt(v)
+    }
+    fn shrink(&self, v: &ShrinkView) -> Option<u32> {
+        self.inner.shrink(v)
+    }
+}
+
+/// Packet PB-1. `evicted_depth_sum` and `evicted_hit_pages` count the depth
+/// and the use of exactly the pages the policy evicted: a prompt cached,
+/// hit once by the same prompt, then pushed out whole by a long other one.
+#[test]
+fn the_depth_and_hits_of_every_evicted_page_are_counted() {
+    let mut k = cfg(false, true);
+    k.page_count = 8;
+    let named = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut s = session_with(
+        k,
+        Box::new(NamesVictims {
+            inner: crate::policy::FcfsPrefixDepth,
+            named: Rc::clone(&named),
+        }),
+    );
+    s.submit(req(1, (1..=17).collect(), 1)).unwrap();
+    run(&mut s, scripted_answers);
+    s.submit(req(2, (1..=17).collect(), 1)).unwrap();
+    run(&mut s, scripted_answers);
+    let hit = s.stats().prefix_hit_tokens;
+    assert!(hit >= 4, "the second prompt hit nothing: {:?}", s.stats());
+    assert_eq!(s.stats().evicted_pages, 0, "{:?}", s.stats());
+    s.submit(req(3, (100..=128).collect(), 1)).unwrap();
+    run(&mut s, scripted_answers);
+    let st = s.stats();
+    let named = named.borrow();
+    assert!(st.evicted_pages >= 1, "{st:?}");
+    assert_eq!(
+        st.evicted_pages,
+        named.len() as u64,
+        "every eviction here is the policy's: {named:?}"
+    );
+    assert_eq!(
+        st.evicted_depth_sum,
+        named.iter().map(|n| u64::from(n.0)).sum::<u64>()
+    );
+    assert_eq!(
+        st.evicted_hit_pages,
+        named.iter().filter(|n| n.1 > 0).count() as u64
+    );
+    assert!(st.evicted_hit_pages >= 1, "{st:?} {named:?}");
+    assert!(st.evicted_depth_sum >= 1, "{st:?} {named:?}");
+}
