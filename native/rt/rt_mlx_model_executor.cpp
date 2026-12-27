@@ -50,6 +50,7 @@
 #include "rt_pmath_mlx.h"
 #include "rt_sampling.h"
 #include "rt_qmv_rows.h"
+#include "rt_qmv_tile.h"
 #include "rt_sha256.h"
 
 #include <mlx/mlx.h>
@@ -621,7 +622,7 @@ public:
         take_kernel_answer();
         if (rows_ && !verify_arm_) {
             // The products first: the recurrent layer is made of them, and a refusal should name the smallest part.
-            if (!rt::kMlxMetal) check_linear_widths();
+            check_linear_widths();
             check_gated_delta_widths();
             if (rt::kMlxMetal) check_attention_widths();
             CacheBound::hand_back();  // the check's buffers, of every width
@@ -1104,10 +1105,20 @@ private:
     }
 
     // ---- forward building blocks (stream s_, native bfloat16) -------------
+    // x [N, H], one token a row, on Metal: one launch, each row with the bits it has alone.
+    mx::array row_kernel(const mx::array& x, const QLinear& q) const {
+        return rt_qmv_tile(x, q.weight, q.scales, q.biases, q.bits, *s_);
+    }
     mx::array linear(const mx::array& x, const QLinear& q) const {
         if (exact_) {
             ++pinned_nodes_;
             return rt::exact_qmv(x, q.weight, q.scales, q.biases, q.group, q.bits, *s_);
+        }
+        // On Metal one token, of a prompt or a step, has the kernel whose bits a row of several has (rt_qmv_tile.h).
+        if (rt::kMlxMetal && x.size() == size_t(x.shape(-1)) && rt_qmv_rows_takes(q.scales, q.group, q.bits)) {
+            mx::Shape shape = x.shape();
+            shape.back() = q.weight.shape(0);
+            return mx::reshape(row_kernel(mx::reshape(x, {1, x.shape(-1)}, *s_), q), shape, *s_);
         }
         return mx::quantized_matmul(x, q.weight, q.scales, q.biases, true, q.group, q.bits, "affine", *s_);
     }
@@ -1166,13 +1177,8 @@ private:
         // The exact product takes each row on its own already, at any count of rows.
         if (exact_) return mx::reshape(linear(flat, q), {N, 1, q.weight.shape(0)}, *s_);
         if (!rt::kMlxMetal) return library_rows(x, q);
-        // One launch takes every row: a thread of rt_qmv_rows holds the same state at any row count (rt_qmv_rows.h,
-        // rebuilt 2026-12-21 for H-ROWS-SPILL), and each row keeps the bits it has alone. Splitting the rows over
-        // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
-        // (ledger row R-042 holds whole passes of the kernel at 659464b, which this one replaced), so the default is
-        // one launch.
-        return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
-                           {N, 1, q.weight.shape(0)}, *s_);
+        // One launch takes every row, eight to a tile.
+        return mx::reshape(row_kernel(flat, q), {N, 1, q.weight.shape(0)}, *s_);
     }
     // Whether linear_rows can run every matrix of the model's decode step: on Metal the row kernel must take it, off
     // Metal linear() takes any. The feed-forward must be dense either way.
@@ -3331,8 +3337,9 @@ private:
         }
     }
 
-    // Off Metal: linear_rows over 2 to kQmvRowsMax rows gives each row the bits it has alone, for every shape and
-    // width of matrix the step has. Refused by name otherwise.
+    // linear_rows over 2 to kQmvRowsMax rows gives each row the bits it has alone, for every shape and
+    // width of matrix the step has. Refused by name otherwise. On Metal this holds the tile kernel to the lone one: that
+    // the matrix instruction adds as the lone kernel does is measured, not promised (rt_qmv_tile.h).
     void check_linear_widths() {
         std::vector<const QLinear*> all{w_->lm_head ? &*w_->lm_head : &w_->embed_tokens};
         for (const LayerWeights& l : w_->layers)
