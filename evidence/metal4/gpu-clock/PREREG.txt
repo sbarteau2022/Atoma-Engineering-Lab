@@ -1,0 +1,30 @@
+PR-GPU-CLOCK: where the time of our decode step goes, on the GPU's own clock. 2026-12-27, before any run.
+Provenance: written in this repository. It follows PR-HASH-SHARE, whose rule was: digest not the cause, then trace the step on the GPU's clock.
+
+Seen before this was written
+  PR-HASH-SHARE, run 51959415794 (branch claude/hash-share-m1), 8 streams, ms a step, 4-bit / 8-bit: ours 57.8 / 53.5, ours with the state's digest
+  left out 55.3 / 50.5, mlx-lm 23.2 / 27.2. The digest is 0.956 / 0.943 of a step: not the cause. With no arithmetic and no digest ours
+  takes 7.6 / 8.6.
+  PR-OUT-M1, 8-bit half (run 51891621939): leaving the recurrence out saves ours 13.7 ms and mlx-lm 6.7.
+  Both engines run the recurrence of all streams as one call of MLX's kernel on a float32 state of the same size.
+
+What is run (.github/workflows/metal-clock.yml, scripts/bench/gpu_clock.sh): GitHub's hosted M1, one runner a checkpoint, in process, prompts of
+4,000 bytes, 128 tokens, 1 and 8 streams, three runs an arm in an order and its reverse. A library put into both processes alike
+(scripts/bench/gpu_clock.mm) writes every command buffer's start and end on the GPU, its launches by kernel and its barriers.
+  ours, mlxlm              the step as it is, with the clock
+  ours-plain, mlxlm-plain  the same without the clock: what the clock costs
+  ours-each, mlxlm-each    MLX told to hand over a buffer after every operation: the GPU's time by kernel. Such a step is longer, and
+                           operations that ran side by side now run in turn, so its sums are read as shares and not as the step.
+Of the steady steps (tokens 33 to 120). GPU at work is the union of the buffers' times; idle is the rest of the step.
+
+Hypotheses at 8 streams, both checkpoints, with what kills each. The gap is our step less mlx-lm's.
+  G1  At least two thirds of the gap is GPU at work. 65 %. Under one third on both: the GPU waits for us, and the host's part is next.
+  G2  In the each arms our matrix product and recurrence together hold at least 60 % of the difference in GPU time. 55 %. Under 30 %, killed.
+  G3  Ours launches at most 1.5 times as many kernels a step as mlx-lm. 60 %. Over 2: the count itself is a suspect.
+  G4  The clock costs at most 5 % of either step. 80 %. Over 10 %: G1 is read from the difference of the two engines only.
+  G5  Tokens are the same in ours, ours-plain and ours-each. 97 %.
+What follows
+  G1 holds: the kernel with the largest difference in G2's table is the next thing built, against its own test.
+  G1 killed: the idle time is split between building the step, handing it over and reading it back.
+Read with care: a virtual M1 with 3 cores. A virtual GPU may give no times or times of the host's making; the reader refuses missing ones, and
+the sum of the each arm is held against the step to see whether they mean anything. Only ratios within a runner are read.
