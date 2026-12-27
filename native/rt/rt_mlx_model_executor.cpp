@@ -49,6 +49,7 @@
 #include "rt_fx_qmv_mlx.h"
 #include "rt_pmath_mlx.h"
 #include "rt_sampling.h"
+#include "rt_gdn_token.h"
 #include "rt_qmv_rows.h"
 #include "rt_qmv_tile.h"
 #include "rt_sha256.h"
@@ -1461,7 +1462,7 @@ private:
         q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
         k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
         auto gb = gd_gates(a, b, lw);
-        auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
+        auto res = gd_update({q, k, v, gb[0], gb[1]}, state);
         state = res[1];
         auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
         return linear(o, *lw.out_proj);
@@ -1470,6 +1471,17 @@ private:
     // The recurrence's inputs, one token a row: q, k [N, 1, Hk, Dk], v [N, 1, Hv, Dv], g, beta [N, 1, Hv].
     struct GdInputs { mx::array q, k, v, g, beta; };
     using GdIn = GdInputs;  // one row's, as RT_GDN_VERIFY_REPLAY keeps them
+    // The recurrence over in.q.shape(1) tokens: {output, state after}. On Metal one token has a kernel of its own
+    // (rt_gdn_token.h), in a prompt, a step, a verify row and its replay alike, so the four agree on its bits. Longer
+    // calls, other geometries and other devices keep MLX's.
+    std::vector<mx::array> gd_update(const GdInputs& in, const mx::array& state) const {
+        if (rt::kMlxMetal && in.q.shape(1) == 1 &&
+            rt_gdn_token_takes(in.q.shape(2), in.v.shape(2), in.q.shape(3), in.v.shape(3))) {
+            auto [y, after] = rt_gdn_token(in.q, in.k, in.v, in.g, in.beta, state, *s_);
+            return {y, after};
+        }
+        return mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, state, std::nullopt, *s_);
+    }
     // A verify pass's rows of one layer as RT_GDN_VERIFY_REPLAY keeps them.
     struct GdRows {
         uint32_t layer = 0;
@@ -1478,14 +1490,14 @@ private:
         std::vector<mx::array> convs;         // the conv window after row r
     };
     // gated_delta for one token of each of N sequences, one call of the recurrence for all (packet GDB). x [N, 1, H],
-    // conv [N, K-1, cd], state [N, Hv, Dv, Dk], row r of each being sequence r's. MLX's kernel gives each (row, head)
+    // conv [N, K-1, cd], state [N, Hv, Dv, Dk], row r of each being sequence r's. The kernel gives each (row, head)
     // threads of its own that read nothing of another; take_kernel_answer checks the bits at every width.
     mx::array gated_delta_rows(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state) const {
         const int N = x.shape(0), K = int(cfg_.gd_conv_kernel);
         auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
         conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
         return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
-            auto res = mx::fast::gated_delta_update(in.q, in.k, in.v, in.g, in.beta, state, std::nullopt, *s_);
+            auto res = gd_update(in, state);
             state = res[1];
             return res[0];
         });
@@ -1507,9 +1519,9 @@ private:
         return gated_delta_windows(x, li, mx::concatenate(windows, 0, *s_), [&](const GdInputs& in) {
             std::vector<mx::array> y;
             for (int r = 0; r < M; ++r) {
-                auto res = mx::fast::gated_delta_update(row_of(in.q, r), row_of(in.k, r), row_of(in.v, r),
-                                                        row_of(in.g, r), row_of(in.beta, r),
-                                                        r == 0 ? state : states[size_t(r - 1)], std::nullopt, *s_);
+                auto res = gd_update({row_of(in.q, r), row_of(in.k, r), row_of(in.v, r), row_of(in.g, r),
+                                      row_of(in.beta, r)},
+                                     r == 0 ? state : states[size_t(r - 1)]);
                 y.push_back(res[0]);
                 states.push_back(res[1]);
             }
@@ -1540,7 +1552,7 @@ private:
             mx::array running = state;
             for (int r = 0; r < M; ++r) {
                 GdIn gi{row_of(in.q, r), row_of(in.k, r), row_of(in.v, r), row_of(in.g, r), row_of(in.beta, r)};
-                auto res = mx::fast::gated_delta_update(gi.q, gi.k, gi.v, gi.g, gi.beta, running, std::nullopt, *s_);
+                auto res = gd_update(gi, running);
                 rp.rows.push_back(std::move(gi));
                 y.push_back(res[0]);
                 running = res[1];
@@ -2614,7 +2626,7 @@ private:
             mx::array st = l.state0;
             for (uint32_t r = 0; r <= last; ++r) {
                 const GdIn& gi = l.rows[r];
-                st = mx::fast::gated_delta_update(gi.q, gi.k, gi.v, gi.g, gi.beta, st, std::nullopt, *s_)[1];
+                st = gd_update(gi, st)[1];
             }
             out.push_back({l.layer, l.convs[last], st, std::nullopt});
         }
