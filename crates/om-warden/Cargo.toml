@@ -1,0 +1,21 @@
+[package]
+name = "om-warden"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Plane 1 always-on integrity warden and tamper-locked agent cage: framed MAC log with torn-tail recovery, split Ed25519 offline unlock, unified TrustedRefPolicy, Tier 2 -> Tier 1 escalation, and aggregated watchdog summaries."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+sha2 = "0.10.9"
+hmac = "0.12.1"
+ed25519-dalek = "2.2.0"
+subtle = "2.6.1"
+
+[[bin]]
+name = "om-warden-ctl"
+path = "src/main.rs"

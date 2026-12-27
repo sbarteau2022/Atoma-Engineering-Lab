@@ -1,0 +1,18 @@
+[package]
+name = "om-expon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Plane 2 native Model Exponentiators: recurrent typed-IR DAG codebase graph (Tarjan SCC, minimal slice, blast radius, determinism radar), SITREP review compiler, R15-separated diff-scoped AST mutator, and compiled brigade SkillSpec plugins."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-warden = { path = "../om-warden" }
+sha2 = "0.10.9"
+syn = { version = "=2.0.119", features = ["full", "visit"] }
+proc-macro2 = { version = "=1.0.107", features = ["span-locations"] }
+quote = "=1.0.47"

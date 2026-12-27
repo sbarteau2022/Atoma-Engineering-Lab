@@ -3663,6 +3663,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "om-expon"
+version = "0.1.0"
+dependencies = [
+ "om-ir",
+ "om-warden",
+ "proc-macro2",
+ "quote",
+ "sha2 0.10.9",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "om-fixed"
 version = "0.1.0"
 dependencies = [
@@ -3988,6 +4000,17 @@ dependencies = [
  "sha2 0.10.9",
  "unicode-general-category",
  "unicode-normalization-alignments",
+]
+
+[[package]]
+name = "om-warden"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "hmac 0.12.1",
+ "om-ir",
+ "sha2 0.10.9",
+ "subtle",
 ]
 
 [[package]]
