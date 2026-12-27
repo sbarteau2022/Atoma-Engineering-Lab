@@ -377,8 +377,10 @@ pub trait BusPort {
     /// Every down message for this run that has arrived and was not taken
     /// before, in arrival order, without waiting. Empty when none.
     fn poll(&mut self) -> Result<Vec<Vec<u8>>, OmError>;
-    /// Waits up to `millis` for a down message, then answers as `poll`.
-    /// Empty when the wait passed with none.
+    /// Waits up to `millis` for the answer to a proposal, then answers as
+    /// `poll`, with whatever else came in the meantime. Only a message that
+    /// `BusMessage::ends_wait` names ends it early: ended by a nudge, it
+    /// would read as a coordinator that stayed silent.
     fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError>;
     /// The tap (packet COORD-3, card section 3.4): one sealed entry of the
     /// run's chain, handed over as it is minted, each entry once and in

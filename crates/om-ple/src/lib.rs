@@ -12,16 +12,22 @@
 //! [`stream`], [`model`]). The loop, its budgets, its archive and its record
 //! are `om-harness`'s, and nothing in it is changed for this.
 
+pub mod board;
+pub mod coordinate;
 pub mod delegate;
 pub mod deliverables;
+pub mod documents;
 pub mod egress;
+pub mod gate;
 pub mod mcp;
 pub mod model;
 pub mod plan;
 pub mod session;
 pub mod stream;
 pub mod tools;
+pub mod workspace;
 
+use board::Board;
 use egress::Proxies;
 use model::Settings;
 use plan::Desk;
@@ -81,8 +87,11 @@ impl Server {
                 key: self.key.clone(),
                 proxies: self.proxies.clone(),
                 records: record.clone(),
-                keep: self.keep,
+                board: Board::new(record.join("board.jsonl")),
+                deliverables: Vec::new(),
                 runs: AtomicU64::new(0),
+                groups: AtomicU64::new(0),
+                documents: AtomicU64::new(0),
             })
         }))
         .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));

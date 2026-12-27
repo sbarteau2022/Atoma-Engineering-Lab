@@ -4,3 +4,6 @@ name: atoma-lab
 model_api: google-cloud/gemini-4-hydrogen
 install: bash {src}/install.sh
 serve: python3 {src}/serve.py
+env:
+  # The brigade: how many engineers the lead may have at work at once.
+  OM_PLE_SUBAGENTS: "3"

@@ -11,7 +11,7 @@
 //! under a heading that does. Reading words is a guess, and two rules hold
 //! its cost down. A path that holds something when the run opens is an input,
 //! not a deliverable, and is dropped. And a finish is refused for a missing
-//! path [`REFUSALS`] times, not for ever ([`FinishCheck`]).
+//! path [`REFUSALS`] times, not for ever ([`crate::gate`]).
 //!
 //! At a quarter, half and three quarters of the work time the lead's next tool
 //! result carries a notice naming each deliverable still missing or empty.
@@ -19,8 +19,6 @@
 //! reported instead of nothing. Neither writes a deliverable: the model does.
 
 use crate::session::Session;
-use om_harness::{VerifierPort, VerifyAnswer};
-use om_ir::error::OmError;
 use std::time::{Duration, Instant};
 
 /// At most this many paths are watched; the first ones named are kept and the
@@ -272,7 +270,7 @@ fn is_path(token: &str) -> bool {
 }
 
 /// A path as one word of `sh`.
-fn quoted(path: &str) -> String {
+pub fn quoted(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
 }
 
@@ -317,59 +315,6 @@ pub fn missing(session: &Session, paths: &[String]) -> Result<Vec<String>, Strin
         .filter(|(_, size)| size.unwrap_or(0) == 0)
         .map(|(path, _)| path.clone())
         .collect())
-}
-
-/// The name the plan gives [`FinishCheck`].
-pub const FINISH_CHECK: &[u8] = b"deliverables";
-/// How often a finish is refused. The paths are read from prose, so one may
-/// be no deliverable at all, and the run must still be able to end.
-pub const REFUSALS: u32 = 3;
-
-/// Asked by the loop at each `finish` of the lead: refuses while a
-/// deliverable is missing or empty, at most [`REFUSALS`] times.
-pub struct FinishCheck {
-    session: Session,
-    paths: Vec<String>,
-    refused: u32,
-}
-
-impl FinishCheck {
-    pub fn new(session: Session, paths: Vec<String>) -> FinishCheck {
-        FinishCheck {
-            session,
-            paths,
-            refused: 0,
-        }
-    }
-
-    /// Lets the run end, and says why in the record and the log.
-    fn pass(&self, why: &str) -> VerifyAnswer {
-        self.session.log(&format!("om-ple: finish is taken {why}"));
-        VerifyAnswer::Pass(why.as_bytes().to_vec())
-    }
-}
-
-impl VerifierPort for FinishCheck {
-    /// Never an `Err`: the loop would end the run with no answer over it.
-    fn verify(&mut self, _name: &[u8], _summary: &[u8]) -> Result<VerifyAnswer, OmError> {
-        let missing = match missing(&self.session, &self.paths) {
-            Ok(missing) => missing.join(", "),
-            Err(e) => return Ok(self.pass(&format!("unchecked: {e}"))),
-        };
-        if missing.is_empty() {
-            return Ok(self.pass("with every deliverable there"));
-        }
-        if self.refused == REFUSALS {
-            return Ok(self.pass(&format!("with {missing} missing or empty")));
-        }
-        self.refused += 1;
-        Ok(VerifyAnswer::Fail(
-            format!(
-                "The task is not finished: these files the task asks for are missing or empty: {missing}. Work not in the named file scores nothing. Write each at its exact path and in its asked format, check it, then call finish again. If the task does not ask for one of them, call finish again and say so in the summary."
-            )
-            .into_bytes(),
-        ))
-    }
 }
 
 /// Notices at set shares of the work time, each given once.

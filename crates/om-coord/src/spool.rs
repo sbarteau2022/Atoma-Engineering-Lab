@@ -119,7 +119,7 @@ use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LoopLog, LoopReceipt, LOOP_LOG_MAGIC, LOOP_LOG_VERSION, MAX_ENTRY_BYTES};
 use om_harness::digest::sha256;
 use om_harness::ir::harness_loop::bus::{
-    BUS_MAGIC, MAX_BUS_TEXT_BYTES, MAX_FAILED_CALLS, MAX_PROPOSAL_LIST,
+    BusMessage, BUS_MAGIC, MAX_BUS_TEXT_BYTES, MAX_FAILED_CALLS, MAX_PROPOSAL_LIST,
 };
 use om_harness::open_to_read;
 use om_ir::digest::{unhex, Digest32};
@@ -1157,10 +1157,11 @@ impl BusPort for SpoolEndpoint {
     fn wait(&mut self, millis: u64) -> Result<Vec<Vec<u8>>, OmError> {
         let start = Instant::now();
         let limit = Duration::from_millis(millis);
+        let mut got = Vec::new();
         loop {
-            let got = self.down.read_new()?;
+            got.extend(self.down.read_new()?);
             let spent = start.elapsed();
-            if !got.is_empty() || spent >= limit {
+            if got.iter().any(|m| BusMessage::ends_wait(m)) || spent >= limit {
                 return Ok(got);
             }
             let step = (limit - spent).min(Duration::from_millis(WAIT_STEP_MILLIS));
@@ -1697,6 +1698,57 @@ mod tests {
         assert_eq!(a.wait(10_000).unwrap(), vec![b"late".to_vec()]);
         assert!(t.elapsed() < Duration::from_millis(5_000));
         writer.join().unwrap();
+    }
+
+    /// A nudge the coordinator sent before it took the proposal is there when
+    /// the wait starts. It is no answer: a wait that ended on it would read
+    /// as silence, and the run would go on before the answer came.
+    #[test]
+    fn a_wait_does_not_end_on_a_nudge() {
+        use om_harness::ir::harness_loop::bus::{BusBody, CallAt, Signal, Verdict};
+        let message = |seq, body| {
+            BusMessage {
+                agent: b"a".to_vec(),
+                run: Digest32([1; 32]),
+                seq,
+                body,
+            }
+            .encode()
+            .unwrap()
+        };
+        let nudge = message(
+            1,
+            BusBody::Nudge {
+                signal: Signal::RepeatedCall,
+                evidence: vec![CallAt { turn: 1, call: 0 }],
+                text: b"the same call again".to_vec(),
+            },
+        );
+        let answer = message(
+            2,
+            BusBody::Answer {
+                proposal: Digest32([2; 32]),
+                verdict: Verdict::Approve,
+            },
+        );
+        let root = dir("nudged");
+        let mut c = SpoolCoordinator::open(&root.0, &agents()).unwrap();
+        let mut a = SpoolEndpoint::open(&root.0, b"a").unwrap();
+        let mut b = SpoolEndpoint::open(&root.0, b"b").unwrap();
+        c.send_down(b"a", 1, &nudge).unwrap();
+        let (late, sent) = (answer.clone(), nudge.clone());
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            c.send_down(b"a", 2, &late).unwrap();
+            c
+        });
+        assert_eq!(a.wait(10_000).unwrap(), vec![nudge, answer]);
+        // With no answer the wait lasts its time, and what came is given.
+        let mut c = writer.join().unwrap();
+        c.send_down(b"b", 1, &sent).unwrap();
+        let t = Instant::now();
+        assert_eq!(b.wait(40).unwrap(), vec![sent]);
+        assert!(t.elapsed() >= Duration::from_millis(40));
     }
 
     /// The file of a place may be missing from a listing it was named during.

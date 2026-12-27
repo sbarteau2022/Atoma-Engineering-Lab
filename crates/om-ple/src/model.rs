@@ -10,7 +10,8 @@
 //! What a request says that om-harness-model's does not:
 //!
 //! - It streams, because a gateway drops a connection that stays silent.
-//! - It has no temperature and no top_p: some of the models refuse them.
+//! - It has no top_p, and a temperature only for a subagent, which is asked at
+//!   0: some of the models refuse them, and one that does is asked without.
 //! - Each call carries the id and the extra members the endpoint gave it.
 //!   The loop sees this port's own ids, because an endpoint may put a
 //!   signature of any length in one of its own.
@@ -26,6 +27,7 @@
 //! - For Claude, the first and the newest message are marked for its cache.
 
 use crate::delegate::MAX_PACKETS;
+use crate::documents::Readers;
 use crate::egress::{Egress, Proxies};
 use crate::session::Session;
 use crate::stream::{assemble, Fields, Held, Kept, NO_USAGE};
@@ -68,6 +70,8 @@ pub struct Settings {
     pub cache_marks: bool,
     /// The most subagents at once; 0 offers no `delegate` tool.
     pub subagents: u32,
+    /// The document readers, when they are installed.
+    pub readers: Option<Readers>,
 }
 
 impl Settings {
@@ -136,6 +140,12 @@ impl Settings {
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
             subagents,
+            readers: get("OM_PLE_PYTHON")
+                .zip(get("OM_PLE_READERS"))
+                .map(|(python, folder)| Readers {
+                    python: python.into(),
+                    folder: folder.into(),
+                }),
             model,
         })
     }
@@ -163,6 +173,8 @@ pub struct StreamPort {
     silent: bool,
     /// Replies are asked for whole, because a streamed one had no usage.
     whole: bool,
+    /// The endpoint refused a request with a temperature, so none is sent.
+    no_temperature: bool,
 }
 
 /// Why an ask gave no reply.
@@ -234,6 +246,7 @@ impl StreamPort {
             refused: HashSet::new(),
             silent: false,
             whole: false,
+            no_temperature: false,
         })
     }
 
@@ -250,11 +263,20 @@ impl StreamPort {
         shown: &HashSet<String>,
         before: &HashSet<String>,
         tried: &mut Tried,
+        cold: bool,
     ) -> bool {
         match failed {
             Failed::Empty(_) => !std::mem::replace(&mut self.silent, true),
             Failed::NoUsage(_) => !std::mem::replace(&mut self.whole, true),
             Failed::Other(_) => false,
+            // Some models take no temperature. That goes first: it costs
+            // nothing the model would have seen.
+            Failed::Refused(_) if cold && !self.no_temperature => {
+                self.no_temperature = true;
+                self.session
+                    .log("om-ple: a request at temperature 0 was refused; asking without one");
+                true
+            }
             Failed::Refused(e) => {
                 let new: Vec<String> = shown.difference(&self.taken).cloned().collect();
                 if !tried.without_new && !tried.again && !new.is_empty() {
@@ -325,6 +347,9 @@ impl StreamPort {
         out.extend_from_slice(
             format!(",\"max_tokens\":{}", request.sampling.max_output_tokens).as_bytes(),
         );
+        if self.cold(request) {
+            out.extend_from_slice(b",\"temperature\":0");
+        }
         if let Some(effort) = &self.settings.effort {
             out.extend_from_slice(b",\"reasoning_effort\":");
             om_json::write_string(&mut out, effort);
@@ -335,6 +360,12 @@ impl StreamPort {
             b",\"stream\":true,\"stream_options\":{\"include_usage\":true}}"
         });
         Ok((out, shown))
+    }
+
+    /// Whether the request is sent at temperature 0: a subagent's is, by its
+    /// plan; the lead's names none to the endpoint.
+    fn cold(&self, request: &ModelRequest) -> bool {
+        request.sampling.temperature_milli == 0 && !self.no_temperature
     }
 
     fn message(&self, message: &Message, at: usize) -> Result<Fields, ModelError> {
@@ -654,7 +685,7 @@ impl ModelPort for StreamPort {
                 }
                 Err(failed) => failed,
             };
-            if !self.change(&failed, &shown, &before, &mut tried) {
+            if !self.change(&failed, &shown, &before, &mut tried, self.cold(request)) {
                 return Err(failed.error());
             }
             self.session

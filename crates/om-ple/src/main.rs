@@ -22,7 +22,18 @@ fn start() -> Result<(Server, TcpListener), String> {
     let port: u16 = env("PORT")
         .and_then(|p| p.trim().parse().ok())
         .ok_or("PORT is not a port number")?;
-    let settings = Settings::read(env)?;
+    // Where install.sh puts the document readers, unless the settings say.
+    let installed = |key: &str| {
+        let path = match key {
+            "OM_PLE_PYTHON" => "/opt/harness/venv/bin/python",
+            "OM_PLE_READERS" => "/opt/harness/readers",
+            _ => return None,
+        };
+        std::path::Path::new(path)
+            .exists()
+            .then(|| path.to_string())
+    };
+    let settings = Settings::read(|key| env(key).or_else(|| installed(key)))?;
     let kept = env("OM_PLE_RECORDS").filter(|v| !v.trim().is_empty());
     let server = Server {
         settings,
@@ -40,12 +51,13 @@ fn main() -> ExitCode {
     match start() {
         Ok((server, listener)) => {
             eprintln!(
-                "om-ple: serving {} (window={}, max_output={}, images={}, subagents={})",
+                "om-ple: serving {} (window={}, max_output={}, images={}, subagents={}, readers={})",
                 server.settings.model,
                 server.settings.window,
                 server.settings.max_output,
                 server.settings.images,
-                server.settings.subagents
+                server.settings.subagents,
+                server.settings.readers.is_some()
             );
             server.serve(&listener);
             ExitCode::SUCCESS
