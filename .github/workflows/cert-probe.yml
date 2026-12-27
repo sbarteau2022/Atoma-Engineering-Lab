@@ -1,0 +1,64 @@
+# Why a hosted virtual Mac is refused certification (rule AI-S2): what its probe reports, with and without the M1's
+# name told to MLX, and what `om-server intel` answers for a proven checkpoint there. Reads only; times nothing.
+# By hand, or when this file changes on the thread's branch. Not a merge check.
+name: cert-probe
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/cert-probe-vm]
+    paths:
+      - .github/workflows/cert-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: The certification fingerprint of the hosted M1
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install MLX 0.32.5 and the 8-bit checkpoint
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          py="$RUNNER_TEMP/mlx/bin/python"
+          "$py" -m pip install --quiet mlx==0.32.5 mlx-metal==0.32.5 huggingface_hub
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            mlx-community/Qwen3.5-0.8B-8bit "$RUNNER_TEMP/model" 87e768fbfa03994095f3d14527c80c5ae70c5758
+          echo "9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c  $RUNNER_TEMP/model/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; system_profiler SPDisplaysDataType
+            "$py" -I -c 'import mlx.core as mx; print(mx.device_info())'
+            MLX_METAL_GPU_ARCH=applegpu_g13g "$py" -I -c 'import mlx.core as mx; print("told applegpu_g13g:", mx.device_info())'
+          } 2>&1 | tee "$RUNNER_TEMP/out/machine.txt"
+
+      - name: Build om-server with the MLX engine
+        run: cargo build --release --locked -p om-server --features mlx
+
+      - name: What the probe and intel say, told and not told
+        run: |
+          bin=target/release/om-server out="$RUNNER_TEMP/out" m="$RUNNER_TEMP/model"
+          for told in none applegpu_g13g; do
+            if [ $told = none ]; then run() { env -u MLX_METAL_GPU_ARCH "$@"; }; else run() { MLX_METAL_GPU_ARCH=$told "$@"; }; fi
+            { echo "== told=$told: intel (the machine)"; run "$bin" intel || echo "exit $?"
+              echo "== told=$told: intel --model, serve"
+              run "$bin" intel --model "$m" --purpose serve --context 2048 || echo "exit $?"
+            } 2>&1 | tee "$out/intel-$told.txt"
+          done
+          echo "== native probe test"
+          native/rt/tests/run_tests.sh test_substrate 2>&1 | tee "$out/native-probe.txt" || true
+
+      - name: Keep the text files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cert-probe
+          path: ${{ runner.temp }}/out
+          retention-days: 90
