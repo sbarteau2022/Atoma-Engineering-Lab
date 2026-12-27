@@ -14,25 +14,26 @@ git show 651cb11:ONE_MIND.md > "$W/text"
 RT_SHARE=none "$PY" scripts/bench/rows_share_inproc.py --prompts "$MODEL" "$W/text" 4000 8 > "$W/ids"
 { echo "commit=$(git rev-parse HEAD)"; "$PY" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__, mx.device_info())'; } > "$OUT/env.txt"
 run() { # arm run
-    local piece=64 with=() more=()
+    local piece=64 more=(RT_SHARE=none) with=OM_CLOCK=off  # never empty: macOS's bash 3.2 calls an empty list unbound
     local cmd=(cargo test --release --offline --quiet -p om-drive --features om-drive/mlx --test mlx_residency step_stream -- --ignored --nocapture --test-threads=1)
-    case "$1" in *-plain) ;; *) with=(DYLD_INSERT_LIBRARIES="$W/clock.dylib" OM_GPU_CLOCK="$OUT/$1-r$2.gpu") ;; esac
+    case "$1" in *-plain) ;; *) with="DYLD_INSERT_LIBRARIES=$W/clock.dylib OM_GPU_CLOCK=$OUT/$1-r$2.gpu" ;; esac
     # MLX's own setting: a command buffer is handed over once it holds more operations than this.
-    case "$1" in *-each) more=(MLX_MAX_OPS_PER_BUFFER=0) ;; esac
+    case "$1" in *-each) more+=(MLX_MAX_OPS_PER_BUFFER=0) ;; esac
     case "$1" in
-        ours*) more+=(CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="env ${with[*]}") ;;
-        mlxlm*) piece=2048 more+=("${with[@]+"${with[@]}"}") cmd=("$PY" scripts/bench/rows_share_inproc.py "$MODEL" "$W/ids") ;;
+        ours*) more+=(CARGO_TARGET_AARCH64_APPLE_DARWIN_RUNNER="env $with") ;;
+        mlxlm*) piece=2048 more+=($with) cmd=("$PY" scripts/bench/rows_share_inproc.py "$MODEL" "$W/ids") ;;
     esac
     echo "$(date -u +%H:%M:%SZ) $1-r$2"
-    env RT_SHARE=none OM_STEP_STREAMS="1 8" OM_STEP_PIECE=$piece OM_STEP_PAGE=64 OM_STEP_NEW=128 \
-        OM_STEP_PROMPTS="$W/ids" OM_STEP_MODEL="$MODEL" "${more[@]+"${more[@]}"}" "${cmd[@]}" 2> "$OUT/$1-r$2.stderr" > "$W/said" \
+    env OM_STEP_STREAMS="1 8" OM_STEP_PIECE=$piece OM_STEP_PAGE=64 OM_STEP_NEW=128 \
+        OM_STEP_PROMPTS="$W/ids" OM_STEP_MODEL="$MODEL" "${more[@]}" "${cmd[@]}" 2> "$OUT/$1-r$2.stderr" > "$W/said" \
         || { tail -20 "$OUT/$1-r$2.stderr" "$W/said" >&2; exit 1; }
     grep chunk_ns "$W/said" > "$OUT/$1-r$2.jsonl"
     case "$1" in *-plain) ;; *) grep -q 'gpu_clock: on' "$OUT/$1-r$2.stderr" ;; esac
 }
 ARMS=(ours mlxlm ours-each mlxlm-each ours-plain mlxlm-plain)
 for r in 1 2 3; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
-    [ $((r % 2)) = 1 ] && run "${ARMS[i]}" $r || run "${ARMS[${#ARMS[@]} - 1 - i]}" $r
+    if [ $((r % 2)) = 1 ]; then run "${ARMS[i]}" $r; else run "${ARMS[${#ARMS[@]} - 1 - i]}" $r; fi
 done; done
 python3 -I scripts/bench/rows_tile_read.py "$OUT" ours ours-plain ours-each mlxlm mlxlm-plain mlxlm-each | tee "$OUT/summary.txt"
 python3 -I scripts/bench/gpu_clock_read.py "$OUT" | tee -a "$OUT/summary.txt"
+grep -q "GPU at work" "$OUT/summary.txt"

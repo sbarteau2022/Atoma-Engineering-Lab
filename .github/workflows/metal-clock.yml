@@ -67,6 +67,7 @@ jobs:
         run: |
           PY="$RUNNER_TEMP/base/mlx-lm/bin/python" MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" \
             CARGO_TARGET_DIR="$RUNNER_TEMP/target" scripts/bench/gpu_clock.sh "$RUNNER_TEMP/share/out"
+          test -s "$RUNNER_TEMP/share/out/summary.txt"  # a script stopped early in bash 3.2 can still end with 0
 
       - name: Keep the record
         if: always()
