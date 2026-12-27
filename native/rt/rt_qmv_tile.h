@@ -19,6 +19,17 @@
 // executor compares the two at start-up. A row then has the same bits alone and in any company.
 #pragma once
 
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "mlx/mlx.h"
+#include "rt_qmv_rows_check.h"
+
+namespace rt {
+
 inline const char* rt_qmv_tile_body() {
     return R"METAL(
   typedef simdgroup_matrix<float, 8, 8> Block;
@@ -34,8 +45,8 @@ inline const char* rt_qmv_tile_body() {
   const int out0 = int(threadgroup_position_in_grid.x) * TN * 8 + fm;
   const int row_bytes = COLS * BITS / 8;
   const int groups = COLS / 64;
-  const bool has0 = m0 < ROWS;
-  const bool has1 = m0 + 1 < ROWS;
+  const bool has0 = m0 < x_shape[0];
+  const bool has1 = m0 + 1 < x_shape[0];
 
   float2 sum[TN];
   for (int t = 0; t < TN; t++) sum[t] = float2(0);
@@ -158,3 +169,37 @@ inline const char* rt_qmv_lone_body() {
   }
 )METAL";
 }
+
+// x [rows, cols] bf16, any rows from 1. Returns [rows, out] bf16, each row with the bits it has alone. One row runs the
+// lone kernel, more run the tile, 8 rows of x a threadgroup. The matrices taken are rt_qmv_rows_takes' (rt_qmv_rows.h).
+inline mlx::core::array rt_qmv_tile(const mlx::core::array& x, const mlx::core::array& w,
+                                    const mlx::core::array& scales, const mlx::core::array& biases, int bits,
+                                    const mlx::core::Stream& s) {
+    namespace mx = mlx::core;
+    static const auto tile =
+        mx::fast::metal_kernel("rt_qmv_tile", {"w", "scales", "biases", "x"}, {"y"}, rt_qmv_tile_body());
+    static const auto lone =
+        mx::fast::metal_kernel("rt_qmv_lone", {"w", "scales", "biases", "x"}, {"y"}, rt_qmv_lone_body());
+    if (x.ndim() != 2 || w.ndim() != 2 || scales.ndim() != 2) {
+        throw std::invalid_argument("rt_qmv_tile: x, w and scales are matrices (x.ndim=" + std::to_string(x.ndim()) +
+                                    ", w.ndim=" + std::to_string(w.ndim()) + ", scales.ndim=" +
+                                    std::to_string(scales.ndim()) + ")");
+    }
+    const int rows = x.shape(0), cols = x.shape(1), out = w.shape(0);
+    const QmvRowsCall call{rows, cols, out, bits, w.shape(1), scales.shape(0), scales.shape(1)};
+    if (const std::string why = qmv_rows_refusal(call, std::numeric_limits<int>::max()); !why.empty()) {
+        throw std::invalid_argument("rt_qmv_tile: " + why);
+    }
+    std::vector<std::pair<std::string, mx::fast::TemplateArg>> args{
+        {"T", mx::bfloat16}, {"BITS", bits}, {"COLS", cols}, {"OUT", out}};
+    if (rows == 1) {
+        return lone({w, scales, biases, x}, {mx::Shape{rows, out}}, {mx::bfloat16}, {32 * ((out + 31) / 32), 1, 1},
+                    {32, 1, 1}, args, std::nullopt, false, s)[0];
+    }
+    const int blocks = out % 32 == 0 ? 4 : out % 16 == 0 ? 2 : 1;
+    args.push_back({"TN", blocks});
+    return tile({w, scales, biases, x}, {mx::Shape{rows, out}}, {mx::bfloat16},
+                {32 * (out / (8 * blocks)), 4, (rows + 7) / 8}, {32, 4, 1}, args, std::nullopt, false, s)[0];
+}
+
+}  // namespace rt

@@ -150,7 +150,7 @@ fn one_launch(exec: &str) -> Result<(), String> {
             return Err(format!("linear_rows splits the rows ({word}):\n{body}"));
         }
     }
-    if body.matches("rt_qmv_rows(").count() != 1 {
+    if body.matches("row_kernel(").count() != 1 {
         return Err(format!(
             "linear_rows launches the kernel other than once:\n{body}"
         ));
@@ -158,8 +158,9 @@ fn one_launch(exec: &str) -> Result<(), String> {
     if exec.matches("mx::array linear_rows(").count() != 1 {
         return Err("the executor defines linear_rows other than once".into());
     }
-    if exec.matches("rt_qmv_rows(").count() != 1 {
-        return Err("the row kernel is launched from somewhere other than linear_rows".into());
+    // Its definition, and the calls of linear (one token) and linear_rows.
+    if exec.matches("row_kernel(").count() != 3 || exec.matches("rt_qmv_tile(").count() != 1 {
+        return Err("the row kernel is launched from somewhere other than linear and linear_rows".into());
     }
     Ok(())
 }
@@ -242,8 +243,8 @@ fn planted_faults_are_refused() {
     // linear_rows splitting the rows again.
     let fault = plant(
         &exec,
-        "        return mx::reshape(rt_qmv_rows(",
-        "        for (int at = 0; at < N; at += 4) {}\n        return mx::reshape(rt_qmv_rows(",
+        "        return mx::reshape(row_kernel(flat",
+        "        for (int at = 0; at < N; at += 4) {}\n        return mx::reshape(row_kernel(flat",
     );
     assert!(one_launch(&fault).unwrap_err().contains("splits the rows"));
     // The off-Metal split taken on Metal too.

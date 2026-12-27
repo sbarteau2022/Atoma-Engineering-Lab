@@ -63,7 +63,7 @@ def launch(arm, m, x, bits):
     out = m[0].shape[0]
     if arm == "mlx":
         return mx.quantized_matmul(x, *m, transpose=True, group_size=64, bits=bits)
-    t = [("T", mx.bfloat16), ("BITS", bits), ("COLS", cols), ("OUT", out), ("ROWS", rows)]
+    t = [("T", mx.bfloat16), ("BITS", bits), ("COLS", cols), ("OUT", out)] + ([("ROWS", rows)] if arm == "rows" else [])
     if arm == "rows":
         blocks = min((rows + 3) // 4, 4)
         grid, group, t = (32, out // 4, blocks), (32, 2, blocks), t + [("RB", 4), ("GROUP_BLOCKS", blocks)]
