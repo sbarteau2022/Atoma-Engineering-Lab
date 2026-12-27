@@ -3,7 +3,9 @@
 //! sockets: interactive and background requests over `/v1/generate` with
 //! the `lane` member, every reply the tokens the driver makes for it, and
 //! the written run record naming the policy by digest and verifying through
-//! `verify_run`.
+//! `verify_run`. Packet PB-1: the background requests share a system prefix
+//! on a pool too small to keep every one's own tail, so every policy's
+//! eviction rule is asked, and the scheduler's counters at shutdown show it.
 //!
 //! The reference executor loads no weights. Every token here is the
 //! reference executor's, and none is a model's output.
@@ -50,19 +52,35 @@ fn digest_of(p: SchedPolicy) -> om_ir::digest::Digest32 {
 /// policy each reply is the driver's tokens for it, `GET /v1/engine` names
 /// the policy, and the record names it by digest and verifies. The default
 /// is the policy every run before the flag took.
+///
+/// Packet PB-1: ten background requests share a 48-token system prefix
+/// (three pages of 16) and each adds 16 tokens of its own. On 12 pages with
+/// two running, the prefix and ten cached tails (13 pages) do not fit, so
+/// every policy evicts; the replies are still the driver's tokens for each
+/// request alone, whatever was evicted.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_served_run_under_each_policy_answers_and_its_record_verifies() {
     let plain = ReferenceConfig::default();
-    let background: Vec<(Vec<u32>, u32)> = (0..5u32).map(|i| (prompt(10 + i, 24), 12)).collect();
+    let system = prompt(9, 48);
+    let background: Vec<(Vec<u32>, u32)> = (0..10u32)
+        .map(|i| {
+            let mut p = system.clone();
+            p.extend(prompt(10 + i, 16));
+            (p, 12)
+        })
+        .collect();
     let interactive = (prompt(40, 8), 6);
     for p in [
         SchedPolicy::FcfsLazyLru,
+        SchedPolicy::FcfsReuse,
         SchedPolicy::FcfsLane,
         SchedPolicy::FcfsLaneWidth,
+        SchedPolicy::FcfsPrefixDepth,
     ] {
         let cfg = ReferenceConfig {
             sched_policy: p,
             max_running: 2,
+            pages: 12,
             ..ReferenceConfig::default()
         };
         let srv = start(
@@ -111,6 +129,19 @@ async fn a_served_run_under_each_policy_answers_and_its_record_verifies() {
             assert_eq!(tokens_of(&a.json()), want, "{} request {i}", p.name());
         }
         let (end, dir, spec) = srv.shutdown().await;
+        // Packet PB-1: the eviction rule was asked, and the counters agree.
+        let s = end.sched;
+        assert!(s.evicted_pages > 0, "{}: no eviction: {s:?}", p.name());
+        assert!(
+            s.prefix_hit_tokens > 0,
+            "{}: no prefix hit: {s:?}",
+            p.name()
+        );
+        assert!(
+            s.evicted_hit_pages <= s.evicted_pages,
+            "{}: {s:?}",
+            p.name()
+        );
         let rec = end.record.unwrap();
         assert_eq!(rec.manifest.sched_policy, digest_of(p), "{}", p.name());
         verify(&dir.0, rec.digest, &spec).unwrap_or_else(|e| panic!("{}: {e}", p.name()));

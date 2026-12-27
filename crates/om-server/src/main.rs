@@ -276,8 +276,11 @@ const USAGE: &str =
                   fcfs-reuse (reuse-ranked eviction, loss-ranked
                   preemption), fcfs-lane (fcfs-reuse with bounded
                   skip-ahead by lane class, class take order and admission
-                  preemption) or fcfs-lane+width (fcfs-lane with the width
-                  chosen by SV-8's controller from the logged step costs).
+                  preemption), fcfs-lane+width (fcfs-lane with the width
+                  chosen by SV-8's controller from the logged step costs)
+                  or fcfs-prefix-depth (fcfs-reuse with each eviction
+                  candidate weighted by its prefix depth; PR-SCHED-4's
+                  unmeasured challenger, not a recommendation).
                   The run record names it by digest; verify-run finds it
                   there. Any other value is refused.
   --width-costs FILE  with --sched-policy fcfs-lane+width: widths measured by
@@ -1133,8 +1136,8 @@ fn folders_apart(
 }
 
 /// What `--sched-policy` accepts (packet SC-7).
-const SCHED_POLICY_NEEDS: &str =
-    "need fcfs-lazy-lru (the default), fcfs-reuse, fcfs-lane or fcfs-lane+width";
+const SCHED_POLICY_NEEDS: &str = "need fcfs-lazy-lru (the default), fcfs-reuse, fcfs-lane, \
+    fcfs-lane+width or fcfs-prefix-depth";
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut listen: SocketAddr = "127.0.0.1:4800".parse().expect("default address parses");
@@ -3659,6 +3662,20 @@ async fn run(
                         end.stats.submitted,
                         end.stats.refused,
                         end.stats.ended
+                    );
+                    // Packet PB-1: what the run's eviction policy did, for
+                    // any policy; the same counters PR-SCHED-4 reads.
+                    let c = end.sched;
+                    eprintln!(
+                        "om-server: prefix cache: hit_tokens={} prefill_tokens={} evicted_pages={} evicted_depth_sum={} evicted_hit_pages={} evicted_reasked_blocks={} preemptions={} preempted_tokens={}",
+                        c.prefix_hit_tokens,
+                        c.prefill_tokens,
+                        c.evicted_pages,
+                        c.evicted_depth_sum,
+                        c.evicted_hit_pages,
+                        c.evicted_reasked_blocks,
+                        c.preemptions,
+                        c.preempted_tokens
                     );
                     let o = end.overlap;
                     eprintln!(
