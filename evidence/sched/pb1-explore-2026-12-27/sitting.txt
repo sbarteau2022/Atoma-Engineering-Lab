@@ -1,0 +1,6 @@
+PR-SCHED-4, exploratory read on the owner's direction (2026-12-27), before any freeze. Not a verdict.
+workflow: .github/workflows/sched-m1.yml, run https://github.com/sbarteau2022/Atoma-Engineering-Lab/actions/runs/52161452593
+branch: submit/m1-pb1-read-2026-12-27b at 16d132f1 (claude/prefix-bundle-challenger over PR 298); M1 job on macos-15 (Apple M1 Virtual, see machine-m1.txt)
+whole suites on the M1 VM: om-sched 245 passed, om-drive 273 passed 9 ignored, om-server 358 passed 13 ignored, 0 failed
+rows sha256 1605882d270be45b31f2f2d50e56dae4b109746bde665e61dda24d3e1a2a4ca7 on the M1 VM, on Linux (ubuntu-latest, same run) and on the owner's M1 (native, before the push)
+an earlier run, 52158180360 on xcode-27, got no M1 runner in 15 minutes twice and was cancelled; its Linux job gave the same digest

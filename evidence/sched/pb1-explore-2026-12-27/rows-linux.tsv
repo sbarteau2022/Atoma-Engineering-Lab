@@ -1,0 +1,13 @@
+fixture	trace	arm	prompt_tokens	prefix_hit_tokens	prefill_tokens	evicted_pages	evicted_reasked_blocks	evicted_depth_sum	evicted_hit_pages	preemptions	preempted_tokens	steps
+dense	A	fcfs-lazy-lru	960	284	676	146	55	509	44	0	0	109
+dense	A	fcfs-reuse	960	320	640	138	46	516	26	0	0	107
+dense	A	fcfs-prefix-depth	960	332	628	135	43	459	39	0	0	104
+dense	B	fcfs-lazy-lru	480	36	444	92	25	332	2	0	0	65
+dense	B	fcfs-reuse	480	80	400	81	14	330	1	0	0	65
+dense	B	fcfs-prefix-depth	480	36	444	92	25	332	2	0	0	65
+hgdn	A	fcfs-lazy-lru	960	236	724	153	62	512	44	0	0	152
+hgdn	A	fcfs-reuse	960	268	692	141	49	524	30	0	0	147
+hgdn	A	fcfs-prefix-depth	960	336	624	134	42	448	42	0	0	138
+hgdn	B	fcfs-lazy-lru	480	64	416	78	12	309	1	0	0	92
+hgdn	B	fcfs-reuse	480	84	396	75	9	315	0	0	0	89
+hgdn	B	fcfs-prefix-depth	480	36	444	86	20	298	9	0	0	96

@@ -1,0 +1,10 @@
+ProductName:		macOS
+ProductVersion:		15.8.3
+BuildVersion:		24H241
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+16d132f1edca5e907bd113522b6b8b731c412c660f5c61a26573fb5e1e9f0b10
