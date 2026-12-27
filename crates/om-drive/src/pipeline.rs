@@ -335,8 +335,20 @@ fn check_depth(cfg: &DriveConfig) -> Result<(), OmError> {
     if cfg.length_history == LengthHistory::InRun && cfg.sched_policy != SchedPolicy::FcfsLazyLru {
         return Err(refuse(
             "drive.open",
-            "length_history in-run is a rule of the regulated policy over fcfs-lazy-lru; over fcfs-reuse it is not built, nor over fcfs-lane",
+            "length_history in-run is a rule of the regulated policy over fcfs-lazy-lru; over fcfs-reuse it is not built, nor over fcfs-lane or fcfs-prefix-depth",
             format!("sched_policy={:?}, length_history=InRun", cfg.sched_policy),
+        ));
+    }
+    // Packet PB-1. An acting regulator over the challenger would answer
+    // under the generic acting identity, which a replay reads as
+    // `fcfs-lazy-lru`, and would price its victims as `fcfs-reuse`'s; it has
+    // neither an identity nor a rule of its own, so it is not served.
+    // PR-SCHED-4 sits in Off and Shadow.
+    if cfg.sched_policy == SchedPolicy::FcfsPrefixDepth && cfg.regulator.mode() == Mode::Acting {
+        return Err(refuse(
+            "drive.open",
+            "an acting regulator over fcfs-prefix-depth is not built; run it with the regulator off or in shadow",
+            format!("sched_policy={:?}, regulator_mode=Acting", cfg.sched_policy),
         ));
     }
     if cfg.length_history == LengthHistory::InRun && cfg.regulator.mode() != Mode::Acting {
@@ -573,6 +585,7 @@ impl Pipeline {
                 SchedPolicy::FcfsLazyLru => Inner::Lru,
                 SchedPolicy::FcfsReuse => Inner::Reuse,
                 SchedPolicy::FcfsLane | SchedPolicy::FcfsLaneWidth => Inner::Lane,
+                SchedPolicy::FcfsPrefixDepth => Inner::PrefixDepth,
             },
         );
         let mut policy: Box<dyn om_sched::Policy> = match lane {

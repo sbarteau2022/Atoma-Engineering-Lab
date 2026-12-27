@@ -158,6 +158,11 @@ pub enum SchedPolicy {
     /// order with an overtake bound, a re-admission guard and class-first
     /// victims ([`om_sched::policy::FcfsLane`]).
     FcfsLane,
+    /// Packet PB-1, PR-SCHED-4's challenger. `fcfs-prefix-depth`:
+    /// `fcfs-reuse` with each eviction candidate's value multiplied by its
+    /// prefix depth plus one ([`om_sched::policy::FcfsPrefixDepth`]). Off
+    /// and Shadow only: an acting regulator over it is refused at open.
+    FcfsPrefixDepth,
     /// Packet SC-4 (`evidence/review/sched-concurrency-r22.txt` D1).
     /// `fcfs-lane+width`: `fcfs-lane` (plain, or regulated in Acting) with
     /// the width chosen by SV-8's controller (`crate::width::WidthPolicy`).
@@ -166,11 +171,12 @@ pub enum SchedPolicy {
 
 impl SchedPolicy {
     /// Every policy, in the order a flag lists them.
-    pub const ALL: [SchedPolicy; 4] = [
+    pub const ALL: [SchedPolicy; 5] = [
         SchedPolicy::FcfsLazyLru,
         SchedPolicy::FcfsReuse,
         SchedPolicy::FcfsLane,
         SchedPolicy::FcfsLaneWidth,
+        SchedPolicy::FcfsPrefixDepth,
     ];
 
     /// The policy's name as its digest states it (packet SC-7: the server's
@@ -182,6 +188,7 @@ impl SchedPolicy {
             SchedPolicy::FcfsReuse => om_sched::policy::REUSE_POLICY_NAME,
             SchedPolicy::FcfsLane => om_sched::policy::LANE_POLICY_NAME,
             SchedPolicy::FcfsLaneWidth => crate::width::WIDTH_POLICY_NAME,
+            SchedPolicy::FcfsPrefixDepth => om_sched::policy::PREFIX_DEPTH_POLICY_NAME,
         }
     }
 

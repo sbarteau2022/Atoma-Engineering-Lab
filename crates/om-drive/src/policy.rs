@@ -183,8 +183,8 @@ use om_regulator::{Receipt, Regulator, RegulatorLog};
 use om_sched::abi::pages_needed;
 use om_sched::policy::{
     calibrated_probability, expected_loss, protected, reuse_probability, Admission, AdmissionView,
-    EvictionView, FcfsLane, FcfsReuse, Placement, PolicyId, PreemptView, Ratio, SeqView, Settled,
-    ShrinkView, Take, Victim, WaitingView,
+    EvictionView, FcfsLane, FcfsPrefixDepth, FcfsReuse, Placement, PolicyId, PreemptView, Ratio,
+    SeqView, Settled, ShrinkView, Take, Victim, WaitingView,
 };
 use om_sched::types::FinishReason;
 use om_sched::{FcfsLazyLru, Policy};
@@ -295,6 +295,10 @@ pub enum Inner {
     /// Packet SC-2. `fcfs-lane`: `fcfs-reuse`'s eviction, shrink and
     /// victim pricing, with its own admission order and victim choice.
     Lane,
+    /// Packet PB-1. `fcfs-prefix-depth`, PR-SCHED-4's challenger: its own
+    /// eviction order, `fcfs-reuse`'s preemption and shrink. Never acting
+    /// (refused at open).
+    PrefixDepth,
 }
 
 impl Inner {
@@ -303,6 +307,7 @@ impl Inner {
             Inner::Lru => &FcfsLazyLru,
             Inner::Reuse => &FcfsReuse,
             Inner::Lane => &FcfsLane,
+            Inner::PrefixDepth => &FcfsPrefixDepth,
         }
     }
 
@@ -310,6 +315,16 @@ impl Inner {
     /// preempt are regulated as over `fcfs-reuse`.
     fn reuse_family(self) -> bool {
         matches!(self, Inner::Reuse | Inner::Lane)
+    }
+
+    /// Packet PB-1. A policy whose preemption is `fcfs-reuse`'s and whose
+    /// settled evictions the regulator scores: the reuse family and the
+    /// prefix-depth challenger. The challenger's evictions are not priced as
+    /// `fcfs-reuse`'s (its order is its own), so it is not in
+    /// [`Inner::reuse_family`]; its settled evictions are scored with both
+    /// predictors, which judge its victims whatever chose them.
+    fn reuse_victims(self) -> bool {
+        self.reuse_family() || self == Inner::PrefixDepth
     }
 }
 
@@ -1276,7 +1291,7 @@ impl Policy for RegulatedPolicy {
     }
 
     fn settled(&self, outcome: &Settled) {
-        if !self.inner.reuse_family() {
+        if !self.inner.reuse_victims() {
             return;
         }
         let predicted = q_of(outcome.predicted);
@@ -1406,7 +1421,7 @@ impl Policy for RegulatedPolicy {
     }
 
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize> {
-        if self.inner.reuse_family() {
+        if self.inner.reuse_victims() {
             return self.preempt_reuse(view);
         }
         let default = self.inner.policy().preempt(view);

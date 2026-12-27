@@ -118,7 +118,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-core` | engine | model identity, sealed step and request receipts, replay |
 | `om-dag` | engine | typed context DAG: what cached state may be reused and what to evict |
 | `om-discover` | engine | reads a checkpoint's own files into a typed model description |
-| `om-drive` | engine | runs scheduler plans on the reference or MLX engine with the regulator; five logs that replay |
+| `om-drive` | engine | runs scheduler plans on the reference or MLX engine with the regulator; five logs that replay; the PR-SCHED-4 ablation |
 | `om-engine-ir` | engine | types and encodings of a model, a machine and a kernel |
 | `om-engine-sys` | engine | the binding to `native/rt` over the C ABI |
 | `om-fixed` | engine | Q32.31 arithmetic and CORDIC |

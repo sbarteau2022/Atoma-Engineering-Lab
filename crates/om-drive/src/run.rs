@@ -1206,6 +1206,16 @@ fn verify_run_inner(
             drafts.as_deref(),
         ),
     ];
+    // Packet PB-1: the prefix-depth challenger, by its one digest (an acting
+    // regulator over it is refused at open, so there is no second). The
+    // draft rule is part of it, as for every policy above: a run with the
+    // draft lane on names the challenger by this digest, not by the plain one.
+    let prefix_depth_digest = om_sched::policy::policy_digest_of(
+        om_sched::policy::PREFIX_DEPTH_POLICY_NAME,
+        om_sched::policy::PREFIX_DEPTH_POLICY_VERSION,
+        om_sched::policy::prefix_depth_rules(),
+        drafts.as_deref(),
+    );
     // Packet SC-2: the lane policy, by its own two digests.
     let lane_digests = [
         om_sched::policy::policy_digest_of(
@@ -1272,6 +1282,8 @@ fn verify_run_inner(
         SchedPolicy::FcfsLane
     } else if width_digests.contains(&manifest.sched_policy) {
         SchedPolicy::FcfsLaneWidth
+    } else if manifest.sched_policy == prefix_depth_digest {
+        SchedPolicy::FcfsPrefixDepth
     } else {
         SchedPolicy::FcfsLazyLru
     };

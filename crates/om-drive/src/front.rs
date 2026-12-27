@@ -677,6 +677,10 @@ pub struct ShutdownEnd {
     /// The written run, when a directory was given.
     pub record: Option<RunRecord>,
     pub stats: DriveStats,
+    /// Packet PB-1. The scheduler core's counters at shutdown (evictions,
+    /// their depth and use, prefix hit tokens, preemptions): what a served
+    /// run's eviction policy did, read without its record.
+    pub sched: om_sched::types::SchedStats,
     /// The steps the engine enqueued ahead over the whole run.
     pub overlap: OverlapStats,
     /// Where the recurrent states of the run were kept (packet RES).
@@ -906,6 +910,7 @@ fn run(
         )
     })?;
     let stats = driver.stats();
+    let sched = driver.core().stats();
     let overlap = driver.overlap()?;
     let states = driver.engine_mut().state_counts()?;
     let rows = driver.engine_mut().rows_in_one_pass()?;
@@ -919,6 +924,7 @@ fn run(
     Ok(ShutdownEnd {
         record,
         stats,
+        sched,
         overlap,
         states,
         rows,

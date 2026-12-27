@@ -53,6 +53,11 @@
 //! - [`run`]: the run directory, the manifest, [`run::verify_run`].
 //! - [`width`]: the width controller as a scheduler decision.
 //!
+//! Scheduler policies ([`config::SchedPolicy`]): `fcfs-lazy-lru` (default),
+//! `fcfs-reuse`, `fcfs-lane`, `fcfs-lane+width`, and `fcfs-prefix-depth`
+//! (packet PB-1, PR-SCHED-4's challenger), which runs with the regulator off
+//! or in shadow and is refused under an acting one.
+//!
 //! # Stated limits
 //!
 //! - **At most two steps in flight, often one.** Depth 2 (packet ASYNC-1,
