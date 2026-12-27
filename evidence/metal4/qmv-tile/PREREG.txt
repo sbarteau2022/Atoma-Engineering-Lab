@@ -40,3 +40,14 @@ Stage 2 as it runs (scripts/bench/qmv_tile_step.sh, .github/workflows/metal-qmv-
   before: main's kernels. tile: the products' pair alone, judged by Q3 and Q4. both: with the one-token recurrence. mlxlm: mlx-lm 0.32.2.
   Q5's judge runs on tile and on both, each at 8 and at 4 bits.
   The gains add when before - both is at least 0.8 of (before - tile) + 8.0 ms at 8 bits and + 4.4 ms at 4 bits, at 8 streams.
+
+Read after stage 2's 8-bit speed job (run 52181646264, job 161360295669), before its 4-bit and judge jobs and before stage 3 ran
+  Step at 8 streams, ms: before 52.65, tile 50.54 (0.960), both 43.26 (0.822), mlx-lm 30.43. 1 stream: 22.13, 24.32 (1.099), 23.10, 19.35.
+  The GPU's work at 8 streams: before 51.91, tile 42.39, both 33.53, mlx-lm 29.92 a step. Its idle time: 1.77, 9.85, 9.62, 0.44.
+  So at 8 bits the GPU now does nearly mlx-lm's work, and the step waits on something that is not the GPU. PR-HASH-SHARE found the digest
+  of the recurrent state (20,971,520 bytes a stream a step, 8.6 ms on one core) worth 4 to 6 % of a step the GPU filled. It is asked again.
+Stage 3 (.github/workflows/metal-qmv-digest.yml): before and both, each with the digest as it is and, -off, with 4,096 bytes of each state
+  digested, and mlx-lm; 1 and 8 streams, three rounds, both checkpoints. A measurement only: what a record proves is the owner's to decide.
+  Q6  both-off is at most 0.88 of both at 8 streams on both checkpoints. 70 %. Over 0.96 on both: the wait is something else.
+  Q7  both-off leaves the GPU idle at most 3 ms a step at 8 streams. 60 %.
+  Read with care: this runner has 3 cores, a real M1 has 8, so the digest weighs less there.

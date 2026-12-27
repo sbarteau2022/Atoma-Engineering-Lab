@@ -12,6 +12,7 @@ RT_SHARE=none "$PY" scripts/bench/rows_share_inproc.py --prompts "$MODEL" "$W/te
 run() { # arm run
     local piece=64 more=(RT_SHARE=none) with="DYLD_INSERT_LIBRARIES=$W/clock.dylib OM_GPU_CLOCK=$OUT/$1-r$2.gpu"
     local cmd=(cargo test --release --offline --quiet -p om-drive --features om-drive/mlx --test mlx_residency step_stream -- --ignored --nocapture --test-threads=1)
+    case "$1" in *-off) more+=(OM_HASH=off) ;; esac  # PR-HASH-SHARE: 4,096 bytes of each state digested
     case "$1" in *-each) more+=(MLX_MAX_OPS_PER_BUFFER=0) ;; esac
     case "$1" in before*) more+=(RT_GDN_TOKEN=off RT_QMV=off) ;; tile*) more+=(RT_GDN_TOKEN=off) ;; esac
     case "$1" in
@@ -33,7 +34,7 @@ run() { # arm run
             if grep -q rt_qmv_rows "$OUT/$1-r$2.gpu"; then exit 1; fi ;;
     esac
 }
-ARMS=(before tile both mlxlm before-each both-each)
+read -ra ARMS <<< "${ARMS:-before tile both mlxlm before-each both-each}"
 for r in 1 2 3; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
     if [ $((r % 2)) = 1 ]; then run "${ARMS[i]}" $r; else run "${ARMS[${#ARMS[@]} - 1 - i]}" $r; fi
 done; done

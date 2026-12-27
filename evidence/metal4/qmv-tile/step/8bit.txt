@@ -1,0 +1,205 @@
+1 streams before           step  22.13 ms (runs 22.74 22.13 19.86),   45 tok/s, 1.000 of before
+1 streams tile             step  24.32 ms (runs 24.32 22.11 24.44),   41 tok/s, 1.099 of before
+1 streams both             step  23.10 ms (runs 23.10 23.87 20.42),   43 tok/s, 1.044 of before
+1 streams mlxlm            step  19.35 ms (runs 22.67 17.06 19.35),   52 tok/s, 0.874 of before
+1 streams before-each      step 140.00 ms (runs 140.00 155.20 106.18),    7 tok/s, 6.327 of before
+1 streams both-each        step 119.56 ms (runs 150.55 119.56 111.67),    8 tok/s, 5.403 of before
+8 streams before           step  52.65 ms (runs 54.22 52.65 51.78),  152 tok/s, 1.000 of before
+8 streams tile             step  50.54 ms (runs 50.54 42.10 51.44),  158 tok/s, 0.960 of before
+8 streams both             step  43.26 ms (runs 46.63 42.46 43.26),  185 tok/s, 0.822 of before
+8 streams mlxlm            step  30.43 ms (runs 33.13 29.53 30.43),  263 tok/s, 0.578 of before
+8 streams before-each      step 154.17 ms (runs 168.40 154.17 149.68),   52 tok/s, 2.928 of before
+8 streams both-each        step 158.99 ms (runs 180.27 158.99 149.37),   50 tok/s, 3.020 of before
+requests whose tokens change between runs of one arm: 0
+tile: 3 of 9 requests give the tokens of before
+both: 5 of 9 requests give the tokens of before
+mlxlm: 2 of 9 requests give the tokens of before
+before-each: 9 of 9 requests give the tokens of before
+both-each: 5 of 9 requests give the tokens of before
+1 streams before      step  22.11 ms, GPU at work  21.86, idle   0.25; 18.0 buffers, 662 launches, 391 barriers (busy by run 22.75 21.86 20.54)
+1 streams before-each step 147.28 ms, GPU at work 136.83, idle  10.45; 608.0 buffers, 662 launches, 24 barriers (busy by run 136.83 163.80 102.18)
+1 streams both        step  23.16 ms, GPU at work  22.95, idle   0.20; 17.0 buffers, 626 launches, 391 barriers (busy by run 22.95 24.13 20.70)
+1 streams both-each   step 122.99 ms, GPU at work 116.93, idle   6.06; 590.0 buffers, 626 launches, 6 barriers (busy by run 153.99 116.93 107.47)
+1 streams mlxlm       step  19.29 ms, GPU at work  19.03, idle   0.26; 18.0 buffers, 647 launches, 415 barriers (busy by run 24.27 17.59 19.03)
+1 streams tile        step  24.57 ms, GPU at work  23.91, idle   0.66; 18.0 buffers, 662 launches, 391 barriers (busy by run 23.91 21.93 24.31)
+8 streams before      step  53.68 ms, GPU at work  51.91, idle   1.77; 27.0 buffers, 868 launches, 421 barriers (busy by run 53.42 51.91 51.17)
+8 streams before-each step 157.05 ms, GPU at work 141.58, idle  15.47; 627.0 buffers, 868 launches, 60 barriers (busy by run 154.44 141.58 137.95)
+8 streams both        step  43.14 ms, GPU at work  33.53, idle   9.62; 26.0 buffers, 832 launches, 421 barriers (busy by run 34.11 33.36 33.53)
+8 streams both-each   step 167.33 ms, GPU at work 141.77, idle  25.56; 609.0 buffers, 832 launches, 60 barriers (busy by run 152.15 141.77 129.43)
+8 streams mlxlm       step  30.36 ms, GPU at work  29.92, idle   0.44; 19.0 buffers, 704 launches, 428 barriers (busy by run 33.50 29.27 29.92)
+8 streams tile        step  52.24 ms, GPU at work  42.39, idle   9.85; 27.0 buffers, 868 launches, 421 barriers (busy by run 42.39 38.87 43.92)
+
+1 streams before: launches a step by kernel
+   187.038  affine_qmv_fast_hgs_0_batch_0_pr_0_r_4
+   115.027  rmsbfloat16
+    48.008  vv_Addbfloat16
+    42.008  CV2ISigmoidADV2IBroadcastACEV2IBroadcastCAFV2IMultiplyDEGV2IBroadcastF
+    36.015  CV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_SV_V2V2_11160318154034397
+    36.008  gg1_copybfloat16bfloat16
+    24.000  gg2_copybfloat16bfloat16
+    18.008  v_copybfloat16float32
+    18.008  v_Sigmoidbfloat16bfloat16
+    18.008  s_copybfloat16bfloat16
+    18.008  gated_delta_fused_chunk_128_128_16_16_8
+    18.008  depthwise_conv_1d
+    18.008  Ef4IExpAFf4IAsTypeBGf4IBroadcastFCHf4IBroadcastCFIf4IAddGHJf4IBroadcas
+    18.008  BV2ISigmoidACV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_V_V2_11160318
+    12.000  rope_single_
+    12.000  g2_copybfloat16bfloat16
+     6.000  custom_kernel_rt_paged_sdpa_vector_256_256_f_64_t_t_floatc
+     6.000  CV2ISigmoidBDV2IBroadcastACEV2IBroadcastCAFV2OMultiplyDE_VV_V2V2_11160
+     2.000  vvn_LogicalOrbool_
+     2.000  vsn_Equalbfloat16
+     2.000  gather_frontbfloat16_int_2
+     1.000  vvn_NotEqualbfloat16
+     5.000  the other 5
+
+1 streams before-each: GPU ms a step by kernel
+    60.006  affine_qmv_fast_hgs_0_batch_0_pr_0_r_4  (187 launches)
+    20.565  rmsbfloat16  (115 launches)
+     7.849  gated_delta_fused_chunk_128_128_16_16_8+s_copybfloat16bfloat16
+     7.494  CV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_SV_V2V2_11160318154034397  (36 launches)
+     5.405  vv_Addbfloat16  (48 launches)
+     3.853  CV2ISigmoidADV2IBroadcastACEV2IBroadcastCAFV2IMultiplyDEGV2IBroadcastF  (42 launches)
+     3.766  Ef4IExpAFf4IAsTypeBGf4IBroadcastFCHf4IBroadcastCFIf4IAddGHJf4IBroadcas  (18 launches)
+     3.517  v_copybfloat16float32  (18 launches)
+     3.400  BV2ISigmoidACV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_V_V2_11160318  (18 launches)
+     3.159  v_Sigmoidbfloat16bfloat16  (18 launches)
+     3.123  depthwise_conv_1d  (18 launches)
+     2.332  gg2_copybfloat16bfloat16  (24 launches)
+     2.228  rope_single_  (12 launches)
+     2.132  custom_kernel_rt_paged_sdpa_vector_256_256_f_64_t_t_floatc  (6 launches)
+     1.420  g2_copybfloat16bfloat16+rmsbfloat16
+     1.232  CV2ISigmoidBDV2IBroadcastACEV2IBroadcastCAFV2OMultiplyDE_VV_V2V2_11160  (6 launches)
+     1.032  gg1_copybfloat16bfloat16  (36 launches)
+     0.795  gather_frontuint32_int_1  (1 launches)
+     0.554  g2_copybfloat16bfloat16  (12 launches)
+     0.215  affine_dequantize_hgs_0  (1 launches)
+     0.087  argmax  (1 launches)
+     0.061  gather_frontbfloat16_int_2  (2 launches)
+     0.052  the other 5
+
+1 streams both: launches a step by kernel
+   115.000  rmsbfloat16
+    48.000  vv_Addbfloat16
+    48.000  custom_kernel_rt_qmv_lone_8_1024_3584_t
+    42.000  CV2ISigmoidADV2IBroadcastACEV2IBroadcastCAFV2IMultiplyDEGV2IBroadcastF
+    36.000  CV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_SV_V2V2_11160318154034397
+    36.000  gg1_copybfloat16bfloat16
+    36.000  custom_kernel_rt_qmv_lone_8_1024_16_t
+    24.000  gg2_copybfloat16bfloat16
+    24.000  custom_kernel_rt_qmv_lone_8_3584_1024_t
+    24.000  custom_kernel_rt_qmv_lone_8_2048_1024_t
+    18.000  custom_kernel_rt_qmv_lone_8_1024_2048_t
+    18.000  custom_kernel_rt_gdn_token_128_128_16_16
+    18.000  Ef4IExpAFf4IAsTypeBGf4IBroadcastFCHf4IBroadcastCFIf4IAddGHJf4IBroadcas
+    18.000  v_Sigmoidbfloat16bfloat16
+    18.000  depthwise_conv_1d
+    18.000  custom_kernel_rt_qmv_lone_8_1024_6144_t
+    18.000  BV2ISigmoidACV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_V_V2_11160318
+    12.000  rope_single_
+    12.000  g2_copybfloat16bfloat16
+    12.000  custom_kernel_rt_qmv_lone_8_1024_512_t
+     6.000  custom_kernel_rt_qmv_lone_8_1024_4096_t
+     6.000  custom_kernel_rt_paged_sdpa_vector_256_256_f_64_t_t_floatc
+    19.000  the other 11
+
+1 streams both-each: GPU ms a step by kernel
+    20.048  rmsbfloat16  (115 launches)
+    13.141  custom_kernel_rt_qmv_lone_8_1024_3584_t  (48 launches)
+     8.522  custom_kernel_rt_qmv_lone_8_1024_6144_t  (18 launches)
+     8.216  custom_kernel_rt_qmv_lone_8_3584_1024_t  (24 launches)
+     8.162  custom_kernel_rt_qmv_lone_8_2048_1024_t  (24 launches)
+     8.050  custom_kernel_rt_qmv_lone_8_1024_16_t  (36 launches)
+     7.159  CV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_SV_V2V2_11160318154034397  (36 launches)
+     6.763  custom_kernel_rt_qmv_lone_8_1024_248320_t  (1 launches)
+     5.613  custom_kernel_rt_qmv_lone_8_1024_2048_t  (18 launches)
+     5.443  custom_kernel_rt_gdn_token_128_128_16_16  (18 launches)
+     3.779  vv_Addbfloat16  (48 launches)
+     3.621  Ef4IExpAFf4IAsTypeBGf4IBroadcastFCHf4IBroadcastCFIf4IAddGHJf4IBroadcas  (18 launches)
+     3.297  v_Sigmoidbfloat16bfloat16  (18 launches)
+     3.149  BV2ISigmoidACV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_V_V2_11160318  (18 launches)
+     3.051  CV2ISigmoidADV2IBroadcastACEV2IBroadcastCAFV2IMultiplyDEGV2IBroadcastF  (42 launches)
+     2.583  depthwise_conv_1d  (18 launches)
+     2.277  gg2_copybfloat16bfloat16  (24 launches)
+     2.256  rope_single_  (12 launches)
+     2.131  custom_kernel_rt_paged_sdpa_vector_256_256_f_64_t_t_floatc  (6 launches)
+     1.996  custom_kernel_rt_qmv_lone_8_1024_4096_t  (6 launches)
+     1.969  custom_kernel_rt_qmv_lone_8_1024_512_t  (12 launches)
+     1.453  g2_copybfloat16bfloat16+rmsbfloat16
+     3.455  the other 12
+
+1 streams mlxlm: launches a step by kernel
+   187.000  affine_qmv_fast_hgs_0_batch_0_pr_0_r_4
+   115.000  rmsbfloat16
+    48.000  vv_Addbfloat16
+    36.000  vs_Multiplybfloat16
+    36.000  gg1_copybfloat16bfloat16
+    24.000  v_Sigmoidbfloat16bfloat16
+    24.000  CV2ISigmoidADV2IBroadcastACEV2IBroadcastCAFV2IMultiplyDEGV2IBroadcastF
+    18.000  g1_Selectbfloat16
+    18.000  custom_kernel_gated_delta_step_mask_128_128_16_16_ts_boolc
+    18.000  Cf4IAsTypeADf4ISigmoidCEf4IBroadcastCDFf4IBroadcastDCGf4IMultiplyEFHf4
+    18.000  depthwise_conv_1d
+    18.000  BV2ISigmoidACV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_V_V2_11160318
+    18.000  Ef4IExpAFf4INegativeEGV2IBroadcastBCHV2IBroadcastCBIV2IAddGHJV2IBroadc
+    12.000  rope_single_
+    12.000  gg2_copybfloat16bfloat16
+    12.000  g2_copybfloat16bfloat16
+     6.000  vv_Multiplybfloat16
+     6.000  ss_Addint32
+     6.000  sdpa_vector_256_256_boolmask_qnt_nc_nosinks_nw
+     3.000  arangeint32
+     2.000  gather_frontbfloat16_int_2
+     1.000  vv_BitwiseAndbool_
+     9.000  the other 9
+
+1 streams tile: launches a step by kernel
+   115.000  rmsbfloat16
+    48.000  vv_Addbfloat16
+    48.000  custom_kernel_rt_qmv_lone_8_1024_3584_t
+    42.000  CV2ISigmoidADV2IBroadcastACEV2IBroadcastCAFV2IMultiplyDEGV2IBroadcastF
+    36.000  CV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_SV_V2V2_11160318154034397
+    36.000  gg1_copybfloat16bfloat16
+    36.000  custom_kernel_rt_qmv_lone_8_1024_16_t
+    24.000  custom_kernel_rt_qmv_lone_8_3584_1024_t
+    24.000  custom_kernel_rt_qmv_lone_8_2048_1024_t
+    24.000  gg2_copybfloat16bfloat16
+    18.000  custom_kernel_rt_qmv_lone_8_1024_6144_t
+    18.000  v_copybfloat16float32
+    18.000  v_Sigmoidbfloat16bfloat16
+    18.000  s_copybfloat16bfloat16
+    18.000  gated_delta_fused_chunk_128_128_16_16_8
+    18.000  depthwise_conv_1d
+    18.000  custom_kernel_rt_qmv_lone_8_1024_2048_t
+    18.000  Ef4IExpAFf4IAsTypeBGf4IBroadcastFCHf4IBroadcastCFIf4IAddGHJf4IBroadcas
+    18.000  BV2ISigmoidACV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_V_V2_11160318
+    12.000  rope_single_
+    12.000  g2_copybfloat16bfloat16
+    12.000  custom_kernel_rt_qmv_lone_8_1024_512_t
+    31.000  the other 13
+
+8 streams before: launches a step by kernel
+   144.000  gg1_copybfloat16bfloat16
+   115.000  rmsbfloat16
+    66.000  g2_copybfloat16bfloat16
+    60.000  gg2_copybfloat16bfloat16
+    48.000  vv_Addbfloat16
+    48.000  custom_kernel_rt_qmv_rows_8_1024_3584_8_4_2_t
+    42.000  CV2ISigmoidADV2IBroadcastACEV2IBroadcastCAFV2IMultiplyDEGV2IBroadcastF
+    36.000  custom_kernel_rt_qmv_rows_8_1024_16_8_4_2_t
+    36.000  CV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_SV_V2V2_11160318154034397
+    24.000  custom_kernel_rt_qmv_rows_8_3584_1024_8_4_2_t
+    24.000  custom_kernel_rt_qmv_rows_8_2048_1024_8_4_2_t
+    18.000  v_copybfloat16float32
+    18.000  v_Sigmoidbfloat16bfloat16
+    18.000  s_copybfloat16bfloat16
+    18.000  gated_delta_fused_chunk_128_128_16_16_8
+    18.000  depthwise_conv_1d
+    18.000  custom_kernel_rt_qmv_rows_8_1024_2048_8_4_2_t
+    18.000  Ef4IExpAFf4IAsTypeBGf4IBroadcastFCHf4IBroadcastCFIf4IAddGHJf4IBroadcas
+    18.000  BV2ISigmoidACV2IBroadcastABDV2IBroadcastBAEV2OMultiplyCD_V_V2_11160318
+    18.000  custom_kernel_rt_qmv_rows_8_1024_6144_8_4_2_t
+    12.000  custom_kernel_rt_qmv_rows_8_1024_512_8_4_2_t
+    12.000  rope_
+    38.969  the other 14
