@@ -37,9 +37,9 @@
 //! `#[path]` module is not seen. The only binary read is `src/main.rs`;
 //! `src/bin/` is not.
 
+use crate::files::{cells, is_separator};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 /// One G-WIRE finding.
@@ -138,7 +138,7 @@ pub struct CrateSrc {
 /// Read the workspace at `root` and run G-WIRE against ONE_MIND.md.
 pub fn check_wiring(root: &Path) -> Result<Vec<Finding>, String> {
     let doc_path = root.join(crate::DOCUMENT);
-    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    let doc = crate::files::read_text(&doc_path)?;
     let crates = read_workspace(root)?;
     check_wiring_with(&doc, &crates)
 }
@@ -653,11 +653,6 @@ fn section_8_7(doc: &str) -> Result<&str, String> {
     }
 }
 
-fn cells(line: &str) -> Option<Vec<&str>> {
-    let inner = line.strip_prefix('|')?.strip_suffix('|')?;
-    Some(inner.split('|').map(str::trim).collect())
-}
-
 fn read_rows(section: &str) -> Result<Vec<Row>, String> {
     let mut rows = Vec::new();
     let mut in_table = false;
@@ -690,9 +685,7 @@ fn read_rows(section: &str) -> Result<Vec<Row>, String> {
             ));
         }
         if !saw_sep {
-            if c.iter()
-                .all(|x| !x.is_empty() && x.bytes().all(|b| b == b'-'))
-            {
+            if is_separator(&c) {
                 saw_sep = true;
                 continue;
             }
@@ -728,12 +721,12 @@ fn read_rows(section: &str) -> Result<Vec<Row>, String> {
 /// Read every member of the workspace at `root`.
 pub fn read_workspace(root: &Path) -> Result<Vec<CrateSrc>, String> {
     let manifest = root.join("Cargo.toml");
-    let text = fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    let text = crate::files::read_text(&manifest)?;
     let members = workspace_members(&text)?;
     let mut tomls = Vec::new();
     for m in &members {
         let p = root.join(m).join("Cargo.toml");
-        let t = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let t = crate::files::read_text(&p)?;
         let name = package_name(&t).ok_or_else(|| format!("{}: no package name", p.display()))?;
         tomls.push((root.join(m), name, t));
     }
@@ -750,7 +743,7 @@ pub fn read_workspace(root: &Path) -> Result<Vec<CrateSrc>, String> {
             if !p.is_file() {
                 continue;
             }
-            let text = clean(&read(&p)?);
+            let text = clean(&crate::files::read_text(&p)?);
             let decls = mod_decls(&text);
             if top == "lib.rs" {
                 modules = decls.clone();
@@ -768,10 +761,6 @@ pub fn read_workspace(root: &Path) -> Result<Vec<CrateSrc>, String> {
         });
     }
     Ok(out)
-}
-
-fn read(p: &Path) -> Result<String, String> {
-    fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 /// Add the files of `decls`, declared by a file whose children live in
@@ -795,7 +784,7 @@ fn walk(
         if files.contains_key(&rel) {
             continue;
         }
-        let text = clean(&read(&src.join(&rel))?);
+        let text = clean(&crate::files::read_text(&src.join(&rel))?);
         let kids = mod_decls(&text);
         files.insert(rel, text);
         walk(src, &dir.join(d), &kids, files)?;

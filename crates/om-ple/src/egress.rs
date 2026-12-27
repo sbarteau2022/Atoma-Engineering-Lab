@@ -75,11 +75,7 @@ impl Address {
     }
 
     fn authority(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        om_hosted::endpoint::authority(&self.host, self.port)
     }
 
     fn is_loopback(&self) -> bool {

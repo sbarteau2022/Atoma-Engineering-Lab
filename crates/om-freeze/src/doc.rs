@@ -142,7 +142,7 @@ pub fn check_doc(root: &Path) -> Result<Vec<Finding>, String> {
         ALLOWED_MARKDOWN,
     )?;
     let doc_path = root.join("ONE_MIND.md");
-    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    let doc = crate::files::read_text(&doc_path)?;
     findings.extend(check_ledger(root, &doc)?);
     Ok(findings)
 }
@@ -207,39 +207,15 @@ fn scan_crates_for_markdown(
     allowed_md: &[&str],
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
-    let mut stack: Vec<PathBuf> = vec![crates_dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let entries = fs::read_dir(&d).map_err(|e| format!("read_dir {}: {e}", d.display()))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{}: {e}", d.display()))?;
-            let path = entry.path();
-            let ft = entry
-                .file_type()
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let name_os = entry.file_name();
-            let Some(name) = name_os.to_str() else {
-                continue;
-            };
-            if ft.is_dir() {
-                // Skip build output and VCS metadata inside a crate.
-                if name == "target" || name == ".git" {
-                    continue;
-                }
-                stack.push(path);
-                continue;
-            }
-            if !ft.is_file() {
-                continue;
-            }
-            if !name.to_lowercase().ends_with(".md") {
-                continue;
-            }
-            if !allowed_md.contains(&name) {
-                out.push(Finding::StrayMarkdown { file: path });
-            }
+    crate::files::walk_files(crates_dir, |path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.to_lowercase().ends_with(".md") && !allowed_md.contains(&name.as_ref()) {
+            out.push(Finding::StrayMarkdown {
+                file: path.to_path_buf(),
+            });
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -293,13 +269,6 @@ fn read_labels(doc: &str) -> Result<Vec<String>, String> {
         return Err("§0.2 defines no label (a `| **MEASURED** |` row)".into());
     }
     Ok(labels)
-}
-
-fn cells(line: &str) -> Vec<String> {
-    let mut parts: Vec<&str> = line.split('|').collect();
-    parts.remove(0);
-    parts.pop();
-    parts.iter().map(|c| c.trim().to_string()).collect()
 }
 
 /// The text between backticks, in order.
@@ -415,11 +384,20 @@ pub fn parse_ledger_table(doc: &str) -> Result<(Vec<String>, Vec<Vec<String>>), 
         .iter()
         .skip_while(|l| !l.starts_with('|'))
         .take_while(|l| l.starts_with('|'));
-    let header = cells(table.next().ok_or("§9 has no ledger table")?);
-    let rows: Vec<Vec<String>> = table
-        .map(|l| cells(l))
-        .filter(|c| !c.is_empty() && !c[0].chars().all(|ch| ch == '-' || ch == ':'))
-        .collect();
+    let row = |l: &str| -> Result<Vec<String>, String> {
+        let c = crate::files::cells(l.trim_end())
+            .ok_or_else(|| format!("§9 ledger row cannot be read (no closing '|'): {l}"))?;
+        Ok(c.into_iter().map(str::to_string).collect())
+    };
+    let header = row(table.next().ok_or("§9 has no ledger table")?)?;
+    let mut rows = Vec::new();
+    for l in table {
+        let c = row(l)?;
+        let refs: Vec<&str> = c.iter().map(String::as_str).collect();
+        if !crate::files::is_separator(&refs) {
+            rows.push(c);
+        }
+    }
     Ok((header, rows))
 }
 

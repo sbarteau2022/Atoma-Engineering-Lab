@@ -19,7 +19,7 @@
 //!   one value on every machine.
 
 use om_engine_ir::substrate::Substrate;
-use om_ir::q32::Q32_31;
+use om_fixed::cordic::from_f64;
 use om_torus::clock::Clock;
 use om_torus::hold::Hold;
 use om_torus::kernel::{kernel_value, phi, Kernel};
@@ -752,25 +752,11 @@ fn hold_q_tail(rho: f64, theta: f64, amplitude: f64, steps: u64) -> String {
     if let Err(refusal) = hold.insert(record) {
         return format!("refused {refusal}");
     }
-    let q = q32_of(amplitude);
+    let q = from_f64(amplitude);
     let eager = hold.leak_eager(q, steps);
     let lazy = hold.leak_lazy(q, steps);
     let swept = hold.sweep(steps);
     format!("{:016x} {:016x} {swept}", eager.0, lazy.0)
-}
-
-/// `om_fixed::from_f64` for a finite value inside the Q32.31 range: round
-/// half away from zero. The replay does not take a dependency on `om-fixed`;
-/// the arguments here are pinned doubles, not platform libm results.
-fn q32_of(v: f64) -> Q32_31 {
-    let scaled = (v * 2_147_483_648.0).round();
-    if scaled >= i64::MAX as f64 {
-        Q32_31(i64::MAX)
-    } else if scaled <= i64::MIN as f64 {
-        Q32_31(i64::MIN)
-    } else {
-        Q32_31(scaled as i64)
-    }
 }
 
 /// Receipt text: the commit the process could see, the machine, and each gate.
@@ -1296,7 +1282,7 @@ mod tests {
             .unwrap();
         let dropped = hold.sweep(40);
         assert!(dropped > 0, "the fixture no longer exercises sweep");
-        let q = q32_of(0.02);
+        let q = from_f64(0.02);
         let oracle = Hold::new(0.05, 0.01).unwrap();
         let tail = format!(
             "{:016x} {:016x} {dropped}",
