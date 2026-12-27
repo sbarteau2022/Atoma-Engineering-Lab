@@ -8,6 +8,13 @@
 //!   exists; it holds a `MANIFEST.sha256`; every entry of the manifest names
 //!   a file that exists with that SHA-256. A `MANIFEST.sha256` on disk that
 //!   no row names is an orphan.
+//!   A copy the owner had removed (§4.0) is checked in the history instead:
+//!   its row names `evidence/intake/<name>/MANIFEST.sha256` and, after
+//!   [`HELD_AT`], the full id of the lab commit that last held the copy. That
+//!   commit is in the history of `HEAD`, the manifest is byte for byte the one
+//!   it holds in `sandbox/<name>/`, and it holds every file of the manifest
+//!   with that SHA-256. `git checkout <commit> -- sandbox/<name>` brings the
+//!   copy back.
 //! - G-PARITY: a row that claims parity (it names a receipt under
 //!   `evidence/intake/<name>/parity/` or a parity script such as
 //!   `run_parity.sh`) names a receipt that exists and a harness that exists:
@@ -27,6 +34,7 @@
 //! that cannot be read for a reason other than "not found" is an error of the
 //! run, not a finding.
 
+use crate::freeze::git;
 use crate::hex_lower;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -42,6 +50,9 @@ pub const PARITY_INFIX: &str = "/parity/";
 /// Manifests live under this prefix.
 pub const SANDBOX_PREFIX: &str = "sandbox/";
 pub const MANIFEST_SUFFIX: &str = "/MANIFEST.sha256";
+/// What stands in a row before the backticked lab commit that last held a
+/// removed copy.
+pub const HELD_AT: &str = "last held at lab commit `";
 
 /// A reason the gate fails.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +85,12 @@ pub enum Finding {
         file: PathBuf,
         expected: String,
         actual: String,
+    },
+    /// The manifest of a removed copy is not proven by the lab's history.
+    RemovedCopy {
+        record: String,
+        manifest: String,
+        problem: String,
     },
     /// A parity receipt named by a row does not exist on disk.
     MissingParityArtifact { record: String, path: PathBuf },
@@ -134,6 +151,14 @@ impl std::fmt::Display for Finding {
                 "row {record}: {}:{line}: `{}` SHA-256 is {actual}, manifest says {expected} (G-INTAKE)",
                 manifest.display(),
                 file.display()
+            ),
+            Finding::RemovedCopy {
+                record,
+                manifest,
+                problem,
+            } => write!(
+                f,
+                "row {record}: removed copy `{manifest}`: {problem} (G-INTAKE, §4.0)"
             ),
             Finding::MissingParityArtifact { record, path } => write!(
                 f,
@@ -217,6 +242,87 @@ fn sandbox_dirs(text: &str) -> Vec<String> {
     out
 }
 
+/// Each `evidence/intake/<name>/MANIFEST.sha256` a row names, as
+/// `(manifest, name)`: the manifest of a copy that was removed.
+fn removed_copies(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for tok in extract_path_tokens(text, PARITY_PREFIX) {
+        let name = tok[PARITY_PREFIX.len()..].strip_suffix(MANIFEST_SUFFIX);
+        let Some(name) = name.filter(|n| !n.is_empty() && !n.contains('/')) else {
+            continue;
+        };
+        let name = name.to_string();
+        if !out.iter().any(|(t, _)| *t == tok) {
+            out.push((tok, name));
+        }
+    }
+    out
+}
+
+/// The full commit id a row gives after [`HELD_AT`].
+fn held_at(text: &str) -> Option<&str> {
+    let (_, tail) = text.split_once(HELD_AT)?;
+    let (id, _) = tail.split_once('`')?;
+    let full =
+        matches!(id.len(), 40 | 64) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    full.then_some(id)
+}
+
+/// Checks a removed copy against the lab's history: see the module text.
+fn verify_removed(
+    root: &Path,
+    row: &Row,
+    manifest: &str,
+    name: &str,
+    out: &mut Vec<Finding>,
+) -> Result<(), String> {
+    let mut problem = |problem: String| {
+        out.push(Finding::RemovedCopy {
+            record: row.record.clone(),
+            manifest: manifest.to_string(),
+            problem,
+        });
+    };
+    let dir = format!("{SANDBOX_PREFIX}{name}");
+    if root.join(&dir).exists() {
+        problem(format!("`{dir}` is still in the tree"));
+        return Ok(());
+    }
+    let Some(commit) = held_at(&row.text) else {
+        problem(format!(
+            "the row gives no full commit id after \"{HELD_AT}\""
+        ));
+        return Ok(());
+    };
+    let abs = root.join(manifest);
+    if !abs.is_file() {
+        problem("the manifest does not exist".into());
+        return Ok(());
+    }
+    if git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_err() {
+        problem(format!("{commit} is not in the history of HEAD"));
+        return Ok(());
+    }
+    let held = |file: &Path| {
+        let at = format!("{commit}:{dir}/{}", file.display());
+        git(root, &["cat-file", "blob", &at]).ok()
+    };
+    let bytes = fs::read(&abs).map_err(|e| format!("{}: {e}", abs.display()))?;
+    if held(Path::new("MANIFEST.sha256")).as_deref() != Some(&bytes[..]) {
+        problem(format!("it is not the manifest {commit} holds in `{dir}`"));
+        return Ok(());
+    }
+    let text = String::from_utf8(bytes).map_err(|e| format!("{}: {e}", abs.display()))?;
+    verify_manifest(
+        &row.record,
+        manifest,
+        Path::new(&dir),
+        &text,
+        |file| Ok(held(file)),
+        out,
+    )
+}
+
 /// Harness tokens of a row: a path under `sandbox/<name>/harness` or
 /// `sandbox/<name>/parity`, or a script whose file name holds `parity`.
 fn harness_tokens(text: &str) -> Vec<String> {
@@ -287,7 +393,12 @@ pub fn check_intake_parity_with_doc(root: &Path, doc: &str) -> Result<Vec<Findin
 
         // G-INTAKE: the row's sandbox directory, its manifest, its hashes.
         let dirs = sandbox_dirs(&row.text);
-        if dirs.is_empty() {
+        let removed = removed_copies(&row.text);
+        for (manifest, name) in &removed {
+            named_manifests.push(manifest.clone());
+            verify_removed(root, row, manifest, name, &mut findings)?;
+        }
+        if dirs.is_empty() && removed.is_empty() {
             findings.push(Finding::NoSandboxNamed {
                 record: record.clone(),
             });
@@ -316,7 +427,16 @@ pub fn check_intake_parity_with_doc(root: &Path, doc: &str) -> Result<Vec<Findin
                 continue;
             }
             verified.push(manifest_rel.clone());
-            verify_manifest(root, &record, &manifest_rel, &abs, &mut findings)?;
+            let text = fs::read_to_string(&abs).map_err(|e| format!("{}: {e}", abs.display()))?;
+            let copy = root.join(&dir);
+            verify_manifest(
+                &record,
+                &manifest_rel,
+                Path::new(&dir),
+                &text,
+                |file| read_if_there(&copy.join(file)),
+                &mut findings,
+            )?;
         }
 
         // G-PARITY: receipts, and a harness for a row that claims parity.
@@ -394,6 +514,9 @@ fn key(f: &Finding) -> (u8, String, PathBuf, usize) {
             (7, record.clone(), PathBuf::from(artifact), 0)
         }
         Finding::MissingHarness { record, path } => (8, record.clone(), PathBuf::from(path), 0),
+        Finding::RemovedCopy {
+            record, manifest, ..
+        } => (5, record.clone(), PathBuf::from(manifest), 0),
         Finding::OrphanManifest { path } => (9, String::new(), path.clone(), 0),
     }
 }
@@ -455,43 +578,51 @@ fn extract_path_tokens(text: &str, prefix: &str) -> Vec<String> {
     out
 }
 
+/// The manifests in the tree: of the copies, and of the removed ones.
 fn list_disk_manifests(root: &Path) -> Result<Vec<String>, String> {
-    let sandbox = root.join("sandbox");
     let mut out: Vec<String> = Vec::new();
-    if !sandbox.exists() {
-        return Ok(out);
-    }
-    let entries =
-        fs::read_dir(&sandbox).map_err(|e| format!("read_dir {}: {e}", sandbox.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("{}: {e}", sandbox.display()))?;
-        let name_os = entry.file_name();
-        let Some(name) = name_os.to_str() else {
+    for prefix in [SANDBOX_PREFIX, PARITY_PREFIX] {
+        let home = root.join(prefix);
+        if !home.exists() {
             continue;
-        };
-        let manifest = entry.path().join("MANIFEST.sha256");
-        if manifest.exists() {
-            out.push(format!("sandbox/{name}/MANIFEST.sha256"));
+        }
+        let entries =
+            fs::read_dir(&home).map_err(|e| format!("read_dir {}: {e}", home.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("{}: {e}", home.display()))?;
+            let name_os = entry.file_name();
+            let Some(name) = name_os.to_str() else {
+                continue;
+            };
+            if entry.path().join("MANIFEST.sha256").exists() {
+                out.push(format!("{prefix}{name}{MANIFEST_SUFFIX}"));
+            }
         }
     }
     out.sort();
     Ok(out)
 }
 
-/// Read `manifest` (at absolute path `abs`, relative to root as `rel`) and
-/// verify every entry.
+/// The bytes of a file, or `None` when there is no such file.
+fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Verify every entry of the manifest `rel`, whose text is `text`. `read`
+/// gives the bytes of a listed file; `copy_dir` is where the copy stands or
+/// stood, for the findings.
 fn verify_manifest(
-    root: &Path,
     record: &str,
     rel: &str,
-    abs: &Path,
+    copy_dir: &Path,
+    text: &str,
+    read: impl Fn(&Path) -> Result<Option<Vec<u8>>, String>,
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
-    let manifest_dir = match Path::new(rel).parent() {
-        Some(p) => p.to_path_buf(),
-        None => PathBuf::new(),
-    };
-    let text = fs::read_to_string(abs).map_err(|e| format!("{}: {e}", abs.display()))?;
     for (idx, raw) in text.lines().enumerate() {
         let line_no = idx + 1;
         let line = raw.trim_start();
@@ -516,20 +647,15 @@ fn verify_manifest(
             });
             continue;
         }
-        let file_rel = manifest_dir.join(path_part);
-        let file_abs = root.join(&file_rel);
-        let bytes = match fs::read(&file_abs) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                out.push(Finding::MissingManifestedFile {
-                    record: record.to_string(),
-                    manifest: PathBuf::from(rel),
-                    line: line_no,
-                    file: file_rel.clone(),
-                });
-                continue;
-            }
-            Err(e) => return Err(format!("{}: {e}", file_abs.display())),
+        let file_rel = copy_dir.join(path_part);
+        let Some(bytes) = read(Path::new(path_part))? else {
+            out.push(Finding::MissingManifestedFile {
+                record: record.to_string(),
+                manifest: PathBuf::from(rel),
+                line: line_no,
+                file: file_rel,
+            });
+            continue;
         };
         let actual = hex_lower(&Sha256::digest(&bytes));
         let expected = hash_part.to_lowercase();

@@ -325,7 +325,7 @@ pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| format!("{DOCUMENT} at {commit} is not UTF-8: {e}"))
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let shown = args.join(" ");
     let out = Command::new("git")
         .arg("--no-pager")
