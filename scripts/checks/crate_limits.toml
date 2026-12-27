@@ -97,7 +97,10 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # 32 with om-contract, the subagent's contract (packet WHY-1), beside om-times and om-report: it was a module of
 # om-harness on its branch, and an om-ir edit reached it through that crate.
 [om-ir]
-src_lines = 1900
+# 1900 -> 2050 (2026-12-27, thread "Trim redundant parsers and dead code"): `reader.rs`, the one record reader that
+# om-core, om-sched, om-regulator and om-harness each had a copy of (176 lines, 45 of them its test); the four copies lose
+# 339 lines. All four already depended on om-ir: no dependent added.
+src_lines = 2050
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 dependents = ["om-ares", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-times", "om-torus", "om-transduce"]
 
