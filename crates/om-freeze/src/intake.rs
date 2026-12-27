@@ -167,7 +167,7 @@ pub struct Row {
 /// Run the scan on the workspace root; reads `ONE_MIND.md` for §4.6.
 pub fn check_intake_parity(root: &Path) -> Result<Vec<Finding>, String> {
     let doc_path = root.join("ONE_MIND.md");
-    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    let doc = crate::files::read_text(&doc_path)?;
     check_intake_parity_with_doc(root, &doc)
 }
 
@@ -491,7 +491,7 @@ fn verify_manifest(
         Some(p) => p.to_path_buf(),
         None => PathBuf::new(),
     };
-    let text = fs::read_to_string(abs).map_err(|e| format!("{}: {e}", abs.display()))?;
+    let text = crate::files::read_text(abs)?;
     for (idx, raw) in text.lines().enumerate() {
         let line_no = idx + 1;
         let line = raw.trim_start();

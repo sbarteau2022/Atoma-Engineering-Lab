@@ -19,6 +19,7 @@
 pub mod boundary;
 pub mod claims;
 pub mod doc;
+mod files;
 mod freeze;
 mod holes;
 pub mod intake;
