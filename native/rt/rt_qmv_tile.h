@@ -10,9 +10,9 @@
 //     P = 0; for f in 0..7, for c in 0..7: P = fma(code[k(c, f)], x[k(c, f)], P)
 //     X = 0; for c in 0..7: X = X + (x[k(c, 0)] + x[k(c, 1)] + ... + x[k(c, 7)], from the left)
 //     S = fma(scale, P, S); S = fma(bias, X, S)
-//   k(c, f) = 8 H (f / H) + 2 H (c / 2) + H (c % 2) + f % H, H = 4 at 4 bits and 2 at 8: the group is read in parts of
-//   8 H codes, which is 16 bytes, so a lone row holds little at a time; and the two codes of columns c and c + 1 lie 16
-//   bits apart in one word, so one shift and one mask unpack both.
+//   k(c, f) = PAIR (c / 2) + STEP (f / H) + f % H + H (c % 2); at 4 bits H = 4, PAIR = 8, STEP = 32, at 8 bits H = 2,
+//   PAIR = 16, STEP = 4. The two codes of columns c and c + 1 then lie 16 bits apart in one word, so one shift and one
+//   mask unpack both; and at 4 bits the first four steps use the first half of the group, so a lone row holds half.
 // The tile kernel does the inner c loop for 8 rows of x and 8 rows of the matrix at once with
 // simdgroup_multiply_accumulate; the lone kernel does it for one row of x in ordinary arithmetic. That the matrix
 // instruction is this chain is measured on the M1 (scripts/bench/qmv_tile_probe.py), not promised by Metal, so the
@@ -35,6 +35,8 @@ inline const char* rt_qmv_tile_body() {
   typedef simdgroup_matrix<float, 8, 8> Block;
   constexpr int WORDS = BITS / 2;
   constexpr int H = BITS == 8 ? 2 : 4;
+  constexpr int PAIR = BITS == 8 ? 16 : 8;
+  constexpr int STEP = BITS == 8 ? 4 : 32;
   constexpr uint MASK = BITS == 8 ? 0x00ff00ff : 0x000f000f;
   const uint sg = thread_position_in_threadgroup.y;
   const uint lane = thread_index_in_simdgroup;
@@ -54,11 +56,11 @@ inline const char* rt_qmv_tile_body() {
   reinterpret_cast<thread float2&>(ones.thread_elements()) = float2(1);
 
   for (int g = int(sg); g < groups; g += 4) {
-    const device T* xp = x + m0 * COLS + g * 64 + 2 * H * (fm / 2) + H * (fm % 2);
+    const device T* xp = x + m0 * COLS + g * 64 + PAIR * (fm / 2) + H * (fm % 2);
     float2 xs[8];
     for (int f = 0; f < 8; f += H) {
-      const vec<T, H> v0 = has0 ? *(const device packed_vec<T, H>*)(xp + 8 * f) : packed_vec<T, H>(T(0));
-      const vec<T, H> v1 = has1 ? *(const device packed_vec<T, H>*)(xp + COLS + 8 * f) : packed_vec<T, H>(T(0));
+      const vec<T, H> v0 = has0 ? *(const device packed_vec<T, H>*)(xp + STEP * (f / H)) : packed_vec<T, H>(T(0));
+      const vec<T, H> v1 = has1 ? *(const device packed_vec<T, H>*)(xp + COLS + STEP * (f / H)) : packed_vec<T, H>(T(0));
       for (int i = 0; i < H; i++) xs[f + i] = float2(float(v0[i]), float(v1[i]));
     }
     float2 part = xs[0];
@@ -67,8 +69,14 @@ inline const char* rt_qmv_tile_body() {
     float2 prod[TN];
     for (int t = 0; t < TN; t++) {
       const int r = out0 + 8 * t;
-      const device uint* wp = (const device uint*)((const device uint8_t*)w + r * row_bytes + (g * 64 + 2 * H * (fn / 2)) * BITS / 8);
-      for (int i = 0; i < WORDS; i++) words[t][i] = wp[4 * i];
+      const device uint* wp = (const device uint*)((const device uint8_t*)w + r * row_bytes + (g * 64 + PAIR * (fn / 2)) * BITS / 8);
+      if (BITS == 8) {
+        const uint4 v = *(const device packed_uint4*)wp;
+        for (int i = 0; i < 4; i++) words[t][i % WORDS] = v[i];
+      } else {
+        words[t][0] = wp[0];
+        words[t][1] = wp[4];
+      }
       prod[t] = float2(0);
     }
     for (int f = 0; f < 8; f++) {
@@ -114,56 +122,91 @@ inline const char* rt_qmv_tile_body() {
 )METAL";
 }
 
-// A simdgroup holds 32 output rows, a thread four of them and one of the four chains.
+// A simdgroup holds 32 output rows, a thread four of them and one of the four chains. x and the codes are held for a PART
+// of the group at a time: half of it at 4 bits, all of it at 8. HELD: the output rows go one after the other through a
+// part; otherwise step by step together. Each width has the form that was faster on the M1 (evidence/metal4/qmv-tile).
 inline const char* rt_qmv_lone_body() {
     return R"METAL(
+  constexpr int R = 4;
+  constexpr bool HELD = BITS == 8;
   constexpr int H = BITS == 8 ? 2 : 4;
+  constexpr int PAIR = BITS == 8 ? 16 : 8;
+  constexpr int STEP = BITS == 8 ? 4 : 32;
+  constexpr int PARTS = BITS == 8 ? 1 : 2;
+  constexpr int PART = 64 / PARTS;
+  constexpr int FS = 8 / PARTS;
+  constexpr int WORDS = PART * BITS / 32;
+  constexpr int PER = PAIR * BITS / 32;
   constexpr uint MASK = BITS == 8 ? 0x00ff00ff : 0x000f000f;
   const uint lane = thread_index_in_simdgroup;
   const int chain = int(lane & 3);
   const int m = int(threadgroup_position_in_grid.z);
-  const int out0 = (int(threadgroup_position_in_grid.x) * 8 + int(lane / 4)) * 4;
+  const int out0 = (int(threadgroup_position_in_grid.x) * 8 + int(lane / 4)) * R;
   const int row_bytes = COLS * BITS / 8;
   const int groups = COLS / 64;
-  float sum[4] = {0, 0, 0, 0};
+  float sum[R];
+  for (int r = 0; r < R; r++) sum[r] = 0;
   if (out0 < OUT) {
     for (int g = chain; g < groups; g += 4) {
-      const device packed_vec<T, 4>* xp = (const device packed_vec<T, 4>*)(x + m * COLS + g * 64);
-      const device uint8_t* wp = (const device uint8_t*)w + out0 * row_bytes + g * 8 * BITS;
-      float prod[4] = {0, 0, 0, 0};
+      float prod[R];
+      for (int r = 0; r < R; r++) prod[r] = 0;
       float part[8];
-      for (int h = 0; h < 8 / H; h++, xp += 2 * H, wp += 16) {
-        float xs[8 * H];
-        for (int i = 0; i < 2 * H; i++) {
+      for (int h = 0; h < PARTS; h++) {
+        const device packed_vec<T, 4>* xp = (const device packed_vec<T, 4>*)(x + m * COLS + g * 64 + h * PART);
+        float xs[PART];
+        for (int i = 0; i < PART / 4; i++) {
           const vec<T, 4> v = xp[i];
           for (int j = 0; j < 4; j++) xs[4 * i + j] = float(v[j]);
         }
         for (int c = 0; c < 8; c++) {
-          for (int f = 0; f < H; f++) part[c] = h + f == 0 ? xs[H * c] : part[c] + xs[H * c + f];
+          const int at = PAIR * (c / 2) + H * (c % 2);
+          part[c] = h == 0 ? xs[at] : part[c] + xs[at];
+          for (int f = 1; f < FS; f++) part[c] += xs[at + (STEP % PART) * (f / H) + f % H];
         }
-        uint4 words[4];
-        for (int r = 0; r < 4; r++) words[r] = *(const device packed_uint4*)(wp + r * row_bytes);
-        for (int f = 0; f < H; f++) {
-          for (int c = 0; c < 4; c++) {
-            for (int r = 0; r < 4; r++) {
-              const uint p = (words[r][c] >> (BITS * f)) & MASK;
-              const half2 q = as_type<half2>(p | 0x64006400) - half2(1024.0h);
-              prod[r] = fma(float(q.x), xs[2 * H * c + f], prod[r]);
-              prod[r] = fma(float(q.y), xs[2 * H * c + H + f], prod[r]);
+        uint words[R][WORDS];
+        for (int r = 0; r < R; r++) {
+          const device packed_uint4* wp =
+              (const device packed_uint4*)((const device uint8_t*)w + (out0 + r) * row_bytes + (g * 64 + h * PART) * BITS / 8);
+          for (int i = 0; i < WORDS / 4; i++) {
+            const uint4 v = wp[i];
+            for (int j = 0; j < 4; j++) words[r][4 * i + j] = v[j];
+          }
+          if (HELD) {
+            for (int f = 0; f < FS; f++) {
+              for (int c = 0; c < 4; c++) {
+                const uint p = (words[r][PER * c + (f / H) % PER] >> (BITS * (f % H))) & MASK;
+                const half2 q = as_type<half2>(p | 0x64006400) - half2(1024.0h);
+                const int at = PAIR * c + (STEP % PART) * (f / H) + f % H;
+                prod[r] = fma(float(q.x), xs[at], prod[r]);
+                prod[r] = fma(float(q.y), xs[at + H], prod[r]);
+              }
+            }
+          }
+        }
+        if (!HELD) {
+          for (int f = 0; f < FS; f++) {
+            for (int c = 0; c < 4; c++) {
+              const int at = PAIR * c + (STEP % PART) * (f / H) + f % H;
+              for (int r = 0; r < R; r++) {
+                const uint p = (words[r][PER * c + (f / H) % PER] >> (BITS * (f % H))) & MASK;
+                const half2 q = as_type<half2>(p | 0x64006400) - half2(1024.0h);
+                prod[r] = fma(float(q.x), xs[at], prod[r]);
+                prod[r] = fma(float(q.y), xs[at + H], prod[r]);
+              }
             }
           }
         }
       }
       float all = part[0];
       for (int c = 1; c < 8; c++) all += part[c];
-      for (int r = 0; r < 4; r++) {
+      for (int r = 0; r < R; r++) {
         const int at = (out0 + r) * groups + g;
         sum[r] = fma(float(scales[at]), prod[r], sum[r]);
         sum[r] = fma(float(biases[at]), all, sum[r]);
       }
     }
   }
-  for (int r = 0; r < 4; r++) {
+  for (int r = 0; r < R; r++) {
     const float v = ((quad_broadcast(sum[r], 0) + quad_broadcast(sum[r], 1)) + quad_broadcast(sum[r], 2)) + quad_broadcast(sum[r], 3);
     if (chain == 0 && out0 < OUT) y[m * OUT + out0 + r] = static_cast<T>(v);
   }
