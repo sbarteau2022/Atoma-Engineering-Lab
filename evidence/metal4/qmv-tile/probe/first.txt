@@ -1,0 +1,96 @@
+device {'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'applegpu_g13g', 'max_buffer_length': 3758096384, 'resource_limit': 499000}
+order: from C, fused: in turn, 0 of 4096 differ; orders that fit: 1 [((0, 1, 2, 3, 4, 5, 6, 7), 0)]
+order: from C, rounded product: in turn, 2042 of 4096 differ; orders that fit: 0 []
+order: from zero, fused: in turn, 2346 of 4096 differ; orders that fit: 0 []
+order: from zero, rounded product: in turn, 2594 of 4096 differ; orders that fit: 0 []
+4-bit 248320x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.53e-03 mlx 2.53e-03
+    1 rows, us a launch: mlx 3859.3, rows 3746.7, tile 4283.2, lone 4081.1
+    2 rows, us a launch: mlx 3664.9, rows 3768.4, tile 4282.3, lone 7860.2
+    4 rows, us a launch: mlx 3881.1, rows 6175.8, tile 4273.2, lone 15459.9
+    8 rows, us a launch: mlx 4049.1, rows 12049.5, tile 4292.9
+4-bit 3584x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.53e-03 mlx 2.53e-03
+    1 rows, us a launch: mlx 75.0, rows 81.5, tile 142.3, lone 132.5
+    2 rows, us a launch: mlx 113.4, rows 124.9, tile 130.1, lone 218.6
+    4 rows, us a launch: mlx 116.9, rows 188.1, tile 151.5, lone 401.7
+    8 rows, us a launch: mlx 119.6, rows 341.2, tile 137.5
+4-bit 1024x3584: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.22e-03 mlx 2.22e-03
+    1 rows, us a launch: mlx 81.8, rows 92.9, tile 150.8, lone 133.5
+    2 rows, us a launch: mlx 109.2, rows 118.7, tile 147.4, lone 226.9
+    4 rows, us a launch: mlx 123.9, rows 170.1, tile 140.2, lone 409.1
+    8 rows, us a launch: mlx 109.9, rows 261.9, tile 124.7
+4-bit 6144x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 1.99e-03 mlx 1.99e-03
+    1 rows, us a launch: mlx 86.2, rows 85.6, tile 151.7, lone 146.4
+    2 rows, us a launch: mlx 132.6, rows 134.6, tile 156.7, lone 256.5
+    4 rows, us a launch: mlx 141.7, rows 234.9, tile 177.6, lone 505.2
+    8 rows, us a launch: mlx 144.2, rows 404.5, tile 158.3
+4-bit 1024x2048: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.67e-03 mlx 2.67e-03
+    1 rows, us a launch: mlx 63.8, rows 66.9, tile 115.3, lone 104.8
+    2 rows, us a launch: mlx 82.8, rows 87.7, tile 109.3, lone 156.8
+    4 rows, us a launch: mlx 90.2, rows 137.2, tile 110.2, lone 261.3
+    8 rows, us a launch: mlx 88.9, rows 205.0, tile 110.8
+4-bit 2048x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.47e-03 mlx 2.47e-03
+    1 rows, us a launch: mlx 99.4, rows 91.8, tile 125.9, lone 135.6
+    2 rows, us a launch: mlx 103.1, rows 110.4, tile 117.3, lone 167.6
+    4 rows, us a launch: mlx 102.3, rows 152.1, tile 113.5, lone 266.6
+    8 rows, us a launch: mlx 111.2, rows 232.3, tile 130.1
+4-bit 4096x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.20e-03 mlx 2.19e-03
+    1 rows, us a launch: mlx 95.5, rows 98.2, tile 158.4, lone 152.8
+    2 rows, us a launch: mlx 131.5, rows 125.5, tile 144.7, lone 259.6
+    4 rows, us a launch: mlx 129.2, rows 212.3, tile 160.4, lone 413.6
+    8 rows, us a launch: mlx 107.3, rows 305.5, tile 136.4
+4-bit 512x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.44e-03 mlx 2.44e-03
+    1 rows, us a launch: mlx 60.1, rows 56.0, tile 60.7, lone 55.3
+    2 rows, us a launch: mlx 54.5, rows 54.1, tile 58.1, lone 74.0
+    4 rows, us a launch: mlx 70.3, rows 65.7, tile 58.8, lone 93.2
+    8 rows, us a launch: mlx 88.4, rows 93.7, tile 77.3
+4-bit 16x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 3.72e-03 mlx 3.72e-03
+    1 rows, us a launch: mlx 66.5, rows 41.2, tile 42.8, lone 38.5
+    2 rows, us a launch: mlx 45.1, rows 36.7, tile 38.3, lone 49.5
+    4 rows, us a launch: mlx 45.1, rows 56.8, tile 44.1, lone 52.2
+    8 rows, us a launch: mlx 44.4, rows 48.1, tile 58.2
+8-bit 248320x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.55e-03 mlx 2.55e-03
+    1 rows, us a launch: mlx 6831.7, rows 6342.6, tile 6684.2, lone 6651.8
+    2 rows, us a launch: mlx 6552.0, rows 6411.2, tile 6995.9, lone 12873.8
+    4 rows, us a launch: mlx 6672.4, rows 6799.6, tile 6761.3, lone 23728.4
+    8 rows, us a launch: mlx 6005.9, rows 11236.7, tile 6975.8
+8-bit 3584x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.25e-03 mlx 2.25e-03
+    1 rows, us a launch: mlx 89.3, rows 100.1, tile 160.8, lone 172.5
+    2 rows, us a launch: mlx 121.8, rows 126.6, tile 167.9, lone 298.0
+    4 rows, us a launch: mlx 127.1, rows 171.5, tile 166.9, lone 498.1
+    8 rows, us a launch: mlx 112.9, rows 269.2, tile 160.9
+8-bit 1024x3584: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.27e-03 mlx 2.27e-03
+    1 rows, us a launch: mlx 76.5, rows 76.0, tile 163.5, lone 171.0
+    2 rows, us a launch: mlx 127.9, rows 111.2, tile 156.0, lone 260.2
+    4 rows, us a launch: mlx 126.3, rows 169.8, tile 160.3, lone 460.3
+    8 rows, us a launch: mlx 104.5, rows 230.6, tile 131.2
+8-bit 6144x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.07e-03 mlx 2.07e-03
+    1 rows, us a launch: mlx 122.7, rows 105.1, tile 164.2, lone 169.5
+    2 rows, us a launch: mlx 137.9, rows 136.0, tile 178.2, lone 306.2
+    4 rows, us a launch: mlx 152.2, rows 197.0, tile 160.7, lone 531.7
+    8 rows, us a launch: mlx 142.8, rows 346.4, tile 171.8
+8-bit 1024x2048: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.41e-03 mlx 2.41e-03
+    1 rows, us a launch: mlx 63.6, rows 67.2, tile 108.4, lone 117.8
+    2 rows, us a launch: mlx 86.8, rows 84.2, tile 115.7, lone 178.6
+    4 rows, us a launch: mlx 91.8, rows 112.4, tile 105.7, lone 310.1
+    8 rows, us a launch: mlx 86.2, rows 180.9, tile 104.2
+8-bit 2048x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.47e-03 mlx 2.47e-03
+    1 rows, us a launch: mlx 57.5, rows 61.4, tile 104.8, lone 108.6
+    2 rows, us a launch: mlx 90.0, rows 86.7, tile 107.7, lone 171.7
+    4 rows, us a launch: mlx 95.3, rows 117.7, tile 101.7, lone 305.0
+    8 rows, us a launch: mlx 91.4, rows 196.6, tile 107.3
+8-bit 4096x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.49e-03 mlx 2.49e-03
+    1 rows, us a launch: mlx 68.6, rows 71.1, tile 130.2, lone 145.8
+    2 rows, us a launch: mlx 103.3, rows 110.6, tile 135.3, lone 241.1
+    4 rows, us a launch: mlx 111.1, rows 156.6, tile 144.1, lone 468.9
+    8 rows, us a launch: mlx 110.0, rows 271.1, tile 136.9
+8-bit 512x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.59e-03 mlx 2.59e-03
+    1 rows, us a launch: mlx 42.4, rows 52.4, tile 64.0, lone 59.1
+    2 rows, us a launch: mlx 49.7, rows 47.9, tile 61.0, lone 74.7
+    4 rows, us a launch: mlx 60.4, rows 65.6, tile 52.5, lone 119.8
+    8 rows, us a launch: mlx 81.1, rows 83.3, tile 60.2
+8-bit 16x1024: values that differ {'tile 1': 0, 'tile 2': 0, 'tile 3': 0, 'tile 7': 0, 'tile 8': 0, 'tile 9': 0, 'tile 16': 0, 'tile 33': 0, 'lone 5': 0}; error ours 2.78e-03 mlx 2.78e-03
+    1 rows, us a launch: mlx 20.1, rows 21.7, tile 21.8, lone 24.7
+    2 rows, us a launch: mlx 22.6, rows 23.0, tile 24.8, lone 24.7
+    4 rows, us a launch: mlx 24.6, rows 24.1, tile 24.8, lone 30.3
+    8 rows, us a launch: mlx 23.7, rows 25.4, tile 25.9
+tile against lone, all shapes: 0 values differ

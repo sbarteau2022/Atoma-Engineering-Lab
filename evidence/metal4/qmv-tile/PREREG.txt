@@ -22,3 +22,11 @@ Stage 2, only if Q1 and Q2 hold: both kernels in the executor behind a switch, t
   Q5  PR-MLX-3's judge passes on both checkpoints. 85 %. A FAIL kills it.
   Then the same step with the one-token recurrence of claude/gdn-one-token as well; the two gains are expected to add. 70 %.
 Not touched: the server and its check of the chip, what counts as proof of correctness, main.
+
+Read after the first probe (run 52179500362, probe/first.txt), before the second kernel ran
+  Q1 holds: the instruction is eight fused multiply-adds from C, k = 0 to 7; no other of the 40,320 orders fits.
+  Q2 holds: 0 values differ, all nine shapes, both widths, 1 to 33 rows.
+  Launches alone: the tile at 8 rows takes about 0.35 to 0.6 of rt_qmv_rows and 1.1 to 1.3 of MLX's own tile; the lone kernel 1.5 to 2 of
+  MLX's one-row kernel on the middle shapes. That would lose Q4. The lone kernel made two multiply-adds a weight (scale and bias a weight).
+  So the arithmetic is changed: scale and bias once a group, one multiply-add a weight, and codes that unpack two at a time in both kernels.
+  Q2 is asked again of the new pair, with the same kill.
