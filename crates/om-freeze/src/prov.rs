@@ -156,7 +156,7 @@ pub fn read_forbidden_words(doc: &str) -> Result<Vec<String>, String> {
 /// from `ONE_MIND.md` at the root.
 pub fn check_prov_syn(root: &Path) -> Result<Vec<Finding>, String> {
     let doc_path = root.join("ONE_MIND.md");
-    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    let doc = crate::files::read_text(&doc_path)?;
     let words = read_forbidden_words(&doc)?;
     let word_refs: Vec<&str> = words.iter().map(String::as_str).collect();
     check_prov_syn_with(root, SCAN_ROOTS, &word_refs)
@@ -191,41 +191,14 @@ fn key(f: &Finding) -> (PathBuf, usize, String) {
 }
 
 fn scan_dir(root: &Path, dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> Result<(), String> {
-    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let entries = fs::read_dir(&d).map_err(|e| format!("read_dir {}: {e}", d.display()))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{}: {e}", d.display()))?;
-            let path = entry.path();
-            let ft = entry
-                .file_type()
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            let name_os = entry.file_name();
-            let Some(name) = name_os.to_str() else {
-                continue;
-            };
-            if ft.is_dir() {
-                // Build output and VCS metadata are not source. No other
-                // directory is skipped, `tests` included.
-                if name == "target" || name == ".git" {
-                    continue;
-                }
-                stack.push(path);
-                continue;
-            }
-            if !ft.is_file() {
-                continue;
-            }
-            let Some(ext) = path.extension().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            if !SOURCE_EXTS.contains(&ext) {
-                continue;
-            }
-            scan_file(root, &path, ext, words, out)?;
+    // Build output and VCS metadata are not source; no other directory is
+    // skipped, `tests` included.
+    crate::files::walk_files(dir, |path| {
+        match path.extension().and_then(|s| s.to_str()) {
+            Some(ext) if SOURCE_EXTS.contains(&ext) => scan_file(root, path, ext, words, out),
+            _ => Ok(()),
         }
-    }
-    Ok(())
+    })
 }
 
 /// How a source kind writes comments.

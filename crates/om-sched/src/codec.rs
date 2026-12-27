@@ -68,90 +68,34 @@ impl Writer {
     }
 }
 
-pub(crate) struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    base: usize,
-}
+/// The shared record reader ([`om_ir::reader`]) at site `sched.decode`,
+/// with the scheduler's own fields, header and end.
+pub(crate) struct Reader<'a>(om_ir::reader::Reader<'a>);
 
 pub(crate) fn refuse(what: &str, detail: impl fmt::Display) -> OmError {
     OmError::Refused(format!("sched.decode: {what} ({detail})"))
 }
 
+impl<'a> std::ops::Deref for Reader<'a> {
+    type Target = om_ir::reader::Reader<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Reader<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8], base: usize) -> Self {
-        Reader {
-            bytes,
-            pos: 0,
-            base,
-        }
+        Reader(om_ir::reader::Reader::new(bytes, base, "sched.decode"))
     }
 
-    /// The offset of the next byte, counted from the start of the stream.
-    pub fn at(&self) -> usize {
-        self.base + self.pos
-    }
-
-    pub fn refuse_at(&self, offset: usize, what: &str, detail: impl fmt::Display) -> OmError {
-        refuse(what, format!("offset={offset}, {detail}"))
-    }
-
-    pub fn unknown_tag(&self, field: &str, offset: usize, tag: u8) -> OmError {
-        self.refuse_at(
-            offset,
-            &format!("unknown {field} tag"),
-            format!("tag={tag:#04x}"),
-        )
-    }
-
-    fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
-        let available = self.bytes.len() - self.pos;
-        match self
-            .pos
-            .checked_add(n)
-            .and_then(|end| self.bytes.get(self.pos..end))
-        {
-            Some(s) => {
-                self.pos += n;
-                Ok(s)
-            }
-            None => Err(self.refuse_at(
-                self.at(),
-                "input ends inside a field",
-                format!("field={field}, needed={n}, available={available}"),
-            )),
-        }
-    }
-
-    pub fn u8(&mut self, field: &str) -> Result<u8, OmError> {
-        Ok(self.take(1, field)?[0])
-    }
-    pub fn u16(&mut self, field: &str) -> Result<u16, OmError> {
-        let b = self.take(2, field)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-    pub fn u32(&mut self, field: &str) -> Result<u32, OmError> {
-        let b = self.take(4, field)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    pub fn i32(&mut self, field: &str) -> Result<i32, OmError> {
-        let b = self.take(4, field)?;
-        Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    pub fn u64(&mut self, field: &str) -> Result<u64, OmError> {
-        let b = self.take(8, field)?;
-        let mut a = [0u8; 8];
-        a.copy_from_slice(b);
-        Ok(u64::from_le_bytes(a))
-    }
     pub fn f32(&mut self, field: &str) -> Result<f32, OmError> {
         Ok(f32::from_bits(self.u32(field)?))
-    }
-    pub fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
-        let b = self.take(32, field)?;
-        let mut a = [0u8; 32];
-        a.copy_from_slice(b);
-        Ok(Digest32(a))
     }
     pub fn bool(&mut self, field: &str) -> Result<bool, OmError> {
         let at = self.at();
@@ -174,7 +118,7 @@ impl<'a> Reader<'a> {
                 format!("field={field}, count={n}, max={max}"),
             ));
         }
-        let remaining = self.bytes.len() - self.pos;
+        let remaining = self.remaining();
         if n.saturating_mul(elem_size) > remaining {
             return Err(self.refuse_at(
                 at,
@@ -203,10 +147,9 @@ impl<'a> Reader<'a> {
     /// `sched.decode:` shape with the offset of the field.
     pub fn lane(&mut self) -> Result<om_ir::lane::Lane, OmError> {
         let at = self.at();
-        let rest = &self.bytes[self.pos..];
-        match om_ir::lane::Lane::decode_prefix(rest, at) {
+        match om_ir::lane::Lane::decode_prefix(self.rest(), at) {
             Ok((lane, used)) => {
-                self.pos += used;
+                self.take(used, "request lane")?;
                 Ok(lane)
             }
             Err(e) => Err(refuse("a request lane is not readable", e)),
@@ -220,7 +163,7 @@ impl<'a> Reader<'a> {
             self.refuse_at(
                 start,
                 "input ends inside the header",
-                format!("field=kind tag, available={}", self.bytes.len() - self.pos),
+                format!("field=kind tag, available={}", self.remaining()),
             )
         })?;
         if got != magic {
@@ -244,11 +187,11 @@ impl<'a> Reader<'a> {
 
     /// Refuses bytes left after the last field.
     pub fn finish(&self, kind: &str) -> Result<(), OmError> {
-        if self.pos != self.bytes.len() {
+        if self.remaining() != 0 {
             return Err(self.refuse_at(
                 self.at(),
                 &format!("bytes after the end of the {kind}"),
-                format!("extra={}", self.bytes.len() - self.pos),
+                format!("extra={}", self.remaining()),
             ));
         }
         Ok(())
@@ -264,7 +207,7 @@ mod tests {
         let accepted = [2u8, 0, 0, 0, 0, 0];
         let mut r = Reader::new(&accepted, 0);
         assert_eq!(r.count("x", 1, 2).unwrap(), 2);
-        assert_eq!(r.pos, 4);
+        assert_eq!(r.at(), 4);
 
         let refused = [3u8, 0, 0, 0, 0, 0, 0];
         let mut r = Reader::new(&refused, 0);

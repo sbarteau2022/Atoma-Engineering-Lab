@@ -145,11 +145,7 @@ impl Endpoint {
 
     /// `host:port` as written in a `Host` header (an IPv6 literal bracketed).
     pub fn authority(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        authority(&self.host, self.port)
     }
 
     /// The bytes that name this endpoint in an identity digest: scheme, host,
@@ -294,6 +290,15 @@ impl Secret {
 
 /// A secret built from a value in a unit test (the environment is shared by
 /// the test threads, so unit tests do not set variables).
+/// `host:port` as written in a `Host` header (an IPv6 literal bracketed).
+pub fn authority(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn tests_secret(env: &str, value: &str) -> Secret {
     Secret::new(env, value.to_string()).expect("a test key without control bytes")

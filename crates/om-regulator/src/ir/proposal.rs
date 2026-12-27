@@ -189,11 +189,11 @@ impl Proposal {
     /// Decodes [`Proposal::encode`]'s bytes; see the module documentation for
     /// what is refused.
     pub fn decode(bytes: &[u8]) -> Result<Proposal, OmError> {
-        let mut r = Reader { bytes, pos: 0 };
+        let mut r = Reader::new(bytes, 0, "proposal.decode");
         if r.take(PROPOSAL_MAGIC.len(), "magic")? != PROPOSAL_MAGIC {
             return Err(r.refuse_at(0, "the input is not a proposal encoding", "field=magic"));
         }
-        let at = r.pos;
+        let at = r.at();
         let version = r.u16("version")?;
         if version != PROPOSAL_VERSION {
             return Err(r.refuse_at(
@@ -202,7 +202,7 @@ impl Proposal {
                 format!("version={version}, supported={PROPOSAL_VERSION}"),
             ));
         }
-        let at = r.pos;
+        let at = r.at();
         let tag = r.u8("kind")?;
         let kind = ProposalKind::from_tag(tag).ok_or_else(|| {
             r.refuse_at(at, "unknown proposal kind tag", format!("tag={tag:#04x}"))
@@ -211,12 +211,12 @@ impl Proposal {
         let prefix = r.digest("prefix")?;
         let prefix_len = r.u32("prefix_len")?;
         let policy = r.digest("policy")?;
-        let made_at = r.pos;
+        let made_at = r.at();
         let made_at_step = r.u64("made_at_step")?;
         let expires_after_steps = r.u64("expires_after_steps")?;
         check_window(made_at_step, expires_after_steps)
             .map_err(|e| r.refuse_at(made_at, "a value breaks a rule", format!("cause=\"{e}\"")))?;
-        let at = r.pos;
+        let at = r.at();
         let count = r.u8("token count")?;
         check_len(usize::from(count))
             .map_err(|e| r.refuse_at(at, "a value breaks a rule", format!("cause=\"{e}\"")))?;
@@ -224,11 +224,11 @@ impl Proposal {
         for _ in 0..count {
             tokens.push(r.u32("token")?);
         }
-        if r.pos != bytes.len() {
+        if r.at() != bytes.len() {
             return Err(r.refuse_at(
-                r.pos,
+                r.at(),
                 "bytes after the last field",
-                format!("extra={}", bytes.len() - r.pos),
+                format!("extra={}", bytes.len() - r.at()),
             ));
         }
         Ok(Proposal {
@@ -378,63 +378,8 @@ impl ProposalVerdict {
     }
 }
 
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Reader<'a> {
-    fn refuse_at(&self, offset: usize, what: &str, detail: impl fmt::Display) -> OmError {
-        refuse(
-            "proposal.decode",
-            what,
-            format!("offset={offset}, {detail}"),
-        )
-    }
-
-    fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
-        let available = self.bytes.len() - self.pos;
-        match self
-            .pos
-            .checked_add(n)
-            .and_then(|end| self.bytes.get(self.pos..end))
-        {
-            Some(slice) => {
-                self.pos += n;
-                Ok(slice)
-            }
-            None => Err(self.refuse_at(
-                self.pos,
-                "input ends inside a field",
-                format!("field={field}, needed={n}, available={available}"),
-            )),
-        }
-    }
-
-    fn u8(&mut self, field: &str) -> Result<u8, OmError> {
-        Ok(self.take(1, field)?[0])
-    }
-    fn u16(&mut self, field: &str) -> Result<u16, OmError> {
-        let b = self.take(2, field)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-    fn u32(&mut self, field: &str) -> Result<u32, OmError> {
-        let b = self.take(4, field)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    fn u64(&mut self, field: &str) -> Result<u64, OmError> {
-        let b = self.take(8, field)?;
-        let mut a = [0u8; 8];
-        a.copy_from_slice(b);
-        Ok(u64::from_le_bytes(a))
-    }
-    fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
-        let b = self.take(32, field)?;
-        let mut a = [0u8; 32];
-        a.copy_from_slice(b);
-        Ok(Digest32(a))
-    }
-}
+/// The shared record reader ([`om_ir::reader`]) at site `proposal.decode`.
+type Reader<'a> = om_ir::reader::Reader<'a>;
 
 #[cfg(test)]
 mod tests {

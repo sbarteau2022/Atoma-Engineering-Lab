@@ -3825,6 +3825,7 @@ dependencies = [
  "base64 0.22.1",
  "om-calc",
  "om-harness",
+ "om-harness-mcp",
  "om-harness-model",
  "om-hosted",
  "om-ir",
