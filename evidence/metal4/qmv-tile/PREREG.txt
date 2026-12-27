@@ -30,3 +30,13 @@ Read after the first probe (run 52179500362, probe/first.txt), before the second
   MLX's one-row kernel on the middle shapes. That would lose Q4. The lone kernel made two multiply-adds a weight (scale and bias a weight).
   So the arithmetic is changed: scale and bias once a group, one multiply-add a weight, and codes that unpack two at a time in both kernels.
   Q2 is asked again of the new pair, with the same kill.
+
+Read after the second and third probe (runs 52179950141 and 52180494237, probe/second.txt, probe/third.txt), before stage 2 ran
+  Q2 holds for the new arithmetic: 0 values differ in each run; its error against the exact product equals MLX's.
+  Eight rows: the tile takes 0.32 to 0.41 of rt_qmv_rows at 4 bits and 0.43 to 0.53 at 8 (the two smallest matrices aside), and at most
+  1.15 of MLX's own tile. One row: the best lone form is at or a little above MLX's one-row kernel at 4 bits, 0.99 to 1.28 of it at 8.
+  One lone form is kept for both widths: it holds 16 bytes of the matrix a row at a time, and both kernels take the codes in that order.
+Stage 2 as it runs (scripts/bench/qmv_tile_step.sh, .github/workflows/metal-qmv-step.yml), one build, arms in turn, three rounds
+  before: main's kernels. tile: the products' pair alone, judged by Q3 and Q4. both: with the one-token recurrence. mlxlm: mlx-lm 0.32.2.
+  Q5's judge runs on tile and on both, each at 8 and at 4 bits.
+  The gains add when before - both is at least 0.8 of (before - tile) + 8.0 ms at 8 bits and + 4.4 ms at 4 bits, at 8 streams.

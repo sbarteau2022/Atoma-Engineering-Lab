@@ -1107,7 +1107,13 @@ private:
 
     // ---- forward building blocks (stream s_, native bfloat16) -------------
     // x [N, H], one token a row, on Metal: one launch, each row with the bits it has alone.
+    // PROBE qmv-tile: the arm `before` of scripts/bench/qmv_tile_step.sh. Not for main.
+    static bool tile_off() {
+        static const bool off = std::getenv("RT_QMV") && std::string(std::getenv("RT_QMV")) == "off";
+        return off;
+    }
     mx::array row_kernel(const mx::array& x, const QLinear& q) const {
+        if (tile_off()) return rt_qmv_rows(x, q.weight, q.scales, q.biases, q.bits, *s_);
         return rt_qmv_tile(x, q.weight, q.scales, q.biases, q.bits, *s_);
     }
     mx::array linear(const mx::array& x, const QLinear& q) const {
@@ -1116,7 +1122,7 @@ private:
             return rt::exact_qmv(x, q.weight, q.scales, q.biases, q.group, q.bits, *s_);
         }
         // On Metal one token, of a prompt or a step, has the kernel whose bits a row of several has (rt_qmv_tile.h).
-        if (rt::kMlxMetal && x.size() == size_t(x.shape(-1)) && rt_qmv_rows_takes(q.scales, q.group, q.bits)) {
+        if (rt::kMlxMetal && !tile_off() && x.size() == size_t(x.shape(-1)) && rt_qmv_rows_takes(q.scales, q.group, q.bits)) {
             mx::Shape shape = x.shape();
             shape.back() = q.weight.shape(0);
             return mx::reshape(row_kernel(mx::reshape(x, {1, x.shape(-1)}, *s_), q), shape, *s_);
@@ -1475,7 +1481,9 @@ private:
     // (rt_gdn_token.h), in a prompt, a step, a verify row and its replay alike, so the four agree on its bits. Longer
     // calls, other geometries and other devices keep MLX's.
     std::vector<mx::array> gd_update(const GdInputs& in, const mx::array& state) const {
-        if (rt::kMlxMetal && in.q.shape(1) == 1 &&
+        // PROBE gdn-token: the arm `before` of scripts/bench/gdn_token.sh. Not for main.
+        static const bool off = std::getenv("RT_GDN_TOKEN") && std::string(std::getenv("RT_GDN_TOKEN")) == "off";
+        if (rt::kMlxMetal && !off && in.q.shape(1) == 1 &&
             rt_gdn_token_takes(in.q.shape(2), in.v.shape(2), in.q.shape(3), in.v.shape(3))) {
             auto [y, after] = rt_gdn_token(in.q, in.k, in.v, in.g, in.beta, state, *s_);
             return {y, after};
