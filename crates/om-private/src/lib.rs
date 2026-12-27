@@ -26,7 +26,8 @@
 //! [`append_own`] opens a file of this account's own for appending.
 //! [`read_own`] reads a file others may have no right on, such as a list of
 //! who may sign in; [`new_own`] makes one, and [`random_32`] draws a secret
-//! to put in it (packet GATE).
+//! to put in it (packet GATE). [`write_new_own`] writes such a file whole and
+//! durably, or leaves nothing at the name.
 //!
 //! The second review (2026-12-24, findings SP-1 and SP-2) showed the fourth
 //! thing: where the directory stands. An account that can write a directory
@@ -370,6 +371,44 @@ pub fn read_own(path: &Path, max: usize) -> Result<Vec<u8>, String> {
 /// stands at the name, a link too.
 pub fn new_own(path: &Path) -> std::io::Result<std::fs::File> {
     imp::new_own(&plain(path))
+}
+
+/// Writes `bytes` to the new file `path` ([`new_own`]) whole and durably, or
+/// leaves nothing there: the file is synced, then on Unix the directory it
+/// stands in, which holds its name; without that a power cut can lose a file
+/// reported as written. If the write or either sync fails, the file this call
+/// made is removed, so the next try finds the name free. A name already taken
+/// is refused ([`std::io::ErrorKind::AlreadyExists`]) and left as it is. On a
+/// system that is not Unix a directory cannot be opened to be synced through
+/// the standard library: the file is synced, and its name is left to the file
+/// system. A process killed part of the way leaves a part file.
+pub fn write_new_own(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let path = plain(path);
+    let mut file = imp::new_own(&path)?;
+    let written = std::io::Write::write_all(&mut file, bytes)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| sync_parent(&path));
+    if written.is_err() {
+        drop(file);
+        // The error of the write is the one to report; a removal that fails
+        // too leaves a part file, which the next try refuses by name.
+        let _ = std::fs::remove_file(&path);
+    }
+    written
+}
+
+#[cfg(unix)]
+fn sync_parent(path: &Path) -> std::io::Result<()> {
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    std::fs::File::open(parent)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_parent(_path: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// 32 bytes of the operating system's random source (`/dev/urandom`, which

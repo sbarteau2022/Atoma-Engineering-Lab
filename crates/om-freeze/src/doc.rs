@@ -119,7 +119,7 @@ impl std::fmt::Display for Finding {
             Finding::StrayMarkdown { file } => {
                 write!(
                     f,
-                    "{}: stray plan-like markdown (G-DOC-1 allows only ONE_MIND.md, README.md, FRONTIER.md)",
+                    "{}: stray plan-like markdown (G-DOC-1 allows only ONE_MIND.md, README.md, FRONTIER.md and crates/<name>/.10x/notes/*.md)",
                     file.display()
                 )
             }
@@ -202,6 +202,16 @@ fn key(f: &Finding) -> PathBuf {
     }
 }
 
+/// A working note of a crate's audit, `crates/<name>/.10x/notes/<file>.md`
+/// (owner, 2026-12-27): the one place in a crate for such markdown. Decisions
+/// and results still go into `ONE_MIND.md`.
+fn is_crate_note(crates_dir: &Path, path: &Path) -> bool {
+    path.strip_prefix(crates_dir).is_ok_and(|p| {
+        let parts: Vec<_> = p.iter().collect();
+        parts.len() == 4 && parts[1] == ".10x" && parts[2] == "notes"
+    })
+}
+
 fn scan_crates_for_markdown(
     crates_dir: &Path,
     allowed_md: &[&str],
@@ -209,7 +219,10 @@ fn scan_crates_for_markdown(
 ) -> Result<(), String> {
     crate::files::walk_files(crates_dir, |path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        if name.to_lowercase().ends_with(".md") && !allowed_md.contains(&name.as_ref()) {
+        if name.to_lowercase().ends_with(".md")
+            && !allowed_md.contains(&name.as_ref())
+            && !is_crate_note(crates_dir, path)
+        {
             out.push(Finding::StrayMarkdown {
                 file: path.to_path_buf(),
             });

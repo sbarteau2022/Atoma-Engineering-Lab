@@ -68,14 +68,13 @@ use crate::ir::{
     RequestMeasured, RowOutput, SamplingRule, StepDeterministic, StepMeasured, StepRefusal,
     StopReason,
 };
-use crate::receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};
+use crate::receipt::{Entry, RequestReceipt, StepReceipt};
 use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{Band, KernelVariant, Operation};
 use om_ir::digest::Digest32;
+use om_ir::reader::Reader;
 use om_ir::OmError;
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::Path;
 
 /// First bytes of a log file.
@@ -167,11 +166,6 @@ impl KernelBinding {
     /// The kernels bound for `band`.
     pub fn get(&self, band: BandId) -> Option<&[KernelChoice]> {
         self.bands.get(&band).map(Vec::as_slice)
-    }
-
-    /// The bound bands, ascending.
-    pub fn bands(&self) -> impl Iterator<Item = BandId> + '_ {
-        self.bands.keys().copied()
     }
 }
 
@@ -353,6 +347,12 @@ impl RequestState {
                 ));
             }
         }
+        if det.refusal.is_some() && self.refusals.len() >= crate::ir::MAX_LIST {
+            return Err(fault(
+                "more refused steps than a receipt holds",
+                format!("max={}", crate::ir::MAX_LIST),
+            ));
+        }
         let rows = det.input_tokens.len() as u32;
         let next_position = det.position_start.checked_add(rows).ok_or_else(|| {
             fault(
@@ -472,6 +472,8 @@ pub struct CoreLog {
     kernels: Option<KernelBinding>,
     /// How the states named in the steps were digested.
     states: StateScheme,
+    /// Read from bytes, so not recorded into.
+    read: bool,
 }
 
 impl CoreLog {
@@ -493,6 +495,7 @@ impl CoreLog {
             last_request: Digest32::ZERO,
             kernels: None,
             states,
+            read: false,
         }
     }
 
@@ -501,10 +504,23 @@ impl CoreLog {
         self.states
     }
 
+    /// Refuses `call` on a log read from bytes: its kernels and the inputs
+    /// of its open requests are not in it.
+    fn recording(&self, call: &str) -> Result<(), OmError> {
+        if self.read {
+            return Err(refuse(
+                "a log read back is not recorded into",
+                format!("call={call}"),
+            ));
+        }
+        Ok(())
+    }
+
     /// From now on every step names the kernels of its band (K-R3). Refused
     /// once anything is recorded, so that a log never mixes steps that name
     /// their kernels with steps that do not, and refused a second time.
     pub fn bind_kernels(&mut self, binding: KernelBinding) -> Result<(), OmError> {
+        self.recording("bind_kernels")?;
         if self.kernels.is_some() {
             return Err(refuse(
                 "kernels are bound twice",
@@ -558,24 +574,9 @@ impl CoreLog {
         self.head
     }
 
-    /// The step receipts of one request, in order.
-    pub fn steps_of(&self, request_id: u64) -> impl Iterator<Item = &StepReceipt> {
-        self.entries.iter().filter_map(move |e| match e {
-            Entry::Step(s) if s.det.request_id == request_id => Some(s),
-            _ => None,
-        })
-    }
-
-    /// The receipt of a finished request.
-    pub fn request(&self, request_id: u64) -> Option<&RequestReceipt> {
-        self.entries.iter().find_map(|e| match e {
-            Entry::Request(r) if r.det.request_id == request_id => Some(r),
-            _ => None,
-        })
-    }
-
     /// Opens a request and returns its opening digest, which step 0 links to.
     pub fn begin(&mut self, open: RequestOpen) -> Result<Digest32, OmError> {
+        self.recording("begin")?;
         if self.open.contains_key(&open.request_id) || self.closed.contains(open.request_id) {
             return Err(refuse(
                 "a request id is already in this log",
@@ -620,7 +621,8 @@ impl CoreLog {
         draft: StepDraft,
         measured: StepMeasured,
     ) -> Result<&StepReceipt, OmError> {
-        let state = self.open.get(&request_id).ok_or_else(|| {
+        self.recording("record_step")?;
+        let state = self.open.get_mut(&request_id).ok_or_else(|| {
             refuse(
                 "a step for a request that is not open",
                 format!("request_id={request_id}"),
@@ -704,10 +706,6 @@ impl CoreLog {
         let digest = step_digest(&det);
         let measured_bytes = measured.encode();
         let link = log_link(self.head, KIND_STEP, digest, &measured_bytes);
-        let state = self
-            .open
-            .get_mut(&request_id)
-            .expect("the request was found above");
         state.admit(&det, digest).map_err(|f| {
             refuse(
                 f.what,
@@ -739,6 +737,7 @@ impl CoreLog {
         close: RequestClose,
         measured: RequestMeasured,
     ) -> Result<&RequestReceipt, OmError> {
+        self.recording("finish")?;
         let state = self.open.get(&request_id).ok_or_else(|| {
             refuse(
                 "a request that is not open cannot be finished",
@@ -881,7 +880,7 @@ impl CoreLog {
     }
 
     /// Reads a log back and accepts it only if everything in the module
-    /// documentation holds.
+    /// documentation holds. The log returned is not recorded into.
     pub fn decode_verified(bytes: &[u8], expected_head: Digest32) -> Result<CoreLog, OmError> {
         Self::decode(bytes, expected_head, false)
     }
@@ -898,16 +897,16 @@ impl CoreLog {
     }
 
     fn decode(bytes: &[u8], expected_head: Digest32, unclosed: bool) -> Result<CoreLog, OmError> {
-        let mut at = Cursor { bytes, pos: 0 };
-        let magic = at.take(LOG_MAGIC.len(), "kind tag", None)?;
+        let mut at = Reader::new(bytes, 0, "core.log");
+        let magic = at.take(LOG_MAGIC.len(), "header magic")?;
         if magic != LOG_MAGIC {
             return Err(refuse(
                 "the input is not a core log",
                 format!("offset=0, expected={}", String::from_utf8_lossy(LOG_MAGIC)),
             ));
         }
-        let version_at = at.pos;
-        let version = at.u16("version")?;
+        let version_at = at.at();
+        let version = at.u16("header version")?;
         let states = match version {
             LOG_VERSION_1 => StateScheme::Whole,
             LOG_VERSION => StateScheme::Leaves,
@@ -921,26 +920,31 @@ impl CoreLog {
                 ))
             }
         };
-        let len = at.u32("identity length")? as usize;
-        let identity_at = at.pos;
-        let identity_bytes = at.take(len, "identity record", None)?;
+        let len = at.u32("header identity length")? as usize;
+        let identity_at = at.at();
+        let identity_bytes = at.take(len, "header identity record")?;
         let identity = Identity::decode(identity_bytes, identity_at)?;
         let mut log = CoreLog::with_states(&identity, states);
         let mut frame = 0usize;
         // Whether the steps so far name their kernels: a log never mixes
         // steps that do with steps that do not (`bind_kernels`).
         let mut names_kernels: Option<bool> = None;
-        while at.pos < bytes.len() {
-            let frame_at = at.pos;
-            let kind = at.u8("frame kind", Some(frame))?;
-            let body_len = at.length("body length", frame, frame_at)?;
-            let body_at = at.pos;
-            let body = at.take(body_len, "body", Some(frame))?;
-            let stored = at.digest("digest", frame)?;
-            let measured_len = at.length("measured length", frame, frame_at)?;
-            let measured_at = at.pos;
-            let measured = at.take(measured_len, "measured part", Some(frame))?;
-            let stored_link = at.digest("link", frame)?;
+        while at.remaining() > 0 {
+            let frame_at = at.at();
+            let Frame {
+                kind,
+                body_at,
+                body,
+                stored,
+                measured_at,
+                measured,
+                link: stored_link,
+            } = Frame::read(&mut at).map_err(|e| {
+                refuse(
+                    "a frame cannot be read",
+                    format!("frame={frame}, frame_offset={frame_at}, cause=\"{e}\""),
+                )
+            })?;
 
             let computed = sha256(body);
             if computed != stored {
@@ -1058,6 +1062,7 @@ impl CoreLog {
                 ),
             ));
         }
+        log.read = true;
         Ok(log)
     }
 
@@ -1141,39 +1146,21 @@ impl CoreLog {
         Ok(())
     }
 
-    /// Writes the log to a new file and returns its head, which the caller
-    /// must keep to verify it later. Refuses if `path` exists: a log is never
-    /// overwritten.
+    /// Writes the log to a new file of its owner's alone and returns its
+    /// head, which the caller must keep to verify it later. Refuses if `path`
+    /// exists: a log is never overwritten. Durable, or nothing is left at
+    /// `path` ([`om_private::write_new_own`]).
     pub fn write_new(&self, path: &Path) -> Result<Digest32, OmError> {
         let bytes = self.encode()?;
-        let io = |what: &str, e: std::io::Error| {
+        om_private::write_new_own(path, &bytes).map_err(|e| {
+            let what = if e.kind() == std::io::ErrorKind::AlreadyExists {
+                "cannot create the log file"
+            } else {
+                "cannot write the log file"
+            };
             refuse(what, format!("path={}, error=\"{e}\"", path.display()))
-        };
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|e| io("cannot create the log file", e))?;
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| io("cannot write the log file", e))?;
-        Ok(self.head)
-    }
-
-    /// Reads a log file and verifies it with [`CoreLog::decode_verified`].
-    pub fn read_verified(path: &Path, expected_head: Digest32) -> Result<CoreLog, OmError> {
-        let bytes = fs::read(path).map_err(|e| {
-            refuse(
-                "cannot read the log file",
-                format!("path={}, error=\"{e}\"", path.display()),
-            )
         })?;
-        CoreLog::decode_verified(&bytes, expected_head)
-    }
-
-    /// The kind of every entry, in order.
-    pub fn kinds(&self) -> Vec<EntryKind> {
-        self.entries.iter().map(Entry::kind).collect()
+        Ok(self.head)
     }
 }
 
@@ -1195,69 +1182,46 @@ fn check_measured(
     }
 }
 
-/// A byte cursor whose refusals name the frame and the offset.
-struct Cursor<'a> {
-    bytes: &'a [u8],
-    pos: usize,
+/// One frame as it lies in the file, not yet checked.
+struct Frame<'a> {
+    kind: u8,
+    body_at: usize,
+    body: &'a [u8],
+    stored: Digest32,
+    measured_at: usize,
+    measured: &'a [u8],
+    link: Digest32,
 }
 
-impl<'a> Cursor<'a> {
-    fn take(&mut self, n: usize, field: &str, frame: Option<usize>) -> Result<&'a [u8], OmError> {
-        let from = self.pos;
-        match from
-            .checked_add(n)
-            .and_then(|end| self.bytes.get(from..end))
-        {
-            Some(slice) => {
-                self.pos += n;
-                Ok(slice)
-            }
-            None => Err(refuse(
-                "input ends inside a frame",
-                format!(
-                    "offset={from}, frame={}, field={field}, needed={n}, available={}",
-                    frame.map_or_else(|| "header".to_string(), |f| f.to_string()),
-                    self.bytes.len().saturating_sub(from)
-                ),
-            )),
-        }
+impl<'a> Frame<'a> {
+    fn read(at: &mut Reader<'a>) -> Result<Frame<'a>, OmError> {
+        let kind = at.u8("frame kind")?;
+        let (body_at, body) = part(at, "body length", "body")?;
+        let stored = at.digest("digest")?;
+        let (measured_at, measured) = part(at, "measured length", "measured part")?;
+        Ok(Frame {
+            kind,
+            body_at,
+            body,
+            stored,
+            measured_at,
+            measured,
+            link: at.digest("link")?,
+        })
     }
+}
 
-    fn u8(&mut self, field: &str, frame: Option<usize>) -> Result<u8, OmError> {
-        Ok(self.take(1, field, frame)?[0])
+/// A length-prefixed part of a frame and its offset. The length is held to
+/// the limit before anything is taken.
+fn part<'a>(at: &mut Reader<'a>, length: &str, field: &str) -> Result<(usize, &'a [u8]), OmError> {
+    let from = at.at();
+    let len = at.u32(length)? as usize;
+    if len > MAX_FRAME_BYTES {
+        return Err(at.refuse_at(
+            from,
+            "a frame part is longer than the limit",
+            format_args!("field={length}, len={len}, max={MAX_FRAME_BYTES}"),
+        ));
     }
-
-    fn u16(&mut self, field: &str) -> Result<u16, OmError> {
-        let b = self.take(2, field, None)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-
-    fn u32(&mut self, field: &str) -> Result<u32, OmError> {
-        let b = self.take(4, field, None)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-
-    /// A frame's length field, held to the limit before anything is taken.
-    fn length(&mut self, field: &str, frame: usize, frame_at: usize) -> Result<usize, OmError> {
-        let at = self.pos;
-        let b = self.take(4, field, Some(frame))?;
-        let len = u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize;
-        if len > MAX_FRAME_BYTES {
-            return Err(refuse(
-                "a frame part is longer than the limit",
-                format!(
-                    "offset={at}, frame={frame}, frame_offset={frame_at}, field={field}, \
-                     len={len}, max={MAX_FRAME_BYTES}"
-                ),
-            ));
-        }
-        Ok(len)
-    }
-
-    fn digest(&mut self, field: &str, frame: usize) -> Result<Digest32, OmError> {
-        let b = self.take(32, field, Some(frame))?;
-        let mut a = [0u8; 32];
-        a.copy_from_slice(b);
-        Ok(Digest32(a))
-    }
+    Ok((at.at(), at.take(len, field)?))
 }

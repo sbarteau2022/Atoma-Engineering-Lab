@@ -1,0 +1,50 @@
+om-core: what the predictions became, and what the fixes showed. 2026-12-27.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 0dcbe35c; Linux 6.18, cloud machine of 4 CPUs with
+other work running, so times are read as ratios.
+
+STATUS: ready for the owner's certification. One independent attack review was finished (review-1.txt). What was fixed after it was checked by
+planted faults and by the whole mutation run, not by a second reviewer. No line for the fixes was written before them (no PREREG-FIX): the
+failing test of each finding came first instead.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 0 changed bits accepted, 0 panics (probe/hostile_log.rs; kept as a test on a small log).
+A2  HALF WRONG. ARM64 and big-endian s390x give the pinned bytes unchanged. There is no 32-bit answer: the engine refuses to compile there
+    (layout assertions of native/rt/rt_abi.h). Miri could not build the engine's C++, so real compilers and qemu were used.
+A3  HOLDS. 28 of 164 changed lines that compile went unnoticed in log.rs, replay.rs, identity.rs and digest.rs: 17 %, against 5 % or more.
+A4  HOLDS. 100,000 steps, 53.8 MB: reading 240 ms, hashing the same bytes 61.6 ms, 3.9 times. After the fixes 201 and 54.0, 3.7 times.
+A5  HOLDS. The most a hostile file made the reader hold: 11,582 bytes, against 16 MB.
+
+FIXES
+Id      Before                                                        After
+COR-1   two logs that gave different entries away compare equal       refused, naming the log
+COR-2   finish seals 65,537 refused steps and the reader refuses it   the step past 65,536 is refused, the log stays whole
+COR-3   run files 0644, folder not synced, part file on a full disk   0600, file and folder synced, nothing left; one writer for four users
+COR-4   a log read back takes new steps without its kernels           refused, each call by name
+COR-5   verify_page, verify_state and two tag types: no caller        removed
+COR-6   metric, kinds, read_verified: tests only                      removed, and the crate's one float division with them
+COR-7   ir.rs 4,537 lines                                             six files by record; field names stated once
+COR-8   a byte cursor of its own                                      om_ir::reader::Reader
+COR-11  the MLX engine takes an identity that names an adapter,       refused, naming what differs and both values; the weight format too
+        another numeric profile or other model facts                  after the review
+COR-12  the restore store's K/V and states can be read by others      its folder is its owner's alone
+Also removed, tests only: steps_of, request, tag_state, Report::is_equal, KernelBinding::bands, two measured-field enums, StepFault's Display.
+A layer that shares K/V must name an earlier attention layer with K/V of its own.
+Numbers 9 and 10 were leads that turned out to belong to other crates.
+
+BYTES: tests/digests.rs, the pinned answers, is as it was on main. Old logs of both versions read and encode to the same bytes (review-1.txt).
+SIZE: src 7,695 lines on main, 7532 now.
+
+MATH CERTIFICATE
+- No float is computed with: clippy::float_arithmetic is denied in the crate, and scripts/checks/crate_math.toml names the four lines where a
+  float stands (stored as bits, or compared) with the reason. Both are checked in CI.
+- scripts/verify/crate_bits.sh om-core --tests -- --skip a_log_write_that_fails: 101 tests pass on ARM64 and on s390x (qemu).
+- Not covered: the engine's own arithmetic (native/rt), which is certified with its crate.
+
+TESTS (scoped: the crates changed and those that depend on them)
+om-core, om-drive, om-seal, om-private, om-freeze: 599 pass, 0 fail, 10 need a model or are measurements. om-server: 362 pass, 0 fail, 13 the same.
+Mutation run over the whole crate but mlx.rs: 432 changed lines that compile, 8 unnoticed (1.9 %). Three of the eight change nothing
+(digest.rs leaves, the version test in decode, a tag that has one value). Five need a list of four billion tokens (log.rs admit and begin).
+Ten faults planted by hand again after the fixes: all noticed.
+
+NOT DONE: a run with a real model (tests/mlx_real_model.rs, on Kaggle) after the change; the MLX side was compiled and linted only. Not measured on
+Metal. No test sees a missing sync: that takes a power cut.

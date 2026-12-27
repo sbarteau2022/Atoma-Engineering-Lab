@@ -498,7 +498,7 @@ impl Recorder {
             if cid == id && cstamp == stamp {
                 if self.verify_reuse {
                     let bytes = engine.read_page(page)?;
-                    if self.identity.tag_page(&bytes).digest() != digest {
+                    if self.identity.tag_page(&bytes) != digest {
                         return Err(refuse(
                             "drive.record",
                             "a reused page digest no longer matches the page's bytes",
@@ -514,7 +514,7 @@ impl Recorder {
             }
         }
         let bytes = engine.read_page(page)?;
-        let digest = self.identity.tag_page(&bytes).digest();
+        let digest = self.identity.tag_page(&bytes);
         self.pages_hashed += 1;
         self.digests.insert(page.index, (id, stamp, digest));
         Ok(PageRef { id, digest })
@@ -678,7 +678,7 @@ impl Recorder {
             Some(c) => c
                 .pages
                 .iter()
-                .map(|(p, bytes)| (p.packed(), self.identity.tag_page(bytes).digest()))
+                .map(|(p, bytes)| (p.packed(), self.identity.tag_page(bytes)))
                 .collect(),
             None => BTreeMap::new(),
         };
