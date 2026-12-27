@@ -10,6 +10,7 @@
 #include "../rt_mlx_device.h"
 #include "../rt_qmv_rows.h"
 #include "../rt_qmv_rows_ru.h"
+#include "../rt_qmv_tile.h"
 #include "rt_test.h"
 
 #include <cstring>
@@ -132,8 +133,48 @@ void ru_refuses_before_launch(int bits) {
                   "cols not a multiple of 512"));
 }
 
+// The pair of rt_qmv_tile.h, on widths of 1, 2 and 4 output blocks a threadgroup: a row of a tile has the bits the lone
+// kernel gives it, and the lone kernel's values are MLX's to within 1 part in 128 of the largest.
+void tile_rows_equal_lone(int bits) {
+    constexpr int cols = 1536;
+    const mx::Stream s = mx::default_stream(rt::mlx_device());
+    auto key = [](uint64_t n) { return mx::random::key(n); };
+    int dependent = 0, wrong = 0;
+    for (int out : {8, 48, 1024}) {
+        const auto q =
+            mx::quantize(mx::astype(mx::random::normal({out, cols}, mx::float32, key(3)), mx::bfloat16), 64, bits);
+        const mx::Shape shape{33, cols};
+        const mx::array x = mx::astype(
+            mx::multiply(mx::random::normal(shape, mx::float32, key(50)),
+                         mx::power(mx::array(2.0f), mx::random::uniform(mx::array(-20.0f), mx::array(4.0f), shape,
+                                                                        mx::float32, key(51)))),
+            mx::bfloat16);
+        dependent += order_dependent(x);
+        std::vector<mx::array> alone;
+        for (int r = 0; r < 33; ++r)
+            alone.push_back(rt::rt_qmv_tile(mx::slice(x, {r, 0}, {r + 1, cols}), q[0], q[1], q[2], bits, s));
+        const mx::array lone = mx::concatenate(alone, 0, s);
+        for (int rows : {2, 3, 4, 5, 6, 7, 8, 9, 16, 33}) {
+            const int here = differing(rt::rt_qmv_tile(mx::slice(x, {0, 0}, {rows, cols}), q[0], q[1], q[2], bits, s),
+                                       mx::slice(lone, {0, 0}, {rows, out}));
+            if (here != 0) std::fprintf(stderr, "  %d-bit, %d rows, %d out: %d outputs differ\n", bits, rows, out, here);
+            wrong += here;
+        }
+        const mx::array mlx =
+            mx::astype(mx::quantized_matmul(x, q[0], q[1], q[2], true, 64, bits, "affine", s), mx::float32);
+        const float most = mx::max(mx::abs(mlx)).item<float>();
+        const float off = mx::max(mx::abs(mx::subtract(mx::astype(lone, mx::float32), mlx))).item<float>();
+        CHECK(most > 0 && off <= most / 128);
+    }
+    std::printf("%d-bit tile: %d outputs differ; %d sums of eight depend on the order\n", bits, wrong, dependent);
+    CHECK(dependent > 0);
+    CHECK(wrong == 0);
+}
+
 }  // namespace
 
+RT_TEST(tile_at_8bit_each_row_has_the_bits_it_has_alone) { tile_rows_equal_lone(8); }
+RT_TEST(tile_at_4bit_each_row_has_the_bits_it_has_alone) { tile_rows_equal_lone(4); }
 RT_TEST(at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(8); }
 RT_TEST(at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(4); }
 RT_TEST(ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(8); }
