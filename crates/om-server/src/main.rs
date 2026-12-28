@@ -50,7 +50,7 @@ const USAGE: &str =
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
                   [--width-costs FILE]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
-                  [--context TOKENS] [--max-running N] [--max-waiting N]
+                  [--context TOKENS] [--max-running N | --gpu-throughput] [--max-waiting N]
                   [--device-budget BYTES] [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
                   [--step-profile] [--state-residency on|off]
@@ -87,7 +87,7 @@ const USAGE: &str =
        om-server tap --model DIR --steps N --out DIR [--unjudged-backend] PROMPT_FILE...
        om-server intel [--model DIR [--purpose verify|serve] [--context TOKENS]
                        [--device-budget BYTES] [--working-reserve BYTES]
-                       [--max-running N] [--checkpoint-stride PAGES] [--hash-weights]]
+                       [--max-running N | --gpu-throughput] [--checkpoint-stride PAGES] [--hash-weights]]
   --listen        address to serve on (default 127.0.0.1:4800). One that is
                   not loopback is refused unless a token is asked for
                   (--principals) or --unauthenticated-listen is said, and
@@ -183,6 +183,11 @@ const USAGE: &str =
                   once (default: what the device's working set holds, at most
                   4; at least 2), requests that may wait (default 128) and
                   bytes kept free for activations (default 1GiB, not measured)
+  --gpu-throughput
+                  with --engine mlx or intel --purpose serve: automatically
+                  size for up to 8 simultaneous requests (one GPU decode pass),
+                  subject to memory and buffer limits. Experimental. Needs
+                  concurrent demand. Excludes --max-running and --math fixed.
   --device-budget with --engine mlx: plan in BYTES instead of the device's
                   whole working set (rule AI-M0); a number above the working
                   set is refused. `intel --model` takes it for a serving plan.
@@ -1387,6 +1392,10 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 mlx_config.context_tokens = parse_count("--context", &v)?;
                 engine_flags.push(("--context", Some(EngineName::Mlx)));
             }
+            "--gpu-throughput" => {
+                mlx_config.gpu_throughput = true;
+                engine_flags.push(("--gpu-throughput", Some(EngineName::Mlx)));
+            }
             "--max-running" => {
                 let v = args.next().ok_or("--max-running needs a count")?;
                 mlx_config.max_running = Some(parse_count("--max-running", &v)?);
@@ -1576,6 +1585,9 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 }
             }
         }
+    }
+    if mlx_config.gpu_throughput && mlx_config.max_running.is_some() {
+        return Err("--gpu-throughput and --max-running are mutually exclusive".into());
     }
     let asked = draft.lane.is_some();
     config.draft = draft.lane()?;
@@ -2682,6 +2694,7 @@ fn parse_intel(
     let mut device_budget_bytes = None;
     let mut working_reserve_bytes = None;
     let mut max_running = None;
+    let mut gpu_throughput = false;
     let mut checkpoint_stride = None;
     let mut hash_weights = false;
     let mut any = false;
@@ -2710,6 +2723,7 @@ fn parse_intel(
             "--working-reserve" => {
                 working_reserve_bytes = Some(parse_bytes(&a, &value("a byte count")?)?)
             }
+            "--gpu-throughput" => gpu_throughput = true,
             "--max-running" => {
                 let v = value("a count")?;
                 max_running = Some(match v.parse::<u32>() {
@@ -2733,6 +2747,9 @@ fn parse_intel(
             other => return Err(format!("intel: unknown argument {other}")),
         }
     }
+    if gpu_throughput && (purpose != Some(Purpose::Serve) || max_running.is_some()) {
+        return Err("--gpu-throughput needs --purpose serve without --max-running".into());
+    }
     match (dir, any) {
         (None, false) => Ok(None),
         (None, true) => {
@@ -2745,6 +2762,7 @@ fn parse_intel(
             device_budget_bytes,
             working_reserve_bytes,
             max_running,
+            gpu_throughput,
             checkpoint_stride,
             hash_weights,
         })),
@@ -4744,6 +4762,67 @@ mod tests {
     }
 
     #[test]
+    fn gpu_throughput_is_an_automatic_mlx_serving_width() {
+        let flags = [
+            "--engine",
+            "mlx",
+            "--model",
+            "/m",
+            "--run-dir",
+            "/r",
+            "--gpu-throughput",
+        ];
+        let Ok(Command::Serve {
+            engine: Some(args), ..
+        }) = parse(&flags)
+        else {
+            panic!("expected MLX");
+        };
+        assert!(matches!(
+            args.config,
+            EngineConfig::Mlx(MlxConfig {
+                gpu_throughput: true,
+                max_running: None,
+                ..
+            })
+        ));
+        assert!(parse(&[&flags[..], &["--max-running", "4"]].concat()).is_err());
+        assert!(parse(&[
+            "--engine",
+            "reference",
+            "--model",
+            "/m",
+            "--run-dir",
+            "/r",
+            "--gpu-throughput"
+        ])
+        .is_err());
+        assert!(matches!(
+            parse(&[
+                "intel",
+                "--model",
+                "/m",
+                "--purpose",
+                "serve",
+                "--gpu-throughput"
+            ]),
+            Ok(Command::Intel(Some(intel::ModelRequest {
+                gpu_throughput: true,
+                ..
+            })))
+        ));
+        assert!(parse(&[
+            "intel",
+            "--model",
+            "/m",
+            "--purpose",
+            "verify",
+            "--gpu-throughput"
+        ])
+        .is_err());
+    }
+
+    #[test]
     fn intel_with_a_model_takes_what_is_stated_and_assumes_nothing() {
         assert_eq!(
             parse(&["intel", "--model", "/m/q"]),
@@ -4754,6 +4833,7 @@ mod tests {
                 device_budget_bytes: None,
                 working_reserve_bytes: None,
                 max_running: None,
+                gpu_throughput: false,
                 checkpoint_stride: None,
                 hash_weights: false,
             })))
@@ -4781,6 +4861,7 @@ mod tests {
                 device_budget_bytes: Some(5 << 30),
                 working_reserve_bytes: Some(512 << 20),
                 max_running: Some(2),
+                gpu_throughput: false,
                 checkpoint_stride: None,
                 hash_weights: false,
             })))
