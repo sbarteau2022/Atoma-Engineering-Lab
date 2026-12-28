@@ -9755,7 +9755,7 @@ A row of a full tile does keep its bits, in every place and beside every neighbo
 
 **`om-task`, a new crate.** The report's pages lived in `om-report`, a tool that reads server records. Used from the entry it took the entry's build from 22 of our crates to 37, with the inference server among them, and shipped code may not use a tool crate. The pages, the times and the requests beside a run are now `om-task` (harness); `om-report` and `om-seal` read them from there. The words of chain entries moved from `om-ares` to `om-coord`. No recorded byte changed.
 
-**What the full brigade scored, and the rules that followed.** The practice task `pump-station-package` (made up, in this repository; 40 answers, 68 points), Beam, 25 minutes, one run each:
+**What the full brigade scored, and the rules that followed.** The practice task `pump-station-package` (made up, in this repository; 40 answers, 68 points), Beam, one run each, 25 minutes unless it says otherwise (the competition gives every task 6 hours, `kit/spec.py`):
 
 | Run | Score |
 |---|---|
@@ -9763,21 +9763,42 @@ A row of a full tile does keep its bits, in every place and beside every neighbo
 | Brigade, first run: the lead skipped its engineers (§8.4.77) | 0.5588 |
 | Brigade, second run | 0.2059 |
 | Google's reference harness | 0.1765 |
-| Brigade, third run, with the rules below | RUN3 |
+| Brigade, third run | none: stopped by hand, its package checks could never pass |
+| Brigade, fourth run | 0.0000: no file was written |
 
 One run each orders nothing, but the second one had causes that can be read in its record, which replays. The lead worked alone for 860 s and wrote the whole deliverable with one program whose frame model was about twice too flexible, so the sections and footings chosen from it were wrong too. Then the auditor and QA both signed it, and both wrote in their reports that they had not reworked the frame, the footings or the wall. Nothing made that block a signature, and with the calculator alone they could not have reworked a frame. What changed:
 
 | Fault in the record | Rule now | Where |
 |---|---|---|
 | Signed, with "not reworked" in the prose | `certify` and `file_findings` must list what the signer did not verify (`unverified`); each entry is an open major finding, so it is no signature | `tools` |
-| No tool to rework a matrix or a search | `run_program` runs one Python program of the agent's own in its workspace, walled in as its check is; the lead still has the only shell. Owner asked 2026-12-28 00:51Z, not answered yet | `tools`, `workspace` |
+| No tool to rework a matrix or a search | `run_program` runs one Python program of the agent's own in its workspace, walled in as its check is; the lead still has the only shell. Owner's choice on a card, 2026-12-28 01:06Z: "Yes, all of them" | `tools`, `workspace` |
 | The lead solved the task alone | After its report, 12 more commands or a quarter of its time without a package: a command is refused, 3 times at most, then taken as its decision | `tools` |
 | `sign_off` on files no package made | Refused while there is time for a package, 3 times at most | `tools` |
 | A master report with no givens and three vague requirements | A report with no requirement, or with no given and no reason, is refused | `board` |
 | A package's check named the real folder by a spelled-out path and could never pass | A check that names the working directory by its whole path is led to the package's own copy of it | `packet` |
+| A check spelled paths with `chr(`, so no rule could lead them | Refused, with the reason | `packet` |
+| A check with broken quotes: no engineer could ever pass it | The shell and, for each `python3 -c` program, Python read every check before work is given out; one they cannot read is refused with their message. One that can be read and always fails is not found | `packet`, `workspace` |
+| One search over every combination took 590 s, 124 s and 124 s of a 25-minute run, and the file asked for was never written | One command gets at most a quarter of the time left, and 15 s when half the time is used and a file asked for is still missing. A package's own check is not under this rule | `tools` |
+| Files open to all let one engineer's program write in the real folder, so checks ran one at a time | Files of root in the working directory lose write access for others before an agent's program runs | `wall.sh`, `workspace` |
+| The entry did not install on Google's builder, which sets `UV_PYTHON_PREFERENCE`; uv refuses it beside `--managed-python` | The variable is unset in the install step. Found by the kit's own check: the bundle is 174 MiB, built in 168 s | `entry/install.sh` |
+| The kit refused the packed entry: the made-up keys in a secret filter's own tests look real to its key scan | The packed copy leaves out the test modules inside the sources, as it left out the test folders | `scripts/ple/pack.py` |
 | Signers lost turns on `m3`, `dimensionless` and entries sent twice | `kN/m3` is `kN/m^3`, `dimensionless` is a pure number, and an entry sent again the same is reported as such; a different value under a used name is still refused | `om-calc` |
 
-**Tests.** `tests/brigade.rs`, seven end-to-end runs over real sockets with real commands and files and scripted model replies: the sign-off flow with a repair round, both signatures on the whole, receipts, and a replay that passes, then fails after one changed byte in the file handed in, the workbook, an agent's log, a coordinator's log, the board and a times log; the workbook handed in, stale and written again; a check that writes outside its workspace; a signer that leaves a result unverified, and verifies it with a program of its own; a lead that works on alone; the agent that repeats itself; a 12 MB text read and kept whole. `om-calc/tests/xlsx.rs` has a spreadsheet program recompute the workbook where one is installed. `tests/serve.rs` has the model read a pdf, xlsx, docx, dxf, csv, eml and ifc and txt file through `read_document` with the installed readers, and checks a line of each with its place; it runs by hand with `OM_PLE_PYTHON` set (passed 2026-12-28).
+**Pull request 310, merged into this packet (owner's card, 2026-12-28 01:43Z).** It was written apart, against this packet's branch, and reviewed before it was taken.
+
+| What it adds | Where |
+|---|---|
+| A tool call is read once at the edge into a closed Rust type; the executor sees no syntax tree | `tools/ingress.rs`, `tools/fields.rs` |
+| `preflight`, a read-only tool of the lead: missing files, files that are not what their ending says (JSON, PDF, ZIP forms), open reviews, results with no second route, requirements no package covers. `finish` opens the named files again and asks for repair within the same number of refusals | `gate`, `tools` |
+| A second route counts only when it starts from inputs: two lines that prove each other clear nothing | `om-calc::book` |
+| Local waits, remote commands and the readers end with the task's time; a request too long for the model's window is asked again twice at most, with room for a shorter reply | `session`, `documents`, `model`, `mcp` |
+| The kit's trials need each task with each repeat in both arms, and a pass the baseline had and the change lost rejects the change | `om-harness-model::kit_trial` |
+
+Three things were changed on taking it. The code that binds a call's fields is in `om-ple`, its only user: in `om-transduce` it put that crate over its line limit and gave it a new dependent. A run that ends out of time still lists the results a second route recomputed, and its receipt still has the digests of the files it left. One rule is taken as it came and is owed a second look: with "no lost pass" a change that lifts a pass rate from 60 % to 80 % is still rejected about 47 times in 100 at 5 repeats and about 92 at 20 (computed with independent passes), so it can keep a real gain out.
+
+**Google's kit runs the entry.** `python3 -m kit check` builds the packed entry in Google's builder, starts it, and gives it a file task, a task on an MCP server and a task that is cancelled. `scripts/ple/scripted_model.py` answers in the model's place, the same way every time, so this shows that the entry installs, starts, speaks the protocol, runs the lead, an engineer, QA and the auditor, and stops when told; it says nothing about how well anything is solved.
+
+**Tests.** `tests/brigade.rs`, eight end-to-end runs over real sockets with real commands and files and scripted model replies: the sign-off flow with a repair round, both signatures on the whole, receipts, and a replay that passes, then fails after one changed byte in the file handed in, the workbook, an agent's log, a coordinator's log, the board and a times log; the workbook handed in, stale and written again; a check that writes outside its workspace; a signer that leaves a result unverified, and verifies it with a program of its own; a lead that works on alone; a check that cannot be read, refused before any engineer starts; the agent that repeats itself; a 12 MB text read and kept whole. `om-calc/tests/xlsx.rs` has a spreadsheet program recompute the workbook where one is installed. `tests/serve.rs` has the model read a pdf, xlsx, docx, dxf, csv, eml and ifc and txt file through `read_document` with the installed readers, and checks a line of each with its place; it runs by hand with `OM_PLE_PYTHON` set (passed 2026-12-28).
 
 **Not done, and limits.** No certification: that is the owner's. The gates check that a signature, a source and a second route exist, not that they are right; a signer that says it verified what it did not is not found out. The lead's shell can still write a deliverable; it is found at `finish`, not prevented. `needs` orders packages only. A call's times are those of its last attempt, and a reply's separate reasoning text is not counted as its first token. No request is kept whole, only its digest. No cost in money: there is no dated price list. Discipline packs, 3D models and cost optimisation are not built. The readers' test needs their Python, so CI does not run it.
 

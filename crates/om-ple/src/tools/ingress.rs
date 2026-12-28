@@ -1,5 +1,9 @@
 //! Only the transport edge reads the canonical argument envelope. The
 //! executor receives a closed operation with domain types, never a syntax tree.
+//!
+//! Provenance: written in this repository (packet BRIGADE-PLE, pull request
+//! 310, 2026-12-28). No source file is carried.
+
 use super::fields::{Field, Fields};
 use super::{Desk, Kind};
 use crate::board::{findings, Finding, Package, Seat, Sitrep};

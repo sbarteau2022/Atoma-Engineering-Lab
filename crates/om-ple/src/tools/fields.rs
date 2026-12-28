@@ -1,6 +1,9 @@
 //! Bind fields supplied by a protocol edge to native call operands.
 //! The edge owns parsing and any domain-specific aggregate decoders.
 //! Missing optional fields are distinct from fields of the wrong type.
+//!
+//! Provenance: written in this repository (packet BRIGADE-PLE, pull request
+//! 310, 2026-12-28). No source file is carried.
 
 use std::collections::BTreeMap;
 
