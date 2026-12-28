@@ -543,7 +543,15 @@ pub fn agree(a: (&str, &str), b: (&str, &str), worked: bool) -> bool {
                 }
         }
         // "PN 16" may be filed as 16: with no unit, both are words.
-        _ => one_text(a.0, b.0) && one_name(a.1) == one_name(b.1),
+        _ => {
+            // And so may it be filed as 16 in PN.
+            let class = |n: (&str, &str), whole: (&str, &str)| {
+                let letters = !n.1.is_empty() && whole.1.is_empty();
+                letters && tokens(&format!("{} {}", n.1, n.0)) == tokens(whole.0)
+            };
+            let same = one_text(a.0, b.0) && one_name(a.1) == one_name(b.1);
+            same || class(a, b) || class(b, a)
+        }
     }
 }
 
@@ -1209,6 +1217,10 @@ mod tests {
                 true,
             )
         };
+        // A class filed with its letters as the unit is the same class.
+        let class = |mine: (&str, &str), other| agree(mine, (other, ""), false);
+        assert!(class(("16", "PN"), "PN 16") && agree(("PN 16", ""), ("16", "PN"), false));
+        assert!(!class(("16", "PN"), "PN 10") && !class(("16", "mm"), "PN 16"));
         assert_eq!(stand(("400", "mm"), ("400", "")), Standing::Confirmed);
         // What is counted is no unit, a unit left out is a doubt.
         let count = |mine: &str, theirs: &str| agree(("8", mine), ("8", theirs), false);
