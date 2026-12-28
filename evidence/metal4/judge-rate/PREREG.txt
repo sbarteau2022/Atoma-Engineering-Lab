@@ -1,0 +1,20 @@
+PR-JUDGE-RATE, written before any run, 2026-12-28. Asked: do our new kernels miss PR-MLX-3's gate 2 more often than MLX's own do?
+Why: PR-JUDGE-CONTROL (../judge-control) found that MLX misses too, but on thirteen cases, too few for a rate.
+Unchanged: gate 2 and its limit, the judge, its reference. No verdict of the judge is replaced by this.
+Prompts, fixed by rule before any result: databricks/databricks-dolly-15k (CC BY-SA 3.0), instruction and context in the judge's own chat
+  template. Texts are ranked by SHA-256 of "PR-JUDGE-RATE", a zero byte and the text; the first 1,500 whose ids number 16 to 512 are the set
+  (ranks 0 to 1499), the same at both widths. Ranks 1500 on are the pilot's, to try the machinery, and enter no rate.
+Ids fed: 32 a prompt, greedy by the float32 reference, so no arm under test chooses them. 33 positions a prompt, 49,500 a width.
+Arms, all on the same ids, GitHub's M1, 8 and 4 bits
+  ours: both new kernels (tile and one-token recurrence, claude/qmv-tile). main: main's kernels, by the branch's switches.
+  mlx8: mlx-lm 0.32.2, eight equal copies together, the first read; the prompt in pieces of 64, as ours takes it. mlx1: one copy, the same.
+Bound at a position: twice the larger error of S (mlx-lm token by token, one copy) and O (mlx-lm in one pass) over R32's top 64, as the judge.
+Rule (scripts/bench/judge_rate.py read): misses of ours over misses of mlx8, a half added to each count; 95 % interval by 10,000 draws of
+  whole prompts, a prompt's two widths drawn together, seed 20261228.
+  MORE OFTEN   the interval lies above 1.0, over both widths or at either one.
+  AS OFTEN     not MORE OFTEN, and the interval over both widths ends at or below 1.5.
+  NOT SETTLED  anything else. No prompts are added after reading; a new set would need a new packet.
+Expected: MLX misses at about 0.06 % of positions; AS OFTEN 60 %, NOT SETTLED 25 %, MORE OFTEN 15 %.
+Read beside it, deciding nothing: ours over main; main over mlx8; mlx1; the other gates; and the size of the worst error itself, ours over
+  mlx8, which needs no bound. S and O share kernels with mlx1 and partly with mlx8 and main, so the bound leans to MLX's side, if to any.
+Whatever is read, the limit stays, and nothing goes to main: both are the owner's to decide.
