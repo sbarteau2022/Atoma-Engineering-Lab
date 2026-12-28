@@ -118,7 +118,7 @@ pub use front::{
 };
 pub use lane::{
     parse_prices, CountedLane, DraftLane, DraftLength, DraftSource, LaneTables, RecallLane,
-    SessionRead,
+    SessionRead, DEAR,
 };
 pub use memory::{MemoryReport, MemorySeen, MemoryWatch, PlannedMemory};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};

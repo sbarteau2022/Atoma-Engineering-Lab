@@ -2375,12 +2375,17 @@ impl Engine {
 
     /// Asks for what the model ranked next (`rt_engine_set_tops`, packet
     /// DRAFT-M1): with it on, every report carries [`StepReport::tops`]. No
-    /// token, page or state changes. Only before the first step; the engine
-    /// refuses with `BUSY` after.
+    /// token, page or state changes. `BUSY` while a step is in flight; one
+    /// the engine enqueued ahead under the other setting is dropped.
     pub fn set_tops(&mut self, on: bool) -> Result<(), OmError> {
         self.call("set_tops", |h, err| sys::set_tops(h, on, err))?;
         self.tops = on;
         Ok(())
+    }
+
+    /// Whether the next step is ranked ([`Engine::set_tops`]).
+    pub fn ranks(&self) -> bool {
+        self.tops
     }
 
     /// While on, the engine enqueues no step ahead of the caller

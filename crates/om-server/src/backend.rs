@@ -89,9 +89,9 @@ use om_core::Identity;
 use om_drive::activation::{logged_entries, prefix_name};
 use om_drive::lane::STATED;
 use om_drive::{
-    regulator_policy, unit_weights, Activation, ActivationEntry, DraftSource, DriveConfig,
-    DriveError, EngineSpec, Outcome, Service, ServiceHandle, ShutdownEnd, ShutdownMode,
-    SpawnOptions, SubmitError, SubmitSpec, TokenStream,
+    regulator_policy, unit_weights, Activation, ActivationEntry, DriveConfig, DriveError,
+    EngineSpec, Outcome, Service, ServiceHandle, ShutdownEnd, ShutdownMode, SpawnOptions,
+    SubmitError, SubmitSpec, TokenStream,
 };
 use om_engine_ir::substrate::Substrate;
 use om_intel::EngineDigest;
@@ -337,11 +337,7 @@ impl Backend {
         ));
         // Packet DRAFT-ON: a lane that measures its prices when the driver
         // opens is stated by the driver, below.
-        if let Some(lane) = spec
-            .draft
-            .as_ref()
-            .filter(|l| l.source != DraftSource::CountedAtOpen)
-        {
+        if let Some(lane) = spec.draft.as_ref().filter(|l| !l.is_measured_at_open()) {
             planned.push(ActivationEntry::new(STATED, lane.stated(), "--draft"));
         }
         if let Some(n) = max_positions {

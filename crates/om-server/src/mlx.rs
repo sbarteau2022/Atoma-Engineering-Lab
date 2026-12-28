@@ -1699,12 +1699,12 @@ pub fn check_draft(cfg: &MlxConfig) -> Result<(), OmError> {
 
 /// Packet DRAFT-ON (ONE_MIND.md §3.7.23). The draft lane of a server started
 /// without `--draft`: lane N, at the prices the driver measures when it opens
-/// and off by itself where no pass that checks a draft pays for itself. `None`
+/// and off by itself where checking a draft is dear ([`om_drive::DEAR`]). `None`
 /// with a step program, fixed-point math or two steps in flight, which that
 /// pass or that measurement is not built for.
 pub fn default_draft(cfg: &MlxConfig) -> Option<DraftLane> {
     let with = MlxConfig {
-        draft: Some(DraftLane::counted_at_open()),
+        draft: Some(DraftLane::counted_where_cheap()),
         ..cfg.clone()
     };
     if cfg.pipeline_depth != 1 || check_draft(&with).is_err() {
@@ -1967,7 +1967,7 @@ mod tests {
                 ..MlxConfig::default()
             })
         };
-        let on = Some(DraftLane::counted_at_open());
+        let on = Some(DraftLane::counted_where_cheap());
         assert_eq!(default(StepProgram::Off, Math::Library, 1), on);
         assert_eq!(default(StepProgram::Off, Math::Exact, 1), on);
         assert_eq!(default(StepProgram::Fused, Math::Library, 1), None);

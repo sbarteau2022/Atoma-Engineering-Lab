@@ -580,13 +580,14 @@ fn the_ranks_are_a_stable_sort_of_each_kept_row_and_change_nothing() {
     }
 }
 
-/// Packet DRAFT-M1: ranks are fixed at the first step; holding the step ahead
-/// back is not, and is a no-op where nothing is enqueued ahead.
+/// Packets DRAFT-M1 and DRAFT-ON: ranks, and holding the step ahead back,
+/// change between steps and not during one; the second is a no-op where
+/// nothing is enqueued ahead.
 #[test]
-fn ranks_are_fixed_at_the_first_step_and_the_step_ahead_is_not() {
+fn ranks_and_the_step_ahead_are_changed_between_steps_only() {
     let mut e = engine(true);
     e.hold_ahead(true).unwrap();
-    let (plan, _) = prefill(&mut e, Sample::Greedy);
+    let (plan, pages) = prefill(&mut e, Sample::Greedy);
     let pending = e.submit(&plan, &[], &[]).unwrap();
     let busy = |r: Result<(), om_ir::OmError>| {
         let m = r.unwrap_err().to_string();
@@ -594,9 +595,16 @@ fn ranks_are_fixed_at_the_first_step_and_the_step_ahead_is_not() {
     };
     busy(e.set_tops(true));
     busy(e.hold_ahead(false));
-    assert!(e.collect(pending).unwrap().tops.is_empty());
+    let first = e.collect(pending).unwrap();
+    assert!(first.tops.is_empty());
     e.hold_ahead(false).unwrap();
-    busy(e.set_tops(true));
+    let next = decode(&mut e, &plan, 5, first.seqs[0].tokens[0], &pages);
+    for on in [true, false, true] {
+        e.set_tops(on).unwrap();
+        let tops = e.run_detailed(&next).unwrap().tops;
+        assert_eq!(tops.len(), usize::from(on));
+        assert!(tops.iter().all(|t| t.rows.len() == 1));
+    }
 }
 
 /// A cached digest of a page holds while its stamp does, so every call that

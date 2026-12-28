@@ -41,7 +41,7 @@ use om_regulator::ir::regulator::{EventBody, Mode};
 use om_regulator::proposal::lane_key;
 use om_sched::types::Request;
 use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 fn lane_spec(f: &Fixture, length: DraftLength) -> EngineSpec {
@@ -646,6 +646,64 @@ fn the_counted_lane_drafts_what_its_rule_says_and_changes_no_token() {
     }
 }
 
+/// Packet DRAFT-ON. Beside other replies the counted lane drafts nothing and
+/// its steps are not ranked, before and after it drafts and they are: the
+/// run's tokens are those of the run without it, and it replays.
+#[test]
+fn the_counted_lane_beside_other_replies_changes_no_token() {
+    let prices = [(7, 230), (3, 160), (1, 115)];
+    let prices = prices.map(|(length, hundredths)| Price { length, hundredths });
+    let shape = Shape {
+        pages: 64,
+        prefix_cache: false,
+        ..Shape::small()
+    };
+    let f = Fixture::new(true);
+    let spec = EngineSpec {
+        draft: Some(DraftLane {
+            source: DraftSource::Counted(CountedLane {
+                prices: prices.to_vec(),
+                after: 36,
+            }),
+            ..DraftLane::counted_at_open()
+        }),
+        ..f.spec.clone()
+    };
+    // Asked twice alone, thrice at once, one reply ending last, and once more.
+    let groups = [&[40][..], &[40], &[40, 12, 8], &[40]];
+    let (_, plain) = drive(&f, shape, &f.spec, &[request(1, prompt(3, 9), 40)]);
+    let config = lane_config(&f, shape, Mode::Shadow);
+    let mut d = Driver::open(config, &spec, f.identity.clone()).unwrap();
+    d.set_page_digest_check(true);
+    let (mut beside, mut passes, mut id) = (0, Vec::new(), 0);
+    for group in groups {
+        for new in group {
+            id += 1;
+            d.submit(request(id, prompt(3, 9), *new)).unwrap();
+        }
+        while !d.core().is_idle() {
+            d.step().unwrap();
+            let wrote: BTreeSet<u64> = d.take_produced().into_iter().map(|p| p.0).collect();
+            let ranked = d.engine_mut().ranks();
+            assert!(wrote.len() < 2 || !ranked, "{wrote:?}");
+            assert!(wrote.len() != 1 || group.len() > 1 || ranked);
+            beside += u32::from(wrote.len() > 1);
+        }
+        d.run_until_idle().unwrap();
+        for (r, tokens) in tokens_of(&d.take_ended()) {
+            assert_eq!(tokens, plain[&1][..tokens.len()], "request {r}");
+        }
+        passes.push(totals(&d.lane_tables().unwrap()).0);
+    }
+    assert!(
+        beside > 0 && passes[1] > 0 && passes[3] > passes[2],
+        "{beside}, {passes:?}"
+    );
+    let dir = Dir::new("lane-counted-beside");
+    let rec = d.finish(&dir.file("run")).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
+}
+
 /// Packet DRAFT-ON. The lane that measures its own prices: the run's tokens
 /// are those of the run without it, its activation states the prices (or
 /// `off`), and the run replays from its record alone, by a spec that names no
@@ -671,17 +729,29 @@ fn the_counted_lane_measures_its_prices_when_it_opens_and_the_record_states_them
         ..one_at_a_time()
     };
     let big = Shape { pages: 64, ..small };
-    for (recurrent, shape) in [(false, big), (true, big), (true, small)] {
-        let (f, at) = (Fixture::new(recurrent), (recurrent, shape.pages));
+    let cases = [
+        (false, big, None),
+        (true, big, None),
+        (true, small, None),
+        (true, big, Some(0)),
+    ];
+    for (recurrent, shape, dear) in cases {
+        let (f, at) = (Fixture::new(recurrent), (recurrent, shape.pages, dear));
         let (_, plain) = drive(&f, shape, &f.spec, &reqs());
-        let mut d = Driver::open(config(&f, shape), &at_open(&f), f.identity.clone()).unwrap();
+        let mut spec = at_open(&f);
+        spec.draft.as_mut().unwrap().source = DraftSource::CountedAtOpen(dear);
+        let mut d = Driver::open(config(&f, shape), &spec, f.identity.clone()).unwrap();
         d.set_page_digest_check(true);
         let said = d.activation().unwrap().get("draft").unwrap().clone();
         let lane = d.lane_tables().is_some();
+        assert_eq!(d.engine_mut().ranks(), lane, "{at:?}");
         println!("{at:?}: {} ({})", said.value, said.source);
         if shape.pages < 21 {
             assert_eq!(said.value, "off", "{at:?}");
             assert!(said.source.starts_with("not measured"), "{}", said.source);
+        } else if dear.is_some() {
+            assert_eq!(said.value, "off", "{at:?}");
+            assert!(said.source.contains("costs more than 0"), "{}", said.source);
         } else {
             assert!(said.source.starts_with("measured when"), "{}", said.source);
             let prices = said.value.strip_prefix("counted ");
@@ -696,7 +766,10 @@ fn the_counted_lane_measures_its_prices_when_it_opens_and_the_record_states_them
         }
         run_checked(&mut d).unwrap();
         assert_eq!(tokens_of(&d.take_ended()), plain, "{at:?}");
-        let dir = Dir::new(&format!("lane-at-open-{recurrent}-{}", shape.pages));
+        let dir = Dir::new(&format!(
+            "lane-at-open-{recurrent}-{}-{dear:?}",
+            shape.pages
+        ));
         let rec = d.finish(&dir.file("run")).unwrap();
         om_drive::verify_run(&rec.dir, rec.digest, &at_open(&f), Some(&[])).unwrap();
         let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, Some(&[]));

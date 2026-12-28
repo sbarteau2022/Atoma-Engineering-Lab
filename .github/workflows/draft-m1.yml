@@ -1,5 +1,5 @@
-# Drafting without weights on a hosted Apple GPU: the default of the server timed (packet DRAFT-ON, evidence/metal4/draft-on/PREREG-2.txt; its
-# first timing at commit b32f7822). Packet DRAFT-M1 ran scripts/bench/draft_m1.sh from this file at commit 025311f3 and before. By hand, or when this file changes on the thread's branch.
+# Drafting without weights on a hosted Apple GPU: the default of the server timed (packet DRAFT-ON, evidence/metal4/draft-on/PREREG-3.txt; its
+# first two timings at commits b32f7822 and 0bca62fe). Packet DRAFT-M1 ran scripts/bench/draft_m1.sh from this file at commit 025311f3 and before. By hand, or when this file changes on the thread's branch.
 # Not a merge check. In process, as metal-tile.yml and for its reason.
 name: draft-m1
 
@@ -23,7 +23,7 @@ jobs:
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     # One job for both widths: GitHub often has one such machine and drops the job that waits for a second.
-    timeout-minutes: 150
+    timeout-minutes: 90
     env:
       # As metal-tile.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
       MLX_METAL_GPU_ARCH: applegpu_g13g

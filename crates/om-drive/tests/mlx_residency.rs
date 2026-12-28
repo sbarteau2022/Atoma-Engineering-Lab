@@ -618,13 +618,15 @@ fn step_stream() {
 
 /// The spec with the draft lane `OM_STEP_DRAFT` names, `off`, `lookup`,
 /// `counted:N=C,...,after=C` in hundredths of a plain step or `counted`, whose
-/// prices the driver measures when it opens and states (packet DRAFT-ON), and
-/// the regulator as the server starts it (`--regulator shadow`).
+/// prices the driver measures when it opens and states (packet DRAFT-ON), or
+/// `default`, the same as a server has it unasked, and the regulator as the
+/// server starts it (`--regulator shadow`).
 fn drafting(spec: &EngineSpec, sched: SchedulerConfig, lane: &str) -> (EngineSpec, DriveConfig) {
     let (mut spec, mut config, weights) = (spec.clone(), config(sched), unit_weights().unwrap());
     let source = match lane.strip_prefix("counted:") {
         Some(stated) => DraftSource::Counted(stated.parse().unwrap()),
-        None if lane == "counted" => DraftSource::CountedAtOpen,
+        None if lane == "counted" => DraftSource::CountedAtOpen(None),
+        None if lane == "default" => DraftLane::counted_where_cheap().source,
         None => DraftSource::Session,
     };
     let running = config.sched.max_running;
@@ -638,7 +640,7 @@ fn drafting(spec: &EngineSpec, sched: SchedulerConfig, lane: &str) -> (EngineSpe
         });
         lane_regulator_policy(Mode::Shadow, 2 * running, weights).unwrap()
     };
-    if lane == "counted" {
+    if ["counted", "default"].contains(&lane) {
         let logged = logged_entries(&config.sched, Mode::Shadow, config.sched_policy, None);
         let logged = logged.into_iter().filter_map(|(n, v)| Some((n, v?)));
         let entries = logged.map(|(n, v)| ActivationEntry::new(n, v, "test"));
@@ -657,7 +659,7 @@ fn drafts(driver: &Driver) -> (u64, u64, u64) {
     })
 }
 
-/// Packet DRAFT-ON (evidence/metal4/draft-on/PREREG-2.txt; DRAFT-M1 and the
+/// Packet DRAFT-ON (evidence/metal4/draft-on/PREREG-3.txt; DRAFT-M1 and the
 /// first run named one lane): the prompts of `OM_STEP_PROMPTS`,
 /// `OM_STEP_STREAMS` at once (1 unless given), each until a token of
 /// `OM_STEP_STOP` or `OM_STEP_NEW` tokens, under each lane `OM_STEP_DRAFT`
@@ -694,9 +696,10 @@ fn draft_stream() {
         let driver = Driver::open(config, &spec, identity.clone()).unwrap();
         let said = driver.activation().and_then(|a| a.get("draft"));
         println!(
-            "{{\"lane\": {at}, \"open_ns\": {}, \"draft\": {:?}}}",
+            "{{\"lane\": {at}, \"open_ns\": {}, \"draft\": {:?}, \"source\": {:?}}}",
             start.elapsed().as_nanos(),
-            said.map_or("", |e| &e.value)
+            said.map_or("", |e| &e.value),
+            said.map_or("", |e| &e.source)
         );
         lanes.push((at, driver));
     }

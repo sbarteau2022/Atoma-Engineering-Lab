@@ -293,9 +293,11 @@ const USAGE: &str =
                          [--recall-rule recent|freq|torus|flat|scope]
                          [--draft-pools N=C,...]
                   counted [--draft-prices N=C,...,after=C]
-                  Default: counted with --engine mlx (off with --step-program,
-                  --math fixed or --pipeline-depth 2), off with --engine
-                  reference. The tokens are the ones of a run without drafts.
+                  Default: with --engine mlx counted, but off where the server
+                  measures that a step with 3 drafts costs more than 2.25
+                  plain ones, as with a 4-bit model on an M1 (and off with
+                  --step-program, --math fixed or --pipeline-depth 2); off
+                  with --engine reference. The tokens are the ones of a run without drafts.
                   With --engine mlx drafts are cut to 1, 3, 7 or 15 tokens,
                   and --step-program and --math fixed are refused
   --draft counted  with --engine: draft lane N (packets SPEC-D8 and DRAFT-ON,
@@ -1036,7 +1038,7 @@ impl DraftFlags {
             (Some("counted"), _) => DraftLane {
                 length,
                 source: self.prices.map_or(
-                    om_drive::DraftSource::CountedAtOpen,
+                    om_drive::DraftSource::CountedAtOpen(None),
                     om_drive::DraftSource::Counted,
                 ),
                 efe_beta: self.efe_beta,
@@ -3414,7 +3416,7 @@ fn lane_words(lane: Option<&DraftLane>) -> String {
         om_drive::DraftSource::Session => format!("; draft lane lookup on ({length:?})"),
         om_drive::DraftSource::Recall(r) => format!("; draft lane recall on ({length:?}, {r:?})"),
         om_drive::DraftSource::Counted(c) => format!("; draft lane counted on ({c})"),
-        om_drive::DraftSource::CountedAtOpen => {
+        om_drive::DraftSource::CountedAtOpen(_) => {
             "; draft lane counted, its prices measured at the start".to_owned()
         }
     }

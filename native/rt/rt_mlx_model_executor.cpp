@@ -676,6 +676,10 @@ public:
                                      .kv("fixed", int(fixed_))
                                      .kv("vocab", vocab_)
                                      .kv("ranks", RT_TOP_LAST));
+        if (on != tops_) {  // a step enqueued ahead was built with or without its ranks
+            std::lock_guard<std::mutex> lk(ahead_mu_);
+            void_ahead();
+        }
         tops_ = on;
     }
     void hold_ahead(bool on) override { hold_ = on; }
@@ -3537,7 +3541,7 @@ private:
     bool rows_ = false;
     std::chrono::steady_clock::time_point last_exec_exit_{};  // --step-profile gap_ms
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
-    bool tops_ = false;        // rt_engine_set_tops, fixed before the first step
+    bool tops_ = false;        // rt_engine_set_tops, changed between steps
     std::atomic<bool> hold_{false};  // rt_engine_hold_ahead
     // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
     uint32_t program_ = RT_STEP_PROGRAM_OFF;
