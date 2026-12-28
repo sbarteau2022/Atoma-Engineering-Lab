@@ -31,3 +31,7 @@ Pilot (run 52311342217, 8 bits; 4 bits found no machine twice), before any time 
   The DISK lines were seen: 20 MB in 8 to 21 ms with a sync, 4 to 5 ms without, about 1 GB/s and more. So this disk is much faster than the 0.15 GB/s
   worked out from the spills in PR-REUSE-M1, and most of a spill's 110 to 150 ms is not the disk. Reading the slot, SHA-256 or the index is left.
   The predictions stay as written; the thread also takes the write and the SHA-256 off the step, not the reading of the slot.
+
+Changed before the full run got a machine (run 52333499610, cancelled in the queue), before any time was read: restore.rs hashed with `sha2`, which
+  does not use the M1's SHA instructions (packet S-2 found the same for the states' digests); it now uses the system's, as om-core does
+  (50a1a362baf230a0ef23a387ecae98d9a98bfc65535b194781d00daa117ea779, on 458251e4989078a975797025569d2bad99f41a2b611c60f418a1f1bb82f9f257). The thread's store therefore also takes back faster; T2 and T4 read both changes together. The predictions stay.
