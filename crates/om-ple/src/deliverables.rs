@@ -211,7 +211,11 @@ fn asks(sentence: &str) -> bool {
                 || w.ends_with("n't")
                 || w.ends_with("n\u{2019}t")
         });
-        !denied && ASKS.iter().any(|ask| is_form_of(word, ask))
+        !denied
+            && (ASKS.iter().any(|ask| is_form_of(word, ask))
+                || *word == "prepare"
+                || (*word == "hand" && words.get(i + 1) == Some(&"in"))
+                || (*word == "give" && words.get(i + 1..i + 3) == Some(&["it", "in"])))
     })
 }
 
@@ -428,6 +432,19 @@ mod tests {
         ] {
             assert_eq!(named(task, "/app"), want, "{task:?}");
         }
+    }
+
+    #[test]
+    fn recognises_delivery_phrases_in_engineering_briefs() {
+        for phrase in ["Hand in", "Prepare", "Give it in"] {
+            let brief = format!("{phrase} `schedule.xlsx` and `note.md`. Inputs: `loads.csv`.");
+            assert_eq!(
+                named(&brief, "/app"),
+                vec!["/app/schedule.xlsx", "/app/note.md"]
+            );
+            assert!(named(&format!("Do not {phrase} `extra.csv`."), "/app").is_empty());
+        }
+        assert!(named("The values in `input.csv` were checked by hand.", "/app").is_empty());
     }
 
     #[test]
