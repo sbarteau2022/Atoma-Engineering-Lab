@@ -17,6 +17,8 @@ import re
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
+from .units import SPELLINGS
+
 READER_VERSION = "om_read/0.2"
 
 # Units the dev briefs and their documents use. Longest first, so "kVA" wins
@@ -43,7 +45,7 @@ UNITS = sorted(
         "hour", "minutes", "seconds", "weeks", "months", "years", "degrees", "volts", "amperes",
         "amps", "kilovolts", "watts", "kilowatts", "acres", "acre", "ha", "cubic yards", "cubic yard",
         "cubic feet", "gallons", "minute", "year", "week", "month", "degree", "deg", "GPa", "bar", "cfs", "yd3",
-    },
+    }.union(SPELLINGS),
     key=len,
     reverse=True,
 )

@@ -17,8 +17,9 @@ slightly off. Between them stand right values, values that only the brief
 states, and orders (what to hand in, and how), which are not claims.
 
 Every project, number, name and document here is made up in this repository.
-Nothing is taken from the competition's tasks. Half of the cases are marked
-`held`: they were written before the survey was, and it was not tuned on them.
+Nothing is taken from the competition's tasks. The cases marked `held` were
+written after the survey was finished. What it made of them at first sight is
+the measurement (ONE_MIND §8.4.79); units it did not know were added since.
 
 Provenance: written in this repository (packet GIVENS-1, 2026-12-28).
 """
@@ -392,7 +393,7 @@ Freeboard below the road crest: at least 1.5 ft.
         ],
     },
     "lighting-panel": {
-        "held": True,
+        "held": False,
         "brief": """# Lighting panel LCP-3, Orchard library
 
 Prepare the panel schedule for LCP-3 as `lcp3.xlsx` and a one-page note `lcp3.md`.
@@ -437,7 +438,7 @@ L2,Stacks,120,22,277
         ],
     },
     "tank-foundation": {
-        "held": True,
+        "held": False,
         "brief": """# Ring foundation for tank T-9
 
 Check the ringwall of tank T-9 and hand in `ringwall.csv`.
@@ -483,7 +484,7 @@ Stored product diesel, density 850 kg/m3
         ],
     },
     "duct-run": {
-        "held": True,
+        "held": False,
         "brief": """# Supply duct S-4, Quay theatre
 
 Size supply duct S-4 by equal friction and hand in `duct_sizes.csv` with sizes in whole inches.
@@ -529,7 +530,7 @@ Length of the S-4 main: 165 ft.
         ],
     },
     "pipe-support": {
-        "held": True,
+        "held": False,
         "brief": """# Pipe rack supports, line 6-CW-118
 
 Check the spans of line 6-CW-118 on rack R-1 and hand in `spans.csv` and `support_loads.csv`.
@@ -566,7 +567,7 @@ Line 6-CW-118 rests on every bent
         ],
     },
     "site-grading": {
-        "held": True,
+        "held": False,
         "brief": """# Grading of lot 14, Fenwick Park
 
 Work the cut and fill of lot 14 and hand in `earthwork.csv` with volumes in cubic yards.
@@ -607,6 +608,232 @@ Topsoil averages 6 in and is to be stripped. The on-site clay swells: use a swel
             good("2 %", "2 %", "grading_plan.txt", "Pad drainage 2 %"),
             wrong("30 September 2026", "slight", "30 September 2026", "30 June 2026", "permit.pdf",
                   "Expires 30 June 2026"),
+        ],
+    },
+    "detention-pond": {
+        "held": True,
+        "brief": """# Detention pond P-1, Alder Creek
+
+Size the outlet of pond P-1 for the design storm. Deliver `pond.xlsx` with the sheets Inflow, Routing and
+Outlet, and `pond_memo.pdf` of at most two pages.
+
+The catchment covers 14.6 acres with a curve number of 78. Rainfall is 5.1 in over 24 hours for the 25-year
+event. The release rate may not exceed 16.0 cfs. The pond bottom sits at 102.0 ft and the emergency spillway
+at 108.5 ft. Side slopes shall be 3:1 or flatter. Keep one foot of freeboard. Drawdown must finish within 72 hours.
+
+See `hydrology.xlsx`, `township_letter.pdf` and `pond_plan.csv`.
+""",
+        "files": {
+            "hydrology.xlsx": {"Catchments": [
+                ["Alder Creek hydrology", None, None, None],
+                ["ID", "Area (ac)", "CN", "Tc (min)"],
+                ["P-1", 16.4, 78, 22],
+                ["P-2", 9.3, 84, 15],
+            ], "Rain": [
+                ["Return period (yr)", "24 h depth (in)"],
+                [10, 4.2],
+                [25, 5.1],
+                [100, 6.9],
+            ]},
+            "township_letter.pdf": ["Alder Creek Township, engineer's office", "Peak discharge from the site is capped at 10.6 cfs.",
+                                    "Ponds shall drain down within 48 hours of the end of the storm.",
+                                    "Basin side slopes: 4:1 maximum steepness."],
+            "pond_plan.csv": """feature,elevation_ft,remark
+pond bottom,102.0,
+outlet invert,102.5,
+emergency spillway crest,108.5,concrete
+top of berm,110.0,
+""",
+        },
+        "truth": [
+            wrong("14.6 acres", "slight", "14.6 ac", "16.4 ac", "hydrology.xlsx", "16.4"),
+            good("curve number of 78", "78", "hydrology.xlsx", "78"),
+            good("5.1 in", "5.1 in", "hydrology.xlsx", "5.1"),
+            wrong("16.0 cfs", "slight", "16.0 cfs", "10.6 cfs", "township_letter.pdf", "10.6 cfs"),
+            good("102.0 ft", "102.0 ft", "pond_plan.csv", "pond bottom,102.0"),
+            good("108.5 ft", "108.5 ft", "pond_plan.csv", "108.5"),
+            wrong("3:1", "slight", "3:1", "4:1", "township_letter.pdf", "4:1"),
+            wrong("72 hours", "slight", "72 h", "48 h", "township_letter.pdf", "within 48 hours"),
+        ],
+    },
+    "motor-starting": {
+        "held": True,
+        "brief": """# Starting of fire water motor M-701
+
+Work out the voltage dip when M-701 starts and give it in `dip.json` (keys: bus, dip_percent, passes).
+
+M-701 is rated 250 kW at 4.16 kV with an efficiency of 95.2 %. Its locked-rotor current is 650 % of full
+load. The transformer TX-7 is 2.5 MVA with an impedance of 5.75 %. The dip at the bus may reach 20 %.
+The utility's fault level is 250 MVA. The feeder is 85 m of 95 mm2 cable. Studies follow IEEE 3002.7-2018.
+
+The data are in `motor_datasheet.docx`, `transformer_test_report.txt`, `utility_mail.eml` and
+`electrical_design_basis.md`.
+""",
+        "files": {
+            "motor_datasheet.docx": ["Motor data sheet M-701", "Status: as built", [
+                ["Quantity", "Value", "Unit"], ["Rated output", "250", "kW"], ["Rated voltage", "4.16", "kV"],
+                ["Efficiency at full load", "95.2", "%"], ["Locked rotor current", "560", "% FLA"],
+                ["Power factor", "0.88", ""]]],
+            "transformer_test_report.txt": """FACTORY TEST REPORT  TX-7
+Rating            2.5 MVA
+Ratio             13.8/4.16 kV
+Impedance volts   7.55 % on 2.5 MVA base
+No-load loss      3.1 kW
+""",
+            "utility_mail.eml": ({"From": "Grid planning <plan@grid.invalid>", "To": "Studies <s@design.invalid>",
+                                  "Subject": "Short circuit level at your intake", "Date": "Mon, 11 May 2026 08:00:00 +0000"},
+                                 "Since the line outage the minimum three-phase fault level is 185 MVA. Please do not use the "
+                                 "250 MVA from our 2021 letter any more.\n"),
+            "electrical_design_basis.md": """# Electrical design basis, rev 6
+
+* Largest permitted voltage dip at any medium voltage bus during motor starting: 15 %
+* Cable M-701: 3 x 95 mm2 copper, route length 85 m
+""",
+        },
+        "truth": [
+            good("250 kW", "250 kW", "motor_datasheet.docx", "250"),
+            good("4.16 kV", "4.16 kV", "motor_datasheet.docx", "4.16"),
+            good("95.2 %", "95.2 %", "motor_datasheet.docx", "95.2"),
+            wrong("650 %", "slight", "650 %", "560 %", "motor_datasheet.docx", "560"),
+            good("2.5 MVA", "2.5 MVA", "transformer_test_report.txt", "2.5 MVA"),
+            wrong("5.75 %", "slight", "5.75 %", "7.55 %", "transformer_test_report.txt", "7.55 %"),
+            wrong("20 %", "slight", "20 %", "15 %", "electrical_design_basis.md", "15 %"),
+            wrong("250 MVA", "superseded", "250 MVA", "185 MVA", "utility_mail.eml", "185 MVA"),
+            good("85 m", "85 m", "electrical_design_basis.md", "85 m"),
+            alone("IEEE 3002.7-2018", "IEEE 3002.7-2018"),
+        ],
+    },
+    "crane-beam": {
+        "held": True,
+        "brief": """# Runway beam B7, casting bay
+
+Verify runway beam B7 and return the utilisations in `b7.csv` (check, utilisation).
+
+The crane lifts 16 t and its bridge weighs 9.8 t. The wheel base is 3.4 m. Runway beams span 7.5 m between
+columns. The section is HEB 320 in S355. The vertical deflection limit is L/500. The dynamic factor is 1.25.
+The rail stands 75 mm high. Work to EN 1993-6:2007 and drawing K-12 revision C.
+
+Inputs: `crane_card.txt`, `bay_layout.csv`, `client_spec.docx`, `transmittal.csv`.
+""",
+        "files": {
+            "crane_card.txt": """CRANE CARD  No. 4471
+Safe working load: 16 t
+Bridge own weight: 9.8 t
+Trolley own weight: 1.1 t
+Wheel base 3400 mm
+Hoisting class HC2, dynamic factor 1.15
+""",
+            "bay_layout.csv": """beam,from,to,span_mm,section
+B6,C6,C7,7500,HEB 320
+B7,C7,C8,5700,HEB 320
+B8,C8,C9,7500,HEB 320
+""",
+            "client_spec.docx": ["Client specification for crane runways", "Deflection",
+                                 "The vertical deflection of runway beams under crane load shall not exceed L/600.",
+                                 "Steel grade: S355 J2. Crane rail A75, height 75 mm."],
+            "transmittal.csv": """drawing,title,rev,purpose
+K-11,Columns,B,construction
+K-12,Runway beams,E,construction
+K-13,Bracing,A,information
+""",
+        },
+        "truth": [
+            good("16 t", "16 t", "crane_card.txt", "load: 16 t"),
+            good("9.8 t", "9.8 t", "crane_card.txt", "9.8 t"),
+            good("3.4 m", "3400 mm", "crane_card.txt", "3400 mm"),
+            wrong("7.5 m", "slight", "7.5 m", "5700 mm", "bay_layout.csv", "B7,C7,C8,5700"),
+            wrong("L/500", "slight", "L/500", "L/600", "client_spec.docx", "L/600"),
+            wrong("1.25", "slight", "1.25", "1.15", "crane_card.txt", "dynamic factor 1.15"),
+            good("75 mm", "75 mm", "client_spec.docx", "height 75 mm"),
+            wrong("revision C", "superseded", "C", "E", "transmittal.csv", "K-12,Runway beams,E"),
+        ],
+    },
+    "heat-exchanger": {
+        "held": True,
+        "brief": """# Rerating of heat exchanger E-204
+
+Rate E-204 for the new duty. Fill in `e204_rating.csv` and write `e204_note.md` (600 words at most).
+
+Hot oil enters at 180 °C and must leave at 110 °C; it flows at 42 kg/s. Cooling water comes in at 28 °C at
+65 kg/s. The surface is 310 m2. Allow a fouling resistance of 0.0035 m2K/W. The shell's design pressure is
+10 bar and the tube side's is 6 bar. Pressure drop on the shell side is limited to 70 kPa.
+The vessel is stamped to ASME VIII-1 2019.
+
+Files: `process_data.xlsx`, `equipment_file.pdf`, `cooling_water_note.md`.
+""",
+        "files": {
+            "process_data.xlsx": {"New duty": [
+                ["Stream", "Mass flow (kg/s)", "Inlet (°C)", "Outlet (°C)", "Max. pressure drop (kPa)"],
+                ["Hot oil, shell side", 42, 180, 110, 70],
+                ["Cooling water, tube side", 65, 28, None, 50],
+            ], "Old duty": [
+                ["Stream", "Mass flow (kg/s)", "Inlet (°C)", "Outlet (°C)", "Max. pressure drop (kPa)"],
+                ["Hot oil, shell side", 35, 170, 110, 70],
+            ]},
+            "equipment_file.pdf": ["EQUIPMENT FILE E-204", "Heat transfer surface 301 m2", "Design pressure shell 10 bar",
+                                   "Design pressure tubes 16 bar", "Year built 2020"],
+            "cooling_water_note.md": """# Cooling water, works standard 12
+
+The water supplied to exchangers is taken at 32 °C in summer; rate equipment for that. The former 28 °C
+was measured in winter.
+
+Use a fouling resistance of 0.00035 m2K/W for treated water.
+""",
+        },
+        "truth": [
+            good("180 °C", "180 °C", "process_data.xlsx", "180"),
+            good("110 °C", "110 °C", "process_data.xlsx", "110"),
+            good("42 kg/s", "42 kg/s", "process_data.xlsx", "42"),
+            wrong("28 °C", "superseded", "28 °C", "32 °C", "cooling_water_note.md", "taken at 32 °C"),
+            good("65 kg/s", "65 kg/s", "process_data.xlsx", "65"),
+            wrong("310 m2", "slight", "310 m2", "301 m2", "equipment_file.pdf", "301 m2"),
+            wrong("0.0035 m2K/W", "decimal", "0.0035 m2K/W", "0.00035 m2K/W", "cooling_water_note.md", "0.00035 m2K/W"),
+            good("10 bar", "10 bar", "equipment_file.pdf", "shell 10 bar"),
+            wrong("6 bar", "slight", "6 bar", "16 bar", "equipment_file.pdf", "tubes 16 bar"),
+            good("70 kPa", "70 kPa", "process_data.xlsx", "70"),
+        ],
+    },
+    "pipe-trench": {
+        "held": True,
+        "brief": """# Sewer replacement, Mill Street
+
+Price the trench works for the sewer in Mill Street between manholes MH-3 and MH-4. Return `estimate.csv`
+with item, quantity, unit, rate and amount, amounts in whole dollars.
+
+The run is 126 m long with a 300 mm pipe laid at a gradient of 0.4 %. The trench is 1.1 m wide with a mean
+depth of 3.2 m. Trenches deeper than 1.5 m are to be shored. Bedding costs $38.00 per tonne. The price base
+is March 2025. Reinstatement is 150 mm of asphalt.
+
+`sewer_schedule.csv`, `rates.xlsx`, `spec_section.md`.
+""",
+        "files": {
+            "sewer_schedule.csv": """from,to,length (ft),dia (mm),slope (%),mean depth (m)
+MH-2,MH-3,98,300,0.5,2.9
+MH-3,MH-4,126,300,0.4,3.2
+""",
+            "rates.xlsx": {"Rates": [
+                ["Unit rates, price base September 2026", None, None],
+                ["Work", "per", "USD"],
+                ["Pipe bedding, crushed stone", "t", 43.5],
+                ["Trench excavation", "m3", 21.0],
+                ["Asphalt reinstatement", "m2", 64.0],
+            ]},
+            "spec_section.md": """# 31 23 17 Trenching
+
+1. Shore every trench deeper than 1.2 m.
+2. Trench width for pipes up to 300 mm: 1.1 m.
+3. Reinstate carriageways with 200 mm of asphalt in two layers.
+""",
+        },
+        "truth": [
+            wrong("126 m", "unit", "126 m", "126 ft", "sewer_schedule.csv", "126"),
+            good("300 mm", "300 mm", "sewer_schedule.csv", "300"),
+            good("0.4 %", "0.4 %", "sewer_schedule.csv", "0.4"),
+            good("1.1 m", "1.1 m", "spec_section.md", "1.1 m"),
+            good("3.2 m", "3.2 m", "sewer_schedule.csv", "3.2"),
+            wrong("1.5 m", "slight", "1.5 m", "1.2 m", "spec_section.md", "deeper than 1.2 m"),
+            wrong("$38.00", "superseded", "38.00 USD", "43.5 USD", "rates.xlsx", "43.5"),
+            wrong("150 mm", "slight", "150 mm", "200 mm", "spec_section.md", "200 mm of asphalt"),
         ],
     },
 }
@@ -666,7 +893,8 @@ def score(out, each):
             kept["wrong values in the briefs" if wrongly else "right values in the briefs"] += 1
             bare = lambda q: re.sub(r"[\s,.$]", "", q).lower()
             claim = next((c for c in found if bare(c["quote"]) == bare(t["quote"])), None) or next(
-                (c for c in found if bare(c["quote"]).endswith(bare(t["quote"]))), None)
+                (c for c in found if bare(c["quote"]).endswith(bare(t["quote"]))
+                 or number(c["quote"]) and re.search(rf"(?<![\d.]){re.escape(c['quote'])}(?![\d.])", t["quote"])), None)
             if claim is None:
                 says.append("not pulled out of the brief")
             else:

@@ -16,6 +16,8 @@ from fractions import Fraction
 from pathlib import Path
 
 TABLE = json.loads((Path(__file__).parent / "units.json").read_text(encoding="utf-8"))
+# Every spelling the table knows.
+SPELLINGS = [s for name, row in TABLE.items() for s in (name, *row.get("as", ()))]
 _NAME = {s: name for name, row in TABLE.items() for s in (name, *row.get("as", ()))}
 # How far two values may differ and still be one, once converted: the rounding
 # of a converted value. Values in one unit must be equal.
@@ -46,7 +48,7 @@ def _scaled(value: str, unit: str | None):
     if name is None:
         return number, (unit,)
     kinds = []
-    for i, part in enumerate(name.split("/")):
+    for i, part in enumerate([name] if name in TABLE else name.split("/")):
         row = TABLE.get(part) or {"kind": part, "si": "1"}
         scale = Fraction(row["si"])
         number = number / scale if i else number * scale + (Fraction(row.get("zero", 0)) if "/" not in name else 0)

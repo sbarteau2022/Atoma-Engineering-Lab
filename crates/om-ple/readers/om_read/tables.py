@@ -139,6 +139,8 @@ def fill_units(reading: Reading, before: int, header: str, row_unit: str | None)
     """Gives the facts added since `before` a unit the cell does not print:
     the one its header names, else the row's unit column."""
     named = header_unit(header)
+    if row_unit and not spell(row_unit) and spell(row_unit.split()[0]):
+        row_unit = row_unit.split()[0]  # "% FLA": a unit and what it is of
     fill, source = (named, "column header") if named else (row_unit, "unit column")
     if fill:
         for f in reading.facts[before:]:

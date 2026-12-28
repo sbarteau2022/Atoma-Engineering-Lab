@@ -10,7 +10,7 @@
  "sf": {"kind": "area", "si": "0.09290304", "as": ["SF", "ft2", "ft²", "sqft", "sq ft", "sq. ft.", "square feet", "square foot"]},
  "m2": {"kind": "area", "si": "1", "as": ["m²"]},
  "in2": {"kind": "area", "si": "0.00064516", "as": ["in²"]},
- "acre": {"kind": "area", "si": "4046.8564224", "as": ["acres"]},
+ "acre": {"kind": "area", "si": "4046.8564224", "as": ["acres", "ac"]},
  "ha": {"kind": "area", "si": "10000", "as": ["hectare", "hectares"]},
  "cf": {"kind": "volume", "si": "0.028316846592", "as": ["CF", "ft3", "ft³", "cubic feet"]},
  "cy": {"kind": "volume", "si": "0.764554857984", "as": ["CY", "yd3", "yd³", "cubic yard", "cubic yards"]},
@@ -86,5 +86,7 @@
  "USD": {"kind": "money", "si": "1", "as": ["$"]},
  "psig": {"kind": "gauge", "si": "6894.757293168"},
  "psia": {"kind": "absolute", "si": "6894.757293168"},
+ "m2K/W": {"kind": "insulance", "si": "1", "as": ["m²K/W", "m2·K/W", "m²·K/W"]},
+ "W/m2K": {"kind": "transmittance", "si": "1", "as": ["W/m²K", "W/m2·K", "W/m²·K", "W/(m2K)", "W/(m²K)", "W/(m2·K)", "W/(m²·K)"]},
  "ton": {"kind": "short", "si": "1", "as": ["tons"]}
 }

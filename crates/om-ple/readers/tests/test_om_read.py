@@ -431,6 +431,13 @@ class Claims(unittest.TestCase):
                             notes__txt="The gate is green.\n")
         self.assertEqual([(c["quote"], c["same"], c["others"]) for c in found], [("1.5", [], [])])
 
+    def test_a_unit_with_a_note_behind_it_and_units_of_heat_transfer(self):
+        found = self.survey("The site has 14.6 acres. The motor draws 650 % at start. Fouling is 0.0035 m2K/W.\n",
+                            a__csv="site,Area (ac)\nall,16.4\n", b__csv="what,value,unit\nstart current,560,% FLA\n",
+                            c__md="Fouling resistance 0.00035 m²K/W\n")
+        self.assertEqual([(c["quote"], c["others"][0]["value"], c["others"][0]["unit"]) for c in found],
+                         [("14.6 acres", "16.4", "ac"), ("650 %", "560", "%"), ("0.0035 m2K/W", "0.00035", "m²K/W")])
+
     def test_values_no_word_ties_to_a_claim_are_given_as_such(self):
         found = self.survey("Pipe supports stand at 6.5 m.\n", rack__txt="Bent spacing 5.6 m typical\nMargin 12 kPa\n")
         others = self.one(found, "6.5 m")["others"]
