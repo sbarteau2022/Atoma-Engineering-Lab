@@ -17,18 +17,19 @@ jobs:
     name: Miss rate, ${{ matrix.width }}, ranks from ${{ matrix.first }} (M1)
     if: ${{ !github.event.repository.private }}
     runs-on: macos-26
-    timeout-minutes: 150
+    timeout-minutes: 240
     env:
       # As piece-parity.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
       MLX_METAL_GPU_ARCH: applegpu_g13g
       WIDTH: ${{ matrix.width }}
-      # 1500 and after: the pilot's prompts, never read for a rate.
-      COUNT: 6
+      COUNT: 250
     strategy:
       fail-fast: false
+      # GitHub cancels a job that waits a quarter of an hour for a machine.
+      max-parallel: 4
       matrix:
         width: [8bit, 4bit]
-        first: [1500]
+        first: [0, 250, 500, 750, 1000, 1250]
         include:
           # As piece-parity.yml: the checkpoint's commit on the Hub, its file's SHA-256, the weights digest of R-012 and R-017.
           - width: 8bit
@@ -68,8 +69,8 @@ jobs:
 
       - name: The prompts
         run: |
-          data=$("$PY" -I -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('databricks/databricks-dolly-15k', 'databricks-dolly-15k.jsonl', repo_type='dataset', revision='main'))")
-          echo "$data"; shasum -a 256 "$data"; echo "DATA=$data" >> "$GITHUB_ENV"
+          data=$("$PY" -I -c "from huggingface_hub import hf_hub_download; print(hf_hub_download('databricks/databricks-dolly-15k', 'databricks-dolly-15k.jsonl', repo_type='dataset', revision='bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a'))")
+          echo "2df9083338b4abd6bceb5635764dab5d833b393b55759dffb0959b6fcbf794ec  $data" | shasum -a 256 -c -; echo "DATA=$data" >> "$GITHUB_ENV"
 
       - name: Both sets of kernels on the same ids, against the same limit
         env:
@@ -77,5 +78,4 @@ jobs:
           HF_HUB_OFFLINE: "1"
         run: |
           scripts/bench/judge_rate.sh "${{ matrix.first }}" "$COUNT" "$RUNNER_TEMP/rate"
-          "$PY" -I -B scripts/bench/judge_rate.py read "$RUNNER_TEMP/rate/part.tsv" || true
           echo "PART $(shasum -a 256 "$RUNNER_TEMP/rate/part.tsv")"; echo TSV-BEGIN; gzip -9c "$RUNNER_TEMP/rate/part.tsv" | base64 -b 200; echo TSV-END
