@@ -4220,8 +4220,10 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(served(&flags), Some(counted()));
-        // Packet DRAFT-ON: on by default where it is built, off when asked.
-        assert_eq!(served(&[]), Some(at_open));
+        // Packet DRAFT-ON: on by default where it is built and checking is
+        // cheap, everywhere or off when asked.
+        assert_eq!(served(&[]), Some(DraftLane::counted_where_cheap()));
+        assert_eq!(served(&["--draft", "counted"]), Some(at_open));
         assert_eq!(served(&["--draft", "off"]), None);
         assert_eq!(served(&["--step-program", "compiled"]), None);
         assert_eq!(served(&["--math", "fixed"]), None);
