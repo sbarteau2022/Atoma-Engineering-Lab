@@ -52,6 +52,9 @@
 //!
 //! # The verdict (fixed here, not chosen per trial)
 //!
+//! Version 2 also requires one pair per task and repeat, and rejects
+//! any lost baseline pass. Version 1 receipts keep their original rule.
+//!
 //! - **void**: no run, or a run of either arm has no record.
 //! - **unworthy**: the change adds or changes an entry and no candidate run
 //!   made a passing call of one ("changed calls" 0: a call whose plan did
@@ -103,7 +106,8 @@ use std::fs;
 use std::path::PathBuf;
 
 /// The first line of a receipt.
-pub const RECEIPT_HEADER: &str = "om-kit trial v1";
+const LEGACY_HEADER: &str = "om-kit trial v1";
+pub const RECEIPT_HEADER: &str = "om-kit trial v2";
 
 /// The two arms, in the order they run.
 pub const ARMS: [&str; 2] = ["baseline", "candidate"];
@@ -286,7 +290,7 @@ fn totals(runs: &[RunLine], arm: &str) -> Totals {
     t
 }
 
-/// The verdict of the module text, and its reason.
+/// Aggregate rule used by v1. Version 2 also requires paired evidence.
 pub fn verdict(base: Totals, cand: Totals, exercisable: bool) -> (&'static str, String) {
     if base.runs == 0 || cand.runs == 0 {
         return ("void", "no run in an arm".to_string());
@@ -334,6 +338,45 @@ pub fn verdict(base: Totals, cand: Totals, exercisable: bool) -> (&'static str, 
     )
 }
 
+// Compare the same task and repeat before allowing an aggregate gain.
+// Missing records still void the trial under the original rule.
+fn paired(
+    runs: &[RunLine],
+    totals: [Totals; 2],
+    exercisable: bool,
+) -> Result<(&'static str, String), String> {
+    let mut pairs = std::collections::BTreeMap::new();
+    for run in runs {
+        let pair = pairs.entry((&run.task, run.repeat)).or_insert([None, None]);
+        let i = usize::from(run.arm == ARMS[1]);
+        if pair[i].replace(&run.measured).is_some() {
+            return Err(format!(
+                "duplicate {} run for {} repeat {}",
+                run.arm, run.task, run.repeat
+            ));
+        }
+    }
+    let mut losses = Vec::new();
+    for ((task, repeat), pair) in pairs {
+        let [Some(base), Some(candidate)] = pair else {
+            return Err(format!("unpaired task {task} repeat {repeat}"));
+        };
+        if let (Ok(a), Ok(b)) = (base, candidate) {
+            if a.passed && !b.passed {
+                losses.push(format!("{task}/{repeat}"));
+            }
+        }
+    }
+    let result = verdict(totals[0], totals[1], exercisable);
+    if result.0 != "void" && !losses.is_empty() {
+        return Ok((
+            "unworthy",
+            format!("lost baseline passes (task/repeat): {}", losses.join(", ")),
+        ));
+    }
+    Ok(result)
+}
+
 fn totals_line(arm: &str, t: Totals) -> String {
     format!(
         "arm {arm} runs={} passed={} tokens={} changed_calls={} no_record={}",
@@ -372,9 +415,11 @@ fn number<T: std::str::FromStr>(word: &str, key: &str) -> Result<T, String> {
 /// and refuses it when its own totals or verdict lines say otherwise.
 pub fn parse_receipt(text: &str) -> Result<Receipt, String> {
     let mut it = text.lines();
-    if it.next() != Some(RECEIPT_HEADER) {
-        return Err(format!("a receipt starts `{RECEIPT_HEADER}`"));
-    }
+    let legacy = match it.next() {
+        Some(LEGACY_HEADER) => true,
+        Some(RECEIPT_HEADER) => false,
+        _ => return Err(format!("a receipt starts `{RECEIPT_HEADER}`")),
+    };
     let mut key = |k: &str| -> Result<String, String> {
         it.next()
             .and_then(|l| l.strip_prefix(k))
@@ -387,9 +432,10 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, String> {
     let base = dig(key("base")?)?;
     let candidate = dig(key("candidate")?)?;
     let runner = key("runner")?;
-    for k in ["model", "template", "task-set", "repeats"] {
-        key(k)?;
-    }
+    key("model")?;
+    key("template")?;
+    let task_set = key("task-set")?;
+    let repeats = key("repeats")?;
     let changed = key("changed")?;
     let exercisable = changed != "none";
     let mut runs = Vec::new();
@@ -442,12 +488,36 @@ pub fn parse_receipt(text: &str) -> Result<Receipt, String> {
             return Err(format!("the receipt line {l:?}"));
         }
     }
+    if !legacy {
+        let tasks = task_set
+            .rsplit_once(" tasks=")
+            .and_then(|(_, n)| n.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .ok_or("invalid task count")?;
+        let repeats = repeats
+            .parse::<u32>()
+            .ok()
+            .filter(|r| (1..=MAX_REPEATS).contains(r))
+            .ok_or("invalid repeat count")?;
+        let names: std::collections::HashSet<_> = runs.iter().map(|r| &r.task).collect();
+        // paired() also checks uniqueness and the presence of both arms.
+        if names.len() != tasks
+            || runs.iter().any(|r| !(1..=repeats).contains(&r.repeat))
+            || tasks.checked_mul(repeats as usize * ARMS.len()) != Some(runs.len())
+        {
+            return Err("runs do not cover the declared tasks and repeats".into());
+        }
+    }
     let t = [totals(&runs, ARMS[0]), totals(&runs, ARMS[1])];
     let want: Vec<String> = ARMS.iter().zip(t).map(|(a, t)| totals_line(a, t)).collect();
     if arm_lines != want {
         return Err("the receipt's totals are not the sums of its runs".to_string());
     }
-    let (v, reason) = verdict(t[0], t[1], exercisable);
+    let (v, reason) = if legacy {
+        verdict(t[0], t[1], exercisable)
+    } else {
+        paired(&runs, t, exercisable)?
+    };
     if verdict_line.as_deref() != Some(&format!("{v}: {reason}")) {
         return Err(format!(
             "the receipt's verdict is not the one its runs give ({v}: {reason})"
@@ -631,7 +701,7 @@ fn trial_in(
         }
     }
     let t = [totals(&runs, ARMS[0]), totals(&runs, ARMS[1])];
-    let (v, reason) = verdict(t[0], t[1], !showing.is_empty());
+    let (v, reason) = paired(&runs, t, !showing.is_empty())?;
     let mut text = format!(
         "{RECEIPT_HEADER}\nproposal {}\nbase {base}\ncandidate {candidate}\nrunner {}\nmodel {}\ntemplate sha256={}\ntask-set sha256={} tasks={}\nrepeats {}\nchanged {}\n",
         p.digest,
@@ -947,6 +1017,35 @@ mod tests {
         assert!(showing_calls(&base, &only_removed).is_empty());
     }
 
+    #[test]
+    fn two_gains_do_not_hide_a_lost_pass() {
+        let mut runs = Vec::new();
+        for repeat in 1..=3 {
+            for arm in ARMS {
+                let passed = (arm == ARMS[0]) == (repeat == 1);
+                runs.push(RunLine {
+                    arm: arm.into(),
+                    task: "beam".into(),
+                    repeat,
+                    measured: Ok(Measured {
+                        head: Digest32([5; 32]),
+                        passed,
+                        tokens: 20,
+                        calls: 1,
+                        changed_calls: 1,
+                    }),
+                });
+            }
+        }
+        let t = ARMS.map(|arm| totals(&runs, arm));
+        assert_eq!(verdict(t[0], t[1], true).0, "worthy");
+        let (decision, why) = paired(&runs, t, true).unwrap();
+        assert_eq!(decision, "unworthy");
+        assert!(why.contains("beam/1"));
+        runs[2].repeat = 1;
+        assert!(paired(&runs, t, true).unwrap_err().contains("duplicate"));
+    }
+
     /// A receipt up to its verdict line: one run of each arm, and the
     /// totals those runs give.
     fn one_run_of_each_arm() -> String {
@@ -973,6 +1072,14 @@ mod tests {
         let text = one_run_of_each_arm();
         let good = format!("{text}{WORTHY}");
         assert_eq!(parse_receipt(&good).unwrap().verdict, "worthy");
+        for edited in [
+            good.replace("repeats 1", "repeats 2"),
+            good.replace("tasks=1", "tasks=2"),
+        ] {
+            assert!(parse_receipt(&edited).unwrap_err().contains("cover"));
+        }
+        let old = good.replace(RECEIPT_HEADER, LEGACY_HEADER);
+        assert_eq!(parse_receipt(&old).unwrap().verdict, "worthy");
         // A verdict line that its runs do not give.
         let bad = format!("{text}verdict worthy: because\n");
         assert!(parse_receipt(&bad).unwrap_err().contains("verdict"));

@@ -67,7 +67,7 @@ Long commands: give bash a timeout, or start them in the background with their o
 Long tasks: older messages may be archived, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
 Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
 
-When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
+Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Preserve a feasible copy before optimizing and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
 
 /// Added to [`SYSTEM`] for a lead that may give work out.
 const LEAD: &str = "
@@ -294,7 +294,11 @@ fn texts(child: bool) -> LoopTexts {
         time_warning: warning.to_vec(),
         time_up: time_up.to_vec(),
         idle_continue: idle.to_vec(),
-        repeat_warning: b"Notice: you have repeated the same call several times with the same result. Try something different.".to_vec(),
+        repeat_warning: if child {
+            b"Repeated call with unchanged result. Change method or report the specific blocker to the lead.".to_vec()
+        } else {
+            b"Repeated call with unchanged result. Use preflight if needed, then address one unresolved requirement by a different method. Preserve working files.".to_vec()
+        },
         truncated: b"Your last reply was cut off by the output limit and no call in it was run. Go on in smaller steps; write a long file in parts.".to_vec(),
     }
 }
@@ -471,6 +475,8 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
         .agent_timeout_sec
         .map_or(NO_LIMIT, Duration::from_secs)
         .min(Duration::from_secs(86_400));
+    let start = Instant::now();
+    desk.session.deadline = Some(start + (limit - margin(limit)));
     // A path that holds something already is an input (packet DELIV-1).
     let named = deliverables::named(&desk.task.instruction, &desk.task.workdir);
     desk.deliverables = deliverables::missing(&desk.session, &named).unwrap_or_else(|e| {
@@ -482,13 +488,20 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
             .log("om-ple: the document readers are not installed; read_document is not offered");
     }
     let desk = Arc::new(desk);
-    let answer = run_agent(&desk, None, limit, None).and_then(|ended| {
+    let answer = run_agent(&desk, None, limit.saturating_sub(start.elapsed()), None).and_then(|ended| {
         if ended.summary.is_empty() {
+            // A read-only closing inventory may use the summary reserve.
+            let mut closing = desk.session.clone();
+            closing.deadline = Some(start + limit.saturating_sub(CLOSING.min(limit / 20)));
             return Err(format!(
                 "the run ended with no summary (outcome={}); what it wrote is in the working directory.{}",
                 ended.how,
-                deliverables::status(&desk.session, &desk.deliverables)
+                deliverables::status(&closing, &desk.deliverables)
             ));
+        }
+        if !ended.finished {
+            desk.session.log(&format!("om-ple: partial result ({})", ended.how));
+            return Ok(ended.summary);
         }
         let books = books_of(&desk, LEAD_NAME)?;
         Ok(receipts::with_results(&ended.summary, &books))
@@ -520,13 +533,16 @@ pub fn run_agent(
 ) -> Result<Ended, String> {
     let started = Instant::now();
     let (task, settings) = (&desk.task, &desk.settings);
-    let session = &match packet {
+    let mut handle = match packet {
         Some(packet) => desk.session.for_child(&packet.name()),
         None => desk.session.clone(),
     };
     let work = limit - margin(limit);
     let cutoff = started + limit.saturating_sub(CLOSING.min(limit / 20));
 
+    let end = started + work;
+    handle.deadline = Some(handle.deadline.map_or(end, |outer| outer.min(end)));
+    let session = &handle;
     let mut servers = Vec::new();
     let mut lost = String::new();
     if packet.is_none_or(|p| p.apps && p.role == Role::Engineer) {

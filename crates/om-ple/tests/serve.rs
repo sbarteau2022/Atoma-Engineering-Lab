@@ -19,6 +19,63 @@ use std::time::{Duration, Instant};
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n-not-really-a-picture";
 
 #[test]
+fn a_context_refusal_preserves_the_prompt_and_reduces_the_reply_budget() {
+    let (base, asked) = model(|n, _| match n {
+        0 | 1 => (
+            400,
+            r#"{"error":{"code":"context_length_exceeded"}}"#.into(),
+        ),
+        _ => call("a", "finish", json!({"summary":"done"})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "done", "{:?}", seen.logs);
+    let asked = asked.lock().unwrap();
+    // A subsequent turn answers the existing missing-calculation reminder.
+    assert_eq!(asked.len(), 4);
+    for pair in asked[..3].windows(2) {
+        assert_eq!(pair[0]["messages"], pair[1]["messages"]);
+        assert_eq!(
+            pair[1]["max_tokens"],
+            (pair[0]["max_tokens"].as_u64().unwrap() / 2).max(512)
+        );
+    }
+}
+
+#[test]
+fn the_lead_can_find_and_repair_invalid_json_before_finishing() {
+    let (base, asked) = model(|n, _| match n {
+        0 => call(
+            "a",
+            "write_file",
+            json!({"path":"/app/results.json","content":"{"}),
+        ),
+        1 => call("b", "preflight", json!({})),
+        2 => call("c", "finish", json!({"summary":"premature"})),
+        3 => call(
+            "d",
+            "write_file",
+            json!({"path":"/app/results.json","content":"{}"}),
+        ),
+        _ => call("e", "finish", json!({"summary":"repaired"})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    let mut first = task(3600, json!([]));
+    first["instruction"] = json!("Write one file, `/app/results.json`, holding a JSON object.");
+    send(&mut ws, first);
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "repaired", "{:?}", seen.logs);
+    let asked = asked.lock().unwrap();
+    assert!(asked[2]["messages"]
+        .to_string()
+        .contains("JSON decode failed"));
+    assert!(asked[3]["messages"]
+        .to_string()
+        .contains("Repair the output"));
+}
+
+#[test]
 fn a_task_runs_from_its_first_frame_to_done() {
     let (base, asked) = model(|n, _| match n {
         0 => (429, r#"{"error":{"message":"slow down"}}"#.to_string()),
@@ -118,6 +175,7 @@ fn a_model_with_no_eyes_is_offered_none() {
         names,
         [
             "finish",
+            "preflight",
             "bash",
             "read_file",
             "write_file",

@@ -29,7 +29,7 @@ pub struct McpTool {
 }
 
 pub struct McpClient {
-    session: Session,
+    pub(crate) session: Session,
     pub server: McpServer,
     pub tools: Vec<McpTool>,
     /// The server's session id and protocol version, once opened.
@@ -215,8 +215,15 @@ impl McpClient {
         )))
     }
 
-    /// Calls `tool` with `arguments`, a JSON object's text.
-    pub fn call(&mut self, tool: &str, arguments: &str, timeout_sec: u64) -> Result<Called, Fault> {
+    /// Encode the typed application operands only at the MCP boundary.
+    pub fn call(
+        &mut self,
+        tool: &str,
+        arguments: &om_harness::ir::harness_loop::ArgValue,
+        timeout_sec: u64,
+    ) -> Result<Called, Fault> {
+        let arguments = om_harness_model::wire::render_argument(arguments)
+            .map_err(|e| Fault::Protocol(e.to_string()))?;
         let mut params = b"{\"name\":".to_vec();
         om_json::write_string(&mut params, tool);
         let params = format!(

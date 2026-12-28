@@ -29,14 +29,13 @@
 //!   that was stopped before it finished has nothing certified.
 
 use crate::board::{Finding, Package, Seat, State, Unsigned, LEAD, RESULT};
+use crate::code;
 use crate::context::{scoped, Graph};
 use crate::coordinate::watched;
-use crate::packet::{self, clip, within, Packet, Role, BLOCKED};
+use crate::packet::{clip, within, Packet, Role, BLOCKED};
 use crate::plan::{run_agent, Desk, Ended};
 use crate::workspace::{self, Base};
-use crate::{board, code};
 use om_coord::SpoolEndpoint;
-use om_json::Node;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -432,25 +431,23 @@ fn work(
 
 /// How long the agents of a call get: what the lead asked for, but the lead
 /// keeps a third of the time to put the pieces together.
-fn time(args: &Node, left: Duration) -> Result<Duration, String> {
-    let minutes = args
-        .get("minutes")
-        .and_then(|m| m.value.as_i64())
-        .and_then(|m| u64::try_from(m).ok())
-        .ok_or("the argument minutes is missing")?;
-    Ok(Duration::from_secs(minutes * 60).min(left * 2 / 3))
+fn time(minutes: u64, left: Duration) -> Duration {
+    Duration::from_secs(minutes.saturating_mul(60)).min(left * 2 / 3)
 }
 
-/// Gives out the packets of a call and waits for every one. `ends` is when
-/// the lead's own work ends.
-pub fn delegate(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, String> {
+/// Gives out the checked packages and waits for each agent.
+pub fn delegate(
+    desk: &Arc<Desk>,
+    packages: Vec<(String, Package)>,
+    minutes: u64,
+    ends: Instant,
+) -> Result<String, String> {
     let workdir = &desk.task.workdir;
-    let packages = packet::read(workdir, &desk.board, args, desk.settings.subagents)?;
     let left = ends.saturating_duration_since(Instant::now());
     if left < LEAST_LEFT {
         return Err("too little time is left to give work out; do it yourself".to_string());
     }
-    let limit = time(args, left)?;
+    let limit = time(minutes, left);
 
     // The green check, before any agent starts. The whole group is on the
     // board first, for each to be shown how it hangs together.
@@ -588,7 +585,12 @@ pub fn unpackaged(desk: &Desk) -> Vec<String> {
 
 /// Has the auditor and QA, and whom the lead adds, read the whole result
 /// against the task and sign it.
-pub fn sign_off(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, String> {
+pub fn sign_off(
+    desk: &Arc<Desk>,
+    also: Vec<Seat>,
+    minutes: u64,
+    ends: Instant,
+) -> Result<String, String> {
     if desk.board.sitrep().is_none() {
         return Err(
             "there is no master report yet; file it with the sitrep tool first".to_string(),
@@ -605,10 +607,9 @@ pub fn sign_off(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, 
     if left < LEAST_TO_SIGN {
         return Err("too little time is left to have it signed; check it yourself".to_string());
     }
-    let limit = time(args, left)?;
+    let limit = time(minutes, left);
     let mut seats = WHOLE.to_vec();
-    for word in board::texts(args, "also") {
-        let seat = Seat::of(&word).ok_or_else(|| format!("nobody signs as {word:?}"))?;
+    for seat in also {
         if !seats.contains(&seat) {
             seats.push(seat);
         }

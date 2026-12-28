@@ -239,6 +239,7 @@ struct Shared {
 /// A handle on one task's connection. Clones share it.
 #[derive(Clone)]
 pub struct Session {
+    pub(crate) deadline: Option<Instant>,
     out: Sender<Outgoing>,
     shared: Arc<Shared>,
     /// The subagent this handle is for; `None` is the lead.
@@ -354,6 +355,7 @@ impl Session {
         };
         let thread = std::thread::spawn(move || owner.run());
         let session = Session {
+            deadline: None,
             out,
             shared,
             child: None,
@@ -375,6 +377,22 @@ impl Session {
         self.shared.cancelled.load(Ordering::Relaxed) || self.shared.closed.load(Ordering::Relaxed)
     }
 
+    fn remaining(&self, limit: Duration) -> Duration {
+        self.deadline.map_or(limit, |end| {
+            limit.min(end.saturating_duration_since(Instant::now()))
+        })
+    }
+
+    // A subsecond remainder cannot be expressed on the evaluator wire.
+    fn seconds(&self, asked: u64) -> Result<u64, Fault> {
+        let left = self.remaining(Duration::from_secs(asked)).as_secs();
+        if left == 0 {
+            Err(Fault::TimedOut)
+        } else {
+            Ok(left)
+        }
+    }
+
     fn request(&self, mut frame: Frame, wait: Duration) -> Result<(Vec<u8>, Node), Fault> {
         let id = self.shared.ids.fetch_add(1, Ordering::Relaxed).to_string();
         let frame = frame.text("id", &id).end();
@@ -384,14 +402,19 @@ impl Session {
                 frame.len()
             )));
         }
+        if self.remaining(wait).is_zero() {
+            return Err(Fault::TimedOut);
+        }
         let (reply, answer) = mpsc::channel();
         self.out
             .send(Outgoing::Request { id, frame, reply })
             .map_err(|_| Fault::Closed)?;
-        let bytes = answer.recv_timeout(wait).map_err(|e| match e {
-            RecvTimeoutError::Timeout => Fault::TimedOut,
-            RecvTimeoutError::Disconnected => Fault::Closed,
-        })?;
+        let bytes = answer
+            .recv_timeout(self.remaining(wait))
+            .map_err(|e| match e {
+                RecvTimeoutError::Timeout => Fault::TimedOut,
+                RecvTimeoutError::Disconnected => Fault::Closed,
+            })?;
         let node = om_json::parse(&bytes)
             .map_err(|e| Fault::Protocol(format!("a result is not strict JSON: {e}")))?;
         if node.get("ok").and_then(|m| m.value.as_bool()) == Some(false) {
@@ -407,6 +430,7 @@ impl Session {
     /// Runs `command` with `bash -c` in the task container.
     pub fn exec(&self, command: &str, timeout_sec: u64) -> Result<Exec, Fault> {
         no_nul("command", command)?;
+        let timeout_sec = self.seconds(timeout_sec)?;
         let mut f = Frame::new("exec");
         f.text("command", command)
             .raw("timeout_sec", &timeout_sec.to_string());
@@ -465,6 +489,7 @@ impl Session {
         for (name, value) in headers {
             h.text(name, value);
         }
+        let timeout_sec = self.seconds(timeout_sec)?;
         let mut f = Frame::new("http");
         f.text("method", "POST")
             .text("url", url)

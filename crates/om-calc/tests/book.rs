@@ -227,6 +227,14 @@ fn a_recheck_by_an_unchecked_line_leaves_the_line_open() {
         open(&book),
         "x: its recheck rests on w\nw: no second route\n5 lines, 2 may not be used yet\n"
     );
+    // A circular pair of rechecks still has no grounded route.
+    let circular = entries(r#"[{"recheck":"w","formula":"x"}]"#);
+    let (book, report) = call(&book, Action::Run, &circular, &[]).unwrap();
+    assert!(report.ends_with("w = agrees\n"), "{report}");
+    assert_eq!(
+        open(&book),
+        "x: its recheck rests on w\nw: its recheck rests on x\n5 lines, 2 may not be used yet\n"
+    );
     // Once w has a route of its own, both may be used.
     let more = entries(r#"[{"recheck":"w","formula":"c*(b + a)"}]"#);
     let (book, _) = call(&book, Action::Run, &more, &[]).unwrap();

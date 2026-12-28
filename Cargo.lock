@@ -3836,6 +3836,7 @@ dependencies = [
  "om-private",
  "om-task",
  "om-times",
+ "om-transduce",
  "rustls",
  "rustls-native-certs",
  "serde_json",

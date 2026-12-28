@@ -18,11 +18,12 @@
 //! run that cannot satisfy a rule must still be able to end. What is waived
 //! is a line of the board's record and of the log.
 
-use crate::board::RESULT;
+use crate::board::{State, LEAD, RESULT};
 use crate::delegate::{result_files, spreadsheets, unpackaged, LEAST_LEFT, LEAST_TO_SIGN, WHOLE};
 use crate::deliverables::missing;
 use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
+use crate::session::Session;
 use crate::workspace;
 use om_harness::{VerifierPort, VerifyAnswer};
 use om_ir::OmError;
@@ -34,6 +35,122 @@ use std::time::{Duration, Instant};
 pub const FINISH_GATE: &[u8] = b"finish_gate";
 /// How often the lead's finish is refused for one reason.
 pub const REFUSALS: u32 = 3;
+
+/// Reopen final bytes on every check. A truncated transfer says nothing
+/// about the original file. Never treat a signature as a full parse.
+fn formats(session: &Session, paths: &[String]) -> (Vec<String>, Vec<String>) {
+    let mut broken = Vec::new();
+    let mut unknown = Vec::new();
+    for path in paths {
+        let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+        if !matches!(
+            ext.as_str(),
+            "json" | "jsonl" | "pdf" | "docx" | "xlsx" | "xlsm" | "pptx" | "zip"
+        ) {
+            continue;
+        }
+        let file = match session.read_file(path) {
+            Ok(file) if !file.truncated => file,
+            _ => {
+                unknown.push(path.clone());
+                continue;
+            }
+        };
+        let bytes = file.bytes.as_slice();
+        let issue = match ext.as_str() {
+            "json" => om_json::parse(bytes)
+                .err()
+                .map(|e| format!("JSON decode failed: {e}")),
+            "jsonl" => bytes
+                .split(|b| *b == b'\n')
+                .enumerate()
+                .filter(|(_, line)| !line.iter().all(u8::is_ascii_whitespace))
+                .find_map(|(i, line)| {
+                    om_json::parse(line)
+                        .err()
+                        .map(|e| format!("JSON line {}: {e}", i + 1))
+                }),
+            "pdf" => (!bytes.starts_with(b"%PDF-")
+                || !bytes.windows(5).rev().take(1024).any(|w| w == b"%%EOF"))
+            .then(|| "missing PDF header or end marker".to_string()),
+            _ => (!bytes
+                .windows(4)
+                .rev()
+                .take(65557)
+                .any(|w| w == b"PK\x05\x06"))
+            .then(|| "missing ZIP end record".to_string()),
+        };
+        if let Some(why) = issue {
+            broken.push(format!("{path}: {why}"));
+        }
+    }
+    (broken, unknown)
+}
+
+/// Lead-only observation. Coverage is a routing hint, not proof of compliance.
+pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
+    let files = result_files(desk);
+    let mut findings = Vec::new();
+    match missing(session, &files) {
+        Err(e) => findings.push(format!("File inventory unavailable: {e}")),
+        Ok(absent) => {
+            let present: Vec<_> = files
+                .iter()
+                .filter(|p| !absent.contains(p))
+                .cloned()
+                .collect();
+            findings.extend(absent.into_iter().map(|p| format!("Missing or empty: {p}")));
+            let (broken, unknown) = formats(session, &present);
+            findings.extend(broken);
+            findings.extend(
+                unknown
+                    .into_iter()
+                    .map(|p| format!("Check with its reader: {p}")),
+            );
+        }
+    }
+    for ((scope, seat), filed) in desk.board.all_filed() {
+        for f in filed.findings.iter().filter(|f| f.blocks()) {
+            findings.push(format!("{scope} / {}: {}", seat.word(), f.render()));
+        }
+    }
+    for ((agent, path), text) in desk.board.books() {
+        match om_calc::Book::read(&text) {
+            Ok(book) => findings.extend(
+                book.open()
+                    .into_iter()
+                    .map(|(name, why)| format!("{agent} {path} {name}: {why}")),
+            ),
+            Err(e) => findings.push(format!("{agent} {path}: {e}")),
+        }
+    }
+    if let Some(report) = desk.board.sitrep() {
+        let packages = desk.board.packages();
+        for r in report.requirements {
+            if !packages
+                .values()
+                .any(|p| matches!(p.state, State::Integrated(_)) && p.requirements.contains(&r.id))
+            {
+                findings.push(format!(
+                    "{} has no integrated package. Check directly: {}",
+                    r.id, r.check
+                ));
+            }
+        }
+        findings.extend(
+            report
+                .open
+                .into_iter()
+                .map(|s| format!("Open decision: {s}")),
+        );
+    }
+    let mut text = format!("{} tracked paths, {} findings. File checks cover sizes, JSON syntax and PDF/ZIP markers only. Verify contents and hard constraints independently.", files.len(), findings.len());
+    for finding in findings.iter().take(24) {
+        text.push_str("\n- ");
+        text.extend(finding.chars().take(400));
+    }
+    text
+}
 
 /// Asked by the loop at each `finish` of an agent.
 pub struct FinishGate {
@@ -78,7 +195,29 @@ impl FinishGate {
         let desk = self.desk.clone();
         match missing(&desk.session, &desk.deliverables) {
             Err(e) => self.waive(&format!("with the deliverables unchecked: {e}")),
-            Ok(missing) if missing.is_empty() => {}
+            Ok(missing) if missing.is_empty() => {
+                let (broken, unknown) = formats(&desk.session, &desk.deliverables);
+                if !unknown.is_empty() {
+                    desk.session.log(&format!(
+                        "om-ple: format unchecked for {}",
+                        unknown.join(", ")
+                    ));
+                }
+                if !broken.is_empty() {
+                    let why = broken
+                        .iter()
+                        .take(5)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    if self.may("format", REFUSALS) {
+                        return Some(format!(
+                            "Repair the output and reopen it before finishing: {why}"
+                        ));
+                    }
+                    self.waive(&format!("with unresolved format findings: {why}"));
+                }
+            }
             Ok(missing) => {
                 let missing = missing.join(", ");
                 if self.may("missing", REFUSALS) {
@@ -110,6 +249,10 @@ impl FinishGate {
                     self.waive(&format!("though {why}"));
                 }
             }
+        }
+        let pending = open_lines(&desk, LEAD);
+        if !pending.is_empty() && self.may("open calculations", 1) {
+            return Some(format!("These calculations have no grounded second route: {}. Recheck the ones used in the answer from independent inputs. Exclude unused lines.", pending.join(", ")));
         }
         if desk.board.worked() == 0 {
             if self.may("calculator", 1) {

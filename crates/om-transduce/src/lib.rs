@@ -42,6 +42,7 @@
 //! (`sandbox/tokenizer/reference/`), not a dependency.
 
 mod bpe;
+pub mod call;
 mod chat;
 mod egress;
 mod ingress;

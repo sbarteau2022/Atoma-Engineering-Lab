@@ -496,14 +496,22 @@ impl Book {
     /// computed with no second route, resting on such a line, or rechecked
     /// only by way of such a line.
     pub fn open(&self) -> Vec<(String, String)> {
-        let mut bad: HashSet<&str> = HashSet::new();
-        // A recheck may read lines entered after the line it checks, so this
-        // goes round until nothing more is found.
+        // Start with every line pending. A proof can discharge a line only
+        // after its inputs and one entire recheck route are grounded. Starting
+        // with none pending would let two lines certify each other.
+        let mut bad: HashSet<&str> = self.order.iter().map(String::as_str).collect();
         loop {
             let before = bad.len();
             for name in &self.order {
-                if self.why_open(&self.lines[name], &bad).is_some() {
-                    bad.insert(name);
+                let k = &self.lines[name];
+                let ready = |u: &String| !bad.contains(u.as_str());
+                if k.uses.iter().all(ready)
+                    && (k.state == State::Given
+                        || k.rechecks
+                            .iter()
+                            .any(|(_, inputs)| inputs.iter().all(ready)))
+                {
+                    bad.remove(name.as_str());
                 }
             }
             if bad.len() == before {

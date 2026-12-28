@@ -285,12 +285,23 @@ def main():
         if a.stop_if_empty and not any(table[n]["delivered"] for n in names if n in table):
             print(f"round {turn + 1}: no harness delivered a file, so no further round is run", flush=True)
             break
-    for arm in arms if a.repeats > 1 else ():
-        scores = [r["score"] for n, r in table.items() if n.startswith(f"{arm}.")]
-        good = [s for s in scores if s is not None]
+    def rounds(arm):
+        return [table.get(arm if a.repeats == 1 else f"{arm}.{i + 1}") for i in range(a.repeats)]
+
+    for arm in arms:
+        rows = [row for row in rounds(arm) if row is not None]
+        good = [row["score"] for row in rows if row["score"] is not None]
+        print(f"{arm}: completed {len(rows)}/{a.repeats}, ungraded {len(rows) - len(good)}, "
+              f"no file {sum(not row['delivered'] for row in rows)}")
         if good:
             print(f"{arm}: mean {sum(good) / len(good):.3f} of {len(good)} graded runs, "
                   f"from {min(good):.3f} to {max(good):.3f}")
+        if arm != "google" and "google" in arms:
+            deltas = [r["score"] - g["score"] for r, g in zip(rounds(arm), rounds("google"))
+                      if r and g and r["score"] is not None and g["score"] is not None]
+            mean = f"{sum(deltas) / len(deltas):+.3f}" if deltas else "n/a"
+            print(f"{arm} vs google: {len(deltas)}/{a.repeats} jointly graded rounds, "
+                  f"mean difference {mean}, lower in {sum(d < 0 for d in deltas)}")
 
 
 if __name__ == "__main__":
