@@ -31,3 +31,7 @@ measurement only). Eight rounds of the four, order turned each round. Compared w
 Decision. D1 and D2: the kill of the first run is laid to the machine, both runs are shown side by side, and the change is proposed again.
 D1 only: the work saved is real but the digest's wait hides it; the change waits for the digest's own decision. A median of delta / base
 over 1.02 on either: killed for good as it stands. Anything else: not settled, and it stays off main.
+PR-STEP-DELTA-2, READ 2026-12-28 (run 52234900696, run2.txt; the first job is 8 bits, the second 4), once.
+  D1 holds: delta-off / base-off of the step 0.969 at 8 bits, 0.970 at 4. D2 holds: delta / base 0.951 and 0.999.
+  So the first run's 1.052 at 4 bits is laid to the machine, and the change is proposed again, with both runs shown. At 4 bits the
+  digest's wait hides the gain. Beside it: at 8 streams the digest is most of the idle time, 10 to 13 ms of a step of 38 to 48 (without it 1 ms).
