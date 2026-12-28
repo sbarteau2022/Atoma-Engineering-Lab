@@ -1,8 +1,8 @@
 # The long checks of the crate being certified, on GitHub's machines (ONE_MIND.md §3.3.2): its whole suite and its pinned
-# answers on an Apple M1 (one job: a second one waits for a machine until GitHub cancels it), and planted faults split over
-# Linux machines (scripts/verify/crate_faults.sh). By hand, or
-# when this file changes on the sweep's branch: name the crate in CRATE and SLOW below. Not a merge check: a fault nobody
-# notices is a test to write, so a run is red only when a machine's run broke.
+# answers on an Apple M1 (one job: GitHub has few of them, and cancels a job that waits too long; run it again then), and
+# planted faults split over Linux machines (scripts/verify/crate_faults.sh, about 20 minutes for 1,600 faults on 16). By
+# hand, or when this file changes on the sweep's branch: name the crate in CRATE and its slow tests in SLOW below. Not a
+# merge check: a fault nobody notices is a test to write, so a run is red only when a machine's run broke.
 name: crate-heavy
 
 on:

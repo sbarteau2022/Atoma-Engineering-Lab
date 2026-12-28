@@ -884,3 +884,33 @@ fn a_lone_request_takes_no_more_than_it_lacks() {
     });
     assert_eq!(evicted, Some((1, 1)));
 }
+
+/// Two pages cached by one step are not equally old: the row before is evicted
+/// first, whichever page it lies in.
+#[test]
+fn pages_cached_in_one_step_keep_the_order_of_their_rows() {
+    let mut k = cfg(false, true);
+    k.page_count = 3;
+    let mut s = session(k);
+    // Request 1 holds page 0 for one step, so request 2 gets page 1 and
+    // request 3, later, page 0. Both fill their page in step 3.
+    s.submit(req(1, vec![9], 1)).unwrap();
+    s.submit(req(2, vec![1, 2], 3)).unwrap();
+    for step in 1..=3 {
+        if step == 3 {
+            s.submit(req(3, vec![5; 4], 1)).unwrap();
+        }
+        let p = s.next_step().unwrap().unwrap();
+        let rows: Vec<_> = p
+            .seqs()
+            .iter()
+            .map(|q| (q.seq_id, RT_OK, vec![7]))
+            .collect();
+        s.complete_step(result_of(&p, &rows)).unwrap();
+    }
+    let cached = |s: &Session, i| s.blocks.hash_of(pool(&s.cfg).0[i]).is_some();
+    assert_eq!((cached(&s, 0), cached(&s, 1)), (true, true));
+    s.submit(req(4, vec![3; 5], 1)).unwrap();
+    s.next_step().unwrap().unwrap();
+    assert_eq!((cached(&s, 0), cached(&s, 1)), (true, false));
+}

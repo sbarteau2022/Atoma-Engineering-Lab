@@ -23,3 +23,11 @@ on and the page index, so that rule stays. A change that moves a byte of any of 
 
 **Rules for every packet.** Root cause first; a failing test before the fix; no recorded byte changes; smallest code that does it;
 nothing without a caller; stay in the packet's files; do not push.
+
+**Found on the way.** SCH-9: two requests that do not fit the pool together preempt each other for ever. SCH-10: a pool that lists one slot twice is taken.
+SCH-11: a lone request that fits is cut short, because idle pages with cached children stay.
+
+**After the fixes and the review (2026-12-28).** All are fixed but SCH-4, which was no fault. The core is nine files, with one owner for each job. The
+scheduler's half of restart persistence is gone, since nothing could turn it on; whoever builds M-2 or SV-9 starts from the commit that removed it.
+Left for later: a cached page's last use is a tick, so its order inside one step is the rows' order and must stay so; `PrefixIndex::DagDecoded` and
+`piece_tokens` have only om-reuse's measurements as a caller. Numbers: `evidence/crate-audit/om-sched/RESULTS.txt`; the review: `review-1.txt` there.

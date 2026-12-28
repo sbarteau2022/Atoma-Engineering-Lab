@@ -1127,6 +1127,42 @@ Kill lines: a race report in 12 runs; a reference step over 1% longer; a wake-up
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: prompts and what is computed from them, against other accounts, and a record against passing for another run's. Held by: the head, then the seal. If a layer fails: a refusal that names the frame, the field or the file. Off by: nothing. Shown by: `crates/om-core/tests/log.rs`, `tests/identity.rs`, and `restore.rs`.
 
+**10. `om-sched` (audited on main `df4d8cee`).** 12,366 lines outside test files before and 11,692 after, no `unsafe`, 5 dependents. It decides: requests, ticks and step results go in; which requests run, what each step holds, which pages are evicted and who is preempted come out. It reads no clock, no file and no engine, and every input and decision is sealed into a chained log that replays to the byte.
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| SCH-1 | high | An input the core refuses (65 stop tokens, over 256 result rows) was sealed into the input log, and the log's own reader then refused the whole log | the reader has no limit the writer does not have; a count is held to the bytes that are there |
+| SCH-2 | high | The eight scheduler logs recorded on the M1 no longer replayed: a plan's digest holds the ABI's version, which had risen for a field no plan holds | a log is replayed under the version it was made with; a test replays the recorded logs |
+| SCH-3 | high | A request with a forced reply that was preempted began its reply again | the place in the reply is counted from submission |
+| SCH-9 | high | Two requests that do not fit the pool together could preempt each other for ever | one preempted eight times is kept: it goes first and is no victim until it ends |
+| SCH-10 | medium | A pool that lists one slot twice was taken, and faulted later | refused at open |
+| SCH-11 | medium | A lone request that fits the pool could be cut short, because idle cached pages with cached children were not evicted without a disk budget | they are evicted, last |
+| SCH-5 | medium | A held request's prompt was hashed again at every step | its hashes are kept while it waits |
+| SCH-6, SCH-7 | low | Two copies of the step builder, three of the page grant; one file of 4,354 lines | one owner for each job; nine files by job |
+| SCH-8 | low | Code that only tests called | removed, with the scheduler's half of restart persistence (below) |
+
+SCH-4 (a submit that latches a fault after its checks) turned out to be none.
+
+*What went: the scheduler's half of a cache that survives a restart.* `persist`, the input that takes a block back (tag 0x08), its decision (18), its refusals and two requests for work to the driver. The driver refused the setting at open, so nothing could turn it on, and no recorded log holds any of it. The tags stay retired, and a log that holds one is refused by name. Goal 6 of §3.4, gate G-INF-2 and packets M-2 and SV-9 still ask for a restart that restores, which was not built before and is not now; whoever builds it finds this half whole in the commit "om-sched: remove the unused restart persistence". The file was split after it, so it comes back by hand and not by one revert.
+
+*Predictions checked* (`evidence/crate-audit/om-sched/`, preregistered). Four of five hold: no single changed bit is accepted; the answers are the same on ARM64 and on a big-endian machine; the first tests let 9.5 % of the planted faults pass, now 1.1 % of 1,589, each with its reason; and whatever is applied, the log reads back. The fifth was wrong: a full queue made a step cost 3 times as much and not over 10. The cost was in a cached prefix that all who wait share, 51 times, and is 8 times now.
+
+*One crate or two.* One. The state machine, its records and its policies are used together by every caller.
+
+*Math certificate.* No float is computed with: probabilities are ratios of whole numbers, and the two sampling numbers are carried as bits and compared with a bound. `clippy::float_arithmetic` is denied, the 18 lines where a float stands are named, and the pinned answers are the same on x86-64, ARM64 and big-endian s390x (`scripts/verify/crate_bits.sh`).
+
+*Result, 2026-12-28* (`RESULTS.txt`). No recorded byte changed, and every recorded log in the repository replays. The independent review (`review-1.txt`) ran main and the branch side by side on 60,000 random workloads and found no fault a request can reach; main never ended 328 of them, the branch ends all. What it found besides is fixed, checked by tests and planted faults and not by a second reviewer. 276 tests of the crate and 721 of the five that use it pass. GitHub's Apple M1 passes all 275 tests of the crate. Nothing was measured on Metal or CUDA.
+
+*Trust boundary (R23).* The driver is trusted to pass inputs in order and not to be free of faults. A client chooses its tokens, stop tokens, lane and length. A log file is not trusted.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| A request | `check_submit`: refused by name, and the record still reads back | the page account, proved after every step; a fault stops the core and names itself | a client that fills the queue: the server's limits stand before this |
+| A step's result | held to the plan before anything is applied | the same account | wrong tokens from the engine: only its receipt shows them |
+| A log file | counts held to the bytes that are there, each digest and link made again, then the replay | the head the caller holds | a whole log made anew, where the head was not kept apart: only a seal (`om-seal`) stands behind that |
+
+*Security card (§3.9).* Opens: nothing; it closes. For whom: one client against the record and the progress of the others. Held by: the checks at submission, then the bound on preemption, then the account. If a layer fails: a named refusal or a latched fault, never a guess. Off by: nothing. Shown by: `every_input_the_core_seals_reads_back`, `every_overcommitted_workload_ends`, `tests/recorded.rs`.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).
