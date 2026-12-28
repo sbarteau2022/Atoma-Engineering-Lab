@@ -1,0 +1,16 @@
+PR-STEP-DELTA. Written 2026-12-28, before any run. A probe branch, never merged; the change itself is on
+claude/engine-step-delta (02c5c213). GitHub's hosted M1 only.
+
+Asked by the owner (2026-12-28): a step adds only what the step or page did not have. Stage 1, the convolution windows
+of the recurrent layers: a pass of N sequences split them into rows and the next pass copied them side by side again.
+Arms: base, the executor of 0f14e089 (main 0baf8cd8 with the two new kernel files); delta, 02c5c213. Everything else is
+the same tree. Both checkpoints, 1 and 8 streams, 128 new tokens, the prompts of PR-QMV-TILE; five runs, order turned
+each run. Read by scripts/bench/gpu_clock_read.py: tokens 33 to 120.
+
+H1 (must hold, else the change is wrong): the residency test's six arms give the same tokens, logits, pages and states
+  bit for bit and the same counts of joined passes; and every stream's tokens are equal between base and delta.
+H2: launches a step at 8 streams fall by at least 100 (18 layers x 8 copies = 144 expected).
+H3: the median step at 8 streams, delta / base, is at most 1.00. Kill: above 1.02 on either checkpoint. A gain
+  under 0.98 is expected but not required: the copies are small (18 x 8 x 3 x 6,144 values).
+  At 1 stream no difference is expected: it takes another path. Above 1.03 is a warning about the noise.
+Nothing here decides a merge: the kernels beneath are not approved for main.
