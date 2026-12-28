@@ -38,7 +38,7 @@
 
 use om_private::{
     append_own, hide_from_other_processes, hold, keep, keep_again, keep_empty, new_own, own,
-    random_32, read_own, user, would_keep, write_new_own, Again, Kept, Lost, NotKept,
+    random_32, read_own, sync_parent, user, would_keep, write_new_own, Again, Kept, Lost, NotKept,
 };
 use std::fs;
 use std::io::Write;
@@ -591,6 +591,13 @@ fn a_directory_above_that_another_account_owns_is_refused() {
     made(&theirs, 0o755);
     let record = theirs.join("record");
     made(&record, 0o700);
+    // The overflow user's id is an account like any other where the whole
+    // machine's accounts are mapped, as here.
+    #[cfg(target_os = "linux")]
+    {
+        std::os::unix::fs::chown(&theirs, Some(65534), None).unwrap();
+        assert!(keep(&record).unwrap_err().contains("owner uid 65534"));
+    }
     std::os::unix::fs::chown(&theirs, Some(OTHER), None).unwrap();
     for dir in [record.clone(), theirs.join("new/record")] {
         let refused = keep(&dir).unwrap_err();
@@ -1579,6 +1586,65 @@ fn give_access(dir: &Path, uid: u32, may: u16) -> bool {
             0,
         ) == 0
     }
+}
+
+/// The list's mask, which the mode shows as the group's rights, can take the
+/// write away again, and a sticky directory keeps each name for its owner.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_access_list_that_lets_nobody_move_a_name_is_taken() {
+    let top = fresh("acl-idle");
+    let above = top.join("above");
+    made(&above, 0o700);
+    if !give_access(&above, OTHER + 1, 7) {
+        eprintln!("NOT CHECKED (machine): this file system keeps no access lists.");
+        return;
+    }
+    assert!(keep(&above.join("record")).is_err());
+    for (with, name) in [(0o750, "masked"), (0o1770, "sticky")] {
+        set(&above, with);
+        assert_eq!(keep(&above.join(name)), Ok(Kept::Made), "{name}");
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// A directory its owner cannot open and others can is not called kept.
+#[test]
+fn a_directory_shut_to_its_owner_and_open_to_others_is_not_kept() {
+    let top = fresh("shut-open");
+    for with in [0o040, 0o007] {
+        let dir = top.join(format!("{with:o}"));
+        made(&dir, with);
+        if root() && capable() {
+            // Root opens it whatever its mode says.
+            assert_eq!(keep(&dir), Ok(Kept::Closed));
+        } else {
+            let refused = keep(&dir).unwrap_err();
+            assert!(refused.contains("cannot open"), "{refused}");
+            assert_eq!(mode(&dir), with);
+        }
+        set(&dir, 0o700);
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// What cannot be looked at or made is refused for what it is.
+#[test]
+fn a_name_that_cannot_be_reached_is_refused_by_its_own_reason() {
+    let top = fresh("unreached");
+    let file = top.join("file");
+    fs::write(&file, b"").unwrap();
+    let under = file.join("record");
+    assert!(own(&under).unwrap_err().contains("cannot look at the name"));
+    assert!(append_own(&under).is_err());
+    assert!(sync_parent(&under.join("name")).is_err());
+    sync_parent(Path::new("a-bare-name")).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let refused = keep(Path::new("/proc/om-private")).unwrap_err();
+        assert!(refused.contains("cannot make the directory"), "{refused}");
+    }
+    fs::remove_dir_all(&top).unwrap();
 }
 
 /// macOS: an access list gives rights the mode does not show, and a

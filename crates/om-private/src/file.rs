@@ -71,8 +71,8 @@ pub fn append_own(path: &Path) -> Result<(File, Kept), String> {
     let absent = match std::fs::symlink_metadata(&path) {
         Ok(named) if !named.is_file() => return Err(not_a_record()),
         Ok(_) => false,
-        Err(e) if e.kind() == ErrorKind::NotFound => true,
-        Err(e) => return Err(say("cannot look at the name", &e)),
+        // Nothing there, or a look that fails: the open says why.
+        Err(_) => true,
     };
     let file = OpenOptions::new()
         .append(true)
@@ -82,13 +82,7 @@ pub fn append_own(path: &Path) -> Result<(File, Kept), String> {
         // look above fails the open instead of holding it.
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(&path)
-        .map_err(|e| {
-            if e.raw_os_error() == Some(libc::ELOOP) {
-                not_a_record()
-            } else {
-                say("cannot open the file", &e)
-            }
-        })?;
+        .map_err(|e| say("cannot open the file", &e))?;
     let cannot = |e| say("cannot read the file's owner and mode", &e);
     let found = file.metadata().map_err(cannot)?;
     if !found.is_file() {
@@ -117,11 +111,10 @@ pub fn read_own(path: &Path, max: usize) -> Result<Vec<u8>, String> {
     let mut file = open_own(&path)?;
     let mut bytes = vec![0; max.saturating_add(1)];
     let mut len = 0;
-    while len < bytes.len() {
+    loop {
         match std::io::Read::read(&mut file, &mut bytes[len..]) {
-            Ok(0) => break,
+            Ok(0) => break, // the end of the file, or of the buffer
             Ok(n) => len += n,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => {
                 bytes.fill(0);
                 return Err(say("cannot read the file", &e));

@@ -714,7 +714,7 @@ fn on_descriptor(
 
 #[cfg(test)]
 mod tests {
-    use super::{by_name, empty_after, holds_something, mapped, Kept, NotKept};
+    use super::{above_are_kept, by_name, empty_after, holds_something, mapped, Kept, NotKept};
     use crate::user;
 
     /// A directory that is gone once it was kept is
@@ -741,7 +741,39 @@ mod tests {
         assert_eq!(holds_something(&gone), Ok(Some(false)));
         std::fs::write(gone.join("x"), b"").unwrap();
         assert_eq!(holds_something(&gone), Ok(Some(true)));
+        // A file is no directory that is missing.
+        assert!(holds_something(&gone.join("x")).is_err());
         std::fs::remove_dir_all(&gone).unwrap();
+    }
+
+    /// What does not stand yet is passed over before the name is made, and
+    /// refused after; a way through as many links as the system follows (40)
+    /// is walked, a longer one is not.
+    #[test]
+    fn the_way_is_whole_once_the_name_stands_and_not_longer_than_the_system_walks() {
+        use std::os::unix::fs::symlink;
+        let top = std::env::temp_dir().join(format!("om-private-way-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        std::fs::create_dir(&top).unwrap();
+        std::fs::write(top.join("file"), b"").unwrap();
+        for name in ["missing", "file"] {
+            let dir = top.join(name).join("record");
+            assert_eq!(above_are_kept(&dir, false), Ok(()), "{name}");
+            assert!(above_are_kept(&dir, true).is_err(), "{name}");
+        }
+        std::fs::create_dir(top.join("0")).unwrap();
+        // The system's own temporary directory can stand behind a link.
+        let whole = top.canonicalize().unwrap();
+        for k in 1..=41 {
+            symlink((k - 1).to_string(), whole.join(k.to_string())).unwrap();
+        }
+        for (links, walked) in [(40, true), (41, false)] {
+            let dir = whole.join(links.to_string()).join("record");
+            assert_eq!(above_are_kept(&dir, true).is_ok(), walked, "{links}");
+            #[cfg(target_os = "linux")]
+            assert_eq!(std::fs::create_dir(&dir).is_ok(), walked, "{links}");
+        }
+        std::fs::remove_dir_all(&top).unwrap();
     }
 
     /// Which ids a user namespace's map holds: the whole machine's map holds
@@ -847,6 +879,12 @@ mod tests {
         assert_eq!(mode(&left), 0o077);
         #[cfg(target_os = "linux")]
         {
+            // Refused by /proc is not without /proc: nothing is done by name.
+            let file = top.join("file");
+            std::fs::write(&file, b"").unwrap();
+            let refused = super::through(file.to_str().unwrap(), &left, &Ok(()), &say);
+            assert!(refused.unwrap_err().contains("left as it is"));
+            assert_eq!(mode(&left), 0o077);
             let refused = super::through("/proc/none", &left, &above, &say).unwrap_err();
             assert!(refused.contains("left as it is"), "{refused}");
             assert_eq!(mode(&left), 0o077);
