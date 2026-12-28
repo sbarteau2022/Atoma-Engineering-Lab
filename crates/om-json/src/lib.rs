@@ -38,10 +38,14 @@
 //! a sub-value (`&input[node.start..node.end]`) can be hashed, stored or
 //! compared without re-serializing.
 
+use std::collections::HashSet;
 use std::fmt;
 
 /// The deepest nesting of arrays and objects the reader accepts.
 pub const MAX_DEPTH: usize = 64;
+
+/// The most members whose names are searched one by one.
+const FEW: usize = 32;
 
 /// Why a document was refused, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -422,6 +426,7 @@ impl Parser<'_> {
         self.i += 1;
         let mut members: Vec<Member> = Vec::new();
         self.skip_ws();
+        let mut names = HashSet::new();
         if self.b.get(self.i) == Some(&b'}') {
             self.i += 1;
             return Ok(Value::Object(members));
@@ -433,7 +438,17 @@ impl Parser<'_> {
             }
             let key_start = self.i;
             let key = self.string()?;
-            if members.iter().any(|m| m.key == key) {
+            // A set only where an object is long: most have a few members,
+            // and a search of all of them for each grows with the square.
+            let twice = if members.len() < FEW {
+                members.iter().any(|m| m.key == key)
+            } else {
+                if names.is_empty() {
+                    names.extend(members.iter().map(|m: &Member| m.key.clone()));
+                }
+                !names.insert(key.clone())
+            };
+            if twice {
                 return Err(self.err_at(key_start, "a member name appears twice"));
             }
             self.skip_ws();
@@ -664,6 +679,26 @@ mod tests {
             String::from_utf8(out).unwrap(),
             r#"{"a":{"y":false,"z":null},"b":[1.0,"A"]}"#
         );
+    }
+
+    /// A name that comes twice is refused at its second place in an object of
+    /// any length, and the time does not grow with the square of the length.
+    #[test]
+    fn a_long_object_is_read_in_time_and_a_name_twice_is_found() {
+        let members = |n: usize| (0..n).map(|i| format!("\"{i}\":0")).collect::<Vec<_>>();
+        for n in [1, FEW - 1, FEW, FEW + 1, 200] {
+            let all = members(n).join(",");
+            assert!(parse(format!("{{{all}}}").as_bytes()).is_ok(), "{n}");
+            for again in [0, n - 1] {
+                let e = refused(format!("{{{all},\"{again}\":0}}").as_bytes());
+                assert_eq!((e.offset, e.what.contains("twice")), (all.len() + 2, true));
+            }
+        }
+        let long = format!("{{{}}}", members(200_000).join(","));
+        let started = std::time::Instant::now();
+        parse(long.as_bytes()).unwrap();
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
     }
 
     #[test]

@@ -17,10 +17,10 @@
 //! such a manifest hashes differently. A number written in a form Python would re-emit
 //! differently (`1e2` versus `100.0`) is hashed as written.
 
-use crate::json::{self, Node};
 use om_harness::engineering::{self, Report, Value};
 use om_harness::{VerifierPort, VerifyAnswer};
 use om_ir::OmError;
+use om_json::{self as json, Node};
 
 /// Checks a manifest document (the object itself, not wrapped in
 /// `{"manifest": ...}`). `Ok` is the report JSON. `Err` is the source's
@@ -141,7 +141,6 @@ impl VerifierPort for EngineeringVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::json;
     use om_harness::{VerifierPort, VerifyAnswer};
 
     fn case(name: &str) -> Vec<u8> {

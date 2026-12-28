@@ -122,6 +122,7 @@ dependents = ["om-ares", "om-edge", "om-server"]
 # Packet EDGE-2 (ONE_MIND.md §3.4.2.1), 2026-12-25: what both listeners do before a route is asked (limits, accept loop,
 # framing, the request before the host rule and the gate), out of om-server so that there is one copy. In the list with
 # two dependents because every edge is meant to use it. 733 lines, 417 of them the limits and their tests.
+# 627 after its crate audit, 2026-12-28: the tests of the limits moved to tests/.
 [om-edge]
 src_lines = 800
 dependents = ["om-ares", "om-server"]
@@ -137,9 +138,10 @@ dependents = ["om-ares", "om-server"]
 # from it. 4016 lines: 191 of the 559 new ones are code, the rest tests and comment.
 # om-ares, packet EDGE-5, 2026-12-25: a run started from the app is ended with everything it started, by the one rule for
 # the end of a process tree (`tree`); a second copy of it is what this avoids.
+# + om-harness-mcp, crate audit MCP-1, 2026-12-28: an MCP server ends with everything it started, by the same rule.
 [om-jail]
 src_lines = 4200
-dependents = ["om-ares", "om-harness", "om-harness-model"]
+dependents = ["om-ares", "om-harness", "om-harness-mcp", "om-harness-model"]
 
 [om-json]
 src_lines = 900
@@ -167,7 +169,8 @@ src_lines = 1450
 # + om-core, om-drive and om-seal, crate audit COR-3, 2026-12-27: run files hold prompt token ids, and they and the
 # signing secret are written by the one `write_new_own`: the owner's alone, durable, no part file left.
 # + om-ple, §8.4.78, 2026-12-28: a task's record is made for this account alone.
-dependents = ["om-ares", "om-core", "om-drive", "om-gate", "om-harness-model", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
+# + om-hosted, crate audit, 2026-12-28: the library's write queue, its sent bodies and the export's cursor are the account's own.
+dependents = ["om-ares", "om-core", "om-drive", "om-gate", "om-harness-model", "om-hosted", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.

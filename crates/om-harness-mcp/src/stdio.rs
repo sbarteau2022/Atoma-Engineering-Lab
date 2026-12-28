@@ -12,11 +12,12 @@
 //! does to the child is in [`McpClient::start`] (spawn) and the private
 //! `Session` (reading, writing, killing).
 
-use crate::json::{self, Node, Value};
-use crate::rpc::{self, Message};
+use crate::rpc::{self, Answer, Wait};
 use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::{tool_id, CallLimits, ToolTransport, TransportReply};
 use om_ir::OmError;
+use om_jail::tree;
+use om_json::{self as json, Node, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -36,23 +37,24 @@ pub const PROTOCOL_REQUESTED: &str = "2025-11-25";
 pub const PROTOCOL_ACCEPTED: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 /// Hashed first in a stdio executor's identity.
-pub const IDENTITY_SCHEME: &str = "om-harness-mcp-stdio-v1";
+const IDENTITY_SCHEME: &str = "om-harness-mcp-stdio-v1";
 /// Hashed first in the digest of a server's `tools/list` results.
 pub const TOOLS_LIST_SCHEME: &str = "om-harness-mcp-tools-list-v1";
 
 /// The client name sent in `initialize`.
-pub const CLIENT_NAME: &str = "om-harness-mcp";
+const CLIENT_NAME: &str = "om-harness-mcp";
 
 const MAX_PAGES: usize = 16;
 const MAX_TOOLS: usize = 1024;
 const MAX_TOOL_NAME: usize = 128;
 const MAX_INFO_TEXT: usize = 256;
-const MAX_NOTIFICATIONS_PER_WAIT: usize = 64;
 /// Bytes of framing allowed on top of a call's output bound before the read
 /// is cut off (see the crate documentation).
 const OUTPUT_SLACK: u64 = 256;
 const CHUNK: usize = 64 * 1024;
 const STDERR_KEEP: usize = 4096;
+/// How much of it a refusal shows.
+const STDERR_SHOWN: usize = 160;
 /// Smallest and largest line bound a configuration may name.
 pub const MIN_LINE_BYTES: usize = 1024;
 pub const MAX_LINE_BYTES: usize = 1 << 30;
@@ -61,6 +63,19 @@ pub const MAX_STARTUP_MILLIS: u64 = 3_600_000;
 
 pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.mcp: {what} ({detail})"))
+}
+
+/// Stars out every `secret` in `bytes`; the length stays.
+pub fn cover(bytes: &mut [u8], secret: &[u8]) {
+    let mut at = 0;
+    while !secret.is_empty() && at + secret.len() <= bytes.len() {
+        if bytes[at..].starts_with(secret) {
+            bytes[at..at + secret.len()].fill(b'*');
+            at += secret.len();
+        } else {
+            at += 1;
+        }
+    }
 }
 
 /// One variable of the child's environment that is given by name: the child
@@ -196,7 +211,7 @@ pub fn mcp_tool_id(name: &str, input_schema: &[u8]) -> Result<ToolId, OmError> {
     Ok(tool_id(name.as_bytes(), &canonical))
 }
 
-enum Event {
+pub(crate) enum Event {
     Chunk(Vec<u8>),
     Eof,
     ReadFailed(String),
@@ -204,17 +219,10 @@ enum Event {
 }
 
 #[derive(Default)]
-struct Capture {
-    head: Vec<u8>,
-    total: u64,
-    done: bool,
-}
-
-pub(crate) struct Answer {
-    pub(crate) is_error: bool,
-    pub(crate) raw: Vec<u8>,
-    /// Offset in the server's output of `raw`'s first byte.
-    pub(crate) stream_offset: u64,
+pub(crate) struct Capture {
+    pub(crate) head: Vec<u8>,
+    pub(crate) total: u64,
+    pub(crate) done: bool,
 }
 
 pub(crate) enum Exchange {
@@ -234,17 +242,23 @@ struct Line {
     number: u64,
 }
 
-struct Session {
-    child: Option<Child>,
+pub(crate) struct Session {
+    /// The server and everything it started ([`om_jail::tree`]).
+    child: Option<(Child, tree::Tree)>,
     events: Receiver<Event>,
     writer: Option<Sender<Vec<u8>>>,
     stderr: Arc<Mutex<Capture>>,
     pending: Vec<u8>,
+    /// Leading bytes of `pending` known to hold no newline, so that a long
+    /// line is searched once and not after every read.
+    searched: usize,
     /// Bytes of the server's output consumed as whole lines.
     consumed: u64,
     lines: u64,
     next_id: i64,
     max_line_bytes: usize,
+    /// Values handed on by name ([`EnvFrom`]): no refusal shows one.
+    withheld: Vec<String>,
     /// Why the session ended, once it has.
     ended: Option<String>,
     exit: Option<String>,
@@ -262,24 +276,31 @@ impl Session {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|e| {
+        let (mut child, tree) = tree::start(&mut command).map_err(|e| {
             refuse(
                 "the server program could not be started",
                 format!("program={}, error={e}", config.program.display()),
             )
         })?;
-        let (Some(stdin), Some(mut stdout), Some(mut stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            let _ = child.kill();
-            let _ = child.wait();
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let (events_tx, events) = mpsc::sync_channel::<Event>(16);
+        let (writer_tx, writer_rx) = mpsc::channel::<Vec<u8>>();
+        let capture = Arc::new(Mutex::new(Capture::default()));
+        // From here on every return drops the session, which ends the tree.
+        let mut session = Session::new(
+            events,
+            writer_tx,
+            Arc::clone(&capture),
+            config.max_line_bytes,
+        );
+        session.child = Some((child, tree));
+        session.withheld = config.env_from.iter().map(|e| e.value.clone()).collect();
+        let (Some(mut stdin), Some(mut stdout), Some(mut stderr)) = pipes else {
             return Err(refuse(
                 "the child's pipes are missing",
                 format!("program={}", config.program.display()),
             ));
         };
-        let (events_tx, events) = mpsc::sync_channel::<Event>(16);
-        let capture = Arc::new(Mutex::new(Capture::default()));
 
         let reader_tx: SyncSender<Event> = events_tx.clone();
         let spawned = thread::Builder::new()
@@ -326,9 +347,7 @@ impl Session {
                     c.done = true;
                 }
             });
-        let (writer_tx, writer_rx) = mpsc::channel::<Vec<u8>>();
         let write_events = events_tx;
-        let mut stdin = stdin;
         let spawned_w = thread::Builder::new()
             .name("om-mcp-stdin".to_string())
             .spawn(move || {
@@ -341,63 +360,61 @@ impl Session {
                 }
             });
         if spawned.is_err() || spawned_err.is_err() || spawned_w.is_err() {
-            let _ = child.kill();
-            let _ = child.wait();
             return Err(refuse(
                 "a pipe thread could not be started",
                 format!("program={}", config.program.display()),
             ));
         }
-        Ok(Session {
-            child: Some(child),
+        Ok(session)
+    }
+
+    /// A session over these ends, with no child yet.
+    pub(crate) fn new(
+        events: Receiver<Event>,
+        writer: Sender<Vec<u8>>,
+        stderr: Arc<Mutex<Capture>>,
+        max_line_bytes: usize,
+    ) -> Session {
+        Session {
+            child: None,
             events,
-            writer: Some(writer_tx),
-            stderr: capture,
+            writer: Some(writer),
+            stderr,
             pending: Vec::new(),
+            searched: 0,
             consumed: 0,
             lines: 0,
             next_id: 1,
-            max_line_bytes: config.max_line_bytes,
+            max_line_bytes,
+            withheld: Vec::new(),
             ended: None,
             exit: None,
-        })
+        }
     }
 
-    fn take_id(&mut self) -> i64 {
-        let id = self.next_id;
-        self.next_id += 1;
-        id
-    }
-
-    /// Ends the child: waits up to `grace` for it to exit by itself, then
-    /// kills it, and returns how it ended.
+    /// Ends the server: waits up to `grace` for it to exit by itself, then
+    /// ends its whole tree, which is also what an exited server left running.
+    /// Returns how it ended.
     fn end_child(&mut self, grace: Duration) -> String {
         self.writer = None;
-        let Some(mut child) = self.child.take() else {
+        let Some((mut child, mut all)) = self.child.take() else {
             return self
                 .exit
                 .clone()
                 .unwrap_or_else(|| "exit=unknown".to_string());
         };
         let started = Instant::now();
-        let text = loop {
+        let mut text = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break format!("exit={status}"),
-                Ok(None) => {
-                    if started.elapsed() >= grace {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        break "exit=killed by the harness".to_string();
-                    }
-                    thread::sleep(Duration::from_millis(2));
-                }
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break format!("exit=unknown ({e})");
-                }
+                Ok(None) if started.elapsed() < grace => thread::sleep(Duration::from_millis(2)),
+                Ok(None) => break "exit=killed by the harness".to_string(),
+                Err(e) => break format!("exit=unknown ({e})"),
             }
         };
+        if let Err(why) = all.end(&mut child, tree::END_BOUND) {
+            text = format!("{text}, {why}");
+        }
         self.exit = Some(text.clone());
         text
     }
@@ -415,7 +432,9 @@ impl Session {
         }
         match self.stderr.lock() {
             Ok(c) => {
-                let head = &c.head[..c.head.len().min(160)];
+                // Covered before the cut, which could leave half a value.
+                let head = self.covered(&c.head);
+                let head = &head[..head.len().min(STDERR_SHOWN)];
                 format!(
                     "stderr_len={}, stderr_complete={}, stderr_head={:?}",
                     c.total,
@@ -427,37 +446,18 @@ impl Session {
         }
     }
 
-    /// Ends the session because of a protocol fault and returns the refusal.
-    fn fault(&mut self, grace: Duration, what: &str, detail: String) -> OmError {
-        let exit = self.end_child(grace);
-        let stderr = self.stderr_text();
-        let text = format!("{what} ({detail}, {exit}, {stderr})");
-        self.ended = Some(text.clone());
-        OmError::Refused(format!("harness.mcp: {text}"))
+    /// `bytes` with every withheld value starred out, length for length.
+    fn covered(&self, bytes: &[u8]) -> Vec<u8> {
+        let mut out = bytes.to_vec();
+        for value in &self.withheld {
+            cover(&mut out, value.as_bytes());
+        }
+        out
     }
 
     fn end_quietly(&mut self, why: &str) {
-        self.end_child(Duration::ZERO);
-        self.ended = Some(why.to_string());
-    }
-
-    fn send(&mut self, bytes: Vec<u8>) -> Result<(), OmError> {
-        let sent = match &self.writer {
-            Some(writer) => writer.send(bytes).is_ok(),
-            None => false,
-        };
-        if sent {
-            Ok(())
-        } else {
-            Err(self.fault(
-                Duration::from_millis(200),
-                "the server's input is closed",
-                format!(
-                    "stream_offset={}",
-                    self.consumed + self.pending.len() as u64
-                ),
-            ))
-        }
+        let how = self.end_child(Duration::ZERO);
+        self.ended = Some(format!("{why}, {how}"));
     }
 
     /// Takes the next whole line out of the buffer, or `None` if there is
@@ -468,7 +468,10 @@ impl Session {
         call_start: u64,
         output_limit: Option<u64>,
     ) -> Result<Option<Line>, Halt> {
-        let newline = self.pending.iter().position(|b| *b == b'\n');
+        let newline = self.pending[self.searched..]
+            .iter()
+            .position(|b| *b == b'\n')
+            .map(|at| self.searched + at);
         let line_len = newline.unwrap_or(self.pending.len());
         let in_call = self.consumed + self.pending.len() as u64 - call_start;
         let line_over = line_len > self.max_line_bytes;
@@ -493,8 +496,10 @@ impl Session {
             return Err(Halt::OutputLimit);
         }
         let Some(at) = newline else {
+            self.searched = self.pending.len();
             return Ok(None);
         };
+        self.searched = 0;
         let mut bytes: Vec<u8> = self.pending.drain(..=at).collect();
         bytes.pop();
         let line = Line {
@@ -515,14 +520,44 @@ impl Session {
                 "stream_offset={}, line={}, line_offset={offset}, seen={}",
                 line.stream_offset + offset as u64,
                 line.number,
-                json::excerpt(&line.bytes, offset)
+                json::excerpt(&self.covered(&line.bytes), offset)
             ),
         )
     }
+}
 
+/// One connection to a server as the protocol code sees it: a stdio child
+/// ([`Session`]) or a Streamable HTTP endpoint ([`crate::http`]). The
+/// handshake, the tool list and the reading of a tool result are written
+/// once, over this, so both transports keep the same rules.
+pub(crate) trait Wire: Send {
+    /// The id of the next request.
+    fn take_id(&mut self) -> i64;
     /// Sends `request` (whose id is `id`) and reads until the matching
     /// answer, the deadline, or a fault. Any fault, timeout or output-limit
     /// ends the session.
+    fn exchange(
+        &mut self,
+        request: Vec<u8>,
+        id: i64,
+        deadline: Instant,
+        output_limit: Option<u64>,
+    ) -> Result<Exchange, OmError>;
+    /// Sends a notification, which has no answer, before `deadline`.
+    fn send(&mut self, bytes: Vec<u8>, deadline: Instant) -> Result<(), OmError>;
+    /// Ends the session because of a protocol fault and returns the refusal.
+    fn fault(&mut self, grace: Duration, what: &str, detail: String) -> OmError;
+    /// Why the session ended, once it has.
+    fn ended(&self) -> Option<&str>;
+}
+
+impl Wire for Session {
+    fn take_id(&mut self) -> i64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
     fn exchange(
         &mut self,
         request: Vec<u8>,
@@ -537,9 +572,8 @@ impl Session {
             ));
         }
         let call_start = self.consumed;
-        self.send(request)?;
-        let mut answer: Option<Answer> = None;
-        let mut notifications = 0usize;
+        self.send(request, deadline)?;
+        let mut wait = Wait::new(id);
         loop {
             loop {
                 let line = match self.next_line(call_start, output_limit) {
@@ -555,75 +589,15 @@ impl Session {
                     Ok(m) => m,
                     Err(e) => return Err(self.bad_line(&line, e.offset, &e.what)),
                 };
-                match message {
-                    Message::Response {
-                        id: got,
-                        is_error,
-                        start,
-                        end,
-                    } => {
-                        if answer.is_some() {
-                            return Err(self.fault(
-                                Duration::ZERO,
-                                "the server sent a second response after the answer",
-                                format!(
-                                    "stream_offset={}, line={}, id={got}, answered_id={id}",
-                                    line.stream_offset, line.number
-                                ),
-                            ));
-                        }
-                        if got != id {
-                            return Err(self.fault(
-                                Duration::ZERO,
-                                "the server answered an id that is not the outstanding request",
-                                format!(
-                                    "stream_offset={}, line={}, id={got}, expected_id={id}",
-                                    line.stream_offset, line.number
-                                ),
-                            ));
-                        }
-                        answer = Some(Answer {
-                            is_error,
-                            raw: line.bytes[start..end].to_vec(),
-                            stream_offset: line.stream_offset + start as u64,
-                        });
-                    }
-                    Message::Notification { method } => {
-                        notifications += 1;
-                        if method == "notifications/tools/list_changed" {
-                            return Err(self.fault(
-                                Duration::ZERO,
-                                "the server's tool list changed during the session",
-                                format!(
-                                    "stream_offset={}, line={}, method={method}",
-                                    line.stream_offset, line.number
-                                ),
-                            ));
-                        }
-                        if notifications > MAX_NOTIFICATIONS_PER_WAIT {
-                            return Err(self.fault(
-                                Duration::ZERO,
-                                "the server sent too many notifications",
-                                format!(
-                                    "stream_offset={}, line={}, max={MAX_NOTIFICATIONS_PER_WAIT}",
-                                    line.stream_offset, line.number
-                                ),
-                            ));
-                        }
-                    }
-                    Message::ServerRequest { method } => {
-                        return Err(self.fault(
-                            Duration::ZERO,
-                            "the server sent a request of its own, which this client does not answer",
-                            format!(
-                                "stream_offset={}, line={}, method={method}",
-                                line.stream_offset, line.number
-                            ),
-                        ));
-                    }
+                let place =
+                    format_args!("stream_offset={}, line={}", line.stream_offset, line.number);
+                if let Err((what, detail)) =
+                    wait.take(message, &line.bytes, line.stream_offset, place)
+                {
+                    return Err(self.fault(Duration::ZERO, what, detail));
                 }
             }
-            if let Some(answer) = answer {
+            if let Some(answer) = wait.answer.take() {
                 if let Some(limit) = output_limit {
                     if answer.raw.len() as u64 > limit {
                         self.end_quietly("the reply passed the output bound");
@@ -671,52 +645,36 @@ impl Session {
             }
         }
     }
-}
+    /// The writer thread takes the bytes, so this never waits: the next
+    /// exchange holds the deadline.
+    fn send(&mut self, bytes: Vec<u8>, _: Instant) -> Result<(), OmError> {
+        let sent = match &self.writer {
+            Some(writer) => writer.send(bytes).is_ok(),
+            None => false,
+        };
+        if sent {
+            Ok(())
+        } else {
+            Err(self.fault(
+                Duration::from_millis(200),
+                "the server's input is closed",
+                format!(
+                    "stream_offset={}",
+                    self.consumed + self.pending.len() as u64
+                ),
+            ))
+        }
+    }
 
-/// One connection to a server as the protocol code sees it: a stdio child
-/// ([`Session`]) or a Streamable HTTP endpoint ([`crate::http`]). The
-/// handshake, the tool list and the reading of a tool result are written
-/// once, over this, so both transports keep the same rules.
-pub(crate) trait Wire: Send {
-    /// The id of the next request.
-    fn take_id(&mut self) -> i64;
-    /// Sends `request` (whose id is `id`) and reads until the matching
-    /// answer, the deadline, or a fault. Any fault, timeout or output-limit
-    /// ends the session.
-    fn exchange(
-        &mut self,
-        request: Vec<u8>,
-        id: i64,
-        deadline: Instant,
-        output_limit: Option<u64>,
-    ) -> Result<Exchange, OmError>;
-    /// Sends a notification, which has no answer.
-    fn send(&mut self, bytes: Vec<u8>) -> Result<(), OmError>;
-    /// Ends the session because of a protocol fault and returns the refusal.
-    fn fault(&mut self, grace: Duration, what: &str, detail: String) -> OmError;
-    /// Why the session ended, once it has.
-    fn ended(&self) -> Option<&str>;
-}
-
-impl Wire for Session {
-    fn take_id(&mut self) -> i64 {
-        Session::take_id(self)
-    }
-    fn exchange(
-        &mut self,
-        request: Vec<u8>,
-        id: i64,
-        deadline: Instant,
-        output_limit: Option<u64>,
-    ) -> Result<Exchange, OmError> {
-        Session::exchange(self, request, id, deadline, output_limit)
-    }
-    fn send(&mut self, bytes: Vec<u8>) -> Result<(), OmError> {
-        Session::send(self, bytes)
-    }
     fn fault(&mut self, grace: Duration, what: &str, detail: String) -> OmError {
-        Session::fault(self, grace, what, detail)
+        let exit = self.end_child(grace);
+        let stderr = self.stderr_text();
+        let text = format!("{what} ({detail}, {exit}, {stderr})");
+        let text = String::from_utf8_lossy(&self.covered(text.as_bytes())).into_owned();
+        self.ended = Some(text.clone());
+        OmError::Refused(format!("harness.mcp: {text}"))
     }
+
     fn ended(&self) -> Option<&str> {
         self.ended.as_deref()
     }
@@ -787,27 +745,12 @@ fn check_program(config: &McpConfig) -> Result<(), OmError> {
             format!("program={}", path.display()),
         ));
     }
-    let mut file = std::fs::File::open(path).map_err(|e| {
+    let found = digest_of(path).map_err(|e| {
         refuse(
             "the server program cannot be read",
             format!("program={}, error={e}", path.display()),
         )
     })?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; CHUNK];
-    loop {
-        let n = file.read(&mut buf).map_err(|e| {
-            refuse(
-                "the server program cannot be read",
-                format!("program={}, error={e}", path.display()),
-            )
-        })?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let found = Digest32(hasher.finalize().into());
     if found != config.program_sha256 {
         return Err(refuse(
             "the server program is not the pinned program",
@@ -907,6 +850,10 @@ impl McpClient {
     /// Checks the program against its pinned digest, starts it with a cleared
     /// environment, performs the handshake and reads the tool list. Any
     /// failure ends the child and is a refusal.
+    ///
+    /// On Linux the server dies with the thread that calls this
+    /// ([`om_jail::tree::start`]), so call it from one that lives as long as
+    /// the client.
     pub fn start(config: McpConfig) -> Result<McpClient, OmError> {
         let (env, by_name) = check_config(&config)?;
         check_program(&config)?;
@@ -1002,7 +949,7 @@ impl McpClient {
             }
             Exchange::TimedOut => Err(refuse(
                 "the server did not answer before the startup deadline",
-                format!("method={method}"),
+                format!("method={method}, session={:?}", session.ended()),
             )),
             Exchange::OutputLimit => Err(refuse("the handshake read passed a bound", method)),
         }
@@ -1121,7 +1068,7 @@ impl McpClient {
         let name = info(session, "name")?;
         let version = info(session, "version")?;
 
-        session.send(rpc::initialized_notification())?;
+        session.send(rpc::initialized_notification(), deadline)?;
 
         let mut tools: Vec<ListedTool> = Vec::new();
         let mut digest = Sha256::new();
@@ -1382,25 +1329,22 @@ impl ToolTransport for McpClient {
 /// from the release that was reviewed, not from this function run on the
 /// machine that will execute it; this exists for tests and tools.
 pub fn file_sha256(path: &Path) -> Result<Digest32, OmError> {
-    let mut file = std::fs::File::open(path).map_err(|e| {
+    digest_of(path).map_err(|e| {
         refuse(
             "the file cannot be read",
             format!("path={}, error={e}", path.display()),
         )
-    })?;
+    })
+}
+
+fn digest_of(path: &Path) -> std::io::Result<Digest32> {
+    let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; CHUNK];
     loop {
-        let n = file.read(&mut buf).map_err(|e| {
-            refuse(
-                "the file cannot be read",
-                format!("path={}, error={e}", path.display()),
-            )
-        })?;
-        if n == 0 {
-            break;
+        match file.read(&mut buf)? {
+            0 => return Ok(Digest32(hasher.finalize().into())),
+            n => hasher.update(&buf[..n]),
         }
-        hasher.update(&buf[..n]);
     }
-    Ok(Digest32(hasher.finalize().into()))
 }

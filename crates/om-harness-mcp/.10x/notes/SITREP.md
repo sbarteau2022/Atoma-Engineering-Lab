@@ -20,3 +20,9 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | MCP-8 | stated | the client speaks 2025-11-25 and 2025-06-18; revision 2026-07-28 drops the handshake, and a server that speaks only that one is refused by name | the harness brief asks for the handshake | the owner's call |
 
 **Math.** One conversion: a number of a manifest is parsed to `f64` for the engineering checker, by the standard library's correctly rounded reader. To be named in `crate_math.toml`.
+
+**Found later, fixed:**
+- MCP-9 (medium), the shared JSON reader compared each member's name with all before it: an object of 1 MiB from a server took 20 s to read, outside any deadline. A long object now keeps a set of names (om-json); the offer's `required` the same.
+- MCP-10 (medium), a value handed on by name, or a bearer key, stood in a refusal when the server wrote it to its error stream, in a bad line or in an answer; it is starred out before anything is cut, quoted or kept.
+
+**Stated, not changed:** MCP-7, MCP-8; a harness that is killed, or stopped with Ctrl-C, ends the server and not what the server started (`om_jail::tree`); a result a stdio server returns is passed on as it is, also when it holds a value handed on by name.

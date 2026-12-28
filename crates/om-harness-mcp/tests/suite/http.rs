@@ -346,3 +346,82 @@ fn a_session_id_the_client_may_not_echo_is_refused() {
     .unwrap_or_default();
     assert!(!e.contains("session id is not 1 to 256"), "{e}");
 }
+
+/// Takes every answer from the bridge and keeps a notification waiting for as
+/// long as it was given.
+struct SlowNotification(Plain);
+
+impl HttpPost for SlowNotification {
+    fn post(
+        &mut self,
+        headers: &[(&str, &str)],
+        body: &[u8],
+        max_body: usize,
+        timeout: Duration,
+    ) -> Result<HttpAnswer, PostFault> {
+        if String::from_utf8_lossy(body).contains("notifications/initialized") {
+            std::thread::sleep(timeout);
+            return Err(PostFault::Failed("timed out".to_string()));
+        }
+        self.0.post(headers, body, max_body, timeout)
+    }
+    fn delete(&mut self, headers: &[(&str, &str)], timeout: Duration) -> Result<u16, PostFault> {
+        self.0.delete(headers, timeout)
+    }
+}
+
+/// Audit MCP-3: the notification is inside the handshake's deadline.
+#[test]
+fn a_notification_does_not_outlast_the_handshake_deadline() {
+    let b = bridge(&[], &[]);
+    let mut config = McpHttpConfig::new(b.url.clone());
+    config.startup_millis = 1_000;
+    let started = Instant::now();
+    let e = McpClient::connect_http(config, Box::new(SlowNotification(Plain::new(&b.url))))
+        .err()
+        .expect("refused")
+        .to_string();
+    assert!(e.contains("did not take a notification in time"), "{e}");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(4), "{took:?}");
+}
+
+/// Audit MCP-5: this crate has the loopback rule of `om-hosted`'s endpoint
+/// again, to stay free of TLS. Both are asked the same hosts.
+#[test]
+fn the_egress_rule_and_the_endpoint_rule_agree_on_hosts() {
+    for authority in [
+        "127.0.0.1",
+        "127.0.0.1:8080",
+        "127.3.4.5:1",
+        "[::1]",
+        "[::1]:9",
+        "localhost:9",
+        "LOCALHOST",
+        "[::2]:9",
+        "[::1]x",
+        "[::1",
+        "::1",
+        "::1:9",
+        "10.0.0.2:8080",
+        "0.0.0.0:80",
+        "example.com",
+        "localhost.example.com",
+        "127.0.0.1.example.com",
+        "127.1",
+        "127.0.0.1:99999",
+        "127.0.0.1:x",
+        "127.0.0.1:",
+    ] {
+        let url = format!("http://{authority}/mcp");
+        assert_eq!(
+            om_harness_mcp::check_url(&url).is_ok(),
+            Endpoint::parse(&url, "--mcp-url").is_ok(),
+            "{authority}"
+        );
+    }
+    // Where they differ. The edge asks both, so the stricter one holds.
+    let anywhere = "http://127.0.0.1:0/mcp";
+    assert!(om_harness_mcp::check_url(anywhere).is_ok());
+    assert!(Endpoint::parse(anywhere, "--mcp-url").is_err());
+}

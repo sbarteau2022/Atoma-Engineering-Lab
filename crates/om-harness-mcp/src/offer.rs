@@ -88,16 +88,17 @@
 //!   values.
 //! - a number is refused past 64 bytes or a six-digit exponent.
 
-use crate::json::{self, Node, Value};
 use crate::stdio::ListedTool;
 use om_harness::ir::harness_loop::{
     ArgValue, ParamDecl, ParamType, ToolOffer, MAX_ARRAY_ITEMS, MAX_ENUM_VALUES,
     MAX_ENUM_VALUE_BYTES, MAX_PARAM_NESTING,
 };
 use om_ir::OmError;
+use om_json::{self as json, Node, Value};
+use std::collections::BTreeSet;
 
 /// The largest `maxLength` read, the plan's bound on a string parameter.
-pub const MAX_STRING_BYTES: u32 = 1 << 20;
+const MAX_STRING_BYTES: u32 = 1 << 20;
 
 fn refuse(tool: &str, what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!(
@@ -272,7 +273,7 @@ impl Read<'_> {
         prefix: &str,
         nesting: usize,
     ) -> Result<Vec<ParamDecl>, OmError> {
-        let mut names: Vec<&str> = Vec::new();
+        let mut names: BTreeSet<&str> = BTreeSet::new();
         if let Some(required) = required {
             let Some(items) = required.as_array() else {
                 return Err(self.refuse(
@@ -287,22 +288,21 @@ impl Read<'_> {
                         format!("property={prefix:?}, kind={}", item.kind()),
                     ));
                 };
-                names.push(text);
+                names.insert(text);
             }
         }
         let declared = properties.and_then(Node::as_object).unwrap_or(&[]);
-        for wanted in &names {
-            if !declared.iter().any(|m| m.key == *wanted) {
-                return Err(self.refuse(
-                    "required names a property the schema does not declare",
-                    format!("property={:?}", joined(prefix, wanted)),
-                ));
-            }
+        let has: BTreeSet<&str> = declared.iter().map(|m| m.key.as_str()).collect();
+        if let Some(wanted) = names.difference(&has).next() {
+            return Err(self.refuse(
+                "required names a property the schema does not declare",
+                format!("property={:?}", joined(prefix, wanted)),
+            ));
         }
         let mut params = Vec::with_capacity(declared.len());
         for member in declared {
             let path = joined(prefix, &member.key);
-            let is_required = names.contains(&member.key.as_str());
+            let is_required = names.contains(member.key.as_str());
             params.push(self.decl(&member.key, &path, &member.value, is_required, nesting)?);
         }
         params.sort_by(|a, b| a.name.cmp(&b.name));
