@@ -1,0 +1,27 @@
+om-private: predictions, written before they were measured.
+Written 2026-12-28 on 27b130ec (main).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (PRI-1 to PRI-6, so not predictions): crates/om-private/.10x/notes/SITREP.md.
+If this layer fails, another account of the machine reads what clients sent and what the model answered; nothing behind it hides that.
+
+LIST A. Checked before the fixes are merged.
+
+A1  Another process that swaps the name between a folder and a link never gets a file or a changed mode outside the kept folder.
+    Check: one process swaps as fast as it can while another keeps the folder and writes in it, 60 seconds for each entry point.
+    Predicted: 0 writes and 0 changes of mode at the link's target. Wrong with one.
+A2  Its tests give the same answers on ARM64 and on a big-endian machine (scripts/verify/crate_bits.sh om-private). Wrong with one failure.
+A3  The tests let at least one changed line in twenty pass unnoticed (cargo-mutants, before tests are added for it). Wrong if under 5 %.
+A4  On an Apple machine a file made with mode 0600 in a folder with an inheritable access list can be read by the account that list names,
+    and the crate as it stands calls it closed. Check: the hosted M1. Wrong if the list is not inherited or the crate refuses.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search summaries and abstracts only.
+
+B1  A folder is held by its descriptor, not by its name, in the language's own library.                        (55 %, by end of 2028)
+    Pattern: first a checked path (this crate), then a library of descriptors (cap-std, on openat2), then the standard library
+    (std::fs::Dir, unstable under issue 120426 when this was written).
+    The step not taken: the owner and the rights are part of what the handle proves, not a check made beside it.
+    Wrong if std::fs::Dir is not in stable Rust by 31 Dec 2028.
+B2  An agent's record is out of reach of the commands the agent runs, though both are the same user.            (45 %, by end of 2028)
+    Pattern: modes, then a jail around the command, then a record that the jail cannot name.
+    Wrong if no widely used coding agent documents a run record its own commands cannot read or change by 31 Dec 2028.

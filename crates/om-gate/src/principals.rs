@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 pub const FILE_HEADER: &str = "om-principals v1";
 const NAME_RULE: &str = "1 to 32 of a-z 0-9 . _ -, the first a letter or a digit";
 /// The longest file that can be right: every line at its longest.
-pub const MAX_FILE_BYTES: usize =
+pub(crate) const MAX_FILE_BYTES: usize =
     FILE_HEADER.len() + 1 + MAX_PRINCIPALS * ("operator".len() + 1 + MAX_NAME_BYTES + 1 + 64 + 1);
 
 /// The principals of one edge: at least one, no name twice, no credential
@@ -146,7 +146,7 @@ pub fn issue(file: &Path, role: Role, name: &str, token: &TokenAt) -> Result<usi
                 TokenAt::New(_) => "; the token drawn for it is in the file given for that",
                 TokenAt::Stands(_) => "",
             };
-            return sync_folder(file).map(|()| count).map_err(|e| {
+            return om_private::sync_parent(file).map(|()| count).map_err(|e| {
                 refused(format_args!(
                     "{}: the line is added, but its folder was not synced: {e}{drawn}",
                     file.display()
@@ -219,7 +219,7 @@ fn add(
             })?;
             made.push((at.clone(), "the file given for the new token".into()));
             new_token(&mut out)
-                .and_then(|digest| sync_folder(&at).map(|()| digest))
+                .and_then(|digest| om_private::sync_parent(&at).map(|()| digest))
                 .map_err(|e| refused(format_args!("the file for the new token: {e}")))?
         }
     };
@@ -256,15 +256,6 @@ fn new_token(out: &mut File) -> std::io::Result<CredentialDigest> {
     token.fill(0);
     std::hint::black_box((&drawn, &token));
     kept.map(|()| digest)
-}
-
-/// Syncs the folder `at` stands in: that is where a new name is kept.
-fn sync_folder(at: &Path) -> std::io::Result<()> {
-    let folder = match at.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p,
-        _ => Path::new("."),
-    };
-    File::open(folder)?.sync_all()
 }
 
 fn line(p: &Principal) -> String {

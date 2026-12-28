@@ -44,8 +44,7 @@
 //! files inside, which keep the umask; a copy made with `cp -r` or `tar`
 //! to a place others can enter is readable there. A directory above that a
 //! group may write is not refused, so a record belongs under directories
-//! no other account can write. On a system that is not Unix there are no
-//! owners or modes and the directory is only made.
+//! no other account can write.
 
 use om_private::Kept;
 use std::path::Path;
@@ -148,8 +147,7 @@ pub enum NotOwn {
 /// What it does not do. It looks at the folder's own entries, one level
 /// deep: it does not look inside a directory entry. A file of this
 /// account's own that another account wrote before the folder was closed is
-/// not told apart from the server's own. On a system that is not Unix there
-/// are no owners and nothing is checked.
+/// not told apart from the server's own.
 pub fn entries_are_own(dir: &Path) -> Result<(), NotOwn> {
     let cannot = |e: std::io::Error| NotOwn::CannotList(e.to_string());
     let mut names = Vec::new();

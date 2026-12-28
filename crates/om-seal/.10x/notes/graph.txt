@@ -1,0 +1,200 @@
+Scoped call graph (typed IR DAG) for om-seal at 27b130ec, made by om-code link --rust-only and om-code seams.
+Whole graph digest a16bd5ef. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-seal::auth::ALG_ECDSA_P256_SHA256
+crates/om-seal/src/auth.rs from auth::signature_len
+crates/om-seal/src/auth.rs from auth::alg_name
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::public
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+crates/om-seal/src/auth.rs from auth::keygen x2
+crates/om-seal/src/auth.rs from auth::check
+## om-seal::auth::ALG_ED25519
+crates/om-seal/src/auth.rs from auth::signature_len
+crates/om-seal/src/auth.rs from auth::alg_name
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::public
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+crates/om-seal/src/auth.rs from auth::keygen x2
+crates/om-seal/src/auth.rs from auth::check
+## om-seal::auth::ALG_ML_DSA_65
+crates/om-seal/src/auth.rs from auth::signature_len
+crates/om-seal/src/auth.rs from auth::alg_name
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+crates/om-seal/src/auth.rs from auth::keygen
+crates/om-seal/src/auth.rs from auth::check
+## om-seal::auth::ALG_ECDSA_P384_SHA384
+crates/om-seal/src/auth.rs from auth::signature_len
+crates/om-seal/src/auth.rs from auth::alg_name
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::public
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+crates/om-seal/src/auth.rs from auth::keygen x2
+crates/om-seal/src/auth.rs from auth::check
+## om-seal::auth::ALG_HMAC_SHA256
+crates/om-seal/src/auth.rs from auth::signature_len
+crates/om-seal/src/auth.rs from auth::alg_name
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::public
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::hmac
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from keygen_cmd
+## om-seal::auth::HMAC_MIN_KEY
+crates/om-seal/src/auth.rs from auth::check_hmac_len
+crates/om-seal/src/auth.rs from auth::keygen
+## om-seal::auth::signature_len
+crates/om-seal/src/auth.rs from auth::known
+crates/om-seal/src/lib.rs from check_signatures
+## om-seal::auth::alg_name
+crates/om-seal/src/auth.rs from auth::<impl std::fmt::Debug for TrustedKey>::fmt
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::public
+crates/om-seal/src/auth.rs from auth::<impl std::fmt::Debug for Signer>::fmt
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+crates/om-seal/src/auth.rs from auth::check x3
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from keygen_cmd x2
+crates/om-seal/src/bin/om-seal.rs from run
+crates/om-seal/src/lib.rs from check_signatures
+## om-seal::auth::message
+crates/om-seal/src/auth.rs from auth::<impl Signer>::sign
+crates/om-seal/src/auth.rs from auth::check
+## om-seal::auth::public_key_id
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::public
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+crates/om-seal/src/bin/om-seal.rs from keygen_cmd
+## om-seal::auth::hmac_key_id
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::hmac
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load
+## om-seal::auth::TrustedKey
+crates/om-seal/src/auth.rs from auth::<impl std::fmt::Debug for TrustedKey>
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::public x2
+crates/om-seal/src/auth.rs from auth::<impl TrustedKey>::hmac x2
+crates/om-seal/src/auth.rs from auth::check
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/lib.rs from om-seal (crate root)
+crates/om-seal/src/lib.rs from verify_trusting
+crates/om-seal/src/lib.rs from check_signatures
+## om-seal::auth::<impl TrustedKey>::public
+crates/om-seal/src/bin/om-seal.rs from run
+## om-seal::auth::<impl TrustedKey>::hmac
+crates/om-seal/src/bin/om-seal.rs from run
+## om-seal::auth::Signer
+crates/om-seal/src/auth.rs from auth::<impl std::fmt::Debug for Signer>
+crates/om-seal/src/auth.rs from auth::<impl Signer>
+crates/om-seal/src/auth.rs from auth::<impl Signer>::load x3
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/lib.rs from om-seal (crate root)
+crates/om-seal/src/lib.rs from sign
+## om-seal::auth::<impl Signer>::load
+crates/om-seal/src/bin/om-seal.rs from run
+## om-seal::auth::<impl Signer>::sign  (none)
+## om-seal::auth::keygen
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from keygen_cmd
+## om-seal::auth::check
+crates/om-seal/src/lib.rs from check_signatures
+## om-seal::SEAL_MAGIC
+crates/om-seal/src/lib.rs from <impl Seal>::encode
+crates/om-seal/src/lib.rs from <impl Seal>::decode
+## om-seal::SEAL_VERSION
+crates/om-seal/src/lib.rs from <impl Seal>::encode
+crates/om-seal/src/lib.rs from <impl Seal>::decode
+## om-seal::SealedRecord
+crates/om-seal/src/lib.rs from SealBody
+crates/om-seal/src/lib.rs from <impl Seal>::decode
+crates/om-seal/src/lib.rs from build x2
+## om-seal::ServedAt
+crates/om-seal/src/lib.rs from SealedCall
+crates/om-seal/src/lib.rs from <impl Seal>::decode
+crates/om-seal/src/lib.rs from build
+## om-seal::SealedCall
+crates/om-seal/src/lib.rs from SealBody
+crates/om-seal/src/lib.rs from <impl Seal>::decode
+crates/om-seal/src/lib.rs from build
+## om-seal::SealBody
+crates/om-seal/src/lib.rs from Seal
+crates/om-seal/src/lib.rs from fields
+crates/om-seal/src/lib.rs from <impl SealBody>
+crates/om-seal/src/lib.rs from <impl Seal>::decode
+crates/om-seal/src/lib.rs from build x2
+crates/om-seal/src/lib.rs from steps
+## om-seal::AuthEntry
+crates/om-seal/src/auth.rs from auth
+crates/om-seal/src/auth.rs from auth::<impl Signer>::sign x2
+crates/om-seal/src/auth.rs from auth::check
+crates/om-seal/src/lib.rs from Seal
+crates/om-seal/src/lib.rs from <impl Seal>::decode
+## om-seal::Seal
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from run
+crates/om-seal/src/lib.rs from <impl Seal>
+crates/om-seal/src/lib.rs from <impl Seal>::decode x2
+crates/om-seal/src/lib.rs from check_signatures
+crates/om-seal/src/lib.rs from check_body
+## om-seal::Requirement
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from Args
+crates/om-seal/src/bin/om-seal.rs from parse x3
+crates/om-seal/src/lib.rs from verify
+crates/om-seal/src/lib.rs from verify_trusting
+crates/om-seal/src/lib.rs from check_signatures x6
+## om-seal::<impl SealBody>::encode  (none)
+## om-seal::<impl SealBody>::digest  (none)
+## om-seal::<impl Seal>::encode  (none)
+## om-seal::<impl Seal>::decode
+crates/om-seal/src/bin/om-seal.rs from run x2
+crates/om-seal/src/lib.rs from verify_trusting
+crates/om-seal/src/lib.rs from sign
+## om-seal::ServerRun
+crates/om-report/src/lib.rs from om-report (crate root)
+crates/om-report/src/lib.rs from read
+crates/om-report/src/served.rs from served
+crates/om-report/src/served.rs from served::join
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/lib.rs from <impl ServerRun>
+crates/om-seal/src/lib.rs from <impl ServerRun>::open x2
+crates/om-seal/src/lib.rs from <impl ServerRun>::open_unclosed x2
+crates/om-seal/src/lib.rs from build
+crates/om-seal/src/lib.rs from verify
+crates/om-seal/src/lib.rs from verify_trusting
+crates/om-seal/src/lib.rs from check_body
+crates/om-seal/src/lib.rs from sign
+crates/om-seal/src/lib.rs from steps
+## om-seal::<impl ServerRun>::open
+crates/om-report/src/lib.rs from read
+crates/om-seal/src/bin/om-seal.rs from run
+## om-seal::<impl ServerRun>::open_unclosed
+crates/om-seal/src/bin/om-seal.rs from run
+## om-seal::<impl ServerRun>::record_digest  (none)
+## om-seal::<impl ServerRun>::closed  (none)
+## om-seal::LoopRun
+crates/om-report/src/served.rs from served
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/lib.rs from <impl LoopRun>
+crates/om-seal/src/lib.rs from <impl LoopRun>::open x2
+crates/om-seal/src/lib.rs from build
+crates/om-seal/src/lib.rs from verify
+crates/om-seal/src/lib.rs from verify_trusting
+crates/om-seal/src/lib.rs from check_body
+crates/om-seal/src/lib.rs from sign
+## om-seal::<impl LoopRun>::open
+crates/om-report/src/served.rs from served::join
+crates/om-seal/src/bin/om-seal.rs from run
+## om-seal::build
+crates/om-report/src/served.rs from served::join
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from run
+crates/om-seal/src/lib.rs from check_body
+## om-seal::Verified
+crates/om-seal/src/lib.rs from verify
+crates/om-seal/src/lib.rs from verify_trusting x2
+## om-seal::verify  (none)
+## om-seal::verify_trusting
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from run
+crates/om-seal/src/lib.rs from verify
+## om-seal::sign
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from run
+## om-seal::steps
+crates/om-seal/src/bin/om-seal.rs from om-seal#bin=om-seal (crate root)
+crates/om-seal/src/bin/om-seal.rs from run

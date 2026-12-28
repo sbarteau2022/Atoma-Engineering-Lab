@@ -27,3 +27,10 @@
 "w.f32(s.sample.top_p);" = "kept as bits, never computed with"
 "temperature: r.f32(\"\")?," = "kept as bits, never computed with"
 "top_p: r.f32(\"\")?," = "kept as bits, never computed with"
+
+# No float at all in these.
+[om-private]
+
+[om-gate]
+
+[om-seal]

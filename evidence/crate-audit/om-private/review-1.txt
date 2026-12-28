@@ -1,0 +1,25 @@
+om-private, om-gate and om-seal, independent review 1 (2026-12-28), and what was done with each finding.
+Provenance: findings by a reviewer that had the code and the claims, not the author's reasons; told here as they were handled. One review for the
+three crates (ONE_MIND 3.3.2, crates 11 to 13); the copies beside om-gate and om-seal only name this file. Numbers after the fixes are in each
+crate's RESULTS.txt.
+
+VERDICT OF THE REVIEW: nothing high. One medium finding, in om-seal. No recorded byte changed.
+How it looked: om-private, 40,000 random trees of folders, links and rights on main and on the branch side by side: they differ where the branch
+refuses an access list, and in two cases that harm nothing. om-gate, 120,000 changed logs, 0 differences between the two readers; 400 rounds of 4
+threads for one log, one winner each; 8 callers that issue 25 names each, 200 lines. om-seal, 200,000 changed seals, 0 differences and 0 panics;
+about 400 places flipped in each of the 10 files of a run folder, 0 accepted.
+
+MEDIUM
+R1  om-seal: whoever can write the decision log could hide a request that was served by adding a refusal of it. FIXED (SEA-11), with a test.
+
+LOW
+R2  om-seal: an ECDSA signature (r, s) can be turned into (r, n-s), which holds too. STATED: it is the same key's word on the same body.
+R3  om-seal: `all:2,2` was met by one signature. FIXED.
+R4  om-seal: a pipe or an endless device in a run folder held the reader. FIXED.
+R5  om-seal: a transcript may hold requests that no call was served for, in a run that was not timed. STATED.
+R6  om-gate: a decided request could be copied, so one decision could serve two. FIXED.
+R7  om-seal: an option given twice took the last; the activation in record-id.bin was not compared. FIXED.
+R8  om-gate: the lock file of `issue` can be deleted by hand under a live call. KEPT, stated in RESULTS.txt.
+R9  A trusted key given as a link or writable by a group is refused where main took it. INTENDED.
+
+NOT LOOKED AT by the reviewer: the macOS code by running it, other processors, network file systems, the tests of om-edge, om-server and om-jail.
