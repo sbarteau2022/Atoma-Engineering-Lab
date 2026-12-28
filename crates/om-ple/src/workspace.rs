@@ -152,8 +152,9 @@ pub fn run(
     let (command, turn) = match packet.uid {
         Some(uid) => (
             format!(
-                "chown -hR {uid}:{uid} {root} && cd {folder} && {env} setpriv --reuid {uid} --regid {uid} --clear-groups --no-new-privs bash -c {run}; code=$?; for p in /proc/[0-9]*; do if [ \"$(stat -c %u \"$p\" 2>/dev/null)\" = {uid} ]; then kill -9 \"${{p#/proc/}}\" 2>/dev/null; fi; done; exit $code",
+                "chown -hR {uid}:{uid} {root}; find {work} -path /tmp/packets -prune -o ! -type l -uid 0 -perm /022 -exec chmod go-w {{}} +; cd {folder} && {env} setpriv --reuid {uid} --regid {uid} --clear-groups --no-new-privs bash -c {run}; code=$?; for p in /proc/[0-9]*; do if [ \"$(stat -c %u \"$p\" 2>/dev/null)\" = {uid} ]; then kill -9 \"${{p#/proc/}}\" 2>/dev/null; fi; done; exit $code",
                 root = quoted(root),
+                work = quoted(&desk.task.workdir),
             ),
             None,
         ),

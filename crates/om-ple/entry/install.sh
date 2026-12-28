@@ -36,6 +36,8 @@ curl --proto '=https' --tlsv1.2 --retry 5 -sSfL "https://astral.sh/uv/$uv_versio
 UV_INSTALL_DIR="$work/uv" UV_NO_MODIFY_PATH=1 sh "$work/uv-install.sh"
 prefix="${OM_PLE_PREFIX:-/opt/harness}"
 export UV_PYTHON_INSTALL_DIR="$prefix/python" UV_CACHE_DIR="$work/uv-cache"
+# The evaluator's builder sets this too, and uv refuses it beside the flag.
+unset UV_PYTHON_PREFERENCE
 "$work/uv/uv" venv --managed-python --python 3.12.13 "$prefix/venv"
 "$work/uv/uv" pip install --python "$prefix/venv/bin/python" --require-hashes --no-deps \
   -r "$src/crates/om-ple/readers/requirements.txt"

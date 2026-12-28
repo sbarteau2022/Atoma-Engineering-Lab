@@ -15,6 +15,9 @@ mkdir -p "$own" && chown "$uid:$uid" "$own" && chmod 700 "$own"
 trap 'rm -rf "$own"' EXIT
 as bash -c 'echo x > "$1/x" && cat "$1/x"' probe "$own" >/dev/null 2>&1 ||
   no "another user cannot work in a folder of its own"
+# Where the container has no umask, what root wrote is open to every user. It
+# is root's, so root alone needs to write it.
+find "$work" -path /tmp/packets -prune -o ! -type l -uid 0 -perm /022 -exec chmod go-w {} + 2>/dev/null
 found=$(as find "$work" -path /tmp/packets -prune -o ! -type l -writable -print -quit 2>/dev/null)
 [ -z "$found" ] || no "any user may write $found"
 # Programs only root can reach would fail a check for the wrong reason.

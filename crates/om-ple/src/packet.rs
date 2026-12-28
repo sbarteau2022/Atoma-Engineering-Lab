@@ -326,6 +326,11 @@ pub fn read(
                 "the packet {name:?} writes files, so it needs a check: a command that fails when they are wrong"
             ));
         }
+        if check.contains("chr(") {
+            return Err(format!(
+                "the check of {name:?} spells a path in character codes; write it plainly, as relative/path or {workdir}/path: both mean the package's copy"
+            ));
+        }
         for id in texts(packet, "givens") {
             if !report.givens.iter().any(|g| g.name == id) {
                 return Err(format!("the packet {name:?} rests on the given {id:?}, which the master report does not hold; establish it, file the report again, then give the packet out"));
@@ -549,6 +554,11 @@ mod tests {
             (
                 packet("a", r#"["t.csv"]"#, "").replace("test -s t.csv", "true"),
                 "needs a check",
+            ),
+            (
+                packet("a", r#"["t.csv"]"#, "")
+                    .replace("test -s t.csv", "python3 -c 'open(chr(47)+chr(97))'"),
+                "spells",
             ),
             (
                 packet("a", "[]", "").replace(r#""edge_wear":"w""#, r#""edge_wear":" ""#),

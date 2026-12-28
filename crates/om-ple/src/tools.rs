@@ -469,7 +469,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         Kind::Delegate => {
             let mut props = vec![
                 param("brief", text(32_768), true, "What to do, the output files with their exact format, and what is out of scope. The engineer sees this, the objective, and the givens, inputs and requirements you name; nothing else of the task."),
-                param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory, so name files relative to it, and must fail when the files are wrong. If the package is a program that makes a file, have the check run it first."),
+                param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory; a path of the working directory in it, relative or whole, means that copy. Write paths plainly. It must fail when the files are wrong. If the package is a program that makes a file, have the check run it first."),
             ];
             props.extend(EDGES.map(|(key, about)| param(key, text(4096), true, about)));
             props.extend([

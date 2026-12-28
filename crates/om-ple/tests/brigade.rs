@@ -733,6 +733,9 @@ fn a_check_that_writes_outside_its_workspace_never_reaches_the_lead_as_certified
     let place = Place::new("stray");
     let input = place.at("loads.csv");
     std::fs::write(&input, "name,kg\nbeam,9.8\n").unwrap();
+    // As a container with no umask leaves what root writes: open to all.
+    let open = std::os::unix::fs::PermissionsExt::from_mode(0o666);
+    std::fs::set_permissions(&input, open).unwrap();
     let package = place.package();
     // The same path in two pieces, as a program could come by it.
     let (folder, rest) = place.dir.to_str().unwrap().split_at(4);
@@ -772,6 +775,7 @@ fn a_check_that_writes_outside_its_workspace_never_reaches_the_lead_as_certified
         .unwrap();
     let refused = results(engineer)[1];
     let after = std::fs::read_to_string(&input).unwrap();
+    assert!(!logs.contains("any user may write"), "{logs}");
     if logs.contains("each check runs as a user of its own") {
         assert!(refused.contains("denied"), "{refused}");
         assert_eq!(after, "name,kg\nbeam,9.8\n");
