@@ -11,3 +11,4 @@ Predictions: Q1 paged-decode-256 passes on both checkpoints, 90 %. Q2 the turns 
 Decision, by the judge's word alone. Q1 or Q2 false: 256 is not proposed as the default. Q3 false: Q1 and Q2 decide nothing. All three: 256 has
 the same standing as 512, and which is the default stays the owner's to decide. One run; a rerun only for a job that got no machine or broke
 before the judge.
+READ 2026-12-28 (run 52222667002, 8 and 4 bits, GitHub's M1): the control, 256 and 256-turns all PASS at both widths.
