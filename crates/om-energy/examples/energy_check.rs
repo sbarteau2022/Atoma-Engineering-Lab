@@ -2,6 +2,9 @@
 //! same recorder `om-loop` starts (packet ENERGY-1). Run where a counter is
 //! wanted (a Kaggle T4, GitHub's hosted machines):
 //! `cargo run --release -p om-energy --example energy_check -- SECONDS`.
+//!
+//! Provenance: written in this repository (2026-12-28, packet ENERGY-1). No
+//! source file is carried.
 use om_energy::{Probe, Recorder};
 use std::time::Duration;
 
