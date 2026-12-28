@@ -1,0 +1,27 @@
+PACKET ROWS-CUDA, preregistration. 2026-12-28. Provenance: written in this repository, before the run named below.
+What must a pass that checks several drafted tokens cost on an NVIDIA card when the weights are read once? In mlx-lm on a T4 a pass of 4 tokens costs
+2.83 steps at 8 bit and 3.58 at 4 bit, one of 8 tokens 12.1 and 10.0 (evidence/kaggle/pass-t4): MLX reads every matrix once a token. At those prices the
+drafting rule of LEFTOVERS-1 brings 1.09 tokens a step (ONE_MIND.md 3.7.20). llama.cpp ships products that read the weights once for several tokens, for
+its own formats; that such a pass is cheap is not new. Asked here on top of it: that a token's bits are the same alone and in a pass, at MLX's formats.
+
+Kernels: native/rt/rt_cuda_rows.h (matrix product, recurrence, convolution). A step of one token runs the same kernels with one row.
+Run: scripts/kaggle/rows_t4.py, one private Kaggle kernel, one Tesla T4, mlx and mlx-lm from PyPI (0.32.5, 0.32.2), Qwen3.5-0.8B 8 bit and 4 bit, 512
+tokens of context. Before the run: the kernels compiled by NVIDIA's compiler without a card, run thread by thread as C++ (test_cuda_rows_emulated.cpp),
+and the script run through on a processor with MLX's own operations in their place. Expected 0.2 GPU hours.
+
+Lines
+  P1  Every product of a step, every split tried: each row's bits are the ones it has alone, at 1 to 8 rows and at two places in the pass. One other bit
+      fails it.
+  P2  Error against exact sums: ours at most 1.05 times MLX's for every matrix at the split chosen.
+  P3  The products of a step, summed: 4 rows at most 1.3 and 8 rows at most 1.6 times one row, both widths.
+  P4  One row, summed: ours at most 1.10 times MLX's. A single step must not pay for the drafts.
+  P5  Whole pass with our products, recurrence and convolution, 8 bit: 4 tokens at most 1.5 and 8 tokens at most 1.9 of the cheaper free step (ours or
+      mlx-lm's own).
+  P6  At the prices of P5 (the step after a pass priced at what one row costs over a free step) the 128 TEST replies of LEFTOVERS-1 on the engine's own
+      schedule (scripts/bench/leftovers/schedule.py) give the rule at least 1.25 tokens a step, 8 bit. A replay, not a time; the replies are read ones.
+      Worked out beforehand: 1.03 at today's prices, 1.24 at the limits of P5, 1.33 at the prices foreseen.
+Which split of threads is used is chosen by this run (the smallest sum at 4 rows), so P3 and P5 are taken at the best of four.
+Reported, no line: which operation of a pass still leaves other bits than single steps (attention is MLX's own here), 4 bit passes.
+Foreseen: P3 1.15 and 1.4; P4 0.9 to 1.1, the least sure; P5 1.35 and 1.5. A pass cannot go under about 1.28 free steps while nothing is queued behind
+it: that is what one row costs today.
+Killed: if P1 fails and no order of sums mends it, or if P3 fails at 4 rows, these kernels are not wired in.
