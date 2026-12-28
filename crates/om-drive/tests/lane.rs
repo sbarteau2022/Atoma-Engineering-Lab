@@ -23,9 +23,11 @@
 mod common;
 
 use common::*;
+use om_drive::activation::logged_entries;
 use om_drive::lane::{prefix_digest, COUNTED_LANE};
 use om_drive::{
-    CountedLane, DraftLane, DraftLength, DraftSource, Driver, EngineSpec, LaneTables, RecallLane,
+    Activation, ActivationEntry, CountedLane, DraftLane, DraftLength, DraftSource, Driver,
+    EngineSpec, LaneTables, RecallLane,
 };
 use om_engine_ir::model::Dtype;
 use om_engine_sys::engine::{
@@ -641,6 +643,97 @@ fn the_counted_lane_drafts_what_its_rule_says_and_changes_no_token() {
         om_drive::verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
         let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None);
         assert!(e.unwrap_err().to_string().contains("scheduler policy"));
+    }
+}
+
+/// Packet DRAFT-ON. The lane that measures its own prices: the run's tokens
+/// are those of the run without it, its activation states the prices (or
+/// `off`), and the run replays from its record alone, by a spec that names no
+/// price, in pools that the measurement left as a replay finds them.
+#[test]
+fn the_counted_lane_measures_its_prices_when_it_opens_and_the_record_states_them() {
+    let at_open = |f: &Fixture| EngineSpec {
+        draft: Some(DraftLane::counted_at_open()),
+        ..f.spec.clone()
+    };
+    // What a server states: every value the logs also hold, then `more`.
+    let stated = |mut c: om_drive::DriveConfig, more: Vec<ActivationEntry>| {
+        let logged = logged_entries(&c.sched, c.regulator.mode(), c.sched_policy, None);
+        let logged = logged.into_iter().filter_map(|(n, v)| Some((n, v?)));
+        let entries = logged.map(|(n, v)| ActivationEntry::new(n, v, "test"));
+        c.activation = Some(Activation::new(vec![], entries.chain(more).collect()).unwrap());
+        c.pipeline_depth = 1;
+        c
+    };
+    let config = |f: &Fixture, shape| stated(lane_config(f, shape, Mode::Shadow), Vec::new());
+    let small = Shape {
+        pages: 20,
+        ..one_at_a_time()
+    };
+    let big = Shape { pages: 64, ..small };
+    for (recurrent, shape) in [(false, big), (true, big), (true, small)] {
+        let (f, at) = (Fixture::new(recurrent), (recurrent, shape.pages));
+        let (_, plain) = drive(&f, shape, &f.spec, &reqs());
+        let mut d = Driver::open(config(&f, shape), &at_open(&f), f.identity.clone()).unwrap();
+        d.set_page_digest_check(true);
+        let said = d.activation().unwrap().get("draft").unwrap().clone();
+        let lane = d.lane_tables().is_some();
+        println!("{at:?}: {} ({})", said.value, said.source);
+        if shape.pages < 21 {
+            assert_eq!(said.value, "off", "{at:?}");
+            assert!(said.source.starts_with("not measured"), "{}", said.source);
+        } else {
+            assert!(said.source.starts_with("measured when"), "{}", said.source);
+            let prices = said.value.strip_prefix("counted ");
+            let prices = prices.and_then(|p| p.strip_suffix(" MatchLength"));
+            assert_eq!(prices.is_some(), lane, "{said:?}");
+            if let Some(p) = prices {
+                assert_eq!(p.parse::<CountedLane>().unwrap().to_string(), p);
+            }
+        }
+        for r in reqs() {
+            d.submit(r).unwrap();
+        }
+        run_checked(&mut d).unwrap();
+        assert_eq!(tokens_of(&d.take_ended()), plain, "{at:?}");
+        let dir = Dir::new(&format!("lane-at-open-{recurrent}-{}", shape.pages));
+        let rec = d.finish(&dir.file("run")).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &at_open(&f), Some(&[])).unwrap();
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, Some(&[]));
+        assert_eq!(e.is_err(), lane, "{at:?}");
+    }
+    // A run that could not say its prices, or would hold two steps in flight
+    // without the lane.
+    let f = Fixture::new(false);
+    for bad in [
+        om_drive::DriveConfig {
+            activation: None,
+            ..config(&f, big)
+        },
+        om_drive::DriveConfig {
+            pipeline_depth: 2,
+            ..config(&f, big)
+        },
+    ] {
+        let e = Driver::open(bad, &at_open(&f), f.identity.clone());
+        let e = e.err().unwrap().to_string();
+        assert!(e.contains("measures its prices with one step"), "{e}");
+    }
+    // A run of another lane says which flags its replay needs.
+    for (value, want) in [
+        ("lookup MatchLength", "draft flags"),
+        ("counted x MatchLength", "after=36"),
+    ] {
+        let entry = ActivationEntry::new("draft", value, "--draft");
+        let c = stated(lane_config(&f, big, Mode::Shadow), vec![entry]);
+        let mut d = Driver::open(c, &f.spec, f.identity.clone()).unwrap();
+        d.submit(request(1, prompt(3, 9), 4)).unwrap();
+        run_checked(&mut d).unwrap();
+        let dir = Dir::new(&format!("lane-at-open-{}", &value[..7]));
+        let rec = d.finish(&dir.file("run")).unwrap();
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &at_open(&f), Some(&[]));
+        let e = e.unwrap_err().to_string();
+        assert!(e.contains(want), "{e}");
     }
 }
 

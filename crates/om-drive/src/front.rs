@@ -61,9 +61,11 @@
 //! the driver thread drops unanswered (it ended) answers
 //! [`SubmitError::Closed`], as a dropped channel did.
 
+use crate::activation::Activation;
 use crate::config::{DriveConfig, EngineSpec};
 use crate::driver::{DriveError, DriveStats, Driver, Outcome, ShutdownMode};
 use crate::memory::{MemoryWatch, PlannedMemory};
+use crate::pipeline::ServedDepth;
 use crate::policy::refuse;
 use crate::run::RunRecord;
 use om_core::Identity;
@@ -709,9 +711,20 @@ pub struct SpawnOptions {
     pub memory: Option<PlannedMemory>,
 }
 
+/// What a driver opened as: the values its configuration does not hold.
+#[derive(Clone, Debug)]
+pub struct Opened {
+    pub served: ServedDepth,
+    /// The run's activation, `None` when it was given none. It says more
+    /// than the one given where the driver measured something itself (packet
+    /// DRAFT-ON: `draft`).
+    pub activation: Option<Activation>,
+}
+
 /// A driver thread and its ingress.
 pub struct Service {
     handle: ServiceHandle,
+    opened: Opened,
     join: Option<JoinHandle<Result<ShutdownEnd, OmError>>>,
 }
 
@@ -986,7 +999,7 @@ impl Service {
             ));
         }
         let (tx, rx) = sync_channel::<Msg>(ingress);
-        let (ready_tx, ready_rx) = sync_channel::<Result<(), OmError>>(1);
+        let (ready_tx, ready_rx) = sync_channel::<Result<Opened, OmError>>(1);
         let stopped = Stopped::default();
         let thread_stopped = stopped.clone();
         let join = std::thread::Builder::new()
@@ -1008,7 +1021,10 @@ impl Service {
                 });
                 let driver = match opened {
                     Ok(d) => {
-                        let _ = ready_tx.send(Ok(()));
+                        let _ = ready_tx.send(Ok(Opened {
+                            served: d.served_depth(),
+                            activation: d.activation().cloned(),
+                        }));
                         d
                     }
                     Err(e) => {
@@ -1030,7 +1046,8 @@ impl Service {
                 )
             })?;
         match ready_rx.recv() {
-            Ok(Ok(())) => Ok(Service {
+            Ok(Ok(opened)) => Ok(Service {
+                opened,
                 handle: ServiceHandle {
                     tx,
                     next: Arc::new(AtomicU64::new(1)),
@@ -1064,6 +1081,11 @@ impl Service {
                 ),
             }),
         }
+    }
+
+    /// What the driver opened as.
+    pub fn opened(&self) -> &Opened {
+        &self.opened
     }
 
     /// A handle to submit through. Clone it for more clients.

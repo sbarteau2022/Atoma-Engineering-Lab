@@ -107,6 +107,11 @@ pub const RECALL_LANE: &str = "recall";
 /// The name lane N's proposer key is made from (packet SPEC-D8).
 pub const COUNTED_LANE: &str = "counted";
 
+/// The activation entry that states the draft lane, and its value without
+/// one (packet DRAFT-ON).
+pub const STATED: &str = "draft";
+pub const NO_LANE: &str = "off";
+
 /// The drafts the MLX executor verifies in one pass, longest first: 16, 8, 4
 /// and 2 rows, the passes PR-VERIFY-M-1 found equal to single steps (R-036).
 pub(crate) const MLX_DRAFTS: [u8; 4] = {
@@ -115,7 +120,8 @@ pub(crate) const MLX_DRAFTS: [u8; 4] = {
 };
 
 /// Lane N (packet SPEC-D8, [`om_regulator::counted`]): what a step costs, as
-/// the operator measured it (`--draft-prices`).
+/// the driver measured it when it opened ([`crate::price`]) or the operator
+/// did (`--draft-prices`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CountedLane {
     /// The lengths a draft can have and the price of a step with each,
@@ -131,6 +137,42 @@ impl std::fmt::Display for CountedLane {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{},after={}", in_words(&self.prices), self.after)
     }
+}
+
+impl std::str::FromStr for CountedLane {
+    type Err = OmError;
+
+    /// The inverse of its `Display`. The lengths and prices are checked by
+    /// [`DraftLane::check`].
+    fn from_str(v: &str) -> Result<CountedLane, OmError> {
+        v.rsplit_once(",after=")
+            .and_then(|(prices, after)| {
+                Some(CountedLane {
+                    prices: parse_prices(prices)?,
+                    after: after.parse().ok()?,
+                })
+            })
+            .ok_or_else(|| {
+                refuse(
+                    "drive.lane",
+                    "need lengths and their prices in hundredths of a plain step, then what the step after a draft costs more, as 3=180,1=127,after=36",
+                    format!("got={v}"),
+                )
+            })
+    }
+}
+
+/// `N=C,...`: draft lengths and what a step with each costs.
+pub fn parse_prices(v: &str) -> Option<Vec<Price>> {
+    v.split(',')
+        .map(|part| {
+            let (length, hundredths) = part.split_once('=')?;
+            Some(Price {
+                length: length.parse().ok()?,
+                hundredths: hundredths.parse().ok()?,
+            })
+        })
+        .collect()
 }
 
 impl CountedLane {
@@ -202,6 +244,13 @@ pub enum DraftSource {
     /// Lane N: every repeat, and what the model itself ranked next
     /// (`--draft counted --draft-prices ...`).
     Counted(CountedLane),
+    /// Packet DRAFT-ON. Lane N at the prices the driver measures when it
+    /// opens ([`crate::price`]): `--draft counted` without prices, and what
+    /// the MLX engine is served with by default. Opening makes it
+    /// [`DraftSource::Counted`], or no lane where no pass pays for itself,
+    /// so no run is recorded under it. To [`crate::verify_run`] it says: the
+    /// lane the run's activation states.
+    CountedAtOpen,
 }
 
 /// How many tokens the lane drafts.
@@ -239,17 +288,18 @@ impl DraftLane {
     pub fn check(&self) -> Result<(), OmError> {
         if let DraftSource::Counted(c) = &self.source {
             c.rule()?;
-            if self.length != DraftLength::MatchLength || self.efe_beta.is_some() {
-                return Err(refuse(
-                    "drive.lane",
-                    "the counted lane chooses its lengths by its prices",
-                    format!(
-                        "length={:?}, efe_beta={}",
-                        self.length,
-                        self.efe_beta.is_some()
-                    ),
-                ));
-            }
+        }
+        if self.is_counted() && (self.length != DraftLength::MatchLength || self.efe_beta.is_some())
+        {
+            return Err(refuse(
+                "drive.lane",
+                "the counted lane chooses its lengths by its prices",
+                format!(
+                    "length={:?}, efe_beta={}",
+                    self.length,
+                    self.efe_beta.is_some()
+                ),
+            ));
         }
         if let Some(prices) = self.pools() {
             check_prices(prices)?;
@@ -293,10 +343,63 @@ impl DraftLane {
         Ok(())
     }
 
+    /// Lane N at the prices the driver measures when it opens.
+    pub fn counted_at_open() -> DraftLane {
+        DraftLane {
+            length: DraftLength::MatchLength,
+            source: DraftSource::CountedAtOpen,
+            efe_beta: None,
+        }
+    }
+
+    /// Lane N, whoever measures its prices.
+    pub(crate) fn is_counted(&self) -> bool {
+        matches!(
+            self.source,
+            DraftSource::Counted(_) | DraftSource::CountedAtOpen
+        )
+    }
+
+    /// What a run's activation says under [`STATED`].
+    pub fn stated(&self) -> String {
+        let source = match &self.source {
+            DraftSource::Session => LOOKUP_LANE.to_owned(),
+            DraftSource::Recall(_) => RECALL_LANE.to_owned(),
+            DraftSource::Counted(c) => format!("{COUNTED_LANE} {c}"),
+            DraftSource::CountedAtOpen => format!("{COUNTED_LANE} (not measured yet)"),
+        };
+        format!("{source} {:?}", self.length)
+    }
+
+    /// The lane a run was made under, read from what its activation says
+    /// under [`STATED`]: `None` for `off`. Lanes S and R are refused: `S`
+    /// has nothing measured in it, and `R` needs its store.
+    pub(crate) fn from_stated(said: &str) -> Result<Option<DraftLane>, OmError> {
+        if said == NO_LANE {
+            return Ok(None);
+        }
+        let counted = said
+            .strip_prefix(COUNTED_LANE)
+            .and_then(|v| v.trim_start().split_once(' '));
+        let Some((prices, "MatchLength")) = counted else {
+            return Err(refuse(
+                "drive.verify",
+                "the run had a draft lane that its record does not spell out; replay with the run's draft flags",
+                format!("draft=\"{said}\""),
+            ));
+        };
+        let lane = DraftLane {
+            source: DraftSource::Counted(prices.parse()?),
+            ..DraftLane::counted_at_open()
+        };
+        lane.check()?;
+        Ok(Some(lane))
+    }
+
     pub(crate) fn pools(&self) -> Option<&[Price]> {
         match &self.source {
             DraftSource::Recall(r) => r.pools.as_deref(),
-            DraftSource::Session | DraftSource::Counted(_) => None,
+            DraftSource::Session | DraftSource::Counted(_) | DraftSource::CountedAtOpen => None,
         }
     }
 
@@ -317,6 +420,9 @@ impl DraftLane {
     }
 
     fn base_rules(&self) -> String {
+        if self.source == DraftSource::CountedAtOpen {
+            return "lane N (counted), its prices not measured yet".to_string();
+        }
         if let DraftSource::Counted(c) = &self.source {
             return format!(
                 "lane N (counted): the rule of om_regulator::counted over every token of the one greedy decode sequence of a step, \
@@ -999,6 +1105,13 @@ impl LaneState {
             DraftSource::Session => (LOOKUP_LANE, None),
             DraftSource::Recall(_) => (RECALL_LANE, None),
             DraftSource::Counted(c) => (COUNTED_LANE, Some(c.rule()?)),
+            DraftSource::CountedAtOpen => {
+                return Err(refuse(
+                    "drive.lane",
+                    "the counted lane has no prices yet",
+                    "source=CountedAtOpen",
+                ))
+            }
         };
         Ok(LaneState {
             key: lane_key(name),

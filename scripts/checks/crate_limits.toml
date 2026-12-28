@@ -186,7 +186,9 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 17900 -> 18300 with packet POOLS, 2026-12-26: lane R asks the regulator how much of an offer to draft and tells it how many
 # of the tokens were right (lane.rs). The count is 18,094.
 # 18300 -> 18350, with POOLS with packet CIRC (PR-CIRC-2), 2026-12-26: lane S's read of recorded text with no engine (SessionRead).
-src_lines = 18350
+# 18350 -> 18900 with packets SPEC-D8 and DRAFT-ON (ONE_MIND.md §3.7.21, §3.7.23), 2026-12-28: lane N (lane.rs) and the prices of
+# a checking pass, measured when the driver opens (price.rs, 320 lines). The count is 18,857.
+src_lines = 18900
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -226,8 +228,10 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # stores, and a recorded reply that holds reasoning can be forced (text.rs).
 # Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 25250 -> 25400 for --draft counted and a lane on either engine
 # (main.rs, mlx.rs). The count is 25,314.
+# Packet DRAFT-ON (§3.7.23), 2026-12-28: 25400 -> 25450 for the lane as the MLX engine's default, --draft off and what
+# GET /v1/engine says of it. The count is 25,402.
 [om-server]
-src_lines = 25400
+src_lines = 25450
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

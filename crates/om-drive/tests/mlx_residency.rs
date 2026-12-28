@@ -15,11 +15,12 @@ use om_core::ir::{
     AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile, Reported,
 };
 use om_core::{Attach, CoreLog, Entry, GeometryExtras, Identity, ModelSource, StepReceipt};
+use om_drive::activation::logged_entries;
 use om_drive::width::WidthSeeds;
 use om_drive::{
-    lane_regulator_policy, regulator_policy, unit_weights, CountedLane, DraftLane, DraftLength,
-    DraftSource, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch, MlxSource, Outcome,
-    PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
+    lane_regulator_policy, regulator_policy, unit_weights, Activation, ActivationEntry, DraftLane,
+    DraftLength, DraftSource, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch, MlxSource,
+    Outcome, PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
 };
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::Dtype;
@@ -27,7 +28,6 @@ use om_engine_sys::engine::{
     AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
 };
 use om_ir::digest::Digest32;
-use om_regulator::ir::chance::Price;
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
 use std::collections::BTreeMap;
@@ -616,27 +616,15 @@ fn step_stream() {
     }
 }
 
-/// The spec with the draft lane `OM_STEP_DRAFT` names, `off`, `lookup` or
-/// `counted:N=C,...,after=C` in hundredths of a plain step, and the regulator
-/// as the server starts it (`--regulator shadow`).
+/// The spec with the draft lane `OM_STEP_DRAFT` names, `off`, `lookup`,
+/// `counted:N=C,...,after=C` in hundredths of a plain step or `counted`, whose
+/// prices the driver measures when it opens and states (packet DRAFT-ON), and
+/// the regulator as the server starts it (`--regulator shadow`).
 fn drafting(spec: &EngineSpec, sched: SchedulerConfig, lane: &str) -> (EngineSpec, DriveConfig) {
     let (mut spec, mut config, weights) = (spec.clone(), config(sched), unit_weights().unwrap());
     let source = match lane.strip_prefix("counted:") {
-        Some(stated) => {
-            let mut c = CountedLane {
-                prices: Vec::new(),
-                after: 0,
-            };
-            for part in stated.split(',') {
-                let (name, cost) = part.split_once('=').unwrap();
-                let hundredths = cost.parse().unwrap();
-                match name.parse() {
-                    Ok(length) => c.prices.push(Price { length, hundredths }),
-                    Err(_) => c.after = hundredths,
-                }
-            }
-            DraftSource::Counted(c)
-        }
+        Some(stated) => DraftSource::Counted(stated.parse().unwrap()),
+        None if lane == "counted" => DraftSource::CountedAtOpen,
         None => DraftSource::Session,
     };
     let running = config.sched.max_running;
@@ -650,6 +638,13 @@ fn drafting(spec: &EngineSpec, sched: SchedulerConfig, lane: &str) -> (EngineSpe
         });
         lane_regulator_policy(Mode::Shadow, 2 * running, weights).unwrap()
     };
+    if lane == "counted" {
+        let logged = logged_entries(&config.sched, Mode::Shadow, config.sched_policy, None);
+        let logged = logged.into_iter().filter_map(|(n, v)| Some((n, v?)));
+        let entries = logged.map(|(n, v)| ActivationEntry::new(n, v, "test"));
+        config.activation = Some(Activation::new(vec![], entries.collect()).unwrap());
+        config.pipeline_depth = 1;
+    }
     (spec, config)
 }
 
@@ -662,11 +657,12 @@ fn drafts(driver: &Driver) -> (u64, u64, u64) {
     })
 }
 
-/// Packet DRAFT-M1 (evidence/metal4/draft-m1/PREREG.txt): the prompts of
-/// `OM_STEP_PROMPTS` one after another through one driver, until a token of
+/// Packets DRAFT-M1 and DRAFT-ON (evidence/metal4/draft-m1/PREREG.txt and
+/// draft-on/PREREG.txt): the prompts of `OM_STEP_PROMPTS` through one driver,
+/// `OM_STEP_STREAMS` at once (1 unless given), each until a token of
 /// `OM_STEP_STOP` or `OM_STEP_NEW` tokens, under the lane of `OM_STEP_DRAFT`
-/// (`drafting`). One line a prompt, times from its submission, and one line of
-/// totals, for scripts/bench/draft_read.py.
+/// (`drafting`). A line of how the driver opened, one a prompt with times from
+/// its submission, and one of totals, for scripts/bench/draft_read.py.
 #[test]
 #[ignore = "prints times"]
 fn draft_stream() {
@@ -684,30 +680,45 @@ fn draft_stream() {
         unreachable!()
     };
     (source.overlap, source.state_residency) = (true, true);
+    let streams: usize = std::env::var("OM_STEP_STREAMS").map_or(1, |n| n.parse().unwrap());
     // The server's page.
-    let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;
-    let sched = sched(&spec, 64, (longest + new).div_ceil(64), 6, 1);
+    let (n, longest) = (streams as u32, prompts.iter().map(Vec::len).max().unwrap());
+    let pages = n * (longest as u32 + new).div_ceil(64);
+    let sched = sched(&spec, 64, pages, 6 * n, n);
     let (spec, config) = drafting(&spec, sched, &var("OM_STEP_DRAFT"));
+    let start = std::time::Instant::now();
     let mut driver = Driver::open(config, &spec, identity).unwrap();
-    for (i, prompt) in prompts.into_iter().enumerate() {
-        let mut request = request(i, prompt, new);
-        request.stop_tokens.clone_from(&stop);
+    let said = driver.activation().and_then(|a| a.get("draft"));
+    println!(
+        "{{\"open_ns\": {}, \"draft\": {:?}}}",
+        start.elapsed().as_nanos(),
+        said.map_or("", |e| &e.value)
+    );
+    for (group, asked) in prompts.chunks(streams).enumerate() {
         let (before, start) = (driver.stats().steps, std::time::Instant::now());
-        driver.submit(request).unwrap();
-        let (mut tokens, mut at) = (Vec::new(), Vec::new());
+        for (i, prompt) in asked.iter().enumerate() {
+            let mut request = request(group * streams + i, prompt.clone(), new);
+            request.stop_tokens.clone_from(&stop);
+            driver.submit(request).unwrap();
+        }
+        let mut out = vec![(Vec::new(), Vec::new()); asked.len()];
         while !driver.core().is_idle() {
             driver.step().unwrap();
             let now = start.elapsed().as_nanos();
-            for (_, token) in driver.take_produced() {
+            for (id, token) in driver.take_produced() {
+                let (tokens, at) = &mut out[(id as usize - 1) % streams];
                 tokens.push(token);
                 at.push(now);
             }
         }
         driver.run_until_idle().unwrap();
         let steps = driver.stats().steps - before;
-        println!(
-            "{{\"prompt\": {i}, \"tokens\": {tokens:?}, \"at_ns\": {at:?}, \"steps\": {steps}}}"
-        );
+        for (i, (tokens, at)) in out.iter().enumerate() {
+            println!(
+                "{{\"prompt\": {}, \"tokens\": {tokens:?}, \"at_ns\": {at:?}, \"steps\": {steps}}}",
+                group * streams + i
+            );
+        }
     }
     let (passes, drafted, accepted) = drafts(&driver);
     println!("{{\"passes\": {passes}, \"drafted\": {drafted}, \"accepted\": {accepted}}}");
@@ -731,7 +742,7 @@ fn a_lane_changes_nothing(lane: &str, ahead: bool) -> Option<u64> {
     let said = [passage(0, 12), passage(0, 12), passage(0, 6)].concat();
     let run = |lane: &str| {
         let clock = std::time::Instant::now();
-        let (spec, config) = drafting(&spec, sched(&spec, PAGE, 3, 6, 1), lane);
+        let (spec, config) = drafting(&spec, sched(&spec, PAGE, 6, 6, 1), lane);
         let mut driver = Driver::open(config, &spec, identity.clone()).unwrap();
         let mut tokens = Vec::new();
         for i in 0..2 {
@@ -752,6 +763,9 @@ fn a_lane_changes_nothing(lane: &str, ahead: bool) -> Option<u64> {
             }
         }
         let (drafts, used) = (drafts(&driver), driver.overlap().unwrap().used);
+        if let Some(said) = driver.activation().and_then(|a| a.get("draft")) {
+            println!("{lane}: {} ({})", said.value, said.source);
+        }
         println!(
             "{lane}: ahead={used} (passes, drafted, accepted)={drafts:?} in {:?}",
             clock.elapsed()
@@ -764,7 +778,8 @@ fn a_lane_changes_nothing(lane: &str, ahead: bool) -> Option<u64> {
     assert_eq!(got, tokens);
     assert!(after.iter().all(|(at, state)| states[at] == *state));
     assert_eq!(none, (0, 0, 0));
-    assert!(after.len() < states.len() && drafts.2 > 0);
+    // At prices of its own the lane may find that no pass pays here.
+    assert!(lane == "counted" || (after.len() < states.len() && drafts.2 > 0));
     Some(used)
 }
 
@@ -778,6 +793,11 @@ fn the_lookup_lane_changes_no_token_and_no_state_of_the_4bit_model() {
 fn the_counted_lane_changes_no_token_and_no_state_of_the_4bit_model() {
     let used = a_lane_changes_nothing("counted:7=260,3=180,1=127,after=0", false);
     assert!(used.is_none_or(|n| n == 0));
+}
+
+#[test]
+fn the_counted_lane_at_prices_it_measured_changes_nothing_of_the_4bit_model() {
+    a_lane_changes_nothing("counted", true);
 }
 
 #[test]

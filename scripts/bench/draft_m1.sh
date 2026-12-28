@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packet DRAFT-M1, stage 2 (evidence/metal4/draft-m1/PREREG.txt): takes the prices of a drafted step on this machine, then times replies
 # with drafting off, copying, and the counted rule, and mlx-lm's, in process, three rounds, the order turned round in the second.
-# Provenance: written in this repository, 2026-12-28. Caller: .github/workflows/draft-m1.yml. Reader: draft_read.py.
+# Provenance: written in this repository, 2026-12-28. Caller: .github/workflows/draft-m1.yml up to commit 025311f3. Reader: draft_read.py.
 # Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<checkpoint folder> scripts/bench/draft_m1.sh 8bit|4bit <weights digest> <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."

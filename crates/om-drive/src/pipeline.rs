@@ -14,14 +14,18 @@
 //! functions with the inputs read from a log, so a replay is not a second
 //! implementation that could agree with the first by accident.
 
+use crate::activation::{Activation, ActivationEntry};
 use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource, SchedPolicy};
 use crate::journal::{CheckpointParts, Journal};
-use crate::lane::{DraftLane, DraftSource, DraftingPolicy, LaneState, LaneTables, MLX_DRAFTS};
+use crate::lane::{
+    DraftLane, DraftSource, DraftingPolicy, LaneState, LaneTables, MLX_DRAFTS, NO_LANE, STATED,
+};
 use crate::map;
 use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Inner, Knowledge, RegSide,
     RegulatedPolicy, Shared,
 };
+use crate::price;
 use crate::record::{
     alone_band, check_record, ForwardLog, ForwardRecord, PreRead, Recorder, StepKernels,
 };
@@ -135,7 +139,7 @@ pub(crate) struct Pipeline {
     /// Packet INT-4. Written into the run directory with the logs.
     width_seeds: Option<crate::width::WidthSeeds>,
     /// Packet INT-5. Likewise.
-    activation: Option<crate::activation::Activation>,
+    activation: Option<Activation>,
     rec: Recorder,
     pub inputs: InputLog,
     pub decisions: DecisionLog,
@@ -513,8 +517,7 @@ impl Pipeline {
             l.check()?;
             // Acting would choose between lengths, and more than one is no
             // lossless set on MLX; lane N chooses its own.
-            let own = matches!(l.source, DraftSource::Counted(_));
-            if reg.mode() == Mode::Acting && (own || backend != Backend::Reference) {
+            if reg.mode() == Mode::Acting && (l.is_counted() || backend != Backend::Reference) {
                 return Err(refuse(
                     "drive.lane",
                     "an acting regulator does not choose lengths for the counted lane, nor on the MLX executor",
@@ -558,9 +561,25 @@ impl Pipeline {
                 ));
             }
         }
-        let mut engine = engine;
-        if let Some(DraftSource::Counted(_)) = lane.as_ref().map(|l| &l.source) {
+        let (mut engine, mut lane, mut served) = (engine, lane, served);
+        let mut activation = cfg.activation.clone();
+        if lane.as_ref().is_some_and(DraftLane::is_counted) {
             engine.set_tops(true)?;
+        }
+        let at_open = matches!(&lane, Some(l) if l.source == DraftSource::CountedAtOpen);
+        // Without the lane the run could hold two steps in flight, and the
+        // engine was made for one; without an activation nothing would say
+        // at which prices the run was made.
+        if at_open && (served_depth(cfg, false)?.depth != 1 || activation.is_none()) {
+            return Err(refuse(
+                "drive.lane",
+                "the counted lane measures its prices with one step in flight and an activation to state them in",
+                format!(
+                    "pipeline_depth={}, activation={}",
+                    cfg.pipeline_depth,
+                    activation.is_some()
+                ),
+            ));
         }
         if served.depth > 1 {
             // Two steps in flight: the recorder cannot read a step's pages
@@ -586,6 +605,21 @@ impl Pipeline {
                 generation: s.generation,
             })
             .collect();
+        if at_open {
+            let pages: Vec<PageId> = pages.iter().map(page_id).collect();
+            let slots: Vec<SnapshotId> = snaps.iter().map(snap_id).collect();
+            let (counted, why) =
+                price::measure(&mut engine, &pages, &slots, cfg.sched.page_tokens)?;
+            lane = counted.map(|c| DraftLane {
+                source: DraftSource::Counted(c),
+                ..DraftLane::counted_at_open()
+            });
+            served = served_depth(cfg, lane.is_some())?;
+            let said = lane.as_ref().map_or(NO_LANE.to_owned(), DraftLane::stated);
+            activation = activation
+                .map(|a| a.with(ActivationEntry::new(STATED, said, why)))
+                .transpose()?;
+        }
         let mode = reg.mode();
         let prep = forward_prep(&identity, env);
         let lane_state = lane
@@ -645,7 +679,7 @@ impl Pipeline {
             engine,
             step_cost: cfg.step_cost.clone(),
             width_seeds: cfg.width_seeds.clone(),
-            activation: cfg.activation.clone(),
+            activation,
             rec: Recorder::new(identity, cfg.sched.page_tokens, cfg.ms_per_tick, kernels)?,
             inputs: InputLog::new(),
             decisions: DecisionLog::new(),
@@ -979,10 +1013,7 @@ impl Pipeline {
             regulator_policy: om_regulator::policy_digest(reg.policy()),
             regulator_mode: reg.policy().mode(),
             ms_per_tick,
-            activation: self
-                .activation
-                .as_ref()
-                .map(crate::activation::Activation::digest),
+            activation: self.activation.as_ref().map(Activation::digest),
         };
         drop(shared);
         self.rec.checkpoint(parts, Arc::clone(journal))
@@ -1356,6 +1387,11 @@ impl Pipeline {
     /// Packet F3-CAPTURE. The depth asked, the depth served, and why.
     pub fn served(&self) -> ServedDepth {
         self.served
+    }
+
+    /// What the run runs under, with what opening measured.
+    pub fn activation(&self) -> Option<&Activation> {
+        self.activation.as_ref()
     }
 
     /// Steps submitted and not finished.
@@ -1902,7 +1938,7 @@ pub(crate) struct Logs {
     pub forward: ForwardLog,
     pub sched_policy: om_ir::digest::Digest32,
     pub width_seeds: Option<crate::width::WidthSeeds>,
-    pub activation: Option<crate::activation::Activation>,
+    pub activation: Option<Activation>,
 }
 
 /// Result of deriving or supplying a model's kernel needs: either the list

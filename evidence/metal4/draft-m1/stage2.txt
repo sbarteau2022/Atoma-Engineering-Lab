@@ -1,0 +1,62 @@
+Stage 2, GitHub Actions run 52210977957, commit dcafce2e, 2026-12-28 02:43Z to about 03:14Z. Judged by scripts/bench/draft_read.py in the run itself.
+Every record: stage2-runs.tar.gz (per reply the token ids and a time for each token; the price records; the environment).
+
+== machine
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+
+== 8bit: prices taken first, then the arms
+15=581,7=323,3=225,1=181,after=44
+commit=dcafce2e54cc5d524d7af78ef0bd0ff7b7607aa2a3d343b6a1c1dfb688c5a18d prompts=586478234b5bf6e699cebc64b4338fec798e21d3904007024493c6a3279907cc
+Darwin 27.0.0 arm64
+mlx 0.32.5 mlx-lm 0.32.2 {'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'applegpu_g13g', 'max_buffer_length': 3758096384, 'resource_limit': 499000}
+8bit: 2217 tokens in 16 replies
+arm      tokens a second, by round       over off, by round    first token ms   tokens a step
+off         44.17    44.97    45.00      1.000  1.000  1.000         224.2           1.000   0 passes, 0 of 0 drafts right
+lookup      46.60    48.77    46.36      1.055  1.085  1.030         194.0           1.418   241 passes, 649 of 1155 drafts right
+counted     49.59    52.29    52.95      1.123  1.163  1.177         202.6           1.250   105 passes, 440 of 637 drafts right
+mlxlm       48.22    48.19    47.96      1.092  1.072  1.066         306.3           1.000   0 passes, 0 of 0 drafts right
+over off by kind, median round: lookup agent 1.158 code 2.074 math 0.907 chat 0.980; counted agent 1.276 code 1.954 math 1.035 chat 1.014; mlxlm agent 1.075 code 1.060 math 1.059 chat 1.077
+replies equal to round 1 of off: off 48 of 48, lookup 48 of 48, counted 48 of 48, mlxlm 30 of 48
+
+L1 HOLDS: drafting changes no token of any reply
+L2 HOLDS: the counted rule is at least 1.10 times as fast as no drafting (1.163) and faster in every round
+L3 HOLDS: and no slower than copying (1.055)
+
+== 4bit: prices taken first, then the arms
+15=877,7=487,3=300,after=53
+commit=dcafce2e54cc5d524d7af78ef0bd0ff7b7607aa2a3d343b6a1c1dfb688c5a18d prompts=586478234b5bf6e699cebc64b4338fec798e21d3904007024493c6a3279907cc
+Darwin 27.0.0 arm64
+mlx 0.32.5 mlx-lm 0.32.2 {'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'applegpu_g13g', 'max_buffer_length': 3758096384, 'resource_limit': 499000}
+4bit: 2149 tokens in 16 replies
+arm      tokens a second, by round       over off, by round    first token ms   tokens a step
+off         66.84    73.20    69.00      1.000  1.000  1.000         184.2           1.000   0 passes, 0 of 0 drafts right
+lookup      54.87    63.86    63.69      0.821  0.872  0.923         175.1           1.283   243 passes, 471 of 1035 drafts right
+counted     70.36    73.28    75.60      1.053  1.001  1.096         182.3           1.094   37 passes, 184 of 243 drafts right
+mlxlm       82.66    79.58    77.36      1.237  1.087  1.121         298.6           1.000   0 passes, 0 of 0 drafts right
+over off by kind, median round: lookup agent 0.758 code 1.428 math 0.814 chat 0.891; counted agent 1.102 code 1.184 math 1.053 chat 1.018; mlxlm agent 1.258 code 1.206 math 1.082 chat 1.093
+replies equal to round 1 of off: off 48 of 48, lookup 48 of 48, counted 48 of 48, mlxlm 27 of 48
+
+L1 HOLDS: drafting changes no token of any reply
+L4 HOLDS: the counted rule costs at most 2 percent where a pass is dear (1.053)
+
+== crates/om-drive/tests/mlx_residency.rs, the real 4-bit model on this GPU
+
+running 3 tests
+test the_counted_lane_beside_steps_ahead_changes_nothing_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 6.043568458s
+counted:7=260,3=180,1=127,after=36: ahead=14 (passes, drafted, accepted)=(3, 11, 11) in 1.520922625s
+ok
+test the_counted_lane_changes_no_token_and_no_state_of_the_4bit_model ... off: ahead=0 (passes, drafted, accepted)=(0, 0, 0) in 1.240731708s
+counted:7=260,3=180,1=127,after=0: ahead=0 (passes, drafted, accepted)=(3, 11, 11) in 976.508958ms
+ok
+test the_lookup_lane_changes_no_token_and_no_state_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 938.333042ms
+lookup: ahead=0 (passes, drafted, accepted)=(6, 22, 22) in 790.580667ms
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 21.42s
+

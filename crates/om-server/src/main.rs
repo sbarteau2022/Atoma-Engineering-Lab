@@ -287,25 +287,31 @@ const USAGE: &str =
                   step's cost is the executor's own encode_ns, the input
                   fcfs-lane+width reads. A stated table is refused.
   --draft LANE ...  with --engine: one of
+                  off
                   lookup [--draft-len N] [--efe-beta B]
                   recall --recall-store FILE [--draft-len N] [--efe-beta B]
                          [--recall-rule recent|freq|torus|flat|scope]
                          [--draft-pools N=C,...]
-                  counted --draft-prices N=C,...,after=C
+                  counted [--draft-prices N=C,...,after=C]
+                  Default: counted with --engine mlx (off with --step-program,
+                  --math fixed or --pipeline-depth 2), off with --engine
+                  reference. The tokens are the ones of a run without drafts.
                   With --engine mlx drafts are cut to 1, 3, 7 or 15 tokens,
                   and --step-program and --math fixed are refused
-  --draft counted  with --engine: OFF BY DEFAULT. Turn on draft lane N (packet
-                  SPEC-D8, ONE_MIND 3.7.21): nothing is trained and no weight
+  --draft counted  with --engine: draft lane N (packets SPEC-D8 and DRAFT-ON,
+                  ONE_MIND 3.7.21 and 3.7.23): nothing is trained and no weight
                   is added. Every repeat of the last tokens in this request and
                   in earlier ones, and the tokens the model itself ranked next,
                   are counted by how often their kind was right; the likeliest
                   line is drafted at the length the prices say pays. Requests
                   with a salt are neither read by others nor leave anything
-  --draft-prices N=C,...,after=C  with --draft counted: no default. What a step
-                  with N drafts costs here, in hundredths of a plain step,
-                  longest first, and what the plain step after one costs more,
-                  as 3=180,1=127,after=36. scripts/bench/draft_read.py --prices
-                  prints them from this machine's own record
+  --draft-prices N=C,...,after=C  with --draft counted: what a step with N
+                  drafts costs here, in hundredths of a plain step, longest
+                  first, and what the plain step after one costs more, as
+                  3=180,1=127,after=36. Not given, the server measures them
+                  when its engine opens (a few seconds), drafts nothing where
+                  no length pays, and says which in GET /v1/engine and in the
+                  run's activation, where verify-run reads them
   --draft lookup  with --engine: OFF BY DEFAULT. Turn on draft lane
                   S (packet B1-LANE): a suffix automaton over the tokens of
                   the one greedy decode sequence of a step drafts what
@@ -888,7 +894,7 @@ enum EngineConfig {
     Mlx(MlxConfig),
 }
 
-/// `--draft lookup|recall|counted`, `--draft-len N`, `--recall-store FILE`,
+/// `--draft off|lookup|recall|counted`, `--draft-len N`, `--recall-store FILE`,
 /// `--recall-rule R`, `--draft-pools N=C,...` and `--draft-prices
 /// N=C,...,after=C`, read in any order and joined once every argument is read.
 #[derive(Default)]
@@ -902,19 +908,6 @@ struct DraftFlags {
     prices: Option<CountedLane>,
 }
 
-/// `N=C,...`: draft lengths and what a step with each costs.
-fn parse_prices(v: &str) -> Option<Vec<Price>> {
-    v.split(',')
-        .map(|part| {
-            let (length, hundredths) = part.split_once('=')?;
-            Some(Price {
-                length: length.parse().ok()?,
-                hundredths: hundredths.parse().ok()?,
-            })
-        })
-        .collect()
-}
-
 /// Lane R's read rule when `--recall-rule` is not given: the rule with the
 /// best HOME tokens per step in `evidence/review/toroidal-recall-r22.txt`
 /// part 6, chosen on HOME only as part 4 fixed before the measurement.
@@ -922,15 +915,11 @@ const RECALL_DEFAULT_RULE: om_torus::recall_store::Rule = om_torus::recall_store
 
 impl DraftFlags {
     fn draft(&mut self, v: &str) -> Result<(), String> {
-        let lane = match v {
-            "lookup" => "lookup",
-            "recall" => "recall",
-            "counted" => "counted",
-            _ => {
-                return Err(format!(
-                    "--draft {v}: need lookup, recall or counted; no other draft lane exists"
-                ))
-            }
+        let lanes = ["off", "lookup", "recall", "counted"];
+        let Some(lane) = lanes.into_iter().find(|l| *l == v) else {
+            return Err(format!(
+                "--draft {v}: need off, lookup, recall or counted; no other draft lane exists"
+            ));
         };
         if let Some(old) = self.lane.filter(|o| *o != lane) {
             return Err(format!(
@@ -963,7 +952,7 @@ impl DraftFlags {
 
     /// `--draft-pools N=C,...`; om-drive checks the lengths and prices.
     fn pools(&mut self, v: &str) -> Result<(), String> {
-        self.pools = Some(parse_prices(v).ok_or_else(|| {
+        self.pools = Some(om_drive::parse_prices(v).ok_or_else(|| {
             format!("--draft-pools {v}: need lengths and their prices in hundredths of a plain step, as 3=216,1=163")
         })?);
         Ok(())
@@ -972,15 +961,8 @@ impl DraftFlags {
     /// `--draft-prices N=C,...,after=C`; om-drive checks the lengths and
     /// prices.
     fn prices(&mut self, v: &str) -> Result<(), String> {
-        let lane = v.rsplit_once(",after=").and_then(|(prices, after)| {
-            Some(CountedLane {
-                prices: parse_prices(prices)?,
-                after: after.parse().ok()?,
-            })
-        });
-        self.prices = Some(lane.ok_or_else(|| {
-            format!("--draft-prices {v}: need lengths and their prices in hundredths of a plain step, then what the step after a draft costs more, as 3=180,1=127,after=36")
-        })?);
+        let lane = v.parse().map_err(|e| format!("--draft-prices {v}: {e}"))?;
+        self.prices = Some(lane);
         Ok(())
     }
 
@@ -1007,15 +989,16 @@ impl DraftFlags {
         if self.prices.is_some() && self.lane != Some("counted") {
             return Err("--draft-prices belongs to --draft counted".into());
         }
-        if self.lane.is_none() && self.efe_beta.is_some() {
+        let none = matches!(self.lane, None | Some("off"));
+        if none && self.efe_beta.is_some() {
             return Err("--efe-beta belongs to --draft lookup or --draft recall".into());
         }
         let length = self
             .len
             .map_or(DraftLength::MatchLength, DraftLength::Fixed);
         let lane = match (self.lane, self.len) {
-            (None, None) => return Ok(None),
-            (None, Some(n)) => {
+            (None | Some("off"), None) => return Ok(None),
+            (None | Some("off"), Some(n)) => {
                 return Err(format!(
                     "--draft-len {n} belongs to --draft lookup or --draft recall"
                 ))
@@ -1052,9 +1035,10 @@ impl DraftFlags {
             }
             (Some("counted"), _) => DraftLane {
                 length,
-                source: om_drive::DraftSource::Counted(self.prices.ok_or(
-                    "--draft counted needs --draft-prices N=C,...,after=C, measured on this machine (scripts/bench/draft_read.py --prices)",
-                )?),
+                source: self.prices.map_or(
+                    om_drive::DraftSource::CountedAtOpen,
+                    om_drive::DraftSource::Counted,
+                ),
                 efe_beta: self.efe_beta,
             },
             (Some(_), _) => DraftLane {
@@ -1518,7 +1502,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             "--draft" => {
                 let v = args
                     .next()
-                    .ok_or("--draft needs lookup, recall or counted")?;
+                    .ok_or("--draft needs off, lookup, recall or counted")?;
                 draft.draft(&v)?;
                 engine_flags.push(("--draft", None));
             }
@@ -1566,8 +1550,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
         }
     }
+    let asked = draft.lane.is_some();
     config.draft = draft.lane()?;
-    mlx_config.draft.clone_from(&config.draft);
+    mlx_config.draft = match asked {
+        true => config.draft.clone(),
+        false => mlx::default_draft(&mlx_config),
+    };
     if let Some(DraftLane {
         source: om_drive::DraftSource::Recall(r),
         ..
@@ -1657,7 +1645,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--unclosed" => unclosed = true,
             "--model" => model = Some(PathBuf::from(value("a checkpoint directory")?)),
             "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
-            "--draft" => draft.draft(&value("lookup, recall or counted")?)?,
+            "--draft" => draft.draft(&value("off, lookup, recall or counted")?)?,
             "--draft-len" => draft.len(&value("a count")?)?,
             "--efe-beta" => draft.efe_beta(&value("a decimal")?)?,
             "--draft-pools" => draft.pools(&value("lengths and prices")?)?,
@@ -1671,7 +1659,11 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
-    let draft = draft.lane()?;
+    // Packet DRAFT-ON: without --draft, the lane the run's record states.
+    let draft = match draft.lane {
+        None if draft.len.is_none() => Some(DraftLane::counted_at_open()),
+        _ => draft.lane()?,
+    };
     if step_program != StepProgram::Off && engine != EngineName::Mlx {
         return Err(format!(
             "verify-run: --step-program belongs to --engine mlx, not to --engine {}",
@@ -3422,6 +3414,9 @@ fn lane_words(lane: Option<&DraftLane>) -> String {
         om_drive::DraftSource::Session => format!("; draft lane lookup on ({length:?})"),
         om_drive::DraftSource::Recall(r) => format!("; draft lane recall on ({length:?}, {r:?})"),
         om_drive::DraftSource::Counted(c) => format!("; draft lane counted on ({c})"),
+        om_drive::DraftSource::CountedAtOpen => {
+            "; draft lane counted, its prices measured at the start".to_owned()
+        }
     }
 }
 
@@ -3497,6 +3492,12 @@ fn start_lines(
         lines.push(format!(
             "om-server: scheduler policy {} (--sched-policy)",
             i.sched_policy
+        ));
+    }
+    if let Some(d) = &i.draft {
+        lines.push(format!(
+            "om-server: draft lane {} (source: {})",
+            d.value, d.source
         ));
     }
     if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
@@ -3934,7 +3935,7 @@ mod tests {
     }
 
     #[test]
-    fn the_draft_lane_is_off_unless_named_and_either_engine_takes_it() {
+    fn a_draft_lane_is_named_or_the_default_of_the_mlx_engine() {
         let base = ["--engine", "reference", "--model", "/m", "--run-dir", "/r"];
         let draft_of = |extra: &[&str]| {
             let mut a = base.to_vec();
@@ -3992,7 +3993,10 @@ mod tests {
         }
         assert_eq!(
             draft_of(&["--draft", "mtp"]),
-            Err("--draft mtp: need lookup, recall or counted; no other draft lane exists".into())
+            Err(
+                "--draft mtp: need off, lookup, recall or counted; no other draft lane exists"
+                    .into()
+            )
         );
         assert_eq!(
             draft_of(&["--draft-len", "4"]),
@@ -4164,9 +4168,22 @@ mod tests {
             lane_words(Some(&counted())),
             format!("; draft lane counted on ({prices})")
         );
+        // Packet DRAFT-ON: without prices they are measured at the start.
+        let at_open = DraftLane::counted_at_open();
+        assert_eq!(draft_of(&["--draft", "counted"]), Ok(Some(at_open.clone())));
+        assert!(lane_words(Some(&at_open)).contains("measured at the start"));
+        assert_eq!(draft_of(&["--draft", "off"]), Ok(None));
         for (args, says) in [
-            (&["--draft", "counted"][..], "needs --draft-prices"),
             (&flags[2..], "belongs to --draft counted"),
+            (
+                &["--draft", "off", "--draft-len", "2"],
+                "belongs to --draft lookup",
+            ),
+            (&["--draft", "off", "--draft", "counted"], "one lane only"),
+            (
+                &["--draft", "counted", "--draft-len", "2"],
+                "chooses its lengths by its prices",
+            ),
             (
                 &["--draft", "lookup", "--draft-prices", prices],
                 "belongs to --draft counted",
@@ -4189,7 +4206,7 @@ mod tests {
         }
         // Either engine takes a lane; without one there is nothing to draft.
         let mlx = ["--engine", "mlx", "--model", "/m", "--run-dir", "/r"];
-        match parse(&[&mlx[..], &flags[..]].concat()) {
+        let served = |args: &[&str]| match parse(&[&mlx[..], args].concat()) {
             Ok(Command::Serve {
                 engine:
                     Some(EngineArgs {
@@ -4197,9 +4214,16 @@ mod tests {
                         ..
                     }),
                 ..
-            }) => assert_eq!(c.draft, Some(counted())),
+            }) => c.draft,
             other => panic!("{other:?}"),
-        }
+        };
+        assert_eq!(served(&flags), Some(counted()));
+        // Packet DRAFT-ON: on by default where it is built, off when asked.
+        assert_eq!(served(&[]), Some(at_open));
+        assert_eq!(served(&["--draft", "off"]), None);
+        assert_eq!(served(&["--step-program", "compiled"]), None);
+        assert_eq!(served(&["--math", "fixed"]), None);
+        assert_eq!(served(&["--pipeline-depth", "2"]), None);
         assert_eq!(
             parse(&["--draft", "lookup"]),
             Err(
@@ -4259,6 +4283,7 @@ mod tests {
             regulator: "shadow",
             identity: String::new(),
             activation: "a1".to_string(),
+            draft: None,
             run_dir: "/r".to_string(),
             pages: 256,
             page_tokens: 16,
@@ -4626,7 +4651,8 @@ mod tests {
                 run_dir: "/r".into(),
                 manifest_digest: Some([0xab; 32]),
                 model: "/m".into(),
-                draft: None,
+                // Packet DRAFT-ON: the lane the record states.
+                draft: Some(DraftLane::counted_at_open()),
                 step_program: StepProgram::Off,
                 math: Math::Library,
             })

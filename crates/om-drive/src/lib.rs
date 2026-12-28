@@ -97,6 +97,7 @@ pub mod map;
 pub mod memory;
 mod pipeline;
 pub mod policy;
+pub(crate) mod price;
 pub mod recall_source;
 pub mod record;
 pub mod restore;
@@ -113,10 +114,11 @@ pub use driver::{
     DriveError, DriveStats, Driver, Ended, Outcome, ShutdownMode, StepKind, StepReport,
 };
 pub use front::{
-    Service, ServiceHandle, ShutdownEnd, SpawnOptions, SubmitError, SubmitSpec, TokenStream,
+    Opened, Service, ServiceHandle, ShutdownEnd, SpawnOptions, SubmitError, SubmitSpec, TokenStream,
 };
 pub use lane::{
-    CountedLane, DraftLane, DraftLength, DraftSource, LaneTables, RecallLane, SessionRead,
+    parse_prices, CountedLane, DraftLane, DraftLength, DraftSource, LaneTables, RecallLane,
+    SessionRead,
 };
 pub use memory::{MemoryReport, MemorySeen, MemoryWatch, PlannedMemory};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};
