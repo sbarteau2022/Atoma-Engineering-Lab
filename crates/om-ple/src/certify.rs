@@ -340,7 +340,7 @@ fn told(desk: &Desk, left: &[Given]) -> Result<String, String> {
             );
         }
     }
-    out.push_str("File the report again with the value the governing source gives, or make its what plainer if the auditor read another thing, and call certify_givens. After two readings, a given that you file again with because, naming the documents that settle it, is taken as settled and marked so. That does not hold for the instructions' own value against a document of the project that the auditor read: no reason of yours settles that, and calling the sentence an order does not either. File the document's value. Only where the instructions say in words that their value is to be used whatever the files say, quote those words. One that no document settles does not go to a package: put it in open, and have the deliverable say so.\n");
+    out.push_str("File the report again with the value the governing source gives, or make its what plainer if the auditor read another thing, and call certify_givens. After two readings, a given that you file again with because, naming the documents that settle it, is taken as settled and marked so. That does not hold for the instructions' own value against a document of the project that the auditor read or names: no reason of yours settles that, and calling the sentence an order does not either. File the document's value. Only where the instructions say in words that their value is to be used whatever the files say, quote those words. One that no document settles does not go to a package: put it in open, and have the deliverable say so.\n");
     Err(out + &all)
 }
 
@@ -508,6 +508,8 @@ pub fn file(desk: &Desk, packet: &Packet, mut readings: Vec<Reading>) -> Result<
             r.document = packet.named(&desk.task.workdir, &r.document);
         }
         if let Err(why) = sources.show(&r.document, &r.quote, &r.value) {
+            refused.push(format!("{}: {why}", r.name));
+        } else if let Some(why) = r.owes() {
             refused.push(format!("{}: {why}", r.name));
         }
     }

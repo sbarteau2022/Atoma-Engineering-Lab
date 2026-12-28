@@ -296,6 +296,9 @@ pub struct Reading {
     pub place: String,
     pub quote: String,
     pub doubts: String,
+    /// Needed where no file was read: the value a document of the project
+    /// states for the same thing, with that document, or "none".
+    pub conflict: String,
 }
 
 impl Reading {
@@ -308,6 +311,7 @@ impl Reading {
             place: field(node, "place"),
             quote: field(node, "quote"),
             doubts: field(node, "doubts"),
+            conflict: field(node, "conflict"),
         };
         let of = format!("the reading of {:?}", reading.name);
         if reading.value.is_empty() {
@@ -329,6 +333,31 @@ impl Reading {
         Ok(reading)
     }
 
+    /// What it says a document of the project states instead, if any.
+    fn differs(&self) -> Option<&str> {
+        let said = self.conflict.to_lowercase();
+        let first = said.split(|c: char| !c.is_alphanumeric()).next();
+        let none = ["", "n", "na", "no", "none", "not", "nothing"];
+        first
+            .filter(|w| !none.contains(w))
+            .map(|_| self.conflict.as_str())
+    }
+
+    /// What is missing of a value that was read in no file: whether a document
+    /// of the project states another.
+    pub fn owes(&self) -> Option<String> {
+        if self.value.is_empty() || self.file() || self.document == CALC {
+            return None;
+        }
+        if self.conflict.is_empty() {
+            return Some("you read this value in no file of the project: say in conflict what a project document states for the same thing, its value and the document, whichever you think governs, or none".to_string());
+        }
+        let theirs = numbers(self.differs()?).into_iter().next()?;
+        (Rat::parse(&self.value).ok()? == theirs).then(|| {
+            "conflict names the same value as yours: if a project document states it, read it there and name that document as its source; otherwise conflict is none".to_string()
+        })
+    }
+
     /// Whether it is a value read in a file.
     fn file(&self) -> bool {
         let bare = [BRIEF, CALC, APPLICATION, STANDARD];
@@ -346,6 +375,9 @@ impl Reading {
                 self.place
             )
         };
+        if let Some(other) = self.differs() {
+            let _ = write!(out, " (a project document states otherwise: {other})");
+        }
         if !self.doubts.is_empty() {
             let _ = write!(out, " (its doubts: {})", self.doubts);
         }
@@ -890,13 +922,22 @@ pub fn stands(given: &Given, readings: &[Reading], claim: Option<&Claim>, anew: 
     let agrees = |r: &&Reading| {
         !r.value.is_empty() && agree(mine, (&r.value, &r.unit), worked || r.document == CALC)
     };
+    // The instructions' own value, wherever it is said to come from.
+    let theirs = given.document == BRIEF || !given.file() && claim.is_some_and(|c| c.states(given));
+    let met = |r: &&Reading| r.file() && agrees(r);
+    if theirs && !given.outright() && !readings.iter().any(|r| met(&r)) {
+        let other = |r: &&Reading| r.file() || r.differs().is_some();
+        if let Some(reading) = readings.iter().rev().find(other) {
+            return Standing::Disputed(reading.words());
+        }
+    }
     if let Some(reading) = readings.iter().rev().find(agrees) {
         let other = claim.filter(|c| !c.states(given));
         return match (other, given.document.as_str()) {
             (Some(c), _) => Standing::Corrected(amount(&c.value, &c.unit)),
             (_, CALC) => Standing::Worked,
             (_, STANDARD) => Standing::Recalled,
-            (_, BRIEF) if reading.document == BRIEF => Standing::BriefOnly,
+            (_, BRIEF) if !reading.file() => Standing::BriefOnly,
             _ => Standing::Confirmed,
         };
     }
@@ -1291,6 +1332,50 @@ mod tests {
         // documents differ, a reason still counts.
         assert!(!disputed(stand(BRIEF, "8 h", &[blank.clone(), blank])));
         assert!(!disputed(stand("/app/letter.eml", "8 h", &twice)));
+    }
+
+    /// A live run: both read "The tank has to last 8 h" from the brief, the
+    /// auditor wrote beside it that the client's document asks for 24 h, and
+    /// the 8 h was certified because the two numbers met.
+    #[test]
+    fn two_readings_of_the_brief_do_not_meet_over_a_document_that_differs() {
+        let said = claim("8", "h", 1);
+        let mut g = given("8", "h", BRIEF);
+        g.quote = "The tank has to last 8 h.".to_string();
+        g.because = "the task's words are an order".to_string();
+        let brief = |conflict: &str| Reading {
+            conflict: conflict.to_string(),
+            ..reading("8", "h", BRIEF)
+        };
+        let stand = |g: &Given, r: &[Reading]| stands(g, r, Some(&said), true);
+        for none in ["none", "None found.", "no document states it", "n/a"] {
+            assert_eq!(stand(&g, &[brief(none)]), Standing::BriefOnly, "{none}");
+        }
+        let differs = brief("24 h in /app/requirements.docx, table 1 row 2");
+        let stood = stand(&g, &[differs.clone(), differs.clone()]);
+        assert!(
+            matches!(&stood, Standing::Disputed(s) if s.contains("24 h in /app")),
+            "{stood:?}"
+        );
+        // Nor does a second look at the brief undo what a document was read to say.
+        let filed = reading("24", "h", "/app/requirements.docx");
+        let turned = stand(&g, &[filed, brief("none")]);
+        assert!(matches!(turned, Standing::Disputed(_)), "{turned:?}");
+        // The instructions may still say outright that their value is used,
+        // and a document that says the same settles it.
+        let mut outright = g.clone();
+        outright.quote = "Use 8 h whatever the files say.".to_string();
+        assert_eq!(
+            stand(&outright, std::slice::from_ref(&differs)),
+            Standing::BriefOnly
+        );
+        let same = reading("8", "h", "/app/letter.eml");
+        assert_eq!(stand(&g, &[differs, same]), Standing::Confirmed);
+        // What only the instructions state is not called confirmed, whatever
+        // the auditor calls them.
+        let mut called = brief("none");
+        called.document = APPLICATION.to_string();
+        assert_eq!(stand(&g, &[called]), Standing::BriefOnly);
     }
 
     #[test]

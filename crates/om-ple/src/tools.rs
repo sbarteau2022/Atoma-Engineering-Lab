@@ -502,6 +502,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             "file_givens",
             "File what you read: one reading for each given of your report, all in one call. The quote of each is looked up in its document; one that is not there is refused.",
             vec![param("readings", list(ParamType::Object { props: vec![
+                param("conflict", text(1024), false, "Needed where you read the value in no project file: what a project document states for the same thing, its value and the document (24 h in requirements.docx), whichever you think governs; none where no document states another."),
                 param("document", text(1024), false, "The file it stands in; brief for the task's instructions, calc for a line of your workbook, application for the task's own applications, standard for a code that is not among the files."),
                 param("doubts", text(2048), false, "What speaks for another value: another document, revision or reading. Where you found none, where you looked."),
                 param("name", text(128), true, "The given's name, as your report has it."),

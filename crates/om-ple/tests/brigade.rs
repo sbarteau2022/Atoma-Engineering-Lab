@@ -240,7 +240,9 @@ fn mass(stated: bool) -> Value {
 }
 
 fn reading(stated: bool) -> Value {
-    json!({"readings": [mass(stated)]})
+    let mut mass = mass(stated);
+    mass["conflict"] = json!("none");
+    json!({"readings": [mass]})
 }
 
 fn sitrep() -> Value {
@@ -1518,6 +1520,53 @@ fn a_wrong_value_of_the_task_is_found_and_no_package_can_rest_on_it() {
     let kept = records_after(ws, &dir);
     let said = om_ple::receipts::replay(&kept[0], None);
     assert!(said.is_ok(), "{said:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The auditor may read the task's own words too. It must then say whether a
+/// document of the project differs, and if one does nothing is certified.
+#[test]
+fn an_auditor_who_reads_the_task_itself_must_say_what_the_files_say() {
+    let place = Place::new("conflict");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.6\n").unwrap();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        let read = |conflict: Option<&str>| {
+            let mut read = reading(true);
+            let one = read["readings"][0].as_object_mut().unwrap();
+            one.remove("conflict");
+            if let Some(conflict) = conflict {
+                one.insert("conflict".to_string(), json!(conflict));
+            }
+            read
+        };
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", report(mass(true))),
+            (Who::Lead, 1) => make("certify_givens", json!({"minutes": 60})),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Reader, 0) => make("file_givens", read(None)),
+            (Who::Reader, 1) => make("file_givens", read(Some("9.8 kg in loads.csv"))),
+            (Who::Reader, 2) => make("file_givens", read(Some("9.6 kg in loads.csv"))),
+            (Who::Reader, _) => make("finish", finish(0, "Read.")),
+            (other, _) => panic!("{other:?} has no part in this"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
+    send(&mut ws, place.task(7200, STATED));
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let read = results(last(Who::Reader));
+    assert!(read[0].contains("say in conflict"), "{}\n{logs}", read[0]);
+    assert!(read[1].contains("the same value"), "{}\n{logs}", read[1]);
+    assert!(read[2].contains("are filed"), "{}\n{logs}", read[2]);
+    let lead = results(last(Who::Lead));
+    for part in ["NOT CERTIFIED: 1 of 1", "9.6 kg in loads.csv"] {
+        assert!(lead[1].contains(part), "{part:?}: {}\n{logs}", lead[1]);
+    }
+    drop(asked);
+    drop(ws);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

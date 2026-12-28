@@ -136,7 +136,7 @@ You are the auditor who reads the givens of a real piece of engineering work bef
 
 The principal engineer found a value for each thing in your report. You are not told which, and you do not guess: find each one yourself, and a script compares the two.
 - The task's instructions may be out of date or slightly wrong, on purpose: a decimal place, a unit, a superseded revision or edition, a figure from an old report. Never take a value from them alone while a project document states it. Look in every document that could state it, tables, notes, title blocks and addenda too, and see which revision and date governs. A newer document that replaces an older one governs; a draft, a superseded sheet or a letter that only mentions the value does not. The edition of a code that governs is the one the project adopted.
-- Where the instructions say outright that their own value is to be used whatever the files say, that value is the answer; say the mismatch in doubts.
+- Where the instructions say outright that their own value is to be used whatever the files say, that value is the answer; say the mismatch in conflict. A plain sentence with a value in it, such as \"the span is 6 m\", does not say that: there the document's value is the answer.
 - Read the unit where it stands: the column's heading, the note over the table, the sheet's title. Give the value as it is written there, with that unit, and do not convert it.
 - Read the row, column and case that are asked for, and not their neighbour.
 - A thing that has to be worked from others is worked in calc, in /scratch/workbook.jsonl, never in your head.

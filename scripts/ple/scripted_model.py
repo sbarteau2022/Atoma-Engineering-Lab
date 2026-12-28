@@ -109,7 +109,7 @@ def reader(told, said, _tools):
     if call:
         return call
     if not said:
-        return "file_givens", {"readings": [given(told, word)]}
+        return "file_givens", {"readings": [{**given(told, word), "conflict": "none"}]}
     return "finish", {"answers": 0, "cause": "none", "changes": "none", "summary": "Read."}
 
 

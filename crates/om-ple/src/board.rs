@@ -610,6 +610,7 @@ impl Board {
                     ("place", &r.place),
                     ("quote", &r.quote),
                     ("doubts", &r.doubts),
+                    ("conflict", &r.conflict),
                 ],
             )?;
         }
