@@ -5,8 +5,9 @@
 #   share  each part of a decode step computed twice, at 1, 4 and 8 streams (evidence/metal4/share-m1/PREREG.txt)
 #   ttft   the first token by the length of a prompt's pieces, one stream (evidence/metal4/ttft-m1/PREREG.txt)
 #   out    the step with a part left out, and with MLX's memory kept resident or not (evidence/metal4/out-m1/PREREG.txt)
+#   floor  the step with the run record's state hash left out, and with MLX's command buffers left whole (evidence/metal4/floor-m1/PREREG.txt)
 #   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out <out dir>
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 9p "$0" >&2; exit 2; }
@@ -88,6 +89,26 @@ elif [ "$1" = out ]; then
         [ $e = ours ] && w=wired || w=unwired
         python3 -I scripts/bench/rows_tile_read.py "$OUT" $e-served $e-$w $e-states $e-recurrence $e-attention $e-bare
     done; python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served mlxlm-served; } | tee "$OUT/summary.txt"
+elif [ "$1" = floor ]; then
+    git worktree add -q --detach "$W/tree" HEAD
+    git -C "$W/tree" apply "$TREE/scripts/bench/step_floor.patch"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    cd "$W/tree"
+    ARMS=(ours-served mlxlm-served ours-cap mlxlm-cap ours-nohash ours-nolease)
+    run() { # arm run
+        [ "${1%%-*}" = ours ] && piece=64 || piece=2048
+        # MLX reads the size at which it ends a command buffer once, when the process opens the device.
+        unset MLX_MAX_MB_PER_BUFFER; [ "${1#*-}" != cap ] || export MLX_MAX_MB_PER_BUFFER=1000
+        OM_OUT=served OM_FLOOR=${1#*-} one "$1-r$2" "${1%%-*}" "$W/ids-${BYTES:-4000}" none "$STREAMS" $piece "${NEW:-128}"
+        [ "${1%%-*}" != ours ] || grep -q "OM_FLOOR arm=${1#*-}\$" "$OUT/$1-r$2.stderr" || { echo "$1 did not say its arm" >&2; exit 1; }
+    }
+    for r in 1 2 3; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
+        [ $((r % 2)) = 1 ] && run "${ARMS[i]}" $r || run "${ARMS[${#ARMS[@]} - 1 - i]}" $r
+    done; done
+    cd "$TREE"
+    { python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served ours-cap ours-nohash ours-nolease
+      python3 -I scripts/bench/rows_tile_read.py "$OUT" mlxlm-served mlxlm-cap
+      python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served mlxlm-served ours-nolease; } | tee "$OUT/summary.txt"
 else
     for s in $SIZES; do ids "$s" 1; done
     for r in 1 2 3; do for s in $SIZES; do for p in $PIECES 2048; do for e in ours mlxlm; do

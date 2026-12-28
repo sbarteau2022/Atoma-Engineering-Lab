@@ -245,8 +245,11 @@ fn long_pieces_together_and_reused_give_the_reply_alone() {
         // The plan's step budget holds one piece and a decode row of every
         // other sequence: prompts take turns, and a piece runs beside rows
         // of the sequences that decode.
+        // The second wave resumes at its reuse point: what is left of a
+        // prompt there may hold no whole piece (run 52216372110: 448 and 256
+        // ids at most), so the line is the first wave's.
         assert!(
-            together > piece,
+            together > piece || part[0].0 > 3,
             "requests {}..: no step read a whole piece beside another sequence ({together} ids at most)",
             part[0].0
         );
@@ -370,7 +373,7 @@ fn the_wait_of_another_stream_and_the_working_memory() {
         ms(y[0] - arrived),
         ms(y[y.len() - 1] - arrived),
         ms(x[x.len() - 1] - arrived),
-        plan.passes_reserve(need),
+        !plan.passes_reserve(need),
         tokens(1),
         tokens(2),
     );

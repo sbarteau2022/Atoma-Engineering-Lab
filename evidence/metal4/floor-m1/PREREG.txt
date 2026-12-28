@@ -1,0 +1,41 @@
+PR-FLOOR-M1: what our decode step costs around its arithmetic. 2026-12-28, before any run.
+Provenance: written in this repository.
+
+Seen (PR-OUT-M1, 8-bit, evidence/metal4/out-m1/RESULTS.txt): with the matrix products, the recurrence and the attention read left out, our
+step takes 5.2 / 21.5 / 37.9 ms at 1 / 4 / 8 streams and mlx-lm's 2.7 / 2.1 / 1.7. The floor grows by about 4.6 ms a stream. The wired limit
+changed nothing (1.003).
+
+Read before this was written
+  1. Every driver keeps a run record (om-drive/src/pipeline.rs, Recorder::new), this harness's too. At each step the record digests the
+     recurrent state of every stream: 5,050,368 floats, about 20 MB, SHA-256 over 4096-byte leaves, on min(cores, 4) threads
+     (om-drive/src/writer.rs, DIGESTERS). The runner has 3 cores. An earlier figure in this repository puts 20 MiB at 8.6 ms on an M1 core
+     (before the leaves). 8 streams are 160 MB a step. mlx-lm keeps no record.
+  2. MLX 0.32.5 ends a command buffer when the arrays bound to it pass a size (mlx/backend/metal/device.cpp; 40 or 50 by device class, read
+     from MLX_MAX_MB_PER_BUFFER, mlx/utils.h). Our paged attention binds the whole page pool to each of its launches (rt_paged_sdpa.cpp, ins
+     of paged_sdpa_streams). The harness's pool is streams x pages, so it is larger at 8 streams than at 4. An outside reader put 30 % on this.
+  3. The state's bytes are leased from the engine's arrays (packet RES), so reading them may wait for the pass that writes them.
+
+What is run (.github/workflows/step-floor.yml; scripts/bench/step_inproc.sh floor): GitHub's hosted M1, one runner a checkpoint, in process,
+prompts of 4,000 bytes, 128 tokens, 1, 4 and 8 streams, three runs an arm in an order and its reverse.
+  ours-served    the step as it is
+  ours-nohash    the state's bytes read, its hash left out (scripts/bench/step_floor.patch; never on a served path; the record is not a record)
+  ours-nolease   the state's bytes not read at all
+  ours-cap       served with MLX_MAX_MB_PER_BUFFER=1000
+  mlxlm-served, mlxlm-cap   mlx-lm 0.32.2 as it is, and with the same setting
+
+Hypotheses at 8 streams, each checkpoint, with what kills each
+  F1  nohash is at most 0.75 of served. 60 %. Over 0.92 on both: the hash is not the floor.
+  F2  nolease is at most 0.97 of nohash: reading the bytes costs beside hashing them. 35 %. Over 0.99 on both: it does not.
+  F3  cap is at most 0.90 of served. 30 %. Over 0.95 on both: the command buffers are not it.
+  F4  mlxlm-cap is within 0.97 to 1.03 of mlxlm-served. 70 %.
+  F5  nolease at 8 streams is still at least 1.2 times mlxlm-served: the hash is not all of the gap. 60 %.
+  F6  at 1 stream nohash is within 0.90 to 1.02 of served: one state's hash hides behind the GPU's own time. 55 %.
+What is built from it
+  F1 holds: the record's cost is taken off the step without changing a record's bytes. In order of what the run shows: a state's leaves over
+     all digester threads; the hash started on the pass's own completion and never waited for by the next step; and, put to the owner because
+     it changes what a record proves, a state digested at checkpoints in place of every step. Each is measured here again before it is kept.
+  F3 holds: the pool is bound by the pages a launch reads, or the server sets the size from its plan; mlx-lm is given the same in every
+     comparison.
+  Neither holds: the step is traced on the GPU's own clock, part by part, next.
+Not shown by this: a real M1, whose 8 cores hash faster, so a floor made of hashing is smaller there and is judged there before anything is
+claimed of a real machine; the server's HTTP path; prefill.
