@@ -380,7 +380,13 @@ fn relog(
             om_core::Entry::Step(s) => {
                 let b = s.body().clone();
                 if b.step_index == 0 {
-                    let end = logs.core.request(b.request_id).expect("it ended").body();
+                    let end = logs.core.entries().iter().find_map(|e| match e {
+                        om_core::Entry::Request(r) if r.body().request_id == b.request_id => {
+                            Some(r.body())
+                        }
+                        _ => None,
+                    });
+                    let end = end.expect("it ended");
                     let asked = prompts.iter().find(|r| r.id == b.request_id).unwrap();
                     out.begin(om_core::RequestOpen {
                         request_id: b.request_id,

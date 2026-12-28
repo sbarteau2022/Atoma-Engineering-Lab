@@ -157,7 +157,10 @@ impl Drive<'_> {
             let lease = engine.lease_snapshot(snap).unwrap();
             assert_eq!(lease.is_some(), arm.residency, "{arm:?}");
             let copied = engine.read_snapshot(snap).unwrap();
-            let state = self.real.identity.tag_state(&copied).digest();
+            let state = self
+                .real
+                .identity
+                .tag_state_parts(Default::default(), &[&copied]);
             if let Some(mut lease) = lease {
                 assert_eq!(digest(self.real, &mut lease), state, "{arm:?}, stream {i}");
                 self.out.leases.push((lease, state));
@@ -256,7 +259,6 @@ impl Drive<'_> {
 fn digest(real: &Real, lease: &mut StateLease) -> Digest32 {
     real.identity
         .tag_state_parts(om_core::StateScheme::default(), &lease.parts().unwrap())
-        .digest()
 }
 
 fn run(real: &Real, arm: Arm) -> Run {

@@ -11,7 +11,7 @@
 
 use om_core::digest::tagged;
 use om_core::ir::{Launch, NotReportedReason, PageRef, Reported, RowOutput, StepMeasured};
-use om_core::{RequestClose, StepDraft};
+use om_core::{CoreLog, Entry, RequestClose, RequestReceipt, StepDraft, StepReceipt};
 use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
 use om_ir::digest::Digest32;
 
@@ -42,7 +42,7 @@ pub fn draft(position_start: u32, token: u32, out: u32) -> StepDraft {
         input_tokens: vec![token],
         outputs: vec![RowOutput::Token(out)],
         plan_id: u64::from(position_start) + 1,
-        engine_receipt: Digest32([position_start as u8 + 1; 32]),
+        engine_receipt: Digest32([(position_start as u8).wrapping_add(1); 32]),
         band: Reported::Value(BandId(1)),
         launches: Reported::Value(vec![launch(100), launch(28)]),
         weight_bytes_read: Reported::Value(128),
@@ -91,6 +91,28 @@ pub fn close(stop: om_core::ir::StopReason) -> RequestClose {
         snapshots_published: vec![Digest32([9; 32])],
         kv_bytes_read: Reported::NotReported(NotReportedReason::NoKvByteCounter),
     }
+}
+
+/// The step receipts of one request that `log` holds, in order.
+pub fn steps_of(log: &CoreLog, request_id: u64) -> Vec<&StepReceipt> {
+    log.entries()
+        .iter()
+        .filter_map(|e| match e {
+            Entry::Step(s) if s.body().request_id == request_id => Some(s),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A finished request's receipt.
+pub fn request(log: &CoreLog, request_id: u64) -> &RequestReceipt {
+    log.entries()
+        .iter()
+        .find_map(|e| match e {
+            Entry::Request(r) if r.body().request_id == request_id => Some(r),
+            _ => None,
+        })
+        .unwrap()
 }
 
 // ------------------------------------------------- the log file, by hand

@@ -2,7 +2,7 @@
 # Provenance: written in this repository for the kernel network of ONE_MIND.md 3.4.5;
 # first commit 25f83f6. No source repository.
 # Reproducible planted-fault (mutation) verification for the kernel network
-# (crates/om-engine-ir/src/kernel.rs, crates/om-core/src/ir.rs (the step receipt's
+# (crates/om-engine-ir/src/kernel.rs, crates/om-core/src/ir/step.rs (the step receipt's
 # kernels), crates/om-core/src/log.rs (the kernel binding),
 # crates/om-intel/src/kernels.rs, crates/om-intel/src/speculation.rs,
 # crates/om-server/src/intel.rs, crates/om-server/src/mlx.rs, and the step
@@ -311,27 +311,27 @@ run_fault M43 crates/om-intel/src/kernels.rs om-intel \
 
 # ---- K-R3: the step receipt names the variant of each operation.
 
-run_fault M44 crates/om-core/src/ir.rs om-core \
+run_fault M44 crates/om-core/src/ir/step.rs om-core \
     "return Err(StepFault::KernelsWithoutBand);" \
     "{}" \
     "Accept kernels reported without their band"
 
-run_fault M45 crates/om-core/src/ir.rs om-core \
+run_fault M45 crates/om-core/src/ir/step.rs om-core \
     "return Err(StepFault::KernelsEmpty);" \
     "{}" \
     "Accept an empty kernel list"
 
-run_fault M46 crates/om-core/src/ir.rs om-core \
+run_fault M46 crates/om-core/src/ir/step.rs om-core \
     "find(|&i| list[i - 1].operation >= list[i].operation)" \
     "find(|&i| list[i - 1].operation > list[i].operation)" \
     "Accept one operation named twice in a step"
 
-run_fault M47 crates/om-core/src/ir.rs om-core \
+run_fault M47 crates/om-core/src/ir/step.rs om-core \
     "if kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry) {" \
     "if false && kernels == Reported::NotReported(NotReportedReason::NoKernelRegistry) {" \
     "Decode a non-canonical version 2 step that names no registry"
 
-run_fault M48 crates/om-core/src/ir.rs om-core \
+run_fault M48 crates/om-core/src/ir/step.rs om-core \
     "if self.is_version_1() {
             CORE_VERSION" \
     "if false {
@@ -349,7 +349,7 @@ run_fault M50 crates/om-core/src/log.rs om-core \
     "Bind operations out of order" "--test log"
 
 run_fault M51 crates/om-core/src/log.rs om-core \
-    "if !self.entries.is_empty() || !self.open.is_empty() {" \
+    "if self.entry_count() > 0 || !self.open.is_empty() {" \
     "if false {" \
     "Bind kernels after the log began" "--test log"
 

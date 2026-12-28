@@ -29,6 +29,19 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
+/// The files of a run hold prompt token ids: each is its owner's alone.
+fn closed_to_others(run: &Path) -> usize {
+    use std::os::unix::fs::PermissionsExt;
+    let mut files = 0;
+    for e in fs::read_dir(run).unwrap() {
+        let e = e.unwrap();
+        let mode = e.metadata().unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o600, "{}", e.path().display());
+        files += 1;
+    }
+    files
+}
+
 fn append(path: &Path, bytes: &[u8]) {
     fs::OpenOptions::new()
         .append(true)
@@ -89,8 +102,10 @@ fn a_journaled_run_that_closes_verifies_and_its_last_checkpoint_is_its_manifest(
         assert!(!run.join(FILE_INPUTS).exists());
         let open_copy = dir.file("open");
         written(&d);
+        assert!(closed_to_others(&run) >= 2, "the journal and the times log");
         copy_dir(&run, &open_copy);
         let rec = d.finish(&run).unwrap();
+        assert!(closed_to_others(&rec.dir) >= 6);
         let v = verify_run(&rec.dir, rec.digest, &f.spec, None).unwrap();
         assert!(v.plans_rerun > 0);
         // Closed: the journal is gone and the files are the ones a run
@@ -113,6 +128,7 @@ fn a_journaled_run_that_closes_verifies_and_its_last_checkpoint_is_its_manifest(
         p.run_until_idle().unwrap();
         p.shutdown(ShutdownMode::Drain).unwrap();
         p.finish(&plain).unwrap();
+        assert!(closed_to_others(&plain) >= 6);
         let names = |d: &Path| {
             let mut n: Vec<_> = fs::read_dir(d)
                 .unwrap()
@@ -238,6 +254,7 @@ fn a_fault_keeps_the_record_up_to_the_last_checkpoint_and_names_the_fault() {
     assert!(d.finish(&run).is_err());
     assert!(!run.join(FILE_MANIFEST).exists());
     let text = fs::read_to_string(run.join(FILE_FAULT)).unwrap();
+    closed_to_others(&run);
     assert!(text.contains("overflows"), "{text}");
     let u = verify_unclosed(&run, &f.spec, None).unwrap();
     assert!(u.fault.as_deref().unwrap().contains("overflows"));

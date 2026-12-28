@@ -17,8 +17,8 @@ use common::*;
 use om_core::digest::{request_receipt_digest, step_digest};
 use om_core::ir::{
     KernelChoice, Launch, LaunchTime, NotReportedReason, PageRef, Reported, RequestDeterministic,
-    RequestField, RequestMeasured, RequestMeasuredField, RowOutput, SamplingRule,
-    StepDeterministic, StepField, StepMeasured, StepMeasuredField, StepRefusal, StopReason,
+    RequestField, RequestMeasured, RowOutput, SamplingRule, StepDeterministic, StepField,
+    StepMeasured, StepRefusal, StopReason,
 };
 use om_core::{CoreLog, Entry, RequestOpen};
 use om_engine_ir::ids::{BandId, OperationId, Phase, VariantId};
@@ -241,31 +241,19 @@ fn every_deterministic_request_field_changes_the_digest_alone() {
     assert_eq!(RequestField::ALL.len(), 24);
 }
 
-fn mutate_step_measured(field: StepMeasuredField, m: &mut StepMeasured) {
-    match field {
-        StepMeasuredField::WallNs => m.wall_ns += 1,
-        StepMeasuredField::EncodeNs => m.encode_ns += 1,
-        StepMeasuredField::GpuNs => m.gpu_ns = Reported::NotReported(NotReportedReason::NoGpuTimer),
-        StepMeasuredField::LaunchTimes => {
-            m.launch_times = Reported::Value(vec![
-                LaunchTime {
-                    gpu_ns: 9,
-                    encode_ns: 9,
-                },
-                LaunchTime {
-                    gpu_ns: 8,
-                    encode_ns: 8,
-                },
-            ])
-        }
-    }
-}
-
-fn mutate_request_measured(field: RequestMeasuredField, m: &mut RequestMeasured) {
-    match field {
-        RequestMeasuredField::TotalWallNs => m.total_wall_ns += 1,
-    }
-}
+/// Every measured field of a step, changed alone.
+const STEP_MEASURED: [fn(&mut StepMeasured); 4] = [
+    |m| m.wall_ns += 1,
+    |m| m.encode_ns += 1,
+    |m| m.gpu_ns = Reported::NotReported(NotReportedReason::NoGpuTimer),
+    |m| {
+        let time = |ns| LaunchTime {
+            gpu_ns: ns,
+            encode_ns: ns,
+        };
+        m.launch_times = Reported::Value(vec![time(9), time(8)])
+    },
+];
 
 /// A log of one request of one step, built from plain-data drafts.
 fn one_step_log(
@@ -298,38 +286,35 @@ fn no_measured_field_changes_a_digest_though_each_changes_the_log_link() {
     let dir = Dir::new("measured-fields");
     let inputs = Inputs::new(&dir);
     let base = one_step_log(&inputs, measured(90), RequestMeasured { total_wall_ns: 5 });
-    assert_eq!(StepMeasuredField::ALL.len(), 4);
-    assert_eq!(base.entries()[0].digest(), base.entries()[0].digest());
-    for &field in StepMeasuredField::ALL {
+    for (field, change) in STEP_MEASURED.iter().enumerate() {
         let mut m = measured(90);
-        mutate_step_measured(field, &mut m);
-        assert_ne!(m, measured(90), "{field:?} was not changed");
+        change(&mut m);
+        assert_ne!(m, measured(90), "{field} was not changed");
         let log = one_step_log(&inputs, m, RequestMeasured { total_wall_ns: 5 });
         let (a, b) = (&base.entries()[0], &log.entries()[0]);
         assert_eq!(
             a.digest(),
             b.digest(),
-            "{field:?} must not reach the step digest"
+            "{field} must not reach the step digest"
         );
-        assert_ne!(a.link(), b.link(), "{field:?} is covered by the log link");
+        assert_ne!(a.link(), b.link(), "{field} is covered by the log link");
         // the request receipt's digest is unchanged too, and the replay
         // comparison sees equal logs
         assert_eq!(base.entries()[1].digest(), log.entries()[1].digest());
         let report = om_core::replay::compare(&base, &log).unwrap();
         assert!(
-            report.is_equal() && report.measured_differing == 1,
-            "{field:?}"
+            report.first_difference.is_none() && report.measured_differing == 1,
+            "{field}"
         );
     }
-    for &field in RequestMeasuredField::ALL {
-        let mut m = RequestMeasured { total_wall_ns: 5 };
-        mutate_request_measured(field, &mut m);
-        let log = one_step_log(&inputs, measured(90), m);
-        let (a, b) = (&base.entries()[1], &log.entries()[1]);
-        assert_eq!(a.digest(), b.digest(), "{field:?}");
-        assert_ne!(a.link(), b.link(), "{field:?}");
-        assert!(om_core::replay::compare(&base, &log).unwrap().is_equal());
-    }
+    let log = one_step_log(&inputs, measured(90), RequestMeasured { total_wall_ns: 6 });
+    let (a, b) = (&base.entries()[1], &log.entries()[1]);
+    assert_eq!(a.digest(), b.digest());
+    assert_ne!(a.link(), b.link());
+    assert!(om_core::replay::compare(&base, &log)
+        .unwrap()
+        .first_difference
+        .is_none());
     // And the digest of a step is a function of its body alone: the step in
     // the log has the digest of its body.
     let Entry::Step(s) = &base.entries()[0] else {
