@@ -32,3 +32,6 @@ Changes before any time was read
   Pilot 1 (run 52272363870, 8-bit; 4-bit found no machine): stopped at the first submit, since a prompt with spans is refused where neither the
   typed index nor pieces are on (`TypedNeedsDag`). read64 is submitted without spans. The prompt that comes again has two spans, what was read
   before and the 16 new ids, as a chat's next turn has.
+  Pilot 2 (run 52278350288, both widths, 128 and 1,024, its times masked before anyone looked): kept hits the whole prompt from memory; lost has it
+  evicted and hits nothing; ssd spills 26 and 40 pages and as many states, takes back 2 and 16 pages and one state and hits the whole prompt; its
+  record replays. The full run is started with nothing else changed.
