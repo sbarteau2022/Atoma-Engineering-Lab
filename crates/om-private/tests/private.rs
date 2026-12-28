@@ -40,7 +40,7 @@
 
 use om_private::{
     append_own, hide_from_other_processes, hold, keep, keep_again, keep_empty, new_own, own,
-    random_32, read_own, user, would_keep, Again, Kept, Lost, NotKept,
+    random_32, read_own, user, would_keep, write_new_own, Again, Kept, Lost, NotKept,
 };
 use std::fs;
 use std::io::Write;
@@ -1332,4 +1332,61 @@ fn a_hold_starts_as_keep_does_and_no_program_inherits_it() {
     );
     assert!(!lists("/proc/self/fd").contains(&name));
     fs::remove_dir_all(&top).unwrap();
+}
+
+#[test]
+fn a_file_written_whole_is_closed_and_a_name_that_is_taken_is_left_as_it_is() {
+    let dir = fresh("write-new");
+    let path = dir.join("record");
+    write_new_own(&path, b"the bytes").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"the bytes");
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o600);
+    let taken = write_new_own(&path, b"others").unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&path).unwrap(), b"the bytes");
+    // A link is a taken name too: neither it nor what it names is touched.
+    let link = dir.join("link");
+    symlink(dir.join("nowhere"), &link).unwrap();
+    let taken = write_new_own(&link, b"others").unwrap_err();
+    assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert!(!dir.join("nowhere").exists());
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+const PART: &str = "OM_PRIVATE_PART_WRITE";
+
+/// The kernel stops the write part of the way: this test runs itself again
+/// under a file size limit of one block, with the signal for it ignored, so
+/// the write answers with an error. The child writes by a bare name, whose
+/// parent directory is the working directory.
+#[test]
+fn a_write_that_fails_part_of_the_way_leaves_nothing_at_the_name() {
+    if std::env::var_os(PART).is_some() {
+        let e = write_new_own(Path::new("record"), &[7; 1 << 16]).unwrap_err();
+        assert_eq!(e.raw_os_error(), Some(libc::EFBIG), "{e}");
+        assert!(
+            fs::symlink_metadata("record").is_err(),
+            "a part file stayed"
+        );
+        // A write within the limit takes the name.
+        write_new_own(Path::new("record"), b"ok").unwrap();
+        return;
+    }
+    let dir = fresh("part-write");
+    let out = Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_write_that_fails_part_of_the_way_leaves_nothing_at_the_name",
+        ])
+        .env(PART, "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    assert_eq!(fs::read(dir.join("record")).unwrap(), b"ok");
+    fs::remove_dir_all(&dir).unwrap();
 }

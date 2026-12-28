@@ -243,9 +243,8 @@ pub struct RequestOpen {
     pub sampling: SamplingRule,
     pub token_budget: u32,
     pub time_budget_ms: u32,
-    /// Pages brought back from a store. No recorder fills this yet (there is
-    /// no store); a hydration must first check each page with
-    /// `Identity::verify_page`.
+    /// Pages brought back from disk. No recorder fills this: `om-drive`
+    /// restores after the open is written, so a receipt names no restore.
     pub pages_restored: Vec<PageRef>,
     pub snapshots_restored: Vec<Digest32>,
 }

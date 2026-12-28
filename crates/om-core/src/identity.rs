@@ -32,8 +32,8 @@ use crate::digest::{
     state_digest, StateScheme,
 };
 use crate::ir::{
-    AdapterDigest, Component, ElementTypes, Geometry, IdentityParts, IdentityRecord, KernelFamily,
-    NumericProfile, RopeScaling,
+    AdapterDigest, Component, ElementTypes, Geometry, GeometryField, IdentityParts, IdentityRecord,
+    KernelFamily, MathClass, NumericProfile, RopeScaling,
 };
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::{F32Bits, LogitSoftcap};
@@ -100,6 +100,15 @@ impl GeometryExtras {
     };
 }
 
+/// A fact as a refusal writes it.
+fn say<T>(fact: &Fact<T>, show: impl Fn(&T) -> String) -> String {
+    match fact {
+        Fact::Known(v) => show(v),
+        Fact::NotApplicable => "not applicable".to_string(),
+        Fact::Unknown => "unknown".to_string(),
+    }
+}
+
 /// The model's fact and the caller's statement of it, merged by the rule on
 /// [`GeometryExtras`]. `show` writes a value for a refusal.
 fn merge<T: Copy + PartialEq>(
@@ -108,11 +117,6 @@ fn merge<T: Copy + PartialEq>(
     caller: Fact<T>,
     show: impl Fn(&T) -> String,
 ) -> Result<Fact<T>, OmError> {
-    let say = |f: &Fact<T>| match f {
-        Fact::Known(v) => show(v),
-        Fact::NotApplicable => "not applicable".to_string(),
-        Fact::Unknown => "unknown".to_string(),
-    };
     match (model, caller) {
         (_, Fact::Unknown) => Ok(model),
         (_, Fact::NotApplicable) => Ok(Fact::NotApplicable),
@@ -122,11 +126,37 @@ fn merge<T: Copy + PartialEq>(
             "the caller and the model's files state different values",
             format!(
                 "field={field}, model={}, caller={}",
-                say(&model),
-                say(&caller)
+                say(&model, &show),
+                say(&caller, &show)
             ),
         )),
     }
+}
+
+/// What a refusal calls `field`, and the value `g` holds there.
+fn geometry_value(g: &Geometry, field: GeometryField) -> (String, String) {
+    let (name, value) = match field {
+        GeometryField::LayerCount => ("layer count", g.layers.len().to_string()),
+        GeometryField::VocabSize => ("vocabulary size", g.vocab_size.to_string()),
+        GeometryField::CheckpointDtype => (
+            "element type",
+            say(&g.checkpoint_dtype, |d| format!("{d:?}")),
+        ),
+        GeometryField::HiddenSize => ("hidden size", say(&g.hidden_size, u32::to_string)),
+        GeometryField::NormEps => (
+            "norm epsilon",
+            say(&g.norm_eps, |bits| F32Bits::from_bits(*bits).to_string()),
+        ),
+        GeometryField::LogitSoftcap => {
+            ("logit softcap", say(&g.logit_softcap, |c| format!("{c:?}")))
+        }
+        GeometryField::TiedEmbeddings => {
+            ("tied embeddings", say(&g.tied_embeddings, bool::to_string))
+        }
+        GeometryField::RopeScaling => ("rope scaling", say(&g.rope_scaling, |r| format!("{r:?}"))),
+        GeometryField::Layer(i, _) => return (field.to_string(), format!("{:?}", g.layers[i])),
+    };
+    (name.to_string(), value)
 }
 
 /// Everything an attach reads.
@@ -168,38 +198,6 @@ pub struct Attach<'a> {
 pub struct Identity {
     record: IdentityRecord,
     digest: Digest32,
-}
-
-/// A page's identity and content digests. The page digest the receipts carry
-/// is [`PageTag::digest`], whose preimage contains the identity digest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PageTag {
-    pub identity: Digest32,
-    pub content: Digest32,
-}
-
-impl PageTag {
-    /// The digest receipts carry for this page.
-    pub fn digest(&self) -> Digest32 {
-        page_digest(self.identity, self.content)
-    }
-}
-
-/// A recurrent-state snapshot's identity and content digests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StateTag {
-    pub identity: Digest32,
-    /// How `content` was computed.
-    pub scheme: StateScheme,
-    pub content: Digest32,
-}
-
-impl StateTag {
-    /// The identity digest and the content digest hashed together
-    /// (`om-core-state-v1`).
-    pub fn digest(&self) -> Digest32 {
-        state_digest(self.identity, self.content)
-    }
 }
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -347,74 +345,64 @@ impl Identity {
         ))
     }
 
-    /// The tag of a page's bytes under this identity.
-    pub fn tag_page(&self, bytes: &[u8]) -> PageTag {
-        PageTag {
-            identity: self.digest,
-            content: page_content_digest(bytes),
+    /// Refuses unless the MLX executor, given the checkpoint `model` was
+    /// read from, computes what this identity says: an identity with no
+    /// adapter (the executor loads none), of the MLX numeric profile, whose
+    /// weight format and geometry are the checkpoint's. The refusal names what
+    /// differs and both values. A fact the checkpoint leaves unknown differs
+    /// from any stated one: the executor computes from the checkpoint, not
+    /// from what the caller said. The weights digest is the caller's to
+    /// compare: it comes from the files, not from the description.
+    pub fn check_mlx(&self, model: &ModelDescription) -> Result<(), OmError> {
+        let refuse = |what: &str, detail: String| {
+            Err(OmError::Refused(format!("core.mlx: {what} ({detail})")))
+        };
+        let parts = self.record.parts();
+        if let AdapterDigest::Present(adapter) = parts.adapter {
+            return refuse(
+                "the identity names an adapter and the MLX engine loads none",
+                format!("attached={adapter}, engine=none"),
+            );
         }
+        let engine = NumericProfile {
+            kernel_family: KernelFamily::MlxGeneric,
+            math_class: MathClass::MlxLazyGraph,
+        };
+        if parts.profile != engine {
+            let name =
+                |p: NumericProfile| format!("{}/{}", p.kernel_family.name(), p.math_class.name());
+            return refuse(
+                "the identity's numeric profile is not the MLX executor's",
+                format!("attached={}, engine={}", name(parts.profile), name(engine)),
+            );
+        }
+        let attached = &parts.geometry;
+        let found = Geometry::from_description(model)?;
+        let (weights, loaded) = (&parts.elements.weights, &model.numerics.weights);
+        let (name, was, is) = if let Some(field) = attached.first_difference(&found) {
+            let (name, was) = geometry_value(attached, field);
+            (name, was, geometry_value(&found, field).1)
+        } else if weights != loaded {
+            let show = |w: &Fact<_>| say(w, |w| format!("{w:?}"));
+            ("weight format".into(), show(weights), show(loaded))
+        } else {
+            return Ok(());
+        };
+        refuse(
+            &format!("the checkpoint's {name} is not the identity's"),
+            format!("attached={was}, found={is}"),
+        )
     }
 
-    /// Checks, at hydration, that `bytes` is the page `tag` says and that the
-    /// tag is this identity's. Returns the page digest receipts carry.
-    pub fn verify_page(&self, tag: &PageTag, bytes: &[u8]) -> Result<Digest32, OmError> {
-        if tag.identity != self.digest {
-            return Err(refuse(
-                "a page belongs to another identity",
-                format!("page_identity={}, attached={}", tag.identity, self.digest),
-            ));
-        }
-        let content = page_content_digest(bytes);
-        if content != tag.content {
-            return Err(refuse(
-                "a page's bytes are not the bytes its tag names",
-                format!(
-                    "tag_content={}, computed={content}, len={}",
-                    tag.content,
-                    bytes.len()
-                ),
-            ));
-        }
-        Ok(tag.digest())
+    /// The page digest receipts carry for `bytes`; its preimage contains the
+    /// identity digest.
+    pub fn tag_page(&self, bytes: &[u8]) -> Digest32 {
+        page_digest(self.digest, page_content_digest(bytes))
     }
 
-    /// The tag of a recurrent-state snapshot's bytes under this identity, by
-    /// the scheme new logs use.
-    pub fn tag_state(&self, bytes: &[u8]) -> StateTag {
-        self.tag_state_parts(StateScheme::default(), &[bytes])
-    }
-
-    /// The tag of a snapshot given as consecutive pieces, by `scheme`.
-    pub fn tag_state_parts(&self, scheme: StateScheme, parts: &[&[u8]]) -> StateTag {
-        StateTag {
-            identity: self.digest,
-            scheme,
-            content: state_content_digest(scheme, parts),
-        }
-    }
-
-    /// As [`Identity::verify_page`], for a snapshot.
-    pub fn verify_state(&self, tag: &StateTag, bytes: &[u8]) -> Result<Digest32, OmError> {
-        if tag.identity != self.digest {
-            return Err(refuse(
-                "a snapshot belongs to another identity",
-                format!(
-                    "snapshot_identity={}, attached={}",
-                    tag.identity, self.digest
-                ),
-            ));
-        }
-        let content = state_content_digest(tag.scheme, &[bytes]);
-        if content != tag.content {
-            return Err(refuse(
-                "a snapshot's bytes are not the bytes its tag names",
-                format!(
-                    "tag_content={}, computed={content}, len={}",
-                    tag.content,
-                    bytes.len()
-                ),
-            ));
-        }
-        Ok(tag.digest())
+    /// The same for a recurrent-state snapshot given as consecutive pieces, its
+    /// bytes digested by `scheme` (`om-core-state-v1` over the identity and that digest).
+    pub fn tag_state_parts(&self, scheme: StateScheme, parts: &[&[u8]]) -> Digest32 {
+        state_digest(self.digest, state_content_digest(scheme, parts))
     }
 }
