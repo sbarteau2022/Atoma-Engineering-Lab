@@ -161,3 +161,22 @@ NOT CERTIFIED, and why:
   F8 B5's bandwidth figure: derived from two checkpoints on a virtual GPU, a ratio, not a measurement of the M1's bus.
 Independent review: this audit's author also wrote parts of the code it reads. The nightly review (not the author) takes
 PR 312 next; its verdict on this file is the independent one.
+
+==========================================================================================================================
+ADDENDUM, 2026-12-28: a second read of main at 27b130ec, made apart from this one
+==========================================================================================================================
+AUDIT-second-read.txt (beside this file; from branch submit/matrix-metal-splitkv-audit, commit d9421405, by reading only)
+reaches A1 to A6, F2, F3 and F5 separately. It adds defects on the served path that this audit did not look for. Two were
+checked here against the code and hold:
+  G1 [READ X:617] If any matrix fails rt_qmv_rows_takes, the rows pass is turned off with no message and every sequence runs
+     alone. That breaks the fail-loud rule: owed, a refusal by name or a reported reason.
+  G2 [READ P:2039 against P's single-sequence path] Only paged_sdpa_streams refuses a block table that names a page outside
+     the pool. paged_sdpa does not; it is safe today only because the engine builds the table itself. Owed: the same refusal
+     and a test.
+Not checked here, carried as that file states them: no dtype check in rt_qmv_rows_takes; the startup bit check of the row
+kernel does not run on Metal; CI compiles the kernel texts at Metal 3.2 and the runtime at 4.1; paged attention's bits
+change with the split count (at 4,096 keys, or with a block override), so F3 above means "equal to MLX at the same split
+count", not across counts; the sandbox recurrence kernel divides running products of gates (0/0 under strong decay).
+Its fusing order agrees with C2 (grouped projections first) and adds paged attention for prompts, which would end the
+gather of the whole past once a piece. That gather runs twice as often at 256-token pieces as at 512 and is not priced
+in the 256 decision; PR-PIECE-WAIT's times include it, the memory need does not (PIECE-256, owed).

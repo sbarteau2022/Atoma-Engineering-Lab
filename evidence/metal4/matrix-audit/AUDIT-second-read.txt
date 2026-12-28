@@ -1,0 +1,185 @@
+MATRIX-MATH, FUSION, METAL 4.1 KERNEL AND SPLIT-KV AUDIT
+Tree: main 27b130ec (2026-12-28 16:46Z). Read only: nothing was built, compiled, run or timed for this audit.
+Asked by the owner, 2026-12-28 17:07Z: "the audit on the matrix math, where it happens, how it happens, fusing
+the kernel potential, the metal 4.1 kernel audit and split kv design and certify it".
+E = native/rt/rt_mlx_model_executor.cpp. P = native/rt/rt_paged_sdpa.cpp. S = sandbox/metal4/native/rt/rt_metal4_tensorops.mm.
+Claims marked INFERRED are read from more than one place or from MLX, not from one line here.
+
+What "certify" means here
+A static audit can certify three things: what code runs, that it does what its text says, and which tests pin it.
+It cannot certify speed or bits on hardware. Every CERTIFIED below is "by reading, pinned by the named test".
+Every OWED needs a run, and runs go to GitHub's hosted M1, not the owner's Mac.
+
+== 1. Where the matrix math happens, and how (served default: math Library, attention PagedDecode) ==
+
+Routing
+- One sequence decoding alone: mx::quantized_matmul (E:1131), MLX's one-row qmv_fast.
+- 2 to 8 sequences decoding together (kQmvRowsMax, rt_qmv_rows.h:25): our rt_qmv_rows kernel (E:1213), one weight read for
+  all rows, each row with the bits it has alone (rt_qmv_rows.h:60-199). Fewer than 2 eligible: they run alone (E:3771-3790).
+- Prefill (pieces of 64 to 512): mx::quantized_matmul with M = piece rows; MLX's tiled matrix kernel (INFERRED from MLX).
+- Other math modes, chosen by setting: EXACT -> rt_exact_qmv (E:1126-1129), integer within a group, fixed pairwise tree,
+  independent of launch shape; FIXED -> the FX chain (E:3105), block fixed point with exact 128-bit row sums; PINNED swaps
+  only elementwise ops (E:1239-1258). CUDA builds use cuda_qmv_rows (E:1130-1149).
+- "Q32.31" is only the RoPE CORDIC (rt_fx_trig.h:18) and the torus kernel (rt_torus_kernel.metal:290, off by default).
+  The FX mode is block fixed point, not Q32.31.
+
+Per product (weights MLX affine, group 64, 4 or 8 bit, bf16 scale and bias; activations bf16; float accumulate)
+  embedding            take + dequantize (E:1262-1272); a gather, exact
+  q (2x wide: q + gate), k, v   3 launches (E:1405-1416); stacked into 1 only under RT_STEP_PROGRAM_FUSED, one sequence
+  q_norm, k_norm, RoPE mx::fast::rms_norm, mx::fast::rope, 2 launches (E:1417-1437); rows pass one rope for all (E:1776)
+  attention, decode    rt::paged_sdpa / paged_sdpa_streams, MLX sdpa_vector ported to pages (P:6-16); L == 1 only
+  attention, prefill   gather the whole past K/V (E:1995-2011), concatenate, mx::fast::scaled_dot_product_attention causal
+  o_proj, gate         sig_mul compiled (E:1470), product (E:1471)
+  GDN in-proj qkv,z,b,a  4 launches (E:1481-1486); stacked only under FUSED
+  GDN conv1d           mx::conv1d depthwise (E:1489); L2 norms as rms_norm + scale (E:1495-1496); gates compiled (E:1497)
+  GDN recurrence       mx::fast::gated_delta_update, f32 state, chunk pinned to 8 at startup (E:1516-1520, 3336-3353)
+  MLP gate, up, down   3 products + compiled swiglu (E:1374-1380)
+  residual add         plain mx::add, not compiled (E:2035-2036)
+  LM head (tied, 248320 x 1024)  product on the last row (E:2041); about a third of a step's matrix bytes (ONE_MIND.md:1852)
+  sampling             greedy mx::argmax on GPU (lowest index on ties); seeded: f32 copy, host sampling (rt_sampling.h)
+No served kernel uses simdgroup_matrix, Metal 4 tensor ops or GPU atomics; every custom reduction order is fixed in text.
+
+== 2. Fusion: what is fused, what could be ==
+
+Fused today
+- Compiled elementwise: silu, swiglu, sig_mul, GDN gates, scale (E:3287-3333).
+- The rows pass: one weight read for N rows, one RoPE launch, one paged attention launch.
+- Stacked q/k/v, gate/up and the 4 GDN in-projections: only under RT_STEP_PROGRAM_FUSED, one sequence (E:686-704, 1080-1122).
+- One recurrence kernel for decode and prefill (fix_gated_delta_chunk).
+
+Candidates, largest lever first (none measured; each needs a bitwise gate against the unfused chain before serving)
+  F1  Stacked projections in the default and rows paths (E:2094-2104, 1597, 1626-1628, 2170-2172): 9 launches -> 3 per
+      layer pair, and one x read per stack. Bits: stacking rows of one matrix keeps each output row's sum order.
+  F2  Paged prefill attention: today every piece gathers and concatenates the whole past context per attention layer
+      (E:1995-2011, 1465). 256-token pieces do twice the gathers of 512 over one prompt. This cost is not in the piece
+      decision (d46h9). A paged prefill read, like the decode one, removes it.
+  F3  Residual add + RMSNorm, twice a layer (E:2035-2036, 2169-2171).
+  F4  RMSNorm into the product's x load (rt_qmv_rows.h:96-113); changes the bf16 rounding point, so bits move.
+  F5  swiglu into down_proj's x load (E:1379).
+  F6  GDN conv + silu + L2 norm + scale (E:1489-1496): 4+ launches; mlx-lm's packed GDN kernel is the take-now row in
+      evidence/intake/kernel-sweep-2026-12.
+  F7  RoPE into the q/k product epilogue (E:1431-1437).
+  F8  LM head + argmax: under 1% (ONE_MIND.md:1854); the two-plane 8-bit head (H-LIN-5, not built) is the bigger lever.
+
+== 3. Metal 4.1 kernel audit ==
+
+Served path: no Metal 4 feature. Kernels are MLX JIT (mx::fast::metal_kernel / rt::gpu_kernel, rt_mlx_kernel.h:87-97);
+MLX compiles them at MSL 4.1, mathMode Safe, on macOS 27 (native/rt/tools/rows_probe.mm:598-619). Served kernels:
+rt_paged_sdpa_vector (P:203), _2pass_1 (P:312), _2pass_2 (P:659), the streams variants (P:1068-1145), rt_qmv_rows
+(rt_qmv_rows.h:64). EXACT, PINNED and the 15 FX kernels serve only under their math modes.
+
+The only Metal 4.1 code is the sandbox, not registered, not served: S:31 int4 matmul2d, S:66 MoE gate+up+swiglu+down,
+S:152/S:265 split-KV int4 stage 1 and reduce, S:311 GDN chunkwise. Uses MTL4 queue/allocator/argument table, residency
+sets, MTLTensor with an E8M0 scale plane, matmul2d, cooperative tensors (S:458-600), compiled at 4.1 (S:469).
+
+M1 availability
+- Hosted virtual M1: "Metal 4.1 unsupported: MTL4 command queue/allocator unavailable" (evidence/metal4/splitkv-m1/RESULTS.txt);
+  PREREG prediction "yes, 55 %" failed. The owner's real M1 reported supported=1 (ONE_MIND.md:10469).
+- The M1 (Apple7) has no matrix units: matmul2d has no accelerated path there (INFERRED). No timing exists anywhere.
+- The engine's probe (rt_accel_metal.mm:134-151, 240-249) only compiles at MSL 4.0 and never runs the kernel, never checks
+  an MTL4 queue or 4.1 E8M0, and passes its two slices to run() in swapped order (:146-147). tensor_ops=yes does not mean
+  the sandbox can run.
+- The served weights are affine group 64 with bias; matmul2d's int4 takes E8M0, block 32 only (evidence/intake/metal4-splitkv/
+  API_NOTES.txt). Moving to tensor ops means requantizing: new bits, new parity, new quality check.
+
+Defects (D = served or reachable from served, X = sandbox/bench only)
+  D1  paged_sdpa does not check that block-table entries are inside the pool (P:150-181 checks length and pool size only;
+      the GPU reads bt[blk] unchecked, P:194). Only paged_sdpa_streams checks entries (P:2040-2044). Engine-built tables
+      keep it safe today; one bad entry is a silent out-of-bounds read. Fix: the streams loop in paged_sdpa.
+  D2  rt_qmv_rows_takes checks group, bits and shape but not dtype of x/scales/biases nor bias shape (rt_qmv_rows.h:153-162);
+      rt_qmv_rows_ru checks them (rt_qmv_rows_ru.h:117-121). A non-bf16 input is read as bf16 without error.
+  D3  If any matrix fails rt_qmv_rows_takes, the rows pass turns off silently and every sequence runs alone (E:617); loud
+      only under the verify arm (E:618-622). A fail-loud rule breach: throughput drops with no message.
+  D4  The startup check that rt_qmv_rows gives MLX's one-row bits runs only off Metal (E:627). On the M1 it rests on the
+      test gates (test_qmv_rows.cpp, om-server/tests/rows.rs), not on engine start.
+  D5  CI compiles the JIT texts at -std=metal3.2 (scripts/ci/metal_compile.sh:15); runtime compiles at 4.1. The torus and
+      sandbox kernels are not compiled in CI at all.
+  D6  paged_sdpa reaches into MLX internals: private Device methods redeclared (P:51-60), std::cout captured for the source
+      (P:1364-1370), libmlx symbols walked (P:1201-1243). Pinned to MLX 0.32.5; fails loud on a missing symbol.
+  X1  Sandbox GDN: tg_gam is a running product of 16 gates and the kernel divides tg_gam[i]/tg_gam[j] (S:356-359, 394, 401).
+      Gates near 1e-3 underflow to 0: 0/0 = NaN. Work in log space.
+  X2  Sandbox GDN is not a scan: reads S_in as bf16, never writes state; every chunk after the first reuses the first state
+      (S:311-319, bench S:1046-1059). Parity tests only one chunk (S:1521).
+  X3  Sandbox GDN: tg_sk/tg_sq rewritten in the next dv_off pass with no barrier after their reads (S:375-404, INFERRED race).
+  X4  Sandbox MoE: gate/up and the swiglu product held in bf16; I_dim not checked to be a multiple of 32 (S:95, 108-126).
+  X5  Sandbox timeout releases tensors and buffers the GPU may still use; the static allocator is never reset (S:513, 597,
+      1266; INFERRED undefined behaviour). Static not thread-safe (prior F12).
+  X6  Sandbox split-KV: ctx = 0 in the bench dispatches no split, then writes 0/0 (S:294); no D <= thread-limit check in the
+      bench (session checks, S:1106); P narrowed to bf16 before PV (S:231); scale hardcoded 1/sqrt(D) (S:761), against the
+      rule that math constants are required arguments. Prior F1-F16 stand (half of each 16-row tile is padding; partial
+      writes about equal K/V bytes read).
+  X7  rt_paged_write_new writes into an MLX input through const_cast (P:630-643); bench only, flagged in the code.
+  X8  Unlocked static std::map kernel caches (P:901, 1048); bench/test paths only.
+
+== 4. Split-KV design ==
+
+Served design (MLX 0.32.5 sdpa_vector over pages)
+- Pool bf16 [pages, page_floats]; per layer a K plane [P][Hkv][D] then V; page 64 tokens served (crates/om-server/src/mlx.rs:179,192).
+- Qwen3.5-0.8B: Hq 8, Hkv 2, D 256, gqa 4; 6 of 24 layers full attention.
+- Selection (P:105-136): two passes iff (arch ends 'd'/'s' and N >= 1024) or (Hkv < Hq and N >= 4096). On the M1 that is
+  one pass below 4096 keys, two passes with blocks = 64 from 4096. Default context 8192, so long requests cross it.
+- Pass 1: split b takes keys i = b (mod blocks), strided, not contiguous (P:362, 409); f32 running max/sum/out; partial out
+  written as bf16 (P:440-447). Pass 2: fixed-order merge in threadgroup memory + simd_sum (P:661-718).
+- Numerics: max starts at -FLT_MAX (finite), so empty splits weigh exp(-FLT_MAX - max) = 0; no masked tail (keys >= ctx
+  come from new_k); no sliding window; NaN not guarded (INFERRED).
+- Deterministic run to run for fixed (arch, N, blocks) (INFERRED, no repeated-run test). NOT split-count invariant: bits
+  change at N = 4096 and with any blocks override (ONE_MIND.md:1976 says so). A sequence's bits are the same alone or in
+  a rows pass: the rows launch groups sequences by their own selection (P:2027-2047).
+- Prefill does not use it: gather + concat + MLX SDPA (E:1464-1468).
+
+Other designs
+- FX Softermax split-K: built split-invariant and tested (rt_fx_attn.h:33-34; test_fx_attn.cpp:466-536); PROPOSED, served
+  only under --math fixed, with splits = 1 (E:~3184). Every attention layer syncs to the host every token (E:3171-3180).
+- Metal 4.1 int4 split-KV: sandbox, contiguous not paged, lossy (relative error <= 0.02 against bf16 MLX,
+  bench_m4_splitkv_vs_sdpa.cpp:177-178), never run on an M1.
+
+Evidence
+- R-021 KILL: paged decode 1.063-1.590x MLX's step (kill line 1.25). Cause per J-2 (evidence/m1/paged-decode-split/README.txt,
+  real M1 with swap in use): strided split keys sit 64 apart, so every key is in another page.
+- R-038: page size 16-1024 made no difference (refuted the 256/512 knee). R-039: R2 runs recover 3-12%. R-040: the separate
+  new-key read costs +28-51% (ONE_MIND.md:10475, 10492-10494).
+- PR-PAGED-4 (the M1 split count; "tuned on other chips and never measured on this one") never sat (ONE_MIND.md:91, 1972).
+- Metal 4.1 on M1: S1 failed, S2/S3 not run; PR-M4-1 not run (ONE_MIND.md:72, 6946).
+
+Risks
+- Partials and prefill scratch are MLX transients nobody sizes: working_reserve_bytes is operator-stated, "Nothing sizes it
+  yet (H-CALIB-01)" (mlx.rs:563-566). A configuration that fits at 64-token pieces can fail at 512.
+- Piece size changes the bits (om-sched/src/types.rs:44-49; mlx.rs:41). piece_tokens is serialized in the plan
+  (om-sched/src/record.rs:523-529), so replay must hold the piece size and the MLX version fixed.
+- GDN chunks of 8 start at each call's start: a prefix-reuse cut not on a multiple of 8 moves chunk edges (INFERRED).
+- Under prefix reuse the server serves one 64-token page a piece (mlx.rs:1484-1492); pieces with reuse need typed DAG with
+  checkpoint_stride 1 (om-sched/src/machine/open.rs:55-60). 256/512 under reuse is unproven.
+- The served default with prefix reuse off is 512-token pieces (mlx.rs:1494-1497), not the 256 recorded as the owner's
+  default in d46h9. One of the two has to move.
+- paged_sdpa_rows with explicit blocks bypasses the band-boundary refusal (P:1919-1930) and can diverge from served decode.
+
+== 5. Certification ==
+
+  Component                                   Verdict      Pinned by / owed
+  rt_qmv_rows (rows pass)                     CERTIFIED*   bitwise to MLX one-row for 1-16, 32 rows (tests/test_qmv_rows.cpp);
+                                                           *with D2-D4 open; owed: dtype refusal, startup check on Metal
+  MLX products, norms, rope, conv, GDN        LIBRARY      MLX 0.32.5's own; pinned by version, not by us
+  paged_sdpa, one and two pass, streams       CERTIFIED*   byte-equal to MLX SDPA for each (arch, N) and row-invariant
+                                                           (tests/test_paged_sdpa.cpp:312-566, 752-905, 909-1026);
+                                                           *not split-count invariant; D1 open; tested at P=16/256, not served 64
+  paged decode as faster than MLX on M1       NOT CERT.    R-021 KILL; PR-PAGED-4 never sat
+  EXACT / PINNED / FX kernels                 CPU-PINNED   bitwise to C++ twins on Linux CI's CPU node (gate.yml:514);
+                                                           Metal half owed on the hosted M1 (PR-MLX-3 under RT_MATH_FIXED)
+  FX split-K invariance                       CERTIFIED    test_fx_attn.cpp:466-536 (CPU node); Metal owed
+  torus_q                                     NOT CERT.    vector-file test only, no CI job, no overflow vectors
+  Metal 4.1 sandbox kernels (all five)        NOT CERT.    unserved; X1-X6 open; never timed on M1; MTL4 queue failed on hosted M1
+  Capability probes                           NOT CERT.    compile only, swapped arguments, no MTL4/E8M0 check
+  Fused kernels                               n/a          none beyond MLX's and stacking; each new one needs its own bitwise gate
+
+Tests to add (all runnable on the hosted M1 runner; none needs the owner's Mac)
+  T1 paged_sdpa refuses a block-table id >= pages (and the fix for D1).
+  T2 paged_sdpa at the served P = 64; N = 4095 and 4096 single stream on g13g; the pass-2 refusal firing.
+  T3 repeated-run memcmp of one decode step (determinism).
+  T4 blocks 32/64/128 against an f64 oracle: the cross-split error bound PR-PAGED-4 drafts.
+  T5 prefill outputs at 64/256/512 pieces with the piece size pinned in the replay record; logits compared, not argmax.
+  T6 NaN/inf inputs to paged_sdpa and the rows kernel: fail or pass through, by design, named.
+  T7 rt_qmv_rows dtype refusal (D2); a loud refusal when rows turn off (D3); the products check on Metal at start (D4).
+  T8 CI compiles at MSL 4.1 as runtime does (D5); compile the torus and sandbox texts too.
+  T9 Sandbox before any registration: multi-tile matmul and edge shapes; MoE tails; split-KV ctx 0 and D over the limit;
+     GDN multi-chunk state carry and strong-decay gates; X1-X5 fixed; PR-M4-1 per-stage timing.
+  T10 Size the activation reserve per piece size (H-CALIB-01) before 256 or 512 is a default under load.
