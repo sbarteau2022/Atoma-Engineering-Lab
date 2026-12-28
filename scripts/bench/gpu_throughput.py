@@ -1,3 +1,4 @@
+# Provenance: written in this repository, 2026-12-28 (the owner, commit 074d083b). Consumer: a person reading its summary.
 """Compare --max-running 4 (the default until 2026-12-28) and --gpu-throughput (the default since) on one MLX
 checkpoint, in ABBA order.
 

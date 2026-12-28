@@ -4203,12 +4203,12 @@ mod tests {
             );
             assert_eq!(
                 (p.memory.page_pool_bytes, p.memory.snapshot_store_bytes),
-                (512 * 786_432, 8 * 20_201_472)
+                (1024 * 786_432, 16 * 20_201_472)
             );
             // The parts the working memory is reported beside (AIN-8): every
             // admitted sequence's three states outside the pool with them.
             assert_eq!(p.memory.weights_bytes, weights);
-            assert_eq!(p.memory.states_outside_pool_bytes, 4 * 3 * 20_201_472);
+            assert_eq!(p.memory.states_outside_pool_bytes, 8 * 3 * 20_201_472);
             assert_eq!(p.memory.working_reserve_bytes, 1 << 30);
             let lines = p.lines();
             let line = |name: &str| {
