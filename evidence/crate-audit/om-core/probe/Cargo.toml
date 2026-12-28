@@ -1,0 +1,24 @@
+# Provenance: written in this repository (2026-12-27). Own workspace: it needs a counting allocator, which om-core forbids.
+# cargo test --release -- --include-ignored --nocapture --test-threads 1
+[package]
+name = "om-core-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[test]]
+name = "hostile_log"
+path = "hostile_log.rs"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+om-core = { path = "../../../../crates/om-core" }
+om-ir = { path = "../../../../crates/om-ir" }
+om-engine-ir = { path = "../../../../crates/om-engine-ir" }
+om-engine-sys = { path = "../../../../crates/om-engine-sys" }
+om-discover = { path = "../../../../crates/om-discover" }
+sha2 = "0.10.9"
+
+[workspace]

@@ -14,7 +14,7 @@
 use om_core::ir::{
     AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile, Reported,
 };
-use om_core::{Attach, GeometryExtras, Identity, ModelSource};
+use om_core::{Attach, CoreLog, Entry, GeometryExtras, Identity, ModelSource, StepReceipt};
 use om_drive::width::WidthSeeds;
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch,
@@ -38,6 +38,14 @@ const REQUESTS: [(usize, u32); 3] = [(14, 9), (13, 6), (5, 9)];
 
 fn passage(at: usize, n: usize) -> Vec<u32> {
     held("held-c.u32", at, n)
+}
+
+/// The step receipts of one request, in order.
+fn steps_of(log: &CoreLog, request_id: u64) -> impl Iterator<Item = &StepReceipt> {
+    log.entries().iter().filter_map(move |e| match e {
+        Entry::Step(s) if s.body().request_id == request_id => Some(s),
+        _ => None,
+    })
 }
 
 /// `n` ids of a committed PR-MLX-3 text.
@@ -234,7 +242,7 @@ fn run(spec: &EngineSpec, identity: &Identity, on: bool) -> Record {
     driver.check_conservation().unwrap();
     let log = driver.core_log().unwrap();
     let steps = |i: usize| {
-        log.steps_of(i as u64 + 1)
+        steps_of(&log, i as u64 + 1)
             .map(|s| match s.body().state_after {
                 Reported::Value(Some(state)) => (s.digest(), state),
                 ref other => panic!("a step without its state's digest: {other:?}"),
@@ -330,8 +338,7 @@ fn step_time(
     }
     driver.run_until_idle().unwrap();
     let log = driver.core_log().unwrap();
-    let mut engine: Vec<f64> = log
-        .steps_of(1)
+    let mut engine: Vec<f64> = steps_of(&log, 1)
         .skip(PROMPT.div_ceil(PAGE as usize) + 16)
         .map(|s| s.measured().wall_ns as f64 / 1e6)
         .collect();
@@ -359,7 +366,9 @@ fn digest_time(identity: &Identity, bytes: usize, n: usize) -> f64 {
         let clock = std::time::Instant::now();
         std::thread::scope(|s| {
             for state in &states {
-                s.spawn(|| std::hint::black_box(identity.tag_state(state).digest()));
+                s.spawn(|| {
+                    std::hint::black_box(identity.tag_state_parts(Default::default(), &[state]))
+                });
             }
         });
         clock.elapsed().as_secs_f64() * 1e3

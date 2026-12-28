@@ -276,10 +276,11 @@ impl RestoreStore {
     /// store left are removed and counted, every other file stays. Refused by
     /// name while another run holds the folder.
     pub fn open(dir: &Path) -> Result<RestoreStore, OmError> {
-        std::fs::create_dir_all(dir).map_err(|e| {
+        // What is spilled is computed from prompts: its owner's alone.
+        om_private::keep(dir).map_err(|e| {
             refuse(
                 SITE,
-                "cannot create the restore directory",
+                "the restore directory cannot be its owner's alone",
                 format!("{}: {e}", dir.display()),
             )
         })?;
@@ -609,6 +610,12 @@ mod tests {
         let mut s = RestoreStore::open(&dir).unwrap();
         let bytes: Vec<u8> = (0..4096u32).map(|i| (i * 7 % 251) as u8).collect();
         s.spill(&[3; 32], &bytes).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o7777, 0o700, "other accounts reach what is spilled");
+        }
         assert_eq!(s.restore(&[3; 32], bytes.len()).unwrap(), bytes);
         let rows = s.rows().unwrap();
         assert_eq!(rows.len(), 1);

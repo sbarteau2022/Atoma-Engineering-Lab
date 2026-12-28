@@ -4172,7 +4172,7 @@ Scope (ONE_MIND.md §4.0.1): drafters, tree verification, MTP heads, acceptance 
 | Date window | 2019-11 to 2026-12 (the kNN-LM and speculative-decoding foundations are older; most entries are 2024 to 2026) |
 | Sources | Firecrawl research index over arXiv (paper search, licensed full text, citation graph) |
 | Query terms | retrieval-based speculative decoding datastore n-gram lossless; suffix tree speculative decoding agentic; multi-token prediction heads with verification in one pass; conditional memory n-gram embedding lookup host memory; nearest neighbor language model datastore hidden states; speculative decoding Apple Silicon unified memory; draft and verify fused in one forward pass |
-| Entries | 66 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-66 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9, 45 to 51 in A-SPEC.10, 52 to 61 in A-SPEC.11, 62 to 66 in A-SPEC.12) |
+| Entries | 71 summaries, LIT-A-SPEC-01 to LIT-A-SPEC-71 (32 to 37 in A-SPEC.8, 38 to 44 in A-SPEC.9, 45 to 51 in A-SPEC.10, 52 to 61 in A-SPEC.11, 62 to 66 in A-SPEC.12, 67 to 71 in A-SPEC.13) |
 | Reading depth | Full-text passages were read for 06, 12, 16, 17 and 18 (the questions are in each `read_by` line). Every other entry is abstract level: its numbers are the authors' abstract claims and are marked **§**; check the paper before any number is used in a preregistration. |
 | Not reproduced | Nothing here has been reproduced by us. Every `repro` field says so. |
 
@@ -5011,6 +5011,72 @@ value_to_us   Supports POSTULATE G as built: one acceptance level per stream wit
 disposition   supports the generative model of §3.6.2 (0)
 repro         not reproduced by us
 read_by       Claude cloud session, 2026-12-23; passages on sections 3, 4, 6, 7 and the temperature sweep
+```
+
+### A-SPEC.13 Addendum (2026-12-28): drafting new text with nothing trained (for ONE_MIND §3.7.20, LEFTOVERS-1)
+
+Search record: 2026-12-28, Consensus and Firecrawl over arXiv and the ACL Anthology; texts from arXiv's HTML. Query terms: training-free draft tokens from last logits; token recycling adjacency; n-gram from model weights; drafter-free draft tree calibration; self-speculation in hybrid linear attention models.
+
+Question: the owner ruled that drafting stays weightless (ONE_MIND.md §3.7.20). What can be drafted from the model's own numbers and from earlier text when the text is new? Token Recycling (05) and SAM (04) were re-read; these five are new here.
+
+```
+id            LIT-A-SPEC-67
+title         LogitSpec: Accelerating Retrieval-based Speculative Decoding via Next Next Token Speculation (arXiv 2507.01449v3; ACL Findings 2026)
+authors       Liu, Lv, Li, Gao, Sun, Sun
+date          2025-07, v3 2026-04-29
+claims        The runner-ups of the last row often hold the token after the next one. Drafting from the last row alone gives 1.2 to 1.4 times the speed and over 1.5 tokens a step, steady across tasks, with a ceiling of 2. With a repeat of the request added behind every runner-up: up to 2.61 times and 3.28 tokens a step (Vicuna, Spec-Bench, CNN/DM, GSM8K, HumanEval), greedy and sampled.
+value_to_us   The one published source that needs no earlier text at all, so it is the one for new text. Costs nothing: the row is already computed.
+disposition   arm `logit` of LEFTOVERS-1, and the source called *votes* in our rule
+repro         replayed on our recordings, LEFTOVERS-1; no time measured
+read_by       Claude cloud session, 2026-12-28; whole text
+```
+
+```
+id            LIT-A-SPEC-68
+title         The N-Grammys: Accelerating Autoregressive Inference with Learning-Free Batched Speculation (arXiv 2411.03786)
+authors       Stewart, Trager, Gonugondla, Soatto
+date          2024-11-06
+claims        **§** N-grams taken from the model's weights (its own next-token table) and from the context are rarely right at rank 1 but often within the first few, so a batch of several short guesses pays. Overall speed comparable to more complex methods.
+value_to_us   The model's own next-token table is a source for a token never seen before, where Token Recycling has no row yet. The table takes one pass over the vocabulary, once per model.
+disposition   known source, not an arm: the table was not made in time on the cloud CPU
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-28; abstract
+```
+
+```
+id            LIT-A-SPEC-69
+title         SSSD: Simply-Scalable Speculative Decoding (arXiv 2411.05894v3; ACL 2026)
+authors       Marzollo, Zhuang, Roemer, Zwingenberger, Müller, Cavigelli
+date          2024-11-08
+claims        Repeats of up to 4 tokens in the request and in a store, scored by frequency with a fixed discount for each source, laid out as a tree. In CalTree's replay (71) on Qwen2.5-1.5B and Spec-Bench: 1.95, 2.31, 2.51 and 2.64 tokens a pass at 4, 8, 16 and 32 rows.
+value_to_us   The strongest published rule with no training and no fit, and the one CalTree starts from.
+disposition   arm `sssd` of LEFTOVERS-1
+repro         replayed on our recordings from the rule as 71's appendix C states it, with a history of 64 requests in place of its large store
+read_by       Claude cloud session, 2026-12-28; abstract, and the rule through 71
+```
+
+```
+id            LIT-A-SPEC-70
+title         Component-Aware Self-Speculative Decoding in Hybrid Language Models (arXiv 2605.01106)
+authors       Borobia, Seguí-Mas, Tormo-Carbó
+date          2026-05-01
+claims        Drafting with only the linear-attention or SSM part of a hybrid model. Works in a parallel hybrid (Falcon-H1-0.5B keeps 0.680 at 2 drafted tokens, greedy) and fails in a sequential one: Qwen3.5-0.8B keeps 0.038, 0.019 and 0.009 at 2, 4 and 8.
+value_to_us   Our own model, measured. It closes the cheapest way of letting the model draft for itself.
+disposition   rejects self-drafting by the linear layers alone
+repro         not reproduced by us
+read_by       Claude cloud session, 2026-12-28; whole text
+```
+
+```
+id            LIT-A-SPEC-71
+title         Frequencies Rank, Probabilities Allocate: Calibrated Draft Trees for Drafter-Free Speculative Decoding (CalTree; arXiv 2612.31111)
+authors       Wang, Liu, Li, Tu
+date          2026-12-18
+claims        The best tree goes by the product along each path of the true chance of being kept; frequencies only rank. A logistic model of 29 numbers, fitted on replays of the target's own replies, gives 2.6 to 6.5% more tokens a pass than SSSD. Served on an A100 with default budgets: 1.44 to 1.48 times plain decoding at batch 1, and 0.83 to 0.89 for SSSD at batch 32.
+value_to_us   The newest and closest work. Same principle as our balance (§3.7.17): measured chances decide, not scores. Ours counts the chances instead of fitting them, and learns while it serves.
+disposition   the idea behind the reference arm `lr` of LEFTOVERS-1; its fitted weights are not adopted
+repro         the idea replayed on our recordings with our own candidates and 34 numbers; its published fit is not used
+read_by       Claude cloud session, 2026-12-28; whole text
 ```
 
 

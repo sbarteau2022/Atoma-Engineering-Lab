@@ -121,6 +121,7 @@ use om_harness::digest::sha256;
 use om_harness::ir::harness_loop::bus::{
     BusMessage, BUS_MAGIC, MAX_BUS_TEXT_BYTES, MAX_FAILED_CALLS, MAX_PROPOSAL_LIST,
 };
+use om_harness::ir::harness_loop::valid_name;
 use om_harness::open_to_read;
 use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
@@ -186,15 +187,6 @@ fn failed(what: &str, at: &Path, e: std::io::Error) -> Fault {
 
 fn name(agent: &[u8]) -> String {
     String::from_utf8_lossy(agent).into_owned()
-}
-
-/// The one rule for an agent's name, which is a folder's name too.
-pub(crate) fn valid_agent(agent: &[u8]) -> bool {
-    !agent.is_empty()
-        && agent.len() <= 64
-        && agent
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
 }
 
 /// The name of the file at place `seq` holding bytes of digest `digest`.
@@ -989,7 +981,7 @@ impl Tap {
 }
 
 fn agent_dir(root: &Path, agent: &[u8]) -> Result<PathBuf, OmError> {
-    if !valid_agent(agent) {
+    if !valid_name(agent) {
         return Err(refuse(
             "an agent's name is not 1 to 64 bytes of [A-Za-z0-9_-]",
             format!("agent={}", name(agent)),

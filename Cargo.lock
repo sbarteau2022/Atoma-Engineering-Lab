@@ -3591,6 +3591,7 @@ dependencies = [
  "om-engine-ir",
  "om-engine-sys",
  "om-ir",
+ "om-private",
  "sha2 0.10.9",
 ]
 
@@ -3627,6 +3628,7 @@ dependencies = [
  "om-engine-sys",
  "om-intel",
  "om-ir",
+ "om-private",
  "om-regulator",
  "om-sched",
  "om-times",
@@ -3919,6 +3921,7 @@ dependencies = [
  "om-drive",
  "om-harness",
  "om-ir",
+ "om-private",
  "om-sched",
  "om-server",
  "om-task",

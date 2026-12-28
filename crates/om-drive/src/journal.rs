@@ -486,15 +486,6 @@ fn io(path: &Path, what: &str, e: &std::io::Error) -> OmError {
     )
 }
 
-fn create(path: &Path) -> Result<File, OmError> {
-    OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| io(path, "cannot create the file", &e))
-}
-
 /// One log file being written from the journal.
 struct LogOut {
     path: PathBuf,
@@ -561,9 +552,7 @@ impl Journal {
         }
         for (name, bytes) in extra {
             let path = dir.join(name);
-            let mut f = create(&path)?;
-            f.write_all(bytes)
-                .and_then(|()| f.sync_all())
+            om_private::write_new_own(&path, bytes)
                 .map_err(|e| io(&path, "cannot write the file", &e))?;
         }
         let mut head = Vec::new();
@@ -585,11 +574,14 @@ impl Journal {
             written[k].update(header);
         }
         let path = dir.join(FILE_CHECKPOINTS);
-        let mut file = create(&path)?;
-        file.write_all(&head)
-            .and_then(|()| file.sync_all())
+        om_private::write_new_own(&path, &head)
             .map_err(|e| io(&path, "cannot write the file", &e))?;
-        sync_dir(dir)?;
+        // Read back at close, appended to until then.
+        let file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(&path)
+            .map_err(|e| io(&path, "cannot open the file", &e))?;
         Ok(Journal {
             dir: dir.to_path_buf(),
             lengths,
@@ -668,8 +660,10 @@ impl Journal {
         let mut outs = Vec::with_capacity(5);
         for name in LOG_FILES {
             let at = self.dir.join(name);
+            let file =
+                om_private::new_own(&at).map_err(|e| io(&at, "cannot create the file", &e))?;
             outs.push(LogOut {
-                file: BufWriter::new(create(&at)?),
+                file: BufWriter::new(file),
                 path: at,
                 sha: Sha256::new(),
                 len: 0,
@@ -738,15 +732,8 @@ impl Journal {
                 .map_or("none".to_string(), |c| c.digest().to_string()),
             self.last.map_or("none".to_string(), |c| c.seq.to_string()),
         );
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|e| io(&path, "cannot create the file", &e))?;
-        f.write_all(text.as_bytes())
-            .and_then(|()| f.sync_all())
-            .map_err(|e| io(&path, "cannot write the file", &e))?;
-        sync_dir(&self.dir)
+        om_private::write_new_own(&path, text.as_bytes())
+            .map_err(|e| io(&path, "cannot write the file", &e))
     }
 }
 
@@ -771,4 +758,24 @@ pub fn time_checkpoints(
         j.checkpoint(tails, manifest)?;
     }
     Ok(start.elapsed())
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// The width seeds and the activation are closed like the logs.
+    #[test]
+    fn what_a_journal_is_opened_with_is_its_owner_s_alone() {
+        let dir = std::env::temp_dir().join(format!("om-journal-extra-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let extra = [("activation", b"a".to_vec())];
+        Journal::create(&dir, Default::default(), &extra).unwrap();
+        for name in ["activation", FILE_CHECKPOINTS] {
+            let mode = fs::metadata(dir.join(name)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o7777, 0o600, "{name}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

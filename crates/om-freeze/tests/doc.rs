@@ -151,6 +151,36 @@ fn a_stray_md_in_a_nested_crate_subdir_is_caught() {
     );
 }
 
+/// The owner's exception of 2026-12-27: a crate's audit notes, there and nowhere else.
+#[test]
+fn a_crate_audit_note_is_allowed_only_in_its_notes_folder() {
+    let scratch = Scratch::new("audit-notes");
+    populate_clean(scratch.root());
+    let put = |p: &str| {
+        let path = scratch.root().join(p);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"notes\n").unwrap();
+        path
+    };
+    put("crates/om-other/.10x/notes/SITREP.md");
+    assert_eq!(layout(scratch.root()).unwrap(), []);
+    for stray in [
+        "crates/om-other/.10x/status.md",
+        "crates/om-other/.10x/notes/deep/plan.md",
+        "crates/om-other/.10x/decisions/plan.md",
+        "crates/om-other/docs/notes/plan.md",
+        "crates/om-other/src/.10x/notes/plan.md",
+        "crates/.10x/notes/plan.md",
+    ] {
+        let file = put(stray);
+        assert_eq!(
+            layout(scratch.root()).unwrap(),
+            [DocFinding::StrayMarkdown { file: file.clone() }]
+        );
+        fs::remove_file(file).unwrap();
+    }
+}
+
 #[test]
 fn a_target_or_git_subdir_inside_a_crate_is_skipped() {
     let scratch = Scratch::new("skip-target");

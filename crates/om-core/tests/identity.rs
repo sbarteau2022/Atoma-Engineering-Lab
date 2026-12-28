@@ -8,10 +8,14 @@
 mod common;
 
 use common::*;
-use om_core::ir::{KernelFamily, MathClass};
-use om_core::{Attach, GeometryExtras, Identity, ModelSource, PageTag};
+use om_core::ir::{
+    AdapterDigest, KernelFamily, MathClass, NumericProfile, RopeScaling, WeightFormat,
+};
+use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_engine_ir::fact::Fact;
-use om_engine_ir::model::{Dtype, FfnKind, LayerFacts, ModelFacts, ModelNumerics};
+use om_engine_ir::model::{
+    Dtype, F32Bits, FfnKind, LayerFacts, LogitSoftcap, ModelDescription, ModelFacts, ModelNumerics,
+};
 use om_ir::digest::Digest32;
 
 fn err(r: Result<Identity, om_ir::OmError>) -> String {
@@ -151,7 +155,7 @@ fn another_component_is_named_by_check() {
             i.profile.math_class = MathClass::MlxLazyGraph
         }),
         ("adapter", |i, _| {
-            i.adapter = om_core::ir::AdapterDigest::Present(Digest32([1; 32]))
+            i.adapter = AdapterDigest::Present(Digest32([1; 32]))
         }),
     ];
     for (component, edit) in cases {
@@ -203,35 +207,237 @@ fn a_page_belongs_to_the_identity_it_was_written_under() {
     other_inputs.weights = weights_digest(&dir, 5);
     let other = other_inputs.attach().unwrap();
     let bytes = [3u8; 256];
+    let state = |id: &om_core::Identity| id.tag_state_parts(Default::default(), &[&bytes]);
 
-    let tag = id.tag_page(&bytes);
-    let digest = id.verify_page(&tag, &bytes).unwrap();
-    assert_eq!(digest, tag.digest());
-    // The same bytes under another identity are another page (finding H2).
-    assert_ne!(other.tag_page(&bytes).digest(), tag.digest());
-    assert_eq!(other.tag_page(&bytes).content, tag.content);
-    // A page tagged by another identity is refused at hydration.
-    let m = other.verify_page(&tag, &bytes).unwrap_err().to_string();
-    assert!(m.contains("a page belongs to another identity"), "{m}");
-    // Other bytes under the right tag are refused.
-    let mut flipped = bytes;
-    flipped[100] ^= 1;
-    let m = id.verify_page(&tag, &flipped).unwrap_err().to_string();
-    assert!(
-        m.contains("a page's bytes are not the bytes its tag names"),
-        "{m}"
-    );
-    // A tag forged with the right content digest and a wrong identity
-    // digest is refused.
-    let forged = PageTag {
-        identity: Digest32([0; 32]),
-        content: tag.content,
-    };
-    assert!(id.verify_page(&forged, &bytes).is_err());
+    // The same bytes under another identity are another page (finding H2),
+    // and another snapshot.
+    assert_ne!(other.tag_page(&bytes), id.tag_page(&bytes));
+    assert_ne!(state(&other), state(&id));
     // States are separate from pages: the same bytes as a snapshot do not
     // give a page digest.
-    let state = id.tag_state(&bytes);
-    assert_ne!(state.digest(), tag.digest());
-    id.verify_state(&state, &bytes).unwrap();
-    assert!(other.verify_state(&state, &bytes).is_err());
+    assert_ne!(state(&id), id.tag_page(&bytes));
+}
+
+/// The inputs of an attach for the MLX executor: the model states every
+/// numeric fact itself and the caller states nothing.
+fn mlx_inputs(dir: &Dir) -> Inputs {
+    let mut inputs = Inputs::new(dir);
+    inputs.profile = NumericProfile {
+        kernel_family: KernelFamily::MlxGeneric,
+        math_class: MathClass::MlxLazyGraph,
+    };
+    inputs.model.numerics = ModelNumerics {
+        norm_eps: Fact::Known(F32Bits::positive(1e-6).unwrap()),
+        logit_softcap: Fact::Known(LogitSoftcap::Absent),
+        tied_embeddings: Fact::Known(false),
+        rope_scaling: Fact::Known(RopeScaling::None),
+        weights: Fact::Known(WeightFormat::Dense(Dtype::F32)),
+    };
+    inputs
+}
+
+fn attach_stating(inputs: &Inputs, extras: GeometryExtras) -> Identity {
+    Identity::attach(Attach {
+        weights_digest: inputs.weights,
+        vocabulary: &inputs.vocabulary,
+        template: &inputs.template,
+        model: ModelSource::Description(&inputs.model),
+        extras,
+        elements: inputs.elements,
+        profile: inputs.profile,
+        adapter: inputs.adapter,
+    })
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn mlx_refusal(identity: &Identity, model: &ModelDescription) -> String {
+    identity.check_mlx(model).unwrap_err().to_string()
+}
+
+#[test]
+fn the_mlx_engine_takes_the_identity_of_the_checkpoint_it_loads() {
+    let dir = Dir::new("mlx-same");
+    let inputs = mlx_inputs(&dir);
+    attach_stating(&inputs, GeometryExtras::UNKNOWN)
+        .check_mlx(&inputs.model)
+        .unwrap();
+}
+
+#[test]
+fn the_mlx_engine_refuses_an_identity_with_an_adapter() {
+    let dir = Dir::new("mlx-adapter");
+    let mut inputs = mlx_inputs(&dir);
+    inputs.adapter = AdapterDigest::Present(Digest32([1; 32]));
+    let m = mlx_refusal(
+        &attach_stating(&inputs, GeometryExtras::UNKNOWN),
+        &inputs.model,
+    );
+    assert!(
+        m.starts_with("core.mlx: the identity names an adapter")
+            && m.contains(&format!("attached={}", Digest32([1; 32])))
+            && m.contains("engine=none"),
+        "{m}"
+    );
+}
+
+#[test]
+fn the_mlx_engine_refuses_another_numeric_profile() {
+    let dir = Dir::new("mlx-profile");
+    let reference = Inputs::new(&dir);
+    let m = mlx_refusal(&reference.attach().unwrap(), &reference.model);
+    assert!(
+        m.starts_with("core.mlx: the identity's numeric profile")
+            && m.contains("cpu_reference")
+            && m.contains("mlx_generic"),
+        "{m}"
+    );
+    // Each half of the profile counts alone.
+    let mut inputs = mlx_inputs(&dir);
+    inputs.profile.kernel_family = KernelFamily::CpuReference;
+    let m = mlx_refusal(
+        &attach_stating(&inputs, GeometryExtras::UNKNOWN),
+        &inputs.model,
+    );
+    assert!(m.contains("cpu_reference/mlx_lazy_graph"), "{m}");
+    let mut inputs = mlx_inputs(&dir);
+    inputs.profile.math_class = MathClass::PlainLoopPlatformLibm;
+    let m = mlx_refusal(
+        &attach_stating(&inputs, GeometryExtras::UNKNOWN),
+        &inputs.model,
+    );
+    assert!(
+        m.contains("plain_loop_platform_libm") && m.contains("mlx_lazy_graph"),
+        "{m}"
+    );
+}
+
+#[test]
+fn the_mlx_engine_refuses_a_checkpoint_that_states_another_model_level_fact() {
+    let dir = Dir::new("mlx-facts");
+    let inputs = mlx_inputs(&dir);
+    let identity = attach_stating(&inputs, GeometryExtras::UNKNOWN);
+    type Edit = fn(&mut ModelDescription);
+    let cases: [(&str, &str, &str, Edit); 9] = [
+        ("norm epsilon", "0.000001", "0.00001", |m| {
+            m.numerics.norm_eps = Fact::Known(F32Bits::positive(1e-5).unwrap())
+        }),
+        ("logit softcap", "Absent", "Tanh", |m| {
+            m.numerics.logit_softcap =
+                Fact::Known(LogitSoftcap::Tanh(F32Bits::positive(30.0).unwrap()))
+        }),
+        ("tied embeddings", "false", "true", |m| {
+            m.numerics.tied_embeddings = Fact::Known(true)
+        }),
+        ("rope scaling", "None", "not applicable", |m| {
+            m.numerics.rope_scaling = Fact::NotApplicable
+        }),
+        ("element type", "F32", "F16", |m| m.dtype = Some(Dtype::F16)),
+        ("element type", "F32", "unknown", |m| m.dtype = None),
+        // The weights digest does not cover the format: that is in config.json.
+        ("weight format", "Dense(F32)", "Dense(F16)", |m| {
+            m.numerics.weights = Fact::Known(WeightFormat::Dense(Dtype::F16))
+        }),
+        ("hidden size", "32", "64", |m| m.hidden_size = 64),
+        ("vocabulary size", "260", "261", |m| m.vocab_size = 261),
+    ];
+    for (name, attached, found, edit) in cases {
+        let mut model = inputs.model.clone();
+        edit(&mut model);
+        let m = mlx_refusal(&identity, &model);
+        assert!(
+            m.starts_with(&format!(
+                "core.mlx: the checkpoint's {name} is not the identity's"
+            )) && m.contains(&format!("attached={attached}"))
+                && m.contains(&format!("found={found}")),
+            "{name}: {m}"
+        );
+    }
+    let mut shorter = inputs.model.clone();
+    shorter.layers.pop();
+    let m = mlx_refusal(&identity, &shorter);
+    assert!(
+        m.contains("layer count") && m.contains("attached=4") && m.contains("found=3"),
+        "{m}"
+    );
+}
+
+/// The caller may fill a hole, never overrule the files.
+#[test]
+fn a_caller_that_contradicts_the_files_is_refused_naming_both_values() {
+    let dir = Dir::new("contradicts");
+    let mut inputs = Inputs::new(&dir);
+    inputs.model.numerics.tied_embeddings = Fact::Known(true);
+    let attach = |tied| {
+        Identity::attach(Attach {
+            weights_digest: inputs.weights,
+            vocabulary: &inputs.vocabulary,
+            template: &inputs.template,
+            model: ModelSource::Description(&inputs.model),
+            extras: GeometryExtras {
+                tied_embeddings: Fact::Known(tied),
+                ..GeometryExtras::REFERENCE_EXECUTOR
+            },
+            elements: inputs.elements,
+            profile: inputs.profile,
+            adapter: inputs.adapter,
+        })
+    };
+    attach(true).unwrap();
+    let m = err(attach(false));
+    assert!(
+        m.contains("state different values")
+            && m.contains("field=geometry.tied_embeddings, model=true, caller=false"),
+        "{m}"
+    );
+}
+
+/// A configuration that states no element type: the reference executor has no
+/// checkpoint to state one for; MLX loads one, so there it is a hole.
+#[test]
+fn only_the_reference_executor_does_without_a_stated_element_type() {
+    let dir = Dir::new("no-dtype");
+    for (inputs, extras, hole) in [
+        (Inputs::new(&dir), GeometryExtras::REFERENCE_EXECUTOR, false),
+        (mlx_inputs(&dir), GeometryExtras::UNKNOWN, true),
+    ] {
+        let mut facts = inputs.model.facts();
+        facts.dtype = None;
+        let r = Identity::attach(Attach {
+            weights_digest: inputs.weights,
+            vocabulary: &inputs.vocabulary,
+            template: &inputs.template,
+            model: ModelSource::Facts(&facts),
+            extras,
+            elements: inputs.elements,
+            profile: inputs.profile,
+            adapter: inputs.adapter,
+        });
+        if hole {
+            let m = err(r);
+            assert!(m.contains("field=geometry.checkpoint_dtype"), "{m}");
+        } else {
+            r.unwrap();
+        }
+    }
+}
+
+/// The executor computes from the checkpoint, so what a caller stated where
+/// the checkpoint is silent is not what it computes.
+#[test]
+fn the_mlx_engine_takes_no_caller_s_word_for_a_silent_checkpoint() {
+    let dir = Dir::new("mlx-unknown");
+    let mut inputs = mlx_inputs(&dir);
+    inputs.model.numerics.norm_eps = Fact::Unknown;
+    let identity = attach_stating(
+        &inputs,
+        GeometryExtras {
+            norm_eps: Fact::Known(F32Bits::positive(0.5).unwrap()),
+            ..GeometryExtras::UNKNOWN
+        },
+    );
+    let m = mlx_refusal(&identity, &inputs.model);
+    assert!(
+        m.contains("norm epsilon") && m.contains("found=unknown"),
+        "{m}"
+    );
 }
