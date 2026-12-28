@@ -65,3 +65,12 @@ Read after stage 3 (run 52184696533, digest/) and four of stage 2's jobs (run 52
   come back; at 4 bits the arithmetic does not change, at 8 bits it does, so the judge runs again at 8 bits only.
 Stage 4 (.github/workflows/metal-qmv-digest.yml): before, tile, both, both-off, mlxlm, three rounds, both checkpoints; the 8-bit judge.
   Q8  one stream, both over before: at most 1.10 on both checkpoints. 65 %. Over 1.15 on either: the pair is not offered for main.
+
+Read after stage 4 (runs 52187967764 and 52187967782, stage4/, probe/sixth.txt)
+  Q8 holds: one stream, both over before 0.966 at 4 bits and 0.997 at 8. Q2 holds for the new forms: 0 values differ.
+  Eight streams, over before: tile 0.716 and 0.887, both 0.654 and 0.831, both-off 0.488 and 0.629, mlx-lm 0.430 and 0.600.
+  Q3 (at most 0.85 on both) is not met by the products alone at 8 bits and is not killed.
+  Q5 at 8 bits: FAIL for the products alone (gate 2 at 1 of 429 positions, 1.03 of the bound) and for both kernels (1 of 429, 1.09).
+  The mean of error over bound is 0.448 and 0.440, on main 0.446. The first 8-bit form passed (0.86); it is not taken for that reason.
+  So the pair is not offered for main: with both kernels 4 bits passes and 8 bits fails.
+  Not known: how often a kernel as exact as main's crosses gate 2 at one of 429 positions. MLX's own products through the same judge say.
