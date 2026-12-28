@@ -1,0 +1,25 @@
+# Packet ENERGY-1 (ONE_MIND.md §8.4.80): which energy counters a user, not root,
+# can read on GitHub's hosted M1. Runs the probe only; the owner's Mac is never used.
+name: energy-m1
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-ulob10]
+    paths: [.github/workflows/energy-m1.yml, scripts/energy/mac_probe.c]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: build
+        run: clang -O1 -Wall -o mac_probe scripts/energy/mac_probe.c -framework CoreFoundation
+      - name: probe
+        run: ./mac_probe
+      - name: powermetrics without root
+        run: powermetrics -n 1 -i 200 --samplers cpu_power 2>&1 | head -5 || true

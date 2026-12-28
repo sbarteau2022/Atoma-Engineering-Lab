@@ -1,0 +1,26 @@
+om-prices v1
+# Prices of the models this project's harness runs have used (packet ENERGY-1, ONE_MIND.md §8.4.80).
+# Each line was read on the day it gives, on the provider's own page, and is that day's price.
+# Units: micro-dollars per million tokens, which is pico-dollars per token. Copy this file to
+# om-prices.txt beside om-loop and om-report, or pass it to `om-report compile --prices`.
+#
+# Claude Sonnet 5.5, Claude API standard (not batch): input $2, output $10, cache hit $0.10 per million.
+# Thinking is billed as output and counted in it. Cache writes ($2.50 5 min, $4 1 h) are not priced
+# here: om-loop sends no cache_control, so it makes none.
+model claude-sonnet-5-5 read 2026-12-28 source https://platform.claude.com/docs/en/about-claude/pricing input 2000000 output 10000000 cached 100000 thinking in_output
+#
+# Gemini 4 Hydrogen on the FREE tier, which is the tier of this project's key: "Free of charge" for
+# input and output. The paid Standard tier on the same page is input $1.50, output $7.50 (including
+# thinking), cache $0.075 per million; it is not written as a line because the key is not on it.
+model gemini-4-hydrogen read 2026-12-28 source https://aistudio.google.com/docs/pricing input 0 output 0 thinking in_output
+#
+# Beam 1.0 on Reflection's own API: "During the beta, access is free but subject to daily usage limits".
+model Beam-1.0-501B-A23B read 2026-12-28 source https://reflection.ai/legal/beta-pricing-information input 0 output 0 thinking in_output
+#
+# MISSING (no price on the provider's own page, so no line; their runs' cost stays absent):
+# - nvidia/nemotron-3.5-super-vl-120b-a12b, private/nvidia/nemotron-3.5-super-120b-a12b,
+#   nvidia/nemotron-3-ultra-550b-a55b, z-ai/glm-5.3-flash, moonshotai/kimi-k3.1-pro and
+#   minimaxai/minimax-m3.1-flash, all reached through NVIDIA's API catalog
+#   (integrate.api.nvidia.com): build.nvidia.com gives trial credits and states no price per token.
+# - Self-hosted models (Qwen3.5-0.8B on om-server, Gemma) have no token price: their cost is the
+#   machine's, which the energy log records.

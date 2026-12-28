@@ -16,7 +16,8 @@
 //! - `read` is the day the price was read at `source`; a list gives the
 //!   price of that day, never of the day of the run.
 //! - `cached <p>`: the price of an input token the provider served from its
-//!   cache. Without it, every input token is priced as `input`. With it, the
+//!   cache. Without it, every input token is priced as `input`, and a run
+//!   whose endpoint reports a cached token has its cost absent. With it, the
 //!   endpoint must report how many of the input tokens were cached, or the
 //!   cost is absent: pricing them all as `input` would be too high.
 //! - `thinking in_output`: the endpoint's output count holds the thinking
@@ -181,7 +182,18 @@ impl Price {
                 .ok_or_else(|| "the cost is too large to hold".to_string())
         };
         let mut sum = match self.cached {
-            None => mul(input, self.input)?,
+            // With no cached price every input token is priced as `input`, which is
+            // the bill only if none was served from the cache: a reported hit would
+            // make that sum too high, so it is refused, not written. A free model
+            // costs nothing either way.
+            None => match c.cached {
+                Ok(n) if n > 0 && self.input > 0 => {
+                    return Err(format!(
+                        "the endpoint reported {n} cached input tokens and the list gives no cached price"
+                    ))
+                }
+                _ => mul(input, self.input)?,
+            },
             Some(cp) => {
                 let cached = c.cached.clone().map_err(|why| {
                     format!("the list prices cached input apart, and the cached count is not known: {why}")
@@ -306,6 +318,14 @@ mod tests {
             .cost(&counts(Ok(1), Ok(1), Err("none".into()), Ok(0)))
             .unwrap_err();
         assert!(why.contains("thinking count is not known"), "{why}");
+        let why = p.models["apart"]
+            .cost(&counts(Ok(10), Ok(1), Ok(0), Ok(4)))
+            .unwrap_err();
+        assert!(why.contains("no cached price"), "{why}");
+        assert_eq!(
+            p.models["free"].cost(&counts(Ok(10), Ok(1), Ok(0), Ok(4))),
+            Ok(0)
+        );
         let (had, _) = cost_json(
             &Ok("other".into()),
             Some(&p),
@@ -327,6 +347,26 @@ mod tests {
             "om-prices v1\nmodel m read 2026-12-28 source https://x input 1 output 1 thinking in_output colour red\n",
         ] {
             assert!(Prices::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    /// The list kept in the repository (`evidence/prices/om-prices.txt`) reads,
+    /// and each of its models is priced as its source page said on the day read.
+    #[test]
+    fn the_repository_s_list_reads() {
+        let p = Prices::parse(include_bytes!("../../../evidence/prices/om-prices.txt")).unwrap();
+        let sonnet = &p.models["claude-sonnet-5-5"];
+        // 1,000 input of which 200 cached, 100 output: 800 * 2 + 200 * 0.10 + 100 * 10 dollars per million.
+        assert_eq!(
+            sonnet.cost(&counts(Ok(1000), Ok(100), Ok(0), Ok(200))),
+            Ok(800 * 2_000_000 + 200 * 100_000 + 100 * 10_000_000)
+        );
+        for free in ["Beam-1.0-501B-A23B", "gemini-4-hydrogen"] {
+            assert_eq!(
+                p.models[free].cost(&counts(Ok(1000), Ok(100), Ok(0), Ok(200))),
+                Ok(0),
+                "{free}"
+            );
         }
     }
 }
