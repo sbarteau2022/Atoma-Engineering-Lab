@@ -3900,6 +3900,47 @@ So the rule is known and no novelty is claimed. What is not known is whether it 
 - *What an update still needs from us:* a steady supply of fresh tasks with a check that is not the model's own. A change worth 10 points needs hundreds. That supply, not the rule, is what limits how fast the system can improve itself.
 - *Training* is outside this rule until Q12 is reopened. The same account can judge a trained model against the one before it, on outcomes neither was trained on.
 
+#### 3.7.20 Drafting new text with no trained weights (owner's ruling, 2026-12-28)
+
+**The order.** Owner, 2026-12-26 04:08Z: "Then the automaton needs to draft other wise we're stuck at single non predictive drafting", "Like dflash lightning . From DeepSeek". Asked whether a trained drafter may join it, he chose on 2026-12-28 00:08Z *Keep drafting weightless*. So the ruling of 2026-12-17 stands (§8.4.14, Drafters): no DFlash, no DSpark, no MTP head. The question left is how much the automaton can foretell with nothing trained.
+
+**What the literature gives.** Read in full unless marked.
+
+| Method | What it drafts from | Reported |
+|---|---|---|
+| Token Recycling (Luo et al., ACL 2025) | the model's own 8 likeliest tokens after each token, kept from earlier passes; a fixed tree | about 2 times faster |
+| LogitSpec (Liu et al., ACL Findings 2026) | the runner-ups of the last row, which often hold the token *after* the next | 1.2 to 1.4 times from the last row alone |
+| SSSD (Marzollo et al., ACL 2026; read through CalTree's appendix) | repeats of up to 4 tokens in the request and in a store, by frequency | 1.6 to 2.6 tokens a pass |
+| N-Grammys (Stewart et al., 2024) | the model's own next-token table and repeats in the text | - |
+| CalTree (Wang et al., arXiv 2612.31111, 18 December 2026) | any of these, the tree chosen by a fitted chance of being kept | 2.6 to 6.5 % over SSSD; 1.44 to 1.48 times faster at batch 1 and *slower* than no drafting at batch 32 |
+| Drafting with only the linear layers of Qwen3.5-0.8B (arXiv 2605.01106) | our exact model, its attention layers skipped | fails: 0.04, 0.02 and 0.01 kept |
+
+So weightless drafting is known to bring about 2 tokens a pass at best, against 2.9 to 6.2 for trained drafters (DSpark's own table). All of it is known; what is ours to find is which parts earn their place together, on our model, with counts in place of a fit.
+
+**The rule on trial (`ours`).** At every place the automaton collects candidates from four things it already has: the longest repeat in the request, the longest repeat in earlier requests, the model's own likeliest tokens after the same token before (*rows*), and the runner-ups of the last row (*votes*). It keeps a table from what is known of a candidate (length and share of each repeat, whether the last row ranked it and how surely) to how often such a candidate was right, the finer entry leaning on the coarser by 8 chances. A path's chance is the product along it, and the likeliest paths are drafted. Every candidate whose path held is a chance to learn, drafted or not, as in §3.7.17, and only once the text there is written. With prices it drafts only what is worth its cost. Nothing is trained; a count starts empty.
+
+**Trial LEFTOVERS-1 (PREREGISTERED 2026-12-28, before a TEST reply was read).** A replay of recorded replies. The replay runs no model.
+
+- *Text.* Qwen3.5-0.8B's own greedy replies, up to 512 tokens, with the 64 likeliest tokens of every row (`scripts/bench/leftovers/record.py`, bfloat16 on the cloud CPU; prompts pinned by sha256). Four kinds, prompts in file order: code (HumanEval), math (GSM8K), chat (MT-Bench), agent (SWE-smith sessions, a file not used before). FIT is 16 prompts a kind, TEST the next 32.
+- *Reading.* The 64 FIT requests are replayed first and fill the history and the counts, for every arm alike. Then each kind's TEST, on its own. Tokens per pass, and tokens per step at a price list, by kind and as the mean of the four kinds; 95 % intervals from drawing the requests again, 10,000 times. `B` is the number of tokens a pass reads, the last one included.
+- *Arms.* `copy` (the longest repeat in the request, always drafted), `pools` (the same, as long as today's rule of §3.7.17 finds worth it), `sssd`, `tr`, `logit`, `lr` (CalTree's idea: 34 fitted numbers over the candidates of `ours`; it is trained, so it is a reference and no candidate), `ours`, and `ours` without one of its sources. `-line` is a single line of drafts, all that our verify pass can check today; the rest are trees.
+- *Pass lines*, computed by `replay.py lines` and not judged by hand. In brackets the author's odds, written before the run.
+
+| Line | Holds if |
+|---|---|
+| L1 new text (75 %) | on chat, where little repeats, `ours` keeps at least 1.25 tokens a pass at B = 4 and 1.33 at B = 8 |
+| L2 published (80 %) | `ours` is above `sssd`, `tr` and `logit`, each on its own, in every kind at B = 2, 4 and 8, and the interval of its mean gain over each lies above 0 |
+| L3 one line (90 %) | `ours-line` is above `copy` in every kind at B = 2, 4 and 8, and the interval of its mean gain over `copy` and over `sssd-line` lies above 0 |
+| L4 worth its price (80 %) | at the M1's prices (R-042: 2 rows 1.27 steps, 4 rows 1.80, and 0.36 more for a pass that breaks the queue of single steps) `ours-line` over `pools`: above in every kind, interval of the mean above 0, and at least 1.0 tokens a step in every kind |
+| L5 no training needed (85 %) | the mean of `ours` at B = 4 is at most 2 % below `lr` |
+| L6 every source earns its place (55 %) | at B = 4 the mean falls, interval below 0, without the history, without the votes and without the rows |
+
+- *Beside, no line.* The same at the prices measured on a T4 with mlx-lm (`evidence/kaggle/pass-t4/times.txt`: 2 rows 1.65 steps, 3 rows 2.15, 4 rows 2.83; `scripts/kaggle/pass_t4.py`), where MLX does not batch the rows; and at a flat 1.14, the dearest pass of DLoop's H100, to see what a better pass would buy. The second is not our chip.
+- *Seen before the lines were set.* Every arm was tried on FIT, each kind read after the other three, and the rule was shaped there: at B = 4 `ours` was 13.4 % over `copy` and 8.0 % over `sssd` on code, math and chat, and `ours-line` 5.0 % over `pools` at the M1's prices. Changing `LEAN` (4 to 20) or `FAN` (6 to 10) moved nothing by 0.5 %. The agent replies are short (about 60 tokens), so their numbers rest on little text.
+- *What a pass clears.* A packet that builds the rule in `om-regulator` beside `balance`, for lines first. It does not clear trees: those need a verify pass that keeps a recurrent state for each branch (SPEC-D6).
+- *Limits.* A replay cannot see the rows of rejected drafts, from which Token Recycling takes most of its gain, so `tr` is understated here, as in CalTree's own replay; and so is `ours`. The history is 64 requests, not the million tokens SSSD was built for. One small model, greedy, bfloat16. No time is measured in the replay.
+- *Runner.* `scripts/bench/leftovers/run.sh record OUT`, then `run.sh replay OUT`.
+
 ### 3.8 Hardware tiers (R13)
 
 | Tier | Machine | What may be gated here |
