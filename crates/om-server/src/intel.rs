@@ -1896,7 +1896,7 @@ mod tests {
             text.contains(
                 "    attention_paged\n      prefill: 504 of 504 bands; mlx-sdpa [cost \
                  H-CALIB-01], rt-paged-sdpa [cost H-CALIB-01]\n      decode: 767 of 767 bands; \
-                 rt-paged-sdpa [cost H-CALIB-01]\n      verify: 0 of 767 bands; first without a \
+                 rt-paged-sdpa [cost H-CALIB-01]\n      verify: 180 of 767 bands; rt-paged-sdpa [cost H-CALIB-01]; first without a \
                  variant: [verify rows=1 context=2..=2 id=0x7041] (H-KERNEL-01)\n"
             ),
             "{text}"

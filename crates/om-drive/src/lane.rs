@@ -109,7 +109,10 @@ pub const COUNTED_LANE: &str = "counted";
 
 /// The drafts the MLX executor verifies in one pass, longest first: 16, 8, 4
 /// and 2 rows, the passes PR-VERIFY-M-1 found equal to single steps (R-036).
-pub(crate) const MLX_DRAFTS: [u8; 4] = [15, 7, 3, 1];
+pub(crate) const MLX_DRAFTS: [u8; 4] = {
+    let [a, b, c, d] = om_intel::VERIFY_ROWS;
+    [d as u8 - 1, c as u8 - 1, b as u8 - 1, a as u8 - 1]
+};
 
 /// Lane N (packet SPEC-D8, [`om_regulator::counted`]): what a step costs, as
 /// the operator measured it (`--draft-prices`).
@@ -121,6 +124,13 @@ pub struct CountedLane {
     /// What a plain step costs more, in hundredths of one, when none was
     /// queued behind the step before it. 0 without the overlapped step.
     pub after: u32,
+}
+
+/// As `--draft-prices` takes it.
+impl std::fmt::Display for CountedLane {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{},after={}", in_words(&self.prices), self.after)
+    }
 }
 
 impl CountedLane {
@@ -147,7 +157,7 @@ pub struct RecallLane {
     pub pools: Option<Vec<Price>>,
 }
 
-/// `3=216,1=163`, as `--draft-pools` takes it.
+/// `3=216,1=163`, as `--draft-pools` and `--draft-prices` take them.
 fn in_words(prices: &[Price]) -> String {
     let each: Vec<String> = prices
         .iter()
@@ -2681,21 +2691,14 @@ mod tests {
     }
 }
 
-// The integration tests' fixtures, as `writer.rs` loads them for its own
-// unit tests (whose copy is private to that module).
-#[cfg(test)]
-#[allow(clippy::duplicate_mod)]
-#[path = "../tests/common/mod.rs"]
-mod common;
-
 /// Planted faults at the recorder's two draft refusals (packet B1-LANE). The
 /// reference engine answers a verify correctly, so each fault is planted in
 /// its real report before the recorder reads it.
 #[cfg(test)]
 mod record_faults {
-    use super::common::{prompt, request, Fixture};
     use crate::map::{engine_plan, engine_plan_with_drafts, AdmittedDrafts};
     use crate::record::Recorder;
+    use crate::writer::common::{prompt, request, Fixture};
     use om_engine_ir::model::Dtype;
     use om_engine_sys::engine::{Engine, PageId, PoolConfig, StepReport};
     use om_sched::abi::{PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
@@ -2753,7 +2756,7 @@ mod record_faults {
         use om_regulator::ir::regulator::Mode;
         let f = Fixture::new(false);
         let cfg = |mode| DriveConfig {
-            sched: super::common::sched_config(&f, super::common::Shape::small()),
+            sched: crate::writer::common::sched_config(&f, crate::writer::common::Shape::small()),
             regulator: lane_regulator_policy(mode, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
             pipeline_depth: 1,
@@ -2961,10 +2964,10 @@ mod record_faults {
 /// decide.
 #[cfg(test)]
 mod open_faults {
-    use super::common::{sched_config, Fixture, Shape};
     use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
     use crate::pipeline::{build_engine, served_depth, ForwardEnv, Pipeline, ServedDepth};
     use crate::policy::RegSide;
+    use crate::writer::common::{sched_config, Fixture, Shape};
     use om_engine_ir::model::Dtype;
     use om_engine_ir::substrate::Backend;
     use om_regulator::ir::regulator::Mode;

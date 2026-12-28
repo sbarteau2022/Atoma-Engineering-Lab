@@ -1,6 +1,7 @@
-//! `om-server --engine reference --draft lookup`, end to end over loopback
+//! `om-server --engine reference --draft lookup`, and `--draft counted`
+//! (packet SPEC-D8), end to end over loopback
 //! sockets (packet B1-LANE, ONE_MIND.md §8.4.15): requests go through HTTP,
-//! the edge, the bridge, the scheduler driver with draft lane S on, and the
+//! the edge, the bridge, the scheduler driver with the draft lane on, and the
 //! CPU reference executor's exact verify, and every request's tokens are the
 //! ones the driver makes for it without the lane.
 //!
@@ -13,7 +14,8 @@ mod common;
 
 use common::*;
 use hyper::{StatusCode, Version};
-use om_drive::{DraftLane, DraftLength, EngineSpec, LaneTables};
+use om_drive::{CountedLane, DraftLane, DraftLength, DraftSource, EngineSpec, LaneTables};
+use om_regulator::ir::chance::Price;
 use om_regulator::ir::proposal::ProposalVerdict;
 use om_regulator::ir::regulator::EventBody;
 use om_regulator::RegulatorLog;
@@ -31,14 +33,26 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
     // Packet J-10e: the third run states β, so every admitted proposal is a
     // version-2 speculation decision, recorded in Shadow and replayed.
     let one = om_ir::q32::Q32_31::ONE;
-    for (length, efe_beta) in [
-        (DraftLength::MatchLength, None),
-        (DraftLength::Fixed(3), None),
-        (DraftLength::MatchLength, Some(one)),
+    // Packet SPEC-D8: the fourth counts every repeat and what the model ranked
+    // next, at made-up prices.
+    let price = |length, hundredths| Price { length, hundredths };
+    let counted = CountedLane {
+        prices: vec![price(3, 180), price(1, 127)],
+        after: 0,
+    };
+    for (length, source, efe_beta) in [
+        (DraftLength::MatchLength, DraftSource::Session, None),
+        (DraftLength::Fixed(3), DraftSource::Session, None),
+        (DraftLength::MatchLength, DraftSource::Session, Some(one)),
+        (
+            DraftLength::MatchLength,
+            DraftSource::Counted(counted),
+            None,
+        ),
     ] {
         let lane = DraftLane {
             length,
-            source: om_drive::DraftSource::Session,
+            source,
             efe_beta,
         };
         let cfg = ReferenceConfig {
@@ -61,9 +75,9 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
         let info = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
             .await
             .json();
-        assert_eq!(info["engine"]["pipeline_depth"], 1, "{length:?}");
-        assert_eq!(info["engine"]["pipeline_depth_asked"], 2, "{length:?}");
-        assert_eq!(info["engine"]["no_step_ahead"], "draft_lane", "{length:?}");
+        assert_eq!(info["engine"]["pipeline_depth"], 1, "{lane:?}");
+        assert_eq!(info["engine"]["pipeline_depth_asked"], 2, "{lane:?}");
+        assert_eq!(info["engine"]["no_step_ahead"], "draft_lane", "{lane:?}");
         let reqs: Vec<(Vec<u32>, u32)> = vec![
             (looping(3, 5, 4), 24),
             (looping(8, 7, 3), 30),
@@ -106,7 +120,7 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
             assert_eq!(
                 a.status,
                 StatusCode::OK,
-                "{length:?} request {i}: {:?}",
+                "{lane:?} request {i}: {:?}",
                 a.body
             );
             let got = if *stream {
@@ -116,7 +130,7 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
             };
             let (p, n) = &reqs[*i];
             let want = oracle(&srv.spec, &srv.identity, &plain, p, *n, &[]).0;
-            assert_eq!(&got, &want, "{length:?} request {i}");
+            assert_eq!(&got, &want, "{lane:?} request {i}");
         }
         let (end, dir, spec) = srv.shutdown().await;
         let rec = end.record.unwrap();
@@ -175,7 +189,7 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
                     EventBody::Propose(b) if b.verdict == ProposalVerdict::Admitted)
             })
             .count();
-        assert!(admitted > 0, "{length:?}: no proposal was admitted");
+        assert!(admitted > 0, "{lane:?}: no proposal was admitted");
         let objective = reg
             .receipts()
             .iter()
@@ -185,7 +199,7 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
             })
             .count();
         match efe_beta {
-            None => assert_eq!(objective, 0, "{length:?}"),
+            None => assert_eq!(objective, 0, "{lane:?}"),
             Some(_) => assert_eq!(
                 objective, admitted,
                 "every admitted proposal is a version-2 decision"
@@ -194,8 +208,8 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
         let tables = LaneTables::rebuild(&reg, &inputs).unwrap();
         let passes: u64 = tables.cost.values().map(|c| c.passes).sum();
         let accepted: u64 = tables.cost.values().map(|c| c.accepted).sum();
-        assert_eq!(passes, admitted as u64, "{length:?}");
-        assert!(accepted > 0, "{length:?}: no draft survived");
+        assert_eq!(passes, admitted as u64, "{lane:?}");
+        assert!(accepted > 0, "{lane:?}: no draft survived");
         // The record verifies only with the lane it was served with.
         let served = EngineSpec {
             draft: Some(lane),
@@ -219,7 +233,7 @@ async fn the_backend_refuses_a_lane_it_cannot_run_by_name() {
         ReferenceConfig {
             draft: Some(DraftLane {
                 length: DraftLength::Fixed(17),
-                source: om_drive::DraftSource::Session,
+                source: DraftSource::Session,
                 efe_beta: None,
             }),
             ..ReferenceConfig::default()
@@ -253,7 +267,7 @@ async fn a_served_chat_whose_history_the_lane_would_copy_an_end_of_sequence_from
             reference: ReferenceConfig {
                 draft: Some(DraftLane {
                     length: DraftLength::MatchLength,
-                    source: om_drive::DraftSource::Session,
+                    source: DraftSource::Session,
                     efe_beta: None,
                 }),
                 ..ReferenceConfig::default()

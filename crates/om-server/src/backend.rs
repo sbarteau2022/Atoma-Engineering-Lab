@@ -335,9 +335,10 @@ impl Backend {
             format!("--pipeline-depth {}, as the driver serves it", served.asked),
         ));
         if let Some(lane) = &spec.draft {
-            let source = match lane.source {
-                DraftSource::Session => "lookup",
-                DraftSource::Recall(_) => "recall",
+            let source = match &lane.source {
+                DraftSource::Session => "lookup".to_owned(),
+                DraftSource::Recall(_) => "recall".to_owned(),
+                DraftSource::Counted(c) => format!("counted {c}"),
             };
             planned.push(ActivationEntry::new(
                 "draft",

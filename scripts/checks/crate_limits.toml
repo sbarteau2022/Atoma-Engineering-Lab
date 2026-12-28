@@ -39,8 +39,10 @@ src_lines = 4000
 dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel", "om-regulator", "om-server"]
 
 # Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+21 lines, 6317); no code or dependent added.
+# Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 6350 -> 6500 for the model's runner-up tokens of a step, read over the
+# engine's C interface, which is this crate. 6,448 lines.
 [om-engine-sys]
-src_lines = 6350
+src_lines = 6500
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]
@@ -163,8 +165,10 @@ dependents = ["om-ares", "om-core", "om-drive", "om-gate", "om-harness-model", "
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.
+# Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 15300 -> 15600 for the counted rule (counted.rs), beside the pools
+# whose prices it shares. 15,517 lines.
 [om-regulator]
-src_lines = 15300
+src_lines = 15600
 dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # + om-harness-model, packet GOV-2, 2026-12-24 (DOC-6): the Shadow regulator of a governed plan
 # (`om-loop --governed`) decides the loop's decision points and writes regulator.log in the run folder.
@@ -220,8 +224,10 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Packet POOLS, 2026-12-26: 24700 -> 24850 for the flag --draft-pools and its tests (main.rs). The count is 24,717.
 # Packet CIRC (PR-CIRC-2), 2026-12-26: 24850 -> 25250, with POOLS. relay-draft (draft_walk.rs) reads recorded replies against recall
 # stores, and a recorded reply that holds reasoning can be forced (text.rs).
+# Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 25250 -> 25400 for --draft counted and a lane on either engine
+# (main.rs, mlx.rs). The count is 25,314.
 [om-server]
-src_lines = 25250
+src_lines = 25400
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

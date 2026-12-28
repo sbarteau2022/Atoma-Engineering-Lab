@@ -27,7 +27,7 @@
 //! The pooled proposer key drafts nothing, so each observation on it is a
 //! `Skip` with a typed reason (`NoDrafts`, or `EngineError` for a failed
 //! sequence), carrying no acceptance rate. Only the draft lane ([`lane`]: off
-//! unless asked, reference executor only) drafts, and its own key observes the
+//! unless asked) drafts, and its own key observes the
 //! engine's drafted and accepted counts. The regulator's decisions are over the
 //! options the scheduler would accept (see [`policy`]).
 //!
@@ -39,7 +39,7 @@
 //! - [`front`]: [`front::Service`], the thread front: std threads and bounded
 //!   std channels, no runtime.
 //! - [`journal`]: the run written as it goes, with checkpoints.
-//! - [`lane`]: the draft lane (session suffix lookup, or recall).
+//! - [`lane`]: the draft lane (session suffix lookup, recall, or counted).
 //! - [`ledger`]: the amplitude ledger and holding governor, read back from a
 //!   run's regulator log.
 //! - [`map`]: the ABI mapping, field by field.
