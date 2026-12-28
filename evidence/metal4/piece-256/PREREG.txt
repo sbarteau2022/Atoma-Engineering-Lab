@@ -44,3 +44,18 @@ Decision written before the run
   for long prompts under light load; PIECE_TOKENS_MAX stays 512 (the kernels are bound for it). A run records its piece,
   so runs made at 512 verify as before. Any of H1 to H3 fails: the default stays 512 and the failure is read.
   Either way the served-plan gate of item 3 and a real M1 remain owed, and are said so where the default is documented.
+
+Amendment, 2026-12-28, before the gate below was run: the boundaries on the served plan's own fields
+  The boundary check of 2026-12-28 (piece-serve, Part B) held at 512 and at 256 on both checkpoints, on a plan that
+  gives states up by value, which no server plan does. The same test now takes OM_PIECE_BY_VALUE=0: `resume_value`
+  off and `--checkpoint-stride 1`, the store sized for a state at every page edge (2 + 64 a sequence at context
+  4,096), which is what `om-server --prefix dag --checkpoint-stride 1 --piece-tokens <n>` plans. Run by
+  `.github/workflows/piece-edges.yml` at 256 and 512, both checkpoints, hosted M1: three prompts of 1,300, 2,000 and
+  2,600 ids together, then three that reuse their first two spans; each reply and every cached K/V page byte-equal
+  to the request alone on a fresh driver, each reuse point the last page edge inside the shared span.
+  H5  It passes at 256 and at 512 on both checkpoints. 85 %. Killed by any differing page or reply, or a reuse point
+      other than the one stated: then the piece length that fails is not served under that plan and the cause is read
+      before the default moves.
+  Not known before the run: whether four sequences' states fit the runner's memory under this plan. A run that ends
+  for memory is not a pass and not a failure of the bits; it is reported as not run.
+  The decision above gains this: the default moves to 256 only if H5 holds at 256 as well.

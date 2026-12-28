@@ -7,6 +7,10 @@
 //! no server plan does: it was the plan of this packet's own switch,
 //! withdrawn 2026-12-28 for `--piece-tokens`
 //! (`evidence/metal4/piece-serve/RESULTS.txt` says what that leaves owed).
+//! `OM_PIECE_BY_VALUE=0` runs Part B on the served plan's own two fields
+//! instead (packet PIECE-256): no state given up by value, and
+//! `--checkpoint-stride 1`, a state at every page edge in a store of 2 + pages
+//! states a sequence.
 //! The server's own attach is refused off the real M1, so this goes through
 //! the driver, as `mlx_residency.rs` does.
 //!
@@ -77,7 +81,9 @@ fn planned(
     stride: Option<u32>,
     piece: Option<u32>,
 ) -> SchedulerConfig {
-    let by_value = piece.is_some() && stride.is_some();
+    let by_value = piece.is_some()
+        && stride.is_some()
+        && std::env::var("OM_PIECE_BY_VALUE").map_or(true, |v| v != "0");
     let batch = max_running * PAGE;
     SchedulerConfig {
         prompt_end_states: false,
@@ -217,7 +223,18 @@ fn long_pieces_together_and_reused_give_the_reply_alone() {
     println!();
     let texts = prompts();
     let (spec, identity) = model();
-    let sched = planned(&spec, 4, Some(8), Some(piece));
+    // The served plan's own fields keep a state at every page edge.
+    let served_fields = std::env::var("OM_PIECE_BY_VALUE").is_ok_and(|v| v == "0");
+    let sched = planned(
+        &spec,
+        4,
+        Some(if served_fields { 1 } else { 8 }),
+        Some(piece),
+    );
+    println!(
+        "piece {piece}: resume_value={} checkpoint_stride={:?} states={}",
+        sched.resume_value, sched.checkpoint_stride, sched.snapshot_count
+    );
     // (request, ids, spans, the reuse it must have).
     let mut wave: Vec<(u64, Vec<u32>, Vec<Span>, u32)> = Vec::new();
     for (i, len) in [1300usize, 2000, 2600].into_iter().enumerate() {
