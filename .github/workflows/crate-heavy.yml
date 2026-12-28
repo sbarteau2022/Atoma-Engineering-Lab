@@ -1,0 +1,83 @@
+# The long checks of the crate being certified, on GitHub's machines (ONE_MIND.md §3.3.2): its whole suite and its pinned
+# answers on an Apple M1, and planted faults split over Linux and M1 machines (scripts/verify/crate_faults.sh). By hand, or
+# when this file changes on the sweep's branch: name the crate in CRATE and SLOW below. Not a merge check: a fault nobody
+# notices is a test to write, so a run is red only when a machine's run broke.
+name: crate-heavy
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-h9rquv]
+    paths: [.github/workflows/crate-heavy.yml, scripts/verify/crate_faults.sh]
+
+concurrency:
+  group: crate-heavy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CRATE: om-sched
+  SLOW: fuzz_tests::fuzz|a_budget_changes_no_answer|every_overcommitted|every_bit|every_changed_bit
+
+jobs:
+  m1:
+    name: Whole suite (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Name the machine
+        run: sw_vers; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize; rustc -vV
+      - run: cargo test --locked -p "$CRATE"
+
+  faults:
+    name: Planted faults ${{ matrix.shard }} (${{ matrix.machine }})
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-latest]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        include:
+          - { machine: xcode-27, shard: 10 }
+          - { machine: xcode-27, shard: 11 }
+          - { machine: xcode-27, shard: 12 }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants,cargo-nextest
+      - run: scripts/verify/crate_faults.sh "$CRATE" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/13
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: faults-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/faults/*.txt
+            ${{ runner.temp }}/faults/*/mutants.out/*.txt
+
+  read:
+    name: What nobody noticed
+    needs: faults
+    if: ${{ !cancelled() && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: faults-*
+          path: faults
+      - run: |
+          for i in $(seq 0 12); do [ -f "faults/faults-$i/tried.txt" ] || echo "NO RESULT from part $i"; done | tee broken
+          echo "tried $(cat faults/*/tried.txt | paste -sd+ | bc)"
+          echo "out of time:"; cat faults/*/timeout.txt | sort
+          echo "not noticed: $(cat faults/*/missed.txt | wc -l)"; cat faults/*/missed.txt | sort
+          [ ! -s broken ]

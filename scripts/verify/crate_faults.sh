@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Plants faults in a crate, one at a time, and lists those its tests do not notice. Two passes: every fault against the quick
+# tests, then those that got through against the whole suite. .github/workflows/crate-heavy.yml runs it on many machines.
+# Needs cargo-mutants and cargo-nextest.
+# Provenance: written in this repository (2026-12-28).
+# Usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]
+#        SLOW: a nextest regular expression of the tests the first pass leaves out.  JOBS: faults at a time (3).
+set -uo pipefail
+crate=${1:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
+out=${2:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
+shard=${3:-0/1}
+cd "$(dirname "$0")/../.."
+mkdir -p "$out/quick" "$out/whole"
+export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=1 NEXTEST_TEST_THREADS=2
+faults=(cargo mutants --package "$crate" --test-tool nextest --build-timeout 600
+    --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=3" --jobs "${JOBS:-3}")
+
+# cargo-mutants ends with 0 (all noticed), 2 (some not) or 3 (some ran out of time); anything else is a broken run.
+ran() { case $1 in 0 | 2 | 3) ;; *) echo "crate_faults: cargo-mutants broke (exit $1)" >&2; exit 1 ;; esac; }
+
+"${faults[@]}" --timeout 120 --shard "$shard" --output "$out/quick" ${SLOW:+-- -E "not test(/$SLOW/)"}
+ran $?
+missed=$out/quick/mutants.out/missed.txt
+if [ -n "${SLOW:-}" ] && [ -s "$missed" ]; then
+    names=()
+    while IFS= read -r fault; do
+        names+=(--re "^$(printf '%s' "$fault" | sed 's/[][\\.*^$+?(){}|]/\\&/g')\$")
+    done <"$missed"
+    "${faults[@]}" --timeout 900 "${names[@]}" --output "$out/whole"
+    ran $?
+    missed=$out/whole/mutants.out/missed.txt
+fi
+cp "$missed" "$out/missed.txt"
+cat "$out/quick/mutants.out/caught.txt" "$out/quick/mutants.out/missed.txt" "$out/quick/mutants.out/timeout.txt" | wc -l | tr -d ' ' >"$out/tried.txt"
+cat "$out"/*/mutants.out/timeout.txt >"$out/timeout.txt"
+echo "crate_faults: $crate $shard: $(cat "$out/tried.txt") tried, $(wc -l <"$out/missed.txt" | tr -d ' ') not noticed, $(wc -l <"$out/timeout.txt" | tr -d ' ') out of time"
