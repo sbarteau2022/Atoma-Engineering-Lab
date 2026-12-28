@@ -117,7 +117,10 @@ def engineer(told, said, _tools):
     name, word = re.search(r"Write (\S+) with the one line (\S+) and", told).groups()
     if not said:
         return "write_file", {"path": name, "content": word + "\n"}
-    return "finish", {"answers": 0, "cause": "none", "changes": name, "summary": "Written."}
+    # The first is sent back: nothing was worked in the calculator.
+    tries = len(said) - 1
+    cause = "no number is asked for" if tries else "none"
+    return "finish", {"answers": tries, "cause": cause, "changes": name, "summary": f"Written, {tries}."}
 
 
 def qa(_told, said, _tools):
