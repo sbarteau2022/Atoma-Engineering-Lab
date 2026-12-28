@@ -94,6 +94,29 @@ fn field(node: &Node, key: &str) -> String {
     text.trim().to_string()
 }
 
+/// The source of a value, the task's instructions under their one name
+/// however they are called. A name with a folder or an ending is a file. The
+/// quote is looked for in the instructions, so a file taken for them is found
+/// out.
+fn source_field(node: &Node) -> String {
+    let source = field(node, "document");
+    let words = source.to_lowercase();
+    let named = [
+        BRIEF,
+        "instruction",
+        "user message",
+        "prompt",
+        "task statement",
+        "problem statement",
+        "task description",
+    ];
+    let theirs = words == "task" || named.iter().any(|n| words.contains(n));
+    if theirs && !words.contains(['/', '.']) {
+        return BRIEF.to_string();
+    }
+    source
+}
+
 /// A unit as given, or nothing where the giver writes that there is none.
 fn unit_field(node: &Node) -> String {
     let unit = field(node, "unit");
@@ -121,7 +144,7 @@ impl Given {
             what: field(node, "what"),
             value: field(node, "value"),
             unit: unit_field(node),
-            document: field(node, "document"),
+            document: source_field(node),
             place: field(node, "place"),
             quote: field(node, "quote"),
             claim: field(node, "claim"),
@@ -256,7 +279,7 @@ impl Reading {
             name: field(node, "name"),
             value: field(node, "value"),
             unit: unit_field(node),
-            document: field(node, "document"),
+            document: source_field(node),
             place: field(node, "place"),
             quote: field(node, "quote"),
             doubts: field(node, "doubts"),
@@ -874,6 +897,24 @@ mod tests {
         let recalled = good.replace("loads.csv", "standard").replace("roof,5", "");
         assert!(Given::read(&node(&recalled)).is_ok());
         let silent = r#"{"name":"q","value":""}"#;
+        // A model names the task's instructions in its own words.
+        for words in [
+            "brief",
+            "Brief",
+            "the brief",
+            "task instructions",
+            "user message",
+            "Task",
+            "problem statement",
+        ] {
+            let given = Given::read(&node(&good.replace("loads.csv", words))).unwrap();
+            assert_eq!(given.document, BRIEF, "{words}");
+            assert!(!given.file());
+        }
+        for path in ["brief.md", "docs/instructions", "design brief.pdf"] {
+            let given = Given::read(&node(&good.replace("loads.csv", path))).unwrap();
+            assert_eq!(given.document, path);
+        }
         assert!(Reading::read(&node(silent)).unwrap_err().contains("doubts"));
     }
 

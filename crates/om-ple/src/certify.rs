@@ -217,7 +217,7 @@ impl<'d> Sources<'d> {
         let source = self.read.entry(path);
         let source = source.or_insert_with_key(|path| Sources::open(desk, path));
         match source {
-            Err(e) => Err(format!("{document} cannot be read: {e}")),
+            Err(e) => Err(format!("{document} cannot be read: {e}. Name a file by its path, or write {BRIEF} for the task's instructions, {CALC}, {APPLICATION} or {STANDARD}")),
             Ok(s) if !s.whole || quoted_in(&s.text, quote) => Ok(()),
             Ok(_) => Err(missing),
         }

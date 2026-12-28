@@ -433,6 +433,19 @@ class Claims(unittest.TestCase):
         self.assertEqual(rev["others"][0]["value"], "D")
         self.assertIn("superseded", rev["same"][0]["text"])
 
+    def test_the_word_in_is_not_always_the_inch(self) -> None:
+        def units(text: str) -> list:
+            r = Reading("", "", "")
+            r.quantities(text, {})
+            return [(f.value, f.unit) for f in r.facts]
+
+        for text, value in (("The beam is an HEB 320 in S355.", "320"), ("Use IPE 240 in grade S275", "240"),
+                            ("Replace all 14 in the north bay", "14"), ("Size 6 in accordance with the schedule", "6")):
+            self.assertIn((value, None), units(text), text)
+        for text, value in (("a 12 in pipe", "12"), ("#5 bars at 12 in each way", "12"), ("an 8 in A53 pipe", "8"),
+                            ("cover 3 in.", "3"), ("24 in", "24")):
+            self.assertNotIn((value, None), units(text), text)
+
     def test_an_older_eurocode_stands_beside_the_one_the_project_uses(self):
         found = self.survey("Work to EN 1992-1-1:2004 and to API 650, 11th edition.\n",
                             basis__txt="Concrete: BS EN 1992-1-1:2023. Tanks: API 650, 13th edition.\n")

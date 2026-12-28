@@ -60,6 +60,9 @@ _UNIT = rf"(?:{_ONE})(?:/(?:{_ONE})(?![A-Za-z0-9]))?"
 QUANTITY = re.compile(
     rf"(?<![\w.])(?P<num>{_NUMBER})(?:[\s-]?(?P<unit>{_UNIT})(?![A-Za-z0-9]))?"
 )
+# "HEB 320 in S355", "14 in the north bay": the word, not the inch.
+_SECTION = re.compile(r"\b(?:HE[ABM]?|IPE|IPN|UPN|UPE|UB|UC|PFC|CHS|SHS|RHS|DN)\s?$")
+_WORD_IN = re.compile(r"\s(?:the|an?|this|these|which|our|your|accordance|grade)\b")
 _MONEY = re.compile(rf"\$\s?(?P<num>{_NUMBER})")
 # Standard, code and document designations ("NFPA 90A", "IEEE 1584", "Table 310.16"):
 # the number names a document or clause, it is not a quantity.
@@ -253,8 +256,12 @@ class Reading:
         for m in QUANTITY.finditer(text):
             if not free(*m.span()):
                 continue
-            self.add(Fact(kind, exact_decimal(m.group("num")), m.group("unit"), dict(place), src,
-                          extra={"match": m.group(0)}))
+            unit, match = m.group("unit"), m.group(0)
+            if unit == "in" and match.endswith(" in") and (
+                    _SECTION.search(text[:m.start()]) or _WORD_IN.match(text, m.end())):
+                unit, match = None, m.group("num")
+            self.add(Fact(kind, exact_decimal(m.group("num")), unit, dict(place), src,
+                          extra={"match": match}))
             n += 1
         return n
 
