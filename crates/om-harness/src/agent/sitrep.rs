@@ -309,6 +309,7 @@ use crate::ir::harness_loop::{
     MAX_SYMBOL_READ_BYTES, REPORT_BYTES_PER_TOKEN,
 };
 use crate::store::{DeliverableStore, DirStore};
+use om_ir::digest::hex;
 use om_ir::OmError;
 use std::path::{Path, PathBuf};
 
@@ -6779,10 +6780,6 @@ fn reset_line(r: &ResetFact) -> String {
         },
         at_text(&r.at)
     )
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn attempt_row_line(a: &AttemptFact) -> String {

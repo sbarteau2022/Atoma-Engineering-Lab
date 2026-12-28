@@ -23,7 +23,7 @@ use crate::ir::harness_loop::{
 };
 use crate::ir::harness_loop::{CodeFault, MAX_SYMBOL_READ_BYTES};
 use crate::ir::work_plan::WorkForm;
-use om_ir::digest::Digest32;
+use om_ir::digest::{hex, Digest32};
 
 fn lossy(bytes: &[u8]) -> String {
     format!("{:?}", String::from_utf8_lossy(bytes))
@@ -1000,10 +1000,6 @@ pub(crate) fn graph_refused_text(fault: GraphFault, node: &[u8], link: &[u8]) ->
         ),
     };
     format!("refused: no graph walk: {why}")
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Keeps the head and the tail of `text` when it is longer than `limit`

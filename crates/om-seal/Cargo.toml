@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 om-ir = { path = "../om-ir" }
+om-private = { path = "../om-private" }
 om-core = { path = "../om-core" }
 om-sched = { path = "../om-sched" }
 om-drive = { path = "../om-drive" }

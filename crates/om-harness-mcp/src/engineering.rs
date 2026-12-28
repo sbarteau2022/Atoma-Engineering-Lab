@@ -1,11 +1,10 @@
 //! `engineering_verify` (packet PH-2, ONE_MIND.md §8.4.8): the source tool's
-//! definition and its JSON edge, and the finish checker of that name, which
-//! `om-loop --verifier engineering_verify` uses. No server in this crate offers
-//! it as an MCP tool.
+//! JSON edge and the finish checker of that name, which
+//! `om-loop --verifier engineering_verify` uses. It is not an MCP tool here.
 //!
 //! Provenance: the tool is `engineering_verify.py` of `sbarteau2022/PLE-Harness`
 //! at `8dc2ff0` (`ple-harness repository, engineering_verify.py`,
-//! lines 10-16 for the tool, 44-162 for `verify`). This module parses the
+//! lines 44-162, `verify`). This module parses the
 //! JSON and calls [`om_harness::engineering::verify`]. The tool's answer is
 //! the findings report, not a harness approval; [`EngineeringVerifier`] takes
 //! a passing report as the pass receipt.
@@ -23,47 +22,11 @@ use om_harness::engineering::{self, Report, Value};
 use om_harness::{VerifierPort, VerifyAnswer};
 use om_ir::OmError;
 
-/// `engineering_verify.py` line 11.
-pub const TOOL_NAME: &str = "engineering_verify";
-
-/// `engineering_verify.py` line 12.
-pub const TOOL_DESCRIPTION: &str = "Check declared 3D boxes, connection routes, clearances and time-series flow balance. Returns findings, not CAD or physics certification.";
-
-/// The `inputSchema` of the tool (`engineering_verify.py` lines 13-15), but
-/// for the manifest's description: the source cites
-/// `docs/ENGINEERING-VERIFIER-DESIGN.md`, which this repository does not hold,
-/// so a model is pointed at the module that checks the manifest instead.
-pub const INPUT_SCHEMA: &str = concat!(
-    r#"{"type":"object","properties":{"manifest":{"type":"object","description":"#,
-    r#""Inline engineering manifest v1, as crates/om-harness/src/engineering.rs checks it."}},"required":["manifest"]}"#
-);
-
-/// Runs the tool on a `tools/call` arguments object `{"manifest": ...}`.
-/// Always returns one JSON object: the report, or `{"error":...,"passed":false}`
-/// when the manifest is refused. The bytes have no trailing newline.
-pub fn engineering_verify(arguments: &[u8]) -> Vec<u8> {
-    match call_arguments(arguments) {
-        Ok(bytes) => bytes,
-        Err(message) => error_json(&message),
-    }
-}
-
 /// Checks a manifest document (the object itself, not wrapped in
 /// `{"manifest": ...}`). `Ok` is the report JSON. `Err` is the source's
 /// `ValueError` text, or this edge's own for bytes that are not JSON.
 pub fn verify_manifest_json(manifest_json: &[u8]) -> Result<Vec<u8>, String> {
     Ok(evaluate(manifest_json)?.1)
-}
-
-fn call_arguments(arguments: &[u8]) -> Result<Vec<u8>, String> {
-    let node = json::parse(arguments).map_err(|e| format!("arguments are not JSON ({e})"))?;
-    if !node.is_object() {
-        return Err("manifest must be an object".to_string());
-    }
-    let Some(member) = node.get("manifest") else {
-        return Err("manifest must be an object".to_string());
-    };
-    verify_manifest_json(member.value.bytes(arguments))
 }
 
 fn evaluate(manifest_json: &[u8]) -> Result<(bool, Vec<u8>), String> {
@@ -237,22 +200,6 @@ mod tests {
         expect_err("duplicate_id", "duplicate component: header");
         expect_err("empty", "manifest requires at least one component");
         expect_err("too_many", "components must be a list of at most 200");
-    }
-
-    #[test]
-    fn the_tool_takes_a_manifest_and_returns_the_report() {
-        let manifest = case("clean");
-        let mut args = b"{\"manifest\":".to_vec();
-        args.extend_from_slice(&manifest);
-        args.push(b'}');
-        let wrapped = engineering_verify(&args);
-        let direct = verify_manifest_json(&manifest).unwrap();
-        assert_eq!(wrapped, direct);
-        let refused = engineering_verify(br#"{"manifest":{"units":"m"}}"#);
-        assert_eq!(
-            std::str::from_utf8(&refused).unwrap(),
-            r#"{"error":"manifest requires at least one component","passed":false}"#
-        );
     }
 
     #[test]

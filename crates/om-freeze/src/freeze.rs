@@ -90,9 +90,9 @@ pub fn verify_text(doc: &str, freeze: &str) -> Result<usize, String> {
 /// history: each block at its recorded commit still has the recorded hash, and
 /// no entry an earlier freeze file held has been removed or changed.
 pub fn verify_root(root: &Path) -> Result<usize, String> {
-    let doc = read_string(&root.join(DOCUMENT))?;
+    let doc = crate::files::read_text(&root.join(DOCUMENT))?;
     let path = root.join(FREEZE_FILE);
-    let freeze = read_string(&path)?;
+    let freeze = crate::files::read_text(&path)?;
     let entries = parse_freeze(&freeze)?;
     let n = verify_text(&doc, &freeze)?;
     check_no_removed_entries(root, &entries)?;
@@ -200,14 +200,14 @@ pub fn enter(root: &Path, id: &str, date: &str) -> Result<Entry, String> {
     check_id(id)?;
     check_date(date)?;
     let path = root.join(DOCUMENT);
-    let now = read_string(&path)?;
+    let now = crate::files::read_text(&path)?;
     let body_now = block(&now, id)?;
     require_frozen_marker(id, body_now)?;
     let commit = freeze_commit(root, id, body_now)?;
     let entry = Entry::new(id, &sha256_hex(body_now.as_bytes()), &commit, date)?;
     let freeze_path = root.join(FREEZE_FILE);
     let existing = if freeze_path.is_file() {
-        read_string(&freeze_path)?
+        crate::files::read_text(&freeze_path)?
     } else {
         String::new()
     };
@@ -342,10 +342,6 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         return Err(format!("git {shown}: {err}"));
     }
     Ok(out.stdout)
-}
-
-fn read_string(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Today's date in UTC as `YYYY-MM-DD`.

@@ -83,30 +83,10 @@ pub struct Assembled {
 /// The `data` of every event of an event stream, each with the offset just
 /// past the line that made it whole.
 fn events(body: &[u8]) -> Vec<(Vec<u8>, usize)> {
-    let mut out = Vec::new();
-    let mut data: Option<(Vec<u8>, usize)> = None;
-    let mut at = 0;
-    for line in body.split_inclusive(|b| *b == b'\n') {
-        at += line.len();
-        let text = line.strip_suffix(b"\n").unwrap_or(line);
-        let text = text.strip_suffix(b"\r").unwrap_or(text);
-        if text.is_empty() {
-            out.extend(data.take());
-        } else if let Some(rest) = text.strip_prefix(b"data:") {
-            let rest = rest.strip_prefix(b" ").unwrap_or(rest);
-            match &mut data {
-                Some((d, end)) => {
-                    d.push(b'\n');
-                    d.extend_from_slice(rest);
-                    *end = at;
-                }
-                None => data = Some((rest.to_vec(), at)),
-            }
-        }
-    }
-    // A last event with no empty line after it, as some endpoints end.
-    out.extend(data);
-    out
+    om_harness_mcp::http::sse_events(body)
+        .into_iter()
+        .map(|e| (e.data, e.end))
+        .collect()
 }
 
 /// The `id` of a response body, whole or streamed, when it says one.

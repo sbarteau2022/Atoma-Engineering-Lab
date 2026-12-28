@@ -25,6 +25,7 @@ pub mod digest;
 pub mod error;
 pub mod lane;
 pub mod q32;
+pub mod reader;
 pub mod surprise;
 pub mod text;
 

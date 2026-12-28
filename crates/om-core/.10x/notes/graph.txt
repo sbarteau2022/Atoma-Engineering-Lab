@@ -1,0 +1,709 @@
+Scoped call graph (typed IR DAG) for om-core at 0dcbe35c, made by om-code link --rust-only and om-code seams.
+Whole graph digest c765de41. Lines: use FILE:LINE: KIND from SYMBOL.
+
+## CoreLog
+symbol om-core::log::CoreLog changes
+use crates/om-core/src/lib.rs:146: imports from om-core (crate root)
+use crates/om-core/src/log.rs:477: refers_to from log::<impl CoreLog>
+use crates/om-core/src/log.rs:479: refers_to from log::<impl CoreLog>::new
+use crates/om-core/src/log.rs:485: refers_to from log::<impl CoreLog>::with_states
+use crates/om-core/src/log.rs:486: refers_to from log::<impl CoreLog>::with_states
+use crates/om-core/src/log.rs:545: refers_to from log::<impl CoreLog>::whole
+use crates/om-core/src/log.rs:885: refers_to from log::<impl CoreLog>::decode_verified
+use crates/om-core/src/log.rs:896: refers_to from log::<impl CoreLog>::decode_verified_unclosed
+use crates/om-core/src/log.rs:900: refers_to from log::<impl CoreLog>::decode
+use crates/om-core/src/log.rs:1164: refers_to from log::<impl CoreLog>::read_verified
+use crates/om-core/src/metric.rs:15: imports from metric
+use crates/om-core/src/metric.rs:97: refers_to from metric::session_bytes_read_per_output_token
+use crates/om-core/src/replay.rs:22: imports from replay
+use crates/om-core/src/replay.rs:124: refers_to from replay::compare
+use crates/om-core/src/replay.rs:124: refers_to from replay::compare
+use crates/om-core/tests/fields.rs:23: imports from om-core#test=fields (crate root)
+use crates/om-core/tests/fields.rs:275: refers_to from one_step_log
+use crates/om-core/tests/log.rs:18: imports from om-core#test=log (crate root)
+use crates/om-core/tests/log.rs:33: refers_to from log
+use crates/om-core/tests/log.rs:43: refers_to from two_requests
+use crates/om-core/tests/log.rs:165: refers_to from recording_refuses_what_breaks_a_rule_and_changes_nothing
+use crates/om-core/tests/log.rs:291: refers_to from forge_and_read
+use crates/om-core/tests/log.rs:291: refers_to from forge_and_read
+use crates/om-core/tests/log.rs:976: refers_to from a_log_that_gives_its_frames_away_writes_the_same_file
+use crates/om-drive/src/driver.rs:861: refers_to from driver::<impl Driver>::core_log
+use crates/om-drive/src/pipeline.rs:29: imports from pipeline
+use crates/om-drive/src/pipeline.rs:1748: refers_to from pipeline::<impl Pipeline>::core_log
+use crates/om-drive/src/pipeline.rs:1844: refers_to from pipeline::Logs
+use crates/om-drive/src/record.rs:67: imports from record
+use crates/om-drive/src/record.rs:391: refers_to from record::<impl Recorder>::log
+use crates/om-drive/src/record.rs:411: refers_to from record::<impl Recorder>::into_log
+use crates/om-drive/src/run.rs:108: imports from run
+use crates/om-drive/src/writer.rs:42: imports from writer
+use crates/om-drive/src/writer.rs:86: refers_to from writer::Op::Copy
+use crates/om-drive/src/writer.rs:103: refers_to from writer::LogWriter
+use crates/om-drive/src/writer.rs:138: refers_to from writer::apply
+use crates/om-drive/src/writer.rs:175: refers_to from writer::checkpoint
+use crates/om-drive/src/writer.rs:221: refers_to from writer::write
+use crates/om-drive/src/writer.rs:358: refers_to from writer::<impl LogWriter>::copy
+use crates/om-drive/src/writer.rs:388: refers_to from writer::<impl LogWriter>::into_log
+use crates/om-drive/tests/common/mod.rs:414: imports from common
+use crates/om-drive/tests/common/mod.rs:414: imports from lane::common
+use crates/om-drive/tests/common/mod.rs:414: imports from writer::common
+use crates/om-drive/tests/common/mod.rs:421: refers_to from common::Logs
+use crates/om-drive/tests/common/mod.rs:421: refers_to from lane::common::Logs
+use crates/om-drive/tests/common/mod.rs:421: refers_to from writer::common::Logs
+use crates/om-drive/tests/kernels.rs:19: imports from om-drive#test=kernels (crate root)
+use crates/om-drive/tests/kernels.rs:122: refers_to from core_log
+use crates/om-drive/tests/kernels.rs:334: refers_to from receipts
+use crates/om-drive/tests/replay_page.rs:19: imports from om-drive#test=replay_page (crate root)
+use crates/om-drive/tests/replay_page.rs:37: refers_to from session
+use crates/om-drive/tests/verify.rs:113: refers_to from a_run_recorded_with_version_1_state_digests_still_verifies
+use crates/om-drive/tests/verify.rs:375: refers_to from relog
+use crates/om-seal/src/lib.rs:100: imports from om-seal (crate root)
+use crates/om-seal/src/lib.rs:483: refers_to from ServerRun
+use crates/om-server/tests/reference.rs:20: imports from om-server#test=reference (crate root)
+use crates/om-server/tests/reference.rs:44: refers_to from read_logs
+use crates/om-server/tests/reference.rs:54: refers_to from closed
+seams: 0 hard, 0 soft, 58 use, 0 abi, 0 file
+
+## compare
+symbol om-core::replay::compare changes
+use crates/om-core/tests/fields.rs:318: calls from no_measured_field_changes_a_digest_though_each_changes_the_log_link
+use crates/om-core/tests/fields.rs:331: calls from no_measured_field_changes_a_digest_though_each_changes_the_log_link
+use crates/om-core/tests/log.rs:17: imports from om-core#test=log (crate root)
+use crates/om-core/tests/log.rs:595: calls from replay_names_a_kind_a_length_and_a_request_difference
+use crates/om-core/tests/log.rs:613: calls from replay_names_a_kind_a_length_and_a_request_difference
+use crates/om-core/tests/log.rs:622: calls from replay_names_a_kind_a_length_and_a_request_difference
+use crates/om-core/tests/log.rs:642: calls from replay_names_a_kind_a_length_and_a_request_difference
+use crates/om-core/tests/log.rs:668: calls from replay_names_a_kind_a_length_and_a_request_difference
+use crates/om-core/tests/log.rs:685: calls from replay_names_a_kind_a_length_and_a_request_difference
+use crates/om-drive/src/run.rs:105: imports from run
+use crates/om-drive/src/run.rs:1607: calls from run::verify_run_inner
+use crates/om-drive/tests/async_depth2.rs:20: imports from om-drive#test=async_depth2 (crate root)
+use crates/om-drive/tests/async_depth2.rs:191: calls from depth_two_gives_the_depth_one_run
+use crates/om-drive/tests/async_depth2.rs:343: calls from waiting_requests_fall_back_to_depth_one_steps
+use crates/om-drive/tests/async_depth2.rs:419: calls from served_one_step
+use crates/om-drive/tests/replay_page.rs:18: imports from om-drive#test=replay_page (crate root)
+use crates/om-drive/tests/replay_page.rs:91: calls from one_corrupted_page_is_named_at_the_step_that_reads_it
+use crates/om-drive/tests/verify.rs:123: calls from a_run_recorded_with_version_1_state_digests_still_verifies
+seams: 0 hard, 0 soft, 18 use, 0 abi, 0 file
+
+## Identity
+symbol om-core::identity::Identity changes
+use crates/om-core/src/identity.rs:209: refers_to from identity::<impl Identity>
+use crates/om-core/src/identity.rs:217: refers_to from identity::<impl Identity>::attach
+use crates/om-core/src/identity.rs:295: refers_to from identity::<impl Identity>::attach
+use crates/om-core/src/identity.rs:301: refers_to from identity::<impl Identity>::decode
+use crates/om-core/src/identity.rs:314: refers_to from identity::<impl Identity>::decode
+use crates/om-core/src/identity.rs:333: refers_to from identity::<impl Identity>::check
+use crates/om-core/src/lib.rs:145: imports from om-core (crate root)
+use crates/om-core/src/log.rs:64: imports from log
+use crates/om-core/src/log.rs:463: refers_to from log::CoreLog
+use crates/om-core/src/log.rs:479: refers_to from log::<impl CoreLog>::new
+use crates/om-core/src/log.rs:485: refers_to from log::<impl CoreLog>::with_states
+use crates/om-core/src/log.rs:529: refers_to from log::<impl CoreLog>::identity
+use crates/om-core/src/mlx.rs:28: imports from mlx
+use crates/om-core/src/mlx.rs:70: refers_to from mlx::mlx_engine
+use crates/om-core/tests/common/fixture.rs:17: imports from common::fixture
+use crates/om-core/tests/common/fixture.rs:17: imports from lane::common::fixture
+use crates/om-core/tests/common/fixture.rs:17: imports from writer::common::fixture
+use crates/om-core/tests/common/fixture.rs:268: refers_to from common::fixture::<impl Inputs>::attach
+use crates/om-core/tests/common/fixture.rs:268: refers_to from lane::common::fixture::<impl Inputs>::attach
+use crates/om-core/tests/common/fixture.rs:268: refers_to from writer::common::fixture::<impl Inputs>::attach
+use crates/om-core/tests/identity.rs:12: imports from om-core#test=identity (crate root)
+use crates/om-core/tests/identity.rs:17: refers_to from err
+use crates/om-core/tests/mlx_real_model/support.rs:13: imports from support
+use crates/om-core/tests/mlx_real_model/support.rs:47: refers_to from support::Real
+use crates/om-discover/tests/real_model.rs:38: imports from om-discover#test=real_model (crate root)
+use crates/om-discover/tests/real_model.rs:163: refers_to from attach
+use crates/om-discover/tests/real_model.rs:177: refers_to from refusal
+use crates/om-discover/tests/real_model.rs:290: refers_to from identity_of
+use crates/om-drive/src/driver.rs:41: imports from driver
+use crates/om-drive/src/driver.rs:218: refers_to from driver::<impl Driver>::open
+use crates/om-drive/src/driver.rs:242: refers_to from driver::<impl Driver>::open_with
+use crates/om-drive/src/driver.rs:262: refers_to from driver::<impl Driver>::open_on
+use crates/om-drive/src/front.rs:69: imports from front
+use crates/om-drive/src/front.rs:936: refers_to from front::<impl Service>::spawn
+use crates/om-drive/src/front.rs:949: refers_to from front::<impl Service>::spawn_with_restore
+use crates/om-drive/src/front.rs:970: refers_to from front::<impl Service>::spawn_with
+use crates/om-drive/src/pipeline.rs:29: imports from pipeline
+use crates/om-drive/src/pipeline.rs:192: refers_to from pipeline::build_engine
+use crates/om-drive/src/pipeline.rs:281: refers_to from pipeline::mlx_engine
+use crates/om-drive/src/pipeline.rs:313: refers_to from pipeline::mlx_engine
+use crates/om-drive/src/pipeline.rs:437: refers_to from pipeline::<impl Pipeline>::open
+use crates/om-drive/src/pipeline.rs:459: refers_to from pipeline::<impl Pipeline>::open_with
+use crates/om-drive/src/pipeline.rs:481: refers_to from pipeline::<impl Pipeline>::open_served
+use crates/om-drive/src/pipeline.rs:1917: refers_to from pipeline::forward_prep
+use crates/om-drive/src/pipeline.rs:1988: refers_to from pipeline::model_facts
+use crates/om-drive/src/record.rs:67: imports from record
+use crates/om-drive/src/record.rs:306: refers_to from record::Recorder
+use crates/om-drive/src/record.rs:348: refers_to from record::<impl Recorder>::new
+use crates/om-drive/src/run.rs:107: imports from run
+use crates/om-drive/src/run.rs:769: refers_to from run::run_with_env
+use crates/om-drive/src/writer.rs:42: imports from writer
+use crates/om-drive/src/writer.rs:113: refers_to from writer::digest
+use crates/om-drive/src/writer.rs:216: refers_to from writer::write
+use crates/om-drive/src/writer.rs:250: refers_to from writer::<impl LogWriter>::open
+use crates/om-drive/src/writer.rs:423: refers_to from writer::tests::identity
+use crates/om-drive/tests/common/mod.rs:14: imports from common
+use crates/om-drive/tests/common/mod.rs:14: imports from lane::common
+use crates/om-drive/tests/common/mod.rs:14: imports from writer::common
+use crates/om-drive/tests/common/mod.rs:56: refers_to from common::Fixture
+use crates/om-drive/tests/common/mod.rs:56: refers_to from lane::common::Fixture
+use crates/om-drive/tests/common/mod.rs:56: refers_to from writer::common::Fixture
+use crates/om-drive/tests/mlx_residency.rs:17: imports from om-drive#test=mlx_residency (crate root)
+use crates/om-drive/tests/mlx_residency.rs:55: refers_to from attach
+use crates/om-drive/tests/mlx_residency.rs:131: refers_to from open
+use crates/om-drive/tests/mlx_residency.rs:202: refers_to from run
+use crates/om-drive/tests/mlx_residency.rs:304: refers_to from step_time
+use crates/om-drive/tests/mlx_residency.rs:354: refers_to from digest_time
+use crates/om-drive/tests/mlx_residency.rs:417: refers_to from sway_run
+use crates/om-server/src/backend.rs:88: imports from backend
+use crates/om-server/src/backend.rs:237: refers_to from backend::<impl Backend>::start
+use crates/om-server/src/main.rs:3204: refers_to from AttachedEngine::Reference
+use crates/om-server/src/mlx.rs:82: imports from mlx
+use crates/om-server/src/mlx.rs:1077: refers_to from mlx::Attached
+use crates/om-server/src/reference.rs:48: imports from reference
+use crates/om-server/src/reference.rs:147: refers_to from reference::attach_checkpoint
+use crates/om-server/src/reference.rs:158: refers_to from reference::attach
+use crates/om-server/src/reference.rs:262: refers_to from reference::start
+use crates/om-server/src/tap.rs:271: imports from tap::live
+use crates/om-server/tests/common/mod.rs:277: refers_to from common::attached
+use crates/om-server/tests/common/mod.rs:301: refers_to from common::Running
+use crates/om-server/tests/common/mod.rs:524: refers_to from common::oracle
+use crates/om-server/tests/engines.rs:79: refers_to from open
+use crates/om-server/tests/overlap.rs:132: refers_to from run
+seams: 0 hard, 0 soft, 83 use, 0 abi, 0 file
+
+## mlx_engine
+symbol om-core::mlx::mlx_engine changes
+use crates/om-core/tests/mlx_cache.rs:11: imports from om-core#test=mlx_cache (crate root)
+use crates/om-core/tests/mlx_cache.rs:70: calls from passes_get_narrower
+use crates/om-core/tests/mlx_real_model.rs:23: imports from om-core#test=mlx_real_model (crate root)
+use crates/om-core/tests/mlx_real_model.rs:77: calls from a_tapped_step_gives_the_plain_steps_logits_and_a_repeatable_hidden_row
+use crates/om-core/tests/mlx_real_model.rs:125: calls from runs_a_step
+use crates/om-core/tests/mlx_real_model.rs:144: calls from runs_a_step
+use crates/om-core/tests/mlx_real_model.rs:192: calls from a_seeded_step_is_refused_by_name
+use crates/om-core/tests/mlx_real_model.rs:241: calls from another_weights_digest_is_refused_with_both_values
+use crates/om-core/tests/mlx_real_model.rs:261: calls from the_other_checkpoint_is_refused_for_this_identity
+use crates/om-core/tests/mlx_real_model.rs:282: calls from another_geometry_is_refused_naming_what_differs
+use crates/om-core/tests/mlx_real_model.rs:301: calls from a_tower_no_prefix_declares_is_refused_by_tensor_name
+use crates/om-core/tests/mlx_real_model.rs:334: calls from a_tensor_under_the_text_prefix_that_the_forward_does_not_read_is_refused
+use crates/om-core/tests/mlx_real_model.rs:372: calls from a_file_changed_after_the_reading_is_refused_once_the_engine_opened_it
+use crates/om-core/tests/mlx_real_model.rs:403: calls from a_weight_file_without_its_state_at_the_reading_is_refused
+use crates/om-core/tests/mlx_real_model.rs:417: calls from an_empty_ignored_prefix_is_refused_before_the_engine
+use crates/om-core/tests/mlx_real_model.rs:506: calls from phases_meet_only_in_the_pool
+use crates/om-core/tests/mlx_real_model.rs:547: calls from an_engine_whose_known_answer_is_not_the_pinned_one_is_refused
+use crates/om-core/tests/mlx_real_model/rebuild.rs:10: imports from rebuild
+use crates/om-core/tests/mlx_real_model/rebuild.rs:45: calls from rebuild::open
+use crates/om-core/tests/mlx_real_model/residency.rs:11: imports from residency
+use crates/om-core/tests/mlx_real_model/residency.rs:83: calls from residency::open
+use crates/om-drive/src/pipeline.rs:295: calls from pipeline::mlx_engine
+use crates/om-server/src/tap.rs:270: imports from tap::live
+use crates/om-server/src/tap.rs:351: calls from tap::live::trace
+seams: 0 hard, 0 soft, 24 use, 0 abi, 0 file
+
+## file edges into and out of om-core
+crates/om-core/src/digest.rs	crates/om-core/src/ir.rs	imports	6
+crates/om-core/src/digest.rs	crates/om-core/src/ir.rs	refers_to	6
+crates/om-core/src/digest.rs	crates/om-core/src/lib.rs	imports	1
+crates/om-core/src/digest.rs	crates/om-engine-sys/src/lib.rs	imports	1
+crates/om-core/src/digest.rs	crates/om-engine-sys/src/sha256.rs	calls	2
+crates/om-core/src/digest.rs	crates/om-engine-sys/src/sha256_lanes.rs	calls	3
+crates/om-core/src/digest.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/src/digest.rs	crates/om-ir/src/digest.rs	refers_to	37
+crates/om-core/src/digest.rs	crates/om-ir/src/error.rs	imports	1
+crates/om-core/src/digest.rs	crates/om-ir/src/error.rs	refers_to	1
+crates/om-core/src/identity.rs	crates/om-core/src/digest.rs	calls	10
+crates/om-core/src/identity.rs	crates/om-core/src/digest.rs	imports	7
+crates/om-core/src/identity.rs	crates/om-core/src/digest.rs	refers_to	2
+crates/om-core/src/identity.rs	crates/om-core/src/ir.rs	calls	4
+crates/om-core/src/identity.rs	crates/om-core/src/ir.rs	imports	8
+crates/om-core/src/identity.rs	crates/om-core/src/ir.rs	refers_to	8
+crates/om-core/src/identity.rs	crates/om-core/src/lib.rs	refers_to	17
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/fact.rs	imports	1
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/fact.rs	matches_on	3
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/fact.rs	refers_to	32
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/model.rs	imports	1
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/model.rs	refers_to	1
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/model/description.rs	imports	1
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/model/description.rs	refers_to	1
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/model/numerics.rs	calls	1
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/model/numerics.rs	imports	3
+crates/om-core/src/identity.rs	crates/om-engine-ir/src/model/numerics.rs	refers_to	3
+crates/om-core/src/identity.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/src/identity.rs	crates/om-ir/src/digest.rs	refers_to	14
+crates/om-core/src/identity.rs	crates/om-ir/src/error.rs	imports	1
+crates/om-core/src/identity.rs	crates/om-ir/src/error.rs	refers_to	8
+crates/om-core/src/identity.rs	crates/om-ir/src/text.rs	imports	1
+crates/om-core/src/identity.rs	crates/om-ir/src/text.rs	refers_to	1
+crates/om-core/src/identity.rs	crates/om-ir/src/text/template.rs	imports	1
+crates/om-core/src/identity.rs	crates/om-ir/src/text/template.rs	refers_to	1
+crates/om-core/src/ids.rs	crates/om-core/src/lib.rs	imports	1
+crates/om-core/src/ids.rs	crates/om-core/src/lib.rs	refers_to	9
+crates/om-core/src/ir.rs	crates/om-core/src/lib.rs	imports	1
+crates/om-core/src/ir.rs	crates/om-core/src/lib.rs	refers_to	81
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/fact.rs	imports	1
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/fact.rs	matches_on	3
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/fact.rs	refers_to	136
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/ids.rs	imports	3
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/ids.rs	refers_to	29
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model.rs	imports	3
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model.rs	matches_on	2
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model.rs	refers_to	67
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model/description.rs	imports	11
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model/description.rs	matches_on	1
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model/description.rs	refers_to	20
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model/numerics.rs	calls	5
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model/numerics.rs	imports	8
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model/numerics.rs	matches_on	5
+crates/om-core/src/ir.rs	crates/om-engine-ir/src/model/numerics.rs	refers_to	57
+crates/om-core/src/ir.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/src/ir.rs	crates/om-ir/src/digest.rs	refers_to	50
+crates/om-core/src/ir.rs	crates/om-ir/src/error.rs	imports	1
+crates/om-core/src/ir.rs	crates/om-ir/src/error.rs	matches_on	1
+crates/om-core/src/ir.rs	crates/om-ir/src/error.rs	refers_to	38
+crates/om-core/src/ir.rs	crates/om-ir/src/reader.rs	calls	1
+crates/om-core/src/ir.rs	crates/om-ir/src/reader.rs	refers_to	2
+crates/om-core/src/lib.rs	crates/om-core/src/digest.rs	imports	3
+crates/om-core/src/lib.rs	crates/om-core/src/identity.rs	imports	6
+crates/om-core/src/lib.rs	crates/om-core/src/log.rs	imports	4
+crates/om-core/src/lib.rs	crates/om-core/src/receipt.rs	imports	4
+crates/om-core/src/log.rs	crates/om-core/src/digest.rs	calls	9
+crates/om-core/src/log.rs	crates/om-core/src/digest.rs	imports	9
+crates/om-core/src/log.rs	crates/om-core/src/digest.rs	matches_on	1
+crates/om-core/src/log.rs	crates/om-core/src/digest.rs	refers_to	9
+crates/om-core/src/log.rs	crates/om-core/src/identity.rs	calls	1
+crates/om-core/src/log.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-core/src/log.rs	crates/om-core/src/identity.rs	refers_to	4
+crates/om-core/src/log.rs	crates/om-core/src/ids.rs	imports	1
+crates/om-core/src/log.rs	crates/om-core/src/ids.rs	refers_to	1
+crates/om-core/src/log.rs	crates/om-core/src/ir.rs	calls	4
+crates/om-core/src/log.rs	crates/om-core/src/ir.rs	imports	14
+crates/om-core/src/log.rs	crates/om-core/src/ir.rs	matches_on	4
+crates/om-core/src/log.rs	crates/om-core/src/ir.rs	refers_to	63
+crates/om-core/src/log.rs	crates/om-core/src/lib.rs	refers_to	112
+crates/om-core/src/log.rs	crates/om-core/src/receipt.rs	calls	1
+crates/om-core/src/log.rs	crates/om-core/src/receipt.rs	imports	4
+crates/om-core/src/log.rs	crates/om-core/src/receipt.rs	matches_on	5
+crates/om-core/src/log.rs	crates/om-core/src/receipt.rs	refers_to	21
+crates/om-core/src/log.rs	crates/om-engine-ir/src/ids.rs	imports	1
+crates/om-core/src/log.rs	crates/om-engine-ir/src/ids.rs	refers_to	5
+crates/om-core/src/log.rs	crates/om-engine-ir/src/kernel.rs	calls	1
+crates/om-core/src/log.rs	crates/om-engine-ir/src/kernel.rs	imports	1
+crates/om-core/src/log.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/src/log.rs	crates/om-ir/src/digest.rs	refers_to	29
+crates/om-core/src/log.rs	crates/om-ir/src/error.rs	imports	1
+crates/om-core/src/log.rs	crates/om-ir/src/error.rs	refers_to	23
+crates/om-core/src/metric.rs	crates/om-core/src/ir.rs	imports	1
+crates/om-core/src/metric.rs	crates/om-core/src/ir.rs	matches_on	3
+crates/om-core/src/metric.rs	crates/om-core/src/ir.rs	refers_to	27
+crates/om-core/src/metric.rs	crates/om-core/src/lib.rs	refers_to	2
+crates/om-core/src/metric.rs	crates/om-core/src/log.rs	imports	1
+crates/om-core/src/metric.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-core/src/metric.rs	crates/om-core/src/receipt.rs	imports	1
+crates/om-core/src/metric.rs	crates/om-core/src/receipt.rs	refers_to	2
+crates/om-core/src/metric.rs	crates/om-ir/src/error.rs	imports	1
+crates/om-core/src/metric.rs	crates/om-ir/src/error.rs	refers_to	8
+crates/om-core/src/mlx.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-core/src/mlx.rs	crates/om-core/src/identity.rs	refers_to	1
+crates/om-core/src/mlx.rs	crates/om-core/src/ir.rs	calls	1
+crates/om-core/src/mlx.rs	crates/om-core/src/ir.rs	imports	1
+crates/om-core/src/mlx.rs	crates/om-engine-ir/src/model/description.rs	imports	1
+crates/om-core/src/mlx.rs	crates/om-engine-ir/src/model/description.rs	refers_to	1
+crates/om-core/src/mlx.rs	crates/om-engine-sys/src/engine.rs	calls	1
+crates/om-core/src/mlx.rs	crates/om-engine-sys/src/engine.rs	imports	3
+crates/om-core/src/mlx.rs	crates/om-engine-sys/src/engine.rs	refers_to	3
+crates/om-core/src/mlx.rs	crates/om-engine-sys/src/weights.rs	imports	3
+crates/om-core/src/mlx.rs	crates/om-engine-sys/src/weights.rs	refers_to	3
+crates/om-core/src/mlx.rs	crates/om-ir/src/digest.rs	calls	4
+crates/om-core/src/mlx.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/src/mlx.rs	crates/om-ir/src/error.rs	imports	1
+crates/om-core/src/mlx.rs	crates/om-ir/src/error.rs	refers_to	3
+crates/om-core/src/receipt.rs	crates/om-core/src/ir.rs	imports	4
+crates/om-core/src/receipt.rs	crates/om-core/src/ir.rs	refers_to	8
+crates/om-core/src/receipt.rs	crates/om-core/src/lib.rs	refers_to	11
+crates/om-core/src/receipt.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/src/receipt.rs	crates/om-ir/src/digest.rs	refers_to	10
+crates/om-core/src/replay.rs	crates/om-core/src/ir.rs	imports	2
+crates/om-core/src/replay.rs	crates/om-core/src/ir.rs	refers_to	2
+crates/om-core/src/replay.rs	crates/om-core/src/lib.rs	refers_to	2
+crates/om-core/src/replay.rs	crates/om-core/src/log.rs	imports	1
+crates/om-core/src/replay.rs	crates/om-core/src/log.rs	refers_to	2
+crates/om-core/src/replay.rs	crates/om-core/src/receipt.rs	imports	2
+crates/om-core/src/replay.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-core/src/replay.rs	crates/om-core/src/receipt.rs	refers_to	6
+crates/om-core/src/replay.rs	crates/om-ir/src/error.rs	imports	1
+crates/om-core/src/replay.rs	crates/om-ir/src/error.rs	matches_on	1
+crates/om-core/src/replay.rs	crates/om-ir/src/error.rs	refers_to	4
+crates/om-core/tests/common/fixture.rs	crates/om-core/src/identity.rs	calls	38
+crates/om-core/tests/common/fixture.rs	crates/om-core/src/identity.rs	imports	152
+crates/om-core/tests/common/fixture.rs	crates/om-core/src/identity.rs	refers_to	152
+crates/om-core/tests/common/fixture.rs	crates/om-core/src/ir.rs	imports	190
+crates/om-core/tests/common/fixture.rs	crates/om-core/src/ir.rs	refers_to	380
+crates/om-core/tests/common/fixture.rs	crates/om-core/tests/common/mod.rs	refers_to	45
+crates/om-core/tests/common/fixture.rs	crates/om-discover/src/checkpoint.rs	calls	38
+crates/om-core/tests/common/fixture.rs	crates/om-discover/src/template.rs	calls	38
+crates/om-core/tests/common/fixture.rs	crates/om-discover/src/template.rs	refers_to	38
+crates/om-core/tests/common/fixture.rs	crates/om-discover/src/vocabulary.rs	calls	38
+crates/om-core/tests/common/fixture.rs	crates/om-drive/tests/common/mod.rs	refers_to	297
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/fact.rs	imports	38
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/fact.rs	refers_to	228
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/model.rs	imports	76
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/model.rs	refers_to	304
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/model/description.rs	imports	418
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/model/description.rs	refers_to	646
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/model/numerics.rs	imports	114
+crates/om-core/tests/common/fixture.rs	crates/om-engine-ir/src/model/numerics.rs	refers_to	114
+crates/om-core/tests/common/fixture.rs	crates/om-ir/src/error.rs	refers_to	38
+crates/om-core/tests/common/fixture.rs	crates/om-ir/src/text.rs	calls	38
+crates/om-core/tests/common/fixture.rs	crates/om-ir/src/text.rs	imports	304
+crates/om-core/tests/common/fixture.rs	crates/om-ir/src/text.rs	refers_to	494
+crates/om-core/tests/common/fixture.rs	crates/om-ir/src/text/template.rs	calls	38
+crates/om-core/tests/common/fixture.rs	crates/om-ir/src/text/template.rs	imports	76
+crates/om-core/tests/common/fixture.rs	crates/om-ir/src/text/template.rs	refers_to	152
+crates/om-core/tests/common/mod.rs	crates/om-core/src/digest.rs	calls	10
+crates/om-core/tests/common/mod.rs	crates/om-core/src/digest.rs	imports	5
+crates/om-core/tests/common/mod.rs	crates/om-core/src/ir.rs	imports	30
+crates/om-core/tests/common/mod.rs	crates/om-core/src/ir.rs	refers_to	115
+crates/om-core/tests/common/mod.rs	crates/om-core/src/log.rs	imports	10
+crates/om-core/tests/common/mod.rs	crates/om-core/src/log.rs	refers_to	20
+crates/om-core/tests/common/mod.rs	crates/om-engine-ir/src/ids.rs	imports	15
+crates/om-core/tests/common/mod.rs	crates/om-engine-ir/src/ids.rs	refers_to	15
+crates/om-core/tests/common/mod.rs	crates/om-ir/src/digest.rs	imports	5
+crates/om-core/tests/common/mod.rs	crates/om-ir/src/digest.rs	refers_to	50
+crates/om-core/tests/digests.rs	crates/om-core/src/digest.rs	calls	46
+crates/om-core/tests/digests.rs	crates/om-core/src/digest.rs	imports	8
+crates/om-core/tests/digests.rs	crates/om-core/src/digest.rs	refers_to	11
+crates/om-core/tests/digests.rs	crates/om-core/src/ir.rs	calls	5
+crates/om-core/tests/digests.rs	crates/om-core/src/ir.rs	imports	7
+crates/om-core/tests/digests.rs	crates/om-core/src/ir.rs	refers_to	27
+crates/om-core/tests/digests.rs	crates/om-core/tests/common/fixture.rs	calls	5
+crates/om-core/tests/digests.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-core/tests/digests.rs	crates/om-core/tests/common/mod.rs	calls	3
+crates/om-core/tests/digests.rs	crates/om-engine-ir/src/fact.rs	imports	1
+crates/om-core/tests/digests.rs	crates/om-engine-ir/src/fact.rs	refers_to	12
+crates/om-core/tests/digests.rs	crates/om-engine-ir/src/model.rs	imports	1
+crates/om-core/tests/digests.rs	crates/om-engine-ir/src/model.rs	refers_to	6
+crates/om-core/tests/digests.rs	crates/om-engine-ir/src/model/numerics.rs	calls	1
+crates/om-core/tests/digests.rs	crates/om-engine-ir/src/model/numerics.rs	imports	4
+crates/om-core/tests/digests.rs	crates/om-engine-ir/src/model/numerics.rs	refers_to	4
+crates/om-core/tests/digests.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/tests/digests.rs	crates/om-ir/src/digest.rs	refers_to	37
+crates/om-core/tests/fields.rs	crates/om-core/src/digest.rs	calls	9
+crates/om-core/tests/fields.rs	crates/om-core/src/digest.rs	imports	3
+crates/om-core/tests/fields.rs	crates/om-core/src/digest.rs	refers_to	1
+crates/om-core/tests/fields.rs	crates/om-core/src/ir.rs	calls	2
+crates/om-core/tests/fields.rs	crates/om-core/src/ir.rs	imports	18
+crates/om-core/tests/fields.rs	crates/om-core/src/ir.rs	matches_on	4
+crates/om-core/tests/fields.rs	crates/om-core/src/ir.rs	refers_to	139
+crates/om-core/tests/fields.rs	crates/om-core/src/log.rs	calls	1
+crates/om-core/tests/fields.rs	crates/om-core/src/log.rs	imports	1
+crates/om-core/tests/fields.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-core/tests/fields.rs	crates/om-core/src/receipt.rs	imports	1
+crates/om-core/tests/fields.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-core/tests/fields.rs	crates/om-core/src/replay.rs	calls	2
+crates/om-core/tests/fields.rs	crates/om-core/tests/common/fixture.rs	calls	2
+crates/om-core/tests/fields.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-core/tests/fields.rs	crates/om-core/tests/common/mod.rs	calls	10
+crates/om-core/tests/fields.rs	crates/om-engine-ir/src/ids.rs	imports	3
+crates/om-core/tests/fields.rs	crates/om-engine-ir/src/ids.rs	refers_to	7
+crates/om-core/tests/fields.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/tests/fields.rs	crates/om-ir/src/digest.rs	refers_to	31
+crates/om-core/tests/identity.rs	crates/om-core/src/identity.rs	calls	5
+crates/om-core/tests/identity.rs	crates/om-core/src/identity.rs	imports	5
+crates/om-core/tests/identity.rs	crates/om-core/src/identity.rs	refers_to	10
+crates/om-core/tests/identity.rs	crates/om-core/src/ir.rs	imports	2
+crates/om-core/tests/identity.rs	crates/om-core/src/ir.rs	refers_to	4
+crates/om-core/tests/identity.rs	crates/om-core/tests/common/fixture.rs	calls	20
+crates/om-core/tests/identity.rs	crates/om-core/tests/common/fixture.rs	refers_to	2
+crates/om-core/tests/identity.rs	crates/om-engine-ir/src/fact.rs	imports	1
+crates/om-core/tests/identity.rs	crates/om-engine-ir/src/fact.rs	refers_to	2
+crates/om-core/tests/identity.rs	crates/om-engine-ir/src/model.rs	calls	2
+crates/om-core/tests/identity.rs	crates/om-engine-ir/src/model.rs	imports	4
+crates/om-core/tests/identity.rs	crates/om-engine-ir/src/model.rs	refers_to	7
+crates/om-core/tests/identity.rs	crates/om-engine-ir/src/model/numerics.rs	imports	1
+crates/om-core/tests/identity.rs	crates/om-engine-ir/src/model/numerics.rs	refers_to	1
+crates/om-core/tests/identity.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/tests/identity.rs	crates/om-ir/src/digest.rs	refers_to	2
+crates/om-core/tests/identity.rs	crates/om-ir/src/error.rs	refers_to	1
+crates/om-core/tests/log.rs	crates/om-core/src/digest.rs	calls	3
+crates/om-core/tests/log.rs	crates/om-core/src/digest.rs	imports	3
+crates/om-core/tests/log.rs	crates/om-core/src/digest.rs	refers_to	2
+crates/om-core/tests/log.rs	crates/om-core/src/ir.rs	calls	10
+crates/om-core/tests/log.rs	crates/om-core/src/ir.rs	imports	9
+crates/om-core/tests/log.rs	crates/om-core/src/ir.rs	matches_on	1
+crates/om-core/tests/log.rs	crates/om-core/src/ir.rs	refers_to	107
+crates/om-core/tests/log.rs	crates/om-core/src/log.rs	calls	17
+crates/om-core/tests/log.rs	crates/om-core/src/log.rs	imports	2
+crates/om-core/tests/log.rs	crates/om-core/src/log.rs	refers_to	8
+crates/om-core/tests/log.rs	crates/om-core/src/metric.rs	calls	5
+crates/om-core/tests/log.rs	crates/om-core/src/metric.rs	imports	3
+crates/om-core/tests/log.rs	crates/om-core/src/metric.rs	refers_to	4
+crates/om-core/tests/log.rs	crates/om-core/src/receipt.rs	calls	1
+crates/om-core/tests/log.rs	crates/om-core/src/receipt.rs	imports	2
+crates/om-core/tests/log.rs	crates/om-core/src/receipt.rs	refers_to	8
+crates/om-core/tests/log.rs	crates/om-core/src/replay.rs	calls	6
+crates/om-core/tests/log.rs	crates/om-core/src/replay.rs	imports	2
+crates/om-core/tests/log.rs	crates/om-core/src/replay.rs	matches_on	2
+crates/om-core/tests/log.rs	crates/om-core/src/replay.rs	refers_to	5
+crates/om-core/tests/log.rs	crates/om-core/tests/common/fixture.rs	calls	3
+crates/om-core/tests/log.rs	crates/om-core/tests/common/mod.rs	calls	101
+crates/om-core/tests/log.rs	crates/om-core/tests/common/mod.rs	refers_to	2
+crates/om-core/tests/log.rs	crates/om-engine-ir/src/ids.rs	imports	3
+crates/om-core/tests/log.rs	crates/om-engine-ir/src/ids.rs	refers_to	5
+crates/om-core/tests/log.rs	crates/om-engine-ir/src/kernel.rs	calls	1
+crates/om-core/tests/log.rs	crates/om-engine-ir/src/kernel.rs	imports	1
+crates/om-core/tests/log.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/tests/log.rs	crates/om-ir/src/digest.rs	refers_to	11
+crates/om-core/tests/log.rs	crates/om-ir/src/error.rs	refers_to	1
+crates/om-core/tests/mlx_cache.rs	crates/om-core/src/mlx.rs	calls	1
+crates/om-core/tests/mlx_cache.rs	crates/om-core/src/mlx.rs	imports	1
+crates/om-core/tests/mlx_cache.rs	crates/om-core/tests/mlx_real_model/support.rs	calls	6
+crates/om-core/tests/mlx_cache.rs	crates/om-core/tests/mlx_real_model/support.rs	imports	4
+crates/om-core/tests/mlx_cache.rs	crates/om-core/tests/mlx_real_model/support.rs	refers_to	1
+crates/om-core/tests/mlx_cache.rs	crates/om-engine-sys/src/engine.rs	imports	7
+crates/om-core/tests/mlx_cache.rs	crates/om-engine-sys/src/engine.rs	refers_to	9
+crates/om-core/tests/mlx_real_model.rs	crates/om-core/src/mlx.rs	calls	14
+crates/om-core/tests/mlx_real_model.rs	crates/om-core/src/mlx.rs	imports	1
+crates/om-core/tests/mlx_real_model.rs	crates/om-core/tests/mlx_real_model/support.rs	calls	63
+crates/om-core/tests/mlx_real_model.rs	crates/om-core/tests/mlx_real_model/support.rs	imports	5
+crates/om-core/tests/mlx_real_model.rs	crates/om-engine-sys/src/engine.rs	imports	7
+crates/om-core/tests/mlx_real_model.rs	crates/om-engine-sys/src/engine.rs	refers_to	36
+crates/om-core/tests/mlx_real_model.rs	crates/om-engine-sys/src/weights.rs	calls	1
+crates/om-core/tests/mlx_real_model.rs	crates/om-engine-sys/src/weights.rs	imports	1
+crates/om-core/tests/mlx_real_model.rs	crates/om-ir/src/error.rs	refers_to	1
+crates/om-core/tests/mlx_real_model/rebuild.rs	crates/om-core/src/mlx.rs	calls	1
+crates/om-core/tests/mlx_real_model/rebuild.rs	crates/om-core/src/mlx.rs	imports	1
+crates/om-core/tests/mlx_real_model/rebuild.rs	crates/om-core/tests/mlx_real_model/support.rs	calls	13
+crates/om-core/tests/mlx_real_model/rebuild.rs	crates/om-core/tests/mlx_real_model/support.rs	imports	4
+crates/om-core/tests/mlx_real_model/rebuild.rs	crates/om-core/tests/mlx_real_model/support.rs	refers_to	2
+crates/om-core/tests/mlx_real_model/rebuild.rs	crates/om-engine-sys/src/engine.rs	imports	8
+crates/om-core/tests/mlx_real_model/rebuild.rs	crates/om-engine-sys/src/engine.rs	refers_to	14
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-core/src/mlx.rs	calls	1
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-core/src/mlx.rs	imports	1
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-core/tests/mlx_real_model.rs	refers_to	42
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-core/tests/mlx_real_model/support.rs	calls	14
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-core/tests/mlx_real_model/support.rs	imports	4
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-core/tests/mlx_real_model/support.rs	refers_to	4
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-engine-sys/src/engine.rs	imports	10
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-engine-sys/src/engine.rs	refers_to	19
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-ir/src/digest.rs	imports	1
+crates/om-core/tests/mlx_real_model/residency.rs	crates/om-ir/src/digest.rs	refers_to	3
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/identity.rs	calls	2
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/identity.rs	imports	8
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/identity.rs	refers_to	8
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/ir.rs	calls	2
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/ir.rs	imports	12
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/ir.rs	refers_to	14
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/mlx.rs	imports	2
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/src/mlx.rs	refers_to	4
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/tests/mlx_cache.rs	refers_to	6
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-core/tests/mlx_real_model.rs	refers_to	6
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-discover/src/checkpoint.rs	calls	2
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-discover/src/checkpoint.rs	imports	4
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-discover/src/checkpoint.rs	refers_to	2
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-discover/src/lib.rs	refers_to	4
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-engine-ir/src/model.rs	imports	2
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-engine-ir/src/model.rs	refers_to	6
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-engine-sys/src/engine.rs	imports	8
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-engine-sys/src/engine.rs	refers_to	20
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-engine-sys/src/weights.rs	imports	2
+crates/om-core/tests/mlx_real_model/support.rs	crates/om-engine-sys/src/weights.rs	refers_to	2
+crates/om-core/tests/state_digest_rate.rs	crates/om-core/src/digest.rs	calls	1
+crates/om-core/tests/state_digest_rate.rs	crates/om-core/src/digest.rs	imports	3
+crates/om-core/tests/state_digest_rate.rs	crates/om-core/src/digest.rs	refers_to	3
+crates/om-core/tests/state_digest_rate.rs	crates/om-engine-sys/src/lib.rs	imports	1
+crates/om-core/tests/state_digest_rate.rs	crates/om-engine-sys/src/sha256_lanes.rs	calls	3
+crates/om-discover/tests/real_model.rs	crates/om-core/src/identity.rs	calls	2
+crates/om-discover/tests/real_model.rs	crates/om-core/src/identity.rs	imports	4
+crates/om-discover/tests/real_model.rs	crates/om-core/src/identity.rs	refers_to	19
+crates/om-discover/tests/real_model.rs	crates/om-core/src/ir.rs	calls	4
+crates/om-discover/tests/real_model.rs	crates/om-core/src/ir.rs	imports	6
+crates/om-discover/tests/real_model.rs	crates/om-core/src/ir.rs	refers_to	8
+crates/om-discover/tests/real_model.rs	crates/om-core/tests/common/fixture.rs	calls	8
+crates/om-discover/tests/real_model.rs	crates/om-core/tests/common/fixture.rs	imports	1
+crates/om-discover/tests/real_model.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/src/config.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-drive/src/driver.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-drive/src/driver.rs	crates/om-core/src/identity.rs	refers_to	3
+crates/om-drive/src/driver.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-drive/src/front.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-drive/src/front.rs	crates/om-core/src/identity.rs	refers_to	3
+crates/om-drive/src/lane.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-drive/src/pipeline.rs	crates/om-core/src/digest.rs	imports	1
+crates/om-drive/src/pipeline.rs	crates/om-core/src/digest.rs	refers_to	1
+crates/om-drive/src/pipeline.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-drive/src/pipeline.rs	crates/om-core/src/identity.rs	refers_to	8
+crates/om-drive/src/pipeline.rs	crates/om-core/src/ir.rs	imports	3
+crates/om-drive/src/pipeline.rs	crates/om-core/src/ir.rs	matches_on	2
+crates/om-drive/src/pipeline.rs	crates/om-core/src/ir.rs	refers_to	5
+crates/om-drive/src/pipeline.rs	crates/om-core/src/log.rs	imports	1
+crates/om-drive/src/pipeline.rs	crates/om-core/src/log.rs	refers_to	2
+crates/om-drive/src/pipeline.rs	crates/om-core/src/mlx.rs	calls	1
+crates/om-drive/src/pipeline.rs	crates/om-core/src/mlx.rs	refers_to	1
+crates/om-drive/src/record.rs	crates/om-core/src/digest.rs	imports	1
+crates/om-drive/src/record.rs	crates/om-core/src/digest.rs	refers_to	2
+crates/om-drive/src/record.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-drive/src/record.rs	crates/om-core/src/identity.rs	refers_to	2
+crates/om-drive/src/record.rs	crates/om-core/src/ir.rs	calls	1
+crates/om-drive/src/record.rs	crates/om-core/src/ir.rs	imports	8
+crates/om-drive/src/record.rs	crates/om-core/src/ir.rs	refers_to	45
+crates/om-drive/src/record.rs	crates/om-core/src/log.rs	calls	1
+crates/om-drive/src/record.rs	crates/om-core/src/log.rs	imports	4
+crates/om-drive/src/record.rs	crates/om-core/src/log.rs	refers_to	5
+crates/om-drive/src/run.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-drive/src/run.rs	crates/om-core/src/identity.rs	refers_to	1
+crates/om-drive/src/run.rs	crates/om-core/src/log.rs	calls	2
+crates/om-drive/src/run.rs	crates/om-core/src/log.rs	imports	1
+crates/om-drive/src/run.rs	crates/om-core/src/receipt.rs	imports	1
+crates/om-drive/src/run.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-drive/src/run.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-drive/src/run.rs	crates/om-core/src/replay.rs	calls	1
+crates/om-drive/src/run.rs	crates/om-core/src/replay.rs	imports	1
+crates/om-drive/src/writer.rs	crates/om-core/src/digest.rs	imports	2
+crates/om-drive/src/writer.rs	crates/om-core/src/digest.rs	refers_to	8
+crates/om-drive/src/writer.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-drive/src/writer.rs	crates/om-core/src/identity.rs	refers_to	4
+crates/om-drive/src/writer.rs	crates/om-core/src/ir.rs	imports	7
+crates/om-drive/src/writer.rs	crates/om-core/src/ir.rs	refers_to	39
+crates/om-drive/src/writer.rs	crates/om-core/src/log.rs	calls	3
+crates/om-drive/src/writer.rs	crates/om-core/src/log.rs	imports	4
+crates/om-drive/src/writer.rs	crates/om-core/src/log.rs	refers_to	17
+crates/om-drive/tests/acting.rs	crates/om-core/src/ir.rs	refers_to	1
+crates/om-drive/tests/acting.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-drive/tests/acting.rs	crates/om-core/src/receipt.rs	refers_to	2
+crates/om-drive/tests/acting.rs	crates/om-core/tests/common/fixture.rs	calls	2
+crates/om-drive/tests/acting.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/tests/acting_cost.rs	crates/om-core/tests/common/fixture.rs	calls	5
+crates/om-drive/tests/activation.rs	crates/om-core/tests/common/fixture.rs	calls	2
+crates/om-drive/tests/activation.rs	crates/om-core/tests/common/fixture.rs	refers_to	2
+crates/om-drive/tests/async_depth2.rs	crates/om-core/src/replay.rs	calls	3
+crates/om-drive/tests/async_depth2.rs	crates/om-core/src/replay.rs	imports	1
+crates/om-drive/tests/async_depth2.rs	crates/om-core/tests/common/fixture.rs	calls	2
+crates/om-drive/tests/batch_solo.rs	crates/om-core/tests/common/fixture.rs	calls	1
+crates/om-drive/tests/cancel.rs	crates/om-core/src/ir.rs	imports	1
+crates/om-drive/tests/cancel.rs	crates/om-core/src/ir.rs	refers_to	2
+crates/om-drive/tests/cancel.rs	crates/om-core/src/receipt.rs	matches_on	2
+crates/om-drive/tests/cancel.rs	crates/om-core/src/receipt.rs	refers_to	2
+crates/om-drive/tests/cancel.rs	crates/om-core/tests/common/fixture.rs	calls	4
+crates/om-drive/tests/common/mod.rs	crates/om-core/src/identity.rs	imports	33
+crates/om-drive/tests/common/mod.rs	crates/om-core/src/identity.rs	refers_to	33
+crates/om-drive/tests/common/mod.rs	crates/om-core/src/log.rs	calls	33
+crates/om-drive/tests/common/mod.rs	crates/om-core/src/log.rs	imports	33
+crates/om-drive/tests/common/mod.rs	crates/om-core/src/log.rs	refers_to	33
+crates/om-drive/tests/common/mod.rs	crates/om-core/tests/common/fixture.rs	calls	198
+crates/om-drive/tests/common/mod.rs	crates/om-core/tests/common/fixture.rs	refers_to	66
+crates/om-drive/tests/forward.rs	crates/om-core/src/receipt.rs	matches_on	2
+crates/om-drive/tests/forward.rs	crates/om-core/src/receipt.rs	refers_to	2
+crates/om-drive/tests/forward.rs	crates/om-core/tests/common/fixture.rs	calls	6
+crates/om-drive/tests/forward.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/tests/greg5.rs	crates/om-core/src/ir.rs	matches_on	1
+crates/om-drive/tests/greg5.rs	crates/om-core/src/ir.rs	refers_to	1
+crates/om-drive/tests/greg5.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-drive/tests/greg5.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-drive/tests/isolation.rs	crates/om-core/src/ir.rs	refers_to	1
+crates/om-drive/tests/isolation.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-drive/tests/isolation.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-drive/tests/isolation.rs	crates/om-core/tests/common/fixture.rs	calls	4
+crates/om-drive/tests/journal.rs	crates/om-core/tests/common/fixture.rs	calls	13
+crates/om-drive/tests/journal_cost.rs	crates/om-core/tests/common/fixture.rs	calls	4
+crates/om-drive/tests/journal_cost.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/tests/kernels.rs	crates/om-core/src/ir.rs	imports	3
+crates/om-drive/tests/kernels.rs	crates/om-core/src/ir.rs	refers_to	15
+crates/om-drive/tests/kernels.rs	crates/om-core/src/log.rs	calls	3
+crates/om-drive/tests/kernels.rs	crates/om-core/src/log.rs	imports	2
+crates/om-drive/tests/kernels.rs	crates/om-core/src/log.rs	refers_to	4
+crates/om-drive/tests/kernels.rs	crates/om-core/src/receipt.rs	imports	1
+crates/om-drive/tests/kernels.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-drive/tests/kernels.rs	crates/om-core/src/receipt.rs	refers_to	6
+crates/om-drive/tests/kernels.rs	crates/om-core/tests/common/fixture.rs	calls	4
+crates/om-drive/tests/kernels.rs	crates/om-core/tests/common/fixture.rs	refers_to	2
+crates/om-drive/tests/lane.rs	crates/om-core/tests/common/fixture.rs	calls	5
+crates/om-drive/tests/mlx_residency.rs	crates/om-core/src/identity.rs	calls	1
+crates/om-drive/tests/mlx_residency.rs	crates/om-core/src/identity.rs	imports	4
+crates/om-drive/tests/mlx_residency.rs	crates/om-core/src/identity.rs	refers_to	9
+crates/om-drive/tests/mlx_residency.rs	crates/om-core/src/ir.rs	calls	1
+crates/om-drive/tests/mlx_residency.rs	crates/om-core/src/ir.rs	imports	7
+crates/om-drive/tests/mlx_residency.rs	crates/om-core/src/ir.rs	matches_on	1
+crates/om-drive/tests/mlx_residency.rs	crates/om-core/src/ir.rs	refers_to	6
+crates/om-drive/tests/record_growth.rs	crates/om-core/tests/common/fixture.rs	calls	1
+crates/om-drive/tests/recorder_cache.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-drive/tests/records.rs	crates/om-core/src/ir.rs	imports	2
+crates/om-drive/tests/records.rs	crates/om-core/src/ir.rs	matches_on	2
+crates/om-drive/tests/records.rs	crates/om-core/src/ir.rs	refers_to	2
+crates/om-drive/tests/records.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-drive/tests/records.rs	crates/om-core/tests/common/fixture.rs	calls	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/ir.rs	imports	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/ir.rs	refers_to	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/log.rs	imports	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/receipt.rs	imports	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/receipt.rs	refers_to	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/replay.rs	calls	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/replay.rs	imports	2
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/replay.rs	matches_on	1
+crates/om-drive/tests/replay_page.rs	crates/om-core/src/replay.rs	refers_to	1
+crates/om-drive/tests/restore_points.rs	crates/om-core/tests/common/fixture.rs	calls	10
+crates/om-drive/tests/restore_points.rs	crates/om-core/tests/common/fixture.rs	refers_to	3
+crates/om-drive/tests/sc1_reuse.rs	crates/om-core/tests/common/fixture.rs	calls	1
+crates/om-drive/tests/sc1_reuse.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/tests/sc1b_eviction.rs	crates/om-core/tests/common/fixture.rs	calls	1
+crates/om-drive/tests/sc1b_eviction.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/tests/sc2_admission.rs	crates/om-core/tests/common/fixture.rs	calls	1
+crates/om-drive/tests/sc2_admission.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/tests/sc4_width.rs	crates/om-core/tests/common/fixture.rs	calls	1
+crates/om-drive/tests/sc4_width.rs	crates/om-core/tests/common/fixture.rs	refers_to	1
+crates/om-drive/tests/threaded.rs	crates/om-core/tests/common/fixture.rs	calls	4
+crates/om-drive/tests/verify.rs	crates/om-core/src/digest.rs	refers_to	3
+crates/om-drive/tests/verify.rs	crates/om-core/src/ir.rs	imports	1
+crates/om-drive/tests/verify.rs	crates/om-core/src/ir.rs	refers_to	1
+crates/om-drive/tests/verify.rs	crates/om-core/src/log.rs	calls	3
+crates/om-drive/tests/verify.rs	crates/om-core/src/log.rs	refers_to	5
+crates/om-drive/tests/verify.rs	crates/om-core/src/receipt.rs	matches_on	4
+crates/om-drive/tests/verify.rs	crates/om-core/src/receipt.rs	refers_to	6
+crates/om-drive/tests/verify.rs	crates/om-core/src/replay.rs	calls	1
+crates/om-drive/tests/verify.rs	crates/om-core/tests/common/fixture.rs	calls	5
+crates/om-seal/src/lib.rs	crates/om-core/src/log.rs	calls	2
+crates/om-seal/src/lib.rs	crates/om-core/src/log.rs	imports	1
+crates/om-seal/src/lib.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-seal/src/lib.rs	crates/om-core/src/receipt.rs	imports	1
+crates/om-seal/src/lib.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-seal/src/lib.rs	crates/om-core/src/receipt.rs	refers_to	4
+crates/om-server/src/backend.rs	crates/om-core/src/identity.rs	imports	1
+crates/om-server/src/backend.rs	crates/om-core/src/identity.rs	refers_to	1
+crates/om-server/src/main.rs	crates/om-core/src/identity.rs	refers_to	1
+crates/om-server/src/mlx.rs	crates/om-core/src/identity.rs	calls	1
+crates/om-server/src/mlx.rs	crates/om-core/src/identity.rs	imports	4
+crates/om-server/src/mlx.rs	crates/om-core/src/identity.rs	refers_to	4
+crates/om-server/src/mlx.rs	crates/om-core/src/ir.rs	calls	1
+crates/om-server/src/mlx.rs	crates/om-core/src/ir.rs	imports	9
+crates/om-server/src/mlx.rs	crates/om-core/src/ir.rs	refers_to	10
+crates/om-server/src/mlx.rs	crates/om-core/src/log.rs	calls	1
+crates/om-server/src/mlx.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-server/src/reference.rs	crates/om-core/src/identity.rs	calls	1
+crates/om-server/src/reference.rs	crates/om-core/src/identity.rs	imports	4
+crates/om-server/src/reference.rs	crates/om-core/src/identity.rs	refers_to	6
+crates/om-server/src/reference.rs	crates/om-core/src/ir.rs	calls	1
+crates/om-server/src/reference.rs	crates/om-core/src/ir.rs	imports	6
+crates/om-server/src/reference.rs	crates/om-core/src/ir.rs	refers_to	5
+crates/om-server/src/reference.rs	crates/om-core/src/log.rs	refers_to	1
+crates/om-server/src/tap.rs	crates/om-core/src/identity.rs	calls	1
+crates/om-server/src/tap.rs	crates/om-core/src/identity.rs	imports	4
+crates/om-server/src/tap.rs	crates/om-core/src/identity.rs	refers_to	3
+crates/om-server/src/tap.rs	crates/om-core/src/ir.rs	calls	1
+crates/om-server/src/tap.rs	crates/om-core/src/ir.rs	imports	6
+crates/om-server/src/tap.rs	crates/om-core/src/ir.rs	refers_to	5
+crates/om-server/src/tap.rs	crates/om-core/src/mlx.rs	calls	1
+crates/om-server/src/tap.rs	crates/om-core/src/mlx.rs	imports	2
+crates/om-server/src/tap.rs	crates/om-core/src/mlx.rs	refers_to	1
+crates/om-server/tests/common/mod.rs	crates/om-core/src/identity.rs	refers_to	66
+crates/om-server/tests/engines.rs	crates/om-core/src/identity.rs	refers_to	1
+crates/om-server/tests/overlap.rs	crates/om-core/src/identity.rs	refers_to	1
+crates/om-server/tests/reference.rs	crates/om-core/src/ir.rs	imports	1
+crates/om-server/tests/reference.rs	crates/om-core/src/ir.rs	matches_on	1
+crates/om-server/tests/reference.rs	crates/om-core/src/ir.rs	refers_to	7
+crates/om-server/tests/reference.rs	crates/om-core/src/log.rs	calls	1
+crates/om-server/tests/reference.rs	crates/om-core/src/log.rs	imports	1
+crates/om-server/tests/reference.rs	crates/om-core/src/log.rs	refers_to	2
+crates/om-server/tests/reference.rs	crates/om-core/src/receipt.rs	imports	1
+crates/om-server/tests/reference.rs	crates/om-core/src/receipt.rs	matches_on	1
+crates/om-server/tests/reference.rs	crates/om-core/src/receipt.rs	refers_to	2

@@ -76,9 +76,12 @@ fn passes_get_narrower(real: &Real) {
     .unwrap();
     engine.set_overlap(true).unwrap();
     engine.set_state_residency(true).unwrap();
-    // Metal's default is as good as no limit; the CPU build's is 32 MiB, which
-    // would hide what this looks for.
-    engine.set_cache_limit(6 << 30).unwrap();
+    // As good as no limit, which is Metal's default. The CPU build is run under
+    // its own 32 MiB: since ESY-17 it hands nothing back, and that limit alone
+    // holds what this looks for.
+    if option_env!("OM_MLX_DEVICE") != Some("cpu") {
+        engine.set_cache_limit(6 << 30).unwrap();
+    }
     let mut plan_id = 0;
     let mut running: Vec<Seq> = Vec::new();
     for id in 1..=5u64 {

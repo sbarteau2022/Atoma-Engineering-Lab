@@ -1,0 +1,43 @@
+om-core, independent review 1 (2026-12-27), and what was done with each finding.
+Provenance: findings by a reviewer that had the code and the claims, not the author's reasons; told here as they were handled. Numbers after the
+fixes are in RESULTS.txt.
+
+VERDICT OF THE REVIEW: nothing high; no recorded byte and no digest changed. Five medium findings.
+How it looked: 67 faults planted one at a time, attack tests, and the old and the new code side by side on 41 identities, page and state digests at
+7 lengths and 200 random logs (3,302 entries, both log versions): the same bytes, and each reads the other's files.
+
+MEDIUM
+M1  check_mlx did not compare the weight format: an identity of 8 bit in groups of 64 was taken over a checkpoint of 4 bit in groups of 32. The
+    weights digest does not cover config.json. FIXED: compared, both values named.
+    Also said: K/V and accumulation types are not compared there. om-drive's pipeline compares K/V and state types with the engine's pages. The
+    accumulation type is stated by the kernel set and reported by no engine: it stays a statement. KEPT.
+M2  Where the checkpoint is silent on the norm epsilon, soft cap, tying or rope scaling, the caller's word was taken, while the executor computes
+    from the checkpoint. No real attach states one. FIXED: that rule is gone; unknown is a difference.
+M3  The restore store (K/V and states computed from prompts) was made at the umask, in a folder others may enter; a replay's store stands in the
+    temporary folder. FIXED as COR-12: the folder is its owner's alone (om_private::keep).
+M4  The math check reads text, so a float that another crate returns went by it, and `1.`. FIXED: a certified crate denies clippy::float_arithmetic,
+    which sees types and runs in CI; the check refuses a certified crate without that line, an allow of it, and source taken from elsewhere.
+    Left: a named line may stand twice in the crate.
+M5  17 of the 67 faults were noticed by no test. See below.
+
+LOW
+- An identity with a soft cap passes check_mlx and the native code has none. KEPT: discovery refuses such a checkpoint, and the identity has to
+  equal what discovery states.
+- A record could name as K/V source a layer without attention, or one that itself borrows. FIXED: the source has K/V of its own.
+- write_new_own refuses a folder that may be written and not read: it could not sync it. KEPT, nothing is left behind.
+- crate_bits.sh failed on one test that lowers its own file limit with the machine's prlimit, which an emulated process cannot. That test is skipped
+  there by name and runs on the machine itself.
+- Five broken links in the documentation. FIXED. A fault pattern (M51 of kernel_network_faults.sh) that matched no line. FIXED.
+- Findings in files of later crates are kept for those crates' audits.
+
+DEAD CODE IT NAMED: KernelBinding::bands, StepMeasuredField, RequestMeasuredField (tests only): REMOVED. first_unknown and is_reported: no longer
+public. NotReportedReason::OnlyFinalRowLogits is never made now and STAYS: old logs hold its tag. Refusals that no caller can reach any more STAY:
+they say what is wrong instead of a panic.
+
+THE 17 FAULTS NO TEST NOTICED
+Now noticed, each by a test written for it (planted again where marked *): the refusal limit counting every step *; a frame part's limit one too low;
+lists over the limit in begin and in finish; the kernel family not compared *; two rope tags swapped *; the journal's extra files at the umask *;
+an audit note under any folder of .10x * and under any folder called notes *; in the math check, a listed crate that does not exist, a check that
+always passes, folders below src not read, f16 and f128 not seen.
+Noticed only with a real model: mlx_engine without its call to check_mlx (tests/mlx_real_model.rs, another_geometry_is_refused_naming_what_differs).
+Noticed by none: the three missing syncs (a file's, its folder's, the five logs'). That needs a power cut.

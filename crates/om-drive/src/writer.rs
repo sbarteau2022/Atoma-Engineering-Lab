@@ -121,14 +121,14 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
         // seen the step in the log finds the buffer.
         let digest = match state {
             State::Copied(bytes) => {
-                let digest = identity.tag_state_parts(scheme, &[&bytes]).digest();
+                let digest = identity.tag_state_parts(scheme, &[&bytes]);
                 // Freed when the spares are full or the driver has gone.
                 let _ = spare.try_send(bytes);
                 Ok(digest)
             }
             State::Leased(mut lease) => lease
                 .parts()
-                .map(|parts| identity.tag_state_parts(scheme, &parts).digest()),
+                .map(|parts| identity.tag_state_parts(scheme, &parts)),
         };
         // The writer has gone, or dropped the step after a refusal.
         let _ = to.send(digest);
@@ -494,7 +494,7 @@ mod tests {
         for k in 0..24u32 {
             let r = u64::from(k % 2) + 1;
             let bytes = state(k / 2 + k % 2);
-            let tag = id.tag_state(&bytes).digest();
+            let tag = id.tag_state_parts(Default::default(), &[&bytes]);
             w.step(
                 r,
                 draft(k / 2, Reported::Value(None)),
@@ -527,7 +527,7 @@ mod tests {
         w.begin(open(1)).unwrap();
         plain.begin(open(1)).unwrap();
         let mut step = |k: u32, bytes: Vec<u8>| {
-            let tag = id.tag_state(&bytes).digest();
+            let tag = id.tag_state_parts(Default::default(), &[&bytes]);
             plain
                 .record_step(1, draft(k, Reported::Value(Some(tag))), measured())
                 .unwrap();

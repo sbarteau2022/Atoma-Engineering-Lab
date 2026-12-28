@@ -10,9 +10,9 @@
 //! COORD-1, not on this branch) will send them.
 
 use super::agent_kit::*;
+use super::membus::MemBus;
 use om_coord::{
-    read_tap_chain, replay_coordinator, CoordLog, Coordinator, MemBus, SpoolCoordinator,
-    SpoolEndpoint,
+    read_tap_chain, replay_coordinator, CoordLog, Coordinator, SpoolCoordinator, SpoolEndpoint,
 };
 use om_harness::agent::ports::BusPort;
 use om_harness::ir::harness_loop::bus::{
