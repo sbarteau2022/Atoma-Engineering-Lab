@@ -16,10 +16,9 @@
 //! No redirect is followed, no proxy is used, no cookie is kept, nothing is
 //! retried here.
 //!
-//! The time limit: `timeout` bounds each connection attempt, and then one
-//! wall budget of `timeout` bounds the TLS handshake, the request's write and
-//! the whole answer's read together (before LIB-PORT it bounded each read on
-//! its own, so a server sending a byte at a time could stretch it).
+//! The time limit: one `timeout` bounds connecting (to every address of the
+//! name together), the TLS handshake, the request's write and the whole
+//! answer's read. Only the look-up of the name is outside it.
 //!
 //! What an error says: the endpoint's host and port, the step that failed and
 //! the system's words for it. Never a header, a body or a key: every text
@@ -356,10 +355,11 @@ impl Client {
         }
         let mut last = None;
         let mut tcp = None;
-        // One limit for all the addresses of a name.
-        let dial = Deadline::after(timeout);
+        // One limit for all of it: every address of the name, the handshake
+        // and the exchange.
+        let deadline = Deadline::after(timeout);
         for a in &addrs {
-            let Ok(left) = dial.left() else { break };
+            let Ok(left) = deadline.left() else { break };
             match TcpStream::connect_timeout(a, left) {
                 Ok(s) => {
                     tcp = Some(s);
@@ -382,7 +382,6 @@ impl Client {
             ));
         };
         let _ = tcp.set_nodelay(true);
-        let deadline = Deadline::after(timeout);
         #[cfg(feature = "tls")]
         if let Some(config) = &self.tls {
             let tls = |what: &str, e: &dyn std::fmt::Display| {
@@ -426,12 +425,13 @@ enum Conn {
 
 #[cfg(feature = "tls")]
 impl http1::Wire for rustls::StreamOwned<rustls::ClientConnection, http1::Timed> {
-    fn read_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.sock.read_within(limit)
+    // The socket was made with the exchange's one deadline and keeps it.
+    fn read_within(&mut self, _: Duration) -> std::io::Result<()> {
+        Ok(())
     }
 
-    fn write_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.sock.write_within(limit)
+    fn write_within(&mut self, _: Duration) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

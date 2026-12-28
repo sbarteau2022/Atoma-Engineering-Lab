@@ -97,8 +97,9 @@ impl Write for Timed {
         self.sock.write(from)
     }
 
+    // A socket holds nothing back.
     fn flush(&mut self) -> std::io::Result<()> {
-        self.sock.flush()
+        Ok(())
     }
 }
 

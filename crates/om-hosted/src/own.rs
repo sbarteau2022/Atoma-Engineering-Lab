@@ -9,6 +9,7 @@ use om_private::{append_own, keep, own, sync_parent, write_new_own, Kept};
 use std::fs::{File, TryLockError};
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 fn say(path: &Path, what: impl std::fmt::Display) -> String {
     format!("{}: {what}", path.display())
@@ -68,9 +69,52 @@ pub(crate) fn keep_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
             if !bytes.starts_with(&have) {
                 return Err("a file of this name holds other bytes".to_string());
             }
-            std::fs::remove_file(path).map_err(failed)?;
-            write_new_own(path, bytes).map_err(failed)
+            // Beside it and then over it, so that others who keep the same
+            // bytes now see one whole file or the other.
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let mut beside = path.as_os_str().to_owned();
+            let n = NEXT.fetch_add(1, Relaxed);
+            beside.push(format!(".{}-{n}.new", std::process::id()));
+            let beside = Path::new(&beside);
+            write_new_own(beside, bytes)
+                .and_then(|()| std::fs::rename(beside, path))
+                .and_then(|()| sync_parent(path))
+                .map_err(failed)
         }
         done => done.map_err(failed),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_kept_whole_whoever_keeps_it_and_never_over_another() {
+        let dir = std::env::temp_dir().join(format!("om-hosted-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        folder(&dir).unwrap();
+        let path = dir.join("a");
+        let bytes = vec![7; 100_000];
+        // Each round starts from nothing or from a write that was cut.
+        for round in 0..100 {
+            let _ = std::fs::remove_file(&path);
+            if round % 2 == 1 {
+                write_new_own(&path, &bytes[..round]).unwrap();
+            }
+            std::thread::scope(|s| {
+                for _ in 0..3 {
+                    s.spawn(|| {
+                        keep_bytes(&path, &bytes).unwrap();
+                        assert!(std::fs::read(&path).unwrap() == bytes);
+                    });
+                }
+            });
+        }
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        let why = keep_bytes(&path, b"other").unwrap_err();
+        assert!(why.contains("other bytes"), "{why}");
+        assert!(std::fs::read(&path).unwrap() == bytes);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

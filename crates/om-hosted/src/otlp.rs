@@ -262,7 +262,8 @@ pub const EXPORTED: &[Field] = &[
 enum Val {
     Str(String),
     Int(i64),
-    StrArray(Vec<String>),
+    /// An array of one string.
+    StrArray(String),
 }
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -475,10 +476,7 @@ fn spans_of(r: &RunRows<'_>) -> Result<Vec<Span>, OmError> {
                 )?;
             }
             Attrs::field("gen_ai.response.finish_reasons")?;
-            a.0.push((
-                "gen_ai.response.finish_reasons",
-                Val::StrArray(vec![s.clone()]),
-            ));
+            a.0.push(("gen_ai.response.finish_reasons", Val::StrArray(s.clone())));
         }
         if let Some(f) = &m.failure {
             a.word(
@@ -573,17 +571,10 @@ fn write_attrs(out: &mut Vec<u8>, attrs: &Attrs) {
                 out.push(b'}');
             }
             Val::Int(n) => out.extend_from_slice(format!("{{\"intValue\":\"{n}\"}}").as_bytes()),
-            Val::StrArray(items) => {
-                out.extend_from_slice(b"{\"arrayValue\":{\"values\":[");
-                for (j, s) in items.iter().enumerate() {
-                    if j > 0 {
-                        out.push(b',');
-                    }
-                    out.extend_from_slice(b"{\"stringValue\":");
-                    write_string(out, s);
-                    out.push(b'}');
-                }
-                out.extend_from_slice(b"]}}");
+            Val::StrArray(s) => {
+                out.extend_from_slice(b"{\"arrayValue\":{\"values\":[{\"stringValue\":");
+                write_string(out, s);
+                out.extend_from_slice(b"}]}}");
             }
         }
         out.push(b'}');

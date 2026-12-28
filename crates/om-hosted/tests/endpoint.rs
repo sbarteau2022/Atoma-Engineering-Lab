@@ -87,3 +87,30 @@ fn a_missing_variable_is_named() {
     assert!(why.contains(name) && why.contains("not set"), "{why}");
     assert!(Secret::from_env("A-B").is_err());
 }
+
+#[test]
+fn the_name_localhost_is_loopback_and_brackets_may_stand_without_a_port() {
+    let e = Endpoint::parse("http://LocalHost:5", "--url").unwrap();
+    assert_eq!(e.port, 5);
+    assert_eq!(Endpoint::parse("http://[::1]", "--url").unwrap().port, 80);
+    assert!(refused("http://[::1]x").contains("text after an IPv6 literal"));
+}
+
+#[test]
+fn a_secret_is_read_whole_or_refused_by_reason() {
+    for name in ["A-B", ""] {
+        let why = Secret::from_env(name).unwrap_err().to_string();
+        assert!(why.contains("not letters, digits"), "{name:?}: {why}");
+    }
+    let name = "OM_HOSTED_TEST_SECRET";
+    std::env::set_var(name, "");
+    let why = Secret::from_env(name).unwrap_err().to_string();
+    assert!(why.contains("is empty"), "{why}");
+    std::env::set_var(name, "tok-1");
+    let s = Secret::from_env(name).unwrap();
+    assert_eq!(s.env(), name);
+    assert_eq!(
+        s.bearer_header(),
+        ("Authorization".to_string(), "Bearer tok-1".to_string())
+    );
+}

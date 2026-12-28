@@ -263,12 +263,30 @@ fn unfinished(rest: &[u8]) -> bool {
         && !(1..rest.len()).any(|at| whole(&rest[at..]))
 }
 
+/// Whether `rest` is the file's last frame at its full length and ends in
+/// zeros, as a power cut leaves one whose bytes were not all on the disk.
+/// Never of a frame of another version: that one is refused.
+fn zeros_at_end(rest: &[u8]) -> bool {
+    let ours = |v: [u8; 2]| v == [0; 2] || v == QUEUE_VERSION.to_le_bytes();
+    frame(rest).is_some_and(|body| {
+        4 + body.len() == rest.len()
+            && body.ends_with(&[0])
+            && body.get(4..6).is_none_or(|v| ours([v[0], v[1]]))
+    })
+}
+
+/// Whether the entry a record queues has a zero in its text: none is queued so.
+fn holds_zero(rec: &Record) -> bool {
+    matches!(&rec.kind, Kind::Queued { entry, .. } if entry.text().contains('\0'))
+}
+
 /// The records of a queue file's bytes, and the length of the whole frames.
 fn parse(bytes: &[u8]) -> Result<(Vec<Record>, usize), OmError> {
     let mut records: Vec<Record> = Vec::new();
     let mut at = 0usize;
     let mut prev = Digest32::ZERO;
-    while at < bytes.len() {
+    loop {
+        // Nothing left, or only zeros.
         let rest = &bytes[at..];
         if rest.iter().all(|b| *b == 0) {
             break;
@@ -282,7 +300,11 @@ fn parse(bytes: &[u8]) -> Result<(Vec<Record>, usize), OmError> {
                 format!("record={}", records.len()),
             ));
         };
-        let rec = decode(body, records.len())?;
+        let rec = match decode(body, records.len()) {
+            Ok(rec) if !(zeros_at_end(rest) && holds_zero(&rec)) => rec,
+            Err(e) if !zeros_at_end(rest) => return Err(e),
+            _ => break,
+        };
         if rec.seq != records.len() as u64 || rec.prev != prev {
             return Err(refuse(
                 "the queue's chain is broken",
@@ -459,7 +481,7 @@ impl Queue {
             let content = entry.content_digest();
             // What was written, or nothing when the library holds it already.
             let outcome = (|| -> Result<Option<(Vec<PointId>, Digest32)>, QueryError> {
-                let there = lib.get(&[id])?;
+                let there = lib.get(id)?;
                 if there.iter().any(|h| h.point == id) {
                     return Ok(None);
                 }

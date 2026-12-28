@@ -393,19 +393,11 @@ impl Library {
         Ok(out)
     }
 
-    /// The points with these ids that exist, checked.
-    pub(crate) fn get(&self, ids: &[PointId]) -> Result<Vec<LibraryHit>, QueryError> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
+    /// The point with this id, if it exists, checked.
+    pub(crate) fn get(&self, id: PointId) -> Result<Vec<LibraryHit>, QueryError> {
         let mut body = Vec::new();
         body.extend_from_slice(b"{\"ids\":[");
-        for (i, id) in ids.iter().enumerate() {
-            if i > 0 {
-                body.push(b',');
-            }
-            write_string(&mut body, &id.text());
-        }
+        write_string(&mut body, &id.text());
         body.extend_from_slice(b"],\"with_payload\":true}");
         let node = self.call("POST", "/points", Some(&body), &mut Raw::new())?;
         let points = node

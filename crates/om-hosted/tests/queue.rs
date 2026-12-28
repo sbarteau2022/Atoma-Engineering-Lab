@@ -199,6 +199,32 @@ fn an_unfinished_write_is_cut_and_damage_is_refused() {
         q.enqueue(Role::Orchestrator, entry("two finding")).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), good);
     }
+    // The file has its new size and the end of it was not on the disk: cut,
+    // or read as it stands where no zero tells it from a whole record.
+    for from in first + 4..good.len() {
+        let mut torn = good.clone();
+        torn[from..].fill(0);
+        std::fs::write(&path, &torn).unwrap();
+        let q = Queue::open(&d).unwrap();
+        assert_eq!(q.records().len(), 1, "from={from}");
+        assert_eq!(std::fs::read(&path).unwrap(), good[..first]);
+    }
+    let why = ResearchEntry::new(
+        "https://a.example/p",
+        "2026-12-20",
+        Digest32([4; 32]),
+        "a\0b",
+        &[],
+    )
+    .unwrap_err();
+    assert!(why.to_string().contains("zero byte"), "{why}");
+    // Another version is refused, whatever it ends in.
+    let mut newer = good.clone();
+    newer[first + 8] = 9;
+    *newer.last_mut().unwrap() = 0;
+    std::fs::write(&path, &newer).unwrap();
+    assert!(Queue::open(&d).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), newer);
     // A length that runs past the end over whole records, and one that
     // runs past the end of its own whole record.
     for at in [0, first] {
@@ -209,4 +235,28 @@ fn an_unfinished_write_is_cut_and_damage_is_refused() {
         assert_eq!(std::fs::read(&path).unwrap(), bad, "at={at}");
     }
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_role_is_one_of_two_words_and_only_a_missing_file_is_an_empty_queue() {
+    use om_hosted::queue::{Queue, Role};
+    assert_eq!(Role::parse("orchestrator").unwrap(), Role::Orchestrator);
+    assert_eq!(Role::parse("agent").unwrap(), Role::Agent);
+    assert!(Role::parse("owner").is_err());
+    let dir = std::env::temp_dir().join(format!("om-hosted-it-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(Queue::read(&dir).unwrap().records().is_empty());
+    // Opened again, a whole queue has nothing cut off it.
+    drop(Queue::open(&dir).unwrap());
+    drop(Queue::open(&dir).unwrap());
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        2,
+        "file and sent/"
+    );
+    std::fs::remove_file(dir.join("queue.bin")).unwrap();
+    std::fs::create_dir(dir.join("queue.bin")).unwrap();
+    let why = Queue::read(&dir).unwrap_err().to_string();
+    assert!(why.contains("cannot read the queue"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

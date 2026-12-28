@@ -67,7 +67,8 @@ pub fn read_cursor(path: &Path) -> Result<BTreeSet<Digest32>, OmError> {
 }
 
 /// The run ids of the cursor, its bytes, and how many of them are whole: a
-/// last line that is part of an id, or zeros, is a write that did not finish.
+/// last line that is part of an id, or ends in zeros, is a write that did not
+/// finish.
 fn cursor_at(path: &Path) -> Result<(BTreeSet<Digest32>, Vec<u8>, usize), OmError> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -81,8 +82,10 @@ fn cursor_at(path: &Path) -> Result<(BTreeSet<Digest32>, Vec<u8>, usize), OmErro
     };
     let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
     let last = &bytes[end..];
-    let part = last.len() < 64 && last.iter().all(|b| b"0123456789abcdef".contains(b));
-    let whole = if part || last.iter().all(|b| *b == 0) {
+    let zeros = last.iter().rev().take_while(|b| **b == 0).count();
+    let id = &last[..last.len() - zeros];
+    let part = id.len() < 64 || (id.len() == 64 && zeros > 0);
+    let whole = if part && id.iter().all(|b| b"0123456789abcdef".contains(b)) {
         end
     } else {
         bytes.len()

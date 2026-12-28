@@ -256,3 +256,180 @@ fn a_slow_write_ends_with_the_budget() {
     );
     assert!(w.0 < 20, "{} writes", w.0);
 }
+
+/// A wire of fixed bytes that gives all it has in one read, after failing
+/// its first read and its first write with `first`, when there is one.
+struct AtOnce {
+    input: std::io::Cursor<Vec<u8>>,
+    first_read: Option<ErrorKind>,
+    first_write: Option<ErrorKind>,
+}
+
+impl AtOnce {
+    fn new(input: &[u8]) -> AtOnce {
+        AtOnce {
+            input: std::io::Cursor::new(input.to_vec()),
+            first_read: None,
+            first_write: None,
+        }
+    }
+}
+
+impl Read for AtOnce {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        match self.first_read.take() {
+            Some(kind) => Err(kind.into()),
+            None => self.input.read(b),
+        }
+    }
+}
+
+impl Write for AtOnce {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        match self.first_write.take() {
+            Some(kind) => Err(kind.into()),
+            None => Ok(b.len()),
+        }
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Wire for AtOnce {
+    fn read_within(&mut self, _: Duration) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn write_within(&mut self, _: Duration) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn an_interrupted_call_is_made_again_and_no_other() {
+    let deadline = Deadline::after(Duration::from_secs(5));
+    for (kind, again) in [
+        (ErrorKind::Interrupted, true),
+        (ErrorKind::BrokenPipe, false),
+    ] {
+        let mut w = AtOnce::new(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        w.first_write = Some(kind);
+        assert_eq!(write_all(&mut w, b"x", &deadline).is_ok(), again, "{kind}");
+        w.first_read = Some(kind);
+        let r = read_response(&mut w, &deadline, 10, true);
+        assert_eq!(r.is_ok(), again, "{kind}: {r:?}");
+    }
+}
+
+/// Each bound at it and one past it.
+#[test]
+fn the_reader_s_bounds_are_inclusive() {
+    let read = |answer: String, max: usize| {
+        let deadline = Deadline::after(Duration::from_secs(5));
+        read_response(&mut AtOnce::new(answer.as_bytes()), &deadline, max, true)
+    };
+    let ok = "HTTP/1.1 200 OK\r\n";
+    let chunked = format!("{ok}Transfer-Encoding: chunked\r\n\r\n");
+    // A body framed by the end, and one in chunks.
+    for (answer, max) in [
+        (format!("{ok}\r\nhello"), 5),
+        (format!("{chunked}5\r\nhello\r\n0\r\n\r\n"), 5),
+        (format!("{chunked}00000005\r\nhello\r\n0\r\n\r\n"), 5),
+    ] {
+        assert_eq!(read(answer.clone(), max).unwrap().body, b"hello");
+        let r = read(answer, max - 1);
+        assert!(matches!(r, Err(HttpError::TooLarge(_))), "{r:?}");
+    }
+    for bad in [
+        format!("{chunked}000000005\r\nhello\r\n0\r\n\r\n"),
+        format!("{chunked}1\r\nxy\r\n0\r\n\r\n"),
+    ] {
+        let r = read(bad, 100);
+        assert!(matches!(r, Err(HttpError::Protocol(_))), "{r:?}");
+    }
+    let r = read(format!("{ok}\tb: c\r\n\r\n"), 0);
+    assert!(
+        matches!(&r, Err(HttpError::Protocol(m)) if m.contains("folded")),
+        "{r:?}"
+    );
+    // 65536 bytes of headers (the status line without its end), then of
+    // trailers: lines of `len` bytes and their two.
+    let lines = |total: usize| {
+        let mut out = "t: abc\r\n".repeat(total / 8 - 1);
+        let last = total - out.len() - 2;
+        out.push_str(&format!("t: {}\r\n\r\n", "a".repeat(last - 3)));
+        out
+    };
+    for (over, passes) in [(0, true), (1, false)] {
+        let headers = format!("{ok}{}", lines(65536 - 15 + over));
+        assert_eq!(read(headers, 0).is_ok(), passes, "headers +{over}");
+        let trailers = format!("{chunked}0\r\n{}", lines(65536 + over));
+        assert_eq!(read(trailers, 0).is_ok(), passes, "trailers +{over}");
+    }
+    for status in [204, 304] {
+        let r = read(format!("HTTP/1.1 {status} X\r\n\r\njunk"), 10).unwrap();
+        assert!(r.body.is_empty(), "{status}");
+    }
+}
+
+/// The moments of a body: one for each read that added to it.
+#[test]
+fn arrivals_say_when_each_length_was_there() {
+    let deadline = Deadline::after(Duration::from_secs(5));
+    let answer =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n";
+    let mut when = Arrivals::default();
+    let mut w = AtOnce::new(answer);
+    read_response_timed(&mut w, &deadline, 10, true, &mut when).unwrap();
+    assert_eq!(when.body.len(), 1, "one read brought it all");
+    assert_eq!(when.body[0].0, 3);
+    let mut when = Arrivals::default();
+    let mut w = wire(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc", None);
+    read_response_timed(&mut w, &deadline, 10, true, &mut when).unwrap();
+    let lengths: Vec<usize> = when.body.iter().map(|(n, _)| *n).collect();
+    assert_eq!(lengths, [1, 2, 3]);
+
+    let then = std::time::Instant::now();
+    let later = then + Duration::from_secs(1);
+    let said = Arrivals {
+        headers: None,
+        status: None,
+        body: vec![(3, then), (7, later)],
+    };
+    for (len, at) in [
+        (3, Some(then)),
+        (4, Some(later)),
+        (7, Some(later)),
+        (8, None),
+    ] {
+        assert_eq!(said.at(len), at, "{len}");
+    }
+}
+
+/// The socket under a TLS stream: it writes what it is given, and each
+/// limit set on it counts from then.
+#[test]
+fn a_timed_socket_keeps_the_latest_limit() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let sock = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut peer, _) = listener.accept().unwrap();
+    let mut timed = Timed::new(sock, &Deadline::after(Duration::from_millis(1)));
+    std::thread::sleep(Duration::from_millis(5));
+    assert_eq!(
+        timed.write(b"hello").unwrap_err().kind(),
+        ErrorKind::TimedOut
+    );
+    timed.write_within(Duration::from_secs(5)).unwrap();
+    assert_eq!(timed.write(b"hello").unwrap(), 5);
+    timed.flush().unwrap();
+    let mut got = [0; 5];
+    peer.read_exact(&mut got).unwrap();
+    assert_eq!(&got, b"hello");
+    timed.read_within(Duration::from_millis(100)).unwrap();
+    let began = std::time::Instant::now();
+    assert!(timed.read(&mut got).is_err());
+    assert!(began.elapsed() < Duration::from_secs(3));
+    peer.write_all(b"again").unwrap();
+    timed.read_within(Duration::from_secs(5)).unwrap();
+    timed.read_exact(&mut got).unwrap();
+}

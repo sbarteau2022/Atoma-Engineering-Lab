@@ -32,5 +32,8 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 - HOS-16 (medium), an error that quoted a server could hold the key in its quoted form, or cut in two; the scrub now comes first and knows both.
 - HOS-17 (low), over TLS a body that only the connection's end frames was taken as whole when the peer sent no close (RFC 9112 §9.8).
 - HOS-18 (low), a pull record had a file writer of its own; a name with several addresses gave each the whole time limit; the key's header could be one the client writes; only the first `Content-Encoding` was looked at; a 408 was not tried again.
+- HOS-19 (medium, by the review), connecting had one time limit and all after it a second one, so a call could take twice its limit.
+- HOS-20 (low, by the review), a queue or cursor whose new size was on the disk and whose last bytes were not was refused for ever, or read with zeros in an entry's text; it is cut like any unfinished write, and an entry with a zero byte is refused.
+- HOS-21 (low, by the review), three processes keeping the same pull record at once could fail; a key was not found where a server had escaped it.
 
-**Stated, not changed:** HOS-14; `Arrivals` keeps 24 bytes a read, so a server that sends its body a byte at a time costs up to 24 times the body's bound in memory; a queue entry cannot be submitted while a send holds the queue.
+**Stated, not changed:** HOS-14; `Arrivals` keeps 24 bytes a read, so a server that sends its body a byte at a time costs up to 24 times the body's bound in memory; a queue entry cannot be submitted while a send holds the queue; a `sent` record whose last bytes were lost to a power cut cannot be told from a whole one, since a record's digest stands only in the next; `library query --record DIR` now makes DIR the account's own (0700) and refuses a link or a folder others may write.

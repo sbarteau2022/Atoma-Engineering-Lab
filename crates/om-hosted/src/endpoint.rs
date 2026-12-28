@@ -28,7 +28,7 @@
 //! a scrub of the value, and no error carries a request's bytes.
 
 use om_ir::OmError;
-use std::net::{IpAddr, Ipv6Addr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 
 /// An endpoint a hosted call may go to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,13 +62,13 @@ fn is_loopback(host: &str, port: u16) -> bool {
     if !host.eq_ignore_ascii_case("localhost") {
         return false;
     }
-    match (host, port).to_socket_addrs() {
-        Ok(addrs) => {
-            let addrs: Vec<_> = addrs.collect();
-            !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())
-        }
-        Err(_) => false,
-    }
+    (host, port)
+        .to_socket_addrs()
+        .is_ok_and(|addrs| loopback_only(&addrs.collect::<Vec<_>>()))
+}
+
+fn loopback_only(addrs: &[SocketAddr]) -> bool {
+    !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())
 }
 
 impl Endpoint {
@@ -294,14 +294,28 @@ impl Secret {
     }
 
     /// `text` with every occurrence of the value replaced by [`WITHHELD`],
-    /// also as `{:?}` writes it: an error quotes what a server sent that way.
+    /// also where it is escaped: a server may write it as JSON does, and an
+    /// error quotes that again.
     fn scrub(&self, text: &str) -> String {
         if self.value.is_empty() {
             return text.to_string();
         }
-        let quoted = format!("{:?}", self.value);
-        text.replace(&self.value, WITHHELD)
-            .replace(&quoted[1..quoted.len() - 1], WITHHELD)
+        let mut json = Vec::new();
+        om_json::write_string(&mut json, &self.value);
+        let json = String::from_utf8_lossy(&json[1..json.len() - 1]).into_owned();
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(c) = rest.chars().next() {
+            let found = [&json, &self.value]
+                .into_iter()
+                .find_map(|value| om_json::spelled(rest.as_bytes(), value));
+            match found {
+                Some(_) => out.push_str(WITHHELD),
+                None => out.push(c),
+            }
+            rest = &rest[found.unwrap_or(c.len_utf8())..];
+        }
+        out
     }
 }
 
@@ -341,6 +355,14 @@ pub(crate) fn scrub_error(secret: Option<&Secret>, e: OmError) -> OmError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_is_loopback_only_when_all_its_addresses_are() {
+        let at = |a: &str| a.parse::<SocketAddr>().unwrap();
+        assert!(loopback_only(&[at("127.0.0.1:1"), at("[::1]:1")]));
+        assert!(!loopback_only(&[at("127.0.0.1:1"), at("10.0.0.1:1")]));
+        assert!(!loopback_only(&[]));
+    }
 
     #[test]
     fn a_key_value_never_shows() {

@@ -35,6 +35,8 @@ fn no_refusal_repeats_the_key() {
         head(&format!("Transfer-Encoding: chunked\r\n\r\n{KEY}\r\n")),
         answer(401, &cut_at_200),
         answer(401, &format!("{{\"status\":{{\"error\":\"{json}\"}}}}")),
+        format!("HTTP/1.1 {json}\r\n\r\n").into_bytes(),
+        head(&format!("Content-Length: {}\r\n", KEY.escape_unicode())),
         answer(200, KEY),
         answer(200, &format!("{{\"{json}\":1,\"{json}\":2}}")),
         answer(

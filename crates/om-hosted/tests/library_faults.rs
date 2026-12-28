@@ -7,7 +7,7 @@
 
 mod common;
 
-use common::{answer, capture, point_json, scratch};
+use common::{answer, capture, point_json, query_bodies, scratch};
 use om_hosted::endpoint::{Endpoint, Secret};
 use om_hosted::entry::ResearchEntry;
 use om_hosted::http::Client;
@@ -136,6 +136,7 @@ fn an_entry_the_library_holds_is_not_sent_again() {
         q.records().last().unwrap().kind,
         Kind::Present { .. }
     ));
+    assert!(q.pending().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -168,6 +169,7 @@ fn a_changed_source_is_written_superseding_the_older_point() {
         .send(&library(port, "OM_HOSTED_TEST_KEY_SUPERSEDE"))
         .unwrap();
     assert_eq!(r.sent, vec![(new.point(), vec![old.point()])]);
+    assert!(q.pending().is_empty());
     let put = requests(&got, 4).pop().unwrap();
     assert!(put.starts_with("PUT "), "{put}");
     assert!(
@@ -283,4 +285,105 @@ fn a_scroll_is_bounded_and_no_page_comes_twice() {
         .by_source("https://a.example/p")
         .unwrap_err();
     assert!(why.error.to_string().contains("more points"), "{why:?}");
+}
+
+fn plain(port: u16) -> Library {
+    let url = format!("http://127.0.0.1:{port}");
+    let ep = Endpoint::parse(&url, "--url").unwrap();
+    let c = Client::new(ep, None, Duration::from_secs(20), None).unwrap();
+    Library::new(c, "research").unwrap()
+}
+
+fn finding(text: &str) -> ResearchEntry {
+    ResearchEntry::new(
+        "https://a.example/p",
+        "2026-12-20",
+        Digest32([2; 32]),
+        text,
+        &[],
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_collection_name_is_1_to_64_of_its_characters() {
+    let client = || plain(9).client().endpoint().clone();
+    let named = |n: &str| {
+        let c = Client::new(client(), None, Duration::from_secs(1), None).unwrap();
+        Library::new(c, n).map(|l| l.collection().to_string())
+    };
+    for ok in ["a", "A_b-1", &"c".repeat(64)] {
+        assert_eq!(named(ok).unwrap(), ok);
+    }
+    for bad in ["", "a.b", &"c".repeat(65)] {
+        assert!(named(bad).is_err(), "{bad}");
+    }
+}
+
+/// An answer of the largest size, a page of the most points, the longest
+/// source and text, and as many hits as asked for, all pass.
+#[test]
+fn an_answer_at_its_limits_is_read() {
+    let empty = "{\"result\":{\"points\":[],\"next_page_offset\":null}}";
+    for (len, passes) in [(8 << 20, true), ((8 << 20) + 1, false)] {
+        let body = format!("{empty}{}", " ".repeat(len - empty.len()));
+        let (port, _got) = capture(vec![answer(200, &body)]);
+        let r = plain(port).by_source("https://a.example/p");
+        assert_eq!(r.is_ok(), passes, "{len}");
+    }
+    let long = ResearchEntry::new(
+        &format!("https://a.example/{}", "p".repeat(2048 - 18)),
+        "2026-12-20",
+        Digest32([2; 32]),
+        &"a ".repeat(8192),
+        &[],
+    )
+    .unwrap();
+    let mut page = vec![point_json(&finding("a finding"), &[]); 255];
+    page.push(point_json(&long, &[]));
+    let (port, _got) = capture(vec![scroll_page(&page, "null")]);
+    assert_eq!(plain(port).by_source("s").unwrap().len(), 256);
+
+    let (first, second) = query_bodies(&[point_json(&finding("a finding"), &[])]);
+    let (port, _got) = capture(vec![answer(200, &first), answer(200, &second)]);
+    assert_eq!(plain(port).query("finding", 1).unwrap().hits.len(), 1);
+}
+
+/// Two ids are two items: in the scroll that looks for what supersedes
+/// them, and in the body that names what a point supersedes.
+#[test]
+fn lists_of_ids_are_separated() {
+    let (a, b) = (finding("one"), finding("two"));
+    let (first, second) = query_bodies(&[point_json(&a, &[]), point_json(&b, &[])]);
+    let (port, got) = capture(vec![answer(200, &first), answer(200, &second)]);
+    plain(port).query("finding", 2).unwrap();
+    let both = format!("[\"{}\",\"{}\"]", a.point().text(), b.point().text());
+    let sent = requests(&got, 2);
+    assert!(sent[1].contains(&format!("\"any\":{both}")), "{}", sent[1]);
+    let body = Library::upsert_body(&a, &[a.point(), b.point()]);
+    let body = String::from_utf8(body).unwrap();
+    assert!(body.contains(&format!("\"supersedes\":{both}")), "{body}");
+}
+
+/// Only a name that is taken is looked at again: any other failure to keep
+/// the body is told as it came.
+#[test]
+fn a_body_that_cannot_be_kept_says_why_and_is_not_sent() {
+    let dir = scratch("unkept");
+    let mut q = Queue::open(&dir).unwrap();
+    q.enqueue(Role::Orchestrator, finding("a finding")).unwrap();
+    std::fs::remove_dir(dir.join("sent")).unwrap();
+    std::fs::write(dir.join("sent"), "").unwrap();
+    let (port, _got) = capture(vec![
+        answer(200, "{\"result\":{},\"status\":\"ok\"}"),
+        answer(200, "{\"result\":[],\"status\":\"ok\"}"),
+        scroll_page(&[], "null"),
+    ]);
+    let r = q.send(&plain(port)).unwrap();
+    let why = &r.failed[0].1;
+    assert!(
+        why.contains(".body, Not a directory (os error 20))"),
+        "{why}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

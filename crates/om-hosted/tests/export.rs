@@ -325,6 +325,9 @@ fn the_cursor_has_one_writer_and_outlives_a_cut_line() {
     let cut = &lines[1][..20];
     for (left, sent) in [
         (format!("{}\n{cut}", lines[0]), 2),
+        (format!("{}\n{cut}\0\0\0", lines[0]), 2),
+        (format!("{}\n{}\0", lines[0], lines[1]), 2),
+        (format!("{}\n\0\0", lines[0]), 2),
         (format!("{}\n{}", lines[0], lines[1]), 1),
     ] {
         std::fs::write(&cursor, left).unwrap();
@@ -336,5 +339,92 @@ fn the_cursor_has_one_writer_and_outlives_a_cut_line() {
     // Anything else is damage.
     std::fs::write(&cursor, format!("{}\nnot a run id", lines[0])).unwrap();
     assert!(read_cursor(&cursor).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_report_counts_what_it_left_and_what_it_handed_over() {
+    let (dir, _runs, db) = indexed("counts");
+    let cursor = dir.join("cursor");
+    plant(
+        &db,
+        "UPDATE run SET close_receipt = NULL WHERE run_id IN (SELECT run_id FROM run LIMIT 2)",
+    );
+    let (r, bodies) = dry(&db, &cursor);
+    assert_eq!((r.runs_sent, r.not_closed, r.already_sent), (1, 2, 0));
+    assert_eq!(r.bytes_sent, bodies.iter().map(Vec::len).sum::<usize>());
+    let (dir2, _runs, db2) = indexed("counts2");
+    let (port, _got) = capture(vec![answer(200, "")]);
+    export(&db2, Target::Endpoint(&endpoint(port)), &cursor, 0, 16).unwrap();
+    let (r, bodies) = dry(&db2, &cursor);
+    assert_eq!((r.already_sent, bodies.len()), (3, 0));
+    // A cursor that is there and cannot be read is not an empty one.
+    let why = read_cursor(&dir).unwrap_err().to_string();
+    assert!(why.contains("cannot read the cursor"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+/// An answer of a mebibyte is read; one byte more is a batch taken whose
+/// answer cannot be read; no answer at all leaves the cursor.
+#[test]
+fn the_answer_s_bound_and_no_answer() {
+    let (dir, _runs, db) = indexed("bound");
+    for (i, (len, passes)) in [(1 << 20, true), ((1 << 20) + 1, false)].iter().enumerate() {
+        let cursor = dir.join(format!("cursor{i}"));
+        let body = format!("{{}}{}", " ".repeat(len - 2));
+        let (port, _got) = capture(vec![answer(200, &body)]);
+        let r = export(&db, Target::Endpoint(&endpoint(port)), &cursor, 0, 16);
+        assert_eq!(r.is_ok(), *passes, "{len}: {r:?}");
+    }
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    let cursor = dir.join("cursor-none");
+    let why = export(&db, Target::Endpoint(&endpoint(port)), &cursor, 0, 16)
+        .unwrap_err()
+        .to_string();
+    assert!(!why.contains("was taken"), "{why}");
+    assert!(read_cursor(&cursor).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a cut line held is kept under the first free name; a name that
+/// cannot be made is told, not tried for ever.
+#[test]
+fn a_cut_end_is_kept_beside_under_a_free_name() {
+    let (dir, _runs, db) = indexed("torn");
+    let cursor = dir.join("cursor");
+    std::fs::write(&cursor, "abc").unwrap();
+    std::fs::write(dir.join("cursor.torn-0-0"), "earlier").unwrap();
+    let (port, _got) = capture(vec![answer(200, "")]);
+    export(&db, Target::Endpoint(&endpoint(port)), &cursor, 0, 16).unwrap();
+    assert_eq!(
+        std::fs::read(dir.join("cursor.torn-0-1")).unwrap(),
+        b"abc".to_vec()
+    );
+    let long = dir.join("c".repeat(250));
+    std::fs::write(&long, "abc").unwrap();
+    let why = export(&db, Target::Endpoint(&endpoint(9)), &long, 0, 16)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("cannot keep what is cut"), "{why}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The root span of a run says it failed for every outcome but `finished`
+/// and `turns_done`.
+#[test]
+fn a_run_s_outcome_decides_its_status() {
+    let (dir, _runs, db) = indexed("status");
+    let errors = |outcome: &str| {
+        plant(&db, &format!("UPDATE run SET outcome = '{outcome}'"));
+        let (_, bodies) = dry(&db, &dir.join("cursor"));
+        let text = String::from_utf8(bodies.concat()).unwrap();
+        text.matches("\"status\":{\"code\":2}").count()
+    };
+    let finished = errors("finished");
+    assert_eq!(errors("turns_done"), finished);
+    assert_eq!(errors("halted"), finished + 3);
     let _ = std::fs::remove_dir_all(&dir);
 }

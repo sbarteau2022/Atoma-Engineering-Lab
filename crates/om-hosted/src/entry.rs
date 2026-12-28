@@ -238,6 +238,9 @@ fn screen_text(text: &str, secrets: &[&str]) -> Result<(), OmError> {
             format!("bytes={}, limit={MAX_TEXT_BYTES}", text.len()),
         ));
     }
+    if text.contains('\0') {
+        return Err(invalid("the text holds a zero byte", "rule=zero"));
+    }
     for s in secrets {
         if !s.is_empty() && text.contains(s) {
             return Err(invalid("the text holds a key value in play", "rule=secret"));
