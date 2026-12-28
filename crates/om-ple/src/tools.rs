@@ -43,7 +43,9 @@
 //! A line that names nothing on the shelf is only text, so nothing a command
 //! prints can put a picture in a request that the shelf does not hold.
 
-use crate::board::{findings, texts, Finding, Seat, Sitrep, LEAD};
+mod fields;
+mod ingress;
+use crate::board::{Finding, Seat, LEAD};
 use crate::code;
 use crate::context::Graph;
 use crate::delegate::{books_of, delegate, sign_off, spreadsheet, unpackaged, LEAST_LEFT};
@@ -56,18 +58,19 @@ use crate::session::{Fault, Limits, Session};
 use crate::workspace;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
+use ingress::Call;
 use om_harness::ir::harness::{Digest32, ToolId};
 use om_harness::ir::harness_loop::{ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget};
 use om_harness::{sha256, tool_id, CallLimits, ToolTransport, TransportReply};
 use om_ir::OmError;
-use om_json::Node;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Hashed first in the transport's identity.
-pub const TOOLS_SCHEME: &str = "om-ple-tools-v5";
+pub const TOOLS_SCHEME: &str = "om-ple-tools-v6";
 /// The calls a lead with a brigade may make before it has filed its report.
 const GRACE: u32 = 12;
 /// The place of a finding that says only that a signer did not verify something.
@@ -173,6 +176,7 @@ enum Kind {
     Find,
     Document,
     Engineering,
+    Preflight,
     Sitrep,
     Integrate,
     SignOff,
@@ -187,7 +191,14 @@ enum Kind {
 /// subagent has a shell, and each has only what its work asks for.
 fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool) -> Vec<Kind> {
     let mut out = match role {
-        None => vec![Kind::Bash, Kind::Read, Kind::Write, Kind::Edit, Kind::Calc],
+        None => vec![
+            Kind::Preflight,
+            Kind::Bash,
+            Kind::Read,
+            Kind::Write,
+            Kind::Edit,
+            Kind::Calc,
+        ],
         // Whoever signs writes in its own scratch folder only.
         Some(_) => vec![
             Kind::Read,
@@ -384,6 +395,11 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             "engineering_verify",
             "Check an engineering manifest (a JSON file) for overlapping boxes, clearances, broken routes and flows that do not balance. It is one object: units (mm, m, in or ft); components [{id, source, box {x, y, z, dx, dy, dz}}]; connections [{id, from, to}]; and, where they apply, clearances [{a, b, axis, min}], required_routes [{from, to}], junctions [component ids], states [{time, flows {connection id: number}}] with time_unit and flow_unit. It checks what the manifest declares, not the drawing itself.",
             vec![param("path", text(4096), true, PATH)],
+        ),
+        Kind::Preflight => (
+            "preflight",
+            "Read-only review of current deliverables, workbook checks, requirement coverage and unresolved findings. Resolve blockers before optimizing. This cannot certify engineering correctness.",
+            vec![],
         ),
         Kind::Sitrep => (
             "sitrep",
@@ -782,30 +798,13 @@ impl PleTools {
 
     /// One call of the calculator (packet CALC-1) over a workbook file in
     /// the task's container. The numbers are worked here, in om-calc.
-    fn calc(&self, action: &str, book: &str, args: &Node, bytes: &[u8]) -> Result<String, String> {
-        if action == "export" {
-            let to = args.get("to").and_then(|m| m.value.as_str());
-            return self.export(to.ok_or("export needs `to`, the .xlsx file to write")?);
-        }
-        let action = match action {
-            "run" => om_calc::Action::Run,
-            "show" => om_calc::Action::Show,
-            _ => om_calc::Action::Open,
-        };
-        let list = |key: &str| {
-            args.get(key)
-                .and_then(|m| m.value.as_array())
-                .unwrap_or(&[])
-        };
-        let entries = list("lines")
-            .iter()
-            .map(|n| om_calc::Entry::from_json(n, bytes))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| format!("refused: {e}"))?;
-        let names: Vec<String> = list("names")
-            .iter()
-            .filter_map(|n| n.as_str().map(str::to_string))
-            .collect();
+    fn calc(
+        &self,
+        action: om_calc::Action,
+        book: &str,
+        entries: &[om_calc::Entry],
+        names: &[String],
+    ) -> Result<String, String> {
         if action == om_calc::Action::Run && entries.is_empty() {
             return Err("run needs lines".to_string());
         }
@@ -829,7 +828,7 @@ impl PleTools {
             Err(e) => return Err(words(e)),
         };
         let (after, report) =
-            om_calc::call(&text, action, &entries, &names).map_err(|e| format!("refused: {e}"))?;
+            om_calc::call(&text, action, entries, names).map_err(|e| format!("refused: {e}"))?;
         if after != text {
             self.write(book, &after)?;
             let agent = self.packet.as_ref().map_or(LEAD.into(), Packet::agent);
@@ -992,7 +991,12 @@ impl PleTools {
             .documents
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = self.desk.records.join(format!("document-{number}"));
-        let read = readers.read(&dir, name, &file.bytes);
+        let read = readers.read(
+            &dir,
+            name,
+            &file.bytes,
+            self.session.deadline.unwrap_or(self.ends),
+        );
         if let Err(e) = std::fs::remove_dir_all(&dir) {
             self.session.log(&format!("om-ple: {}: {e}", dir.display()));
         }
@@ -1027,13 +1031,6 @@ impl PleTools {
         let text = self.text_file(path)?;
         om_harness_mcp::engineering::verify_manifest_json(text.as_bytes())
             .map(|report| String::from_utf8_lossy(&report).into_owned())
-    }
-
-    fn sitrep(&self, args: &Node) -> Result<String, String> {
-        if args.get("objective").is_some() {
-            self.desk.board.report(Sitrep::read(args)?)?;
-        }
-        Ok(self.desk.board.render())
     }
 
     /// The graph of the work, or of the code it touches.
@@ -1128,7 +1125,7 @@ impl PleTools {
     /// What a signer says it did not verify, as faults under ids of this
     /// round, with those of its earlier rounds closed: the list is whole each
     /// time.
-    fn unverified(&self, args: &Node, packet: &Packet, seat: Seat) -> Vec<Finding> {
+    fn unverified(&self, left: Vec<String>, packet: &Packet, seat: Seat) -> Vec<Finding> {
         let mark = format!("V{}-", packet.round);
         let filed = self.desk.board.filed(&packet.scope, seat);
         let earlier = filed.into_iter().flat_map(|f| f.findings);
@@ -1136,7 +1133,7 @@ impl PleTools {
             .filter(|f| f.place == UNVERIFIED && !f.id.starts_with(&mark))
             .map(|f| Finding { open: false, ..f })
             .collect();
-        for (n, what) in texts(args, "unverified").into_iter().enumerate() {
+        for (n, what) in left.into_iter().enumerate() {
             out.push(Finding {
                 id: format!("{mark}{}", n + 1),
                 severity: "major".to_string(),
@@ -1151,14 +1148,18 @@ impl PleTools {
 
     /// QA's verdict, as findings under ids of its own. A fault it named in an
     /// earlier round and does not name again is closed.
-    fn certify(&mut self, args: &Node) -> Result<String, String> {
+    fn certify(
+        &mut self,
+        genuine: bool,
+        integration: bool,
+        mut faults: Vec<String>,
+        unverified: Vec<String>,
+    ) -> Result<String, String> {
         let (packet, seat) = self.seat()?;
-        let yes = |key: &str| args.get(key).and_then(|m| m.value.as_bool()) == Some(true);
-        let mut faults = texts(args, "findings");
-        if !yes("genuine") {
+        if !genuine {
             faults.push("QA does not certify that nothing in it is invented".to_string());
         }
-        if !yes("integration") {
+        if !integration {
             faults.push("QA does not certify that it fits the real folder".to_string());
         }
         match &self.checked {
@@ -1185,7 +1186,7 @@ impl PleTools {
                 found.push(Finding { open: false, ..old });
             }
         }
-        let unverified = self.unverified(args, packet, seat);
+        let unverified = self.unverified(unverified, packet, seat);
         faults.extend(unverified.iter().filter(|f| f.open).map(|f| f.what.clone()));
         found.extend(unverified);
         self.desk
@@ -1201,10 +1202,13 @@ impl PleTools {
         })
     }
 
-    fn file_findings(&self, args: &Node) -> Result<String, String> {
+    fn file_findings(
+        &self,
+        mut found: Vec<Finding>,
+        unverified: Vec<String>,
+    ) -> Result<String, String> {
         let (packet, seat) = self.seat()?;
-        let mut found = findings(args)?;
-        let unverified = self.unverified(args, packet, seat);
+        let unverified = self.unverified(unverified, packet, seat);
         found.retain(|f| !unverified.iter().any(|u| u.id == f.id));
         found.extend(unverified);
         let blocks = found.iter().filter(|f| f.blocks()).count();
@@ -1219,20 +1223,24 @@ impl PleTools {
     }
 
     /// Why the lead of a brigade may not make this call yet, if it may not.
-    fn hold(&mut self, kind: Kind, path: Option<&str>) -> Option<String> {
+    fn hold(&mut self, call: &Call<'_>) -> Option<String> {
         self.calls += 1;
         if self.packet.is_some() || self.desk.settings.subagents == 0 {
             return None;
         }
-        let writes = matches!(kind, Kind::Write | Kind::Edit);
+        let path = match call {
+            Call::Write(path, _) | Call::Edit(path, _, _) => Some(*path),
+            _ => None,
+        };
+        let writes = path.is_some();
         if self.calls > GRACE
-            && (writes || kind == Kind::Bash)
+            && (writes || matches!(call, Call::Bash(..)))
             && self.desk.board.sitrep().is_none()
         {
             return Some("refused: there is no master report yet. File it with sitrep now: the objective, every requirement with how it is checked, every given with its source. Until then you can read and work in calc.".to_string());
         }
         let left = self.ends.saturating_duration_since(Instant::now());
-        if kind == Kind::Bash && self.desk.board.packages().is_empty() {
+        if matches!(call, Call::Bash(..)) && self.desk.board.packages().is_empty() {
             self.alone += 1;
             let late = self.started.elapsed() > (self.ends - self.started) / 4;
             if (late || self.alone > GRACE) && self.told < REFUSALS && left >= LEAST_LEFT {
@@ -1241,7 +1249,11 @@ impl PleTools {
             }
         }
         let waits = !self.desk.board.waiting().is_empty();
-        if kind == Kind::SignOff && !waits && self.sent_out < REFUSALS && left >= LEAST_LEFT {
+        if matches!(call, Call::SignOff(..))
+            && !waits
+            && self.sent_out < REFUSALS
+            && left >= LEAST_LEFT
+        {
             let files = unpackaged(&self.desk);
             if !files.is_empty() {
                 self.sent_out += 1;
@@ -1305,7 +1317,12 @@ impl PleTools {
         Ok(out)
     }
 
-    fn mcp_call(&mut self, server: &str, tool: &str, arguments: &str) -> Result<String, String> {
+    fn mcp_call(
+        &mut self,
+        server: &str,
+        tool: &str,
+        arguments: &om_harness::ir::harness_loop::ArgValue,
+    ) -> Result<String, String> {
         let names: Vec<String> = self.mcp.iter().map(|c| c.server.name.clone()).collect();
         let timeout = self.limits.exec_timeout_sec.min(600);
         let Some(client) = self.mcp.iter_mut().find(|c| c.server.name == server) else {
@@ -1337,46 +1354,43 @@ impl PleTools {
         }
     }
 
-    fn dispatch(&mut self, kind: Kind, args: &Node, bytes: &[u8]) -> Result<String, String> {
-        let text = |key: &str| {
-            args.get(key)
-                .and_then(|m| m.value.as_str())
-                .ok_or_else(|| format!("the argument {key} is missing"))
-        };
-        let int = |key: &str| args.get(key).and_then(|m| m.value.as_i64());
-        if let Some(why) = self.hold(kind, text("path").ok()) {
+    fn dispatch(&mut self, call: Call<'_>) -> Result<String, String> {
+        if let Some(why) = self.hold(&call) {
             return Err(why);
         }
-        match kind {
-            Kind::Bash => self.bash(text("command")?, int("timeout_sec")),
-            Kind::Read => self.read(text("path")?, int("first"), int("last")),
-            Kind::Write => self.write(text("path")?, text("content")?),
-            Kind::Edit => self.edit(text("path")?, text("old")?, text("new")?),
-            Kind::View => self.view(text("path")?),
-            Kind::McpFind => self.mcp_find(text("query")?),
-            Kind::Calc => self.calc(text("action")?, text("book")?, args, bytes),
-            Kind::Delegate => delegate(&self.desk, args, self.ends),
-            Kind::SignOff => sign_off(&self.desk, args, self.ends),
-            Kind::Graph => self.graph(text("of")?, text("about").unwrap_or("")),
-            Kind::Integrate => workspace::integrate(&self.desk, text("package")?),
-            Kind::Sitrep => self.sitrep(args),
-            Kind::Find => self.find(text("path")?, text("contains").ok()),
-            Kind::Document => self.document(text("path")?),
-            Kind::Engineering => self.engineering(text("path")?),
-            Kind::RunProgram => {
-                self.run_program(text("path")?, &texts(args, "args"), int("timeout_sec"))
+        match call {
+            Call::Bash(command, timeout) => self.bash(command, timeout),
+            Call::Read(path, first, last) => self.read(path, first, last),
+            Call::Write(path, content) => self.write(path, content),
+            Call::Edit(path, old, new) => self.edit(path, old, new),
+            Call::View(path) => self.view(path),
+            Call::McpFind(query) => self.mcp_find(query),
+            Call::InvokeMcp(server, tool, arguments) => self.mcp_call(server, tool, &arguments),
+            Call::Calc(action, book, entries, names) => self.calc(action, book, &entries, &names),
+            Call::Export(to) => self.export(to),
+            Call::Delegate(packages, minutes) => delegate(&self.desk, packages, minutes, self.ends),
+            Call::SignOff(seats, minutes) => sign_off(&self.desk, seats, minutes, self.ends),
+            Call::Graph(of, about) => self.graph(of, about),
+            Call::Integrate(package) => workspace::integrate(&self.desk, package),
+            Call::Preflight => Ok(crate::gate::preflight(&self.desk, &self.session)),
+            Call::Sitrep(report) => {
+                if let Some(report) = report {
+                    self.desk.board.report(*report)?;
+                }
+                Ok(self.desk.board.render())
             }
-            Kind::RunCheck => self.run_check(),
-            Kind::Certify => self.certify(args),
-            Kind::FileFindings => self.file_findings(args),
-            Kind::McpCall => {
-                let arguments = args
-                    .get("arguments")
-                    .map(|m| m.value.bytes(bytes))
-                    .ok_or("the argument arguments is missing")?;
-                let arguments = String::from_utf8_lossy(arguments).into_owned();
-                self.mcp_call(text("server")?, text("tool")?, &arguments)
-            }
+            Call::Find(path, contains) => self.find(path, contains),
+            Call::Document(path) => self.document(path),
+            Call::Engineering(path) => self.engineering(path),
+            Call::RunProgram(path, args, timeout) => self.run_program(path, &args, timeout),
+            Call::RunCheck => self.run_check(),
+            Call::Certify {
+                genuine,
+                integration,
+                faults,
+                unverified,
+            } => self.certify(genuine, integration, faults, unverified),
+            Call::FileFindings(found, unverified) => self.file_findings(found, unverified),
         }
     }
 
@@ -1437,9 +1451,25 @@ impl ToolTransport for PleTools {
             .find(|(id, _, _)| id == tool)
             .map(|(_, kind, _)| *kind)
             .ok_or_else(|| refuse("the tool is not one of these".to_string()))?;
-        let args = om_json::parse(arguments)
-            .map_err(|e| refuse(format!("the arguments are not strict JSON: {e}")))?;
-        let (failed, mut text) = match self.dispatch(kind, &args, arguments) {
+        let args = ingress::Envelope::read(arguments).map_err(refuse)?;
+        let deadline = self
+            .desk
+            .session
+            .deadline
+            .unwrap_or(self.ends)
+            .min(self.ends)
+            .min(Instant::now() + std::time::Duration::from_millis(limits.wall_millis));
+        if deadline <= Instant::now() {
+            return Ok(TransportReply::TimedOut);
+        }
+        self.session.deadline = Some(deadline);
+        for client in &mut self.mcp {
+            client.session.deadline = Some(deadline);
+        }
+        let (failed, mut text) = match args
+            .lower(kind, &self.desk)
+            .and_then(|op| self.dispatch(op))
+        {
             Ok(text) => (false, text),
             Err(text) => (true, text),
         };

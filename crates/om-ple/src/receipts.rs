@@ -32,6 +32,7 @@
 use crate::board::{LEAD, RESULT};
 use crate::delegate::{books_of, result_files};
 use crate::plan::Desk;
+use crate::session::Session;
 use crate::workspace;
 use om_calc::Book;
 use om_coord::{read_recorded_tap, replay_coordinator, CoordLog};
@@ -119,10 +120,10 @@ pub fn with_results(answer: &str, books: &[(String, Book)]) -> String {
 }
 
 /// Writes the last facts of a task, compiles its receipts beside its record,
-/// and says them in the log.
-pub fn close(desk: &Desk, ended: &Result<String, String>) -> Result<(), String> {
+/// and says them in the log. `session` has the time that is left for it.
+pub fn close(desk: &Desk, session: &Session, ended: &Result<String, String>) -> Result<(), String> {
     let dir = &desk.records;
-    let handed = workspace::sums(&desk.session, "", &result_files(desk));
+    let handed = workspace::sums(session, "", &result_files(desk));
     let books = desk.board.books();
     let book = |((agent, path), text): (&(String, String), &String)| {
         Json::Obj(vec![

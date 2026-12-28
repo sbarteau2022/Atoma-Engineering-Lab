@@ -46,7 +46,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Hashed first in the port's identity.
-pub const MODEL_SCHEME: &str = "om-ple-model-v1";
+pub const MODEL_SCHEME: &str = "om-ple-model-v2";
 /// The most pictures a request carries. Past it the oldest leave in tens, so
 /// that the request keeps its prefix, and the endpoint its cache, between.
 const MAX_IMAGES: usize = 20;
@@ -256,6 +256,7 @@ impl Failed {
 /// What one call has changed so far about a request the endpoint refuses.
 #[derive(Default)]
 struct Tried {
+    context: u8,
     /// It was asked without the pictures not taken before.
     without_new: bool,
     /// It was asked once more as it was.
@@ -364,7 +365,11 @@ impl StreamPort {
     }
 
     /// The request's body, and the pictures it carries.
-    fn render(&self, request: &ModelRequest) -> Result<(Vec<u8>, HashSet<String>), ModelError> {
+    fn render(
+        &self,
+        request: &ModelRequest,
+        output: u32,
+    ) -> Result<(Vec<u8>, HashSet<String>), ModelError> {
         let mut messages = Vec::new();
         for (i, message) in request.messages.iter().enumerate() {
             messages.push(self.message(message, i)?);
@@ -405,9 +410,7 @@ impl StreamPort {
                 out.extend_from_slice(b",\"tool_choice\":\"none\"");
             }
         }
-        out.extend_from_slice(
-            format!(",\"max_tokens\":{}", request.sampling.max_output_tokens).as_bytes(),
-        );
+        out.extend_from_slice(format!(",\"max_tokens\":{}", output).as_bytes());
         if self.cold(request) {
             out.extend_from_slice(b",\"temperature\":0");
         }
@@ -773,8 +776,9 @@ impl StreamPort {
         }
         let before = self.refused.clone();
         let mut tried = Tried::default();
+        let mut output = request.sampling.max_output_tokens;
         loop {
-            let (body, shown) = self.render(request)?;
+            let (body, shown) = self.render(request, output)?;
             *seen = Seen::new(sha256(&body));
             let failed = match self.ask(&body, ends, seen) {
                 Ok(reply) => {
@@ -784,6 +788,22 @@ impl StreamPort {
                 }
                 Err(failed) => failed,
             };
+            // Keep every observation and instruction. Reduce only the reply
+            // allowance, at most twice, under the original call deadline.
+            if let Failed::Other(e) = &failed {
+                if e.kind == ModelFailureKind::ContextLength {
+                    let smaller = (output / 2).max(512);
+                    if smaller >= output || tried.context >= 2 {
+                        return Err(failed.error());
+                    }
+                    output = smaller;
+                    tried.context += 1;
+                    self.session.log(&format!(
+                        "om-ple: context full, retry with max_tokens={output}"
+                    ));
+                    continue;
+                }
+            }
             if !self.change(&failed, &shown, &before, &mut tried, self.cold(request)) {
                 return Err(failed.error());
             }

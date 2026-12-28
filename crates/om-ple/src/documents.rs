@@ -32,7 +32,13 @@ pub struct Reading {
 
 impl Readers {
     /// Reads `bytes`, a file called `name`, in the empty folder `dir`.
-    pub fn read(&self, dir: &Path, name: &str, bytes: &[u8]) -> Result<Reading, String> {
+    pub fn read(
+        &self,
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        deadline: Instant,
+    ) -> Result<Reading, String> {
         let io = |e: std::io::Error| format!("the reader could not be run: {e}");
         let (input, shown) = (dir.join("in"), dir.join("pictures"));
         std::fs::create_dir_all(&input).map_err(io)?;
@@ -55,17 +61,14 @@ impl Readers {
             .stderr(std::fs::File::create(&err).map_err(io)?)
             .spawn()
             .map_err(io)?;
-        let ends = Instant::now() + READ_WALL;
+        let ends = deadline.min(Instant::now() + READ_WALL);
         let status = loop {
             match child.try_wait().map_err(io)? {
                 Some(status) => break status,
                 None if Instant::now() >= ends => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!(
-                        "the reader was stopped after {} s",
-                        READ_WALL.as_secs()
-                    ));
+                    return Err("the document reader reached its deadline".to_string());
                 }
                 None => std::thread::sleep(Duration::from_millis(50)),
             }
