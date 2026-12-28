@@ -70,7 +70,6 @@
 #include <link.h>
 #endif
 #include <fstream>
-#include <map>
 #include <unordered_set>
 #include <time.h>
 #include <memory>
@@ -1216,14 +1215,10 @@ private:
         // that arms can take turns in one process.
         const char* named = std::getenv("OM_ROWS_ARM");
         const std::string arm = named ? named : "now";
-        if (arm == "library") return linear(x, q);
-        static const std::map<std::string, rt::QmvRowsFew> forms{
-            {"held", {4, false, false}}, {"narrow", {4, true, false}},   {"once", {4, false, true}},
-            {"narrow-once", {4, true, true}}, {"pairs", {2, false, false}}, {"pairs-once", {2, false, true}}};
-        if (const auto f = forms.find(arm); f != forms.end() && N <= rt::kQmvRowsFewMax)
-            return mx::reshape(rt_qmv_rows_few(flat, q.weight, q.scales, q.biases, q.bits, f->second, *s_),
+        if (arm != "now" && arm != "again" && arm != "few") throw std::invalid_argument("OM_ROWS_ARM=" + arm);
+        if (arm == "few" && rt::qmv_rows_few_held(q.bits, N) != 0)
+            return mx::reshape(rt_qmv_rows_few(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                                {N, 1, q.weight.shape(0)}, *s_);
-        if (forms.count(arm) == 0 && arm != "now" && arm != "again") throw std::invalid_argument("OM_ROWS_ARM=" + arm);
         return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                            {N, 1, q.weight.shape(0)}, *s_);
     }

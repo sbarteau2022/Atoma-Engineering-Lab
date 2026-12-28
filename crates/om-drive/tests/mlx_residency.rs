@@ -617,10 +617,11 @@ fn step_stream() {
 }
 
 /// PROBE rows-few (evidence/metal4/rows-few/PREREG.txt), not for main: the
-/// step of 2 to 4 streams with the row product each arm of `OM_ROWS_ARMS`
-/// names, and the prices of a check with it. The arms take turns in one
-/// process: the engine reads `OM_ROWS_ARM` at every product. The first round
-/// warms the kernels and is not read. For scripts/bench/rows_few_read.py.
+/// step of 2, 3, 4 and 8 streams with the row product each arm of
+/// `OM_ROWS_ARMS` names, and the prices of a check with it. The arms take
+/// turns in one process: the engine reads `OM_ROWS_ARM` at every product. The
+/// first round warms the kernels and is not read. For
+/// scripts/bench/rows_few_read.py.
 #[test]
 #[ignore = "prints times"]
 fn rows_turns() {
@@ -648,7 +649,7 @@ fn rows_turns() {
     };
     (source.overlap, source.state_residency) = (true, true);
     let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;
-    for streams in 2..=4_usize {
+    for streams in [2_usize, 3, 4, 8] {
         let n = streams as u32;
         let sched = sched(&spec, 64, n * (longest + new).div_ceil(64), 6 * n, n);
         std::env::set_var("OM_ROWS_ARM", "now");
@@ -676,15 +677,15 @@ fn rows_turns() {
                 }
                 driver.run_until_idle().unwrap();
                 let same = *said.get_or_insert_with(|| tokens.clone()) == tokens;
-                assert!(same || arm == "library", "{arm} gives other tokens");
+                assert!(same, "{arm} gives other tokens");
                 println!(
-                    "{{\"streams\": {streams}, \"round\": {round}, \"arm\": {arm:?}, \"same\": {same}, \"at_ns\": {at:?}}}"
+                    "{{\"streams\": {streams}, \"round\": {round}, \"arm\": {arm:?}, \"at_ns\": {at:?}}}"
                 );
             }
         }
     }
     for round in 0..=rounds {
-        for arm in order(round).into_iter().filter(|a| *a != "library") {
+        for arm in order(round) {
             std::env::set_var("OM_ROWS_ARM", arm);
             let (spec, config) = drafting(&spec, sched(&spec, 64, 32, 6, 1), "counted");
             let driver = Driver::open(config, &spec, identity.clone()).unwrap();

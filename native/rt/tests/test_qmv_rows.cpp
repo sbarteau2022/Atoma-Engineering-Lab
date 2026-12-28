@@ -15,7 +15,6 @@
 
 #include <cstring>
 #include <string>
-#include <utility>
 #include <vector>
 
 namespace mx = mlx::core;
@@ -81,19 +80,17 @@ void rows_equal_mlx_alone(int bits) {
     CHECK(wrong == 0);
 }
 
-// The kernel of 2 to 4 rows in each of its forms (rt_qmv_rows_few.h), 1 to 4 rows, on the same matrix. The last inputs
-// are so small that x / 4096 is no normal float32 any more: the one place where holding x as a bfloat could show.
+// The kernel of 2, 3, 4 and 8 rows (rt_qmv_rows_few.h) on the same matrix. The last inputs are so small that x / 4096 is
+// no normal float32 any more.
 void few_rows_equal_mlx_alone(int bits) {
     constexpr int cols = 1536;
     const mx::Stream s = mx::default_stream(rt::mlx_device());
     auto key = [](uint64_t n) { return mx::random::key(n); };
     const auto q = mx::quantize(mx::astype(mx::random::normal({kOut, cols}, mx::float32, key(4)), mx::bfloat16), 64, bits);
-    const std::pair<const char*, rt::QmvRowsFew> forms[] = {
-        {"4 held", {4, false, false}},        {"4 held as bfloat", {4, true, false}}, {"4 held, once", {4, false, true}},
-        {"4 held as bfloat, once", {4, true, true}}, {"2 held", {2, false, false}},   {"2 held, once", {2, false, true}}};
     int dependent = 0, wrong = 0;
     for (const float least : {-20.0f, -122.0f}) {
         for (int rows = 1; rows <= rt::kQmvRowsFewMax; ++rows) {
+            if (rt::qmv_rows_few_held(bits, rows) == 0) continue;
             const mx::Shape shape{rows, cols};
             const mx::array x = mx::astype(
                 mx::multiply(mx::random::normal(shape, mx::float32, key(90 + rows)),
@@ -105,13 +102,9 @@ void few_rows_equal_mlx_alone(int bits) {
             for (int r = 0; r < rows; ++r)
                 alone.push_back(mx::quantized_matmul(mx::slice(x, {r, 0}, {r + 1, cols}), q[0], q[1], q[2], true, 64, bits,
                                                      "affine", s));
-            const mx::array want = mx::concatenate(alone, 0, s);
-            for (const auto& [name, form] : forms) {
-                const int d = differing(rt::rt_qmv_rows_few(x, q[0], q[1], q[2], bits, form, s), want);
-                if (d != 0) std::fprintf(stderr, "  %d-bit, %d rows, %s, from 2^%.0f: %d outputs differ\n", bits, rows, name,
-                                         double(least), d);
-                wrong += d;
-            }
+            const int d = differing(rt::rt_qmv_rows_few(x, q[0], q[1], q[2], bits, s), mx::concatenate(alone, 0, s));
+            if (d != 0) std::fprintf(stderr, "  %d-bit, %d rows, from 2^%.0f: %d outputs differ\n", bits, rows, double(least), d);
+            wrong += d;
         }
     }
     std::printf("few %d-bit: %d outputs differ; %d sums of eight depend on the order\n", bits, wrong, dependent);
@@ -177,8 +170,8 @@ void ru_refuses_before_launch(int bits) {
 
 RT_TEST(at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(8); }
 RT_TEST(at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(4); }
-RT_TEST(few_at_8bit_each_row_of_1_to_4_has_the_bits_mlx_gives_it_alone) { few_rows_equal_mlx_alone(8); }
-RT_TEST(few_at_4bit_each_row_of_1_to_4_has_the_bits_mlx_gives_it_alone) { few_rows_equal_mlx_alone(4); }
+RT_TEST(few_at_8bit_each_row_has_the_bits_mlx_gives_it_alone) { few_rows_equal_mlx_alone(8); }
+RT_TEST(few_at_4bit_each_row_has_the_bits_mlx_gives_it_alone) { few_rows_equal_mlx_alone(4); }
 RT_TEST(ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(8); }
 RT_TEST(ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(4); }
 RT_TEST(ru_refuses_the_planted_faults_before_launch) {

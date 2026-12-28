@@ -9,7 +9,7 @@ import re
 import statistics
 import sys
 
-step, prices, other = {}, {}, {}
+step, prices = {}, {}
 for line in open(sys.argv[1]):
     if not line.startswith("{"):
         continue
@@ -22,7 +22,6 @@ for line in open(sys.argv[1]):
         continue
     gaps = [(b - a) / 1e6 for a, b in zip(r["at_ns"][16:], r["at_ns"][17:])]
     step.setdefault((r["streams"], r["arm"]), {})[r["round"]] = statistics.median(gaps)
-    other[r["arm"]] = other.get(r["arm"], 0) + (not r["same"])
 
 
 def table(cells, what, unit):
@@ -30,12 +29,10 @@ def table(cells, what, unit):
         base = cells[n, "now"]
         for arm in dict.fromkeys(k[1] for k in cells if k[0] == n):
             mine = cells[n, arm]
-            assert mine.keys() == base.keys(), f"{n} {arm}: rounds {sorted(mine)} against {sorted(base)}"
-            over = [mine[r] / base[r] for r in sorted(base)]
+            over = [mine[r] / base[r] for r in sorted(mine.keys() & base.keys())]  # a price too dear to use is not stated
             print(f"{what(n)} {arm:12} {statistics.median(mine.values()):8.2f} {unit}  {statistics.median(over):.3f} of now "
                   f"({min(over):.3f} to {max(over):.3f}, {len(over)} rounds)")
 
 
 table(step, lambda n: f"step, {n} streams", "ms")
 table(prices, lambda n: f"check of {n:2} drafts", "hundredths of a step")
-print("cohorts whose tokens differ from the first:", {a: n for a, n in other.items() if n} or "none")

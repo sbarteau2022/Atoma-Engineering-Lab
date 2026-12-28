@@ -1,5 +1,5 @@
-# The row product of 2 to 4 rows in several forms, inside whole steps on a hosted Apple GPU (packet ROWS-FEW,
-# evidence/metal4/rows-few/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+# The kernel of few rows against the row kernel, inside whole steps on a hosted Apple GPU (packet ROWS-FEW,
+# evidence/metal4/rows-few/PREREG-2.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
 # In process, as metal-tile.yml and for its reason.
 name: metal-few
 
@@ -19,7 +19,7 @@ defaults:
 
 jobs:
   few:
-    name: Kernel of 2 to 4 rows in the step (M1)
+    name: Kernel of few rows in the step (M1)
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     # One job for both widths: GitHub often has one such machine and drops the job that waits for a second.
@@ -49,7 +49,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/text"
           { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; } | tee "$RUNNER_TEMP/text/machine.txt"
 
-      - name: Bits, every form against MLX's one-row product
+      - name: Bits, against MLX's one-row product
         run: native/rt/tests/run_tests.sh test_qmv_rows | tee "$RUNNER_TEMP/text/bits.txt"
 
       - name: Fetch the crates
@@ -73,6 +73,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: metal-few
+          name: metal-few-2
           path: ${{ runner.temp }}/text
           retention-days: 90
