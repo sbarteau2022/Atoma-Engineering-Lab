@@ -31,8 +31,10 @@ from .units import alike, apart, same
 MOST_SAME, MOST_OTHERS = 3, 5
 _REVISION = re.compile(r"(?i:\brev(?:ision)?s?|\bissue)[ ._:-]{0,2}(?P<v>[A-Z]|\d{1,2})(?![A-Za-z0-9])")
 _NAMED = re.compile(r"\b(?P<body>NC|RC|STC|CBR|DN|NPS|SDR|[Cc]lass|[Gg]rade|[Zz]one|[Ee]xposure|[Cc]ategory)\s?(?P<v>\d+(?:\.\d+)?|[A-F])\b")
-# The grade of a material; two of one kind can be set side by side.
-_GRADE = re.compile(r"\b(?:(?P<concrete>L?C\d{2,3}/\d{2,3})|(?P<glulam>GL\s?\d{2}[ch]?)|(?P<steel>S(?:235|275|355|420|450|460|690)))"
+# The grade of a material or the size of a bolt; two of one kind can be set
+# side by side, and none is the name of an item.
+_GRADE = re.compile(r"\b(?:(?P<concrete>L?C\d{2,3}/\d{2,3})|(?P<glulam>GL\s?\d{2}[ch]?)|(?P<steel>S(?:235|275|355|420|450|460|690))"
+                    r"|(?P<bolt>M(?:8|10|12|16|20|24|27|30|33|36|39|42|48)))"
                     r"(?![\w/])")
 _COUNTS = "two three four five six seven eight nine ten eleven twelve".split()
 # "six anchors", "six M30 anchors": as far as the things counted.
@@ -139,7 +141,9 @@ def _in_text(text: str):
         elif f.kind == "range":
             add(quote, "quantity", f.extra["upper"], f.unit, None, places[n])
     for m in _COUNT.finditer(text):
-        add(m.group(0), "quantity", str(_COUNTS.index(m.group("v").lower()) + 2), None, None, m.start())
+        # The size within "six M30 anchors" is a claim of its own.
+        n = str(_COUNTS.index(m.group("v").lower()) + 2)
+        found.append((m.group(0), "quantity", n, None, None, m.start()))
     return found
 
 
@@ -274,10 +278,10 @@ def survey(brief: Path, files: list[Path]) -> list[dict]:
                 continue
             if counted and not (counted <= s["w"][0] and s["value"].isdigit()):
                 continue
-            wanted = own or {(f, n) for f, ns in named.items() for n in ns}
-            families = {f for f, _ in wanted}
-            theirs = {i for i in s["items"] if i[0] in families}
-            if theirs and not theirs & wanted:
+            wanted = own | {(f, n) for f, ns in named.items() for n in ns if f not in {g for g, _ in own}}
+            theirs = {i for i in s["items"] if i[0] in {f for f, _ in wanted}}
+            # Another item of any family the brief names is not this one.
+            if {f for f, _ in theirs} - {f for f, _ in theirs & wanted}:
                 continue
             score = (_meet(near, s["w"][0], weight) + 0.4 * _meet(near, s["w"][1] - s["w"][0], weight)
                      + 0.3 * _meet(far - near, s["w"][0], weight) + 0.2 * _meet(near, s["w"][2], weight)

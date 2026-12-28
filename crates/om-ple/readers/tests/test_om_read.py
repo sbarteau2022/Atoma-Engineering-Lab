@@ -472,6 +472,12 @@ class Claims(unittest.TestCase):
                             r__csv="storm,rainfall intensity\nA,3.0\nB,5.4\nC,9.1\n")
         self.assertEqual(self.one(found, "4.8 in/h")["others"][0]["value"], "5.4")
 
+    def test_a_bolt_in_the_sentence_does_not_let_another_item_in(self) -> None:
+        found = self.survey("Check gantry G-14. Each leg stands on six M30 anchors. The plate is 40 mm thick.\n",
+                            g__csv="gantry,anchors,size,plate thickness (mm)\nG-12,6,M30,40\nG-14,8,M24,45\n")
+        self.assertEqual([(c["quote"], [s["value"] for s in c["same"]], [s["value"] for s in c["others"]]) for c in found],
+                         [("six M30 anchors", [], ["8"]), ("M30", [], ["M24"]), ("40 mm", [], ["45"])])
+
     def test_a_count_in_words_is_a_count(self) -> None:
         found = self.survey("Each leg stands on six anchors.\n", legs__csv="leg,anchors\nG,8\n")
         self.assertEqual([(c["quote"], c["value"], [s["value"] for s in c["others"]]) for c in found],

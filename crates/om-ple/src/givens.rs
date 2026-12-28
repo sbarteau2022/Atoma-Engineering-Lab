@@ -40,6 +40,9 @@ pub enum Standing {
     Worked,
     /// From a standard that is not among the files, as both recall it.
     Recalled,
+    /// The same, and only the principal engineer recalls it: this is what the
+    /// auditor said, who found no statement of it.
+    Alone(String),
     /// Read differently twice and settled by the principal engineer: this is
     /// what the auditor read.
     Settled(String),
@@ -62,6 +65,7 @@ impl Standing {
             Standing::BriefOnly => "brief only",
             Standing::Worked => "worked",
             Standing::Recalled => "recalled",
+            Standing::Alone(_) => "recalled by one",
             Standing::Settled(_) => "settled",
             Standing::Disputed(_) => "disputed",
         }
@@ -230,6 +234,9 @@ impl Given {
             Standing::Recalled => {
                 "from a standard that is not among the files, as two readers recall it".to_string()
             }
+            Standing::Alone(other) => why(format!(
+                "from a standard that is not among the files, as the principal engineer recalls it; the auditor read {other}"
+            )),
             Standing::Settled(other) => why(format!(
                 "settled by the principal engineer over a second reading of {other}"
             )),
@@ -248,7 +255,9 @@ impl Given {
     pub fn openly(&self) -> Option<String> {
         let why = match &self.standing {
             Standing::BriefOnly => "only the task's instructions state it",
-            Standing::Recalled => "it is recalled from a standard that is not among the files",
+            Standing::Recalled | Standing::Alone(_) => {
+                "it is recalled from a standard that is not among the files"
+            }
             Standing::Settled(_) => "its sources can be read more than one way",
             Standing::Corrected(_) => "the task's instructions state another value",
             _ => return None,
@@ -475,7 +484,9 @@ fn one_text(a: &str, b: &str) -> bool {
 pub fn agree(a: (&str, &str), b: (&str, &str), worked: bool) -> bool {
     match (scaled(a.0, a.1), scaled(b.0, b.1)) {
         (Some((x, kind)), Some((y, other))) => {
-            kind == other
+            let counted =
+                a.1.trim().is_empty() && counts(b.1) || b.1.trim().is_empty() && counts(a.1);
+            (kind == other || counted)
                 && match (worked, one_name(a.1) == one_name(b.1)) {
                     (true, _) => near(&x, &y, &working()),
                     (_, true) => x == y,
@@ -485,6 +496,16 @@ pub fn agree(a: (&str, &str), b: (&str, &str), worked: bool) -> bool {
         // "PN 16" may be filed as 16: with no unit, both are words.
         _ => one_text(a.0, b.0) && one_name(a.1) == one_name(b.1),
     }
+}
+
+/// Whether a unit is the name of what is counted ("8 anchors").
+fn counts(unit: &str) -> bool {
+    let unit = unit.trim();
+    let words = unit.chars().all(|c| c.is_alphabetic() || c == ' ');
+    // The calculator takes a word it does not know for a unit of its own.
+    let own = om_calc::units::parse_unit(unit)
+        .map_or(true, |(_, dims)| dims.keys().any(|d| d.starts_with('[')));
+    words && unit.len() > 3 && known(unit).is_none() && own
 }
 
 /// Whether the commas of a text stand between the columns of a CSV file: two
@@ -862,6 +883,10 @@ pub fn stands(given: &Given, readings: &[Reading], claim: Option<&Claim>, anew: 
             _ => Standing::Confirmed,
         };
     }
+    let blank = readings.iter().all(|r| r.value.is_empty());
+    if blank && claim.is_none() && given.document == STANDARD {
+        return Standing::Alone(last.words());
+    }
     if readings.len() > 1 && anew && !given.because.is_empty() {
         Standing::Settled(last.words())
     } else {
@@ -1122,6 +1147,10 @@ mod tests {
             )
         };
         assert_eq!(stand(("400", "mm"), ("400", "")), Standing::Confirmed);
+        // What is counted is no unit, a unit left out is a doubt.
+        let count = |mine: &str, theirs: &str| agree(("8", mine), ("8", theirs), false);
+        assert!(count("anchors", "") && count("", "anchors per leg"));
+        assert!(!count("anchors", "mm") && !count("mm", "") && !count("bolts", "anchors"));
         let differs = |s: Standing| matches!(s, Standing::Corrected(_));
         assert!(differs(stand(("400", "mm"), ("300", ""))));
         assert!(differs(stand(("540", "L/s"), ("540", "m3/h"))));
@@ -1152,6 +1181,24 @@ mod tests {
             stand(&given("5", "kPa", STANDARD), &same, None),
             Standing::Recalled
         );
+        // Nobody contradicts what the principal recalls of a standard, and
+        // no file states it: it may be used, and that is said.
+        let blank = Reading {
+            doubts: "no file states it".to_string(),
+            ..Reading::default()
+        };
+        let g = given("9.81", "m/s2", STANDARD);
+        let alone = Standing::Alone("nothing (its doubts: no file states it)".to_string());
+        assert!(alone.certified());
+        assert_eq!(stand(&g, std::slice::from_ref(&blank), None), alone);
+        let other = [reading("9.8", "m/s2", STANDARD), blank.clone()];
+        assert!(matches!(stand(&g, &other, None), Standing::Disputed(_)));
+        // A claim of the brief is not settled by memory.
+        let said = claim("9.81", "m/s2", 0);
+        assert!(matches!(
+            stand(&g, &[blank], Some(&said)),
+            Standing::Disputed(_)
+        ));
         assert_eq!(
             stand(&given("5", "kPa", CALC), &same, None),
             Standing::Worked
