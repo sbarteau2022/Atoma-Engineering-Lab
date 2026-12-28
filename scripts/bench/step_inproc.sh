@@ -6,8 +6,9 @@
 #   ttft   the first token by the length of a prompt's pieces, one stream (evidence/metal4/ttft-m1/PREREG.txt)
 #   out    the step with a part left out, and with MLX's memory kept resident or not (evidence/metal4/out-m1/PREREG.txt)
 #   floor  the step with the run record's state hash left out, and with MLX's command buffers left whole (evidence/metal4/floor-m1/PREREG.txt)
+#   ledger the step's stages and the bytes held, from a journaled run's own times log (evidence/times/step-ledger/PREREG-M1.txt)
 #   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor <out dir>
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 9p "$0" >&2; exit 2; }
@@ -109,6 +110,24 @@ elif [ "$1" = floor ]; then
     { python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served ours-cap ours-nohash ours-nolease
       python3 -I scripts/bench/rows_tile_read.py "$OUT" mlxlm-served mlxlm-cap
       python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served mlxlm-served ours-nolease; } | tee "$OUT/summary.txt"
+elif [ "$1" = ledger ]; then
+    # No patch: the tree as it is. A journaled run and a run with no run directory by turns, three of each.
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    for r in 1 2 3; do
+        [ $((r % 2)) = 1 ] && order="ours-plain ours-journaled" || order="ours-journaled ours-plain"
+        for a in $order; do
+            unset OM_STEP_RUN_DIR; [ $a = ours-plain ] || export OM_STEP_RUN_DIR="$OUT/runs/r$r"
+            one "$a-r$r" ours "$W/ids-${BYTES:-4000}" none "$STREAMS" 64 "${NEW:-160}"
+        done
+    done
+    unset OM_STEP_RUN_DIR
+    { for r in 1 2 3; do for n in $STREAMS; do
+        echo "== run $r, $n streams"
+        cargo run --release --offline --quiet -p om-report -- times "$OUT/runs/r$r/streams-$n"
+      done; done; } > "$OUT/ledger.txt"
+    # The records are prompt token ids and logs of megabytes: the times logs and the tables are what is kept.
+    for d in "$OUT"/runs/r*/streams-*; do find "$d" -type f ! -name times.log -delete; done
+    { cat "$OUT/ledger.txt"; python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-plain ours-journaled; } | tee "$OUT/summary.txt"
 else
     for s in $SIZES; do ids "$s" 1; done
     for r in 1 2 3; do for s in $SIZES; do for p in $PIECES 2048; do for e in ours mlxlm; do

@@ -489,6 +489,11 @@ fn width_sway() {
 /// `OM_STEP_PAGE` tokens, the server's 64 unless given. One line a stream, in
 /// the form of scripts/bench/inf1_client.py, for scripts/bench/rows_share.py.
 /// The other side is scripts/bench/rows_share_inproc.py.
+///
+/// Packet STEP-LEDGER: with `OM_STEP_RUN_DIR` each width is a journaled run
+/// in `streams-<n>` under it, a checkpoint every step as the server's
+/// default, so that its `times.log` holds every step's stages and the bytes
+/// MLX held (`om-report times`).
 #[test]
 #[ignore = "prints times"]
 fn step_stream() {
@@ -517,6 +522,11 @@ fn step_stream() {
         let pages = n * (longest + new).div_ceil(page);
         let sched = sched(&spec, page, pages, 6 * n, n);
         let mut driver = Driver::open(config(sched), &spec, identity.clone()).unwrap();
+        let run = std::env::var_os("OM_STEP_RUN_DIR")
+            .map(|d| PathBuf::from(d).join(format!("streams-{streams}")));
+        if let Some(run) = &run {
+            driver.attach_journal(run, 1).unwrap();
+        }
         for (i, p) in prompts[..streams].iter().enumerate() {
             driver.submit(request(i, p.clone(), new)).unwrap();
         }
@@ -536,6 +546,10 @@ fn step_stream() {
                 "{{\"label\": \"{streams}\", \"stream\": {i}, \"status\": 200, \"done\": true, \
                  \"text\": \"{tokens:?}\", \"chunk_ns\": {at:?}}}"
             );
+        }
+        if let Some(run) = &run {
+            driver.shutdown(om_drive::ShutdownMode::Drain).unwrap();
+            driver.finish(run).unwrap();
         }
     }
 }
