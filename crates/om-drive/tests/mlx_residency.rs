@@ -657,12 +657,15 @@ fn drafts(driver: &Driver) -> (u64, u64, u64) {
     })
 }
 
-/// Packets DRAFT-M1 and DRAFT-ON (evidence/metal4/draft-m1/PREREG.txt and
-/// draft-on/PREREG.txt): the prompts of `OM_STEP_PROMPTS` through one driver,
+/// Packet DRAFT-ON (evidence/metal4/draft-on/PREREG-2.txt; DRAFT-M1 and the
+/// first run named one lane): the prompts of `OM_STEP_PROMPTS`,
 /// `OM_STEP_STREAMS` at once (1 unless given), each until a token of
-/// `OM_STEP_STOP` or `OM_STEP_NEW` tokens, under the lane of `OM_STEP_DRAFT`
-/// (`drafting`). A line of how the driver opened, one a prompt with times from
-/// its submission, and one of totals, for scripts/bench/draft_read.py.
+/// `OM_STEP_STOP` or `OM_STEP_NEW` tokens, under each lane `OM_STEP_DRAFT`
+/// names, a driver a lane (`drafting`). The lanes answer a group in turn, and
+/// the next group in the turned order, so that a machine whose speed drifts
+/// does so for all. A line of how each driver opened, one a prompt with times
+/// from its submission, and one of totals a lane, each with the lane's place
+/// in `OM_STEP_DRAFT`, for scripts/bench/draft_read.py.
 #[test]
 #[ignore = "prints times"]
 fn draft_stream() {
@@ -684,44 +687,52 @@ fn draft_stream() {
     // The server's page.
     let (n, longest) = (streams as u32, prompts.iter().map(Vec::len).max().unwrap());
     let pages = n * (longest as u32 + new).div_ceil(64);
-    let sched = sched(&spec, 64, pages, 6 * n, n);
-    let (spec, config) = drafting(&spec, sched, &var("OM_STEP_DRAFT"));
-    let start = std::time::Instant::now();
-    let mut driver = Driver::open(config, &spec, identity).unwrap();
-    let said = driver.activation().and_then(|a| a.get("draft"));
-    println!(
-        "{{\"open_ns\": {}, \"draft\": {:?}}}",
-        start.elapsed().as_nanos(),
-        said.map_or("", |e| &e.value)
-    );
+    let mut lanes: Vec<(usize, Driver)> = Vec::new();
+    for (at, lane) in var("OM_STEP_DRAFT").split(' ').enumerate() {
+        let (spec, config) = drafting(&spec, sched(&spec, 64, pages, 6 * n, n), lane);
+        let start = std::time::Instant::now();
+        let driver = Driver::open(config, &spec, identity.clone()).unwrap();
+        let said = driver.activation().and_then(|a| a.get("draft"));
+        println!(
+            "{{\"lane\": {at}, \"open_ns\": {}, \"draft\": {:?}}}",
+            start.elapsed().as_nanos(),
+            said.map_or("", |e| &e.value)
+        );
+        lanes.push((at, driver));
+    }
     for (group, asked) in prompts.chunks(streams).enumerate() {
-        let (before, start) = (driver.stats().steps, std::time::Instant::now());
-        for (i, prompt) in asked.iter().enumerate() {
-            let mut request = request(group * streams + i, prompt.clone(), new);
-            request.stop_tokens.clone_from(&stop);
-            driver.submit(request).unwrap();
-        }
-        let mut out = vec![(Vec::new(), Vec::new()); asked.len()];
-        while !driver.core().is_idle() {
-            driver.step().unwrap();
-            let now = start.elapsed().as_nanos();
-            for (id, token) in driver.take_produced() {
-                let (tokens, at) = &mut out[(id as usize - 1) % streams];
-                tokens.push(token);
-                at.push(now);
+        for (lane, driver) in &mut lanes {
+            let (before, start) = (driver.stats().steps, std::time::Instant::now());
+            for (i, prompt) in asked.iter().enumerate() {
+                let mut request = request(group * streams + i, prompt.clone(), new);
+                request.stop_tokens.clone_from(&stop);
+                driver.submit(request).unwrap();
+            }
+            let mut out = vec![(Vec::new(), Vec::new()); asked.len()];
+            while !driver.core().is_idle() {
+                driver.step().unwrap();
+                let now = start.elapsed().as_nanos();
+                for (id, token) in driver.take_produced() {
+                    let (tokens, at) = &mut out[(id as usize - 1) % streams];
+                    tokens.push(token);
+                    at.push(now);
+                }
+            }
+            driver.run_until_idle().unwrap();
+            let steps = driver.stats().steps - before;
+            for (i, (tokens, at)) in out.iter().enumerate() {
+                println!(
+                    "{{\"lane\": {lane}, \"prompt\": {}, \"tokens\": {tokens:?}, \"at_ns\": {at:?}, \"steps\": {steps}}}",
+                    group * streams + i
+                );
             }
         }
-        driver.run_until_idle().unwrap();
-        let steps = driver.stats().steps - before;
-        for (i, (tokens, at)) in out.iter().enumerate() {
-            println!(
-                "{{\"prompt\": {}, \"tokens\": {tokens:?}, \"at_ns\": {at:?}, \"steps\": {steps}}}",
-                group * streams + i
-            );
-        }
+        lanes.reverse();
     }
-    let (passes, drafted, accepted) = drafts(&driver);
-    println!("{{\"passes\": {passes}, \"drafted\": {drafted}, \"accepted\": {accepted}}}");
+    for (lane, driver) in &lanes {
+        let (passes, drafted, accepted) = drafts(driver);
+        println!("{{\"lane\": {lane}, \"passes\": {passes}, \"drafted\": {drafted}, \"accepted\": {accepted}}}");
+    }
 }
 
 /// Packet DRAFT-M1: with the real weights `lane` changes no token, and after

@@ -35,8 +35,8 @@ const PROMPT: u32 = 64;
 /// The longest draft a pass checks.
 const MOST: u32 = MLX_DRAFTS[0] as u32;
 /// Counted rounds: this many, or as many as start within the budget.
-const ROUNDS: u32 = 5;
-const BUDGET: Duration = Duration::from_secs(3);
+const ROUNDS: u32 = 3;
+const BUDGET: Duration = Duration::from_secs(2);
 /// Plain steps timed in a round.
 const PLAIN: usize = 4;
 

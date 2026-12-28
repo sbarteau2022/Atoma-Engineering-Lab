@@ -1,0 +1,34 @@
+PACKET DRAFT-ON, preregistration of the second timing. 2026-12-28. Provenance: written in this repository after the first timing (run1.txt) and before
+any run of the second.
+Why a second one. The first gave every arm a process of its own, and the hosted machine's speed moved more between processes than the lines ask to see:
+off against off, over the three rounds, differs by 9 to 48 percent on one kind of prompt, and mlx-lm, which has nothing to do with the lane, reads 0.92,
+0.99 and 1.17 times off on 4 bit chat. So the first timing could not judge a line of 2 percent, though its preregistration thought it could. By its
+frozen lines O4 failed at 4 bit (chat 0.923) and O6 at 8 bit (5.53 seconds). Both verdicts stand as written there; this timing decides the default.
+
+What changed in the engine: the prices are the least of 3 rounds within 2 seconds, no longer 5 within 3. On DRAFT-M1's 20 rounds the least of 3 lies
+within 13 to 17 percent of the 20-round table in 9 cases of 10, the least of 5 within 10 to 15.
+What changed in the measuring: one process holds three drivers, off, the default, and off again, and they answer every prompt in turn, the next prompt in
+the turned order. The default is read against the mean of the two offs around it, and off against off again says what the machine does by itself.
+Everything else is as in PREREG.txt: machine, model files, server settings, 256 tokens at most, mlx-lm 0.32.2 beside it for reference.
+Prompts: 16 public ones never answered here before, the next four of each kind (scripts/bench/draft_prompts.py DATA MODEL 8).
+Rounds: seven with one stream, three with four at once. Script scripts/bench/draft_on_m1.sh, reader draft_read.py turns WIDTH DIR.
+Measure: the time from the first token of a group to its last, summed over the groups of a round; the mean of the two offs over the default. A line reads
+the middle round and holds or fails only by more than off differs from off again in its own middle round, else it is NOT SHOWN.
+
+Lines
+  T1  Both widths, one stream and four: every reply has the tokens of off.
+  T2  8 bit, one stream: at least 1.10 times as fast, and faster in every round.
+  T3  4 bit, one stream: no slower.
+  T4  Both widths, one stream: no kind of prompt more than 2 percent slower.
+  T5  Both widths, four at once: at most 2 percent slower.
+  T6  Opening takes at most 5 seconds more than the off opened after it, middle round.
+What follows
+  T1 fails: the default is off everywhere.
+  T2 or a T4 at 8 bit fails or is not shown: the default is off everywhere.
+  T3 or a T4 at 4 bit fails or is not shown: the engine opens without the lane where it measures a pass of 4 rows above 2.25 plain steps. In all rounds
+  so far 8 bit was measured at 1.63 to 1.89 there and 4 bit at 2.62 to 2.77, so this is how the engine tells such a case by itself.
+  T5 fails or is not shown: the lane does not rank while several replies are written. T6 fails: two rounds.
+  The same rule is not timed a third time. Only a changed one is.
+Reported beside the lines: the speed on the replies no draft shortened, which is what ranking and counting cost by themselves.
+Foreseen: T2 1.10 to 1.20, T3 1.01 to 1.05, T4 least 0.985 to 1.00 (math or chat), T5 0.98 to 1.00, T6 4 to 4.5 seconds at 8 bit.
+Not shown by this: as in PREREG.txt.

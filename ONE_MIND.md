@@ -4046,9 +4046,9 @@ So weightless drafting is known to bring about 2 tokens a pass at best, against 
 
 **What is served.** `om-server --engine mlx` with no `--draft` flag serves draft lane N. Off with a step program, `--math fixed` or two steps in flight, which its pass or its measurement is not built for, and off on the reference engine. `--draft off` turns it off; `--draft counted --draft-prices ...` still takes stated prices.
 
-**How the prices are taken** (`crates/om-drive/src/price.rs`). When the driver opens, before the first request, the engine reads a prompt of 64 made-up tokens and times what it will serve: plain steps, then a pass of 2, 4, 8 and 16 rows whose draft is right, and the step after each. One round to warm up, then up to five within 3 seconds; the least of each time counts, because another program only ever adds to a time. A length whose pass costs no less than the steps it can save is left out. If none is left the lane is off and the server says so.
+**How the prices are taken** (`crates/om-drive/src/price.rs`). When the driver opens, before the first request, the engine reads a prompt of 64 made-up tokens and times what it will serve: plain steps, then a pass of 2, 4, 8 and 16 rows whose draft is right, and the step after each. One round to warm up, then up to three within 2 seconds; the least of each time counts, because another program only ever adds to a time. A length whose pass costs no less than the steps it can save is left out. If none is left the lane is off and the server says so.
 
-- *Why the least of five.* On the 20 rounds DRAFT-M1 recorded on the hosted M1, it lies within 10 to 15 % of the full table in nine cases of ten and 5 to 9 % too dear on average, which only makes the rule more careful. The middle of five was off by up to 38 %.
+- *Why the least of three.* On the 20 rounds DRAFT-M1 recorded on the hosted M1, it lies within 13 to 17 % of the full table in nine cases of ten and up to 9 % too dear on average, which only makes the rule more careful. The least of five, used in the first timing below, was within 10 to 15 % and made opening half a second too slow. The middle of five was off by up to 38 %.
 - *Why a short context is enough.* The same record holds contexts of 128, 512 and 1,024 tokens. A pass costs the same number of steps in each: 8 rows 3.16, 3.23 and 3.27 at 8 bit.
 - *The passes are checked as they are timed.* One that gives other tokens than single steps is a loud refusal to open, naming `--draft off`.
 
@@ -4059,9 +4059,23 @@ So weightless drafting is known to bring about 2 tokens a pass at best, against 
 - On the driver with dense and recurrent layers, and through the server's HTTP routes: the tokens are those of a run without the lane, and the record verifies with nothing stated beside it (`crates/om-drive/tests/lane.rs`, `crates/om-server/tests/lane.rs`). The measurement leaves the page pool as it found it; a planted fault there is caught.
 - On the real 4-bit Qwen3.5-0.8B, MLX's processor build: no pass pays there (2, 4, 8 and 16 rows cost 2.16, 7.04, 9.66 and 19.9 steps), so the engine opened with its own default off and said why. Tokens and recurrent state are those of a run without a lane, at these prices and at stated ones (`crates/om-drive/tests/mlx_residency.rs`).
 
-**The timing (PREREGISTERED, `evidence/metal4/draft-on/PREREG.txt`, written before any run).** GitHub's hosted M1, in process as in §3.7.21, 16 prompts never answered here before. Three arms, one reply at a time and four at once, three rounds: no drafting, the default as it opens by itself, and mlx-lm 0.32.2 for reference. Lines O1 to O6: same tokens; at least 1.10 times as fast at 8 bit; faster at 4 bit; no kind of prompt more than 2 % slower; four at once at most 2 % slower; opening at most 5 seconds longer. A line that fails takes the default back for its case.
+**The first timing (PREREGISTERED, `evidence/metal4/draft-on/PREREG.txt`, written before any run).** GitHub's hosted M1, in process as in §3.7.21, 16 prompts never answered here before. Three arms, a process each, one reply at a time and four at once, three rounds: no drafting, the default as it opens by itself, and mlx-lm 0.32.2 for reference. Lines O1 to O6: same tokens; at least 1.10 times as fast at 8 bit; faster at 4 bit; no kind of prompt more than 2 % slower; four at once at most 2 % slower; opening at most 5 seconds longer. A line that fails takes the default back for its case.
 
-**Result.** Not run yet when this was written.
+**Its result (2026-12-28, `evidence/metal4/draft-on/run1.txt`): not a gain across the board.** Speed of the default over no drafting, middle round:
+
+| | one reply | agent | code | math | chat | four at once | opening |
+|---|---|---|---|---|---|---|---|
+| 8 bit | 1.12 (1.08 to 1.29) | 1.36 | 1.49 | 1.02 | 1.03 | 1.04 | 5.5 s more |
+| 4 bit | 1.00 (0.96 to 1.03) | 1.19 | 0.97 | 0.97 | 0.92 | 1.00 | 4.4 s more |
+
+- O1 holds: every reply has the tokens of off, at both widths, alone and four at once. O3 (4 bit, 1.004) and O5 hold.
+- O4 fails at 4 bit (chat 0.923) and O6 at 8 bit. O2 and O4 at 8 bit are not judged, since off swayed by 1.29 between rounds.
+- *The instrument was too coarse for its lines.* Off against off differs by 9 to 48 % between rounds on one kind of prompt, and mlx-lm, which has no such lane, reads 0.92, 0.99 and 1.17 times off on 4 bit chat. A line of 2 % cannot be read that way. The verdicts stand as written; the default is decided by the second timing.
+- *Four at once, mlx-lm is still ahead while all four write.* Its gap between tokens is about 25 ms against our 32 at 8 bit, and 14 to 16 against 23 at 4 bit. Counted from the asking, prompts included, the two are level.
+
+**The second timing (PREREGISTERED, `evidence/metal4/draft-on/PREREG-2.txt`, written after the first and before any run of the second).** One process holds off, the default and off again, and the three answer every prompt in turn, so that a drift of the machine falls on all; off against itself says what the machine does alone, and a line holds or fails only by more than that. Sixteen new prompts, seven rounds alone and three with four at once. Lines T1 to T6 are those above. If a line at 4 bit is not shown to hold, the engine opens without the lane where it measures a pass of 4 rows above 2.25 plain steps, which parts the two widths in every round so far; if one at 8 bit is not, the default is off. The same rule is not timed a third time.
+
+**Result of the second timing.** Not run yet when this was written.
 
 ### 3.8 Hardware tiers (R13)
 

@@ -1,5 +1,5 @@
-# Drafting without weights on a hosted Apple GPU: the default of the server timed (packet DRAFT-ON, evidence/metal4/draft-on/PREREG.txt). Packet
-# DRAFT-M1 ran scripts/bench/draft_m1.sh from this file at commit 025311f3 and before. By hand, or when this file changes on the thread's branch.
+# Drafting without weights on a hosted Apple GPU: the default of the server timed (packet DRAFT-ON, evidence/metal4/draft-on/PREREG-2.txt; its
+# first timing at commit b32f7822). Packet DRAFT-M1 ran scripts/bench/draft_m1.sh from this file at commit 025311f3 and before. By hand, or when this file changes on the thread's branch.
 # Not a merge check. In process, as metal-tile.yml and for its reason.
 name: draft-m1
 
