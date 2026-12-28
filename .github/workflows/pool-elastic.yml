@@ -1,0 +1,52 @@
+# Whether the K/V page pool can be one MLX array opened at a ceiling that costs only the pages written and gives a
+# freed page back (PR-POOL-ELASTIC, evidence/mem/pool-elastic/PREREG.txt), on a hosted Apple GPU. By hand, or when
+# this file or the probe changes on the thread's branch. Not a merge check.
+name: pool-elastic
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-cxm1ab]
+    paths:
+      - .github/workflows/pool-elastic.yml
+      - native/rt/tests/probe_pool_elastic.cpp
+      - native/rt/tests/run_pool_elastic.sh
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: pool memory probe (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      # As metal-out.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install MLX
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx"
+          "$RUNNER_TEMP/mlx/bin/python" -m pip install --quiet "mlx==0.32.5"
+          root=$("$RUNNER_TEMP/mlx/bin/python" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/share"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu hw.pagesize; } | tee "$RUNNER_TEMP/share/machine.txt"
+
+      - name: The pool's memory through its life
+        run: |
+          echo "commit=$(git rev-parse HEAD)" > "$RUNNER_TEMP/share/env.txt"
+          OUT_DIR="$RUNNER_TEMP/build" native/rt/tests/run_pool_elastic.sh | tee "$RUNNER_TEMP/share/pool.txt"
+
+      - name: Keep the run
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pool-elastic
+          path: ${{ runner.temp }}/share
+          retention-days: 30
