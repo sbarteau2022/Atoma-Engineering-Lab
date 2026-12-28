@@ -919,8 +919,8 @@ fn reuse_and_restore() {
         }
         for arm in ARMS.into_iter().filter(|a| texts.contains_key(a)) {
             println!(
-                "TOKENS length={length} arm={arm} as_read64={} {:?}",
-                texts[arm] == texts["read64"],
+                "TOKENS length={length} arm={arm} as_read64={:?} {:?}",
+                texts.get("read64").map(|t| *t == texts[arm]),
                 texts[arm]
             );
         }

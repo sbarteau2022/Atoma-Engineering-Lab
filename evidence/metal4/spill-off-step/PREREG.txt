@@ -24,3 +24,10 @@ What follows
   T1 fails: the change is not proposed until the cause is found. T1 and T2 hold: it is proposed to main as a pull request; SSD stays off by default.
   T3 or T4 fails: the next proposal is which states are worth writing (a hit takes back one; one is written every page).
 Limits. A virtual GPU with 3 cores and a cloud disk. One stream asks at a time.
+
+Pilot (run 52311342217, 8 bits; 4 bits found no machine twice), before any time was read: every turn stopped after 128 ids at the line that prints
+  the tokens, which compared them with an arm not run. Until there both stores do the same: ssd spills 26 pages and states, takes back 2 pages
+  and one state, hits the whole prompt, and its record replays. Only that line is changed. T1's tokens are compared between the stores' lines.
+  The DISK lines were seen: 20 MB in 8 to 21 ms with a sync, 4 to 5 ms without, about 1 GB/s and more. So this disk is much faster than the 0.15 GB/s
+  worked out from the spills in PR-REUSE-M1, and most of a spill's 110 to 150 ms is not the disk. Reading the slot, SHA-256 or the index is left.
+  The predictions stay as written; the thread also takes the write and the SHA-256 off the step, not the reading of the slot.
