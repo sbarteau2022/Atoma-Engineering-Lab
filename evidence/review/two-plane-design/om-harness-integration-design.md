@@ -1,6 +1,6 @@
 # `crates/om-harness` Integration — Design Document
 
-**Status:** Certified (R15 Adversarial Design Audit — 2026-12-26)  
+**Status:** Proposed design. Its author's own audit is dated 2026-12-26; the owner has not certified it. Changes it must take before code: `INDEX.md`, "Review of 2026-12-28"  
 **Role:** Trusted Execution Core connecting Plane 1 (`om-warden` + `om-jail`) and Plane 2 (`om-expon`)  
 **Target Crate:** `crates/om-harness` (existing workspace crate)
 

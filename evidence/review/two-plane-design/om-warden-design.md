@@ -1,6 +1,6 @@
 # `crates/om-warden` — Design Document
 
-**Status:** Certified (R15 Adversarial Design Audit — 2026-12-26)  
+**Status:** Proposed design. Its author's own audit is dated 2026-12-26; the owner has not certified it. Changes it must take before code: `INDEX.md`, "Review of 2026-12-28"  
 **Plane:** Plane 1 — Immutable Warden & Agent Cage (Always-On, Invisible to Agent)  
 **Target Crate:** `crates/om-warden` (new boundary crate) + `om-warden-ctl` (operator binary)
 
