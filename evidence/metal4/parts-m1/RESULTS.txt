@@ -1,5 +1,6 @@
 PR-PARTS-M1, results. 4 bit: hosted M1, 2026-12-28 21:33Z, Actions run 52372274462, three runs an arm, medians
-(summary-4bit.txt, env-4bit.txt, machine-4bit.txt). 8 bit: the job got no machine and is queued again; it is read here.
+(summary-4bit.txt, env-4bit.txt, machine-4bit.txt). 8 bit: the same run, second try,
+2026-12-28 22:10Z (summary-8bit.txt, env-8bit.txt, machine-8bit.txt).
 
 4 bit, ms a step:           1 stream          4 streams         8 streams
                             ours   mlx-lm     ours   mlx-lm     ours   mlx-lm
@@ -11,7 +12,7 @@ PR-PARTS-M1, results. 4 bit: hosted M1, 2026-12-28 21:33Z, Actions run 523722744
 
 At 8 streams, 4 bit:
   Q1  HOLDS. Matrices: 42.8 against 19.3, 2.2 times (line 1.5).
-  Q2  waits for 8 bit.
+  Q2  HOLDS. Ours loses 42.8 at 4 bit and 41.5 at 8 bit, 1.03 (line 0.9): half the bytes gain nothing at 8 rows.
   Q3  HOLDS. Recurrence: 13.1 against 6.7, 2.0 times (line 1.5).
   Q4  HOLDS. Bare is 7.7 ms (line 15). PR-OUT-M1's floor of 37.9 ms (8 bit) is not seen here: that arm had the
       record's hashing in it, as said. The many small launches are not the gap.
@@ -30,5 +31,29 @@ What the row kernel does in the step: 8.4, 21.5 and 42.8 ms at 1, 4 and 8 rows. 
 (1.99), so 8 rows gain nothing over two passes of 4. Timed alone on the same kind of machine it was 1.34 at 4 bit
 (PR-ROWS-2). Why the two differ is not known; a kernel for 8 rows is judged in the step, not alone.
 
-Decision, as written beforehand: the matrices are the largest part, so the number goes to the row kernel's packet, and
-the kill test of grouped projections (matrix audit C3) follows. Not decided before 8 bit is read.
+8 bit, ms a step:           1 stream          4 streams         8 streams
+                            ours   mlx-lm     ours   mlx-lm     ours   mlx-lm
+  served                    27.3   21.4       39.5   27.5       63.3   34.0
+  loses by matrices         20.3   11.0       23.3   23.9       41.5   29.8
+  loses by recurrence        3.0    1.4        8.1    4.7       16.7    9.8
+  loses by attention         0.7    1.3        2.5    2.9        4.1    6.0
+  bare                       3.8    4.5        6.8    2.5        9.4    3.7
+
+At 8 streams, 8 bit:
+  Q1  NOT MET as read: 41.5 against 29.8, 1.39 times (line 1.5; killed under 1.2, which it is not). The fault above is in
+      this arm too and works against Q1: mlx-lm's step less its other two parts and its bare arm is 14.4 ms. The true
+      ratio lies between 1.39 and 2.9 and this run does not say where.
+  Q3  HOLDS. 16.7 against 9.8, 1.70 times.
+  Q4  HOLDS. 9.4 ms.
+  Q5  HOLDS. 62.2 of 53.9 ms, 1.15.
+The gap is 29.3 ms: matrices 11.7 or more, recurrence 6.9, bare 5.7, attention -2.0, and 7.0 of overlap in mlx-lm's arms.
+At 4 streams and 8 bit our matrices cost what mlx-lm's do at most (23.3 and 23.9); from 4 to 8 rows ours take 18 ms more
+(1.78 times), its 6.
+
+Both checkpoints say the same of our pass: up to 4 rows the matrices are held up by reading the weights (at 8 bit 1 row
+costs 20.3 ms and 4 rows 23.3), and past 4 every further row costs 4.5 to 5.3 ms at either width, so there it is the
+arithmetic of a row and not the memory. The recurrence costs about 2 ms a stream with no gain from more streams.
+
+Decision, as written beforehand: the matrices are the largest part on both checkpoints, so the number goes to the row
+kernel's packet (told to its thread, 2026-12-28), and the kill test of grouped projections (matrix audit C3) follows. The
+recurrence is second on both, 6.4 and 6.9 ms.
