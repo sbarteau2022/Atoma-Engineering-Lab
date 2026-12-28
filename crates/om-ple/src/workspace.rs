@@ -19,7 +19,7 @@
 
 use crate::board::{Board, State};
 use crate::deliverables::{missing, quoted};
-use crate::packet::{led_into, Packet};
+use crate::packet::{led_into, programs, Packet};
 use crate::plan::Desk;
 use crate::session::Session;
 use std::sync::PoisonError;
@@ -123,11 +123,33 @@ pub fn changed(before: &[String], after: &[String]) -> Vec<String> {
     out
 }
 
+/// Whether the shell and Python can read `check` at all. One they cannot read
+/// fails whatever the files hold, and no engineer can mend it.
+pub fn readable(session: &Session, check: &str) -> Result<(), String> {
+    let mut reads = format!("bash -n -c {}", quoted(check));
+    for program in programs(check) {
+        reads.push_str(&format!(
+            " && {{ ! command -v python3 >/dev/null || python3 -c 'import ast, sys; ast.parse(sys.argv[1])' {}; }}",
+            quoted(&program)
+        ));
+    }
+    let ran = session
+        .exec(&format!("{{ {reads}; }} 2>&1"), 60)
+        .map_err(|e| e.to_string())?;
+    if ran.exit_code == 0 || ran.timed_out {
+        return Ok(());
+    }
+    Err(format!(
+        "it can never pass, because it cannot be read: {}\nQuotes inside the same quotes end them. Give a longer program as a here-document, where nothing is escaped: python3 - <<'EOF', its lines, EOF on a line of its own.",
+        tail(ran.output.trim_end(), 600)
+    ))
+}
+
 /// Runs a packet's check in its workspace.
 pub fn check(desk: &Desk, packet: &Packet) -> Result<Checked, String> {
     let what = format!("The check `{}`", packet.check);
     let command = led_into(&packet.root, &desk.task.workdir, &packet.check);
-    run(desk, packet, &what, &command, CHECK_SEC)
+    run(desk, packet, &what, &command, CHECK_SEC, "")
 }
 
 /// Runs `command` in the agent's copy of the working directory, for `longest`
@@ -138,6 +160,7 @@ pub fn run(
     what: &str,
     command: &str,
     longest: u64,
+    why: &str,
 ) -> Result<Checked, String> {
     let session = &desk.session;
     let root = &packet.root;
@@ -167,12 +190,11 @@ pub fn run(
         Some(_) => state(session, &desk.task.workdir)?,
         None => Vec::new(),
     };
-    let ran = session
-        .exec(&command, longest.min(desk.task.limits.exec_timeout_sec))
-        .map_err(|e| e.to_string())?;
+    let longest = longest.min(desk.task.limits.exec_timeout_sec);
+    let ran = session.exec(&command, longest).map_err(|e| e.to_string())?;
     let mut passed = ran.exit_code == 0 && !ran.timed_out;
     let how = if ran.timed_out {
-        "was stopped: it ran too long".to_string()
+        format!("was stopped after {longest} s{why}")
     } else {
         format!("ended with exit_code={}", ran.exit_code)
     };

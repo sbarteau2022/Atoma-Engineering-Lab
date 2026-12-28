@@ -47,7 +47,7 @@ use crate::board::{findings, texts, Finding, Seat, Sitrep, LEAD};
 use crate::code;
 use crate::context::Graph;
 use crate::delegate::{books_of, delegate, sign_off, spreadsheet, unpackaged, LEAST_LEFT};
-use crate::deliverables::{quoted, Watch};
+use crate::deliverables::{missing, quoted, Watch};
 use crate::gate::REFUSALS;
 use crate::mcp::{McpClient, Part};
 use crate::packet::{absolute, clip, within, Packet, Role, EDGES};
@@ -76,6 +76,15 @@ const UNVERIFIED: &str = "not verified";
 pub const MAX_IMAGE_BYTES: usize = 3_700_000;
 const IMAGE_LINE: &str = "[image sha256=";
 const DEFAULT_EXEC_SEC: u64 = 120;
+/// One command gets at most this share of the time left (one part in so
+/// many), and never less than [`LEAST_EXEC_SEC`]. On a practice run a search
+/// that tried every combination took 14 of 25 minutes in three calls, and no
+/// file was handed in.
+const EXEC_SHARE: u64 = 4;
+const LEAST_EXEC_SEC: u64 = 20;
+/// What a command of the lead gets once half the time is used and a file the
+/// task asks for is still missing.
+const MISSING_EXEC_SEC: u64 = 15;
 /// Lines `read_file` shows when no range is asked for.
 const READ_LINES: usize = 2000;
 /// The most tools `mcp_find` describes in full.
@@ -469,7 +478,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         Kind::Delegate => {
             let mut props = vec![
                 param("brief", text(32_768), true, "What to do, the output files with their exact format, and what is out of scope. The engineer sees this, the objective, and the givens, inputs and requirements you name; nothing else of the task."),
-                param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory; a path of the working directory in it, relative or whole, means that copy. Write paths plainly. It must fail when the files are wrong. If the package is a program that makes a file, have the check run it first."),
+                param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory; a path of the working directory in it, relative or whole, means that copy. Write paths plainly, and a program of more than a line as a here-document (python3 - <<'EOF', its lines, EOF alone on a line), where no quote is escaped. It must fail when the files are wrong. If the package is a program that makes a file, have the check run it first."),
             ];
             props.extend(EDGES.map(|(key, about)| param(key, text(4096), true, about)));
             props.extend([
@@ -644,15 +653,46 @@ impl PleTools {
         }
     }
 
-    fn bash(&self, command: &str, timeout: Option<i64>) -> Result<String, String> {
-        let timeout = timeout
+    /// The seconds a command gets that asked for `asked`, and what is said if
+    /// it is stopped there.
+    fn share(&self, asked: Option<i64>) -> (u64, String) {
+        let now = Instant::now();
+        let left = self.ends.saturating_duration_since(now);
+        let quarter = (left.as_secs() / EXEC_SHARE).max(LEAST_EXEC_SEC);
+        let mut most = quarter.min(self.limits.exec_timeout_sec);
+        let mut why = "one command may take a quarter of the time left";
+        let late = left < (self.ends - self.started) / 2;
+        if late && self.packet.is_none() {
+            let missing = missing(&self.desk.session, &self.desk.deliverables);
+            if missing.is_ok_and(|m| !m.is_empty()) {
+                most = most.min(MISSING_EXEC_SEC);
+                why = "half the time is used and a file the task asks for is still missing. Write its first complete version now; after that commands get more time";
+            }
+        }
+        let asked = asked
             .and_then(|t| u64::try_from(t).ok())
             .unwrap_or(DEFAULT_EXEC_SEC)
-            .clamp(1, self.limits.exec_timeout_sec);
+            .max(1);
+        if asked <= most {
+            return (asked, String::new());
+        }
+        let instead = if self.packet.is_none() {
+            ", or run it in the background with its output in a file"
+        } else {
+            ""
+        };
+        (
+            most,
+            format!(": {why}. Make it faster, try fewer cases{instead}"),
+        )
+    }
+
+    fn bash(&self, command: &str, timeout: Option<i64>) -> Result<String, String> {
+        let (timeout, why) = self.share(timeout);
         let ran = self.session.exec(command, timeout).map_err(words)?;
         let mut out = format!("exit_code={}{}", ran.exit_code, self.time_left());
         if ran.timed_out {
-            let _ = write!(out, " (stopped: it ran past {timeout} s)");
+            let _ = write!(out, " (stopped after {timeout} s{why})");
         }
         if ran.truncated {
             out.push_str(" (the middle of a long output was cut)");
@@ -1044,14 +1084,12 @@ impl PleTools {
         if !path.ends_with(".py") {
             return Err(format!("{path} is not a Python program, a .py file"));
         }
-        let seconds = timeout
-            .and_then(|t| u64::try_from(t).ok())
-            .unwrap_or(DEFAULT_EXEC_SEC);
+        let (seconds, why) = self.share(timeout);
         let mut command = format!("python3 {}", quoted(&self.place(path)?));
         for arg in args {
             let _ = write!(command, " {}", quoted(arg));
         }
-        let ran = workspace::run(&self.desk, packet, path, &command, seconds.max(1))?;
+        let ran = workspace::run(&self.desk, packet, path, &command, seconds, &why)?;
         let same = packet.sums.is_empty()
             || workspace::sums(&self.session, &packet.root, &packet.owns)? == packet.sums;
         match (ran.passed, same) {

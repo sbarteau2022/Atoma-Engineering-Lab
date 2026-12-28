@@ -189,6 +189,79 @@ pub fn led_into(root: &str, workdir: &str, command: &str) -> String {
     out + rest
 }
 
+/// The Python programs that `command` gives on the command line (`python3 -c
+/// PROGRAM`), each as the shell would hand it over. One the shell fills in
+/// first (`$`, a backquote) is left out.
+pub fn programs(command: &str) -> Vec<String> {
+    // Words, with `None` where a command ends.
+    let mut words: Vec<Option<(String, bool)>> = Vec::new();
+    let (mut word, mut open, mut filled) = (String::new(), false, false);
+    let mut chars = command.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                open = true;
+                word.extend(chars.by_ref().take_while(|c| *c != '\''));
+            }
+            '"' => {
+                open = true;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => match chars.next() {
+                            Some('\n') | None => {}
+                            Some(c) if "\\\"$`".contains(c) => word.push(c),
+                            Some(c) => word.extend(['\\', c]),
+                        },
+                        c => {
+                            filled |= c == '$' || c == '`';
+                            word.push(c);
+                        }
+                    }
+                }
+            }
+            '\\' => {
+                open = true;
+                word.extend(chars.next().filter(|c| *c != '\n'));
+            }
+            c if c.is_whitespace() || ";&|()<>".contains(c) => {
+                if open {
+                    words.push(Some((std::mem::take(&mut word), filled)));
+                    (open, filled) = (false, false);
+                }
+                if c == '\n' || !c.is_whitespace() {
+                    words.push(None);
+                }
+            }
+            c => {
+                open = true;
+                filled |= c == '$' || c == '`';
+                word.push(c);
+            }
+        }
+    }
+    if open {
+        words.push(Some((word, filled)));
+    }
+    let mut out = Vec::new();
+    for one in words.split(Option::is_none) {
+        let one: Vec<&(String, bool)> = one.iter().flatten().collect();
+        let python = one.iter().position(|(w, _)| {
+            let name = w.rsplit('/').next().unwrap_or("");
+            name == "python" || name.starts_with("python3")
+        });
+        let Some(at) = python else { continue };
+        // Options come before the program; the first other word ends them.
+        let rest = &one[at + 1..];
+        let flag = rest.iter().take_while(|(w, _)| w.starts_with('-'));
+        let flag = flag.into_iter().position(|(w, _)| w == "-c");
+        if let Some((program, false)) = flag.and_then(|f| rest.get(f + 1)) {
+            out.push(program.clone());
+        }
+    }
+    out
+}
+
 /// `text` cut to `most` bytes at a character, saying so.
 pub fn clip(text: &str, most: usize) -> String {
     if text.len() <= most {
@@ -502,6 +575,29 @@ mod tests {
             assert_eq!(to(other), other);
         }
         assert_eq!(led_into("/tmp/packets/a", "/", "cat /x"), "cat /x");
+    }
+
+    #[test]
+    fn the_programs_in_a_check_are_read_as_the_shell_would() {
+        let one = |command: &str| programs(command);
+        assert_eq!(
+            one("cd /app && python3 -c 'print(open('/app/x.json'))' && test -s y"),
+            ["print(open(/app/x.json))"]
+        );
+        assert_eq!(
+            one(
+                r#"python3 a.py; /usr/bin/python3 -I -c "print(\"a b\", 'c')" x|python -c 'import json'"#
+            ),
+            [r#"print("a b", 'c')"#, "import json"]
+        );
+        // The shell fills these in: they cannot be read before.
+        for unknown in [
+            r#"python3 -c "print($HOME)""#,
+            "python3 -c \"`date`\"",
+            "echo -c x",
+        ] {
+            assert!(one(unknown).is_empty(), "{unknown}");
+        }
     }
 
     #[test]

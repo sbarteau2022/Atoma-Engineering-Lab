@@ -451,6 +451,10 @@ pub fn delegate(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, 
         return Err("too little time is left to give work out; do it yourself".to_string());
     }
     let limit = time(args, left)?;
+    for (name, package) in packages.iter().filter(|(_, p)| !p.check.is_empty()) {
+        workspace::readable(&desk.session, &package.check)
+            .map_err(|why| format!("the check of {name:?}: {why}"))?;
+    }
 
     // The green check, before any agent starts. The whole group is on the
     // board first, for each to be shown how it hangs together.

@@ -796,6 +796,41 @@ fn a_check_that_writes_outside_its_workspace_never_reaches_the_lead_as_certified
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Quotes inside quotes make a check that no file can ever pass. It is said
+/// before an engineer starts, not after its rounds.
+#[test]
+fn a_check_that_cannot_run_is_refused_before_any_engineer_starts() {
+    let place = Place::new("quotes");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
+    let package = place.package();
+    let (base, _) = model(move |n, body| {
+        let id = format!("c{n}");
+        let give = |check| call(&id, "delegate", packet(&package, json!(["out.txt"]), check));
+        match (who(body), results(body)) {
+            (Who::Lead, said) if said.is_empty() => call(&id, "sitrep", sitrep()),
+            (Who::Lead, said) if said.len() == 1 => {
+                give("python3 -c 'assert open('./out.txt').read()'")
+            }
+            (Who::Lead, said) if said.len() == 2 => {
+                assert!(said[1].contains("can never pass"), "{}", said[1]);
+                assert!(said[1].contains("SyntaxError"), "{}", said[1]);
+                give("if test -s out.txt; then")
+            }
+            (Who::Lead, said) => {
+                assert!(said[2].contains("can never pass"), "{}", said[2]);
+                call(&id, "finish", json!({"summary": "Seen."}))
+            }
+            (other, _) => panic!("{other:?} has no part in this"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
+    send(&mut ws, place.task(7200, "Say what the mass is."));
+    let (done, logs) = serve(&mut ws, &place.dir);
+    assert_eq!(done, "Seen.", "{logs}");
+    drop(ws);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// What a signer says it could not verify keeps it from having signed, and it
 /// can verify more than a calculator can: it runs a program of its own, in its
 /// own workspace, on the files it signs.

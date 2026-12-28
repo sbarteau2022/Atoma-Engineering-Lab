@@ -171,6 +171,8 @@ pub fn task(seconds: u64, servers: Value) -> Value {
 #[derive(Default)]
 pub struct Seen {
     pub commands: Vec<String>,
+    /// The seconds each command was given.
+    pub given: Vec<u64>,
     pub files: HashMap<String, Vec<u8>>,
     pub usage: Vec<Value>,
     pub logs: Vec<String>,
@@ -223,6 +225,7 @@ pub fn evaluate(ws: &mut WebSocket<TcpStream>, files: HashMap<String, Vec<u8>>) 
                         "output": output, "truncated": false, "timed_out": false}),
                 );
                 seen.commands.push(command);
+                seen.given.push(frame["timeout_sec"].as_u64().unwrap());
             }
             "read_file" => {
                 let answer = match seen.files.get(&path) {

@@ -215,6 +215,42 @@ fn a_missing_deliverable_is_named_until_the_end() {
     );
 }
 
+/// One command does not take the time of all that is still to be done, and
+/// less than that late in a run that has not written the file asked for.
+#[test]
+fn one_command_gets_a_share_of_the_time_left() {
+    let one = |limit: u64, wait: u64, file: &'static str, most: u64| {
+        let (base, _) = model(move |n, _| match n {
+            0 => {
+                std::thread::sleep(Duration::from_secs(wait));
+                let ask = json!({"command": "step", "timeout_sec": 600});
+                call("a", "bash", ask)
+            }
+            1 if !file.is_empty() => {
+                call("b", "write_file", json!({"path": file, "content": "{}"}))
+            }
+            _ => call("c", "finish", json!({"summary": "ok"})),
+        });
+        let mut ws = connect("gemini-test", &base);
+        let mut first = task(limit, json!([]));
+        if !file.is_empty() {
+            first["instruction"] = json!(format!("Write one file, `{file}`, holding P."));
+        }
+        send(&mut ws, first);
+        let seen = evaluate(&mut ws, HashMap::new());
+        let at = seen.commands.iter().position(|c| c == "step").unwrap();
+        let given = seen.given[at];
+        assert!((most - 2..=most).contains(&given), "{limit}: {given} s");
+    };
+    std::thread::scope(|all| {
+        // A quarter of 3510 s is more than the evaluator allows.
+        all.spawn(|| one(3600, 0, "", 600));
+        all.spawn(|| one(400, 0, "", 80));
+        all.spawn(|| one(20, 9, "", 20));
+        all.spawn(|| one(20, 9, "/app/results.json", 15));
+    });
+}
+
 #[test]
 fn numbers_are_worked_in_the_calculator_and_kept_in_a_workbook() {
     let lines = json!([
