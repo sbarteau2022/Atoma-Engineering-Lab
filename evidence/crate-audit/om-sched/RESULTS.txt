@@ -9,9 +9,9 @@ PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. 126,384 and 320,768 changed bits, 0 accepted, 0 panics (probe/hostile_log.rs). Beyond the prediction: 120,000 input logs and 100,000
     decision logs changed and sealed again, 0 panics.
 A2  HOLDS. The pinned answers are the same on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-sched: 275 tests on each).
-A3  HOLDS for the tests as the fixes left them, before the ones written for this: 1,269 faults, about 120 not noticed (9.5 %). Now 1,491 faults,
-    17 not noticed (1.1 %), on 15 of 16 machines. The 16th was still running after 45 minutes; each kind of fault in its share was noticed
-    in the run before or on the author's machine, but one that changes no answer (below). Not measured on df4d8cee itself.
+A3  HOLDS for the tests as the fixes left them, before the ones written for this: 1,269 faults, about 120 not noticed (9.5 %). Now 1,589 faults,
+    18 not noticed (1.1 %): 1,491 on 15 GitHub machines, and the 16th share, 98 with 1 not noticed, in a cloud session. GitHub lost the 16th
+    machine for want of memory or CPU; with a limit of 5 GB on each process (crate_faults.sh) the share ends in 9 minutes. Not measured on df4d8cee itself.
 A4  WRONG as written: 3.1 to 3.5 times, not over 10. The cost was elsewhere: with an 8,000-token prefix that is cached and shared by all that wait
     it was 51 to 52 times (3.4 to 176 us a step), because a held prompt was hashed again at every step. Now 3.0 and 7.6 times (3.4 to 26 us).
 A5  HOLDS. 100,000 random inputs, 70,036 with a length over a limit, 1,000 logs: all read back and replay.
@@ -65,11 +65,12 @@ two share a bit. results.rs `|` to `^`: a block is never both on disk and waitin
 passed. typed.rs 275: a shortcut, the scan after it finds the same. typed.rs 323: a count that tests read. typed.rs 367: reusing no span changes
 nothing.
 From the review: a slot forgotten later than it could be (policies of one's own only), the size a hostile span count may reserve, and
-`last_registered_here` kept set.
+`last_registered_here` kept set. record.rs `+` to `-` in the least size of a victim (16th share): the same bytes are read or refused, only
+the room reserved for a false count grows.
 One more, found by the last run, was real and has a test now: two pages cached in one step must keep the order of their rows.
 
-COST OF THE CHECKS: planted faults, 1,269 on 13 GitHub machines in 27 min; 1,491 on 15 in 20 min, with one more that did not end, in both of the
-last two runs. The whole suite on the M1: 86 s, after 35 min of waiting for a machine. The same on the 4 CPUs of a cloud session: about 80 min
+COST OF THE CHECKS: planted faults, 1,269 on 13 GitHub machines in 27 min; 1,491 on 15 in 20 min, and the 16th share in 9 min
+in a cloud session. The whole suite on the M1: 86 s, after 35 min of waiting for a machine. The same on the 4 CPUs of a cloud session: about 80 min
 for 1,780. The review took about 90 min.
 
 NOT DONE: no real model was run (the crate runs none). Nothing was measured on Metal or CUDA. SCH-9's bound is a rule, not a proof of fairness.

@@ -11,6 +11,8 @@ out=${2:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
 shard=${3:-0/1}
 cd "$(dirname "$0")/../.."
 mkdir -p "$out/quick" "$out/whole"
+# A fault that asks for memory without end fails here; without the limit it starves the machine, and GitHub loses the job.
+ulimit -v "${MEMORY_KB:-5000000}"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=1 NEXTEST_TEST_THREADS=2
 faults=(cargo mutants --package "$crate" --test-tool nextest --build-timeout 600
     --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=3" --jobs "${JOBS:-3}")
