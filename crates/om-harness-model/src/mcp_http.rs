@@ -74,10 +74,9 @@ impl HostedPost {
     }
 
     fn scrub(&self, text: String) -> String {
-        match self.key() {
-            "" => text,
-            key => text.replace(key, "[key withheld]"),
-        }
+        let mut bytes = text.into_bytes();
+        cover(&mut bytes, self.key());
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 }
 
@@ -97,7 +96,7 @@ impl HttpPost for HostedPost {
             Ok(mut r) => {
                 // A server that echoes the key would put it into a refusal, a
                 // record or before the model.
-                cover(&mut r.body, self.key().as_bytes());
+                cover(&mut r.body, self.key());
                 Ok(HttpAnswer {
                     status: r.status,
                     headers: r

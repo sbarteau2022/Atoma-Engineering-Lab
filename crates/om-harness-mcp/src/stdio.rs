@@ -65,16 +65,14 @@ pub(crate) fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("harness.mcp: {what} ({detail})"))
 }
 
-/// Stars out every `secret` in `bytes`; the length stays.
-pub fn cover(bytes: &mut [u8], secret: &[u8]) {
+/// Stars out every `secret` in `bytes`, also where it is escaped; the length
+/// stays.
+pub fn cover(bytes: &mut [u8], secret: &str) {
     let mut at = 0;
-    while !secret.is_empty() && at + secret.len() <= bytes.len() {
-        if bytes[at..].starts_with(secret) {
-            bytes[at..at + secret.len()].fill(b'*');
-            at += secret.len();
-        } else {
-            at += 1;
-        }
+    while !secret.is_empty() && at < bytes.len() {
+        let len = json::spelled(&bytes[at..], secret);
+        bytes[at..at + len.unwrap_or(0)].fill(b'*');
+        at += len.unwrap_or(1);
     }
 }
 
@@ -450,7 +448,7 @@ impl Session {
     fn covered(&self, bytes: &[u8]) -> Vec<u8> {
         let mut out = bytes.to_vec();
         for value in &self.withheld {
-            cover(&mut out, value.as_bytes());
+            cover(&mut out, value);
         }
         out
     }
@@ -477,9 +475,9 @@ impl Session {
         let line_over = line_len > self.max_line_bytes;
         let call_limit = output_limit.map(|l| l.saturating_add(OUTPUT_SLACK));
         let call_over = call_limit.is_some_and(|l| in_call > l);
-        if line_over
-            && (!call_over || (self.max_line_bytes as u64) < call_limit.unwrap_or(u64::MAX))
-        {
+        // With the line bound the lower one, the line is what is wrong. If it
+        // is not the lower one, a line past it is past the call's bound too.
+        if line_over && (self.max_line_bytes as u64) < call_limit.unwrap_or(u64::MAX) {
             let start = self.consumed;
             let number = self.lines + 1;
             let seen = line_len;
@@ -597,7 +595,11 @@ impl Wire for Session {
                     return Err(self.fault(Duration::ZERO, what, detail));
                 }
             }
-            if let Some(answer) = wait.answer.take() {
+            if let Some(mut answer) = wait.answer.take() {
+                if answer.is_error {
+                    // Quoted in a refusal, there cut short.
+                    answer.raw = self.covered(&answer.raw);
+                }
                 if let Some(limit) = output_limit {
                     if answer.raw.len() as u64 > limit {
                         self.end_quietly("the reply passed the output bound");
@@ -1345,6 +1347,115 @@ fn digest_of(path: &Path) -> std::io::Result<Digest32> {
         match file.read(&mut buf)? {
             0 => return Ok(Digest32(hasher.finalize().into())),
             n => hasher.update(&buf[..n]),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Ends {
+        session: Session,
+        events: SyncSender<Event>,
+        _written: Receiver<Vec<u8>>,
+        stderr: Arc<Mutex<Capture>>,
+    }
+
+    fn session(max_line_bytes: usize) -> Ends {
+        let (events, events_rx) = mpsc::sync_channel(4);
+        let (writer, written) = mpsc::channel();
+        let stderr = Arc::new(Mutex::new(Capture {
+            done: true,
+            ..Capture::default()
+        }));
+        Ends {
+            session: Session::new(events_rx, writer, Arc::clone(&stderr), max_line_bytes),
+            events,
+            _written: written,
+            stderr,
+        }
+    }
+
+    /// What `next_line` says of `len` bytes with no newline.
+    fn read(max_line: usize, len: usize, limit: Option<u64>) -> &'static str {
+        let mut ends = session(max_line);
+        ends.session.pending = vec![b'a'; len];
+        match ends.session.next_line(0, limit) {
+            Ok(None) => "more",
+            Ok(Some(_)) => "line",
+            Err(Halt::Fault(_)) => "long line",
+            Err(Halt::OutputLimit) => "output limit",
+        }
+    }
+
+    #[test]
+    fn the_lower_bound_decides_and_each_holds_at_its_limit() {
+        let slack = OUTPUT_SLACK as usize;
+        assert_eq!(read(2000, 1000 + slack, Some(1000)), "more");
+        assert_eq!(read(2000, 1001 + slack, Some(1000)), "output limit");
+        assert_eq!(read(1024, 1025, None), "long line");
+        // Both passed: the line bound lower, equal, higher.
+        assert_eq!(read(1024, 3000, Some(1000)), "long line");
+        assert_eq!(read(1000 + slack, 3000, Some(1000)), "output limit");
+        assert_eq!(read(2000, 3000, Some(1000)), "output limit");
+    }
+
+    #[test]
+    fn a_failed_read_or_write_is_named_at_the_offset_reached() {
+        for event in [
+            Event::ReadFailed("gone".to_string()),
+            Event::WriteFailed("gone".to_string()),
+        ] {
+            let mut ends = session(1024);
+            ends.session.consumed = 10;
+            ends.session.pending = b"abc".to_vec();
+            ends.events.send(event).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            // The call starts at offset 10.
+            let e = match ends.session.exchange(Vec::new(), 1, deadline, None) {
+                Err(e) => e.to_string(),
+                Ok(_) => panic!("accepted"),
+            };
+            assert!(e.contains("stream_offset=13, error=gone"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_child_that_exits_within_the_grace_is_not_killed() {
+        let mut ends = session(1024);
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "sleep 0.3; exit 7"]);
+        ends.session.child = Some(tree::start(&mut command).unwrap());
+        let how = ends.session.end_child(Duration::from_secs(20));
+        assert_eq!(how, "exit=exit status: 7");
+    }
+
+    #[test]
+    fn a_stderr_that_never_ends_does_not_hold_the_refusal() {
+        let ends = session(1024);
+        ends.stderr.lock().unwrap().done = false;
+        let session = ends.session;
+        let (told, text) = mpsc::channel();
+        thread::spawn(move || told.send(session.stderr_text()));
+        let text = text.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(text.contains("stderr_complete=false"), "{text}");
+    }
+
+    #[test]
+    fn the_configuration_bounds_hold_at_their_limits_and_no_nul_passes() {
+        let config = || McpConfig::new(PathBuf::from("/p"), Digest32::ZERO, PathBuf::from("/"));
+        for (line, startup) in [(MIN_LINE_BYTES, 1), (MAX_LINE_BYTES, MAX_STARTUP_MILLIS)] {
+            let mut c = config();
+            c.max_line_bytes = line;
+            c.startup_millis = startup;
+            assert!(check_config(&c).is_ok(), "{line} {startup}");
+        }
+        for (key, value) in [("A\0", "x"), ("A", "x\0")] {
+            let mut c = config();
+            c.env = vec![(key.to_string(), value.to_string())];
+            let e = check_config(&c).unwrap_err().to_string();
+            assert!(e.contains("cannot be passed to a process"), "{e}");
         }
     }
 }

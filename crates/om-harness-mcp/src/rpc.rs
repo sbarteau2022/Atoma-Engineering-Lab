@@ -471,6 +471,11 @@ mod tests {
                 "integer",
             ),
             (
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":5}}"#,
+                52,
+                "error.message is integer",
+            ),
+            (
                 r#"{"jsonrpc":"2.0","id":1,"error":{"code":1}}"#,
                 32,
                 "no message",
@@ -500,6 +505,20 @@ mod tests {
             assert_eq!(error.offset, offset, "{line}: {error}");
             assert!(error.what.contains(needle), "{line}: {error}");
         }
+    }
+
+    #[test]
+    fn the_sixty_fifth_notification_ends_the_wait() {
+        let note = || Message::Notification {
+            method: "notifications/message".to_string(),
+        };
+        let mut wait = Wait::new(1);
+        for n in 1..=MAX_NOTIFICATIONS {
+            assert!(wait.take(note(), b"", 0, "here").is_ok(), "{n}");
+        }
+        assert_eq!(MAX_NOTIFICATIONS, 64);
+        let (what, _) = wait.take(note(), b"", 0, "here").unwrap_err();
+        assert!(what.contains("too many notifications"), "{what}");
     }
 
     #[test]
@@ -540,6 +559,16 @@ mod tests {
             let error = check_arguments(bytes).expect_err(&String::from_utf8_lossy(bytes));
             assert!(error.to_string().contains(needle), "{error}");
         }
+        let error = check_arguments(br#"{"b":1,"a":2}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("offset=2,"), "{error}");
+        let at = format!(
+            "{{\"a\":\"{}\"}}",
+            "x".repeat(MAX_TOOL_ARGUMENT_BYTES - r#"{"a":""}"#.len())
+        );
+        assert_eq!(at.len(), MAX_TOOL_ARGUMENT_BYTES);
+        assert!(check_arguments(at.as_bytes()).is_ok());
         let long = format!("{{\"a\":\"{}\"}}", "x".repeat(MAX_TOOL_ARGUMENT_BYTES));
         assert!(check_arguments(long.as_bytes())
             .expect_err("refused")

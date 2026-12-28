@@ -202,6 +202,15 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_that_is_refused_is_shown_as_an_error_report() {
+        let got = EngineeringVerifier
+            .verify(b"engineering_verify", b"[1]")
+            .unwrap();
+        let want = br#"{"error":"manifest must be an object","passed":false}"#;
+        assert_eq!(got, VerifyAnswer::Fail(want.to_vec()));
+    }
+
+    #[test]
     fn the_verifier_port_passes_a_clean_manifest_and_fails_a_bad_one() {
         let mut port = EngineeringVerifier;
         let clean = port.verify(b"engineering_verify", &case("clean")).unwrap();

@@ -60,7 +60,7 @@ use om_harness::ir::harness::Digest32;
 use om_ir::OmError;
 use om_json as json;
 use sha2::{Digest, Sha256};
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 /// The identity scheme of an HTTP server's executor.
@@ -222,10 +222,14 @@ fn is_loopback(authority: &str) -> bool {
         return true;
     }
     host.eq_ignore_ascii_case("localhost")
-        && (host, port).to_socket_addrs().is_ok_and(|addrs| {
-            let addrs: Vec<_> = addrs.collect();
-            !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())
-        })
+        && (host, port)
+            .to_socket_addrs()
+            .is_ok_and(|addrs| all_loopback(&addrs.collect::<Vec<_>>()))
+}
+
+/// At least one address, and every one of them loopback.
+fn all_loopback(addrs: &[SocketAddr]) -> bool {
+    !addrs.is_empty() && addrs.iter().all(|a| a.ip().is_loopback())
 }
 
 fn session_id_ok(id: &str) -> bool {
@@ -672,6 +676,15 @@ mod tests {
                 "{bad}: {e}"
             );
         }
+    }
+
+    #[test]
+    fn a_name_is_loopback_only_if_it_has_addresses_and_all_are() {
+        let near: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let far: SocketAddr = "10.0.0.1:1".parse().unwrap();
+        assert!(all_loopback(&[near]));
+        assert!(!all_loopback(&[]));
+        assert!(!all_loopback(&[near, far]));
     }
 
     #[test]

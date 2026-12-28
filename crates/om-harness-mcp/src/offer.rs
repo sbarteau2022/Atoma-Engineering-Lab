@@ -273,7 +273,7 @@ impl Read<'_> {
         prefix: &str,
         nesting: usize,
     ) -> Result<Vec<ParamDecl>, OmError> {
-        let mut names: BTreeSet<&str> = BTreeSet::new();
+        let mut names: Vec<&str> = Vec::new();
         if let Some(required) = required {
             let Some(items) = required.as_array() else {
                 return Err(self.refuse(
@@ -288,17 +288,18 @@ impl Read<'_> {
                         format!("property={prefix:?}, kind={}", item.kind()),
                     ));
                 };
-                names.insert(text);
+                names.push(text);
             }
         }
         let declared = properties.and_then(Node::as_object).unwrap_or(&[]);
         let has: BTreeSet<&str> = declared.iter().map(|m| m.key.as_str()).collect();
-        if let Some(wanted) = names.difference(&has).next() {
+        if let Some(wanted) = names.iter().find(|name| !has.contains(*name)) {
             return Err(self.refuse(
                 "required names a property the schema does not declare",
                 format!("property={:?}", joined(prefix, wanted)),
             ));
         }
+        let names: BTreeSet<&str> = names.into_iter().collect();
         let mut params = Vec::with_capacity(declared.len());
         for member in declared {
             let path = joined(prefix, &member.key);
@@ -746,6 +747,19 @@ mod tests {
     }
 
     #[test]
+    fn every_bound_holds_at_its_limit() {
+        let listed_x = listed("t", r#"{"type":"object"}"#);
+        assert!(tool_offer(&listed_x, MAX_STRING_BYTES, MAX_ARRAY_ITEMS).is_ok());
+        assert!(tool_offer(&listed_x, MAX_STRING_BYTES + 1, 1).is_err());
+        assert!(tool_offer(&listed_x, 1, MAX_ARRAY_ITEMS + 1).is_err());
+        // A minimum equal to its maximum.
+        one(r#"{"type":"integer","minimum":3,"maximum":3}"#);
+        one(r#"{"type":"array","items":{"type":"boolean"},"minItems":2,"maxItems":2}"#);
+        let longest = "e".repeat(MAX_ENUM_VALUE_BYTES);
+        one(&format!(r#"{{"type":"string","enum":["{longest}"]}}"#));
+    }
+
+    #[test]
     fn the_three_types_are_read_with_their_bounds_in_name_order() {
         let offer = offer(
             r#"{"type":"object","properties":{"z":{"type":"boolean"},"a":{"type":"string","maxLength":7,"description":"the a"},"m":{"type":"integer","minimum":-2,"maximum":9}},"required":["a","m"],"additionalProperties":false}"#,
@@ -1027,7 +1041,7 @@ mod tests {
             "required on an object with no properties",
         );
         refused_x(
-            r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["b"]}"#,
+            r#"{"type":"object","properties":{"a":{"type":"string"}},"required":["b","a","0"]}"#,
             "property=\"x.b\"",
         );
         refused_x(

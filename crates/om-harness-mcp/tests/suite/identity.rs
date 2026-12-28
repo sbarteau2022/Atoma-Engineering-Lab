@@ -239,16 +239,25 @@ fn a_variable_given_by_name_reaches_the_child_and_its_value_nothing_else() {
     );
     assert_eq!(two.identity(), one.identity());
 
-    // A server that says it aloud does not put it into a refusal, whole or
-    // cut, nor into what later calls are told.
-    let mut config = rig.config("tells");
-    config.env_from = vec![EnvFrom::read("TOKEN", "OM_MCP_TEST_FROM_A").unwrap()];
-    let mut teller = McpClient::start(config).unwrap();
-    for _ in 0..2 {
-        let text = message(call(&mut teller, "env", "{}", &easy()).unwrap_err());
-        assert!(text.contains("*** is not json"), "{text}");
+    // A server that says it aloud does not put it into a refusal, whole, cut
+    // or escaped, nor into what later calls are told.
+    for value in ["the-value-two", "the-\"valve\\two\u{e4}"] {
+        std::env::set_var("OM_MCP_TEST_FROM_SAID", value);
+        let said = |mode| {
+            let mut config = rig.config(mode);
+            config.env_from = vec![EnvFrom::read("TOKEN", "OM_MCP_TEST_FROM_SAID").unwrap()];
+            McpClient::start(config)
+        };
+        let mut teller = said("tells").unwrap();
+        for _ in 0..2 {
+            let text = message(call(&mut teller, "env", "{}", &easy()).unwrap_err());
+            assert!(text.contains("*** is not json"), "{text}");
+            assert!(text.contains("-*****"), "{text}");
+            assert!(!text.contains("the-") && !text.contains("valve"), "{text}");
+        }
+        let text = message(said("tells-init").err().unwrap());
         assert!(text.contains("-*****"), "{text}");
-        assert!(!text.contains("the-"), "{text}");
+        assert!(!text.contains("the-") && !text.contains("valve"), "{text}");
     }
 
     // What cannot be read is refused by its names.
@@ -496,4 +505,10 @@ mod pinned {
             ]
         );
     }
+}
+
+#[test]
+fn a_variable_given_by_name_says_both_names() {
+    let entry = EnvFrom::read("CHILD_PATH", "PATH").unwrap();
+    assert_eq!((entry.key(), entry.from()), ("CHILD_PATH", "PATH"));
 }

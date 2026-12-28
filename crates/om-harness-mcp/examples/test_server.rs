@@ -192,6 +192,16 @@ fn handle_initialize(out: &mut Out, id: i64, s: &Settings) {
             ));
             return;
         }
+        "tells-init" => {
+            // Its token across the end of what a refusal shows.
+            let token = std::env::var("TOKEN").unwrap_or_default();
+            let error = format!("{}{token}", "-".repeat(150 - 40));
+            out.line(&format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":1,\"message\":{}}}}}",
+                quoted(&error)
+            ));
+            return;
+        }
         "slow-start" => std::thread::sleep(Duration::from_millis(3000)),
         _ => {}
     }
@@ -447,7 +457,7 @@ fn handle_call(out: &mut Out, id: i64, params: Option<&Node>, input: &[u8], s: &
             // Its token on both streams, once across the end of what is shown.
             let token = std::env::var("TOKEN").unwrap_or_default();
             eprintln!("{token}{}{token}", "-".repeat(155 - token.len()));
-            out.line(&format!("{token} is not json"));
+            out.line(&format!("{} {token} is not json {token}", quoted(&token)));
         }
         "trailing" => out.line(&format!("{head}{result}}} {{}}")),
         "oversized" => out.line(&format!("{head}{}}}", text_result(&"a".repeat(s.oversize)))),
