@@ -19,6 +19,7 @@
 //! | `graph` | `exec`: how the work hangs together ([`crate::context`]) and the code it touches ([`crate::code`]) |
 //! | `sitrep`, `delegate`, `integrate`, `sign_off` | the lead's of a brigade ([`crate::board`], [`crate::delegate`], [`crate::workspace`]) |
 //! | `run_program` | a subagent's: `exec` of one Python program it wrote, in its workspace ([`workspace::run`]) |
+//! | `team` | the lead's: the agents at work, their use, and its orders ([`crate::team`]) |
 //! | `run_check`, `certify` | QA's: the fixed check, and the verdict on the files |
 //! | `file_findings` | the other signers' |
 //!
@@ -52,9 +53,11 @@ use crate::delegate::{books_of, delegate, sign_off, spreadsheet, unpackaged, LEA
 use crate::deliverables::{missing, quoted, Watch};
 use crate::gate::REFUSALS;
 use crate::mcp::{McpClient, Part};
+use crate::meter::PARTS;
 use crate::packet::{absolute, clip, within, Packet, Role, EDGES};
 use crate::plan::Desk;
 use crate::session::{Fault, Limits, Session};
+use crate::team;
 use crate::workspace;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
@@ -70,7 +73,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Hashed first in the transport's identity.
-pub const TOOLS_SCHEME: &str = "om-ple-tools-v6";
+pub const TOOLS_SCHEME: &str = "om-ple-tools-v7";
 /// The calls a lead with a brigade may make before it has filed its report.
 const GRACE: u32 = 12;
 /// The place of a finding that says only that a signer did not verify something.
@@ -180,6 +183,7 @@ enum Kind {
     Sitrep,
     Integrate,
     SignOff,
+    Team,
     Graph,
     RunProgram,
     RunCheck,
@@ -213,7 +217,11 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
         Some(Role::Signer(_)) => out.push(Kind::FileFindings),
         _ => {}
     }
-    out.extend([Kind::Find, Kind::Engineering]);
+    // A subagent is told what it may read and need not look for it.
+    if role.is_none() {
+        out.push(Kind::Find);
+    }
+    out.push(Kind::Engineering);
     if readers {
         out.push(Kind::Document);
     }
@@ -227,7 +235,13 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
         out.push(Kind::Graph);
     }
     if role.is_none() && team {
-        out.extend([Kind::Sitrep, Kind::Delegate, Kind::Integrate, Kind::SignOff]);
+        out.extend([
+            Kind::Sitrep,
+            Kind::Delegate,
+            Kind::Team,
+            Kind::Integrate,
+            Kind::SignOff,
+        ]);
     }
     out
 }
@@ -272,10 +286,23 @@ fn text(max_bytes: u32) -> ParamType {
     ParamType::Str { max_bytes }
 }
 
+/// What an agent may use, part by part.
+fn allocation(description: &str) -> ParamDecl {
+    let props =
+        PARTS.map(|(name, lo, hi, about)| param(name, ParamType::Int { lo, hi }, false, about));
+    let ty = ParamType::Object {
+        props: props.to_vec(),
+    };
+    param("allocation", ty, false, description)
+}
+
 const LONG: u32 = 1 << 20;
 const PATH: &str = "The file's path, absolute or relative to the task's working directory.";
 
-fn offer(kind: Kind, limits: &Limits, subagents: u32, child: bool) -> ToolOffer {
+fn offer(kind: Kind, limits: &Limits, subagents: u32, packet: Option<&Packet>) -> ToolOffer {
+    let child = packet.is_some();
+    let seconds = packet.map_or(0, |p| p.allocation.program_seconds);
+    let limit = format!("Seconds before it is stopped, with all it started; {seconds}, the most there are, when left out.");
     let line = ParamType::Int {
         lo: 1,
         hi: 100_000_000,
@@ -459,7 +486,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                     "timeout_sec",
                     ParamType::Int { lo: 1, hi: exec_max },
                     false,
-                    "Seconds before it is stopped; 120 when left out.",
+                    &limit,
                 ),
             ],
         ),
@@ -491,8 +518,19 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             ]}, "One finding.", 100), true, "The findings."),
             param("unverified", list(text(1024), "One result: its name, and why you could not work it.", 200), true, "Every result in the files that you did not work again yourself from the sources and find the same: one a line. It goes back as not verified. Empty only if you did work them all."),],
         ),
+        Kind::Team => (
+            "team",
+            "The agents at work for you, after delegate or sign_off returned before they were done. Every answer shows what each has used of its allocation, how its programs went and when it last wrote a file of its package. Until all are done you can read, and change nothing.",
+            vec![
+                param("action", one_of(&["restart", "stop", "wait"]), true, "wait: all go on. stop: end one package. restart: end its agent and start it again in the same workspace, at most twice."),
+                allocation("For restart: what the new agent may use, where it differs from before."),
+                param("instruction", text(8192), false, "For restart: what to do another way, from what you saw in its workspace. It stands first in the new agent's report."),
+                param("package", text(40), false, "For stop and restart: the package's name, or whole-result for those who read the whole."),
+            ],
+        ),
         Kind::Delegate => {
             let mut props = vec![
+                allocation("What each agent on it may use in one round. One that is over it is stopped and you are told. No agent is told of it, so do not write it in the brief."),
                 param("brief", text(32_768), true, "What to do, the output files with their exact format, and what is out of scope. The engineer sees this, the objective, and the givens, inputs and requirements you name; nothing else of the task."),
                 param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory; a path of the working directory in it, relative or whole, means that copy. Write paths plainly, and a program of more than a line as a here-document (python3 - <<'EOF', its lines, EOF alone on a line), where no quote is escaped. It must fail when the files are wrong. If the package is a program that makes a file, have the check run it first."),
             ];
@@ -512,7 +550,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
             ]);
             (
                 "delegate",
-                "Give scoped packages to engineers who work at the same time, each locked in a workspace of its own, and wait for all of them. When a package is handed in its check is run, and those who must sign it read it; what they find goes back to its engineer, for up to three rounds. Only what all of them signed comes to you certified, and nothing reaches the real folder until you integrate it.",
+                "Give scoped packages to engineers who work at the same time, each locked in a workspace of its own, and wait for them. It also returns when an agent has used up its allocation or seems to go in circles; then use team. When a package is handed in its check is run, and those who must sign it read it; what they find goes back to its engineer, for up to three rounds. Only what all of them signed comes to you certified, and nothing reaches the real folder until you integrate it.",
                 vec![
                     minutes("The time each package may take, its rounds and signatures included. At most two thirds of your own time left is given."),
                     param(
@@ -601,7 +639,7 @@ impl PleTools {
         );
         let mut offers = Vec::new();
         for kind in kinds {
-            let offer = offer(kind, &limits, subagents, packet.is_some());
+            let offer = offer(kind, &limits, subagents, packet.as_ref());
             let mut schema = Vec::new();
             om_harness_model::wire::render_tools(&mut schema, std::slice::from_ref(&offer))
                 .map_err(|e| e.to_string())?;
@@ -648,7 +686,7 @@ impl PleTools {
         self.offers
             .iter()
             .map(|(_, kind, _)| match kind {
-                Kind::Delegate | Kind::SignOff => 86_400_000,
+                Kind::Delegate | Kind::SignOff | Kind::Team => 86_400_000,
                 _ => one,
             })
             .collect()
@@ -774,6 +812,15 @@ impl PleTools {
         Ok(out)
     }
 
+    /// Notes that a file of the package was written.
+    fn wrote(&self, path: &str) {
+        if let (Some(packet), Some(meter)) = (&self.packet, self.session.meter()) {
+            if packet.owned(&self.named(path)) {
+                meter.wrote();
+            }
+        }
+    }
+
     fn write(&self, path: &str, content: &str) -> Result<String, String> {
         if let Some(packet) = &self.packet {
             if !packet.may_write(&self.named(path)) {
@@ -793,6 +840,7 @@ impl PleTools {
         self.session
             .write_file(&self.place(path)?, content.as_bytes())
             .map_err(words)?;
+        self.wrote(path);
         Ok(format!("wrote {} bytes to {path}", content.len()))
     }
 
@@ -880,6 +928,7 @@ impl PleTools {
         self.session
             .write_file(&self.place(to)?, &bytes)
             .map_err(words)?;
+        self.wrote(to);
         self.desk.board.export(&self.named(to), &agent, &sum)?;
         let books = books_of(&self.desk, &agent)?;
         let open: usize = books.iter().map(|(_, b)| b.open().len()).sum();
@@ -1086,7 +1135,7 @@ impl PleTools {
         for arg in args {
             let _ = write!(command, " {}", quoted(arg));
         }
-        let ran = workspace::run(&self.desk, packet, path, &command, seconds, &why)?;
+        let ran = workspace::run(&self.desk, packet, path, &command, Some((seconds, &why)))?;
         let same = packet.sums.is_empty()
             || workspace::sums(&self.session, &packet.root, &packet.owns)? == packet.sums;
         match (ran.passed, same) {
@@ -1227,6 +1276,26 @@ impl PleTools {
         self.calls += 1;
         if self.packet.is_some() || self.desk.settings.subagents == 0 {
             return None;
+        }
+        if let Some(names) = team::at_work(&self.desk) {
+            let reads = matches!(
+                call,
+                Call::Team(_)
+                    | Call::Read(..)
+                    | Call::View(_)
+                    | Call::Find(..)
+                    | Call::Document(_)
+                    | Call::Engineering(_)
+                    | Call::Graph(..)
+                    | Call::Sitrep(None)
+                    | Call::Preflight
+            );
+            if !reads {
+                return Some(format!(
+                    "refused: the team is still at work ({}). Until it is done you can read and change nothing: call team",
+                    names.join(", ")
+                ));
+            }
         }
         let path = match call {
             Call::Write(path, _) | Call::Edit(path, _, _) => Some(*path),
@@ -1372,6 +1441,7 @@ impl PleTools {
             Call::SignOff(seats, minutes) => sign_off(&self.desk, seats, minutes, self.ends),
             Call::Graph(of, about) => self.graph(of, about),
             Call::Integrate(package) => workspace::integrate(&self.desk, package),
+            Call::Team(ask) => team::order(&self.desk, ask),
             Call::Preflight => Ok(crate::gate::preflight(&self.desk, &self.session)),
             Call::Sitrep(report) => {
                 if let Some(report) = report {
@@ -1473,6 +1543,9 @@ impl ToolTransport for PleTools {
             Ok(text) => (false, text),
             Err(text) => (true, text),
         };
+        if let Some(meter) = self.session.meter() {
+            meter.called(!failed);
+        }
         if let Some(notice) = self.watch.as_mut().and_then(|w| w.notice(&self.session)) {
             text.push_str(&notice);
         }
@@ -1502,7 +1575,10 @@ mod tests {
             Kind::Delegate,
             Kind::Integrate,
             Kind::SignOff,
+            Kind::Team,
+            Kind::Find,
         ];
+        assert!(lead.iter().all(|k| of(None).contains(k)));
         let signers = Seat::ALL.map(Role::Signer);
         for role in [Role::Engineer].into_iter().chain(signers) {
             let has = of(Some(role));

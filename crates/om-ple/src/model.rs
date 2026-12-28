@@ -29,6 +29,7 @@
 use crate::delegate::MAX_PACKETS;
 use crate::documents::Readers;
 use crate::egress::{Egress, Proxies};
+use crate::meter::Meter;
 use crate::session::Session;
 use crate::stream::{assemble, events, Fields, Held, Kept, NO_USAGE};
 use crate::tools::{image_keys, Image, ImageShelf};
@@ -75,7 +76,14 @@ pub struct Settings {
     pub subagents: u32,
     /// The document readers, when they are installed.
     pub readers: Option<Readers>,
+    /// `OM_PLE_FIRST_USER`: the first user number given to a workspace. What
+    /// a workspace left running is ended by its user, so harnesses whose
+    /// task containers share one machine's processes need numbers apart.
+    pub first_user: u32,
 }
+
+/// No image gives numbers this high to its own users.
+const FIRST_USER: u32 = 61_000;
 
 impl Settings {
     /// The settings of an environment. A model this build does not know is
@@ -143,6 +151,7 @@ impl Settings {
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
             subagents,
+            first_user: number("OM_PLE_FIRST_USER")?.unwrap_or(FIRST_USER),
             readers: get("OM_PLE_PYTHON")
                 .zip(get("OM_PLE_READERS"))
                 .map(|(python, folder)| Readers {
@@ -596,7 +605,8 @@ impl StreamPort {
     /// Asks once, with the wall that is left.
     fn ask(&mut self, body: &[u8], ends: Instant, seen: &mut Seen) -> Result<ModelReply, Failed> {
         let wall = ends.saturating_duration_since(Instant::now());
-        if wall.is_zero() || self.session.over() {
+        let may = self.session.meter().is_none_or(Meter::may_ask);
+        if wall.is_zero() || !may || self.session.over() {
             return Err(http_failure(HttpError::TimedOut).into());
         }
         let failed = |e: ModelError| {
@@ -605,7 +615,7 @@ impl StreamPort {
         };
         let answer = self
             .egress
-            .post(body, wall, &mut seen.when)
+            .post(body, wall, &mut seen.when, &|| self.session.over())
             .map_err(|e| failed(http_failure(e)))?;
         if !(200..300).contains(&answer.status) {
             // The failure's own words hold only the head of this.

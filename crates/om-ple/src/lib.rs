@@ -22,12 +22,14 @@ pub mod documents;
 pub mod egress;
 pub mod gate;
 pub mod mcp;
+pub mod meter;
 pub mod model;
 pub mod packet;
 pub mod plan;
 pub mod receipts;
 pub mod session;
 pub mod stream;
+pub mod team;
 pub mod tools;
 pub mod workspace;
 
@@ -99,6 +101,8 @@ impl Server {
                 checks: Mutex::new(()),
                 users: AtomicU32::new(0),
                 walled: OnceLock::new(),
+                meters: meter::Meters::default(),
+                team: Mutex::new(None),
             })
         }))
         .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));

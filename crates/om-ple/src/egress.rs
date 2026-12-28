@@ -11,14 +11,15 @@
 //! the request carries the key. A loopback host, and a host `NO_PROXY`
 //! names, is never sent through a proxy.
 
+use crate::session::LOOK_EVERY;
 use om_hosted::http1::{
     read_response, read_response_timed, write_all, Arrivals, Deadline, HttpError, Response, Wire,
 };
 use rustls::pki_types::ServerName;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The largest reply body read.
 const MAX_REPLY: usize = 48 << 20;
@@ -167,6 +168,55 @@ impl Wire for TlsStream {
     }
 }
 
+/// A wire whose reads end when what they wait for is no longer wanted.
+struct Watched<'a> {
+    wire: &'a mut dyn Wire,
+    /// How long the next read may wait.
+    within: Duration,
+    over: &'a dyn Fn() -> bool,
+}
+
+impl Read for Watched<'_> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let until = Instant::now() + self.within;
+        loop {
+            if (self.over)() {
+                return Err(std::io::ErrorKind::ConnectionAborted.into());
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            let look = left.clamp(Duration::from_millis(1), LOOK_EVERY);
+            self.wire.read_within(look)?;
+            match self.wire.read(into) {
+                Err(e)
+                    if !left.is_zero()
+                        && matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                done => return done,
+            }
+        }
+    }
+}
+
+impl Write for Watched<'_> {
+    fn write(&mut self, from: &[u8]) -> std::io::Result<usize> {
+        self.wire.write(from)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.wire.flush()
+    }
+}
+
+impl Wire for Watched<'_> {
+    fn read_within(&mut self, within: Duration) -> std::io::Result<()> {
+        self.within = within;
+        Ok(())
+    }
+
+    fn write_within(&mut self, within: Duration) -> std::io::Result<()> {
+        self.wire.write_within(within)
+    }
+}
+
 impl Egress {
     pub fn new(url: &str, key: &str, proxies: &Proxies) -> Result<Egress, String> {
         let to = Address::parse(url).map_err(|e| format!("the model endpoint: {e}"))?;
@@ -213,12 +263,13 @@ impl Egress {
     }
 
     /// One POST of `body`, its whole answer read within `wall`, and in `when`
-    /// the moments its parts came.
+    /// the moments its parts came. It is given up once `over` says so.
     pub fn post(
         &self,
         body: &[u8],
         wall: Duration,
         when: &mut Arrivals,
+        over: &dyn Fn() -> bool,
     ) -> Result<Response, HttpError> {
         let deadline = Deadline::after(wall);
         let mut conn = self.connect(&deadline)?;
@@ -240,7 +291,12 @@ impl Egress {
         head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
         write_all(wire, head.as_bytes(), &deadline)?;
         write_all(wire, body, &deadline)?;
-        read_response_timed(wire, &deadline, MAX_REPLY, true, when)
+        let mut wire = Watched {
+            wire,
+            within: wall,
+            over,
+        };
+        read_response_timed(&mut wire, &deadline, MAX_REPLY, true, when)
     }
 
     fn proxy_auth(&self) -> String {
@@ -379,6 +435,39 @@ mod tests {
         assert!(!p.excepts("xa.example"));
     }
 
+    /// An answer that comes in pieces with pauses longer than one look is read
+    /// whole; one that is no longer wanted is given up in the middle.
+    #[test]
+    fn a_reply_is_waited_for_and_given_up_when_its_agent_is_stopped() {
+        let ask = |stops: bool| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || {
+                let (mut s, _) = listener.accept().unwrap();
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab")
+                    .unwrap();
+                std::thread::sleep(LOOK_EVERY * 3);
+                // The other end may be gone.
+                let _ = s.write_all(b"cd");
+                let _ = s.read(&mut [0; 1024]);
+            });
+            let url = format!("http://127.0.0.1:{port}/v1");
+            let started = Instant::now();
+            let got = Egress::new(&url, "k", &Proxies::default()).unwrap().post(
+                b"{}",
+                Duration::from_secs(5),
+                &mut Arrivals::default(),
+                &|| stops && started.elapsed() > LOOK_EVERY,
+            );
+            let took = started.elapsed();
+            server.join().unwrap();
+            (got, took)
+        };
+        assert_eq!(ask(false).0.unwrap().body, b"abcd");
+        let (got, took) = ask(true);
+        assert!(got.is_err() && took < LOOK_EVERY * 3, "{took:?}");
+    }
+
     /// One accepted connection: what it read up to the blank line, after
     /// answering `answer`.
     fn once(answer: &'static str) -> (u16, std::thread::JoinHandle<String>) {
@@ -407,7 +496,12 @@ mod tests {
         };
         let out = Egress::new("https://models.example/v1", "secret", &proxies).unwrap();
         let e = out
-            .post(b"{}", Duration::from_secs(5), &mut Arrivals::default())
+            .post(
+                b"{}",
+                Duration::from_secs(5),
+                &mut Arrivals::default(),
+                &|| false,
+            )
             .unwrap_err();
         assert!(matches!(e, HttpError::Connect(_)), "{e}");
         let seen = seen.join().unwrap();
@@ -426,7 +520,12 @@ mod tests {
         };
         let out = Egress::new("http://gateway:4000/v1/x", "k", &proxies).unwrap();
         let answer = out
-            .post(b"", Duration::from_secs(5), &mut Arrivals::default())
+            .post(
+                b"",
+                Duration::from_secs(5),
+                &mut Arrivals::default(),
+                &|| false,
+            )
             .unwrap();
         assert_eq!((answer.status, answer.body.as_slice()), (200, &b"ok"[..]));
         assert!(seen

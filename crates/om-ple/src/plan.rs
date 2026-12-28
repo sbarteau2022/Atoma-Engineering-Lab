@@ -16,10 +16,12 @@ use crate::deliverables::{self, Watch};
 use crate::egress::Proxies;
 use crate::gate::{FinishGate, FINISH_GATE};
 use crate::mcp::McpClient;
+use crate::meter::Meters;
 use crate::model::{Settings, StreamPort};
 use crate::packet::{Packet, Role};
 use crate::receipts;
 use crate::session::{Session, Task};
+use crate::team::Team;
 use crate::tools::{For, PleTools};
 use crate::workspace;
 use om_coord::SpoolEndpoint;
@@ -74,14 +76,15 @@ const LEAD: &str = "
 
 You are the principal engineer and lead a brigade. You are its integration engineer: you settle what is to be done, engineers do it in packages, others sign each package before it reaches you, and you alone put it in the real folder and wire it together. You alone have a shell. Deliverables are made by the brigade, not by you: do not solve the task yourself first, for what you work alone is not handed in and the time is the brigade's.
 1. Read the task and its inputs, settle which source governs where two disagree, and file the master situation report with sitrep before you write anything. Work a given that is not simply read in calc. Keep the report true: file it again when a given, a decision or a finding changes.
-2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell, only the running of its own Python programs; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. A calculation or computation workbook with no layout of the task's own needs no program: whoever worked it writes it as a live Excel file with calc, action export. Give each file one owner and each package a check that fails when the files are wrong. Results that a model of many steps gives (a frame, a routing, a search) are a package of their own, before what rests on them. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find.
+2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell, only the running of its own Python programs; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. A calculation or computation workbook with no layout of the task's own needs no program: whoever worked it writes it as a live Excel file with calc, action export. Give each file one owner and each package a check that fails when the files are wrong. Results that a model of many steps gives (a frame, a routing, a search) are a package of their own, before what rests on them. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find. Each agent has an allocation, which you may set for a package that needs more or less than usual, and one program of an agent is stopped after a minute with all it started: raise that only for a program known to need it.
+   When delegate or sign_off returns with the team still at work, an agent has used up its allocation or seems to go in circles. Judge from the numbers and from what it left in its workspace, soon, for the time runs on: let it go on if the work moves, start it again with another method if the method is wrong, stop it if the package should be cut another way. More of the same after a failure is a waste.
 3. Integrate certified packages one at a time. Give a returned package out again under its name with what you learned.
 4. When the last is in, wire the whole together, open each deliverable as its reader would, then call sign_off: the auditor and QA read the whole. Put right what is right in their findings and call it again; any change to a deliverable voids the signatures.
 You stay responsible for the whole: check what comes back against the inputs, and resolve disagreements by going to the source.";
 
 /// What every subagent is told.
 const CHILD: &str = "\
-You are an engineer on a team doing real engineering work. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell; run_program runs a Python program you wrote. \
+You are an engineer on a team doing real engineering work. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell and no search: your report lists every file you may read, and run_program runs a Python program you wrote. \
 You are in a workspace of your own: every path you name is in it, and nothing outside it can be reached. Your situation report is also at /SITREP.md there; the graph tool shows how the work and its code hang together.
 
 - Do the piece of work you are given and nothing else. Read every input it rests on before you rely on it.
@@ -406,19 +409,20 @@ pub struct Desk {
     pub users: AtomicU32,
     /// Whether a user of its own is a wall here; asked once.
     pub walled: OnceLock<bool>,
+    /// What each subagent uses.
+    pub meters: Meters,
+    /// The agents at work while the lead was given back control.
+    pub team: Mutex<Option<Team>>,
 }
-
-/// The first user a workspace is given to. No image gives numbers this high
-/// to its own.
-const FIRST_USER: u32 = 61_000;
 
 impl Desk {
     /// A user for one workspace, who can write nothing of the real folder;
     /// `None` where the container cannot give one. Which it is is said in the
     /// record and the log.
     pub fn uid(&self) -> Option<u32> {
+        let first = self.settings.first_user;
         let walled = *self.walled.get_or_init(|| {
-            let open = workspace::wall(&self.session, &self.task.workdir, FIRST_USER).err();
+            let open = workspace::wall(&self.session, &self.task.workdir, first).err();
             let how = open.as_ref().map_or_else(
                 || "each check runs as a user of its own".to_string(),
                 |why| format!("checks run as the container's user and the real folder is compared before and after, because {why}"),
@@ -429,7 +433,7 @@ impl Desk {
             }
             open.is_none()
         });
-        walled.then(|| FIRST_USER + 1 + self.users.fetch_add(1, Ordering::Relaxed))
+        walled.then(|| first + 1 + self.users.fetch_add(1, Ordering::Relaxed))
     }
 }
 
@@ -506,6 +510,7 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
         let books = books_of(&desk, LEAD_NAME)?;
         Ok(receipts::with_results(&ended.summary, &books))
     });
+    crate::team::end(&desk);
     if let Ok(answer) = &answer {
         // What goes out if the time ends while the receipts are compiled.
         desk.session.last_words(answer);
@@ -534,7 +539,13 @@ pub fn run_agent(
     let started = Instant::now();
     let (task, settings) = (&desk.task, &desk.settings);
     let mut handle = match packet {
-        Some(packet) => desk.session.for_child(&packet.name()),
+        Some(packet) => {
+            let child = desk.session.for_child(&packet.name());
+            match desk.meters.of(packet) {
+                Some(meter) => child.metered(meter),
+                None => return Err("nothing counts what it uses (a defect in the harness)".into()),
+            }
+        }
         None => desk.session.clone(),
     };
     let work = limit - margin(limit);

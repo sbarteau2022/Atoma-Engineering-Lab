@@ -7,6 +7,8 @@
 use super::fields::{Field, Fields};
 use super::{Desk, Kind};
 use crate::board::{findings, Finding, Package, Seat, Sitrep};
+use crate::meter::Allocation;
+use crate::team::Ask;
 use om_harness::ir::harness_loop::ArgValue;
 use om_json::{Node, Value};
 
@@ -24,6 +26,7 @@ pub(super) enum Call<'a> {
     SignOff(Vec<Seat>, u64),
     Graph(&'a str, &'a str),
     Integrate(&'a str),
+    Team(Ask<'a>),
     Preflight,
     Sitrep(Option<Box<Sitrep>>),
     Find(&'a str, Option<&'a str>),
@@ -130,6 +133,27 @@ impl<'a> Envelope<'a> {
             ),
             Kind::Graph => Call::Graph(f.text("of")?, f.optional_text("about")?.unwrap_or("")),
             Kind::Integrate => Call::Integrate(f.text("package")?),
+            Kind::Team => {
+                let name = || {
+                    f.optional_text("package")?
+                        .ok_or_else(|| "name the package".to_owned())
+                };
+                Call::Team(match f.text("action")? {
+                    "wait" => Ask::Wait,
+                    "stop" => Ask::Stop(name()?),
+                    "restart" => {
+                        let name = name()?;
+                        let how = f
+                            .optional_text("instruction")?
+                            .filter(|i| !i.trim().is_empty())
+                            .ok_or("a restart needs an instruction: what to do another way")?;
+                        let had = desk.board.package(name).map(|p| p.allocation);
+                        let given = node.get("allocation").map(|m| &m.value);
+                        Ask::Restart(name, how, Allocation::read(given, had.unwrap_or_default())?)
+                    }
+                    other => return Err(format!("unknown action {other}")),
+                })
+            }
             Kind::Preflight => Call::Preflight,
             Kind::Sitrep => Call::Sitrep(
                 f.optional_text("objective")?

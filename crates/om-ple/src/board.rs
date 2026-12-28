@@ -18,6 +18,7 @@
 //!
 //! Every change is also a line of `board.jsonl` in the task's record.
 
+use crate::meter::Allocation;
 use om_json::Node;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -298,6 +299,8 @@ pub struct Package {
     pub excused: String,
     /// Whether it may use the task's own applications.
     pub apps: bool,
+    /// What each agent on it may use.
+    pub allocation: Allocation,
     /// 1 for the first try; every handing back starts the next.
     pub round: u32,
     pub state: State,
@@ -485,6 +488,7 @@ impl Board {
                 ("check", &package.check),
                 ("signoffs", &seats.join(", ")),
                 ("signoffs_why", &package.excused),
+                ("allocation", &package.allocation.words()),
                 ("detail", &detail),
             ],
         )?;

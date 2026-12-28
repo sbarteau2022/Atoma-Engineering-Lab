@@ -1035,6 +1035,288 @@ fn what_a_signer_did_not_verify_is_not_signed_and_it_may_run_a_program_to_verify
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `packet` with what the lead allows each agent on it.
+fn allowed(name: &str, owns: Value, check: &str, allocation: Value) -> Value {
+    let mut args = packet(name, owns, check);
+    args["packets"][0]["allocation"] = allocation;
+    args
+}
+
+fn events(record: &Path, event: &str) -> Vec<Value> {
+    std::fs::read_to_string(record.join("board.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|l| l["event"] == event)
+        .collect()
+}
+
+/// A program starts another that leaves its group and would outlive it. Both
+/// end at the limit the lead set. And nobody but the lead can search: each
+/// subagent is told what it may read.
+#[test]
+fn a_program_over_its_limit_is_stopped_with_all_it_started() {
+    let place = Place::new("cut");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
+    let package = place.package();
+    let long = "import os, subprocess, time\n\
+        p = subprocess.Popen(['sleep', '300'], start_new_session=True)\n\
+        open(os.environ['HOME'] + '/pid', 'w').write(str(p.pid))\n\
+        time.sleep(300)\n";
+    let look = "import os\n\
+        pid = open(os.environ['HOME'] + '/pid').read()\n\
+        try:\n    state = open('/proc/' + pid + '/stat').read().split()[2]\n\
+        except OSError:\n    state = 'none'\n\
+        print('left running' if state not in ('none', 'Z') else 'gone')\n";
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", sitrep()),
+            (Who::Lead, 1) => make(
+                "delegate",
+                allowed(
+                    &package,
+                    json!(["out.txt"]),
+                    "test -s out.txt",
+                    json!({"program_seconds": 5}),
+                ),
+            ),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Engineer, 0) => make(
+                "write_file",
+                json!({"path": "/scratch/long.py", "content": long}),
+            ),
+            (Who::Engineer, 1) => make(
+                "run_program",
+                json!({"path": "/scratch/long.py", "timeout_sec": 500}),
+            ),
+            (Who::Engineer, 2) => make(
+                "write_file",
+                json!({"path": "/scratch/look.py", "content": look}),
+            ),
+            (Who::Engineer, 3) => make("run_program", json!({"path": "/scratch/look.py"})),
+            (Who::Engineer, 4) => make("write_file", json!({"path": "out.txt", "content": "x"})),
+            (Who::Engineer, at) => make("finish", finish(at as u32 - 5, "Done.")),
+            (Who::Qa, 0) => make("run_check", json!({})),
+            (Who::Qa, 1) => make(
+                "certify",
+                json!({"findings": [], "integration": true, "genuine": true, "unverified": []}),
+            ),
+            (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
+            (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
+            (Who::Coordinator, _) => panic!("no proposal was made"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
+    send(&mut ws, place.task(7200, "Say what the mass is."));
+    let start = std::time::Instant::now();
+    let (done, logs) = serve(&mut ws, &place.dir);
+    assert_eq!(done, "Seen.", "{logs}");
+    assert!(start.elapsed().as_secs() < 120, "{logs}");
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let engineer = results(last(Who::Engineer));
+    assert!(
+        engineer[1].contains("was stopped after 5 s: no program here may take longer"),
+        "{}\n{logs}",
+        engineer[1]
+    );
+    assert!(engineer[3].contains("gone"), "{}", engineer[3]);
+    assert!(tools(last(Who::Lead)).contains(&"find_files"));
+    for of in [Who::Engineer, Who::Qa, Who::Auditor] {
+        assert!(!tools(last(of)).contains(&"find_files"), "{of:?}");
+        let told = last(of)["messages"][1]["content"].as_str().unwrap();
+        let (_, files) = told
+            .split_once("## Every file you may read")
+            .unwrap_or_else(|| panic!("{of:?}: {told}"));
+        let whole = place.at("loads.csv");
+        assert!(files.contains(whole.to_str().unwrap()), "{of:?}: {files}");
+    }
+    drop(asked);
+    drop(ws);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An agent that has used what the lead gave it is stopped by the harness,
+/// and the lead has the numbers and starts it again in the same workspace
+/// with another method. The whole replays, and nothing of it is said to the
+/// agent.
+#[test]
+fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
+    let place = Place::new("spent");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
+    let package = place.package();
+    let named = package.clone();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        let told = body["messages"][1]["content"].to_string();
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", sitrep()),
+            (Who::Lead, 1) => make(
+                "delegate",
+                allowed(
+                    &package,
+                    json!(["out.txt"]),
+                    "test -s out.txt",
+                    json!({"replies": 4}),
+                ),
+            ),
+            (Who::Lead, 2) => make("bash", json!({"command": "echo mine > out.txt"})),
+            (Who::Lead, 3) => make("finish", json!({"summary": "Too early."})),
+            (Who::Lead, 4) => make(
+                "team",
+                json!({"action": "restart", "package": "nobody",
+                "instruction": "x"}),
+            ),
+            (Who::Lead, 5) => make("team", json!({"action": "restart", "package": package})),
+            (Who::Lead, 6) => make(
+                "team",
+                json!({"action": "restart", "package": package, "allocation": {"replies": 40},
+                    "instruction": "Copy the kept word into out.txt; read nothing."}),
+            ),
+            (Who::Lead, 7) => make("team", json!({"action": "wait"})),
+            (Who::Lead, 8) => make("integrate", json!({"package": package})),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Engineer, at) if told.contains(", round 2") => match at {
+                0 => make("read_file", json!({"path": "/scratch/word.txt"})),
+                1 => make("write_file", json!({"path": "out.txt", "content": "x"})),
+                at => make("finish", finish(at as u32 - 2, "Done.")),
+            },
+            (Who::Engineer, 0) => make(
+                "write_file",
+                json!({"path": "/scratch/word.txt", "content": "kept-word"}),
+            ),
+            (Who::Engineer, at) => make(
+                "read_file",
+                json!({"path": "loads.csv", "first": 1, "last": at}),
+            ),
+            (Who::Qa, 0) => make("run_check", json!({})),
+            (Who::Qa, 1) => make(
+                "certify",
+                json!({"findings": [], "integration": true, "genuine": true, "unverified": []}),
+            ),
+            (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
+            (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
+            (Who::Coordinator, _) => say("Go on."),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
+    send(&mut ws, place.task(7200, "Say what the mass is."));
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let lead = results(last(Who::Lead));
+    for (at, part) in [
+        (1, "used its 4 replies and was stopped"),
+        (1, "40 of 60000 output tokens"),
+        (2, "still at work"),
+        (3, "still at work"),
+        (4, "is not at work"),
+        (5, "instruction"),
+        (6, "CERTIFIED in round 2"),
+        (7, "nobody is at work"),
+        (8, "is in the real folder"),
+    ] {
+        let said = lead.get(at).unwrap_or(&"nothing");
+        assert!(
+            said.contains(part),
+            "{at}: {part:?} is not in {said}\n{logs}"
+        );
+    }
+    let engineer = last(Who::Engineer);
+    let told = engineer["messages"][1]["content"].as_str().unwrap();
+    assert!(told.contains("Copy the kept word into out.txt"), "{told}");
+    assert!(results(engineer)[0].contains("kept-word"));
+    for body in asked.iter().filter(|b| who(b) != Who::Lead) {
+        let text = body["messages"].to_string();
+        for word in ["budget", "token", "allocation", "replies"] {
+            assert!(
+                !text.contains(word),
+                "{:?} is told of {word}: {text}",
+                who(body)
+            );
+        }
+    }
+    drop(asked);
+
+    let kept = records_after(ws, &dir);
+    let record = &kept[0];
+    let first = &events(record, "meter")[0];
+    assert_eq!(first["agent"], json!(named), "{first}");
+    assert_eq!(first["replies"], "4", "{first}");
+    assert_eq!(events(record, "order")[0]["action"], "restart");
+    let receipt: Value =
+        serde_json::from_slice(&std::fs::read(record.join("receipts/receipt.json")).unwrap())
+            .unwrap();
+    assert_eq!(receipt["metering"]["agents"].as_array().unwrap().len(), 4);
+    assert_eq!(receipt["metering"]["orders"][0]["action"], "restart");
+    let said = om_ple::receipts::replay(record, Some(&place.dir));
+    assert!(said.is_ok(), "{said:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two programs in a row that ran out of time are a sign of a method that
+/// does not work. The lead has control back while the agent still runs, and
+/// may let it go on or stop it, which takes effect at once.
+#[test]
+fn a_lead_is_told_of_an_agent_that_thrashes_while_it_runs_and_can_stop_it() {
+    let place = Place::new("spin");
+    let package = place.package();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", sitrep()),
+            (Who::Lead, 1) => make(
+                "delegate",
+                allowed(
+                    &package,
+                    json!(["out.txt"]),
+                    "test -s out.txt",
+                    json!({"program_seconds": 5}),
+                ),
+            ),
+            (Who::Lead, 2) => make("team", json!({"action": "wait"})),
+            (Who::Lead, 3) => make("team", json!({"action": "stop", "package": package})),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Engineer, 0) => make(
+                "write_file",
+                json!({"path": "/scratch/all.py", "content": "import time\ntime.sleep(300)\n"}),
+            ),
+            (Who::Engineer, at) => make(
+                "run_program",
+                json!({"path": "/scratch/all.py", "args": [at.to_string()]}),
+            ),
+            (Who::Coordinator, _) => say("Go on."),
+            (other, _) => panic!("{other:?} has no part in this"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
+    send(&mut ws, place.task(7200, "Say what the mass is."));
+    let (done, logs) = serve(&mut ws, &place.dir);
+    assert_eq!(done, "Seen.", "{logs}");
+    let asked = asked.lock().unwrap();
+    let lead = results(asked.iter().rev().find(|b| who(b) == Who::Lead).unwrap());
+    for at in [1, 2] {
+        assert!(
+            lead[at].contains("2 programs in a row ran out of time"),
+            "{at}: {}\n{logs}",
+            lead[at]
+        );
+        assert!(lead[at].contains("/scratch/all.py"), "{at}: {}", lead[at]);
+    }
+    assert!(lead[3].contains("UNFINISHED"), "{}\n{logs}", lead[3]);
+    drop(asked);
+    let kept = records_after(ws, &dir);
+    assert_eq!(events(&kept[0], "alarm").len(), 2);
+    let orders = events(&kept[0], "order");
+    assert_eq!(orders[0]["action"], "wait");
+    assert_eq!(orders[1]["action"], "stop");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The evaluator gives and takes at most 10 MB of a file at a time. The text
 /// reader needs nothing but Python itself, so this runs anywhere.
 #[test]

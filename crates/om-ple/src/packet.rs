@@ -14,6 +14,7 @@
 //! out, is kept where a path is used ([`crate::workspace::inside`]).
 
 use crate::board::{texts, Board, Package, Seat, State, LEAD, RESULT};
+use crate::meter::Allocation;
 use om_json::Node;
 
 /// Where the workspaces are.
@@ -58,6 +59,9 @@ pub struct Packet {
     pub uid: Option<u32>,
     /// What a signer signs: the digests of the files, taken by the harness.
     pub sums: String,
+    /// What the lead lets it use. The agent is not told, save how long one
+    /// program may take when one was cut.
+    pub allocation: Allocation,
 }
 
 impl Packet {
@@ -471,6 +475,11 @@ pub fn read(
             check,
             seats,
             excused,
+            allocation: Allocation::read(
+                packet.get("allocation").map(|m| &m.value),
+                Allocation::default(),
+            )
+            .map_err(|why| format!("the packet {name:?}: {why}"))?,
             apps: packet
                 .get("uses_applications")
                 .and_then(|m| m.value.as_bool())
@@ -526,6 +535,7 @@ mod tests {
             apps: false,
             uid: None,
             sums: String::new(),
+            allocation: Allocation::default(),
         }
     }
 

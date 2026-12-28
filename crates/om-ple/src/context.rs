@@ -525,6 +525,7 @@ mod tests {
             check: "test -s out.csv".to_string(),
             seats: vec![Seat::Auditor, Seat::Qa],
             excused: String::new(),
+            allocation: crate::meter::Allocation::default(),
             apps: false,
             round,
             state,

@@ -410,6 +410,45 @@ exec \"${{OM_PLE:-om-ple}}\" replay \"$record\" \"$@\"
     )
 }
 
+/// What each agent used of its allocation, when one was stopped or seemed to
+/// go in circles, and what the lead then ordered.
+fn metering(board: &[Fields]) -> Option<Json> {
+    let lines = |event: &'static str, keys: &'static [&'static str]| {
+        let one =
+            |line: &Fields| Json::Obj(keys.iter().map(|k| (*k, field(line, k).into())).collect());
+        Json::List(of(board, event).map(one).collect())
+    };
+    let any = ["meter", "halt", "alarm", "order"]
+        .into_iter()
+        .any(|e| of(board, e).next().is_some());
+    any.then(|| {
+        Json::Obj(vec![
+            (
+                "agents",
+                lines(
+                    "meter",
+                    &[
+                        "agent",
+                        "allocation",
+                        "replies",
+                        "output_tokens",
+                        "program_ms",
+                        "programs_failed",
+                        "programs_out_of_time",
+                        "stopped",
+                    ],
+                ),
+            ),
+            ("stopped", lines("halt", &["agent", "why", "reading"])),
+            ("alarms", lines("alarm", &["agent", "why", "reading"])),
+            (
+                "orders",
+                lines("order", &["action", "package", "instruction", "allocation"]),
+            ),
+        ])
+    })
+}
+
 /// The receipts of the record in `dir`, by their names under [`FOLDER`].
 pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
     let facts = parsed(&dir.join(FACTS))?;
@@ -474,7 +513,7 @@ pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         ("filings", filings(&board)),
     ]);
     let answer = had(&facts, "answer");
-    let receipt = Json::Obj(vec![
+    let mut receipt = vec![
         ("format", "om-ple receipt v1".into()),
         ("head", head.into()),
         ("program", had(&facts, "program").into()),
@@ -496,7 +535,12 @@ pub fn compile(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, String> {
         ("workbook", workbook),
         ("agents", Json::List(runs)),
         ("coordinators", Json::List(coordinators)),
-    ]);
+    ];
+    // A record from before agents were metered compiles to what it was.
+    if let Some(metering) = metering(&board) {
+        receipt.push(("metering", metering));
+    }
+    let receipt = Json::Obj(receipt);
     out.insert(RECEIPT.into(), receipt.bytes());
     out.insert("Adversarial_Audit_Findings.json".into(), findings.bytes());
 

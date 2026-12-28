@@ -230,7 +230,8 @@ impl FinishGate {
         }
         if desk.settings.subagents > 0 {
             for (reason, least, rule) in [
-                ("report", LEAST_LEFT, unreported as Rule),
+                ("team", Duration::ZERO, unwaited as Rule),
+                ("report", LEAST_LEFT, unreported),
                 ("packages", LEAST_LEFT, unbuilt),
                 ("integration", Duration::ZERO, unintegrated),
                 ("signatures", LEAST_TO_SIGN, unsigned),
@@ -316,6 +317,16 @@ impl FinishGate {
             },
         }
     }
+}
+
+/// Agents still at work are stopped when the lead ends.
+fn unwaited(desk: &Desk) -> Result<Option<String>, String> {
+    Ok(crate::team::at_work(desk).map(|names| {
+        format!(
+            "the team is still at work ({}). Call team to wait for it, or stop what is no longer needed",
+            names.join(", ")
+        )
+    }))
 }
 
 /// Why an engineer that never used the calculator is sent back, once.
