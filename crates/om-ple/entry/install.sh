@@ -45,4 +45,4 @@ cp -r "$src/crates/om-ple/readers/om_read" "$prefix/readers/om_read"
 find "$prefix/readers" -name __pycache__ -prune -exec rm -rf {} +
 # The readers must import before the entry counts as installed.
 PYTHONPATH="$prefix/readers" "$prefix/venv/bin/python" -I -c \
-  "import sys; sys.path.insert(0, '$prefix/readers'); import om_read, pymupdf, docx, ezdxf, matplotlib"
+  "import sys; sys.path.insert(0, '$prefix/readers'); import om_read, pypdfium2, docx, ezdxf, matplotlib"

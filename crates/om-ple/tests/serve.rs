@@ -274,6 +274,79 @@ fn numbers_are_worked_in_the_calculator_and_kept_in_a_workbook() {
         .contains("Never do arithmetic in your head"));
 }
 
+/// Every format the tool names, read by the real readers for a model that asks
+/// for them. It needs their Python, set up as `entry/install.sh` sets it up:
+/// `OM_PLE_PYTHON=<venv>/bin/python cargo test -p om-ple --test serve -- --ignored`.
+#[test]
+#[ignore = "needs the readers' Python: set OM_PLE_PYTHON"]
+fn the_model_reads_every_kind_of_document() {
+    let python = std::env::var("OM_PLE_PYTHON").expect("OM_PLE_PYTHON names the readers' Python");
+    let readers = concat!(env!("CARGO_MANIFEST_DIR"), "/readers");
+    // A file and a line of it, with its place, that the reading must hold.
+    let expected = [
+        ("ufc_3_520_01.pdf", "page=15 line=13\t", "480Y/277"),
+        (
+            "eia_table.xlsx",
+            "sheet=epa_04_01 cell=A1\t",
+            "Table 4.1. Count of Electric Power Industry",
+        ),
+        ("femp_uesc_task_order.docx", "revision: ", "DRAFT"),
+        ("ezdxf_text.dxf", "block=att_block", "VALUE-rotated"),
+        ("noaa_USW00003145_head31.csv", "row=1 col=1\t", "STATION"),
+        ("cpython_msg_07.eml", "header=From\t", "Barry"),
+        ("SOURCES.txt", "line=6", "Licence"),
+    ];
+    let files: HashMap<String, Vec<u8>> = expected
+        .iter()
+        .map(|(name, ..)| {
+            let bytes = std::fs::read(format!("{readers}/tests/data/{name}")).unwrap();
+            (format!("/app/{name}"), bytes)
+        })
+        .collect();
+    let (base, asked) = model(move |n, _| match expected.get(n) {
+        Some((name, ..)) => call(
+            &format!("r{n}"),
+            "read_document",
+            json!({"path": format!("/app/{name}")}),
+        ),
+        None => call("end", "finish", json!({"summary": "Read."})),
+    });
+    let settings = [
+        ("OM_PLE_SUBAGENTS", "0"),
+        ("OM_PLE_PYTHON", python.as_str()),
+        ("OM_PLE_READERS", readers),
+    ];
+    let (mut ws, _) = connect_keeping("gemini-test", &base, &settings, false);
+    send(&mut ws, task(3600, json!([])));
+    let seen = evaluate(&mut ws, files);
+    let asked = asked.lock().unwrap();
+    for (n, (name, place, words)) in expected.iter().enumerate() {
+        // What the model is shown, in the request after its call.
+        let shown = asked[n + 1]["messages"].to_string();
+        assert!(
+            shown.contains(&format!("/app/{name}: its whole text is in")),
+            "{name} was not shown"
+        );
+        // The whole text, left where the message says.
+        let (_, kept) = seen
+            .files
+            .iter()
+            .find(|(path, _)| {
+                path.starts_with("/tmp/documents/") && path.ends_with(&format!("{name}.txt"))
+            })
+            .unwrap_or_else(|| panic!("{name}: no text was kept"));
+        let kept = String::from_utf8(kept.clone()).unwrap();
+        assert!(
+            kept.lines()
+                .any(|line| line.contains(place) && line.contains(words)),
+            "{name}: no line has {place:?} and {words:?}"
+        );
+    }
+    // The drawing has no page to quote, so it is shown as a picture too.
+    let last = asked.last().unwrap()["messages"].to_string();
+    assert!(last.contains("data:image/png;base64,"));
+}
+
 #[test]
 fn a_cancel_ends_the_task_with_what_the_model_last_said() {
     let (base, _) = model(|n, _| {

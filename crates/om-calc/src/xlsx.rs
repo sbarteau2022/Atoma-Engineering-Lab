@@ -415,7 +415,7 @@ const KIND: &str = "application/vnd.openxmlformats-officedocument.spreadsheetml"
 
 impl Sheet {
     fn xml(&self) -> String {
-        let mut out = format!("{XML}<worksheet xmlns=\"{MAIN}\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"{0}\" topLeftCell=\"A{1}\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols>", self.frozen, self.frozen + 1);
+        let mut out = format!("{XML}<worksheet xmlns=\"{MAIN}\"><sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"{0}\" topLeftCell=\"A{1}\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols>", self.frozen, self.frozen + 1);
         for (n, width) in self.widths.iter().enumerate() {
             let n = n + 1;
             let _ = write!(
@@ -450,7 +450,8 @@ impl Sheet {
             }
             out.push_str("</row>");
         }
-        out.push_str("</sheetData></worksheet>");
+        // On paper: as wide as one page, as long as it takes.
+        out.push_str("</sheetData><pageSetup orientation=\"landscape\" fitToWidth=\"1\" fitToHeight=\"0\"/></worksheet>");
         out
     }
 }

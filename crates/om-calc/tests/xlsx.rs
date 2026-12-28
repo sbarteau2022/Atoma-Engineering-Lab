@@ -68,6 +68,18 @@ fn the_cells_are_inputs_with_sources_and_live_formulas() {
 /// Opens the file in LibreOffice, which works every formula again, and looks
 /// for a line whose value there is not the calculator's.
 #[test]
+fn a_printed_sheet_is_one_page_wide() {
+    let text = String::from_utf8_lossy(&file()).into_owned();
+    let sheets = text.matches("<sheetData>").count();
+    for part in [
+        "<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><sheetViews>",
+        "</sheetData><pageSetup orientation=\"landscape\" fitToWidth=\"1\" fitToHeight=\"0\"/></worksheet>",
+    ] {
+        assert_eq!(text.matches(part).count(), sheets, "{part}");
+    }
+}
+
+#[test]
 fn a_spreadsheet_program_works_every_line_to_the_same_value() {
     if std::process::Command::new("soffice")
         .arg("--version")
