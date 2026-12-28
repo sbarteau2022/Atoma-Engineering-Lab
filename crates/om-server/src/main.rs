@@ -246,8 +246,9 @@ const USAGE: &str =
                   read a prompt in pieces of up to N tokens (a whole number
                   of pages, at most 512), each also ending at the last page
                   edge inside each span; page reads one page a piece, the
-                  plan before packet PIECE-SERVE. Default 512 under the
-                  library math with no prefix reuse; a page otherwise.
+                  plan before packet PIECE-SERVE. Default 256 under the
+                  library math with no prefix reuse (the owner, 2026-12-28;
+                  512 for long prompts under light load); a page otherwise.
                   Under --prefix dag taken when asked, and only with
                   --checkpoint-stride 1; refused elsewhere. Pieces of 512
                   read a fresh prompt in about 0.7 of the time of pages of
@@ -255,7 +256,9 @@ const USAGE: &str =
                   bounds (PIECE-PARITY, GitHub's hosted M1), and make the
                   other streams wait for one piece a step: at most about
                   0.67 s at 512 and 0.41 s at 256 there, by the median of
-                  four rounds (PR-PIECE-WAIT). PR-MLX-3 has not judged 256.
+                  four rounds (PR-PIECE-WAIT). PR-MLX-3 passed at 256 too
+                  (PIECE-256, hosted M1); the boundary check on the served
+                  plan at 256 (PIECE-256 H5) and a real M1 are still owed.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot
