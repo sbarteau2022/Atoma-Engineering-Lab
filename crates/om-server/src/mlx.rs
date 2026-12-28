@@ -1519,6 +1519,8 @@ pub fn plan_sourced(
     let sched = SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: None,
+        resume_value: false,
+        byte_budget: None,
         page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
         snapshot_count: product(max_running, per_sequence_snapshots, "the snapshot count")?,
@@ -2992,6 +2994,8 @@ mod tests {
                                         .replace(", spill_snapshots: false", "")
                                         .replace(", prompt_end_states: false", "")
                                         .replace(", piece_tokens: None", "") // PR-PIECE-PLAN
+                                        // MEM-8, after the pin: off in every plan.
+                                        .replace(", resume_value: false, byte_budget: None", "")
                                 });
                                 let line = format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",

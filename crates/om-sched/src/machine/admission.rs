@@ -172,6 +172,24 @@ impl SchedulerCore {
     /// the policy admits it; answers whether it was admitted. A hold is
     /// recorded. An admission at `idx > 0` (packet SC-2) is recorded with
     /// its index and counts one overtake for each request ahead of it.
+    /// Evicts until the pages and the slots an admission needs are free, as
+    /// far as eviction can.
+    fn make_room(
+        &mut self,
+        pages: usize,
+        snaps: usize,
+        class: u8,
+        keep: Option<&BlockHash>,
+    ) -> Result<(), Refusal> {
+        if self.free_pages.len() < pages {
+            self.evict_pages(pages - self.free_pages.len(), class)?;
+        }
+        if self.free_snaps.len() < snaps {
+            self.evict_snapshots(snaps - self.free_snaps.len(), keep)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn try_admit(
         &mut self,
         idx: usize,
@@ -228,17 +246,17 @@ impl SchedulerCore {
             self.blocks.acquire(p);
         }
         let total_need_pages = *committed_pages + need_pages;
-        if self.free_pages.len() < total_need_pages {
-            self.evict_pages(total_need_pages - self.free_pages.len(), class)?;
-        }
-        if self.free_snaps.len() < need_snaps {
-            let keep = if matches!(hit_snap, HitSnap::Resident(_)) {
-                hashes.last().copied()
-            } else {
-                None
-            };
-            self.evict_snapshots(need_snaps - self.free_snaps.len(), keep.as_ref())?;
-        }
+        let keep = if matches!(hit_snap, HitSnap::Resident(_)) {
+            hashes.last().copied()
+        } else {
+            None
+        };
+        // Packet MEM-8: under a budget, making room for pages may give a
+        // state up, and never the one this request resumes from.
+        self.hit_state = keep;
+        let made = self.make_room(total_need_pages, need_snaps, class, keep.as_ref());
+        self.hit_state = None;
+        made?;
         let view = AdmissionView {
             request,
             pages_needed: total_need_pages as u32,

@@ -194,6 +194,8 @@ kinds! {
     DiskBudget = 53, "sched.spill", "a disk budget needs a run that spills, comes before its first spill, and names the same two sizes, not 0, each time", ["bytes", "page_bytes", "snapshot_bytes"];
     ForcedReply = 52, "sched.submit", "a forced reply must hold exactly max_new_tokens tokens, each below vocab_size, with a stop token only at its end", ["forced", "max_new", "token"];
     ConfigPieces = 54, "sched.open", "pieces that end where spans end need a recurrent model, a length of whole pages, and under a prefix cache the typed index with a state at every page", ["piece_tokens", "page_tokens", "checkpoint_stride"];
+    ConfigResumeValue = 55, "sched.open", "giving states up by what resumes from them needs a recurrent model, the prefix cache on and no prompt-end states", ["has_recurrent", "prefix_cache", "prompt_end_states"];
+    ConfigByteBudget = 56, "sched.open", "a byte budget needs states given up by what resumes from them, sizes that are not 0, and room for three states of every running sequence and a page", ["bytes", "page_bytes", "state_bytes"];
     ConfigDagBudget = 46, "sched.open", "under the typed-DAG prefix index the step budget must hold a whole planned chunk beside a decode of every other running request", ["token_budget", "chunk", "max_running"];
 }
 

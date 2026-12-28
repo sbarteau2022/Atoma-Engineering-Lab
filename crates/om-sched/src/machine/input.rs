@@ -144,12 +144,12 @@ impl SchedulerCore {
         // request could take the whole pool and still need more.
         let positions = req.prompt.len() as u64 + u64::from(req.max_new_tokens) - 1;
         let need_pages = positions.div_ceil(u64::from(self.cfg.page_tokens));
-        if need_pages > self.all_pages as u64 {
+        if need_pages > self.most_pages() {
             return Err(r(
                 RefusalKind::ExceedsPool,
                 [
                     need_pages,
-                    self.all_pages as u64,
+                    self.most_pages(),
                     u64::from(self.cfg.page_tokens),
                 ],
             ));

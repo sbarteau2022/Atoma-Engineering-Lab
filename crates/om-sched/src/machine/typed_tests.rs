@@ -647,6 +647,8 @@ fn a_prompt_is_cut_at_the_same_ids_with_the_dag_and_without() {
     for (recurrent, piece_tokens) in [(false, None), (true, None), (true, Some(8))] {
         let dag = SchedulerConfig {
             piece_tokens,
+            resume_value: false,
+            byte_budget: None,
             token_budget: 16,
             ..dag_cfg(recurrent)
         };
@@ -737,6 +739,8 @@ fn a_shared_start_whose_pages_are_gone_leaves_a_shorter_cached_one_to_reuse() {
 fn the_same_ids_computed_in_other_pieces_are_other_blocks() {
     let mut s = session(SchedulerConfig {
         piece_tokens: Some(12),
+        resume_value: false,
+        byte_budget: None,
         token_budget: 16,
         ..dag_cfg(true)
     });
@@ -766,6 +770,8 @@ fn the_same_ids_computed_in_other_pieces_are_other_blocks() {
 fn pieces_that_end_at_spans_are_refused_where_they_cannot_hold() {
     let good = SchedulerConfig {
         piece_tokens: Some(8),
+        resume_value: false,
+        byte_budget: None,
         token_budget: 16,
         ..dag_cfg(true)
     };

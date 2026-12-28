@@ -161,6 +161,8 @@ fn sched(
     SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: None,
+        resume_value: false,
+        byte_budget: None,
         page_tokens,
         page_count,
         snapshot_count,

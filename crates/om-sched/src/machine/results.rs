@@ -387,12 +387,15 @@ impl SchedulerCore {
                 // Packet SV-2, ONE_MIND.md §8.4.9. A checkpoint every `stride`
                 // pages, not every page. Stride 1 is the source tests' choice.
                 let at_stride = stride > 0 && depth > 0 && depth.is_multiple_of(stride);
-                if self.cfg.has_recurrent
-                    && boundary_registered
-                    && at_boundary
-                    && at_stride
-                    && !self.free_snaps.is_empty()
-                {
+                let edge =
+                    self.cfg.has_recurrent && boundary_registered && at_boundary && at_stride;
+                if edge && self.cfg.resume_value && self.free_snaps.is_empty() {
+                    // Packet MEM-8: this edge is where the prompt's next turn
+                    // resumes, so an older state gives its slot up for it.
+                    self.evict_snapshots(1, None)?;
+                }
+                let seq = &self.running[idx];
+                if edge && !self.free_snaps.is_empty() {
                     // Align mode: keep this boundary state for future prefix hits.
                     let h = *seq
                         .hashes
