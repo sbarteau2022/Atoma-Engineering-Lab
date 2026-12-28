@@ -46,5 +46,11 @@ Mutation run over the whole crate but mlx.rs: 432 changed lines that compile, 8 
 (digest.rs leaves, the version test in decode, a tag that has one value). Five need a list of four billion tokens (log.rs admit and begin).
 Ten faults planted by hand again after the fixes: all noticed.
 
-NOT DONE: a run with a real model (tests/mlx_real_model.rs, on Kaggle) after the change; the MLX side was compiled and linted only. Not measured on
-Metal. No test sees a missing sync: that takes a power cut.
+REAL MODEL, 2026-12-28 (28acdb4d; MLX 0.32.5 for the CPU, x86-64, 4 cores; Qwen3.5-0.8B in 8 and in 4 bit)
+tests/mlx_real_model.rs: 20 pass, 0 fail, 1 not run (it writes a dump); 3,223 s.
+tests/mlx_cache.rs: FAILED, and on main 0af253f6 the same (1,585 MB at 3 streams, 1,453 at 4, on both). Not a fault of the engine: since ESY-17
+(om-engine-sys, 2026-12-25) the CPU build hands no freed buffers back, and MLX keeps 32 MiB there at most; the test raised that limit to 6 GiB to
+look like Metal. It now leaves the CPU build its own limit, and passes (1 test, 231 s). On a GPU it asks what it asked before; it was not run on one.
+CI could not see this: it has no weights.
+
+NOT DONE: nothing was measured on Metal or CUDA. No test sees a missing sync: that takes a power cut.
