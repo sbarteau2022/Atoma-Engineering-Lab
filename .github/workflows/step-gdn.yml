@@ -1,6 +1,6 @@
 # The engine's pass with a recurrence kernel for one token and with matrices grouped, on a hosted Apple GPU
 # (PR-GDN-M1, evidence/metal4/gdn-m1/PREREG.txt). By hand, or when this file changes on the thread's branch.
-# Not a merge check.
+# Not a merge check. The prompts of every arm are the same token ids.
 name: step-gdn
 
 on:

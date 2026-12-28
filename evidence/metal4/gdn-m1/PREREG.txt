@@ -41,3 +41,7 @@ Decisions, written first
   Two runs of served at one width over 10 % apart: that width is said to be unread, not averaged away.
 
 Not shown: a real M1; om-server; parity; a pass with a step run ahead.
+
+First start, 2026-12-28 23:06Z, Actions run 52398539228: stopped at the build, no arm ran and no time was seen. The patch
+had been written without its new file, rt_gdn_one.h. The patch now holds it and builds from a clean tree. Nothing above
+is changed.
