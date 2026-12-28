@@ -52,6 +52,7 @@ use om_sched::{Completion, DecisionLog, InputLog, Output, Refusal, SchedulerCore
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 /// Packet MEM-5. Entries that no step follows leave memory for the journal
 /// when they come to this many bytes, by [`ENTRY_BYTES`] and their tokens.
@@ -182,6 +183,10 @@ pub struct Driver {
     /// Packet ASYNC-1. The plans handed to the engine and not finished, in
     /// plan order (at most `pipeline_depth`).
     flying: VecDeque<StepPlan>,
+    /// Packet STEP-LEDGER. Nanoseconds each plan in `flying` took to plan and submit.
+    staged: VecDeque<(u64, u64)>,
+    /// The stages of the step just run, until `step` has its checkpoint's time.
+    stages: Option<(u64, om_times::Stages)>,
     /// Packet WAL-1. A checkpoint every this many steps, once a journal is
     /// attached; 0 without one.
     journal_every: u32,
@@ -275,6 +280,8 @@ impl Driver {
             stats: DriveStats::default(),
             closed: false,
             flying: VecDeque::new(),
+            staged: VecDeque::new(),
+            stages: None,
             journal_every: 0,
             since_checkpoint: 0,
             since_bytes: 0,
@@ -337,6 +344,36 @@ impl Driver {
             Some(t) => t.append(what).map(|_| ()),
             None => Ok(()),
         }
+    }
+
+    /// Packet STEP-LEDGER. The step's stages, and what is held after it: the
+    /// engine's three counters (MLX keeps them under its allocator's lock;
+    /// an executor that keeps none says nothing) and the two pools.
+    fn time_stages(&mut self, plan: u64, stages: om_times::Stages) -> Result<(), DriveError> {
+        if self.times.is_none() {
+            return Ok(());
+        }
+        let m = self.pipe.engine.memory().ok();
+        let core = &self.pipe.core;
+        let cfg = core.config();
+        let held = om_times::Held {
+            active: m.map(|m| m.active_bytes),
+            cache: m.map(|m| m.cache_bytes),
+            peak: m.map(|m| m.peak_active_bytes),
+            pages_used: cfg.page_count - core.free_page_count() as u32,
+            pages: cfg.page_count,
+            states_used: cfg.snapshot_count - core.free_snapshot_count() as u32,
+            states: cfg.snapshot_count,
+        };
+        for what in [
+            om_times::What::Stages { plan, stages },
+            om_times::What::Memory(held),
+        ] {
+            if let Err(e) = self.time(&what) {
+                return Err(self.die(&e));
+            }
+        }
+        Ok(())
     }
 
     fn alive(&self) -> Result<(), DriveError> {
@@ -529,11 +566,16 @@ impl Driver {
     /// scheduler plans while the engine runs.
     pub fn step(&mut self) -> Result<StepReport, DriveError> {
         let report = self.step_once()?;
+        let t = self.stages.is_some().then(Instant::now);
         if report.plan_id.is_some() && self.journal_every > 0 {
             self.since_checkpoint += 1;
             if self.since_checkpoint >= self.journal_every {
                 self.checkpoint()?;
             }
+        }
+        if let Some((plan, mut stages)) = self.stages.take() {
+            stages.journal = since(t);
+            self.time_stages(plan, stages)?;
         }
         Ok(report)
     }
@@ -560,13 +602,18 @@ impl Driver {
     fn step_once(&mut self) -> Result<StepReport, DriveError> {
         self.alive()?;
         let ended_before = self.stats.ended;
+        // Packet STEP-LEDGER. The clock is read only when a times log is kept.
+        let clock = self.times.is_some();
         if self.pipe.in_flight() == 0 {
+            let t0 = clock.then(Instant::now);
             let out = self.apply(InputEvent::RequestStep)?;
             match out {
                 Output::Plan { plan, .. } => {
+                    let t1 = clock.then(Instant::now);
                     if let Err(e) = self.pipe.submit(&plan) {
                         return Err(self.die(&e));
                     }
+                    self.staged.push_back((between(t0, t1), since(t1)));
                     self.flying.push_back(plan);
                 }
                 Output::NoPlan { reason, .. } => {
@@ -596,12 +643,15 @@ impl Driver {
             }
         }
         if self.pipe.served().depth > 1 && self.pipe.in_flight() == 1 {
+            let t0 = clock.then(Instant::now);
             match self.apply(InputEvent::RequestStepAhead)? {
                 Output::Plan { plan, .. } => {
+                    let t1 = clock.then(Instant::now);
                     if let Err(e) = self.pipe.submit(&plan) {
                         return Err(self.die(&e));
                     }
                     self.stats.ahead_planned += 1;
+                    self.staged.push_back((between(t0, t1), since(t1)));
                     self.flying.push_back(plan);
                 }
                 Output::NoPlan {
@@ -628,10 +678,13 @@ impl Driver {
         let plan_id = plan.plan_id();
         let sequences = plan.seqs().len() as u32;
         let tokens_in: u32 = plan.seqs().iter().map(|s| s.query_len).sum();
+        let (planned, submit) = self.staged.pop_front().unwrap_or_default();
+        let t_wait = clock.then(Instant::now);
         let (ran_plan, executed) = match self.pipe.finish(plan_id) {
             Ok(x) => x,
             Err(e) => return Err(self.die(&e)),
         };
+        let t_record = clock.then(Instant::now);
         let stamps = self.times.is_some().then(|| executed.stamps());
         let ran = match self.pipe.conclude(&ran_plan, executed) {
             Ok(r) => r,
@@ -653,12 +706,24 @@ impl Driver {
             }
         }
         self.stats.steps += 1;
+        let t_apply = clock.then(Instant::now);
+        let mut stages = om_times::Stages {
+            planned,
+            submit,
+            wait: between(t_wait, t_record),
+            record: between(t_record, t_apply),
+            apply: 0,
+            journal: 0,
+        };
         match ran {
             Ran::Result { result, produced } => {
                 let tokens_out = produced.len() as u32;
                 self.produced.extend(produced);
                 match self.apply(InputEvent::StepResult(result))? {
-                    Output::Stepped { .. } => {}
+                    Output::Stepped { .. } => {
+                        stages.apply = since(t_apply);
+                        self.stages = clock.then_some((plan_id, stages));
+                    }
                     other => {
                         return Err(self.die(&refuse(
                             "drive.step",
@@ -680,7 +745,10 @@ impl Driver {
             }
             Ran::Failed { status } => {
                 match self.apply(InputEvent::StepFailed { plan_id, status })? {
-                    Output::StepFailed { .. } => {}
+                    Output::StepFailed { .. } => {
+                        stages.apply = since(t_apply);
+                        self.stages = clock.then_some((plan_id, stages));
+                    }
                     other => {
                         return Err(self.die(&refuse(
                             "drive.step",
@@ -955,4 +1023,16 @@ impl Driver {
     pub fn regulator_log(&self) -> Result<Option<RegulatorLog>, OmError> {
         self.pipe.regulator_log()
     }
+}
+
+/// Nanoseconds from `a` to `b`; 0 when no clock was read.
+fn between(a: Option<Instant>, b: Option<Instant>) -> u64 {
+    match (a, b) {
+        (Some(a), Some(b)) => u64::try_from(b.duration_since(a).as_nanos()).unwrap_or(u64::MAX),
+        _ => 0,
+    }
+}
+
+fn since(a: Option<Instant>) -> u64 {
+    between(a, a.map(|_| Instant::now()))
 }

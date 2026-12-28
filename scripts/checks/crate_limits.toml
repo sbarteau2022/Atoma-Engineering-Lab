@@ -266,8 +266,10 @@ dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 
 # Packet TAP (ONE_MIND.md §8.4.64), 2026-12-25: first entry at 3 dependents: the two that write a times log and the seal
 # that binds both. 810 lines, a third of them unit tests.
+# 950 -> 1050 with packet STEP-LEDGER, 2026-12-28: version 2's two frame kinds (a step's stages, what is held after it)
+# and the test that a version 1 log still reads. No dependent added: 991 lines.
 [om-times]
-src_lines = 950
+src_lines = 1050
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
 # + om-ple, §8.4.78, 2026-12-28: the entry times its model calls.

@@ -1,11 +1,14 @@
 //! Packet PIECE-SERVE (ONE_MIND.md §8.4.76, `evidence/metal4/piece-serve/
 //! PREREG.txt`), on real weights (`mlx` feature): prompts read in pieces of up
-//! to 512 tokens through the driver, on the scheduler settings `om-server`
-//! plans for `--prefill-piece` (`om_server::mlx::plan_sourced`; its test
-//! `a_prefill_piece_plans_the_cut_and_is_served_only_where_a_row_proves_it`
-//! holds the plan to the fields written here). The server's own attach is
-//! refused off the real M1, so this goes through the driver, as
-//! `mlx_residency.rs` does.
+//! to 512 tokens through the driver. The cut, the step budget and the stride
+//! are what `om-server --piece-tokens` plans (`om_server::mlx::plan_sourced`).
+//! Under the typed index this test also gives states up by value
+//! (`resume_value`, MEM-8) in a store of 2 + pages/8 states a sequence, which
+//! no server plan does: it was the plan of this packet's own switch,
+//! withdrawn 2026-12-28 for `--piece-tokens`
+//! (`evidence/metal4/piece-serve/RESULTS.txt` says what that leaves owed).
+//! The server's own attach is refused off the real M1, so this goes through
+//! the driver, as `mlx_residency.rs` does.
 //!
 //! `OM_STEP_MODEL` names a Qwen3.5-0.8B folder and `OM_STEP_PROMPTS` a file of
 //! prompts, a line each of token ids, six of 2,600 ids or more
@@ -67,7 +70,7 @@ fn model() -> (EngineSpec, Identity) {
 
 /// What the server plans for `--context 4096 --max-running <n>` and, with a
 /// stride, `--prefix dag --checkpoint-stride <stride>`; with a piece,
-/// `--prefill-piece <piece>`.
+/// `--piece-tokens <piece>` (with `resume_value`, see the file's head).
 fn planned(
     spec: &EngineSpec,
     max_running: u32,

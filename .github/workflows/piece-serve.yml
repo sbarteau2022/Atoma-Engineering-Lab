@@ -1,4 +1,4 @@
-# Prompts read in pieces of up to 512 tokens on the settings the server plans for --prefill-piece, on a hosted Apple GPU
+# Prompts read in pieces of up to 512 tokens on the cut the server plans for --piece-tokens, on a hosted Apple GPU
 # (packet PIECE-SERVE, evidence/metal4/piece-serve/PREREG.txt): the bits with several streams and with reuse, the wait of
 # another stream, and the working memory. By hand, or when this file or the test changes on the thread's branch. Not a
 # merge check.
