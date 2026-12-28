@@ -165,7 +165,7 @@ impl SchedulerCore {
     fn drop_page(&mut self, h: BlockHash) -> Option<BlockHash> {
         let b = self.spilled_pages.remove(&h)?;
         self.count_page_off_disk(b.parent);
-        if !self.hash_page.contains_key(&h) {
+        if self.blocks.page_of(&h).is_none() {
             if let Some(t) = self.typed.as_mut() {
                 t.forget(&h);
             }

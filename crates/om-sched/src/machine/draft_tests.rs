@@ -525,7 +525,7 @@ fn the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token() 
         // What keeping the chain costs the core: nothing with the prefix
         // cache on (the view carries `hashes`); with it off, one page hash
         // per full page, never a page twice while a sequence keeps its pages.
-        let hashed = s.core().draft_chain_pages_hashed();
+        let hashed = s.core().draft_chain_hashed;
         if cache {
             assert_eq!(hashed, 0, "{name}");
         } else {

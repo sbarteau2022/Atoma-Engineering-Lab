@@ -65,7 +65,7 @@ impl Order {
                     let at = self.on_disk.iter().position(|x| x == hash).unwrap();
                     // One whose block is in the cache was computed again,
                     // and goes for that.
-                    if !s.core.hash_page.contains_key(hash) {
+                    if s.core.blocks.page_of(hash).is_none() {
                         assert_eq!(at, 0, "a checkpoint used since was dropped");
                         self.dropped += 1;
                         self.moved += u64::from(self.written[0] != *hash);

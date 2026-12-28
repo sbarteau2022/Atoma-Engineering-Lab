@@ -608,7 +608,7 @@ pub struct FcfsLazyLru;
 /// The name of the default policy.
 pub const DEFAULT_POLICY_NAME: &str = "fcfs-lazy-lru";
 /// The version of the default policy.
-pub const DEFAULT_POLICY_VERSION: u32 = 1;
+pub(crate) const DEFAULT_POLICY_VERSION: u32 = 1;
 
 const DEFAULT_RULES: &str = "\
 admission: admit the front waiting request iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction, else hold it and everything behind it; \
@@ -721,7 +721,7 @@ impl Ratio {
     /// The exact order of two ratios, by Euclid's continued-fraction
     /// comparison (integer parts, then the reciprocals of the remainders,
     /// with the order flipped), so no product can overflow.
-    pub fn cmp_exact(&self, other: &Ratio) -> std::cmp::Ordering {
+    pub(crate) fn cmp_exact(&self, other: &Ratio) -> std::cmp::Ordering {
         use std::cmp::Ordering;
         let (mut an, mut ad, mut bn, mut bd) = (self.num, self.den, other.num, other.den);
         loop {
@@ -775,13 +775,13 @@ pub fn reuse_probability(meta: &PageMeta, now: u64) -> Ratio {
 /// Packet SC-1b. The log2 bucket of a count: its bit length, so 0 is
 /// bucket 0, 1 is bucket 1, 2..=3 is bucket 2, 4..=7 is bucket 3, and
 /// `u64::MAX` is bucket 64.
-pub fn log2_bucket(x: u64) -> u8 {
+pub(crate) fn log2_bucket(x: u64) -> u8 {
     (64 - x.leading_zeros()) as u8
 }
 
 /// Packet SC-1b. The calibration cell of a candidate: the log2 buckets of
 /// its prefix hits and of its age (`now - last_access`).
-pub fn buckets_of(meta: &PageMeta, now: u64) -> (u8, u8) {
+pub(crate) fn buckets_of(meta: &PageMeta, now: u64) -> (u8, u8) {
     (
         log2_bucket(meta.hits),
         log2_bucket(now.saturating_sub(meta.last_access)),
@@ -883,7 +883,7 @@ pub fn expected_loss(run: &RunView) -> u64 {
 /// protected. A stated constant: set before the policy was run on any
 /// trace and not fitted to one (the R22 report forbids tuning it on P1's);
 /// the freezer of PR-SCHED-3 settles it.
-pub const PROTECT_STEPS: u32 = 8;
+pub(crate) const PROTECT_STEPS: u32 = 8;
 
 /// Packet SC-1. Whether `run` is protected from preemption: it was
 /// preempted before and has completed fewer than [`PROTECT_STEPS`] steps
@@ -937,7 +937,7 @@ impl FcfsReuse {
 
     /// The order of a predictor: lowest probability first, ties by
     /// `last_access`, then by `(index, generation)`.
-    pub fn rank_by(view: &EvictionView<'_>, p: impl Fn(&PageMeta) -> Ratio) -> Vec<usize> {
+    fn rank_by(view: &EvictionView<'_>, p: impl Fn(&PageMeta) -> Ratio) -> Vec<usize> {
         let mut ranked: Vec<usize> = (0..view.candidates.len()).collect();
         ranked.sort_by(|&a, &b| {
             let (pa, pb) = (&view.candidates[a], &view.candidates[b]);
@@ -1022,7 +1022,7 @@ pub const OVERTAKE_LIMIT: u32 = 8;
 
 /// Packet SC-2. The most indices an admission order may name; a longer
 /// answer is refused by the core as a policy answer outside its options.
-pub const MAX_ADMISSION_WINDOW: usize = 16;
+pub(crate) const MAX_ADMISSION_WINDOW: usize = 16;
 
 /// Packet SC-2. The third policy: `fcfs-reuse` with admission beyond the
 /// front request (bounded skip-ahead), class order with an overtake bound,
@@ -1041,7 +1041,7 @@ pub const LANE_POLICY_VERSION: u32 = 2;
 /// the code reads is stated. [`FcfsLane::rules`] is this text followed by
 /// `fcfs-reuse`'s whole rules text ([`REUSE_RULES`]), so a change of
 /// `fcfs-reuse`'s rules is a change of this policy's digest.
-pub const LANE_OWN_RULES: &str = "admission: the waiting queue is FIFO with requests put back by a preemption in front; a request's overtake count is the number of requests behind it in the queue admitted while it waited; when a waiting request has been overtaken 8 times or more, the first such in queue order is the barrier and is the only request considered, so nothing behind it is admitted before it; otherwise the waiting requests are ordered by class rank (0 interactive first, then 1 background, then higher ranks), queue order within a class, and the first 4 of that order are the window; each request of the window, in that order, is admitted iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction (pages_needed counting the first-step pages of the requests admitted earlier in the pass), else it is held and the next is considered; after every admission the window is taken again; the pass ends when max_running sequences run or every request of the window is held; an admission at queue index i > 0 is recorded with i, and adds 1 to the overtake count of each of the i requests ahead of it; \
+pub(crate) const LANE_OWN_RULES: &str = "admission: the waiting queue is FIFO with requests put back by a preemption in front; a request's overtake count is the number of requests behind it in the queue admitted while it waited; when a waiting request has been overtaken 8 times or more, the first such in queue order is the barrier and is the only request considered, so nothing behind it is admitted before it; otherwise the waiting requests are ordered by class rank (0 interactive first, then 1 background, then higher ranks), queue order within a class, and the first 4 of that order are the window; each request of the window, in that order, is admitted iff pages_free >= pages_needed and snapshots_free >= snapshots_needed after eviction (pages_needed counting the first-step pages of the requests admitted earlier in the pass), else it is held and the next is considered; after every admission the window is taken again; the pass ends when max_running sequences run or every request of the window is held; an admission at queue index i > 0 is recorded with i, and adds 1 to the overtake count of each of the i requests ahead of it; \
 admission of a recompute: while any sequence runs, a request put back by a preemption is admitted only iff pages_free after eviction covers the pages of its whole prompt (what it had computed, recomputed) beyond its cache hit, counted as pages_needed counts them, else it is held as above; \
 admission preemption: when the request the order names first (and not yet held in the pass) cannot be admitted, because max_running sequences run or because it was held, one running sequence is preempted for it iff one is eligible, and the request is asked again; eligible: a class rank above the waiting request's, not protected (preempted before and fewer than 8 steps completed since its re-admission), and preempted fewer than 8 times in all; among the eligible, the highest class rank present, then the lowest expected loss = computed tokens x (times preempted + 1), ties to the most recently admitted; so a background request loses its slot to an admission at most 8 times, and waiting it is overtaken at most 8 times before it is the barrier; \
 take order: inside each phase of a step (decodes, then prefills) the running sequences are offered the budget by class rank, admission order within a class; \

@@ -136,3 +136,23 @@ fn a_forced_request_is_never_planned_ahead() {
     assert!(aheads(control) > 0, "the control is never planned ahead");
     assert_eq!(aheads(forced(8, vec![1, 2, 3], reply(6))), 0);
 }
+
+// A preemption puts the request back with what it has generated in its
+// prompt; the forced reply goes on from there, not from its first token.
+#[test]
+fn a_preempted_forced_request_goes_on_where_its_reply_stood() {
+    let mut c = cfg(false, true);
+    c.page_count = 6;
+    let mut s = session(c);
+    let want = [reply(10), reply(10)];
+    s.submit(forced(1, vec![10, 11, 12, 13, 14], want[0].clone()))
+        .unwrap();
+    s.submit(forced(2, vec![20, 21, 22, 23, 24], want[1].clone()))
+        .unwrap();
+    let (done, _) = run(&mut s, scripted_answers);
+    assert!(s.core().stats().preemptions > 0, "nothing was preempted");
+    assert_eq!(done.len(), 2);
+    for d in &done {
+        assert_eq!(d.tokens, reply(10), "request {}", d.id);
+    }
+}

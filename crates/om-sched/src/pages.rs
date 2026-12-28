@@ -97,6 +97,21 @@ impl BlockManager {
         out
     }
 
+    /// The page that holds block `hash`.
+    pub fn page_of(&self, hash: &BlockHash) -> Option<PageRef> {
+        self.by_hash.get(hash).copied()
+    }
+
+    /// The block `page` holds.
+    pub fn hash_of(&self, page: PageRef) -> Option<BlockHash> {
+        self.pages.get(&key(page)).and_then(|e| e.hash)
+    }
+
+    /// Every block with its page, in hash order.
+    pub fn cached(&self) -> impl Iterator<Item = (BlockHash, PageRef)> + '_ {
+        self.by_hash.iter().map(|(h, p)| (*h, *p))
+    }
+
     /// Source `register_full_block`, `pages.rs:123`. Records that `page` holds the full block identified by `hash`. First
     /// registration wins: if `hash` is already mapped, or `page` already holds
     /// a different hash, nothing changes. The refcount is not touched.
@@ -128,14 +143,15 @@ impl BlockManager {
         }
     }
 
+    #[cfg(test)]
     /// Source `refcount`, `pages.rs:155`. Current refcount; 0 for unknown pages.
-    pub fn refcount(&self, page: PageRef) -> u32 {
+    pub(crate) fn refcount(&self, page: PageRef) -> u32 {
         self.pages.get(&key(page)).map_or(0, |e| e.refcount)
     }
 
     /// Source `evictable`, `pages.rs:161`. Known pages with refcount 0 in `(index, generation)` order, each with
     /// the block hash it holds.
-    pub fn evictable(&self) -> Vec<(Option<BlockHash>, PageRef)> {
+    pub(crate) fn evictable(&self) -> Vec<(Option<BlockHash>, PageRef)> {
         self.pages
             .iter()
             .filter(|(_, e)| e.refcount == 0)
@@ -168,7 +184,7 @@ impl BlockManager {
 /// the page group, the deepest stored checkpoint for the recurrent group.
 /// `None` is a group with no checkpoint and contributes 0. The prefix hit is
 /// the minimum. No groups is 0.
-pub fn prefix_hit_pages(groups: &[Option<u32>]) -> u32 {
+pub(crate) fn prefix_hit_pages(groups: &[Option<u32>]) -> u32 {
     groups.iter().map(|g| g.unwrap_or(0)).min().unwrap_or(0)
 }
 

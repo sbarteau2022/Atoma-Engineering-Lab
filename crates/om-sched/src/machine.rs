@@ -78,12 +78,12 @@
 
 use crate::abi::{
     PageRef, PlanLimits, Sampling, SeqResult, SeqStep, SnapRef, StepPlan, StepResult, MAX_DRAFTS,
-    MAX_SEQS_PER_PLAN, MAX_TOKENS_PER_PLAN, RT_OK,
+    MAX_SEQS_PER_PLAN, MAX_TOKENS_PER_PLAN, RT_ABI_VERSION, RT_OK,
 };
 use crate::determinism::derive_seed;
-use crate::log::{
-    sha256, Chain, DecisionBody, DecisionLog, DecisionReceipt, InputBody, InputLog, InputReceipt,
-};
+use crate::log::{sha256, Chain, DecisionBody, DecisionReceipt, InputBody, InputReceipt};
+#[cfg(test)]
+use crate::log::{DecisionLog, InputLog};
 use crate::pages::{key as pkey, BlockHash, BlockManager};
 use crate::policy::{
     buckets_of, calibrated_probability, policy_digest, reuse_probability, Admission,
@@ -158,24 +158,24 @@ pub fn never_ahead(cfg: &SchedulerConfig, drafts: bool) -> Option<NoAhead> {
 }
 
 /// The policy decision point a [`RefusalKind::PolicyAnswer`] names.
-pub const POINT_EVICT: u64 = 2;
+pub(crate) const POINT_EVICT: u64 = 2;
 /// See [`POINT_EVICT`].
-pub const POINT_TAKE: u64 = 3;
+pub(crate) const POINT_TAKE: u64 = 3;
 /// See [`POINT_EVICT`].
-pub const POINT_PREEMPT: u64 = 4;
+pub(crate) const POINT_PREEMPT: u64 = 4;
 /// See [`POINT_EVICT`]. Packet SC-1.
-pub const POINT_SHRINK: u64 = 5;
+pub(crate) const POINT_SHRINK: u64 = 5;
 /// See [`POINT_EVICT`]. Packet SC-2: the admission order.
-pub const POINT_ORDER: u64 = 6;
+pub(crate) const POINT_ORDER: u64 = 6;
 /// See [`POINT_EVICT`]. Packet SC-2b: the take order.
-pub const POINT_TAKE_ORDER: u64 = 7;
+pub(crate) const POINT_TAKE_ORDER: u64 = 7;
 /// See [`POINT_EVICT`]. Packet SC-2b: admission preemption.
-pub const POINT_ADMIT_PREEMPT: u64 = 8;
+pub(crate) const POINT_ADMIT_PREEMPT: u64 = 8;
 /// Packet SC-4. The most step measurements kept between two asks of the
 /// width; older ones are dropped first.
 const MAX_WIDTH_OBSERVED: usize = 8;
 /// See [`POINT_EVICT`]. Packet SC-4: the width.
-pub const POINT_WIDTH: u64 = 9;
+pub(crate) const POINT_WIDTH: u64 = 9;
 
 fn skey(s: SnapRef) -> (u32, u32) {
     (s.index, s.generation)
@@ -200,6 +200,7 @@ fn inv(site: InvariantSite, a: u64, b: u64) -> Refusal {
     Refusal::invariant(site, a, b)
 }
 
+#[cfg(test)]
 /// The input a [`Session`] method applied, as the number a refusal carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputCode {
@@ -216,6 +217,7 @@ pub(crate) enum InputCode {
     DiskBudget = 11,
 }
 
+#[cfg(test)]
 impl Output {
     /// The output's variant as a number: the second number of an
     /// [`InvariantSite::UnexpectedOutput`] refusal.
@@ -238,6 +240,7 @@ impl Output {
     }
 }
 
+#[cfg(test)]
 /// The refusal for an output that `input` never gets. A session method that
 /// met one would otherwise have to call it success or invent an answer.
 pub(crate) fn unexpected(input: InputCode, got: &Output) -> Refusal {
@@ -439,8 +442,6 @@ pub struct SchedulerCore {
     all_snaps: usize,
     blocks: BlockManager,
     /// Mirror of successful registrations (we are the only `BlockManager` caller).
-    cached_pages: BTreeMap<(u32, u32), BlockHash>,
-    hash_page: BTreeMap<BlockHash, PageRef>,
     meta: BTreeMap<(u32, u32), PageMeta>,
     snap_cache: BTreeMap<BlockHash, CachedSnap>,
     /// Prompt-end checkpoints (LMCache unfull chunk). Packet SV-2, §8.4.9.
@@ -451,6 +452,7 @@ pub struct SchedulerCore {
     running: Vec<Seq>,
     /// Pages hashed into `Seq::draft_chain` so far (LANE-LINEAR): the count
     /// the "one hash per full page" bound is tested on.
+    #[cfg(test)]
     draft_chain_hashed: u64,
     /// Steps in flight in plan order, at most [`MAX_IN_FLIGHT`]; results come
     /// back in this order.
@@ -460,6 +462,9 @@ pub struct SchedulerCore {
     /// The caller's last `Tick`.
     now: u64,
     next_plan_id: u64,
+    /// The ABI version plans are written in: this build's, or, in a replay,
+    /// the version of the build that made the record.
+    plan_version: u32,
     last_completed: Option<u64>,
     stats: SchedStats,
     /// Original prompt length per live request (preserved across preemption).
@@ -757,18 +762,18 @@ impl SchedulerCore {
             free_pages,
             free_snaps,
             blocks: BlockManager::new(page_tokens),
-            cached_pages: BTreeMap::new(),
-            hash_page: BTreeMap::new(),
             meta: BTreeMap::new(),
             snap_cache: BTreeMap::new(),
             prompt_ends: BTreeMap::new(),
             waiting: VecDeque::new(),
             running: Vec::new(),
+            #[cfg(test)]
             draft_chain_hashed: 0,
             in_flight: VecDeque::new(),
             tick: 0,
             now: 0,
             next_plan_id: 1,
+            plan_version: RT_ABI_VERSION,
             last_completed: None,
             stats: SchedStats::default(),
             orig_prompt_len: BTreeMap::new(),
@@ -862,21 +867,9 @@ impl SchedulerCore {
         self.now
     }
 
-    /// The last plan whose result was applied or whose step was failed.
-    pub fn last_completed_plan(&self) -> Option<u64> {
-        self.last_completed
-    }
-
     /// Ids of submitted requests not yet admitted, in queue order.
     pub fn waiting_ids(&self) -> Vec<u64> {
         self.waiting.iter().map(|r| r.id).collect()
-    }
-
-    /// Pages hashed for the draft rule's chain while the prefix cache is
-    /// off (LANE-LINEAR). At most one per full page a sequence computes
-    /// between two of its admissions.
-    pub fn draft_chain_pages_hashed(&self) -> u64 {
-        self.draft_chain_hashed
     }
 
     /// Ids of running sequences, in admission order.
@@ -905,6 +898,17 @@ impl SchedulerCore {
 
     pub fn has_in_flight(&self) -> bool {
         !self.in_flight.is_empty()
+    }
+
+    /// The policy, back from a core that is done with. A policy answers from
+    /// its arguments alone, so it can serve another core.
+    pub(crate) fn into_policy(self) -> Box<dyn Policy> {
+        self.policy
+    }
+
+    /// Writes the plans that follow in ABI version `v` ([`crate::replay`]).
+    pub(crate) fn write_plans_in(&mut self, v: u32) {
+        self.plan_version = v;
     }
 
     /// Packet ASYNC-1. Steps in flight, 0 to [`MAX_IN_FLIGHT`].
@@ -949,22 +953,22 @@ impl SchedulerCore {
         self.running
             .iter()
             .flat_map(|s| s.pages.iter())
-            .filter(|p| !self.cached_pages.contains_key(&pkey(**p)))
+            .filter(|p| self.blocks.hash_of(**p).is_none())
             .count()
     }
 
     /// Every cached block, parents before children, for a restart.
     pub fn cached_blocks(&self) -> Vec<CachedBlock> {
         let mut v: Vec<(u32, BlockHash)> = self
-            .hash_page
-            .iter()
-            .map(|(h, p)| (self.meta.get(&pkey(*p)).map_or(0, |m| m.prefix_depth), *h))
+            .blocks
+            .cached()
+            .map(|(h, p)| (self.meta.get(&pkey(p)).map_or(0, |m| m.prefix_depth), h))
             .collect();
         v.sort();
         v.into_iter()
             .filter_map(|(_, h)| {
                 let info = self.blocks_info.get(&h)?;
-                let page = *self.hash_page.get(&h)?;
+                let page = self.blocks.page_of(&h)?;
                 Some(CachedBlock {
                     hash: h,
                     parent: info.parent,
@@ -976,14 +980,6 @@ impl SchedulerCore {
             .collect()
     }
 
-    /// Cached blocks whose parent block is not cached: unreachable by lookup.
-    pub fn orphaned_cached_pages(&self) -> usize {
-        self.blocks_info
-            .values()
-            .filter(|b| b.parent.is_some_and(|p| !self.hash_page.contains_key(&p)))
-            .count()
-    }
-
     /// Resource conservation (source gate 4, `check_conservation`, 1581-1615):
     /// every page is free, cached, or held by a running sequence exactly
     /// once; every snapshot likewise.
@@ -992,12 +988,12 @@ impl SchedulerCore {
         for k in &self.free_pages {
             *seen.entry(*k).or_default() += 1;
         }
-        for k in self.cached_pages.keys() {
-            *seen.entry(*k).or_default() += 1;
+        for (_, p) in self.blocks.cached() {
+            *seen.entry(pkey(p)).or_default() += 1;
         }
         for s in &self.running {
             for p in &s.pages {
-                if !self.cached_pages.contains_key(&pkey(*p)) {
+                if self.blocks.hash_of(*p).is_none() {
                     *seen.entry(pkey(*p)).or_default() += 1;
                 }
             }
@@ -1439,7 +1435,7 @@ impl SchedulerCore {
                     req.id,
                     &req.prompt,
                     &req.cache_salt,
-                    |h, p| self.hash_page.get(h) == Some(p) || self.on_disk_only(h),
+                    |h, p| self.blocks.page_of(h) == Some(*p) || self.on_disk_only(h),
                     |h| !recurrent || self.has_checkpoint(h, from_disk),
                 )
                 .map_err(|e| Fault {
@@ -1462,8 +1458,8 @@ impl SchedulerCore {
             let pages = hit
                 .hashes
                 .iter()
-                .map(|h| match self.hash_page.get(h) {
-                    Some(p) => Ok(Some(*p)),
+                .map(|h| match self.blocks.page_of(h) {
+                    Some(p) => Ok(Some(p)),
                     None if self.on_disk_only(h) => Ok(None),
                     None => Err(inv(InvariantSite::Dag, req.id, 3)),
                 })
@@ -1526,7 +1522,7 @@ impl SchedulerCore {
     /// Stage OFF, page runs. Whether block `h`'s page is on disk and not in
     /// the cache: a hit on it writes it back into a fresh page.
     fn on_disk_only(&self, h: &BlockHash) -> bool {
-        self.spilled_pages.contains_key(h) && !self.hash_page.contains_key(h)
+        self.spilled_pages.contains_key(h) && self.blocks.page_of(h).is_none()
     }
 
     /// Stage OFF, page runs. Block `h`, on disk only, comes back into a
@@ -1539,29 +1535,18 @@ impl SchedulerCore {
             .get(&h)
             .cloned()
             .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, request, 8))?;
-        if b.parent.is_some_and(|p| !self.hash_page.contains_key(&p)) {
+        if b.parent.is_some_and(|p| self.blocks.page_of(&p).is_none()) {
             // The chain is restored parent first; a parent not cached here
             // is a lookup that skipped a block.
             return Err(inv(InvariantSite::BlockBookkeeping, request, 9));
         }
         let page = self.pop_page()?;
-        let k = pkey(page);
-        self.note_cached(h, b.parent, b.tokens, b.salt);
-        self.blocks.register_full_block(h, page);
+        self.cache_block(h, page, b.parent, b.tokens, b.salt, b.prefix_depth);
         self.blocks.acquire(page);
-        self.cached_pages.insert(k, h);
-        self.hash_page.insert(h, page);
         self.forget_evicted(&h, false);
-        self.meta.insert(
-            k,
-            PageMeta {
-                page,
-                hash: h,
-                last_access: self.tick,
-                hits: 1,
-                prefix_depth: b.prefix_depth,
-            },
-        );
+        if let Some(m) = self.meta.get_mut(&pkey(page)) {
+            m.hits = 1;
+        }
         if let Some(t) = self.typed.as_mut() {
             t.relist(&h, page);
         }
@@ -1618,6 +1603,46 @@ impl SchedulerCore {
         }
     }
 
+    /// Hands `running[idx]` `missing` free pages.
+    fn grant_pages(&mut self, idx: usize, missing: usize) -> Result<(), Refusal> {
+        if missing == 0 {
+            return Ok(());
+        }
+        let pages = (0..missing)
+            .map(|_| self.pop_page())
+            .collect::<Result<Vec<_>, _>>()?;
+        let seq = &mut self.running[idx];
+        seq.pages.extend_from_slice(&pages);
+        self.pending.push(Decision::Granted {
+            seq: seq.req.id,
+            pages,
+        });
+        Ok(())
+    }
+
+    /// Gives back the pages and snapshots of a sequence that no longer runs:
+    /// a cached page or checkpoint loses a user, the others are free.
+    fn release_holdings(&mut self, seq: &Seq) -> Result<(), Refusal> {
+        for s in &seq.own_snaps {
+            self.free_snaps.insert(skey(*s));
+        }
+        // Before the pages: a checkpoint in use may not leave with its page.
+        if let Some(cur) = seq.snap {
+            if !seq.own_snaps.contains(&cur) {
+                self.release_cached_snap(cur);
+            }
+        }
+        for &p in &seq.pages {
+            if self.blocks.hash_of(p).is_some() {
+                self.blocks.release(p);
+            } else {
+                self.free_pages.insert(pkey(p));
+                self.drop_prompt_ends_for_page(p)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Packet SV-2, ONE_MIND.md §8.4.9. A page run takes its checkpoint with it.
     fn drop_prompt_ends_for_page(&mut self, page: PageRef) -> Result<(), Refusal> {
         let keys: Vec<BlockHash> = self
@@ -1644,13 +1669,15 @@ impl SchedulerCore {
         Ok(())
     }
 
-    /// Record a newly cached block (parent's child count, restart info).
-    fn note_cached(
+    /// Puts a full block into the prefix cache on `page`, last used now.
+    fn cache_block(
         &mut self,
         hash: BlockHash,
+        page: PageRef,
         parent: Option<BlockHash>,
         tokens: Vec<u32>,
         salt: Vec<u8>,
+        prefix_depth: u32,
     ) {
         if let Some(p) = parent {
             *self.cached_children.entry(p).or_default() += 1;
@@ -1665,6 +1692,17 @@ impl SchedulerCore {
                 tokens,
                 salt,
                 children: 0,
+            },
+        );
+        self.blocks.register_full_block(hash, page);
+        self.meta.insert(
+            pkey(page),
+            PageMeta {
+                page,
+                hash,
+                last_access: self.tick,
+                hits: 0,
+                prefix_depth,
             },
         );
     }
@@ -1822,10 +1860,9 @@ impl SchedulerCore {
     fn evict_one(&mut self, meta: PageMeta) -> Result<(), Refusal> {
         let k = pkey(meta.page);
         let hash = self
-            .cached_pages
-            .remove(&k)
+            .blocks
+            .hash_of(meta.page)
             .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, u64::from(k.0), 0))?;
-        self.hash_page.remove(&hash);
         let info = self.blocks_info.remove(&hash);
         let spill = self.cfg.spill_snapshots
             && self.disk_takes_one()
@@ -2394,26 +2431,7 @@ impl SchedulerCore {
         let seq = self.running.remove(idx);
         let id = seq.req.id;
         let pages_freed = seq.pages.len() as u32;
-        let mut released_pages = Vec::new();
-        for p in &seq.pages {
-            if self.cached_pages.contains_key(&pkey(*p)) {
-                self.blocks.release(*p);
-            } else {
-                released_pages.push(*p);
-                self.free_pages.insert(pkey(*p));
-            }
-        }
-        for s in &seq.own_snaps {
-            self.free_snaps.insert(skey(*s));
-        }
-        if let Some(cur) = seq.snap {
-            if !seq.own_snaps.contains(&cur) {
-                self.release_cached_snap(cur);
-            }
-        }
-        for p in released_pages {
-            self.drop_prompt_ends_for_page(p)?;
-        }
+        self.release_holdings(&seq)?;
         let off = self
             .generated_offset
             .get_mut(&id)
@@ -2791,17 +2809,7 @@ impl SchedulerCore {
                     }
                     continue;
                 }
-                if missing > 0 {
-                    let mut granted = Vec::with_capacity(missing);
-                    for _ in 0..missing {
-                        granted.push(self.pop_page()?);
-                    }
-                    self.running[i].pages.extend_from_slice(&granted);
-                    self.pending.push(Decision::Granted {
-                        seq: seq_id,
-                        pages: granted,
-                    });
-                }
+                self.grant_pages(i, missing)?;
                 chosen.push((seq_id, q, cost));
                 budget = budget.saturating_sub(cost);
             }
@@ -2886,24 +2894,41 @@ impl SchedulerCore {
                 drafts: drafts.clone(),
             });
         }
+        let tokens = chosen.iter().map(|c| c.1).sum();
+        self.launch(steps, entries, &[], tokens, limit).map(Some)
+    }
+
+    /// Packs the rows of a step into its plan, records it and puts it in
+    /// flight. `relay` names the rows whose input is the engine's own last
+    /// token (a step ahead).
+    fn launch(
+        &mut self,
+        steps: Vec<SeqStep>,
+        entries: Vec<InFlightEntry>,
+        relay: &[u64],
+        tokens: u32,
+        limit: PlanLimit,
+    ) -> Result<StepPlan, Refusal> {
         let limits = PlanLimits {
-            page_tokens: pt,
+            page_tokens: self.cfg.page_tokens,
             page_count: self.cfg.page_count,
             snapshot_count: self.cfg.snapshot_count,
             vocab_size: self.cfg.vocab_size,
             has_recurrent: self.cfg.has_recurrent,
         };
         let plan_id = self.next_plan_id;
-        let plan = StepPlan::build(plan_id, self.cfg.mode, steps, &limits).map_err(|e| {
-            inv(
-                InvariantSite::PlanInvalid,
-                e.seq.map_or(u64::MAX, |s| s as u64),
-                plan_id,
-            )
-        })?;
+        let plan = StepPlan::build(plan_id, self.cfg.mode, steps, &limits)
+            .and_then(|p| p.with_relay(relay))
+            .map_err(|e| {
+                inv(
+                    InvariantSite::PlanInvalid,
+                    e.seq.map_or(u64::MAX, |s| s as u64),
+                    plan_id,
+                )
+            })?
+            .in_version(self.plan_version);
         self.next_plan_id += 1;
         self.stats.steps += 1;
-        let tokens_used: u64 = chosen.iter().map(|c| u64::from(c.1)).sum();
         self.pending.push(Decision::Planned {
             plan_id,
             entries: entries
@@ -2914,7 +2939,7 @@ impl SchedulerCore {
                 })
                 .collect(),
             token_budget: self.cfg.token_budget,
-            tokens: tokens_used as u32,
+            tokens,
             limit,
             digest: sha256(&plan.encode()),
         });
@@ -2923,7 +2948,7 @@ impl SchedulerCore {
             entries,
             width: self.width,
         });
-        Ok(Some(plan))
+        Ok(plan)
     }
 
     /// Packet ASYNC-1. See the module documentation.
@@ -3028,30 +3053,13 @@ impl SchedulerCore {
                     ));
                 }
             }
-            if !chosen.is_empty() && budget < 1 {
-                self.pending.push(Decision::Skipped {
-                    seq: seq_id,
-                    reason: SkipReason::OverBudget,
-                });
-                continue;
-            }
             let i = self
                 .running
                 .iter()
                 .position(|s| s.req.id == seq_id)
                 .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 13))?;
             let missing = need.saturating_sub(self.running[i].pages.len());
-            if missing > 0 {
-                let mut granted = Vec::with_capacity(missing);
-                for _ in 0..missing {
-                    granted.push(self.pop_page()?);
-                }
-                self.running[i].pages.extend_from_slice(&granted);
-                self.pending.push(Decision::Granted {
-                    seq: seq_id,
-                    pages: granted,
-                });
-            }
+            self.grant_pages(i, missing)?;
             chosen.push((seq_id, ctx, need));
             budget -= 1;
         }
@@ -3099,53 +3107,10 @@ impl SchedulerCore {
                 drafts: Vec::new(),
             });
         }
-        let limits = PlanLimits {
-            page_tokens: pt,
-            page_count: self.cfg.page_count,
-            snapshot_count: self.cfg.snapshot_count,
-            vocab_size: self.cfg.vocab_size,
-            has_recurrent: false,
-        };
-        let plan_id = self.next_plan_id;
         let relay: Vec<u64> = chosen.iter().map(|c| c.0).collect();
-        let plan = StepPlan::build(plan_id, self.cfg.mode, steps, &limits)
-            .and_then(|p| p.with_relay(&relay))
-            .map_err(|e| {
-                inv(
-                    InvariantSite::PlanInvalid,
-                    e.seq.map_or(u64::MAX, |s| s as u64),
-                    plan_id,
-                )
-            })?;
-        self.next_plan_id += 1;
-        self.stats.steps += 1;
+        let plan = self.launch(steps, entries, &relay, relay.len() as u32, limit)?;
         self.stats.ahead_steps += 1;
-        self.pending.push(Decision::Planned {
-            plan_id,
-            entries: entries
-                .iter()
-                .map(|e| PlanEntry {
-                    seq_id: e.seq_id,
-                    query_len: e.query_len,
-                })
-                .collect(),
-            token_budget: self.cfg.token_budget,
-            tokens: chosen.len() as u32,
-            limit,
-            digest: sha256(&plan.encode()),
-        });
-        self.in_flight.push_back(InFlight {
-            plan_id,
-            entries,
-            width: self.width,
-        });
         Ok(Some(plan))
-    }
-
-    /// Packet ASYNC-1. Whether a step in flight (after the one whose result
-    /// is being applied, which is already taken off) names `seq_id`.
-    fn in_later_step(&self, seq_id: u64) -> bool {
-        self.is_in_flight(seq_id)
     }
 
     /// Packet B1-LANE. Asks the policy's draft rule for the one sequence of
@@ -3192,7 +3157,10 @@ impl SchedulerCore {
                 let h =
                     BlockManager::chain_hash(seq.draft_chain.last(), block, &seq.req.cache_salt);
                 seq.draft_chain.push(h);
-                self.draft_chain_hashed += 1;
+                #[cfg(test)]
+                {
+                    self.draft_chain_hashed += 1;
+                }
             }
         }
         let seq = &self.running[i];
@@ -3231,17 +3199,7 @@ impl SchedulerCore {
         }
         let need = (seq.computed + 1 + drafts.len() as u32).div_ceil(pt) as usize;
         let missing = need.saturating_sub(seq.pages.len());
-        if missing > 0 {
-            let mut granted = Vec::with_capacity(missing);
-            for _ in 0..missing {
-                granted.push(self.pop_page()?);
-            }
-            self.running[i].pages.extend_from_slice(&granted);
-            self.pending.push(Decision::Granted {
-                seq: seq_id,
-                pages: granted,
-            });
-        }
+        self.grant_pages(i, missing)?;
         if !drafts.is_empty() {
             self.pending.push(Decision::Drafted {
                 seq: seq_id,
@@ -3281,7 +3239,6 @@ impl SchedulerCore {
                 .pages
                 .get(b)
                 .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, seq.req.id, 2))?;
-            let k = pkey(page);
             // Packet MEM-7: under the typed index only a page it lists is kept.
             let (id, computed) = (seq.req.id, seq.computed);
             let read = match &self.typed {
@@ -3291,7 +3248,7 @@ impl SchedulerCore {
                 _ => true,
             };
             let ok =
-                read && !self.hash_page.contains_key(&h) && !self.cached_pages.contains_key(&k);
+                read && self.blocks.page_of(&h).is_none() && self.blocks.hash_of(page).is_none();
             if ok {
                 let parent = seq.hashes.last().copied();
                 let tokens = block.to_vec();
@@ -3306,23 +3263,10 @@ impl SchedulerCore {
                         page,
                     });
                 }
-                self.note_cached(h, parent, tokens, salt);
-                self.blocks.register_full_block(h, page);
-                self.blocks.acquire(page);
-                self.cached_pages.insert(k, h);
-                self.hash_page.insert(h, page);
-                self.forget_evicted(&h, true);
                 self.tick += 1;
-                self.meta.insert(
-                    k,
-                    PageMeta {
-                        page,
-                        hash: h,
-                        last_access: self.tick,
-                        hits: 0,
-                        prefix_depth: b as u32,
-                    },
-                );
+                self.cache_block(h, page, parent, tokens, salt, b as u32);
+                self.blocks.acquire(page);
+                self.forget_evicted(&h, true);
                 count += 1;
             }
             last_registered_here = ok;
@@ -3364,37 +3308,8 @@ impl SchedulerCore {
     fn finish(&mut self, idx: usize, reason: FinishReason) -> Result<Completion, Refusal> {
         let seq = self.running.remove(idx);
         let id = seq.req.id;
-        self.requeued.remove(&id);
-        if let Some(t) = self.typed.as_mut() {
-            t.remove(id);
-        }
-        self.edges.remove(&id);
-        let orig_len = self
-            .orig_prompt_len
-            .remove(&id)
-            .ok_or_else(|| inv(InvariantSite::RequestMaps, id, 3))?;
-        self.generated_offset.remove(&id);
-        self.times_preempted.remove(&id);
-        let mut released_pages = Vec::new();
-        for p in &seq.pages {
-            if self.cached_pages.contains_key(&pkey(*p)) {
-                self.blocks.release(*p);
-            } else {
-                released_pages.push(*p);
-                self.free_pages.insert(pkey(*p));
-            }
-        }
-        for s in &seq.own_snaps {
-            self.free_snaps.insert(skey(*s));
-        }
-        if let Some(cur) = seq.snap {
-            if !seq.own_snaps.contains(&cur) {
-                self.release_cached_snap(cur);
-            }
-        }
-        for p in released_pages {
-            self.drop_prompt_ends_for_page(p)?;
-        }
+        let orig_len = self.forget_request(id)?;
+        self.release_holdings(&seq)?;
         self.stats.finished += 1;
         let tokens = seq
             .tokens
@@ -3421,6 +3336,22 @@ impl SchedulerCore {
         })
     }
 
+    /// Drops what is kept by id for a request that ends, and returns the
+    /// length of the prompt it came with.
+    fn forget_request(&mut self, id: u64) -> Result<usize, Refusal> {
+        self.requeued.remove(&id);
+        self.overtaken.remove(&id);
+        self.edges.remove(&id);
+        self.generated_offset.remove(&id);
+        self.times_preempted.remove(&id);
+        if let Some(t) = self.typed.as_mut() {
+            t.remove(id);
+        }
+        self.orig_prompt_len
+            .remove(&id)
+            .ok_or_else(|| inv(InvariantSite::RequestMaps, id, 3))
+    }
+
     /// Finishes `waiting[pos]` (a queued or a preempted request) without
     /// running it.
     fn finish_waiting(&mut self, pos: usize, reason: FinishReason) -> Result<Completion, Refusal> {
@@ -3429,18 +3360,7 @@ impl SchedulerCore {
             .remove(pos)
             .ok_or_else(|| inv(InvariantSite::RunningLookup, pos as u64, 6))?;
         let id = req.id;
-        self.requeued.remove(&id);
-        self.overtaken.remove(&id);
-        if let Some(t) = self.typed.as_mut() {
-            t.remove(id);
-        }
-        self.edges.remove(&id);
-        let orig_len = self
-            .orig_prompt_len
-            .remove(&id)
-            .ok_or_else(|| inv(InvariantSite::RequestMaps, id, 5))?;
-        self.generated_offset.remove(&id);
-        self.times_preempted.remove(&id);
+        let orig_len = self.forget_request(id)?;
         let tokens = req
             .prompt
             .get(orig_len..)
@@ -3609,7 +3529,7 @@ impl SchedulerCore {
             let row = by_id
                 .get(&e.seq_id)
                 .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 9))?;
-            let later = self.in_later_step(e.seq_id);
+            let later = self.is_in_flight(e.seq_id);
             if let Some(reason) = self.running[idx].doomed {
                 if !later {
                     done.push(self.finish(idx, reason)?);
@@ -3787,10 +3707,13 @@ impl SchedulerCore {
             if seq.pending() == 0 {
                 // Packet SYS-1: under teacher forcing the committed token is
                 // the forced one at this index; the engine's stays in its
-                // step receipt.
+                // step receipt. A preemption moved what was generated before
+                // it into the prompt, so the reply goes on after that.
                 let token = match seq.req.sampling.forced() {
-                    Some(f) => *f
-                        .get(seq.generated as usize)
+                    Some(f) => *self
+                        .generated_offset
+                        .get(&e.seq_id)
+                        .and_then(|before| f.get((before + seq.generated) as usize))
                         .ok_or_else(|| inv(InvariantSite::RunningLookup, e.seq_id, 15))?,
                     None => token,
                 };
@@ -3847,7 +3770,7 @@ impl SchedulerCore {
             let reason = self.running[idx]
                 .doomed
                 .unwrap_or(FinishReason::StepFailed(status));
-            if self.in_later_step(e.seq_id) {
+            if self.is_in_flight(e.seq_id) {
                 if self.running[idx].doomed.is_none() {
                     self.running[idx].doomed = Some(reason);
                     self.stats.late_finishes += 1;
@@ -3921,7 +3844,7 @@ impl SchedulerCore {
             // on disk, so a later eviction spills the page over it. (Seeds
             // 1800 and 2964 of the page-run fuzz: such a block evicted again
             // before the confirm was listed with the earlier writer's bytes.)
-            if !self.hash_page.contains_key(&hash) {
+            if self.blocks.page_of(&hash).is_none() {
                 if let Some(t) = self.typed.as_mut() {
                     t.forget(&hash);
                 }
@@ -3973,13 +3896,13 @@ impl SchedulerCore {
         }
         let depth = match parent {
             None => 0u32,
-            Some(p) => match self.hash_page.get(&p) {
-                Some(&pp) => self.meta.get(&pkey(pp)).map_or(0, |m| m.prefix_depth) + 1,
+            Some(p) => match self.blocks.page_of(&p) {
+                Some(pp) => self.meta.get(&pkey(pp)).map_or(0, |m| m.prefix_depth) + 1,
                 None => return Err(r(RefusalKind::AdoptParentMissing, [0; 3])),
             },
         };
         let hash = BlockManager::chain_hash(parent.as_ref(), tokens, salt);
-        if self.hash_page.contains_key(&hash) {
+        if self.blocks.page_of(&hash).is_some() {
             return Err(r(RefusalKind::AdoptDuplicate, [0; 3]));
         }
         let want_snap = with_snapshot && self.cfg.has_recurrent;
@@ -3995,7 +3918,6 @@ impl SchedulerCore {
             ));
         }
         let page = self.pop_page()?;
-        let k = pkey(page);
         // Stage OFF, page runs: the adopted bytes replace a disk copy.
         if self.spilled_pages.remove(&hash).is_some() {
             if let Some(t) = self.typed.as_mut() {
@@ -4008,22 +3930,9 @@ impl SchedulerCore {
             self.drop_disk_snapshot(&hash);
             self.spilled.remove(&hash);
         }
-        self.blocks.register_full_block(hash, page);
-        self.cached_pages.insert(k, hash);
-        self.hash_page.insert(hash, page);
-        self.forget_evicted(&hash, false);
         self.tick += 1;
-        self.meta.insert(
-            k,
-            PageMeta {
-                page,
-                hash,
-                last_access: self.tick,
-                hits: 0,
-                prefix_depth: depth,
-            },
-        );
-        self.note_cached(hash, parent, tokens.to_vec(), salt.to_vec());
+        self.cache_block(hash, page, parent, tokens.to_vec(), salt.to_vec(), depth);
+        self.forget_evicted(&hash, false);
         let snap = if want_snap {
             let s = self.pop_snap()?;
             self.snap_cache.insert(
@@ -4055,6 +3964,7 @@ impl SchedulerCore {
 
 // ----------------------------------------------------------------- session
 
+#[cfg(test)]
 /// A [`SchedulerCore`] with its logs kept in memory, and typed methods for
 /// each input. It exists for small drivers and tests: it grows with the
 /// number of inputs, which the bare core does not. A driver that must run
@@ -4068,6 +3978,7 @@ pub struct Session {
     stray: Vec<Completion>,
 }
 
+#[cfg(test)]
 impl std::ops::Deref for Session {
     type Target = SchedulerCore;
     fn deref(&self) -> &SchedulerCore {
@@ -4075,6 +3986,7 @@ impl std::ops::Deref for Session {
     }
 }
 
+#[cfg(test)]
 impl Session {
     /// Opens a core and keeps its logs.
     pub fn open(

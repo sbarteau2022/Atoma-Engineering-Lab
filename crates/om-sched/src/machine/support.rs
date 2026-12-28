@@ -195,7 +195,7 @@ pub(super) fn fingerprint(c: &SchedulerCore) -> String {
         "free_pages={:?} free_snaps={:?} cached={:?} snaps={:?} ",
         c.free_pages,
         c.free_snaps,
-        c.cached_pages,
+        c.blocks.cached().collect::<Vec<_>>(),
         c.snap_cache
             .iter()
             .map(|(h, x)| (*h, x.snap, x.users, x.last_access))

@@ -152,7 +152,7 @@ fn drops_are_unneeded(s: &Session, read: usize) -> usize {
         assert!(
             !needed
                 || c.spilled.is_empty()
-                || c.hash_page.contains_key(hash)
+                || c.blocks.page_of(hash).is_some()
                 || c.page_spill_pending.contains_key(hash),
             "a page file that is needed was dropped"
         );
@@ -473,7 +473,7 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
                     // disk or on their way there.
                     assert!(
                         t.sizes().1
-                            <= s.core.hash_page.len()
+                            <= s.core.blocks.cached().count()
                                 + s.core.spilled_pages.len()
                                 + s.core.page_spill_pending.len()
                     );
@@ -501,7 +501,7 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
                 stalls += 1;
                 if stalls < 6 {
                     let c = &s.core;
-                    println!("STALL seed {seed} rec {rec} round {round}: waiting {} running {} free pages {}/{} cached pages {} free snaps {}/{} snap_cache {} prompt_ends {} last {:?}", c.waiting.len(), c.running.len(), c.free_pages.len(), c.cfg.page_count, c.cached_pages.len(), c.free_snaps.len(), c.cfg.snapshot_count, c.snap_cache.len(), c.prompt_ends.len(), decisions(&s).iter().rev().take(4).collect::<Vec<_>>());
+                    println!("STALL seed {seed} rec {rec} round {round}: waiting {} running {} free pages {}/{} cached pages {} free snaps {}/{} snap_cache {} prompt_ends {} last {:?}", c.waiting.len(), c.running.len(), c.free_pages.len(), c.cfg.page_count, c.blocks.cached().count(), c.free_snaps.len(), c.cfg.snapshot_count, c.snap_cache.len(), c.prompt_ends.len(), decisions(&s).iter().rev().take(4).collect::<Vec<_>>());
                 }
                 break;
             }
@@ -513,12 +513,12 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
                 let mut parent = None;
                 for b in (0..ids.len() / 4).map(|i| &ids[4 * i..4 * i + 4]) {
                     let h = BlockManager::chain_hash(parent.as_ref(), b, b"test");
-                    if !s.core.hash_page.contains_key(&h) {
+                    if s.core.blocks.page_of(&h).is_none() {
                         if s.adopt_block(parent, b, b"test", rec).is_err() {
                             break;
                         }
                         read = drops_are_unneeded(&s, read);
-                        let p = s.core.hash_page[&h];
+                        let p = s.core.blocks.page_of(&h).unwrap();
                         for k in 0..4 {
                             o.page.insert((p.index, k), vec![9999]);
                         }

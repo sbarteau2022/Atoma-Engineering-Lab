@@ -23,7 +23,7 @@
 //!
 //! - [`abi`]: the step plan and step result, field for field the ABI v3 of
 //!   `native/rt/rt_abi.h`, and the plan builder and validator.
-//! - [`machine`]: [`machine::SchedulerCore`] and [`machine::Session`].
+//! - [`machine`]: [`machine::SchedulerCore`].
 //! - [`policy`]: the decision points as a trait, the source's rules as the
 //!   default implementation, [`policy::FcfsLazyLru`], the reuse policy of
 //!   packet SC-1, [`policy::FcfsReuse`], and the lane policy of packet
@@ -78,8 +78,8 @@
 //!   that the placement was dropped.
 //! - **A chain without a key.** The receipts detect edits relative to a head
 //!   the caller holds; they do not authenticate their writer.
-//! - **Logs are in memory only through [`machine::Session`].** Persisting
-//!   the log bytes is the caller's.
+//! - **The core keeps no log.** Keeping the receipts and persisting the log
+//!   bytes is the caller's.
 
 pub mod abi;
 mod codec;
@@ -95,7 +95,7 @@ pub mod types;
 
 pub use abi::{StepPlan, StepResult};
 pub use log::{DecisionLog, DecisionReceipt, InputLog, InputReceipt};
-pub use machine::{never_ahead, Applied, NoAhead, Output, SchedulerCore, Session};
+pub use machine::{never_ahead, Applied, NoAhead, Output, SchedulerCore};
 pub use policy::{FcfsLane, FcfsLazyLru, FcfsReuse, Policy};
 pub use record::{Decision, InputEvent};
 pub use refusal::{Refusal, RefusalKind};

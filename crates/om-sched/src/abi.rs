@@ -42,6 +42,11 @@ use std::fmt;
 
 /// `RT_ABI_VERSION` (4 since packet FX-5a: `rt_mlx_settings` gained `math`).
 pub const RT_ABI_VERSION: u32 = 4;
+/// The versions recorded runs were made in, newest first. A plan's digest
+/// covers its version, so a replay writes plans in the version of the record.
+/// Version 4 changed no field of a plan. A later version that does change one
+/// needs the older encoding kept, or this list cut and the loss recorded.
+pub const RECORDED_ABI_VERSIONS: [u32; 2] = [RT_ABI_VERSION, 3];
 
 /// `RT_OK`.
 pub const RT_OK: i32 = 0;
@@ -1010,6 +1015,14 @@ impl StepPlan {
             plan.seqs.push(row);
         }
         plan
+    }
+
+    /// The same plan as the build of ABI version `v` wrote it.
+    pub(crate) fn in_version(self, v: u32) -> StepPlan {
+        StepPlan {
+            abi_version: v,
+            ..self
+        }
     }
 
     /// Packet ASYNC-1. Marks the named sequences `RT_SEQ_RELAY`: each must

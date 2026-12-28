@@ -78,7 +78,6 @@
 
 use crate::abi::{
     EmbedRef, EmbedSpan, PageRef, Sample, SeqPlan, SeqResult, SnapRef, StepPlan, StepResult,
-    MAX_DRAFTS, MAX_SEQS_PER_PLAN,
 };
 use crate::codec::{Reader, Writer};
 use crate::determinism::Mode;
@@ -86,7 +85,6 @@ use crate::policy::Placement;
 use crate::refusal::{Refusal, RefusalKind};
 use crate::types::{
     DiskFile, FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig,
-    MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES, MAX_STOP_TOKENS,
 };
 use om_ir::digest::Digest32;
 use om_ir::text::{Span, SpanKind};
@@ -142,9 +140,6 @@ pub(crate) fn refuse_old_input_version(bytes: &[u8], base: usize) -> Result<(), 
         None => Ok(()),
     }
 }
-
-const MAX_STEP_TOKENS: usize = MAX_SEQS_PER_PLAN * (MAX_DRAFTS + 1);
-const MAX_BLOCK_TOKENS: usize = 1 << 20;
 
 macro_rules! tagged {
     ($(#[$m:meta])* $name:ident { $( $(#[$vm:meta])* $v:ident = $c:literal ),* $(,)? }) => {
@@ -571,7 +566,7 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
 }
 
 fn put_spans(w: &mut Writer, spans: &[Span]) {
-    w.u32(spans.len() as u32);
+    w.len(spans.len());
     for s in spans {
         w.u8(s.kind.index() as u8);
         w.u32(s.start);
@@ -580,12 +575,8 @@ fn put_spans(w: &mut Writer, spans: &[Span]) {
 }
 
 fn get_spans(r: &mut Reader<'_>) -> Result<Vec<Span>, OmError> {
-    let at = r.at();
-    let n = r.u32("span count")? as usize;
-    if n > MAX_PROMPT_TOKENS {
-        return Err(r.refuse_at(at, "too many spans", format!("spans={n}")));
-    }
-    let mut v = Vec::with_capacity(n.min(4096));
+    let n = r.count("spans", 9)?;
+    let mut v = Vec::with_capacity(n);
     for _ in 0..n {
         let at = r.at();
         let k = r.u8("span kind")?;
@@ -1361,7 +1352,7 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
 
 fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
     let id = r.u64("request id")?;
-    let prompt = r.u32s("prompt", MAX_PROMPT_TOKENS)?;
+    let prompt = r.u32s("prompt")?;
     let max_new_tokens = r.u32("max_new_tokens")?;
     let at = r.at();
     let sampling = match r.u8("sampling")? {
@@ -1372,11 +1363,11 @@ fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
             top_p: r.f32("top_p")?,
             top_k: r.u32("top_k")?,
         },
-        0x03 => RequestSampling::Forced(r.u32s("forced tokens", MAX_PROMPT_TOKENS)?),
+        0x03 => RequestSampling::Forced(r.u32s("forced tokens")?),
         tag => return Err(r.unknown_tag("sampling", at, tag)),
     };
-    let stop_tokens = r.u32s("stop tokens", MAX_STOP_TOKENS)?;
-    let cache_salt = r.bytes("cache salt", MAX_SALT_BYTES)?;
+    let stop_tokens = r.u32s("stop tokens")?;
+    let cache_salt = r.bytes("cache salt")?;
     let at = r.at();
     let deadline = match r.u8("deadline")? {
         0x01 => None,
@@ -1399,7 +1390,7 @@ fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
 fn get_step_result(r: &mut Reader<'_>) -> Result<StepResult, OmError> {
     let plan_id = r.u64("plan id")?;
     let status = r.i32("status")?;
-    let n = r.count("result rows", 32, MAX_SEQS_PER_PLAN)?;
+    let n = r.count("result rows", 32)?;
     let mut seqs = Vec::with_capacity(n);
     for _ in 0..n {
         seqs.push(SeqResult {
@@ -1411,7 +1402,7 @@ fn get_step_result(r: &mut Reader<'_>) -> Result<StepResult, OmError> {
             snapshot_out: get_snap(r)?,
         });
     }
-    let tokens = r.u32s("result tokens", MAX_STEP_TOKENS)?;
+    let tokens = r.u32s("result tokens")?;
     let encode_ns = r.u64("encode_ns")?;
     let gpu_ns = r.u64("gpu_ns")?;
     let receipt_sha256 = get_hash(r, "receipt digest")?;
@@ -1457,12 +1448,12 @@ impl InputEvent {
         Ok(match r.u8("event")? {
             0x01 => {
                 let config = get_config(r)?;
-                let n = r.count("pages", 8, MAX_POOL_ENTRIES)?;
+                let n = r.count("pages", 8)?;
                 let mut pages = Vec::with_capacity(n);
                 for _ in 0..n {
                     pages.push(get_page(r)?);
                 }
-                let n = r.count("snapshots", 8, MAX_POOL_ENTRIES)?;
+                let n = r.count("snapshots", 8)?;
                 let mut snapshots = Vec::with_capacity(n);
                 for _ in 0..n {
                     snapshots.push(get_snap(r)?);
@@ -1487,8 +1478,8 @@ impl InputEvent {
             },
             0x08 => InputEvent::Adopt {
                 parent: get_opt_digest(r, "parent")?,
-                tokens: r.u32s("block tokens", MAX_BLOCK_TOKENS)?,
-                salt: r.bytes("cache salt", MAX_SALT_BYTES)?,
+                tokens: r.u32s("block tokens")?,
+                salt: r.bytes("cache salt")?,
                 with_snapshot: r.bool("with_snapshot")?,
             },
             0x09 => InputEvent::SubmitTyped {
@@ -1549,7 +1540,7 @@ impl Decision {
             6 => {
                 let need = r.u32("need")?;
                 let candidates = r.u32("candidates")?;
-                let n = r.count("victims", 8 + 32 + 3, MAX_POOL_ENTRIES)?;
+                let n = r.count("victims", 8 + 32 + 3)?;
                 let mut victims = Vec::with_capacity(n);
                 for _ in 0..n {
                     let page = get_page(r)?;
@@ -1575,7 +1566,7 @@ impl Decision {
             }
             7 => {
                 let need = r.u32("need")?;
-                let n = r.count("evicted snapshots", 32, MAX_POOL_ENTRIES)?;
+                let n = r.count("evicted snapshots", 32)?;
                 let mut evicted = Vec::with_capacity(n);
                 for _ in 0..n {
                     evicted.push(get_hash(r, "snapshot hash")?);
@@ -1584,7 +1575,7 @@ impl Decision {
             }
             8 => {
                 let seq = r.u64("seq")?;
-                let n = r.count("granted pages", 8, MAX_POOL_ENTRIES)?;
+                let n = r.count("granted pages", 8)?;
                 let mut pages = Vec::with_capacity(n);
                 for _ in 0..n {
                     pages.push(get_page(r)?);
@@ -1605,7 +1596,7 @@ impl Decision {
             },
             11 => {
                 let plan_id = r.u64("plan_id")?;
-                let n = r.count("entries", 12, MAX_SEQS_PER_PLAN)?;
+                let n = r.count("entries", 12)?;
                 let mut entries = Vec::with_capacity(n);
                 for _ in 0..n {
                     entries.push(PlanEntry {
@@ -1747,7 +1738,7 @@ impl StepPlan {
         let abi_version = r.u32("abi_version")?;
         let mode = r.u32("mode")?;
         let plan_id = r.u64("plan_id")?;
-        let n = r.count("seqs", 96, MAX_SEQS_PER_PLAN)?;
+        let n = r.count("seqs", 96)?;
         let mut seqs = Vec::with_capacity(n);
         for _ in 0..n {
             seqs.push(SeqPlan {
@@ -1775,15 +1766,15 @@ impl StepPlan {
                 embed_count: r.u32("embed_count")?,
             });
         }
-        let tokens = r.u32s("tokens", 1 << 20)?;
-        let cu_seqlens = r.u32s("cu_seqlens", MAX_SEQS_PER_PLAN + 1)?;
-        let n = r.count("block table", 8, 1 << 22)?;
+        let tokens = r.u32s("tokens")?;
+        let cu_seqlens = r.u32s("cu_seqlens")?;
+        let n = r.count("block table", 8)?;
         let mut block_table = Vec::with_capacity(n);
         for _ in 0..n {
             block_table.push(get_page(&mut r)?);
         }
-        let draft_tokens = r.u32s("draft tokens", MAX_SEQS_PER_PLAN * MAX_DRAFTS)?;
-        let n = r.count("embed spans", 24, 1 << 20)?;
+        let draft_tokens = r.u32s("draft tokens")?;
+        let n = r.count("embed spans", 24)?;
         let mut embed_spans = Vec::with_capacity(n);
         for _ in 0..n {
             embed_spans.push(EmbedSpan {

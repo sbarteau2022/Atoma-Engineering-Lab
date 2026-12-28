@@ -1758,3 +1758,48 @@ fn a_log_that_gives_its_frames_away_writes_the_same_file() {
         check(f.s.decision_log(), every);
     }
 }
+
+// The core seals an input before it checks it, so the reader may refuse no
+// input for its size: one refused request would make the whole record of the
+// run unreadable.
+#[test]
+fn every_input_the_core_seals_reads_back() {
+    let reads_back = |s: &Session| {
+        let b = s.input_log().encode();
+        let read = InputLog::decode_verified(&b, s.input_log().head()).unwrap();
+        assert_eq!(read.encode(), b);
+        crate::replay::verify(
+            &read,
+            s.decision_log(),
+            Box::new(crate::policy::FcfsLazyLru),
+        )
+        .unwrap();
+    };
+    let long = |n: usize, f: &dyn Fn(&mut Request)| {
+        let mut s = session(cfg(false, true));
+        let mut q = req(1, vec![1, 2], 1);
+        f(&mut q);
+        assert!(s.submit(q).is_err(), "{n} is over the limit");
+        reads_back(&s);
+    };
+    long(65, &|q| q.stop_tokens = vec![3; 65]);
+    long(1025, &|q| q.cache_salt = vec![3; 1025]);
+    long(MAX_PROMPT_TOKENS + 1, &|q| {
+        q.prompt = vec![3; MAX_PROMPT_TOKENS + 1]
+    });
+
+    let mut s = session(cfg(false, true));
+    s.adopt_block(None, &[1, 2, 3, 4], &[0; 1025], false)
+        .unwrap();
+    assert!(s
+        .adopt_block(None, &vec![1; (1 << 20) + 1], &[], false)
+        .is_err());
+    reads_back(&s);
+
+    let mut s = session(cfg(false, true));
+    s.submit(req(1, vec![1, 2], 3)).unwrap();
+    let p = s.next_step().unwrap().unwrap();
+    let rows: Vec<_> = (0..300u64).map(|i| (i, 0, vec![1u32])).collect();
+    assert!(s.complete_step(result_of(&p, &rows)).is_err());
+    reads_back(&s);
+}

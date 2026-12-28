@@ -122,7 +122,7 @@ fn f3_failed_step_finishes_only_its_sequences_and_the_core_goes_on() {
         ]
     );
     assert_eq!(c.free_page_count(), 32);
-    assert_eq!(c.last_completed_plan(), Some(p.plan_id()));
+    assert_eq!(c.last_completed, Some(p.plan_id()));
     // The step is over: failing it again is refused by name.
     assert_eq!(
         c.fail_step(p.plan_id(), RT_INTERNAL).unwrap_err().kind,
@@ -357,15 +357,11 @@ fn f4_a_failing_row_needs_no_valid_token() {
 fn f7_last_completed_is_set_only_after_the_result_is_accepted() {
     let mut c = two_requests(cfg(false, false));
     let (p, bad) = damaged(&mut c);
-    assert_eq!(c.last_completed_plan(), None);
+    assert_eq!(c.last_completed, None);
     for (_, result, _) in bad {
         let plan_id = result.plan_id;
         assert!(c.complete_step(result).is_err());
-        assert_eq!(
-            c.last_completed_plan(),
-            None,
-            "a rejected result set a receipt"
-        );
+        assert_eq!(c.last_completed, None, "a rejected result set a receipt");
         // The id the rejected result named must not read as completed.
         assert_ne!(
             c.complete_step(StepResult::from_answers(plan_id, &[]))
@@ -376,7 +372,7 @@ fn f7_last_completed_is_set_only_after_the_result_is_accepted() {
     }
     c.complete_step(result_of(&p, &scripted_answers(&p)))
         .unwrap();
-    assert_eq!(c.last_completed_plan(), Some(p.plan_id()));
+    assert_eq!(c.last_completed, Some(p.plan_id()));
     assert_eq!(
         c.complete_step(result_of(&p, &scripted_answers(&p)))
             .unwrap_err()
@@ -1001,7 +997,7 @@ fn f8_nothing_grows_with_the_requests_served() {
     assert!(c.core.times_preempted.is_empty());
     assert!(c.core.requeued.is_empty());
     assert!(c.core.blocks_info.len() <= 16, "bounded by the pool");
-    assert!(c.core.cached_pages.len() <= 16);
+    assert!(c.core.blocks.cached().count() <= 16);
     assert!(c.core.snap_cache.len() <= 8);
 }
 
@@ -1099,7 +1095,10 @@ fn eviction_is_leaf_first_and_never_orphans_a_block() {
     for expected in [vec![1, 5], vec![1], vec![]] {
         c.core.evict_pages(1, 0).unwrap();
         assert_eq!(depth_tokens(&c), expected, "the deepest block goes first");
-        assert_eq!(c.orphaned_cached_pages(), 0);
+        let parents = c.core.blocks_info.values().filter_map(|b| b.parent);
+        assert!(parents
+            .into_iter()
+            .all(|p| c.core.blocks.page_of(&p).is_some()));
         c.check_conservation().unwrap();
     }
     assert_eq!(c.stats().evicted_pages, 3);
