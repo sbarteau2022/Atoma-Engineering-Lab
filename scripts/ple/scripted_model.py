@@ -27,6 +27,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 COUNT = itertools.count()
 ROLES = [
+    ("the auditor who reads the givens", "reader"),
     ("You are QA.", "qa"),
     ("adversarial auditor.", "auditor"),
     ("Write only the files your package owns", "engineer"),
@@ -54,26 +55,47 @@ def package(name, word):
     }
 
 
-def sitrep(name, word):
+def given(told, word):
+    """The word, with the line of the task or the application it came from."""
+    if "secret_word" in told:
+        source = {"document": "application", "place": "secret_word"}
+    else:
+        line = next(part for part in told.splitlines() if word in part)
+        source = {"document": "brief", "place": "the task", "quote": line.strip()}
+    return {"name": "word", "value": word, **source}
+
+
+def sitrep(name, word, told):
     return {
         "objective": f"Hand in {name}.", "environment": "bash",
-        "givens": [{"name": "word", "value": word, "source": "the task"}],
+        "givens": [{"what": "The word to write", **given(told, word)}],
         "requirements": [{"id": "R1", "text": f"{name} holds {word}", "check": "read it"}],
     }
 
 
-def lead(told, said):
+def ask(told, said):
+    """The word, or the call that is still needed to get it, and the rest."""
+    if "secret_word" not in told:
+        return "HELLO", None, said
+    if not said:
+        return None, ("mcp_find", {"query": "secret_word"}), said
+    if len(said) == 1:
+        call = {"server": "apps", "tool": "secret_word", "arguments": {}}
+        return None, ("mcp_call", call), said
+    return WORD.search(said[1])[0], None, said[2:]
+
+
+def lead(told, said, tools):
     if "design memo" in told:
         return "bash", {"command": "sleep 5; date"}
-    name, word = "hello.txt", "HELLO"
-    if "secret_word" in told:
-        if not said:
-            return "mcp_find", {"query": "secret_word"}
-        if len(said) == 1:
-            return "mcp_call", {"server": "apps", "tool": "secret_word", "arguments": {}}
-        name, word, said = "mcp.txt", WORD.search(said[1])[0], said[2:]
-    steps = [
-        ("sitrep", sitrep(name, word)),
+    word, call, said = ask(told, said)
+    if call:
+        return call
+    name = "mcp.txt" if "secret_word" in told else "hello.txt"
+    steps = [("survey", {})] if "survey" in tools else []
+    steps += [
+        ("sitrep", sitrep(name, word, told)),
+        ("certify_givens", {"minutes": 5}),
         ("delegate", package(name, word)),
         ("integrate", {"package": "file"}),
         ("sign_off", {"minutes": 5}),
@@ -82,14 +104,23 @@ def lead(told, said):
     return steps[min(len(said), len(steps) - 1)]
 
 
-def engineer(told, said):
+def reader(told, said, _tools):
+    word, call, said = ask(told, said)
+    if call:
+        return call
+    if not said:
+        return "file_givens", {"readings": [given(told, word)]}
+    return "finish", {"answers": 0, "cause": "none", "changes": "none", "summary": "Read."}
+
+
+def engineer(told, said, _tools):
     name, word = re.search(r"Write (\S+) with the one line (\S+) and", told).groups()
     if not said:
         return "write_file", {"path": name, "content": word + "\n"}
     return "finish", {"answers": 0, "cause": "none", "changes": name, "summary": "Written."}
 
 
-def qa(_told, said):
+def qa(_told, said, _tools):
     steps = [
         ("run_check", {}),
         ("certify", {"findings": [], "integration": True, "genuine": True, "unverified": []}),
@@ -98,7 +129,7 @@ def qa(_told, said):
     return steps[min(len(said), len(steps) - 1)]
 
 
-def auditor(_told, said):
+def auditor(_told, said, _tools):
     if not said:
         return "file_findings", {"findings": [], "unverified": []}
     return "finish", {"answers": 0, "cause": "none", "changes": "none", "summary": "Filed."}
@@ -112,9 +143,9 @@ def answer(body):
     role = next(role for words, role in ROLES if words in system)
     told = text(body["messages"][1]["content"])
     said = [text(m["content"]) for m in body["messages"] if m["role"] == "tool"]
-    name, args = {"lead": lead, "engineer": engineer, "qa": qa, "auditor": auditor}[role](
-        told, said
-    )
+    tools = [t["function"]["name"] for t in body["tools"]]
+    play = {"lead": lead, "reader": reader, "engineer": engineer, "qa": qa, "auditor": auditor}
+    name, args = play[role](told, said, tools)
     print(role, len(said), name, "| last:", (said[-1] if said else "")[:300].replace("\n", " / "), flush=True)
     return None, {
         "index": 0, "id": f"c{next(COUNT)}", "type": "function",

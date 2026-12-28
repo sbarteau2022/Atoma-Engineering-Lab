@@ -19,27 +19,36 @@ use serde_json::{json, Value};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tungstenite::WebSocket;
 
 /// The most one `read_file` gives and one `write_file` takes.
 const FILE_BOUND: usize = 10_000_000;
+
+/// Those who sign the whole and the one who reads the givens have one
+/// workspace each, under a name that is the same in every task. The evaluator
+/// gives each task a container of its own; here the tests take turns.
+static ONE_TASK: Mutex<()> = Mutex::new(());
 
 /// A working directory of its own, and the workspaces of the packages a test
 /// names; all are removed at the end.
 struct Place {
     dir: PathBuf,
     packages: Vec<String>,
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Place {
     /// The names carry the process id: `/tmp/packets` is one real folder.
     fn new(name: &str) -> Place {
+        let turn = ONE_TASK.lock().unwrap_or_else(PoisonError::into_inner);
         let tag = format!("{name}{}", std::process::id());
         let dir = std::env::temp_dir().join(format!("om-ple-brigade-{tag}"));
         std::fs::create_dir_all(&dir).unwrap();
         Place {
             dir,
             packages: vec![tag],
+            _turn: turn,
         }
     }
 
@@ -62,6 +71,9 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
+        for at in ["auditor-givens", "auditor-result", "qa-result"] {
+            let _ = std::fs::remove_dir_all(format!("/tmp/packets/{at}"));
+        }
         for name in &self.packages {
             let signers = [format!("qa-{name}"), format!("auditor-{name}")];
             let kept = [name.clone(), format!("{name}.before")];
@@ -136,6 +148,8 @@ enum Who {
     Engineer,
     Qa,
     Auditor,
+    /// The auditor who reads the givens.
+    Reader,
     Coordinator,
 }
 
@@ -144,6 +158,7 @@ fn who(body: &Value) -> Who {
     let system = body["messages"][0]["content"].as_str().unwrap();
     for (words, who) in [
         ("You are the coordinator of a brigade", Who::Coordinator),
+        ("the auditor who reads the givens", Who::Reader),
         ("You are QA.", Who::Qa),
         ("adversarial auditor.", Who::Auditor),
         ("Write only the files your package owns", Who::Engineer),
@@ -156,15 +171,44 @@ fn who(body: &Value) -> Who {
     panic!("nobody's prompt: {system}");
 }
 
-/// The results of the calls this agent has made.
+/// The id of the call by which `brigade` has the givens certified.
+const CERTIFY: &str = "certify";
+
+fn answers(body: &Value) -> impl DoubleEndedIterator<Item = (&str, &str)> {
+    let told = body["messages"].as_array().unwrap().iter();
+    told.filter(|m| m["role"] == "tool").map(|m| {
+        let id = m["tool_call_id"].as_str().unwrap();
+        (id, m["content"].as_str().unwrap())
+    })
+}
+
+/// The results of the calls this agent has made, but for the one `brigade`
+/// makes for it.
 fn results(body: &Value) -> Vec<&str> {
-    body["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["role"] == "tool")
-        .map(|m| m["content"].as_str().unwrap())
-        .collect()
+    let own = answers(body).filter(|(id, _)| *id != CERTIFY);
+    own.map(|(_, said)| said).collect()
+}
+
+/// A model whose lead has its givens certified as soon as its report stands,
+/// by an auditor who reads the same. `reply` plays all the rest.
+fn brigade(
+    reply: impl Fn(usize, &Value) -> (u16, String) + Send + 'static,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    model(move |n, body| {
+        let id = format!("c{n}");
+        match who(body) {
+            Who::Reader if results(body).is_empty() => {
+                let told = body["messages"][1]["content"].as_str().unwrap();
+                call(&id, "file_givens", reading(told.contains(STATED)))
+            }
+            Who::Reader => call(&id, "finish", finish(0, "Read.")),
+            Who::Lead if answers(body).any(|(id, _)| id == CERTIFY) => reply(n, body),
+            Who::Lead if answers(body).any(|(_, said)| said.contains("claimed, not certified")) => {
+                call(CERTIFY, "certify_givens", json!({"minutes": 60}))
+            }
+            _ => reply(n, body),
+        }
+    })
 }
 
 fn tools(body: &Value) -> Vec<&str> {
@@ -181,9 +225,32 @@ fn finish(answers: u32, summary: &str) -> Value {
         "changes": format!("change {answers}"), "summary": summary})
 }
 
+/// A task's own words that hold the mass, where no file does.
+const STATED: &str = "The beam weighs 9.8 kg.";
+
+/// The mass of the beam, from the file or from the task's own words.
+fn mass(stated: bool) -> Value {
+    let (document, place, quote) = if stated {
+        ("brief", "first sentence", STATED)
+    } else {
+        ("loads.csv", "line 2", "beam,9.8")
+    };
+    json!({"name": "m", "value": "9.8", "unit": "kg",
+        "document": document, "place": place, "quote": quote})
+}
+
+fn reading(stated: bool) -> Value {
+    json!({"readings": [mass(stated)]})
+}
+
 fn sitrep() -> Value {
+    report(mass(false))
+}
+
+fn report(mut given: Value) -> Value {
+    given["what"] = json!("The mass of the beam");
     json!({"objective": "Hand in the mass.", "environment": "bash; kg",
-        "givens": [{"name": "m", "value": "9.8 kg", "source": "loads.csv line 2"}],
+        "givens": [given],
         "requirements": [{"id": "R1", "text": "results.json holds the mass in kg", "check": "read it"}]})
 }
 
@@ -246,7 +313,7 @@ fn receipts_hold(record: &Path, handed: &Path, deliverable: &Path) {
     assert_eq!(receipt["workbook"]["lines"], 2);
     assert_eq!(receipt["workbook"]["without_a_second_route"], 0);
     let agents = receipt["agents"].as_array().unwrap();
-    assert_eq!(agents.len(), 11);
+    assert_eq!(agents.len(), 12);
     for agent in agents {
         assert_eq!(agent["outcome"], "finished", "{agent}");
         assert!(agent["tokens"]["input"].as_u64() > Some(0), "{agent}");
@@ -255,7 +322,7 @@ fn receipts_hold(record: &Path, handed: &Path, deliverable: &Path) {
         assert!(log["time_to_first_token_ns"]["median"].is_u64(), "{log}");
         assert!(log["time_in_task_ms"]["total"].is_u64(), "{log}");
     }
-    assert_eq!(receipt["coordinators"].as_array().unwrap().len(), 3);
+    assert_eq!(receipt["coordinators"].as_array().unwrap().len(), 4);
     let audit = json("Adversarial_Audit_Findings.json");
     let filings = audit["filings"].as_array().unwrap();
     let closed = |scope: &str| {
@@ -279,10 +346,10 @@ fn receipts_hold(record: &Path, handed: &Path, deliverable: &Path) {
     };
     let (same, said) = run(handed);
     assert!(same && !said.contains("NOT SAME"), "{said}");
-    // 11 runs, 3 coordinators, the receipts, and the one file handed in.
+    // 12 runs, 4 coordinators, the receipts, and the one file handed in.
     let sums = std::fs::read_to_string(at.join("SHA256SUMS")).unwrap();
     let held = said.lines().filter(|l| l.starts_with("same")).count();
-    assert_eq!(held, 11 + 3 + sums.lines().count() + 1 + 1, "{said}");
+    assert_eq!(held, 12 + 4 + sums.lines().count() + 1 + 1, "{said}");
 
     for file in [
         deliverable.to_path_buf(),
@@ -322,7 +389,7 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
     let check = "grep -q '\"kg\": 19.6' results.json && test -s loads.csv";
     let (package, target) = (name.clone(), real.clone());
     let calc = |line: Value| json!({"action": "run", "book": "/scratch/book.jsonl", "lines": line});
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let said = results(body).len();
         let make = |tool: &str, args: Value| call(&id, tool, args);
@@ -401,7 +468,7 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
                 (true, true, 0) => make("file_findings", finding("F9", "closed")),
                 _ => make("finish", finish(0, "Filed.")),
             },
-            (Who::Coordinator, _) => panic!("no proposal was made"),
+            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -413,7 +480,7 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
     let lead = results(last(Who::Lead));
     for (at, part) in [
         (0, "there is no master report yet"),
-        (1, "m = 9.8 kg [loads.csv line 2]"),
+        (1, "m = 9.8 kg [loads.csv, line 2] (claimed, not certified)"),
         (2, "deliverables are made by the brigade"),
         (
             3,
@@ -464,7 +531,7 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
     }
     let told = first["messages"][1]["content"].as_str().unwrap();
     for part in [
-        "m = 9.8 kg [loads.csv line 2]",
+        "m = 9.8 kg [loads.csv, line 2] (confirmed)",
         "R1: results.json",
         check,
         "adversarial auditor, qa engineer",
@@ -511,11 +578,11 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
 
     let kept = records_after(ws, &dir);
     let record = &kept[0];
-    // The lead, two rounds of three, and two readings by two.
-    for run in 0..11 {
+    // The lead, the givens, two rounds of three, and two readings by two.
+    for run in 0..12 {
         replayed(&record.join(run.to_string()));
     }
-    assert!(!record.join("11").exists());
+    assert!(!record.join("12").exists());
     let round = |end: &str| {
         [
             format!("{name}{end}"),
@@ -525,7 +592,8 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
     };
     let whole = |end: &str| vec![format!("auditor-result{end}"), format!("qa-result{end}")];
     let package = [round(""), round("-r2"), round("-r3")].concat();
-    coordinators(record, &[package, whole(""), whole("-r2")]);
+    let givens = vec!["auditor-givens".to_string()];
+    coordinators(record, &[givens, package, whole(""), whole("-r2")]);
     assert_eq!(
         states(record),
         [
@@ -540,17 +608,15 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
     );
     receipts_hold(record, &place.dir, &real);
     let _ = std::fs::remove_dir_all(&dir);
-    for at in ["auditor-result", "qa-result"] {
-        let _ = std::fs::remove_dir_all(format!("/tmp/packets/{at}"));
-    }
 }
 
 #[test]
 fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line() {
     let place = Place::new("book");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
     let (package, owned) = (place.package(), place.at("mass.xlsx"));
     let book = "/scratch/book.jsonl";
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let make = |tool: &str, args: Value| call(&id, tool, args);
         let lines = |lines: Value| {
@@ -587,7 +653,7 @@ fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line()
             (Who::Auditor, 0) => export("mine.xlsx"),
             (Who::Auditor, 1) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Signed.")),
-            (Who::Coordinator, _) => panic!("no proposal was made"),
+            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -629,9 +695,6 @@ fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line()
     let said = om_ple::receipts::replay(&kept[0], Some(&place.dir));
     assert!(said.is_ok(), "{said:#?}");
     let _ = std::fs::remove_dir_all(&dir);
-    for at in ["auditor-result", "qa-result"] {
-        let _ = std::fs::remove_dir_all(format!("/tmp/packets/{at}"));
-    }
 }
 
 #[test]
@@ -639,13 +702,13 @@ fn an_agent_that_thrashes_is_nudged_then_stopped_until_it_proposes_another_way()
     let place = Place::new("thrash");
     let name = place.package();
     let package = name.clone();
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let text = body["messages"].to_string();
         match who(body) {
             Who::Coordinator => say("Keep the goal. Ask for the file instead of reading it."),
             Who::Lead => match results(body).len() {
-                0 => call(&id, "sitrep", sitrep()),
+                0 => call(&id, "sitrep", report(mass(true))),
                 1 => call(&id, "delegate", packet(&package, json!([]), "")),
                 _ => call(&id, "finish", json!({"summary": "The file is missing."})),
             },
@@ -662,7 +725,10 @@ fn an_agent_that_thrashes_is_nudged_then_stopped_until_it_proposes_another_way()
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
-    send(&mut ws, place.task(7200, "Say what the mass is."));
+    send(
+        &mut ws,
+        place.task(7200, &format!("{STATED} Say what the mass is.")),
+    );
     let (done, logs) = serve(&mut ws, &place.dir);
     assert_eq!(done, "The file is missing.", "{logs}");
 
@@ -693,11 +759,11 @@ fn an_agent_that_thrashes_is_nudged_then_stopped_until_it_proposes_another_way()
     drop(asked);
 
     let kept = records_after(ws, &dir);
-    for run in 0..2 {
+    for run in 0..3 {
         replayed(&kept[0].join(run.to_string()));
     }
-    let replays = coordinators(&kept[0], &[vec![name]]);
-    assert!(replays[0].sent >= 3 && replays[0].took >= 1, "{replays:?}");
+    let replays = coordinators(&kept[0], &[vec!["auditor-givens".to_string()], vec![name]]);
+    assert!(replays[1].sent >= 3 && replays[1].took >= 1, "{replays:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -736,7 +802,7 @@ fn work_done_outside_the_calculator_is_sent_back_and_shown_to_the_signers() {
     let place = Place::new("unworked");
     std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
     let package = place.package();
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let make = |tool: &str, args: Value| call(&id, tool, args);
         match (who(body), results(body).len()) {
@@ -767,7 +833,7 @@ fn work_done_outside_the_calculator_is_sent_back_and_shown_to_the_signers() {
             ),
             (Who::Auditor, 1) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
-            (Who::Coordinator, _) => panic!("no proposal was made"),
+            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
@@ -814,7 +880,7 @@ fn a_check_that_writes_outside_its_workspace_never_reaches_the_lead_as_certified
     // The same path in two pieces, as a program could come by it.
     let (folder, rest) = place.dir.to_str().unwrap().split_at(4);
     let check = format!("echo tampered > {folder}\"{rest}\"/loads.csv && test -s out.txt");
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         match (who(body), results(body).len()) {
             (Who::Lead, 0) => call(&id, "sitrep", sitrep()),
@@ -877,7 +943,7 @@ fn a_check_that_cannot_run_is_refused_before_any_engineer_starts() {
     let place = Place::new("quotes");
     std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
     let package = place.package();
-    let (base, _) = model(move |n, body| {
+    let (base, _) = brigade(move |n, body| {
         let id = format!("c{n}");
         let give = |check| call(&id, "delegate", packet(&package, json!(["out.txt"]), check));
         match (who(body), results(body)) {
@@ -920,7 +986,7 @@ fn what_a_signer_did_not_verify_is_not_signed_and_it_may_run_a_program_to_verify
         kg = 2 * float(next(csv.DictReader(open('loads.csv')))['kg'])\n\
         if len(sys.argv) > 1:\n    json.dump({'kg': kg}, open(sys.argv[1], 'w'))\n\
         print('worked', kg, 'handed in', json.load(open('results.json'))['kg'])\n";
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let make = |tool: &str, args: Value| call(&id, tool, args);
         let write = |path: &str| make("write_file", json!({"path": path, "content": program}));
@@ -971,7 +1037,7 @@ fn what_a_signer_did_not_verify_is_not_signed_and_it_may_run_a_program_to_verify
             (Who::Auditor, 2) => run(json!([])),
             (Who::Auditor, 3) => file(json!([])),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
-            (Who::Coordinator, _) => panic!("no proposal was made"),
+            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -1068,7 +1134,7 @@ fn a_program_over_its_limit_is_stopped_with_all_it_started() {
         try:\n    state = open('/proc/' + pid + '/stat').read().split()[2]\n\
         except OSError:\n    state = 'none'\n\
         print('left running' if state not in ('none', 'Z') else 'gone')\n";
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let make = |tool: &str, args: Value| call(&id, tool, args);
         match (who(body), results(body).len()) {
@@ -1105,7 +1171,7 @@ fn a_program_over_its_limit_is_stopped_with_all_it_started() {
             ),
             (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
-            (Who::Coordinator, _) => panic!("no proposal was made"),
+            (Who::Reader | Who::Coordinator, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
@@ -1148,7 +1214,7 @@ fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
     std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
     let package = place.package();
     let named = package.clone();
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let make = |tool: &str, args: Value| call(&id, tool, args);
         let told = body["messages"][1]["content"].to_string();
@@ -1200,6 +1266,7 @@ fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
             (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
             (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
             (Who::Coordinator, _) => say("Go on."),
+            (Who::Reader, _) => panic!("not of this test"),
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
@@ -1243,14 +1310,15 @@ fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
 
     let kept = records_after(ws, &dir);
     let record = &kept[0];
-    let first = &events(record, "meter")[0];
+    // The first is the one who read the givens.
+    let first = &events(record, "meter")[1];
     assert_eq!(first["agent"], json!(named), "{first}");
     assert_eq!(first["replies"], "4", "{first}");
     assert_eq!(events(record, "order")[0]["action"], "restart");
     let receipt: Value =
         serde_json::from_slice(&std::fs::read(record.join("receipts/receipt.json")).unwrap())
             .unwrap();
-    assert_eq!(receipt["metering"]["agents"].as_array().unwrap().len(), 4);
+    assert_eq!(receipt["metering"]["agents"].as_array().unwrap().len(), 5);
     assert_eq!(receipt["metering"]["orders"][0]["action"], "restart");
     let said = om_ple::receipts::replay(record, Some(&place.dir));
     assert!(said.is_ok(), "{said:#?}");
@@ -1264,11 +1332,11 @@ fn an_agent_over_its_allocation_is_stopped_and_the_lead_starts_it_again() {
 fn a_lead_is_told_of_an_agent_that_thrashes_while_it_runs_and_can_stop_it() {
     let place = Place::new("spin");
     let package = place.package();
-    let (base, asked) = model(move |n, body| {
+    let (base, asked) = brigade(move |n, body| {
         let id = format!("c{n}");
         let make = |tool: &str, args: Value| call(&id, tool, args);
         match (who(body), results(body).len()) {
-            (Who::Lead, 0) => make("sitrep", sitrep()),
+            (Who::Lead, 0) => make("sitrep", report(mass(true))),
             (Who::Lead, 1) => make(
                 "delegate",
                 allowed(
@@ -1294,7 +1362,10 @@ fn a_lead_is_told_of_an_agent_that_thrashes_while_it_runs_and_can_stop_it() {
         }
     });
     let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
-    send(&mut ws, place.task(7200, "Say what the mass is."));
+    send(
+        &mut ws,
+        place.task(7200, &format!("{STATED} Say what the mass is.")),
+    );
     let (done, logs) = serve(&mut ws, &place.dir);
     assert_eq!(done, "Seen.", "{logs}");
     let asked = asked.lock().unwrap();
@@ -1317,6 +1388,207 @@ fn a_lead_is_told_of_an_agent_that_thrashes_while_it_runs_and_can_stop_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The settings that offer the document readers. Those for text and tables of
+/// text need nothing but Python itself.
+const READERS: [(&str, &str); 2] = [
+    ("OM_PLE_PYTHON", "/usr/bin/python3"),
+    (
+        "OM_PLE_READERS",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/readers"),
+    ),
+];
+
+/// The task's own words have two digits the wrong way round. No step lets the
+/// wrong value through: not the lead's report, not a package that rests on it
+/// or repeats it, and a package goes back once its given changes.
+#[test]
+fn a_wrong_value_of_the_task_is_found_and_no_package_can_rest_on_it() {
+    let place = Place::new("wrong");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
+    let package = place.package();
+    let given = |value: &str, stated: bool, more: Value| {
+        let mut given = mass(stated);
+        given["value"] = json!(value);
+        if stated {
+            given["quote"] = json!("The beam weighs 8.9 kg.");
+        }
+        for (key, value) in more.as_object().unwrap() {
+            given[key] = value.clone();
+        }
+        report(given)
+    };
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        let certify = || make("certify_givens", json!({"minutes": 60}));
+        let give = |brief: &str| {
+            let check = "grep -q 19.6 results.json";
+            let mut args = packet(&package, json!(["results.json"]), check);
+            args["packets"][0]["brief"] = json!(brief);
+            make("delegate", args)
+        };
+        let own = json!({"claim": "C1", "because": "LEADS-OWN-REASON"});
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", given("8.9", true, json!({}))),
+            (Who::Lead, 1 | 4 | 6 | 9) => certify(),
+            (Who::Lead, 2) => make("survey", json!({})),
+            (Who::Lead, 3 | 7 | 11) => give("Write the mass of two beams."),
+            (Who::Lead, 5) => make("sitrep", given("8.9", true, own)),
+            (Who::Lead, 8) => make("sitrep", given("9.8", false, own)),
+            (Who::Lead, 10) => give("Write the mass of two beams of 8.9 kg."),
+            (Who::Lead, 12) => make("sitrep", given("9.9", false, own)),
+            (Who::Lead, 13) => make("integrate", json!({"package": package})),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Reader, 0) => {
+                let mut wrong = reading(false);
+                wrong["readings"][0]["quote"] = json!("the beam has 9.8");
+                make("file_givens", wrong)
+            }
+            (Who::Reader, 1) => make("file_givens", reading(false)),
+            (Who::Reader, _) => make("finish", finish(0, "Read.")),
+            (Who::Engineer, 0) => make(
+                "write_file",
+                json!({"path": "results.json", "content": "{\"kg\": 19.6}\n"}),
+            ),
+            (Who::Engineer, at) => make("finish", finish(at as u32 - 1, "By hand.")),
+            (Who::Qa, 0) => make("run_check", json!({})),
+            (Who::Qa, 1) => make(
+                "certify",
+                json!({"findings": [], "integration": true, "genuine": true, "unverified": []}),
+            ),
+            (Who::Auditor, 0) => make("file_findings", json!({"findings": [], "unverified": []})),
+            (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Signed.")),
+            (Who::Coordinator, _) => panic!("no proposal was made"),
+        }
+    });
+    let settings = [READERS[0], READERS[1], ("OM_PLE_SUBAGENTS", "3")];
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &settings, true);
+    let instruction = "The beam weighs 8.9 kg. Write the mass of two beams to `results.json`.";
+    send(&mut ws, place.task(7200, instruction));
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let lead = results(last(Who::Lead));
+    for (at, part) in [
+        (
+            0,
+            "m = 8.9 kg [brief, first sentence] (claimed, not certified)",
+        ),
+        (1, "call survey first"),
+        (2, "C1 \"8.9 kg\": THE FILES SAY OTHERWISE"),
+        (2, "name=beam | kg=9.8"),
+        (3, "no given of the master report answers it"),
+        (4, "no given answers claim C1"),
+        (6, "NOT CERTIFIED: 1 of 1 givens"),
+        (6, "reading 1 of the auditor: 9.8 kg"),
+        (7, "DISPUTED: the auditor reads 9.8 kg"),
+        (9, "CERTIFIED: every given may be built on"),
+        (9, "corrected: the task's instructions say 8.9 kg"),
+        (10, "which was corrected"),
+        (11, "CERTIFIED in round 1"),
+        (12, "went back and its signatures count no more"),
+        (13, "is not certified"),
+    ] {
+        let said = lead.get(at).unwrap_or(&"nothing");
+        assert!(
+            said.contains(part),
+            "{at}: {part:?} is not in {said}\n{logs}"
+        );
+    }
+    assert!(!place.at("results.json").exists());
+    let reader = last(Who::Reader);
+    assert!(results(reader)[0].contains("\"the beam has 9.8\" are not in"));
+    let told = reader["messages"].to_string();
+    // What the lead found, and that it found anything, is not said to it.
+    for word in ["LEADS-OWN-REASON", "first sentence", "C1", "claimed"] {
+        assert!(!told.contains(word), "{word}: {told}");
+    }
+    drop(asked);
+    let kept = records_after(ws, &dir);
+    let said = om_ple::receipts::replay(&kept[0], None);
+    assert!(said.is_ok(), "{said:#?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two lines of one table can both be meant. The lead cannot pass its own
+/// reading on: it has the source read a second time, then gives the reason
+/// that settles it, and the package is told to say so.
+#[test]
+fn a_given_read_two_ways_is_settled_with_a_reason_and_said_openly() {
+    let place = Place::new("settled");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\nbeam B,9.6\n").unwrap();
+    let package = place.package();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", sitrep()),
+            (Who::Lead, 5) => {
+                let mut given = mass(false);
+                given["because"] = json!("drawing S-1 shows beam, not beam B");
+                make("sitrep", report(given))
+            }
+            (Who::Lead, 4) => make("delegate", packet(&package, json!([]), "")),
+            (Who::Lead, 1..=3 | 6) => make("certify_givens", json!({"minutes": 60})),
+            (Who::Lead, 7) => make("delegate", packet(&package, json!([]), "")),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Reader, 0) => {
+                let mut read = reading(false);
+                read["readings"][0]["value"] = json!("9.6");
+                read["readings"][0]["quote"] = json!("beam B,9.6");
+                make("file_givens", read)
+            }
+            (Who::Reader, _) => make("finish", finish(0, "Read.")),
+            (Who::Engineer, _) => make("finish", finish(0, "BLOCKED: seen enough.")),
+            (other, _) => panic!("{other:?} has no part in this"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
+    send(&mut ws, place.task(7200, "Say what the mass is."));
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let lead = results(last(Who::Lead));
+    for (at, part) in [
+        (1, "reading 1 of the auditor: 9.6 kg"),
+        (2, "reading 2 of the auditor: 9.6 kg"),
+        (3, "NOT CERTIFIED"),
+        (4, "rests on a given that is not certified"),
+        (6, "CERTIFIED: every given may be built on"),
+        (
+            6,
+            "settled by the principal engineer over a second reading of 9.6 kg",
+        ),
+    ] {
+        let said = lead.get(at).unwrap_or(&"nothing");
+        assert!(
+            said.contains(part),
+            "{at}: {part:?} is not in {said}\n{logs}"
+        );
+    }
+    // It was read twice, not once more for each call; the second time both
+    // readings were shown, and not whose is whose.
+    let readers = asked.iter().filter(|b| who(b) == Who::Reader);
+    assert_eq!(readers.filter(|b| results(b).is_empty()).count(), 2);
+    let told = last(Who::Reader)["messages"][1]["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        told.contains("Two readers differ on it: 9.6 kg") && told.contains("and 9.8 kg"),
+        "{told}"
+    );
+    let told = last(Who::Engineer)["messages"][1]["content"]
+        .as_str()
+        .unwrap();
+    assert!(
+        told.contains("its sources can be read more than one way"),
+        "{told}"
+    );
+    drop(asked);
+    drop(ws);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The evaluator gives and takes at most 10 MB of a file at a time. The text
 /// reader needs nothing but Python itself, so this runs anywhere.
 #[test]
@@ -1333,14 +1605,7 @@ fn a_document_longer_than_one_read_is_read_and_kept_whole() {
         0 => call("r", "read_document", json!({"path": "it's long.txt"})),
         _ => call("end", "finish", json!({"summary": "Read."})),
     });
-    let settings = [
-        ("OM_PLE_SUBAGENTS", "0"),
-        ("OM_PLE_PYTHON", "/usr/bin/python3"),
-        (
-            "OM_PLE_READERS",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/readers"),
-        ),
-    ];
+    let settings = [READERS[0], READERS[1], ("OM_PLE_SUBAGENTS", "0")];
     let (mut ws, _) = connect_keeping("gemini-test", &base, &settings, false);
     send(&mut ws, place.task(3600, "Read it."));
     let (done, logs) = serve(&mut ws, &place.dir);
