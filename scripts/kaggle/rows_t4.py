@@ -40,7 +40,8 @@ from mlx_lm.models.cache import KVCache, make_prompt_cache  # noqa: E402
 from mlx_lm.models.gated_delta import compute_g  # noqa: E402
 
 ROUNDS, REPEAT, WIDTHS, CONTEXT = (1, 1, (1, 2), 8) if LOCAL else (15, 7, (1, 2, 3, 4, 5, 6, 7, 8), 512)
-SPLITS = [(16, 16), (16, 32), (32, 16), (32, 32)][:1 if LOCAL else 4]  # values a thread holds, outputs a block makes
+SPLITS = [(16, 32), (16, 64), (32, 32), (32, 64)][:1 if LOCAL else 4]  # values a thread holds, sums a block makes at most
+SHARED = 48 << 10  # bytes of shared memory a block may have
 MODELS = [sys.argv[2]] if LOCAL else ["mlx-community/Qwen3.5-0.8B-8bit", "mlx-community/Qwen3.5-0.8B-4bit"]
 TEXT = "A pass reads the last token and the drafted ones, and keeps the longest run that agrees with the model. "
 KERNELS = {}
@@ -63,11 +64,11 @@ def qmv_rows(x, m, split):
     """x [rows, columns] times the module's matrix, every row with the bits it has alone."""
     if LOCAL:
         return mx.concatenate([library(x[r:r + 1], m) for r in range(x.shape[0])])
-    values, block = split
+    values, sums = split
     (rows, columns), out = x.shape, m["weight"].shape[0]
-    if out % block:
-        block = 16
-    lanes = columns // values
+    lanes, block = columns // values, 64
+    while block * rows > sums or out % block or 4 * lanes * (block * rows | 1) > SHARED:
+        block //= 2
     return kernel("qmv_rows", ["w", "scales", "biases", "x"], ["y"])(
         inputs=[m["weight"], m["scales"], m["biases"], x], output_shapes=[(rows, out)], output_dtypes=[mx.bfloat16],
         grid=(lanes * (out // block), 1, 1), threadgroup=(lanes, 1, 1),

@@ -162,6 +162,8 @@ struct Matrix {
         rows(run<4, V, 16>(2), 4, 2);
         rows(run<4, V, 32>(2), 4, 2);
         rows(run<8, V, 16>(0), 8, 0);
+        rows(run<8, V, 4>(0), 8, 0);
+        rows(run<5, V, 8>(3), 5, 3);
         rows(run<1, V, 32>(7), 1, 7);
         double worst = 0;
         for (int m = 0; m < 8; ++m)

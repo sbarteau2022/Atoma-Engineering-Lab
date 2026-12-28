@@ -44,7 +44,8 @@ __device__ __forceinline__ float rt_lanes_sum(float a) {
 
 // y [ROWS, out] = x [ROWS, COLS] times the affine matrix w [out, COLS * BITS / 32], group 64, scales and biases
 // [out, COLS / 64], all bfloat16 but w. A block has COLS / V threads and makes B outputs of every row: thread t holds
-// values t * V .. t * V + V - 1 of each row for all B outputs, then the threads' parts are summed from shared memory.
+// values t * V .. t * V + V - 1 of each row for all B outputs, then the threads' parts are summed from shared memory:
+// 4 * (COLS / V) * (B * ROWS | 1) bytes, which must stay under the 48 KiB a block may have. B changes no bit.
 inline const char* cuda_qmv_rows_body() {
     return R"CUDA(
   constexpr int LANES = COLS / V;

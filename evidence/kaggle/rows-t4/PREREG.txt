@@ -25,3 +25,9 @@ Reported, no line: which operation of a pass still leaves other bits than single
 Foreseen: P3 1.15 and 1.4; P4 0.9 to 1.1, the least sure; P5 1.35 and 1.5. A pass cannot go under about 1.28 free steps while nothing is queued behind
 it: that is what one row costs today.
 Killed: if P1 fails and no order of sums mends it, or if P3 fails at 4 rows, these kernels are not wired in.
+
+AMENDMENT 1, 2026-12-28 03:19Z, after run 1 and before run 2. Run 1 (kernel atoma-rows-t4 v1) stopped in its first matrix: at 8 rows a block of 32
+outputs needs 65 KB of shared memory and a block may have 48 KB. Its console is run1-console.txt: one matrix, 512x1024 at 8 bit, one split and part of a
+second. Changed: the outputs a block makes now follow from the rows (at most 32 or 64 sums a block, and within the 48 KB), and the four splits tried are
+(16, 32) (16, 64) (32, 32) (32, 64), values a thread holds and sums a block makes at most. How the outputs are cut into blocks changes no bit. Every kernel
+text the script can ask for now goes through NVIDIA's compiler and assembler for this card before the run (186 products, none refused). The lines stand.
