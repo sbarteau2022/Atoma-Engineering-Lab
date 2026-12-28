@@ -65,7 +65,7 @@ impl Order {
                     let at = self.on_disk.iter().position(|x| x == hash).unwrap();
                     // One whose block is in the cache was computed again,
                     // and goes for that.
-                    if !s.core.hash_page.contains_key(hash) {
+                    if s.core.blocks.page_of(hash).is_none() {
                         assert_eq!(at, 0, "a checkpoint used since was dropped");
                         self.dropped += 1;
                         self.moved += u64::from(self.written[0] != *hash);
@@ -179,18 +179,15 @@ fn agents(seed: u64, index: PrefixIndex, page: u64, snap: u64, budget: Option<u6
 #[test]
 fn a_budget_changes_no_answer_and_with_room_costs_no_hit() {
     for index in [PrefixIndex::Pages, PrefixIndex::Dag] {
-        let (mut none, mut room, mut tight, mut cuts) = (0, 0, 0, 0);
+        let (mut none, mut room, mut tight) = (0, 0, 0);
         for seed in 0..3 {
             let p = agents(seed, index, 1, 10, None);
             let a = agents(seed, index, 1, 10, Some(u64::MAX));
             let t = agents(seed, index, 1, 10, Some(a.peak / 16));
-            let cut = |s: &Seen| s.tokens.iter().filter(|t| t.1.len() < 3).count();
-            assert_eq!((cut(&a), cut(&t)), (0, 0), "a request was cut");
-            assert!(a.tokens == t.tokens, "seed {seed}");
-            // Without a budget a request that runs alone may still end for
-            // want of a page, as it did when older runs were recorded.
-            cuts += cut(&p);
-            assert!(cut(&p) > 0 || p.tokens == a.tokens, "seed {seed}");
+            for s in [&p, &a, &t] {
+                assert!(s.tokens.iter().all(|t| t.1.len() == 3), "a request was cut");
+            }
+            assert!(p.tokens == a.tokens && a.tokens == t.tokens, "seed {seed}");
             assert!(t.peak <= a.peak / 16);
             assert!(t.ids <= a.ids);
             none += p.hits;
@@ -203,7 +200,6 @@ fn a_budget_changes_no_answer_and_with_room_costs_no_hit() {
         println!(
             "MEM-2 {index:?}: hits without a budget {none}, with room {room}, a sixteenth {tight}"
         );
-        assert_eq!(cuts > 0, index == PrefixIndex::Dag);
         assert!(room >= none, "{index:?}: {room} against {none}");
         assert!(tight < room && tight > 0);
     }

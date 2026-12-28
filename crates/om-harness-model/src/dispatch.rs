@@ -339,9 +339,9 @@ use om_harness::agent::slice::{Decomposition, Manifest, Merged};
 use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::agent::RegulatorPort;
 use om_harness::ir::harness_loop::bus::CoordKind;
-use om_harness::ir::harness_loop::{EntryKind, Exclusion, LoopPlan};
+use om_harness::ir::harness_loop::{valid_name, EntryKind, Exclusion, LoopPlan};
 use om_harness::{replay_loop, sha256, DirStore, LoopLog, WorkspacePort};
-use om_ir::digest::Digest32;
+use om_ir::digest::{hex, Digest32};
 use std::collections::VecDeque;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -492,21 +492,9 @@ const REFUSED_OPTIONS: &[(&str, &str)] = &[
     ("--ca", "a trust root file is a path on this machine and a child's argument list names none; a dispatched run reaches a library the platform's roots cover, or a loopback one"),
 ];
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// A digest from 64 lowercase hex digits.
 pub fn digest_from_hex(text: &str) -> Option<Digest32> {
     om_ir::digest::unhex(text).map(Digest32)
-}
-
-fn valid_name(name: &[u8]) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
 }
 
 fn put_bytes(out: &mut Vec<u8>, b: &[u8]) {
@@ -529,8 +517,9 @@ fn template_fault(what: &str, at: usize) -> String {
     format!("the run template: {what} (offset={at})")
 }
 
-/// A decimal with no sign and no leading zero.
-fn decimal(field: &[u8]) -> Option<u64> {
+/// A decimal with no sign and no leading zero, at most 19 digits. `0` is one:
+/// a caller that takes no zero refuses it itself.
+pub(crate) fn decimal(field: &[u8]) -> Option<u64> {
     let ok = !field.is_empty()
         && field.iter().all(u8::is_ascii_digit)
         && (field == b"0" || field[0] != b'0')
@@ -3685,6 +3674,35 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The one reader of a plain number, which the template, the task set, the
+    /// gate file, the turns file and the coordination policy share.
+    #[test]
+    fn a_decimal_has_one_spelling() {
+        for (text, n) in [
+            ("0", 0),
+            ("7", 7),
+            ("10", 10),
+            ("9999999999999999999", 9_999_999_999_999_999_999),
+        ] {
+            assert_eq!(decimal(text.as_bytes()), Some(n), "{text}");
+        }
+        for bad in [
+            "",
+            "00",
+            "01",
+            "+1",
+            "-1",
+            " 1",
+            "1 ",
+            "1_0",
+            "0x1",
+            "\u{661}",
+            "10000000000000000000",
+        ] {
+            assert_eq!(decimal(bad.as_bytes()), None, "{bad:?}");
+        }
     }
 
     /// Review 1 of om-coord, finding 3, and review 2, findings 1, 2 and 5.

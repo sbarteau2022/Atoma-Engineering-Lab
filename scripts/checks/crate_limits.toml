@@ -16,7 +16,9 @@
 # word on a tap, what was never read of one counted in every form, and the messages laid held to the ones taken.
 [om-coord]
 src_lines = 12900
-dependents = ["om-ares", "om-harness-model", "om-report"]
+# + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
+# + om-ple, §8.4.78, 2026-12-28: the entry runs its engineers under a coordinator (§8.4.77).
+dependents = ["om-ares", "om-harness-model", "om-ple", "om-report", "om-task"]
 
 # + om-seal, packet SEAL, 2026-12-24: the seal binds the core log's receipt of each request it joins (a tool crate;
 # nothing shipped depends on it).
@@ -68,7 +70,8 @@ dependents = ["om-regulator", "om-server", "om-torus"]
 [om-harness]
 src_lines = 52300
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
-dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-telemetry"]
+# + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
+dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-seal", "om-task", "om-telemetry"]
 # + om-seal, packet SEAL, 2026-12-24: the seal reads and replays a sealed loop log (a tool crate).
 # + om-ares, packet EDGE-3, 2026-12-25: the app edge shows a run from its own loop log, read by the crate that writes it.
 # src_lines 53150 -> 53350, packet GOV-5, 2026-12-24: the nudge point (LoopPoint::Nudge) and the coordinator chain's Governed entry (tag 0x08).
@@ -104,7 +107,8 @@ dependents = ["om-ares", "om-code", "om-coord", "om-frontier", "om-harness-mcp",
 # 339 lines. All four already depended on om-ir: no dependent added.
 src_lines = 2050
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
-dependents = ["om-ares", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-telemetry", "om-times", "om-torus", "om-transduce"]
+# + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
+dependents = ["om-ares", "om-code", "om-contract", "om-coord", "om-core", "om-dag", "om-discover", "om-drive", "om-engine-ir", "om-engine-sys", "om-fixed", "om-freeze", "om-frontier", "om-gate", "om-harness", "om-harness-mcp", "om-harness-model", "om-hosted", "om-intel", "om-memory", "om-mind", "om-ple", "om-regulator", "om-report", "om-reuse", "om-sched", "om-seal", "om-server", "om-task", "om-telemetry", "om-times", "om-torus", "om-transduce"]
 
 # Packet GATE (ONE_MIND.md §8.4.55), 2026-12-25: the one gate in front of a listener, with the host and origin rule. In
 # the list with one dependent, because every edge is meant to use it: the next is om-ares (EDGE-2). 4306 lines, of
@@ -140,7 +144,8 @@ dependents = ["om-ares", "om-harness", "om-harness-model"]
 [om-json]
 src_lines = 900
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
-dependents = ["om-ares", "om-calc", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report"]
+# + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
+dependents = ["om-ares", "om-calc", "om-harness-mcp", "om-harness-model", "om-hosted", "om-ple", "om-report", "om-task"]
 # + om-calc, packet CALC-1, 2026-12-25: the calculator reads its entries and writes its workbook through the
 # strict reader and writer, so a number keeps the digits it was written with (never a float).
 # + om-ares, packet EDGE-6, 2026-12-24: the app edge reads request bodies and writes its views through the
@@ -161,7 +166,8 @@ src_lines = 1450
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
 # + om-core, om-drive and om-seal, crate audit COR-3, 2026-12-27: run files hold prompt token ids, and they and the
 # signing secret are written by the one `write_new_own`: the owner's alone, durable, no part file left.
-dependents = ["om-ares", "om-core", "om-drive", "om-gate", "om-harness-model", "om-mind", "om-report", "om-seal", "om-server", "om-times"]
+# + om-ple, §8.4.78, 2026-12-28: a task's record is made for this account alone.
+dependents = ["om-ares", "om-core", "om-drive", "om-gate", "om-harness-model", "om-mind", "om-ple", "om-report", "om-seal", "om-server", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.
@@ -200,7 +206,9 @@ dependents = ["om-harness-model", "om-seal", "om-server"]
 # and the tests its review asked for. 21000 -> 21100 with packet MEM-6, 2026-12-25: the test of the tag before the stride.
 # 21100 -> 21500 on 2026-12-26: pieces that end where a later prompt resumes (`piece_tokens`, §8.4.76) and the rule that only a
 # page a planned prefill wrote is cached (MEM-7), half of it tests.
-src_lines = 21500
+# 21500 -> 22000 on 2026-12-28 with the crate's audit (§3.3.2 item 10): its code is about 600 lines shorter, its tests longer (one
+# for each fault that 1,269 planted ones showed nobody notices), and packet MEM-8 needs about 200.
+src_lines = 22000
 # + om-reuse with packet MEM-4, 2026-12-25: it runs the scheduler itself over the recorded sessions (mem4_sched.rs).
 # + om-harness-model as a dev-dependency (B17, 2026-12-25): the seal test of a typed-DAG run reads the server's input
 # log and chains it again with a span changed.
@@ -237,7 +245,8 @@ dependents = ["om-harness-model", "om-reuse", "om-seal"]
 [om-telemetry]
 src_lines = 3600
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
-dependents = ["om-harness-model", "om-hosted", "om-report", "om-reuse"]
+# + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
+dependents = ["om-harness-model", "om-hosted", "om-reuse", "om-task"]
 
 # + om-harness-model, packet CIRC-5, 2026-12-24: a dev-dependency only, for the first circuit's end-to-end test
 # (the read rule and store parameters lane R serves run B with).
@@ -265,10 +274,23 @@ dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 [om-times]
 src_lines = 950
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
-dependents = ["om-drive", "om-harness-model", "om-report", "om-seal"]
+# + om-task, §8.4.78, 2026-12-28: a report's pages, split from om-report so that the competition entry carries no server.
+# + om-ple, §8.4.78, 2026-12-28: the entry times its model calls.
+dependents = ["om-drive", "om-harness-model", "om-ple", "om-report", "om-seal", "om-task"]
 
 # Packet MCP-HTTP, 2026-12-24: first entry at 3 dependents. om-harness-mcp only as a dev-dependency: its Streamable HTTP
 # tests post through om-hosted's client (try_exchange), the transport om-loop --mcp-url uses.
 [om-hosted]
 src_lines = 5800
 dependents = ["om-harness-mcp", "om-harness-model", "om-ple"]
+
+# §8.4.78, 2026-12-28: first entry at 3 dependents: the pages, the seal that reads the same requests and times, and the
+# competition entry; om-harness-model as a dev-dependency only. 2400 lines, moved whole from om-report and om-seal.
+[om-task]
+src_lines = 2500
+dependents = ["om-harness-model", "om-ple", "om-report", "om-seal"]
+
+# §8.4.78, 2026-12-28: first entry at 3 dependents: om-task shows the governed record of a dispatch. The count is 39,340.
+[om-harness-model]
+src_lines = 39500
+dependents = ["om-ple", "om-report", "om-task"]

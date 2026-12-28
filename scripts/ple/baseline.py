@@ -8,7 +8,7 @@
 Runs, side by side and each in a fresh container of the task's image:
 
     rust-solo   om-ple with no subagents
-    rust-team   om-ple whose lead may run three subagents at once
+    rust-team   om-ple as the entry runs it, with the brigade of entry/submission.yaml
     google      the kit's own reference harness, sample_submissions/custom-openai
 
 Every one meets the same evaluator (crates/om-ple/examples/one_task.rs), the
@@ -53,11 +53,19 @@ LAB = pathlib.Path(__file__).resolve().parents[2]
 DATASET = "google/physical-engineerings-last-exam"
 COLUMNS = ("score", "delivered", "seconds", "model_calls", "requests", "input_tokens",
            "cache_read_tokens", "output_tokens", "ended")
+READERS = LAB / "crates" / "om-ple" / "readers"
 CA = os.environ.get("SSL_CERT_FILE", "")
 
 
 def sh(*argv, **kw):
     return subprocess.run([str(a) for a in argv], check=True, **kw)
+
+
+def brigade():
+    """The number of engineers at once that the entry itself states."""
+    text = (LAB / "crates" / "om-ple" / "entry" / "submission.yaml").read_text()
+    [n] = re.findall(r'(?m)^  OM_PLE_SUBAGENTS: "(\d+)"$', text)
+    return n
 
 
 def fetch(task, cache):
@@ -198,6 +206,11 @@ def main():
     if "google" in arms:
         sh("uv", "venv", "-q", "--python", "3.12", venv)
         sh("uv", "pip", "install", "-q", "--python", venv / "bin" / "python", "-r", sample / "requirements.txt")
+    if any(arm.startswith("rust") for arm in arms):
+        # The document readers, as entry/install.sh sets them up: no run goes without them.
+        sh("uv", "venv", "-q", "--managed-python", "--python", "3.12.13", out / "readers-venv")
+        sh("uv", "pip", "install", "-q", "--python", out / "readers-venv" / "bin" / "python",
+           "--require-hashes", "--no-deps", "-r", READERS / "requirements.txt")
     ask_model(a.base_url, a.model)
 
     folder = fetch(a.task, a.cache or out.parent / "dataset")
@@ -209,7 +222,7 @@ def main():
     tag = image(a.task, folder, out, a.plain_image)
 
     ours = [target / "om-ple"]
-    commands = {"rust-solo": (ours, "0"), "rust-team": (ours, "3"),
+    commands = {"rust-solo": (ours, "0"), "rust-team": (ours, brigade()),
                 "google": ([venv / "bin" / "python", sample / "serve.py"], "0")}
     table, began = {}, time.time()
 
@@ -227,7 +240,9 @@ def main():
                        "REASONING_EFFORT": a.effort, "OM_PLE_REASONING_EFFORT": a.effort,
                        "MAX_OUTPUT_TOKENS": "32000", "OM_PLE_MAX_OUTPUT_TOKENS": "32000",
                        "COMPACT_AT_TOKENS": str(a.window * 209 // 262), "OM_PLE_CONTEXT_WINDOW": str(a.window),
-                       "OM_PLE_SUBAGENTS": subagents, "TMPDIR": str(d)}
+                       "OM_PLE_SUBAGENTS": subagents,
+                       "OM_PLE_PYTHON": str(out / "readers-venv" / "bin" / "python"),
+                       "OM_PLE_READERS": str(READERS), "TMPDIR": str(d), "OM_PLE_RECORDS": str(d / "records")}
                 log = open(d / "serve.log", "wb")
                 server = subprocess.Popen([str(x) for x in argv], env=env, stdout=log, stderr=log)
                 servers.append(server)
@@ -270,12 +285,23 @@ def main():
         if a.stop_if_empty and not any(table[n]["delivered"] for n in names if n in table):
             print(f"round {turn + 1}: no harness delivered a file, so no further round is run", flush=True)
             break
-    for arm in arms if a.repeats > 1 else ():
-        scores = [r["score"] for n, r in table.items() if n.startswith(f"{arm}.")]
-        good = [s for s in scores if s is not None]
+    def rounds(arm):
+        return [table.get(arm if a.repeats == 1 else f"{arm}.{i + 1}") for i in range(a.repeats)]
+
+    for arm in arms:
+        rows = [row for row in rounds(arm) if row is not None]
+        good = [row["score"] for row in rows if row["score"] is not None]
+        print(f"{arm}: completed {len(rows)}/{a.repeats}, ungraded {len(rows) - len(good)}, "
+              f"no file {sum(not row['delivered'] for row in rows)}")
         if good:
             print(f"{arm}: mean {sum(good) / len(good):.3f} of {len(good)} graded runs, "
                   f"from {min(good):.3f} to {max(good):.3f}")
+        if arm != "google" and "google" in arms:
+            deltas = [r["score"] - g["score"] for r, g in zip(rounds(arm), rounds("google"))
+                      if r and g and r["score"] is not None and g["score"] is not None]
+            mean = f"{sum(deltas) / len(deltas):+.3f}" if deltas else "n/a"
+            print(f"{arm} vs google: {len(deltas)}/{a.repeats} jointly graded rounds, "
+                  f"mean difference {mean}, lower in {sum(d < 0 for d in deltas)}")
 
 
 if __name__ == "__main__":

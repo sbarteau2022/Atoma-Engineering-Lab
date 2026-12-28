@@ -295,6 +295,7 @@ fn a_whole_step_failure_with_a_step_ahead_finishes_after_it() {
         );
     }
     s.check_conservation().unwrap();
+    assert_eq!(s.stats().late_finishes, 4);
     // The engine fails every relay of N+1: their source step failed.
     let failed: Vec<(u64, i32, Vec<u32>)> = a
         .seq_ids()

@@ -60,7 +60,9 @@
 //! copy of it (files, directories and symbolic links, modes and modification times kept) whose
 //! tree digest must equal the start's before the run begins.
 
+use crate::dispatch::{decimal, digest_from_hex};
 use crate::tree::Tree;
+use om_harness::ir::harness_loop::valid_name;
 use om_harness::sha256;
 use om_ir::digest::Digest32;
 use std::fs;
@@ -110,19 +112,8 @@ fn fault(what: &str, at: usize) -> String {
     format!("the task set: {what} (offset={at})")
 }
 
-fn hex_digest(text: &str) -> Option<Digest32> {
-    crate::dispatch::digest_from_hex(text)
-}
-
 fn commit_ok(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn name_ok(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// A path of the set: relative, no `..`, no empty component, no space or
@@ -133,18 +124,6 @@ fn set_path(text: &str) -> Option<PathBuf> {
         && !text.chars().any(|c| c.is_control() || c == ' ')
         && text.split('/').all(|c| !c.is_empty() && c != "..");
     ok.then(|| PathBuf::from(text))
-}
-
-fn decimal(text: &str) -> Option<u64> {
-    let ok = !text.is_empty()
-        && text.bytes().all(|b| b.is_ascii_digit())
-        && !text.starts_with('0')
-        && text.len() <= 19;
-    if ok {
-        text.parse().ok()
-    } else {
-        None
-    }
 }
 
 /// Reads one line from `at`: its text and where the next begins.
@@ -174,7 +153,7 @@ pub fn parse_task_set(bytes: &[u8]) -> Result<TaskSet, String> {
         let Some(name) = l.strip_prefix("task ") else {
             return Err(fault("a task does not begin with `task NAME`", at));
         };
-        if !name_ok(name) {
+        if !valid_name(name.as_bytes()) {
             return Err(fault(
                 "a task's name is not 1 to 64 bytes of [A-Za-z0-9_-]",
                 at,
@@ -195,14 +174,14 @@ pub fn parse_task_set(bytes: &[u8]) -> Result<TaskSet, String> {
                     commit: commit.to_string(),
                     patch: set_path(patch)
                         .ok_or_else(|| fault("a patch path is not a relative path with no `..`", at))?,
-                    patch_sha256: hex_digest(sha)
+                    patch_sha256: digest_from_hex(sha)
                         .ok_or_else(|| fault("a patch digest is not 64 lowercase hex digits", at))?,
                 }
             }
             ["source", "dir", dir, sha] => Source::Dir {
                 dir: set_path(dir)
                     .ok_or_else(|| fault("a source directory is not a relative path with no `..`", at))?,
-                tree: hex_digest(sha)
+                tree: digest_from_hex(sha)
                     .ok_or_else(|| fault("a tree digest is not 64 lowercase hex digits", at))?,
             },
             _ => {
@@ -219,7 +198,7 @@ pub fn parse_task_set(bytes: &[u8]) -> Result<TaskSet, String> {
             ["gate", path, sha] => (
                 set_path(path)
                     .ok_or_else(|| fault("a gate path is not a relative path with no `..`", at))?,
-                hex_digest(sha)
+                digest_from_hex(sha)
                     .ok_or_else(|| fault("a gate digest is not 64 lowercase hex digits", at))?,
             ),
             _ => {
@@ -233,7 +212,7 @@ pub fn parse_task_set(bytes: &[u8]) -> Result<TaskSet, String> {
         let (l, next) = line(bytes, at)?;
         let Some(len) = l
             .strip_prefix("text ")
-            .and_then(decimal)
+            .and_then(|n| decimal(n.as_bytes()))
             .filter(|n| (1..=MAX_TASK_TEXT).contains(n))
         else {
             return Err(fault(
@@ -487,6 +466,7 @@ mod tests {
             (format!("task a\nsource commit {} p {A}\ngate g {A}\ntext 1\nx\n", "a".repeat(12)), "40 or 64 lowercase"),
             (format!("task a\nsource commit {c} p abc\ngate g {A}\ntext 1\nx\n"), "64 lowercase"),
             (format!("task a\nsource dir d {A}\ngate g {A}\ntext 01\nx\n"), "text LEN"),
+            (format!("task a\nsource dir d {A}\ngate g {A}\ntext 0\n\n"), "text LEN"),
             (format!("task a\nsource dir d {A}\ngate g {A}\ntext 5\nx\n"), "cut short"),
             (format!("task a\nsource dir d {A}\ngate g {A}\ntext 1\nxy\n"), "followed by a line feed"),
             (format!("task a\nsource dir d {A}\ngate g {A}\ntext 1\nx\ntask a\nsource dir d {A}\ngate g {A}\ntext 1\nx\n"), "named twice"),

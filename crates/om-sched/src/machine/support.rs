@@ -31,7 +31,6 @@ pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
         prefill_chunk: 6,
         prefix_cache: prefix,
         max_waiting: 64,
-        persist: false,
         spill_snapshots: false,
         // The source tests state stride 1 page: a checkpoint at every page
         // boundary, which is what those tests lock. Packet SV-2, §8.4.9.
@@ -195,7 +194,7 @@ pub(super) fn fingerprint(c: &SchedulerCore) -> String {
         "free_pages={:?} free_snaps={:?} cached={:?} snaps={:?} ",
         c.free_pages,
         c.free_snaps,
-        c.cached_pages,
+        c.blocks.cached().collect::<Vec<_>>(),
         c.snap_cache
             .iter()
             .map(|(h, x)| (*h, x.snap, x.users, x.last_access))
@@ -227,6 +226,22 @@ pub(super) fn fingerprint(c: &SchedulerCore) -> String {
             .collect::<Vec<_>>()
     );
     s
+}
+
+/// The hashes kept for held requests are their prompts' own, and only a
+/// waiting request has any. Returns how many hashes are kept.
+pub(super) fn check_waiting_chains(c: &SchedulerCore) -> usize {
+    let pt = c.cfg.page_tokens as usize;
+    for (id, chain) in &c.waiting_chains {
+        let r = c.waiting.iter().find(|r| r.id == *id).expect("waiting");
+        let mut parent = None;
+        for (h, ids) in chain.iter().zip(r.prompt.chunks_exact(pt)) {
+            assert_eq!(*h, BlockManager::chain_hash(parent, ids, &r.cache_salt));
+            parent = Some(h);
+        }
+        assert!(chain.len() <= r.prompt.len() / pt);
+    }
+    c.waiting_chains.values().map(Vec::len).sum()
 }
 
 /// What a [`Double`] gets wrong. These exist only to put answers outside the

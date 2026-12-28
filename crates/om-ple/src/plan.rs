@@ -2,31 +2,44 @@
 //! the words `done` carries.
 //!
 //! Provenance: written in this repository (packet PLE-1, 2026-12-22). No
-//! source file is carried. The loop is `om_harness::run_loop`, unchanged.
+//! source file is carried. The loop is `om-harness`'s, unchanged.
 //!
 //! The run stops `margin` before the evaluator would stop it: the loop
 //! then asks for a summary, which has until `CLOSING` before the end (a
 //! twentieth of the limit, where that is less). What the task leaves in its
 //! container counts whatever `done` says.
 
-use crate::delegate::Packet;
+use crate::board::{Board, Seat, LEAD as LEAD_NAME};
+use crate::coordinate::{ANSWER_MILLIS, MAX_REDESIGNS};
+use crate::delegate::books_of;
 use crate::deliverables::{self, Watch};
 use crate::egress::Proxies;
+use crate::gate::{FinishGate, FINISH_GATE};
 use crate::mcp::McpClient;
 use crate::model::{Settings, StreamPort};
+use crate::packet::{Packet, Role};
+use crate::receipts;
 use crate::session::{Session, Task};
-use crate::tools::{PleTools, Seat};
+use crate::tools::{For, PleTools};
+use crate::workspace;
+use om_coord::SpoolEndpoint;
+use om_harness::agent::BusPort;
 use om_harness::ir::harness::{Capability, CapabilitySet};
 use om_harness::ir::harness_loop::{
-    ArchivePolicy, LoopBudget, LoopPlan, LoopPlanParts, LoopTexts, ParamDecl, ParamType,
-    RetryPolicy, RunPolicy, Sampling, TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
+    ArchivePolicy, AttemptPolicy, CoordPolicy, FinishVerifier, LoopBudget, LoopOutcome, LoopPlan,
+    LoopPlanParts, LoopTexts, OnSilence, ParamDecl, ParamType, RetryPolicy, RunPolicy, Sampling,
+    TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
 use om_harness::{
-    run_loop, DirStore, Engine, EnginePort, Executor, ModelPort, Reading, RunControl, ToolExecutor,
+    run_loop_ports, sha256, DirStore, Engine, EnginePort, Executor, LoopLog, LoopPorts, ModelPort,
+    Reading, RunControl, ToolExecutor,
 };
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use om_harness_model::coord_run::propose_tool;
+use om_harness_model::journal::{FileJournal, FILE_JOURNAL};
+use om_task::agent::NO_TRANSCRIPT;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Time kept at the very end to send `done`.
@@ -54,21 +67,90 @@ Long commands: give bash a timeout, or start them in the background with their o
 Long tasks: older messages may be archived, so keep your findings, decisions and remaining steps in a notes file outside the deliverables' folder and read it when you lose the thread. \
 Do not repeat a call that failed without changing something. Never invent data, results or citations; if something could not be done, say so in the deliverable and in your summary.
 
-When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
+Before sign-off or finish, use preflight to find missing files, unreadable formats and unresolved checks. Repair concrete failures first. Preserve a feasible copy before optimizing and recheck every hard constraint after changes. When everything is done and checked, call finish on its own. Its summary is the final answer a grader reads: give the results asked for with their values and units, the files written, the key assumptions and anything left undone.";
 
 /// Added to [`SYSTEM`] for a lead that may give work out.
 const LEAD: &str = "
 
-You lead this task and can give work to subagents with the delegate tool. Use it when parts are large and independent, for example reading separate groups of documents, computing separate quantities, or an independent check of your key results by someone who has not seen your numbers. Do small or tightly linked work yourself: every subagent reads its inputs again and costs as much as you do. \
-First read the task and settle what governs, then write each brief so that it stands alone: the exact inputs, the values and conventions already decided, the output file and its format, and how you will check it. Give each file one owner. \
-You stay responsible for the whole. Check what comes back against the inputs, resolve disagreements by going to the source, and put the deliverables together yourself.";
+You are the principal engineer and lead a brigade. You are its integration engineer: you settle what is to be done, engineers do it in packages, others sign each package before it reaches you, and you alone put it in the real folder and wire it together. You alone have a shell. Deliverables are made by the brigade, not by you: do not solve the task yourself first, for what you work alone is not handed in and the time is the brigade's.
+1. Read the task and its inputs, settle which source governs where two disagree, and file the master situation report with sitrep before you write anything. Work a given that is not simply read in calc. Keep the report true: file it again when a given, a decision or a finding changes.
+2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell, only the running of its own Python programs; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. A calculation or computation workbook with no layout of the task's own needs no program: whoever worked it writes it as a live Excel file with calc, action export. Give each file one owner and each package a check that fails when the files are wrong. Results that a model of many steps gives (a frame, a routing, a search) are a package of their own, before what rests on them. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find.
+3. Integrate certified packages one at a time. Give a returned package out again under its name with what you learned.
+4. When the last is in, wire the whole together, open each deliverable as its reader would, then call sign_off: the auditor and QA read the whole. Put right what is right in their findings and call it again; any change to a deliverable voids the signatures.
+You stay responsible for the whole: check what comes back against the inputs, and resolve disagreements by going to the source.";
 
-/// Said to a subagent in place of [`LEAD`].
-const CHILD: &str = "
+/// What every subagent is told.
+const CHILD: &str = "\
+You are an engineer on a team doing real engineering work. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell; run_program runs a Python program you wrote. \
+You are in a workspace of your own: every path you name is in it, and nothing outside it can be reached. Your situation report is also at /SITREP.md there; the graph tool shows how the work and its code hang together.
 
-You are one of several engineers on this task and have been given one packet of it. Do that packet and nothing else; the lead puts the whole together. Write only to the paths the packet gives you and your scratch folder, with commands as well as with the file tools. \
-Do not take a value of the brief on trust when the inputs can show it wrong: say so in your report. \
-Your finish summary is your report and all the lead sees of your work, so keep it under 700 words: the results with values, units and the document each rests on, the files written, how you checked them, and what is doubtful or undone.";
+- Do the piece of work you are given and nothing else. Read every input it rests on before you rely on it.
+- Never do arithmetic in your head: work every engineering quantity in the calc tool, each value you read entered as a given with its source, and recheck results by a second route. What it cannot work (matrices, integration in steps, searches over a catalogue) a program works, which reads its values from the inputs; try it first on a case whose answer you know.
+- Never invent data, results or citations. Do not take a value you were given on trust when the inputs show it wrong: say so.
+- Do not repeat a call that failed without changing something. If you are stuck, stop, work out what failed and why, and take another approach. When the harness asks you to propose one, use the propose tool.
+- If the work cannot be done as it is given, call finish with a summary that starts with BLOCKED and says what is wrong and what you would need. That is a good result; work made to look done is not.
+
+Call finish on its own. Its summary is your report: under 700 words, with results, units, the document each rests on, the files written, and what is doubtful or undone.";
+
+const ENGINEER: &str = "
+
+Write only the files your package owns, and what you need for yourself in /scratch. When you call finish the harness runs the package's check on your files; if it fails you are shown why. Then those named in your report read the files without hearing from you, and what they find comes back to you: put it right at its cause, or show from the source that it is wrong. Do not write anything to please the check: placeholders, unfinished parts and hard-coded results are found and returned.";
+
+/// What each engineer's role adds, by the role the lead gave.
+const PROFILES: [(&str, &str); 4] = [
+    ("software_engineer", "\n\nYour role: software engineer. You make programs, data and files in exact formats. Read the code graph before you change code. Keep programs small, deterministic and free of anything not in the container; let them fail loudly on input that is missing or malformed; let them read their numbers from the inputs or the workbook and not from literals; and make the file the program writes, not a copy of what it should be. Where a spreadsheet's layout is the task's own, keep its formulas live."),
+    ("senior_engineer", "\n\nYour role: senior engineer. You make engineering design and numbers. Find the governing case before you work the rest, name the standard and clause behind each criterion, carry units throughout, check each result against an order of magnitude and a limiting case, and state each assumption with its reason. Write a computation workbook with calc, action export: Excel with live formulas, units, sources and second routes; export it again after its last change."),
+    ("staff_engineer", "\n\nYour role: staff engineer. You work where disciplines meet. Look first for what one part assumes of another: datum, coordinates, loads, flows, clearances, names, revisions. Settle each interface in one place and make every file agree with it."),
+    ("security_compliance", "\n\nYour role: security and compliance engineer. You answer for services, accounts, safety and the codes that bind them. Name each rule with its edition and clause, show for each how the work meets it, prefer the least access and the safe failure, and never put a secret in a file."),
+];
+
+/// What everyone who signs work is told, after [`CHILD`].
+const SIGNER: &str = "
+
+You did not do this work and are told nothing of what its engineer says of it. You change nothing in it. The files you sign are in your workspace, and the workbooks behind them under /workbook, which calc can show. Work every result again yourself, from the sources, before you look at how it was worked: in a workbook of your own in /scratch, or, where calc cannot, with a program of your own there and run_program. Begin with those the others rest on and those that are hardest to get right, not with the easy ones. What you did not work again, or could not, goes in unverified by name: to sign over it is the one fault you can make here. The requirements, quality gates and edge cases of your report are what you hold the files to. Where the deliverable is or comes with a calculation, check that its numbers are the workbook's and that each has a source and a second route. A spreadsheet named in your brief as written by the calculator is judged on what was put in: the givens, the formulas, what is missing.";
+
+const QA: &str = "
+
+You are QA. Read the files, call run_check, and judge two things: that everything in them is genuine (no invented data, placeholder, unfinished part, or result written in by hand where it should be worked), and that they fit the real folder as it stands (paths, formats, names, units, what they rest on). Then call certify with your verdict and every fault you found, and finish.";
+
+const AUDIT: &str = "
+
+You are an independent, adversarial auditor. Try to show that the work is wrong: go through every requirement, read the inputs yourself, and compare them with the files. Look for missed requirements, superseded sources used, wrong units, signs and formats, files that do not agree with each other, and claims with nothing behind them. Report faults only; do not propose or make fixes. File everything with file_findings in one call, repeat each earlier finding of yours with its status as the files now show it, then finish.";
+
+const SECURITY: &str = "
+
+You are the security and compliance reviewer. Look for breaches of the codes, safety rules and access rules that bind this work, secrets in files, unsafe failure, and claims of compliance with no clause behind them. File everything with file_findings in one call, repeat each earlier finding of yours with its status now, then finish.";
+
+const STAFF: &str = "
+
+You are the staff engineer who reviews where disciplines meet. Look for parts that assume different things of each other: datum, coordinates, loads, flows, clearances, names, revisions, and for a simpler or safer design the requirements plainly call for. File everything with file_findings in one call, repeat each earlier finding of yours with its status now, then finish.";
+
+/// The system prompt of an agent.
+fn system(desk: &Desk, packet: Option<&Packet>) -> String {
+    let Some(packet) = packet else {
+        let lead = if desk.settings.subagents > 0 {
+            LEAD
+        } else {
+            ""
+        };
+        return [SYSTEM, lead].concat();
+    };
+    let seat = match packet.role {
+        Role::Engineer => {
+            let role = desk.board.package(&packet.scope).map(|p| p.role);
+            let profile = PROFILES
+                .iter()
+                .find(|(name, _)| role.as_deref() == Some(name))
+                .map_or("", |(_, text)| text);
+            return [CHILD, ENGINEER, profile].concat();
+        }
+        Role::Signer(Seat::Auditor) => AUDIT,
+        Role::Signer(Seat::Qa) => QA,
+        Role::Signer(Seat::Security) => SECURITY,
+        Role::Signer(Seat::Staff) => STAFF,
+    };
+    [CHILD, SIGNER, seat].concat()
+}
 
 /// How long before the end of the task the work stops.
 fn margin(limit: Duration) -> Duration {
@@ -124,19 +206,35 @@ fn param(name: &str, ty: ParamType, description: &str) -> ParamDecl {
     }
 }
 
-fn finish_tool() -> ToolDecl {
+const SUMMARY: ParamType = ParamType::Str { max_bytes: 32_768 };
+
+fn finish_tool(child: bool) -> ToolDecl {
+    let summary = |about: &str| ParamDecl {
+        required: false,
+        ..param("summary", SUMMARY, about)
+    };
+    let text = |name, about: &str| param(name, ParamType::Str { max_bytes: 4096 }, about);
+    let (description, params): (&[u8], _) = if child {
+        (
+            b"Hand in your work and end. Call it alone. Each call is an attempt; if a check finds faults you are shown them and the work goes on. A later attempt says which attempt it answers, what made that one fail and what it changes; the same approach twice is refused.",
+            vec![
+                param("answers", ParamType::Int { lo: 0, hi: 1_000_000 }, "The number of the attempt this one answers, from 1; 0 for the first attempt."),
+                text("cause", "What made the answered attempt fail, and where. Anything for the first attempt."),
+                text("changes", "What this attempt does differently from the one it answers. Anything for the first attempt."),
+                summary("Your report. Always give it."),
+            ],
+        )
+    } else {
+        (
+            b"End the task. Call it alone, once every deliverable is written and checked. Nothing can be changed after it.",
+            vec![summary("The final answer: the results with values and units, the files written, the assumptions, anything left undone. Always give it.")],
+        )
+    };
     ToolDecl {
         offer: ToolOffer {
             name: b"finish".to_vec(),
-            description: b"End the task. Call it alone, once every deliverable is written and checked. Nothing can be changed after it.".to_vec(),
-            params: vec![ParamDecl {
-                required: false,
-                ..param(
-                    "summary",
-                    ParamType::Str { max_bytes: 32_768 },
-                    "The final answer: the results with values and units, the files written, the assumptions, anything left undone. Always give it.",
-                )
-            }],
+            description: description.to_vec(),
+            params,
         },
         target: ToolTarget::Finish,
     }
@@ -159,25 +257,15 @@ fn recall_tool() -> ToolDecl {
 
 /// The task as the model reads it.
 fn task_text(task: &Task, packet: Option<&Packet>, tools: &PleTools, work: Duration) -> String {
-    let mut text = match packet {
-        None => task.instruction.clone(),
-        Some(packet) => format!(
-            "Your packet, {:?}:\n\n{}\n\nYou may write: {}\nYour scratch folder: {}\n\n---\nThe whole task it is part of, for context only:\n\n{}",
-            packet.name,
-            packet.brief,
-            match packet.owns.as_slice() {
-                [] => "nothing in the working directory; report what you find".to_string(),
-                owns => owns.join(", "),
-            },
-            packet.scratch(),
-            task.instruction
-        ),
+    let (what, writes) = match packet {
+        None => (&task.instruction, String::new()),
+        Some(p) => (&p.brief, format!("You may write: {}\n", p.writes())),
     };
-    text.push_str(&format!(
-        "\n\n---\nWorking directory: {}\nTime for the work: about {} minutes.\n",
+    let mut text = format!(
+        "{what}\n\n---\nWorking directory: {}\n{writes}Time for the work: about {} minutes.\n",
         task.workdir,
         work.as_secs() / 60
-    ));
+    );
     let catalogue = tools.catalogue();
     if catalogue.len() > MAX_CATALOGUE_BYTES {
         text.push_str("The task has its own applications with many tools; find them with mcp_find and call them with mcp_call.\n");
@@ -188,6 +276,33 @@ fn task_text(task: &Task, packet: Option<&Packet>, tools: &PleTools, work: Durat
     text
 }
 
+fn texts(child: bool) -> LoopTexts {
+    let (warning, time_up, idle): (&[u8], &[u8], &[u8]) = if child {
+        (
+            b"Notice: little time is left. Bring the work to a state you can stand behind, then call finish and say what is not done.",
+            b"The work stops here and no more calls are made. Reply with your report: what is done, what is not, and what you found.",
+            b"You made no tool call. Go on with the work by making one, or call finish with your report.",
+        )
+    } else {
+        (
+            b"Notice: little time is left. Make sure every deliverable is written at its path, check them, then call finish.",
+            b"The time is up and no more calls are made. Reply with the final answer: the results with values and units, the files written, the assumptions, anything left undone.",
+            b"You made no tool call. Go on with the work by making one, or call finish with the final answer if every deliverable is written and checked.",
+        )
+    };
+    LoopTexts {
+        time_warning: warning.to_vec(),
+        time_up: time_up.to_vec(),
+        idle_continue: idle.to_vec(),
+        repeat_warning: if child {
+            b"Repeated call with unchanged result. Change method or report the specific blocker to the lead.".to_vec()
+        } else {
+            b"Repeated call with unchanged result. Use preflight if needed, then address one unresolved requirement by a different method. Preserve working files.".to_vec()
+        },
+        truncated: b"Your last reply was cut off by the output limit and no call in it was run. Go on in smaller steps; write a long file in parts.".to_vec(),
+    }
+}
+
 fn plan(
     system: String,
     task: String,
@@ -195,20 +310,26 @@ fn plan(
     work: Duration,
     mut tools: Vec<ToolDecl>,
     capabilities: CapabilitySet,
+    packet: Option<&Packet>,
 ) -> Result<LoopPlan, String> {
     let wall_millis = u64::try_from(work.as_millis())
         .unwrap_or(u64::MAX)
         .clamp(1_000, 86_400_000);
-    tools.insert(0, finish_tool());
+    let child = packet.is_some();
+    tools.insert(0, finish_tool(child));
     tools.push(recall_tool());
+    if child {
+        tools.push(propose_tool());
+    }
     let max_output_tokens = settings.max_output;
     LoopPlan::new(LoopPlanParts {
         system: system.into_bytes(),
         task: task.into_bytes(),
         tools,
-        // Neither is sent: the port leaves both to the endpoint.
+        // The port sends a temperature of 0 and leaves the lead's, and every
+        // top_p, to the endpoint.
         sampling: Sampling {
-            temperature_milli: 1000,
+            temperature_milli: if child { 0 } else { 1000 },
             top_p_milli: 1000,
             max_output_tokens,
             seed: None,
@@ -230,13 +351,7 @@ fn plan(
             first_wait_millis: 2000,
             max_wait_millis: 60_000,
         },
-        texts: LoopTexts {
-            time_warning: b"Notice: little time is left. Make sure every deliverable is written at its path, check them, then call finish.".to_vec(),
-            time_up: b"The time is up and no more calls are made. Reply with the final answer: the results with values and units, the files written, the assumptions, anything left undone.".to_vec(),
-            idle_continue: b"You made no tool call. Go on with the work by making one, or call finish with the final answer if every deliverable is written and checked.".to_vec(),
-            repeat_warning: b"Notice: you have repeated the same call several times with the same result. Try something different.".to_vec(),
-            truncated: b"Your last reply was cut off by the output limit and no call in it was run. Go on in smaller steps; write a long file in parts.".to_vec(),
-        },
+        texts: texts(child),
         notices: Vec::new(),
         result_clip_bytes: 30_000,
         capabilities,
@@ -245,10 +360,21 @@ fn plan(
             keep_recent_turns: 10,
             pointer_text: b"Earlier messages of this task were archived unchanged to keep the context small. Use recall to read one back.".to_vec(),
         }),
-        verifier: None,
+        verifier: Some(FinishVerifier {
+            name: FINISH_GATE.to_vec(),
+        }),
         policy: RunPolicy {
             hooks: true,
             prefix_stable: true,
+            attempts: child.then_some(AttemptPolicy { stall_limit: 2 }),
+            coord: packet.map(|p| CoordPolicy {
+                agent: p.name().into_bytes(),
+                answer_wait_millis: ANSWER_MILLIS,
+                on_silence: OnSilence::Own,
+                max_redesigns: MAX_REDESIGNS,
+                same_approach_limit: 2,
+                nudges: true,
+            }),
             ..RunPolicy::default()
         },
     })
@@ -264,89 +390,195 @@ pub struct Desk {
     pub proxies: Proxies,
     /// The directory of the task's records, one below it for each run.
     pub records: PathBuf,
+    /// The lead's master report, the packages and what was signed.
+    pub board: Board,
+    /// The files the task asks for that were not there when it opened.
+    pub deliverables: Vec<String>,
     /// Runs opened so far.
     pub runs: AtomicU64,
+    /// Coordinated groups opened so far.
+    pub groups: AtomicU64,
+    /// Documents read so far.
+    pub documents: AtomicU64,
+    /// Held by a check that no wall holds ([`workspace::check`]).
+    pub checks: Mutex<()>,
+    /// Users given to workspaces so far.
+    pub users: AtomicU32,
+    /// Whether a user of its own is a wall here; asked once.
+    pub walled: OnceLock<bool>,
+}
+
+/// The first user a workspace is given to. No image gives numbers this high
+/// to its own.
+const FIRST_USER: u32 = 61_000;
+
+impl Desk {
+    /// A user for one workspace, who can write nothing of the real folder;
+    /// `None` where the container cannot give one. Which it is is said in the
+    /// record and the log.
+    pub fn uid(&self) -> Option<u32> {
+        let walled = *self.walled.get_or_init(|| {
+            let open = workspace::wall(&self.session, &self.task.workdir, FIRST_USER).err();
+            let how = open.as_ref().map_or_else(
+                || "each check runs as a user of its own".to_string(),
+                |why| format!("checks run as the container's user and the real folder is compared before and after, because {why}"),
+            );
+            self.session.log(&format!("om-ple: {how}"));
+            if let Err(e) = self.board.note("wall", &[("how", &how)]) {
+                self.session.log(&format!("om-ple: {e}"));
+            }
+            open.is_none()
+        });
+        walled.then(|| FIRST_USER + 1 + self.users.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// What a run came to.
+pub struct Ended {
+    /// Whether it ended with a finish that was taken.
+    pub finished: bool,
+    /// The outcome in words.
+    pub how: String,
+    pub summary: String,
+}
+
+/// Closes a run's journal and leaves it under the name `om-harness-model`
+/// reads a run back by: `loop.log`, or `loop.partial.log` for a run that ended
+/// in an error. A record is evidence and not the work: what is wrong with it
+/// is said in the log.
+fn close_record(session: &Session, dir: &Path, journal: FileJournal, log: &LoopLog, whole: bool) {
+    let (name, head) = if whole {
+        ("loop.log", "loop.head")
+    } else {
+        ("loop.partial.log", "loop.partial.head")
+    };
+    let at = dir.join(FILE_JOURNAL);
+    let closed = journal
+        .finish(log, &at)
+        .map_err(|e| e.to_string())
+        .and_then(|sum| {
+            std::fs::rename(&at, dir.join(name))
+                .and_then(|()| std::fs::write(dir.join(head), format!("{sum}\n")))
+                .map_err(|e| e.to_string())
+        });
+    if let Err(e) = closed {
+        session.log(&format!("om-ple: the run's record was not closed: {e}"));
+    }
 }
 
 /// Runs the task and gives the final answer. An `Err` is a run that made no
 /// answer, in words.
-pub fn run_task(desk: Desk) -> Result<String, String> {
+pub fn run_task(mut desk: Desk) -> Result<String, String> {
     let limit = desk
         .task
         .limits
         .agent_timeout_sec
         .map_or(NO_LIMIT, Duration::from_secs)
         .min(Duration::from_secs(86_400));
-    run_agent(&Arc::new(desk), None, limit)
+    let start = Instant::now();
+    desk.session.deadline = Some(start + (limit - margin(limit)));
+    // A path that holds something already is an input (packet DELIV-1).
+    let named = deliverables::named(&desk.task.instruction, &desk.task.workdir);
+    desk.deliverables = deliverables::missing(&desk.session, &named).unwrap_or_else(|e| {
+        desk.session.log(&format!("om-ple: {e}"));
+        named
+    });
+    if desk.settings.readers.is_none() {
+        desk.session
+            .log("om-ple: the document readers are not installed; read_document is not offered");
+    }
+    let desk = Arc::new(desk);
+    // What is read after the work's end, for the closing words and the
+    // receipts: half of what the summary leaves.
+    let mut closing = desk.session.clone();
+    closing.deadline = Some(start + limit.saturating_sub(CLOSING.min(limit / 20) / 2));
+    let answer = run_agent(&desk, None, limit.saturating_sub(start.elapsed()), None).and_then(|ended| {
+        if ended.summary.is_empty() {
+            return Err(format!(
+                "the run ended with no summary (outcome={}); what it wrote is in the working directory.{}",
+                ended.how,
+                deliverables::status(&closing, &desk.deliverables)
+            ));
+        }
+        if !ended.finished {
+            desk.session.log(&format!("om-ple: partial result ({})", ended.how));
+        }
+        let books = books_of(&desk, LEAD_NAME)?;
+        Ok(receipts::with_results(&ended.summary, &books))
+    });
+    if let Ok(answer) = &answer {
+        // What goes out if the time ends while the receipts are compiled.
+        desk.session.last_words(answer);
+    }
+    // The receipts are evidence and not the work: neither a fault nor a
+    // defect in them may cost the answer.
+    let closed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        receipts::close(&desk, &closing, &answer)
+    }))
+    .unwrap_or_else(|_| Err("it broke off (a defect in the harness)".to_string()));
+    if let Err(e) = closed {
+        desk.session
+            .log(&format!("om-ple: the receipts were not compiled: {e}"));
+    }
+    answer
 }
 
-/// Runs one agent for at most `limit`: the lead, or a subagent on `packet`.
+/// Runs one agent for at most `limit`: the lead, or a subagent on `packet`
+/// with its end of the coordinator's bus.
 pub fn run_agent(
     desk: &Arc<Desk>,
     packet: Option<&Packet>,
     limit: Duration,
-) -> Result<String, String> {
+    mut bus: Option<SpoolEndpoint>,
+) -> Result<Ended, String> {
     let started = Instant::now();
     let (task, settings) = (&desk.task, &desk.settings);
-    let session = &match packet {
-        Some(packet) => desk.session.for_child(&packet.name),
+    let mut handle = match packet {
+        Some(packet) => desk.session.for_child(&packet.name()),
         None => desk.session.clone(),
     };
-    let leads = packet.is_none() && settings.subagents > 0;
     let work = limit - margin(limit);
     let cutoff = started + limit.saturating_sub(CLOSING.min(limit / 20));
 
+    let end = started + work;
+    handle.deadline = Some(handle.deadline.map_or(end, |outer| outer.min(end)));
+    let session = &handle;
     let mut servers = Vec::new();
     let mut lost = String::new();
-    for server in &task.mcp_servers {
-        match McpClient::open(session.clone(), server.clone()) {
-            Ok(client) => servers.push(client),
-            Err(e) => {
-                let said = format!("the application {:?} did not answer: {e}", server.name);
-                session.log(&format!("om-ple: {said}"));
-                lost.push_str(&format!("Note: {said}\n"));
-            }
-        }
-    }
-    // The lead watches the files the task asks for (packet DELIV-1); a path
-    // that exists already is an input. A subagent writes what its packet says.
-    let deliverables = match packet {
-        Some(_) => Vec::new(),
-        None => {
-            let named = deliverables::named(&task.instruction, &task.workdir);
-            match deliverables::sizes(session, &named) {
-                Ok(sizes) => named
-                    .into_iter()
-                    .zip(sizes)
-                    .filter(|(_, s)| s.is_none())
-                    .map(|(p, _)| p)
-                    .collect(),
+    if packet.is_none_or(|p| p.apps && p.role == Role::Engineer) {
+        for server in &task.mcp_servers {
+            match McpClient::open(session.clone(), server.clone()) {
+                Ok(client) => servers.push(client),
                 Err(e) => {
-                    session.log(&format!("om-ple: {e}"));
-                    named
+                    let said = format!("the application {:?} did not answer: {e}", server.name);
+                    session.log(&format!("om-ple: {said}"));
+                    lost.push_str(&format!("Note: {said}\n"));
                 }
             }
         }
-    };
-    let watch = (!deliverables.is_empty()).then(|| Watch::new(deliverables.clone(), started, work));
+    }
+    // The lead watches the files the task asks for (packet DELIV-1). A
+    // subagent writes what its packet says.
+    let watched = packet.is_none() && !desk.deliverables.is_empty();
+    let watch = watched.then(|| Watch::new(desk.deliverables.clone(), started, work));
     let transport = PleTools::new(
         session.clone(),
         task.limits,
         &task.workdir,
         servers,
-        Seat {
+        For {
             images: settings.images,
             ends: started + work,
             packet: packet.cloned(),
-            desk: leads.then(|| desk.clone()),
+            desk: desk.clone(),
             watch,
         },
     )?;
     let mut task_text = task_text(task, packet, &transport, work) + &lost;
-    if !deliverables.is_empty() {
+    if watched {
         task_text.push_str(&format!(
-            "Files the task asks for, which do not exist yet: {}. Write a first complete version of each within the first quarter of the time, then improve it; the harness checks.\n",
-            deliverables.join(", ")
+            "Files the task asks for, which do not exist yet: {}. Write a first complete version of each within the first quarter of the time, then improve it; the harness checks, and refuses a finish while one is missing.\n",
+            desk.deliverables.join(", ")
         ));
     }
     let declared = transport.declarations();
@@ -366,12 +598,8 @@ pub fn run_agent(
         })
         .collect();
     let grants = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
-    let system = match packet {
-        Some(_) => [SYSTEM, CHILD].concat(),
-        None if leads => [SYSTEM, LEAD].concat(),
-        None => SYSTEM.to_string(),
-    };
-    let plan = plan(system, task_text, settings, work, declared, grants)?;
+    let system = system(desk, packet);
+    let plan = plan(system, task_text, settings, work, declared, grants, packet)?;
 
     let mut model = StreamPort::new(
         settings.clone(),
@@ -392,17 +620,59 @@ pub fn run_agent(
         cutoff,
     };
     let run = desk.runs.fetch_add(1, Ordering::Relaxed);
-    let mut store =
-        DirStore::open(desk.records.join(run.to_string())).map_err(|e| e.to_string())?;
+    let record = desk.records.join(run.to_string());
+    let mut store = DirStore::open(record.join("store")).map_err(|e| e.to_string())?;
+    std::fs::write(record.join("plan.bin"), plan.encode())
+        .map_err(|e| format!("the run's plan cannot be recorded: {e}"))?;
+    match om_times::Writer::create(&record, om_times::Side::Harness, sha256(&plan.encode())) {
+        Ok(log) => model.timed(log),
+        Err(e) => session.log(&format!("om-ple: the run is not timed: {e}")),
+    }
+    let mut journal = FileJournal::create(&record.join(FILE_JOURNAL)).map_err(|e| e.to_string())?;
+    let agent = packet.map_or(LEAD_NAME.to_string(), Packet::name);
+    desk.board.note(
+        "run",
+        &[
+            ("agent", &agent),
+            ("record", &run.to_string()),
+            ("model", &settings.model),
+        ],
+    )?;
     session.log(&format!(
-        "om-ple: run opens (model={}, identity={}, work_sec={}, tools={})",
+        "om-ple: run opens (record={run}, model={}, identity={}, work_sec={}, tools={})",
         settings.model,
         model.identity(),
         work.as_secs(),
         plan.parts().tools.len()
     ));
-    let run = run_loop(&plan, &mut model, &mut tools, &mut clock, &mut store)
-        .map_err(|e| e.to_string())?;
+    let mut gate = FinishGate::new(desk.clone(), packet.cloned(), started + work);
+    let ran = run_loop_ports(
+        &plan,
+        &mut model,
+        &mut tools,
+        &mut clock,
+        &mut store,
+        LoopPorts {
+            verifier: Some(&mut gate),
+            bus: bus.as_mut().map(|b| b as &mut dyn BusPort),
+            journal: Some(&mut journal),
+            ..LoopPorts::default()
+        },
+    );
+    let log = ran.as_ref().map_or_else(|abort| &abort.log, |run| &run.log);
+    close_record(session, &record, journal, log, ran.is_ok());
+    let facts = match model.close_times() {
+        Some(Ok(head)) => format!("times_head: {head}\n{NO_TRANSCRIPT}\n"),
+        Some(Err(e)) => {
+            session.log(&format!("om-ple: the run is no longer timed: {e}"));
+            format!("{NO_TRANSCRIPT}\n")
+        }
+        None => format!("{NO_TRANSCRIPT}\n"),
+    };
+    if let Err(e) = std::fs::write(record.join("run.txt"), facts) {
+        session.log(&format!("om-ple: the run's facts were not written: {e}"));
+    }
+    let run = ran.map_err(|e| e.to_string())?;
     session.log(&format!(
         "om-ple: run closes (outcome={:?}, turns={}, tool_calls={}, tokens={}, faults={})",
         run.outcome,
@@ -411,13 +681,10 @@ pub fn run_agent(
         run.tokens,
         run.faults.len()
     ));
-    match run.summary {
-        Some((_, bytes)) if !bytes.is_empty() => Ok(String::from_utf8_lossy(&bytes).into_owned()),
-        _ => Err(format!(
-            "the run ended with no summary (outcome={:?}, turns={}); what it wrote is in the working directory.{}",
-            run.outcome,
-            run.turns,
-            deliverables::status(session, &deliverables)
-        )),
-    }
+    let summary = run.summary.map(|(_, bytes)| bytes).unwrap_or_default();
+    Ok(Ended {
+        finished: run.outcome == LoopOutcome::Finished,
+        how: format!("{:?}", run.outcome),
+        summary: String::from_utf8_lossy(&summary).into_owned(),
+    })
 }

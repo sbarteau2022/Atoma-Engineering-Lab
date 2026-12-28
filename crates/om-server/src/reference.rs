@@ -244,7 +244,6 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         prefill_chunk: PREFILL_CHUNK,
         prefix_cache,
         max_waiting: cfg.max_waiting,
-        persist: false,
         spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
         checkpoint_stride: if has_recurrent {

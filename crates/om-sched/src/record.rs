@@ -9,8 +9,8 @@
 //! An [`InputEvent`] is everything that can change a decision: the opening
 //! configuration, a submit (plain or typed), a cancel, a logical tick, a
 //! request for the next step (or for the step after the one in flight), the
-//! engine's result for a step (or the news that a whole step failed), an
-//! adoption of a restored block, and the confirmation of a spilled checkpoint
+//! engine's result for a step (or the news that a whole step failed), and
+//! the confirmation of a spilled checkpoint
 //! or page. Nothing else reaches the core. A [`Decision`] is one thing the
 //! core decided because of an input: a
 //! refusal, an admission or a hold, an eviction round, a page grant, a
@@ -37,7 +37,6 @@
 //!          | 0x05                             RequestStep
 //!          | 0x06 step_result                 StepResult
 //!          | 0x07 plan_id:u64 status:i32      StepFailed
-//!          | 0x08 parent:opt_digest tokens:u32s salt:bytes with_snapshot:bool   Adopt
 //!          | 0x09 request spans                 SubmitTyped
 //!          | 0x0a                             RequestStepAhead
 //!          | 0x0b hash:digest                 Spilled (stage OFF)
@@ -63,8 +62,9 @@
 //! (`Drafted`, packet INT-7) only a policy that drafts. Event 0x0b and
 //! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
 //! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
-//! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
-//! spill (0x04, both, is read back but refused at open). Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
+//! revision 3) likewise, and the config byte 0x03 for it. Event 0x08,
+//! tag 18 and the values 0x02 and 0x04 of that byte were restart persistence:
+//! retired unused, refused, not to be given again. Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
 //! driver gives a disk budget writes them. The tag before the checkpoint
 //! stride reads 0x03 where no state is kept at a prompt's exact end (packet
 //! MEM-6); 0x02, the only one older records hold, keeps one. `decode(encode(x)) == x` and
@@ -78,7 +78,6 @@
 
 use crate::abi::{
     EmbedRef, EmbedSpan, PageRef, Sample, SeqPlan, SeqResult, SnapRef, StepPlan, StepResult,
-    MAX_DRAFTS, MAX_SEQS_PER_PLAN,
 };
 use crate::codec::{Reader, Writer};
 use crate::determinism::Mode;
@@ -86,7 +85,6 @@ use crate::policy::Placement;
 use crate::refusal::{Refusal, RefusalKind};
 use crate::types::{
     DiskFile, FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig,
-    MAX_POOL_ENTRIES, MAX_PROMPT_TOKENS, MAX_SALT_BYTES, MAX_STOP_TOKENS,
 };
 use om_ir::digest::Digest32;
 use om_ir::text::{Span, SpanKind};
@@ -142,9 +140,6 @@ pub(crate) fn refuse_old_input_version(bytes: &[u8], base: usize) -> Result<(), 
         None => Ok(()),
     }
 }
-
-const MAX_STEP_TOKENS: usize = MAX_SEQS_PER_PLAN * (MAX_DRAFTS + 1);
-const MAX_BLOCK_TOKENS: usize = 1 << 20;
 
 macro_rules! tagged {
     ($(#[$m:meta])* $name:ident { $( $(#[$vm:meta])* $v:ident = $c:literal ),* $(,)? }) => {
@@ -202,15 +197,14 @@ tagged! {
         /// Work exists and nothing could be planned. Not expected; the log
         /// says so when it happens.
         Stalled = 3,
-        /// Packet ASYNC-1. A step ahead was asked for with no step in
-        /// flight: the driver asks with `RequestStep` instead.
+        /// A step ahead was asked for with no step in flight: the driver asks
+        /// with `RequestStep` instead.
         NothingInFlight = 4,
-        /// Packet ASYNC-1. The result of the step in flight can change the
-        /// next plan (a request waits for admission, a prefill continues,
-        /// recurrent state, the typed index, drafts, a forced reply, a
-        /// sequence that ends by length or is cancelled, or pages that only an
-        /// eviction or a preemption could give), so it is planned after the
-        /// result.
+        /// The result of the step in flight can change the next plan (a request
+        /// waits for admission, a prefill continues, recurrent state, the typed
+        /// index, drafts, a forced reply, a sequence that ends by length or is
+        /// cancelled, or pages that only an eviction or a preemption could
+        /// give), so it is planned after the result.
         AheadUnsafe = 5,
     }
 }
@@ -300,13 +294,6 @@ pub enum InputEvent {
     StepResult(StepResult),
     /// The step in flight failed as a whole.
     StepFailed { plan_id: u64, status: i32 },
-    /// A restored block is put back into the prefix cache.
-    Adopt {
-        parent: Option<[u8; 32]>,
-        tokens: Vec<u32>,
-        salt: Vec<u8>,
-        with_snapshot: bool,
-    },
     /// A request arrives with the typed spans that tile its prompt (packet
     /// DAG-2). Only under `PrefixIndex::Dag`.
     SubmitTyped { request: Request, spans: Vec<Span> },
@@ -318,9 +305,8 @@ pub enum InputEvent {
     /// block `hash`, which the core asked it to spill, is on disk. Only
     /// under `spill_snapshots`.
     PageSpilled { hash: [u8; 32] },
-    /// Packet MEM-2. The folder of restore points may hold `bytes`; a page
-    /// file weighs `page_bytes` and a checkpoint file `snapshot_bytes`
-    /// (tag 0x0d).
+    /// The folder of restore points may hold `bytes`; a page file weighs
+    /// `page_bytes` and a checkpoint file `snapshot_bytes` (tag 0x0d).
     DiskBudget {
         bytes: u64,
         page_bytes: u64,
@@ -431,31 +417,24 @@ pub enum Decision {
     },
     /// The logical clock advanced; `expired` requests passed their deadline.
     Ticked { now: u64, expired: u32 },
-    /// A restored block was cached.
-    Adopted {
-        hash: [u8; 32],
-        page: PageRef,
-        snapshot: SnapRef,
-    },
     /// An internal invariant broke, or a policy answered outside its options;
     /// the core stopped and refuses everything after this.
     Faulted { refusal: Refusal },
-    /// Packet SC-2. The request at index `index > 0` of the waiting queue
-    /// was admitted ahead of the `index` requests in front of it (bounded
-    /// skip-ahead or class order). Written just before its `Admitted`, and
-    /// only under a policy with an admission order
-    /// ([`crate::policy::Policy::admission_order`]): a log made under any
-    /// other policy holds no tag 20, so its bytes did not change.
+    /// The request at index `index > 0` of the waiting queue was admitted ahead
+    /// of the `index` requests in front of it (bounded skip-ahead or class
+    /// order). Written just before its `Admitted`, and only under a policy with
+    /// an admission order ([`crate::policy::Policy::admission_order`]): a log
+    /// made under any other policy holds no tag 20, so its bytes did not
+    /// change.
     AdmittedAhead { request: u64, index: u32, class: u8 },
-    /// Packet SC-4. The policy answered a width ([`crate::policy::Policy::width`]),
-    /// from 1 to `max_running`. Written only when a policy answers one: a
-    /// log made under a policy that does not holds no tag 21.
+    /// The policy answered a width ([`crate::policy::Policy::width`]), from 1
+    /// to `max_running`. Written only when a policy answers one: a log made
+    /// under a policy that does not holds no tag 21.
     Width { width: u32 },
-    /// Packet INT-7. The plan being built holds `drafts` drafts after the
-    /// query token of `seq` (tag 26). Written before that plan's `Planned`,
-    /// after any page the drafts were granted, and only when the policy
-    /// drafted: a log made under a
-    /// policy that does not draft holds no tag 26.
+    /// The plan being built holds `drafts` drafts after the query token of
+    /// `seq` (tag 26). Written before that plan's `Planned`, after any page the
+    /// drafts were granted, and only when the policy drafted: a log made under
+    /// a policy that does not draft holds no tag 26.
     Drafted { seq: u64, drafts: u32 },
     /// Stage OFF. The checkpoint of block `hash` is on disk (tag 22). Only a
     /// run with `spill_snapshots` writes tags 22 and 23.
@@ -477,8 +456,8 @@ pub enum Decision {
         hash: [u8; 32],
         page: PageRef,
     },
-    /// Packet MEM-2. The file of block `hash` was dropped from the disk
-    /// (tag 27, then 1 for a checkpoint or 2 for a page).
+    /// The file of block `hash` was dropped from the disk (tag 27, then 1 for a
+    /// checkpoint or 2 for a page).
     SpilledDropped { hash: [u8; 32], file: DiskFile },
 }
 
@@ -512,16 +491,6 @@ fn put_snap(w: &mut Writer, s: &SnapRef) {
     w.u32(s.generation);
 }
 
-fn put_opt_digest(w: &mut Writer, d: &Option<[u8; 32]>) {
-    match d {
-        None => w.u8(0x01),
-        Some(d) => {
-            w.u8(0x02);
-            w.raw(d);
-        }
-    }
-}
-
 /// Set in the config's `prefix_index` byte when `piece_tokens` follows it.
 const PIECES: u8 = 0x10;
 
@@ -538,18 +507,8 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.prefill_chunk);
     w.bool(c.prefix_cache);
     w.u32(c.max_waiting);
-    // One byte for restart persistence and stage OFF's spill: 0x01 neither
-    // and 0x02 persist are the bool this byte was, so every log before
-    // stage OFF reads the same; 0x03 is spill and 0x04 both. Both on is
-    // refused at open, so no log holds 0x04; the reader takes it back all
-    // the same, so the codec round-trips every config and opening one so
-    // read is refused there, by name.
-    w.u8(match (c.persist, c.spill_snapshots) {
-        (false, false) => 0x01,
-        (true, false) => 0x02,
-        (false, true) => 0x03,
-        (true, true) => 0x04,
-    });
+    // 0x02 and 0x04 were restart persistence, which no recorded run had on.
+    w.u8(if c.spill_snapshots { 0x03 } else { 0x01 });
     // Packet SV-2, ONE_MIND.md §8.4.9. Absent is not a default stride.
     match c.checkpoint_stride {
         None => w.u8(0x01),
@@ -571,7 +530,7 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
 }
 
 fn put_spans(w: &mut Writer, spans: &[Span]) {
-    w.u32(spans.len() as u32);
+    w.len(spans.len());
     for s in spans {
         w.u8(s.kind.index() as u8);
         w.u32(s.start);
@@ -580,12 +539,8 @@ fn put_spans(w: &mut Writer, spans: &[Span]) {
 }
 
 fn get_spans(r: &mut Reader<'_>) -> Result<Vec<Span>, OmError> {
-    let at = r.at();
-    let n = r.u32("span count")? as usize;
-    if n > MAX_PROMPT_TOKENS {
-        return Err(r.refuse_at(at, "too many spans", format!("spans={n}")));
-    }
-    let mut v = Vec::with_capacity(n.min(4096));
+    let n = r.count("spans", 9)?;
+    let mut v = Vec::with_capacity(n);
     for _ in 0..n {
         let at = r.at();
         let k = r.u8("span kind")?;
@@ -620,9 +575,9 @@ fn put_request(w: &mut Writer, r: &Request) {
             w.f32(top_p);
             w.u32(top_k);
         }
-        // Packet SYS-1. A tag the earlier input version-3 readers refuse by
-        // name (`unknown tag`); no byte string they accept changes meaning,
-        // so the version stays 3 and every recorded log still reads.
+        // A tag the earlier input version-3 readers refuse by name (`unknown
+        // tag`); no byte string they accept changes meaning, so the version
+        // stays 3 and every recorded log still reads.
         RequestSampling::Forced(ref tokens) => {
             w.u8(0x03);
             w.u32s(tokens);
@@ -724,18 +679,6 @@ impl InputEvent {
                 w.u8(0x07);
                 w.u64(*plan_id);
                 w.i32(*status);
-            }
-            InputEvent::Adopt {
-                parent,
-                tokens,
-                salt,
-                with_snapshot,
-            } => {
-                w.u8(0x08);
-                put_opt_digest(w, parent);
-                w.u32s(tokens);
-                w.bytes(salt);
-                w.bool(*with_snapshot);
             }
             InputEvent::SubmitTyped { request, spans } => {
                 w.u8(0x09);
@@ -920,13 +863,6 @@ impl Decision {
             }
             Decision::Ticked { now, expired } => {
                 put_ticked(w, *now, *expired);
-            }
-            Decision::Adopted {
-                hash,
-                page,
-                snapshot,
-            } => {
-                put_adopted(w, hash, page, snapshot);
             }
             Decision::AdmittedAhead {
                 request,
@@ -1190,13 +1126,6 @@ fn put_ticked(w: &mut Writer, now: u64, expired: u32) {
     w.u32(expired);
 }
 
-fn put_adopted(w: &mut Writer, hash: &[u8; 32], page: &PageRef, snapshot: &SnapRef) {
-    w.u8(18);
-    w.raw(hash);
-    put_page(w, page);
-    put_snap(w, snapshot);
-}
-
 fn put_admitted_ahead(w: &mut Writer, request: u64, index: u32, class: u8) {
     w.u8(20);
     w.u64(request);
@@ -1289,15 +1218,6 @@ fn get_hash(r: &mut Reader<'_>, field: &str) -> Result<[u8; 32], OmError> {
     Ok(r.digest(field)?.0)
 }
 
-fn get_opt_digest(r: &mut Reader<'_>, field: &str) -> Result<Option<[u8; 32]>, OmError> {
-    let at = r.at();
-    match r.u8(field)? {
-        0x01 => Ok(None),
-        0x02 => Ok(Some(get_hash(r, field)?)),
-        tag => Err(r.unknown_tag(field, at, tag)),
-    }
-}
-
 fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
     let page_tokens = r.u32("page_tokens")?;
     let page_count = r.u32("page_count")?;
@@ -1315,12 +1235,10 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
     let prefix_cache = r.bool("prefix_cache")?;
     let max_waiting = r.u32("max_waiting")?;
     let at = r.at();
-    let (persist, spill_snapshots) = match r.u8("persistence")? {
-        0x01 => (false, false),
-        0x02 => (true, false),
-        0x03 => (false, true),
-        0x04 => (true, true),
-        tag => return Err(r.unknown_tag("persistence", at, tag)),
+    let spill_snapshots = match r.u8("spill_snapshots")? {
+        0x01 => false,
+        0x03 => true,
+        tag => return Err(r.unknown_tag("spill_snapshots", at, tag)),
     };
     let at = r.at();
     let (checkpoint_stride, prompt_end_states) = match r.u8("checkpoint_stride")? {
@@ -1350,7 +1268,6 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         prefill_chunk,
         prefix_cache,
         max_waiting,
-        persist,
         spill_snapshots,
         checkpoint_stride,
         prompt_end_states,
@@ -1361,7 +1278,7 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
 
 fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
     let id = r.u64("request id")?;
-    let prompt = r.u32s("prompt", MAX_PROMPT_TOKENS)?;
+    let prompt = r.u32s("prompt")?;
     let max_new_tokens = r.u32("max_new_tokens")?;
     let at = r.at();
     let sampling = match r.u8("sampling")? {
@@ -1372,11 +1289,11 @@ fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
             top_p: r.f32("top_p")?,
             top_k: r.u32("top_k")?,
         },
-        0x03 => RequestSampling::Forced(r.u32s("forced tokens", MAX_PROMPT_TOKENS)?),
+        0x03 => RequestSampling::Forced(r.u32s("forced tokens")?),
         tag => return Err(r.unknown_tag("sampling", at, tag)),
     };
-    let stop_tokens = r.u32s("stop tokens", MAX_STOP_TOKENS)?;
-    let cache_salt = r.bytes("cache salt", MAX_SALT_BYTES)?;
+    let stop_tokens = r.u32s("stop tokens")?;
+    let cache_salt = r.bytes("cache salt")?;
     let at = r.at();
     let deadline = match r.u8("deadline")? {
         0x01 => None,
@@ -1399,7 +1316,7 @@ fn get_request(r: &mut Reader<'_>) -> Result<Request, OmError> {
 fn get_step_result(r: &mut Reader<'_>) -> Result<StepResult, OmError> {
     let plan_id = r.u64("plan id")?;
     let status = r.i32("status")?;
-    let n = r.count("result rows", 32, MAX_SEQS_PER_PLAN)?;
+    let n = r.count("result rows", 32)?;
     let mut seqs = Vec::with_capacity(n);
     for _ in 0..n {
         seqs.push(SeqResult {
@@ -1411,7 +1328,7 @@ fn get_step_result(r: &mut Reader<'_>) -> Result<StepResult, OmError> {
             snapshot_out: get_snap(r)?,
         });
     }
-    let tokens = r.u32s("result tokens", MAX_STEP_TOKENS)?;
+    let tokens = r.u32s("result tokens")?;
     let encode_ns = r.u64("encode_ns")?;
     let gpu_ns = r.u64("gpu_ns")?;
     let receipt_sha256 = get_hash(r, "receipt digest")?;
@@ -1457,12 +1374,12 @@ impl InputEvent {
         Ok(match r.u8("event")? {
             0x01 => {
                 let config = get_config(r)?;
-                let n = r.count("pages", 8, MAX_POOL_ENTRIES)?;
+                let n = r.count("pages", 8)?;
                 let mut pages = Vec::with_capacity(n);
                 for _ in 0..n {
                     pages.push(get_page(r)?);
                 }
-                let n = r.count("snapshots", 8, MAX_POOL_ENTRIES)?;
+                let n = r.count("snapshots", 8)?;
                 let mut snapshots = Vec::with_capacity(n);
                 for _ in 0..n {
                     snapshots.push(get_snap(r)?);
@@ -1484,12 +1401,6 @@ impl InputEvent {
             0x07 => InputEvent::StepFailed {
                 plan_id: r.u64("plan id")?,
                 status: r.i32("status")?,
-            },
-            0x08 => InputEvent::Adopt {
-                parent: get_opt_digest(r, "parent")?,
-                tokens: r.u32s("block tokens", MAX_BLOCK_TOKENS)?,
-                salt: r.bytes("cache salt", MAX_SALT_BYTES)?,
-                with_snapshot: r.bool("with_snapshot")?,
             },
             0x09 => InputEvent::SubmitTyped {
                 request: get_request(r)?,
@@ -1549,7 +1460,7 @@ impl Decision {
             6 => {
                 let need = r.u32("need")?;
                 let candidates = r.u32("candidates")?;
-                let n = r.count("victims", 8 + 32 + 3, MAX_POOL_ENTRIES)?;
+                let n = r.count("victims", 8 + 32 + 3)?;
                 let mut victims = Vec::with_capacity(n);
                 for _ in 0..n {
                     let page = get_page(r)?;
@@ -1575,7 +1486,7 @@ impl Decision {
             }
             7 => {
                 let need = r.u32("need")?;
-                let n = r.count("evicted snapshots", 32, MAX_POOL_ENTRIES)?;
+                let n = r.count("evicted snapshots", 32)?;
                 let mut evicted = Vec::with_capacity(n);
                 for _ in 0..n {
                     evicted.push(get_hash(r, "snapshot hash")?);
@@ -1584,7 +1495,7 @@ impl Decision {
             }
             8 => {
                 let seq = r.u64("seq")?;
-                let n = r.count("granted pages", 8, MAX_POOL_ENTRIES)?;
+                let n = r.count("granted pages", 8)?;
                 let mut pages = Vec::with_capacity(n);
                 for _ in 0..n {
                     pages.push(get_page(r)?);
@@ -1605,7 +1516,7 @@ impl Decision {
             },
             11 => {
                 let plan_id = r.u64("plan_id")?;
-                let n = r.count("entries", 12, MAX_SEQS_PER_PLAN)?;
+                let n = r.count("entries", 12)?;
                 let mut entries = Vec::with_capacity(n);
                 for _ in 0..n {
                     entries.push(PlanEntry {
@@ -1654,11 +1565,6 @@ impl Decision {
             17 => Decision::Ticked {
                 now: r.u64("now")?,
                 expired: r.u32("expired")?,
-            },
-            18 => Decision::Adopted {
-                hash: get_hash(r, "block hash")?,
-                page: get_page(r)?,
-                snapshot: get_snap(r)?,
             },
             19 => Decision::Faulted {
                 refusal: get_refusal(r)?,
@@ -1747,7 +1653,7 @@ impl StepPlan {
         let abi_version = r.u32("abi_version")?;
         let mode = r.u32("mode")?;
         let plan_id = r.u64("plan_id")?;
-        let n = r.count("seqs", 96, MAX_SEQS_PER_PLAN)?;
+        let n = r.count("seqs", 96)?;
         let mut seqs = Vec::with_capacity(n);
         for _ in 0..n {
             seqs.push(SeqPlan {
@@ -1775,15 +1681,15 @@ impl StepPlan {
                 embed_count: r.u32("embed_count")?,
             });
         }
-        let tokens = r.u32s("tokens", 1 << 20)?;
-        let cu_seqlens = r.u32s("cu_seqlens", MAX_SEQS_PER_PLAN + 1)?;
-        let n = r.count("block table", 8, 1 << 22)?;
+        let tokens = r.u32s("tokens")?;
+        let cu_seqlens = r.u32s("cu_seqlens")?;
+        let n = r.count("block table", 8)?;
         let mut block_table = Vec::with_capacity(n);
         for _ in 0..n {
             block_table.push(get_page(&mut r)?);
         }
-        let draft_tokens = r.u32s("draft tokens", MAX_SEQS_PER_PLAN * MAX_DRAFTS)?;
-        let n = r.count("embed spans", 24, 1 << 20)?;
+        let draft_tokens = r.u32s("draft tokens")?;
+        let n = r.count("embed spans", 24)?;
         let mut embed_spans = Vec::with_capacity(n);
         for _ in 0..n {
             embed_spans.push(EmbedSpan {

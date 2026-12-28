@@ -304,6 +304,15 @@ fn put_type_fields(out: &mut Vec<u8>, ty: &ParamType, at: usize) -> Result<(), M
     Ok(())
 }
 
+/// Validate and encode an application argument object for a tool protocol edge.
+pub fn render_argument(value: &ArgValue) -> Result<String, ModelError> {
+    om_harness::ir::tool_args::check_value(&ParamType::UncheckedObject, value, b"arguments")
+        .map_err(|why| unrenderable("invalid application arguments", format!("{why:?}")))?;
+    let mut out = Vec::new();
+    put_value_json(&mut out, value, 0)?;
+    String::from_utf8(out).map_err(|_| unrenderable("invalid argument encoding", String::new()))
+}
+
 /// A default as JSON: a string escaped by the writer, numbers as their
 /// text, lists and maps in their (canonical) order.
 fn put_value_json(out: &mut Vec<u8>, value: &ArgValue, at: usize) -> Result<(), ModelError> {

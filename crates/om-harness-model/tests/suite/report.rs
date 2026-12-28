@@ -14,7 +14,8 @@ use super::dispatch::{
     code, decomposition, dispatch, repo, s, shown, template_with, RoutedPeer, ALPHA, A_SCRIPT,
     BRAVO, B_SCRIPT, SLICES, TASK_B,
 };
-use om_report::{check, compile, By, Task};
+use om_report::{check, compile, read};
+use om_task::By;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -225,7 +226,7 @@ fn a_coordinated_task_gives_one_report_anywhere_and_an_edit_is_refused() {
         .starts_with("not offered ("));
 
     // The task's order holds both agents and the coordinator's answer.
-    let read = Task::read(&task, &[]).unwrap();
+    let read = read(&task, &[]).unwrap();
     let by = |who: &By| read.order.iter().filter(|e| e.by == *who).count();
     for name in ["packet-a", "packet-b"] {
         let (_, chain) = read_run(&task.join("slices").join(name).join("run"));

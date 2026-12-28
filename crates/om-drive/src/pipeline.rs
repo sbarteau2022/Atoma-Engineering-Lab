@@ -410,13 +410,6 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
             "ms_per_tick=0",
         ));
     }
-    if cfg.sched.persist {
-        return Err(refuse(
-            "drive.open",
-            "the driver has no store, so the persistence work the scheduler would ask for has nowhere to go",
-            "persist=true",
-        ));
-    }
     check_depth(cfg)?;
     if cfg.width_seeds.is_some() && cfg.sched_policy != SchedPolicy::FcfsLaneWidth {
         return Err(refuse(
@@ -1060,31 +1053,17 @@ impl Pipeline {
         self.restore.as_ref()
     }
 
-    /// The scheduler's persistence work for one input, in the order it was
+    /// The scheduler's copy work for one input, in the order it was
     /// asked: before any step that input planned is submitted, because a
     /// spilled slot is free from that input on and a restored one is a
     /// planned step's state. A spill the store wrote is confirmed to the
     /// scheduler (`InputEvent::Spilled`) at once, so the logs hold the
-    /// confirmation right after the input that asked for it. Restart
-    /// persistence (`persist`) is refused at open, so its actions never come.
+    /// confirmation right after the input that asked for it.
     fn do_io(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
         use crate::restore::Kind;
         use om_sched::types::IoAction;
         let mut confirmed: Vec<(Kind, [u8; 32])> = Vec::new();
-        let persist = || {
-            refuse(
-                "drive.apply",
-                "the scheduler asked for restart persistence work and the driver has no store for it",
-                format!("actions={}", io.len()),
-            )
-        };
         for a in io {
-            if matches!(
-                a,
-                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. }
-            ) {
-                return Err(persist());
-            }
             let Some(store) = self.restore.as_mut() else {
                 return Err(refuse(
                     "drive.apply",
@@ -1123,9 +1102,6 @@ impl Pipeline {
                 IoAction::DropSpilled { hash, file } => {
                     store.remove((*file).into(), hash)?;
                     continue;
-                }
-                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
-                    return Err(persist());
                 }
             };
             // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.

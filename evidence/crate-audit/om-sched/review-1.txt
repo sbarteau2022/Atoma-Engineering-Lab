@@ -1,0 +1,25 @@
+om-sched, independent review 1 (2026-12-28), and what was done with each finding.
+Provenance: findings by a reviewer that had the code and the claims, not the author's reasons; told here as they were handled. Numbers after the
+fixes are in RESULTS.txt.
+
+VERDICT OF THE REVIEW: no fault that a request can reach with a policy we ship. One decision differs from main, and it is the intended fix SCH-3.
+How it looked: 42 faults planted one at a time (12 noticed by no test); 60,000 random workloads run on main and on the branch side by side;
+200,000 changed input logs sealed again and replayed: 0 panics. Of the 60,000 workloads main never ended 328; the branch ends all.
+
+MEDIUM
+R1  The bound on preemption (SCH-9) held for running requests and not where an admission takes the slot of one: a policy of one's own could still
+    preempt there for ever. No shipped policy does. FIXED: one check, used in both places.
+R2  Twelve of the 42 faults were noticed by no test, among them the checks that a log's receipts chain and a request that waits on two others.
+    FIXED: tests for nine, each fault planted again and noticed. Three change no answer (RESULTS.txt, "left on purpose").
+
+LOW
+R3  A record main made of a preempted forced request is refused by `verify`: its decisions were the fault SCH-3. INTENDED. No recorded run in the
+    repository has one.
+R4  A first disk budget that arrives after blocks were spilled was taken, and the account then missed those blocks. The same on main. FIXED:
+    refused by name.
+R5  The math check did not read a file declared once under cfg(test) and once without. FIXED, with a test.
+R6  Some comments said what the code no longer does. FIXED.
+R7  Page and state counters it named as dead are asked by the leak tests of om-drive and om-server. KEPT.
+R8  The working brief and the call graph stand in crates/om-sched/.10x/notes. On purpose (owner, 2026-12-27).
+
+The fixes made after this review were checked with tests written first, planted faults, and the third whole planted-fault run, not by a second reviewer.

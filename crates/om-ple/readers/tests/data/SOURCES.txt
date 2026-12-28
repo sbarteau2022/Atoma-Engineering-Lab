@@ -11,6 +11,8 @@ sha256 is checked by `tests/test_om_read.py` before any reader runs.
 | ezdxf_text.dxf | https://raw.githubusercontent.com/mozman/ezdxf/master/examples_dxf/text.dxf | MIT (ezdxf, Manfred Moitzi) | 303f8a23596ad94e084f6bdf2b60350a7ae32795c77c63f67945c83ae6f5d64c |
 | noaa_USW00003145_head31.csv | First 31 lines (header and 30 days) of https://www.ncei.noaa.gov/data/normals-daily/1991-2020/access/USW00003145.csv, whole file sha256 b5ef7a94820ce1a20e26fa5071bd0e6e311978c5488adc2afa4211dd8d929e55. Cut with `head -n 31`. | US Government work, public domain | a524f5960da06830ad388da76c61be174d6df2e4fc9ba1907ec624ba441890b0 |
 | cpython_msg_07.eml | https://raw.githubusercontent.com/python/cpython/main/Lib/test/test_email/data/msg_07.txt, renamed to .eml | Python Software Foundation License | 8358092b45c8631df6466a2e4dc23278263b2dd2ba5765e99caba47c304dd3b5 |
+| beam-standard-case.ifc | https://github.com/buildingsmart-community/Community-Sample-Test-Files, folder "IFC 4.0.2.1 (IFC 4)/ISO Spec archive", fetched 2026-12-28 | CC BY 4.0, buildingSMART International; made by Jon Mirtschin (Geometry Gym) | 856a51a9d110d9692800c1d25c374d714219ad470b67821f188c77efedbb46b6 |
+| wall-with-opening-and-window.ifc | https://github.com/buildingsmart-community/Community-Sample-Test-Files, folder "IFC 4.0.2.1 (IFC 4)/ISO Spec archive", fetched 2026-12-28 | CC BY 4.0, buildingSMART International; made by Tim Chipman (Constructivity) | f1cfe45b18968f2edb925549219f3d62331246c84c48770b20cfd0ce66307351 |
 
 The scanned-page test makes its PDF at run time from page 15 of
 ufc_3_520_01.pdf, drawn as a picture at 100 dpi, so no derived file is stored.
