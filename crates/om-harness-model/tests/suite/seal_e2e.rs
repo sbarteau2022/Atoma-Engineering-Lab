@@ -133,17 +133,17 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     };
     let bytes = seal.encode();
     assert_eq!(Seal::decode(&bytes).unwrap(), seal);
-    let v = verify(&bytes, &run, &servers, Requirement::Unsigned).unwrap();
+    let v = verify(&bytes, &run, &servers, Requirement::Unsigned, &[]).unwrap();
     assert_eq!(
         (v.calls, v.served, v.closed),
         (seal.body.calls.len(), served, served)
     );
     assert_eq!(v.unclaimed, 0, "this run was the server's only client");
-    let lines = steps(&seal.body, &servers, 1);
+    let lines = steps(&bytes, &run, &servers, 1).unwrap();
     assert!(lines[0].contains("steps="), "{lines:?}");
 
     // A signature asked for and not carried.
-    let e = refused(verify(&bytes, &run, &servers, Requirement::Signed));
+    let e = refused(verify(&bytes, &run, &servers, Requirement::Signed, &[]));
     assert!(e.contains("a signed seal was required"), "{e}");
     // A signature this build cannot check is never skipped.
     let mut signed = seal.clone();
@@ -157,6 +157,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         &run,
         &servers,
         Requirement::Unsigned,
+        &[],
     ));
     assert!(e.contains("alg=7"), "{e}");
 
@@ -164,7 +165,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     // two-algorithm requirement; each key signs only after the body is
     // rebuilt from both sides.
     use om_seal::auth::{keygen, ALG_ECDSA_P256_SHA256, ALG_ED25519, ALG_ML_DSA_65};
-    use om_seal::{sign, verify_trusting, Signer, TrustedKey};
+    use om_seal::{sign, Signer, TrustedKey};
     let key = |alg| {
         let (private, public) = keygen(alg).unwrap();
         (
@@ -178,7 +179,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     let both = sign(&one, &run, &servers, &ed).unwrap();
     let trust = [pq_trust.clone(), ed_trust.clone()];
     let pair = Requirement::All(vec![ALG_ML_DSA_65, ALG_ED25519]);
-    let v = verify_trusting(&both, &run, &servers, pair.clone(), &trust).unwrap();
+    let v = verify(&both, &run, &servers, pair.clone(), &trust).unwrap();
     assert_eq!(v.signatures, 2);
     assert_eq!(
         v.body_digest,
@@ -186,11 +187,11 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         "signing leaves the body as it was"
     );
     // One of the pair missing.
-    let e = refused(verify_trusting(&one, &run, &servers, pair.clone(), &trust));
+    let e = refused(verify(&one, &run, &servers, pair.clone(), &trust));
     assert!(e.contains("is missing") && e.contains("Ed25519"), "{e}");
     // A key the verifier does not trust is refused, not skipped, even when
     // the other signature would meet the requirement.
-    let e = refused(verify_trusting(
+    let e = refused(verify(
         &both,
         &run,
         &servers,
@@ -202,7 +203,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     let e = refused(sign(&one, &run, &servers, &pq));
     assert!(e.contains("signed this seal already"), "{e}");
     // A requirement of an algorithm nobody signed with.
-    let e = refused(verify_trusting(
+    let e = refused(verify(
         &both,
         &run,
         &servers,
@@ -213,7 +214,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     // A body edited after signing: the signatures no longer hold.
     let mut edited = Seal::decode(&both).unwrap();
     edited.body.loop_entries += 1;
-    let e = refused(verify_trusting(
+    let e = refused(verify(
         &edited.encode(),
         &run,
         &servers,
@@ -227,7 +228,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
     // A flipped byte of the loop head.
     let mut flipped = bytes.clone();
     flipped[10 + 32] ^= 1;
-    let e = refused(verify(&flipped, &run, &servers, Requirement::Unsigned));
+    let e = refused(verify(&flipped, &run, &servers, Requirement::Unsigned, &[]));
     assert!(e.contains("field=loop_head"), "{e}");
     // A swapped request id.
     let mut swapped = seal.clone();
@@ -243,6 +244,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         &run,
         &servers,
         Requirement::Unsigned,
+        &[],
     ));
     assert!(e.contains(".request_id"), "{e}");
     // A cut tail.
@@ -251,6 +253,7 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         &run,
         &servers,
         Requirement::Unsigned,
+        &[],
     ));
     assert!(e.contains("ends inside a field"), "{e}");
     // Packet TAP: both sides were timed and their logs join by the ticket.
@@ -286,10 +289,10 @@ fn a_sealed_run_joins_every_served_call_and_any_edit_is_refused_by_name() {
         let open = || {
             if side == "run" {
                 let run = LoopRun::open(&out)?;
-                return verify(&bytes, &run, &servers, Requirement::Unsigned);
+                return verify(&bytes, &run, &servers, Requirement::Unsigned, &[]);
             }
             let servers = [ServerRun::open(&run_dir)?];
-            verify(&bytes, &run, &servers, Requirement::Unsigned)
+            verify(&bytes, &run, &servers, Requirement::Unsigned, &[])
         };
         let mut edited = whole.clone();
         let mid = edited.len() / 2;
@@ -368,7 +371,7 @@ fn a_sealed_dag_run_verifies_and_a_changed_span_is_refused() {
         auth: Vec::new(),
     }
     .encode();
-    let v = verify(&bytes, &run, &servers, Requirement::Unsigned).unwrap();
+    let v = verify(&bytes, &run, &servers, Requirement::Unsigned, &[]).unwrap();
     assert_eq!((v.served, v.closed, v.unclaimed), (served, served, 0));
 
     // The input log, frame by frame (om-sched log.rs): a header, then per

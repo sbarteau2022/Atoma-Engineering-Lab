@@ -36,11 +36,9 @@
 //! `CAP_DAC_READ_SEARCH`) is not: `capable` asks for any capability at all,
 //! and three tests fail there (final review, 2026-12-24).
 
-#![cfg(unix)]
-
 use om_private::{
     append_own, hide_from_other_processes, hold, keep, keep_again, keep_empty, new_own, own,
-    random_32, read_own, user, would_keep, write_new_own, Again, Kept, Lost, NotKept,
+    random_32, read_own, sync_parent, user, would_keep, write_new_own, Again, Kept, Lost, NotKept,
 };
 use std::fs;
 use std::io::Write;
@@ -593,6 +591,13 @@ fn a_directory_above_that_another_account_owns_is_refused() {
     made(&theirs, 0o755);
     let record = theirs.join("record");
     made(&record, 0o700);
+    // The overflow user's id is an account like any other where the whole
+    // machine's accounts are mapped, as here.
+    #[cfg(target_os = "linux")]
+    {
+        std::os::unix::fs::chown(&theirs, Some(65534), None).unwrap();
+        assert!(keep(&record).unwrap_err().contains("owner uid 65534"));
+    }
     std::os::unix::fs::chown(&theirs, Some(OTHER), None).unwrap();
     for dir in [record.clone(), theirs.join("new/record")] {
         let refused = keep(&dir).unwrap_err();
@@ -1168,7 +1173,6 @@ fn a_hidden_process_keeps_its_environment_from_its_users_other_processes() {
 }
 
 /// Says that a case which needs an ordinary user checked nothing as root.
-#[cfg(target_os = "linux")]
 fn only_root_inverse(case: &str) {
     eprintln!(
         "NOT CHECKED (root): {case}; root reads every process. Run this test as an ordinary \
@@ -1391,4 +1395,342 @@ fn a_write_that_fails_part_of_the_way_leaves_nothing_at_the_name() {
     assert!(out.status.success() && said.contains("1 passed"), "{said}");
     assert_eq!(fs::read(dir.join("record")).unwrap(), b"ok");
     fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An account that makes and removes a directory of its own, in a shared
+/// directory, where the record's parent is about to be made. The rule on
+/// the directories above looked while nothing stood there; a record that
+/// then went into the other account's directory was answered for.
+#[test]
+fn a_parent_another_account_slips_in_while_it_is_made_is_refused() {
+    if !only_root("a parent put there by another account while the record is made") {
+        return;
+    }
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let top = fresh("slip");
+    set(&top, 0o1777);
+    let (parent, aside) = (top.join("parent"), top.join("aside"));
+    let record = parent.join("record");
+    let stop = AtomicBool::new(false);
+    let (mut taken, mut refused, mut theirs) = (0u32, 0u32, 0u32);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                // Made aside and moved in, so that it is theirs when it appears.
+                let _ = fs::create_dir(&aside);
+                let _ = std::os::unix::fs::chown(&aside, Some(OTHER), None);
+                let _ = fs::rename(&aside, &parent);
+                std::thread::yield_now();
+                let _ = fs::remove_dir(&parent);
+            }
+        });
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(3) && theirs == 0 {
+            match keep(&record) {
+                Ok(_) => {
+                    taken += 1;
+                    theirs += u32::from(fs::metadata(&parent).is_ok_and(|m| m.uid() == OTHER));
+                }
+                Err(_) => refused += 1,
+            }
+            let _ = fs::remove_dir(&record);
+            let _ = fs::remove_dir(&parent);
+        }
+        stop.store(true, Ordering::Relaxed);
+    });
+    println!("{taken} taken, {refused} refused");
+    assert_eq!(
+        theirs, 0,
+        "a record was kept under another account's directory"
+    );
+    assert!(taken > 0 && refused > 0, "the race was not run");
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// Random bytes come from the system call, not from a file: a process that
+/// can open no more files still draws.
+#[test]
+#[allow(unsafe_code)]
+fn bytes_are_drawn_by_a_process_that_can_open_nothing() {
+    if std::env::var_os("OM_PRIVATE_NO_FILES").is_some() {
+        let mut files = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: getrlimit fills the one struct it is given.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut files) },
+            0
+        );
+        let before = files.rlim_cur;
+        files.rlim_cur = 0;
+        // SAFETY: setrlimit reads the one struct it is given.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &files) }, 0);
+        assert!(fs::File::open("/").is_err());
+        let drawn = random_32();
+        // Put back: the end of a thread may load a library.
+        files.rlim_cur = before;
+        // SAFETY: as above.
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &files) }, 0);
+        assert_ne!(drawn.unwrap(), [0; 32]);
+        return;
+    }
+    let out = again(
+        "bytes_are_drawn_by_a_process_that_can_open_nothing",
+        "OM_PRIVATE_NO_FILES",
+    );
+    assert!(out.contains("1 passed"), "{out}");
+}
+
+/// This test program started again for one test, with `flag` set, and what
+/// it said.
+fn again(test: &str, flag: &str) -> String {
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .env(flag, "1")
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// A umask that takes an owner's right leaves a made directory with a mode
+/// to set again. It is still the one that was made: a hold that made it
+/// takes it, and does not call it another directory.
+#[test]
+fn a_directory_made_again_is_the_one_held_whatever_the_umask_took() {
+    if std::env::var_os("OM_PRIVATE_UMASK").is_some() {
+        let top = fresh("umask");
+        let dir = top.join("record");
+        let (mut held, _) = hold(&dir).unwrap();
+        fs::remove_dir(&dir).unwrap();
+        // SAFETY: umask sets this process's mask and cannot fail.
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::umask(0o277)
+        };
+        assert_eq!(held.keep_again(), Ok(Again::Made { was_open: false }));
+        assert_eq!(mode(&dir), 0o700);
+        fs::remove_dir_all(&top).unwrap();
+        return;
+    }
+    let out = again(
+        "a_directory_made_again_is_the_one_held_whatever_the_umask_took",
+        "OM_PRIVATE_UMASK",
+    );
+    assert!(out.contains("1 passed"), "{out}");
+}
+
+/// An access list can give one account, by name, the right to write a
+/// directory above, and the mode then shows it as a group's: the account can
+/// move the record away and put its own directory there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_directory_above_that_an_access_list_lets_another_account_write_is_refused() {
+    let top = fresh("acl-above");
+    let above = top.join("above");
+    made(&above, 0o700);
+    let dir = above.join("record");
+    let me = user().unwrap();
+    // An account that is not this one, also when the tests run as `OTHER`.
+    let them = if me == OTHER { OTHER + 1 } else { OTHER };
+    for (named, may, taken) in [
+        (them, 7, false),
+        (them, 5, true),
+        (me, 7, true),
+        (0, 7, true),
+    ] {
+        if !give_access(&above, named, may) {
+            eprintln!("NOT CHECKED (machine): this file system keeps no access lists.");
+            return;
+        }
+        let answer = keep(&dir);
+        match answer {
+            Ok(_) => assert!(taken, "uid {named} may {may} was taken"),
+            Err(why) => {
+                assert!(!taken, "uid {named} may {may}: {why}");
+                assert!(why.contains("access list"), "{why}");
+                assert!(!dir.exists(), "a refusal made a directory");
+            }
+        }
+        let _ = fs::remove_dir(&dir);
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// Sets on `dir` the list: owner all, `uid` by name `may`, group and others
+/// nothing, mask all.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+fn give_access(dir: &Path, uid: u32, may: u16) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let mut list = 2u32.to_le_bytes().to_vec();
+    for (tag, perm, id) in [
+        (0x01u16, 7u16, u32::MAX),
+        (0x02, may, uid),
+        (0x04, 0, u32::MAX),
+        (0x10, 7, u32::MAX),
+        (0x20, 0, u32::MAX),
+    ] {
+        list.extend(tag.to_le_bytes());
+        list.extend(perm.to_le_bytes());
+        list.extend(id.to_le_bytes());
+    }
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).unwrap();
+    // SAFETY: both strings end in a zero byte and the length is the list's.
+    unsafe {
+        libc::setxattr(
+            path.as_ptr(),
+            c"system.posix_acl_access".as_ptr(),
+            list.as_ptr().cast(),
+            list.len(),
+            0,
+        ) == 0
+    }
+}
+
+/// The list's mask, which the mode shows as the group's rights, can take the
+/// write away again, and a sticky directory keeps each name for its owner.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_access_list_that_lets_nobody_move_a_name_is_taken() {
+    let top = fresh("acl-idle");
+    let above = top.join("above");
+    made(&above, 0o700);
+    if !give_access(&above, OTHER + 1, 7) {
+        eprintln!("NOT CHECKED (machine): this file system keeps no access lists.");
+        return;
+    }
+    assert!(keep(&above.join("record")).is_err());
+    for (with, name) in [(0o750, "masked"), (0o1770, "sticky")] {
+        set(&above, with);
+        assert_eq!(keep(&above.join(name)), Ok(Kept::Made), "{name}");
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// A directory its owner cannot open and others can is not called kept.
+#[test]
+fn a_directory_shut_to_its_owner_and_open_to_others_is_not_kept() {
+    let top = fresh("shut-open");
+    for with in [0o040, 0o007] {
+        let dir = top.join(format!("{with:o}"));
+        made(&dir, with);
+        if root() && capable() {
+            // Root opens it whatever its mode says.
+            assert_eq!(keep(&dir), Ok(Kept::Closed));
+        } else {
+            let refused = keep(&dir).unwrap_err();
+            assert!(refused.contains("cannot open"), "{refused}");
+            assert_eq!(mode(&dir), with);
+        }
+        set(&dir, 0o700);
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// What cannot be looked at or made is refused for what it is.
+#[test]
+fn a_name_that_cannot_be_reached_is_refused_by_its_own_reason() {
+    let top = fresh("unreached");
+    let file = top.join("file");
+    fs::write(&file, b"").unwrap();
+    let under = file.join("record");
+    assert!(own(&under).unwrap_err().contains("cannot look at the name"));
+    assert!(append_own(&under).is_err());
+    assert!(sync_parent(&under.join("name")).is_err());
+    sync_parent(Path::new("a-bare-name")).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let refused = keep(Path::new("/proc/om-private")).unwrap_err();
+        assert!(refused.contains("cannot make the directory"), "{refused}");
+    }
+    fs::remove_dir_all(&top).unwrap();
+}
+
+/// macOS: an access list gives rights the mode does not show, and a
+/// directory's list is passed on to what is made in it. A list that only
+/// denies (the system puts one on a user's own folders) gives nothing.
+#[cfg(target_os = "macos")]
+mod access_lists {
+    use super::*;
+
+    const ALLOW: &str = "everyone allow read";
+    const INHERITED: &str = "everyone allow list,search,read,file_inherit,directory_inherit";
+
+    fn chmod_a(entry: &str, path: &Path) {
+        let done = Command::new("chmod").args(["+a", entry]).arg(path).status();
+        assert!(done.unwrap().success(), "chmod +a {entry}");
+    }
+
+    fn lists(path: &Path) -> bool {
+        let out = Command::new("ls")
+            .args(["-lde"])
+            .arg(path)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(" allow ")
+    }
+
+    #[test]
+    fn a_list_on_a_kept_directory_is_cleared_and_one_that_denies_is_left() {
+        let top = fresh("acl-dir");
+        let dir = top.join("record");
+        made(&dir, 0o700);
+        chmod_a("everyone deny delete", &dir);
+        assert_eq!(keep(&dir), Ok(Kept::Stood));
+        chmod_a(ALLOW, &dir);
+        assert_eq!(would_keep(&dir), Ok(Kept::Closed));
+        assert!(lists(&dir), "a look changed the list");
+        assert_eq!(keep(&dir), Ok(Kept::Closed));
+        assert!(!lists(&dir));
+        chmod_a(ALLOW, &dir);
+        let (mut held, kept) = hold(&dir).unwrap();
+        assert_eq!(kept, Kept::Closed);
+        chmod_a(ALLOW, &dir);
+        assert_eq!(held.keep_again(), Ok(Again::Closed));
+        assert!(!lists(&dir));
+        // The list lets everyone read, so also the owner whose mode does not:
+        // the directory opens and is closed like any other.
+        chmod_a(ALLOW, &dir);
+        set(&dir, 0o000);
+        assert_eq!(keep(&dir), Ok(Kept::Closed));
+        assert!(!lists(&dir));
+        // One that gives a right and not that of reading: the directory does
+        // not open, and its list is asked for by name.
+        chmod_a("everyone allow add_file", &dir);
+        set(&dir, 0o000);
+        if !root() {
+            let refused = keep(&dir).unwrap_err();
+            assert!(refused.contains("cannot open"), "{refused}");
+            assert!(lists(&dir), "a refusal changed the list");
+            assert_eq!(keep_again(&dir), Ok(Kept::Closed));
+            assert!(!lists(&dir));
+        }
+        set(&dir, 0o700);
+        fs::remove_dir_all(&top).unwrap();
+    }
+
+    #[test]
+    fn what_is_made_under_an_inherited_list_ends_closed_or_refused() {
+        let top = fresh("acl-inherit");
+        chmod_a(INHERITED, &top);
+        let dir = top.join("record");
+        assert_eq!(keep(&dir), Ok(Kept::Made));
+        assert!(!lists(&dir));
+        chmod_a(INHERITED, &dir);
+        let token = dir.join("token");
+        let refused = new_own(&token).unwrap_err();
+        assert!(refused.to_string().contains("access list"), "{refused}");
+        assert!(!token.exists(), "a refused file stayed");
+        assert!(write_new_own(&token, b"x").is_err());
+        assert!(!token.exists());
+        let log = dir.join("log");
+        assert_eq!(append_own(&log).unwrap().1, Kept::Closed);
+        assert!(!lists(&log));
+        chmod_a(ALLOW, &log);
+        let refused = read_own(&log, 8).unwrap_err();
+        assert!(refused.contains("other accounts have a right"), "{refused}");
+        assert!(lists(&log), "a read changed the list");
+        fs::remove_dir_all(&top).unwrap();
+    }
 }

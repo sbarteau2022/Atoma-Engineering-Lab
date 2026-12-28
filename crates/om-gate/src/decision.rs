@@ -4,7 +4,7 @@
 //! 2 on 2026-12-24, packet GATE). No source file is carried.
 
 use crate::policy::{printable, CredentialDigest, MAX_TOKEN_BYTES};
-use crate::wire::Reader;
+use crate::wire::{head, reader, unknown};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 
@@ -24,7 +24,7 @@ pub enum Shown<'a> {
 
 /// What a request showed, reduced at once. Never the bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Presented {
+pub(crate) enum Presented {
     None,
     Malformed,
     TooLong,
@@ -36,7 +36,7 @@ pub enum Presented {
 
 /// `Bearer`, compared without case, one space, and one or more printable
 /// characters. A value too long to be a token is not hashed.
-pub fn presented(shown: Shown<'_>) -> Presented {
+pub(crate) fn presented(shown: Shown<'_>) -> Presented {
     let value = match shown {
         Shown::Absent => return Presented::None,
         Shown::Many => return Presented::Malformed,
@@ -112,11 +112,11 @@ pub enum Verdict {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DecisionBody {
     pub seq: u64,
-    pub prev: Digest32,
-    pub policy: Digest32,
+    pub(crate) prev: Digest32,
+    pub(crate) policy: Digest32,
     /// The tag of the route's class: its place in the policy, from 1.
     pub route: u8,
-    pub shown: Presented,
+    pub(crate) shown: Presented,
     pub verdict: Verdict,
 }
 
@@ -157,38 +157,37 @@ impl DecisionBody {
         base: usize,
         classes: usize,
     ) -> Result<DecisionBody, OmError> {
-        let mut r = Reader::new(bytes, base);
-        r.magic(DECISION_MAGIC, "decision")?;
-        r.version(DECISION_VERSION, "decision")?;
-        let seq = r.u64()?;
-        let prev = r.digest()?;
-        let policy = r.digest()?;
-        let route = r.u8()?;
+        let mut r = reader(bytes, base);
+        head(&mut r, DECISION_MAGIC, DECISION_VERSION, "decision")?;
+        let seq = r.u64("seq")?;
+        let prev = r.digest("prev")?;
+        let policy = r.digest("policy")?;
+        let route = r.u8("route")?;
         if !(1..=classes).contains(&usize::from(route)) {
-            return Err(r.unknown_tag("route"));
+            return Err(unknown(&r, "route"));
         }
-        let shown = match r.u8()? {
+        let shown = match r.u8("shown")? {
             1 => Presented::None,
             2 => Presented::Malformed,
             3 => Presented::TooLong,
-            4 => Presented::Bearer(CredentialDigest(r.digest()?)),
+            4 => Presented::Bearer(CredentialDigest(r.digest("bearer")?)),
             5 => Presented::Unread,
-            _ => return Err(r.unknown_tag("shown value")),
+            _ => return Err(unknown(&r, "shown value")),
         };
-        let verdict = match r.u8()? {
-            1 => match r.u8()? {
+        let verdict = match r.u8("verdict")? {
+            1 => match r.u8("who")? {
                 1 => Verdict::Admit(Who::Anonymous),
-                2 => Verdict::Admit(Who::Principal(CredentialDigest(r.digest()?))),
-                _ => return Err(r.unknown_tag("principal")),
+                2 => Verdict::Admit(Who::Principal(CredentialDigest(r.digest("principal")?))),
+                _ => return Err(unknown(&r, "principal")),
             },
             2 => {
-                let tag = r.u8()?;
+                let tag = r.u8("cause")?;
                 let cause = DenyCause::ALL.into_iter().find(|c| *c as u8 == tag);
-                Verdict::Deny(cause.ok_or_else(|| r.unknown_tag("cause"))?)
+                Verdict::Deny(cause.ok_or_else(|| unknown(&r, "cause"))?)
             }
-            _ => return Err(r.unknown_tag("verdict")),
+            _ => return Err(unknown(&r, "verdict")),
         };
-        r.end("decision")?;
+        r.finish("decision")?;
         Ok(DecisionBody {
             seq,
             prev,

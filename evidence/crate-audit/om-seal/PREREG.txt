@@ -1,0 +1,26 @@
+om-seal: predictions, written before they were measured.
+Written 2026-12-28 on 27b130ec (main).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (SEA-1 to SEA-9, so not predictions): crates/om-seal/.10x/notes/SITREP.md.
+If this layer fails, a changed run can pass for the one that ran; each side's own chain still shows a change inside it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  No single changed bit of a signed seal is accepted. Check: every bit in turn, one entry of each algorithm that is not HMAC.
+    Predicted: 0 accepted, 0 panics. Wrong with one of either.
+A2  Before the fixes, four times the calls cost over eight times the time to build a body; after them under five times.
+    Check: release build, runs of 1,000 and 4,000 calls. Wrong if either half fails.
+A3  The tests let at least one changed line in ten pass unnoticed (cargo-mutants, before tests are added for it). Wrong if under 10 %.
+A4  Its pinned digests are the same on ARM64 and on a big-endian machine (scripts/verify/crate_bits.sh om-seal). Wrong with one difference.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search summaries and abstracts only.
+
+B1  A model's answer comes with a signed receipt by default.                                                    (45 %, by end of 2028)
+    Pattern: proof by hardware first (Attested Inference Receipt, an IETF draft of 2026), then a signature over the request and the answer
+    (AEX 2603.14283, attestation receipts, drafts of 2026), then sampling to catch a swapped model (IMMACULATE 2602.22700).
+    The step not taken: the receipt binds the steps the engine took, so it can be run again and not only believed.
+    Wrong if no widely used open model server signs its answers in a released version by 31 Dec 2028.
+B2  Such receipts are COSE, not a format of each maker's own.                                                   (50 %, by end of 2028)
+    Pattern: SCITT (RFC 9943) and COSE receipts for software first; the first inference drafts are split between COSE and plain JSON.
+    Wrong if no published standard for inference receipts uses COSE by 31 Dec 2028.

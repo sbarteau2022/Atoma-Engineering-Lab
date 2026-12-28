@@ -7,9 +7,7 @@
 //! packet EDGE and shares no type with `om-server`.
 
 use om_gate::verify::{verify_frames, verify_log};
-use om_gate::{
-    Admitted, Checked, CredentialDigest, DenyCause, Gate, Principals, Role, Route, Shown,
-};
+use om_gate::{Admitted, CredentialDigest, DenyCause, Gate, Principals, Role, Route, Shown};
 use om_ir::digest::hex;
 use std::path::PathBuf;
 
@@ -98,11 +96,8 @@ fn ask(gate: &Gate<App>, class: App, token: Option<&[u8]>) -> Result<String, Den
     let field = token.map(|t| [b"Bearer ", t].concat());
     let shown = field.as_deref().map_or(Shown::Absent, Shown::One);
     let body = class.word();
-    let passed = match gate.check(class, shown, std::time::Instant::now()).unwrap() {
-        Checked::Recorded(r) => r.pass(body),
-        Checked::Spared(s) => s.pass(body),
-    };
-    passed.map(handler)
+    let checked = gate.check(class, shown, std::time::Instant::now());
+    checked.unwrap().pass(body).map(handler)
 }
 
 #[test]
