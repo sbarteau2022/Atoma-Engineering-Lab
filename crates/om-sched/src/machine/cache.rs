@@ -288,6 +288,11 @@ impl SchedulerCore {
         );
     }
 
+    /// Evicts until `pages` pages are free or nothing idle is left.
+    pub(super) fn free_up(&mut self, pages: usize, class: u8) -> Result<(), Refusal> {
+        self.evict_pages(pages.saturating_sub(self.free_pages.len()), class)
+    }
+
     /// Evicts up to `need` refcount-0 cached leaf blocks through the policy. A
     /// parent becomes a candidate once its last cached child is gone. Each
     /// round is one decision record with an outcome per victim, and why the
@@ -450,6 +455,7 @@ impl SchedulerCore {
                 || self.spilled.contains(&hash)
                 || self.spill_pending.contains_key(&hash)
                 || self.spilled_children.contains_key(&hash));
+        self.disk.asked |= spill;
         if !spill {
             if let Some(t) = self.typed.as_mut() {
                 t.forget(&hash);
@@ -565,10 +571,8 @@ impl SchedulerCore {
     }
 
     /// A block enters the cache again: if it was evicted and is still
-    /// remembered, it is forgotten, and when `counted` (it was computed again,
-    /// not adopted) the eviction is counted as one whose block was asked again.
-    /// Packet SC-1b: either way the eviction settles as asked again (an adopted
-    /// block was asked for too).
+    /// remembered, it is forgotten and settles as asked again, and when
+    /// `counted` (it was computed again) it is counted as one that was.
     pub(super) fn forget_evicted(&mut self, hash: &BlockHash, counted: bool) {
         if let Some(at) = self.evicted_hashes.remove(hash) {
             if let Some(e) = self.evicted_order.remove(&at) {
@@ -614,6 +618,7 @@ impl SchedulerCore {
             {
                 // Stage OFF. The slot is free from here on, so the driver
                 // copies it out before any step this input planned runs.
+                self.disk.asked = true;
                 self.spill_pending.insert(h, false);
                 self.io.push(IoAction::SpillSnapshot {
                     hash: h,

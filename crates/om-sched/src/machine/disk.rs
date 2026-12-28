@@ -35,6 +35,9 @@ struct Limit {
 #[derive(Default)]
 pub(super) struct DiskBudget {
     limit: Option<Limit>,
+    /// A file was asked for: a first budget comes too late, for what the
+    /// folder holds was not counted from the start.
+    pub(super) asked: bool,
     uses: u64,
     /// Checkpoints on disk by their last use, and the last use of each.
     by_use: BTreeMap<u64, BlockHash>,
@@ -55,11 +58,7 @@ impl SchedulerCore {
             .disk
             .limit
             .is_none_or(|l| (l.page_bytes, l.snapshot_bytes) == (page_bytes, snapshot_bytes));
-        let in_time = self.disk.limit.is_some()
-            || (self.spill_pending.is_empty()
-                && self.page_spill_pending.is_empty()
-                && self.stats.spilled_snapshots == 0
-                && self.stats.spilled_pages == 0);
+        let in_time = self.disk.limit.is_some() || !self.disk.asked;
         if !self.cfg.spill_snapshots || !known || !in_time || page_bytes == 0 || snapshot_bytes == 0
         {
             return Err(Refusal::new(

@@ -86,6 +86,33 @@ impl SchedulerCore {
         Ok((last_registered_here, count))
     }
 
+    /// The state `running[idx]` stands at goes to the cache, with the request's
+    /// page number `page`; the request writes its next one into a free slot.
+    fn keep_state(&mut self, idx: usize, page: usize) -> Result<CachedSnap, Refusal> {
+        let id = self.running[idx].req.id;
+        let snap = self.running[idx]
+            .snap
+            .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, id, 2))?;
+        let page = *self.running[idx]
+            .pages
+            .get(page)
+            .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, id, 4))?;
+        let fresh = self.pop_snap()?;
+        *self.running[idx]
+            .own_snaps
+            .iter_mut()
+            .find(|s| **s == snap)
+            .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, id, 3))? = fresh;
+        self.tick += 1;
+        self.stats.cached_snapshots += 1;
+        Ok(CachedSnap {
+            snap,
+            users: 1,
+            last_access: self.tick,
+            page,
+        })
+    }
+
     /// Releases everything `running[idx]` holds and produces its completion.
     pub(super) fn finish(
         &mut self,
@@ -380,17 +407,16 @@ impl SchedulerCore {
                         .map_err(|_| inv(InvariantSite::Dag, e.seq_id, 5))?;
                 }
                 let seq = &self.running[idx];
-                let at_boundary = seq.computed.is_multiple_of(self.cfg.page_tokens)
-                    && seq.hashes.len() as u32 * self.cfg.page_tokens == seq.computed;
-                let stride = self.cfg.checkpoint_stride.unwrap_or(0);
                 let depth = seq.hashes.len() as u32;
+                let at_boundary = depth * self.cfg.page_tokens == seq.computed;
+                let stride = self.cfg.checkpoint_stride.unwrap_or(0);
                 // Packet SV-2, ONE_MIND.md §8.4.9. A checkpoint every `stride`
                 // pages, not every page. Stride 1 is the source tests' choice.
-                let at_stride = stride > 0 && depth > 0 && depth.is_multiple_of(stride);
+                // No depth is a multiple of 0, a stride that is not set.
                 if self.cfg.has_recurrent
                     && boundary_registered
                     && at_boundary
-                    && at_stride
+                    && depth.is_multiple_of(stride)
                     && !self.free_snaps.is_empty()
                 {
                     // Align mode: keep this boundary state for future prefix hits.
@@ -398,21 +424,6 @@ impl SchedulerCore {
                         .hashes
                         .last()
                         .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, e.seq_id, 3))?;
-                    let cur = seq
-                        .snap
-                        .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 2))?;
-                    let fresh = self.pop_snap()?;
-                    let page = *self.running[idx]
-                        .pages
-                        .get(self.running[idx].hashes.len().saturating_sub(1))
-                        .ok_or_else(|| inv(InvariantSite::BlockBookkeeping, e.seq_id, 4))?;
-                    let slot = self.running[idx]
-                        .own_snaps
-                        .iter()
-                        .position(|s| *s == cur)
-                        .ok_or_else(|| inv(InvariantSite::OwnedSnapshot, e.seq_id, 3))?;
-                    self.running[idx].own_snaps[slot] = fresh;
-                    self.tick += 1;
                     // Stage OFF: a checkpoint on disk for `h` is another
                     // writer's (its pages were computed again here, so the
                     // writer rule may not hold for it); this one replaces it
@@ -422,16 +433,8 @@ impl SchedulerCore {
                     if let Some(stale) = self.spill_pending.get_mut(&h) {
                         *stale = true;
                     }
-                    self.snap_cache.insert(
-                        h,
-                        CachedSnap {
-                            snap: cur,
-                            users: 1,
-                            last_access: self.tick,
-                            page,
-                        },
-                    );
-                    self.stats.cached_snapshots += 1;
+                    let kept = self.keep_state(idx, depth as usize - 1)?;
+                    self.snap_cache.insert(h, kept);
                     snapshots_cached += 1;
                 }
                 // Packet SV-2, ONE_MIND.md §8.4.9. LMCache unfull chunk: if the
@@ -441,49 +444,20 @@ impl SchedulerCore {
                 // and the boundary checkpoint above is the only one.
                 // Packet MEM-6: only to replay a record made before it. No
                 // lookup ever read these states.
-                let stride = self.cfg.checkpoint_stride.unwrap_or(0);
-                let page_tokens = self.cfg.page_tokens;
-                let chunk = stride.saturating_mul(page_tokens);
-                let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0) as u32;
+                let pt = self.cfg.page_tokens;
+                let prompt_len = self.orig_prompt_len.get(&e.seq_id).copied().unwrap_or(0);
                 let unfull = self.cfg.prompt_end_states
                     && self.cfg.has_recurrent
-                    && chunk > 0
-                    && !prompt_len.is_multiple_of(chunk);
-                if unfull && self.running[idx].computed == prompt_len && !self.free_snaps.is_empty()
-                {
-                    let page_i = (prompt_len as usize).saturating_sub(1) / page_tokens as usize;
-                    let page = self.running[idx].pages.get(page_i).copied();
-                    let salt = self.running[idx].req.cache_salt.clone();
-                    let prompt_tokens = self.running[idx].tokens.clone();
-                    let cur = self.running[idx].snap;
-                    if let (Some(page), Some(cur)) = (page, cur) {
-                        if prompt_tokens.len() >= prompt_len as usize
-                            && self.running[idx].own_snaps.contains(&cur)
-                        {
-                            let key = prompt_end_key(&prompt_tokens[..prompt_len as usize], &salt);
-                            if !self.prompt_ends.contains_key(&key) {
-                                let fresh = self.pop_snap()?;
-                                let slot =
-                                    self.running[idx].own_snaps.iter().position(|s| *s == cur);
-                                if let Some(slot) = slot {
-                                    self.running[idx].own_snaps[slot] = fresh;
-                                    self.tick += 1;
-                                    self.prompt_ends.insert(
-                                        key,
-                                        CachedSnap {
-                                            snap: cur,
-                                            users: 1,
-                                            last_access: self.tick,
-                                            page,
-                                        },
-                                    );
-                                    self.stats.cached_snapshots += 1;
-                                    snapshots_cached += 1;
-                                } else {
-                                    self.free_snaps.insert(skey(fresh));
-                                }
-                            }
-                        }
+                    && self.cfg.checkpoint_stride.is_some_and(|stride| {
+                        !prompt_len.is_multiple_of(stride.saturating_mul(pt) as usize)
+                    });
+                let seq = &self.running[idx];
+                if unfull && seq.computed as usize == prompt_len && !self.free_snaps.is_empty() {
+                    let key = prompt_end_key(&seq.tokens[..prompt_len], &seq.req.cache_salt);
+                    if !self.prompt_ends.contains_key(&key) {
+                        let kept = self.keep_state(idx, (prompt_len - 1) / pt as usize)?;
+                        self.prompt_ends.insert(key, kept);
+                        snapshots_cached += 1;
                     }
                 }
             }

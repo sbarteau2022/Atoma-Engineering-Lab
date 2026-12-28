@@ -19,6 +19,8 @@ SKIP = re.compile(r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.[^\']*|[^\\\'])\'|//[
 TESTS = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod \w+ \{")
 TEST_FILE = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod (\w+);")
 
+SHIPPED = re.compile(r"\bmod (\w+);")
+
 
 def code(text):
     """`text` without strings, comments and `#[cfg(test)] mod` blocks, line for line."""
@@ -33,9 +35,9 @@ def code(text):
 
 
 def test_files(path, text):
-    """Where the modules that `path` declares under `#[cfg(test)]` live: file and folder of each."""
+    """Where the modules that `path` declares under `#[cfg(test)]` live, and no other line of it declares: file and folder of each."""
     home = path.parent if path.name in ("lib.rs", "main.rs", "mod.rs") else path.with_suffix("")
-    return {home / (name + end) for name in TEST_FILE.findall(text) for end in (".rs", "")}
+    return {home / (name + end) for name in set(TEST_FILE.findall(text)) - set(SHIPPED.findall(TEST_FILE.sub("", text))) for end in (".rs", "")}
 
 
 def check(src, allowed):

@@ -473,7 +473,7 @@ impl TypedIndex {
     /// The nodes that list a block, in the cache or on disk, and their
     /// ancestors, with their lengths. There are no more of the first than
     /// such blocks, so keeping them all still bounds the DAG.
-    fn needed(&self) -> BTreeMap<SpanId, u32> {
+    pub(super) fn needed(&self) -> BTreeMap<SpanId, u32> {
         let mut kept = BTreeMap::new();
         for id in self.node_blocks.keys() {
             let mut at = Some(*id);

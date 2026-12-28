@@ -235,8 +235,8 @@ impl Seq {
     }
 }
 
-/// What the core remembers about each cached block (for leaf-first eviction
-/// and for restart).
+/// What the core remembers about each cached block (for leaf-first
+/// eviction and for the disk).
 #[derive(Clone, Debug)]
 struct BlockInfo {
     parent: Option<BlockHash>,
