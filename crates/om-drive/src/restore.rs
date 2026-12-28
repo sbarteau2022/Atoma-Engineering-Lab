@@ -507,12 +507,19 @@ impl RestoreStore {
             .execute(
                 &format!(
                     "INSERT INTO {} (block_hash, sha256, path, bytes, written_ms)
-                     VALUES (?1, '', ?2, ?3, ?4)
-                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = '', path = ?2, bytes = ?3,
+                     VALUES (?1, ?5, ?2, ?3, ?4)
+                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?5, path = ?2, bytes = ?3,
                          written_ms = ?4",
                     kind.table()
                 ),
-                params![hex(hash), path.display().to_string(), len as i64, now_ms()],
+                params![
+                    hex(hash),
+                    path.display().to_string(),
+                    len as i64,
+                    now_ms(),
+                    // As long as the digest that takes its place, or the index grows.
+                    "0".repeat(64)
+                ],
             )
             .map_err(|e| sql(e, "cannot write the restore index"))?;
         let bytes = Arc::new(bytes);
@@ -820,7 +827,7 @@ mod tests {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
         std::fs::create_dir(dir.join(format!("{}.snap", hex(&[1; 32])))).unwrap();
-        s.spill(&[1; 32], &[1; 64]).unwrap();
+        s.spill(&[1; 32], [1; 64]).unwrap();
         let e = s.flush().unwrap_err().to_string();
         assert!(e.contains("cannot write a restore point"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -833,8 +840,8 @@ mod tests {
     fn a_dropped_file_leaves_the_folder_the_index_and_the_count() {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
-        s.spill(&[3; 32], &[7; 512]).unwrap();
-        s.spill_page(&[3; 32], &[8; 100]).unwrap();
+        s.spill(&[3; 32], [7; 512]).unwrap();
+        s.spill_page(&[3; 32], [8; 100]).unwrap();
         s.settled();
         assert_eq!(s.held_bytes(), 612);
         s.remove(Kind::Snapshot, &[3; 32]).unwrap();
@@ -856,8 +863,8 @@ mod tests {
             assert!(e.contains("no restore point was written"), "{e}");
         }
         assert!(stranger.exists());
-        s.spill(&[3; 32], &[9; 256]).unwrap();
-        s.spill(&[3; 32], &[9; 128]).unwrap();
+        s.spill(&[3; 32], [9; 256]).unwrap();
+        s.spill(&[3; 32], [9; 128]).unwrap();
         assert_eq!(s.held_bytes(), 228, "a file written over counts once");
         // Somebody else's removal is no reason to stop; a file that is there
         // and cannot be removed is.
@@ -866,7 +873,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         s.remove(Kind::Snapshot, &[3; 32]).unwrap();
         assert_eq!(s.held_bytes(), 100);
-        s.spill(&[3; 32], &[9; 128]).unwrap();
+        s.spill(&[3; 32], [9; 128]).unwrap();
         s.flush().unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
@@ -942,7 +949,7 @@ mod tests {
         let name = |i: u32| -> [u8; 32] { Sha256::digest(i.to_le_bytes()).into() };
         let mut early = 0;
         for i in 0..4000u32 {
-            s.spill_page(&name(i), &[1; 8]).unwrap();
+            s.spill_page(&name(i), [1; 8]).unwrap();
             if i >= 50 {
                 s.remove(Kind::Page, &name(i - 50)).unwrap();
             }
@@ -962,7 +969,7 @@ mod tests {
         std::fs::write(dir.join("index.sqlite"), vec![7u8; 9000]).unwrap();
         std::fs::write(dir.join("index.sqlite-journal"), b"half").unwrap();
         let mut s = RestoreStore::open(&dir).unwrap();
-        s.spill(&[1; 32], &[1; 64]).unwrap();
+        s.spill(&[1; 32], [1; 64]).unwrap();
         assert_eq!(s.rows().unwrap().len(), 1);
         drop(s);
         std::fs::remove_file(dir.join("index.sqlite")).unwrap();
@@ -1025,8 +1032,8 @@ mod tests {
         {
             let mut s = RestoreStore::open(&dir).unwrap();
             assert_eq!((s.stats.cleared, s.stats.cleared_bytes), (0, 0));
-            s.spill(&[1; 32], &[1u8; 64]).unwrap();
-            s.spill_page(&[2; 32], &[2u8; 100]).unwrap();
+            s.spill(&[1; 32], [1u8; 64]).unwrap();
+            s.spill_page(&[2; 32], [2u8; 100]).unwrap();
         }
         // What a crash in the middle of a write leaves.
         for (kind, len) in [("snap", 7usize), ("page", 9)] {
@@ -1082,7 +1089,7 @@ mod tests {
         let dir = tmp();
         let mut first = RestoreStore::open(&dir).unwrap();
         let before = now_ms();
-        first.spill(&[1; 32], &[1u8; 64]).unwrap();
+        first.spill(&[1; 32], [1u8; 64]).unwrap();
         let at: i64 = first
             .db
             .query_row("SELECT written_ms FROM restore_points", [], |r| r.get(0))
