@@ -1,0 +1,17 @@
+PR-MISS-CAUSE, read once, 2026-12-28, all eight parts together (Actions run 52243067178, attempts 1 to 5; attempts only reran jobs that got no
+machine). 1,200 cases (600 prompts at two widths), 39,600 positions an arm. reading.txt is the reader's whole output; parts/ holds what it read.
+
+WHOLE holds. 1111 has main's bits at every position at both widths. The four choices are the whole difference between main and mlx-lm here.
+CAUSE, both widths, all positions, factor on the worst error of the 64 (98.75 %)
+  out   1.0152 (1.0125 to 1.0178)   CAUSE. The same at 8 bits (1.0143) and 4 bits (1.0161), at the first position and after it.
+  cut   1.0022 (1.0001 to 1.0044)   CAUSE by the rule, barely. It is the first position's: 1.0282 (1.0177 to 1.0390) there, 1.0014 after it.
+  gate  1.0011 (0.9989 to 1.0033)   NOT IT.
+  rec   1.0005 (0.9985 to 1.0025)   NOT IT.
+  Together, main over mlx-lm: 1.0190 (1.0145 to 1.0236). `out` is about four fifths of it on the log scale.
+LIMIT  main over mlx-lm in misses is 1.157 (95 %: 0.811 to 1.642) under the judge's bound, 1.390 (0.933 to 2.115) under the one made with main's
+  gate, rec and out. Not below 1 under the second, so nothing here says that the extra misses are the bound's side.
+What this does not show. The misses themselves differ too little here (66 against 57) to be told apart: this set shows which choice enlarges the
+  error, not that undoing it brings the misses back to mlx-lm's. That needs its own run, written down before it.
+Against what was expected: WHOLE 70 % held; out 70 % held; cut 35 % held, by a hair but for the first position; rec 15 % and gate 10 % did not;
+  the bound's side (50 %) did not.
+What `out` is: mlx-lm gates the recurrent layer's output in float32 and rounds once; main rounds after each operation in bfloat16.
