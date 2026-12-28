@@ -155,6 +155,9 @@ pub struct BackendInfo {
     /// Prefix reuse: `off`, `pages` (token-chain hash index) or `dag` (the
     /// typed DAG, packet DAG-2b).
     pub prefix: &'static str,
+    /// Tokens a piece of a prompt holds at most (`--prefill-piece`, packet
+    /// PIECE-SERVE); `None` is a page a piece.
+    pub prefill_piece: Option<u32>,
     /// Steps the driver keeps in flight: 1, or 2 (packet ASYNC-1: the
     /// scheduler plans step N+1 while the engine runs step N). The depth
     /// served, which is 1 when the configuration can never plan a step

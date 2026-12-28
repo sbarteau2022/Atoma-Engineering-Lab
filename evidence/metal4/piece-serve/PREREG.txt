@@ -1,0 +1,46 @@
+PACKET PIECE-SERVE, preregistration. 2026-12-28. Written before any run on Metal. Provenance: written in this repository.
+An outside audit of the engine (owner, 2026-12-28) puts turn-aware prefill in pieces of 256 or 512 tokens first. The scheduler cuts so (PIECE-SCHED),
+PR-MLX-3 passes at that cut for one sequence (PIECE-PARITY), and a prompt nothing is reused from is read in 0.68 to 0.74 of the time (PR-TTFT-PIECES).
+PIECE-PARITY left owed before it is served: the server's memory plan, the kernel bands, the wait of other streams; and uncovered: several sequences
+reading long pieces at once, prefix reuse, prompts over 1,024 ids. This packet builds the server option and measures those.
+
+What is built before the run (no Metal needed)
+  `om-server serve --prefill-piece TOKENS`, off by default, both engines. The plan: `piece_tokens`, a step budget that holds one piece beside a decode
+  row of every other sequence, and under `--prefix dag` a state where every piece ends, given up by what resumes from it (`resume_value`, MEM-8), in
+  the store `--checkpoint-stride` sized. Kernel bands are bound for rows up to the piece (they resolve today: MlxQmm, MlxSdpa). The record and the
+  activation state the piece. `--engine mlx` refuses any length the checkpoint's row does not list (`Proven::pieces`, empty), by name.
+  Seen on the reference executor before this was written: three sequences reading pieces of four pages together, and reuse of them, give the reply
+  alone, page for page (crates/om-drive/tests/pieces.rs); served, reused and replayed over HTTP (crates/om-server/tests/reference.rs).
+
+Machine. GitHub's hosted M1 (label xcode-27), a virtual GPU told the M1's name, as in PIECE-PARITY. The server's own attach is refused there (no
+parity row is read on that device), so the run goes through the driver (crates/om-drive/tests/mlx_pieces.rs) on the scheduler settings the server
+plans; a test of om-server holds the plan to those fields. One process an arm: MLX has one allocator and one high mark.
+
+Part B, bits. Pieces of 512, page 64, typed index, states by value, four sequences planned, context 4,096.
+  together   three prompts of 1,300 to 2,600 ids, three spans each, submitted at once. Each then alone on a fresh driver.
+  reuse      on the first driver, three more that share the first two spans of those and end otherwise. Each then alone on a fresh driver.
+  Judged as G-DAG-1 judges: 16 greedy ids equal, and every block the fresh cache holds byte-equal to the served cache's page under the same hash.
+  The reuse must be the last page edge inside the shared spans. The plan's step budget holds one piece and a decode row of every other
+  sequence, so two prompts' pieces are never in one step: they take turns, and a piece runs beside the rows of the sequences that decode. A step
+  of a whole piece beside another sequence must have run.
+Part W, wait and memory. Arms of 64 (the plan served today), 256 and 512, prefix reuse off, two sequences planned. Stream X: 64 ids, 96 new tokens.
+  When X has 8 tokens, prompt Y of 2,048 ids arrives, 16 new tokens. Times from Y's arrival. Each arm three times, each in its own process.
+  The need beside the counted parts is `PlannedMemory::need` of the peak MLX reports, with the weights taken as what is active after the open
+  less the two pools.
+
+Predictions, with the reasoning they come from (PR-TTFT-PIECES: about 0.11 s a piece of 64 and 0.59 s a piece of 512 on this machine)
+  B1  together: ids and pages equal on both checkpoints. 85 %
+  B2  reuse: the reuse point as stated, ids and pages equal on both checkpoints. 85 %
+  W1  X's longest wait between two tokens while Y is read: 0.08 to 0.16 s at 64, 0.25 to 0.40 s at 256, 0.45 to 0.75 s at 512. 70 % each
+  W2  Y's first token: at 512 at most 0.80 of the time at 64, at 256 at most 0.85. 80 %
+  W3  X's last token: at 512 within 0.85 to 1.10 of the time at 64. X gets fewer tokens while Y is read and Y is read sooner. 60 %
+  M1  the need at 512 is under the 1 GiB reserve the plan states, and above the need at 64 by under 400 MiB. 75 %. Unknown: whether the output
+      head runs on every row of a piece; at 512 rows that alone would be 0.5 GiB.
+Decision
+  B1 or B2 false: the option stays refused on MLX, the first differing id or block is written down, and its cause is sought before anything else.
+  W1 at 512 above 1.0 s on either checkpoint: the option's help says so, and 256 is the length put to the owner.
+  M1 false: the plan must raise the reserve with the piece before any row is asked for; written as owed.
+  All hold: the owner is asked for the ledger row and for turning it on. That stays the owner's and a reviewer's to decide.
+Not covered: the real M1 (times and peaks there are other), logits of these long prompts against the reference program (PR-MLX-3's cases end at
+1,024 ids; here a reply is held to the same request alone), restore points with pieces, more than four streams, other models, a wider step budget that would put several pieces in one step (seen on the
+reference executor only).

@@ -719,7 +719,9 @@ pub(crate) fn write_served(
             // A kernel was selected, so the record holds a device.
             let device = machine.accelerator.ok_or(OmError::hole(HoleId::Accel01))?;
             let (_, mlx_facts) = mlx::on_device(proof, mlx_facts, device.kind)?;
-            let bound = mlx::served_kernels(machine, arch, facts, mlx_facts.page_tokens.value)?;
+            let page = mlx_facts.page_tokens.value;
+            let rows = cfg.prefill_piece.map_or(page, |p| p.max(page));
+            let bound = mlx::served_kernels(machine, arch, facts, rows)?;
             let planned = mlx::plan_sourced(facts, &mlx_facts, weights_bytes, Some(device), cfg)?;
             Ok((
                 kernels,

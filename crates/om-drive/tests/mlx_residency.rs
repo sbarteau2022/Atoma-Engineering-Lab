@@ -11,20 +11,17 @@
 //! Provenance: written in this repository (2026-12-22, packet RES).
 #![cfg(feature = "mlx")]
 
-use om_core::ir::{
-    AdapterDigest, ElementTypes, KernelFamily, KernelTypes, MathClass, NumericProfile, Reported,
-};
-use om_core::{Attach, CoreLog, Entry, GeometryExtras, Identity, ModelSource, StepReceipt};
+mod mlx_fixture;
+use mlx_fixture::{attach, held};
+
+use om_core::ir::Reported;
+use om_core::{CoreLog, Entry, Identity, StepReceipt};
 use om_drive::width::WidthSeeds;
 use om_drive::{
     regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch,
-    MlxSource, Outcome, PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
+    Outcome, PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
 };
-use om_engine_ir::fact::Fact;
-use om_engine_ir::model::Dtype;
-use om_engine_sys::engine::{
-    AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
-};
+use om_engine_sys::engine::{Math, StateCounts};
 use om_ir::digest::Digest32;
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
@@ -46,79 +43,6 @@ fn steps_of(log: &CoreLog, request_id: u64) -> impl Iterator<Item = &StepReceipt
         Entry::Step(s) if s.body().request_id == request_id => Some(s),
         _ => None,
     })
-}
-
-/// `n` ids of a committed PR-MLX-3 text.
-fn held(name: &str, at: usize, n: usize) -> Vec<u32> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../evidence/m1/mlx3/held-out")
-        .join(name);
-    let raw = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    raw.as_chunks::<4>().0[at..at + n]
-        .iter()
-        .map(|b| u32::from_le_bytes(*b))
-        .collect()
-}
-
-fn attach(dir: &Path) -> (EngineSpec, Identity) {
-    let checkpoint = om_discover::discover(dir).unwrap();
-    let weights_digest = checkpoint.weights_digest().unwrap();
-    let weights = checkpoint.weights().unwrap();
-    let kernels = KernelTypes {
-        store: Dtype::Bf16,
-        activation: Dtype::Bf16,
-        accumulation: Dtype::F32,
-    };
-    // The pages are bfloat16, the recurrent state float32, as the server's
-    // attach states them.
-    let mut elements = ElementTypes::for_model(&checkpoint.description.facts(), kernels);
-    elements.state = Fact::Known(Dtype::F32);
-    let identity = Identity::attach(Attach {
-        weights_digest,
-        vocabulary: &om_discover::vocabulary(dir).unwrap(),
-        template: &om_discover::template(dir).unwrap(),
-        model: ModelSource::Description(&checkpoint.description),
-        extras: GeometryExtras::UNKNOWN,
-        elements,
-        profile: NumericProfile {
-            kernel_family: KernelFamily::MlxGeneric,
-            math_class: MathClass::MlxLazyGraph,
-        },
-        adapter: AdapterDigest::NONE,
-    })
-    .unwrap();
-    let spec = EngineSpec {
-        model: checkpoint.description.clone(),
-        kv_dtype: Dtype::Bf16,
-        executor: Executor::Mlx(Box::new(MlxSource {
-            dir: checkpoint.dir.clone(),
-            files: checkpoint.files.clone(),
-            stated_conventions: weights.conventions.clone(),
-            weights,
-            weights_digest,
-            kernel_answer: None,
-            settings: MlxSettings {
-                attn_read: if PAGED_DECODE_BUILT {
-                    AttnRead::PagedDecode
-                } else {
-                    AttnRead::GatherSdpa
-                },
-                moe_path: MoePath::DecodeFast,
-                profile: false,
-                test_arm: TestArm::Off,
-                math: Math::Library,
-                ignored_prefixes: vec!["vision_tower.".to_string()],
-            },
-            overlap: false,
-            step_program: Default::default(),
-            math: Default::default(),
-            state_residency: false,
-            cache_limit_bytes: None,
-        })),
-        kernels: None,
-        draft: None,
-    };
-    (spec, identity)
 }
 
 /// Each step's two digests.

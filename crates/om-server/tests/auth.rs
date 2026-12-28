@@ -1079,6 +1079,7 @@ fn stopped(why: &'static str) -> BackendInfo {
         token_budget: 16,
         max_positions: None,
         prefix: "off",
+        prefill_piece: None,
         pipeline_depth: 1,
         pipeline_depth_asked: 1,
         no_step_ahead: None,
