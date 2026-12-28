@@ -16,7 +16,7 @@ defaults:
 
 jobs:
   draft:
-    name: Eight simultaneous MLX requests at widths four and eight
+    name: Eight MLX requests with 768-token prompts and 256 or 512 token pieces
     if: ${{ !github.event.repository.private }}
     runs-on: xcode-27
     # One job for both widths: GitHub often has one such machine and drops the job that waits for a second.
@@ -55,5 +55,5 @@ jobs:
           for q in 4bit 8bit; do
             echo "$q"
             OM_STEP_MODEL="$RUNNER_TEMP/$q" cargo test --locked --release -p om-drive --features mlx --test mlx_residency gpu_width_abba -- --exact --ignored --nocapture --test-threads=1 | tee "$RUNNER_TEMP/$q.log"
-            grep 'GPU_WIDTH mean4=' "$RUNNER_TEMP/$q.log"
+            grep 'GPU_WIDTH piece=512 mean4=' "$RUNNER_TEMP/$q.log"
           done
