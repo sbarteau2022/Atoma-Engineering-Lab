@@ -19,27 +19,36 @@ use serde_json::{json, Value};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use tungstenite::WebSocket;
 
 /// The most one `read_file` gives and one `write_file` takes.
 const FILE_BOUND: usize = 10_000_000;
+
+/// Those who sign the whole have one workspace each, under a name that is the
+/// same in every task. The evaluator gives each task a container of its own;
+/// here the tests take turns.
+static ONE_TASK: Mutex<()> = Mutex::new(());
 
 /// A working directory of its own, and the workspaces of the packages a test
 /// names; all are removed at the end.
 struct Place {
     dir: PathBuf,
     packages: Vec<String>,
+    _turn: MutexGuard<'static, ()>,
 }
 
 impl Place {
     /// The names carry the process id: `/tmp/packets` is one real folder.
     fn new(name: &str) -> Place {
+        let turn = ONE_TASK.lock().unwrap_or_else(PoisonError::into_inner);
         let tag = format!("{name}{}", std::process::id());
         let dir = std::env::temp_dir().join(format!("om-ple-brigade-{tag}"));
         std::fs::create_dir_all(&dir).unwrap();
         Place {
             dir,
             packages: vec![tag],
+            _turn: turn,
         }
     }
 
@@ -62,6 +71,9 @@ impl Place {
 impl Drop for Place {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
+        for at in ["auditor-result", "qa-result"] {
+            let _ = std::fs::remove_dir_all(format!("/tmp/packets/{at}"));
+        }
         for name in &self.packages {
             let signers = [format!("qa-{name}"), format!("auditor-{name}")];
             let kept = [name.clone(), format!("{name}.before")];
