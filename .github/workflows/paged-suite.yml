@@ -1,0 +1,59 @@
+# The paged attention suite on a hosted Apple GPU: every bitwise case of native/rt/tests/test_paged_sdpa.cpp and its
+# refusals, among them a page table that names a page outside the pool (matrix audit G2,
+# evidence/metal4/matrix-audit/AUDIT.txt). By hand, or when the kernels, the suite or this file change on the thread's
+# branch. Not a merge check.
+name: paged-suite
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-cxm1ab]
+    paths:
+      - .github/workflows/paged-suite.yml
+      - native/rt/rt_paged_sdpa.cpp
+      - native/rt/tests/test_paged_sdpa.cpp
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: Paged attention suite (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      # As metal-out.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+      # The checkpoint's commit on the Hub and the SHA-256 of its model.safetensors, as step-pass.yml.
+      REVISION: 87e768fbfa03994095f3d14527c80c5ae70c5758
+      WEIGHTS: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install MLX and the checkpoint
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx-lm"
+          py="$RUNNER_TEMP/mlx-lm/bin/python"
+          "$py" -m pip install --quiet "mlx==0.32.5" "mlx-lm==0.32.2"
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-8bit" "$RUNNER_TEMP/Qwen3.5-0.8B-8bit" "$REVISION"
+          echo "$WEIGHTS  $RUNNER_TEMP/Qwen3.5-0.8B-8bit/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; }
+
+      - name: The suite
+        run: |
+          mkdir -p "$RUNNER_TEMP/paged"
+          native/rt/tests/run_paged_sdpa_tests.sh "$OM_MLX_ROOT" "$RUNNER_TEMP/Qwen3.5-0.8B-8bit/model.safetensors" 2>&1 | tee "$RUNNER_TEMP/paged/suite.txt"
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: paged-suite
+          path: ${{ runner.temp }}/paged/suite.txt
+          retention-days: 30

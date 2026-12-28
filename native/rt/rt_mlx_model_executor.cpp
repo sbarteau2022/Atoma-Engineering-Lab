@@ -614,7 +614,12 @@ public:
         // so does a verify pass (packet DRAFT-M1).
         const uint32_t rows_read = rt::kMlxMetal ? RT_MLX_ATTN_PAGED_DECODE : RT_MLX_ATTN_GATHER_SDPA;
         // FX-5a: under RT_MATH_FIXED there is no rows pass; every sequence runs alone through run_fx_seq.
-        rows_ = !fixed_ && attn_read_ == rows_read && rows_take_every_matrix();
+        const std::string no_rows = rows_refusal();
+        rows_ = !fixed_ && attn_read_ == rows_read && no_rows.empty();
+        // Matrix audit G1: a model the pass cannot take still runs, each sequence alone, and says so once by name.
+        if (!fixed_ && attn_read_ == rows_read && !rows_)
+            std::fprintf(stderr, "RT_NOTE mlx executor: no pass of several sequences, each runs alone: %s\n",
+                         no_rows.c_str());
         if (verify_arm_ && !rows_)
             fail(RT_UNSUPPORTED, Diag("mlx executor: the verify arm needs this device's row read of the K/V and the row "
                                       "kernel for every matrix of the model")
@@ -1213,22 +1218,28 @@ private:
         return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                            {N, 1, q.weight.shape(0)}, *s_);
     }
-    // Whether linear_rows can run every matrix of the model's decode step: on Metal the row kernel must take it, off
-    // Metal linear() takes any. The feed-forward must be dense either way.
-    bool rows_take_every_matrix() const {
-        std::vector<const QLinear*> all{&w_->embed_tokens};
-        if (w_->lm_head) all.push_back(&*w_->lm_head);
+    // Why linear_rows cannot run every matrix of the model's decode step, empty when it can: on Metal the row kernel
+    // must take each, off Metal linear() takes any. The feed-forward must be dense either way.
+    std::string rows_refusal() const {
+        std::vector<std::pair<std::string, const QLinear*>> all{{"embed_tokens", &w_->embed_tokens}};
+        if (w_->lm_head) all.push_back({"lm_head", &*w_->lm_head});
         for (size_t i = 0; i < layers_.size(); ++i) {
-            if (layers_[i].mlp_kind != RT_MLP_DENSE) return false;
+            if (layers_[i].mlp_kind != RT_MLP_DENSE) return "layer " + std::to_string(i) + ": the feed-forward is not dense";
             const LayerWeights& l = w_->layers[i];
-            for (const std::optional<QLinear>* q :
-                 {&l.q_proj, &l.k_proj, &l.v_proj, &l.o_proj, &l.in_proj_qkv, &l.in_proj_z, &l.in_proj_a, &l.in_proj_b,
-                  &l.out_proj, &l.ff_gate_proj, &l.ff_up_proj, &l.ff_down_proj})
-                if (*q) all.push_back(&**q);
+            const std::pair<const char*, const std::optional<QLinear>*> named[] = {
+                {"q_proj", &l.q_proj}, {"k_proj", &l.k_proj}, {"v_proj", &l.v_proj}, {"o_proj", &l.o_proj},
+                {"in_proj_qkv", &l.in_proj_qkv}, {"in_proj_z", &l.in_proj_z}, {"in_proj_a", &l.in_proj_a},
+                {"in_proj_b", &l.in_proj_b}, {"out_proj", &l.out_proj}, {"ff_gate_proj", &l.ff_gate_proj},
+                {"ff_up_proj", &l.ff_up_proj}, {"ff_down_proj", &l.ff_down_proj}};
+            for (const auto& [name, q] : named)
+                if (*q) all.push_back({"layer " + std::to_string(i) + " " + name, &**q});
         }
-        for (const QLinear* q : all)
-            if (rt::kMlxMetal && !rt_qmv_rows_takes(q->scales, q->group, q->bits)) return false;
-        return true;
+        for (const auto& [name, q] : all)
+            if (rt::kMlxMetal && !rt_qmv_rows_takes(q->scales, q->group, q->bits))
+                return name + ": the row kernel does not take it (group=" + std::to_string(q->group) + ", bits=" +
+                       std::to_string(q->bits) + ", out=" + std::to_string(q->weight.shape(0)) + ", cols=" +
+                       std::to_string(q->weight.shape(1)) + ")";
+        return {};
     }
 
     mx::array rms(const mx::array& x, const mx::array& weight) const {

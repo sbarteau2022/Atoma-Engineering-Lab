@@ -180,3 +180,13 @@ count", not across counts; the sandbox recurrence kernel divides running product
 Its fusing order agrees with C2 (grouped projections first) and adds paged attention for prompts, which would end the
 gather of the whole past once a piece. That gather runs twice as often at 256-token pieces as at 512 and is not priced
 in the 256 decision; PR-PIECE-WAIT's times include it, the memory need does not (PIECE-256, owed).
+
+FIXED, 2026-12-28, same branch:
+  G1 The executor now says why no pass of several sequences is run: rows_refusal() names the first matrix the row kernel
+     does not take (or the layer whose feed-forward is not dense), printed once at attach as an RT_NOTE line. Built and
+     run on MLX's CPU library (test_mlx_model_executor, 9 tests, 0 failures); the served checkpoints take every matrix, so
+     the line is not printed for them.
+  G2 validate_kv_view refuses a table that names a page outside the pool, for every paged kernel, when the table's values
+     are known (a traced step program's table is a placeholder; the plan validator checks its page refs,
+     rt_plan_validator.cpp:245). A test of paged_sdpa alone is added to test_paged_sdpa.cpp. That file runs only on Metal:
+     workflow paged-suite.yml runs it on the hosted M1; until that run is read this fix is compiled for syntax only.

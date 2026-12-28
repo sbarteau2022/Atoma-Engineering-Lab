@@ -976,6 +976,18 @@ void test_streams(const RealLayer3Tensors& t, const std::string& arch, const std
                                              t.scale, arch);
             }, shorter ? "block_table too short" : "outside the pool", "streams bad block table");
         }
+        // The same of one sequence alone (matrix audit G2): paged_sdpa refuses a page the pool does not have.
+        if (ctxs.back() > 0) {
+            auto bt = tables.back();
+            const uint32_t ctx = ctxs.back();
+            bt[size_t((ctx + P - 1) / P - 1)] = pages;  // the last page the read needs
+            const mx::array table(bt.data(), mx::Shape{int(bt.size())}, mx::uint32);
+            const auto q0 = mx::zeros({t.Hq, 1, t.D}, mx::bfloat16), kv0 = mx::zeros({t.Hkv, 1, t.D}, mx::bfloat16);
+            expect_throws_containing([&] {
+                (void)rt::paged_sdpa(q0, kv0, kv0, rt::PagedKvView{&pool, &table, ctx, P, page_floats, slot_base}, t.scale,
+                                     rt::paged_sdpa_select(arch, int(ctx) + 1, t.Hq, t.Hkv, 1, t.D));
+            }, "names a page outside the pool", "paged_sdpa bad block table");
+        }
     }
     std::printf("streams: %d rows bitwise equal to paged_sdpa of the sequence alone (P=%u); bad tables refused\n", checked, P);
 }

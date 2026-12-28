@@ -175,6 +175,17 @@ void validate_kv_view(const char* site, const PagedKvView& kv, int Hkv, int D) {
                  std::to_string(kv.block_table->shape(0)) +
                  ", needed=" + std::to_string(needed_blocks) + ", ctx=" + std::to_string(kv.ctx) +
                  ", page_tokens=" + std::to_string(kv.page_tokens) + ")");
+        // A table whose values are known names only pages of the pool: the kernel reads pool[page] with no bound of
+        // its own. A traced step program's table is a placeholder with no values; the engine checks its plan's page
+        // refs before the program runs (rt_plan_validator.cpp).
+        if (!kv.block_table->is_tracer() && kv.block_table->is_available()) {
+            const uint32_t* page = kv.block_table->data<uint32_t>();
+            const uint64_t pages = static_cast<uint64_t>(kv.pool->shape(0));
+            for (uint64_t b = 0; b < needed_blocks; ++b)
+                if (page[b] >= pages)
+                    fail("kv.block_table names a page outside the pool (block=" + std::to_string(b) + ", page=" +
+                         std::to_string(page[b]) + ", pages=" + std::to_string(pages) + ")");
+        }
     }
 }
 
