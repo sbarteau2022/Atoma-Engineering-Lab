@@ -4134,7 +4134,15 @@ So weightless drafting is known to bring about 2 tokens a pass at best, against 
 
 **The third timing (PREREGISTERED, `evidence/metal4/draft-on/PREREG-3.txt`, written after the second and before any run of the third).** The changed default, in the second's way and on its prompts: at 8 bit three rounds alone and five with four at once, at 4 bit three alone. Lines V1 to V5: same tokens; four at once at most 2 % slower; the gain at 8 bit still at least 1.10; the lane at every opening at 8 bit and at none at 4 bit; 4 bit at most 2 % slower.
 
-**Result of the third timing.** Not run yet when this was written.
+**Result of the third timing (2026-12-28, `evidence/metal4/draft-on/run3.txt`): both changes do what they are for.**
+
+- *V1 holds:* every reply has the tokens of off.
+- *V2 holds:* four at once at 8 bit, 1.016 (off against itself 0.010; five rounds 0.992 to 1.051), where the second timing read 0.967.
+- *V3 holds:* one reply at 8 bit, 1.194 (0.011; three rounds 1.16 to 1.24). Middle round by kind: agent 1.19, code 1.67, math 1.08, chat 1.04.
+- *V4 holds:* all eight openings at 8 bit took the lane, at 1.61 to 2.04 plain steps for a pass of 4 rows, and all three at 4 bit left it out, at 2.46, 2.82 and 3.44. The least of them lies 0.21 above the line, closer than foreseen.
+- *V5 is not shown:* one reply at 4 bit, 1.012 with off against itself at 0.038. The default is off there and drafted nothing, so what is read is the machine.
+
+**So it stands on by default** on the MLX engine, left out where the engine measures that checking is dear. Not shown: `om-server` itself on a real Mac, other models and chips, sampled replies, and longer prompts.
 
 ### 3.8 Hardware tiers (R13)
 

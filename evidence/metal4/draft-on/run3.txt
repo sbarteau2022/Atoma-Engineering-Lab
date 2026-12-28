@@ -1,0 +1,89 @@
+PACKET DRAFT-ON, the third timing, against PREREG-3.txt. GitHub's hosted M1, run 52241359996 (second attempt; the first got no machine), commit 97b0ad8c.
+Raw runs: run3-runs.tar.gz (width/streams/arm-round). Provenance: printed by the job; nothing here was typed but these two lines.
+
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+
+== 8bit
+commit=97b0ad8c7e5239b26e3c45184f2b0f96f73f406e29213fdd6ef68693c407d0ef prompts=ef41e8b54ac4610813cc1f10f3dc34a64262d70eb1d50e1a31f5ad3168ca8a48
+Darwin 27.0.0 arm64
+mlx 0.32.5 {'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'applegpu_g13g', 'max_buffer_length': 3758096384, 'resource_limit': 499000}
+
+1 at once, round 1: opened in 15.08, 12.79, 3.84 s; stated counted 15=567,7=335,3=204,1=144,after=72 MatchLength: measured when the engine opened; 126 passes, 493 of 652 drafts right
+1 at once, round 2: opened in 4.39, 5.79, 1.54 s; stated counted 15=530,7=277,3=174,1=145,after=50 MatchLength: measured when the engine opened; 176 passes, 565 of 872 drafts right
+1 at once, round 3: opened in 3.53, 4.98, 1.70 s; stated counted 15=525,7=274,3=168,1=134,after=47 MatchLength: measured when the engine opened; 182 passes, 572 of 876 drafts right
+8bit, 1 at once: 2063 tokens; tokens a second, by round
+  off          36.23   41.58   42.55
+  default      39.12   51.32   51.72
+  off again    31.36   41.11   44.12
+speed over the mean of both offs, and of off over off again, by round; the middle
+  all     1.164  1.241  1.194  1.194    |  1.155  1.011  0.964  1.011
+  agent   0.751  1.241  1.193  1.193    |  0.868  0.901  0.994  0.901
+  code    1.722  1.667  1.506  1.667    |  1.306  0.881  0.965  0.965
+  math    1.079  1.078  1.029  1.078    |  1.222  1.202  0.948  1.202
+  chat    1.012  1.037  1.129  1.037    |  0.932  0.956  0.985  0.956
+
+4 at once, round 1: opened in 6.40, 8.31, 6.02 s; stated counted 15=672,7=329,3=192,1=155,after=68 MatchLength: measured when the engine opened; 1 passes, 0 of 3 drafts right
+4 at once, round 2: opened in 3.89, 4.71, 3.99 s; stated counted 15=663,7=337,3=180,1=149,after=53 MatchLength: measured when the engine opened; 5 passes, 1 of 15 drafts right
+4 at once, round 3: opened in 3.79, 4.90, 2.79 s; stated counted 15=646,7=302,3=175,1=139,after=50 MatchLength: measured when the engine opened; 8 passes, 3 of 20 drafts right
+4 at once, round 4: opened in 3.83, 4.64, 3.53 s; stated counted 15=615,7=287,3=174,1=141,after=52 MatchLength: measured when the engine opened; 8 passes, 3 of 20 drafts right
+4 at once, round 5: opened in 4.07, 5.45, 2.11 s; stated counted 15=600,7=273,3=161,1=134,after=41 MatchLength: measured when the engine opened; 10 passes, 6 of 28 drafts right
+8bit, 4 at once: 2063 tokens; tokens a second, by round
+  off          49.16   50.31   52.37   52.93   53.14
+  default      51.44   51.74   52.09   51.88   52.91
+  off again    48.70   51.56   52.62   50.31   48.65
+speed over the mean of both offs, and of off over off again, by round; the middle
+  all     1.051  1.016  0.992  1.006  1.042  1.016    |  1.010  0.976  0.995  1.052  1.092  1.010
+
+V1 HOLDS: the default changes no token of any reply
+V2 HOLDS: four at once: at most 2 percent slower (1.016, off against itself 0.010)
+V3 HOLDS: one stream: at least 1.10 times as fast, and faster in every round (1.194, off against itself 0.011)
+V4 HOLDS: every opening is with the lane
+
+== 4bit
+commit=97b0ad8c7e5239b26e3c45184f2b0f96f73f406e29213fdd6ef68693c407d0ef prompts=ef41e8b54ac4610813cc1f10f3dc34a64262d70eb1d50e1a31f5ad3168ca8a48
+Darwin 27.0.0 arm64
+mlx 0.32.5 {'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'applegpu_g13g', 'max_buffer_length': 3758096384, 'resource_limit': 499000}
+
+1 at once, round 1: opened in 7.02, 6.29, 1.06 s; stated off: measured when the engine opened: checking 3 drafts costs more than 225 hundredths of a plain step; --draft counted drafts all the same (15=1165,7=584,3=344,1=211); 0 passes, 0 of 0 drafts right
+1 at once, round 2: opened in 3.34, 3.67, 0.42 s; stated off: measured when the engine opened: checking 3 drafts costs more than 225 hundredths of a plain step; --draft counted drafts all the same (15=1011,7=543,3=282,1=187); 0 passes, 0 of 0 drafts right
+1 at once, round 3: opened in 4.41, 4.73, 0.57 s; stated off: measured when the engine opened: checking 3 drafts costs more than 225 hundredths of a plain step; --draft counted drafts all the same (15=846,7=453,3=246,1=171); 0 passes, 0 of 0 drafts right
+4bit, 1 at once: 1951 tokens; tokens a second, by round
+  off          70.07   63.41   66.28
+  default      61.25   64.57   66.76
+  off again    67.15   61.08   65.63
+speed over the mean of both offs, and of off over off again, by round; the middle
+  all     0.893  1.038  1.012  1.012    |  1.043  1.038  1.010  1.038
+  agent   0.937  1.078  0.916  0.937    |  0.953  0.966  1.004  0.966
+  code    0.814  0.987  1.001  0.987    |  1.083  1.021  0.964  1.021
+  math    0.918  1.051  1.025  1.025    |  0.995  1.093  1.062  1.062
+  chat    0.964  1.068  1.069  1.068    |  1.126  1.022  0.998  1.022
+
+V1 HOLDS: the default changes no token of any reply
+V4 HOLDS: every opening is without the lane
+V5 NOT SHOWN: one stream: at most 2 percent slower (1.012, off against itself 0.038)
+
+== A lane changes no token and no state, 4 bit
+
+running 4 tests
+test the_counted_lane_at_prices_it_measured_changes_nothing_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 5.92975s
+counted: counted 15=946,7=493,3=265,1=173,after=52 MatchLength (measured when the engine opened)
+counted: ahead=73 (passes, drafted, accepted)=(2, 6, 6) in 4.152474875s
+ok
+test the_counted_lane_beside_steps_ahead_changes_nothing_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 1.153328083s
+counted:7=260,3=180,1=127,after=36: ahead=14 (passes, drafted, accepted)=(3, 11, 11) in 1.187264167s
+ok
+test the_counted_lane_changes_no_token_and_no_state_of_the_4bit_model ... off: ahead=0 (passes, drafted, accepted)=(0, 0, 0) in 987.016458ms
+counted:7=260,3=180,1=127,after=0: ahead=0 (passes, drafted, accepted)=(3, 11, 11) in 1.049709333s
+ok
+test the_lookup_lane_changes_no_token_and_no_state_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 947.463ms
+lookup: ahead=0 (passes, drafted, accepted)=(6, 22, 22) in 893.90725ms
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 29.99s
+
