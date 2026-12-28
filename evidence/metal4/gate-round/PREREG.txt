@@ -1,0 +1,23 @@
+PR-GATE-ROUND, written before any run, 2026-12-28. Asked: does rounding the recurrent layer's output gate once, in float32, lower main's
+  error and the number of times it misses gate 2?
+Provenance: written in this repository. It follows PR-MISS-CAUSE (branch claude/miss-cause): the gate's rounding was found to be the cause of
+  a factor 1.0152 of main's error over mlx-lm's 1.0190; whether it is the cause of the extra misses was not shown.
+The change: f05963b9f3c1e6b26053bfeca901d487ba820353e95930444b6f6832024c0ad3, one compiled function used at the two places that gate the layer's output. Main is 9d59e281328310a41d162939b61b53e5604a1d314d2d7c26d40b635ea89f657d.
+Unchanged: gate 2, its limit, the judge, its reference. Nothing here replaces a verdict.
+Arms, GitHub's M1, 8 and 4 bits, the same ids: main, fix, mlx (mlx-lm 0.32.2 as it is, one copy, pieces of 64).
+Prompts: PR-JUDGE-RATE's ranking, ranks 2600 to 4099, never run before, the same at both widths; 32 ids fed, greedy by the reference;
+  33 positions a prompt, 49,500 a width. Ranks 4100 to 4103 are the pilot's: it shows which bits agree, prints no error, enters no reading.
+Machinery: on the first prompt of every 25, mlx-lm with main's four choices must have main's bits, and with the gate left as mlx-lm's own
+  the fix's bits. If either fails anywhere the run is not read until it is explained.
+Reading (scripts/bench/gate_round.py read), all parts together, once; whole prompts drawn, a prompt's two widths together, 10,000 draws, seed
+  20261228, 95 % intervals. Over both widths:
+  ERROR   LOWER if the interval of fix over main, in the log of the worst error over the reference's top 64, ends below 1; HIGHER if it lies
+          above 1; else NOT SETTLED.
+  MISSES  FEWER if the interval of fix over main lies below 1; MORE if above; else NOT SETTLED.
+  LEVEL   the fix misses no more than mlx-lm: the interval of fix over mlx ends at or below 1.15. MORE OFTEN if it lies above 1. Else NOT
+          SETTLED.
+Expected: ERROR LOWER 95 %, about 0.985. MISSES FEWER 45 %, NOT SETTLED 50 %: a change of 1.5 % in the error may move few misses.
+  LEVEL 25 %.
+Beside it, deciding nothing: each width alone; main over mlx, a second look at PR-JUDGE-RATE's 1.296 (there mlx was eight copies).
+No prompts are added after reading. The change alters bits, so whatever is read, it needs the parity proof and new kernel answers, and the
+  owner's yes, before it goes to main.
