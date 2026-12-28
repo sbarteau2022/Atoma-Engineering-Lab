@@ -278,9 +278,7 @@ impl SchedulerCore {
             }
         }
         self.pending.push(Decision::Ticked { now, expired });
-        if expired > 0 {
-            self.check_conservation()?;
-        }
+        self.check_conservation()?;
         Ok(Output::Ticked { finished })
     }
 }

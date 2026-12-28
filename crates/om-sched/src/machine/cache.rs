@@ -48,15 +48,7 @@ impl SchedulerCore {
                 }
                 parent = Some(h);
             }
-            let pages = hit
-                .hashes
-                .iter()
-                .map(|h| match self.blocks.page_of(h) {
-                    Some(p) => Ok(Some(p)),
-                    None if self.on_disk_only(h) => Ok(None),
-                    None => Err(inv(InvariantSite::Dag, req.id, 3)),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let pages = hit.hashes.iter().map(|h| self.blocks.page_of(h)).collect();
             let snap = if recurrent {
                 hit.hashes
                     .last()
@@ -154,7 +146,7 @@ impl SchedulerCore {
     /// Whether block `h` has a checkpoint a hit can resume from: in a slot,
     /// or (stage OFF) on disk.
     pub(super) fn has_checkpoint(&self, h: &BlockHash, from_disk: bool) -> bool {
-        self.snap_cache.contains_key(h) || (from_disk && self.spilled.contains(h))
+        self.checkpoint(h, from_disk) != HitSnap::None
     }
 
     /// Where block `h`'s checkpoint is; a slot is preferred to the disk.
@@ -470,7 +462,7 @@ impl SchedulerCore {
                 || self.snap_cache.contains_key(&hash)
                 || self.spilled.contains(&hash)
                 || self.spill_pending.contains_key(&hash)
-                || self.spilled_children.get(&hash).is_some_and(|&n| n > 0));
+                || self.spilled_children.contains_key(&hash));
         if !spill {
             if let Some(t) = self.typed.as_mut() {
                 t.forget(&hash);
