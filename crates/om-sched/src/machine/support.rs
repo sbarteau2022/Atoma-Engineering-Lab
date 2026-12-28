@@ -31,7 +31,6 @@ pub(super) fn cfg(recurrent: bool, prefix: bool) -> SchedulerConfig {
         prefill_chunk: 6,
         prefix_cache: prefix,
         max_waiting: 64,
-        persist: false,
         spill_snapshots: false,
         // The source tests state stride 1 page: a checkpoint at every page
         // boundary, which is what those tests lock. Packet SV-2, §8.4.9.

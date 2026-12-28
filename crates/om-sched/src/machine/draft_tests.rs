@@ -441,7 +441,7 @@ impl crate::policy::Policy for WatchesTheChain {
 /// without the prefix cache (the second request repeats the first's prompt,
 /// so its pages are cache hits), with a salted request; and (R15 F5) with
 /// several sequences running, with a pool small enough to preempt, under the
-/// typed DAG index, with persist, and at checkpoint stride 2.
+/// typed DAG index, and at checkpoint stride 2.
 #[test]
 fn the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token() {
     let mut cases: Vec<(String, SchedulerConfig)> = Vec::new();
@@ -473,14 +473,6 @@ fn the_draft_view_carries_the_chain_of_every_full_page_before_the_query_token() 
                 page_count: 12,
                 max_running: 3,
                 ..cfg(recurrent, true)
-            },
-        ));
-        cases.push((
-            format!("persist, recurrent={recurrent}"),
-            SchedulerConfig {
-                persist: true,
-                spill_snapshots: false,
-                ..one_seq(recurrent, true)
             },
         ));
     }

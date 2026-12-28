@@ -174,7 +174,6 @@ fn sched(
         prefix_cache: false,
         spill_snapshots: false,
         max_waiting: 8,
-        persist: false,
         prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: Some(3),
     }

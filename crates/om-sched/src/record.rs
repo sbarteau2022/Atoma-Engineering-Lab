@@ -9,8 +9,8 @@
 //! An [`InputEvent`] is everything that can change a decision: the opening
 //! configuration, a submit (plain or typed), a cancel, a logical tick, a
 //! request for the next step (or for the step after the one in flight), the
-//! engine's result for a step (or the news that a whole step failed), an
-//! adoption of a restored block, and the confirmation of a spilled checkpoint
+//! engine's result for a step (or the news that a whole step failed), and
+//! the confirmation of a spilled checkpoint
 //! or page. Nothing else reaches the core. A [`Decision`] is one thing the
 //! core decided because of an input: a
 //! refusal, an admission or a hold, an eviction round, a page grant, a
@@ -37,7 +37,6 @@
 //!          | 0x05                             RequestStep
 //!          | 0x06 step_result                 StepResult
 //!          | 0x07 plan_id:u64 status:i32      StepFailed
-//!          | 0x08 parent:opt_digest tokens:u32s salt:bytes with_snapshot:bool   Adopt
 //!          | 0x09 request spans                 SubmitTyped
 //!          | 0x0a                             RequestStepAhead
 //!          | 0x0b hash:digest                 Spilled (stage OFF)
@@ -63,8 +62,9 @@
 //! (`Drafted`, packet INT-7) only a policy that drafts. Event 0x0b and
 //! tags 22 and 23 (stage OFF) likewise: only a run with `spill_snapshots`
 //! writes them; event 0x0c and tags 24 and 25 (page runs, §3.4.5.6
-//! revision 3) likewise, and the config's `persist` byte (once a bool) reads 0x03 for
-//! spill (0x04, both, is read back but refused at open). Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
+//! revision 3) likewise, and the config byte 0x03 for it. Event 0x08,
+//! tag 18 and the values 0x02 and 0x04 of that byte were restart persistence:
+//! retired unused, refused, not to be given again. Event 0x0d and tag 27 (packet MEM-2) likewise: only a run whose
 //! driver gives a disk budget writes them. The tag before the checkpoint
 //! stride reads 0x03 where no state is kept at a prompt's exact end (packet
 //! MEM-6); 0x02, the only one older records hold, keeps one. `decode(encode(x)) == x` and
@@ -295,13 +295,6 @@ pub enum InputEvent {
     StepResult(StepResult),
     /// The step in flight failed as a whole.
     StepFailed { plan_id: u64, status: i32 },
-    /// A restored block is put back into the prefix cache.
-    Adopt {
-        parent: Option<[u8; 32]>,
-        tokens: Vec<u32>,
-        salt: Vec<u8>,
-        with_snapshot: bool,
-    },
     /// A request arrives with the typed spans that tile its prompt (packet
     /// DAG-2). Only under `PrefixIndex::Dag`.
     SubmitTyped { request: Request, spans: Vec<Span> },
@@ -426,12 +419,6 @@ pub enum Decision {
     },
     /// The logical clock advanced; `expired` requests passed their deadline.
     Ticked { now: u64, expired: u32 },
-    /// A restored block was cached.
-    Adopted {
-        hash: [u8; 32],
-        page: PageRef,
-        snapshot: SnapRef,
-    },
     /// An internal invariant broke, or a policy answered outside its options;
     /// the core stopped and refuses everything after this.
     Faulted { refusal: Refusal },
@@ -507,16 +494,6 @@ fn put_snap(w: &mut Writer, s: &SnapRef) {
     w.u32(s.generation);
 }
 
-fn put_opt_digest(w: &mut Writer, d: &Option<[u8; 32]>) {
-    match d {
-        None => w.u8(0x01),
-        Some(d) => {
-            w.u8(0x02);
-            w.raw(d);
-        }
-    }
-}
-
 /// Set in the config's `prefix_index` byte when `piece_tokens` follows it.
 const PIECES: u8 = 0x10;
 
@@ -533,18 +510,8 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.prefill_chunk);
     w.bool(c.prefix_cache);
     w.u32(c.max_waiting);
-    // One byte for restart persistence and stage OFF's spill: 0x01 neither
-    // and 0x02 persist are the bool this byte was, so every log before
-    // stage OFF reads the same; 0x03 is spill and 0x04 both. Both on is
-    // refused at open, so no log holds 0x04; the reader takes it back all
-    // the same, so the codec round-trips every config and opening one so
-    // read is refused there, by name.
-    w.u8(match (c.persist, c.spill_snapshots) {
-        (false, false) => 0x01,
-        (true, false) => 0x02,
-        (false, true) => 0x03,
-        (true, true) => 0x04,
-    });
+    // 0x02 and 0x04 were restart persistence, which no recorded run had on.
+    w.u8(if c.spill_snapshots { 0x03 } else { 0x01 });
     // Packet SV-2, ONE_MIND.md §8.4.9. Absent is not a default stride.
     match c.checkpoint_stride {
         None => w.u8(0x01),
@@ -715,18 +682,6 @@ impl InputEvent {
                 w.u8(0x07);
                 w.u64(*plan_id);
                 w.i32(*status);
-            }
-            InputEvent::Adopt {
-                parent,
-                tokens,
-                salt,
-                with_snapshot,
-            } => {
-                w.u8(0x08);
-                put_opt_digest(w, parent);
-                w.u32s(tokens);
-                w.bytes(salt);
-                w.bool(*with_snapshot);
             }
             InputEvent::SubmitTyped { request, spans } => {
                 w.u8(0x09);
@@ -911,13 +866,6 @@ impl Decision {
             }
             Decision::Ticked { now, expired } => {
                 put_ticked(w, *now, *expired);
-            }
-            Decision::Adopted {
-                hash,
-                page,
-                snapshot,
-            } => {
-                put_adopted(w, hash, page, snapshot);
             }
             Decision::AdmittedAhead {
                 request,
@@ -1181,13 +1129,6 @@ fn put_ticked(w: &mut Writer, now: u64, expired: u32) {
     w.u32(expired);
 }
 
-fn put_adopted(w: &mut Writer, hash: &[u8; 32], page: &PageRef, snapshot: &SnapRef) {
-    w.u8(18);
-    w.raw(hash);
-    put_page(w, page);
-    put_snap(w, snapshot);
-}
-
 fn put_admitted_ahead(w: &mut Writer, request: u64, index: u32, class: u8) {
     w.u8(20);
     w.u64(request);
@@ -1280,15 +1221,6 @@ fn get_hash(r: &mut Reader<'_>, field: &str) -> Result<[u8; 32], OmError> {
     Ok(r.digest(field)?.0)
 }
 
-fn get_opt_digest(r: &mut Reader<'_>, field: &str) -> Result<Option<[u8; 32]>, OmError> {
-    let at = r.at();
-    match r.u8(field)? {
-        0x01 => Ok(None),
-        0x02 => Ok(Some(get_hash(r, field)?)),
-        tag => Err(r.unknown_tag(field, at, tag)),
-    }
-}
-
 fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
     let page_tokens = r.u32("page_tokens")?;
     let page_count = r.u32("page_count")?;
@@ -1306,12 +1238,10 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
     let prefix_cache = r.bool("prefix_cache")?;
     let max_waiting = r.u32("max_waiting")?;
     let at = r.at();
-    let (persist, spill_snapshots) = match r.u8("persistence")? {
-        0x01 => (false, false),
-        0x02 => (true, false),
-        0x03 => (false, true),
-        0x04 => (true, true),
-        tag => return Err(r.unknown_tag("persistence", at, tag)),
+    let spill_snapshots = match r.u8("spill_snapshots")? {
+        0x01 => false,
+        0x03 => true,
+        tag => return Err(r.unknown_tag("spill_snapshots", at, tag)),
     };
     let at = r.at();
     let (checkpoint_stride, prompt_end_states) = match r.u8("checkpoint_stride")? {
@@ -1341,7 +1271,6 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         prefill_chunk,
         prefix_cache,
         max_waiting,
-        persist,
         spill_snapshots,
         checkpoint_stride,
         prompt_end_states,
@@ -1475,12 +1404,6 @@ impl InputEvent {
             0x07 => InputEvent::StepFailed {
                 plan_id: r.u64("plan id")?,
                 status: r.i32("status")?,
-            },
-            0x08 => InputEvent::Adopt {
-                parent: get_opt_digest(r, "parent")?,
-                tokens: r.u32s("block tokens")?,
-                salt: r.bytes("cache salt")?,
-                with_snapshot: r.bool("with_snapshot")?,
             },
             0x09 => InputEvent::SubmitTyped {
                 request: get_request(r)?,
@@ -1645,11 +1568,6 @@ impl Decision {
             17 => Decision::Ticked {
                 now: r.u64("now")?,
                 expired: r.u32("expired")?,
-            },
-            18 => Decision::Adopted {
-                hash: get_hash(r, "block hash")?,
-                page: get_page(r)?,
-                snapshot: get_snap(r)?,
             },
             19 => Decision::Faulted {
                 refusal: get_refusal(r)?,

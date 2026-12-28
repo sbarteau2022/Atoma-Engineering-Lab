@@ -132,7 +132,7 @@ impl SchedulerCore {
     }
 
     /// The page file of `h` goes whatever needs it: its block was computed
-    /// again or adopted, so its bytes are another writer's.
+    /// again, so its bytes are another writer's.
     pub(super) fn drop_stale_page(&mut self, h: &BlockHash, parent: Option<BlockHash>) {
         if self.disk.limit.is_none() {
             return;

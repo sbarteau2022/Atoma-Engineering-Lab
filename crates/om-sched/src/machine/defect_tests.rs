@@ -42,7 +42,7 @@ fn f1_refusals_do_not_stop_the_core() {
     c.tick(5).unwrap();
     let before = fingerprint(&c.core);
     for i in 0..40u64 {
-        let junk = match i % 8 {
+        let junk = match i % 7 {
             0 => c.submit(req(1, vec![1], 1)).unwrap_err(),
             1 => c.submit(req(i + 10, vec![], 1)).unwrap_err(),
             2 => c.cancel(999).unwrap_err(),
@@ -51,8 +51,7 @@ fn f1_refusals_do_not_stop_the_core() {
                 .complete_step(StepResult::from_answers(77, &scripted_answers(&p)))
                 .unwrap_err(),
             5 => c.fail_step(77, RT_INTERNAL).unwrap_err(),
-            6 => c.fail_step(p.plan_id(), RT_OK).unwrap_err(),
-            _ => c.adopt_block(None, &[1, 2, 3, 4], b"x", false).unwrap_err(),
+            _ => c.fail_step(p.plan_id(), RT_OK).unwrap_err(),
         };
         assert!(!junk.is_fault(), "{junk}");
         assert_eq!(
@@ -1134,14 +1133,6 @@ fn f18_an_output_an_input_never_gets_is_a_typed_invariant_naming_both() {
         },
         Output::Stepped { finished: vec![] },
         Output::StepFailed { finished: vec![] },
-        Output::Adopted {
-            hash: [7; 32],
-            page: PageRef {
-                index: 0,
-                generation: 1,
-            },
-            snapshot: None,
-        },
     ];
     let mut codes = BTreeSet::new();
     for o in &outputs {
@@ -1162,10 +1153,10 @@ fn f18_an_output_an_input_never_gets_is_a_typed_invariant_naming_both() {
             ]
         );
     }
-    assert_eq!(codes.len(), 10);
+    assert_eq!(codes.len(), 9);
     assert_eq!(
-        unexpected(InputCode::Adopt, &Output::Queued).to_string(),
-        "sched.invariant: an internal invariant broke (site=unexpected-output, a=7, b=2)"
+        unexpected(InputCode::Cancel, &Output::Queued).to_string(),
+        "sched.invariant: an internal invariant broke (site=unexpected-output, a=2, b=2)"
     );
     assert_eq!(
         InvariantSite::from_code(InvariantSite::UnexpectedOutput.code()),

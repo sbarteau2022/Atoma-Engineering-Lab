@@ -1,5 +1,4 @@
-//! Random workloads under the typed-DAG prefix index with up to four requests live: restarts, cancels and adopted
-//! blocks, checked against an oracle that records, for every page slot and snapshot, the step ends of the state that
+//! Random workloads under the typed-DAG prefix index with up to four requests live: restarts and cancels, checked against an oracle that records, for every page slot and snapshot, the step ends of the state that
 //! wrote it. A reused position must hold the bytes this request's own prompt would have written.
 //!
 //! Coverage (packet B1-DAG, review N2 of DAG-2b): checkpoint strides 1 to 4 pages on the recurrent model, and the
@@ -40,7 +39,6 @@ struct O {
     /// them): admissions whose first step reads a prefix.
     cover: BTreeMap<(Option<u32>, usize), u64>,
     readmit: u64,
-    adopted: u64,
     cancels: u64,
 }
 impl O {
@@ -435,7 +433,6 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
                                 );
                                 drops += 1;
                             }
-                            other => panic!("unexpected io {other:?}"),
                         }
                     }
                     todo = s.take_io();
@@ -508,28 +505,6 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
             if let Some(t) = s.core.typed.as_ref() {
                 assert_eq!(t.sizes().0, 0);
             }
-            if r.n(2) == 0 && !pool.is_empty() {
-                let (ids, _) = pool[r.n(pool.len() as u64) as usize].clone();
-                let mut parent = None;
-                for b in (0..ids.len() / 4).map(|i| &ids[4 * i..4 * i + 4]) {
-                    let h = BlockManager::chain_hash(parent.as_ref(), b, b"test");
-                    if s.core.blocks.page_of(&h).is_none() {
-                        if s.adopt_block(parent, b, b"test", rec).is_err() {
-                            break;
-                        }
-                        read = drops_are_unneeded(&s, read);
-                        let p = s.core.blocks.page_of(&h).unwrap();
-                        for k in 0..4 {
-                            o.page.insert((p.index, k), vec![9999]);
-                        }
-                        if let Some(c) = s.core.snap_cache.get(&h) {
-                            o.snap.insert(c.snap.index, vec![9999]);
-                        }
-                        o.adopted += 1;
-                    }
-                    parent = Some(h);
-                }
-            }
         }
         crate::replay::verify(
             s.input_log(),
@@ -541,7 +516,6 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
         for (i, v) in [
             o.reused,
             o.readmit,
-            o.adopted,
             o.cancels,
             st.preemptions,
             st.evicted_pages,
@@ -563,7 +537,7 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
             }
         }
     }
-    println!("FUZZ seeds {seeds} bad {bad} stalls {stalls} asked-again {again}; reused ids {}, readmitted {}, adopted {}, cancels {}, preempted {}, pages evicted {}, snapshots evicted {}", tot[0], tot[1], tot[2], tot[3], tot[4], tot[5], tot[6]);
+    println!("FUZZ seeds {seeds} bad {bad} stalls {stalls} asked-again {again}; reused ids {}, readmitted {}, cancels {}, preempted {}, pages evicted {}, snapshots evicted {}", tot[0], tot[1], tot[2], tot[3], tot[4], tot[5]);
     println!("FUZZ reuses by (stride, live sequences): {cover:?}; blocks taken from a sibling's listing {from_sibling}");
     if spill {
         println!("FUZZ page runs: pages spilled {page_spills}, pages restored {page_restores}, checkpoints restored {snap_restores}, files dropped {drops}");

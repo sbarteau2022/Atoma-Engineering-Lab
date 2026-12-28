@@ -31,7 +31,6 @@
 //! | `finish` | `finish`, 1445-1474 | carried |
 //! | `complete_step` | `complete_step`, 1484-1577 | rebuilt: validate everything, then apply (F4, F7) |
 //! | `check_conservation` | `check_conservation`, 1581-1615 | carried; also run after every cancel, every failure and every deadline (audit section i) |
-//! | `adopt_block` | `adopt_block_typed`, 604-664 | carried without the trie node; refusals are typed (F18) |
 //! | `submit` | `submit_typed`, 709-757 | carried; adds the pool bound (F2), the queue bound and the deadline (F6) |
 //! | `cancel`, `tick`, `fail_step` | `cancel_waiting`, 1027-1039 (waiting only) | rebuilt: waiting and running, typed finish reasons (F5); new |
 //!
@@ -210,7 +209,6 @@ pub(crate) enum InputCode {
     RequestStep = 4,
     StepResult = 5,
     StepFailed = 6,
-    Adopt = 7,
     RequestStepAhead = 8,
     Spilled = 9,
     PageSpilled = 10,
@@ -232,7 +230,6 @@ impl Output {
             Output::NoPlan { .. } => 7,
             Output::Stepped { .. } => 8,
             Output::StepFailed { .. } => 9,
-            Output::Adopted { .. } => 10,
             Output::Spilled => 11,
             Output::PageSpilled => 12,
             Output::DiskBudget => 13,
@@ -397,12 +394,6 @@ pub enum Output {
     Stepped { finished: Vec<Completion> },
     /// The step in flight was failed as a whole.
     StepFailed { finished: Vec<Completion> },
-    /// A restored block was cached.
-    Adopted {
-        hash: BlockHash,
-        page: PageRef,
-        snapshot: Option<SnapRef>,
-    },
     /// Stage OFF. A spilled checkpoint was noted as on disk.
     Spilled,
     /// Stage OFF, page runs. A spilled page was noted as on disk.
@@ -569,11 +560,11 @@ fn validate_open(
     pages: &[PageRef],
     snapshots: &[SnapRef],
 ) -> Result<(), Refusal> {
-    if cfg.prefix_index.typed() && (!cfg.prefix_cache || cfg.persist) {
+    if cfg.prefix_index.typed() && !cfg.prefix_cache {
         return Err(Refusal::new(
             RefusalKind::ConfigPrefixIndex,
             0,
-            [u64::from(cfg.prefix_cache), u64::from(cfg.persist), 0],
+            [u64::from(cfg.prefix_cache), 0, 0],
         ));
     }
     // A planned chunk is never trimmed, and decodes are planned first, so a
@@ -672,15 +663,11 @@ fn validate_open(
             [pages.len() as u64, snapshots.len() as u64, 0],
         ));
     }
-    if cfg.spill_snapshots && (!cfg.has_recurrent || !cfg.prefix_cache || cfg.persist) {
+    if cfg.spill_snapshots && (!cfg.has_recurrent || !cfg.prefix_cache) {
         return Err(Refusal::new(
             RefusalKind::ConfigSpill,
             0,
-            [
-                u64::from(cfg.has_recurrent),
-                u64::from(cfg.prefix_cache),
-                u64::from(cfg.persist),
-            ],
+            [u64::from(cfg.has_recurrent), u64::from(cfg.prefix_cache), 0],
         ));
     }
     if cfg.has_recurrent && snapshots.len() < 2 {
@@ -957,7 +944,7 @@ impl SchedulerCore {
             .count()
     }
 
-    /// Every cached block, parents before children, for a restart.
+    /// Every cached block, parents before children.
     pub fn cached_blocks(&self) -> Vec<CachedBlock> {
         let mut v: Vec<(u32, BlockHash)> = self
             .blocks
@@ -1111,12 +1098,6 @@ impl SchedulerCore {
             InputEvent::RequestStepAhead => self.handle_request_step_ahead(),
             InputEvent::StepResult(result) => self.handle_step_result(result),
             InputEvent::StepFailed { plan_id, status } => self.handle_step_failed(plan_id, status),
-            InputEvent::Adopt {
-                parent,
-                tokens,
-                salt,
-                with_snapshot,
-            } => self.handle_adopt(parent, &tokens, &salt, with_snapshot),
             InputEvent::Spilled { hash } => self.handle_spilled(hash),
             InputEvent::PageSpilled { hash } => self.handle_page_spilled(hash),
             InputEvent::DiskBudget {
@@ -3253,16 +3234,6 @@ impl SchedulerCore {
                 let parent = seq.hashes.last().copied();
                 let tokens = block.to_vec();
                 let salt = salt.into_owned();
-                if self.cfg.persist {
-                    self.io.push(IoAction::PersistBlock {
-                        hash: h,
-                        parent,
-                        block_index: b as u32,
-                        tokens: tokens.clone(),
-                        salt: salt.clone(),
-                        page,
-                    });
-                }
                 self.tick += 1;
                 self.cache_block(h, page, parent, tokens, salt, b as u32);
                 self.blocks.acquire(page);
@@ -3274,7 +3245,7 @@ impl SchedulerCore {
                 // Stage OFF: computed again rather than restored. What is on
                 // disk for `h`, page and checkpoint, may be another writer's
                 // (the page-run fuzz found pages and checkpoints written by
-                // decode steps and by adopted blocks, which the writer rule
+                // decode steps, which the writer rule
                 // keeps out of the typed index), so both are dropped, the
                 // listing of the spilled page gives way to this one, and a
                 // later eviction spills what this writer computed.
@@ -3639,10 +3610,6 @@ impl SchedulerCore {
                     );
                     self.stats.cached_snapshots += 1;
                     snapshots_cached += 1;
-                    if self.cfg.persist {
-                        self.io
-                            .push(IoAction::PersistSnapshot { hash: h, snap: cur });
-                    }
                 }
                 // Packet SV-2, ONE_MIND.md §8.4.9. LMCache unfull chunk: if the
                 // prompt length is not a multiple of the stride, also keep a
@@ -3689,12 +3656,6 @@ impl SchedulerCore {
                                     );
                                     self.stats.cached_snapshots += 1;
                                     snapshots_cached += 1;
-                                    if self.cfg.persist {
-                                        self.io.push(IoAction::PersistSnapshot {
-                                            hash: key,
-                                            snap: cur,
-                                        });
-                                    }
                                 } else {
                                     self.free_snaps.insert(skey(fresh));
                                 }
@@ -3791,7 +3752,7 @@ impl SchedulerCore {
 
     // ------------------------------------------------------------ stage OFF
 
-    /// Block `h` was computed again or adopted: what is on its way to the disk
+    /// Block `h` was computed again: what is on its way to the disk
     /// for it is another writer's. Answers whether its page was.
     fn outdate_pending(&mut self, h: &BlockHash, snapshot: bool) -> bool {
         if snapshot {
@@ -3860,105 +3821,6 @@ impl SchedulerCore {
         self.pending.push(Decision::PageSpilled { hash });
         self.drop_unneeded_pages(Some(hash));
         Ok(Output::PageSpilled)
-    }
-
-    // ------------------------------------------------------------- adoption
-
-    /// Restart path: puts a restored full block back into the prefix cache.
-    /// Only while idle. The chain hash is recomputed from `parent`, `tokens`
-    /// and `salt`, so a record can never be adopted under the wrong identity.
-    /// Source `adopt_block_typed`, 604-664.
-    fn handle_adopt(
-        &mut self,
-        parent: Option<BlockHash>,
-        tokens: &[u32],
-        salt: &[u8],
-        with_snapshot: bool,
-    ) -> Result<Output, Refusal> {
-        let r = |kind: RefusalKind, d: [u64; 3]| Refusal::new(kind, 0, d);
-        if !self.is_idle() {
-            return Err(r(RefusalKind::AdoptNotIdle, [0; 3]));
-        }
-        if !self.cfg.prefix_cache {
-            return Err(r(RefusalKind::AdoptCacheOff, [0; 3]));
-        }
-        if tokens.len() != self.cfg.page_tokens as usize {
-            return Err(r(
-                RefusalKind::AdoptBlockSize,
-                [tokens.len() as u64, u64::from(self.cfg.page_tokens), 0],
-            ));
-        }
-        if let Some(&t) = tokens.iter().find(|&&t| t >= self.cfg.vocab_size) {
-            return Err(r(
-                RefusalKind::AdoptTokenOutOfVocab,
-                [u64::from(t), u64::from(self.cfg.vocab_size), 0],
-            ));
-        }
-        let depth = match parent {
-            None => 0u32,
-            Some(p) => match self.blocks.page_of(&p) {
-                Some(pp) => self.meta.get(&pkey(pp)).map_or(0, |m| m.prefix_depth) + 1,
-                None => return Err(r(RefusalKind::AdoptParentMissing, [0; 3])),
-            },
-        };
-        let hash = BlockManager::chain_hash(parent.as_ref(), tokens, salt);
-        if self.blocks.page_of(&hash).is_some() {
-            return Err(r(RefusalKind::AdoptDuplicate, [0; 3]));
-        }
-        let want_snap = with_snapshot && self.cfg.has_recurrent;
-        // Keep two snapshots free so a request can still be admitted.
-        if self.free_pages.is_empty() || (want_snap && self.free_snaps.len() <= 2) {
-            return Err(r(
-                RefusalKind::AdoptNoRoom,
-                [
-                    self.free_pages.len() as u64,
-                    self.free_snaps.len() as u64,
-                    0,
-                ],
-            ));
-        }
-        let page = self.pop_page()?;
-        // Stage OFF, page runs: the adopted bytes replace a disk copy.
-        if self.spilled_pages.remove(&hash).is_some() {
-            if let Some(t) = self.typed.as_mut() {
-                t.forget(&hash);
-            }
-            self.drop_stale_page(&hash, parent);
-        }
-        self.outdate_pending(&hash, want_snap);
-        if want_snap {
-            self.drop_disk_snapshot(&hash);
-            self.spilled.remove(&hash);
-        }
-        self.tick += 1;
-        self.cache_block(hash, page, parent, tokens.to_vec(), salt.to_vec(), depth);
-        self.forget_evicted(&hash, false);
-        let snap = if want_snap {
-            let s = self.pop_snap()?;
-            self.snap_cache.insert(
-                hash,
-                CachedSnap {
-                    snap: s,
-                    users: 0,
-                    last_access: self.tick,
-                    page,
-                },
-            );
-            Some(s)
-        } else {
-            None
-        };
-        self.stats.adopted_blocks += 1;
-        self.pending.push(Decision::Adopted {
-            hash,
-            page,
-            snapshot: snap.unwrap_or(SnapRef::NONE),
-        });
-        Ok(Output::Adopted {
-            hash,
-            page,
-            snapshot: snap,
-        })
     }
 }
 
@@ -4207,31 +4069,6 @@ impl Session {
             Output::Refused(r) => Err(r),
             Output::DiskBudget => Ok(()),
             other => Err(unexpected(InputCode::DiskBudget, &other)),
-        }
-    }
-
-    /// Adopts a restored block. Returns the hash, the page the caller must
-    /// fill, and the snapshot slot to fill when one was asked for.
-    pub fn adopt_block(
-        &mut self,
-        parent: Option<BlockHash>,
-        tokens: &[u32],
-        salt: &[u8],
-        with_snapshot: bool,
-    ) -> Result<(BlockHash, PageRef, Option<SnapRef>), Refusal> {
-        match self.apply(InputEvent::Adopt {
-            parent,
-            tokens: tokens.to_vec(),
-            salt: salt.to_vec(),
-            with_snapshot,
-        }) {
-            Output::Refused(r) => Err(r),
-            Output::Adopted {
-                hash,
-                page,
-                snapshot,
-            } => Ok((hash, page, snapshot)),
-            other => Err(unexpected(InputCode::Adopt, &other)),
         }
     }
 }

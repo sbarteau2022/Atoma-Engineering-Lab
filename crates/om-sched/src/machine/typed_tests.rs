@@ -56,24 +56,16 @@ fn run_one(s: &mut Session, r: Request, spans: Option<Vec<Span>>) -> Vec<Complet
 }
 
 #[test]
-fn the_dag_index_needs_the_prefix_cache_and_no_persistence() {
-    for c in [
-        SchedulerConfig {
-            prefix_cache: false,
-            ..dag_cfg(false)
-        },
-        SchedulerConfig {
-            persist: true,
-            spill_snapshots: false,
-            ..dag_cfg(false)
-        },
-    ] {
-        let (pages, snaps) = pool(&c);
-        let r = Session::open(c, pages, snaps, Box::new(crate::policy::FcfsLazyLru))
-            .err()
-            .expect("refused");
-        assert_eq!(r.kind, RefusalKind::ConfigPrefixIndex);
-    }
+fn the_dag_index_needs_the_prefix_cache() {
+    let c = SchedulerConfig {
+        prefix_cache: false,
+        ..dag_cfg(false)
+    };
+    let (pages, snaps) = pool(&c);
+    let r = Session::open(c, pages, snaps, Box::new(crate::policy::FcfsLazyLru))
+        .err()
+        .expect("refused");
+    assert_eq!(r.kind, RefusalKind::ConfigPrefixIndex);
 }
 
 #[test]

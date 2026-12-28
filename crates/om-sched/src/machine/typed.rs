@@ -25,7 +25,7 @@
 //!   decode step wrote, or one written under another chunk plan, has the same
 //!   hash. The listing names the page; it is dropped when that page leaves
 //!   the cache ([`TypedIndex::forget`]), so a hash registered again later (by
-//!   a decode step, by adoption) is never listed. A recurrent checkpoint is
+//!   a decode step) is never listed. A recurrent checkpoint is
 //!   stored only by the request whose page was registered in the same step,
 //!   so the listed page's checkpoint has the listed writer too. (Outside
 //!   review of DAG-2a, B1.)
