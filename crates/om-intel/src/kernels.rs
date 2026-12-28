@@ -254,6 +254,34 @@ const MLX_PAGES: Storage = Storage {
     state: None,
 };
 
+/// What the gated-delta entries keep: the recurrent state in float32.
+const GD_STATE: Storage = Storage {
+    kv: None,
+    state: Some(Dtype::F32),
+};
+
+/// The stored normalisation vectors.
+const NORM_WEIGHTS: WeightAccept = WeightAccept::DenseCheckedAtLoad {
+    types: &[Dtype::F32, Dtype::F16, Dtype::Bf16],
+    check: "native/rt/rt_mlx_model_executor.cpp at 333d0de: the constructor runs \
+            load() then check_tensors() (lines 481-482); load() converts every float32 \
+            or float16 tensor but A_log and dt_bias to bfloat16 (line 634); \
+            check_tensors() calls expect(name, bfloat16, shape) on model.norm.weight \
+            (728), input_layernorm and post_attention_layernorm (736-737), q_norm and \
+            k_norm (745-746) and linear_attn.norm (758); expect() fails \
+            RT_INVALID_ARGUMENT on a missing tensor or another element type or shape \
+            (663-672)",
+};
+
+/// `rt_qmv_rows` against MLX's vector kernel.
+const ROWS_AS_QMV: Family = Family::EqualTo {
+    variant: KernelVariant::MlxQmv,
+    evidence: "native/rt/rt_qmv_rows.h sums every row as MLX's qmv_fast sums it alone, \
+               factored as it is (K-LIN-3, K-LIN-6); R-036 property 1 (M rows equal M \
+               single steps at M = 2, 4, 8, 16); the text rebuilt since (b6880a8a) gave \
+               MLX's bits on the M1 (evidence/m1/nightly-2026-12-21/pr117)",
+};
+
 /// The served MLX entries' common fields; each row below overrides what is
 /// its own.
 const MLX: Entry = Entry {
@@ -289,6 +317,24 @@ const PAGED_ROWS: &str = "rt::paged_sdpa reads each sequence's own pages through
                           solo with one call a row; one call for all (b514522c) is held to that \
                           by check_attention_widths at every start";
 
+/// A verify pass (`build_verify`): a sequence's own row and up to 15 drafts.
+const VERIFY: Entry = Entry {
+    phases: &[Phase::Verify],
+    rows: RowSpan { min: 2, max: 16 },
+    context: ContextSpan {
+        min: 3,
+        max: u32::MAX,
+    },
+    certified: JOINT,
+    ..MLX
+};
+
+/// The same read in a verify pass: one sequence, each row at its own context.
+const VERIFY_PAGED_ROWS: &str = "rt::paged_sdpa reads each row's context through its own block \
+                                 table, the rows before it among them (build_verify in \
+                                 native/rt/rt_mlx_model_executor.cpp); R-036 property 1: M rows \
+                                 equal M single steps at M = 2, 4, 8 and 16";
+
 /// Every kernel variant in this source tree.
 ///
 /// The two references run inside the oracle's executor. Their suites are
@@ -301,12 +347,12 @@ const PAGED_ROWS: &str = "rt::paged_sdpa reads each sequence's own pages through
 ///
 /// The MLX rows are what `rt_mlx_model_executor.cpp` runs under the served
 /// settings, read from the executor's code: per band at most one of them
-/// fits each operation, so the served path needs no cost to choose. The
-/// executor refuses drafts on the served path (`TestArm::Off`), so none
-/// serves the verify phase although R-036 passed verify passes of 2, 4, 8 and
-/// 16 rows under its test arm. The executor implements full-attention and
-/// gated-delta layers with a dense feed-forward; MoE is refused by it and
-/// has no row here.
+/// fits each operation, so the served path needs no cost to choose. A verify
+/// pass (`build_verify`, 2 to 16 rows of one sequence, `om-server --draft`)
+/// has rows of its own, each the decode kernel of its operation, certified by
+/// R-036 alone: no other ledger row ran such a pass. The executor implements
+/// full-attention and gated-delta layers with a dense feed-forward; MoE is
+/// refused by it and has no row here.
 ///
 /// The paged read for decode is registered because it is what the server
 /// runs and what R-030, R-033 and R-034 ran; ledger rows R-021 and
@@ -384,17 +430,7 @@ pub const VARIANTS: &[Entry] = &[
         variant: KernelVariant::MlxRmsNorm,
         operations: &[Operation::Norm],
         layer_kinds: ATTN_AND_GD,
-        weights: WeightAccept::DenseCheckedAtLoad {
-            types: &[Dtype::F32, Dtype::F16, Dtype::Bf16],
-            check: "native/rt/rt_mlx_model_executor.cpp at 333d0de: the constructor runs \
-                    load() then check_tensors() (lines 481-482); load() converts every float32 \
-                    or float16 tensor but A_log and dt_bias to bfloat16 (line 634); \
-                    check_tensors() calls expect(name, bfloat16, shape) on model.norm.weight \
-                    (728), input_layernorm and post_attention_layernorm (736-737), q_norm and \
-                    k_norm (745-746) and linear_attn.norm (758); expect() fails \
-                    RT_INVALID_ARGUMENT on a missing tensor or another element type or shape \
-                    (663-672)",
-        },
+        weights: NORM_WEIGHTS,
         ..MLX
     },
     // One row (a decode step of one sequence, or a one-token prefill
@@ -470,13 +506,7 @@ pub const VARIANTS: &[Entry] = &[
     // thread's state does not grow with the rows (H-ROWS-SPILL).
     Entry {
         variant: KernelVariant::RtQmvRows,
-        family: Family::EqualTo {
-            variant: KernelVariant::MlxQmv,
-            evidence: "native/rt/rt_qmv_rows.h sums every row as MLX's qmv_fast sums it alone, \
-                       factored as it is (K-LIN-3, K-LIN-6); R-036 property 1 (M rows equal M \
-                       single steps at M = 2, 4, 8, 16); the text rebuilt since (b6880a8a) gave \
-                       MLX's bits on the M1 (evidence/m1/nightly-2026-12-21/pr117)",
-        },
+        family: ROWS_AS_QMV,
         operations: &[Operation::Linear, Operation::Head],
         layer_kinds: ATTN_AND_GD,
         phases: &[Phase::Decode],
@@ -552,10 +582,7 @@ pub const VARIANTS: &[Entry] = &[
         // The snapshot store reads and writes its rows from the host.
         capability: Capability::UnifiedMemory,
         layer_kinds: KindSet::of(&[LayerKind::GatedDelta]),
-        stores: Storage {
-            kv: None,
-            state: Some(Dtype::F32),
-        },
+        stores: GD_STATE,
         ..MLX
     },
     // The dense feed-forward's activation: the compiled `swiglu`.
@@ -572,6 +599,62 @@ pub const VARIANTS: &[Entry] = &[
         layer_kinds: KindSet::NONE,
         certified: SERVED_UNDER_LOAD,
         ..MLX
+    },
+    // A verify pass, row by row the decode step's kernels.
+    Entry {
+        variant: KernelVariant::MlxEmbed,
+        operations: &[Operation::Embed],
+        layer_kinds: KindSet::NONE,
+        weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
+        form: Some(DequantForm::PerWeight),
+        ..VERIFY
+    },
+    Entry {
+        variant: KernelVariant::MlxRmsNorm,
+        operations: &[Operation::Norm],
+        layer_kinds: ATTN_AND_GD,
+        weights: NORM_WEIGHTS,
+        ..VERIFY
+    },
+    Entry {
+        variant: KernelVariant::RtQmvRows,
+        family: ROWS_AS_QMV,
+        operations: &[Operation::Linear, Operation::Head],
+        layer_kinds: ATTN_AND_GD,
+        weights: WeightAccept::AffineOneOf(SERVED_AFFINE),
+        form: Some(DequantForm::Factored),
+        ..VERIFY
+    },
+    VERIFY,
+    Entry {
+        variant: KernelVariant::RtPagedSdpa,
+        operations: &[Operation::AttentionPaged],
+        capability: Capability::UnifiedMemory,
+        stores: MLX_PAGES,
+        row_invariance: RowInvariance::Proven {
+            evidence: VERIFY_PAGED_ROWS,
+        },
+        ..VERIFY
+    },
+    Entry {
+        variant: KernelVariant::MlxGatedDelta,
+        operations: &[Operation::GatedDeltaUpdate],
+        capability: Capability::UnifiedMemory,
+        layer_kinds: KindSet::of(&[LayerKind::GatedDelta]),
+        stores: GD_STATE,
+        ..VERIFY
+    },
+    Entry {
+        variant: KernelVariant::MlxSwiglu,
+        operations: &[Operation::Activation],
+        layer_kinds: ATTN_AND_GD,
+        ..VERIFY
+    },
+    Entry {
+        variant: KernelVariant::MlxArgmax,
+        operations: &[Operation::Sample],
+        layer_kinds: KindSet::NONE,
+        ..VERIFY
     },
 ];
 
@@ -1890,19 +1973,21 @@ mod tests {
                 assert_eq!(e.class, KernelClass::Oracle, "{}", e.variant);
                 assert_eq!(e.backend, Backend::Reference, "{}", e.variant);
             } else {
-                // The served MLX kernels: throughput, on Metal, never in
-                // verify, certified on the M1 by rows whose pin holds the
-                // entry's code. The joint pass `rt_qmv_rows` exists from
-                // R-036's pin on and is certified by R-036 alone (card K-LIN-3
-                // §9); every other entry ran at the pins of R-030, R-033 and
-                // R-034, which hold no joint pass.
+                // The served MLX kernels: throughput, on Metal, certified on
+                // the M1 by rows whose pin holds the entry's code. The joint
+                // pass `rt_qmv_rows` exists from R-036's pin on and is
+                // certified by R-036 alone (card K-LIN-3 §9), and so is a
+                // verify pass, which has entries of its own; every other entry
+                // ran at the pins of R-030, R-033 and R-034, which hold no
+                // joint pass.
                 assert_eq!(e.class, KernelClass::Throughput, "{}", e.variant);
                 assert_eq!(e.backend, Backend::Mlx, "{}", e.variant);
                 assert_eq!(e.device, Device::Accelerator(AcceleratorKind::Metal));
-                assert!(!e.phases.contains(&Phase::Verify), "{}", e.variant);
+                let verify = e.phases == [Phase::Verify];
+                assert_eq!(e.phases.contains(&Phase::Verify), verify, "{}", e.variant);
                 let rows: Vec<&str> = e.certified.iter().map(|(_, r)| *r).collect();
                 assert!(e.certified.iter().all(|(c, _)| *c == MACOS_ARM64));
-                if e.variant == KernelVariant::RtQmvRows {
+                if verify || e.variant == KernelVariant::RtQmvRows {
                     assert_eq!(rows, ["R-036"], "{}", e.variant);
                 } else {
                     assert!(

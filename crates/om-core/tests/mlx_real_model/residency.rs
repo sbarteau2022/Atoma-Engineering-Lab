@@ -93,7 +93,7 @@ fn open(real: &Real, arm: Arm) -> Engine {
 }
 
 /// The held-out text's tokens, a different stretch for each stream.
-fn prompt(stream: usize, len: usize) -> Vec<u32> {
+pub(super) fn prompt(stream: usize, len: usize) -> Vec<u32> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../evidence/m1/mlx3/held-out/held-c.u32");
     std::fs::read(&path)

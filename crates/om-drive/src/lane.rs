@@ -65,10 +65,12 @@
 
 use crate::policy::{acting_gate, cost, refuse, RegSide, RegulatedPolicy, Shared};
 use om_engine_ir::substrate::Backend;
+use om_engine_sys::engine::{SeqTops, TOP_IDS};
 use om_ir::digest::hex;
 use om_ir::digest::Digest32;
 use om_ir::q32::Q32_31;
 use om_ir::OmError;
+use om_regulator::counted::{Counted, Lengths, HISTORY};
 use om_regulator::ir::chance::{check_prices, Held, Price};
 use om_regulator::ir::proposal::{
     Proposal, ProposalBinding, ProposalFields, ProposalKind, ProposalVerdict,
@@ -102,6 +104,83 @@ pub const LOOKUP_LANE: &str = "lookup";
 /// The name lane R's proposer key is made from (packet TORUS-RECALL).
 pub const RECALL_LANE: &str = "recall";
 
+/// The name lane N's proposer key is made from (packet SPEC-D8).
+pub const COUNTED_LANE: &str = "counted";
+
+/// The activation entry that states the draft lane, and its value without
+/// one (packet DRAFT-ON).
+pub const STATED: &str = "draft";
+pub const NO_LANE: &str = "off";
+
+/// The drafts the MLX executor verifies in one pass, longest first: 16, 8, 4
+/// and 2 rows, the passes PR-VERIFY-M-1 found equal to single steps (R-036).
+pub(crate) const MLX_DRAFTS: [u8; 4] = {
+    let [a, b, c, d] = om_intel::VERIFY_ROWS;
+    [d as u8 - 1, c as u8 - 1, b as u8 - 1, a as u8 - 1]
+};
+
+/// Lane N (packet SPEC-D8, [`om_regulator::counted`]): what a step costs, as
+/// the driver measured it when it opened ([`crate::price`]) or the operator
+/// did (`--draft-prices`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CountedLane {
+    /// The lengths a draft can have and the price of a step with each,
+    /// longest first.
+    pub prices: Vec<Price>,
+    /// What a plain step costs more, in hundredths of one, when none was
+    /// queued behind the step before it. 0 without the overlapped step.
+    pub after: u32,
+}
+
+/// As `--draft-prices` takes it.
+impl std::fmt::Display for CountedLane {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{},after={}", in_words(&self.prices), self.after)
+    }
+}
+
+impl std::str::FromStr for CountedLane {
+    type Err = OmError;
+
+    /// The inverse of its `Display`. The lengths and prices are checked by
+    /// [`DraftLane::check`].
+    fn from_str(v: &str) -> Result<CountedLane, OmError> {
+        v.rsplit_once(",after=")
+            .and_then(|(prices, after)| {
+                Some(CountedLane {
+                    prices: parse_prices(prices)?,
+                    after: after.parse().ok()?,
+                })
+            })
+            .ok_or_else(|| {
+                refuse(
+                    "drive.lane",
+                    "need lengths and their prices in hundredths of a plain step, then what the step after a draft costs more, as 3=180,1=127,after=36",
+                    format!("got={v}"),
+                )
+            })
+    }
+}
+
+/// `N=C,...`: draft lengths and what a step with each costs.
+pub fn parse_prices(v: &str) -> Option<Vec<Price>> {
+    v.split(',')
+        .map(|part| {
+            let (length, hundredths) = part.split_once('=')?;
+            Some(Price {
+                length: length.parse().ok()?,
+                hundredths: hundredths.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+impl CountedLane {
+    fn rule(&self) -> Result<Counted, OmError> {
+        Counted::new(&self.prices, self.after, Lengths::Priced, HISTORY)
+    }
+}
+
 /// Lane R's store and read rule (`om_torus::recall_store`, packet
 /// TORUS-RECALL, `evidence/review/toroidal-recall-r22.txt`). Two lanes are
 /// equal when their stores have the same digest and their rules agree.
@@ -120,7 +199,7 @@ pub struct RecallLane {
     pub pools: Option<Vec<Price>>,
 }
 
-/// `3=216,1=163`, as `--draft-pools` takes it.
+/// `3=216,1=163`, as `--draft-pools` and `--draft-prices` take them.
 fn in_words(prices: &[Price]) -> String {
     let each: Vec<String> = prices
         .iter()
@@ -162,7 +241,25 @@ pub enum DraftSource {
     /// Lane R: a store of earlier sessions read by the toroidal recall
     /// store's rule (`--draft recall --recall-store FILE`).
     Recall(RecallLane),
+    /// Lane N: every repeat, and what the model itself ranked next
+    /// (`--draft counted --draft-prices ...`).
+    Counted(CountedLane),
+    /// Packet DRAFT-ON. Lane N at the prices the driver measures when it
+    /// opens ([`crate::price`]): `--draft counted` without prices. Opening
+    /// makes it [`DraftSource::Counted`], or no lane where no pass pays for
+    /// itself, so no run is recorded under it. With a number, what the MLX
+    /// engine is served with by default, no lane either where checking three
+    /// drafts costs more than that many hundredths of a plain step. To
+    /// [`crate::verify_run`] it says: the lane the run's activation states.
+    CountedAtOpen(Option<u32>),
 }
+
+/// Checking three drafts, a pass of 4 rows, at more than this many hundredths
+/// of a plain step: the default is no lane. Set by the lines of the second
+/// timing (`evidence/metal4/draft-on/PREREG-2.txt`): on one chip the 8-bit
+/// model paid 162 to 191 there and gained on every kind of prompt, the 4-bit
+/// one 255 to 288 and was not shown to.
+pub const DEAR: u32 = 225;
 
 /// How many tokens the lane drafts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,8 +290,25 @@ pub struct DraftLane {
 impl DraftLane {
     /// Refuses a fixed length outside `1..=16`, a negative `β`, and pools with
     /// prices the regulator refuses, another read rule than the one they were
-    /// tested under, a length the lane never drafts, or `β` beside them.
+    /// tested under, a length the lane never drafts, or `β` beside them. Lane
+    /// N measures its own lines out by its prices, so it takes neither a fixed
+    /// length nor `β`.
     pub fn check(&self) -> Result<(), OmError> {
+        if let DraftSource::Counted(c) = &self.source {
+            c.rule()?;
+        }
+        if self.is_counted() && (self.length != DraftLength::MatchLength || self.efe_beta.is_some())
+        {
+            return Err(refuse(
+                "drive.lane",
+                "the counted lane chooses its lengths by its prices",
+                format!(
+                    "length={:?}, efe_beta={}",
+                    self.length,
+                    self.efe_beta.is_some()
+                ),
+            ));
+        }
         if let Some(prices) = self.pools() {
             check_prices(prices)?;
             let most = match self.length {
@@ -237,10 +351,74 @@ impl DraftLane {
         Ok(())
     }
 
+    /// Lane N at the prices the driver measures when it opens.
+    pub fn counted_at_open() -> DraftLane {
+        DraftLane {
+            length: DraftLength::MatchLength,
+            source: DraftSource::CountedAtOpen(None),
+            efe_beta: None,
+        }
+    }
+
+    /// The same, and no lane where checking a draft costs more than [`DEAR`]:
+    /// what a server drafts with when nobody asked.
+    pub fn counted_where_cheap() -> DraftLane {
+        DraftLane {
+            source: DraftSource::CountedAtOpen(Some(DEAR)),
+            ..DraftLane::counted_at_open()
+        }
+    }
+
+    /// The driver measures this lane's prices when it opens, and states it.
+    pub fn is_measured_at_open(&self) -> bool {
+        matches!(self.source, DraftSource::CountedAtOpen(_))
+    }
+
+    /// Lane N, whoever measures its prices.
+    pub(crate) fn is_counted(&self) -> bool {
+        matches!(self.source, DraftSource::Counted(_)) || self.is_measured_at_open()
+    }
+
+    /// What a run's activation says under [`STATED`].
+    pub fn stated(&self) -> String {
+        let source = match &self.source {
+            DraftSource::Session => LOOKUP_LANE.to_owned(),
+            DraftSource::Recall(_) => RECALL_LANE.to_owned(),
+            DraftSource::Counted(c) => format!("{COUNTED_LANE} {c}"),
+            DraftSource::CountedAtOpen(_) => format!("{COUNTED_LANE} (not measured yet)"),
+        };
+        format!("{source} {:?}", self.length)
+    }
+
+    /// The lane a run was made under, read from what its activation says
+    /// under [`STATED`]: `None` for `off`. Lanes S and R are refused: `S`
+    /// has nothing measured in it, and `R` needs its store.
+    pub(crate) fn from_stated(said: &str) -> Result<Option<DraftLane>, OmError> {
+        if said == NO_LANE {
+            return Ok(None);
+        }
+        let counted = said
+            .strip_prefix(COUNTED_LANE)
+            .and_then(|v| v.trim_start().split_once(' '));
+        let Some((prices, "MatchLength")) = counted else {
+            return Err(refuse(
+                "drive.verify",
+                "the run had a draft lane that its record does not spell out; replay with the run's draft flags",
+                format!("draft=\"{said}\""),
+            ));
+        };
+        let lane = DraftLane {
+            source: DraftSource::Counted(prices.parse()?),
+            ..DraftLane::counted_at_open()
+        };
+        lane.check()?;
+        Ok(Some(lane))
+    }
+
     pub(crate) fn pools(&self) -> Option<&[Price]> {
         match &self.source {
             DraftSource::Recall(r) => r.pools.as_deref(),
-            DraftSource::Session => None,
+            DraftSource::Session | DraftSource::Counted(_) | DraftSource::CountedAtOpen(_) => None,
         }
     }
 
@@ -261,6 +439,22 @@ impl DraftLane {
     }
 
     fn base_rules(&self) -> String {
+        if self.is_measured_at_open() {
+            return "lane N (counted), its prices not measured yet".to_string();
+        }
+        if let DraftSource::Counted(c) = &self.source {
+            return format!(
+                "lane N (counted): the rule of om_regulator::counted over every token of the one greedy decode sequence of a step, \
+                 what earlier requests without a salt left, and the {TOP_IDS} tokens the model ranked highest after each token of a step it ran alone in; \
+                 drafts its likeliest line at the length its counts and these prices find worth it \
+                 (length=hundredths of a plain step): {}, a plain step not queued ahead {} more, \
+                 at most {HISTORY} tokens of earlier requests, at most the core's cap, cut before the request's first stop token; \
+                 the proposal is bound to the model identity, the prefix chain hash, the regulator policy and the step, \
+                 and only a proposal the regulator admits is planned",
+                in_words(&c.prices),
+                c.after
+            );
+        }
         if let DraftSource::Recall(r) = &self.source {
             let p = r.store.params();
             let length = match self.length {
@@ -908,6 +1102,10 @@ pub(crate) struct LaneState {
     /// chances whose tokens do not all exist yet, oldest first.
     held: Option<Held>,
     waiting: BTreeMap<u64, VecDeque<Waiting>>,
+    /// Lane N: the rule and all it has seen, and whether the step being
+    /// planned is one it wants no other queued behind.
+    counted: Option<Counted>,
+    pub hold: bool,
     pub planned: Option<Planned>,
     pub tables: LaneTables,
     /// What the last ask cost, counted where the work is done: tokens
@@ -921,12 +1119,20 @@ pub(crate) struct LaneState {
 }
 
 impl LaneState {
-    pub fn new(config: DraftLane, model: Digest32, policy: Digest32) -> LaneState {
-        let name = match config.source {
-            DraftSource::Session => LOOKUP_LANE,
-            DraftSource::Recall(_) => RECALL_LANE,
+    pub fn new(config: DraftLane, model: Digest32, policy: Digest32) -> Result<LaneState, OmError> {
+        let (name, counted) = match &config.source {
+            DraftSource::Session => (LOOKUP_LANE, None),
+            DraftSource::Recall(_) => (RECALL_LANE, None),
+            DraftSource::Counted(c) => (COUNTED_LANE, Some(c.rule()?)),
+            DraftSource::CountedAtOpen(_) => {
+                return Err(refuse(
+                    "drive.lane",
+                    "the counted lane has no prices yet",
+                    "source=CountedAtOpen",
+                ))
+            }
         };
-        LaneState {
+        Ok(LaneState {
             key: lane_key(name),
             config,
             model,
@@ -936,13 +1142,20 @@ impl LaneState {
             cursors: BTreeMap::new(),
             held: None,
             waiting: BTreeMap::new(),
+            counted,
+            hold: false,
             planned: None,
             tables: LaneTables::default(),
             #[cfg(test)]
             last_ask: (None, None),
             #[cfg(test)]
             last_appended: 0,
-        }
+        })
+    }
+
+    /// Whether this is lane N.
+    pub fn is_counted(&self) -> bool {
+        self.counted.is_some()
     }
 
     /// Drops what the lane holds for a sequence that ended or gave up its
@@ -952,6 +1165,48 @@ impl LaneState {
         self.chains.remove(&seq);
         self.cursors.remove(&seq);
         self.waiting.remove(&seq);
+        if let Some(rule) = &mut self.counted {
+            rule.close(seq);
+        }
+    }
+
+    /// Lane N: what the step just run brought. `drafted` drafts were planned;
+    /// `wrote` names each sequence that wrote tokens, the token before them,
+    /// the tokens, and what the model ranked.
+    pub fn learn(&mut self, drafted: usize, wrote: &[(u64, u32, Vec<u32>, &SeqTops)]) {
+        if let Some(rule) = &mut self.counted {
+            rule.pay(drafted, wrote.iter().map(|w| w.2.len()).sum());
+            for (seq, before, tokens, tops) in wrote {
+                rule.take(*seq, *before, tokens, &tops.rows, &tops.last);
+            }
+        }
+    }
+
+    /// Lane N: the line the rule drafts after what the sequence holds.
+    fn propose_counted(&mut self, view: &DraftView<'_>) -> Result<Option<Proposal>, OmError> {
+        let Some(rule) = &mut self.counted else {
+            return Ok(None);
+        };
+        if rule.text(view.seq_id) != Some(view.tokens) {
+            // A salted request leaves no text and no rows for others.
+            rule.open(view.seq_id, view.tokens, !view.salt.is_empty());
+        }
+        let draft = rule.draft(view.seq_id, view.cap as usize, view.stop_tokens);
+        self.hold = draft.hold;
+        if draft.tokens.is_empty() {
+            return Ok(None);
+        }
+        let (prefix, _) = fold_prefix(view.chain, view.tokens, view.page_tokens, view.salt);
+        let fields = ProposalFields {
+            kind: ProposalKind::Counted,
+            model: self.model,
+            prefix,
+            prefix_len: view.tokens.len() as u32,
+            policy: self.policy,
+            made_at_step: u64::from(view.steps),
+            expires_after_steps: 0,
+        };
+        Proposal::new(fields, draft.tokens).map(Some)
     }
 
     /// Packet POOLS. Compares `token`, the next one `seq` produced, with what
@@ -1110,6 +1365,9 @@ impl LaneState {
             let r = r.clone();
             return self.propose_recall(&r, view);
         }
+        if self.counted.is_some() {
+            return self.propose_counted(view);
+        }
         let a = self
             .automata
             .entry(view.seq_id)
@@ -1163,7 +1421,19 @@ impl LaneState {
     }
 }
 
-/// The regulated policy with the draft lane (S or R) as its draft rule. Every
+/// The proposal cut to a length `backend` verifies in one pass: any on the
+/// reference executor, the longest of [`MLX_DRAFTS`] that fits on MLX.
+fn as_verified(backend: Backend, proposal: Proposal) -> Result<Proposal, OmError> {
+    let offered = proposal.tokens();
+    let fits = MLX_DRAFTS.map(usize::from);
+    let n = match fits.into_iter().find(|n| *n <= offered.len()) {
+        Some(n) if backend == Backend::Mlx && n < offered.len() => n,
+        _ => return Ok(proposal),
+    };
+    Proposal::new(proposal.fields(), offered[..n].to_vec())
+}
+
+/// The regulated policy with the draft lane (S, R or N) as its draft rule. Every
 /// other decision point is the regulated policy's.
 pub(crate) struct DraftingPolicy {
     inner: RegulatedPolicy,
@@ -1205,6 +1475,7 @@ impl DraftingPolicy {
         let Some(proposal) = lane.propose(view)? else {
             return Ok(Vec::new());
         };
+        let proposal = as_verified(*backend, proposal)?;
         // Before the admission: a proposal the regulator admits is verified.
         let Some(proposal) = lane.by_pools(reg, *backend, view.seq_id, proposal)? else {
             return Ok(Vec::new());
@@ -1551,6 +1822,31 @@ mod tests {
         }
     }
 
+    /// On MLX a proposal is cut to a pass the executor verifies.
+    #[test]
+    fn a_proposal_is_cut_to_the_longest_verified_pass_on_mlx() {
+        let fields = ProposalFields {
+            kind: ProposalKind::Lookup,
+            model: digest(1),
+            prefix: digest(2),
+            prefix_len: 9,
+            policy: digest(3),
+            made_at_step: 4,
+            expires_after_steps: 0,
+        };
+        for n in 1..=MAX_DRAFTS {
+            let whole = Proposal::new(fields, (0..u32::from(n)).collect()).unwrap();
+            let cut = as_verified(Backend::Mlx, whole.clone()).unwrap();
+            let most = [1, 3, 7, 15].into_iter().filter(|m| *m <= n).max().unwrap();
+            assert_eq!(cut.tokens(), &whole.tokens()[..usize::from(most)]);
+            assert_eq!(cut.fields(), fields);
+            assert_eq!(
+                as_verified(Backend::Reference, whole.clone()).unwrap(),
+                whole
+            );
+        }
+    }
+
     // ------------------------------------------- what the lane proposes
 
     /// The chain the core holds when it asks about `tokens`: the full pages
@@ -1592,7 +1888,8 @@ mod tests {
             },
             digest(1),
             digest(2),
-        );
+        )
+        .unwrap();
         let chain = core_chain(tokens, 4, b"s");
         lane.propose(&view(tokens, &chain, stop, cap))
             .unwrap()
@@ -1638,7 +1935,8 @@ mod tests {
             },
             digest(1),
             digest(2),
-        );
+        )
+        .unwrap();
         let chain = core_chain(tokens, 4, b"s");
         let p = lane.propose(&view(tokens, &chain, stop, cap)).unwrap();
         (p, lane)
@@ -1711,7 +2009,8 @@ mod tests {
             },
             digest(1),
             digest(2),
-        );
+        )
+        .unwrap();
         // The sequence grows one token a step; each step's proposal is the
         // store's own fresh read of the whole context (exact key, then scope).
         let text = [0u32, 1, 3, 6, 3, 4, 3];
@@ -1807,7 +2106,8 @@ mod tests {
             },
             digest(1),
             digest(2),
-        );
+        )
+        .unwrap();
         let chain = core_chain(&t, 4, b"s");
         let p = lane.propose(&view(&t, &chain, &[], 16)).unwrap().unwrap();
         let fields = p.header(proposal_digest(&p)).fields();
@@ -1849,11 +2149,7 @@ mod tests {
             know: crate::policy::Knowledge::new(),
             fault: None,
             backend: om_engine_ir::substrate::Backend::Reference,
-            lane: Some(LaneState::new(
-                lane.clone(),
-                digest(1),
-                policy_digest(&policy),
-            )),
+            lane: Some(LaneState::new(lane.clone(), digest(1), policy_digest(&policy)).unwrap()),
         }));
         shared
             .borrow_mut()
@@ -2532,21 +2828,14 @@ mod tests {
     }
 }
 
-// The integration tests' fixtures, as `writer.rs` loads them for its own
-// unit tests (whose copy is private to that module).
-#[cfg(test)]
-#[allow(clippy::duplicate_mod)]
-#[path = "../tests/common/mod.rs"]
-mod common;
-
 /// Planted faults at the recorder's two draft refusals (packet B1-LANE). The
 /// reference engine answers a verify correctly, so each fault is planted in
 /// its real report before the recorder reads it.
 #[cfg(test)]
 mod record_faults {
-    use super::common::{prompt, request, Fixture};
     use crate::map::{engine_plan, engine_plan_with_drafts, AdmittedDrafts};
     use crate::record::Recorder;
+    use crate::writer::common::{prompt, request, Fixture};
     use om_engine_ir::model::Dtype;
     use om_engine_sys::engine::{Engine, PageId, PoolConfig, StepReport};
     use om_sched::abi::{PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
@@ -2596,16 +2885,16 @@ mod record_faults {
     }
 
     #[test]
-    fn a_lane_on_another_executor_than_the_reference_one_is_refused_by_name() {
+    fn what_the_mlx_executor_does_not_verify_is_refused_by_name() {
         use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
         use crate::pipeline::{build_engine, Pipeline};
         use crate::policy::RegSide;
         use om_engine_ir::substrate::Backend;
         use om_regulator::ir::regulator::Mode;
         let f = Fixture::new(false);
-        let cfg = DriveConfig {
-            sched: super::common::sched_config(&f, super::common::Shape::small()),
-            regulator: lane_regulator_policy(Mode::Shadow, 6, unit_weights().unwrap()).unwrap(),
+        let cfg = |mode| DriveConfig {
+            sched: crate::writer::common::sched_config(&f, crate::writer::common::Shape::small()),
+            regulator: lane_regulator_policy(mode, 6, unit_weights().unwrap()).unwrap(),
             ms_per_tick: 1,
             pipeline_depth: 1,
             length_history: crate::LengthHistory::Withheld,
@@ -2621,33 +2910,61 @@ mod record_faults {
             kernels: None,
             draft: None,
         };
-        let lane = super::DraftLane {
-            length: super::DraftLength::MatchLength,
-            source: crate::DraftSource::Session,
-            efe_beta: None,
+        let lane = |prices: Option<&[(u8, u32)]>| {
+            let price = |&(length, hundredths): &(u8, u32)| om_regulator::ir::chance::Price {
+                length,
+                hundredths,
+            };
+            let counted = |p: &[(u8, u32)]| super::CountedLane {
+                prices: p.iter().map(price).collect(),
+                after: 0,
+            };
+            super::DraftLane {
+                length: super::DraftLength::MatchLength,
+                source: prices.map_or(crate::DraftSource::Session, |p| {
+                    crate::DraftSource::Counted(counted(p))
+                }),
+                efe_beta: None,
+            }
         };
-        let open = |backend| {
+        let open = |mode, backend, lane| {
+            let cfg = cfg(mode);
             let engine = build_engine(&cfg, &spec, &f.identity).unwrap();
+            let reg = RegSide::live(cfg.regulator);
             Pipeline::open(
                 &cfg,
                 engine,
                 f.identity.clone(),
-                RegSide::live(cfg.regulator),
+                reg,
                 backend,
                 None,
-                Some(lane.clone()),
+                Some(lane),
             )
+            .map(|_| ())
         };
-        let Err(e) = open(Backend::Mlx) else {
-            panic!("a lane opened on the MLX backend");
-        };
-        let e = e.to_string();
-        assert!(
-            e.starts_with("drive.lane: the draft lane verifies on the reference executor only")
-                && e.contains("executor=mlx"),
-            "{e}"
-        );
-        assert!(open(Backend::Reference).is_ok());
+        let (session, passes) = (lane(None), lane(Some(&[(3, 180), (1, 127)])));
+        for backend in [Backend::Reference, Backend::Mlx] {
+            open(Mode::Shadow, backend, session.clone()).unwrap();
+            open(Mode::Shadow, backend, passes.clone()).unwrap();
+        }
+        // A pass of three rows, which no parity run covers.
+        let odd = lane(Some(&[(2, 160)]));
+        open(Mode::Shadow, Backend::Reference, odd.clone()).unwrap();
+        let e = open(Mode::Shadow, Backend::Mlx, odd)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("length=2, verified=[15, 7, 3, 1]"), "{e}");
+        // An acting regulator has no lossless set of lengths there, and none
+        // of its own for the counted lane anywhere.
+        open(Mode::Acting, Backend::Reference, session.clone()).unwrap();
+        for (backend, lane) in [
+            (Backend::Mlx, session),
+            (Backend::Mlx, passes.clone()),
+            (Backend::Reference, passes),
+        ] {
+            let e = open(Mode::Acting, backend, lane).unwrap_err().to_string();
+            assert!(e.starts_with("drive.lane: an acting regulator"), "{e}");
+        }
     }
 
     #[test]
@@ -2784,10 +3101,10 @@ mod record_faults {
 /// decide.
 #[cfg(test)]
 mod open_faults {
-    use super::common::{sched_config, Fixture, Shape};
     use crate::config::{lane_regulator_policy, unit_weights, DriveConfig};
     use crate::pipeline::{build_engine, served_depth, ForwardEnv, Pipeline, ServedDepth};
     use crate::policy::RegSide;
+    use crate::writer::common::{sched_config, Fixture, Shape};
     use om_engine_ir::model::Dtype;
     use om_engine_ir::substrate::Backend;
     use om_regulator::ir::regulator::Mode;

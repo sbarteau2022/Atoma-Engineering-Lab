@@ -6,10 +6,13 @@
 // What the refusal is for is shown, not assumed: the last test runs the greedy rule on a NaN-first row and records
 // that it answers index 0 whatever the other values are, which is the wrong token returned as a good one.
 #include "../rt_sampling.h"
+#include "../rt_tops.h"
 #include "rt_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <vector>
 
@@ -97,6 +100,50 @@ RT_TEST(seeded_on_a_passed_row_is_fixed_by_its_inputs_and_stays_in_top_k) {
 
 // The fault the refusal closes, measured on the rule itself. A NaN in slot 0 makes every `logits[i] > logits[best]`
 // false, so the greedy rule answers 0 for any row; check_logits is what stops the caller from taking that answer.
+// rt_tops.h: the best of a row are what a stable sort puts first, on bfloat16 bits (whose ties are common) and
+// on float32, at lengths around the block the scan reads at once.
+RT_TEST(the_ranks_of_a_row_are_a_stable_sorts) {
+    for (const size_t n : {size_t(64), size_t(65), size_t(255), size_t(256), size_t(257), size_t(1000), size_t(248320)})
+        for (uint64_t seed = 1; seed <= 6; ++seed) {
+            std::vector<uint16_t> bits(n);
+            std::vector<float> wide(n);
+            for (size_t i = 0; i < n; ++i) {
+                const uint64_t r = rt::sampling_splitmix64(seed * 1000003 + i);
+                // Sign, an exponent near 1 and the seven bits after it: few values, many ties. Odd seeds: negatives only.
+                bits[i] = uint16_t(((r & 1) | (seed & 1)) << 15 | (0x3f00 + ((r >> 8) & 0x3ff)));
+                wide[i] = rt::top_value(bits[i]);
+            }
+            std::vector<uint32_t> order(n);
+            std::iota(order.begin(), order.end(), 0u);
+            std::stable_sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return wide[a] > wide[b]; });
+            const auto a = rt::top_ids<64>(bits.data(), n), b = rt::top_ids<64>(wide.data(), n);
+            const auto c = rt::top_ids<8>(bits.data(), n);
+            CHECK(std::equal(a.begin(), a.end(), order.begin()));
+            CHECK(std::equal(b.begin(), b.end(), order.begin()));
+            CHECK(std::equal(c.begin(), c.end(), order.begin()));
+        }
+}
+
+RT_TEST(the_odds_of_a_rows_best_are_minus_their_log_probability) {
+    // Four tokens at e^0, e^-1, e^-2, e^-3 and many far below.
+    std::vector<float> row(100, -200.0f);
+    row[7] = 0.0f;
+    row[3] = -1.0f;
+    row[90] = -2.0f;
+    row[12] = -3.0f;
+    const auto ids = rt::top_ids<8>(row.data(), row.size());
+    const double lse = rt::log_sum_exp(row.data(), row.size());
+    const double sum = std::log(1.0 + std::exp(-1.0) + std::exp(-2.0) + std::exp(-3.0));
+    CHECK(std::fabs(lse - sum) < 1e-12);
+    const auto odds = rt::top_odds(row.data(), ids, lse);
+    for (size_t j = 0; j < 4; ++j) CHECK(odds[j] == uint32_t(std::lround((sum + double(j)) * 1000)));
+    // What is out of the field's range is held at its end, on both sides.
+    row.assign(8, -300.0f);
+    row[0] = 300.0f;
+    CHECK(rt::top_odds(row.data(), rt::top_ids<8>(row.data(), 8), 300.0)[1] == 65535u);
+    CHECK(rt::top_odds(row.data(), rt::top_ids<8>(row.data(), 8), -301.0)[1] == 0u);
+}
+
 RT_TEST(the_greedy_rule_answers_zero_on_a_nan_first_row_and_the_check_refuses_that_row) {
     for (uint32_t winner : {5u, 33u, 63u}) {
         std::vector<float> v = ramp(64);

@@ -819,6 +819,13 @@ impl Driver {
         self.pipe.served()
     }
 
+    /// What the run runs under, as given with what opening measured
+    /// (packet DRAFT-ON: the `draft` entry of a lane that takes its prices
+    /// then).
+    pub fn activation(&self) -> Option<&crate::Activation> {
+        self.pipe.activation()
+    }
+
     /// Whether the engine copies what each step wrote for the recorder
     /// (step capture, packet ASYNC-1): on only when two steps are served.
     /// Without it the recorder reads pages live, and the page digest check

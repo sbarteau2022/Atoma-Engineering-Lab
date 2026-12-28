@@ -119,7 +119,8 @@ class Suites(unittest.TestCase):
     def test_every_suite_is_built_and_run_once_in_the_order_of_the_list(self):
         self.everything()
         there = {p.stem for p in (ROOT / "native/rt/tests").glob("test_*.cpp")}
-        gone = {"test_paged_sdpa"}  # needs a real layer's tensors: run_paged_sdpa_tests.sh
+        gone = {"test_paged_sdpa",  # needs a real layer's tensors: run_paged_sdpa_tests.sh
+                "test_mlx_cuda_rows"}  # needs MLX's CUDA library: test_what_the_cuda_library_builds
         if os.uname().sysname != "Darwin": gone |= {"test_paged_decode", "test_qmv_rows"}  # need Metal
         self.assertEqual(set(self.ran), there - gone)
         self.assertEqual(self.ran, self.heads)
@@ -241,6 +242,15 @@ class Suites(unittest.TestCase):
             self.assertNotIn("end", calls.read_text(), how)
             shutil.rmtree(calls.parent)
 
+    def test_a_suite_the_machine_cannot_run_is_named(self):
+        there = {p.stem for p in (ROOT / "native/rt/tests").glob("test_*.cpp")} - {"test_paged_sdpa"}
+        for n, (system, env) in enumerate([("Linux", {}), ("Linux", {"OM_MLX_ROOT": self.mlx}), ("Darwin", {"OM_MLX_ROOT": self.mlx}),
+                                           ("Linux", {"OM_MLX_ROOT": self.mlx, "OM_MLX_DEVICE": "cuda"})]):
+            shutil.rmtree(self.dir / system, ignore_errors=True)
+            out = self.run_suites(PATH=self.on(system), OUT_DIR=self.dir / f"out{n}", **env).stdout
+            note = " ".join(re.findall(r"^  MLX .*not run.*$", out, re.M))
+            self.assertEqual(set(re.findall(r"test_\w+", note)), there - set(self.ran), (system, env))
+
     def test_what_macos_builds(self):
         self.run_suites(OM_MLX_ROOT=str(self.mlx), PATH=self.on("Darwin"))
         self.assertFalse(self.fails)
@@ -259,6 +269,7 @@ class Suites(unittest.TestCase):
     def test_what_the_cuda_library_builds(self):
         self.run_suites(OM_MLX_ROOT=str(self.mlx), OM_MLX_DEVICE="cuda", PATH=self.on("Linux"))
         self.assertFalse(self.fails)
+        self.assertEqual(self.ran.count("test_mlx_cuda_rows"), 1)
         for c in self.built + self.linked:
             mlx = "-DRT_HAVE_MLX_EXECUTOR" in c
             self.assertEqual("-DRT_MLX_DEVICE_CUDA" in c, mlx)

@@ -1,0 +1,468 @@
+name, clocks.max.sm [MHz], clocks.max.memory [MHz], ecc.mode.current, power.limit [W]
+Tesla T4, 1590 MHz, 5001 MHz, Enabled, 70.00 W
+Tesla T4, 1590 MHz, 5001 MHz, Enabled, 70.00 W
+
+ROWS mlx 0.32.5 Device(gpu, 0) header f5735a0c019a9f30
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  10%|█         | 1/10 [00:00<00:01,  7.92it/s]Fetching 10 files:  30%|███       | 3/10 [00:00<00:00, 13.44it/s]Fetching 10 files:  70%|███████   | 7/10 [00:00<00:00, 18.81it/s]Fetching 10 files:  90%|█████████ | 9/10 [00:01<00:00,  6.42it/s]Fetching 10 files: 100%|██████████| 10/10 [00:08<00:00,  1.16it/s]
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (16, 32): 0.0268 ms, MLX 0.0269, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 2 split (16, 32): 0.0274 ms, MLX 0.0266, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 3 split (16, 32): 0.0258 ms, MLX 0.0338, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (16, 32): 0.0310 ms, MLX 0.0348, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 5 split (16, 32): 0.0276 ms, MLX 0.0306, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 6 split (16, 32): 0.0295 ms, MLX 0.0283, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 7 split (16, 32): 0.0281 ms, MLX 0.0361, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (16, 32): 0.0251 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (16, 32): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (16, 64): 0.0298 ms, MLX 0.0269, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (16, 64): 0.0274 ms, MLX 0.0348, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (16, 64): 0.0273 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (16, 64): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (32, 32): 0.0269 ms, MLX 0.0269, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (32, 32): 0.0253 ms, MLX 0.0348, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (32, 32): 0.0244 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (32, 32): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (32, 64): 0.0273 ms, MLX 0.0269, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (32, 64): 0.0275 ms, MLX 0.0348, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (32, 64): 0.0243 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (32, 64): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 1 split (16, 32): 0.0282 ms, MLX 0.0292, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 2 split (16, 32): 0.0260 ms, MLX 0.0378, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 3 split (16, 32): 0.0279 ms, MLX 0.0487, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 4 split (16, 32): 0.0303 ms, MLX 0.0589, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 5 split (16, 32): 0.0343 ms, MLX 0.0688, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 6 split (16, 32): 0.0344 ms, MLX 0.0823, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 7 split (16, 32): 0.0334 ms, MLX 0.0964, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 8 split (16, 32): 0.0304 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 512x1024 split (16, 32): ours 1.0206e-03 MLX 2.9629e-03 ratio 0.3445
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 1 split (16, 64): 0.0295 ms, MLX 0.0292, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 4 split (16, 64): 0.0294 ms, MLX 0.0589, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 8 split (16, 64): 0.0272 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 512x1024 split (16, 64): ours 1.0206e-03 MLX 2.9629e-03 ratio 0.3445
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 1 split (32, 32): 0.0283 ms, MLX 0.0292, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 4 split (32, 32): 0.0292 ms, MLX 0.0589, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 8 split (32, 32): 0.0416 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 512x1024 split (32, 32): ours 1.0206e-03 MLX 2.9629e-03 ratio 0.3445
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 1 split (32, 64): 0.0287 ms, MLX 0.0292, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 4 split (32, 64): 0.0313 ms, MLX 0.0589, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 8 split (32, 64): 0.0319 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 512x1024 split (32, 64): ours 1.0206e-03 MLX 2.9629e-03 ratio 0.3445
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 1 split (16, 32): 0.0311 ms, MLX 0.0592, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 2 split (16, 32): 0.0317 ms, MLX 0.0974, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 3 split (16, 32): 0.0368 ms, MLX 0.1345, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 4 split (16, 32): 0.0402 ms, MLX 0.1725, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 5 split (16, 32): 0.0580 ms, MLX 0.2097, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 6 split (16, 32): 0.0653 ms, MLX 0.2470, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 7 split (16, 32): 0.0696 ms, MLX 0.1396, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 8 split (16, 32): 0.0729 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x2048 split (16, 32): ours 6.8472e-05 MLX 2.9291e-04 ratio 0.2338
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 1 split (16, 64): 0.0374 ms, MLX 0.0592, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 4 split (16, 64): 0.0477 ms, MLX 0.1725, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 8 split (16, 64): 0.0708 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x2048 split (16, 64): ours 6.8472e-05 MLX 2.9291e-04 ratio 0.2338
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 1 split (32, 32): 0.0320 ms, MLX 0.0592, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 4 split (32, 32): 0.0495 ms, MLX 0.1725, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 8 split (32, 32): 0.1132 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x2048 split (32, 32): ours 6.8472e-05 MLX 2.9291e-04 ratio 0.2338
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 1 split (32, 64): 0.0303 ms, MLX 0.0592, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 4 split (32, 64): 0.0415 ms, MLX 0.1725, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x2048 rows 8 split (32, 64): 0.0705 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x2048 split (32, 64): ours 6.8472e-05 MLX 2.9291e-04 ratio 0.2338
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 1 split (16, 32): 0.0356 ms, MLX 0.0871, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 2 split (16, 32): 0.0417 ms, MLX 0.1535, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 3 split (16, 32): 0.0545 ms, MLX 0.2180, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 4 split (16, 32): 0.0569 ms, MLX 0.2808, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 5 split (16, 32): 0.0885 ms, MLX 0.1728, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 6 split (16, 32): 0.1042 ms, MLX 0.2042, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 7 split (16, 32): 0.1160 ms, MLX 0.2357, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 8 split (16, 32): 0.1272 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x3584 split (16, 32): ours 3.1623e-05 MLX 9.0514e-05 ratio 0.3494
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 1 split (16, 64): 0.0408 ms, MLX 0.0871, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 4 split (16, 64): 0.0611 ms, MLX 0.2808, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 8 split (16, 64): 0.1333 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x3584 split (16, 64): ours 3.1623e-05 MLX 9.0514e-05 ratio 0.3494
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 1 split (32, 32): 0.0367 ms, MLX 0.0871, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 4 split (32, 32): 0.0698 ms, MLX 0.2808, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 8 split (32, 32): 0.1912 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x3584 split (32, 32): ours 3.1623e-05 MLX 9.0514e-05 ratio 0.3494
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 1 split (32, 64): 0.0383 ms, MLX 0.0871, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 4 split (32, 64): 0.0540 ms, MLX 0.2808, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 1024x3584 rows 8 split (32, 64): 0.1116 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 1024x3584 split (32, 64): ours 3.1623e-05 MLX 9.0514e-05 ratio 0.3494
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 1 split (16, 32): 0.0294 ms, MLX 0.0621, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 2 split (16, 32): 0.0297 ms, MLX 0.1018, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 3 split (16, 32): 0.0308 ms, MLX 0.1291, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 4 split (16, 32): 0.0320 ms, MLX 0.1601, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 5 split (16, 32): 0.0337 ms, MLX 0.1948, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 6 split (16, 32): 0.0378 ms, MLX 0.2317, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 7 split (16, 32): 0.0415 ms, MLX 0.1390, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 8 split (16, 32): 0.0377 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 2048x1024 split (16, 32): ours 1.4966e-03 MLX 3.7605e-03 ratio 0.3980
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 1 split (16, 64): 0.0366 ms, MLX 0.0621, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 4 split (16, 64): 0.0389 ms, MLX 0.1601, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 8 split (16, 64): 0.0357 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 2048x1024 split (16, 64): ours 1.4966e-03 MLX 3.7605e-03 ratio 0.3980
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 1 split (32, 32): 0.0366 ms, MLX 0.0621, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 4 split (32, 32): 0.0406 ms, MLX 0.1601, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 8 split (32, 32): 0.0594 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 2048x1024 split (32, 32): ours 1.4966e-03 MLX 3.7605e-03 ratio 0.3980
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 1 split (32, 64): 0.0364 ms, MLX 0.0621, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 4 split (32, 64): 0.0390 ms, MLX 0.1601, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 2048x1024 rows 8 split (32, 64): 0.0419 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 2048x1024 split (32, 64): ours 1.4966e-03 MLX 3.7605e-03 ratio 0.3980
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 1 split (16, 32): 0.0322 ms, MLX 0.0475, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 2 split (16, 32): 0.0316 ms, MLX 0.0737, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 3 split (16, 32): 0.0322 ms, MLX 0.1120, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 4 split (16, 32): 0.0348 ms, MLX 0.1499, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 5 split (16, 32): 0.0453 ms, MLX 0.1823, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 6 split (16, 32): 0.0494 ms, MLX 0.2144, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 7 split (16, 32): 0.0538 ms, MLX 0.2482, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 8 split (16, 32): 0.0547 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 3584x1024 split (16, 32): ours 7.2778e-04 MLX 1.7868e-03 ratio 0.4073
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 1 split (16, 64): 0.0387 ms, MLX 0.0475, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 4 split (16, 64): 0.0425 ms, MLX 0.1499, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 8 split (16, 64): 0.0476 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 3584x1024 split (16, 64): ours 7.2778e-04 MLX 1.7868e-03 ratio 0.4073
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 1 split (32, 32): 0.0387 ms, MLX 0.0475, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 4 split (32, 32): 0.0454 ms, MLX 0.1499, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 8 split (32, 32): 0.0857 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 3584x1024 split (32, 32): ours 7.2778e-04 MLX 1.7868e-03 ratio 0.4073
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 1 split (32, 64): 0.0392 ms, MLX 0.0475, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 4 split (32, 64): 0.0423 ms, MLX 0.1499, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 3584x1024 rows 8 split (32, 64): 0.0553 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 3584x1024 split (32, 64): ours 7.2778e-04 MLX 1.7868e-03 ratio 0.4073
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 1 split (16, 32): 0.0356 ms, MLX 0.0534, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 2 split (16, 32): 0.0340 ms, MLX 0.0889, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 3 split (16, 32): 0.0345 ms, MLX 0.1545, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 4 split (16, 32): 0.0380 ms, MLX 0.2035, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 5 split (16, 32): 0.0495 ms, MLX 0.2454, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 6 split (16, 32): 0.0542 ms, MLX 0.2896, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 7 split (16, 32): 0.0590 ms, MLX 0.3337, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 8 split (16, 32): 0.0624 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 4096x1024 split (16, 32): ours 3.3820e-03 MLX 5.3954e-03 ratio 0.6268
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 1 split (16, 64): 0.0398 ms, MLX 0.0534, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 4 split (16, 64): 0.0508 ms, MLX 0.2035, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 8 split (16, 64): 0.0561 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 4096x1024 split (16, 64): ours 3.3820e-03 MLX 5.3954e-03 ratio 0.6268
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 1 split (32, 32): 0.0380 ms, MLX 0.0534, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 4 split (32, 32): 0.0474 ms, MLX 0.2035, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 8 split (32, 32): 0.0942 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 4096x1024 split (32, 32): ours 3.3820e-03 MLX 5.3954e-03 ratio 0.6268
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 1 split (32, 64): 0.0382 ms, MLX 0.0534, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 4 split (32, 64): 0.0417 ms, MLX 0.2035, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 4096x1024 rows 8 split (32, 64): 0.0616 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 4096x1024 split (32, 64): ours 3.3820e-03 MLX 5.3954e-03 ratio 0.6268
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 1 split (16, 32): 0.0428 ms, MLX 0.0685, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 2 split (16, 32): 0.0527 ms, MLX 0.1491, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 3 split (16, 32): 0.0524 ms, MLX 0.2311, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 4 split (16, 32): 0.0563 ms, MLX 0.3019, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 5 split (16, 32): 0.0669 ms, MLX 0.3832, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 6 split (16, 32): 0.0772 ms, MLX 0.4527, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 7 split (16, 32): 0.0846 ms, MLX 0.5375, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 8 split (16, 32): 0.0911 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 6144x1024 split (16, 32): ours 1.9160e-03 MLX 3.9819e-03 ratio 0.4812
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 1 split (16, 64): 0.0530 ms, MLX 0.0685, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 4 split (16, 64): 0.0698 ms, MLX 0.3019, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 8 split (16, 64): 0.0770 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 6144x1024 split (16, 64): ours 1.9160e-03 MLX 3.9819e-03 ratio 0.4812
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 1 split (32, 32): 0.0381 ms, MLX 0.0685, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 4 split (32, 32): 0.0568 ms, MLX 0.3019, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 8 split (32, 32): 0.1298 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 6144x1024 split (32, 32): ours 1.9160e-03 MLX 3.9819e-03 ratio 0.4812
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 1 split (32, 64): 0.0378 ms, MLX 0.0685, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 4 split (32, 64): 0.0540 ms, MLX 0.3019, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 6144x1024 rows 8 split (32, 64): 0.0811 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 6144x1024 split (32, 64): ours 1.9160e-03 MLX 3.9819e-03 ratio 0.4812
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 1 split (16, 32): 1.1169 ms, MLX 3.2001, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 2 split (16, 32): 1.1076 ms, MLX 6.0585, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 3 split (16, 32): 1.2185 ms, MLX 9.2391, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 4 split (16, 32): 1.6588 ms, MLX 12.3190, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 5 split (16, 32): 2.3947 ms, MLX 15.2481, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 6 split (16, 32): 2.7459 ms, MLX 18.3164, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 7 split (16, 32): 3.0711 ms, MLX 21.4043, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 8 split (16, 32): 3.3795 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 248320x1024 split (16, 32): ours 7.6374e-03 MLX 1.5016e-02 ratio 0.5086
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 1 split (16, 64): 1.2985 ms, MLX 3.2001, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 4 split (16, 64): 2.0536 ms, MLX 12.3190, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 8 split (16, 64): 2.8348 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 248320x1024 split (16, 64): ours 7.6374e-03 MLX 1.5016e-02 ratio 0.5086
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 1 split (32, 32): 1.0769 ms, MLX 3.2001, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 4 split (32, 32): 1.8077 ms, MLX 12.3190, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 8 split (32, 32): 5.0718 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 248320x1024 split (32, 32): ours 7.6374e-03 MLX 1.5016e-02 ratio 0.5086
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 1 split (32, 64): 1.0771 ms, MLX 3.2001, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 4 split (32, 64): 1.4603 ms, MLX 12.3190, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 248320x1024 rows 8 split (32, 64): 3.3386 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 248320x1024 split (32, 64): ours 7.6374e-03 MLX 1.5016e-02 ratio 0.5086
+STEP Qwen3.5-0.8B-8bit split (16, 32): products of a step, ms by rows 1=7.080 2=7.374 3=7.923 4=8.960 5=11.597 6=13.052 7=14.147 8=14.770
+STEP Qwen3.5-0.8B-8bit split (16, 64): products of a step, ms by rows 1=8.313 4=10.303 8=13.695
+STEP Qwen3.5-0.8B-8bit split (32, 32): products of a step, ms by rows 1=7.464 4=10.146 8=21.842
+STEP Qwen3.5-0.8B-8bit split (32, 64): products of a step, ms by rows 1=7.498 4=9.074 8=14.204
+STEP Qwen3.5-0.8B-8bit MLX: products of a step, ms by rows 1=12.980 2=22.080 3=32.285 4=41.891 5=46.980 6=55.497 7=58.960
+STEP Qwen3.5-0.8B-8bit: split chosen (16, 32), rows with other bits than alone, all products 0
+STEP Qwen3.5-0.8B-8bit: products took 111 s
+PASS Qwen3.5-0.8B-8bit mlx-lm: free step 15.17 ms; by rows, ms and free steps 1=18.87=1.244 2=24.08=1.587 3=31.50=2.077 4=42.59=2.808 5=51.68=3.407 6=62.25=4.105 7=71.53=4.717 8=176.35=11.628 first ids agree True
+PASS Qwen3.5-0.8B-8bit our products: free step 22.02 ms; by rows, ms and free steps 1=24.02=1.091 2=27.84=1.264 3=32.21=1.463 4=35.72=1.622 5=40.00=1.817 6=44.60=2.026 7=47.86=2.173 8=49.65=2.255 first ids agree True
+PASS Qwen3.5-0.8B-8bit our products, recurrence and convolution: free step 18.78 ms; by rows, ms and free steps 1=21.16=1.127 2=22.29=1.187 3=22.08=1.176 4=23.43=1.248 5=24.24=1.291 6=24.13=1.285 7=23.68=1.261 8=24.27=1.293 first ids agree True
+TOKENS Qwen3.5-0.8B-8bit: values with other bits, a pass of 4 against 4 steps: logits 758127 of 993280
+TOKENS Qwen3.5-0.8B-8bit layer 0 ArraysCache: 0 of 18432, 0 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 1 ArraysCache: 0 of 18432, 0 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 2 ArraysCache: 0 of 18432, 0 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 3 KVCache: 0 of 393216, 0 of 393216
+TOKENS Qwen3.5-0.8B-8bit layer 4 ArraysCache: 11738 of 18432, 261924 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 5 ArraysCache: 13465 of 18432, 261717 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 6 ArraysCache: 14925 of 18432, 262030 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 7 KVCache: 1573 of 393216, 1698 of 393216
+TOKENS Qwen3.5-0.8B-8bit layer 8 ArraysCache: 15854 of 18432, 262084 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 9 ArraysCache: 16194 of 18432, 261310 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 10 ArraysCache: 16014 of 18432, 262070 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 11 KVCache: 1686 of 393216, 1825 of 393216
+TOKENS Qwen3.5-0.8B-8bit layer 12 ArraysCache: 15404 of 18432, 261491 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 13 ArraysCache: 15466 of 18432, 261986 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 14 ArraysCache: 14940 of 18432, 262021 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 15 KVCache: 1703 of 393216, 1782 of 393216
+TOKENS Qwen3.5-0.8B-8bit layer 16 ArraysCache: 14175 of 18432, 261461 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 17 ArraysCache: 13474 of 18432, 261963 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 18 ArraysCache: 12653 of 18432, 262021 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 19 KVCache: 1651 of 393216, 1776 of 393216
+TOKENS Qwen3.5-0.8B-8bit layer 20 ArraysCache: 13230 of 18432, 262091 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 21 ArraysCache: 13101 of 18432, 262045 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 22 ArraysCache: 13582 of 18432, 261943 of 262144
+TOKENS Qwen3.5-0.8B-8bit layer 23 KVCache: 1660 of 393216, 1472 of 393216
+ATTENTION Qwen3.5-0.8B-8bit mask causal: values with other bits than a token alone 2678 of 8192
+ATTENTION Qwen3.5-0.8B-8bit mask true or false: values with other bits than a token alone 2678 of 8192
+ATTENTION Qwen3.5-0.8B-8bit mask added: values with other bits than a token alone 2678 of 8192
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Fetching 10 files:  30%|███       | 3/10 [00:00<00:00, 20.18it/s]Fetching 10 files:  90%|█████████ | 9/10 [00:00<00:00, 36.65it/s]Fetching 10 files: 100%|██████████| 10/10 [00:05<00:00,  1.93it/s]
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 1 split (16, 32): 0.0271 ms, MLX 0.0226, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 2 split (16, 32): 0.0266 ms, MLX 0.0224, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 3 split (16, 32): 0.0273 ms, MLX 0.0222, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 4 split (16, 32): 0.0277 ms, MLX 0.0227, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 5 split (16, 32): 0.0271 ms, MLX 0.0229, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 6 split (16, 32): 0.0276 ms, MLX 0.0239, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 7 split (16, 32): 0.0279 ms, MLX 0.0217, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 8 split (16, 32): 0.0244 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 16x1024 split (16, 32): ours 2.0807e-03 MLX 5.1485e-03 ratio 0.4041
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 1 split (16, 64): 0.0272 ms, MLX 0.0226, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 4 split (16, 64): 0.0261 ms, MLX 0.0227, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 8 split (16, 64): 0.0222 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 16x1024 split (16, 64): ours 2.0807e-03 MLX 5.1485e-03 ratio 0.4041
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 1 split (32, 32): 0.0246 ms, MLX 0.0226, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 4 split (32, 32): 0.0285 ms, MLX 0.0227, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 8 split (32, 32): 0.0226 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 16x1024 split (32, 32): ours 2.0807e-03 MLX 5.1485e-03 ratio 0.4041
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 1 split (32, 64): 0.0248 ms, MLX 0.0226, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 4 split (32, 64): 0.0256 ms, MLX 0.0227, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 16x1024 rows 8 split (32, 64): 0.0230 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 16x1024 split (32, 64): ours 2.0807e-03 MLX 5.1485e-03 ratio 0.4041
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 1 split (16, 32): 0.0288 ms, MLX 0.0376, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 2 split (16, 32): 0.0267 ms, MLX 0.0556, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 3 split (16, 32): 0.0288 ms, MLX 0.0743, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 4 split (16, 32): 0.0289 ms, MLX 0.0914, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 5 split (16, 32): 0.0317 ms, MLX 0.1116, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 6 split (16, 32): 0.0313 ms, MLX 0.1286, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 7 split (16, 32): 0.0329 ms, MLX 0.1048, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 8 split (16, 32): 0.0321 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 512x1024 split (16, 32): ours 1.0326e-03 MLX 3.0251e-03 ratio 0.3414
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 1 split (16, 64): 0.0300 ms, MLX 0.0376, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 4 split (16, 64): 0.0305 ms, MLX 0.0914, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 8 split (16, 64): 0.0293 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 512x1024 split (16, 64): ours 1.0326e-03 MLX 3.0251e-03 ratio 0.3414
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 1 split (32, 32): 0.0281 ms, MLX 0.0376, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 4 split (32, 32): 0.0329 ms, MLX 0.0914, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 8 split (32, 32): 0.0424 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 512x1024 split (32, 32): ours 1.0326e-03 MLX 3.0251e-03 ratio 0.3414
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 1 split (32, 64): 0.0301 ms, MLX 0.0376, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 4 split (32, 64): 0.0319 ms, MLX 0.0914, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 512x1024 rows 8 split (32, 64): 0.0323 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 512x1024 split (32, 64): ours 1.0326e-03 MLX 3.0251e-03 ratio 0.3414
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 1 split (16, 32): 0.0316 ms, MLX 0.0955, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 2 split (16, 32): 0.0325 ms, MLX 0.1649, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 3 split (16, 32): 0.0361 ms, MLX 0.2381, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 4 split (16, 32): 0.0409 ms, MLX 0.1618, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 5 split (16, 32): 0.0577 ms, MLX 0.1984, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 6 split (16, 32): 0.0647 ms, MLX 0.2238, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 7 split (16, 32): 0.0689 ms, MLX 0.2565, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 8 split (16, 32): 0.0722 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x2048 split (16, 32): ours 6.4212e-05 MLX 2.6897e-04 ratio 0.2387
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 1 split (16, 64): 0.0371 ms, MLX 0.0955, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 4 split (16, 64): 0.0468 ms, MLX 0.1618, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 8 split (16, 64): 0.0689 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x2048 split (16, 64): ours 6.4212e-05 MLX 2.6897e-04 ratio 0.2387
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 1 split (32, 32): 0.0299 ms, MLX 0.0955, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 4 split (32, 32): 0.0471 ms, MLX 0.1618, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 8 split (32, 32): 0.1143 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x2048 split (32, 32): ours 6.4212e-05 MLX 2.6897e-04 ratio 0.2387
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 1 split (32, 64): 0.0302 ms, MLX 0.0955, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 4 split (32, 64): 0.0384 ms, MLX 0.1618, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x2048 rows 8 split (32, 64): 0.0715 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x2048 split (32, 64): ours 6.4212e-05 MLX 2.6897e-04 ratio 0.2387
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 1 split (16, 32): 0.0336 ms, MLX 0.1498, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 2 split (16, 32): 0.0401 ms, MLX 0.2775, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 3 split (16, 32): 0.0529 ms, MLX 0.2017, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 4 split (16, 32): 0.0559 ms, MLX 0.2581, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 5 split (16, 32): 0.0851 ms, MLX 0.3122, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 6 split (16, 32): 0.1034 ms, MLX 0.3670, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 7 split (16, 32): 0.1134 ms, MLX 0.4262, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 8 split (16, 32): 0.1244 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x3584 split (16, 32): ours 3.0695e-05 MLX 1.0914e-04 ratio 0.2812
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 1 split (16, 64): 0.0473 ms, MLX 0.1498, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 4 split (16, 64): 0.0602 ms, MLX 0.2581, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 8 split (16, 64): 0.1272 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x3584 split (16, 64): ours 3.0695e-05 MLX 1.0914e-04 ratio 0.2812
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 1 split (32, 32): 0.0335 ms, MLX 0.1498, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 4 split (32, 32): 0.0639 ms, MLX 0.2581, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 8 split (32, 32): 0.1862 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x3584 split (32, 32): ours 3.0695e-05 MLX 1.0914e-04 ratio 0.2812
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 1 split (32, 64): 0.0361 ms, MLX 0.1498, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 4 split (32, 64): 0.0521 ms, MLX 0.2581, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 1024x3584 rows 8 split (32, 64): 0.1087 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 1024x3584 split (32, 64): ours 3.0695e-05 MLX 1.0914e-04 ratio 0.2812
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 1 split (16, 32): 0.0256 ms, MLX 0.0954, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 2 split (16, 32): 0.0285 ms, MLX 0.1685, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 3 split (16, 32): 0.0314 ms, MLX 0.1734, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 4 split (16, 32): 0.0302 ms, MLX 0.2205, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 5 split (16, 32): 0.0337 ms, MLX 0.2716, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 6 split (16, 32): 0.0361 ms, MLX 0.2182, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 7 split (16, 32): 0.0372 ms, MLX 0.2544, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 8 split (16, 32): 0.0361 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 2048x1024 split (16, 32): ours 1.4541e-03 MLX 3.9057e-03 ratio 0.3723
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 1 split (16, 64): 0.0378 ms, MLX 0.0954, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 4 split (16, 64): 0.0351 ms, MLX 0.2205, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 8 split (16, 64): 0.0341 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 2048x1024 split (16, 64): ours 1.4541e-03 MLX 3.9057e-03 ratio 0.3723
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 1 split (32, 32): 0.0361 ms, MLX 0.0954, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 4 split (32, 32): 0.0400 ms, MLX 0.2205, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 8 split (32, 32): 0.0571 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 2048x1024 split (32, 32): ours 1.4541e-03 MLX 3.9057e-03 ratio 0.3723
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 1 split (32, 64): 0.0356 ms, MLX 0.0954, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 4 split (32, 64): 0.0344 ms, MLX 0.2205, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 2048x1024 rows 8 split (32, 64): 0.0393 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 2048x1024 split (32, 64): ours 1.4541e-03 MLX 3.9057e-03 ratio 0.3723
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 1 split (16, 32): 0.0321 ms, MLX 0.0681, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 2 split (16, 32): 0.0316 ms, MLX 0.1292, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 3 split (16, 32): 0.0351 ms, MLX 0.1957, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 4 split (16, 32): 0.0328 ms, MLX 0.2510, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 5 split (16, 32): 0.0445 ms, MLX 0.3120, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 6 split (16, 32): 0.0493 ms, MLX 0.3740, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 7 split (16, 32): 0.0532 ms, MLX 0.4356, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 8 split (16, 32): 0.0528 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 3584x1024 split (16, 32): ours 7.0850e-04 MLX 1.9215e-03 ratio 0.3687
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 1 split (16, 64): 0.0343 ms, MLX 0.0681, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 4 split (16, 64): 0.0420 ms, MLX 0.2510, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 8 split (16, 64): 0.0444 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 3584x1024 split (16, 64): ours 7.0850e-04 MLX 1.9215e-03 ratio 0.3687
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 1 split (32, 32): 0.0367 ms, MLX 0.0681, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 4 split (32, 32): 0.0411 ms, MLX 0.2510, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 8 split (32, 32): 0.0831 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 3584x1024 split (32, 32): ours 7.0850e-04 MLX 1.9215e-03 ratio 0.3687
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 1 split (32, 64): 0.0362 ms, MLX 0.0681, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 4 split (32, 64): 0.0367 ms, MLX 0.2510, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 3584x1024 rows 8 split (32, 64): 0.0542 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 3584x1024 split (32, 64): ours 7.0850e-04 MLX 1.9215e-03 ratio 0.3687
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 1 split (16, 32): 0.0328 ms, MLX 0.0775, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 2 split (16, 32): 0.0327 ms, MLX 0.1478, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 3 split (16, 32): 0.0319 ms, MLX 0.2212, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 4 split (16, 32): 0.0335 ms, MLX 0.2879, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 5 split (16, 32): 0.0473 ms, MLX 0.3549, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 6 split (16, 32): 0.0522 ms, MLX 0.4268, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 7 split (16, 32): 0.0556 ms, MLX 0.4959, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 8 split (16, 32): 0.0584 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 4096x1024 split (16, 32): ours 3.3876e-03 MLX 5.7967e-03 ratio 0.5844
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 1 split (16, 64): 0.0372 ms, MLX 0.0775, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 4 split (16, 64): 0.0407 ms, MLX 0.2879, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 8 split (16, 64): 0.0496 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 4096x1024 split (16, 64): ours 3.3876e-03 MLX 5.7967e-03 ratio 0.5844
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 1 split (32, 32): 0.0355 ms, MLX 0.0775, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 4 split (32, 32): 0.0447 ms, MLX 0.2879, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 8 split (32, 32): 0.0906 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 4096x1024 split (32, 32): ours 3.3876e-03 MLX 5.7967e-03 ratio 0.5844
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 1 split (32, 64): 0.0368 ms, MLX 0.0775, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 4 split (32, 64): 0.0386 ms, MLX 0.2879, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 4096x1024 rows 8 split (32, 64): 0.0580 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 4096x1024 split (32, 64): ours 3.3876e-03 MLX 5.7967e-03 ratio 0.5844
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 1 split (16, 32): 0.0327 ms, MLX 0.1050, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 2 split (16, 32): 0.0302 ms, MLX 0.2219, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 3 split (16, 32): 0.0391 ms, MLX 0.3255, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 4 split (16, 32): 0.0398 ms, MLX 0.4237, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 5 split (16, 32): 0.0636 ms, MLX 0.5330, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 6 split (16, 32): 0.0688 ms, MLX 0.6288, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 7 split (16, 32): 0.0755 ms, MLX 0.7323, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 8 split (16, 32): 0.0818 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 6144x1024 split (16, 32): ours 1.8608e-03 MLX 4.1727e-03 ratio 0.4459
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 1 split (16, 64): 0.0393 ms, MLX 0.1050, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 4 split (16, 64): 0.0471 ms, MLX 0.4237, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 8 split (16, 64): 0.0614 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 6144x1024 split (16, 64): ours 1.8608e-03 MLX 4.1727e-03 ratio 0.4459
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 1 split (32, 32): 0.0356 ms, MLX 0.1050, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 4 split (32, 32): 0.0529 ms, MLX 0.4237, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 8 split (32, 32): 0.1263 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 6144x1024 split (32, 32): ours 1.8608e-03 MLX 4.1727e-03 ratio 0.4459
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 1 split (32, 64): 0.0396 ms, MLX 0.1050, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 4 split (32, 64): 0.0429 ms, MLX 0.4237, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 6144x1024 rows 8 split (32, 64): 0.0774 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 6144x1024 split (32, 64): ours 1.8608e-03 MLX 4.1727e-03 ratio 0.4459
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 1 split (16, 32): 0.7150 ms, MLX 4.6648, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 2 split (16, 32): 0.8165 ms, MLX 9.4195, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 3 split (16, 32): 1.1665 ms, MLX 14.0694, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 4 split (16, 32): 1.3286 ms, MLX 18.7287, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 5 split (16, 32): 2.2646 ms, MLX 23.4595, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 6 split (16, 32): 2.5749 ms, MLX 28.1542, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 7 split (16, 32): 2.8773 ms, MLX 32.7830, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 8 split (16, 32): 3.2369 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 248320x1024 split (16, 32): ours 7.5505e-03 MLX 1.5761e-02 ratio 0.4791
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 1 split (16, 64): 1.1123 ms, MLX 4.6648, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 4 split (16, 64): 1.6121 ms, MLX 18.7287, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 8 split (16, 64): 2.5545 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 248320x1024 split (16, 64): ours 7.5505e-03 MLX 1.5761e-02 ratio 0.4791
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 1 split (32, 32): 0.6394 ms, MLX 4.6648, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 4 split (32, 32): 1.5987 ms, MLX 18.7287, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 8 split (32, 32): 4.8465 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 248320x1024 split (32, 32): ours 7.5505e-03 MLX 1.5761e-02 ratio 0.4791
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 1 split (32, 64): 0.7070 ms, MLX 4.6648, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 4 split (32, 64): 1.0692 ms, MLX 18.7287, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-4bit 248320x1024 rows 8 split (32, 64): 3.0552 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-4bit 248320x1024 split (32, 64): ours 7.5505e-03 MLX 1.5761e-02 ratio 0.4791
+STEP Qwen3.5-0.8B-4bit split (16, 32): products of a step, ms by rows 1=6.387 2=6.609 3=7.778 4=8.033 5=11.221 6=12.545 7=13.568 8=14.227
+STEP Qwen3.5-0.8B-4bit split (16, 64): products of a step, ms by rows 1=7.735 4=9.224 8=12.561
+STEP Qwen3.5-0.8B-4bit split (32, 32): products of a step, ms by rows 1=6.649 4=9.597 8=21.216
+STEP Qwen3.5-0.8B-4bit split (32, 64): products of a step, ms by rows 1=6.865 4=7.929 8=13.641
+STEP Qwen3.5-0.8B-4bit MLX: products of a step, ms by rows 1=19.155 2=35.628 3=46.014 4=56.093 5=69.469 6=80.498 7=92.848
+STEP Qwen3.5-0.8B-4bit: split chosen (32, 64), rows with other bits than alone, all products 0
+STEP Qwen3.5-0.8B-4bit: products took 113 s
+PASS Qwen3.5-0.8B-4bit mlx-lm: free step 17.66 ms; by rows, ms and free steps 1=20.88=1.182 2=34.37=1.946 3=48.75=2.760 4=63.79=3.612 5=78.50=4.444 6=94.18=5.332 7=108.83=6.162 8=176.68=10.003 first ids agree True
+PASS Qwen3.5-0.8B-4bit our products: free step 23.01 ms; by rows, ms and free steps 1=24.89=1.081 2=31.53=1.370 3=34.14=1.483 4=38.06=1.654 5=42.54=1.849 6=46.37=2.015 7=50.71=2.203 8=52.02=2.260 first ids agree True
+PASS Qwen3.5-0.8B-4bit our products, recurrence and convolution: free step 20.32 ms; by rows, ms and free steps 1=20.83=1.025 2=21.48=1.057 3=21.23=1.045 4=22.26=1.095 5=22.56=1.110 6=22.57=1.111 7=22.77=1.120 8=23.66=1.164 first ids agree True
+TOKENS Qwen3.5-0.8B-4bit: values with other bits, a pass of 4 against 4 steps: logits 782178 of 993280
+TOKENS Qwen3.5-0.8B-4bit layer 0 ArraysCache: 0 of 18432, 0 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 1 ArraysCache: 0 of 18432, 0 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 2 ArraysCache: 0 of 18432, 0 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 3 KVCache: 0 of 393216, 0 of 393216
+TOKENS Qwen3.5-0.8B-4bit layer 4 ArraysCache: 11812 of 18432, 261958 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 5 ArraysCache: 13856 of 18432, 261854 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 6 ArraysCache: 14485 of 18432, 262042 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 7 KVCache: 1493 of 393216, 1639 of 393216
+TOKENS Qwen3.5-0.8B-4bit layer 8 ArraysCache: 14926 of 18432, 262076 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 9 ArraysCache: 15373 of 18432, 261359 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 10 ArraysCache: 15528 of 18432, 262043 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 11 KVCache: 1691 of 393216, 1811 of 393216
+TOKENS Qwen3.5-0.8B-4bit layer 12 ArraysCache: 15084 of 18432, 261151 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 13 ArraysCache: 15201 of 18432, 261886 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 14 ArraysCache: 14689 of 18432, 261974 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 15 KVCache: 1656 of 393216, 1805 of 393216
+TOKENS Qwen3.5-0.8B-4bit layer 16 ArraysCache: 14013 of 18432, 261708 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 17 ArraysCache: 13584 of 18432, 261902 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 18 ArraysCache: 13034 of 18432, 262065 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 19 KVCache: 1669 of 393216, 1803 of 393216
+TOKENS Qwen3.5-0.8B-4bit layer 20 ArraysCache: 13506 of 18432, 262105 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 21 ArraysCache: 13739 of 18432, 262077 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 22 ArraysCache: 13919 of 18432, 262015 of 262144
+TOKENS Qwen3.5-0.8B-4bit layer 23 KVCache: 1693 of 393216, 1535 of 393216
+ATTENTION Qwen3.5-0.8B-4bit mask causal: values with other bits than a token alone 2834 of 8192
+ATTENTION Qwen3.5-0.8B-4bit mask true or false: values with other bits than a token alone 2834 of 8192
+ATTENTION Qwen3.5-0.8B-4bit mask added: values with other bits than a token alone 2834 of 8192
+/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\|'
+  cells[i][c] = re.sub('\\\\\|', '|', cell)
+/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\_'
+  text = re.sub(r'_', '\_', text) # Escape underscores in display text
+[NbConvertApp] Converting notebook __script__.ipynb to html
+[NbConvertApp] Writing 391704 bytes to __results__.html

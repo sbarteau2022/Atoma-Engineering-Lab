@@ -1,0 +1,55 @@
+name, clocks.max.sm [MHz], clocks.max.memory [MHz], ecc.mode.current, power.limit [W]
+Tesla T4, 1590 MHz, 5001 MHz, Enabled, 70.00 W
+Tesla T4, 1590 MHz, 5001 MHz, Enabled, 70.00 W
+
+ROWS mlx 0.32.5 Device(gpu, 0) header 0ddba28b9acce3ad
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  40%|████      | 4/10 [00:00<00:00, 28.53it/s]Fetching 10 files:  90%|█████████ | 9/10 [00:04<00:00,  1.81it/s]Fetching 10 files: 100%|██████████| 10/10 [00:08<00:00,  1.15it/s]
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (16, 16): 0.0280 ms, MLX 0.0242, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 2 split (16, 16): 0.0259 ms, MLX 0.0228, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 3 split (16, 16): 0.0270 ms, MLX 0.0232, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (16, 16): 0.0264 ms, MLX 0.0231, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 5 split (16, 16): 0.0279 ms, MLX 0.0228, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 6 split (16, 16): 0.0257 ms, MLX 0.0234, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 7 split (16, 16): 0.0265 ms, MLX 0.0242, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (16, 16): 0.0217 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (16, 16): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (16, 32): 0.0253 ms, MLX 0.0242, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (16, 32): 0.0255 ms, MLX 0.0231, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (16, 32): 0.0220 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (16, 32): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (32, 16): 0.0246 ms, MLX 0.0242, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (32, 16): 0.0239 ms, MLX 0.0231, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (32, 16): 0.0239 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (32, 16): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 1 split (32, 32): 0.0260 ms, MLX 0.0242, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 4 split (32, 32): 0.0257 ms, MLX 0.0231, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 16x1024 rows 8 split (32, 32): 0.0228 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 16x1024 split (32, 32): ours 1.9602e-03 MLX 4.4546e-03 ratio 0.4400
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 1 split (16, 16): 0.0258 ms, MLX 0.0271, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 2 split (16, 16): 0.0247 ms, MLX 0.0358, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 3 split (16, 16): 0.0255 ms, MLX 0.0471, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 4 split (16, 16): 0.0282 ms, MLX 0.0557, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 5 split (16, 16): 0.0280 ms, MLX 0.0663, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 6 split (16, 16): 0.0310 ms, MLX 0.0759, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 7 split (16, 16): 0.0292 ms, MLX 0.0867, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 8 split (16, 16): 0.0364 ms, MLX nan, rows with other bits than alone 0
+ERROR Qwen3.5-0.8B-8bit 512x1024 split (16, 16): ours 1.0206e-03 MLX 2.9629e-03 ratio 0.3445
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 1 split (16, 32): 0.0252 ms, MLX 0.0271, rows with other bits than alone 0
+PRODUCT Qwen3.5-0.8B-8bit 512x1024 rows 4 split (16, 32): 0.0342 ms, MLX 0.0557, rows with other bits than alone 0
+Traceback (most recent call last):
+  File "/kaggle/src/script.py", line 308, in <module>
+    best = products(name)
+  File "/kaggle/src/script.py", line 178, in products
+    y = bits(qmv_rows(x[:rows], m, split))
+  File "/kaggle/src/script.py", line 154, in bits
+    return np.array(mx.view(a, mx.uint16 if a.dtype == mx.bfloat16 else mx.uint32))
+           ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: Failed to compile kernel: ptxas error   : Entry function '_ZN3mlx4core2cu51custom_kernel_rt_qmv_rows_bfloat16_t_8_1024_8_16_32EPKjPK13__nv_bfloat16N4cuda3std3__45arrayIiLm10EEES6_S6_PS4_' uses too much shared data (0x10100 bytes, 0xc000 max)
+.
+/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\|'
+  cells[i][c] = re.sub('\\\\\|', '|', cell)
+/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\_'
+  text = re.sub(r'_', '\_', text) # Escape underscores in display text
+[NbConvertApp] Converting notebook __script__.ipynb to html
+[NbConvertApp] Writing 390688 bytes to __results__.html

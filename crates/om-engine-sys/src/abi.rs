@@ -102,6 +102,9 @@ pub const RT_MATH_FIXED: u32 = 3;
 pub const RT_GDN_VERIFY_KEEP: u32 = 0;
 pub const RT_GDN_VERIFY_REPLAY: u32 = 1;
 
+pub const RT_TOP_IDS: usize = 8;
+pub const RT_TOP_LAST: usize = 64;
+
 pub const RT_MLX_ATTN_GATHER_SDPA: u32 = 1;
 pub const RT_MLX_ATTN_PAGED_DECODE: u32 = 2;
 pub const RT_MLX_MOE_DECODE_FAST: u32 = 1;

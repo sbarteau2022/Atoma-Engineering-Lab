@@ -10,8 +10,9 @@ use super::*;
 
 const EXECUTOR: &str = include_str!("../../../../native/rt/rt_mlx_model_executor.cpp");
 
-fn runs_in_decode(e: &Entry) -> bool {
-    e.phases.contains(&Phase::Decode)
+/// A decode or a verify pass: each row is one token at a position of its own.
+fn steps_rows(e: &Entry) -> bool {
+    e.phases.contains(&Phase::Decode) || e.phases.contains(&Phase::Verify)
 }
 
 fn evidence(e: &Entry) -> Option<&'static str> {
@@ -25,8 +26,8 @@ fn evidence(e: &Entry) -> Option<&'static str> {
 /// An entry that is not shown so and states decode claims bands it can never
 /// serve, or serves them once somebody calls it proven.
 #[test]
-fn an_entry_that_decodes_is_shown_row_invariant() {
-    for e in VARIANTS.iter().filter(|e| runs_in_decode(e)) {
+fn an_entry_that_decodes_or_verifies_is_shown_row_invariant() {
+    for e in VARIANTS.iter().filter(|e| steps_rows(e)) {
         assert!(evidence(e).is_some(), "{}", e.variant);
     }
 }
@@ -40,7 +41,7 @@ fn the_joint_pass_is_evidence_only_for_an_entry_that_runs_one() {
         .iter()
         .filter(|e| evidence(e) == Some(JOINT_EQUALS_SOLO))
     {
-        assert!(runs_in_decode(e) && e.rows.max > 1, "{}", e.variant);
+        assert!(steps_rows(e) && e.rows.max > 1, "{}", e.variant);
         resting += 1;
     }
     assert!(resting > 0);
@@ -54,10 +55,7 @@ fn an_entry_for_prefill_chunks_of_several_rows_is_not_called_invariant() {
     assert!(EXECUTOR.contains(
         "auto last = mx::slice(rms(x, w_->final_norm), {0, int(L) - 1, 0}, {1, int(L), hidden_}"
     ));
-    for e in VARIANTS
-        .iter()
-        .filter(|e| !runs_in_decode(e) && e.rows.max > 1)
-    {
+    for e in VARIANTS.iter().filter(|e| !steps_rows(e) && e.rows.max > 1) {
         assert_eq!(
             evidence(e).is_some(),
             e.operations == [Operation::Head],
@@ -100,17 +98,23 @@ fn an_accelerator_entry_that_keeps_pages_needs_shared_memory() {
 }
 
 /// The executor's own condition for the paged read: one query row, and a
-/// context before it, so at least two tokens after it. An entry of the paged
-/// read claims nothing outside that.
+/// context before it, so at least two tokens after it. A verify pass, two rows
+/// or more behind a context, reads each row that way by itself. An entry of the
+/// paged read claims nothing outside that.
 #[test]
 fn the_paged_read_is_claimed_only_where_the_executor_takes_it() {
     assert!(EXECUTOR.contains(
         "const bool paged_step = attn_read_ == RT_MLX_ATTN_PAGED_DECODE && ctx > 0 && L == 1;"
     ));
+    assert!(EXECUTOR.contains("auto o = rt::paged_sdpa(qi, upto(ks), upto(vs), view,"));
     for e in VARIANTS
         .iter()
         .filter(|e| e.variant == KernelVariant::RtPagedSdpa)
     {
+        if e.phases == [Phase::Verify] {
+            assert_eq!((e.rows.min, e.context.min), (2, 3));
+            continue;
+        }
         assert_eq!(e.context.min, 2);
         // A decode pass brings one row a sequence, whatever its width.
         assert!(e.phases == [Phase::Decode] || e.rows.max == 1);
@@ -131,7 +135,7 @@ fn an_entry_only_the_model_needs_serves_no_layer_kind() {
         assert!(e.layer_kinds.is_empty(), "{}", e.variant);
         found += 1;
     }
-    assert_eq!(found, 3);
+    assert_eq!(found, 5);
 }
 
 /// What a kernel keeps in the engine's pools is written there by the host, so

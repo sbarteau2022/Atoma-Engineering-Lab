@@ -527,7 +527,8 @@ typedef struct rt_weights_desc {
 /* Packet U-1's gate, PR-VERIFY-M-1: the only setting under which draft tokens
  * run. A plan of one sequence, one query token with context and 1, 3, 7 or 15
  * drafts goes through the model in one pass; everything else is as with NONE.
- * Until that gate is passed no other setting accepts a draft. */
+ * The gate was passed (R-036), and a server that drafts attaches with this
+ * setting (packet DRAFT-M1); no other setting accepts a draft. */
 #define RT_MLX_ARM_VERIFY 4u
 
 typedef struct rt_mlx_settings {
@@ -976,6 +977,38 @@ int32_t rt_engine_set_gdn_verify(rt_engine* engine, uint32_t mode, rt_error* err
  * row updates those replays ran (accepted + 1 a pass). */
 int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64_t* replays, uint64_t* replayed_rows,
                                  rt_error* err);
+
+/* Packet DRAFT-M1 (ONE_MIND.md 3.7.21): what the model ranked next, for a
+ * caller that drafts from it. With `on`, a greedily sampled sequence leaves
+ * with a step's result, for every token it returns, the RT_TOP_IDS likeliest
+ * tokens of the row that token was picked from (the token itself first, the
+ * lower id first on a tie) and, for its last token, the RT_TOP_LAST likeliest
+ * and how unlikely each was: minus the log-probability in 1/1000, at most
+ * 65,535.
+ * The step's tokens, K/V and states are the ones it has without. Changed only
+ * between steps, RT_BUSY while one is in flight; a step enqueued ahead under
+ * the other setting is dropped. RT_UNSUPPORTED from an executor whose
+ * rows are not logits it can rank, and for a vocabulary under RT_TOP_LAST.
+ * Added without a struct change, so RT_ABI_VERSION stays 4. */
+#define RT_TOP_IDS 8u
+#define RT_TOP_LAST 64u
+int32_t rt_engine_set_tops(rt_engine* engine, uint32_t on, rt_error* err);
+/* The ranks of sequence `seq_id` in the ticket collected last: RT_TOP_IDS ids
+ * a token into `ids` (`ids_capacity` entries), and the last token's
+ * RT_TOP_LAST ids and numbers into `last` and `odds`. `tokens` is how many
+ * tokens that is, 0 for a sequence that was not sampled greedily or whose
+ * status is not RT_OK; `last` and `odds` are then left as they were. RT_UNKNOWN_TICKET when
+ * `ticket` is not the one collected last or ranks are off. */
+int32_t rt_engine_tops_get(const rt_engine* engine, uint64_t ticket, uint64_t seq_id, uint32_t* ids,
+                           uint64_t ids_capacity, uint32_t last[RT_TOP_LAST], uint32_t odds[RT_TOP_LAST],
+                           uint64_t* tokens, rt_error* err);
+/* Packet DRAFT-M1. While on, no step is enqueued ahead of the caller
+ * (rt_engine_set_overlap): a caller about to send a verify pass would have it
+ * thrown away. A step already enqueued is still used. Changes when work is
+ * done and no result. Settable whenever no step is in flight (RT_BUSY
+ * otherwise); an executor that enqueues nothing ahead takes it and does
+ * nothing. */
+int32_t rt_engine_hold_ahead(rt_engine* engine, uint32_t on, rt_error* err);
 
 /* Packet GDB, ONE_MIND.md 8.4.26. How many of the passes above, those built
  * ahead and discarded included, had to copy their sequences' recurrent states

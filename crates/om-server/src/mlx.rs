@@ -13,8 +13,9 @@
 //! without the `mlx` feature or against another MLX version than the rows were
 //! taken on, is refused at start with `H-ENGINE-01` and what was found.
 //!
-//! Greedy only. The scheduler plans no drafts, no embed spans, no seeded draw
-//! and no request for logits, and the edge serves none of them. Both
+//! Greedy only. The scheduler plans no embed spans, no seeded draw and no
+//! request for logits, and the edge serves none of them; it plans drafts only
+//! under `--draft`, for the one decode sequence of a step. Both
 //! proven checkpoints are dense, so no mixture-of-experts path is reached.
 //!
 //! # Why a reply does not depend on what else is running
@@ -88,6 +89,7 @@ use om_core::ir::{
 use om_core::ir::{KernelChoice, NotReportedReason, Reported};
 use om_core::{Attach, GeometryExtras, Identity, ModelSource};
 use om_discover::{discover, template, vocabulary, Checkpoint, Towers};
+use om_drive::DraftLane;
 use om_drive::{EngineSpec, Executor, MlxSource, PlannedMemory};
 use om_engine_ir::fact::Fact;
 use om_engine_ir::ids::{BandId, Phase};
@@ -607,6 +609,10 @@ pub struct MlxConfig {
     /// made, instead of being copied to the snapshot pool every step (packet
     /// RES, ONE_MIND.md 8.4.25). The bytes and the replies are the same.
     pub state_residency: bool,
+    /// The draft lane (`--draft`). `None`: no draft is planned and the
+    /// executor takes none, which `--draft off` asks for. A server started
+    /// without the flag gets [`default_draft`].
+    pub draft: Option<DraftLane>,
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
     /// to a prompt that would have prefilled it, and then the bytes differ.
@@ -673,6 +679,7 @@ impl Default for MlxConfig {
             math: Math::Library,
             step_profile: false,
             state_residency: true,
+            draft: None,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
             pipeline_depth: 1,
@@ -823,9 +830,9 @@ pub fn check_build(linked: Option<&str>) -> Result<(), OmError> {
 ///   row, so MLX `qmv_fast`) in every prefill chunk and lone decode row; in a
 ///   joint decode pass it is `linear_rows` like every matrix.
 /// - `paged_step` is the paged read with one query row and a context before
-///   it: every decode row, and a one-token prefill chunk that follows
-///   another (a context of two or more after it). Every other pass gathers
-///   and runs MLX's attention.
+///   it: every decode row, every row of a verify pass, and a one-token
+///   prefill chunk that follows another (a context of two or more after it).
+///   Every other pass gathers and runs MLX's attention.
 ///
 /// [`served_kernels`] refuses a selection that is not this: the registry
 /// and the executor must name the same kernel for every band served.
@@ -860,9 +867,9 @@ pub fn executor_runs(
         });
     }
     let one_row = band.rows().range() == (1, 1);
-    let decode = band.phase() == Phase::Decode;
+    let decode = matches!(band.phase(), Phase::Decode | Phase::Verify);
     let held_before = band.context().range().0 >= 2;
-    let paged = read == AttnRead::PagedDecode && one_row_per_sequence(band) && held_before;
+    let paged = read == AttnRead::PagedDecode && read_row_by_row(band) && held_before;
     Some(match operation {
         Operation::Embed => MlxEmbed,
         Operation::Norm => MlxRmsNorm,
@@ -894,10 +901,10 @@ pub fn executor_runs(
 /// release the executor links, not of a model.
 pub const DISPATCH_ROWS_MAX: u32 = 16;
 
-/// Whether each sequence of a pass in `band` brings one query row: every
-/// decode pass, and a prefill pass of one row.
-fn one_row_per_sequence(band: Band) -> bool {
-    band.phase() == Phase::Decode || band.rows().range() == (1, 1)
+/// Whether each query row of a pass in `band` is read alone: every decode
+/// pass, every verify pass (`build_verify`), and a prefill pass of one row.
+fn read_row_by_row(band: Band) -> bool {
+    band.phase() != Phase::PrefillChunk || band.rows().range() == (1, 1)
 }
 
 /// The served kernels of one checkpoint on one machine: for every served
@@ -1296,7 +1303,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
             kv_dtype: facts.kv_dtype.value,
             // Every step receipt names the variants of its band (K-R3).
             kernels: Some(kernels.binding()?),
-            // The draft lane verifies on the reference executor only.
+            // Serving and `verify-run` set it from their --draft.
             draft: None,
         },
         proof,
@@ -1849,6 +1856,37 @@ pub fn check_step_program(cfg: &MlxConfig) -> Result<(), OmError> {
     Ok(())
 }
 
+/// Refuses a draft lane with a step program or fixed-point math: the pass that
+/// checks drafts is built for neither, and the engine refuses it at creation.
+pub fn check_draft(cfg: &MlxConfig) -> Result<(), OmError> {
+    let with = match (&cfg.draft, cfg.step_program, cfg.math) {
+        (None, ..) | (_, StepProgram::Off, Math::Library | Math::Pinned | Math::Exact) => {
+            return Ok(())
+        }
+        (_, StepProgram::Off, Math::Fixed) => "--math fixed".to_owned(),
+        (_, p, _) => format!("--step-program {}", step_program_name(p)),
+    };
+    Err(OmError::Refused(format!(
+        "server.mlx: --draft with {with}: the pass that checks drafts is not built for it (packet SPEC-D8)"
+    )))
+}
+
+/// Packet DRAFT-ON (ONE_MIND.md §3.7.23). The draft lane of a server started
+/// without `--draft`: lane N, at the prices the driver measures when it opens
+/// and off by itself where checking a draft is dear ([`om_drive::DEAR`]). `None`
+/// with a step program, fixed-point math or two steps in flight, which that
+/// pass or that measurement is not built for.
+pub fn default_draft(cfg: &MlxConfig) -> Option<DraftLane> {
+    let with = MlxConfig {
+        draft: Some(DraftLane::counted_where_cheap()),
+        ..cfg.clone()
+    };
+    if cfg.pipeline_depth != 1 || check_draft(&with).is_err() {
+        return None;
+    }
+    with.draft
+}
+
 /// Packet FX-5a. `--math fixed` serves the lazy step only: the engine refuses
 /// the overlapped step and the step program under fixed-point math, so the
 /// server refuses the flags first and says which flag to change.
@@ -1958,10 +1996,12 @@ pub fn start(
         source.settings.profile = cfg.step_profile;
         source.state_residency = cfg.state_residency;
     }
+    spec.draft.clone_from(&cfg.draft);
     let planned = plan_sourced(&spec.model.facts(), &facts, weights_bytes, device, cfg)?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     check_step_program(cfg)?;
     check_math(cfg)?;
+    check_draft(cfg)?;
     let mut lines = attach_lines(&facts, &planned, &kernels);
     if let Executor::Mlx(source) = &spec.executor {
         lines.extend(convention_lines(&source.weights.conventions));
@@ -2065,6 +2105,48 @@ mod tests {
         })
         .is_ok());
         assert!(check_math(&MlxConfig::default()).is_ok());
+    }
+
+    #[test]
+    fn a_draft_lane_is_refused_with_a_step_program_or_fixed_math() {
+        let with = |step_program, math| {
+            check_draft(&MlxConfig {
+                draft: Some(DraftLane {
+                    length: om_drive::DraftLength::MatchLength,
+                    source: om_drive::DraftSource::Session,
+                    efe_beta: None,
+                }),
+                step_program,
+                math,
+                ..MlxConfig::default()
+            })
+            .map_err(|e| e.to_string())
+        };
+        with(StepProgram::Off, Math::Library).unwrap();
+        let e = with(StepProgram::Compiled, Math::Library).unwrap_err();
+        assert!(e.contains("--step-program compiled"), "{e}");
+        let e = with(StepProgram::Off, Math::Fixed).unwrap_err();
+        assert!(e.contains("--math fixed"), "{e}");
+        check_draft(&MlxConfig {
+            math: Math::Fixed,
+            ..MlxConfig::default()
+        })
+        .unwrap();
+        // Packet DRAFT-ON: on by default exactly where it is built.
+        let default = |step_program, math, pipeline_depth| {
+            default_draft(&MlxConfig {
+                step_program,
+                math,
+                pipeline_depth,
+                ..MlxConfig::default()
+            })
+        };
+        let on = Some(DraftLane::counted_where_cheap());
+        assert_eq!(default(StepProgram::Off, Math::Library, 1), on);
+        assert_eq!(default(StepProgram::Off, Math::Exact, 1), on);
+        assert_eq!(default(StepProgram::Fused, Math::Library, 1), None);
+        assert_eq!(default(StepProgram::Off, Math::Fixed, 1), None);
+        assert_eq!(default(StepProgram::Off, Math::Library, 2), None);
     }
 
     #[test]
@@ -2687,6 +2769,16 @@ mod tests {
         assert_eq!(chosen(&k, prefill1, Operation::Head), MlxQmv);
         assert_eq!(chosen(&k, prefill1, Operation::AttentionPaged), RtPagedSdpa);
         assert_eq!(chosen(&k, first, Operation::AttentionPaged), MlxSdpa);
+        // A verify pass has a band of its own, each row the decode step's
+        // kernels, in every length the executor takes a draft.
+        for rows in om_intel::VERIFY_ROWS {
+            for context in [rows + 1, 300, 262_144] {
+                let b = band(Phase::Verify, rows, context);
+                assert_eq!(chosen(&k, b, Operation::Linear), RtQmvRows, "{b}");
+                assert_eq!(chosen(&k, b, Operation::Head), RtQmvRows, "{b}");
+                assert_eq!(chosen(&k, b, Operation::AttentionPaged), RtPagedSdpa, "{b}");
+            }
+        }
         // The receipt binding names one variant per operation in every band,
         // each with its bytes read as the named hole (K-R8).
         let binding = k.binding().unwrap();

@@ -1,0 +1,8 @@
+Packet SPEC-D8 (ONE_MIND.md section 3.7.21): the rule built in om-regulator (counted.rs) held against `ours-line`, the arm trial LEFTOVERS-1 tested.
+Run 2026-12-28. Machine: cloud container, Linux x86_64, 4 cores. No model runs and no speed is claimed. About half a minute.
+Command: PY=<python with numpy> scripts/bench/leftovers/run.sh parity OUT, with the eight recorded replies in OUT/rec
+(checksums in evidence/regulator/leftovers/rec.sha256).
+parity.txt: `m1` at R-042's prices, `wide` at made-up prices for all four of our passes. At every chance of the 192 replies the line, the tokens
+drafted and whether the step is held back are the tested arm's. Both walk the engine's own schedule (scripts/bench/leftovers/schedule.py),
+in which a draft worth it behind a queued step waits for that step. The replies had all been read before: this is a check of the build, not a
+second trial. The time a chance is the rule's own work on this machine: it finds, counts and forgets, and calls no model.

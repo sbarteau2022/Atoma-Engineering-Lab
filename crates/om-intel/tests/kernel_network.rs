@@ -459,8 +459,8 @@ fn on_the_shipped_registry_no_real_model_can_step_so_there_is_nothing_to_offer()
 }
 
 // NO BUILD SHIPS what follows. The shipped registry holds no oracle weight
-// kernel and no verify-phase kernel of either class, so it cannot reach any
-// outcome of the enumerator but "cannot step". The
+// kernel and no oracle verify kernel, so for `Purpose::Verify` it cannot reach
+// any outcome of the enumerator but "cannot step". The
 // entries below are made for the tests of the enumerator's rule. They
 // describe no kernel, hold no parity receipt and are shown row-invariant by
 // no test, and each of their strings says so, so that a refusal printed from
@@ -1220,8 +1220,9 @@ fn the_shipped_entries_are_not_the_stand_ins_and_carry_the_real_ledger_rows() {
             }
             // The joint pass of several rows exists from R-036's pin
             // (`d2c3cec`) on: R-030, R-033 and R-034 never ran it (card
-            // K-LIN-3 §9).
+            // K-LIN-3 §9), nor a verify pass.
             KernelVariant::RtQmvRows => &["R-036"],
+            _ if e.phases == [Phase::Verify] => &["R-036"],
             // A one-sequence served step under load ran them too: R-033.
             KernelVariant::RtPagedSdpa | KernelVariant::MlxArgmax => &["R-030", "R-033", "R-034"],
             _ => &["R-030", "R-034"],
@@ -1535,6 +1536,8 @@ fn an_entry_that_keeps_a_pool_must_state_its_type_and_no_other() {
 /// - `paged_step` is one query row with a context before it (a context of
 ///   at least two after the step), on every decode row and on a one-token
 ///   prefill chunk that follows another.
+/// - A verify pass (`build_verify`) gives its rows to `linear_rows`, the head's
+///   among them, and each row's read to `rt::paged_sdpa`.
 /// - `swiglu` is MLX's compiled one under `Math::Library`, the served default.
 ///   `--math pinned`, `exact` and `fixed` run kernels the registry does not
 ///   name.
@@ -1544,12 +1547,12 @@ fn executor_runs(op: Operation, phase: Phase, rows: u32, context_after: u32) -> 
         Operation::Embed => MlxEmbed,
         Operation::Norm => MlxRmsNorm,
         Operation::Linear | Operation::Head if rows == 1 => MlxQmv,
-        Operation::Linear | Operation::Head if phase == Phase::Decode => RtQmvRows,
+        Operation::Linear | Operation::Head if phase != Phase::PrefillChunk => RtQmvRows,
         Operation::Head => MlxQmv,
         Operation::Linear if rows <= 16 => MlxQmatmulDispatch,
         Operation::Linear => MlxQmm,
         Operation::Position => MlxRope,
-        Operation::AttentionPaged if phase == Phase::Decode => RtPagedSdpa,
+        Operation::AttentionPaged if phase != Phase::PrefillChunk => RtPagedSdpa,
         Operation::AttentionPaged if rows == 1 && context_after >= 2 => RtPagedSdpa,
         Operation::AttentionPaged => MlxSdpa,
         Operation::GatedDeltaUpdate => MlxGatedDelta,
@@ -1575,12 +1578,17 @@ fn every_served_band_selects_the_one_kernel_the_executor_runs_with_no_cost() {
             &[1u32, 2, 3, 8, 13, 16, 17, 31, 32, 33, 63, 64][..],
         ),
         (Phase::Decode, &[1u32, 2, 3, 4, 8, 9, 16, 32, 33, 100][..]),
+        (Phase::Verify, &om_intel::VERIFY_ROWS[..]),
     ];
     for (phase, rows_list) in grid {
         for &rows in rows_list {
             for context in [1u32, 2, 3, 64, 65, 1000, 8192, 262_144] {
                 // A decode step follows a prompt: two tokens at least after it.
-                if context < rows || (phase == Phase::Decode && context < 2) {
+                // So does a verify pass, whose rows are all behind it.
+                if context < rows
+                    || (phase == Phase::Decode && context < 2)
+                    || (phase == Phase::Verify && context <= rows)
+                {
                     continue;
                 }
                 let band = Band::of(phase, rows, context).unwrap();
@@ -1616,7 +1624,7 @@ fn every_served_band_selects_the_one_kernel_the_executor_runs_with_no_cost() {
             }
         }
     }
-    assert_eq!(probed, 1071);
+    assert_eq!(probed, 1260);
 }
 
 #[test]
@@ -1680,12 +1688,16 @@ fn serving_binds_every_band_or_names_what_is_missing() {
     assert_eq!(e.operation, Operation::Norm);
     assert_eq!(
         e.set_aside,
-        vec![(
-            KernelVariant::MlxRmsNorm,
-            Unfit::LayerKinds {
-                missing: KindSet::of(&[LayerKind::MlpOnly])
-            }
-        )]
+        vec![
+            // A verify pass has an entry of its own.
+            (KernelVariant::MlxRmsNorm, Unfit::Phase(Phase::PrefillChunk)),
+            (
+                KernelVariant::MlxRmsNorm,
+                Unfit::LayerKinds {
+                    missing: KindSet::of(&[LayerKind::MlpOnly])
+                }
+            )
+        ]
     );
     assert!(e
         .to_string()
@@ -1761,7 +1773,10 @@ fn the_served_kernels_need_the_device_its_shared_memory_and_a_format_they_read()
     let e = select(&shipped(), &machine, &quantized_norm).unwrap_err();
     assert_eq!(
         e.set_aside,
-        vec![(KernelVariant::MlxRmsNorm, Unfit::Weights)]
+        vec![
+            (KernelVariant::MlxRmsNorm, Unfit::Phase(Phase::Decode)),
+            (KernelVariant::MlxRmsNorm, Unfit::Weights)
+        ]
     );
 }
 

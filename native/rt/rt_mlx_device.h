@@ -37,18 +37,22 @@ namespace rt {
 #error "rt_mlx_device.h: RT_METAL_TEXT is for the CPU build of the test suites (RT_MLX_DEVICE_CPU)"
 #endif
 inline constexpr bool kMlxMetal = true;
+inline constexpr bool kMlxCuda = false;
 inline constexpr const char* kMlxBackendName = "metal-text";
 inline mlx::core::Device mlx_device() { return mlx::core::Device(mlx::core::Device::cpu); }
 #elif defined(RT_MLX_DEVICE_CPU)
 inline constexpr bool kMlxMetal = false;
+inline constexpr bool kMlxCuda = false;
 inline constexpr const char* kMlxBackendName = "mlx-cpu";
 inline mlx::core::Device mlx_device() { return mlx::core::Device(mlx::core::Device::cpu); }
 #elif defined(RT_MLX_DEVICE_CUDA)
 inline constexpr bool kMlxMetal = false;
+inline constexpr bool kMlxCuda = true;
 inline constexpr const char* kMlxBackendName = "mlx-cuda";
 inline mlx::core::Device mlx_device() { return mlx::core::Device(mlx::core::Device::gpu); }
 #else
 inline constexpr bool kMlxMetal = true;
+inline constexpr bool kMlxCuda = false;
 inline constexpr const char* kMlxBackendName = "mlx-metal";
 inline mlx::core::Device mlx_device() { return mlx::core::Device(mlx::core::Device::gpu); }
 #endif

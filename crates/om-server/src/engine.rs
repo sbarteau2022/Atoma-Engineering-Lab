@@ -138,6 +138,9 @@ pub struct BackendInfo {
     /// The digest of the activation served under, in hex: what the run
     /// manifest binds (packet INT-5).
     pub activation: String,
+    /// The draft lane as the activation states it, and who chose it or what
+    /// was measured; `None` when none was asked for (packet DRAFT-ON).
+    pub draft: Option<AttachFact>,
     /// Where the run record is written at shutdown.
     pub run_dir: String,
     /// Pages in the K/V page pool.

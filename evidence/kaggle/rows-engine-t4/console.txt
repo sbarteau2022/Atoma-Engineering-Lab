@@ -1,0 +1,308 @@
+[kaggle0] 0-machine: exit 0 in 1 s
+[kaggle0] 1-rust: exit 0 in 13 s
+[kaggle0] 1-mlx: exit 0 in 110 s
+[kaggle0] OM_MLX_ROOT='/tmp/k0/pylib/mlx'
+[kaggle0] 2-clone: exit 0 in 16 s
+[kaggle0] 2-weights-8bit: exit 0 in 5 s
+[kaggle0] 2-weights-4bit: exit 0 in 5 s
+[kaggle0] 3-mlx-lm: exit 0 in 29 s
+[kaggle0] 4-build-before: exit 0 in 126 s
+[kaggle0] 4-build-kernels: exit 0 in 86 s
+[kaggle0] 4-build-after: exit 0 in 87 s
+[kaggle0] 5-suite: exit 0 in 240 s
+[rows] ==== 5-suite
+=== building 1 suites, 4 compilers at a time
+=== test_mlx_cuda_rows
+PASS rows_of_a_product_have_the_bits_of_one
+PASS tokens_of_the_recurrence_have_the_bits_of_one
+PASS tokens_of_the_convolution_have_the_bits_of_one
+3 tests, 0 failures
+
+=== summary: 1 passed, 0 failed
+  PASS test_mlx_cuda_rows
+  MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows
+
+[kaggle0] 5-states: exit 0 in 218 s
+[rows] ==== 5-states
+   Compiling om-core v0.1.0 (/tmp/k0/lab/crates/om-core)
+    Finished `release` profile [optimized] target(s) in 1.71s
+     Running tests/mlx_real_model.rs (/tmp/k0/target/release/build/om-core/9bf5cfaa4e4aff83/out/mlx_real_model-9bf5cfaa4e4aff83)
+
+running 3 tests
+test residency::a_held_state_is_the_snapshots_contents_until_they_are_replaced ... ok
+test residency::the_4bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept ... Arm { residency: false, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 52.562982287s
+Arm { residency: true, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 27, settled: 25, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 3.018871052s
+Arm { residency: false, overlap: false, together: true }: rows=(9, 22) joined=9 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 2.408332127s
+Arm { residency: true, overlap: false, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 2.780512224s
+Arm { residency: false, overlap: true, together: true }: rows=(9, 22) joined=8 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 2.468562752s
+Arm { residency: true, overlap: true, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 2.832797005s
+ok
+test residency::the_8bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept ... Arm { residency: false, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 2.740876735s
+Arm { residency: true, overlap: false, together: false }: rows=(0, 0) joined=0 StateCounts { held: 0, kept: 27, settled: 25, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 3.255990378s
+Arm { residency: false, overlap: false, together: true }: rows=(9, 22) joined=9 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 2.536160384s
+Arm { residency: true, overlap: false, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: false, held: false, enqueued: 0, used: 0, dropped: 0 } in 2.907955802s
+Arm { residency: false, overlap: true, together: true }: rows=(9, 22) joined=8 StateCounts { held: 0, kept: 0, settled: 0, leased: 0 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 2.613509568s
+Arm { residency: true, overlap: true, together: true }: rows=(9, 22) joined=6 StateCounts { held: 0, kept: 27, settled: 11, leased: 27 } OverlapStats { on: true, held: false, enqueued: 22, used: 7, dropped: 15 } in 2.967357435s
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 20 filtered out; finished in 215.38s
+
+
+[kaggle0] 5-lanes: exit 0 in 242 s
+[rows] ==== 5-lanes
+
+running 6 tests
+test the_4bit_record_is_the_same_from_leases_and_steps_ahead ... OM_MLX_MODEL_4BIT: steps=17 rows=11 ahead=8 StateCounts { held: 2, kept: 17, settled: 4, leased: 17 }
+ok
+test the_8bit_record_is_the_same_from_leases_and_steps_ahead ... OM_MLX_MODEL_8BIT: steps=17 rows=11 ahead=8 StateCounts { held: 2, kept: 17, settled: 4, leased: 17 }
+ok
+test the_counted_lane_at_prices_it_measured_changes_nothing_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 1.940878525s
+counted: counted 15=436,7=255,3=168,1=152,after=82 MatchLength (measured when the engine opened)
+counted: ahead=87 (passes, drafted, accepted)=(2, 10, 10) in 64.085162347s
+ok
+test the_counted_lane_beside_steps_ahead_changes_nothing_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 1.934880055s
+counted:7=260,3=180,1=127,after=36: ahead=14 (passes, drafted, accepted)=(3, 11, 11) in 1.632448098s
+ok
+test the_counted_lane_changes_no_token_and_no_state_of_the_4bit_model ... off: ahead=0 (passes, drafted, accepted)=(0, 0, 0) in 2.447205224s
+counted:7=260,3=180,1=127,after=0: ahead=0 (passes, drafted, accepted)=(3, 11, 11) in 1.979864089s
+ok
+test the_lookup_lane_changes_no_token_and_no_state_of_the_4bit_model ... off: ahead=28 (passes, drafted, accepted)=(0, 0, 0) in 1.890379191s
+lookup: ahead=0 (passes, drafted, accepted)=(6, 22, 22) in 1.373347778s
+ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 241.60s
+
+
+[kaggle0] 6-prompts-8bit: exit 0 in 14 s
+[kaggle0] 6-8bit-before-r0: exit 0 in 203 s
+[kaggle0] 6-8bit-kernels-r0: exit 0 in 201 s
+[kaggle0] 6-8bit-after-r0: exit 0 in 187 s
+[kaggle0] 6-8bit-mlxlm-r0: exit 0 in 182 s
+[kaggle0] 6-8bit-kernels-r1: exit 0 in 194 s
+[kaggle0] 6-8bit-after-r1: exit 0 in 191 s
+[kaggle0] 6-8bit-mlxlm-r1: exit 0 in 34 s
+[kaggle0] 6-8bit-before-r1: exit 0 in 129 s
+[kaggle0] 6-8bit-after-r2: exit 0 in 188 s
+[kaggle0] 6-8bit-mlxlm-r2: exit 0 in 34 s
+[kaggle0] 6-8bit-before-r2: exit 0 in 128 s
+[kaggle0] 6-8bit-kernels-r2: exit 0 in 193 s
+[kaggle0] 6-prompts-4bit: exit 0 in 7 s
+[kaggle0] 6-4bit-before-r0: exit 0 in 176 s
+[kaggle0] 6-4bit-kernels-r0: exit 0 in 201 s
+[kaggle0] 6-4bit-after-r0: exit 0 in 191 s
+[kaggle0] 6-4bit-mlxlm-r0: exit 0 in 149 s
+[kaggle0] 6-4bit-kernels-r1: exit 0 in 197 s
+[kaggle0] 6-4bit-after-r1: exit 0 in 191 s
+[kaggle0] 6-4bit-mlxlm-r1: exit 0 in 40 s
+[kaggle0] 6-4bit-before-r1: exit 0 in 141 s
+[kaggle0] 6-4bit-after-r2: exit 0 in 193 s
+[kaggle0] 6-4bit-mlxlm-r2: exit 0 in 40 s
+[kaggle0] 6-4bit-before-r2: exit 0 in 142 s
+[kaggle0] 6-4bit-kernels-r2: exit 0 in 198 s
+[kaggle0] 7-table: exit 0 in 0 s
+[rows] ==== 7-table
+
+8bit: ms between tokens of one stream, the middle round (each round), tokens a second in all
+  before  1 streams    29.94  (29.57 29.94 30.05)     33.4
+  before  4 streams    94.67  (94.67 96.40 94.42)     42.3
+  before  8 streams   198.01  (197.72 199.89 198.01)     40.4
+  kernels 1 streams    26.22  (26.02 27.07 26.22)     38.1
+  kernels 4 streams    79.34  (79.34 80.58 77.91)     50.4
+  kernels 8 streams   157.51  (157.02 158.55 157.51)     50.8
+  after   1 streams    26.11  (26.11 26.24 26.05)     38.3
+  after   4 streams    78.87  (78.23 81.37 78.87)     50.7
+  after   8 streams   161.48  (161.48 161.95 159.52)     49.5
+  mlxlm   1 streams    16.72  (18.72 16.49 16.72)     59.8
+  mlxlm   4 streams    43.93  (43.37 43.93 44.27)     91.0
+  mlxlm   8 streams   609.35  (609.35)     13.1
+  before  streams whose tokens change with the width or the round: none
+  kernels streams whose tokens change with the width or the round: none
+  after   streams whose tokens change with the width or the round: none
+  mlxlm   streams whose tokens change with the width or the round: none
+  streams whose tokens differ between before and after: 2 of 8
+R1 8bit HOLDS: every stream has the same tokens alone, among 4 and among 8, in every round
+R2 8bit HOLDS: one stream, after over before at most 1.00: 0.876
+R3 8bit FAILS: 4 streams at most 0.70: 0.835; 8 streams at most 0.50: 0.810
+R4 8bit FAILS: 4 streams, after over mlx-lm at most 1.00: 1.804
+R5 8bit FAILS: one launch for the products of one input, over a launch each, at 1, 4 and 8 streams: 0.994 1.010 1.021
+
+4bit: ms between tokens of one stream, the middle round (each round), tokens a second in all
+  before  1 streams    36.18  (36.18 35.59 36.27)     27.6
+  before  4 streams   115.40  (115.37 115.40 116.66)     34.7
+  before  8 streams   242.58  (242.08 242.58 244.53)     33.0
+  kernels 1 streams    26.04  (25.84 26.04 26.64)     38.4
+  kernels 4 streams    78.70  (78.70 77.32 79.75)     50.8
+  kernels 8 streams   158.07  (156.70 158.07 160.36)     50.6
+  after   1 streams    26.40  (26.40 25.99 27.13)     37.9
+  after   4 streams    78.99  (78.99 78.72 79.56)     50.6
+  after   8 streams   160.42  (159.52 160.42 166.78)     49.9
+  mlxlm   1 streams    18.96  (18.96 19.01 18.93)     52.8
+  mlxlm   4 streams    66.00  (66.09 66.00 65.87)     60.6
+  mlxlm   8 streams   604.52  (604.52)     13.2
+  before  streams whose tokens change with the width or the round: none
+  kernels streams whose tokens change with the width or the round: none
+  after   streams whose tokens change with the width or the round: none
+  mlxlm   streams whose tokens change with the width or the round: none
+  streams whose tokens differ between before and after: 1 of 8
+R1 4bit HOLDS: every stream has the same tokens alone, among 4 and among 8, in every round
+R2 4bit HOLDS: one stream, after over before at most 1.00: 0.730
+R3 4bit FAILS: 4 streams at most 0.70: 0.682; 8 streams at most 0.50: 0.661
+R4 4bit FAILS: 4 streams, after over mlx-lm at most 1.00: 1.195
+R5 4bit FAILS: one launch for the products of one input, over a launch each, at 1, 4 and 8 streams: 1.018 1.004 1.018
+
+[kaggle0] 8-drafts-8bit: exit 0 in 2744 s
+[rows] ==== 8-drafts-8bit
+commit=b32f78227241df0950e9aac28454925e2f332e4791f62d01799c7fcba77aa547 prompts=7a3acdf6e10410d8034abe1e6a47daa5c94d03ec6654e56609dcc698b97a77ed
+Linux 6.18.67+ x86_64
+mlx 0.32.5 mlx-lm 0.32.2 {'total_memory': 16106127360, 'free_memory': 15526068224, 'compute_capability_minor': 5, 'compute_capability_major': 7, 'pci_bus_id': '0000:00:04.0', 'uuid': 'GPU-f41b9ecb-f652-cd1b-5969-5e8c2ed57c90', 'architecture': 'sm_75', 'device_name': 'Tesla T4'}
+06:01:26Z 1 off-r1
+06:04:26Z 1 counted-r1
+06:07:31Z 1 mlxlm-r1
+06:09:04Z 4 off-r1
+06:11:56Z 4 counted-r1
+06:15:03Z 4 mlxlm-r1
+06:16:43Z 1 mlxlm-r2
+06:18:14Z 1 counted-r2
+06:21:16Z 1 off-r2
+06:24:14Z 4 mlxlm-r2
+06:25:54Z 4 counted-r2
+06:29:01Z 4 off-r2
+06:31:54Z 1 off-r3
+06:34:54Z 1 counted-r3
+06:37:58Z 1 mlxlm-r3
+06:39:28Z 4 off-r3
+06:42:19Z 4 counted-r3
+06:45:25Z 4 mlxlm-r3
+8bit, 1 at once: 1958 tokens in 16 replies
+arm      tokens a second, by round       over off, by round    first token ms
+off         36.42    37.27    36.70      1.000  1.000  1.000        1347.7
+counted     45.55    46.13    46.13      1.251  1.238  1.257        1352.1
+mlxlm       51.26    54.04    53.82      1.407  1.450  1.466        1463.4
+replies of mlxlm equal to off: 6 of 16; of off alone and 1 at once: 16 of 16
+round 1: opened in 77.73 s off and 92.68 s counted, which stated counted 15=440,7=247,3=163,1=158,after=84 MatchLength; 176 passes, 529 of 1002 drafts right
+round 2: opened in 76.53 s off and 91.90 s counted, which stated counted 15=427,7=236,3=169,1=154,after=84 MatchLength; 179 passes, 531 of 1055 drafts right
+round 3: opened in 77.73 s off and 92.79 s counted, which stated counted 15=433,7=260,3=165,1=152,after=78 MatchLength; 180 passes, 527 of 964 drafts right
+counted over off by kind, median round: agent 1.497 code 1.992 math 1.073 chat 1.102
+
+8bit, 4 at once: 1958 tokens in 16 replies
+arm      tokens a second, by round       over off, by round    first token ms
+off         25.97    25.56    26.06      1.000  1.000  1.000        4902.2
+counted     25.71    25.75    25.91      0.990  1.007  0.994        4890.5
+mlxlm       81.79    82.61    81.79      3.150  3.232  3.139       17089.8
+replies of mlxlm equal to off: 5 of 16; of off alone and 4 at once: 16 of 16
+round 1: opened in 77.65 s off and 92.45 s counted, which stated counted 15=435,7=257,3=166,1=160,after=80 MatchLength; 21 passes, 48 of 103 drafts right
+round 2: opened in 77.06 s off and 92.12 s counted, which stated counted 15=465,7=252,3=169,1=159,after=85 MatchLength; 19 passes, 47 of 97 drafts right
+round 3: opened in 77.13 s off and 91.83 s counted, which stated counted 15=442,7=252,3=172,1=153,after=83 MatchLength; 19 passes, 47 of 97 drafts right
+
+O1 HOLDS: the default changes no token of any reply, one stream or four
+O2 HOLDS: one stream: at least 1.10 times as fast (1.251) and faster in every round
+O4 HOLDS: no kind of prompt loses more than 2 percent (least 1.073)
+O5 HOLDS: four streams: at most 2 percent slower (0.994)
+O6 FAILS: opening takes at most 5 seconds more (15.06)
+
+[kaggle0] 8-drafts-4bit: exit 0 in 2754 s
+[rows] ==== 8-drafts-4bit
+commit=b32f78227241df0950e9aac28454925e2f332e4791f62d01799c7fcba77aa547 prompts=7a3acdf6e10410d8034abe1e6a47daa5c94d03ec6654e56609dcc698b97a77ed
+Linux 6.18.67+ x86_64
+mlx 0.32.5 mlx-lm 0.32.2 {'total_memory': 16106127360, 'free_memory': 15526068224, 'compute_capability_minor': 5, 'compute_capability_major': 7, 'pci_bus_id': '0000:00:04.0', 'uuid': 'GPU-f41b9ecb-f652-cd1b-5969-5e8c2ed57c90', 'architecture': 'sm_75', 'device_name': 'Tesla T4'}
+06:47:10Z 1 off-r1
+06:50:03Z 1 counted-r1
+06:53:08Z 1 mlxlm-r1
+06:54:37Z 4 off-r1
+06:57:26Z 4 counted-r1
+07:00:33Z 4 mlxlm-r1
+07:02:27Z 1 mlxlm-r2
+07:03:55Z 1 counted-r2
+07:07:04Z 1 off-r2
+07:09:59Z 4 mlxlm-r2
+07:11:53Z 4 counted-r2
+07:14:59Z 4 off-r2
+07:17:48Z 1 off-r3
+07:20:41Z 1 counted-r3
+07:23:45Z 1 mlxlm-r3
+07:25:14Z 4 off-r3
+07:28:02Z 4 counted-r3
+07:31:05Z 4 mlxlm-r3
+4bit, 1 at once: 1678 tokens in 16 replies
+arm      tokens a second, by round       over off, by round    first token ms
+off         36.95    36.63    37.00      1.000  1.000  1.000        1494.8
+counted     40.25    39.38    39.99      1.089  1.075  1.081        1492.7
+mlxlm       51.12    51.53    51.46      1.383  1.407  1.391        1593.0
+replies of mlxlm equal to off: 10 of 16; of off alone and 1 at once: 16 of 16
+round 1: opened in 76.88 s off and 92.36 s counted, which stated counted 15=454,7=256,3=174,1=153,after=77 MatchLength; 162 passes, 255 of 698 drafts right
+round 2: opened in 78.25 s off and 94.95 s counted, which stated counted 15=467,7=251,3=171,1=156,after=93 MatchLength; 145 passes, 237 of 671 drafts right
+round 3: opened in 76.26 s off and 91.68 s counted, which stated counted 15=451,7=257,3=162,1=152,after=81 MatchLength; 193 passes, 284 of 739 drafts right
+counted over off by kind, median round: agent 1.280 code 1.259 math 1.012 chat 1.117
+
+4bit, 4 at once: 1678 tokens in 16 replies
+arm      tokens a second, by round       over off, by round    first token ms
+off         22.69    22.94    22.89      1.000  1.000  1.000        5368.7
+counted     22.40    22.40    22.72      0.987  0.977  0.993        5353.1
+mlxlm       58.22    58.10    58.21      2.566  2.533  2.543       19952.3
+replies of mlxlm equal to off: 10 of 16; of off alone and 4 at once: 16 of 16
+round 1: opened in 77.29 s off and 93.94 s counted, which stated counted 15=447,7=255,3=166,1=151,after=80 MatchLength; 18 passes, 23 of 56 drafts right
+round 2: opened in 77.62 s off and 93.43 s counted, which stated counted 15=468,7=246,3=176,1=157,after=81 MatchLength; 6 passes, 2 of 24 drafts right
+round 3: opened in 76.78 s off and 91.60 s counted, which stated counted 15=442,7=252,3=167,1=147,after=80 MatchLength; 19 passes, 23 of 57 drafts right
+
+O1 HOLDS: the default changes no token of any reply, one stream or four
+O3 HOLDS: one stream: faster (1.081)
+O4 HOLDS: no kind of prompt loses more than 2 percent (least 1.012)
+O5 HOLDS: four streams: at most 2 percent slower (0.987)
+O6 FAILS: opening takes at most 5 seconds more (15.81)
+
+[kaggle0] 9-pack: exit 0 in 1 s
+[rows] ==== 9-pack
+ea3b6b1b1fd843b6d8b1f629fe4c7e9a11214c3be12f0c0ea639146a90497c45  runs.tar.xz
+
+KAGGLE-0 step 1, ref claude/project-thread-0oow7h, commit b32f78227241df0950e9aac28454925e2f332e4791f62d01799c7fcba77aa547
+0-machine	exit 0	1 s
+1-rust	exit 0	13 s
+1-mlx	exit 0	110 s
+2-clone	exit 0	16 s
+2-weights-8bit	exit 0	5 s
+2-weights-4bit	exit 0	5 s
+3-mlx-lm	exit 0	29 s
+4-build-before	exit 0	126 s
+4-build-kernels	exit 0	86 s
+4-build-after	exit 0	87 s
+5-suite	exit 0	240 s
+5-states	exit 0	218 s
+5-lanes	exit 0	242 s
+6-prompts-8bit	exit 0	14 s
+6-8bit-before-r0	exit 0	203 s
+6-8bit-kernels-r0	exit 0	201 s
+6-8bit-after-r0	exit 0	187 s
+6-8bit-mlxlm-r0	exit 0	182 s
+6-8bit-kernels-r1	exit 0	194 s
+6-8bit-after-r1	exit 0	191 s
+6-8bit-mlxlm-r1	exit 0	34 s
+6-8bit-before-r1	exit 0	129 s
+6-8bit-after-r2	exit 0	188 s
+6-8bit-mlxlm-r2	exit 0	34 s
+6-8bit-before-r2	exit 0	128 s
+6-8bit-kernels-r2	exit 0	193 s
+6-prompts-4bit	exit 0	7 s
+6-4bit-before-r0	exit 0	176 s
+6-4bit-kernels-r0	exit 0	201 s
+6-4bit-after-r0	exit 0	191 s
+6-4bit-mlxlm-r0	exit 0	149 s
+6-4bit-kernels-r1	exit 0	197 s
+6-4bit-after-r1	exit 0	191 s
+6-4bit-mlxlm-r1	exit 0	40 s
+6-4bit-before-r1	exit 0	141 s
+6-4bit-after-r2	exit 0	193 s
+6-4bit-mlxlm-r2	exit 0	40 s
+6-4bit-before-r2	exit 0	142 s
+6-4bit-kernels-r2	exit 0	198 s
+7-table	exit 0	0 s
+8-drafts-8bit	exit 0	2744 s
+8-drafts-4bit	exit 0	2754 s
+9-pack	exit 0	1 s
+
+/usr/local/lib/python3.13/dist-packages/mistune.py:435: SyntaxWarning: invalid escape sequence '\|'
+  cells[i][c] = re.sub('\\\\\|', '|', cell)
+/usr/local/lib/python3.13/dist-packages/nbconvert/filters/filter_links.py:36: SyntaxWarning: invalid escape sequence '\_'
+  text = re.sub(r'_', '\_', text) # Escape underscores in display text
+[NbConvertApp] Converting notebook __script__.ipynb to html
+[NbConvertApp] Writing 354330 bytes to __results__.html
+
