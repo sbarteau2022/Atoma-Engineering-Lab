@@ -1,0 +1,29 @@
+PR-REUSE-M1: what a prompt that comes again costs when it is read again, kept in memory, or taken back from the SSD. 2026-12-28, before any run.
+Provenance: written in this repository. Test `reuse_and_restore` of crates/om-drive/tests/mlx_residency.rs, workflow metal-reuse-ssd.yml, probe
+branch claude/ssd-restore-m1 from main a635b558 (PR 313 and PR 315 in it). No engine file is changed. Never merged as it is.
+
+Why. Prefix reuse is off by default on MLX and `--restore-points` has never been shown restoring on Metal. PR-OFF-1b asks it of the server on the
+owner's M1, is a draft and stays as it is: this neither answers nor replaces it. om-server does not attach to a virtual Apple GPU, so this runs
+the driver, scheduler and engine in process, at the plan the server makes for `--prefix dag --checkpoint-stride 1 --max-running 2`.
+
+What is run. GitHub's hosted M1, both checkpoints, a runner each. Prompt A of 128, 512, 1,024 and 2,048 ids is answered with one token, then (arms
+lost and ssd) four other prompts of max(1,024, length) ids are read, two at a time, then A comes again with 16 ids more and gets 16 tokens.
+  read64   no reuse, read whole a page at a time       read512  no reuse, pieces of 512: main's default since PR 313
+  kept     reuse, A still in memory                    lost     reuse, A evicted, no SSD
+  ssd      reuse, A evicted, spilled and restored (F_NOCACHE on macOS, so the read is the disk's or its controller's, not the page cache's)
+A fresh driver each time, the order of the arms turned each round. Round 0 is not read. 8 rounds, medians. A pilot of round 0 alone at 128 and
+1,024 shows that the arms do what they are named for; its times are not read.
+A round of ssd counts if A's pages or states were evicted before it came again and at least one state was restored; else it is void and said so.
+
+Predictions
+  S1  the 16 tokens of kept and of ssd are read64's at every length on both checkpoints, and the ssd run's record replays. 85 %.
+      read512 may differ: PIECE-PARITY judged it by the accuracy judge, not by equal tokens.
+  S2  first token, ssd over read512: at most 0.5 at 1,024 and at 2,048 on both. 80 %.
+  S3  first token, kept over read512: at most 0.25 at 512 and above on both. 85 %.
+  S4  the load that evicts takes at most 1.5 times as long with the spills as without (ssd over lost), at every length on both. 60 %.
+What follows
+  S1 fails: the SSD store stays off and the cause is looked for first. No time is quoted for it.
+  S1 and S2 hold: the store works on Metal and pays; turning it on by default, or reuse, is the owner's to decide, with S4's number beside it.
+  S4 fails: the proposal is to move the spill off the step first.
+Limits. A virtual GPU with 3 cores and a cloud disk: ratios of a restore to a read say little of another machine's SSD. One stream asks at a time.
+HTTP is not in it.
