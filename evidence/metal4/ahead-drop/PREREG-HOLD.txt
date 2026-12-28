@@ -27,5 +27,5 @@ Not done here
   engine to be told which rows stay. Its worth is what is left after A4.
   An end by a stop token cannot be known ahead.
 
-The trial, MLX CPU in the cloud, 2026-12-28 21:35Z, after the build and before any run on Metal: 12 steps, 16 tokens,
+The trial, MLX CPU in the cloud, 2026-12-28 21:15Z, after the build and before any run on Metal: 12 steps, 16 tokens,
 4 passes of 8 rows, 9 enqueued ahead, 8 used, 1 dropped. As predicted. Its time says nothing about Metal.

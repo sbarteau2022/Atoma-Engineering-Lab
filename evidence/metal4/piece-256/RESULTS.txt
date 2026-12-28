@@ -32,4 +32,9 @@ this is the owner's change to it, not a pass of H5. H5 still runs
 H5, 8 bit, 2026-12-28 20:22Z, hosted M1, commit 0b483c27, Actions run 52374543314 (edges-8bit-256.txt,
 edges-8bit-512.txt, edges-env-8bit.txt): PASS at 256 and at 512. Six requests, three together, three of them reusing
 1,152, 1,856 and 2,496 tokens: 185 pages equal byte for byte and every reply equal to the one alone, on the served
-plan's own fields. 4 bit: not run yet (the job was cancelled with no machine twice).
+plan's own fields. 
+
+H5, 4 bit, 2026-12-28 21:16Z, the same run and commit (edges-4bit-256.txt, edges-4bit-512.txt, edges-env-4bit.txt):
+PASS at 256 and at 512, the same six requests, 185 pages and every reply equal.
+
+H5 HOLDS on both checkpoints, so the default of 256 now stands on the decision as it was written, too.

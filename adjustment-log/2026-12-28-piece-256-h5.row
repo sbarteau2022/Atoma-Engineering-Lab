@@ -1,0 +1,1 @@
+| 2026-12-28 | PIECE-256 H5 holds on both checkpoints: page boundaries and reuse on the served plan, at 256 and 512 (`evidence/metal4/piece-256/RESULTS.txt`). | Hosted M1, run 52374543314: 185 pages and every reply equal byte for byte, on 8 bit and on 4 bit. The default of 256 was set by the owner before this was read; it now also meets the decision written beforehand. |
