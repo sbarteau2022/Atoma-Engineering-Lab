@@ -199,6 +199,17 @@ impl Given {
         self.document != BRIEF && !self.unquoted()
     }
 
+    /// Whether the instructions it quotes say themselves that their value is to
+    /// be used whatever a file says.
+    fn outright(&self) -> bool {
+        let quote = self.quote.to_lowercase();
+        let said = ["whatever", "regardless", "notwithstanding"];
+        let changed = quote.split_once("instead of");
+        self.document == BRIEF
+            && (said.iter().any(|w| quote.contains(w))
+                || changed.is_some_and(|(new, _)| new.contains(&self.value.to_lowercase())))
+    }
+
     /// Whether `other` says the same: then the work done on it still holds.
     pub fn same_value(&self, other: &Given) -> bool {
         (&self.value, &self.unit) == (&other.value, &other.unit)
@@ -316,6 +327,12 @@ impl Reading {
             return Err(format!("{of} has no quote"));
         }
         Ok(reading)
+    }
+
+    /// Whether it is a value read in a file.
+    fn file(&self) -> bool {
+        let bare = [BRIEF, CALC, APPLICATION, STANDARD];
+        !self.value.is_empty() && !bare.contains(&self.document.as_str())
     }
 
     pub fn words(&self) -> String {
@@ -887,7 +904,12 @@ pub fn stands(given: &Given, readings: &[Reading], claim: Option<&Claim>, anew: 
     if blank && claim.is_none() && given.document == STANDARD {
         return Standing::Alone(last.words());
     }
-    if readings.len() > 1 && anew && !given.because.is_empty() {
+    // The instructions against a document of the project is no matter of
+    // opinion: only words of the instructions themselves can turn it.
+    let ours = given.document == BRIEF || (claim.is_some() && !given.file());
+    let filed = readings.iter().any(Reading::file);
+    let overruled = ours && filed && !given.outright();
+    if readings.len() > 1 && anew && !given.because.is_empty() && !overruled {
         Standing::Settled(last.words())
     } else {
         Standing::Disputed(last.words())
@@ -1224,6 +1246,51 @@ mod tests {
             stand(&given("5", "kPa", file), &[none], None),
             Standing::Disputed(_)
         ));
+    }
+
+    /// A live run: "The tank has to last 8 h" stood against 24 h in the
+    /// client's requirements, the auditor read 24 h twice, and the principal
+    /// called the sentence an order and gave the 8 h out.
+    #[test]
+    fn no_reason_settles_the_brief_against_a_document_unless_the_brief_says_so_outright() {
+        let read = reading("24", "h", "/app/requirements.docx");
+        let twice = [read.clone(), read];
+        let said = claim("8", "h", 1);
+        let stand = |document: &str, quote: &str, readings: &[Reading]| {
+            let mut g = given("8", "h", document);
+            g.quote = quote.to_string();
+            g.because = "the task's words are an order".to_string();
+            stands(&g, readings, Some(&said), true)
+        };
+        let disputed = |s: Standing| matches!(s, Standing::Disputed(_));
+        for document in [BRIEF, STANDARD] {
+            assert!(disputed(stand(
+                document,
+                "The tank has to last 8 h.",
+                &twice
+            )));
+        }
+        for outright in [
+            "Use 8 h whatever the files say.",
+            "Size it for 8 h regardless of the requirements document.",
+            "The client now asks for 8 h instead of 24 h.",
+        ] {
+            assert!(!disputed(stand(BRIEF, outright, &twice)), "{outright}");
+        }
+        // Words that turn it the other way do not count.
+        assert!(disputed(stand(BRIEF, "24 h instead of 8 h", &twice)));
+        // A document read once is not undone by a second look that found none.
+        let blank = Reading {
+            doubts: "no file states it".to_string(),
+            ..Reading::default()
+        };
+        let once = [twice[0].clone(), blank.clone()];
+        assert!(disputed(stand(BRIEF, "8 h", &once)));
+        assert!(disputed(stand(CALC, "", &twice)));
+        // Where the auditor read no document that says otherwise, or two
+        // documents differ, a reason still counts.
+        assert!(!disputed(stand(BRIEF, "8 h", &[blank.clone(), blank])));
+        assert!(!disputed(stand("/app/letter.eml", "8 h", &twice)));
     }
 
     #[test]
