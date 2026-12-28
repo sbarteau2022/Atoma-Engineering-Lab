@@ -19,7 +19,9 @@
 //! is a line of the board's record and of the log.
 
 use crate::board::{State, LEAD, RESULT};
-use crate::delegate::{result_files, spreadsheets, unpackaged, LEAST_LEFT, LEAST_TO_SIGN, WHOLE};
+use crate::delegate::{
+    books_of, result_files, spreadsheets, unpackaged, LEAST_LEFT, LEAST_TO_SIGN, WHOLE,
+};
 use crate::deliverables::missing;
 use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
@@ -292,6 +294,9 @@ impl FinishGate {
                         stale.join(", ")
                     ));
                 }
+                if books_of(&desk, &packet.agent())?.is_empty() && self.may("calculator", 1) {
+                    return Err(UNWORKED.to_string());
+                }
                 let open = open_lines(&desk, &packet.agent());
                 // Once: a line never changes, so a wrong one stays open.
                 if !open.is_empty() && self.may("workbook", 1) {
@@ -312,6 +317,9 @@ impl FinishGate {
         }
     }
 }
+
+/// Why an engineer that never used the calculator is sent back, once.
+const UNWORKED: &str = "The package is not handed in: Nothing of this package was worked in the calculator, and its gate asks for every quantity there. Enter the values you read as givens with their sources, work the quantities you hand in with calc, and recheck each by a second route. What only a program can work (a matrix, steps in time, a search) goes in as a given whose source is that program, and calc proves it another way: an equilibrium, a limiting case, the governing check. Correct the files where they differ. If the files hold no quantity, say so and finish again.";
 
 /// The names of an agent's lines that may not be used yet.
 fn open_lines(desk: &Desk, agent: &str) -> Vec<String> {

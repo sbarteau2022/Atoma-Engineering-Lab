@@ -291,6 +291,9 @@ fn sign(
             "Lines of the workbooks that no second route has reached: what rests on one is a fault",
             &open,
         ));
+        if books.is_empty() {
+            packet.brief.push_str(&list("A quality gate that is not met", &["No line of the calculator is behind these files. If they hold a quantity, that is a major fault to file, however right the number looks; if they hold none, it is not.".to_string()]));
+        }
         green(desk, &packet)?;
         packets.push(packet);
     }

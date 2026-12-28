@@ -728,6 +728,80 @@ fn a_lead_that_works_on_alone_is_told_to_give_the_work_out() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An engineer that worked nothing in the calculator is sent back to it, and
+/// one that still did not is shown as such to those who sign. What they work
+/// themselves does not count as the work of the brigade.
+#[test]
+fn work_done_outside_the_calculator_is_sent_back_and_shown_to_the_signers() {
+    let place = Place::new("unworked");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
+    let package = place.package();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", sitrep()),
+            (Who::Lead, 1) => make(
+                "delegate",
+                packet(
+                    &package,
+                    json!(["results.json"]),
+                    "grep -q 19.6 results.json",
+                ),
+            ),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Engineer, 0) => make(
+                "write_file",
+                json!({"path": "results.json", "content": "{\"kg\": 19.6}\n"}),
+            ),
+            (Who::Engineer, at) => make("finish", finish(at as u32 - 1, "By program.")),
+            (Who::Qa | Who::Auditor, 0) => make(
+                "calc",
+                json!({"action": "run", "book": "/scratch/book.jsonl", "lines": [
+                    {"given": "m", "value": "9.8", "unit": "kg", "source": "loads.csv line 2"}]}),
+            ),
+            (Who::Qa, 1) => make("run_check", json!({})),
+            (Who::Qa, 2) => make(
+                "certify",
+                json!({"findings": [], "integration": true, "genuine": true, "unverified": []}),
+            ),
+            (Who::Auditor, 1) => make("file_findings", json!({"findings": [], "unverified": []})),
+            (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Filed.")),
+            (Who::Coordinator, _) => panic!("no proposal was made"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], false);
+    send(
+        &mut ws,
+        place.task(7200, "Write the mass of two beams in kg to `results.json`."),
+    );
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let engineer = results(last(Who::Engineer));
+    assert!(
+        engineer[1].contains("Nothing of this package was worked in the calculator"),
+        "{}\n{logs}",
+        engineer[1]
+    );
+    for of in [Who::Qa, Who::Auditor] {
+        let told = last(of)["messages"][1]["content"].as_str().unwrap();
+        assert!(
+            told.contains("No line of the calculator is behind these files"),
+            "{told}"
+        );
+    }
+    let lead = results(last(Who::Lead));
+    assert!(
+        lead.iter()
+            .any(|r| r.contains("Not one number of this task")),
+        "{lead:#?}"
+    );
+    drop(asked);
+    drop(ws);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_check_that_writes_outside_its_workspace_never_reaches_the_lead_as_certified() {
     let place = Place::new("stray");
@@ -878,11 +952,14 @@ fn what_a_signer_did_not_verify_is_not_signed_and_it_may_run_a_program_to_verify
                 packet(&package, json!(["results.json"]), &check),
             ),
             (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
-            (Who::Engineer, _) if second => make("finish", finish(0, "Shown.")),
+            // The first is refused: nothing was worked in the calculator.
+            (Who::Engineer, at) if second => {
+                make("finish", finish(at as u32, &format!("Shown {at}.")))
+            }
             (Who::Engineer, 0) => write("/scratch/work.py"),
             (Who::Engineer, 1) => run(json!(["results.json"])),
             (Who::Engineer, 2) => make("run_program", json!({"path": "loads.csv"})),
-            (Who::Engineer, _) => make("finish", finish(0, "Worked.")),
+            (Who::Engineer, at) => make("finish", finish(at as u32 - 3, "Worked.")),
             (Who::Qa, 0) => make("run_check", json!({})),
             (Who::Qa, 1) => make(
                 "certify",
