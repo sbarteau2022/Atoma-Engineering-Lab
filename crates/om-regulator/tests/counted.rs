@@ -153,8 +153,10 @@ fn the_rule_is_the_arm_that_was_tested_at_every_chance() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
     let bytes = std::fs::read(var("OM_COUNTED")).unwrap();
     let data: Vec<u32> = bytes
-        .chunks_exact(4)
-        .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
         .collect();
     let (mut prices, mut after) = (Vec::new(), 0);
     for part in var("OM_COUNTED_PRICES").split(',') {

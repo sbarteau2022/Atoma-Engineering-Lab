@@ -60,6 +60,9 @@ fn open(real: &Real, test_arm: TestArm, ranks: bool) -> Engine {
     e
 }
 
+/// The likeliest tokens of one row and, for the last row of a step, their odds.
+type Ranked = ([u32; TOP_IDS], Option<Vec<(u32, u32)>>);
+
 struct Text {
     engine: Engine,
     /// Bytes of one head's keys, or values, in a page: `PAGE` positions.
@@ -69,7 +72,7 @@ struct Text {
     steps: usize,
     /// The prompt and what was generated.
     tokens: Vec<u32>,
-    ranks: Vec<([u32; TOP_IDS], Option<Vec<(u32, u32)>>)>,
+    ranks: Vec<Ranked>,
     /// (length of the text, state, pages) after each step.
     left: Vec<(usize, Vec<u8>, Vec<Vec<u8>>)>,
 }
