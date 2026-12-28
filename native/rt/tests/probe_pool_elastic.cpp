@@ -63,8 +63,30 @@ double charged_mib() {
 #endif
 }
 
+// What else the system says of the process: resident pages, and those it counts as given back but not yet taken.
+// On Linux the resident set is the charge already and nothing is reusable.
+void other_mib(double& resident, double& reusable) {
+#ifdef __APPLE__
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) {
+        std::fprintf(stderr, "probe_pool_elastic: task_info(TASK_VM_INFO) failed\n");
+        std::exit(2);
+    }
+    resident = double(info.resident_size) / 1048576.0;
+    reusable = double(info.reusable) / 1048576.0;
+#else
+    resident = charged_mib();
+    reusable = 0;
+#endif
+}
+
 void say(const char* step, double base, const char* more = "") {
-    std::printf("POOL step=%s charged_mib=%.1f over_base_mib=%.1f%s\n", step, charged_mib(), charged_mib() - base, more);
+    double resident = 0, reusable = 0;
+    other_mib(resident, reusable);
+    std::printf("POOL step=%s charged_mib=%.1f over_base_mib=%.1f resident_mib=%.1f reusable_mib=%.1f mlx_cache_mib=%.1f%s\n",
+                step, charged_mib(), charged_mib() - base, resident, reusable,
+                double(mx::get_cache_memory()) / 1048576.0, more);
     std::fflush(stdout);
 }
 
@@ -83,8 +105,10 @@ void write_page(uint16_t* base, int page) {
 // The device's sum of the first 1,024 elements of each named page, against the host's arithmetic.
 bool device_reads(const mx::array& pool, const std::vector<int>& pages) {
     const mx::array idx(pages.data(), mx::Shape{int(pages.size())}, mx::int32);
-    const mx::array rows = mx::take(pool, idx, 0);
-    mx::array sum = mx::sum(mx::astype(mx::slice(rows, {0, 0}, {int(pages.size()), 1024}), mx::float32));
+    // The slice comes first, so the gather's own output is 2 KiB a page: with whole rows gathered it was as large as
+    // the pages read and was charged beside them (the first M1 run).
+    const mx::array rows = mx::take(mx::slice(pool, {0, 0}, {pool.shape(0), 1024}), idx, 0);
+    mx::array sum = mx::sum(mx::astype(rows, mx::float32));
     mx::eval(sum);
     mx::synchronize();
     double want = 0;
@@ -163,14 +187,17 @@ int main(int argc, char** argv) {
         std::snprintf(more, sizeof more, " madvise_refused=%d", refused);
         say("5_given_back", base, more);
 
+        int reuse_refused = 0;
         for (int i = 0; i < back; ++i) {
 #ifdef __APPLE__
-            madvise(host + int64_t(pages[size_t(i)]) * kPageElems, size_t(kPageBytes), MADV_FREE_REUSE);
+            void* at = host + int64_t(pages[size_t(i)]) * kPageElems;
+            if (madvise(at, size_t(kPageBytes), MADV_FREE_REUSE) != 0) ++reuse_refused;
 #endif
             write_page(host, pages[size_t(i)]);
         }
         const bool read2 = device_reads(pool, pages);
-        say("6_written_again_and_read", base, read2 ? " value_ok=1" : " value_ok=0");
+        std::snprintf(more, sizeof more, " value_ok=%d reuse_refused=%d", int(read2), reuse_refused);
+        say("6_written_again_and_read", base, more);
         if (!read1 || !read2) return 1;
     }
     mx::clear_cache();

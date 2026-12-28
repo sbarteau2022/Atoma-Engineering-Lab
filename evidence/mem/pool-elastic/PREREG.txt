@@ -52,3 +52,13 @@ Limits
   The hosted M1's GPU is virtual: how it charges a buffer the GPU has used may differ from hardware. The recurrent
   states are not in this probe: with state residency they are MLX arrays of their own, made and dropped by the
   executor, and what the snapshot store holds besides is read next.
+
+Amendment, 2026-12-28, after run 1 (RESULTS.txt) and before run 2
+  Run 1 failed E4 as written. The probe is changed in three ways and nothing else: the device's read takes 2 KiB of
+  each page (the slice before the gather), so its output cannot be taken for the pool's memory; every line also
+  prints the resident set, the system's reusable bytes and MLX's cache; and a refused MADV_FREE_REUSE is counted.
+  E1 to E6 stand as written, and run 2 decides by them. Added:
+  E7  After the 32 pages are written again the charge is back within 4 MiB of what it was before the give-back.
+      50 %. Killed otherwise: the charge cannot be trusted after a give-back, a budget of bytes cannot be checked
+      against it, and the design is refused whatever E4 and E5 say.
+  This is the last run of the design on this machine. Any line that fails in run 2 refuses it.

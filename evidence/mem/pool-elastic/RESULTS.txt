@@ -1,0 +1,26 @@
+PR-POOL-ELASTIC, results. Provenance: written in this repository.
+
+Run 1, 2026-12-28 18:06Z, GitHub's hosted M1 (virtual), macOS 27.0.1, MLX 0.32.5, commit 83149275, Actions run
+52352515776 (run1-pool.txt, run1-machine.txt). Three rounds; they agree within 0.3 MiB. MiB over the base:
+  the pool as today, 512 pages                 384.1 to 384.2
+  over our own memory, nothing written         0.0 to 0.2, taken without a copy
+  64 pages written (48 MiB)                    48.3 to 48.4
+  read by the GPU                              97.2 to 97.3, sum right
+  32 pages given back (24 MiB)                 73.2 to 73.3, no refusal
+  those 32 written again, read by the GPU      73.2 to 73.3, sum right
+
+  E1  no copy                                  HOLDS
+  E2  under 8 MiB with nothing written         HOLDS
+  E3  48 MiB within 10 %                       HOLDS
+  E4  the GPU's read adds at most 16 MiB       FAILS as written: it adds 49 MiB
+  E5  a give-back lowers it by 19 MiB or more  HOLDS (24)
+  E6  both reads right                         HOLDS
+
+By the decision written before the run one failed line refuses the design. It is not built on this run.
+Two things in the run are the probe's and not the design's, or are not understood, and are tested once more
+(amendment in PREREG.txt) before the refusal is entered as final:
+  a. The probe's read gathers whole pages, so its own output is 48 MiB, which MLX then keeps in its cache. That is
+     the size of the rise. It was overlooked when E4 was written. The unwritten 336 MiB were not charged.
+  b. Writing the 24 MiB back did not raise the charge. Memory in use again must be charged, so either the system's
+     count is wrong after a give-back or the probe's MADV_FREE_REUSE was refused, which it did not check. Until
+     this is explained the drop in E5 is not evidence that memory was given back.
