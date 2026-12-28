@@ -1,0 +1,27 @@
+PR-MISS-CAUSE, written before any run, 2026-12-28. Asked: what does main do differently from mlx-lm that enlarges its error?
+Provenance: written in this repository. It follows PR-JUDGE-RATE (branch claude/qmv-tile, evidence/metal4/judge-rate): main missed gate 2
+  1.296 times as often as mlx-lm (95 %: 1.059 to 1.593) and its error was 1.015 of mlx-lm's.
+Seen before this was written: in that set, after reading it, the excess is largest at the first position (1.050 at 8 bits, 1.030 at 4) and
+  about 1.01 to 1.02 after it, without growing. That choice of where to look is exploratory; this set is new.
+Read in the code, main (c91876d2) against mlx-lm 0.32.2: the same operations but for
+  cut   main reads the first position from the prompt's last piece; PR-JUDGE-RATE's mlx arms fed the last id as a step of its own
+  gate  main keeps a + dt_bias, softplus and the decay in float32; mlx-lm works in the types stored (the run prints them)
+  rec   main calls MLX's gated_delta_update, eight tokens a block; mlx-lm its packed kernel, with another order of sums
+  and the decode step's row product and paged attention, which are written to give MLX's own bits.
+Unchanged: gate 2, its limit, the judge, its reference. Nothing here replaces a verdict and nothing goes to main by it.
+Arms, GitHub's M1, 8 and 4 bits, the same ids: mlx-lm with every combination of the three (000 is mlx-lm as it is, 111 is main in Python),
+  one copy, pieces of 64; and main itself, its own executor built from this branch, which changes no engine file.
+Prompts: PR-JUDGE-RATE's ranking, ranks 2000 to 2599, never run before, the same at both widths; 32 ids fed, greedy by the reference.
+  Ranks 1600 to 1603 are the pilot's: they show which arms' bits agree (`machinery`), print no error, and enter no reading.
+Reading (scripts/bench/miss_cause.py read), all parts together, once; prompts drawn whole, 10,000 draws, seed 20261228
+  Size of the error: the log of the worst error over the reference's top 64. An effect is its mean over the four pairs that differ in one
+  factor. Interval 98.33 %, for three factors.
+  WHOLE     111 has main's bits at 99 % of the positions or more, or the interval of main over 111 holds 1 and ends below 1.005: the three
+            are the whole difference. Else what is left is in the decode step's product or attention, or not found; said so.
+  CAUSE     a factor whose interval over both widths, all positions, lies above 1. NOT IT: the interval ends below 1.005. Else NOT SETTLED.
+  LIMIT     the bound is made from mlx-lm's own runs (S and O). It is made a second time from the same runs with gate and rec in, and main
+            over 000 is counted under both. If the ratio of misses is above 1 under the judge's and below 1 under the other, part of the
+            extra misses is the bound's side and not main's error. The judge's bound stays whichever way this reads.
+Expected: WHOLE 60 %. CAUSE rec 45 %, cut 35 % (at the first position), gate 15 % (it should shrink the error). LIMIT, both sides 50 %.
+Beside it, deciding nothing: the mean error of the 64, the first position and the later ones apart.
+No prompts are added after reading.
