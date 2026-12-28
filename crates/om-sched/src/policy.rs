@@ -661,7 +661,7 @@ impl Policy for FcfsLazyLru {
     /// Source `scheduler.rs:1256-1297` with the flat weights (1, 1, 0) that
     /// the source defaults to.
     fn take(&self, view: &SeqView) -> Take {
-        if !view.first && view.budget_left < 1 {
+        if !view.first && view.budget_left == 0 {
             return Take::Skip;
         }
         if view.phase == Phase::Decode {
@@ -688,10 +688,10 @@ impl Policy for FcfsLazyLru {
             view.prefill_chunk
         };
         let mut q = view.pending.min(chunk).min(max_q);
-        if view.align && view.page_tokens > 0 {
+        if view.align {
             let end = view.computed + q;
             let aligned = end - end % view.page_tokens;
-            if aligned > view.computed && aligned < end {
+            if aligned > view.computed {
                 q = aligned - view.computed;
             }
         }
@@ -856,11 +856,11 @@ pub struct Settled {
 /// integers.
 pub fn calibrated_probability(cal: &ReuseCalibration, meta: &PageMeta, now: u64) -> Ratio {
     match cal.cell(buckets_of(meta, now)) {
-        Some(c) if c.evicted > 0 => Ratio {
+        Some(c) => Ratio {
             num: u128::from(c.reasked) + 1,
             den: u128::from(c.evicted) + 2,
         },
-        _ => reuse_probability(meta, now),
+        None => reuse_probability(meta, now),
     }
 }
 
@@ -1275,6 +1275,12 @@ mod tests {
             Take::Query(1),
             "a tail below a page is taken whole"
         );
+        // Trimmed to the last boundary crossed, not the first.
+        let mut v = view(Phase::Prefill, 30, 6, 16, false);
+        (v.align, v.prefill_chunk) = (true, 7);
+        assert_eq!(p.take(&v), Take::Query(6), "6 + 7 = 13 trimmed to 12");
+        // The last id of the budget is given away.
+        assert_eq!(p.take(&view(Phase::Decode, 1, 4, 1, false)), Take::Query(1));
     }
 
     #[test]

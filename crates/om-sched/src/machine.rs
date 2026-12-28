@@ -933,6 +933,8 @@ mod forced_tests;
 #[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]
+mod limit_tests;
+#[cfg(test)]
 mod log_tests;
 #[cfg(test)]
 mod reuse_tests;

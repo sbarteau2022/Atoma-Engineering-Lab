@@ -361,15 +361,8 @@ impl SchedulerCore {
         } else {
             PlanLimit::Runnable
         };
-        // Packet SYS-1: a forced request takes no drafts; an accepted draft
-        // would be committed as the engine's token, not the forced one.
-        let forced_only = chosen.len() == 1
-            && self
-                .running
-                .iter()
-                .any(|s| s.req.id == chosen[0].0 && s.req.sampling.forced().is_some());
-        let drafts = if self.policy.draft_rules().is_some() && chosen.len() == 1 && !forced_only {
-            self.ask_drafts(chosen[0].0, chosen[0].1)?
+        let drafts = if self.policy.draft_rules().is_some() && chosen.len() == 1 {
+            self.ask_drafts(chosen[0].0)?
         } else {
             Vec::new()
         };
@@ -656,7 +649,7 @@ impl SchedulerCore {
     /// exact, U-1). The cap is the ABI maximum, what the request may still
     /// generate after the step's own token, and what the held and free pages
     /// hold, so drafts never evict or preempt.
-    pub(super) fn ask_drafts(&mut self, seq_id: u64, q: u32) -> Result<Vec<u32>, Refusal> {
+    pub(super) fn ask_drafts(&mut self, seq_id: u64) -> Result<Vec<u32>, Refusal> {
         let pt = self.cfg.page_tokens;
         let i = self
             .running
@@ -664,11 +657,9 @@ impl SchedulerCore {
             .position(|s| s.req.id == seq_id)
             .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 11))?;
         let seq = &self.running[i];
-        if q != 1
-            || seq.pending() != 1
-            || seq.computed == 0
-            || seq.req.sampling != RequestSampling::Greedy
-        {
+        // Packet SYS-1: a forced request takes none either; an accepted draft
+        // would be committed as the engine's token, not the forced one.
+        if seq.pending() != 1 || seq.computed == 0 || seq.req.sampling != RequestSampling::Greedy {
             return Ok(Vec::new());
         }
         let by_len = seq

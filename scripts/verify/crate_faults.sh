@@ -18,7 +18,7 @@ faults=(cargo mutants --package "$crate" --test-tool nextest --build-timeout 600
 # cargo-mutants ends with 0 (all noticed), 2 (some not) or 3 (some ran out of time); anything else is a broken run.
 ran() { case $1 in 0 | 2 | 3) ;; *) echo "crate_faults: cargo-mutants broke (exit $1)" >&2; exit 1 ;; esac; }
 
-"${faults[@]}" --timeout 120 --shard "$shard" --output "$out/quick" ${SLOW:+-- -E "not test(/$SLOW/)"}
+"${faults[@]}" --timeout 120 --shard "$shard" --sharding round-robin --output "$out/quick" ${SLOW:+-- -E "not test(/$SLOW/)"}
 ran $?
 missed=$out/quick/mutants.out/missed.txt
 if [ -n "${SLOW:-}" ] && [ -s "$missed" ]; then
@@ -28,9 +28,11 @@ if [ -n "${SLOW:-}" ] && [ -s "$missed" ]; then
     done <"$missed"
     "${faults[@]}" --timeout 900 "${names[@]}" --output "$out/whole"
     ran $?
-    missed=$out/whole/mutants.out/missed.txt
+    # A pattern does not hold back every kind of fault, so the second pass may try others too: count only the first's.
+    grep -Fxf "$missed" "$out/whole/mutants.out/missed.txt" >"$out/still.txt"
+    missed=$out/still.txt
 fi
-cp "$missed" "$out/missed.txt"
+sort -u "$missed" >"$out/missed.txt"
 cat "$out/quick/mutants.out/caught.txt" "$out/quick/mutants.out/missed.txt" "$out/quick/mutants.out/timeout.txt" | wc -l | tr -d ' ' >"$out/tried.txt"
 cat "$out"/*/mutants.out/timeout.txt >"$out/timeout.txt"
 echo "crate_faults: $crate $shard: $(cat "$out/tried.txt") tried, $(wc -l <"$out/missed.txt" | tr -d ' ') not noticed, $(wc -l <"$out/timeout.txt" | tr -d ' ') out of time"
