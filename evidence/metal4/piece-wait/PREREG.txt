@@ -1,0 +1,23 @@
+PR-PIECE-WAIT: how long the streams already replying wait while a prompt is read beside them in pieces of 512. 2026-12-28, before any run.
+Provenance: written in this repository. Test `piece_wait` of crates/om-drive/tests/mlx_residency.rs, workflow metal-piece-wait.yml.
+It is the measurement packet PIECE-SERVE and PIECE-PARITY's RESULTS name as owed: "the wait of other streams (about 0.5 s a piece)", a fit so far.
+
+What is run. GitHub's hosted M1, both checkpoints, one runner each, in process, since om-server does not attach to a virtual Apple GPU (its
+kernel registry has no row for it): the driver, scheduler and engine the server uses, at the plan it makes. Three streams reply (prompts of
+128 ids); once each has 16 tokens a prompt of 4,000 bytes arrives, then the same with 16,000. The prompt is one span. Pieces of 64 (one page,
+as main serves), 256 and 512, in order and in reverse by turns, one round not read and four read. The engine is main's at 0baf8cd8 and picks its
+own kernels: no probe's patch is applied.
+Reported, medians over the rounds: the late prompt's first token; the replying streams' median and longest gap while it is read; the time each
+of them lost against its own pace before; whether tokens stay the same.
+
+Predictions
+  W1  the late prompt's first token at 512 is at most 0.85 of that at 64, at both lengths on both checkpoints. 75 %.
+  W2  the longest gap at 512 is 300 to 700 ms. 75 %.
+  W3  the time a replying stream loses in all is smaller at 512 than at 64 (fewer, longer waits). 75 %.
+  W4  256 has at least two thirds of 512's gain in first token at under 0.65 of its longest gap. 60 %.
+What follows
+  W1 fails on both: 512 is not the default and stays a switch. W3 fails on both: the same.
+  A longest gap over 1,000 ms at 512 on either: the default becomes 256 if W4 holds, else a page.
+  Otherwise 512 stays the default as PIECE-SERVE has it, and the longest gap is written beside the flag.
+Limits. A virtual GPU with 3 cores: ratios inside one runner carry over better than milliseconds. HTTP is not in it. Late prompts one at a
+time: two that arrive together are not measured.
