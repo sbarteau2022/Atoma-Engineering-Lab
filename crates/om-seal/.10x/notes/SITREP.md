@@ -21,3 +21,13 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | SEA-9 | low | a reader of its own; `sha` twice; the two ways to open a server run repeat each other; the table of algorithms in five matches; a comment above the wrong function; `verify` has callers in tests only | grew by packet | P3 |
 
 **Math.** None in the crate. The signatures are aws-lc's.
+
+**Found later** (while fixing, and by the review):
+
+| Id | Severity | Finding |
+|---|---|---|
+| SEA-10 | medium | a closed run whose scheduler had refused a request could not be sealed |
+| SEA-11 | medium | adding a refusal to the decision log hid a request that was served |
+| SEA-12 | medium | `--require all:2,2` was met by one signature |
+| SEA-13 | low | a pipe in a run folder held the reader for ever |
+| SEA-14 | low | a run that reached no server had to name one |

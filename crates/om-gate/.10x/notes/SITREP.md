@@ -19,3 +19,5 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | GAT-7 | low | `issue` syncs a folder with its own copy of `om_private`'s code | written before the shared one | P2 |
 
 **Math.** None. Whole numbers only.
+
+**Found later:** GAT-8 (medium), two gates could write one log; the gate that holds it locks it.

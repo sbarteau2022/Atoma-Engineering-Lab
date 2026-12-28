@@ -1163,6 +1163,43 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing; it closes. For whom: one client against the record and the progress of the others. Held by: the checks at submission, then the bound on preemption, then the account. If a layer fails: a named refusal or a latched fault, never a guess. Off by: nothing. Shown by: `every_input_the_core_seals_reads_back`, `every_overcommitted_workload_ends`, `tests/recorded.rs`.
 
+**11 to 13. `om-private`, `om-gate`, `om-seal` (audited together on main `27b130ec`; owner, 2026-12-28: "You can run 3 at once").** 1,421, 2,711 and 1,881 lines before, 1,450, 2,629 and 2,129 after; 11, 3 and 2 dependents. They are one line of defence: folders and files only their owner reaches, a sign-in gate whose log nobody can cut unseen, and a seal that binds a harness run to the server runs that served it. Each was fixed by an agent of its own; one independent review and one round of fixes covered the three. All findings are in the three `RESULTS.txt`; the ones that decide something:
+
+| Id | Severity | Finding | Fix |
+|---|---|---|---|
+| SEA-1 | high | Server folders given in another order: a good seal was refused, and `steps` read another server's log or stopped with a panic | matched by record id; one too few or too many is refused by name |
+| SEA-3, SEA-12 | medium | One signature copied into the list counted as two, by anyone without a key; a requirement that named one algorithm twice was met once | one entry per key, each algorithm named once |
+| SEA-11 | medium | Whoever can write the decision log could hide a request that was served by adding a refusal of it | it counts as taken, and a receipt with no such request is refused |
+| SEA-4, SEA-5 | medium | Keys were read from files others could read or write; keys and seals could stay half written | the account's own files only, the process hides, files whole or not there |
+| SEA-6 | medium | Checking a seal cost the square of its calls | in line with them: 1,000 to 4,000 calls costs 4.7 times and not 19.9 |
+| SEA-10 | medium | A closed run whose scheduler had refused one request could not be sealed | it can |
+| GAT-1, GAT-2 | medium | After a crash or a full disk the gate's log could be lost, or its head stay half written and stop the next start | synced with its folder, whole or not there |
+| GAT-8 | medium | Two gates could write one log | the gate that holds it locks it |
+| PRI-1, PRI-8 | medium | An access list can give another account what the mode does not show: on a folder itself on macOS, on one above it on Linux | read, and taken off or refused |
+| PRI-7 | medium | A folder made while its parent was swapped could stand under another account's | the way is looked at again after the folder is made |
+| PRI-2 | medium | On a system that is not Unix every check answered yes | the crate does not compile there |
+
+*Predictions checked* (`evidence/crate-audit/om-{private,gate,seal}/`, preregistered). No single changed bit of a gate's log or of a signed seal is accepted; the answers are the same on ARM64 and on a big-endian machine; `issue` killed at any of 179 system calls leaves the old list or the new one; a decision with 256 principals costs about 2 µs. Two were wrong. The gate's tests were better than predicted (4.8 % of the planted faults not noticed, not over 5). And a file that a caller writes by name after `keep` said yes can land elsewhere if the same user swaps the folder in between: 0 writes were the crate's own, and its doc states the limit. On an Apple machine a file does take the list of the folder it is made in, as predicted.
+
+*One crate or three.* Three, as they are. The base, the edge and the tools each use one of them without the others.
+
+*Math certificate.* Whole numbers only, in all three: `clippy::float_arithmetic` is denied, no line holds a float, and the pinned answers are the same on x86-64, ARM64 and big-endian s390x (`scripts/verify/crate_bits.sh`).
+
+*Result, 2026-12-28.* No recorded byte changed: policies, logs, decisions and seals are as on main. Of 730 planted faults 100 went unnoticed after the fixes; after one round of tests it is 35 of 722, and none that a test could notice is known to be left except three in `om-private` (a race, a failing open, a file system without modes). The rest is code of another system, needs root, or changes nothing. The review (`om-private/review-1.txt`) found nothing high and one medium fault, SEA-11. What was fixed after it is checked by tests and planted faults and not by a second reviewer. On an Apple M1 every test of `om-gate` and `om-seal` that is not for Linux alone passes; of `om-private` one failed, by a mistake of the test and not of the crate, and is corrected.
+
+*New refusals.* A run folder under a parent whose access list lets a named account write (Linux). A trusted key given as a link, or that a group or others may write. A run folder or seal that is a pipe or a device.
+
+*Trust boundary (R23).* Other accounts of the machine, callers at the port, and whoever hands over a seal or a run folder are not trusted. Root is, and so are the keys the caller names.
+
+| What comes in | First layer | If that fails | What gets through |
+|---|---|---|---|
+| Another account at a run's folder | owner, mode and access lists, of the folder and of those above it | files 0600 | root, a backup, and a parent that a group may write (a stated choice) |
+| A caller at the port | the gate: a decision before any body is read | the log, which names what was let in | a stolen token, until the server is started again |
+| A gate's log or a run folder | every digest and link made again | the head or the seal the reader holds elsewhere | a whole log made anew where no head was kept apart |
+| A seal | one entry per trusted key, then the body rebuilt from both sides | each side's own chain | a signer who lies about a run both sides of which it made |
+
+*Security card (§3.9).* Opens: nothing; it closes. For whom: prompts and answers against other accounts, and a record against passing for another run's. Held by: rights, then the gate, then the seal. If a layer fails: a named refusal, never a guess. Off by: nothing. Shown by: `crates/om-private/tests/private.rs`, `crates/om-gate/src/gate/tests.rs`, `crates/om-seal/tests/`.
+
 ### 3.4 Pillar A: inference and server
 
 Base: the Rust-TS-Tokio engine at v2/v3 (control plane in Rust, execution in C++/Metal, C ABI v3). It already has layer-primitive dispatch, exact-prefix paged KV with SHA-256 chain hashes, S1 paged decode, SSD KV tier, scheduler policy and a deterministic CPU reference executor (all INHERITED).

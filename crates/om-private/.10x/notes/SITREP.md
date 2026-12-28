@@ -18,3 +18,10 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | PRI-6 | none | a folder above that a group may write is taken | a stated choice (crate doc): many systems give every user a group of their own, and the rule cannot tell such a group from a shared one | none |
 
 **Math.** None. Whole numbers only.
+
+**Found later** (while fixing, and by the review):
+
+| Id | Severity | Finding |
+|---|---|---|
+| PRI-7 | medium | the way to a new folder was looked at before the folder was made and not after, so a parent swapped in between was not seen |
+| PRI-8 | medium | on Linux an access list on a folder above can let another account rename the record away; the mode does not name it |

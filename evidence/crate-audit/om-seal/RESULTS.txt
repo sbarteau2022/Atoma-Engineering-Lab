@@ -1,0 +1,50 @@
+om-seal: what the predictions became, and what the fixes showed. 2026-12-28.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 27b130ec. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: one independent review of the three crates 11 to 13 was finished (review-1.txt). What was fixed after it was checked by tests and
+planted faults, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 34,984 changed bits of a signed seal, 0 accepted, 0 panics.
+A2  HOLDS. Four times the calls cost 19.9 times the time before (7.5 and 149 ms), 4.7 times now (3.6 and 16.9 ms) (probe/build_cost.rs).
+A3  HOLDS for the tests as the fixes left them: 177 faults, 31 not noticed (17.5 %). Not measured on 27b130ec itself.
+A4  HOLDS. The pinned digests are the same on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-seal: 34 tests on each).
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+SEA-1   server folders in another order: a good seal is refused, and   matched by record id; one too few or too many is refused by name
+        `steps` reads another server's log or panics
+SEA-2   `steps` prints from a seal it never checked                   it checks the seal against both sides first
+SEA-3   one signature copied counts as two, by anyone, with no key    one entry per key
+SEA-4   keys are read from files others may read or have written, and  a secret must be the account's own, a trusted key nobody else's to write;
+        the process does not hide                                     the process hides
+SEA-5   seals and keys can stay half written                          whole or not there
+SEA-6   checking costs the square of the calls                        in line with them (A2)
+SEA-7   counts are cut to fit when written                            refused
+SEA-8   two admission frames with one ticket: the first is dropped     refused
+SEA-9   a reader of its own, and copies                               the shared one; one table of algorithms
+SEA-10  a closed run whose scheduler refused a request did not seal   it does
+SEA-11  a request that was served could be hidden by adding a          it counts as taken, and a receipt with no such request is refused
+        refusal to the decision log (found by the review)
+SEA-12  `--require all:2,2` was met by one signature                  refused
+SEA-13  a pipe in a run folder held the reader for ever               regular files only, with a limit
+SEA-14  a run that reached no server had to name one                  no longer
+
+BYTES: a seal's bytes and its digest are the same (tests/bytes.rs, pinned on main).
+NEW REFUSALS, so that nobody is surprised: a trusted key given as a link, or that group or others may write; an option given twice.
+SIZE: src without test files 1,881 lines on main, 2,129 now. Its tests were 222 lines and are 1,501.
+
+MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none). The
+signatures are aws-lc's. The pinned digests are the same on x86-64, ARM64 and big-endian s390x (A4).
+
+TESTS: 35 pass, as root and as an ordinary user. Apple M1: the 33 there on b309af44 all pass.
+
+PLANTED FAULTS (GitHub, as an ordinary user)
+First run: 177 faults, 31 not noticed (17.5 %). Then tests were written. Now: 179, 3 not noticed, none out of time.
+Two of them got tests and are noticed now (planted again by hand, as an ordinary user). The third is that a trusted secret is overwritten when it is
+dropped: a test would have to read memory that was given back.
+
+LIMITS, stated in the crate's doc: an ECDSA signature has a second form that holds too, so a seal is named by its body's digest and not by its
+file's; a request in the transcript that no call was served for is bound only in a timed run. An unclosed run was read, not attacked.
