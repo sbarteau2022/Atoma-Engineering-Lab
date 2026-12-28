@@ -552,34 +552,3 @@ fn each_run_long_reason_alone_is_named_and_declines_the_step_ahead() {
     assert_eq!(NoAhead::TypedIndex.name(), "typed_index");
     assert_eq!(NoAhead::DraftLane.name(), "draft_lane");
 }
-
-/// Packet AHEAD-HOLD. With no stop token and no failure, a step in flight is
-/// said to end a sequence exactly when its result does: with prompts of
-/// several pieces, sequences joining late, and one of a single token.
-#[test]
-fn a_step_that_ends_a_sequence_by_length_is_known_before_its_result() {
-    let mut late = workload(|_, _| vec![]);
-    late.push(req(5, (0..40).collect(), 1));
-    let mut s = session(cfg(false, true));
-    assert!(!s.core().ends_by_length(), "nothing is in flight");
-    let (mut ends, mut others) = (0, 0);
-    for step in 0..200 {
-        if step % 3 == 0 && !late.is_empty() {
-            s.submit(late.remove(0)).unwrap();
-        }
-        let Some(p) = s.next_step().unwrap() else {
-            break;
-        };
-        let said = s.core().ends_by_length();
-        let done = s
-            .complete_step(result_of(&p, &scripted_answers(&p)))
-            .unwrap();
-        assert_eq!(said, !done.is_empty(), "plan {}", p.plan_id());
-        assert!(done.iter().all(|c| c.reason == FinishReason::Length));
-        (ends, others) = (ends + usize::from(said), others + usize::from(!said));
-    }
-    assert!(
-        s.is_idle() && ends >= 3 && others > ends,
-        "{ends}, {others}"
-    );
-}

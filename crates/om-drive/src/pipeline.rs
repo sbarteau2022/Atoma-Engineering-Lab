@@ -1462,15 +1462,8 @@ impl Pipeline {
             .lane
             .as_mut()
             .map(|l| (std::mem::take(&mut l.hold), l.is_counted()));
-        // Packet AHEAD-HOLD: nor behind a step that gives a sequence its last
-        // token, since the pass after it is of other sequences. At a depth of
-        // 2 the engine may be running and the step ahead is off.
-        let ends = self.depth == 1 && self.core.ends_by_length();
-        if self.depth == 1 || asks.is_some() {
-            let drafts_next = asks.is_some_and(|(hold, _)| hold);
-            self.engine.hold_ahead(drafts_next || ends)?;
-        }
-        if let Some((_, counted)) = asks {
+        if let Some((hold, counted)) = asks {
+            self.engine.hold_ahead(hold)?;
             self.engine.set_tops(counted && plan.seqs().len() == 1)?;
         }
         let state = match self.engine.submit(&eplan, &drafts, &relay) {

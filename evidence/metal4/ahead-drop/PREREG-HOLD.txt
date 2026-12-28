@@ -43,3 +43,16 @@ are read, eight with each arm first. Lines and reading as in A1 to A4: the ratio
 instead of run 1, not joined to it.
   W1, W3 and W4 at most 1.02 and W2 at most 1.00: the change stays. 65 %.
   Any of the four over its line: the change is taken out. No third run.
+
+Run 2, hosted M1, 8 bit, 2026-12-28 22:10Z to 22:54Z, Actions run 52392064901 (hold-2.txt, hold-2-summary.txt,
+hold-2-env.txt). 16 rounds read. A1, A2 and A3 HOLD, counts as in run 1.
+A4 FAILS: W1 1.056 (line 1.02). W2 0.981, W3 0.935 and W4 1.000 hold.
+OUTCOME, by the line written for run 2: THE CHANGE IS TAKEN OUT (Pipeline::submit, SchedulerCore::ends_by_length and its
+test). The 8 to 14 % of the work run ahead that is dropped stays dropped. No third run.
+What the two runs can say. The workload over its line was W3 in run 1 (1.103) and W1 in run 2 (1.056); W3 then read
+0.935. In W1 the change skips one pass, the last, so a loss of 297 ms has no known cause in it. The rounds of one arm in W1
+lie from 4.8 to 7.2 s, so lines of 1.02 asked for more than this machine resolves, and the chance of 65 % did not allow
+for four of them at once. That is a fault of the lines, seen after the fact, and no reason to pass the change by them. A gain is
+not shown either: W2, where the most is dropped, is 0.925 and 0.981.
+What would open it again: a machine whose rounds of one arm agree within 1 %, with a new preregistration. The change
+is whole at commit 673e8e23, which scripts/bench/ahead_hold.sh now names as its second arm.
