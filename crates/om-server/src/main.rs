@@ -250,7 +250,9 @@ const USAGE: &str =
                   read a fresh prompt in about 0.7 of the time of pages of
                   64 (PR-PIECE-PLAN), give other bits within PR-MLX-3's
                   bounds (PIECE-PARITY, GitHub's hosted M1), and make the
-                  other streams wait for one piece a step.
+                  other streams wait for one piece a step: at most about
+                  0.67 s at 512 and 0.41 s at 256 there, by the median of
+                  four rounds (PR-PIECE-WAIT). PR-MLX-3 has not judged 256.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot

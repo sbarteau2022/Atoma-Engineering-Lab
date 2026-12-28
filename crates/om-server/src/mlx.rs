@@ -36,9 +36,8 @@
 //!   other running sequence, and never less than `max_running` pages, so a
 //!   planned piece always fits whole and waits a step rather than being cut.
 //!   It also bounds a step: a long prompt adds one piece of work a step to the
-//!   streams already decoding (about 0.5 s at 512 tokens on GitHub's hosted
-//!   M1, PR-PIECE-PLAN's fit; that wait is measured by the PIECE-SERVE
-//!   sitting, not assumed). Pieces of 512 give other bits than pieces of 64,
+//!   streams already decoding (a longest gap of 0.54 to 0.67 s at 512 tokens on
+//!   GitHub's hosted M1, medians, PR-PIECE-WAIT). Pieces of 512 give other bits than pieces of 64,
 //!   within PR-MLX-3's bounds on both checkpoints (packet PIECE-PARITY).
 //! - **No recompute.** A preempted sequence would have its generated tokens
 //!   prefilled in chunks instead of decoded one by one. Every sequence has its
