@@ -72,3 +72,12 @@ def same(value: str, unit: str | None, other: str, other_unit: str | None) -> bo
     if spell(unit) == spell(other_unit):
         return a[0] == b[0]
     return abs(a[0] - b[0]) <= ROUNDED * max(abs(a[0]), abs(b[0]))
+
+
+def apart(value: str, unit: str | None, other: str, other_unit: str | None) -> Fraction:
+    """How far two values lie from each other: in base units if they are of
+    one kind, else as numbers; 0 where one of them is no number."""
+    if not alike(unit, other_unit):
+        unit = other_unit = None
+    a, b = _scaled(value, unit), _scaled(other, other_unit)
+    return abs(a[0] - b[0]) if a and b else Fraction(0)

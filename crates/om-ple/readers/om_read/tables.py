@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from .facts import NUMBER, QUANTITY, Fact, Reading, exact_decimal
+from .facts import NUMBER, QUANTITY, UNIT, Fact, Reading, exact_decimal
 from .units import spell
 
 # A header's last word -> unit, where the header is written in one case with
@@ -69,6 +69,21 @@ def header_unit(header: str) -> str | None:
         return {"c": "°C", "f": "°F"}[toks[-1]]
     if snake and len(toks) > 1 or toks[-1] in _ALONE:
         return HEADER_UNITS.get(toks[-1])
+    return None
+
+
+# "Loads in kW", "All levels are in m": the unit of the columns of that name.
+_NOTE_UNIT = re.compile(rf"(?i:\s*(?:all\s+)?(?P<what>[a-z]+)\s+(?:are\s+|is\s+)?(?:given\s+)?in)\s+(?P<unit>{UNIT})\s*\.?\s*")
+
+
+def note_unit(notes: str, header: str) -> str | None:
+    """The unit a note above the table gives the columns under `header`."""
+    stem = lambda word: word.lower().rstrip("s")
+    words = {stem(w) for w in re.split(r"[^A-Za-z]+", header) if w}
+    for note in notes.split(";"):
+        m = _NOTE_UNIT.fullmatch(note)
+        if m and spell(m.group("unit")) and stem(m.group("what")) in words:
+            return m.group("unit")
     return None
 
 
@@ -150,6 +165,8 @@ def fill_units(reading: Reading, before: int, header: str, row_unit: str | None)
     if row_unit and not spell(row_unit) and spell(row_unit.split()[0]):
         row_unit = row_unit.split()[0]  # "% FLA": a unit and what it is of
     fill, source = (named, "column header") if named else (row_unit, "unit column")
+    if not fill and before < len(reading.facts):
+        fill, source = note_unit(reading.facts[before].place.get("note", ""), header), "note above the table"
     if fill:
         for f in reading.facts[before:]:
             if f.kind in ("cell", "quantity", "range") and f.unit is None:

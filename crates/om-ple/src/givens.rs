@@ -482,8 +482,8 @@ pub fn agree(a: (&str, &str), b: (&str, &str), worked: bool) -> bool {
                     _ => near(&x, &y, &rounding()),
                 }
         }
-        (None, None) => one_text(a.0, b.0) && one_name(a.1) == one_name(b.1),
-        _ => false,
+        // "PN 16" may be filed as 16: with no unit, both are words.
+        _ => one_text(a.0, b.0) && one_name(a.1) == one_name(b.1),
     }
 }
 
@@ -499,6 +499,37 @@ fn is_csv_row(text: &str) -> bool {
     });
     let thousands: Vec<bool> = commas.collect();
     thousands.len() > 1 && thousands.contains(&false)
+}
+
+/// The numbers a text gives as a word ("six anchors") or with a space between
+/// the thousands ("14 200 mm").
+fn in_words_or_spaced(text: &str) -> Vec<Rat> {
+    const WORDS: [&str; 11] = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+    ];
+    let digits = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+    let mut out = Vec::new();
+    let mut joined = String::new();
+    for word in text.split_whitespace() {
+        let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let (whole, part) = bare.split_once('.').unwrap_or((bare, "0"));
+        if !joined.is_empty() && whole.len() == 3 && digits(whole) && digits(part) {
+            joined.push_str(whole);
+            out.extend(Rat::parse(&format!("{joined}.{part}")));
+        } else {
+            joined.clear();
+        }
+        // A number goes on only where nothing ended it.
+        let open = digits(word) && (word.len() <= 3 || !joined.is_empty());
+        if !open {
+            joined.clear();
+        } else if joined.is_empty() {
+            joined.push_str(word);
+        }
+        let named = WORDS.iter().position(|w| bare.eq_ignore_ascii_case(w));
+        out.extend(named.and_then(|n| Rat::parse(&(n + 2).to_string()).ok()));
+    }
+    out
 }
 
 /// The numbers written in a text.
@@ -518,8 +549,8 @@ fn numbers(text: &str) -> Vec<Rat> {
         flat = flat.replace(power, "e");
     }
     let row = is_csv_row(&flat);
+    let mut out = in_words_or_spaced(&flat);
     let part = |c: char| c.is_ascii_digit() || ".,/eE+-".contains(c);
-    let mut out = Vec::new();
     for run in flat.split(|c: char| !part(c)) {
         let trim = |t: &str| t.trim_matches(|c: char| !c.is_ascii_digit()).to_string();
         // The whole run, then its pieces: "7-22" and "3/4" are both.
@@ -546,6 +577,46 @@ pub fn holds(quote: &str, value: &str) -> bool {
             !words.is_empty() && all.windows(words.len()).any(|w| w == words)
         }
     }
+}
+
+/// The name in the words of a source that a number was taken out of (30 out
+/// of "C30/37"), where the number stands nowhere there by itself.
+pub fn named(quote: &str, value: &str) -> Option<String> {
+    // Letters that do not make the number after them part of a name.
+    const PLAIN: [&str; 10] = [
+        "x", "\u{d8}", "\u{f8}", "\u{3a6}", "\u{3c6}", "r", "v", "rev", "ver", "no",
+    ];
+    let number = Rat::parse(value).ok()?;
+    let all: Vec<char> = quote.chars().collect();
+    let is = |at: usize, what: fn(&char) -> bool| all.get(at).is_some_and(what);
+    let digit: fn(&char) -> bool = char::is_ascii_digit;
+    let (mut names, mut rest, mut at) = (Vec::new(), String::new(), 0);
+    while at < all.len() {
+        let starts = at == 0 || !all[at - 1].is_alphanumeric();
+        let letters = all[at..].iter().take_while(|c| c.is_alphabetic()).count();
+        let word: String = all[at..at + letters].iter().collect();
+        let mut end = at + letters.max(1);
+        let name = starts
+            && letters > 0
+            && is(end, digit)
+            && !PLAIN.contains(&word.to_lowercase().as_str());
+        if name {
+            while is(end, |c| c.is_alphanumeric())
+                || is(end, |c| "./".contains(*c)) && is(end + 1, digit)
+            {
+                end += 1;
+            }
+            names.push(all[at..end].iter().collect::<String>());
+            rest.push(' ');
+        } else {
+            rest.extend(&all[at..end]);
+        }
+        at = end;
+    }
+    if numbers(&rest).contains(&number) {
+        return None;
+    }
+    names.into_iter().find(|n| numbers(n).contains(&number))
 }
 
 /// Whether a document has these words, spacing and the marks of a table
@@ -661,6 +732,16 @@ impl Claim {
         self.same.is_empty() && self.others.iter().any(|s| !s.loose)
     }
 
+    /// Whether it states the value of `given`. The instructions' "DN 400"
+    /// claims no unit, so it does not speak against 400 mm.
+    pub fn states(&self, given: &Given) -> bool {
+        let unit = match (self.unit.is_empty(), Rat::parse(&self.value)) {
+            (true, Ok(_)) => &given.unit,
+            _ => &self.unit,
+        };
+        agree((&given.value, &given.unit), (&self.value, unit), false)
+    }
+
     pub fn render(&self) -> String {
         let how = match (self.contradicted(), self.same.is_empty()) {
             (true, _) => "THE FILES SAY OTHERWISE",
@@ -772,7 +853,7 @@ pub fn stands(given: &Given, readings: &[Reading], claim: Option<&Claim>, anew: 
         !r.value.is_empty() && agree(mine, (&r.value, &r.unit), worked || r.document == CALC)
     };
     if let Some(reading) = readings.iter().rev().find(agrees) {
-        let other = claim.filter(|c| !agree(mine, (&c.value, &c.unit), false));
+        let other = claim.filter(|c| !c.states(given));
         return match (other, given.document.as_str()) {
             (Some(c), _) => Standing::Corrected(amount(&c.value, &c.unit)),
             (_, CALC) => Standing::Worked,
@@ -902,6 +983,9 @@ mod tests {
             ("ASCE 7-22", "22"),
             ("at -40 °C", "-40"),
             ("designed to ASCE/SEI 7-22 throughout", "ASCE/SEI 7-22"),
+            ("Span between bearings 14 200 mm.", "14200"),
+            ("a grid of 1\u{a0}200\u{a0}000.5 N", "1200000.5"),
+            ("Each leg stands on six M30 anchors", "6"),
             // A line of a CSV file: these commas stand between columns.
             ("P-1,P-2,140,250,0.6,2.7", "140"),
             ("P-1,P-2,140,250,0.6,2.7", "250"),
@@ -916,6 +1000,8 @@ mod tests {
             ("a load of 12,500 kN", "500"),
             ("1,234,500 kWh a year, as metered", "500"),
             ("3,5 m", "5"),
+            ("bays of 14 20 m", "1420"),
+            ("listed in tender 4", "10"),
         ] {
             assert!(!holds(quote, value), "{quote} {value}");
         }
@@ -974,6 +1060,71 @@ mod tests {
             assert_eq!(given.document, path);
         }
         assert!(Reading::read(&node(silent)).unwrap_err().contains("doubts"));
+    }
+
+    /// A number taken out of a name was worked out, not read.
+    #[test]
+    fn a_number_inside_a_name_is_not_the_value_a_document_states() {
+        for (quote, value, name) in [
+            ("cast in C30/37 in place of C25/30.", "30", "C30/37"),
+            ("8 anchors M30 per leg", "30", "M30"),
+            ("beam,GL24h,540", "24", "GL24h"),
+            ("load 5 kN/m2", "2", "m2"),
+        ] {
+            assert_eq!(named(quote, value).as_deref(), Some(name), "{quote}");
+        }
+        for (quote, value) in [
+            ("cast in C30/37", "C30/37"),
+            ("C30/37 with f_ck = 30 MPa", "30"),
+            ("8 anchors M30 per leg", "8"),
+            ("duct \u{d8}630, E = 2.1 x10^5", "630"),
+            ("duct \u{d8}630, E = 2.1 x10^5", "210000"),
+            ("wall 8.1mm, Q=540 m3/h", "8.1"),
+            ("wall 8.1mm, Q=540 m3/h", "540"),
+            ("drawing S-1 Rev3", "3"),
+            ("plate 540x45", "45"),
+        ] {
+            assert_eq!(named(quote, value), None, "{quote} {value}");
+        }
+    }
+
+    /// "class PN 16" may be filed as 16 and as PN 16, and the instructions'
+    /// "DN 400" as 400 mm: a number without a unit claims none.
+    #[test]
+    fn a_number_without_a_unit_is_met_by_its_name_and_by_its_unit() {
+        let file = "/app/loads.csv";
+        for (mine, other, met) in [
+            ("16", "PN 16", true),
+            ("PN 16", "16", true),
+            ("16", "PN 10", false),
+            ("16", "not 16", false),
+            ("16", "PN 16 or 10", false),
+        ] {
+            let stood = stands(
+                &given(mine, "", file),
+                &[reading(other, "", file)],
+                None,
+                true,
+            );
+            assert_eq!(
+                stood == Standing::Confirmed,
+                met,
+                "{mine} {other}: {stood:?}"
+            );
+        }
+        let stand = |mine: (&str, &str), said: (&str, &str)| {
+            let read = [reading(mine.0, mine.1, file)];
+            stands(
+                &given(mine.0, mine.1, file),
+                &read,
+                Some(&claim(said.0, said.1, 0)),
+                true,
+            )
+        };
+        assert_eq!(stand(("400", "mm"), ("400", "")), Standing::Confirmed);
+        let differs = |s: Standing| matches!(s, Standing::Corrected(_));
+        assert!(differs(stand(("400", "mm"), ("300", ""))));
+        assert!(differs(stand(("540", "L/s"), ("540", "m3/h"))));
     }
 
     #[test]

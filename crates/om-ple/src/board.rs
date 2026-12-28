@@ -388,6 +388,8 @@ struct Held {
     readings: BTreeMap<String, Vec<Reading>>,
     /// Givens filed anew since the auditor last read them.
     refiled: BTreeSet<String>,
+    /// Givens read afresh because other words now say what is meant.
+    reworded: BTreeSet<String>,
     /// How often the auditor was sent to read givens.
     sent: u32,
 }
@@ -483,7 +485,9 @@ impl Board {
             }
             let mut held = self.held();
             held.refiled.insert(given.name.clone());
-            if before.is_some_and(|b| b.what != given.what) {
+            // Once: a report reworded each time would be read without end.
+            let other = before.is_some_and(|b| b.what != given.what);
+            if other && held.reworded.insert(given.name.clone()) {
                 held.readings.remove(&given.name);
             }
         }
@@ -973,6 +977,39 @@ mod tests {
         assert_eq!(board.unsigned("loads", &seats, "b").silent, seats);
         sign(Seat::Qa, "b", Vec::new()).unwrap();
         assert!(board.unsigned(RESULT, &seats, "b").none());
+        let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
+    }
+
+    /// Other words for what is meant are read afresh once. After that the
+    /// readings stay, or a report could be reworded and read without end.
+    #[test]
+    fn a_given_is_read_afresh_for_new_words_once() {
+        let board = board("reworded");
+        let report = |what: &str| {
+            let text = format!(
+                r#"{{"objective":"o","environment":"e","requirements":[{{"id":"R1","text":"t","check":"c"}}],"givens":[{{"name":"q","what":"{what}","value":"5","unit":"kPa","document":"loads.csv","place":"line 2","quote":"5"}}]}}"#
+            );
+            board.report(read(&text).unwrap()).unwrap();
+        };
+        let read_twice = || {
+            for _ in 0..2 {
+                let reading = Reading {
+                    name: "q".to_string(),
+                    doubts: "not found".to_string(),
+                    ..Reading::default()
+                };
+                board.read_givens("auditor", vec![reading]).unwrap();
+            }
+            board.readings("q").0.len()
+        };
+        report("roof load");
+        assert_eq!(read_twice(), 2);
+        report("roof load, imposed");
+        assert_eq!(board.readings("q").0.len(), 0);
+        assert_eq!(read_twice(), 2);
+        report("imposed load of the roof");
+        let (readings, anew) = board.readings("q");
+        assert_eq!((readings.len(), anew), (2, true));
         let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
     }
 

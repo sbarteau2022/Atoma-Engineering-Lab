@@ -319,7 +319,7 @@ fn texts(child: bool) -> LoopTexts {
         } else {
             b"Repeated call with unchanged result. Use preflight if needed, then address one unresolved requirement by a different method. Preserve working files.".to_vec()
         },
-        truncated: b"Your last reply was cut off by the output limit and no call in it was run. Go on in smaller steps; write a long file in parts.".to_vec(),
+        truncated: b"Your last reply was cut off by the output limit and no call in it was run. Your thinking counts against that limit. Think briefly about the next step alone, then make one tool call; write a long file in parts.".to_vec(),
     }
 }
 
@@ -361,7 +361,9 @@ fn plan(
             wall_millis,
             warn_remaining_millis: (wall_millis / 5).min(600_000),
             summary_max_tokens: 8192.min(max_output_tokens),
-            idle_turn_limit: 3,
+            // A thinking model has spent three whole replies before its first
+            // call and then gone on; the task has hours.
+            idle_turn_limit: 6,
             repeat_limit: 3,
             model_call_wall_millis: 25 * 60 * 1000,
             window_stop_permille: 950,
@@ -414,6 +416,8 @@ pub struct Desk {
     pub board: Board,
     /// The files the task asks for that were not there when it opened.
     pub deliverables: Vec<String>,
+    /// The working directory as the task was given.
+    pub opening: workspace::Opening,
     /// Runs opened so far.
     pub runs: AtomicU64,
     /// Coordinated groups opened so far.
@@ -433,6 +437,11 @@ pub struct Desk {
 }
 
 impl Desk {
+    /// The files at or under `paths` that were written since the task opened.
+    pub fn made(&self, paths: &[String]) -> Result<Vec<String>, String> {
+        self.opening.since(&self.session, paths)
+    }
+
     /// A user for one workspace, who can write nothing of the real folder;
     /// `None` where the container cannot give one. Which it is is said in the
     /// record and the log.
@@ -504,6 +513,17 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
         desk.session.log(&format!("om-ple: {e}"));
         named
     });
+    let workdir = crate::packet::absolute(&desk.task.workdir, "");
+    desk.opening = match workspace::Opening::read(&desk.session, &workdir) {
+        Ok(opening) => opening,
+        Err(why) => {
+            let why =
+                format!("what this run writes cannot be told from the project's own files: {why}");
+            desk.session.log(&format!("om-ple: {why}"));
+            desk.board.note("unopened", &[("why", &why)])?;
+            workspace::Opening::default()
+        }
+    };
     if desk.settings.readers.is_none() {
         desk.session
             .log("om-ple: the document readers are not installed; read_document is not offered");

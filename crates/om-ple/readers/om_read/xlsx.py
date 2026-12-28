@@ -161,7 +161,11 @@ def _surround(reading: Reading, cells: list[Fact]) -> None:
                             "; ".join(map(said, notes)))
             if c == ucol or fact.kind != "cell":
                 continue
-            unit = tables.header_unit(header[c]) or (row[ucol].strip() if ucol is not None else "")
+            unit, source = tables.header_unit(header[c]), "column header"
+            if not unit and ucol is not None:
+                unit, source = row[ucol].strip(), "unit column"
+            if not unit:
+                unit, source = tables.note_unit(fact.place.get("note", ""), header[c]), "note above the table"
             if unit and "note" not in fact.extra and not fact.extra.get("error"):
                 fact.unit = unit
-                fact.extra["unit_source"] = "column header" if tables.header_unit(header[c]) else "unit column"
+                fact.extra["unit_source"] = source

@@ -69,7 +69,7 @@ pub fn call(
     let mut report = String::new();
     match action {
         Action::Run => {
-            let mut left_out: Vec<&str> = Vec::new();
+            let (mut left_out, mut refused): (Vec<&str>, usize) = (Vec::new(), 0);
             for e in entries {
                 if book.holds(e) {
                     report.push_str(&format!("{}: already entered, the same\n", e.name));
@@ -102,14 +102,18 @@ pub fn call(
                     }
                     Err(why) => {
                         report.push_str(&format!("refused: {}: {why}\n", e.name));
-                        left_out.push(&e.name);
+                        refused += 1;
+                        // A line stays in the book when its second route is
+                        // refused, and `open` names it as not checked.
+                        if e.kind != book::Kind::Recheck {
+                            left_out.push(&e.name);
+                        }
                     }
                 }
             }
-            if !left_out.is_empty() && entries.len() > 1 {
+            if refused > 0 && entries.len() > 1 {
                 report.push_str(&format!(
-                    "{} of {} were not entered; the others stand, so send only those again.\n",
-                    left_out.len(),
+                    "{refused} of {} were not entered; the others stand, so send only those again.\n",
                     entries.len()
                 ));
             }

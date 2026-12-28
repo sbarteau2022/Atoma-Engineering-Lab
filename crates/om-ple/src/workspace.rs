@@ -113,6 +113,56 @@ pub fn state(session: &Session, workdir: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// How the working directory stood before the first agent began.
+#[derive(Clone, Debug, Default)]
+pub struct Opening {
+    /// The container's clock.
+    at: String,
+    files: Vec<String>,
+}
+
+impl Opening {
+    pub fn read(session: &Session, workdir: &str) -> Result<Opening, String> {
+        let at = must(session, "date +%s.%N", 60)?.trim().to_string();
+        if om_calc::Rat::parse(&at).is_err() {
+            return Err(format!("the container's clock says {at:?}"));
+        }
+        let files = match workdir {
+            "/" => Vec::new(),
+            dir => state(session, dir)?,
+        };
+        Ok(Opening { at, files })
+    }
+
+    /// The files at or under `paths` written since. One that carries an older
+    /// date (taken out of an archive) is not among them, nor one that stands
+    /// as it did, whatever its date.
+    pub fn since(&self, session: &Session, paths: &[String]) -> Result<Vec<String>, String> {
+        if self.at.is_empty() || paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = words(paths.iter().cloned());
+        let found = must(
+            session,
+            &format!("for f in {list}; do if [ -e \"$f\" ]; then find -L \"$f\" -path /tmp/packets -prune -o -type f -newermt @{} -printf '%p\\t%s %T@\\n'; fi; done | LC_ALL=C sort -u", self.at),
+            120,
+        )?;
+        let new = found.lines().filter(|l| !self.files.iter().any(|f| f == l));
+        Ok(new
+            .map(|l| l.split('\t').next().unwrap_or(l).to_string())
+            .collect())
+    }
+}
+
+/// Takes files of the real folder out of the workspace `root`.
+pub fn leave_out(session: &Session, root: &str, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let list = words(paths.iter().map(|p| format!("{root}{p}")));
+    must(session, &format!("rm -f -- {list}"), 120).map(|_| ())
+}
+
 /// The files that differ between two readings of [`state`].
 pub fn changed(before: &[String], after: &[String]) -> Vec<String> {
     let only = |a: &[String], b: &[String]| -> Vec<String> {

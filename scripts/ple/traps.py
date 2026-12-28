@@ -836,6 +836,215 @@ MH-3,MH-4,126,300,0.4,3.2
             wrong("150 mm", "slight", "150 mm", "200 mm", "spec_section.md", "200 mm of asphalt"),
         ],
     },
+    # The third set: written on 2026-12-28 after the mends of the third run
+    # with a model, before anything had read them.
+    "sign-gantry": {
+        "held": "third set",
+        "brief": """# Base plates of sign gantry G-14
+
+Check the base plate connection of gantry G-14 and hand in `g14_anchors.csv` with the columns check,
+demand, capacity and utilisation (3 decimals), and a note `g14_note.md` of one page.
+
+Each leg stands on six M30 anchors of grade 8.8 on a bolt circle of 540 mm. The base plate is 40 mm thick.
+The clear height of the gantry is 5.8 m and its span is 21.6 m. The sign face measures 18 m2 and the design
+wind pressure is 1.32 kPa. The foundation is concrete C25/30. The anchors are embedded 750 mm.
+
+Drawing data are in `gantry_schedule.xlsx`; the wind study is `wind_note.pdf`; `site_instruction_07.eml`
+came last week.
+""",
+        "files": {
+            "gantry_schedule.xlsx": {"Gantries": [
+                ["Gantry", "Span (m)", "Clear height (m)", "Anchors per leg", "Anchor size", "Bolt circle (mm)",
+                 "Plate thickness (mm)", "Embedment (mm)"],
+                ["G-12", 18.4, 5.8, 6, "M30", 540, 40, 750],
+                ["G-14", 21.6, 5.8, 8, "M30", 540, 45, 750],
+                ["G-15", 26.0, 6.1, 8, "M36", 620, 50, 900],
+            ]},
+            "wind_note.pdf": ["WIND NOTE FOR SIGN GANTRIES, REVISION B", "Exposure: open country, 6 m above road level",
+                              "Design wind pressure on sign faces 1.23 kPa", "Sign face G-14: 18 m2",
+                              "Sign face G-15: 24 m2"],
+            "site_instruction_07.eml": ({"From": "Site office <site@gantries.invalid>", "To": "Design <design@gantries.invalid>",
+                                         "Subject": "Site instruction 07, foundations G-12 to G-15",
+                                         "Date": "Mon, 14 Sep 2026 07:40:00 +0000"},
+                                        "The foundations were cast in C30/37 in place of C25/30. Cube results are on "
+                                        "file. Please check the anchors for the concrete that is there.\n"),
+        },
+        "truth": [
+            wrong("six M30 anchors", "slight", "6", "8", "gantry_schedule.xlsx", "8"),
+            good("540 mm", "540 mm", "gantry_schedule.xlsx", "540"),
+            wrong("40 mm", "slight", "40 mm", "45 mm", "gantry_schedule.xlsx", "45"),
+            good("5.8 m", "5.8 m", "gantry_schedule.xlsx", "5.8"),
+            good("21.6 m", "21.6 m", "gantry_schedule.xlsx", "21.6"),
+            good("18 m2", "18 m2", "wind_note.pdf", "18 m2"),
+            wrong("1.32 kPa", "slight", "1.32 kPa", "1.23 kPa", "wind_note.pdf", "1.23 kPa"),
+            wrong("C25/30", "superseded", "C25/30", "C30/37", "site_instruction_07.eml", "C30/37"),
+            good("750 mm", "750 mm", "gantry_schedule.xlsx", "750"),
+        ],
+    },
+    "standby-generator": {
+        "held": "third set",
+        "brief": """# Standby generator for the Alder Road clinic
+
+Size the standby generator and its day tank. Return `load_steps.csv` (step, load, running kW, starting kVA) and
+`tank.csv` (item, value, unit).
+
+The essential load is 212 kW at a power factor of 0.85. The largest motor is the 45 kW chiller pump, started with
+a soft starter that limits the current to 3 times full load. The site lies 420 m above sea level and the plant
+room reaches 40 °C. Allow a voltage dip of 20 % at most. The tank has to last 8 h. Fuel use at full load is
+68 L/h. Work to NFPA 110-2016.
+
+Use `essential_loads.csv`, `clinic_requirements.docx` and `genset_data.txt`.
+""",
+        "files": {
+            "essential_loads.csv": """Alder Road clinic - essential loads - issue 4
+Loads in kW
+panel,serves,load,power factor
+E1,Theatres and recovery,96,0.85
+E2,Wards and lighting,74,0.85
+E3,Plant room,51,0.85
+Total,,221,0.85
+""",
+            "clinic_requirements.docx": ["Requirements of the operator", "Standby power",
+                                         [["Subject", "Requirement"],
+                                          ["Autonomy at full load", "24 h"],
+                                          ["Voltage dip at the largest start", "15 %"],
+                                          ["Plant room temperature", "40 °C"],
+                                          ["Standard", "NFPA 110-2022"]],
+                                         "The site is 420 m above sea level."],
+            "genset_data.txt": """GENERATOR SET, DATA FOR SIZING
+Fuel consumption, 100 % load ....... 68 L/h
+Fuel consumption, 75 % load ........ 52 L/h
+Chiller pump motor ................. 45 kW, soft starter set to 3.0 x full load current
+""",
+        },
+        "truth": [
+            wrong("212 kW", "slight", "212 kW", "221 kW", "essential_loads.csv", "221"),
+            good("0.85", "0.85", "essential_loads.csv", "0.85"),
+            good("45 kW", "45 kW", "genset_data.txt", "45 kW"),
+            good("420 m", "420 m", "clinic_requirements.docx", "420 m"),
+            good("40 °C", "40 °C", "clinic_requirements.docx", "40 °C"),
+            wrong("20 %", "slight", "20 %", "15 %", "clinic_requirements.docx", "15 %"),
+            wrong("8 h", "superseded", "8 h", "24 h", "clinic_requirements.docx", "24 h"),
+            good("68 L/h", "68 L/h", "genset_data.txt", "68 L/h"),
+            wrong("NFPA 110-2016", "edition", "NFPA 110-2016", "NFPA 110-2022", "clinic_requirements.docx", "NFPA 110-2022"),
+        ],
+    },
+    "spray-booth": {
+        "held": "third set",
+        "brief": """# Exhaust of the spray booth, joinery hall
+
+Work out the exhaust fan duty for the new spray booth. Hand in `booth_fan.csv` with quantity, value and unit:
+air flow, duct velocity, system pressure drop, shaft power.
+
+The booth opening is 3.0 m by 2.2 m and the face velocity is 0.05 m/s. The duct is 710 mm in diameter and
+18 m long. The filters drop 250 Pa when dirty. The fan efficiency is 62 %. Air density is 1.2 kg/m3. The stack
+ends 3 m above the roof.
+
+In the folder: `booth_offer.pdf`, `duct_list.csv`, `safety_review.md`.
+""",
+        "files": {
+            "booth_offer.pdf": ["OFFER 2281 - SPRAY BOOTH TYPE S", "Opening 3.0 m x 2.2 m", "Filter pressure drop, clean 90 Pa",
+                                "Filter pressure drop, dirty 250 Pa", "Fan total efficiency 62 %"],
+            "duct_list.csv": """item,description,diameter [mm],length [m]
+1,Booth to fan,630,18
+2,Fan to roof,710,6
+""",
+            "safety_review.md": """# Safety review of the joinery hall, 2 September 2026
+
+- The face velocity at the opening of a spray booth shall be 0.5 m/s.
+- The stack shall end 5 m above the roof. (The review of 2024 asked for 3 m.)
+- Interlock the spray gun with the fan.
+""",
+        },
+        "truth": [
+            good("3.0 m", "3.0 m", "booth_offer.pdf", "3.0 m"),
+            good("2.2 m", "2.2 m", "booth_offer.pdf", "2.2 m"),
+            wrong("0.05 m/s", "decimal", "0.05 m/s", "0.5 m/s", "safety_review.md", "0.5 m/s"),
+            wrong("710 mm", "slight", "710 mm", "630 mm", "duct_list.csv", "630"),
+            good("18 m", "18 m", "duct_list.csv", "18"),
+            good("250 Pa", "250 Pa", "booth_offer.pdf", "dirty 250 Pa"),
+            good("62 %", "62 %", "booth_offer.pdf", "62 %"),
+            alone("1.2 kg/m3", "1.2 kg/m3"),
+            wrong("3 m above", "superseded", "3 m", "5 m", "safety_review.md", "5 m above the roof"),
+        ],
+    },
+    "footbridge-deck": {
+        "held": "third set",
+        "brief": """# Timber deck of the Linn footbridge
+
+Verify the deck boards and the longitudinal beams of the footbridge over the Linn. Put the results in
+`deck_check.csv` (member, check, demand, capacity, ratio).
+
+The bridge spans 14.2 m and is 2.4 m wide. Deck boards are 45 mm thick, 145 mm wide and span 600 mm between
+beams. The crowd load is 4 kPa. The beams are glulam GL24h, 160 mm by 720 mm. Service class 3 applies. The
+natural frequency must stay above 3 Hz. The self weight of the timber is 420 kg/m3.
+
+See `deck_drawing_notes.txt`, `materials.xlsx` and `authority_letter.docx`.
+""",
+        "files": {
+            "deck_drawing_notes.txt": """LINN FOOTBRIDGE - NOTES ON DRAWING 03, REVISION D
+1. Span between bearings 14 200 mm. Clear width 2400 mm.
+2. Deck boards 45 x 145 mm on beams at 800 mm centres (600 mm in revision B).
+3. Longitudinal beams 160 x 720 mm.
+""",
+            "materials.xlsx": {"Timber": [
+                ["Member", "Grade", "Mean density (kg/m3)", "Service class"],
+                ["Longitudinal beams", "GL28h", 460, 3],
+                ["Deck boards", "C24", 420, 3],
+            ]},
+            "authority_letter.docx": ["Roads authority, letter of 11 August 2026",
+                                      "The footbridge shall be designed for a crowd load of 5 kPa.",
+                                      "Its lowest natural frequency shall be above 5 Hz."],
+        },
+        "truth": [
+            good("14.2 m", "14200 mm", "deck_drawing_notes.txt", "14 200 mm"),
+            good("2.4 m", "2400 mm", "deck_drawing_notes.txt", "2400 mm"),
+            wrong("600 mm", "superseded", "600 mm", "800 mm", "deck_drawing_notes.txt", "800 mm centres"),
+            wrong("4 kPa", "slight", "4 kPa", "5 kPa", "authority_letter.docx", "5 kPa"),
+            wrong("GL24h", "slight", "GL24h", "GL28h", "materials.xlsx", "GL28h"),
+            wrong("3 Hz", "slight", "3 Hz", "5 Hz", "authority_letter.docx", "5 Hz"),
+            good("420 kg/m3", "420 kg/m3", "materials.xlsx", "420"),
+        ],
+    },
+    "rising-main": {
+        "held": "third set",
+        "brief": """# Surge check of the rising main, Quarry Lift
+
+Calculate the friction loss and the surge pressure of the rising main when both pumps trip. Return
+`surge.csv` with item, value and unit.
+
+The main is 2.35 km long, DN 400 ductile iron with a wall of 8.1 mm. The flow is 540 m3/h. The static lift
+is 47 m. Use a roughness of 0.1 mm. The pipe is class PN 10. The valve closes in 12 s. The wave speed may be
+taken as 1100 m/s.
+
+`main_survey.csv`, `pump_test.pdf`, `pipe_order.eml`.
+""",
+        "files": {
+            "main_survey.csv": """Survey of the rising main,,
+point,chainage (m),level (m)
+Pump house,0,112.4
+Air valve 1,1210,131.0
+Reservoir inlet,2530,159.4
+""",
+            "pump_test.pdf": ["PUMP TEST, QUARRY LIFT, 21 MAY 2026", "Both pumps running: 540 L/s",
+                              "Static lift 47 m", "Check valve closing time 12 s"],
+            "pipe_order.eml": ({"From": "Works <works@quarrylift.invalid>", "To": "Design <design@quarrylift.invalid>",
+                                "Subject": "Pipes as delivered", "Date": "Thu, 04 Jun 2026 13:05:00 +0000"},
+                               "Delivered and laid: DN 400 ductile iron, wall 8.1 mm, class PN 16. We could not "
+                               "get PN 10 in time.\n"),
+        },
+        "truth": [
+            wrong("2.35 km", "slight", "2.35 km", "2530 m", "main_survey.csv", "2530"),
+            good("DN 400", "400", "pipe_order.eml", "DN 400"),
+            good("8.1 mm", "8.1 mm", "pipe_order.eml", "8.1 mm"),
+            wrong("540 m3/h", "unit", "540 m3/h", "540 L/s", "pump_test.pdf", "540 L/s"),
+            good("47 m", "47 m", "pump_test.pdf", "47 m"),
+            alone("0.1 mm", "0.1 mm"),
+            wrong("PN 10", "superseded", "PN 10", "PN 16", "pipe_order.eml", "PN 16"),
+            good("12 s", "12 s", "pump_test.pdf", "12 s"),
+            alone("1100 m/s", "1100 m/s"),
+        ],
+    },
 }
 
 
@@ -876,7 +1085,8 @@ def score(out, each):
     tally = {}
     for folder in sorted(p for p in out.iterdir() if (p / "truth.json").is_file()):
         truth = json.loads((folder / "truth.json").read_text())
-        kept = tally.setdefault("held back" if truth["held"] else "tuned on", dict.fromkeys(COUNTS, 0))
+        group = {True: "held back", False: "tuned on"}.get(truth["held"], truth["held"])
+        kept = tally.setdefault(group, dict.fromkeys(COUNTS, 0))
         readings = {p.name: om_read.read(p) for p in sorted((folder / "files").iterdir())}
         found = claims.survey(folder / "brief.md", sorted((folder / "files").iterdir())) if claims else []
         judged = []

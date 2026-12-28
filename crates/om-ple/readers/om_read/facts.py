@@ -55,11 +55,16 @@ NUMBER = _NUMBER
 _ONE = "|".join(re.escape(u) for u in UNITS)
 # "kN/m3" and "W/ft²" are units of their own, not "kN" and "W".
 _UNIT = rf"(?:{_ONE})(?:/(?:{_ONE})(?![A-Za-z0-9]))?"
+UNIT = _UNIT
 # A number, optional space or hyphen ("25-year"), optional unit; the unit must
 # end at a word edge.
 QUANTITY = re.compile(
     rf"(?<![\w.])(?P<num>{_NUMBER})(?:[\s-]?(?P<unit>{_UNIT})(?![A-Za-z0-9]))?"
 )
+# "14 200 mm": one number with a space between its thousands, or two beside
+# each other. Both are given, and which it is, is for the reader.
+_SPACED = re.compile(
+    rf"(?<![\w.,/])(?P<num>\d{{1,3}}(?:[ \u00a0\u2009\u202f]\d{{3}})+(?:\.\d+)?)[\s-]?(?P<unit>{_UNIT})(?![A-Za-z0-9])")
 # "HEB 320 in S355", "14 in the north bay": the word, not the inch.
 _SECTION = re.compile(r"\b(?:HE[ABM]?|IPE|IPN|UPN|UPE|UB|UC|PFC|CHS|SHS|RHS|DN)\s?$")
 _WORD_IN = re.compile(r"\s(?:the|an?|this|these|which|our|your|accordance|grade)\b")
@@ -263,6 +268,11 @@ class Reading:
             self.add(Fact(kind, exact_decimal(m.group("num")), unit, dict(place), src,
                           extra={"match": match}))
             n += 1
+        for m in _SPACED.finditer(text):
+            if free(*m.span()):
+                self.add(Fact(kind, re.sub(r"\s", "", m.group("num")), m.group("unit"), dict(place), src,
+                              extra={"match": m.group(0), "read": "with a space between the thousands"}))
+                n += 1
         return n
 
     def rows(self) -> dict:

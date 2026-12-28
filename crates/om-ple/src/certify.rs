@@ -23,7 +23,7 @@ use crate::coordinate::watched;
 use crate::delegate::{green, list, readable, run, time, LEAST_TO_SIGN};
 use crate::documents::SURVEY_WALL;
 use crate::givens::{
-    agree, holds, quoted_in, stands, unanswered, Claim, Given, Reading, APPLICATION, BRIEF, CALC,
+    holds, named, quoted_in, stands, unanswered, Claim, Given, Reading, APPLICATION, BRIEF, CALC,
     GIVENS, STANDARD,
 };
 use crate::meter::Allocation;
@@ -66,8 +66,12 @@ pub fn survey(desk: &Desk, also: &[String], deadline: Instant) -> Result<String,
         let (_, end) = p.rsplit_once('.').unwrap_or_default();
         READ.contains(&end.to_lowercase().as_str())
     };
+    let made = desk.made(&paths)?;
     let (mut files, mut left, mut bytes) = (Vec::new(), Vec::new(), 0);
     for path in paths {
+        if made.contains(&path) {
+            continue;
+        }
         if desk.deliverables.contains(&path) || files.iter().any(|(p, _)| *p == path) {
             continue;
         }
@@ -111,6 +115,7 @@ pub fn survey(desk: &Desk, also: &[String], deadline: Instant) -> Result<String,
     let read = paths_of(&files);
     out.push_str(&list("Read", &read));
     out.push_str(&list("Not read by the survey", &left));
+    out.push_str(&list("Written in this run, so no source", &made));
     desk.board.survey(claims, read)?;
     desk.session
         .write_file(SURVEY_KEPT, out.as_bytes())
@@ -207,6 +212,11 @@ impl<'d> Sources<'d> {
                 "the quote {quote:?} does not hold the value {value:?}"
             ));
         }
+        if let Some(name) = named(quote, value) {
+            return Err(format!(
+                "{value:?} stands in the quote only inside {name:?}: give the value as it is written there, {name:?} with no unit. A number taken out of a name is worked out, not read"
+            ));
+        }
         let missing =
             format!("the words {quote:?} are not in {document}: copy them as they stand there");
         if document == BRIEF {
@@ -215,6 +225,9 @@ impl<'d> Sources<'d> {
         }
         let path = absolute(&self.desk.task.workdir, document);
         let desk = self.desk;
+        if !self.read.contains_key(&path) && !desk.made(std::slice::from_ref(&path))?.is_empty() {
+            return Err(format!("{document} was written in this run, so it is no source: name the project's own document it comes from, or {BRIEF}, {CALC}, {APPLICATION}, or {STANDARD} for what is common knowledge of the trade. What was in an archive of the project is taken out of it with its own date, as unzip and tar do"));
+        }
         let source = self.read.entry(path);
         let source = source.or_insert_with_key(|path| Sources::open(desk, path));
         match source {
@@ -232,11 +245,7 @@ fn prove(sources: &mut Sources, given: &Given, claims: &[Claim]) -> Result<(), S
         return Err(format!("the survey has no claim {}", given.claim));
     }
     if let Some(claim) = claim.filter(|_| given.because.is_empty()) {
-        if !agree(
-            (&given.value, &given.unit),
-            (&claim.value, &claim.unit),
-            false,
-        ) {
+        if !claim.states(given) {
             return Err(format!(
                 "it differs from what the task's instructions say ({:?}): say in because why its source governs",
                 claim.quote
@@ -441,7 +450,16 @@ pub fn certify(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, 
         sums: String::new(),
         allocation: Allocation::default(),
     };
+    // What this run wrote is no document of the project, and would tell the
+    // auditor what was found.
+    let mut there = reads.clone();
+    if desk.task.workdir != "/" {
+        there.push(absolute(&desk.task.workdir, ""));
+    }
+    let made = desk.made(&there)?;
+    reads.retain(|path| !made.contains(path));
     workspace::prepare(desk, &packet, &reads, workspace::Base::Real)?;
+    workspace::leave_out(&desk.session, &packet.root, &made)?;
     packet.brief.push_str(&readable(desk, &packet, &reads)?);
     green(desk, &packet)?;
     desk.board.ask(asked.into_iter().map(|g| g.name).collect());

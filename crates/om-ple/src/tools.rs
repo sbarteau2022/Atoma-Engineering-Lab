@@ -476,7 +476,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                     param("place", text(1024), true, "Where in it: page, sheet and cell, line, clause; for calc the line's name."),
                     param("quote", text(1024), false, "The words of the document that hold the value, copied exactly from one line or cell. Needed for a file and for the brief."),
                     param("unit", text(64), false, "Its unit; left out where it has none."),
-                    param("value", text(1024), true, "The number alone as its source writes it, or the text (a date, a revision, an edition). A range is two givens."),
+                    param("value", text(1024), true, "The number alone as its source writes it, or the text (a date, a revision, an edition, a grade such as C30/37). A range is two givens."),
                     param("what", text(1024), true, "What it is, so that one who has not seen the value finds the same: the item, the case, the row and column meant. Never the value itself."),
                 ]}, "One given.", 200), false, "Values the work rests on, each with its unit and the exact words of its source."),
                 param("objective", text(8192), false, "The full scope: what is to be delivered and for what."),
@@ -508,7 +508,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("place", text(1024), false, "Where in it: page, sheet and cell, line, clause."),
                 param("quote", text(1024), false, "The words of the document that hold the value, copied exactly from one line or cell."),
                 param("unit", text(64), false, "Its unit; left out where it has none."),
-                param("value", text(1024), false, "The number alone as its source writes it, or the text. Left out where you found none."),
+                param("value", text(1024), false, "The number alone as its source writes it, or the text (a grade such as C30/37 whole, with no unit). Left out where you found none."),
             ]}, "One reading.", 200), true, "The readings.")],
         ),
         Kind::Integrate => (

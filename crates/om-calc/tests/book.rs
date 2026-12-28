@@ -122,6 +122,23 @@ fn what_is_refused_and_what_stays() {
         assert!(report.contains(says), "{says}: {report}");
     }
     assert_eq!(Book::read(&after).unwrap().names(), ["a", "c", "aa"]);
+    // A second route that was refused leaves its line in the book, and what
+    // rests on the line is worked: `open` still names the line.
+    let mistyped = r#"[
+     {"line":"half","formula":"a / 2","unit":"m"},
+     {"recheck":"half","formula":"a^1 / 2"},
+     {"line":"whole","formula":"half * 2","unit":"m"}
+    ]"#;
+    let (after, report) = call(&book, Action::Run, &entries(mistyped), &[]).unwrap();
+    for says in [
+        "refused: half: write a power as **",
+        "whole = 2 m\n",
+        "1 of 3 were not entered",
+    ] {
+        assert!(report.contains(says), "{says}: {report}");
+    }
+    let open = Book::read(&after).unwrap().open();
+    assert!(open.iter().any(|(name, _)| name == "half"), "{open:?}");
     for (json, says) in [
         (r#"[{"given":"g","value":"9.8"}]"#, "has no source"),
         (

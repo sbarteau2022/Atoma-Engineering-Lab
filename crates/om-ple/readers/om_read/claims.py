@@ -25,12 +25,18 @@ from pathlib import Path
 
 from . import read
 from .facts import EDITION, Reading, row_of, shown_row
-from .units import alike, same
+from .units import alike, apart, same
 
 # The most statements given for one claim, of each sort.
 MOST_SAME, MOST_OTHERS = 3, 5
 _REVISION = re.compile(r"(?i:\brev(?:ision)?s?|\bissue)[ ._:-]{0,2}(?P<v>[A-Z]|\d{1,2})(?![A-Za-z0-9])")
 _NAMED = re.compile(r"\b(?P<body>NC|RC|STC|CBR|DN|NPS|SDR|[Cc]lass|[Gg]rade|[Zz]one|[Ee]xposure|[Cc]ategory)\s?(?P<v>\d+(?:\.\d+)?|[A-F])\b")
+# The grade of a material; two of one kind can be set side by side.
+_GRADE = re.compile(r"\b(?:(?P<concrete>L?C\d{2,3}/\d{2,3})|(?P<glulam>GL\s?\d{2}[ch]?)|(?P<steel>S(?:235|275|355|420|450|460|690)))"
+                    r"(?![\w/])")
+_COUNTS = "two three four five six seven eight nine ten eleven twelve".split()
+# "six anchors", "six M30 anchors": as far as the things counted.
+_COUNT = re.compile(rf"\b(?P<v>(?i:{'|'.join(_COUNTS)}))(?:\s+[\w./-]+){{0,2}}?\s+[a-z]+s\b")
 _STATION = re.compile(r"\b\d{1,3}\+\d{2}(?:\.\d+)?\b")
 # A number that begins a designation: "6-CW-118".
 _TAG = re.compile(r"\b\d+(?:-[A-Z0-9]+){2,}\b")
@@ -62,7 +68,7 @@ def _words(text: str) -> set[str]:
 
 
 def _items(text: str) -> set[tuple[str, str]]:
-    return {(m.group("family"), m.group("n")) for m in _ITEM.finditer(text)}
+    return {(m.group("family"), m.group("n")) for m in _ITEM.finditer(_GRADE.sub(" ", text))}
 
 
 def _paragraphs(reading: Reading):
@@ -111,8 +117,12 @@ def _in_text(text: str):
         add(m.group(0), "revision", m.group("v"), None, None, m.start())
     for m in _NAMED.finditer(text):
         add(m.group(0), "named", m.group("v"), None, m.group("body").lower(), m.start())
+    for m in _GRADE.finditer(text):
+        add(m.group(0), "grade", m.group(0).replace(" ", ""), None, m.lastgroup, m.start())
     facts = Reading("", "", "")
     facts.quantities(text, {})
+    # A number that others of the text are part of comes before these.
+    facts.facts.sort(key=lambda f: "read" not in f.extra)
     seen: dict[str, int] = {}
     for f in facts.facts:
         quote = f.extra["match"].strip()
@@ -128,6 +138,8 @@ def _in_text(text: str):
             add(quote, "edition", f"{code} {f.extra['edition']}", None, code, places[n])
         elif f.kind == "range":
             add(quote, "quantity", f.extra["upper"], f.unit, None, places[n])
+    for m in _COUNT.finditer(text):
+        add(m.group(0), "quantity", str(_COUNTS.index(m.group("v").lower()) + 2), None, None, m.start())
     return found
 
 
@@ -256,8 +268,11 @@ def survey(brief: Path, files: list[Path]) -> list[dict]:
         near, far = _words(claim["clause"]), _words(claim["sentence"])
         own = _items(claim["sentence"])
         ranked, loose = [], []
+        counted = _COUNT.fullmatch(claim["quote"]) and _words(claim["quote"].split()[-1])
         for s in every:
             if not _comparable(claim, s):
+                continue
+            if counted and not (counted <= s["w"][0] and s["value"].isdigit()):
                 continue
             wanted = own or {(f, n) for f, ns in named.items() for n in ns}
             families = {f for f, _ in wanted}
@@ -267,7 +282,7 @@ def survey(brief: Path, files: list[Path]) -> list[dict]:
             score = (_meet(near, s["w"][0], weight) + 0.4 * _meet(near, s["w"][1] - s["w"][0], weight)
                      + 0.3 * _meet(far - near, s["w"][0], weight) + 0.2 * _meet(near, s["w"][2], weight)
                      + (1.5 if theirs & own else 0))
-            if claim["kind"] in ("edition", "named", "revision"):
+            if claim["kind"] in ("edition", "named", "revision", "grade"):
                 score += 1.0
             if claim["unit"] and s["unit"]:
                 # One number in two units is a slip as often as a chance.
@@ -276,8 +291,11 @@ def survey(brief: Path, files: list[Path]) -> list[dict]:
                 ranked.append((score, s))
             elif claim["unit"] and s["unit"]:
                 loose.append((score, s))
-        ranked.sort(key=lambda p: -p[0])
-        best = ranked[0][0] if ranked else 0
+        # A number of the claim's own kind before one with no unit, and among
+        # those that fit as well the nearest.
+        far_off = lambda s: apart(claim["value"], claim["unit"], s["value"], s["unit"])
+        ranked.sort(key=lambda p: (bool(claim["unit"]) and not p[1]["unit"], -p[0], far_off(p[1])))
+        best = max((score for score, _ in ranked), default=0)
         give = lambda s: {k: s[k] for k in ("value", "unit", "document", "revision", "place", "text")}
         claim["same"] = [give(s) for _, s in ranked if _is_same(claim, s)][:MOST_SAME]
         claim["others"] = [give(s) for score, s in ranked if not _is_same(claim, s) and score >= 0.4 * best][:MOST_OTHERS]
@@ -286,7 +304,8 @@ def survey(brief: Path, files: list[Path]) -> list[dict]:
         if not claim["same"] and claim["unit"]:
             # Nothing agrees. The nearest values of its kind may be of the
             # same thing under another name.
-            loose.sort(key=lambda p: (-p[0], abs(Fraction(p[1]["value"]) - Fraction(claim["value"]))))
+            loose.sort(key=lambda p: (-p[0], far_off(p[1])))
             claim["others"] += [give(s) | {"loose": True} for _, s in loose][:MOST_OTHERS - len(claim["others"])]
         del claim["clause"]
-    return claims
+    # "Two beams" where no file counts beams is part of the order.
+    return [c for c in claims if c["same"] or c["others"] or not _COUNT.fullmatch(c["quote"])]

@@ -107,7 +107,14 @@ fn a_task_runs_from_its_first_frame_to_done() {
     let seen = evaluate(&mut ws, files);
 
     assert_eq!(seen.done, "The mass is 19.6 kg.", "logs: {:?}", seen.logs);
-    assert_eq!(seen.commands, ["ls"]);
+    // How the working directory stood is read before the model is asked.
+    assert!(seen.commands[0].starts_with("date "), "{:?}", seen.commands);
+    assert!(
+        seen.commands[1].starts_with("find '/app' "),
+        "{:?}",
+        seen.commands
+    );
+    assert_eq!(seen.commands[2..], ["ls"]);
     assert_eq!(seen.files["out.md"], b"mass 19.6\n");
     // The first finish is refused: nothing was worked in the calculator.
     assert_eq!(seen.usage.len(), 9);
@@ -689,6 +696,31 @@ fn an_empty_reply_is_asked_again_with_a_word_about_it() {
     // The word is of one request: after the refused finish it is said again.
     assert_eq!(asked.lock().unwrap().len(), 4);
     assert_eq!(seen.usage.len(), 4, "an empty reply was paid for too");
+}
+
+/// A thinking model can spend its whole output limit before its first call,
+/// several times over: it is told so, and the task goes on.
+#[test]
+fn replies_cut_off_in_their_thinking_do_not_end_the_task() {
+    let (base, asked) = model(|n, _| {
+        if n < 4 {
+            return sse(&[
+                json!({"choices": [{"delta": {"reasoning_content": "Let me see."},
+                    "finish_reason": "length"}]}),
+                usage(),
+            ]);
+        }
+        call("a", "finish", json!({"summary": "ok"}))
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, task(60, json!([])));
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "ok", "logs: {:?}", seen.logs);
+    let asked = asked.lock().unwrap();
+    let told = asked[4]["messages"].to_string();
+    for part in ["thinking counts against that limit", "make one tool call"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
 }
 
 #[test]

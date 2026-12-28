@@ -446,6 +446,61 @@ class Claims(unittest.TestCase):
                             ("cover 3 in.", "3"), ("24 in", "24")):
             self.assertNotIn((value, None), units(text), text)
 
+    def test_a_grade_stands_beside_the_grade_the_files_name(self) -> None:
+        found = self.survey("Use C30/37 concrete, GL24h beams and S275 plate.\n",
+                            order__txt="The slab was cast in C25/30.\nPlate delivered in S275.\n",
+                            wood__csv="member,grade\nbeams,GL28h\n")
+        self.assertEqual([(c["quote"], [s["value"] for s in c["same"]], [s["value"] for s in c["others"]]) for c in found],
+                         [("C30/37", [], ["C25/30"]), ("GL24h", [], ["GL28h"]), ("S275", ["S275"], [])])
+        # Not every letter with a number is one.
+        self.assertEqual(self.survey("Look at S101 and C12 in the set.\n", a__txt="S102\n"), [])
+
+    def test_a_number_without_a_unit_does_not_crowd_out_those_with_one(self) -> None:
+        rows = "".join(f"E{i},{i * 90},0.85\n" for i in range(1, 6))
+        found = self.survey("The essential load is 212 kW at a power factor of 0.85.\n",
+                            loads__csv=f"panel,load kW,power factor\n{rows}Total,221,0.85\n")
+        others = self.one(found, "212 kW")["others"]
+        # The nearest first, among those that fit as well.
+        self.assertEqual((others[0]["value"], {s["unit"] for s in others}), ("221", {"kW"}))
+
+    def test_the_nearest_is_found_across_units(self) -> None:
+        found = self.survey("The rising main is 2.35 km long.\n",
+                            s__csv="point,chainage (m),level (m)\nPump,0,112.4\nV1,1210,131.0\nV2,1900,140.5\nInlet,2530,159.4\n")
+        self.assertEqual(self.one(found, "2.35 km")["others"][0]["value"], "2530")
+        # Where the files name no unit, by the number alone.
+        found = self.survey("The rainfall intensity is 4.8 in/h.\n",
+                            r__csv="storm,rainfall intensity\nA,3.0\nB,5.4\nC,9.1\n")
+        self.assertEqual(self.one(found, "4.8 in/h")["others"][0]["value"], "5.4")
+
+    def test_a_count_in_words_is_a_count(self) -> None:
+        found = self.survey("Each leg stands on six anchors.\n", legs__csv="leg,anchors\nG,8\n")
+        self.assertEqual([(c["quote"], c["value"], [s["value"] for s in c["others"]]) for c in found],
+                         [("six anchors", "6", ["8"])])
+        # Only where the files count the same thing: else it is part of the order.
+        self.assertEqual(self.survey("Write the mass of two beams in three parts.\n",
+                                     loads__csv="name,kg\nbeam,9.8\ncolumn,12\n"), [])
+
+    def test_a_space_between_thousands_is_read_both_ways(self) -> None:
+        found = self.survey("The bridge spans 14.2 m.\n", notes__txt="Span between bearings 14 200 mm.\n")
+        self.assertEqual([(s["value"], s["unit"]) for s in self.one(found, "14.2 m")["same"]], [("14200", "mm")])
+        r = Reading("", "", "")
+        r.quantities("B1 12 450 kN, 3 450 and 1 200 000 N", {})
+        got = [(f.value, f.unit) for f in r.facts]
+        for part in (("450", "kN"), ("12450", "kN"), ("1200000", "N")):
+            self.assertIn(part, got)
+        self.assertNotIn(("3450", None), got)
+
+    def test_a_note_above_a_table_names_the_unit_of_its_columns(self) -> None:
+        def units(note: str) -> list:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "loads.csv"
+                path.write_text(f"Clinic - loads\n{note}\npanel,load,power factor,length_m\nE1,96,0.85,3\nE2,74,0.85,4\n")
+                return [f.unit for f in om_read.read(path).facts if f.kind == "cell"][:3]
+
+        for note, wanted in (("Loads in kW", ["kW", None, "m"]), ("All loads are in kW.", ["kW", None, "m"]),
+                             ("Levels in m", [None, None, "m"]), ("Loads in the north wing", [None, None, "m"])):
+            self.assertEqual(units(note), wanted, note)
+
     def test_an_older_eurocode_stands_beside_the_one_the_project_uses(self):
         found = self.survey("Work to EN 1992-1-1:2004 and to API 650, 11th edition.\n",
                             basis__txt="Concrete: BS EN 1992-1-1:2023. Tanks: API 650, 13th edition.\n")

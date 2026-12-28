@@ -1521,13 +1521,94 @@ fn a_wrong_value_of_the_task_is_found_and_no_package_can_rest_on_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What the lead wrote itself speaks for nothing: a given cannot rest on it,
+/// and the auditor, who is to read blind, does not find it in its workspace.
+#[test]
+fn a_file_written_in_the_run_is_no_source_and_the_auditor_never_sees_it() {
+    let place = Place::new("own-words");
+    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\n").unwrap();
+    let notes = place.at("assumptions.md").display().to_string();
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        let certify = || make("certify_givens", json!({"minutes": 60}));
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make(
+                "write_file",
+                json!({"path": notes, "content": "The beam has 9.7 kg, the list is wrong.\n"}),
+            ),
+            (Who::Lead, 1) => make("survey", json!({})),
+            (Who::Lead, 2) => {
+                let mut given = mass(false);
+                given["value"] = json!("9.7");
+                given["document"] = json!("assumptions.md");
+                given["quote"] = json!("The beam has 9.7 kg");
+                make("sitrep", report(given))
+            }
+            (Who::Lead, 3 | 5) => certify(),
+            (Who::Lead, 4) => make("sitrep", sitrep()),
+            (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            (Who::Reader, 0) => make("read_file", json!({"path": notes})),
+            (Who::Reader, 1) => make("file_givens", reading(false)),
+            (Who::Reader, _) => make("finish", finish(0, "Read.")),
+            (other, _) => panic!("{other:?} has no part in this"),
+        }
+    });
+    let settings = [READERS[0], READERS[1], ("OM_PLE_SUBAGENTS", "3")];
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &settings, false);
+    send(
+        &mut ws,
+        place.task(7200, "Say what the mass of the beam is."),
+    );
+    let (_, logs) = serve(&mut ws, &place.dir);
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let lead = results(last(Who::Lead));
+    for (at, part) in [
+        (1, "Written in this run, so no source"),
+        (
+            2,
+            "assumptions.md was written in this run, so it is no source",
+        ),
+        (
+            3,
+            "assumptions.md was written in this run, so it is no source",
+        ),
+        (5, "CERTIFIED: every given may be built on"),
+    ] {
+        let said = lead.get(at).unwrap_or(&"nothing");
+        assert!(
+            said.contains(part),
+            "{at}: {part:?} is not in {said}\n{logs}"
+        );
+    }
+    let reader = last(Who::Reader);
+    let told = reader["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        told.contains("/loads.csv") && !told.contains("assumptions.md"),
+        "{told}"
+    );
+    assert!(
+        !results(reader)[0].contains("9.7 kg"),
+        "{}",
+        results(reader)[0]
+    );
+    drop(asked);
+    drop(ws);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Two lines of one table can both be meant. The lead cannot pass its own
 /// reading on: it has the source read a second time, then gives the reason
 /// that settles it, and the package is told to say so.
 #[test]
 fn a_given_read_two_ways_is_settled_with_a_reason_and_said_openly() {
     let place = Place::new("settled");
-    std::fs::write(place.at("loads.csv"), "name,kg\nbeam,9.8\nbeam B,9.6\n").unwrap();
+    std::fs::write(
+        place.at("loads.csv"),
+        "name,kg\nbeam,9.8\nbeam B,9.6\nof grade C45/55 now\n",
+    )
+    .unwrap();
     let package = place.package();
     let (base, asked) = model(move |n, body| {
         let id = format!("c{n}");
@@ -1543,7 +1624,14 @@ fn a_given_read_two_ways_is_settled_with_a_reason_and_said_openly() {
             (Who::Lead, 1..=3 | 6) => make("certify_givens", json!({"minutes": 60})),
             (Who::Lead, 7) => make("delegate", packet(&package, json!([]), "")),
             (Who::Lead, _) => make("finish", json!({"summary": "Seen."})),
+            // A number out of a name is sent back: it was not read there.
             (Who::Reader, 0) => {
+                let mut read = reading(false);
+                read["readings"][0]["value"] = json!("45");
+                read["readings"][0]["quote"] = json!("of grade C45/55 now");
+                make("file_givens", read)
+            }
+            (Who::Reader, 1) => {
                 let mut read = reading(false);
                 read["readings"][0]["value"] = json!("9.6");
                 read["readings"][0]["quote"] = json!("beam B,9.6");
@@ -1577,6 +1665,12 @@ fn a_given_read_two_ways_is_settled_with_a_reason_and_said_openly() {
             "{at}: {part:?} is not in {said}\n{logs}"
         );
     }
+    let read = results(last(Who::Reader));
+    assert!(
+        read[0].contains("only inside \"C45/55\""),
+        "{}\n{logs}",
+        read[0]
+    );
     // It was read twice, not once more for each call; the second time both
     // readings were shown, and not whose is whose.
     let readers = asked.iter().filter(|b| who(b) == Who::Reader);
