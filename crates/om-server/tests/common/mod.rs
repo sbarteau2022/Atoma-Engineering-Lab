@@ -325,58 +325,8 @@ impl Default for Options {
     }
 }
 
-pub async fn start(name: &str, opts: Options) -> Running {
-    start_on(name, checkpoint(name, 260), opts).await
-}
-
-/// A checkpoint folder of a model with recurrent layers, small enough for the
-/// reference executor: three gated-delta layers and one of attention, in the
-/// `qwen3_5` layout `om-discover` reads. A case of the format, not a model.
-pub fn hybrid_checkpoint(name: &str) -> Dir {
-    let dir = Dir::new(name);
-    let config = serde_json::json!({
-        "architectures": ["Qwen3_5ForConditionalGeneration"],
-        "model_type": "qwen3_5",
-        "torch_dtype": "float32",
-        "text_config": {
-            "model_type": "qwen3_5_text",
-            "num_hidden_layers": 4,
-            "hidden_size": 32,
-            "intermediate_size": 64,
-            "vocab_size": 260,
-            "num_attention_heads": 4,
-            "num_key_value_heads": 2,
-            "head_dim": 8,
-            "partial_rotary_factor": 0.25,
-            "layer_types": [
-                "linear_attention", "linear_attention", "linear_attention", "full_attention"
-            ],
-            "full_attention_interval": 4,
-            "linear_num_key_heads": 2,
-            "linear_num_value_heads": 4,
-            "linear_key_head_dim": 8,
-            "linear_value_head_dim": 8,
-            "linear_conv_kernel_dim": 4,
-            "rms_norm_eps": 1e-6,
-            "tie_word_embeddings": true,
-            "torch_dtype": "float32",
-            "rope_parameters": {
-                "mrope_interleaved": true,
-                "mrope_section": [1, 0, 0],
-                "partial_rotary_factor": 0.25,
-                "rope_theta": 10000000,
-                "type": "default"
-            },
-            "max_position_embeddings": 4096
-        }
-    });
-    std::fs::write(dir.file("config.json"), config.to_string()).unwrap();
-    std::fs::write(dir.file("model.safetensors"), weight_file()).unwrap();
-    dir
-}
-
-/// [`start`] on a checkpoint folder of the caller's.
-pub async fn start_on(name: &str, checkpoint: Dir, mut opts: Options) -> Running {
+pub async fn start(name: &str, mut opts: Options) -> Running {
+    let checkpoint = checkpoint(name, 260);
     let (identity, spec) = attached(&checkpoint);
     let run_dir = Dir::new(&format!("{name}-run"));
     // The record is written once into a directory that is new.

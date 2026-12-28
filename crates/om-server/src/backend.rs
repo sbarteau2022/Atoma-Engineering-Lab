@@ -325,8 +325,6 @@ impl Backend {
                 "sched_policy" => "--sched-policy",
                 "spill_snapshots" => "--restore-points",
                 "width_seeds" => "--width-costs: the file as read at start",
-                "piece_tokens" => "--prefill-piece",
-                "resume_value" => "--prefill-piece under --prefix dag (packet MEM-8)",
                 _ => "the scheduler configuration",
             };
             planned.push(ActivationEntry::new(name, value, source));
@@ -371,7 +369,6 @@ impl Backend {
             token_budget: sched.token_budget,
             max_positions,
             prefix: prefix_name(sched),
-            prefill_piece: sched.piece_tokens,
             pipeline_depth: served.depth,
             pipeline_depth_asked: served.asked,
             no_step_ahead: served.no_ahead.map(|n| n.name()),

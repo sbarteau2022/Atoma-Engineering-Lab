@@ -132,12 +132,6 @@ pub struct Proven {
     /// its run files). The prefixes read from the checkpoint at attach must
     /// be these, or the executor would run otherwise than the row proved.
     pub ran_without: &'static [&'static str],
-    /// The piece lengths above a page, in tokens, that a PR-MLX-3 ledger row
-    /// proved this checkpoint at (`--prefill-piece`, packet PIECE-SERVE). A
-    /// reply's bits depend on where the prompt is cut, so a length with no
-    /// row is refused at start ([`check_pieces`]). Empty: PIECE-PARITY
-    /// passed at 512 on GitHub's hosted M1 and wrote no row.
-    pub pieces: &'static [u32],
 }
 
 /// A checkpoint's PR-MLX-3 row on one MLX device, and the known answer of
@@ -175,7 +169,6 @@ pub const PROVEN: &[Proven] = &[
         off_metal: &[],
         page_tokens: 64,
         ran_without: &["vision_tower."],
-        pieces: &[],
     },
     Proven {
         weights_digest: "b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469",
@@ -189,7 +182,6 @@ pub const PROVEN: &[Proven] = &[
         off_metal: &[],
         page_tokens: 64,
         ran_without: &["vision_tower."],
-        pieces: &[],
     },
 ];
 
@@ -591,16 +583,6 @@ pub struct MlxConfig {
     /// edge; each costs one recurrent state per sequence, counted in the
     /// memory plan. Required there and refused anywhere else.
     pub checkpoint_stride: Option<u32>,
-    /// Packet PIECE-SERVE (`--prefill-piece`, ONE_MIND.md §8.4.76): a
-    /// recurrent model's prompt is read in pieces of up to this many tokens,
-    /// whole pages, cut also at the last page edge inside every span
-    /// (`SchedulerConfig::piece_tokens`). Under `Dag` a state is made where
-    /// every piece ends and given up by what resumes from it (packet MEM-8),
-    /// and `checkpoint_stride` is then only how many states the memory plan
-    /// keeps room for. `None` (the default) is a page a piece. Planned for
-    /// any length; served only at one the checkpoint's row proves
-    /// ([`Proven::pieces`], [`check_pieces`]).
-    pub prefill_piece: Option<u32>,
     /// Steps in flight (`--pipeline-depth`, packet ASYNC-1). 1 by default:
     /// depth 2 is built and tested on the CPU reference engine only. The
     /// MLX executor's relay and step capture are checked on the M1 by packet
@@ -653,7 +635,6 @@ impl Default for MlxConfig {
             state_residency: true,
             prefix: PrefixChoice::Off,
             checkpoint_stride: None,
-            prefill_piece: None,
             pipeline_depth: 1,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
             width_costs: None,
@@ -1181,12 +1162,6 @@ pub(crate) fn on_device(
 /// Reads the folder, hashes its weight files and attaches the identity.
 /// Refuses an unproven checkpoint before anything is planned or loaded.
 pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
-    attach_checkpoint_at(dir, None)
-}
-
-/// [`attach_checkpoint`] with the kernels bound for prefill chunks of up to
-/// `prefill_piece` rows (`--prefill-piece`); `None` is a page.
-pub fn attach_checkpoint_at(dir: &Path, prefill_piece: Option<u32>) -> Result<Attached, OmError> {
     check_build(LINKED_MLX_VERSION)?;
     let checkpoint = discover(dir)?;
     let vocabulary = vocabulary(dir)?;
@@ -1211,7 +1186,7 @@ pub fn attach_checkpoint_at(dir: &Path, prefill_piece: Option<u32>) -> Result<At
         },
         &arch,
         &checkpoint.description.facts(),
-        prefill_piece.map_or(facts.page_tokens.value, |p| p.max(facts.page_tokens.value)),
+        facts.page_tokens.value,
     )?;
     let device = accelerator.as_ref().map(|a| a.kind).ok_or_else(|| {
         OmError::Refused("server.mlx: kernels were bound with no device in the record".to_owned())
@@ -1541,28 +1516,10 @@ pub fn plan_sourced(
         })
     };
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
-    if let Some(piece) = cfg.prefill_piece {
-        if !has_recurrent || piece == 0 || !piece.is_multiple_of(page_tokens) {
-            return Err(OmError::Refused(format!(
-                "server.mlx: --prefill-piece cuts a recurrent model's prompt in pieces of whole                  pages (prefill_piece={piece}, page_tokens={page_tokens},                  recurrent={has_recurrent})"
-            )));
-        }
-    }
-    // A planned piece is never trimmed and decodes are planned first, so the
-    // budget holds a piece beside one decode row of every other sequence.
-    let batch = product(max_running, page_tokens, "the token budget")?;
-    let token_budget = match cfg.prefill_piece {
-        Some(piece) => batch.max(piece.saturating_add(max_running - 1)),
-        None => batch,
-    };
-    // With pieces under the typed index a state is made where every piece
-    // ends and given up by what resumes from it (packet MEM-8); the stride
-    // then only sized the store above.
-    let by_value = cfg.prefill_piece.is_some() && prefix_cache;
     let sched = SchedulerConfig {
         prompt_end_states: false,
-        piece_tokens: cfg.prefill_piece,
-        resume_value: by_value,
+        piece_tokens: None,
+        resume_value: false,
         byte_budget: None,
         page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
@@ -1572,7 +1529,7 @@ pub fn plan_sourced(
         mode: DetMode::Deterministic,
         max_running,
         max_seqs_per_step: max_running,
-        token_budget,
+        token_budget: product(max_running, page_tokens, "the token budget")?,
         prefill_chunk: page_tokens,
         prefix_cache,
         max_waiting: cfg.max_waiting,
@@ -1580,11 +1537,7 @@ pub fn plan_sourced(
         prefix_index,
         // The scheduler refuses a recurrent model with no stride, and reads it
         // only where the prefix cache is on. Off, the whole context is stated.
-        checkpoint_stride: has_recurrent.then_some(if by_value {
-            1
-        } else {
-            reuse_stride.unwrap_or(context_pages)
-        }),
+        checkpoint_stride: has_recurrent.then_some(reuse_stride.unwrap_or(context_pages)),
     };
     Ok(Planned {
         max_running: sourced_width,
@@ -1723,35 +1676,6 @@ pub fn check_step_program(cfg: &MlxConfig) -> Result<(), OmError> {
     Ok(())
 }
 
-/// Packet PIECE-SERVE. Refuses `--prefill-piece` at a length no PR-MLX-3
-/// ledger row proved this checkpoint at: pieces cut otherwise give other
-/// bits, and the row is the owner's and a reviewer's to write.
-pub fn check_pieces(cfg: &MlxConfig, proof: &Proven) -> Result<(), OmError> {
-    match cfg.prefill_piece {
-        Some(piece) if !proof.pieces.contains(&piece) => Err(unproven(
-            "no PR-MLX-3 ledger row proves this checkpoint read in pieces of this length, and \
-             a reply's bits depend on where its prompt is cut (packet PIECE-PARITY passed at \
-             512 on GitHub's hosted M1 and wrote no row)",
-            format!(
-                "checkpoint={}, prefill_piece={piece}, page_tokens={}, proven_pieces={}",
-                proof.name,
-                proof.page_tokens,
-                if proof.pieces.is_empty() {
-                    "none".to_string()
-                } else {
-                    proof
-                        .pieces
-                        .iter()
-                        .map(u32::to_string)
-                        .collect::<Vec<_>>()
-                        .join("|")
-                }
-            ),
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// Packet FX-5a. `--math fixed` serves the lazy step only: the engine refuses
 /// the overlapped step and the step program under fixed-point math, so the
 /// server refuses the flags first and says which flag to change.
@@ -1865,7 +1789,6 @@ pub fn start(
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     check_step_program(cfg)?;
     check_math(cfg)?;
-    check_pieces(cfg, proof)?;
     let mut lines = attach_lines(&facts, &planned, &kernels);
     if let Executor::Mlx(source) = &spec.executor {
         lines.extend(convention_lines(&source.weights.conventions));
@@ -2305,116 +2228,6 @@ mod tests {
         let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &base).unwrap();
         assert!(!s.prefix_cache);
         assert_eq!(s.snapshot_count, 4);
-    }
-
-    /// Packet PIECE-SERVE. `--prefill-piece` plans the cut PIECE-SCHED built:
-    /// the piece in the scheduler's settings, a step budget that holds one
-    /// beside a decode row of every other sequence, and under the DAG a state
-    /// where every piece ends, given up by value, in the store the stated
-    /// stride sized. The scheduler opens on the plan. A length of part pages
-    /// and a start on a checkpoint with no row at that length are refused by
-    /// name.
-    #[test]
-    fn a_prefill_piece_plans_the_cut_and_is_served_only_where_a_row_proves_it() {
-        let facts = hybrid();
-        for (n, stride, prefix) in [
-            (2u32, Some(4u32), PrefixChoice::Dag),
-            (4, Some(1), PrefixChoice::Dag),
-            (8, Some(16), PrefixChoice::Dag),
-            (2, None, PrefixChoice::Off),
-        ] {
-            let paged = MlxConfig {
-                max_running: Some(n),
-                context_tokens: 2048,
-                prefix,
-                checkpoint_stride: stride,
-                ..MlxConfig::default()
-            };
-            let pieces = MlxConfig {
-                prefill_piece: Some(512),
-                ..paged.clone()
-            };
-            let before = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &paged).unwrap();
-            let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &pieces).unwrap();
-            let dag = prefix == PrefixChoice::Dag;
-            assert_eq!(s.piece_tokens, Some(512));
-            assert_eq!(s.resume_value, dag);
-            assert_eq!(
-                s.checkpoint_stride,
-                if dag {
-                    Some(1)
-                } else {
-                    before.checkpoint_stride
-                }
-            );
-            assert_eq!(s.token_budget, (n * page()).max(512 + n - 1));
-            // The pools are the ones the stated stride sized.
-            assert_eq!(
-                (s.page_count, s.snapshot_count, s.max_running),
-                (before.page_count, before.snapshot_count, before.max_running)
-            );
-            let pool = |count: u32| (0..count).map(|index| (index, 1));
-            om_sched::SchedulerCore::open(
-                s.clone(),
-                pool(s.page_count)
-                    .map(|(index, generation)| om_sched::abi::PageRef { index, generation })
-                    .collect(),
-                pool(s.snapshot_count)
-                    .map(|(index, generation)| om_sched::abi::SnapRef { index, generation })
-                    .collect(),
-                Box::new(om_sched::FcfsLazyLru),
-            )
-            .unwrap_or_else(|r| panic!("n={n} stride={stride:?}: the scheduler refuses: {r:?}"));
-        }
-        let base = MlxConfig {
-            max_running: Some(2),
-            context_tokens: 2048,
-            ..MlxConfig::default()
-        };
-        let mut plain = facts.clone();
-        plain.layers.retain(|l| !l.kind.is_recurrent());
-        for (model, piece) in [(&facts, 500u32), (&facts, 0), (&plain, 512)] {
-            let e = sched_on(
-                model,
-                &mlx(),
-                1 << 30,
-                budget(1024),
-                &MlxConfig {
-                    prefill_piece: Some(piece),
-                    ..base.clone()
-                },
-            )
-            .unwrap_err()
-            .to_string();
-            assert!(
-                e.contains(&format!("prefill_piece={piece}, page_tokens=64")),
-                "{e}"
-            );
-        }
-        // Off by default, and then every row serves.
-        assert_eq!(MlxConfig::default().prefill_piece, None);
-        let asked = MlxConfig {
-            prefill_piece: Some(512),
-            ..base
-        };
-        for row in PROVEN {
-            check_pieces(&MlxConfig::default(), row).unwrap();
-            let e = check_pieces(&asked, row).unwrap_err().to_string();
-            assert!(
-                e.starts_with("server.mlx: H-ENGINE-01: no PR-MLX-3 ledger row proves")
-                    && e.ends_with("prefill_piece=512, page_tokens=64, proven_pieces=none)")
-                    && !e.contains("  "),
-                "{e}"
-            );
-            check_pieces(
-                &asked,
-                &Proven {
-                    pieces: &[256, 512],
-                    ..*row
-                },
-            )
-            .unwrap();
-        }
     }
 
     // ------------------------------------------------------------ kernels

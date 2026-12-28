@@ -87,13 +87,6 @@ pub struct ReferenceConfig {
     pub checkpoint_stride: Option<u32>,
     /// Prefix reuse (`--prefix`). The page index by default, as before DAG-2b.
     pub prefix: PrefixChoice,
-    /// Packet PIECE-SERVE (`--prefill-piece`, ONE_MIND.md §8.4.76): a
-    /// recurrent model's prompt is read in pieces of up to this many tokens,
-    /// whole pages, cut also at the last page edge inside every span. Under
-    /// the typed DAG a state is made where every piece ends and given up by
-    /// what resumes from it (packet MEM-8), whatever stride is stated. `None`
-    /// (the default) is a page a piece.
-    pub prefill_piece: Option<u32>,
     /// The draft lane (`--draft lookup`, packet B1-LANE, ONE_MIND.md
     /// §8.4.15). Off (`None`) by default.
     pub draft: Option<DraftLane>,
@@ -131,7 +124,6 @@ impl Default for ReferenceConfig {
             regulator: RegulatorChoice::Shadow,
             checkpoint_stride: None,
             prefix: PrefixChoice::Pages,
-            prefill_piece: None,
             draft: None,
             pipeline_depth: 2,
             sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
@@ -233,15 +225,10 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         .layers
         .iter()
         .any(|l| l.kind.is_recurrent());
-    // With pieces under the typed index a state is made where every piece
-    // ends and given up by what resumes from it (packet MEM-8). Anything the
-    // scheduler cannot cut so (no recurrent layer, a piece of part pages, the
-    // page index) it refuses by name when the driver opens.
-    let by_value = cfg.prefill_piece.is_some() && has_recurrent && cfg.prefix == PrefixChoice::Dag;
     SchedulerConfig {
         prompt_end_states: false,
-        piece_tokens: cfg.prefill_piece,
-        resume_value: by_value,
+        piece_tokens: None,
+        resume_value: false,
         byte_budget: None,
         page_tokens: PAGE_TOKENS,
         page_count: cfg.pages,
@@ -255,21 +242,16 @@ pub fn scheduler_config(spec: &EngineSpec, cfg: &ReferenceConfig) -> SchedulerCo
         mode: DetMode::Deterministic,
         max_running: cfg.max_running,
         max_seqs_per_step: cfg.max_running,
-        // A planned piece is never trimmed and decodes are planned first, so
-        // the budget holds a piece beside a decode row of every other sequence.
-        token_budget: match cfg.prefill_piece {
-            Some(piece) => TOKEN_BUDGET.max(piece.saturating_add(cfg.max_running)),
-            None => TOKEN_BUDGET,
-        },
+        token_budget: TOKEN_BUDGET,
         prefill_chunk: PREFILL_CHUNK,
         prefix_cache,
         max_waiting: cfg.max_waiting,
         spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
-        checkpoint_stride: match (has_recurrent, by_value) {
-            (true, true) => Some(1),
-            (true, false) => cfg.checkpoint_stride,
-            (false, _) => None,
+        checkpoint_stride: if has_recurrent {
+            cfg.checkpoint_stride
+        } else {
+            None
         },
     }
 }

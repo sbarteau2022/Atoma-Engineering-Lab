@@ -45,7 +45,6 @@ const USAGE: &str =
                  [--engine reference --model DIR --run-dir DIR [--regulator shadow|off]
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
-                  [--prefill-piece TOKENS]
                   [--restore-points DIR] [--checkpoint-every STEPS]
                   [--draft lookup|recall [--draft-len N] [--efe-beta B]
                    [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]
@@ -58,7 +57,6 @@ const USAGE: &str =
                   [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
                   [--step-profile] [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
-                  [--prefill-piece TOKENS]
                   [--restore-points DIR] [--checkpoint-every STEPS]
                   [--pipeline-depth 1|2] [--sched-policy P]
                   [--step-cost reported] [--width-costs FILE]]
@@ -241,19 +239,6 @@ const USAGE: &str =
                   other three 128 was best. --engine
                   mlx needs it with --prefix dag and refuses it
                   otherwise; the reference engine uses it for any reuse.
-  --prefill-piece TOKENS
-                  with --engine, on a model with recurrent layers: read a
-                  prompt in pieces of up to TOKENS tokens (whole pages)
-                  instead of a page, cut also at the last page edge inside
-                  every span of the prompt, so the next prompt of a session
-                  resumes where a turn ended. Off by default. With --prefix
-                  dag a state is made where every piece ends and given up
-                  by what resumes from it, and --checkpoint-stride is then
-                  only how many states the memory plan keeps room for. A
-                  reply's bits depend on where its prompt is cut, so
-                  --engine mlx refuses a length no PR-MLX-3 row proved the
-                  checkpoint at (none has one yet); the reference engine
-                  takes any. Another stream's step waits for the piece.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot
@@ -1465,13 +1450,6 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 config.checkpoint_stride = Some(n);
                 mlx_config.checkpoint_stride = Some(n);
                 engine_flags.push(("--checkpoint-stride", None));
-            }
-            "--prefill-piece" => {
-                let v = args.next().ok_or("--prefill-piece needs a token count")?;
-                let n = parse_count("--prefill-piece", &v)?;
-                config.prefill_piece = Some(n);
-                mlx_config.prefill_piece = Some(n);
-                engine_flags.push(("--prefill-piece", None));
             }
             "--restore-points" => {
                 let v = args.next().ok_or("--restore-points needs a directory")?;
@@ -3248,10 +3226,9 @@ fn attach(
         EngineConfig::Reference(c) => {
             AttachedEngine::Reference(Box::new(reference::attach_checkpoint(model)?), c.clone())
         }
-        EngineConfig::Mlx(c) => AttachedEngine::Mlx(
-            Box::new(mlx::attach_checkpoint_at(model, c.prefill_piece)?),
-            c.clone(),
-        ),
+        EngineConfig::Mlx(c) => {
+            AttachedEngine::Mlx(Box::new(mlx::attach_checkpoint(model)?), c.clone())
+        }
     };
     if let Some(dir) = tokenizer_dir {
         // The text routes tokenize with --tokenizer-dir; the engine's identity
@@ -4183,7 +4160,6 @@ mod tests {
             token_budget: 64,
             max_positions: None,
             prefix: "pages",
-            prefill_piece: None,
             pipeline_depth: served,
             pipeline_depth_asked: asked,
             no_step_ahead: why,
@@ -4402,7 +4378,6 @@ mod tests {
                 sched_policy: om_drive::SchedPolicy::FcfsLazyLru,
                 width_costs: None,
                 restore_points: None,
-                prefill_piece: None,
                 checkpoint_every: 1,
             })
         );
@@ -4496,14 +4471,7 @@ mod tests {
         // whichever order the flags come in.
         for (engine, flags_first) in [("reference", true), ("mlx", false)] {
             let mut args = vec!["--engine", engine, "--model", "/m", "--run-dir", "/r"];
-            let flags = [
-                "--prefix",
-                "dag",
-                "--checkpoint-stride",
-                "3",
-                "--prefill-piece",
-                "512",
-            ];
+            let flags = ["--prefix", "dag", "--checkpoint-stride", "3"];
             if flags_first {
                 args.splice(0..0, flags);
             } else {
@@ -4518,14 +4486,14 @@ mod tests {
             match args.config {
                 EngineConfig::Reference(c) => {
                     assert_eq!(
-                        (c.prefix, c.checkpoint_stride, c.prefill_piece),
-                        (PrefixChoice::Dag, Some(3), Some(512))
+                        (c.prefix, c.checkpoint_stride),
+                        (PrefixChoice::Dag, Some(3))
                     );
                 }
                 EngineConfig::Mlx(c) => {
                     assert_eq!(
-                        (c.prefix, c.checkpoint_stride, c.prefill_piece),
-                        (PrefixChoice::Dag, Some(3), Some(512))
+                        (c.prefix, c.checkpoint_stride),
+                        (PrefixChoice::Dag, Some(3))
                     );
                 }
             }

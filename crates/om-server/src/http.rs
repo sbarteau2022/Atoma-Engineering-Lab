@@ -641,8 +641,6 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
         engine["max_positions"] = n.into();
     }
     engine["prefix"] = r.prefix.into();
-    // Null, not an absent key, when a prompt is read a page a piece.
-    engine["prefill_piece"] = r.prefill_piece.into();
     engine["pipeline_depth"] = r.pipeline_depth.into();
     engine["pipeline_depth_asked"] = r.pipeline_depth_asked.into();
     // Null, not an absent key, when some step may be planned ahead.
@@ -1518,7 +1516,6 @@ mod tests {
             token_budget: 5,
             max_positions: None,
             prefix: "dag",
-            prefill_piece: None,
             pipeline_depth: 1,
             pipeline_depth_asked: 2,
             no_step_ahead: Some("typed_index"),
