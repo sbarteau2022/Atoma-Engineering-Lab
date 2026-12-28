@@ -11,8 +11,8 @@ use super::dispatch::{code, copy_dir, s, shown, B_SCRIPT};
 use super::report::{call, copy_tree, flip, redesigned, shell, team, text, Team};
 use om_coord::spool::lay;
 use om_coord::{tap_frame, CoordLog, Place, SpoolEndpoint};
-use om_harness::ir::harness_loop::bus::CoordKind;
-use om_harness::LoopLog;
+use om_harness::ir::harness_loop::{bus::CoordKind, EntryKind};
+use om_harness::{LoopLog, LoopReceipt};
 use om_harness_model::dispatch::{parse_record_of, record_text_of};
 use om_harness_model::tree::Tree;
 use serde_json::json;
@@ -136,7 +136,15 @@ fn held(team: &Team, agent: &str, turn: u32, out: &Path) -> [Option<usize>; 2] {
             None => assert_eq!(was.head(), is.head(), "{from}"),
             Some(n) => {
                 assert_eq!(was.entries()[..n], is.entries()[..n], "{from}");
-                assert_ne!(was.head(), is.head(), "{from}");
+                // It asked the model again, once for each turn after what was
+                // kept. (Not that the logs differ: they do by measured times
+                // alone, and all of them were the same milliseconds once.)
+                let turn = |e: &&LoopReceipt| matches!(e.body().kind, EntryKind::Turn(_));
+                let turns = is.entries()[n..].iter().filter(turn).count();
+                let sent = out.join("slices").join(a).join("run/transcript");
+                let sent = std::fs::read_dir(sent).unwrap().map(|f| f.unwrap().path());
+                let sent = sent.filter(|f| s(f).ends_with("-request.json")).count();
+                assert!(turns > 0 && turns == sent, "{turns} {sent} {from}");
             }
         }
         place

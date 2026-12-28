@@ -241,8 +241,9 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Packet PIECE-SERVE, 2026-12-27: 25250 -> 25750 for `--piece-tokens` and the piece in the MLX plan (mlx.rs, main.rs);
 # about 300 of the 525 lines are tests. The count is 25,695.
 # Both merged, 2026-12-28: 25950. The count is 25,943.
+# GPU throughput mode: 25950 -> 26150 for opt-in MLX batch sizing and intel, including CLI and memory-boundary tests.
 [om-server]
-src_lines = 25950
+src_lines = 26150
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

@@ -16,10 +16,11 @@ use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::bus::CoordinatorPolicy;
 use om_harness::{DirStore, LoopLog};
 use serde_json::{json, Value};
+use std::fs::File;
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use tungstenite::WebSocket;
 
 /// The most one `read_file` gives and one `write_file` takes.
@@ -27,21 +28,26 @@ const FILE_BOUND: usize = 10_000_000;
 
 /// Those who sign the whole and the one who reads the givens have one
 /// workspace each, under a name that is the same in every task. The evaluator
-/// gives each task a container of its own; here the tests take turns.
-static ONE_TASK: Mutex<()> = Mutex::new(());
+/// gives each task a container of its own; here the tests take turns. The lock
+/// is on a file, for some runners start every test as a process of its own.
+fn one_task() -> File {
+    let turn = File::create("/tmp/om-ple-brigade.lock").unwrap();
+    turn.lock().unwrap();
+    turn
+}
 
 /// A working directory of its own, and the workspaces of the packages a test
 /// names; all are removed at the end.
 struct Place {
     dir: PathBuf,
     packages: Vec<String>,
-    _turn: MutexGuard<'static, ()>,
+    _turn: File,
 }
 
 impl Place {
     /// The names carry the process id: `/tmp/packets` is one real folder.
     fn new(name: &str) -> Place {
-        let turn = ONE_TASK.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = one_task();
         let tag = format!("{name}{}", std::process::id());
         let dir = std::env::temp_dir().join(format!("om-ple-brigade-{tag}"));
         std::fs::create_dir_all(&dir).unwrap();

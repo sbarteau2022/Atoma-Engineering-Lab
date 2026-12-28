@@ -256,6 +256,9 @@ const EXECUTOR_POOLS_SITE: &str =
 /// not tuned; a wider default needs a row of its own.
 pub const DEFAULT_MAX_RUNNING: u32 = 4;
 
+/// One full decode pass (native/rt/rt_qmv_rows.h, kQmvRowsMax).
+const GPU_PASS_ROWS: u32 = 8;
+
 /// The least width a server is started with (packet S-2): R-030 gate 7 found
 /// a joint step bit-identical to the solo ones, so a reply does not depend
 /// on running beside others.
@@ -566,7 +569,9 @@ pub struct MlxConfig {
     /// (hole `H-CALIB-01`), so this is the operator's statement; what a run
     /// really needs is reported beside it (packet AIN-8, [`om_drive::memory`]).
     pub working_reserve_bytes: u64,
-    /// `None`: what the device budget holds, at most [`DEFAULT_MAX_RUNNING`].
+    /// Opt in to filling one GPU pass when the device budget allows it.
+    pub gpu_throughput: bool,
+    /// `None`: size automatically, normally up to [`DEFAULT_MAX_RUNNING`].
     /// `Some`: the operator's `--max-running`.
     pub max_running: Option<u32>,
     /// The operator's `--device-budget`, which lowers the device's working
@@ -669,6 +674,7 @@ impl Default for MlxConfig {
             context_tokens: 8192,
             working_reserve_bytes: 1 << 30,
             max_running: None,
+            gpu_throughput: false,
             device_budget_bytes: None,
             max_waiting: 128,
             ingress: 64,
@@ -1530,6 +1536,11 @@ pub fn plan_sourced(
     device: Option<&Accelerator>,
     cfg: &MlxConfig,
 ) -> Result<Planned, OmError> {
+    if cfg.gpu_throughput && (cfg.max_running.is_some() || cfg.math == Math::Fixed) {
+        return Err(OmError::Refused(
+            "--gpu-throughput sizes the batch automatically and needs row kernels; omit --max-running and --math fixed".into(),
+        ));
+    }
     let working_set_bytes = device.and_then(|d| d.working_set_bytes);
     let max_buffer_bytes = device.and_then(|d| d.max_buffer_bytes);
     let page_tokens = facts.page_tokens.value;
@@ -1618,6 +1629,11 @@ pub fn plan_sourced(
         .map(|(pool, each)| (fit(limit, each), pool, each, limit))
         .min_by_key(|t| t.0)
     });
+    let cap = if cfg.gpu_throughput {
+        GPU_PASS_ROWS
+    } else {
+        DEFAULT_MAX_RUNNING
+    };
     let mut max_running = match cfg.max_running {
         Some(n) => Sourced {
             value: n,
@@ -1625,12 +1641,21 @@ pub fn plan_sourced(
                 flag: "--max-running",
             },
         },
-        None if memory.max_running < DEFAULT_MAX_RUNNING => Sourced {
+        None if memory.max_running < cap => Sourced {
             value: memory.max_running,
             source: Source::Plan {
                 rule: format!(
                     "what the device budget holds (usable_bytes={}, per_sequence_bytes={})",
                     memory.usable_bytes, memory.per_sequence_bytes
+                ),
+            },
+        },
+        None if cfg.gpu_throughput => Sourced {
+            value: cap,
+            source: Source::Plan {
+                rule: format!(
+                    "--gpu-throughput: one GPU decode pass of {cap} rows (fits={})",
+                    memory.max_running
                 ),
             },
         },
@@ -2371,6 +2396,55 @@ mod tests {
             ..two.clone()
         };
         check_overlap(&off, &dense, false).unwrap();
+    }
+
+    #[test]
+    fn gpu_throughput_sizes_one_pass_within_both_device_limits() {
+        let cfg = MlxConfig {
+            gpu_throughput: true,
+            ..MlxConfig::default()
+        };
+        let plan = |bytes, buffer, config: &MlxConfig| {
+            plan_sourced(
+                &hybrid(),
+                &mlx(),
+                1 << 30,
+                Some(&reports(bytes, buffer)),
+                config,
+            )
+        };
+        let wide = plan(1024 << 30, None, &cfg).unwrap();
+        assert_eq!(wide.sched.max_running, 8);
+        assert_eq!(wide.sched.max_seqs_per_step, 8);
+        assert!(wide.lines()[0].source.contains("--gpu-throughput"));
+        let m = &wide.memory;
+        let per_sequence =
+            (m.page_pool_bytes + m.snapshot_store_bytes + m.states_outside_pool_bytes) / 8;
+        let five = m.weights_bytes + m.working_reserve_bytes + 5 * per_sequence;
+        assert_eq!(plan(five, None, &cfg).unwrap().sched.max_running, 5);
+        assert_eq!(plan(five - 1, None, &cfg).unwrap().sched.max_running, 4);
+        let buffer = m.page_pool_bytes.max(m.snapshot_store_bytes) / 8;
+        let bounded = plan(1024 << 30, Some(6 * buffer), &cfg).unwrap();
+        assert_eq!(bounded.sched.max_running, 6);
+        assert!(plan(1024 << 30, Some(buffer), &cfg).is_err());
+        assert!(plan(
+            1024 << 30,
+            None,
+            &MlxConfig {
+                math: Math::Fixed,
+                ..cfg.clone()
+            }
+        )
+        .is_err());
+        assert!(plan(
+            1024 << 30,
+            None,
+            &MlxConfig {
+                max_running: Some(3),
+                ..cfg
+            }
+        )
+        .is_err());
     }
 
     #[test]

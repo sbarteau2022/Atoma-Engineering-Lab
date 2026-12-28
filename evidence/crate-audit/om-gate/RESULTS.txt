@@ -1,0 +1,42 @@
+om-gate: what the predictions became, and what the fixes showed. 2026-12-28.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 27b130ec. Times on a cloud machine of 4 CPUs.
+
+STATUS: one independent review of the three crates 11 to 13 was finished (review-1.txt). What was fixed after it was checked by tests and
+planted faults, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 11,616 changed bits, 0 accepted, 0 panics.
+A2  HOLDS. The pinned digests are the same on ARM64 and on big-endian s390x (scripts/verify/crate_bits.sh om-gate: 65 tests on each).
+A3  FAILS, for the tests as the fixes left them: 336 faults, 16 not noticed, 4.8 %. Under 5 %, so the tests were better than predicted. Not
+    measured on 27b130ec itself.
+A4  HOLDS. `issue` killed at each of 179 system calls: the old file or the whole new one every time (probe/run.sh).
+A5  HOLDS. 1.1 to 2.3 us at the median with 256 principals, log write included.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+GAT-1   the log's head can stay half written after a crash or a full  written whole or not there, and synced with its folder
+        disk, and the next start is refused
+GAT-2   a new log's name is not synced: a power cut can lose the log   it is
+GAT-3   a reader of its own                                           om_ir::reader::Reader
+GAT-4   two types for one job (Recorded, Spared)                      one (Checked), which cannot be copied
+GAT-5   conditions that decide nothing                                gone
+GAT-6   about twenty public names nobody outside uses                 private
+GAT-7   a copy of om_private's code that syncs a folder               the shared one
+GAT-8   two gates could write one log                                 the log is locked by the gate that holds it
+
+BYTES: the policy, the log, the decision and the principals file are the same to the byte.
+SIZE: src without test files 2,711 lines on main, 2,629 now.
+
+MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none), and
+the pinned digests are the same on x86-64, ARM64 and big-endian s390x (A2).
+
+TESTS: 65 pass, as root and as an ordinary user. Apple M1: the 63 there on b309af44 all pass.
+
+PLANTED FAULTS (GitHub, as an ordinary user)
+First run: 336, 16 not noticed (A3). Then tests were written. Now: 336, 3 not noticed, none out of time. None
+of the three changes what the crate does: `local()` replaced by the default it returns, | changed to ^ between flags that share no bit, and an
+error other than "not there" read as "not there", which the next step refuses.
+
+NOT DONE: `issue` takes FILE.new as its lock. Who deletes that file by hand while the first call still runs, and starts a second, can lose one
+of the two lines. Only the account that owns the list can do it, and the refusal says what stands there.
