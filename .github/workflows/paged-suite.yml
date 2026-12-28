@@ -1,6 +1,7 @@
 # The paged attention suite on a hosted Apple GPU: every bitwise case of native/rt/tests/test_paged_sdpa.cpp and its
 # refusals, among them a page table that names a page outside the pool (matrix audit G2,
-# evidence/metal4/matrix-audit/AUDIT.txt). By hand, or when the kernels, the suite or this file change on the thread's
+# evidence/metal4/matrix-audit/AUDIT.txt), and the executor's suite there, whose refusal of a matrix the row kernel does
+# not take (G1) can only happen on Metal. By hand, or when the kernels, the suite or this file change on the thread's
 # branch. Not a merge check.
 name: paged-suite
 
@@ -10,7 +11,9 @@ on:
     branches: [claude/project-thread-cxm1ab]
     paths:
       - .github/workflows/paged-suite.yml
+      - native/rt/rt_mlx_model_executor.cpp
       - native/rt/rt_paged_sdpa.cpp
+      - native/rt/tests/test_mlx_model_executor.cpp
       - native/rt/tests/test_paged_sdpa.cpp
 
 permissions:
@@ -47,13 +50,20 @@ jobs:
 
       - name: The suite
         run: |
+          set -o pipefail
           mkdir -p "$RUNNER_TEMP/paged"
           native/rt/tests/run_paged_sdpa_tests.sh "$OM_MLX_ROOT" "$RUNNER_TEMP/Qwen3.5-0.8B-8bit/model.safetensors" 2>&1 | tee "$RUNNER_TEMP/paged/suite.txt"
+
+      - name: The executor's suite
+        if: always()
+        run: |
+          set -o pipefail
+          native/rt/tests/run_tests.sh test_mlx_model_executor 2>&1 | tee "$RUNNER_TEMP/paged/executor.txt"
 
       - name: Keep the record
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: paged-suite
-          path: ${{ runner.temp }}/paged/suite.txt
+          path: ${{ runner.temp }}/paged
           retention-days: 30

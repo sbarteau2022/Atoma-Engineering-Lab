@@ -41,6 +41,7 @@ jobs:
       - name: The pool's memory through its life
         run: |
           echo "commit=$(git rev-parse HEAD)" > "$RUNNER_TEMP/share/env.txt"
+          set -o pipefail
           OUT_DIR="$RUNNER_TEMP/build" native/rt/tests/run_pool_elastic.sh | tee "$RUNNER_TEMP/share/pool.txt"
 
       - name: Keep the run

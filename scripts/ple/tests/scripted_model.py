@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A model endpoint that plays the brigade from a script, for the kit's check.
 
-    python3 scripts/ple/scripted_model.py [--host 172.17.0.1] [--port 8900]
+    python3 scripts/ple/tests/scripted_model.py [--host 172.17.0.1] [--port 8900]
 
 Google's `python3 -m kit check` builds an entry, starts it and gives it three
 small tasks. This endpoint answers those tasks the same way every time, so the

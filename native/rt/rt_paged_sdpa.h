@@ -64,7 +64,9 @@ struct PagedKvView {
 // last L of the n_new new tokens; for S1 n_new == L). Returns [Hq, L, D] bf16.
 // Causal over the L new rows when L > 1 (MLX's vector rule). Throws
 // std::invalid_argument naming the offending field when sel.kind == kUnsupported
-// or inputs disagree.
+// or inputs disagree, and when a block table that holds values (not a tracer inside mx::compile) names a page
+// outside the pool ("block table names a page outside the pool (block=..., page=..., pages=...)"; audit
+// 2026-12-28, D1). paged_sdpa_rows and paged_sdpa_write_first refuse the same.
 // `n_ctx` (packet T-S1a): when given, a uint32 [2] array {N, ctx} that the kernel's meta takes in
 // place of kv.ctx + n_new and kv.ctx, so a traced step program holds no context length. The
 // selection `sel` must still be the one for that N; kv.ctx is then read only by the checks.

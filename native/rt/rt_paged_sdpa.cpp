@@ -175,18 +175,31 @@ void validate_kv_view(const char* site, const PagedKvView& kv, int Hkv, int D) {
                  std::to_string(kv.block_table->shape(0)) +
                  ", needed=" + std::to_string(needed_blocks) + ", ctx=" + std::to_string(kv.ctx) +
                  ", page_tokens=" + std::to_string(kv.page_tokens) + ")");
-        // A table whose values are known names only pages of the pool: the kernel reads pool[page] with no bound of
-        // its own. A traced step program's table is a placeholder with no values; the engine checks its plan's page
-        // refs before the program runs (rt_plan_validator.cpp).
-        if (!kv.block_table->is_tracer() && kv.block_table->is_available()) {
-            const uint32_t* page = kv.block_table->data<uint32_t>();
-            const uint64_t pages = static_cast<uint64_t>(kv.pool->shape(0));
-            for (uint64_t b = 0; b < needed_blocks; ++b)
-                if (page[b] >= pages)
-                    fail("kv.block_table names a page outside the pool (block=" + std::to_string(b) + ", page=" +
-                         std::to_string(page[b]) + ", pages=" + std::to_string(pages) + ")");
-        }
     }
+}
+
+// Every page a single table names is a page of the pool (audit 2026-12-28, D1). The kernels read bt[blk] with no
+// bound, so a page past the pool was a read outside it; paged_sdpa_streams already refused one, the single-table entry
+// points did not. Checked on the host, as the streams form checks its tables: a table holds at most a context's pages,
+// and the engine builds every table it passes here from host data, so it is already available and reading it waits
+// for no launch. Every entry is checked, padding included (the engine pads with page 0). Inside mx::compile the table
+// is the program's input, a tracer with no values yet: the values each replay is fed are a plan's pages, which
+// rt_plan_validator.cpp refuses past the pool's page count before any step, and the trace itself cannot read them.
+void validate_table_pages(const char* site, const PagedKvView& kv) {
+    if (kv.block_table->is_tracer() || kv.block_table->size() == 0) return;
+    mx::array t = *kv.block_table;
+    t.eval();
+    if (!t.flags().row_contiguous) {
+        t = mx::contiguous(t);
+        t.eval();
+    }
+    const uint32_t* bt = t.data<uint32_t>();
+    const uint64_t pages = static_cast<uint64_t>(kv.pool->shape(0));
+    for (size_t b = 0; b < t.size(); ++b)
+        if (bt[b] >= pages)
+            throw std::invalid_argument(std::string(site) + ": block table names a page outside the pool (block=" +
+                                        std::to_string(b) + ", page=" + std::to_string(bt[b]) +
+                                        ", pages=" + std::to_string(pages) + ")");
 }
 
 const char* kHeader = R"METAL(
@@ -1534,6 +1547,7 @@ mx::array paged_sdpa(const mx::array& q, const mx::array& new_k, const mx::array
         throw std::invalid_argument("paged_sdpa: q, new_k and new_v must all be bfloat16");
     }
     validate_kv_view("paged_sdpa", kv, Hkv, D);
+    validate_table_pages("paged_sdpa", kv);
 
     const int gqa = Hq / Hkv;
     if (L * gqa > 32) {
@@ -1797,6 +1811,7 @@ mx::array paged_sdpa_write_first(const mx::array& q, const mx::array& new_k, con
     if (q.dtype() != mx::bfloat16 || new_k.dtype() != mx::bfloat16 || new_v.dtype() != mx::bfloat16)
         fail("q, new_k and new_v must all be bfloat16");
     validate_kv_view("paged_sdpa_write_first", kv, Hkv, D);
+    validate_table_pages("paged_sdpa_write_first", kv);
     const uint32_t P = kv.page_tokens;
     if (P > 1024 || (P & (P - 1)) != 0) fail("page_tokens must be a power of two in 1..1024 (page_tokens=" + std::to_string(P) + ")");
     if (write_token != kv.ctx)
@@ -1902,6 +1917,7 @@ mx::array paged_sdpa_rows(const mx::array& q, const mx::array& new_k, const mx::
         throw std::invalid_argument("paged_sdpa_rows: q, new_k and new_v must all be bfloat16");
     }
     validate_kv_view("paged_sdpa_rows", kv, Hkv, D);
+    validate_table_pages("paged_sdpa_rows", kv);
 
     const int gqa = Hq / Hkv;
     if (gqa > cfg.max_simdgroups_per_tg) {

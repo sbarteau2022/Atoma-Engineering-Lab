@@ -260,6 +260,21 @@ void test_refusals_by_name(const std::string& arch) {
     expect_throws_containing([&]() { rt::paged_sdpa(q, nk, nv, null_pool, 0.0625f, sel1); },
                              "kv.pool is null", "null pool");
 
+    // Audit 2026-12-28 D1: a single table that names a page the pool does not have (the pool has 4) is refused
+    // before a launch, as paged_sdpa_streams refuses it; a page past the context (padding) is checked too.
+    for (const uint32_t at : {0u, 3u}) {
+        uint32_t host[4] = {0, 1, 2, 3};
+        host[at] = 4;
+        mx::array outside(host, mx::Shape{4}, mx::uint32);
+        mx::eval({outside});
+        rt::PagedKvView kv_out = good_kv;
+        kv_out.block_table = &outside;
+        const std::string needle =
+            "block table names a page outside the pool (block=" + std::to_string(at) + ", page=4, pages=4)";
+        expect_throws_containing([&]() { rt::paged_sdpa(q, nk, nv, kv_out, 0.0625f, sel1); }, needle.c_str(),
+                                 at == 0 ? "D1 page outside the pool" : "D1 padding page outside the pool");
+    }
+
     // paged_sdpa_rows config refusals
     mx::array q4 = mx::zeros({8, 4, 256}, mx::bfloat16);
     mx::array nk4 = mx::zeros({2, 4, 256}, mx::bfloat16);
