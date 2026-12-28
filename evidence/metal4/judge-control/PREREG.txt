@@ -1,0 +1,16 @@
+PR-JUDGE-CONTROL, written before the run, 2026-12-28. Asked: is a miss of PR-MLX-3's gate 2 a sign of a worse kernel?
+Why: the new products fail gate 2 at 1 or 2 of 429 positions while their mean error equals main's (../qmv-tile/PREREG.txt).
+Judge: scripts/verify/pr_mlx3_judge.py as it is, its limits, bounds, cases and reference unchanged. Its functions give every figure.
+Under test: mlx-lm 0.32.2 on MLX 0.32.5, unmodified, fed the 32 ids that our build with both kernels chose, on GitHub's M1, 8 and 4 bits.
+Arms (scripts/bench/judge_control.py): one, two, eight: that many copies of the sequence together, the prompt in one piece, then token by
+  token, as mlx-lm serves it. one-64, one-512, eight-64: the prompt in pieces of 64 or 512. The first copy is judged. two and eight use
+  MLX's several-row product, one uses its one-row product. ours: our build again, which must give the judgement's own verdict.
+Fair to say: gate 2's bound is twice the larger error of two other runs of mlx-lm (S token by token, O in one pass), so those two pass by
+  construction and none of the arms is either of them. The arms share kernels with S and O, which can only help them pass.
+Not judged: gate 5 (the same twice) is taken as met for mlx-lm. It is stated whether the copies in a batch agree.
+Readings
+  C1  at least one of the six arms fails on at least one checkpoint. 75 %.
+      Then the check does not tell a worse kernel from chance at one position: MLX itself does not pass it always.
+  C2  no arm fails on either checkpoint. Then the miss at 8 bits counts against our products and they are worked on.
+  C3  the mean of worst error over bound is 0.40 to 0.50 on every arm, as ours. 70 %. An arm far lower says ours is less exact.
+Whatever is read, the limit stays as it is. What to do about it is the owner's decision.
