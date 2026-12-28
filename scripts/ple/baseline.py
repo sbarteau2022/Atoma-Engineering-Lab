@@ -213,10 +213,20 @@ def grade(tag, folder, container, artifact, file, out):
         sh("docker", "cp", f"{judge}:/logs/verifier/.", logs)
     finally:
         subprocess.run(["docker", "rm", "-f", judge], stdout=subprocess.DEVNULL, check=False)
+    return reward_of(logs)
+
+
+def reward_of(logs):
+    """The score a grader left: a number in reward.txt, or `reward` in
+    reward.json, as the competition's runner takes either. None if the grader
+    says it failed or left neither."""
     if (logs / "GRADER_FAILED.txt").exists():
         return None
-    reward = logs / "reward.txt"
-    return float(reward.read_text()) if reward.exists() else None
+    if (logs / "reward.txt").exists():
+        return float((logs / "reward.txt").read_text())
+    if (logs / "reward.json").exists():
+        return float(json.loads((logs / "reward.json").read_text())["reward"])
+    return None
 
 
 def task_of(task, cache, grader=True):

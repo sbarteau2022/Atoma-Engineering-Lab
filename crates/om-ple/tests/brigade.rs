@@ -98,6 +98,20 @@ impl Drop for Place {
 /// Plays the evaluator with this machine as the container: every command runs
 /// and every file is read and written. Gives `done` and the log.
 fn serve(ws: &mut WebSocket<TcpStream>, workdir: &Path) -> (String, String) {
+    serve_with(ws, workdir, None)
+}
+
+/// As [`serve`], with one more folder where the container looks for programs.
+fn serve_with(
+    ws: &mut WebSocket<TcpStream>,
+    workdir: &Path,
+    programs: Option<&Path>,
+) -> (String, String) {
+    // A container's, with nothing under a home folder.
+    let mut found = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string();
+    if let Some(more) = programs {
+        found = format!("{found}:{}", more.display());
+    }
     let mut logs = String::new();
     loop {
         let frame = next(ws);
@@ -109,11 +123,7 @@ fn serve(ws: &mut WebSocket<TcpStream>, workdir: &Path) -> (String, String) {
                     .arg("-c")
                     .arg(frame["command"].as_str().unwrap())
                     .current_dir(workdir)
-                    // A container's, with nothing under a home folder.
-                    .env(
-                        "PATH",
-                        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-                    )
+                    .env("PATH", &found)
                     .output()
                     .unwrap();
                 let said = [ran.stdout, ran.stderr].concat();
@@ -1808,12 +1818,21 @@ const REFERENCE: &str =
 
 /// Plays a lead that hands in [`WALL`] and has it worked again by one who
 /// gives [`REFERENCE`]; `lead` plays the lead's calls after that. Gives the
-/// final answer, what each was told and the log.
+/// final answer, what each was told and the log. `one_user` plays a container
+/// that can give no check a user of its own, whatever this machine can: one
+/// of its folders of programs is its first user's alone.
 fn worked_twice(
     name: &str,
+    one_user: bool,
     lead: impl Fn(usize, &str) -> (u16, String) + Send + 'static,
 ) -> (String, Vec<Value>, String, String) {
     let place = Place::new(name);
+    let alone = std::env::temp_dir().join(format!("om-ple-alone-{}-{name}", std::process::id()));
+    if one_user {
+        std::fs::create_dir_all(&alone).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+        std::fs::set_permissions(&alone, mode).unwrap();
+    }
     std::fs::write(place.at("basis.md"), "Water stands 2.15 m over the base.\n").unwrap();
     let results_at = place.at("results.json").display().to_string();
     let notes = place.at("notes.md").display().to_string();
@@ -1847,7 +1866,8 @@ fn worked_twice(
         &mut ws,
         place.task(7200, &format!("Write the thrusts to `{results_at}`.")),
     );
-    let (done, logs) = serve(&mut ws, &place.dir);
+    let (done, logs) = serve_with(&mut ws, &place.dir, one_user.then_some(alone.as_path()));
+    let _ = std::fs::remove_dir_all(&alone);
     let mode = std::fs::metadata(&results_at).unwrap().permissions();
     assert_eq!(
         std::os::unix::fs::PermissionsExt::mode(&mode) & 0o044,
@@ -1863,12 +1883,29 @@ fn worked_twice(
     (done, asked, handed, logs)
 }
 
+/// The words the lead reads where a program of the second route could open
+/// the lead's files.
+const STAYED_OPEN: &str =
+    "could not keep a program of its from reading these in your folder: every one";
+
 /// The misreading of a recorded run: two formulas from one wrong depth agree.
 /// One who reads the task again, blind, gets another number, and the lead is
 /// shown both.
 #[test]
 fn a_misread_input_is_found_by_a_second_route_that_sees_nothing_of_the_first() {
-    let (done, asked, handed, logs) = worked_twice("blind", |n, at| match n {
+    blind("blind", false);
+}
+
+/// A container that gives no user of its own cannot close the lead's files to
+/// a program of the second route. Its tools still show it none of them, the
+/// lead is told that every file stayed open, and the two are compared.
+#[test]
+fn a_second_route_without_a_user_of_its_own_says_that_the_files_stayed_open() {
+    blind("blind-one-user", true);
+}
+
+fn blind(name: &str, one_user: bool) {
+    let (done, asked, handed, logs) = worked_twice(name, one_user, |n, at| match n {
         3 => call("f", "finish", json!({"summary": "All checked."})),
         4 => call("w", "write_file", json!({"path": at, "content": REFERENCE})),
         _ => call(&format!("g{n}"), "finish", json!({"summary": "Mended."})),
@@ -1877,8 +1914,26 @@ fn a_misread_input_is_found_by_a_second_route_that_sees_nothing_of_the_first() {
     // Blind: not in what it is told, not in its files, not by its programs.
     let second = last(Who::Second);
     let said = second["messages"].to_string();
-    for hidden in ["12.557438", "1.6 m deep"] {
-        assert!(!said.contains(hidden), "{hidden:?} reached it: {said}");
+    let seconds = results(second);
+    let lead = results(last(Who::Lead));
+    let walled = logs.contains("each check runs as a user of its own");
+    assert!(!(one_user && walled), "{logs}");
+    // What only the lead's notes hold reaches it by no way.
+    assert!(!said.contains("1.6 m deep"), "{said}");
+    // Its tools open neither file, with a user of its own or without.
+    for read in &seconds[..2] {
+        assert!(
+            !read.contains("12.557438") && !read.contains("1.6 m"),
+            "{read}"
+        );
+    }
+    if walled {
+        assert!(!said.contains("12.557438"), "the answer reached it: {said}");
+        assert!(!lead[2].contains(STAYED_OPEN), "{}", lead[2]);
+    } else {
+        // Its own program could open the answer, and the lead is told so.
+        assert!(seconds[3].contains("12.557438"), "{}\n{logs}", seconds[3]);
+        assert!(lead[2].contains(STAYED_OPEN), "{}\n{logs}", lead[2]);
     }
     let told = second["messages"][1]["content"].as_str().unwrap();
     assert!(told.contains("/basis.md"), "{told}");
@@ -1886,10 +1941,8 @@ fn a_misread_input_is_found_by_a_second_route_that_sees_nothing_of_the_first() {
     for tool in ["bash", "find_files", "graph", "second_route", "mcp_call"] {
         assert!(!tools(second).contains(&tool), "it has {tool}");
     }
-    let seconds = results(second);
     assert!(seconds[4].contains("is missing or empty"), "{}", seconds[4]);
     // The lead is shown each value that differs, and what the other rests on.
-    let lead = results(last(Who::Lead));
     for part in [
         "1 agrees",
         "wall.water_thrust_kN_m: yours 12.557438, the second 22.6733625",
@@ -1911,7 +1964,7 @@ fn a_misread_input_is_found_by_a_second_route_that_sees_nothing_of_the_first() {
 /// The lead may keep its value, but the answer then says what differs.
 #[test]
 fn what_the_second_route_does_not_confirm_is_said_in_the_answer() {
-    let (done, _, handed, logs) = worked_twice("unconfirmed", |n, _| {
+    let (done, _, handed, logs) = worked_twice("unconfirmed", false, |n, _| {
         call(
             &format!("f{n}"),
             "finish",

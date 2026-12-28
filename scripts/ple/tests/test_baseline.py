@@ -133,5 +133,30 @@ class Fetch(unittest.TestCase):
                          ["--include", "tasks/some-task/*", "--exclude", "tasks/some-task/tests/*"])
 
 
+class Reward(unittest.TestCase):
+    """What a grader left in /logs/verifier, as the competition's runner reads it."""
+
+    def left(self, **files):
+        d = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        for name, text in files.items():
+            (d / ".".join(name.rsplit("_", 1))).write_text(text)
+        return d
+
+    def test_a_number_in_a_text_file(self):
+        self.assertEqual(baseline.reward_of(self.left(reward_txt="0.5\n")), 0.5)
+
+    def test_a_number_in_a_json_file(self):
+        self.assertEqual(baseline.reward_of(self.left(reward_json='{"reward": 0.25}\n')), 0.25)
+
+    def test_a_zero_is_a_score_and_not_a_missing_one(self):
+        self.assertEqual(baseline.reward_of(self.left(reward_json='{"reward": 0.0}\n')), 0.0)
+
+    def test_a_grader_that_failed_gives_none_whatever_else_it_left(self):
+        self.assertIsNone(baseline.reward_of(self.left(reward_json='{"reward": 1.0}', GRADER_FAILED_txt="why")))
+
+    def test_nothing_left_is_no_score(self):
+        self.assertIsNone(baseline.reward_of(self.left()))
+
+
 if __name__ == "__main__":
     unittest.main()
