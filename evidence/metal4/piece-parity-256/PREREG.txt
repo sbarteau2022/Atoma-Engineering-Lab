@@ -1,0 +1,13 @@
+PACKET PIECE-PARITY-256, preregistration. 2026-12-28, before any run. Provenance: written in this repository.
+Does the engine still compute the model when a prompt is read in pieces of up to 256 tokens? PR-PIECE-WAIT (PR 313) found 256 as quick as 512
+to the first token with a shorter pause for the other streams; only 512 and 64 have been judged.
+Everything is as evidence/metal4/piece-parity/PREREG.txt has it (PR-MLX-3's cases, reference, judge and bounds, none changed; A and B; both
+checkpoints; GitHub's hosted M1), with these settings:
+  paged-decode-served      control: pieces of 64
+  paged-decode-256         pieces of 256, the prompt one span
+  paged-decode-256-turns   pieces of 256 and a turn ending at every 300th id
+Runner label macos-26, not xcode-27; the engine is main at 0baf8cd8 with its own kernels.
+Predictions: Q1 paged-decode-256 passes on both checkpoints, 90 %. Q2 the turns pass, 88 %. Q3 the control passes, 90 %.
+Decision, by the judge's word alone. Q1 or Q2 false: 256 is not proposed as the default. Q3 false: Q1 and Q2 decide nothing. All three: 256 has
+the same standing as 512, and which is the default stays the owner's to decide. One run; a rerun only for a job that got no machine or broke
+before the judge.

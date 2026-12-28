@@ -5,7 +5,7 @@
 //!
 //! Usage:
 //!   parity mlx2 <checkpoint dir> <weights digest hex> <cases file> <out dir>
-//!          <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns> <commit hex>
+//!          <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns> <commit hex>
 //!          [--only <case>]
 //!          [ignored prefix ...]
 //!
@@ -114,9 +114,9 @@ pub(crate) enum Feed {
     Whole,
     /// In `om-server`'s pieces of one page.
     Page,
-    /// In the pieces of `piece_tokens` = 512, a turn ending at every
+    /// In the pieces of `piece_tokens` = `most`, a turn ending at every
     /// `turn`-th id and at the end.
-    Pieces { turn: usize },
+    Pieces { most: u32, turn: usize },
 }
 
 impl Feed {
@@ -126,7 +126,7 @@ impl Feed {
         let (chunk, edges) = match self {
             Feed::Whole => return vec![total],
             Feed::Page => (PAGE_TOKENS, Vec::new()),
-            Feed::Pieces { turn } => {
+            Feed::Pieces { most, turn } => {
                 let spans: Vec<Span> = (0..total)
                     .step_by(turn)
                     .map(|start| Span {
@@ -135,7 +135,7 @@ impl Feed {
                         end: start.saturating_add(turn).min(total) as u32,
                     })
                     .collect();
-                (512, turn_edges(&spans, PAGE_TOKENS))
+                (most, turn_edges(&spans, PAGE_TOKENS))
             }
         };
         let (mut at, mut ends) = (0, Vec::new());
@@ -219,7 +219,7 @@ fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
 
 pub fn main(args: &[String]) -> ! {
     const USAGE: &str = "usage: parity mlx2 <checkpoint dir> <weights digest hex> <cases file> \
-                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns> <commit hex> \
+                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns> <commit hex> \
                          [--only <case>] \
                          [ignored prefix ...]";
     if args.len() < 7 || (args.get(7).map(String::as_str) == Some("--only") && args.len() < 9) {
@@ -246,8 +246,34 @@ pub fn main(args: &[String]) -> ! {
         "gather-sdpa" => (AttnRead::GatherSdpa, Feed::Whole),
         "paged-decode" => (AttnRead::PagedDecode, Feed::Whole),
         "paged-decode-served" => (AttnRead::PagedDecode, Feed::Page),
-        "paged-decode-512" => (AttnRead::PagedDecode, Feed::Pieces { turn: usize::MAX }),
-        "paged-decode-512-turns" => (AttnRead::PagedDecode, Feed::Pieces { turn: 300 }),
+        "paged-decode-512" => (
+            AttnRead::PagedDecode,
+            Feed::Pieces {
+                most: 512,
+                turn: usize::MAX,
+            },
+        ),
+        "paged-decode-512-turns" => (
+            AttnRead::PagedDecode,
+            Feed::Pieces {
+                most: 512,
+                turn: 300,
+            },
+        ),
+        "paged-decode-256" => (
+            AttnRead::PagedDecode,
+            Feed::Pieces {
+                most: 256,
+                turn: usize::MAX,
+            },
+        ),
+        "paged-decode-256-turns" => (
+            AttnRead::PagedDecode,
+            Feed::Pieces {
+                most: 256,
+                turn: 300,
+            },
+        ),
         other => stop(&format!("unknown attention read (got={other})")),
     };
     let commit = &args[6];
@@ -390,8 +416,14 @@ mod tests {
     #[test]
     fn a_case_is_cut_as_its_setting_says() {
         let (plain, turns) = (
-            Feed::Pieces { turn: usize::MAX },
-            Feed::Pieces { turn: 300 },
+            Feed::Pieces {
+                most: 512,
+                turn: usize::MAX,
+            },
+            Feed::Pieces {
+                most: 512,
+                turn: 300,
+            },
         );
         assert_eq!(Feed::Whole.ends(1024), [1024]);
         assert_eq!(Feed::Page.ends(130), [64, 128, 130]);
@@ -399,6 +431,11 @@ mod tests {
         assert_eq!(plain.ends(1000), [512, 960, 1000]);
         assert_eq!(turns.ends(1024), [256, 512, 576, 896, 1024]);
         assert_eq!(turns.ends(512), [256, 512]);
+        let short = Feed::Pieces {
+            most: 256,
+            turn: usize::MAX,
+        };
+        assert_eq!(short.ends(1024), [256, 512, 768, 1024]);
         // A decode step, and the two joint cases: one piece.
         for feed in [Feed::Page, plain, turns] {
             for n in [1, 13, 64] {

@@ -1,11 +1,11 @@
-# PR-MLX-3's judge on a prompt read in pieces of 512 tokens, on a hosted Apple GPU (packet PIECE-PARITY,
-# evidence/metal4/piece-parity/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+# PR-MLX-3's judge on a prompt read in pieces of 256 tokens, on a hosted Apple GPU (packet PIECE-PARITY-256,
+# evidence/metal4/piece-parity-256/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
 name: piece-parity
 
 on:
   workflow_dispatch:
   push:
-    branches: [claude/piece-parity-m1]
+    branches: [claude/piece-parity-256]
     paths:
       - .github/workflows/piece-parity.yml
 
@@ -14,9 +14,9 @@ permissions:
 
 jobs:
   run:
-    name: Pieces of 512 against the reference, ${{ matrix.width }} (M1)
+    name: Pieces of 256 against the reference, ${{ matrix.width }} (M1)
     if: ${{ !github.event.repository.private }}
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 120
     env:
       # As metal-tile.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
@@ -68,7 +68,7 @@ jobs:
           HF_HUB_OFFLINE: "1"
         run: |
           py="$RUNNER_TEMP/mlx-lm/bin/python" text="$RUNNER_TEMP/text" cases=evidence/m1/mlx3/cases-mlx3.txt
-          for s in paged-decode-served paged-decode-512 paged-decode-512-turns; do
+          for s in paged-decode-served paged-decode-256 paged-decode-256-turns; do
             d="$RUNNER_TEMP/$s"; mkdir -p "$d"/{A,B,ref} "$text/$s"
             for ab in A B; do
               sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity mlx2 "$RUNNER_TEMP/model" "$DIGEST" \
@@ -114,7 +114,7 @@ jobs:
         run: |
           python3 -m pip install --quiet numpy==2.5.5
           bad=0
-          for s in paged-decode-served paged-decode-512 paged-decode-512-turns; do
+          for s in paged-decode-served paged-decode-256 paged-decode-256-turns; do
             python3 -B scripts/verify/pr_mlx3_judge.py verdict "text/$s/8bit-judgement.txt" "text/$s/4bit-judgement.txt" || bad=1
           done
           exit "$bad"
