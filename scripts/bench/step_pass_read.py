@@ -36,3 +36,8 @@ for name in sorted(os.listdir(sys.argv[1])):
               f"wait {med['wait_ms']:6.2f}  write-back {med['writeback_ms']:5.2f}  sum {parts:6.2f} ms  "
               f"host CPU {med['host_cpu_ms']:6.2f} ms ({med['host_cpu_ms'] / parts:.2f} of the sum)  nodes {med['graph_nodes']:.0f}  "
               f"ahead taken {sum(f.get('ahead_hit') == '1' for f in steady)}")
+        if all("sdpa_host_ms" in f for f in steady):  # PR-ATTN-SETUP: the host's time in attention, inside build
+            attn = statistics.median(float(f["attn_host_ms"]) for f in steady)
+            sdpa = statistics.median(float(f["sdpa_host_ms"]) for f in steady)
+            print(f"{'':12} rows {rows}  attention host {attn:6.3f} ms ({attn / parts:.4f} of the sum)  "
+                  f"of it paged_sdpa_streams {sdpa:6.3f} ms ({sdpa / parts:.4f} of the sum)")

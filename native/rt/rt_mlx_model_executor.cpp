@@ -1743,6 +1743,9 @@ private:
     mx::array attention_streams(const rt_layer_desc& Ld, uint32_t li, const KvSlot& slot, const mx::array& q,
                                 const mx::array& k, const mx::array& v, const std::vector<StepGraph>* prev,
                                 PagePool& pages, rt::PagedKvStreams& streams, std::vector<StepGraph>& so) const {
+        using clk = std::chrono::steady_clock;
+        const auto host_ms = [](clk::time_point a) { return std::chrono::duration<double, std::milli>(clk::now() - a).count(); };
+        const auto t_in = clk::now();
         const int N = q.shape(0), Hq = q.shape(2), D = q.shape(3), Hkv = k.shape(2), fresh = prev ? 2 : 1;
         std::vector<int32_t> pos;
         for (const uint32_t ctx : streams.ctx) {
@@ -1776,12 +1779,15 @@ private:
         streams.page_tokens = layout_.page_tokens;
         streams.page_floats = uint32_t(layout_.page_floats());
         streams.slot_base = uint32_t(slot.base);
-        const auto o = rt::paged_sdpa_streams(turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos), kr, vr, streams,
-                                              Ld.attn_scale, arch_, *s_);
+        const mx::array qr = turn_rows(mx::reshape(q, {N, Hq, 1, D}, *s_), Ld, pos);
+        const auto t_sdpa = clk::now();
+        const auto o = rt::paged_sdpa_streams(qr, kr, vr, streams, Ld.attn_scale, arch_, *s_);
+        sdpa_host_ms_ += host_ms(t_sdpa);
         for (int i = 0; i < N; ++i) {
             so[size_t(i)].kv_out.push_back({li, row_of(kn, i), row_of(vn, i), StateRow{kn, i}, StateRow{vn, i}});
             ++so[size_t(i)].attn_paged;
         }
+        attn_host_ms_ += host_ms(t_in);
         return mx::reshape(o, {N, 1, Hq * D}, *s_);
     }
     // a [N, H, 1, D], row i turned by position pos[i].
@@ -2327,6 +2333,9 @@ private:
     // encode, and wait is what the host then waited for this pass's outputs.
     struct RowsProfile {
         double build_ms = 0, encode_ms = 0, wait_ms = 0, host_cpu_ms = 0;
+        // Inside build_ms: the host's time in attention_streams over all layers, and of that in paged_sdpa_streams
+        // (its checks, block tables, launch groups and pipeline lookups, which every layer repeats).
+        double attn_host_ms = 0, sdpa_host_ms = 0;
         size_t graph_nodes = 0;
         uint32_t attn_paged = 0;
         bool ahead = false, hit = false;
@@ -2352,9 +2361,11 @@ private:
         const double c0 = prof ? cpu_ms() : 0;
         std::vector<StepGraph> graphs = take_ahead(in);
         const bool hit = !graphs.empty();
+        attn_host_ms_ = sdpa_host_ms_ = 0;
         if (!hit) graphs = build_rows(in, pages, snapshots, nullptr);
         std::vector<mx::array> outs = outs_of(graphs);
         const auto t_built = clk::now();
+        const double attn_host = attn_host_ms_, sdpa_host = sdpa_host_ms_;  // before a pass built ahead adds its own
         double count_cpu = 0;
         if (prof) {
             const double k0 = cpu_ms();
@@ -2388,6 +2399,8 @@ private:
             prof->ahead = arm;
             prof->hit = hit;
             prof->build_ms = ms(t0, t_built);
+            prof->attn_host_ms = attn_host;
+            prof->sdpa_host_ms = sdpa_host;
             prof->encode_ms = ms(t_enc0, t_enc1);
             prof->wait_ms = ms(t_enc1, t_done);
             prof->host_cpu_ms = cpu_ms() - c0 - count_cpu;
@@ -3604,6 +3617,8 @@ private:
     mutable std::vector<Ahead> ahead_;  // of one pass, one a sequence
     mutable bool ahead_void_ = false;   // no plan may use what ahead_ holds
     mutable OverlapCounts counts_;
+    // The host's time in the attention of the pass being built; run_rows clears and reads them on the stepping thread.
+    mutable double attn_host_ms_ = 0, sdpa_host_ms_ = 0;
     // Packet GDB, the buffers of a pass's states. A layer's states of N sequences are one buffer, and MLX reuses a
     // freed buffer only for a size at most two pages under its own. So when the number of sequences changes, the old
     // buffers fit nothing and MLX would keep every width's. return_buffers gives MLX's freed buffers back whenever
@@ -3823,10 +3838,10 @@ void MlxModelExecutor::execute(const OwnedPlan& plan, PagePool& pages, SnapshotS
             std::fprintf(stderr,
                          "RT_PROFILE rows_in_one_pass=%zu ctx_min=%u ctx_max=%u build_ms=%.3f encode_ms=%.3f "
                          "wait_ms=%.3f writeback_ms=%.3f host_bytes_out=%llu attn_paged=%u host_cpu_ms=%.3f "
-                         "graph_nodes=%zu overlap=%d ahead_hit=%d\n",
+                         "graph_nodes=%zu overlap=%d ahead_hit=%d attn_host_ms=%.3f sdpa_host_ms=%.3f\n",
                          who.size(), ctx_min, ctx_max, prof.build_ms, prof.encode_ms, prof.wait_ms, writeback_ms,
                          (unsigned long long)rows_bytes_out, prof.attn_paged, prof.host_cpu_ms, prof.graph_nodes,
-                         int(prof.ahead), int(prof.hit));
+                         int(prof.ahead), int(prof.hit), prof.attn_host_ms, prof.sdpa_host_ms);
         }
     }
     for (size_t i : alone)
