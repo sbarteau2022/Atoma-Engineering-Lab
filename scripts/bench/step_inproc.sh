@@ -10,8 +10,9 @@
 #   record the driver's `record` stage by part, with the state read and left unread (evidence/metal4/record-m1/PREREG.txt)
 #   pass   the engine's pass with no step run ahead, by the engine's own clocks (evidence/metal4/pass-m1/PREREG.txt)
 #   parts  that pass with a part left out, the record out of the way (evidence/metal4/parts-m1/PREREG.txt)
+#   gdn    that pass with a recurrence kernel for one token, and with matrices grouped (evidence/metal4/gdn-m1/PREREG.txt)
 #   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger|record|pass|parts <out dir>
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger|record|pass|parts|gdn <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { grep -m1 '^# Usage' "$0" >&2; exit 2; }
@@ -193,6 +194,28 @@ elif [ "$1" = parts ]; then
     for e in ours mlxlm; do
         python3 -I scripts/bench/rows_tile_read.py "$OUT" $e-served $e-matrices $e-recurrence $e-attention $e-bare
     done | tee "$OUT/summary.txt"
+elif [ "$1" = gdn ]; then
+    # PR-GDN-M1, timed as PR-PARTS-M1: no step run ahead and the state not read.
+    git worktree add -q --detach "$W/tree" HEAD
+    git -C "$W/tree" apply "$TREE/scripts/bench/step_floor.patch" "$TREE/scripts/bench/step_gdn.patch"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    cd "$W/tree"
+    ARMS=(served serial packed grouped both mlxlm-served)
+    run() { # arm run
+        local e=ours piece=64
+        [ "$1" != mlxlm-served ] || e=mlxlm piece=2048
+        # MLX picks its recurrence kernel once, when the process first uses it.
+        unset MLX_GATED_DELTA_CHUNK; [ "$1" != serial ] || export MLX_GATED_DELTA_CHUNK=1
+        OM_OUT=served OM_STEP_OVERLAP=0 OM_FLOOR=nolease OM_GDN=$1 one "$1-r$2" $e "$W/ids-${BYTES:-4000}" none "$STREAMS" $piece "${NEW:-128}"
+        [ $e = mlxlm ] || { grep -q "OM_GDN arm=$1\$" "$OUT/$1-r$2.stderr" && grep -q "OM_FLOOR arm=nolease\$" "$OUT/$1-r$2.stderr" &&
+            grep -q "OM_STEP overlap=0 " "$OUT/$1-r$2.stderr"; } || { echo "$1 did not say its arm" >&2; exit 1; }
+    }
+    for r in 1 2 3; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
+        [ $((r % 2)) = 1 ] && run "${ARMS[i]}" $r || run "${ARMS[${#ARMS[@]} - 1 - i]}" $r
+    done; done
+    cd "$TREE"
+    { grep -h "OM_GDN check" "$OUT/packed-r1.stderr"
+      python3 -I scripts/bench/rows_tile_read.py "$OUT" "${ARMS[@]}"; } | tee "$OUT/summary.txt"
 elif [ "$1" = ledger ]; then
     # No patch: the tree as it is. A journaled run and a run with no run directory by turns, three of each.
     ids "${BYTES:-4000}" "${STREAMS##* }"

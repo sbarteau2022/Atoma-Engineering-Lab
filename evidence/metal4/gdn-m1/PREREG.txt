@@ -1,0 +1,43 @@
+PR-GDN-M1: a recurrence kernel for one token, and one launch for matrices that read one input. 2026-12-28, written 22:23Z,
+before any run on Metal. Provenance: written in this repository. Follows PR-PARTS-M1 (evidence/metal4/parts-m1/RESULTS.txt).
+
+Seen
+  Recurrence: 13.1 ms (4 bit) and 16.7 (8 bit) of our 8-stream pass, 6.7 and 9.8 of mlx-lm's step. Read in the source:
+  MLX 0.32.5 has two gated-delta kernels and takes one for the whole process at its first call. fix_gated_delta_chunk
+  (rt_mlx_model_executor.cpp) makes that the one of 8 tokens a tile, which R-030 judged. A decode step has one token a
+  sequence, so its tile does the arithmetic of 8 tokens with one of them real. mlx-lm 0.32.2 runs a serial kernel of its
+  own at every length (models/gated_delta.py, _make_gated_delta_packed_kernel: 4 lanes a value row, 8 rows a simdgroup).
+  Matrices: 187 products a pass. 48 groups of them read one input: (q, k, v) x 6, (gate, up) x 24, (qkv, z, b, a) x 18.
+  Stacked by rows they are 97 launches. The matrix audit (C3) set the line that ends this idea: under 3 % at 4 streams.
+
+Arms (scripts/bench/step_gdn.patch over step_floor.patch, never on main; scripts/bench/step_inproc.sh gdn)
+  served    today's pass.
+  serial    MLX's own serial kernel, for the whole process (MLX_GATED_DELTA_CHUNK=1, which the engine refuses).
+  packed    rt_gdn_one.h for a call of one token: mlx-lm's packed kernel (MIT) with its loop over tokens taken out.
+            Prompts keep the tile of 8. At start it is run beside MLX's on fixed inputs at 1, 4 and 8 rows; over 1 % of
+            the largest value apart, the run stops.
+  grouped   the 48 groups each as one launch of the row kernel. The pass of 1 stream does not go this way: not read.
+  both      packed and grouped.
+  mlxlm     its served step, for reference.
+Hosted M1, 8 bit and 4 bit, prompts of 4,000 bytes, 128 tokens, 1, 4 and 8 streams, three rounds in an order and its
+reverse, no step run ahead, the state unread. Read: the median of the three runs' median step, over served.
+
+Hypotheses, on both checkpoints
+  G1  packed at 8 streams: at least 4 ms less than served. 65 %.
+  G2  packed at 1 and 4 streams: at most 1.00 of served. 70 %.
+  G3  packed at 8 streams: at most serial's time + 1 ms. 75 %. If serial is the faster, no kernel of ours is needed.
+  G4  grouped at 4 streams: at most 0.97 of served. 40 %.
+  G5  grouped gives served's tokens in every request: each row of a product is computed alone, so stacking changes no
+      bit. 90 %. Seen on MLX CPU, 2 streams, 6 tokens, 8 bit.
+  Tokens of packed and serial may differ from served's: another order of sums. That is counted, not judged here.
+
+Decisions, written first
+  Packed (or serial, by G3) at most 1.00 at 1, 4 and 8 streams and at most 0.97 at 8, on both checkpoints: a kernel for
+  one token is built in the engine, for decode, verify rows and replay alike, in a packet of its own after PR 312. Its
+  bits are new, so parity (PR-MLX-3) is judged again and the pin of the kernel's answer (H-KERNEL-PIN-01) made again
+  before it serves. Else it is not built.
+  Grouped over 0.97 at 4 streams on either checkpoint, or G5 broken: grouping is closed. Else it is built on the served
+  path, on by default, after the launches of 1 stream are timed too.
+  Two runs of served at one width over 10 % apart: that width is said to be unread, not averaged away.
+
+Not shown: a real M1; om-server; parity; a pass with a step run ahead.
