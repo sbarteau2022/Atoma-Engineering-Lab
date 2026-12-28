@@ -19,7 +19,7 @@
 
 use crate::board::{Board, State};
 use crate::deliverables::{missing, quoted};
-use crate::packet::Packet;
+use crate::packet::{led_into, Packet};
 use crate::plan::Desk;
 use crate::session::Session;
 use std::sync::PoisonError;
@@ -125,15 +125,29 @@ pub fn changed(before: &[String], after: &[String]) -> Vec<String> {
 
 /// Runs a packet's check in its workspace.
 pub fn check(desk: &Desk, packet: &Packet) -> Result<Checked, String> {
+    let what = format!("The check `{}`", packet.check);
+    let command = led_into(&packet.root, &desk.task.workdir, &packet.check);
+    run(desk, packet, &what, &command, CHECK_SEC)
+}
+
+/// Runs `command` in the agent's copy of the working directory, for `longest`
+/// seconds at most. `what` names it in the answer.
+pub fn run(
+    desk: &Desk,
+    packet: &Packet,
+    what: &str,
+    command: &str,
+    longest: u64,
+) -> Result<Checked, String> {
     let session = &desk.session;
-    let (root, check) = (&packet.root, &packet.check);
+    let root = &packet.root;
     let folder = quoted(&format!("{root}{}", desk.task.workdir));
     let scratch = format!("{root}/scratch");
     let env = format!(
         "env HOME={0} TMPDIR={0} PYTHONDONTWRITEBYTECODE=1",
         quoted(&scratch)
     );
-    let run = quoted(check);
+    let run = quoted(command);
     // One at a time where a write outside is only seen: whose it was.
     let (command, turn) = match packet.uid {
         Some(uid) => (
@@ -153,7 +167,7 @@ pub fn check(desk: &Desk, packet: &Packet) -> Result<Checked, String> {
         None => Vec::new(),
     };
     let ran = session
-        .exec(&command, CHECK_SEC.min(desk.task.limits.exec_timeout_sec))
+        .exec(&command, longest.min(desk.task.limits.exec_timeout_sec))
         .map_err(|e| e.to_string())?;
     let mut passed = ran.exit_code == 0 && !ran.timed_out;
     let how = if ran.timed_out {
@@ -162,7 +176,7 @@ pub fn check(desk: &Desk, packet: &Packet) -> Result<Checked, String> {
         format!("ended with exit_code={}", ran.exit_code)
     };
     let mut said = format!(
-        "The check `{check}` {how}. The end of its output:\n{}",
+        "{what} {how}. The end of its output:\n{}",
         tail(ran.output.trim_end(), CHECK_BYTES)
     );
     if turn.is_some() {

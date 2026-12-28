@@ -129,7 +129,7 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
     let energy = dims(&[("kg", 1), ("m", 2), ("s", -2)]);
     let flow = dims(&[("m", 3), ("s", -1)]);
     Ok(match name {
-        "" | "1" | "ratio" => (k(1), Dims::new()),
+        "" | "1" | "ratio" | "dimensionless" => (k(1), Dims::new()),
         "pct" | "%" => (Rat::ratio(1, 100), Dims::new()),
         "m" => (k(1), length),
         "mm" => (Rat::ratio(1, 1000), length),
@@ -228,8 +228,25 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
                 "which ton? write 2000 lbf or 2000 lbm for the short ton, t for 1000 kg",
             )
         }
-        other => (k(1), dims(&[(&format!("[{other}]"), 1)])),
+        other => match unsigned_power(other) {
+            Some((base, power)) => {
+                let (scale, dims) = unit(base)?;
+                let dims = dims.into_iter().map(|(u, p)| (u, p * power)).collect();
+                (scale.powi(power)?, dims)
+            }
+            None => (k(1), dims(&[(&format!("[{other}]"), 1)])),
+        },
     })
+}
+
+/// `m3` and `s2` as they are often written: a known unit and a power of 2 to
+/// 9. A name that only ends in a digit is no power.
+fn unsigned_power(name: &str) -> Option<(&str, i64)> {
+    let power = i64::from(name.chars().next_back()?.to_digit(10)?);
+    let base = &name[..name.len() - 1];
+    let letters = !base.is_empty() && base.chars().all(char::is_alphabetic);
+    let known = letters && unit(base).is_ok_and(|(_, d)| !d.keys().any(|u| u.starts_with('[')));
+    (power >= 2 && known).then_some((base, power))
 }
 
 /// The names in a unit that are not in the table, each a kind of its own.
@@ -308,6 +325,22 @@ mod tests {
         assert_eq!(dims_text(&d), "[units] s^-1");
         assert!(parse_unit("ft^x").is_err());
         assert!(parse_unit("/ft").is_err());
+    }
+
+    #[test]
+    fn a_power_may_be_written_without_its_sign_and_a_pure_number_by_name() {
+        for (plain, signed) in [("kN/m3", "kN/m^3"), ("m/s2", "m/s^2"), ("cm4", "cm^4")] {
+            assert_eq!(parse_unit(plain).unwrap(), parse_unit(signed).unwrap());
+            assert!(strange(plain).unwrap().is_empty());
+        }
+        assert_eq!(
+            parse_unit("dimensionless").unwrap(),
+            parse_unit("").unwrap()
+        );
+        // Only of a unit that is known, and only a power.
+        for kind in ["PM10", "pipe2", "m1", "m0"] {
+            assert_eq!(strange(kind).unwrap(), [kind], "{kind}");
+        }
     }
 
     #[test]

@@ -104,6 +104,12 @@ impl Sitrep {
     /// Reads the arguments of a `sitrep` call. A given with no source is
     /// refused: it would be an assumption that reads as a fact.
     pub fn read(args: &Node) -> Result<Sitrep, String> {
+        if list(args, "requirements").is_empty() {
+            return Err("the report names no requirement: enter each result or file the task asks for as one, with how it is checked".to_string());
+        }
+        if texts(args, "open").is_empty() && list(args, "givens").is_empty() {
+            return Err("the report names no given: enter every value the work rests on with its source, those that a revision or memo changed above all; the brigade sees only what stands here. If the task has none, say so in open.".to_string());
+        }
         let report = Sitrep {
             objective: text(args, "objective", "the report")?,
             environment: text(args, "environment", "the report")?,
@@ -714,6 +720,13 @@ mod tests {
         assert!(read(r#"{"objective":"o","environment":"e"}"#)
             .unwrap_err()
             .contains("no requirement"));
+        let bare = |open: &str| {
+            read(&format!(
+                r#"{{"objective":"o","environment":"e","requirements":[{{"id":"R1","text":"t","check":"c"}}],"open":[{open}]}}"#
+            ))
+        };
+        assert!(bare("").unwrap_err().contains("names no given"));
+        assert!(bare(r#""the task gives no values""#).is_ok());
     }
 
     #[test]

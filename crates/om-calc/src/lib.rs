@@ -61,6 +61,10 @@ pub fn call(
     match action {
         Action::Run => {
             for e in entries {
+                if book.holds(e) {
+                    report.push_str(&format!("{}: already entered, the same\n", e.name));
+                    continue;
+                }
                 match book.add(e) {
                     Ok(shown) => {
                         text.push_str(&e.to_json(&shown));

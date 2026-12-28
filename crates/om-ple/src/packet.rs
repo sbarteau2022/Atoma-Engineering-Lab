@@ -166,6 +166,29 @@ fn overlap(a: &[String], b: &[String]) -> Option<String> {
     })
 }
 
+/// `command` with every path of the folder `workdir` led into the workspace
+/// `root`, where the package's own copy of that folder stands.
+pub fn led_into(root: &str, workdir: &str, command: &str) -> String {
+    let folder = workdir.trim_end_matches('/');
+    if folder.is_empty() {
+        return command.to_string();
+    }
+    let part = |c: char| c.is_alphanumeric() || "/._-".contains(c);
+    let mut out = String::new();
+    let mut rest = command;
+    while let Some(at) = rest.find(folder) {
+        let (before, after) = (&rest[..at], &rest[at + folder.len()..]);
+        out.push_str(before);
+        let ends = !after.starts_with(|c: char| part(c) && c != '/');
+        if ends && !out.ends_with(part) {
+            out.push_str(root);
+        }
+        out.push_str(folder);
+        rest = after;
+    }
+    out + rest
+}
+
 /// `text` cut to `most` bytes at a character, saying so.
 pub fn clip(text: &str, most: usize) -> String {
     if text.len() <= most {
@@ -301,14 +324,6 @@ pub fn read(
         if !owns.is_empty() && ["", ":", "true", "exit 0"].contains(&check.as_str()) {
             return Err(format!(
                 "the packet {name:?} writes files, so it needs a check: a command that fails when they are wrong"
-            ));
-        }
-        let folder = format!("{}/", workdir.trim_end_matches('/'));
-        if owns.iter().any(|own| check.contains(own.as_str()))
-            || (folder != "/" && check.contains(&folder))
-        {
-            return Err(format!(
-                "the check of {name:?} names a file of {workdir} by its whole path; it runs in the package's copy of the working directory, so name files relative to that directory"
             ));
         }
         for id in texts(packet, "givens") {
@@ -472,6 +487,19 @@ mod tests {
     }
 
     #[test]
+    fn a_check_that_names_the_real_folder_means_the_packages_copy() {
+        let to = |command: &str| led_into("/tmp/packets/a", "/app", command);
+        assert_eq!(
+            to("python3 /app/x.py \"/app/in/a.csv\" && cd /app"),
+            "python3 /tmp/packets/a/app/x.py \"/tmp/packets/a/app/in/a.csv\" && cd /tmp/packets/a/app"
+        );
+        for other in ["ls /apples /opt/app/x", "cat app/x /tmp/packets/a/app/x"] {
+            assert_eq!(to(other), other);
+        }
+        assert_eq!(led_into("/tmp/packets/a", "/", "cat /x"), "cat /x");
+    }
+
+    #[test]
     fn packets_that_would_write_the_same_file_are_refused() {
         let board = board("same");
         let why = list(
@@ -521,10 +549,6 @@ mod tests {
             (
                 packet("a", r#"["t.csv"]"#, "").replace("test -s t.csv", "true"),
                 "needs a check",
-            ),
-            (
-                packet("a", r#"["t.csv"]"#, "").replace("-s t.csv", "-s /app/in.csv"),
-                "relative",
             ),
             (
                 packet("a", "[]", "").replace(r#""edge_wear":"w""#, r#""edge_wear":" ""#),

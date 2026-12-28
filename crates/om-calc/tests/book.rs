@@ -63,6 +63,25 @@ fn a_book_changed_by_hand_is_refused() {
     assert!(why.contains("changed by hand"), "{why}");
 }
 
+/// A call that was refused half way is sent again whole.
+#[test]
+fn what_is_already_entered_the_same_is_not_refused() {
+    let (book, _) = call("", Action::Run, &entries(POST), &[]).unwrap();
+    let (again, report) = call(&book, Action::Run, &entries(POST), &[]).unwrap();
+    assert_eq!(again, book);
+    assert!(
+        report.starts_with("q: already entered, the same\n"),
+        "{report}"
+    );
+    assert!(
+        report.ends_with("Pk: already entered, the same\n"),
+        "{report}"
+    );
+    let other = entries(r#"[{"given":"q","value":251,"unit":"psf","source":"loads.csv line 2"}]"#);
+    let (_, report) = call(&book, Action::Run, &other, &[]).unwrap();
+    assert!(report.contains("already in the workbook"), "{report}");
+}
+
 #[test]
 fn what_is_refused_and_what_stays() {
     let bad = r#"[

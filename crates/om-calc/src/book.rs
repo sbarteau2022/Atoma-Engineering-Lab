@@ -269,6 +269,15 @@ impl Book {
         }
     }
 
+    /// Whether this given or line is in the book just as it comes again.
+    pub fn holds(&self, e: &Entry) -> bool {
+        self.lines.get(&e.name).is_some_and(|kept| {
+            let was = &kept.entry;
+            (was.kind, &was.value, &was.unit, &was.formula)
+                == (e.kind, &e.value, &e.unit, &e.formula)
+        })
+    }
+
     fn given(&mut self, e: &Entry) -> Result<Shown, Refused> {
         if e.source.as_deref().is_none_or(|s| s.trim().is_empty()) {
             return refuse(format!("the given {} has no source", e.name));

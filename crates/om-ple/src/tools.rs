@@ -18,6 +18,7 @@
 //! | `engineering_verify` | `read_file`; the manifest is checked here, by `om-harness-mcp` |
 //! | `graph` | `exec`: how the work hangs together ([`crate::context`]) and the code it touches ([`crate::code`]) |
 //! | `sitrep`, `delegate`, `integrate`, `sign_off` | the lead's of a brigade ([`crate::board`], [`crate::delegate`], [`crate::workspace`]) |
+//! | `run_program` | a subagent's: `exec` of one Python program it wrote, in its workspace ([`workspace::run`]) |
 //! | `run_check`, `certify` | QA's: the fixed check, and the verdict on the files |
 //! | `file_findings` | the other signers' |
 //!
@@ -26,7 +27,9 @@
 //!
 //! A lead with a brigade that has filed no master report after [`GRACE`] calls
 //! may read and not write until it has, and a deliverable that no package made
-//! it is told to give out before it may write it itself.
+//! it is told to give out before it may write it itself. One that filed its
+//! report and works on alone, for as many calls again or into the second
+//! quarter of its time, is told to give the work out.
 //!
 //! A command that ran and failed is a result, with its exit code. A call that
 //! could not be made is a result too, flagged as an error and saying why, so
@@ -64,9 +67,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Hashed first in the transport's identity.
-pub const TOOLS_SCHEME: &str = "om-ple-tools-v4";
+pub const TOOLS_SCHEME: &str = "om-ple-tools-v5";
 /// The calls a lead with a brigade may make before it has filed its report.
 const GRACE: u32 = 12;
+/// The place of a finding that says only that a signer did not verify something.
+const UNVERIFIED: &str = "not verified";
 /// The largest picture sent to a model, before base64.
 pub const MAX_IMAGE_BYTES: usize = 3_700_000;
 const IMAGE_LINE: &str = "[image sha256=";
@@ -163,6 +168,7 @@ enum Kind {
     Integrate,
     SignOff,
     Graph,
+    RunProgram,
     RunCheck,
     Certify,
     FileFindings,
@@ -173,12 +179,20 @@ enum Kind {
 fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool) -> Vec<Kind> {
     let mut out = match role {
         None => vec![Kind::Bash, Kind::Read, Kind::Write, Kind::Edit, Kind::Calc],
-        Some(Role::Engineer) => vec![Kind::Read, Kind::Write, Kind::Edit, Kind::Calc],
-        Some(Role::Signer(Seat::Qa)) => {
-            vec![Kind::Read, Kind::Calc, Kind::RunCheck, Kind::Certify]
-        }
-        Some(Role::Signer(_)) => vec![Kind::Read, Kind::Calc, Kind::FileFindings],
+        // Whoever signs writes in its own scratch folder only.
+        Some(_) => vec![
+            Kind::Read,
+            Kind::Write,
+            Kind::Edit,
+            Kind::Calc,
+            Kind::RunProgram,
+        ],
     };
+    match role {
+        Some(Role::Signer(Seat::Qa)) => out.extend([Kind::RunCheck, Kind::Certify]),
+        Some(Role::Signer(_)) => out.push(Kind::FileFindings),
+        _ => {}
+    }
     out.extend([Kind::Find, Kind::Engineering]);
     if readers {
         out.push(Kind::Document);
@@ -386,7 +400,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                     param("check", text(1024), true, "How it is checked."),
                     param("id", text(64), true, "A short id, for example R1."),
                     param("text", text(2048), true, "What the result must meet."),
-                ]}, "One requirement.", 200), false, "Every requirement of the task: deliverables, formats, limits, criteria."),
+                ]}, "One requirement.", 200), false, "Every requirement of the task: each result asked for with its unit and tolerance, deliverables, formats, limits, criteria."),
             ],
         ),
         Kind::Integrate => (
@@ -410,6 +424,20 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("of", one_of(&["code", "context"]), true, "Which graph."),
             ],
         ),
+        Kind::RunProgram => (
+            "run_program",
+            "Run a Python program you wrote, in your copy of the working directory: name files relative to it. The folder /scratch is $HOME there; a file you wrote at /scratch/x.py is run by that path. Nothing it writes leaves your workspace. The result starts with its exit code and ends with the end of its output.",
+            vec![
+                param("args", list(text(4096), "One argument.", 32), false, "Its arguments, given as they are."),
+                param("path", text(4096), true, "The .py file."),
+                param(
+                    "timeout_sec",
+                    ParamType::Int { lo: 1, hi: exec_max },
+                    false,
+                    "Seconds before it is stopped; 120 when left out.",
+                ),
+            ],
+        ),
         Kind::RunCheck => (
             "run_check",
             "Run the fixed check on the files you sign, in your workspace.",
@@ -417,16 +445,17 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Certify => (
             "certify",
-            "File your verdict on the files, after run_check. They are signed only if both answers are true, there is no finding and the check passed; otherwise they go back with your findings.",
+            "File your verdict on the files, after run_check. They are signed only if both answers are true, there is no finding, you left nothing unverified and the check passed; otherwise they go back with your findings.",
             vec![
                 param("findings", list(text(2048), "One fault: the file and place, what is wrong, and the evidence.", 64), true, "What must be put right. Empty only if there is nothing."),
                 param("genuine", ParamType::Bool, true, "Whether everything is worked or read from the task's inputs: no invented data, placeholder, unfinished part or hard-coded result."),
                 param("integration", ParamType::Bool, true, "Whether the files fit the real folder as they are: paths, formats, names, units and what they rest on."),
+                param("unverified", list(text(1024), "One result: its name, and why you could not work it.", 200), true, "Every result in the files that you did not work again yourself from the sources and find the same: one a line. It goes back as not verified. Empty only if you did work them all."),
             ],
         ),
         Kind::FileFindings => (
             "file_findings",
-            "Sign the files or say what is wrong with them: file all your findings in one call. An empty list, or one with nothing open but minor ones, is your signature. Repeat every earlier finding of yours with its status now.",
+            "Sign the files or say what is wrong with them: file all your findings in one call. An empty list, or one with nothing open but minor ones, is your signature, if you left nothing unverified. Repeat every earlier finding of yours with its status now.",
             vec![param("findings", list(ParamType::Object { props: vec![
                 param("evidence", text(4096), true, "What shows it: the source's place and value against the file's."),
                 param("id", text(64), true, "A short id, for example F1; keep it when the finding is repeated."),
@@ -434,12 +463,13 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("severity", one_of(&["blocking", "major", "minor"]), true, "blocking: the result is wrong or missing; major: it would mislead or fail a criterion; minor: the rest."),
                 param("status", one_of(&["open", "closed"]), true, "closed only when the files show it is put right."),
                 param("what", text(4096), true, "What is wrong."),
-            ]}, "One finding.", 100), true, "The findings.")],
+            ]}, "One finding.", 100), true, "The findings."),
+            param("unverified", list(text(1024), "One result: its name, and why you could not work it.", 200), true, "Every result in the files that you did not work again yourself from the sources and find the same: one a line. It goes back as not verified. Empty only if you did work them all."),],
         ),
         Kind::Delegate => {
             let mut props = vec![
                 param("brief", text(32_768), true, "What to do, the output files with their exact format, and what is out of scope. The engineer sees this, the objective, and the givens, inputs and requirements you name; nothing else of the task."),
-                param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory, so name files relative to it, and must fail when the files are wrong. The engineer has no shell: if the package is a program that makes a file, have the check run it first."),
+                param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory, so name files relative to it, and must fail when the files are wrong. If the package is a program that makes a file, have the check run it first."),
             ];
             props.extend(EDGES.map(|(key, about)| param(key, text(4096), true, about)));
             props.extend([
@@ -514,6 +544,11 @@ pub struct PleTools {
     /// Calls made, and how often a deliverable was sent to the brigade instead.
     calls: u32,
     sent_out: u32,
+    /// Commands the lead ran with nothing given out, and how often it was
+    /// told so.
+    alone: u32,
+    told: u32,
+    started: Instant,
 }
 
 impl PleTools {
@@ -561,6 +596,9 @@ impl PleTools {
             checked: None,
             calls: 0,
             sent_out: 0,
+            alone: 0,
+            told: 0,
+            started: Instant::now(),
         })
     }
 
@@ -995,6 +1033,37 @@ impl PleTools {
         }
     }
 
+    /// Runs a program the agent wrote, walled in as its package's check is.
+    fn run_program(
+        &self,
+        path: &str,
+        args: &[String],
+        timeout: Option<i64>,
+    ) -> Result<String, String> {
+        let packet = self.packet.as_ref().ok_or("run it with bash")?;
+        if !path.ends_with(".py") {
+            return Err(format!("{path} is not a Python program, a .py file"));
+        }
+        let seconds = timeout
+            .and_then(|t| u64::try_from(t).ok())
+            .unwrap_or(DEFAULT_EXEC_SEC);
+        let mut command = format!("python3 {}", quoted(&self.place(path)?));
+        for arg in args {
+            let _ = write!(command, " {}", quoted(arg));
+        }
+        let ran = workspace::run(&self.desk, packet, path, &command, seconds.max(1))?;
+        let same = packet.sums.is_empty()
+            || workspace::sums(&self.session, &packet.root, &packet.owns)? == packet.sums;
+        match (ran.passed, same) {
+            (true, true) => Ok(ran.said),
+            (_, false) => Err(format!(
+                "{}\nIt changed your copy of the files you sign, which are no longer those: write to the folder in $HOME only.",
+                ran.said
+            )),
+            (false, _) => Err(ran.said),
+        }
+    }
+
     fn run_check(&mut self) -> Result<String, String> {
         let (packet, _) = self.seat()?;
         if packet.check.is_empty() {
@@ -1016,6 +1085,30 @@ impl PleTools {
         let said = checked.said.clone();
         self.checked = Some(checked);
         Ok(said)
+    }
+
+    /// What a signer says it did not verify, as faults under ids of this
+    /// round, with those of its earlier rounds closed: the list is whole each
+    /// time.
+    fn unverified(&self, args: &Node, packet: &Packet, seat: Seat) -> Vec<Finding> {
+        let mark = format!("V{}-", packet.round);
+        let filed = self.desk.board.filed(&packet.scope, seat);
+        let earlier = filed.into_iter().flat_map(|f| f.findings);
+        let mut out: Vec<Finding> = earlier
+            .filter(|f| f.place == UNVERIFIED && !f.id.starts_with(&mark))
+            .map(|f| Finding { open: false, ..f })
+            .collect();
+        for (n, what) in texts(args, "unverified").into_iter().enumerate() {
+            out.push(Finding {
+                id: format!("{mark}{}", n + 1),
+                severity: "major".to_string(),
+                place: UNVERIFIED.to_string(),
+                what: format!("not verified: {what}"),
+                evidence: "the signer says so; give it a way: the program or the workbook lines that work it, with their sources".to_string(),
+                open: true,
+            });
+        }
+        out
     }
 
     /// QA's verdict, as findings under ids of its own. A fault it named in an
@@ -1050,10 +1143,13 @@ impl PleTools {
         let earlier = self.desk.board.filed(&packet.scope, seat);
         let round = format!("Q{}-", packet.round);
         for old in earlier.into_iter().flat_map(|f| f.findings) {
-            if !old.id.starts_with(&round) {
+            if !old.id.starts_with(&round) && old.place != UNVERIFIED {
                 found.push(Finding { open: false, ..old });
             }
         }
+        let unverified = self.unverified(args, packet, seat);
+        faults.extend(unverified.iter().filter(|f| f.open).map(|f| f.what.clone()));
+        found.extend(unverified);
         self.desk
             .board
             .sign(&packet.scope, seat, &packet.sums, found)?;
@@ -1069,7 +1165,10 @@ impl PleTools {
 
     fn file_findings(&self, args: &Node) -> Result<String, String> {
         let (packet, seat) = self.seat()?;
-        let found = findings(args)?;
+        let mut found = findings(args)?;
+        let unverified = self.unverified(args, packet, seat);
+        found.retain(|f| !unverified.iter().any(|u| u.id == f.id));
+        found.extend(unverified);
         let blocks = found.iter().filter(|f| f.blocks()).count();
         self.desk
             .board
@@ -1095,6 +1194,22 @@ impl PleTools {
             return Some("refused: there is no master report yet. File it with sitrep now: the objective, every requirement with how it is checked, every given with its source. Until then you can read and work in calc.".to_string());
         }
         let left = self.ends.saturating_duration_since(Instant::now());
+        if kind == Kind::Bash && self.desk.board.packages().is_empty() {
+            self.alone += 1;
+            let late = self.started.elapsed() > (self.ends - self.started) / 4;
+            if (late || self.alone > GRACE) && self.told < REFUSALS && left >= LEAST_LEFT {
+                self.told += 1;
+                return Some(format!("refused: nothing has been given out yet, and what you work alone is not handed in. Give the work out with delegate now, each part with what you have learned in its brief; a program you wrote can be named in its reads. (Said {} of {REFUSALS} times.)", self.told));
+            }
+        }
+        let waits = !self.desk.board.waiting().is_empty();
+        if kind == Kind::SignOff && !waits && self.sent_out < REFUSALS && left >= LEAST_LEFT {
+            let files = unpackaged(&self.desk);
+            if !files.is_empty() {
+                self.sent_out += 1;
+                return Some(format!("refused: no package of the brigade made {}. Give the work out with delegate and integrate it; its own signers read it there, and then the whole is signed. (Said {} of {REFUSALS} times.)", files.join(", "), self.sent_out));
+            }
+        }
         let path = absolute(&self.workdir, path?);
         let own = || unpackaged(&self.desk).iter().any(|f| within(&path, f));
         if writes && self.sent_out < REFUSALS && left >= LEAST_LEFT && own() {
@@ -1210,6 +1325,9 @@ impl PleTools {
             Kind::Find => self.find(text("path")?, text("contains").ok()),
             Kind::Document => self.document(text("path")?),
             Kind::Engineering => self.engineering(text("path")?),
+            Kind::RunProgram => {
+                self.run_program(text("path")?, &texts(args, "args"), int("timeout_sec"))
+            }
             Kind::RunCheck => self.run_check(),
             Kind::Certify => self.certify(args),
             Kind::FileFindings => self.file_findings(args),
@@ -1321,8 +1439,7 @@ mod tests {
         for role in [Role::Engineer].into_iter().chain(signers) {
             let has = of(Some(role));
             assert!(!lead.iter().any(|k| has.contains(k)), "{role:?}");
-            let writes = [Kind::Write, Kind::Edit].iter().any(|k| has.contains(k));
-            assert_eq!(writes, role == Role::Engineer);
+            assert!(has.contains(&Kind::RunProgram) && has.contains(&Kind::Write));
             assert_eq!(has.contains(&Kind::Certify), role == Role::Signer(Seat::Qa));
             let files = matches!(role, Role::Signer(seat) if seat != Seat::Qa);
             assert_eq!(has.contains(&Kind::FileFindings), files);
