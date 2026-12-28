@@ -105,7 +105,7 @@ pub fn with_results(answer: &str, books: &[(String, Book)]) -> String {
         return answer.to_string();
     }
     let mut out = format!(
-        "{answer}\n\nResults of the computation workbook, each recomputed by a second route:\n{lines}"
+        "{answer}\n\nResults of the computation workbook, each reached again by another formula from the same inputs:\n{lines}"
     );
     if left > 0 {
         let _ = writeln!(out, "{left} more are in the workbook.");
@@ -141,6 +141,7 @@ pub fn close(desk: &Desk, session: &Session, ended: &Result<String, String>) -> 
         ("model", desk.settings.model.as_str().into()),
         ("window", desk.settings.window.into()),
         ("subagents", desk.settings.subagents.into()),
+        ("blind_check", u32::from(desk.settings.blind_check).into()),
         ("task", sha256(desk.task.instruction.as_bytes()).into()),
         ("answer", ended.clone().into()),
         ("workdir", desk.task.workdir.as_str().into()),

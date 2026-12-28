@@ -399,7 +399,7 @@ fn numbers_are_worked_in_the_calculator_and_kept_in_a_workbook() {
     let seen = evaluate(&mut ws, HashMap::new());
     assert_eq!(
         seen.done,
-        "P = 38160 lb\n\nResults of the computation workbook, each recomputed by a second route:\n- P = 38160 lb\n"
+        "P = 38160 lb\n\nResults of the computation workbook, each reached again by another formula from the same inputs:\n- P = 38160 lb\n"
     );
     let book = String::from_utf8(seen.files["notes/book.jsonl"].clone()).unwrap();
     assert_eq!(book.lines().count(), 5, "{book}");
@@ -412,6 +412,9 @@ fn numbers_are_worked_in_the_calculator_and_kept_in_a_workbook() {
         said.contains("the bare number 1.6 needs a source"),
         "{said}"
     );
+    // Nobody works the task a second time unless the entry says so.
+    let offered = asked[0]["tools"].to_string();
+    assert!(!offered.contains("second_route"), "{offered}");
     // The refused line was not written.
     assert!(!book.contains("\"W\""));
     // The system prompt carries the rule.

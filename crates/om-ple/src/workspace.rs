@@ -134,6 +134,12 @@ impl Opening {
         Ok(Opening { at, files })
     }
 
+    /// Whether the file was in the working directory then.
+    pub fn held(&self, path: &str) -> bool {
+        let mut names = self.files.iter().filter_map(|l| l.split('\t').next());
+        names.any(|name| name == path)
+    }
+
     /// The files at or under `paths` written since. One that carries an older
     /// date (taken out of an archive) is not among them, nor one that stands
     /// as it did, whatever its date.
@@ -154,13 +160,110 @@ impl Opening {
     }
 }
 
+/// `paths` in lots that a command line can hold.
+fn lots(paths: &[String]) -> Vec<&[String]> {
+    const LOT_BYTES: usize = 48 << 10;
+    let mut out = Vec::new();
+    let (mut from, mut size) = (0, 0);
+    for (at, path) in paths.iter().enumerate() {
+        if size + path.len() > LOT_BYTES && at > from {
+            out.push(&paths[from..at]);
+            (from, size) = (at, 0);
+        }
+        size += path.len() + 8;
+    }
+    if from < paths.len() {
+        out.push(&paths[from..]);
+    }
+    out
+}
+
 /// Takes files of the real folder out of the workspace `root`.
 pub fn leave_out(session: &Session, root: &str, paths: &[String]) -> Result<(), String> {
-    if paths.is_empty() {
-        return Ok(());
+    for lot in lots(paths) {
+        let list = words(lot.iter().map(|p| format!("{root}{p}")));
+        must(session, &format!("rm -f -- {list}"), 120)?;
     }
-    let list = words(paths.iter().map(|p| format!("{root}{p}")));
-    must(session, &format!("rm -f -- {list}"), 120).map(|_| ())
+    Ok(())
+}
+
+/// Those of `paths` that exist.
+pub fn present(session: &Session, paths: &[String]) -> Result<Vec<String>, String> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = words(paths.iter().cloned());
+    let command =
+        format!("for f in {list}; do if [ -e \"$f\" ]; then printf '%s\\n' \"$f\"; fi; done");
+    Ok(must(session, &command, 60)?
+        .lines()
+        .map(str::to_string)
+        .collect())
+}
+
+/// Files that only the container's own user can read, until this is dropped.
+pub struct Shut<'d> {
+    session: &'d Session,
+    /// The mode each had, and its path.
+    modes: Vec<(String, String)>,
+    /// Those that could not be closed.
+    pub open: Vec<String>,
+}
+
+/// Closes files of the real folder to every other user, so that a program of
+/// a workspace cannot read them by their whole path.
+pub fn shut<'d>(session: &'d Session, paths: &[String]) -> Result<Shut<'d>, String> {
+    let each = |lot: &[String], act: &str| {
+        let list = words(lot.iter().cloned());
+        let command = format!(
+            "for f in {list}; do if [ -f \"$f\" ] && [ ! -L \"$f\" ]; then {act}; fi; done"
+        );
+        must(session, &command, 120)
+    };
+    let mut shut = Shut {
+        session,
+        modes: Vec::new(),
+        open: Vec::new(),
+    };
+    // Every mode is known before the first is changed.
+    for lot in lots(paths) {
+        let said = each(lot, "stat -c '%a %n' -- \"$f\"")?;
+        let line = |l: &str| {
+            l.split_once(' ')
+                .map(|(m, p)| (m.to_string(), p.to_string()))
+        };
+        shut.modes.extend(said.lines().filter_map(line));
+    }
+    let known: Vec<String> = shut.modes.iter().map(|(_, path)| path.clone()).collect();
+    for lot in lots(&known) {
+        let said = each(
+            lot,
+            "chmod go-rwx -- \"$f\" 2>/dev/null || printf '%s\\n' \"$f\"",
+        )?;
+        shut.open.extend(said.lines().map(str::to_string));
+    }
+    Ok(shut)
+}
+
+impl Drop for Shut<'_> {
+    fn drop(&mut self) {
+        let mut by_mode: std::collections::BTreeMap<&str, Vec<String>> = Default::default();
+        for (mode, path) in &self.modes {
+            by_mode.entry(mode).or_default().push(path.clone());
+        }
+        for (mode, paths) in by_mode {
+            for lot in lots(&paths) {
+                let list = words(lot.iter().cloned());
+                let command = format!(
+                    "for f in {list}; do if [ -e \"$f\" ]; then chmod {mode} -- \"$f\"; fi; done"
+                );
+                if let Err(e) = must(self.session, &command, 120) {
+                    let why = format!("om-ple: files were not opened again: {e}");
+                    self.session.log(&why);
+                }
+            }
+        }
+    }
 }
 
 /// The files that differ between two readings of [`state`].

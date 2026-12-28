@@ -25,6 +25,7 @@ use crate::delegate::{
 use crate::deliverables::missing;
 use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
+use crate::second;
 use crate::session::Session;
 use crate::workspace;
 use om_harness::{VerifierPort, VerifyAnswer};
@@ -260,6 +261,9 @@ impl FinishGate {
                 }
             }
         }
+        if let Some(why) = self.second(&desk) {
+            return Some(why);
+        }
         let pending = open_lines(&desk, LEAD);
         if !pending.is_empty() && self.may("open calculations", 1) {
             return Some(format!("These calculations have no grounded second route: {}. Recheck the ones used in the answer from independent inputs. Exclude unused lines.", pending.join(", ")));
@@ -271,6 +275,34 @@ impl FinishGate {
             self.waive("with no line worked in the calculator");
         }
         None
+    }
+
+    /// What the second route still asks of the lead ([`crate::second`]).
+    fn second(&mut self, desk: &Desk) -> Option<String> {
+        if second::unworked(desk) {
+            if self.ends.saturating_duration_since(Instant::now()) < second::LEAST {
+                self.waive("for want of time, though no second route was worked");
+            } else if self.may("second route", REFUSALS) {
+                return Some("The task is not finished: nobody has worked it again without seeing your answer, and your own rechecks start from the inputs you read. Bring the files to a version you stand behind and call second_route.".to_string());
+            } else {
+                self.waive("though no second route was worked");
+            }
+            return None;
+        }
+        match second::differs(desk) {
+            Ok(None) => None,
+            Ok(Some(lines)) if self.may("differences", 1) => Some(format!(
+                "These values of your files still differ from the second route:\n{lines}Correct what you have not settled from the source. For each value of yours that stands, say in the summary which words of which source settle it; then call finish again. The final answer lists what differs."
+            )),
+            Ok(Some(_)) => {
+                self.waive("though values differ from the second route");
+                None
+            }
+            Err(e) => {
+                self.waive(&format!("with the second route uncompared: {e}"));
+                None
+            }
+        }
     }
 
     fn child(&mut self, packet: &Packet, summary: &[u8]) -> Result<(), String> {
@@ -314,6 +346,21 @@ impl FinishGate {
                     ));
                 }
                 Ok(())
+            }
+            Role::Second if packet.owns.is_empty() => Ok(()),
+            Role::Second => {
+                let unfit = workspace::unfit(&desk.session, packet)?;
+                let placed: Vec<String> = packet.owns.iter().map(|p| packet.place(p)).collect();
+                let broken = if unfit.is_empty() {
+                    formats(&desk.session, &placed).0
+                } else {
+                    unfit
+                };
+                if broken.is_empty() {
+                    return Ok(());
+                }
+                let broken = broken.join("; ").replace(&packet.root, "");
+                Err(format!("Your work is not handed in: {broken}"))
             }
             Role::Reader if desk.board.asked().is_empty() => Ok(()),
             Role::Reader => Err(format!(
