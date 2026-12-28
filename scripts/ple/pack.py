@@ -6,7 +6,9 @@
 The kit takes a git repository whose root holds submission.yaml, serve.py,
 harness.py and a LICENSE. This lab is not laid out that way, so an entry is a
 packed copy: the files of crates/om-ple/entry at the root, and under them the
-crates om-ple is built from, without their tests and examples. The lab's
+crates om-ple is built from, without their tests and examples: the test modules
+inside their sources go too, for the kit takes the made-up keys that a test of
+a secret filter holds for real ones. The lab's
 Cargo.lock goes along, cut down to those crates; no version in it moves.
 
 OUT must not exist or must hold only a .git (and artifacts/, which are kept).
@@ -34,6 +36,8 @@ DEV_TABLE = re.compile(
     r"\[dev-dependencies(\..*)?\]|\[target\..*\.dev-dependencies(\..*)?\]"
     r"|\[\[(example|test|bench)\]\]"
 )
+# A test module as rustfmt leaves it: from its attribute to a brace at the margin.
+TESTS = re.compile(r"^#\[cfg\(test\)\]\nmod \w+ \{\n.*?^\}\n", re.M | re.S)
 
 
 def without_dev_tables(manifest):
@@ -138,6 +142,9 @@ def main():
         ignore = shutil.ignore_patterns("target", "tests", "examples", "benches", "entry", "__pycache__")
         shutil.copytree(crate, out / "crates" / name, ignore=ignore)
         (out / "crates" / name / "Cargo.toml").write_text(manifest, encoding="utf-8")
+        for source in (out / "crates" / name / "src").rglob("*.rs"):
+            text = source.read_text(encoding="utf-8")
+            source.write_text(TESTS.sub("", text), encoding="utf-8")
     shutil.copytree(LAB / "third_party", out / "third_party")
     for file in set(compiled_in(crates)):
         (out / file).parent.mkdir(parents=True, exist_ok=True)

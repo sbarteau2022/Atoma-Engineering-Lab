@@ -318,6 +318,34 @@ fn power(a: &Quantity, b: &Quantity) -> Result<Quantity, Refused> {
     })
 }
 
+/// `interp(x, x0, y0, x1, y1)`: the value at x on the straight line between
+/// two rows of a table. Never past them: a table says nothing there.
+fn between(args: Vec<Quantity>) -> Result<Quantity, Refused> {
+    let [x, x0, y0, x1, y1] = <[Quantity; 5]>::try_from(args)
+        .map_err(|_| Refused("interp takes x, x0, y0, x1, y1".into()))?;
+    x.like(&x0, "interp")?;
+    x.like(&x1, "interp")?;
+    y0.like(&y1, "interp")?;
+    if x0.si == x1.si {
+        return refuse("the two rows of interp are at the same place");
+    }
+    let (low, high) = if x0.si < x1.si {
+        (&x0.si, &x1.si)
+    } else {
+        (&x1.si, &x0.si)
+    };
+    if &x.si < low || &x.si > high {
+        return refuse("the value is outside the two rows of interp");
+    }
+    let part = x.si.sub(&x0.si)?.div(&x1.si.sub(&x0.si)?)?;
+    let exact = [&x, &x0, &y0, &x1, &y1].iter().all(|q| q.exact);
+    Ok(Quantity {
+        si: y0.si.add(&y1.si.sub(&y0.si)?.mul(&part)?)?,
+        dims: y0.dims,
+        exact,
+    })
+}
+
 fn call(name: &str, args: Vec<Quantity>) -> Result<Quantity, Refused> {
     if matches!(name, "min" | "max") && args.len() > 1 {
         for q in &args[1..] {
@@ -339,6 +367,9 @@ fn call(name: &str, args: Vec<Quantity>) -> Result<Quantity, Refused> {
             })
             .expect("two or more");
         return Ok(pick);
+    }
+    if name == "interp" {
+        return between(args);
     }
     let [q] =
         <[Quantity; 1]>::try_from(args).map_err(|_| Refused(format!("{name} takes one value")))?;
@@ -367,6 +398,13 @@ fn call(name: &str, args: Vec<Quantity>) -> Result<Quantity, Refused> {
             num::ln(plain(name, &q)?)?.div(&num::ln(&Rat::int(10))?)?,
         )),
         "sin" | "cos" => Ok(unitless(num::wave(plain(name, &q)?, name == "sin")?)),
+        "tan" => {
+            let x = plain(name, &q)?;
+            Ok(unitless(num::wave(x, true)?.div(&num::wave(x, false)?)?))
+        }
+        "atan" => Ok(unitless(num::atan(plain(name, &q)?)?)),
+        "asin" => Ok(unitless(num::asin(plain(name, &q)?)?)),
+        "acos" => Ok(unitless(num::acos(plain(name, &q)?)?)),
         _ => refuse(format!("no function {name}")),
     }
 }

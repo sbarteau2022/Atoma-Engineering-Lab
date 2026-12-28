@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=56 prereg=26 crates=41 -->
+<!-- readme-facts: ledger=56 prereg=26 crates=42 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -99,7 +99,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 
 | Path | Holds |
 |---|---|
-| `crates/` | 41 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `crates/` | 42 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
 | `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
 | `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
 | `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
@@ -145,6 +145,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-mind` | harness | the persistent mind in an embedded SurrealDB copy |
 | `om-ple` | harness | the harness as a Physical-Engineering's Last Exam entry |
 | `om-prereg` | harness | the frozen preregistration format |
+| `om-task` | harness | a finished task's logs, page and digests, from its closed record |
 | `om-telemetry` | harness | SQLite projection of run folders' receipt chains |
 | `om-bench` | tools | graph geometry measurements (PR-MEM-3, PR-SIG-1, PR-DIM-1) |
 | `om-freeze` | tools | preregistration freezer and the document and code gates |

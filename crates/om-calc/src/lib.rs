@@ -12,7 +12,7 @@
 //! saturates where this must refuse. Here sums, products, quotients and whole
 //! powers are exact rationals on big integers, so nothing is rounded between
 //! steps; the functions with no exact value (`sqrt`, `exp`, `ln`, `log10`,
-//! `sin`, `cos`, broken powers, `pi`) are worked in fixed point at 90 decimal
+//! `sin`, `cos`, `tan`, `atan`, `asin`, `acos`, broken powers, `pi`) are worked in fixed point at 90 decimal
 //! places and kept to 80 significant digits. A value past 8192 bits is
 //! refused. The same input gives the same bytes on every machine: no float
 //! is used anywhere.
@@ -22,10 +22,13 @@
 pub mod book;
 pub mod expr;
 pub mod num;
+pub mod same;
 pub mod units;
+pub mod xlsx;
 
 pub use book::{Book, Entry, Shown};
 pub use num::{Rat, Refused};
+pub use xlsx::xlsx;
 
 /// What one call of the calculator asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +61,10 @@ pub fn call(
     match action {
         Action::Run => {
             for e in entries {
+                if book.holds(e) {
+                    report.push_str(&format!("{}: already entered, the same\n", e.name));
+                    continue;
+                }
                 match book.add(e) {
                     Ok(shown) => {
                         text.push_str(&e.to_json(&shown));
@@ -65,6 +72,16 @@ pub fn call(
                         let unit = e.unit.as_deref().unwrap_or("");
                         let line = format!("{} = {} {unit}", e.name, shown.shows);
                         report.push_str(line.trim_end());
+                        // A misspelt unit would else pass as a kind of its own.
+                        if e.kind == book::Kind::Given {
+                            let strange = units::strange(unit)?;
+                            if !strange.is_empty() {
+                                report.push_str(&format!(
+                                    " ({} is not a unit known here: a kind of its own)",
+                                    strange.join(", ")
+                                ));
+                            }
+                        }
                         report.push('\n');
                     }
                     Err(why) => {

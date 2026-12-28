@@ -11,7 +11,9 @@
 //! the request carries the key. A loopback host, and a host `NO_PROXY`
 //! names, is never sent through a proxy.
 
-use om_hosted::http1::{read_response, write_all, Deadline, HttpError, Response, Wire};
+use om_hosted::http1::{
+    read_response, read_response_timed, write_all, Arrivals, Deadline, HttpError, Response, Wire,
+};
 use rustls::pki_types::ServerName;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -210,8 +212,14 @@ impl Egress {
         })
     }
 
-    /// One POST of `body`, its whole answer read within `wall`.
-    pub fn post(&self, body: &[u8], wall: Duration) -> Result<Response, HttpError> {
+    /// One POST of `body`, its whole answer read within `wall`, and in `when`
+    /// the moments its parts came.
+    pub fn post(
+        &self,
+        body: &[u8],
+        wall: Duration,
+        when: &mut Arrivals,
+    ) -> Result<Response, HttpError> {
         let deadline = Deadline::after(wall);
         let mut conn = self.connect(&deadline)?;
         let wire: &mut dyn Wire = match &mut conn {
@@ -232,7 +240,7 @@ impl Egress {
         head.push_str(&format!("Content-Length: {}\r\n\r\n", body.len()));
         write_all(wire, head.as_bytes(), &deadline)?;
         write_all(wire, body, &deadline)?;
-        read_response(wire, &deadline, MAX_REPLY, true)
+        read_response_timed(wire, &deadline, MAX_REPLY, true, when)
     }
 
     fn proxy_auth(&self) -> String {
@@ -398,7 +406,9 @@ mod tests {
             ..Proxies::default()
         };
         let out = Egress::new("https://models.example/v1", "secret", &proxies).unwrap();
-        let e = out.post(b"{}", Duration::from_secs(5)).unwrap_err();
+        let e = out
+            .post(b"{}", Duration::from_secs(5), &mut Arrivals::default())
+            .unwrap_err();
         assert!(matches!(e, HttpError::Connect(_)), "{e}");
         let seen = seen.join().unwrap();
         assert!(seen.starts_with("CONNECT models.example:443 HTTP/1.1\r\n"));
@@ -415,7 +425,9 @@ mod tests {
             ..Proxies::default()
         };
         let out = Egress::new("http://gateway:4000/v1/x", "k", &proxies).unwrap();
-        let answer = out.post(b"", Duration::from_secs(5)).unwrap();
+        let answer = out
+            .post(b"", Duration::from_secs(5), &mut Arrivals::default())
+            .unwrap();
         assert_eq!((answer.status, answer.body.as_slice()), (200, &b"ok"[..]));
         assert!(seen
             .join()

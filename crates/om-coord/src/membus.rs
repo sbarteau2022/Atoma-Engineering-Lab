@@ -35,6 +35,7 @@ use super::coordinator::{tap_frame, CoordinatorBus, Delivery, Fault};
 use om_harness::agent::ports::BusPort;
 use om_harness::agent::{LoopLog, LoopReceipt};
 use om_harness::digest::sha256;
+use om_harness::ir::harness_loop::bus::BusMessage;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::cell::RefCell;
@@ -268,8 +269,10 @@ impl BusPort for MemEndpoint {
     }
 
     fn wait(&mut self, _millis: u64) -> Result<Vec<Vec<u8>>, OmError> {
-        let queued = self.bus.with(&self.agent, |q| !q.down.is_empty())?;
-        if !queued {
+        let answered = self.bus.with(&self.agent, |q| {
+            q.down.iter().any(|m| BusMessage::ends_wait(m))
+        })?;
+        if !answered {
             self.bus.run_pump()?;
         }
         self.poll()

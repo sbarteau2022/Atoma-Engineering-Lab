@@ -12,33 +12,45 @@
 //! [`stream`], [`model`]). The loop, its budgets, its archive and its record
 //! are `om-harness`'s, and nothing in it is changed for this.
 
+pub mod board;
+pub mod code;
+pub mod context;
+pub mod coordinate;
 pub mod delegate;
 pub mod deliverables;
+pub mod documents;
 pub mod egress;
+pub mod gate;
 pub mod mcp;
 pub mod model;
+pub mod packet;
 pub mod plan;
+pub mod receipts;
 pub mod session;
 pub mod stream;
 pub mod tools;
+pub mod workspace;
 
+use board::Board;
 use egress::Proxies;
 use model::Settings;
 use plan::Desk;
 use session::Session;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// What every task of a server shares.
 pub struct Server {
     pub settings: Settings,
     pub key: String,
     pub proxies: Proxies,
-    /// Each task's record goes in a new directory under this one. That
-    /// directory is removed when the task ends.
+    /// Each task's record goes in a new directory under this one.
     pub records: PathBuf,
+    /// Whether that directory stays when the task ends. If not it is
+    /// removed, and nothing of the run is left to read or replay.
+    pub keep: bool,
 }
 
 impl Server {
@@ -67,9 +79,9 @@ impl Server {
 
     fn task(&self, stream: TcpStream, number: u64) -> Result<(), String> {
         let (session, task, owner) = Session::serve(stream)?;
-        let record = self
-            .records
-            .join(format!("{}-{number}", std::process::id()));
+        let record =
+            self.records
+                .join(format!("{}-{}-{number}", since_epoch(), std::process::id()));
         // A panic must not leave the evaluator waiting for `done`.
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             plan::run_task(Desk {
@@ -79,7 +91,14 @@ impl Server {
                 key: self.key.clone(),
                 proxies: self.proxies.clone(),
                 records: record.clone(),
+                board: Board::new(record.join("board.jsonl")),
+                deliverables: Vec::new(),
                 runs: AtomicU64::new(0),
+                groups: AtomicU64::new(0),
+                documents: AtomicU64::new(0),
+                checks: Mutex::new(()),
+                users: AtomicU32::new(0),
+                walled: OnceLock::new(),
             })
         }))
         .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));
@@ -92,8 +111,23 @@ impl Server {
         }
         drop(session);
         let _ = owner.join();
-        // The record is on a 1 GB scratch disk that the next task needs too.
-        let _ = std::fs::remove_dir_all(&record);
+        if self.keep {
+            eprintln!("om-ple: the record is kept at {}", record.display());
+        } else if let Err(e) = std::fs::remove_dir_all(&record) {
+            // An entry keeps its record on a 1 GB scratch disk that the next
+            // task needs too. A task that never opened a run has none.
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("om-ple: {} was not removed: {e}", record.display());
+            }
+        }
         Ok(())
     }
+}
+
+/// Seconds of the wall clock, so that a kept record's name is not one an
+/// earlier process of the same number gave.
+fn since_epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }

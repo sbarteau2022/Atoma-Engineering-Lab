@@ -3,47 +3,12 @@
 //!
 //! Provenance: written in this repository (packet REPORT, 2026-12-25).
 
-use crate::agent::{fault, spread, Recorded};
-use crate::json::Json;
 use om_seal::{LoopRun, ServerRun};
+use om_task::agent::{fault, Recorded};
+use om_task::Served;
 use om_times::{Times, What};
 use std::collections::BTreeMap;
 use std::path::Path;
-
-/// One call on the server's own clock, in nanoseconds.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Served {
-    pub ticket: u64,
-    /// Admitted to the first step that gave it a token.
-    pub first: Option<u64>,
-    /// Between one step that gave it tokens and the next.
-    pub gaps: Vec<u64>,
-    /// Admitted to the end of its last step.
-    pub ended: Option<u64>,
-    /// The tokens all its steps gave it.
-    pub tokens: u64,
-}
-
-impl Served {
-    pub(crate) fn json(&self) -> Json {
-        let none = |what: &str| format!("the server's record holds no {what} for it");
-        Json::Obj(vec![
-            ("ticket", self.ticket.into()),
-            ("tokens", self.tokens.into()),
-            (
-                "first_token_ns",
-                self.first.ok_or_else(|| none("token")).into(),
-            ),
-            ("ended_ns", self.ended.ok_or_else(|| none("end")).into()),
-            (
-                "gap_ns",
-                spread(self.gaps.clone(), || {
-                    "fewer than two steps gave it tokens".into()
-                }),
-            ),
-        ])
-    }
-}
 
 /// Every request of a server's times log, by ticket.
 fn by_ticket(times: &Times) -> Result<BTreeMap<u64, Served>, String> {
@@ -89,7 +54,7 @@ fn by_ticket(times: &Times) -> Result<BTreeMap<u64, Served>, String> {
 /// Joins the run in `dir` to the server records, as its seal does: by ticket,
 /// admission frame, prompt and request bytes. A call no record holds, and a
 /// run that was not made to be sealed, are refused by the seal's own words.
-pub(crate) fn join(r: &mut Recorded, dir: &Path, servers: &[ServerRun]) -> Result<(), String> {
+pub fn join(r: &mut Recorded, dir: &Path, servers: &[ServerRun]) -> Result<(), String> {
     if !r.finished() {
         r.seal = Err("a run that did not close is not sealed".into());
         return Ok(());

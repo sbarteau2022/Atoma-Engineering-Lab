@@ -14,7 +14,7 @@ from .facts import Reading, Unread, sha256_of
 
 FORMATS = {
     ".pdf": "pdf", ".xlsx": "xlsx", ".xlsm": "xlsx", ".docx": "docx", ".dxf": "dxf",
-    ".csv": "csv", ".eml": "eml", ".md": "md", ".markdown": "md", ".txt": "md",
+    ".csv": "csv", ".eml": "eml", ".ifc": "ifc", ".md": "md", ".markdown": "md", ".txt": "md",
 }
 
 

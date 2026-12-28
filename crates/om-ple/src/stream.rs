@@ -210,6 +210,8 @@ pub struct Assembled {
     pub cached: u64,
     /// Calls past the most the loop takes in one reply, not in `body`.
     pub dropped_calls: usize,
+    /// It holds neither text nor a call, and says it is whole.
+    pub empty: bool,
 }
 
 #[derive(Default)]
@@ -237,6 +239,9 @@ struct Reply {
     finish: Option<String>,
     usage: Option<(i64, i64, i64)>,
 }
+
+/// The words of the failure of a reply that counts no tokens.
+pub const NO_USAGE: &str = "the reply reports no usage";
 
 fn broken(why: impl Into<String>) -> ModelError {
     ModelError::new(ModelFailureKind::ServerError, why)
@@ -393,14 +398,10 @@ impl Reply {
             ));
         };
         let Some((prompt, completion, cached)) = self.usage else {
-            return Err(broken("the reply reports no usage"));
+            return Err(broken(NO_USAGE));
         };
         let cut = finish == "length";
-        if self.calls.is_empty() && self.text.trim().is_empty() && !cut {
-            return Err(broken(format!(
-                "the reply holds neither text nor a call (finish_reason={finish:?})"
-            )));
-        }
+        let empty = self.calls.is_empty() && self.text.trim().is_empty() && !cut;
         for call in &mut self.calls {
             // Some open models leak chat-template tokens into a name.
             let name = call.name.split("<|").next().unwrap_or("").trim();
@@ -475,6 +476,7 @@ impl Reply {
             text: self.text,
             cached: u64::try_from(cached).unwrap_or(0),
             dropped_calls,
+            empty,
         })
     }
 }
@@ -639,11 +641,17 @@ mod tests {
             kind(&[r#"{"error":{"message":"no","type":"invalid_request_error"}}"#]),
             ModelFailureKind::BadRequest
         );
-        assert!(kind(&[
-            r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
-            USAGE
-        ])
-        .retryable());
+    }
+
+    #[test]
+    fn a_reply_with_nothing_in_it_is_said_to_be_empty() {
+        let empty = |finish: &str| {
+            let chunk = format!(r#"{{"choices":[{{"delta":{{}},"finish_reason":"{finish}"}}]}}"#);
+            run(&[&chunk, USAGE]).unwrap().empty
+        };
+        assert!(empty("stop"));
+        // The loop has its own word for a reply the limit cut off.
+        assert!(!empty("length"));
     }
 
     #[test]

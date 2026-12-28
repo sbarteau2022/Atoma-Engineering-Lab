@@ -3544,6 +3544,7 @@ dependencies = [
 name = "om-calc"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -3746,6 +3747,7 @@ dependencies = [
  "om-sched",
  "om-seal",
  "om-server",
+ "om-task",
  "om-telemetry",
  "om-times",
  "om-torus",
@@ -3826,12 +3828,16 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "om-calc",
+ "om-coord",
  "om-harness",
  "om-harness-mcp",
  "om-harness-model",
  "om-hosted",
  "om-ir",
  "om-json",
+ "om-private",
+ "om-task",
+ "om-times",
  "rustls",
  "rustls-native-certs",
  "serde_json",
@@ -3877,9 +3883,8 @@ dependencies = [
  "om-json",
  "om-private",
  "om-seal",
- "om-telemetry",
+ "om-task",
  "om-times",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3919,6 +3924,7 @@ dependencies = [
  "om-private",
  "om-sched",
  "om-server",
+ "om-task",
  "om-times",
  "sha2 0.10.9",
 ]
@@ -3952,6 +3958,20 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-rustls",
+]
+
+[[package]]
+name = "om-task"
+version = "0.1.0"
+dependencies = [
+ "om-coord",
+ "om-harness",
+ "om-harness-model",
+ "om-ir",
+ "om-json",
+ "om-telemetry",
+ "om-times",
+ "sha2 0.10.9",
 ]
 
 [[package]]

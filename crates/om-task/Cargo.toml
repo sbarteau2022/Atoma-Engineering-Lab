@@ -1,0 +1,23 @@
+[package]
+name = "om-task"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A finished task as its report says it: a log for each agent, a summary and a page, as a function of closed, verified records. No server and no edge."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-json = { path = "../om-json" }
+om-times = { path = "../om-times" }
+# A run's verified chain as rows: calls, tools, decisions, readings.
+om-telemetry = { path = "../om-telemetry" }
+# The words of a chain's entries.
+om-coord = { path = "../om-coord" }
+om-harness = { path = "../om-harness" }
+# The governed record of a dispatch, shown as decisions.
+om-harness-model = { path = "../om-harness-model" }
+sha2 = "0.10.9"

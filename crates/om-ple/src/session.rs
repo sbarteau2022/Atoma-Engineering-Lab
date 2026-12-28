@@ -22,6 +22,7 @@
 //! No keepalive ping is sent (the protocol asks for none). A frame that is
 //! neither a `cancel` nor the result of a request waiting here is dropped.
 
+use crate::deliverables::quoted;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use om_json::Node;
@@ -47,6 +48,12 @@ const TICK: Duration = Duration::from_millis(5);
 const TASK_WAIT: Duration = Duration::from_secs(60);
 /// How long the peer may take to close after `done`.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+/// The part of a file moved by one frame: the evaluator gives and takes at
+/// most 10 MB of a file at a time.
+const PIECE: usize = 9_000_000;
+/// The longest file [`Session::read_whole`] puts together.
+const WHOLE: u64 = 100_000_000;
 
 /// The limits the evaluator states with the task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +246,7 @@ struct Shared {
 /// A handle on one task's connection. Clones share it.
 #[derive(Clone)]
 pub struct Session {
+    pub(crate) deadline: Option<Instant>,
     out: Sender<Outgoing>,
     shared: Arc<Shared>,
     /// The subagent this handle is for; `None` is the lead.
@@ -294,6 +302,23 @@ fn no_nul(what: &str, text: &str) -> Result<(), Fault> {
     Ok(())
 }
 
+/// The most characters of one log message the evaluator keeps
+/// (`MAX_LOG_CHARS` in the kit's `protocol.py`).
+const LOG_CHARS: usize = 20_000;
+
+/// `text` in parts of at most `most` characters, cut after a line end where
+/// one is there. Together they are the text.
+fn parts(text: &str, most: usize) -> Vec<&str> {
+    let (mut out, mut rest) = (Vec::new(), text);
+    while let Some((end, _)) = rest.char_indices().nth(most) {
+        let cut = rest[..end].rfind('\n').map_or(end, |at| at + 1);
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    out.push(rest);
+    out
+}
+
 impl Session {
     /// Accepts the WebSocket on `stream`, reads the task and starts the
     /// thread that owns the socket. The thread ends when the task is done or
@@ -337,6 +362,7 @@ impl Session {
         };
         let thread = std::thread::spawn(move || owner.run());
         let session = Session {
+            deadline: None,
             out,
             shared,
             child: None,
@@ -358,6 +384,22 @@ impl Session {
         self.shared.cancelled.load(Ordering::Relaxed) || self.shared.closed.load(Ordering::Relaxed)
     }
 
+    fn remaining(&self, limit: Duration) -> Duration {
+        self.deadline.map_or(limit, |end| {
+            limit.min(end.saturating_duration_since(Instant::now()))
+        })
+    }
+
+    // A subsecond remainder cannot be expressed on the evaluator wire.
+    fn seconds(&self, asked: u64) -> Result<u64, Fault> {
+        let left = self.remaining(Duration::from_secs(asked)).as_secs();
+        if left == 0 {
+            Err(Fault::TimedOut)
+        } else {
+            Ok(left)
+        }
+    }
+
     fn request(&self, mut frame: Frame, wait: Duration) -> Result<(Vec<u8>, Node), Fault> {
         let id = self.shared.ids.fetch_add(1, Ordering::Relaxed).to_string();
         let frame = frame.text("id", &id).end();
@@ -367,14 +409,19 @@ impl Session {
                 frame.len()
             )));
         }
+        if self.remaining(wait).is_zero() {
+            return Err(Fault::TimedOut);
+        }
         let (reply, answer) = mpsc::channel();
         self.out
             .send(Outgoing::Request { id, frame, reply })
             .map_err(|_| Fault::Closed)?;
-        let bytes = answer.recv_timeout(wait).map_err(|e| match e {
-            RecvTimeoutError::Timeout => Fault::TimedOut,
-            RecvTimeoutError::Disconnected => Fault::Closed,
-        })?;
+        let bytes = answer
+            .recv_timeout(self.remaining(wait))
+            .map_err(|e| match e {
+                RecvTimeoutError::Timeout => Fault::TimedOut,
+                RecvTimeoutError::Disconnected => Fault::Closed,
+            })?;
         let node = om_json::parse(&bytes)
             .map_err(|e| Fault::Protocol(format!("a result is not strict JSON: {e}")))?;
         if node.get("ok").and_then(|m| m.value.as_bool()) == Some(false) {
@@ -390,6 +437,7 @@ impl Session {
     /// Runs `command` with `bash -c` in the task container.
     pub fn exec(&self, command: &str, timeout_sec: u64) -> Result<Exec, Fault> {
         no_nul("command", command)?;
+        let timeout_sec = self.seconds(timeout_sec)?;
         let mut f = Frame::new("exec");
         f.text("command", command)
             .raw("timeout_sec", &timeout_sec.to_string());
@@ -425,15 +473,58 @@ impl Session {
         })
     }
 
-    /// Writes a whole file (parents are made). The caller keeps `bytes`
-    /// within the task's write bound.
+    /// Reads a whole file, however many reads it takes. A longer one than
+    /// [`WHOLE`] comes back cut and says so.
+    pub fn read_whole(&self, path: &str) -> Result<FileBytes, Fault> {
+        let first = self.read_file(path)?;
+        if !first.truncated || first.size > WHOLE {
+            return Ok(first);
+        }
+        let split = format!(
+            "d=$(mktemp -d) && split -a 3 -d -b {PIECE} -- {} \"$d/\" && echo \"$d\"",
+            quoted(path)
+        );
+        let ran = self.exec(&split, 120)?;
+        let dir = ran.output.trim();
+        if ran.exit_code != 0 || !dir.starts_with('/') || dir.contains('\n') {
+            return Err(Fault::Refused(format!("it could not be split: {dir}")));
+        }
+        let pieces = first.size.div_ceil(PIECE as u64);
+        let bytes = (0..pieces).try_fold(Vec::new(), |mut whole, n| {
+            whole.extend(self.read_file(&format!("{dir}/{n:03}"))?.bytes);
+            Ok(whole)
+        });
+        if let Err(e) = self.exec(&format!("rm -rf -- {}", quoted(dir)), 60) {
+            self.log(&format!("om-ple: {dir} was not removed: {e}"));
+        }
+        let bytes: Vec<u8> = bytes?;
+        if bytes.len() as u64 != first.size {
+            return Err(Fault::Refused(format!(
+                "{} of its {} bytes were read; it was changed meanwhile",
+                bytes.len(),
+                first.size
+            )));
+        }
+        Ok(FileBytes {
+            bytes,
+            truncated: false,
+            ..first
+        })
+    }
+
+    /// Writes a whole file (parents are made), a long one in several frames.
     pub fn write_file(&self, path: &str, bytes: &[u8]) -> Result<(), Fault> {
         no_nul("path", path)?;
-        let mut f = Frame::new("write_file");
-        f.text("path", path)
-            .text("content_b64", &B64.encode(bytes))
-            .raw("append", "false");
-        self.request(f, Duration::from_secs(180)).map(|_| ())
+        let (first, rest) = bytes.split_at(bytes.len().min(PIECE));
+        let pieces = std::iter::once(first).chain(rest.chunks(PIECE));
+        for (n, piece) in pieces.enumerate() {
+            let mut f = Frame::new("write_file");
+            f.text("path", path)
+                .text("content_b64", &B64.encode(piece))
+                .raw("append", if n == 0 { "false" } else { "true" });
+            self.request(f, Duration::from_secs(180))?;
+        }
+        Ok(())
     }
 
     /// Makes an HTTP POST from inside the task container.
@@ -448,6 +539,7 @@ impl Session {
         for (name, value) in headers {
             h.text(name, value);
         }
+        let timeout_sec = self.seconds(timeout_sec)?;
         let mut f = Frame::new("http");
         f.text("method", "POST")
             .text("url", url)
@@ -476,15 +568,18 @@ impl Session {
         })
     }
 
-    /// A line of the run's log.
+    /// A line of the run's log. A longer text goes as several, because the
+    /// evaluator cuts each at `LOG_CHARS`.
     pub fn log(&self, text: &str) {
         let text = match &self.child {
             Some(name) => format!("[{name}] {text}"),
             None => text.to_string(),
         };
-        let _ = self.out.send(Outgoing::OneWay(
-            Frame::new("log").text("text", &text).end(),
-        ));
+        for part in parts(&text, LOG_CHARS) {
+            let _ = self
+                .out
+                .send(Outgoing::OneWay(Frame::new("log").text("text", part).end()));
+        }
     }
 
     /// The tokens of one model call, as the endpoint reported them.
@@ -639,7 +734,18 @@ fn idle(e: &tungstenite::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Task;
+    use super::{parts, Task};
+
+    #[test]
+    fn a_long_log_goes_in_parts_the_evaluator_keeps_whole() {
+        assert_eq!(parts("short", 5), ["short"]);
+        assert_eq!(parts("one\ntwo\nthree", 8), ["one\ntwo\n", "three"]);
+        assert_eq!(parts("äöüß", 3), ["äöü", "ß"]);
+        let long = "a line of the receipt\n".repeat(5000);
+        let cut = parts(&long, 20_000);
+        assert!(cut.iter().all(|p| p.chars().count() <= 20_000));
+        assert_eq!(cut.concat(), long);
+    }
 
     fn task(servers: &str) -> String {
         format!(

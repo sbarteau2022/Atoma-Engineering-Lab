@@ -15,6 +15,8 @@ BINARY = "/opt/harness/bin/om-ple"
 
 
 def serve():
+    # The submission never inherits the local replay retention option.
+    os.environ.pop("OM_PLE_RECORDS", None)
     try:
         os.execv(BINARY, [BINARY])
     except OSError as e:

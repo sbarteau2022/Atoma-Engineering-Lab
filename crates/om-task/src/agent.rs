@@ -15,7 +15,8 @@ use std::path::Path;
 /// agent: a governed dispatch's review rules on all of it.
 const TASK_LEVEL: &str = "kept for the whole task: task.json `decisions` (the governed record)";
 
-pub(crate) fn fault(what: &str, detail: impl std::fmt::Display) -> String {
+/// A refusal by name, with what it is about.
+pub fn fault(what: &str, detail: impl std::fmt::Display) -> String {
     format!("report: {what} ({detail})")
 }
 
@@ -25,8 +26,14 @@ const NO_READING: &str =
 const NO_TAP: &str = "the run was not timed (run om-loop with --tap)";
 const UNWRITTEN: &str =
     "the run did not close and wrote no transcript; om-loop recover keeps the chain and store only";
+const NOT_KEPT: &str =
+    "the run says it keeps no transcript; each request's digest is in times.log only";
 const NOT_ASKED: &str = "the loop could not ask the model, so nothing was sent";
 const BEFORE: &str = "it was made by the run this one was started from, whose times.log has it";
+
+/// The line of `run.txt` by which a run says it writes no transcript: a missing
+/// one is then no sign of a folder that was changed.
+pub const NO_TRANSCRIPT: &str = "transcript: not kept";
 
 /// What an agent was doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -213,12 +220,12 @@ impl Recorded {
         let rows = om_telemetry::project_folder(dir).map_err(|e| e.to_string())?;
         let mut calls = rows.model_calls.clone();
         calls.sort_by_key(|c| (c.turn, c.attempt));
-        let times = om_seal::harness_times(dir, rows.runs[0].plan).map_err(|e| e.to_string())?;
+        let times = crate::run::harness_times(dir, rows.runs[0].plan).map_err(|e| e.to_string())?;
         let file = ["loop.log", "loop.partial.log"].map(|f| dir.join(f));
         let file = if file[0].exists() { &file[0] } else { &file[1] };
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
         let origin = Origin::read(dir, &log).map_err(|e| e.to_string())?;
-        let word = |e: &LoopReceipt| (om_ares::record::loop_word(&e.body().kind), e.digest());
+        let word = |e: &LoopReceipt| (om_coord::loop_word(&e.body().kind), e.digest());
         let mut r = Recorded {
             chain: log.entries().iter().map(word).collect(),
             spans: spans(&rows)?,
@@ -255,7 +262,8 @@ impl Recorded {
     /// did not close and whose transcript is absent or lists no request the
     /// requests are not compared, and the report says so; the count against
     /// the chain's attempts below still holds. A transcript that cannot be
-    /// read stays an error.
+    /// read stays an error. A run that said in `run.txt` that it keeps none
+    /// ([`NO_TRANSCRIPT`]) is not compared either.
     ///
     /// Returns whether the requests were compared, or why not.
     fn hold_times(&self, dir: &Path) -> Result<Had<bool>, String> {
@@ -274,7 +282,10 @@ impl Recorded {
             .filter(|d| *d != Digest32::ZERO)
             .collect();
         let sent = transcript(dir)?;
-        let checked = if sent.is_empty() && !self.finished() {
+        let facts = om_harness::run_facts(dir).map_err(|e| e.to_string())?;
+        let checked = if sent.is_empty() && facts.iter().any(|l| l == NO_TRANSCRIPT) {
+            Err(NOT_KEPT.to_string())
+        } else if sent.is_empty() && !self.finished() {
             Err(UNWRITTEN.to_string())
         } else {
             Ok(true)
@@ -479,7 +490,7 @@ fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
     if !dir.join("transcript").exists() {
         return Ok(Vec::new());
     }
-    let files = om_seal::requests(dir).map_err(|e| e.to_string())?;
+    let files = crate::run::requests(dir).map_err(|e| e.to_string())?;
     let all: Result<_, std::io::Error> = files.iter().map(digest).collect();
     all.map_err(|e| fault("cannot read the transcript", e))
 }
