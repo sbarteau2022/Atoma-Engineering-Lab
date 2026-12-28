@@ -22,7 +22,7 @@ jobs:
       # As piece-parity.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
       MLX_METAL_GPU_ARCH: applegpu_g13g
       WIDTH: ${{ matrix.width }}
-      COUNT: 4
+      COUNT: 250
       MAIN: 9d59e281328310a41d162939b61b53e5604a1d314d2d7c26d40b635ea89f657d
     strategy:
       fail-fast: false
@@ -30,7 +30,7 @@ jobs:
       max-parallel: 4
       matrix:
         width: [8bit, 4bit]
-        first: [4100]
+        first: [2600, 2850, 3100, 3350, 3600, 3850]
         include:
           # As piece-parity.yml: the checkpoint's commit on the Hub, its file's SHA-256, the weights digest of R-012 and R-017.
           - width: 8bit

@@ -21,3 +21,6 @@ Expected: ERROR LOWER 95 %, about 0.985. MISSES FEWER 45 %, NOT SETTLED 50 %: a 
 Beside it, deciding nothing: each width alone; main over mlx, a second look at PR-JUDGE-RATE's 1.296 (there mlx was eight copies).
 No prompts are added after reading. The change alters bits, so whatever is read, it needs the parity proof and new kernel answers, and the
   owner's yes, before it goes to main.
+
+Pilot (run 52310616804, both widths, before the run on the set; an earlier one found no machine): main emulated has main's bits and the fix
+  emulated has the fix's bits, and the fix has main's bits at no position. No error was read. The set is run with nothing else changed.
