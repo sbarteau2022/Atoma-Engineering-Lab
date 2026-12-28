@@ -1705,7 +1705,6 @@ pub fn plan_sourced(
         prefill_chunk: page_tokens,
         prefix_cache,
         max_waiting: cfg.max_waiting,
-        persist: false,
         spill_snapshots: cfg.restore_points.is_some(),
         prefix_index,
         // The scheduler refuses a recurrent model with no stride, and reads it
@@ -2239,7 +2238,7 @@ mod tests {
                 assert_eq!((s.prefill_chunk, s.page_tokens), (page(), page()));
                 assert_eq!(s.page_count, n * context_tokens.div_ceil(page()));
                 assert_eq!(s.snapshot_count, n * 2);
-                assert!(!s.prefix_cache && !s.persist);
+                assert!(!s.prefix_cache);
                 assert_eq!(s.mode, DetMode::Deterministic);
             }
         }
@@ -2341,7 +2340,7 @@ mod tests {
             };
             let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &dag).unwrap();
             let pages = context_tokens / page();
-            assert!(s.prefix_cache && !s.persist);
+            assert!(s.prefix_cache);
             assert_eq!(s.prefix_index, om_sched::PrefixIndex::Dag);
             assert_eq!(s.checkpoint_stride, Some(stride));
             assert_eq!(s.snapshot_count, n * (2 + pages.div_ceil(stride)));
@@ -3120,10 +3119,9 @@ mod tests {
     /// widths the memory held down, and refusals, move.
     #[test]
     fn each_proven_row_plans_as_main_did() {
-        let want: Vec<&str> = include_str!("../testdata/mlx-plan-0b7998f.txt")
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .collect();
+        // The pin still names `persist`, off in every plan; the setting is gone.
+        let pin = include_str!("../testdata/mlx-plan-0b7998f.txt").replace("persist: false, ", "");
+        let want: Vec<&str> = pin.lines().filter(|l| !l.starts_with('#')).collect();
         for (p, as_main) in PROVEN.iter().flat_map(|p| [(p, true), (p, false)]) {
             let mut facts = read_facts(&proven_towers(), p).unwrap();
             if as_main {

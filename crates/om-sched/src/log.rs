@@ -64,14 +64,11 @@ use om_ir::OmError;
 use sha2::{Digest, Sha256};
 
 /// First bytes of an input log file.
-pub const INPUT_LOG_MAGIC: &[u8; 18] = b"om-sched-input-log";
+pub(crate) const INPUT_LOG_MAGIC: &[u8; 18] = b"om-sched-input-log";
 /// First bytes of a decision log file.
-pub const DECISION_LOG_MAGIC: &[u8; 21] = b"om-sched-decision-log";
+pub(crate) const DECISION_LOG_MAGIC: &[u8; 21] = b"om-sched-decision-log";
 /// The log file version this build writes and reads.
 pub const LOG_VERSION: u16 = 1;
-/// The longest body a log frame may hold; [`Log::decode_verified`] refuses a
-/// longer one. A prompt may be 16 Mi tokens, 64 MiB.
-pub const MAX_BODY_BYTES: usize = 1 << 28;
 
 /// SHA-256 of `bytes`.
 pub fn sha256(bytes: &[u8]) -> Digest32 {
@@ -390,7 +387,7 @@ impl<B: Body> Log<B> {
     fn put_frames(&self, out: &mut Vec<u8>) {
         for r in &self.receipts {
             let body = r.body.encode();
-            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            out.extend_from_slice(&crate::codec::len_bytes(body.len()));
             out.extend_from_slice(&body);
             out.extend_from_slice(&r.digest.0);
         }
@@ -432,7 +429,6 @@ impl<B: Body> Log<B> {
         let mut pos = header;
         while pos < bytes.len() {
             let index = receipts.len();
-            let frame_at = pos;
             let len_end = pos + 4;
             let Some(len_bytes) = bytes.get(pos..len_end) else {
                 return Err(log_refuse(
@@ -444,15 +440,6 @@ impl<B: Body> Log<B> {
             let body_len =
                 u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]])
                     as usize;
-            if body_len > MAX_BODY_BYTES {
-                return Err(log_refuse(
-                    B::NAME,
-                    "a body is longer than the limit",
-                    format!(
-                        "offset={frame_at}, receipt={index}, len={body_len}, max={MAX_BODY_BYTES}"
-                    ),
-                ));
-            }
             let body_at = len_end;
             let digest_at = body_at + body_len;
             let end = digest_at + 32;

@@ -114,7 +114,7 @@ fn the_default_policy_never_shrinks() {
 }
 
 #[test]
-fn an_evicted_block_computed_again_is_counted_once_and_an_adopt_is_not() {
+fn an_evicted_block_computed_again_is_counted_once() {
     let mut k = cfg(false, true);
     k.page_count = 8;
     let mut s = session_with(k, Box::new(FcfsReuse));

@@ -41,3 +41,5 @@ an audit note under any folder of .10x * and under any folder called notes *; in
 always passes, folders below src not read, f16 and f128 not seen.
 Noticed only with a real model: mlx_engine without its call to check_mlx (tests/mlx_real_model.rs, another_geometry_is_refused_naming_what_differs).
 Noticed by none: the three missing syncs (a file's, its folder's, the five logs'). That needs a power cut.
+
+CERTIFIED: PR 308 at f02175bb4914e5dc013520565b8a19b926d4fb1d78b4ddc9e5267461c97030cd

@@ -17,6 +17,7 @@
 //! Replay needs nothing but the log and the policy: no clock, no engine, no
 //! files.
 
+use crate::abi::{RECORDED_ABI_VERSIONS, RT_ABI_VERSION};
 use crate::log::{DecisionLog, InputLog};
 use crate::machine::{Applied, SchedulerCore};
 use crate::policy::{policy_digest, Policy};
@@ -35,13 +36,22 @@ fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("sched.replay: {what} ({detail})"))
 }
 
-/// Replays `inputs` under `policy`.
+/// Replays `inputs` under `policy`, with plans in this build's ABI version.
+/// The record of an older build needs [`verify`], which finds its version.
 ///
 /// Refuses a log that is empty, does not start with `Open`, was made under
 /// another policy (its first body names the policy digest), or whose inputs
 /// do not reproduce: the receipt the core seals for an input must equal the
 /// receipt in the log, digest for digest.
 pub fn replay(inputs: &InputLog, policy: Box<dyn Policy>) -> Result<Replayed, OmError> {
+    replay_in(inputs, policy, RT_ABI_VERSION)
+}
+
+fn replay_in(
+    inputs: &InputLog,
+    policy: Box<dyn Policy>,
+    version: u32,
+) -> Result<Replayed, OmError> {
     let Some(first) = inputs.receipts().first() else {
         return Err(refuse("the input log is empty", "receipts=0"));
     };
@@ -69,6 +79,7 @@ pub fn replay(inputs: &InputLog, policy: Box<dyn Policy>) -> Result<Replayed, Om
     };
     let (mut core, applied) =
         SchedulerCore::open(config.clone(), pages.clone(), snapshots.clone(), policy)?;
+    core.write_plans_in(version);
     let mut decisions = DecisionLog::new();
     let check = |index: usize, applied: Applied, decisions: &mut DecisionLog| {
         if applied.input.digest() != inputs.receipts()[index].digest() {
@@ -95,24 +106,29 @@ pub fn replay(inputs: &InputLog, policy: Box<dyn Policy>) -> Result<Replayed, Om
 }
 
 /// Replays `inputs` and checks that the decisions equal `decisions`, receipt
-/// by receipt and byte for byte. Returns the replayed core on success.
+/// by receipt and byte for byte, with plans in the ABI version the record was
+/// made in ([`RECORDED_ABI_VERSIONS`]). Returns the replayed core on success.
 pub fn verify(
     inputs: &InputLog,
     decisions: &DecisionLog,
-    policy: Box<dyn Policy>,
+    mut policy: Box<dyn Policy>,
 ) -> Result<SchedulerCore, OmError> {
-    let replayed = replay(inputs, policy)?;
-    if replayed.decisions.encode() != decisions.encode() {
-        return Err(refuse(
-            "the replayed decisions differ from the kept ones",
-            format!(
-                "replayed={}, kept={}, replayed_head={}, kept_head={}",
-                replayed.decisions.len(),
-                decisions.len(),
-                replayed.decisions.head(),
-                decisions.head()
-            ),
-        ));
+    let mut tried = Vec::new();
+    for version in RECORDED_ABI_VERSIONS {
+        let replayed = replay_in(inputs, policy, version)?;
+        if replayed.decisions.encode() == decisions.encode() {
+            return Ok(replayed.core);
+        }
+        tried.push(format!("abi={version} head={}", replayed.decisions.head()));
+        policy = replayed.core.into_policy();
     }
-    Ok(replayed.core)
+    Err(refuse(
+        "the replayed decisions differ from the kept ones",
+        format!(
+            "kept={}, kept_head={}, replayed: {}",
+            decisions.len(),
+            decisions.head(),
+            tried.join(", ")
+        ),
+    ))
 }

@@ -1,0 +1,49 @@
+om-sched: predictions, written before they were measured.
+Written 2026-12-28 on df4d8cee (main).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does: it decides. Requests, ticks and step results go in; which requests run, what each step holds, which pages are
+evicted and who is preempted come out. It reads no clock, no file and no engine. Every input and every decision is sealed into a
+chained log, and the decisions are a function of the inputs and a named policy.
+
+Trust boundary: the caller (om-drive) is trusted to pass inputs in order. A request's content is not: a client chooses its tokens,
+stop tokens and lane. A log file is not. The chain has no key, so a whole log made anew is only refused if its head is held apart.
+If this layer fails, om-seal still shows that a log was changed; nothing behind it shows that a decision was wrong.
+
+Already seen while reading or probing, and so not predictions: SCH-1 to SCH-8 (the SITREP lists them).
+
+LIST A. Checked before the fixes are merged.
+
+A1  No single changed bit of a recorded log is accepted.
+    Check: every bit of the fixture's inputs.log and decisions.log flipped in turn; decode_verified with the right head.
+    Predicted: 0 accepted, 0 panics. Wrong with one of either.
+A2  The pinned digests are the same on ARM64 and on a big-endian machine.
+    Check: scripts/verify/crate_bits.sh om-sched. Predicted: all pass unchanged. Wrong with one differing digest.
+A3  The tests let at least one changed line in twenty pass unnoticed.
+    Check: cargo-mutants on the non-test source with the crate's own tests. Predicted: 5 % or more survive. Wrong if under 5 %.
+A4  A full waiting queue makes a step cost more than ten times as much.
+    Check: before the fixes, release build; one running request, 127 waiting with 8,000-token prompts that cannot be admitted,
+    against none waiting; median of 1,000 decode steps under fcfs-lane with the page index.
+    Predicted: over 10 times. Wrong at 10 or under.
+A5  After the fix, whatever is applied, the sealed input log reads back.
+    Check: 100,000 random inputs with every length on, over and far over each limit, all kinds of event.
+    Predicted: 0 logs refused. Wrong with one.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+    The field-wide forecast is F1 to F5 of the project's frontier report (2026-12-24). Papers read as abstracts only.
+
+B1  Cache retention is told, not guessed.                                                         (60 %, by end of 2028)
+    Pattern: first guess the tool's time (Continuum 2511.02230), then find that no guess made before the call can know it and have the
+    tool report its progress (2609.18849); fancy eviction does not carry over from classical caches (2609.28870).
+    The step not taken: the report is an input of the scheduler's own log, so the choice it caused can be replayed and scored.
+    Wrong if neither vLLM nor SGLang documents a request field that says when a session comes back by 31 Dec 2028.
+B2  Admission is bounded by what the cache can hold, with a stated limit.                          (55 %, by end of 2028)
+    Pattern: thrashing is measured (2611.20106), given a stability limit (2612.29390), then refused early (SALT 2612.11196, CARTA
+    2612.14381).
+    The step not taken: the limit is computed exactly from the pool, not tuned, and a refusal names it.
+    Wrong if no serving engine refuses or holds a session by default because of its cached prefix by 31 Dec 2028.
+B3  The scheduler proves its page account on every step.                                          (45 %, by end of 2028)
+    Pattern: a study of cache bugs, then a checker beside the engine (KVGuard 2611.06138), and state checked where it is used and not
+    where it was written (2611.29004).
+    The step not taken: the check costs time in proportion to what the step changed, so it is always on.
+    Wrong if neither vLLM nor SGLang ships a page check that is on in production by default by 31 Dec 2028.
