@@ -1689,11 +1689,20 @@ mod access_lists {
         chmod_a(ALLOW, &dir);
         assert_eq!(held.keep_again(), Ok(Again::Closed));
         assert!(!lists(&dir));
-        // A directory its owner cannot open is asked by name.
+        // The list lets everyone read, so also the owner whose mode does not:
+        // the directory opens and is closed like any other.
         chmod_a(ALLOW, &dir);
         set(&dir, 0o000);
+        assert_eq!(keep(&dir), Ok(Kept::Closed));
+        assert!(!lists(&dir));
+        // One that gives a right and not that of reading: the directory does
+        // not open, and its list is asked for by name.
+        chmod_a("everyone allow add_file", &dir);
+        set(&dir, 0o000);
         if !root() {
-            assert!(keep(&dir).is_err(), "a list was not seen");
+            let refused = keep(&dir).unwrap_err();
+            assert!(refused.contains("cannot open"), "{refused}");
+            assert!(lists(&dir), "a refusal changed the list");
             assert_eq!(keep_again(&dir), Ok(Kept::Closed));
             assert!(!lists(&dir));
         }
