@@ -5,7 +5,7 @@
 //!
 //! Provenance: written in this repository (packet BRIGADE-PLE, 2026-12-28).
 //! No source file is carried. The page and the log of each agent are
-//! `om-report`'s; the replays are `om-harness`'s and `om-coord`'s own.
+//! `om-task`'s; the replays are `om-harness`'s and `om-coord`'s own.
 //!
 //! ```text
 //! RECORD/N/                    one run of one agent: plan, chain, store, times
@@ -40,9 +40,9 @@ use om_harness::ir::harness_loop::bus::CoordinatorPolicy;
 use om_harness::ir::harness_loop::LoopPlan;
 use om_harness::{replay_loop, sha256, DirStore, LoopLog};
 use om_json::Node;
-use om_report::agent::{Agent, Recorded};
-use om_report::json::Json;
-use om_report::{order_of, Task};
+use om_task::agent::{Agent, Recorded};
+use om_task::json::Json;
+use om_task::{order_of, Task};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;

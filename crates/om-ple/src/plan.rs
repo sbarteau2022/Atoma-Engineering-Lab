@@ -36,7 +36,7 @@ use om_harness::{
 };
 use om_harness_model::coord_run::propose_tool;
 use om_harness_model::journal::{FileJournal, FILE_JOURNAL};
-use om_report::agent::NO_TRANSCRIPT;
+use om_task::agent::NO_TRANSCRIPT;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};

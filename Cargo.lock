@@ -3745,6 +3745,7 @@ dependencies = [
  "om-sched",
  "om-seal",
  "om-server",
+ "om-task",
  "om-telemetry",
  "om-times",
  "om-torus",
@@ -3833,7 +3834,7 @@ dependencies = [
  "om-ir",
  "om-json",
  "om-private",
- "om-report",
+ "om-task",
  "om-times",
  "rustls",
  "rustls-native-certs",
@@ -3880,9 +3881,8 @@ dependencies = [
  "om-json",
  "om-private",
  "om-seal",
- "om-telemetry",
+ "om-task",
  "om-times",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3921,6 +3921,7 @@ dependencies = [
  "om-ir",
  "om-sched",
  "om-server",
+ "om-task",
  "om-times",
  "sha2 0.10.9",
 ]
@@ -3954,6 +3955,20 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tokio-rustls",
+]
+
+[[package]]
+name = "om-task"
+version = "0.1.0"
+dependencies = [
+ "om-coord",
+ "om-harness",
+ "om-harness-model",
+ "om-ir",
+ "om-json",
+ "om-telemetry",
+ "om-times",
+ "sha2 0.10.9",
 ]
 
 [[package]]

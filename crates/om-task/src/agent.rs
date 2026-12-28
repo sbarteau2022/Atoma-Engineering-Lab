@@ -15,7 +15,8 @@ use std::path::Path;
 /// agent: a governed dispatch's review rules on all of it.
 const TASK_LEVEL: &str = "kept for the whole task: task.json `decisions` (the governed record)";
 
-pub(crate) fn fault(what: &str, detail: impl std::fmt::Display) -> String {
+/// A refusal by name, with what it is about.
+pub fn fault(what: &str, detail: impl std::fmt::Display) -> String {
     format!("report: {what} ({detail})")
 }
 
@@ -219,12 +220,12 @@ impl Recorded {
         let rows = om_telemetry::project_folder(dir).map_err(|e| e.to_string())?;
         let mut calls = rows.model_calls.clone();
         calls.sort_by_key(|c| (c.turn, c.attempt));
-        let times = om_seal::harness_times(dir, rows.runs[0].plan).map_err(|e| e.to_string())?;
+        let times = crate::run::harness_times(dir, rows.runs[0].plan).map_err(|e| e.to_string())?;
         let file = ["loop.log", "loop.partial.log"].map(|f| dir.join(f));
         let file = if file[0].exists() { &file[0] } else { &file[1] };
         let log = LoopLog::read_verified(file, rows.runs[0].run_id).map_err(|e| e.to_string())?;
         let origin = Origin::read(dir, &log).map_err(|e| e.to_string())?;
-        let word = |e: &LoopReceipt| (om_ares::record::loop_word(&e.body().kind), e.digest());
+        let word = |e: &LoopReceipt| (om_coord::loop_word(&e.body().kind), e.digest());
         let mut r = Recorded {
             chain: log.entries().iter().map(word).collect(),
             spans: spans(&rows)?,
@@ -489,7 +490,7 @@ fn transcript(dir: &Path) -> Result<Vec<Digest32>, String> {
     if !dir.join("transcript").exists() {
         return Ok(Vec::new());
     }
-    let files = om_seal::requests(dir).map_err(|e| e.to_string())?;
+    let files = crate::run::requests(dir).map_err(|e| e.to_string())?;
     let all: Result<_, std::io::Error> = files.iter().map(digest).collect();
     all.map_err(|e| fault("cannot read the transcript", e))
 }

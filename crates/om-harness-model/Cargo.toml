@@ -83,6 +83,7 @@ om-seal = { path = "../om-seal" }
 om-ares = { path = "../om-ares" }
 # Packet REPORT: the report of the runs and dispatches the tests make.
 om-report = { path = "../om-report" }
+om-task = { path = "../om-task" }
 om-discover = { path = "../om-discover" }
 om-transduce = { path = "../om-transduce" }
 # Packet SYS: the system gate verifies the killed and the closed server runs
