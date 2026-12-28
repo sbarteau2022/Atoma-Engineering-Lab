@@ -1,30 +1,40 @@
-//! The brigade: the lead of a task hands scoped packages to engineers, QA
-//! signs each one, and an auditor reads the whole.
+//! The brigade: the lead of a task hands scoped packages to engineers, those
+//! named for a package sign it before the lead gets it, and the auditor and QA
+//! sign the whole.
 //!
 //! Provenance: written in this repository (packets PLE-2, 2026-12-22, and
 //! BRIGADE-PLE, 2026-12-27). No source file is carried. The rules are the
-//! owner's of 2026-12-25 (ONE_MIND.md section 8.4.71).
+//! owner's of 2026-12-25 (ONE_MIND.md section 8.4.71) and 2026-12-27 (section
+//! 8.4.78).
 //!
-//! - Every agent is another run of the same loop, and none but the lead has a
-//!   shell. An engineer reads the task's files and writes only what its
-//!   package owns, in a workspace of its own ([`crate::workspace`]).
+//! - Every agent is another run of the same loop, in a workspace of its own
+//!   ([`crate::workspace`]), and none but the lead has a shell. It is sent out
+//!   with a scoped report ([`crate::context::scoped`]), which also stands at
+//!   `/SITREP.md` in its workspace.
 //! - The lead sets each package's check when it gives the package out. The
 //!   harness runs it when the engineer hands in, and a package that fails is
-//!   not handed in. Then QA, another run that sees the package and not the
-//!   engineer's words, runs it again, reads the work and signs or returns it.
+//!   not handed in. The harness then takes the digests of its files.
+//! - Those the package names, and by default the adversarial auditor and QA,
+//!   each read those files in a fresh workspace, at the same time, and sign the
+//!   digests or file faults. None of them sees the engineer's words, scratch
+//!   folder or the other's work. A fault sends the package back to its
+//!   engineer for another round; only a package all of them signed is
+//!   certified ([`work`]).
 //! - Only the lead puts a package in the real folder, one at a time
-//!   ([`crate::workspace::integrate`]).
-//! - The auditor sees the task, the master report and the files, never what
-//!   an engineer said of them.
+//!   ([`crate::workspace::integrate`]). When the last is in, the auditor and QA
+//!   read the whole and sign it ([`sign_off`]).
 //! - Before any agent starts, its workspace, its record and its end of the
 //!   coordinator's bus are shown to work; if one does not, none starts.
-//! - A subagent is told nothing of time or cost. One that was stopped before
-//!   it finished has not done its package, whatever it says.
+//! - A subagent is told how long it has, and nothing of tokens or cost. One
+//!   that was stopped before it finished has nothing certified.
 
-use crate::board::{texts, Board, Package, Sitrep, State};
+use crate::board::{Finding, Package, Seat, State, Unsigned, RESULT};
+use crate::context::{scoped, Graph};
 use crate::coordinate::watched;
+use crate::packet::{self, clip, within, Packet, Role, BLOCKED};
 use crate::plan::{run_agent, Desk, Ended};
-use crate::workspace;
+use crate::workspace::{self, Base};
+use crate::{board, code};
 use om_coord::SpoolEndpoint;
 use om_json::Node;
 use std::fmt::Write as _;
@@ -34,323 +44,19 @@ use std::time::{Duration, Instant};
 /// The most packets of one call, whatever the settings say. The evaluator
 /// serves eight requests at once.
 pub const MAX_PACKETS: u32 = 4;
+/// The most rounds of one package in one call.
+const MAX_ROUNDS: u32 = 3;
 /// Under this no packet is given out: a child would only spend the time.
-const LEAST_LEFT: Duration = Duration::from_secs(300);
-/// Under this no audit is started, and the lead's finish does not ask for one.
-pub const LEAST_FOR_AUDIT: Duration = Duration::from_secs(150);
+pub const LEAST_LEFT: Duration = Duration::from_secs(300);
+/// Under this a package does not go back to its engineer for another round.
+const LEAST_ROUND: Duration = Duration::from_secs(240);
+/// Under this nobody is asked to sign, and the lead's finish does not wait
+/// for it.
+pub const LEAST_TO_SIGN: Duration = Duration::from_secs(150);
+/// Who signs the whole result, always.
+pub const WHOLE: [Seat; 2] = [Seat::Auditor, Seat::Qa];
 /// The most of one child's report the lead is given.
 const REPORT_BYTES: usize = 6_000;
-/// Where the workspaces are.
-const PACKETS: &str = "/tmp/packets";
-/// The word an engineer's summary starts with when it hands the package back.
-pub const BLOCKED: &str = "BLOCKED";
-pub const AUDITOR: &str = "auditor";
-/// The four kinds of case a package's brief must answer for.
-pub const EDGES: [(&str, &str); 4] = [
-    ("edge_acts_of_god", "Acts of God: extreme or outside events the work must stand (a missing input, an extreme load, an interruption), and what to do."),
-    ("edge_code", "Code: what the governing standard or the program itself can get wrong at its limits, and what to do."),
-    ("edge_environment", "Environment: units, formats, locale, coordinate systems, missing programs, and what to do."),
-    ("edge_wear", "Wear: tolerance, rounding, degradation and repeated runs, and what to do."),
-];
-
-/// What an agent is to the task. The lead has no packet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
-    Engineer,
-    Qa,
-    Auditor,
-}
-
-/// One subagent's piece of work.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Packet {
-    /// The package's name; [`AUDITOR`] for the audit.
-    pub name: String,
-    pub role: Role,
-    /// Everything the agent is told.
-    pub brief: String,
-    /// Absolute paths, each a file or a directory with all it holds.
-    pub owns: Vec<String>,
-    /// The command that decides whether the package can be handed in.
-    pub check: String,
-    /// The package's workspace: a folder that mirrors `/`.
-    pub root: String,
-    /// Whether it may use the task's own applications.
-    pub apps: bool,
-}
-
-impl Packet {
-    pub fn root_of(name: &str) -> String {
-        format!("{PACKETS}/{name}")
-    }
-
-    /// The agent's name on the coordinator's bus and in the log.
-    pub fn agent(&self) -> String {
-        match self.role {
-            Role::Engineer | Role::Auditor => self.name.clone(),
-            Role::Qa => format!("qa-{}", self.name),
-        }
-    }
-
-    /// Where the agent may always write.
-    pub fn scratch(&self) -> String {
-        match self.role {
-            Role::Engineer => format!("{}/scratch", self.root),
-            Role::Qa | Role::Auditor => Packet::root_of(&self.agent()),
-        }
-    }
-
-    fn owned(&self, path: &str) -> bool {
-        self.owns.iter().any(|own| within(path, own))
-    }
-
-    pub fn may_write(&self, path: &str) -> bool {
-        (self.role == Role::Engineer && self.owned(path)) || within(path, &self.scratch())
-    }
-
-    /// Where an absolute path is on the disk: what the package owns is in its
-    /// workspace, everything else where it always was.
-    pub fn place(&self, path: &str) -> String {
-        if self.owned(path) {
-            format!("{}{path}", self.root)
-        } else {
-            path.to_string()
-        }
-    }
-}
-
-/// `path` made absolute from `workdir`, with `.` and `..` worked out in the
-/// text. A symbolic link is not followed.
-pub fn absolute(workdir: &str, path: &str) -> String {
-    let whole = if path.starts_with('/') {
-        path.to_string()
-    } else {
-        format!("{workdir}/{path}")
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for part in whole.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            part => parts.push(part),
-        }
-    }
-    format!("/{}", parts.join("/"))
-}
-
-pub fn within(path: &str, own: &str) -> bool {
-    path == own
-        || path
-            .strip_prefix(own)
-            .is_some_and(|rest| rest.starts_with('/') || own == "/")
-}
-
-fn word<'n>(packet: &'n Node, key: &str) -> Option<&'n str> {
-    packet
-        .get(key)
-        .and_then(|m| m.value.as_str())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-}
-
-/// The paths a packet owns, or why it may not own one.
-fn owns(workdir: &str, name: &str, packet: &Node) -> Result<Vec<String>, String> {
-    let mut out: Vec<String> = Vec::new();
-    for entry in packet
-        .get("owns")
-        .and_then(|m| m.value.as_array())
-        .into_iter()
-        .flatten()
-    {
-        // A path that is not text is refused, not dropped: a dropped one
-        // would leave the packet owning less than the lead gave it.
-        let path = entry
-            .as_str()
-            .filter(|p| !p.trim().is_empty())
-            .ok_or_else(|| format!("the packet {name:?} owns something that is not a path"))?;
-        let path = absolute(workdir, path);
-        if within(&absolute(workdir, ""), &path) {
-            return Err(format!(
-                "the packet {name:?} would own {path}, which holds the whole working directory; name the files it writes"
-            ));
-        }
-        if within(&path, PACKETS) || within(PACKETS, &path) {
-            return Err(format!(
-                "the packet {name:?} would own {path}; {PACKETS} is where the workspaces are"
-            ));
-        }
-        out.push(path);
-    }
-    Ok(out)
-}
-
-/// What the lead decided that this packet needs: the givens and requirements
-/// it names, word for word from the master report.
-fn share(report: &Sitrep, name: &str, packet: &Node) -> Result<String, String> {
-    let mut out = String::new();
-    let givens = texts(packet, "givens");
-    if !givens.is_empty() {
-        out.push_str("Givens, each with the source it was read from:\n");
-    }
-    for wanted in &givens {
-        let given = report.givens.iter().find(|g| g.name == *wanted).ok_or_else(|| {
-            format!("the packet {name:?} rests on the given {wanted:?}, which the master report does not hold; establish it, file the report again, then give the packet out")
-        })?;
-        let _ = writeln!(out, "- {} = {} [{}]", given.name, given.value, given.source);
-    }
-    let wanted = texts(packet, "requirements");
-    if wanted.is_empty() {
-        return Err(format!(
-            "the packet {name:?} names no requirement of the master report"
-        ));
-    }
-    out.push_str("Requirements it must meet:\n");
-    for id in &wanted {
-        let r = report.requirements.iter().find(|r| r.id == *id).ok_or_else(|| {
-            format!("the packet {name:?} names the requirement {id:?}, which the master report does not hold")
-        })?;
-        let _ = writeln!(out, "- {}: {} (checked by: {})", r.id, r.text, r.check);
-    }
-    Ok(out)
-}
-
-/// The packets of a call with each one's role title, or why the group is
-/// refused.
-fn packets(
-    workdir: &str,
-    board: &Board,
-    args: &Node,
-    most: u32,
-) -> Result<Vec<(Packet, String)>, String> {
-    let report = board.sitrep().ok_or(
-        "there is no master report yet; file it with the sitrep tool before you give work out",
-    )?;
-    let list = args
-        .get("packets")
-        .and_then(|m| m.value.as_array())
-        .ok_or("the argument packets is missing")?;
-    if list.is_empty() || list.len() > most as usize {
-        return Err(format!(
-            "give 1 to {most} packets; there were {}",
-            list.len()
-        ));
-    }
-    let mut out: Vec<(Packet, String)> = Vec::new();
-    for packet in list {
-        let name = word(packet, "name").ok_or("a packet has no name")?;
-        let needed = |key: &str| {
-            word(packet, key).ok_or_else(|| format!("the packet {name:?} has no {key}"))
-        };
-        let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-        if !name.chars().all(plain) || name.len() > 40 {
-            return Err(format!(
-                "the packet name {name:?} is over 40 characters or holds more than letters, digits, - and _"
-            ));
-        }
-        if name.starts_with("qa-") || [AUDITOR, "coordinator"].contains(&name) {
-            return Err(format!("the name {name:?} is kept for the harness"));
-        }
-        let owns = owns(workdir, name, packet)?;
-        let check = word(packet, "check").unwrap_or("");
-        if !owns.is_empty() && ["", ":", "true", "exit 0"].contains(&check) {
-            return Err(format!(
-                "the packet {name:?} writes files, so it needs a check: a command that fails when they are wrong"
-            ));
-        }
-        if let Some(own) = owns.iter().find(|own| check.contains(own.as_str())) {
-            return Err(format!(
-                "the check of {name:?} names {own} by its whole path; it runs in the package's copy of the working directory, so name files relative to that directory"
-            ));
-        }
-        for needs in texts(packet, "needs") {
-            if board.package(&needs).map(|p| p.state) != Some(State::Integrated) {
-                return Err(format!(
-                    "the packet {name:?} needs {needs:?}, which is not integrated yet"
-                ));
-            }
-        }
-        for signed in board.waiting() {
-            let theirs = board.package(&signed).map_or(Vec::new(), |p| p.owns);
-            if signed != name && overlap(&owns, &theirs).is_some() {
-                return Err(format!(
-                    "the packet {name:?} would write a file of {signed:?}, which is certified and not integrated yet"
-                ));
-            }
-        }
-        for (other, _) in &out {
-            if other.name == name {
-                return Err(format!("two packets are named {name:?}"));
-            }
-            if let Some(path) = overlap(&owns, &other.owns) {
-                return Err(format!(
-                    "the packets {:?} and {name:?} would both write {path}; give each file one owner",
-                    other.name
-                ));
-            }
-        }
-        let role = needed("role")?.to_string();
-        let mut brief = format!(
-            "Your package: {name}. Your role: {}.\n\nThe objective it serves: {}\nEnvironment: {}\n\nWhat to do:\n{}\n\n{}",
-            role.replace('_', " "),
-            report.objective,
-            report.environment,
-            needed("brief")?,
-            share(&report, name, packet)?
-        );
-        brief.push_str("Edge cases to answer for:\n");
-        for (key, _) in EDGES {
-            let _ = writeln!(
-                brief,
-                "- {}: {}",
-                key.trim_start_matches("edge_").replace('_', " "),
-                needed(key)?
-            );
-        }
-        if let Some(State::Returned(faults)) = board.package(name).map(|p| p.state) {
-            brief.push_str("\nThis package was handed back. Your earlier files are still in your workspace. What was found:\n");
-            for fault in faults {
-                let _ = writeln!(brief, "- {fault}");
-            }
-        }
-        let packet = Packet {
-            name: name.to_string(),
-            role: Role::Engineer,
-            brief,
-            owns,
-            check: check.to_string(),
-            root: Packet::root_of(name),
-            apps: packet
-                .get("uses_applications")
-                .and_then(|m| m.value.as_bool())
-                .unwrap_or(false),
-        };
-        out.push((packet, role));
-    }
-    Ok(out)
-}
-
-/// A path both would write.
-fn overlap(a: &[String], b: &[String]) -> Option<String> {
-    a.iter().find_map(|x| {
-        b.iter()
-            .find(|y| within(x, y) || within(y, x))
-            .map(|y| if x.len() > y.len() { x } else { y }.clone())
-    })
-}
-
-/// `text` cut to `most` bytes at a character, saying so.
-pub fn clip(text: &str, most: usize) -> String {
-    if text.len() <= most {
-        return text.to_string();
-    }
-    let at = (0..=most)
-        .rev()
-        .find(|i| text.is_char_boundary(*i))
-        .unwrap_or(0);
-    format!("{}\n[cut: the whole is {} bytes]", &text[..at], text.len())
-}
 
 /// What a run of a subagent came to: its report, or why it has none. A run
 /// that was stopped or gave up is not done, whatever it wrote.
@@ -368,128 +74,377 @@ fn report(ended: Result<Ended, String>) -> Result<String, String> {
     Ok(ended.summary)
 }
 
-/// One package through its engineer and QA. Gives what the lead is told; the
-/// board holds where the package stands.
+fn list(title: &str, lines: &[String]) -> String {
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n## {title}\n- {}\n", lines.join("\n- "))
+    }
+}
+
+/// Leaves the agent's report in its workspace too, and says it is green.
+fn green(desk: &Desk, packet: &Packet) -> Result<(), String> {
+    desk.session
+        .write_file(&packet.place("/SITREP.md"), packet.brief.as_bytes())
+        .map_err(|e| e.to_string())?;
+    desk.board.note(
+        "green",
+        &[
+            ("agent", &packet.name()),
+            ("root", &packet.root),
+            (
+                "user",
+                &packet.uid.map_or("shared".to_string(), |u| u.to_string()),
+            ),
+        ],
+    )
+}
+
+/// Makes the engineer of one round of a package ready to start.
+fn engineer(
+    desk: &Desk,
+    name: &str,
+    package: &Package,
+    base: Base,
+    faults: &[String],
+) -> Result<Packet, String> {
+    let mut packet = Packet {
+        scope: name.to_string(),
+        role: Role::Engineer,
+        round: package.round,
+        brief: String::new(),
+        owns: package.owns.clone(),
+        check: package.check.clone(),
+        root: Packet::root_of(name),
+        apps: package.apps,
+        uid: desk.uid(),
+        sums: String::new(),
+    };
+    let left_out = workspace::prepare(desk, &packet, &package.reads, base)?;
+    let touched = [package.reads.clone(), package.owns.clone()].concat();
+    let code = code::graph(&desk.session, &packet.root, "", &touched);
+    packet.brief = scoped(&desk.board, name, package, packet.role, faults, &code)?;
+    let left_out: Vec<String> = left_out.lines().map(str::to_string).collect();
+    packet.brief.push_str(&list(
+        "In the real folder and not in your workspace",
+        &left_out,
+    ));
+    packet.brief.push_str("\n## Handing in\nA program you write must name files relative to the working directory. The package goes first to those who sign it, and to the principal engineer only when all of them have. If a given is not certified, or does not come out when you work it again from its source, do not build on it: hand the package back as BLOCKED and say which.\n");
+    Ok(packet)
+}
+
+/// The workbooks a signer reads, by the path each has in its workspace, and
+/// what in them may not be relied on yet.
+fn workbooks(desk: &Desk, of: impl Fn(&str) -> bool) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut files, mut open) = (Vec::new(), Vec::new());
+    for ((agent, path), text) in desk.board.books() {
+        if !of(&agent) {
+            continue;
+        }
+        let name = path.trim_start_matches('/').replace('/', "-");
+        let at = format!("/workbook/{agent}-{name}");
+        match om_calc::Book::read(&text) {
+            Ok(book) => open.extend(
+                book.open()
+                    .into_iter()
+                    .map(|(line, why)| format!("{at}, {line}: {why}")),
+            ),
+            Err(e) => open.push(format!("{at} does not read: {e}")),
+        }
+        files.push((at, text));
+    }
+    (files, open)
+}
+
+/// What one group of signers reads.
+struct Signing<'a> {
+    scope: &'a str,
+    round: u32,
+    files: &'a [String],
+    sums: &'a str,
+    check: &'a str,
+    reads: &'a [String],
+    base: Base<'a>,
+    seats: &'a [Seat],
+}
+
+/// Has each seat read the same files in a fresh workspace of its own, all at
+/// the same time, and gives what keeps them from being signed. `brief` makes
+/// a seat's report from its earlier findings and its workspace.
+fn sign(
+    desk: &Arc<Desk>,
+    signing: &Signing,
+    limit: Duration,
+    ends: Vec<Option<SpoolEndpoint>>,
+    brief: impl Fn(Seat, &[String], &str) -> Result<String, String>,
+) -> Result<Unsigned, String> {
+    let of = |agent: &str| match signing.scope {
+        RESULT => agent == "lead" || desk.board.package(agent).is_some(),
+        scope => agent == scope,
+    };
+    let (books, open) = workbooks(desk, of);
+    let mut packets = Vec::new();
+    for seat in signing.seats {
+        let role = Role::Signer(*seat);
+        let mut packet = Packet {
+            scope: signing.scope.to_string(),
+            role,
+            round: signing.round,
+            brief: String::new(),
+            owns: signing.files.to_vec(),
+            check: signing.check.to_string(),
+            root: Packet::root_of(&Packet::agent_of(signing.scope, role)),
+            apps: false,
+            uid: desk.uid(),
+            sums: signing.sums.to_string(),
+        };
+        workspace::prepare(desk, &packet, signing.reads, signing.base)?;
+        if workspace::sums(&desk.session, &packet.root, signing.files)? != signing.sums {
+            return Err(
+                "the files changed while they were being given to their signers".to_string(),
+            );
+        }
+        for (at, text) in &books {
+            desk.session
+                .write_file(&packet.place(at), text.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        let earlier: Vec<String> = desk
+            .board
+            .filed(signing.scope, *seat)
+            .iter()
+            .flat_map(|f| f.findings.iter().map(Finding::render))
+            .collect();
+        packet.brief = brief(*seat, &earlier, &packet.root)?;
+        let files: Vec<String> = signing.sums.lines().map(str::to_string).collect();
+        packet
+            .brief
+            .push_str(&list("The files you sign, by their digest", &files));
+        let named: Vec<String> = books.iter().map(|(at, _)| at.clone()).collect();
+        packet
+            .brief
+            .push_str(&list("The workbooks behind them, which calc shows", &named));
+        packet.brief.push_str(&list(
+            "Lines of the workbooks that no second route has reached: what rests on one is a fault",
+            &open,
+        ));
+        green(desk, &packet)?;
+        packets.push(packet);
+    }
+    let reports = std::thread::scope(|scope| {
+        let runs: Vec<_> = packets
+            .iter()
+            .zip(ends)
+            .map(|(p, end)| scope.spawn(move || report(run_agent(desk, Some(p), limit, end))))
+            .collect();
+        runs.into_iter()
+            .map(|run| {
+                run.join().unwrap_or_else(|_| {
+                    Err("the run broke off (a defect in the harness)".to_string())
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    // They sign through their tools; what they say decides nothing.
+    let left = desk
+        .board
+        .unsigned(signing.scope, signing.seats, signing.sums);
+    for (packet, said) in packets.iter().zip(reports) {
+        if let Err(why) = said {
+            let (name, why) = (packet.name(), clip(&why, 1_000));
+            desk.board
+                .note("unsigned", &[("agent", &name), ("why", &why)])?;
+        }
+    }
+    Ok(left)
+}
+
+/// The findings filed on `scope` that do not stop it.
+fn minor(desk: &Desk, scope: &str, seats: &[Seat]) -> Vec<String> {
+    seats
+        .iter()
+        .filter_map(|s| Some((s, desk.board.filed(scope, *s)?)))
+        .flat_map(|(s, filed)| {
+            let open = filed.findings.into_iter().filter(|f| f.open && !f.blocks());
+            open.map(|f| format!("{}: {}", s.word(), f.render()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// One package through its rounds. Gives what the lead is told; the board
+/// holds where the package stands.
 fn work(
     desk: &Arc<Desk>,
-    packet: &Packet,
+    first: &Packet,
     limit: Duration,
     ends: Vec<SpoolEndpoint>,
 ) -> Result<String, String> {
-    let (board, name) = (&desk.board, packet.name.as_str());
-    let started = Instant::now();
+    let (board, name) = (&desk.board, first.scope.as_str());
+    let until = Instant::now() + limit;
+    let left = || until.saturating_duration_since(Instant::now());
     let mut ends = ends.into_iter();
-    let engineer = if packet.owns.is_empty() {
-        limit
-    } else {
-        limit * 3 / 4
-    };
-    let said = match report(run_agent(desk, Some(packet), engineer, ends.next())) {
-        Ok(said) => said,
-        Err(why) => {
-            board.move_to(name, State::Unfinished(clip(&why, 1_000)))?;
-            return Ok(format!("UNFINISHED: {why}"));
-        }
-    };
-    board.move_to(name, State::Submitted)?;
-    if packet.owns.is_empty() {
-        return Ok(format!("reported:\n{said}"));
-    }
-    let qa = Packet {
-        role: Role::Qa,
-        brief: format!(
-            "The package you check: {name}. It writes: {}\nIts check, which the lead set and nobody can change: {}\n\nWhat its engineer was told:\n---\n{}",
-            packet.owns.join(", "),
-            packet.check,
-            packet.brief
-        ),
-        ..packet.clone()
-    };
-    let left = limit.saturating_sub(started.elapsed());
-    let signed = report(run_agent(desk, Some(&qa), left, ends.next()));
-    // QA signs or returns through its certify tool, not in words.
-    let mut state = board.package(name).map(|p| p.state);
-    if state == Some(State::Submitted) {
-        let why = match signed {
-            Ok(_) => "QA filed no verdict".to_string(),
-            Err(why) => format!("QA reached no verdict: {}", clip(&why, 600)),
+    let mut packet = first.clone();
+    let mut said;
+    loop {
+        let package = board
+            .package(name)
+            .ok_or_else(|| format!("there is no package {name:?}"))?;
+        let seats = package.seats.clone();
+        let time = if seats.is_empty() {
+            left()
+        } else {
+            left() * 3 / 5
         };
-        state = Some(State::Returned(vec![why]));
-        board.move_to(name, state.clone().unwrap_or(State::Submitted))?;
+        said = match report(run_agent(desk, Some(&packet), time, ends.next())) {
+            Ok(said) => said,
+            Err(why) => {
+                board.move_to(name, State::Unfinished(clip(&why, 1_000)))?;
+                return Ok(format!("UNFINISHED: {why}"));
+            }
+        };
+        let sums = workspace::sums(&desk.session, &packet.root, &package.owns)?;
+        board.move_to(name, State::Submitted(sums.clone()))?;
+        if seats.is_empty() {
+            return Ok(if package.owns.is_empty() {
+                format!("reported:\n{said}")
+            } else {
+                "handed in with nobody to sign it".to_string()
+            });
+        }
+        let rest = left();
+        let time = if rest > LEAST_ROUND * 2 {
+            rest * 2 / 3
+        } else {
+            rest
+        };
+        let signing = Signing {
+            scope: name,
+            round: package.round,
+            files: &package.owns,
+            sums: &sums,
+            check: &package.check,
+            reads: &package.reads,
+            base: Base::Workspace(&packet.root),
+            seats: &seats,
+        };
+        let theirs = seats.iter().map(|_| ends.next()).collect();
+        let unsigned = sign(desk, &signing, time, theirs, |seat, earlier, root| {
+            let touched = [package.reads.clone(), package.owns.clone()].concat();
+            let code = code::graph(&desk.session, root, "", &touched);
+            let package = board.package(name).ok_or("the package is gone")?;
+            scoped(board, name, &package, Role::Signer(seat), earlier, &code)
+        })?;
+        if unsigned.none() {
+            board.move_to(name, State::Certified(sums))?;
+            let signed: Vec<&str> = seats.iter().map(|s| s.word()).collect();
+            return Ok(format!(
+                "CERTIFIED in round {}, signed by {}; put it in the real folder with integrate.\n{}Its engineer's report:\n{said}",
+                package.round,
+                signed.join(" and "),
+                list("Minor findings left", &minor(desk, name, &seats))
+            ));
+        }
+        board.move_to(name, State::Returned(unsigned.words()))?;
+        // One who filed nothing is not the engineer's to put right.
+        let done = package.round >= first.round + MAX_ROUNDS - 1;
+        if done || !unsigned.silent.is_empty() || left() < LEAST_ROUND {
+            return Ok(format!(
+                "RETURNED in round {}, not certified:\n- {}\nIts engineer's report:\n{said}",
+                package.round,
+                unsigned.words().join("\n- ")
+            ));
+        }
+        let next = Package {
+            round: package.round + 1,
+            state: State::Working,
+            ..package
+        };
+        board.put(name, next.clone())?;
+        packet = engineer(desk, name, &next, Base::Kept, &unsigned.faults)?;
+        green(desk, &packet)?;
     }
-    Ok(match state {
-        Some(State::Certified(_)) => format!(
-            "CERTIFIED by QA; put it in the real folder with integrate.\nIts engineer's report:\n{said}"
-        ),
-        Some(State::Returned(faults)) => format!(
-            "RETURNED, not certified:\n- {}\nIts engineer's report:\n{said}",
-            faults.join("\n- ")
-        ),
-        other => format!("stands at {other:?}"),
-    })
+}
+
+/// How long the agents of a call get: what the lead asked for, but the lead
+/// keeps a third of the time to put the pieces together.
+fn time(args: &Node, left: Duration) -> Result<Duration, String> {
+    let minutes = args
+        .get("minutes")
+        .and_then(|m| m.value.as_i64())
+        .and_then(|m| u64::try_from(m).ok())
+        .ok_or("the argument minutes is missing")?;
+    Ok(Duration::from_secs(minutes * 60).min(left * 2 / 3))
 }
 
 /// Gives out the packets of a call and waits for every one. `ends` is when
 /// the lead's own work ends.
 pub fn delegate(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, String> {
     let workdir = &desk.task.workdir;
-    let packets = packets(workdir, &desk.board, args, desk.settings.subagents)?;
+    let packages = packet::read(workdir, &desk.board, args, desk.settings.subagents)?;
     let left = ends.saturating_duration_since(Instant::now());
     if left < LEAST_LEFT {
         return Err("too little time is left to give work out; do it yourself".to_string());
     }
-    let minutes = args
-        .get("minutes")
-        .and_then(|m| m.value.as_i64())
-        .and_then(|m| u64::try_from(m).ok())
-        .ok_or("the argument minutes is missing")?;
-    // The lead keeps a third of the time to put the pieces together.
-    let limit = Duration::from_secs(minutes * 60).min(left * 2 / 3);
+    let limit = time(args, left)?;
 
-    // The green check, before any agent starts.
-    let mut out = String::new();
-    for (packet, _) in &packets {
-        let kept = matches!(
-            desk.board.package(&packet.name).map(|p| p.state),
-            Some(State::Returned(_) | State::Unfinished(_))
-        );
-        workspace::prepare(&desk.session, packet, workdir, kept).map_err(|e| {
-            format!(
-                "no agent was started: the workspace of {:?} is not ready: {e}",
-                packet.name
-            )
-        })?;
-        desk.board
-            .note("green", &[("agent", &packet.name), ("root", &packet.root)])?;
-    }
-    for (packet, role) in &packets {
-        desk.board.put(
-            &packet.name,
-            Package {
-                role: role.clone(),
-                owns: packet.owns.clone(),
-                check: packet.check.clone(),
-                state: State::Working,
-            },
-        )?;
-    }
-    let before = workspace::state(&desk.session, workdir)?;
-    let agents: Vec<String> = packets
+    // The green check, before any agent starts. The whole group is on the
+    // board first, for each to be shown how it hangs together.
+    let before: Vec<Option<State>> = packages
         .iter()
-        .flat_map(|(p, _)| {
-            let qa = (!p.owns.is_empty()).then(|| format!("qa-{}", p.name));
-            [Some(p.name.clone()), qa]
-        })
-        .flatten()
+        .map(|(name, _)| desk.board.package(name).map(|p| p.state))
         .collect();
-    let ran = watched(desk, &agents, |ends| {
+    for (name, package) in &packages {
+        desk.board.put(name, package.clone())?;
+    }
+    let ready = || -> Result<Vec<Packet>, String> {
+        let mut out = Vec::new();
+        for ((name, package), state) in packages.iter().zip(&before) {
+            let (base, faults) = match state {
+                Some(State::Returned(faults)) => (Base::Kept, faults.clone()),
+                Some(State::Unfinished(why)) => (Base::Kept, vec![why.clone()]),
+                _ => (Base::Real, Vec::new()),
+            };
+            let packet = engineer(desk, name, package, base, &faults)
+                .and_then(|p| green(desk, &p).map(|()| p))
+                .map_err(|e| format!("the workspace of {name:?} is not ready: {e}"))?;
+            out.push(packet);
+        }
+        Ok(out)
+    };
+    let none = |why: String| -> Result<String, String> {
+        for (name, _) in &packages {
+            desk.board.move_to(name, State::Unfinished(why.clone()))?;
+        }
+        Err(format!("no agent was started: {why}"))
+    };
+    let packets = match ready() {
+        Ok(packets) => packets,
+        Err(why) => return none(why),
+    };
+    let real = workspace::state(&desk.session, workdir)?;
+    // Every agent that may be needed, round by round.
+    let names = |name: &str, p: &Package| -> Vec<String> {
+        let rounds = if p.seats.is_empty() { 1 } else { MAX_ROUNDS };
+        (p.round..p.round + rounds)
+            .flat_map(|round| {
+                let signers = p.seats.iter().map(|s| Role::Signer(*s));
+                [Role::Engineer]
+                    .into_iter()
+                    .chain(signers)
+                    .map(move |role| Packet::name_of(name, role, round))
+            })
+            .collect()
+    };
+    let groups: Vec<Vec<String>> = packages.iter().map(|(n, p)| names(n, p)).collect();
+    let ran = watched(desk, &groups.concat(), |ends| {
         let mut ends = ends.into_iter();
         std::thread::scope(|scope| {
             let children: Vec<_> = packets
                 .iter()
-                .map(|(p, _)| {
-                    let count = if p.owns.is_empty() { 1 } else { 2 };
-                    let mine: Vec<SpoolEndpoint> = ends.by_ref().take(count).collect();
+                .zip(&groups)
+                .map(|(p, group)| {
+                    let mine: Vec<SpoolEndpoint> = ends.by_ref().take(group.len()).collect();
                     (p, scope.spawn(move || work(desk, p, limit, mine)))
                 })
                 .collect();
@@ -499,47 +454,33 @@ pub fn delegate(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, 
                     let ended = child.join().unwrap_or_else(|_| {
                         Err("the run broke off (a defect in the harness)".to_string())
                     });
-                    (p, ended)
+                    (p.scope.as_str(), ended)
                 })
                 .collect::<Vec<_>>()
         })
     });
     let ran = match ran {
         Ok(ran) => ran,
-        Err(e) => {
-            for (packet, _) in &packets {
-                desk.board
-                    .move_to(&packet.name, State::Unfinished(e.clone()))?;
-            }
-            return Err(format!("no agent was started: {e}"));
-        }
+        Err(why) => return none(why),
     };
-    let _ = writeln!(
-        out,
-        "Before the start every workspace, record and bus end was checked: green ({}).\n",
-        agents.join(", ")
+    let mut out = String::from(
+        "Before the start every workspace, record and bus end was checked: green.\n\n",
     );
     let mut good = false;
-    for (packet, ended) in ran {
+    for (name, ended) in ran {
         let said = match ended {
             Ok(said) => said,
             Err(why) => {
-                desk.board
-                    .move_to(&packet.name, State::Unfinished(why.clone()))?;
+                desk.board.move_to(name, State::Unfinished(why.clone()))?;
                 format!("UNFINISHED: {why}")
             }
         };
         good |= !said.starts_with("UNFINISHED");
-        let _ = writeln!(
-            out,
-            "== {} ==\n{}\n",
-            packet.name,
-            clip(&said, REPORT_BYTES)
-        );
+        let _ = writeln!(out, "== {name} ==\n{}\n", clip(&said, REPORT_BYTES));
     }
     // Said, not judged: a program the lead left running may be the one.
     let strays = match workspace::state(&desk.session, workdir) {
-        Ok(after) => workspace::changed(&before, &after).join("\n- "),
+        Ok(after) => workspace::changed(&real, &after).join("\n- "),
         Err(e) => format!("(the folder could not be read: {e})"),
     };
     if !strays.is_empty() {
@@ -558,9 +499,9 @@ pub fn delegate(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, 
     }
 }
 
-/// The files the audit reads: those the task asks for and those that came
-/// from packages.
-pub fn audited_files(desk: &Desk) -> Vec<String> {
+/// The files the whole is judged by: those the task asks for and those that
+/// came from packages.
+pub fn result_files(desk: &Desk) -> Vec<String> {
     let mut files = desk.deliverables.clone();
     files.extend(desk.board.integrated());
     files.sort();
@@ -568,8 +509,20 @@ pub fn audited_files(desk: &Desk) -> Vec<String> {
     files
 }
 
-/// Has an independent agent read the result against the task.
-pub fn audit(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, String> {
+/// The files the task asks for that no package in the real folder made.
+pub fn unpackaged(desk: &Desk) -> Vec<String> {
+    let made = desk.board.integrated();
+    let of = |file: &&String| {
+        !made
+            .iter()
+            .any(|own| within(file, own) || within(own, file))
+    };
+    desk.deliverables.iter().filter(of).cloned().collect()
+}
+
+/// Has the auditor and QA, and whom the lead adds, read the whole result
+/// against the task and sign it.
+pub fn sign_off(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, String> {
     if desk.board.sitrep().is_none() {
         return Err(
             "there is no master report yet; file it with the sitrep tool first".to_string(),
@@ -583,170 +536,81 @@ pub fn audit(desk: &Arc<Desk>, args: &Node, ends: Instant) -> Result<String, Str
         ));
     }
     let left = ends.saturating_duration_since(Instant::now());
-    if left < LEAST_FOR_AUDIT {
-        return Err("too little time is left for an audit; check the result yourself".to_string());
+    if left < LEAST_TO_SIGN {
+        return Err("too little time is left to have it signed; check it yourself".to_string());
     }
-    let minutes = args
-        .get("minutes")
-        .and_then(|m| m.value.as_i64())
-        .and_then(|m| u64::try_from(m).ok())
-        .ok_or("the argument minutes is missing")?;
-    let limit = Duration::from_secs(minutes * 60).min(left * 2 / 3);
-    let files = audited_files(desk);
+    let limit = time(args, left)?;
+    let mut seats = WHOLE.to_vec();
+    for word in board::texts(args, "also") {
+        let seat = Seat::of(&word).ok_or_else(|| format!("nobody signs as {word:?}"))?;
+        if !seats.contains(&seat) {
+            seats.push(seat);
+        }
+    }
+    let files = result_files(desk);
     let sums = workspace::sums(&desk.session, "", &files)?;
     if sums.is_empty() {
         return Err("none of the files the task asks for exists yet".to_string());
     }
-    let packet = Packet {
-        name: AUDITOR.to_string(),
-        role: Role::Auditor,
-        brief: format!(
-            "The files to audit:\n{sums}\n\nThe lead's master report. Its findings, if any, are yours of an earlier audit:\n---\n{}\n---\nThe task, as it was given:\n\n{}",
-            desk.board.render(),
-            desk.task.instruction
-        ),
-        owns: Vec::new(),
-        check: String::new(),
-        root: Packet::root_of(AUDITOR),
-        apps: false,
+    let missing = crate::deliverables::missing(&desk.session, &files)?;
+    let there: Vec<String> = files
+        .iter()
+        .filter(|f| !missing.contains(f))
+        .cloned()
+        .collect();
+    let checks: Vec<String> = desk
+        .board
+        .packages()
+        .values()
+        .filter(|p| matches!(p.state, State::Integrated(_)) && !p.check.is_empty())
+        .map(|p| format!("( {} )", p.check))
+        .collect();
+    let round = desk.board.next_whole();
+    let signing = Signing {
+        scope: RESULT,
+        round,
+        files: &files,
+        sums: &sums,
+        check: &checks.join(" && "),
+        reads: &there,
+        base: Base::Real,
+        seats: &seats,
     };
-    workspace::prepare(&desk.session, &packet, &desk.task.workdir, true)
-        .map_err(|e| format!("no audit was started: {e}"))?;
-    desk.board.note("green", &[("agent", AUDITOR)])?;
-    let ended = watched(desk, &[AUDITOR.to_string()], |ends| {
-        report(run_agent(
-            desk,
-            Some(&packet),
-            limit,
-            ends.into_iter().next(),
+    let names: Vec<String> = seats
+        .iter()
+        .map(|s| Packet::name_of(RESULT, Role::Signer(*s), round))
+        .collect();
+    let brief = |_: Seat, earlier: &[String], root: &str| -> Result<String, String> {
+        let graph = Graph::of(&desk.board);
+        Ok(format!(
+            "# Situation report: the whole result, reading {round}\n\nEvery package is integrated and wired together by the principal engineer. What you sign is what is handed in.\n\n## The master report\n{}{}{}\n## How it hangs together\nOne thing a line, with what it rests on; the graph tool shows any of them in full.\n{}\n## Code of the result\n{}\n\n## The task, as it was given\n{}\n",
+            desk.board.render(),
+            list("Asked for and missing or empty", &missing),
+            list("What you found before; file each again with its status now", earlier),
+            graph.render(&graph.slice(RESULT), false),
+            code::graph(&desk.session, root, "", &there),
+            desk.task.instruction
         ))
-    })?;
-    if !desk.board.audited(&sums) {
-        return Err(match ended {
-            Ok(_) => "the auditor filed nothing".to_string(),
-            Err(why) => format!("the audit reached no result: {}", clip(&why, 1_000)),
-        });
-    }
-    let findings = desk.board.findings();
-    if findings.is_empty() {
-        return Ok("The auditor read the files against the task and found nothing.".to_string());
-    }
-    let mut out = String::from("The auditor's findings:\n");
-    for finding in &findings {
-        let _ = writeln!(out, "- {}", finding.render());
-    }
-    out.push_str("Check each against the sources. Fix what is right, then call audit again: the same auditor's findings are read again and closed or kept. The task does not end over an open blocking or major finding.");
-    Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn board(name: &str) -> Board {
-        let board = Board::new(
-            std::env::temp_dir()
-                .join(format!("om-ple-delegate-{}-{name}", std::process::id()))
-                .join("board.jsonl"),
-        );
-        let args = r#"{"objective":"o","environment":"e","givens":[{"name":"q","value":"5 kPa","source":"s"}],"requirements":[{"id":"R1","text":"t","check":"c"}]}"#;
-        let report = Sitrep::read(&om_json::parse(args.as_bytes()).unwrap()).unwrap();
-        board.report(report).unwrap();
-        board
-    }
-
-    /// One packet with `fields` over a good one's.
-    fn packet(name: &str, owns: &str, extra: &str) -> String {
-        format!(
-            r#"{{"name":"{name}","role":"software_engineer","brief":"b","owns":{owns},"check":"test -s t.csv","requirements":["R1"],"edge_acts_of_god":"g","edge_code":"c","edge_environment":"v","edge_wear":"w"{extra}}}"#
+    };
+    let unsigned = watched(desk, &names, |ends| {
+        sign(
+            desk,
+            &signing,
+            limit,
+            ends.into_iter().map(Some).collect(),
+            brief,
         )
+    })??;
+    let small = list("Minor findings left", &minor(desk, RESULT, &seats));
+    if unsigned.none() {
+        let signed: Vec<&str> = seats.iter().map(|s| s.word()).collect();
+        return Ok(format!(
+            "SIGNED by {}. Any change to these files voids it.\n{small}",
+            signed.join(" and ")
+        ));
     }
-
-    fn read(board: &Board, list: &[String]) -> Result<Vec<Packet>, String> {
-        let args = format!("{{\"minutes\":5,\"packets\":[{}]}}", list.join(","));
-        packets("/app", board, &om_json::parse(args.as_bytes()).unwrap(), 3)
-            .map(|l| l.into_iter().map(|(p, _)| p).collect())
-    }
-
-    #[test]
-    fn a_path_is_made_absolute_and_kept_inside_its_owner() {
-        assert_eq!(absolute("/app", "out/../a//b/./c"), "/app/a/b/c");
-        assert_eq!(absolute("/app", "/x/../../y"), "/y");
-        assert!(within("/app/a/b", "/app/a"));
-        assert!(!within("/app/ab", "/app/a"));
-        let mut p = read(&board("owner"), &[packet("loads", r#"["loads"]"#, "")])
-            .unwrap()
-            .remove(0);
-        assert!(p.may_write("/app/loads/a.csv"));
-        assert!(p.may_write("/tmp/packets/loads/scratch/x.py"));
-        assert!(!p.may_write("/app/report.md"));
-        assert_eq!(
-            p.place("/app/loads/a.csv"),
-            "/tmp/packets/loads/app/loads/a.csv"
-        );
-        assert_eq!(p.place("/app/in.csv"), "/app/in.csv");
-        // QA reads the same files and may write none of them.
-        p.role = Role::Qa;
-        assert!(!p.may_write("/app/loads/a.csv") && !p.may_write("/tmp/packets/loads/scratch/x"));
-        assert!(p.may_write("/tmp/packets/qa-loads/book.jsonl"));
-    }
-
-    #[test]
-    fn packets_that_would_write_the_same_file_are_refused() {
-        let board = board("same");
-        let why = read(
-            &board,
-            &[
-                packet("a", r#"["out"]"#, ""),
-                packet("b", r#"["/app/out/t.csv"]"#, ""),
-            ],
-        )
-        .unwrap_err();
-        assert!(why.contains("/app/out/t.csv"), "{why}");
-        let good = read(
-            &board,
-            &[packet("a", r#"["out/a"]"#, ""), packet("b", "[]", "")],
-        )
-        .unwrap();
-        assert_eq!(good[0].owns, ["/app/out/a"]);
-        assert!(good[1].owns.is_empty());
-        for (bad, says) in [
-            (packet("a b", "[]", ""), "letters"),
-            (packet("qa-a", "[]", ""), "kept for the harness"),
-            (packet("auditor", "[]", ""), "kept for the harness"),
-            (packet("a", r#"["out",7]"#, ""), "not a path"),
-            (packet("a", r#"[""]"#, ""), "not a path"),
-            (packet("a", r#"["."]"#, ""), "whole working directory"),
-            (packet("a", r#"["/"]"#, ""), "whole working directory"),
-            (packet("a", r#"["/tmp"]"#, ""), "workspaces"),
-            (packet("a", r#"["/tmp/packets/b/x"]"#, ""), "workspaces"),
-        ] {
-            let why = read(&board, &[bad]).unwrap_err();
-            assert!(why.contains(says), "{why}");
-        }
-        assert!(read(&board, &[]).is_err());
-    }
-
-    #[test]
-    fn a_packet_rests_only_on_what_the_master_report_holds() {
-        let board = board("rests");
-        let good = read(&board, &[packet("a", "[]", r#","givens":["q"]"#)]).unwrap();
-        assert!(good[0].brief.contains("q = 5 kPa [s]"));
-        let why = read(&board, &[packet("a", "[]", r#","givens":["wind"]"#)]).unwrap_err();
-        assert!(why.contains("\"wind\""), "{why}");
-        let why = read(&board, &[packet("a", "[]", r#","needs":["b"]"#)]).unwrap_err();
-        assert!(why.contains("not integrated"), "{why}");
-        let bare = packet("a", r#"["t.csv"]"#, "").replace("test -s t.csv", "true");
-        assert!(read(&board, &[bare]).unwrap_err().contains("needs a check"));
-        let whole = packet("a", r#"["t.csv"]"#, "").replace("-s t.csv", "-s /app/t.csv");
-        assert!(read(&board, &[whole]).unwrap_err().contains("relative"));
-        let edgeless = packet("a", "[]", "").replace(r#""edge_wear":"w""#, r#""edge_wear":" ""#);
-        assert!(read(&board, &[edgeless]).unwrap_err().contains("edge_wear"));
-    }
-
-    #[test]
-    fn a_long_report_is_cut_at_a_character() {
-        assert_eq!(clip("short", 10), "short");
-        assert!(clip("ééé", 3).starts_with("é\n[cut"));
-    }
+    Err(format!(
+        "NOT SIGNED:\n- {}\n{small}Check each finding against the sources. Have what is right put right, by its package's engineer where it is more than a line, then call sign_off again: the same seats read it again and close or keep what they found.",
+        unsigned.words().join("\n- ")
+    ))
 }

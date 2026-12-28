@@ -16,11 +16,17 @@
 //! | `find_files` | `exec` of one fixed command: the files under a path, or the lines that hold a text |
 //! | `read_document` | `read_file`; the document readers read it beside the harness ([`crate::documents`]) |
 //! | `engineering_verify` | `read_file`; the manifest is checked here, by `om-harness-mcp` |
-//! | `sitrep`, `delegate`, `integrate`, `audit` | the lead's of a brigade ([`crate::board`], [`crate::delegate`], [`crate::workspace`]) |
-//! | `run_check`, `certify` | QA's: the package's fixed check, and the verdict on it |
-//! | `file_findings` | the auditor's |
+//! | `graph` | `exec`: how the work hangs together ([`crate::context`]) and the code it touches ([`crate::code`]) |
+//! | `sitrep`, `delegate`, `integrate`, `sign_off` | the lead's of a brigade ([`crate::board`], [`crate::delegate`], [`crate::workspace`]) |
+//! | `run_check`, `certify` | QA's: the fixed check, and the verdict on the files |
+//! | `file_findings` | the other signers' |
 //!
-//! Who is offered what is [`kinds`]. Only the lead has `bash`.
+//! Who is offered what is [`kinds`]. Only the lead has `bash`. Every path a
+//! subagent names is a path of its own workspace ([`PleTools::place`]).
+//!
+//! A lead with a brigade that has filed no master report after [`GRACE`] calls
+//! may read and not write until it has, and a deliverable that no package made
+//! it is told to give out before it may write it itself.
 //!
 //! A command that ran and failed is a result, with its exit code. A call that
 //! could not be made is a result too, flagged as an error and saying why, so
@@ -34,12 +40,14 @@
 //! A line that names nothing on the shelf is only text, so nothing a command
 //! prints can put a picture in a request that the shelf does not hold.
 
-use crate::board::{findings, texts, Sitrep, State};
-use crate::delegate::{
-    absolute, audit, audited_files, clip, delegate, within, Packet, Role, EDGES,
-};
+use crate::board::{findings, texts, Finding, Seat, Sitrep};
+use crate::code;
+use crate::context::Graph;
+use crate::delegate::{delegate, sign_off, unpackaged, LEAST_LEFT};
 use crate::deliverables::{quoted, Watch};
+use crate::gate::REFUSALS;
 use crate::mcp::{McpClient, Part};
+use crate::packet::{absolute, clip, within, Packet, Role, EDGES};
 use crate::plan::Desk;
 use crate::session::{Fault, Limits, Session};
 use crate::workspace;
@@ -56,7 +64,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Hashed first in the transport's identity.
-pub const TOOLS_SCHEME: &str = "om-ple-tools-v2";
+pub const TOOLS_SCHEME: &str = "om-ple-tools-v3";
+/// The calls a lead with a brigade may make before it has filed its report.
+const GRACE: u32 = 12;
 /// The largest picture sent to a model, before base64.
 pub const MAX_IMAGE_BYTES: usize = 3_700_000;
 const IMAGE_LINE: &str = "[image sha256=";
@@ -72,6 +82,8 @@ const DOCUMENT_BYTES: usize = 20_000;
 const DOCUMENT_PICTURES: usize = 4;
 /// The most lines `find_files` shows.
 const FOUND_LINES: usize = 300;
+/// The most of a graph one call shows.
+const GRAPH_BYTES: usize = 16_000;
 
 /// A picture as a request carries it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,7 +161,8 @@ enum Kind {
     Engineering,
     Sitrep,
     Integrate,
-    Audit,
+    SignOff,
+    Graph,
     RunCheck,
     Certify,
     FileFindings,
@@ -161,8 +174,10 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
     let mut out = match role {
         None => vec![Kind::Bash, Kind::Read, Kind::Write, Kind::Edit, Kind::Calc],
         Some(Role::Engineer) => vec![Kind::Read, Kind::Write, Kind::Edit, Kind::Calc],
-        Some(Role::Qa) => vec![Kind::Read, Kind::Calc, Kind::RunCheck, Kind::Certify],
-        Some(Role::Auditor) => vec![Kind::Read, Kind::Calc, Kind::FileFindings],
+        Some(Role::Signer(Seat::Qa)) => {
+            vec![Kind::Read, Kind::Calc, Kind::RunCheck, Kind::Certify]
+        }
+        Some(Role::Signer(_)) => vec![Kind::Read, Kind::Calc, Kind::FileFindings],
     };
     out.extend([Kind::Find, Kind::Engineering]);
     if readers {
@@ -174,8 +189,11 @@ fn kinds(role: Option<Role>, team: bool, images: bool, readers: bool, apps: bool
     if apps {
         out.extend([Kind::McpFind, Kind::McpCall]);
     }
+    if role.is_some() || team {
+        out.push(Kind::Graph);
+    }
     if role.is_none() && team {
-        out.extend([Kind::Sitrep, Kind::Delegate, Kind::Integrate, Kind::Audit]);
+        out.extend([Kind::Sitrep, Kind::Delegate, Kind::Integrate, Kind::SignOff]);
     }
     out
 }
@@ -223,7 +241,7 @@ fn text(max_bytes: u32) -> ParamType {
 const LONG: u32 = 1 << 20;
 const PATH: &str = "The file's path, absolute or relative to the task's working directory.";
 
-fn offer(kind: Kind, limits: &Limits, subagents: u32) -> ToolOffer {
+fn offer(kind: Kind, limits: &Limits, subagents: u32, child: bool) -> ToolOffer {
     let line = ParamType::Int {
         lo: 1,
         hi: 100_000_000,
@@ -277,7 +295,11 @@ Arithmetic is exact and units are carried and must agree; `unit` converts the re
 A line is computed until a recheck agrees, then recomputed. Run open before you hand in: it lists what has no second route yet, or one that rests on an unchecked line. A correction is a new line under a new name.",
             vec![
                 param("action", ParamType::StrEnum { values: vec![b"run".to_vec(), b"show".to_vec(), b"open".to_vec()] }, true, "run adds lines; show prints lines with value, unit, state and formula or source; open lists what may not be used yet."),
-                param("book", text(4096), true, "The workbook file, for example notes/workbook.jsonl; made on the first run. Keep one per task and hand it in if a workbook is asked for."),
+                param("book", text(4096), true, if child {
+                    "The workbook file: /scratch/workbook.jsonl, made on the first run. Keep to one. Those under /workbook, where there are any, can only be shown."
+                } else {
+                    "The workbook file: /tmp/workbook.jsonl, made on the first run. Keep to one."
+                }),
                 param(
                     "lines",
                     ParamType::Array {
@@ -368,22 +390,33 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Integrate => (
             "integrate",
-            "Put one package that QA certified in the real folder. Its files are copied, its check runs again there, and if it fails what stood before is put back.",
+            "Put one certified package in the real folder. Its check runs first on a copy of that folder with the package in it; if it fails there, the package is handed back and the real folder is not touched.",
             vec![param("package", text(40), true, "The package's name.")],
         ),
-        Kind::Audit => (
-            "audit",
-            "Have an independent auditor read the deliverables as they are now against the task and the master report. Needed before finish, and again after any change to the files. Returns the findings.",
-            vec![minutes("The time the audit may take. At most two thirds of your own time left is given.")],
+        Kind::SignOff => (
+            "sign_off",
+            "Have the adversarial auditor and QA read the whole result as it is now against the task and the master report, each on a copy of its own, and sign it or file what is wrong. Call it when every package is integrated and wired together. Needed before finish, and again after any change to the files.",
+            vec![
+                param("also", list(one_of(&["security_compliance", "staff_engineer"]), "A seat.", 2), false, "Who else must sign: security_compliance where there is a service, account or safety code; staff_engineer where several disciplines meet."),
+                minutes("The time it may take. At most two thirds of your own time left is given."),
+            ],
+        ),
+        Kind::Graph => (
+            "graph",
+            "Show how the work hangs together. context: the objective, givens, requirements, packages, files, calculated lines and findings, each with an id and what it rests on. code: the functions and classes of the program files, what each calls and is called by (proven, or only by name), and the files they read and write.",
+            vec![
+                param("about", text(256), false, "Only what has this in its name (or a context id), in full, with what rests on it or calls it."),
+                param("of", one_of(&["code", "context"]), true, "Which graph."),
+            ],
         ),
         Kind::RunCheck => (
             "run_check",
-            "Run the package's check in its workspace. The command is fixed.",
+            "Run the fixed check on the files you sign, in your workspace.",
             Vec::new(),
         ),
         Kind::Certify => (
             "certify",
-            "File your verdict on the package, once, after run_check. It is certified only if both answers are true, there is no finding and the check passes; otherwise it goes back with your findings.",
+            "File your verdict on the files, after run_check. They are signed only if both answers are true, there is no finding and the check passed; otherwise they go back with your findings.",
             vec![
                 param("findings", list(text(2048), "One fault: the file and place, what is wrong, and the evidence.", 64), true, "What must be put right. Empty only if there is nothing."),
                 param("genuine", ParamType::Bool, true, "Whether everything is worked or read from the task's inputs: no invented data, placeholder, unfinished part or hard-coded result."),
@@ -392,7 +425,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::FileFindings => (
             "file_findings",
-            "File your findings, all of them in one call; an empty list says you found nothing. Repeat every earlier finding with its status now.",
+            "Sign the files or say what is wrong with them: file all your findings in one call. An empty list, or one with nothing open but minor ones, is your signature. Repeat every earlier finding of yours with its status now.",
             vec![param("findings", list(ParamType::Object { props: vec![
                 param("evidence", text(4096), true, "What shows it: the source's place and value against the file's."),
                 param("id", text(64), true, "A short id, for example F1; keep it when the finding is repeated."),
@@ -404,7 +437,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Delegate => {
             let mut props = vec![
-                param("brief", text(32_768), true, "What to do, the inputs to read, the output files with their exact format, and what is out of scope. The engineer sees this, the objective, and the givens and requirements you name; nothing else of the task."),
+                param("brief", text(32_768), true, "What to do, the output files with their exact format, and what is out of scope. The engineer sees this, the objective, and the givens, inputs and requirements you name; nothing else of the task."),
                 param("check", text(8192), false, "The command that decides whether the package can be handed in; needed when it owns files. It runs with bash in the package's copy of the working directory, so name files relative to it, and must fail when the files are wrong. The engineer has no shell: if the package is a program that makes a file, have the check run it first."),
             ];
             props.extend(EDGES.map(|(key, about)| param(key, text(4096), true, about)));
@@ -413,15 +446,19 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                 param("name", text(40), true, "A short name: letters, digits, - and _. A returned package is given out again under its name."),
                 param("needs", list(text(40), "A package's name.", 32), false, "Packages that must be integrated before this one starts."),
                 param("owns", list(text(4096), "A file, or a directory with all it holds.", 64), true, "The only paths it may write. No two packets may share one. Empty for work that only reports."),
+                param("quality_gates", list(text(1024), "One gate.", 32), false, "What those who sign must find true besides the check, for example a tolerance, a drawing standard, a second method that agrees."),
+                param("reads", list(text(4096), "A file or folder.", 64), true, "The inputs it rests on, which must exist. Its workspace holds a copy of the working directory; an input elsewhere is there only if named here."),
                 param("requirements", list(text(64), "A requirement's id.", 200), true, "The requirements of the master report it must meet."),
-                param("role", one_of(&["security_compliance", "senior_engineer", "software_engineer", "staff_engineer"]), true, "Who does it. QA and the auditor are added by the harness."),
+                param("role", one_of(&["security_compliance", "senior_engineer", "software_engineer", "staff_engineer"]), true, "Who does it: software_engineer for programs, data and file formats; senior_engineer for engineering design and numbers; staff_engineer where disciplines meet; security_compliance for services, accounts and safety codes."),
+                param("signoffs", list(one_of(&["adversarial_auditor", "qa_engineer", "security_compliance", "staff_engineer"]), "A seat.", 4), false, "Who must sign it before you get it. The adversarial auditor and QA when left out, as most packages need."),
+                param("signoffs_why", text(1024), false, "Why the auditor or QA is not needed. Without it neither can be left out."),
                 param("uses_applications", ParamType::Bool, false, "Whether it needs the task's own applications."),
             ]);
             (
                 "delegate",
-                "Give scoped packages to engineers who work at the same time, each in a workspace of its own, and wait for all of them. Each package's check is run when it is handed in, and QA certifies or returns it. Nothing reaches the real folder until you integrate it.",
+                "Give scoped packages to engineers who work at the same time, each locked in a workspace of its own, and wait for all of them. When a package is handed in its check is run, and those who must sign it read it; what they find goes back to its engineer, for up to three rounds. Only what all of them signed comes to you certified, and nothing reaches the real folder until you integrate it.",
                 vec![
-                    minutes("The time each package may take, QA included. At most two thirds of your own time left is given."),
+                    minutes("The time each package may take, its rounds and signatures included. At most two thirds of your own time left is given."),
                     param(
                         "packets",
                         ParamType::Array {
@@ -445,7 +482,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
 }
 
 /// Who the tools are for.
-pub struct Seat {
+pub struct For {
     /// Whether the model reads pictures.
     pub images: bool,
     /// When the run's time ends.
@@ -471,8 +508,11 @@ pub struct PleTools {
     packet: Option<Packet>,
     desk: Arc<Desk>,
     watch: Option<Watch>,
-    /// Whether this run has run its package's check.
-    checked: bool,
+    /// What the check gave, once this run has run it.
+    checked: Option<workspace::Checked>,
+    /// Calls made, and how often a deliverable was sent to the brigade instead.
+    calls: u32,
+    sent_out: u32,
 }
 
 impl PleTools {
@@ -481,9 +521,9 @@ impl PleTools {
         limits: Limits,
         workdir: &str,
         mcp: Vec<McpClient>,
-        seat: Seat,
+        seat: For,
     ) -> Result<PleTools, String> {
-        let Seat {
+        let For {
             images,
             ends,
             packet,
@@ -500,7 +540,7 @@ impl PleTools {
         );
         let mut offers = Vec::new();
         for kind in kinds {
-            let offer = offer(kind, &limits, subagents);
+            let offer = offer(kind, &limits, subagents, packet.is_some());
             let mut schema = Vec::new();
             om_harness_model::wire::render_tools(&mut schema, std::slice::from_ref(&offer))
                 .map_err(|e| e.to_string())?;
@@ -517,7 +557,9 @@ impl PleTools {
             packet,
             desk,
             watch,
-            checked: false,
+            checked: None,
+            calls: 0,
+            sent_out: 0,
         })
     }
 
@@ -542,7 +584,7 @@ impl PleTools {
         self.offers
             .iter()
             .map(|(_, kind, _)| match kind {
-                Kind::Delegate | Kind::Audit => 86_400_000,
+                Kind::Delegate | Kind::SignOff => 86_400_000,
                 _ => one,
             })
             .collect()
@@ -581,17 +623,31 @@ impl PleTools {
         Ok(out)
     }
 
-    /// Where a path is on the disk. A subagent's package is in its workspace.
-    fn place(&self, path: &str) -> String {
+    /// The path as the agent means it: of its workspace, for a subagent.
+    fn named(&self, path: &str) -> String {
         match &self.packet {
-            Some(packet) => packet.place(&absolute(&self.workdir, path)),
-            None => path.to_string(),
+            Some(packet) => packet.named(&self.workdir, path),
+            None => absolute(&self.workdir, path),
+        }
+    }
+
+    /// Where a path is on the disk. A subagent has none outside its workspace,
+    /// also not by a link.
+    fn place(&self, path: &str) -> Result<String, String> {
+        match &self.packet {
+            Some(packet) => {
+                let placed = packet.place(&self.named(path));
+                workspace::inside(&self.session, &packet.root, &placed)
+                    .map_err(|e| format!("{path}: {e}"))?;
+                Ok(placed)
+            }
+            None => Ok(path.to_string()),
         }
     }
 
     /// The whole of a text file, or why it is not one.
     fn text_file(&self, path: &str) -> Result<String, String> {
-        let file = self.session.read_file(&self.place(path)).map_err(words)?;
+        let file = self.session.read_file(&self.place(path)?).map_err(words)?;
         if file.truncated {
             return Err(format!(
                 "{path} is {} bytes, too long to read whole; look for what you need in it another way",
@@ -625,11 +681,10 @@ impl PleTools {
 
     fn write(&self, path: &str, content: &str) -> Result<String, String> {
         if let Some(packet) = &self.packet {
-            if !packet.may_write(&absolute(&self.workdir, path)) {
+            if !packet.may_write(&self.named(path)) {
                 return Err(format!(
-                    "{path} is not yours to write; you may write {:?} and the scratch folder {}. Say in your report what should change there",
-                    if packet.role == Role::Engineer { packet.owns.as_slice() } else { &[] },
-                    packet.scratch()
+                    "{path} is not yours to write; you may write {}. Say in your report what should change there",
+                    packet.writes()
                 ));
             }
         }
@@ -641,7 +696,7 @@ impl PleTools {
             ));
         }
         self.session
-            .write_file(&self.place(path), content.as_bytes())
+            .write_file(&self.place(path)?, content.as_bytes())
             .map_err(words)?;
         Ok(format!("wrote {} bytes to {path}", content.len()))
     }
@@ -671,7 +726,8 @@ impl PleTools {
         if action == om_calc::Action::Run && entries.is_empty() {
             return Err("run needs lines".to_string());
         }
-        let text = match self.session.read_file(&self.place(book)) {
+        let placed = self.place(book)?;
+        let text = match self.session.read_file(&placed) {
             Ok(file) if file.truncated => {
                 return Err(format!(
                     "the workbook {book} is over the read bound; start a new one"
@@ -680,10 +736,7 @@ impl PleTools {
             Ok(file) => String::from_utf8(file.bytes)
                 .map_err(|_| format!("the workbook {book} is not UTF-8 text"))?,
             Err(Fault::Refused(why)) => {
-                let probe = format!(
-                    "[ -e {} ] && echo yes || echo no",
-                    quoted(&self.place(book))
-                );
+                let probe = format!("[ -e {} ] && echo yes || echo no", quoted(&placed));
                 match self.session.exec(&probe, 30).map_err(words)?.output.trim() {
                     "no" if action == om_calc::Action::Run => String::new(),
                     "no" => return Err(format!("there is no workbook {book} yet")),
@@ -696,7 +749,9 @@ impl PleTools {
             om_calc::call(&text, action, &entries, &names).map_err(|e| format!("refused: {e}"))?;
         if after != text {
             self.write(book, &after)?;
-            // QA's and the auditor's own reckoning does not stand for the work's.
+            let agent = self.packet.as_ref().map_or("lead".into(), Packet::agent);
+            self.desk.board.book(&agent, &self.named(book), &after);
+            // A signer's own reckoning does not stand for the work's.
             if self
                 .packet
                 .as_ref()
@@ -747,7 +802,7 @@ impl PleTools {
     }
 
     fn view(&self, path: &str) -> Result<String, String> {
-        let file = self.session.read_file(&self.place(path)).map_err(words)?;
+        let file = self.session.read_file(&self.place(path)?).map_err(words)?;
         if file.truncated {
             return Err(format!(
                 "{path} is {} bytes, too long to read whole; make it smaller first",
@@ -757,57 +812,30 @@ impl PleTools {
         self.shelve(path, &file.bytes)
     }
 
-    /// One fixed command over a folder. A package's own files are looked for
-    /// in its workspace and shown at the paths they are meant for.
+    /// One fixed command over a folder.
     fn find(&self, path: &str, contains: Option<&str>) -> Result<String, String> {
-        let whole = absolute(&self.workdir, path);
-        let run = |at: &str| -> Result<Vec<String>, String> {
-            let command = match contains {
-                None => format!("find {} -type f | LC_ALL=C sort", quoted(at)),
-                Some(text) => format!(
-                    "grep -rIHn -F -e {} {} | cut -c1-400",
-                    quoted(text),
-                    quoted(at)
-                ),
-            };
-            let ran = self
-                .session
-                .exec(&format!("{command} | head -n {}", FOUND_LINES + 1), 120)
-                .map_err(words)?;
-            Ok(ran.output.lines().map(str::to_string).collect())
+        let whole = self.named(path);
+        let (root, at) = match &self.packet {
+            Some(packet) => (packet.root.as_str(), self.place(path)?),
+            None => ("", whole.clone()),
         };
-        let mut lines = Vec::new();
-        let owns = self.packet.as_ref().map_or(&[][..], |p| &p.owns);
-        if !owns.iter().any(|own| within(&whole, own)) {
-            lines.extend(run(&whole)?.into_iter().filter(|line| {
-                let file = match contains {
-                    None => line.as_str(),
-                    Some(_) => line.split(':').next().unwrap_or(line),
-                };
-                !owns.iter().any(|own| within(file, own))
-            }));
-        }
-        if let Some(packet) = &self.packet {
-            for own in owns {
-                let at = if within(&whole, own) {
-                    &whole
-                } else if within(own, &whole) {
-                    own
-                } else {
-                    continue;
-                };
-                // One that is not written yet has nothing to show.
-                let place = packet.place(at);
-                let probe = format!("[ -e {} ]", quoted(&place));
-                if self.session.exec(&probe, 30).map_err(words)?.exit_code == 0 {
-                    lines.extend(
-                        run(&place)?
-                            .iter()
-                            .map(|l| l.strip_prefix(&packet.root).unwrap_or(l).to_string()),
-                    );
-                }
-            }
-        }
+        let command = match contains {
+            None => format!("find {} -type f | LC_ALL=C sort", quoted(&at)),
+            Some(text) => format!(
+                "grep -rIHn -F -e {} {} | cut -c1-400",
+                quoted(text),
+                quoted(&at)
+            ),
+        };
+        let ran = self
+            .session
+            .exec(&format!("{command} | head -n {}", FOUND_LINES + 1), 120)
+            .map_err(words)?;
+        let mut lines: Vec<&str> = ran
+            .output
+            .lines()
+            .map(|l| l.strip_prefix(root).unwrap_or(l))
+            .collect();
         if lines.is_empty() {
             return Err(format!("nothing found in {whole}"));
         }
@@ -829,7 +857,7 @@ impl PleTools {
             .readers
             .as_ref()
             .ok_or("the document readers are not installed")?;
-        let file = self.session.read_file(&self.place(path)).map_err(words)?;
+        let file = self.session.read_file(&self.place(path)?).map_err(words)?;
         if file.truncated {
             return Err(format!(
                 "{path} is {} bytes, too long to read whole",
@@ -848,13 +876,13 @@ impl PleTools {
             self.session.log(&format!("om-ple: {}: {e}", dir.display()));
         }
         let read = read?;
-        let scratch = self
-            .packet
-            .as_ref()
-            .map_or("/tmp/documents".to_string(), Packet::scratch);
+        let scratch = match &self.packet {
+            Some(_) => "/scratch",
+            None => "/tmp/documents",
+        };
         let kept = format!("{scratch}/{}-{name}.txt", &key[..8]);
         self.session
-            .write_file(&kept, read.text.as_bytes())
+            .write_file(&self.place(&kept)?, read.text.as_bytes())
             .map_err(words)?;
         let mut out = format!("{path}: its whole text is in {kept}\n");
         out.push_str(&clip(&read.text, DOCUMENT_BYTES));
@@ -887,35 +915,70 @@ impl PleTools {
         Ok(self.desk.board.render())
     }
 
-    fn qa(&self) -> Result<&Packet, String> {
-        self.packet
-            .as_ref()
-            .filter(|p| p.role == Role::Qa)
-            .ok_or_else(|| "only QA may do this".to_string())
-    }
-
-    fn run_check(&mut self) -> Result<workspace::Checked, String> {
-        let packet = self.qa()?;
-        let checked = workspace::check(
-            &self.session,
-            &packet.root,
-            &self.workdir,
-            &packet.check,
-            self.limits.exec_timeout_sec,
-        )?;
-        self.checked = true;
-        Ok(checked)
-    }
-
-    fn certify(&mut self, args: &Node) -> Result<String, String> {
-        if !self.checked {
-            return Err("call run_check first".to_string());
-        }
-        let name = self.qa()?.name.clone();
+    /// The graph of the work, or of the code it touches.
+    fn graph(&self, of: &str, about: &str) -> Result<String, String> {
         let board = &self.desk.board;
-        if board.package(&name).map(|p| p.state) != Some(State::Submitted) {
-            return Err("your verdict on this package is filed already".to_string());
+        let scope = self.packet.as_ref().map(|p| p.scope.as_str());
+        let out = if of == "context" {
+            let graph = Graph::of(board);
+            let slice = graph.slice(scope.unwrap_or_default());
+            match about {
+                "" => graph.render(&slice, true),
+                about => graph.about(&slice, about),
+            }
+        } else {
+            let root = self.packet.as_ref().map_or("", |p| p.root.as_str());
+            let paths = match (&self.packet, scope.and_then(|s| board.package(s))) {
+                (_, Some(package)) => [package.reads, package.owns].concat(),
+                (Some(packet), None) => packet.owns.clone(),
+                (None, None) => vec![self.workdir.clone()],
+            };
+            code::graph(&self.session, root, about, &paths)
+        };
+        if out.is_empty() {
+            return Err(format!("the {of} graph holds nothing of that"));
         }
+        Ok(clip(&out, GRAPH_BYTES))
+    }
+
+    /// The files this agent signs, and the seat it signs in.
+    fn seat(&self) -> Result<(&Packet, Seat), String> {
+        match &self.packet {
+            Some(packet) => match packet.role {
+                Role::Signer(seat) => Ok((packet, seat)),
+                Role::Engineer => Err("an engineer signs nothing".to_string()),
+            },
+            None => Err("the principal engineer signs nothing".to_string()),
+        }
+    }
+
+    fn run_check(&mut self) -> Result<String, String> {
+        let (packet, _) = self.seat()?;
+        if packet.check.is_empty() {
+            return Err("these files have no check of their own".to_string());
+        }
+        let mut checked = workspace::check(&self.desk, packet)?;
+        // What is signed is what the engineer handed in; a check that makes
+        // the files again should make the same ones.
+        let after = workspace::sums(&self.session, &packet.root, &packet.owns)?;
+        if after != packet.sums {
+            let old: Vec<&str> = packet.sums.lines().collect();
+            let differ: Vec<&str> = after.lines().filter(|l| !old.contains(l)).collect();
+            let _ = write!(
+                checked.said,
+                "\nNote: it left files that are not, byte for byte, those you sign. Judge whether the difference matters:\n{}",
+                differ.join("\n")
+            );
+        }
+        let said = checked.said.clone();
+        self.checked = Some(checked);
+        Ok(said)
+    }
+
+    /// QA's verdict, as findings under ids of its own. A fault it named in an
+    /// earlier round and does not name again is closed.
+    fn certify(&mut self, args: &Node) -> Result<String, String> {
+        let (packet, seat) = self.seat()?;
         let yes = |key: &str| args.get(key).and_then(|m| m.value.as_bool()) == Some(true);
         let mut faults = texts(args, "findings");
         if !yes("genuine") {
@@ -924,32 +987,78 @@ impl PleTools {
         if !yes("integration") {
             faults.push("QA does not certify that it fits the real folder".to_string());
         }
-        // The check is run once more: what is signed is what passed it.
-        let checked = self.run_check()?;
-        if !checked.passed {
-            faults.push(checked.said);
+        match &self.checked {
+            None if !packet.check.is_empty() => return Err("call run_check first".to_string()),
+            Some(checked) if !checked.passed => faults.push(checked.said.clone()),
+            _ => {}
         }
-        let packet = self.qa()?;
-        let board = &self.desk.board;
-        if faults.is_empty() {
-            let sums = workspace::sums(&self.session, &packet.root, &packet.owns)?;
-            board.move_to(&name, State::Certified(sums))?;
-            Ok("The package is certified. Call finish.".to_string())
+        let mut found: Vec<Finding> = faults
+            .iter()
+            .enumerate()
+            .map(|(n, fault)| Finding {
+                id: format!("Q{}-{}", packet.round, n + 1),
+                severity: "major".to_string(),
+                place: "as described".to_string(),
+                what: fault.clone(),
+                evidence: "QA's reading and check".to_string(),
+                open: true,
+            })
+            .collect();
+        let earlier = self.desk.board.filed(&packet.scope, seat);
+        let round = format!("Q{}-", packet.round);
+        for old in earlier.into_iter().flat_map(|f| f.findings) {
+            if !old.id.starts_with(&round) {
+                found.push(Finding { open: false, ..old });
+            }
+        }
+        self.desk
+            .board
+            .sign(&packet.scope, seat, &packet.sums, found)?;
+        Ok(if faults.is_empty() {
+            "The files are signed. Call finish.".to_string()
         } else {
-            board.move_to(&name, State::Returned(faults.clone()))?;
-            Ok(format!(
-                "The package goes back with these findings; call finish.\n- {}",
+            format!(
+                "The files go back with these findings; call finish.\n- {}",
                 faults.join("\n- ")
-            ))
-        }
+            )
+        })
     }
 
     fn file_findings(&self, args: &Node) -> Result<String, String> {
+        let (packet, seat) = self.seat()?;
         let found = findings(args)?;
-        let sums = workspace::sums(&self.session, "", &audited_files(&self.desk))?;
-        let count = found.len();
-        self.desk.board.audit(&sums, found)?;
-        Ok(format!("{count} findings are filed. Call finish."))
+        let blocks = found.iter().filter(|f| f.blocks()).count();
+        self.desk
+            .board
+            .sign(&packet.scope, seat, &packet.sums, found)?;
+        Ok(if blocks == 0 {
+            "The files are signed. Call finish.".to_string()
+        } else {
+            format!("The files go back: {blocks} findings are open. Call finish.")
+        })
+    }
+
+    /// Why the lead of a brigade may not make this call yet, if it may not.
+    fn hold(&mut self, kind: Kind, path: Option<&str>) -> Option<String> {
+        self.calls += 1;
+        if self.packet.is_some() || self.desk.settings.subagents == 0 {
+            return None;
+        }
+        let writes = matches!(kind, Kind::Write | Kind::Edit);
+        if self.calls > GRACE
+            && (writes || kind == Kind::Bash)
+            && self.desk.board.sitrep().is_none()
+        {
+            return Some("refused: there is no master report yet. File it with sitrep now: the objective, every requirement with how it is checked, every given with its source. Until then you can read and work in calc.".to_string());
+        }
+        let left = self.ends.saturating_duration_since(Instant::now());
+        let path = absolute(&self.workdir, path?);
+        let own = || unpackaged(&self.desk).iter().any(|f| within(&path, f));
+        if writes && self.sent_out < REFUSALS && left >= LEAST_LEFT && own() {
+            self.sent_out += 1;
+            return Some(format!("refused: {path} is a deliverable, and deliverables are made by the brigade and signed before they reach you. Give it out with delegate and integrate it. (Said {} of {REFUSALS} times; after that it is taken as your decision, and the finish will ask for it.)", self.sent_out));
+        }
+        None
     }
 
     fn mcp_find(&self, query: &str) -> Result<String, String> {
@@ -1039,6 +1148,9 @@ impl PleTools {
                 .ok_or_else(|| format!("the argument {key} is missing"))
         };
         let int = |key: &str| args.get(key).and_then(|m| m.value.as_i64());
+        if let Some(why) = self.hold(kind, text("path").ok()) {
+            return Err(why);
+        }
         match kind {
             Kind::Bash => self.bash(text("command")?, int("timeout_sec")),
             Kind::Read => self.read(text("path")?, int("first"), int("last")),
@@ -1048,19 +1160,14 @@ impl PleTools {
             Kind::McpFind => self.mcp_find(text("query")?),
             Kind::Calc => self.calc(text("action")?, text("book")?, args, bytes),
             Kind::Delegate => delegate(&self.desk, args, self.ends),
-            Kind::Audit => audit(&self.desk, args, self.ends),
-            Kind::Integrate => workspace::integrate(
-                &self.session,
-                &self.desk.board,
-                text("package")?,
-                &self.workdir,
-                self.limits.exec_timeout_sec,
-            ),
+            Kind::SignOff => sign_off(&self.desk, args, self.ends),
+            Kind::Graph => self.graph(text("of")?, text("about").unwrap_or("")),
+            Kind::Integrate => workspace::integrate(&self.desk, text("package")?),
             Kind::Sitrep => self.sitrep(args),
             Kind::Find => self.find(text("path")?, text("contains").ok()),
             Kind::Document => self.document(text("path")?),
             Kind::Engineering => self.engineering(text("path")?),
-            Kind::RunCheck => self.run_check().map(|c| c.said),
+            Kind::RunCheck => self.run_check(),
             Kind::Certify => self.certify(args),
             Kind::FileFindings => self.file_findings(args),
             Kind::McpCall => {
@@ -1165,18 +1272,25 @@ mod tests {
             Kind::Sitrep,
             Kind::Delegate,
             Kind::Integrate,
-            Kind::Audit,
+            Kind::SignOff,
         ];
-        for role in [Role::Engineer, Role::Qa, Role::Auditor] {
+        let signers = Seat::ALL.map(Role::Signer);
+        for role in [Role::Engineer].into_iter().chain(signers) {
             let has = of(Some(role));
             assert!(!lead.iter().any(|k| has.contains(k)), "{role:?}");
             let writes = [Kind::Write, Kind::Edit].iter().any(|k| has.contains(k));
             assert_eq!(writes, role == Role::Engineer);
-            assert_eq!(has.contains(&Kind::Certify), role == Role::Qa);
-            assert_eq!(has.contains(&Kind::FileFindings), role == Role::Auditor);
+            assert_eq!(has.contains(&Kind::Certify), role == Role::Signer(Seat::Qa));
+            let files = matches!(role, Role::Signer(seat) if seat != Seat::Qa);
+            assert_eq!(has.contains(&Kind::FileFindings), files);
+            assert!(has.contains(&Kind::Graph) && has.contains(&Kind::Calc));
         }
         // A lead alone has none of the brigade's.
         let solo = kinds(None, false, false, false, false);
-        assert!(!solo.contains(&Kind::Sitrep) && solo.contains(&Kind::Bash));
+        assert!(
+            !solo.contains(&Kind::Sitrep)
+                && !solo.contains(&Kind::Graph)
+                && solo.contains(&Kind::Bash)
+        );
     }
 }

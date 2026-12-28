@@ -13,6 +13,8 @@
 //! are `om-harness`'s, and nothing in it is changed for this.
 
 pub mod board;
+pub mod code;
+pub mod context;
 pub mod coordinate;
 pub mod delegate;
 pub mod deliverables;
@@ -21,6 +23,7 @@ pub mod egress;
 pub mod gate;
 pub mod mcp;
 pub mod model;
+pub mod packet;
 pub mod plan;
 pub mod session;
 pub mod stream;
@@ -34,8 +37,8 @@ use plan::Desk;
 use session::Session;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// What every task of a server shares.
 pub struct Server {
@@ -92,6 +95,9 @@ impl Server {
                 runs: AtomicU64::new(0),
                 groups: AtomicU64::new(0),
                 documents: AtomicU64::new(0),
+                checks: Mutex::new(()),
+                users: AtomicU32::new(0),
+                walled: OnceLock::new(),
             })
         }))
         .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));

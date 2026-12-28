@@ -9,7 +9,7 @@
 //! a repeated call or a row of failing calls brings a nudge, and a nudge not
 //! heeded an order to stop. The agent must then propose another approach
 //! before it may go on, and the coordinator answers the proposal through the
-//! task's own model. A subagent is told nothing of time or cost: what the
+//! task's own model. A subagent is told nothing of cost: what the
 //! coordinator says rests on what the agent can see itself.
 //!
 //! `coord-N` of the task's record holds the chain (`coord.log`), its head,

@@ -101,8 +101,20 @@ struct Kept {
     /// The formula with its order and padding taken out.
     form: Option<Form>,
     uses: Vec<String>,
-    /// The lines each agreeing recheck read.
-    rechecks: Vec<Vec<String>>,
+    /// Each agreeing recheck and the lines it read.
+    rechecks: Vec<(Entry, Vec<String>)>,
+}
+
+/// One line of a book as a reader of the whole needs it.
+#[derive(Clone, Copy, Debug)]
+pub struct Row<'a> {
+    pub entry: &'a Entry,
+    pub state: State,
+    /// Names of the lines its formula reads.
+    pub uses: &'a [String],
+    pub value: &'a Quantity,
+    /// The rechecks that agreed, and the lines each read.
+    pub rechecks: &'a [(Entry, Vec<String>)],
 }
 
 #[derive(Clone, Debug, Default)]
@@ -364,7 +376,7 @@ impl Book {
         }
         let line = self.lines.get_mut(name).expect("checked");
         line.state = State::Recomputed;
-        line.rechecks.push(uses.clone());
+        line.rechecks.push((e.clone(), uses.clone()));
         Ok(Shown {
             shows: "agrees".to_string(),
             uses,
@@ -414,6 +426,20 @@ impl Book {
                 rechecks: Vec::new(),
             },
         );
+    }
+
+    /// Every line, in the order they came.
+    pub fn rows(&self) -> impl Iterator<Item = Row<'_>> {
+        self.order.iter().map(|name| {
+            let kept = &self.lines[name];
+            Row {
+                entry: &kept.entry,
+                state: kept.state,
+                uses: &kept.uses,
+                value: &self.values[name],
+                rechecks: &kept.rechecks,
+            }
+        })
     }
 
     /// The names of the lines, in the order they came.
@@ -499,7 +525,7 @@ impl Book {
         if !rests.is_empty() {
             return Some(format!("rests on {}", rests.join(", ")));
         }
-        let by: Vec<Vec<String>> = k.rechecks.iter().map(|r| among(r)).collect();
+        let by: Vec<Vec<String>> = k.rechecks.iter().map(|(_, r)| among(r)).collect();
         if by.is_empty() || by.iter().any(Vec::is_empty) {
             return None;
         }

@@ -1,26 +1,42 @@
 //! The commands the harness itself runs in the task container for the
-//! brigade: a package's workspace, its fixed check, the digests of its files
-//! and its way into the real folder. No agent writes any of them; only the
-//! check is given, by the lead, and nobody can change it after.
+//! brigade: an agent's workspace, a package's fixed check, the digests of its
+//! files and its way into the real folder. No agent writes any of them; only
+//! the check is given, by the lead, and nobody can change it after.
 //!
 //! Provenance: written in this repository (packet BRIGADE-PLE, 2026-12-27).
 //! No source file is carried.
 //!
-//! A package's workspace is a folder that mirrors the root: what the package
-//! writes at `/app/x.csv` is `/tmp/packets/NAME/app/x.csv` until the lead
-//! integrates it.
+//! A workspace is a folder that mirrors the root and holds a real copy of the
+//! working directory ([`prepare`]): what a package writes at `/app/x.csv` is
+//! `/tmp/packets/NAME/app/x.csv` until the lead integrates it. An agent's
+//! tools place every path in it ([`crate::packet::Packet::place`]) and refuse
+//! one that a link takes out of it ([`inside`]).
+//!
+//! A check runs programs, and a program is not held by the tools' paths. Where
+//! the container allows it, it runs as a user of its own who can write the
+//! workspace and nothing of the real folder ([`wall`]). Where it does not, the
+//! real folder is read before and after, and a check that changed it fails.
 
 use crate::board::{Board, State};
-use crate::delegate::Packet;
 use crate::deliverables::{missing, quoted};
+use crate::packet::Packet;
+use crate::plan::Desk;
 use crate::session::Session;
+use std::sync::PoisonError;
 
+const PREPARE: &str = include_str!("sh/prepare.sh");
+const WALL: &str = include_str!("sh/wall.sh");
 /// The most seconds a check may take.
 const CHECK_SEC: u64 = 600;
 /// The most of a check's output that is shown: its end.
 const CHECK_BYTES: usize = 4_000;
+/// The largest file of the working directory that is copied unasked.
+const COPY_BYTES: u64 = 256 << 20;
+/// Where a package is tried on the real folder's files before it goes in.
+const STAGE: &str = "integration";
 
 /// What a check gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked {
     pub passed: bool,
     pub said: String,
@@ -35,8 +51,8 @@ fn tail(text: &str, most: usize) -> &str {
 }
 
 /// Runs a harness command that must succeed.
-fn must(session: &Session, command: &str) -> Result<String, String> {
-    let ran = session.exec(command, 120).map_err(|e| e.to_string())?;
+fn must(session: &Session, command: &str, longest: u64) -> Result<String, String> {
+    let ran = session.exec(command, longest).map_err(|e| e.to_string())?;
     if ran.exit_code == 0 && !ran.timed_out {
         return Ok(ran.output);
     }
@@ -51,35 +67,14 @@ fn words(paths: impl Iterator<Item = String>) -> String {
     paths.map(|p| quoted(&p)).collect::<Vec<_>>().join(" ")
 }
 
-/// Runs a package's check, with `root` before the working directory: the
-/// workspace, or nothing for the real folder.
-pub fn check(
-    session: &Session,
-    root: &str,
-    workdir: &str,
-    check: &str,
-    longest: u64,
-) -> Result<Checked, String> {
-    let command = format!(
-        "cd {} && {{ {check}\n}}",
-        quoted(&format!("{root}{workdir}"))
-    );
-    let ran = session
-        .exec(&command, CHECK_SEC.min(longest))
-        .map_err(|e| e.to_string())?;
-    let passed = ran.exit_code == 0 && !ran.timed_out;
-    let how = if ran.timed_out {
-        "was stopped: it ran too long".to_string()
-    } else {
-        format!("ended with exit_code={}", ran.exit_code)
-    };
-    Ok(Checked {
-        passed,
-        said: format!(
-            "The check `{check}` {how}. The end of its output:\n{}",
-            tail(ran.output.trim_end(), CHECK_BYTES)
-        ),
-    })
+/// Whether `uid` is a wall in this container; if not, why.
+pub fn wall(session: &Session, workdir: &str, uid: u32) -> Result<(), String> {
+    let command = format!("bash -c {} wall {} {uid}", quoted(WALL), quoted(workdir));
+    let said = must(session, &command, 120)?;
+    match said.trim() {
+        "walled" => Ok(()),
+        said => Err(said.trim_start_matches("open: ").to_string()),
+    }
 }
 
 /// The digest and path of every file at or under `paths`, sorted; `root`
@@ -91,7 +86,8 @@ pub fn sums(session: &Session, root: &str, paths: &[String]) -> Result<String, S
     let list = words(paths.iter().map(|p| format!("{root}{p}")));
     let out = must(
         session,
-        &format!("for f in {list}; do if [ -e \"$f\" ]; then find \"$f\" -type f -exec sha256sum {{}} + ; fi; done | LC_ALL=C sort"),
+        &format!("for f in {list}; do if [ -e \"$f\" ]; then find -L \"$f\" -type f -exec sha256sum {{}} + ; fi; done | LC_ALL=C sort"),
+        120,
     )?;
     Ok(if root.is_empty() {
         out
@@ -100,15 +96,13 @@ pub fn sums(session: &Session, root: &str, paths: &[String]) -> Result<String, S
     })
 }
 
-/// Every file of the real folder with its size and time of change. A program a
-/// package's check runs is not walled in: a write outside the package is seen
-/// by reading this before and after.
+/// Every file of the real folder with its size and time of change.
 pub fn state(session: &Session, workdir: &str) -> Result<Vec<String>, String> {
     let command = format!(
         "find {} -path /tmp/packets -prune -o -type f -printf '%p\\t%s %T@\\n' | LC_ALL=C sort",
         quoted(workdir)
     );
-    Ok(must(session, &command)?
+    Ok(must(session, &command, 120)?
         .lines()
         .map(str::to_string)
         .collect())
@@ -129,93 +123,210 @@ pub fn changed(before: &[String], after: &[String]) -> Vec<String> {
     out
 }
 
-/// Makes a package's workspace ready and shows that it can be written and
-/// read back: the green check of one agent, before it starts. The files the
-/// package owns are copied in; every other file of the working directory is
-/// there as a link, so a check finds its inputs. `kept` leaves what an
-/// earlier try wrote.
+/// Runs a packet's check in its workspace.
+pub fn check(desk: &Desk, packet: &Packet) -> Result<Checked, String> {
+    let session = &desk.session;
+    let (root, check) = (&packet.root, &packet.check);
+    let folder = quoted(&format!("{root}{}", desk.task.workdir));
+    let scratch = format!("{root}/scratch");
+    let env = format!(
+        "env HOME={0} TMPDIR={0} PYTHONDONTWRITEBYTECODE=1",
+        quoted(&scratch)
+    );
+    let run = quoted(check);
+    // One at a time where a write outside is only seen: whose it was.
+    let (command, turn) = match packet.uid {
+        Some(uid) => (
+            format!(
+                "chown -hR {uid}:{uid} {root} && cd {folder} && {env} setpriv --reuid {uid} --regid {uid} --clear-groups --no-new-privs bash -c {run}; code=$?; for p in /proc/[0-9]*; do if [ \"$(stat -c %u \"$p\" 2>/dev/null)\" = {uid} ]; then kill -9 \"${{p#/proc/}}\" 2>/dev/null; fi; done; exit $code",
+                root = quoted(root),
+            ),
+            None,
+        ),
+        None => (
+            format!("cd {folder} && {env} bash -c {run}"),
+            Some(desk.checks.lock().unwrap_or_else(PoisonError::into_inner)),
+        ),
+    };
+    let before = match &turn {
+        Some(_) => state(session, &desk.task.workdir)?,
+        None => Vec::new(),
+    };
+    let ran = session
+        .exec(&command, CHECK_SEC.min(desk.task.limits.exec_timeout_sec))
+        .map_err(|e| e.to_string())?;
+    let mut passed = ran.exit_code == 0 && !ran.timed_out;
+    let how = if ran.timed_out {
+        "was stopped: it ran too long".to_string()
+    } else {
+        format!("ended with exit_code={}", ran.exit_code)
+    };
+    let mut said = format!(
+        "The check `{check}` {how}. The end of its output:\n{}",
+        tail(ran.output.trim_end(), CHECK_BYTES)
+    );
+    if turn.is_some() {
+        let outside = changed(&before, &state(session, &desk.task.workdir)?);
+        if !outside.is_empty() {
+            passed = false;
+            said.push_str(&format!(
+                "\nIt fails: while it ran, files outside the workspace changed: {}",
+                outside.join(", ")
+            ));
+        }
+    }
+    Ok(Checked { passed, said })
+}
+
+/// Where an agent's workspace comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base<'a> {
+    /// The real folder as it stands.
+    Real,
+    /// What the package owns as this workspace holds it, on the real folder's
+    /// other files.
+    Workspace(&'a str),
+    /// The same, from the agent's own workspace, whose scratch folder stays.
+    Kept,
+}
+
+/// Makes an agent's workspace ready and shows that it can be written and read
+/// back: the green check of one agent, before it starts. Gives what was left
+/// out of the copy, one a line.
 pub fn prepare(
-    session: &Session,
+    desk: &Desk,
     packet: &Packet,
-    workdir: &str,
-    kept: bool,
-) -> Result<(), String> {
-    let root = &packet.root;
-    let mut command = "set -e".to_string();
-    if !kept {
-        command.push_str(&format!("; rm -rf {}", quoted(root)));
-    }
-    command.push_str(&format!(
-        "; mkdir -p {} {}",
-        quoted(&format!("{root}{workdir}")),
-        quoted(&packet.scratch())
-    ));
-    let mut skipped = String::new();
-    for own in &packet.owns {
-        let (real, copy) = (quoted(own), quoted(&format!("{root}{own}")));
-        command.push_str(&format!(
-            "; mkdir -p \"$(dirname {copy})\"; if [ -e {real} ] && [ ! -e {copy} ]; then cp -a {real} {copy}; fi"
-        ));
-        skipped.push_str(&format!("{real}|{real}/*) continue;; "));
-    }
-    if !packet.owns.is_empty() {
-        let link = format!(
-            "R=$1; shift; for f do case \"$f\" in {skipped}esac; t=\"$R$f\"; if [ ! -e \"$t\" ] && [ ! -L \"$t\" ]; then mkdir -p \"$(dirname \"$t\")\"; ln -s \"$f\" \"$t\"; fi; done"
-        );
-        command.push_str(&format!(
-            "; find {} -path /tmp/packets -prune -o ! -type d -exec sh -c {} sh {} {{}} +",
-            quoted(workdir),
-            quoted(&link),
-            quoted(root)
-        ));
-    }
-    must(session, &command)?;
-    let probe = format!("{}/.green", packet.scratch());
+    reads: &[String],
+    base: Base,
+) -> Result<String, String> {
+    let (session, root) = (&desk.session, &packet.root);
+    let (from, keep) = match base {
+        Base::Real => ("", "no"),
+        Base::Workspace(from) => (from, "no"),
+        Base::Kept => (root.as_str(), "yes"),
+    };
+    let args = [
+        root.clone(),
+        desk.task.workdir.clone(),
+        packet.uid.map_or(String::new(), |uid| uid.to_string()),
+        from.to_string(),
+        COPY_BYTES.to_string(),
+        keep.to_string(),
+    ];
+    let args = args
+        .into_iter()
+        .chain(packet.owns.iter().cloned())
+        .chain(["--".to_string()])
+        .chain(reads.iter().cloned());
+    let command = format!("bash -c {} prepare {}", quoted(PREPARE), words(args));
+    let left_out = must(
+        session,
+        &command,
+        CHECK_SEC.min(desk.task.limits.exec_timeout_sec),
+    )?;
+    let probe = format!("{root}/scratch/.green");
+    let name = packet.name();
     session
-        .write_file(&probe, packet.name.as_bytes())
+        .write_file(&probe, name.as_bytes())
         .map_err(|e| e.to_string())?;
     let back = session.read_file(&probe).map_err(|e| e.to_string())?;
-    if back.bytes != packet.name.as_bytes() {
+    if back.bytes != name.as_bytes() {
         return Err("what was written to the workspace does not read back".to_string());
     }
-    must(session, &format!("rm -f {}", quoted(&probe))).map(|_| ())
+    must(session, &format!("rm -f {}", quoted(&probe)), 120)?;
+    Ok(left_out)
 }
 
-/// Those of a package's own paths that are missing or empty in its workspace.
-pub fn absent(session: &Session, packet: &Packet) -> Result<Vec<String>, String> {
+/// Refuses a path on the disk that a link takes out of the workspace `root`.
+/// The tools write as the container's own user, whom no wall holds.
+pub fn inside(session: &Session, root: &str, placed: &str) -> Result<(), String> {
+    let command = format!(
+        "r=$(readlink -m -- {}); p=$(readlink -m -- {}); case \"$p/\" in \"$r\"/*) echo in;; *) echo \"$p\";; esac",
+        quoted(root),
+        quoted(placed)
+    );
+    match must(session, &command, 30)?.trim() {
+        "in" => Ok(()),
+        out => Err(format!("the path leads out of your workspace, to {out}")),
+    }
+}
+
+/// Why a package's own files cannot be handed in, if they cannot: those that
+/// are missing, empty or links.
+pub fn unfit(session: &Session, packet: &Packet) -> Result<Vec<String>, String> {
     let placed: Vec<String> = packet.owns.iter().map(|p| packet.place(p)).collect();
-    Ok(missing(session, &placed)?
+    let mut out: Vec<String> = missing(session, &placed)?
         .iter()
-        .map(|p| p.strip_prefix(&packet.root).unwrap_or(p).to_string())
-        .collect())
+        .map(|p| {
+            format!(
+                "{} is missing or empty",
+                p.strip_prefix(&packet.root).unwrap_or(p)
+            )
+        })
+        .collect();
+    if out.is_empty() {
+        let links = must(
+            session,
+            &format!("find {} -type l", words(placed.into_iter())),
+            120,
+        )?;
+        out.extend(links.lines().map(|p| {
+            format!(
+                "{} is a link; a file is asked for",
+                p.strip_prefix(&packet.root).unwrap_or(p)
+            )
+        }));
+    }
+    Ok(out)
 }
 
-/// Puts one certified package in the real folder and runs its check there.
-/// If the check fails there, what stood before is put back.
-pub fn integrate(
-    session: &Session,
-    board: &Board,
-    name: &str,
-    workdir: &str,
-    longest: u64,
-) -> Result<String, String> {
+/// Puts one certified package in the real folder. Its check runs first on a
+/// fresh copy of that folder with the package in it, so the real one is
+/// changed only by a package that passes there, and by nothing else.
+pub fn integrate(desk: &Desk, name: &str) -> Result<String, String> {
+    let (session, board): (&Session, &Board) = (&desk.session, &desk.board);
     let package = board
         .package(name)
         .ok_or_else(|| format!("there is no package {name:?}"))?;
     let State::Certified(signed) = &package.state else {
         return Err(format!(
-            "the package {name:?} is not certified by QA; only a certified package goes in the real folder"
+            "the package {name:?} is not certified: everyone named for it must sign it first"
         ));
     };
     let root = Packet::root_of(name);
-    if sums(session, &root, &package.owns)? != *signed {
-        let why = "its files changed after QA signed them".to_string();
+    let back = |why: String| -> Result<String, String> {
         board.move_to(name, State::Returned(vec![why.clone()]))?;
-        return Err(format!("the package {name:?} is handed back: {why}"));
+        Err(format!(
+            "the package {name:?} is handed back and the real folder is as it was: {why}"
+        ))
+    };
+    if sums(session, &root, &package.owns)? != *signed {
+        return back("its files changed after they were signed".to_string());
+    }
+    let stage = Packet {
+        scope: name.to_string(),
+        role: crate::packet::Role::Engineer,
+        round: package.round,
+        brief: String::new(),
+        owns: package.owns.clone(),
+        check: package.check.clone(),
+        root: Packet::root_of(&format!("{name}.{STAGE}")),
+        apps: false,
+        uid: desk.uid(),
+        sums: signed.clone(),
+    };
+    prepare(desk, &stage, &package.reads, Base::Workspace(&root))?;
+    let checked = check(desk, &stage)?;
+    must(session, &format!("rm -rf {}", quoted(&stage.root)), 120)?;
+    if !checked.passed {
+        return back(format!(
+            "on the real folder as it is now its check fails. {}",
+            checked.said
+        ));
     }
     let before = format!("{root}.before");
     let mut into = format!("set -e; rm -rf {}", quoted(&before));
-    let mut back = "set -e".to_string();
+    let mut undo = "set -e".to_string();
     for own in &package.owns {
         let real = quoted(own);
         let (new, old) = (
@@ -223,34 +334,28 @@ pub fn integrate(
             quoted(&format!("{before}{own}")),
         );
         into.push_str(&format!(
-            "; mkdir -p \"$(dirname {real})\" \"$(dirname {old})\"; if [ -e {real} ]; then mv {real} {old}; fi; cp -a {new} {real}"
+            "; mkdir -p \"$(dirname {real})\" \"$(dirname {old})\"; if [ -e {real} ]; then mv {real} {old}; fi; cp -a {new} {real}; if [ \"$(id -u)\" = 0 ]; then chown -hR --reference=\"$(dirname {real})\" {real}; chmod -R u+rwX,go+rX {real}; fi"
         ));
-        back.push_str(&format!(
+        undo.push_str(&format!(
             "; rm -rf {real}; if [ -e {old} ]; then mv {old} {real}; fi"
         ));
     }
-    let restore = |why: String| -> Result<String, String> {
-        must(session, &back).map_err(|e| {
+    let moved = must(session, &into, 120)
+        .and_then(|_| sums(session, "", &package.owns))
+        .and_then(|now| match now == *signed {
+            true => Ok(()),
+            false => Err("what arrived is not what was signed".to_string()),
+        });
+    if let Err(why) = moved {
+        must(session, &undo, 120).map_err(|e| {
             format!("{why}; and what stood before could not be put back ({e}): it is in {before}")
         })?;
-        board.move_to(name, State::Returned(vec![why.clone()]))?;
-        Err(format!(
-            "the package {name:?} is handed back and what stood before is put back: {why}"
-        ))
-    };
-    if let Err(e) = must(session, &into) {
-        return restore(format!("it could not be copied: {e}"));
+        return back(format!("it could not be copied: {why}"));
     }
-    match check(session, "", workdir, &package.check, longest) {
-        Ok(c) if c.passed => {
-            board.move_to(name, State::Integrated)?;
-            Ok(format!(
-                "The package {name:?} is in the real folder: {}\n{}",
-                package.owns.join(", "),
-                c.said
-            ))
-        }
-        Ok(c) => restore(format!("in the real folder its check fails. {}", c.said)),
-        Err(e) => restore(format!("in the real folder its check could not run: {e}")),
-    }
+    board.move_to(name, State::Integrated(signed.clone()))?;
+    Ok(format!(
+        "The package {name:?} is in the real folder: {}\nBefore it went in, on a copy of that folder: {}",
+        package.owns.join(", "),
+        checked.said
+    ))
 }

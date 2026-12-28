@@ -9,16 +9,17 @@
 //! twentieth of the limit, where that is less). What the task leaves in its
 //! container counts whatever `done` says.
 
-use crate::board::Board;
+use crate::board::{Board, Seat};
 use crate::coordinate::{ANSWER_MILLIS, MAX_REDESIGNS};
-use crate::delegate::{Packet, Role};
 use crate::deliverables::{self, Watch};
 use crate::egress::Proxies;
 use crate::gate::{FinishGate, FINISH_GATE};
 use crate::mcp::McpClient;
 use crate::model::{Settings, StreamPort};
+use crate::packet::{Packet, Role};
 use crate::session::{Session, Task};
-use crate::tools::{PleTools, Seat};
+use crate::tools::{For, PleTools};
+use crate::workspace;
 use om_coord::SpoolEndpoint;
 use om_harness::agent::BusPort;
 use om_harness::ir::harness::{Capability, CapabilitySet};
@@ -34,8 +35,8 @@ use om_harness::{
 use om_harness_model::coord_run::propose_tool;
 use om_harness_model::journal::{FileJournal, FILE_JOURNAL};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Time kept at the very end to send `done`.
@@ -68,36 +69,85 @@ When everything is done and checked, call finish on its own. Its summary is the 
 /// Added to [`SYSTEM`] for a lead that may give work out.
 const LEAD: &str = "
 
-You are the principal engineer and lead a brigade: engineers who do scoped packages, QA who certifies each package, and an independent auditor. You alone have a shell, and you alone put anything in the real folder.
-1. Read the task and its inputs, settle which source governs where two disagree, and file the master situation report with sitrep. Keep it true: file it again when a given, a decision or a finding changes.
-2. Give work out with delegate only when parts are large and independent; do small or tightly linked work yourself, because every engineer reads its inputs again. An engineer sees only the brief, the objective, and the givens and requirements you name, and has no shell: it writes text, data and program files. Give each file one owner and each package a check that fails when the files are wrong.
-3. Integrate certified packages one at a time. Give a returned package out again under its name, or do it yourself.
-4. Before you finish, call audit on the files as they are. Fix what is right in the findings and audit again; any change to a deliverable after an audit needs a new one.
+You are the principal engineer and lead a brigade. You are its integration engineer: you settle what is to be done, engineers do it in packages, others sign each package before it reaches you, and you alone put it in the real folder and wire it together. You alone have a shell. Deliverables are made by the brigade, not by you.
+1. Read the task and its inputs, settle which source governs where two disagree, and file the master situation report with sitrep before you write anything. Work a given that is not simply read in calc. Keep the report true: file it again when a given, a decision or a finding changes.
+2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. Give each file one owner and each package a check that fails when the files are wrong. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find.
+3. Integrate certified packages one at a time. Give a returned package out again under its name with what you learned.
+4. When the last is in, wire the whole together, open each deliverable as its reader would, then call sign_off: the auditor and QA read the whole. Put right what is right in their findings and call it again; any change to a deliverable voids the signatures.
 You stay responsible for the whole: check what comes back against the inputs, and resolve disagreements by going to the source.";
 
 /// What every subagent is told.
 const CHILD: &str = "\
-You are an engineer on a team doing real engineering work. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell.
+You are an engineer on a team doing real engineering work. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell. \
+You are in a workspace of your own: every path you name is in it, and nothing outside it can be reached. Your situation report is also at /SITREP.md there; the graph tool shows how the work and its code hang together.
 
-- Do the package you are given and nothing else. Read every input it rests on before you rely on it.
+- Do the piece of work you are given and nothing else. Read every input it rests on before you rely on it.
 - Never do arithmetic in your head: work every engineering quantity in the calc tool, each value you read entered as a given with its source, and recheck results by a second route.
 - Never invent data, results or citations. Do not take a value you were given on trust when the inputs show it wrong: say so.
 - Do not repeat a call that failed without changing something. If you are stuck, stop, work out what failed and why, and take another approach. When the harness asks you to propose one, use the propose tool.
-- If the package cannot be done as it is given, call finish with a summary that starts with BLOCKED and says what is wrong and what you would need.
+- If the work cannot be done as it is given, call finish with a summary that starts with BLOCKED and says what is wrong and what you would need. That is a good result; work made to look done is not.
 
 Call finish on its own. Its summary is your report: under 700 words, with results, units, the document each rests on, the files written, and what is doubtful or undone.";
 
 const ENGINEER: &str = "
 
-Write only the files your package owns and your scratch folder. When you call finish the harness runs the package's check on your files; if it fails you are shown why. A colleague then checks your work. Do not write anything to please the check: placeholders, unfinished parts and hard-coded results are found and returned.";
+Write only the files your package owns, and what you need for yourself in /scratch. When you call finish the harness runs the package's check on your files; if it fails you are shown why. Then those named in your report read the files without hearing from you, and what they find comes back to you: put it right at its cause, or show from the source that it is wrong. Do not write anything to please the check: placeholders, unfinished parts and hard-coded results are found and returned.";
+
+/// What each engineer's role adds, by the role the lead gave.
+const PROFILES: [(&str, &str); 4] = [
+    ("software_engineer", "\n\nYour role: software engineer. You make programs, data and files in exact formats. Read the code graph before you change code. Keep programs small, deterministic and free of anything not in the container; let them fail loudly on input that is missing or malformed; let them read their numbers from the inputs or the workbook and not from literals; and make the file the program writes, not a copy of what it should be."),
+    ("senior_engineer", "\n\nYour role: senior engineer. You make engineering design and numbers. Find the governing case before you work the rest, name the standard and clause behind each criterion, carry units throughout, check each result against an order of magnitude and a limiting case, and state each assumption with its reason."),
+    ("staff_engineer", "\n\nYour role: staff engineer. You work where disciplines meet. Look first for what one part assumes of another: datum, coordinates, loads, flows, clearances, names, revisions. Settle each interface in one place and make every file agree with it."),
+    ("security_compliance", "\n\nYour role: security and compliance engineer. You answer for services, accounts, safety and the codes that bind them. Name each rule with its edition and clause, show for each how the work meets it, prefer the least access and the safe failure, and never put a secret in a file."),
+];
+
+/// What everyone who signs work is told, after [`CHILD`].
+const SIGNER: &str = "
+
+You did not do this work and are told nothing of what its engineer says of it. You change nothing in it. The files you sign are in your workspace, and the workbooks behind them under /workbook, which calc can show. Work the key numbers again yourself, from the sources, in a workbook of your own in /scratch. The requirements, quality gates and edge cases of your report are what you hold the files to. Where the deliverable is or comes with a calculation, check that its numbers are the workbook's and that each has a source and a second route.";
 
 const QA: &str = "
 
-You are QA. You did not write this package and you change nothing in it. Read its files, call run_check, and judge two things: that everything in it is genuine (no invented data, placeholder, unfinished part, or result written in by hand where it should be worked), and that it fits the real folder as it stands (paths, formats, names, units, what it rests on). Work key numbers again yourself. Then call certify with your verdict and every fault you found, and finish.";
+You are QA. Read the files, call run_check, and judge two things: that everything in them is genuine (no invented data, placeholder, unfinished part, or result written in by hand where it should be worked), and that they fit the real folder as it stands (paths, formats, names, units, what they rest on). Then call certify with your verdict and every fault you found, and finish.";
 
 const AUDIT: &str = "
 
-You are an independent, adversarial auditor. You did not do this work and are told nothing of how it was done. Try to show that it is wrong: read the task for every requirement, read the inputs yourself, work the key numbers again from the sources, and compare them with the files. Look for missed requirements, superseded sources used, wrong units, signs and formats, files that do not agree with each other, and claims with nothing behind them. Report faults only; do not propose or make fixes. File everything with file_findings in one call, repeat each earlier finding with its status as the files now show it, then finish.";
+You are an independent, adversarial auditor. Try to show that the work is wrong: go through every requirement, read the inputs yourself, and compare them with the files. Look for missed requirements, superseded sources used, wrong units, signs and formats, files that do not agree with each other, and claims with nothing behind them. Report faults only; do not propose or make fixes. File everything with file_findings in one call, repeat each earlier finding of yours with its status as the files now show it, then finish.";
+
+const SECURITY: &str = "
+
+You are the security and compliance reviewer. Look for breaches of the codes, safety rules and access rules that bind this work, secrets in files, unsafe failure, and claims of compliance with no clause behind them. File everything with file_findings in one call, repeat each earlier finding of yours with its status now, then finish.";
+
+const STAFF: &str = "
+
+You are the staff engineer who reviews where disciplines meet. Look for parts that assume different things of each other: datum, coordinates, loads, flows, clearances, names, revisions, and for a simpler or safer design the requirements plainly call for. File everything with file_findings in one call, repeat each earlier finding of yours with its status now, then finish.";
+
+/// The system prompt of an agent.
+fn system(desk: &Desk, packet: Option<&Packet>) -> String {
+    let Some(packet) = packet else {
+        let lead = if desk.settings.subagents > 0 {
+            LEAD
+        } else {
+            ""
+        };
+        return [SYSTEM, lead].concat();
+    };
+    let seat = match packet.role {
+        Role::Engineer => {
+            let role = desk.board.package(&packet.scope).map(|p| p.role);
+            let profile = PROFILES
+                .iter()
+                .find(|(name, _)| role.as_deref() == Some(name))
+                .map_or("", |(_, text)| text);
+            return [CHILD, ENGINEER, profile].concat();
+        }
+        Role::Signer(Seat::Auditor) => AUDIT,
+        Role::Signer(Seat::Qa) => QA,
+        Role::Signer(Seat::Security) => SECURITY,
+        Role::Signer(Seat::Staff) => STAFF,
+    };
+    [CHILD, SIGNER, seat].concat()
+}
 
 /// How long before the end of the task the work stops.
 fn margin(limit: Duration) -> Duration {
@@ -202,31 +252,17 @@ fn recall_tool() -> ToolDecl {
     }
 }
 
-/// The task as the model reads it. A subagent is told nothing of time.
+/// The task as the model reads it.
 fn task_text(task: &Task, packet: Option<&Packet>, tools: &PleTools, work: Duration) -> String {
-    let mut text = match packet {
-        None => format!(
-            "{}\n\n---\nWorking directory: {}\nTime for the work: about {} minutes.\n",
-            task.instruction,
-            task.workdir,
-            work.as_secs() / 60
-        ),
-        Some(packet) => {
-            let writes = match (packet.role, packet.owns.as_slice()) {
-                (Role::Engineer, []) => {
-                    "only your scratch folder; report what you find".to_string()
-                }
-                (Role::Engineer, owns) => owns.join(", "),
-                _ => "only your scratch folder".to_string(),
-            };
-            format!(
-                "{}\n\n---\nWorking directory: {}\nYou may write: {writes}\nYour scratch folder: {}\n",
-                packet.brief,
-                task.workdir,
-                packet.scratch()
-            )
-        }
+    let (what, writes) = match packet {
+        None => (&task.instruction, String::new()),
+        Some(p) => (&p.brief, format!("You may write: {}\n", p.writes())),
     };
+    let mut text = format!(
+        "{what}\n\n---\nWorking directory: {}\n{writes}Time for the work: about {} minutes.\n",
+        task.workdir,
+        work.as_secs() / 60
+    );
     let catalogue = tools.catalogue();
     if catalogue.len() > MAX_CATALOGUE_BYTES {
         text.push_str("The task has its own applications with many tools; find them with mcp_find and call them with mcp_call.\n");
@@ -238,20 +274,21 @@ fn task_text(task: &Task, packet: Option<&Packet>, tools: &PleTools, work: Durat
 }
 
 fn texts(child: bool) -> LoopTexts {
-    let (time_up, idle): (&[u8], &[u8]) = if child {
+    let (warning, time_up, idle): (&[u8], &[u8], &[u8]) = if child {
         (
+            b"Notice: little time is left. Bring the work to a state you can stand behind, then call finish and say what is not done.",
             b"The work stops here and no more calls are made. Reply with your report: what is done, what is not, and what you found.",
             b"You made no tool call. Go on with the work by making one, or call finish with your report.",
         )
     } else {
         (
+            b"Notice: little time is left. Make sure every deliverable is written at its path, check them, then call finish.",
             b"The time is up and no more calls are made. Reply with the final answer: the results with values and units, the files written, the assumptions, anything left undone.",
             b"You made no tool call. Go on with the work by making one, or call finish with the final answer if every deliverable is written and checked.",
         )
     };
     LoopTexts {
-        // Never shown to a subagent: its plan warns of nothing.
-        time_warning: b"Notice: little time is left. Make sure every deliverable is written at its path, check them, then call finish.".to_vec(),
+        time_warning: warning.to_vec(),
         time_up: time_up.to_vec(),
         idle_continue: idle.to_vec(),
         repeat_warning: b"Notice: you have repeated the same call several times with the same result. Try something different.".to_vec(),
@@ -295,11 +332,7 @@ fn plan(
             max_tool_calls: MAX_TOOL_CALLS,
             tokens: TokenCeiling::Unlimited,
             wall_millis,
-            warn_remaining_millis: if child {
-                0
-            } else {
-                (wall_millis / 5).min(600_000)
-            },
+            warn_remaining_millis: (wall_millis / 5).min(600_000),
             summary_max_tokens: 8192.min(max_output_tokens),
             idle_turn_limit: 3,
             repeat_limit: 3,
@@ -328,7 +361,7 @@ fn plan(
             prefix_stable: true,
             attempts: child.then_some(AttemptPolicy { stall_limit: 2 }),
             coord: packet.map(|p| CoordPolicy {
-                agent: p.agent().into_bytes(),
+                agent: p.name().into_bytes(),
                 answer_wait_millis: ANSWER_MILLIS,
                 on_silence: OnSilence::Own,
                 max_redesigns: MAX_REDESIGNS,
@@ -350,7 +383,7 @@ pub struct Desk {
     pub proxies: Proxies,
     /// The directory of the task's records, one below it for each run.
     pub records: PathBuf,
-    /// The lead's master report, the packages and the audit.
+    /// The lead's master report, the packages and what was signed.
     pub board: Board,
     /// The files the task asks for that were not there when it opened.
     pub deliverables: Vec<String>,
@@ -360,6 +393,37 @@ pub struct Desk {
     pub groups: AtomicU64,
     /// Documents read so far.
     pub documents: AtomicU64,
+    /// Held by a check that no wall holds ([`workspace::check`]).
+    pub checks: Mutex<()>,
+    /// Users given to workspaces so far.
+    pub users: AtomicU32,
+    /// Whether a user of its own is a wall here; asked once.
+    pub walled: OnceLock<bool>,
+}
+
+/// The first user a workspace is given to. No image gives numbers this high
+/// to its own.
+const FIRST_USER: u32 = 61_000;
+
+impl Desk {
+    /// A user for one workspace, who can write nothing of the real folder;
+    /// `None` where the container cannot give one. Which it is is said in the
+    /// record and the log.
+    pub fn uid(&self) -> Option<u32> {
+        let walled = *self.walled.get_or_init(|| {
+            let open = workspace::wall(&self.session, &self.task.workdir, FIRST_USER).err();
+            let how = open.as_ref().map_or_else(
+                || "each check runs as a user of its own".to_string(),
+                |why| format!("checks run as the container's user and the real folder is compared before and after, because {why}"),
+            );
+            self.session.log(&format!("om-ple: {how}"));
+            if let Err(e) = self.board.note("wall", &[("how", &how)]) {
+                self.session.log(&format!("om-ple: {e}"));
+            }
+            open.is_none()
+        });
+        walled.then(|| FIRST_USER + 1 + self.users.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 /// What a run came to.
@@ -437,7 +501,7 @@ pub fn run_agent(
     let started = Instant::now();
     let (task, settings) = (&desk.task, &desk.settings);
     let session = &match packet {
-        Some(packet) => desk.session.for_child(&packet.agent()),
+        Some(packet) => desk.session.for_child(&packet.name()),
         None => desk.session.clone(),
     };
     let work = limit - margin(limit);
@@ -466,7 +530,7 @@ pub fn run_agent(
         task.limits,
         &task.workdir,
         servers,
-        Seat {
+        For {
             images: settings.images,
             ends: started + work,
             packet: packet.cloned(),
@@ -498,13 +562,7 @@ pub fn run_agent(
         })
         .collect();
     let grants = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
-    let system = match packet.map(|p| p.role) {
-        Some(Role::Engineer) => [CHILD, ENGINEER].concat(),
-        Some(Role::Qa) => [CHILD, QA].concat(),
-        Some(Role::Auditor) => [CHILD, AUDIT].concat(),
-        None if settings.subagents > 0 => [SYSTEM, LEAD].concat(),
-        None => SYSTEM.to_string(),
-    };
+    let system = system(desk, packet);
     let plan = plan(system, task_text, settings, work, declared, grants, packet)?;
 
     let mut model = StreamPort::new(
@@ -531,7 +589,7 @@ pub fn run_agent(
     std::fs::write(record.join("plan.bin"), plan.encode())
         .map_err(|e| format!("the run's plan cannot be recorded: {e}"))?;
     let mut journal = FileJournal::create(&record.join(FILE_JOURNAL)).map_err(|e| e.to_string())?;
-    let agent = packet.map_or("lead".to_string(), Packet::agent);
+    let agent = packet.map_or("lead".to_string(), Packet::name);
     desk.board.note(
         "run",
         &[
