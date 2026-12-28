@@ -22,7 +22,15 @@
 //! `<dir>/<block hash hex>.page`, indexed in its own table
 //! (`restore_pages`, same columns).
 //!
-//! A restore checks the bytes against the digest this store took when it
+//! The write is not the step's. A spill hands the bytes to the store's writer
+//! thread and returns; until the file is there the store keeps them in memory
+//! and a restore takes them from there, so what a caller sees does not depend
+//! on how far the writer is. At most [`UNWRITTEN_MOST`] bytes wait: a spill
+//! beyond that waits for the writer. A write that failed is refused by name at
+//! the next call. No file is synced, because none is read after its run: a
+//! start removes them all.
+//!
+//! A restore from a file checks the bytes against the digest this store took when it
 //! wrote them. A file that no longer holds them is refused by name: the
 //! scheduler has already planned on the restore, so the run stops rather
 //! than resume a sequence from bytes nobody computed.
@@ -48,6 +56,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::TryLockError;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SITE: &str = "drive.restore";
@@ -117,6 +128,66 @@ pub fn half_of_the_room(held: u64, index: u64, free: u64, unit: u64) -> u64 {
     let half = half.saturating_sub(index);
     half - half % unit.max(1)
 }
+/// The most bytes that wait in memory for the writer: about six checkpoints of
+/// 20 MB. One spill is taken whatever its size.
+pub const UNWRITTEN_MOST: u64 = 128 << 20;
+
+type Key = (Kind, [u8; 32]);
+
+/// One file for the writer thread.
+struct Job {
+    key: Key,
+    path: PathBuf,
+    bytes: Arc<Vec<u8>>,
+}
+
+/// The thread that writes files, in the order they were handed over.
+struct Writer {
+    /// None once the store is dropped: the thread ends after the last job.
+    jobs: Option<Sender<Job>>,
+    /// Each file's digest, or why it could not be written.
+    done: Receiver<(Key, Result<[u8; 32], String>)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Writer {
+    fn start() -> Result<Writer, OmError> {
+        let (jobs, todo) = channel::<Job>();
+        let (say, done) = channel();
+        let thread = std::thread::Builder::new()
+            .name("om-restore-write".into())
+            .spawn(move || {
+                for job in todo {
+                    let out = write_file(&job.path, &job.bytes)
+                        .map(|()| Sha256::digest(job.bytes.as_slice()).into())
+                        .map_err(|e| format!("{}: {e}", job.path.display()));
+                    // The store may take the memory for its own again.
+                    drop(job.bytes);
+                    if say.send((job.key, out)).is_err() {
+                        return;
+                    }
+                }
+            })
+            .map_err(|e| refuse(SITE, "cannot start the writer of restore points", e))?;
+        Ok(Writer {
+            jobs: Some(jobs),
+            done,
+            thread: Some(thread),
+        })
+    }
+}
+
+/// Under a temporary name and then renamed, so a file under its own name is
+/// whole.
+fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let mut f = std::fs::File::create(&tmp)?;
+    uncached(&f)?;
+    f.write_all(bytes)?;
+    drop(f);
+    std::fs::rename(&tmp, path)
+}
 
 /// The page files of one run's spilled checkpoints and pages, and their
 /// index.
@@ -126,10 +197,14 @@ pub struct RestoreStore {
     _lock: Locked,
     db: Connection,
     /// Kind and block hash to the SHA-256 and the length of the bytes
-    /// written for it.
-    files: BTreeMap<(Kind, [u8; 32]), ([u8; 32], u64)>,
+    /// spilled for it; no SHA-256 while they wait for the writer.
+    files: BTreeMap<Key, (Option<[u8; 32]>, u64)>,
     /// The bytes of those files.
     held: u64,
+    writer: Writer,
+    /// What the writer has not said it wrote, and its bytes.
+    waiting: BTreeMap<Key, Arc<Vec<u8>>>,
+    unwritten: u64,
     /// The wall times of the last spills and restores ([`TIMES_KEPT`]).
     times: VecDeque<IoTime>,
     /// Files written and read, and bytes moved, since open.
@@ -143,8 +218,8 @@ pub struct RestoreStore {
 pub const TIMES_KEPT: usize = 4096;
 
 /// One spill or restore as the driver timed it: for a spill, the read of the
-/// slot from the engine and the file's write, sync and rename; for a restore,
-/// the file's read and digest check and the write of the slot.
+/// slot from the engine and the hand-over to the writer, with the wait for it
+/// when too much is unwritten; for a restore, the file's read and digest check and the write of the slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IoTime {
     pub spill: bool,
@@ -325,6 +400,9 @@ impl RestoreStore {
             db,
             files: BTreeMap::new(),
             held: 0,
+            writer: Writer::start()?,
+            waiting: BTreeMap::new(),
+            unwritten: 0,
             times: VecDeque::new(),
             stats: RestoreStats {
                 cleared,
@@ -343,72 +421,121 @@ impl RestoreStore {
         self.dir.join(format!("{}.{}", hex(hash), kind.ext()))
     }
 
-    /// Writes the bytes of block `hash`'s checkpoint and indexes them. The
-    /// file is written under a temporary name, synced and then renamed, so
-    /// a crash leaves either the whole file or none.
-    pub fn spill(&mut self, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
-        self.spill_kind(Kind::Snapshot, hash, bytes)
+    /// Takes the bytes of block `hash`'s checkpoint and indexes them; the
+    /// writer thread writes the file.
+    pub fn spill(&mut self, hash: &[u8; 32], bytes: impl Into<Vec<u8>>) -> Result<(), OmError> {
+        self.spill_kind(Kind::Snapshot, hash, bytes.into())
     }
 
-    /// Revision 3. Writes the bytes of block `hash`'s K/V page, as
+    /// Revision 3. Takes the bytes of block `hash`'s K/V page, as
     /// [`RestoreStore::spill`] does a checkpoint's.
-    pub fn spill_page(&mut self, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
-        self.spill_kind(Kind::Page, hash, bytes)
+    pub fn spill_page(
+        &mut self,
+        hash: &[u8; 32],
+        bytes: impl Into<Vec<u8>>,
+    ) -> Result<(), OmError> {
+        self.spill_kind(Kind::Page, hash, bytes.into())
     }
 
-    fn spill_kind(&mut self, kind: Kind, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
-        let path = self.path_of(kind, hash);
-        let tmp = path.with_extension(format!("{}.tmp", kind.ext()));
-        let write = || -> std::io::Result<()> {
-            let mut f = std::fs::File::create(&tmp)?;
-            uncached(&f)?;
-            f.write_all(bytes)?;
-            f.sync_all()?;
-            std::fs::rename(&tmp, &path)
-        };
-        write().map_err(|e| {
-            refuse(
+    /// One answer of the writer. None: it has ended.
+    fn written(&mut self, said: Option<(Key, Result<[u8; 32], String>)>) -> Result<(), OmError> {
+        let Some((key, out)) = said else {
+            return Err(refuse(
                 SITE,
-                "cannot write a restore point",
-                format!("{}: {e}", path.display()),
+                "the writer of restore points ended early",
+                self.dir.display(),
+            ));
+        };
+        let digest = out.map_err(|e| refuse(SITE, "cannot write a restore point", e))?;
+        if let Some(bytes) = self.waiting.remove(&key) {
+            self.unwritten -= bytes.len() as u64;
+        }
+        if let Some(file) = self.files.get_mut(&key) {
+            file.0 = Some(digest);
+        }
+        self.db
+            .execute(
+                &format!(
+                    "UPDATE {} SET sha256 = ?2 WHERE block_hash = ?1",
+                    key.0.table()
+                ),
+                params![hex(&key.1), hex(&digest)],
             )
+            .map_err(|e| sql(e, "cannot write the restore index"))?;
+        Ok(())
+    }
+
+    /// Takes what the writer has said so far, and then waits for it as long
+    /// as `more` says.
+    fn settle(&mut self, more: impl Fn(&RestoreStore) -> bool) -> Result<(), OmError> {
+        while let Ok(said) = self.writer.done.try_recv() {
+            self.written(Some(said))?;
+        }
+        while more(self) {
+            let said = self.writer.done.recv().ok();
+            self.written(said)?;
+        }
+        Ok(())
+    }
+
+    /// Waits until every file is written.
+    pub fn flush(&mut self) -> Result<(), OmError> {
+        self.settle(|s| !s.waiting.is_empty())
+    }
+
+    /// The bytes that wait for the writer, by what it has said so far.
+    pub fn unwritten_bytes(&self) -> u64 {
+        self.unwritten
+    }
+
+    fn spill_kind(&mut self, kind: Kind, hash: &[u8; 32], bytes: Vec<u8>) -> Result<(), OmError> {
+        let key = (kind, *hash);
+        let len = bytes.len() as u64;
+        self.settle(|s| {
+            s.waiting.contains_key(&key)
+                || (s.unwritten > 0 && s.unwritten.saturating_add(len) > UNWRITTEN_MOST)
         })?;
-        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        let path = self.path_of(kind, hash);
         self.db
             .execute(
                 &format!(
                     "INSERT INTO {} (block_hash, sha256, path, bytes, written_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4,
-                         written_ms = ?5",
+                     VALUES (?1, '', ?2, ?3, ?4)
+                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = '', path = ?2, bytes = ?3,
+                         written_ms = ?4",
                     kind.table()
                 ),
-                params![
-                    hex(hash),
-                    hex(&digest),
-                    path.display().to_string(),
-                    bytes.len() as i64,
-                    now_ms()
-                ],
+                params![hex(hash), path.display().to_string(), len as i64, now_ms()],
             )
             .map_err(|e| sql(e, "cannot write the restore index"))?;
-        let len = bytes.len() as u64;
-        let old = self.files.insert((kind, *hash), (digest, len));
+        let bytes = Arc::new(bytes);
+        self.waiting.insert(key, Arc::clone(&bytes));
+        self.unwritten += len;
+        let sent = self
+            .writer
+            .jobs
+            .as_ref()
+            .map(|j| j.send(Job { key, path, bytes }));
+        if !matches!(sent, Some(Ok(()))) {
+            return self.written(None);
+        }
+        let old = self.files.insert(key, (None, len));
         self.held = self.held - old.map_or(0, |o| o.1) + len;
         match kind {
             Kind::Snapshot => {
                 self.stats.spilled += 1;
-                self.stats.spilled_bytes += bytes.len() as u64;
+                self.stats.spilled_bytes += len;
             }
             Kind::Page => {
                 self.stats.spilled_pages += 1;
-                self.stats.spilled_page_bytes += bytes.len() as u64;
+                self.stats.spilled_page_bytes += len;
             }
         }
         Ok(())
     }
 
-    /// The bytes written for block `hash`, checked against their digest.
+    /// The bytes spilled for block `hash`: from memory while they wait for
+    /// the writer, else from the file, checked against their digest.
     /// Refused by name when the store wrote nothing for `hash`, when the
     /// file cannot be read, when it is not `len` bytes, or when its bytes
     /// are not the ones written.
@@ -428,6 +555,7 @@ impl RestoreStore {
         hash: &[u8; 32],
         len: usize,
     ) -> Result<Vec<u8>, OmError> {
+        self.settle(|_| false)?;
         let key = hex(hash);
         let (want, _) = *self.files.get(&(kind, *hash)).ok_or_else(|| {
             refuse(
@@ -436,6 +564,7 @@ impl RestoreStore {
                 format!("block={key}, kind={}", kind.noun()),
             )
         })?;
+        let waiting = self.waiting.get(&(kind, *hash)).cloned();
         let path = self.path_of(kind, hash);
         let read = || -> std::io::Result<Vec<u8>> {
             let mut f = std::fs::File::open(&path)?;
@@ -444,13 +573,16 @@ impl RestoreStore {
             f.read_to_end(&mut out)?;
             Ok(out)
         };
-        let bytes = read().map_err(|e| {
-            refuse(
-                SITE,
-                "cannot read a restore point",
-                format!("{}: {e}", path.display()),
-            )
-        })?;
+        let bytes = match &waiting {
+            Some(b) => b.as_ref().clone(),
+            None => read().map_err(|e| {
+                refuse(
+                    SITE,
+                    "cannot read a restore point",
+                    format!("{}: {e}", path.display()),
+                )
+            })?,
+        };
         if bytes.len() != len {
             return Err(refuse(
                 SITE,
@@ -462,13 +594,20 @@ impl RestoreStore {
                 ),
             ));
         }
-        let got: [u8; 32] = Sha256::digest(&bytes).into();
-        if got != want {
-            return Err(refuse(
-                SITE,
-                "a restore point's bytes are not the ones written",
-                format!("block={key}, written={}, read={}", hex(&want), hex(&got)),
-            ));
+        // Bytes that never left this process are the ones spilled.
+        if waiting.is_none() {
+            let got: [u8; 32] = Sha256::digest(&bytes).into();
+            if want != Some(got) {
+                return Err(refuse(
+                    SITE,
+                    "a restore point's bytes are not the ones written",
+                    format!(
+                        "block={key}, written={}, read={}",
+                        want.map_or("none".into(), |w| hex(&w)),
+                        hex(&got)
+                    ),
+                ));
+            }
         }
         self.db
             .execute(
@@ -498,6 +637,7 @@ impl RestoreStore {
     /// it holds, and nothing else in it is touched. A file somebody removed
     /// already is as gone as it was to be.
     pub fn remove(&mut self, kind: Kind, hash: &[u8; 32]) -> Result<(), OmError> {
+        self.settle(|s| s.waiting.contains_key(&(kind, *hash)))?;
         let key = hex(hash);
         let (_, len) = self.files.remove(&(kind, *hash)).ok_or_else(|| {
             refuse(
@@ -526,7 +666,7 @@ impl RestoreStore {
         Ok(())
     }
 
-    /// The bytes of the files in the folder.
+    /// The bytes of the files in the folder, with those still to be written.
     pub fn held_bytes(&self) -> u64 {
         self.held
     }
@@ -562,7 +702,8 @@ impl RestoreStore {
     }
 
     /// The index rows, for a readout: (block hash, sha256, bytes, restores).
-    pub fn rows(&self) -> Result<Vec<(String, String, u64, u64)>, OmError> {
+    pub fn rows(&mut self) -> Result<Vec<(String, String, u64, u64)>, OmError> {
+        self.flush()?;
         let mut q = self
             .db
             .prepare(
@@ -582,6 +723,17 @@ impl RestoreStore {
             .map_err(|e| sql(e, "cannot read the restore index"))?;
         it.collect::<Result<_, _>>()
             .map_err(|e| sql(e, "cannot read the restore index"))
+    }
+}
+
+/// Every file handed over is written before the folder's lock goes: a later
+/// store must find whole files to clear, not one being written.
+impl Drop for RestoreStore {
+    fn drop(&mut self) {
+        self.writer.jobs = None;
+        if let Some(t) = self.writer.thread.take() {
+            let _ = t.join();
+        }
     }
 }
 
@@ -609,7 +761,7 @@ mod tests {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
         let bytes: Vec<u8> = (0..4096u32).map(|i| (i * 7 % 251) as u8).collect();
-        s.spill(&[3; 32], &bytes).unwrap();
+        s.spill(&[3; 32], bytes.clone()).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -623,6 +775,47 @@ mod tests {
         assert_eq!(rows[0].1, hex(&Sha256::digest(&bytes)));
         assert_eq!((rows[0].2, rows[0].3), (4096, 1));
         assert!(!dir.join(format!("{}.snap.tmp", hex(&[3; 32]))).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a caller sees does not depend on the writer: while it cannot get on,
+    /// a restore has the bytes, a removal and a second spill of the block wait
+    /// for the file, and no more than the limit is held in memory.
+    #[test]
+    fn what_waits_for_the_writer_is_restored_from_memory_and_is_bounded() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        let big = |i: u8| vec![i; (UNWRITTEN_MOST / 4) as usize];
+        for i in 0..12u8 {
+            s.spill(&[i; 32], big(i)).unwrap();
+            assert!(s.unwritten_bytes() <= UNWRITTEN_MOST);
+            assert_eq!(s.restore(&[i; 32], big(i).len()).unwrap(), big(i));
+        }
+        assert_eq!(s.held_bytes(), 3 * UNWRITTEN_MOST);
+        s.spill(&[11; 32], big(77)).unwrap();
+        assert_eq!(s.restore(&[11; 32], big(0).len()).unwrap(), big(77));
+        s.remove(Kind::Snapshot, &[11; 32]).unwrap();
+        assert!(!dir.join(format!("{}.snap", hex(&[11; 32]))).exists());
+        s.flush().unwrap();
+        assert_eq!((s.unwritten_bytes(), s.waiting.len()), (0, 0));
+        // Now from the files.
+        for i in 0..11u8 {
+            assert_eq!(s.restore(&[i; 32], big(i).len()).unwrap(), big(i));
+        }
+        let rows = s.rows().unwrap();
+        assert_eq!(rows.len(), 11);
+        assert!(rows.iter().all(|r| r.1.len() == 64 && r.3 == 2), "{rows:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_write_that_failed_is_refused_by_name_at_a_later_call() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        std::fs::create_dir(dir.join(format!("{}.snap", hex(&[1; 32])))).unwrap();
+        s.spill(&[1; 32], &[1; 64]).unwrap();
+        let e = s.flush().unwrap_err().to_string();
+        assert!(e.contains("cannot write a restore point"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -661,11 +854,13 @@ mod tests {
         assert_eq!(s.held_bytes(), 228, "a file written over counts once");
         // Somebody else's removal is no reason to stop; a file that is there
         // and cannot be removed is.
+        s.flush().unwrap();
         let path = dir.join(format!("{}.snap", hex(&[3; 32])));
         std::fs::remove_file(&path).unwrap();
         s.remove(Kind::Snapshot, &[3; 32]).unwrap();
         assert_eq!(s.held_bytes(), 100);
         s.spill(&[3; 32], &[9; 128]).unwrap();
+        s.flush().unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         let e = s.remove(Kind::Snapshot, &[3; 32]).unwrap_err().to_string();
@@ -775,7 +970,8 @@ mod tests {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
         let bytes = vec![9u8; 512];
-        s.spill(&[1; 32], &bytes).unwrap();
+        s.spill(&[1; 32], bytes.clone()).unwrap();
+        s.flush().unwrap();
         let e = s.restore(&[2; 32], 512).unwrap_err().to_string();
         assert!(e.contains("no restore point was written"), "{e}");
         let e = s.restore(&[1; 32], 1024).unwrap_err().to_string();
@@ -795,8 +991,8 @@ mod tests {
         let snap = vec![7u8; 1024];
         {
             let mut s = RestoreStore::open(&dir).unwrap();
-            s.spill_page(&[4; 32], &page).unwrap();
-            s.spill(&[4; 32], &snap).unwrap();
+            s.spill_page(&[4; 32], page.clone()).unwrap();
+            s.spill(&[4; 32], snap.clone()).unwrap();
             assert_eq!(s.restore_page(&[4; 32], page.len()).unwrap(), page);
             assert_eq!(s.restore(&[4; 32], snap.len()).unwrap(), snap);
             assert_eq!((s.stats.spilled, s.stats.spilled_pages), (1, 1));

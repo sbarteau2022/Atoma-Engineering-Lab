@@ -886,9 +886,14 @@ impl Pipeline {
             page_bytes.saturating_add(snapshot_bytes),
         );
         let dropped = store.stats.dropped;
+        // What waits for the writer is held and still counts as free, so the
+        // room reads too large by up to half of it: a fall is real, a rise
+        // waits until all is written.
         let news = match self.budget {
             None => true,
-            Some((had, at)) => bytes < had || (bytes > had && dropped > at),
+            Some((had, at)) => {
+                bytes < had || (bytes > had && dropped > at && store.unwritten_bytes() == 0)
+            }
         };
         if !news {
             return Ok(());
@@ -1056,9 +1061,11 @@ impl Pipeline {
     /// The scheduler's copy work for one input, in the order it was
     /// asked: before any step that input planned is submitted, because a
     /// spilled slot is free from that input on and a restored one is a
-    /// planned step's state. A spill the store wrote is confirmed to the
-    /// scheduler (`InputEvent::Spilled`) at once, so the logs hold the
-    /// confirmation right after the input that asked for it.
+    /// planned step's state. A spill the store took is confirmed to the
+    /// scheduler (`InputEvent::Spilled`) at once, before its file is written:
+    /// the store gives the bytes back from then on, so the logs hold the
+    /// confirmation right after the input that asked for it, whatever the
+    /// disk's speed.
     fn do_io(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
         use crate::restore::Kind;
         use om_sched::types::IoAction;
@@ -1075,7 +1082,7 @@ impl Pipeline {
             let (spill, kind) = match a {
                 IoAction::SpillSnapshot { hash, snap } => {
                     let bytes = self.engine.read_snapshot(snap_id(snap))?;
-                    store.spill(hash, &bytes)?;
+                    store.spill(hash, bytes)?;
                     confirmed.push((Kind::Snapshot, *hash));
                     (true, Kind::Snapshot)
                 }
@@ -1089,7 +1096,7 @@ impl Pipeline {
                 // pool's own bytes, and comes back into a fresh page.
                 IoAction::SpillPage { hash, page } => {
                     let bytes = self.engine.read_page(page_id(page))?;
-                    store.spill_page(hash, &bytes)?;
+                    store.spill_page(hash, bytes)?;
                     confirmed.push((Kind::Page, *hash));
                     (true, Kind::Page)
                 }
