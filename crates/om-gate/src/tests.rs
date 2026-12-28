@@ -242,13 +242,39 @@ fn gate_a_policy_that_breaks_a_rule_is_read_by_nobody() {
         read(|p| p.principals[1].1 = b"token a"),
         "two principals have one credential",
     );
-    says(
+    let many = |count: usize| {
         read(|p| {
-            let many = |i| (format!("n{i:03}"), &b"token a"[..], 0b010);
-            p.principals = (0..257).map(many).collect()
-        }),
-        "more than 256 principals",
-    );
+            let one = |i| (format!("n{i:03}"), format!("t{i}").leak().as_bytes(), 0b010);
+            p.principals = (0..count).map(one).collect()
+        })
+    };
+    assert_eq!(many(256).unwrap().principals().len(), 256);
+    says(many(257), "more than 256 principals");
+}
+
+#[test]
+fn gate_a_tag_names_its_class_and_a_cause_says_what_was_wrong() {
+    let policy = Policy::of::<Class>(&one()).unwrap();
+    let words = [0, 1, 2, 3, 4, 5].map(|tag| policy.class(tag));
+    let (health, unknown) = (Some("health"), Some("unknown"));
+    let want = [
+        None,
+        health,
+        Some("describe"),
+        Some("generate"),
+        unknown,
+        None,
+    ];
+    assert_eq!(words, want);
+    for (cause, words) in [
+        (DenyCause::NoCredential, "needs an Authorization"),
+        (DenyCause::MalformedCredential, "not one Bearer"),
+        (DenyCause::CredentialTooLong, "longer than any"),
+        (DenyCause::WrongCredential, "not this server's"),
+        (DenyCause::RoleMayNot, "role may not use"),
+    ] {
+        assert!(cause.words().contains(words), "{cause:?}");
+    }
 }
 
 /// The same rules hold an edge's own table: a list that cannot be a policy

@@ -1177,3 +1177,18 @@ fn auth_a_log_another_gate_holds_opens_no_gate() {
     drop(first);
     assert!(gated(&path).is_ok());
 }
+
+/// Two gates of one policy are two logs, so they are not one gate.
+#[test]
+fn gate_is_equal_to_itself_alone_and_shows_no_path() {
+    let dir = Dir::new("equal");
+    let (a, b) = (dir.0.join("a.log"), dir.0.join("b.log"));
+    let (a, b) = (gated(&a).unwrap(), gated(&b).unwrap());
+    assert_eq!(a, a);
+    assert_ne!(a, b);
+    let digest = a.policy().digest();
+    assert_eq!(
+        format!("{a:?}"),
+        format!("Gate {{ policy: {digest:?}, frames: 0 }}")
+    );
+}

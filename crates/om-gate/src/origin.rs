@@ -447,6 +447,24 @@ mod tests {
         }
         assert_eq!(p.allow("10.0.0.1"), Err(NameRefusal::AnAddress));
         assert!(p.names().is_empty());
+        for (why, words) in [
+            (NameRefusal::Empty, "need a host name"),
+            (NameRefusal::TooLong, "at most 253"),
+            (NameRefusal::NotAName, "bare host name"),
+            (NameRefusal::AnAddress, "written as an address"),
+        ] {
+            assert!(why.to_string().contains(words), "{why:?}");
+        }
+    }
+
+    #[test]
+    fn origin_a_name_of_253_characters_is_the_longest() {
+        let longest: &'static str = "a".repeat(253).leak();
+        let over: &'static str = "a".repeat(254).leak();
+        let mut p = HostPolicy::local();
+        p.allow(longest).unwrap();
+        assert_eq!(judge(&p, &plain(longest)), Ok(()));
+        assert_eq!(judge(&p, &plain(over)), Err(Refusal::HostUnreadable));
     }
 
     #[test]

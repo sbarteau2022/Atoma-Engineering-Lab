@@ -50,7 +50,8 @@ impl RefusalRate {
 ///     Checked { decision: None, verdict: Verdict::Admit(Who::Anonymous), who: None, edge: Default::default() }
 /// }
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Not `Clone`: one frame admits one request.
+#[derive(Debug, PartialEq, Eq)]
 pub struct Checked<C> {
     /// The number and the digest of its frame. `None`: counted and not
     /// written, which no decision about a principal is.
