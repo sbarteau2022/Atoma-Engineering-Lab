@@ -253,14 +253,21 @@ fn a_key_of_each_algorithm_signs_and_verifies() {
     );
 }
 
-/// Only root can give a file away, so only root can make this case.
+/// Only root can give a file away, so only root can make the refused case. A
+/// file of root's is everybody's to trust (this one holds no key, which is
+/// another matter).
 #[test]
-fn a_trusted_key_of_another_account_is_refused() {
+fn a_trusted_key_of_another_account_is_refused_and_one_of_root_s_is_not() {
     let dir = TempDir::new("cli-foreign");
     let at = |n: &str| dir.0.join(n).to_str().unwrap().to_string();
     write_loop(&dir.0.join("loop"), &[unrecorded()]);
     let (lp, seal, key) = (at("loop"), at("run.seal"), at("k"));
     ok(&["seal", "--loop", &lp, "--out", &seal]);
+    let of_root = ["verify", "--seal", &seal, "--loop", &lp];
+    let of_root = [&of_root[..], &["--require", "unsigned"]].concat();
+    let of_root = om_seal(&[&of_root[..], &["--trust", "2:/etc/hosts"]].concat());
+    let said = String::from_utf8(of_root.stderr).unwrap();
+    assert!(!said.contains("another account"), "{said}");
     ok(&["keygen", "--alg", "2", "--out", &key]);
     let public = format!("{key}.pub");
     if std::os::unix::fs::chown(&public, Some(65_534), None).is_err() {
@@ -275,6 +282,17 @@ fn a_trusted_key_of_another_account_is_refused() {
         said.contains("another account could have written"),
         "{said}"
     );
+}
+
+/// Where the system cannot hide a process, `om-seal` says so, and only there.
+#[test]
+fn a_system_that_cannot_hide_the_process_is_named() {
+    let dir = TempDir::new("cli-says");
+    let key = dir.0.join("k");
+    let made = om_seal(&["keygen", "--alg", "2", "--out", key.to_str().unwrap()]);
+    let said = String::from_utf8(made.stderr).unwrap();
+    let warned = said.contains("cannot hide this process");
+    assert_eq!(warned, !cfg!(target_os = "linux"), "{said}");
 }
 
 /// While `om-seal` holds a secret, the files under `/proc` that show its
