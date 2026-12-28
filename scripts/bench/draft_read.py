@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Reads the runs of packet DRAFT-M1 (evidence/metal4/draft-m1/PREREG.txt).
+"""Reads the runs of packets DRAFT-M1 and DRAFT-ON (evidence/metal4/draft-m1/PREREG.txt, draft-on/PREREG.txt).
 
 Usage: draft_read.py --prices RECORD     the table of the counted rule from a record of `parity verify-time`: a pass of
                                          each width and the step after a pass, medians over the three contexts, in
                                          hundredths of a single step; a width no number of right tokens pays for is out
        draft_read.py WIDTH DIR           DIR/<arm>-r<round>.jsonl, arms off, lookup, counted and mlxlm; the pass lines
-Rates count the tokens after a reply's first one, over the time from the first to the last.
+       draft_read.py default WIDTH DIR   DIR/<streams>/<arm>-r<round>.jsonl, arms off, counted (the default) and mlxlm,
+                                         one stream and four; the pass lines of DRAFT-ON
+Rates count the tokens after a reply's first one, over the time from the first to the last. Of several streams at once:
+all the tokens after the first of any, over the time from it to the last of any.
 
-Provenance: written in this repository for packet DRAFT-M1 (ONE_MIND.md section 3.7.21), 2026-12-28.
+Provenance: written in this repository for packets DRAFT-M1 and DRAFT-ON (ONE_MIND.md sections 3.7.21 and 3.7.23),
+2026-12-28.
 """
 
 import json
@@ -90,7 +94,72 @@ def read(width, folder):
         line("L4", middle["counted"] >= 0.98, f"the counted rule costs at most 2 percent where a pass is dear ({middle['counted']:.3f})")
 
 
+def together(runs, streams):
+    tokens = time = 0
+    for first in range(0, PROMPTS, streams):
+        at = [x["at_ns"] for x in runs[first:first + streams]]
+        tokens += sum(map(len, at)) - 1
+        time += max(a[-1] for a in at) - min(a[0] for a in at)
+    return 1e9 * tokens / time
+
+
+def default(width, folder):
+    """The pass lines O1 to O6."""
+    arms, same, middle, least, steady, kinds, opened = ("off", "counted", "mlxlm"), {}, {}, {}, {}, {}, {}
+    for n in (1, 4):
+        runs, sums, opens = {}, {}, {}
+        for arm in arms:
+            for r in ROUNDS:
+                with open(f"{folder}/{n}/{arm}-r{r}.jsonl", encoding="ascii") as f:
+                    lines = [json.loads(line) for line in f]
+                runs[arm, r] = [x for x in lines if "prompt" in x]
+                opens[arm, r] = next((x for x in lines if "open_ns" in x), None)
+                sums[arm, r] = next((x for x in lines if "passes" in x), None)
+                if [x["prompt"] for x in runs[arm, r]] != list(range(PROMPTS)) or not all(x["tokens"] for x in runs[arm, r]):
+                    sys.exit(f"draft_read: {n} streams, {arm} round {r} does not hold {PROMPTS} replies")
+        said = [x["tokens"] for x in runs["off", 1]]
+        if n == 1:
+            alone = said
+        rates = {arm: [together(runs[arm, r], n) for r in ROUNDS] for arm in arms}
+        print(f"{width}, {n} at once: {sum(map(len, said))} tokens in {PROMPTS} replies")
+        print("arm      tokens a second, by round       over off, by round    first token ms")
+        for arm in arms:
+            over = [a / b for a, b in zip(rates[arm], rates["off"])]
+            first = statistics.median(x["at_ns"][0] / 1e6 for r in ROUNDS for x in runs[arm, r])
+            print(f"{arm:8}" + "".join(f"{x:9.2f}" for x in rates[arm]) + "    " + "".join(f"{x:7.3f}" for x in over) + f"{first:14.1f}")
+            if arm == "counted":
+                middle[n], least[n] = statistics.median(over), min(over)
+        steady[n] = max(rates["off"]) / min(rates["off"]) <= SWAY
+        same[n] = all(x["tokens"] == t for a in arms[:2] for r in ROUNDS for x, t in zip(runs[a, r], said))
+        print(f"replies of mlxlm equal to off: {sum(x['tokens'] == t for x, t in zip(runs['mlxlm', 1], said))} of {PROMPTS}; "
+              f"of off alone and {n} at once: {sum(a == b for a, b in zip(alone, said))} of {PROMPTS}")
+        for r in ROUNDS:
+            s = sums["counted", r]
+            print(f"round {r}: opened in {opens['off', r]['open_ns'] / 1e9:.2f} s off and {opens['counted', r]['open_ns'] / 1e9:.2f} s "
+                  f"counted, which stated {opens['counted', r]['draft']}; {s['passes']} passes, {s['accepted']} of {s['drafted']} drafts right")
+        opened[n] = statistics.median((opens["counted", r]["open_ns"] - opens["off", r]["open_ns"]) / 1e9 for r in ROUNDS)
+        if n == 1:
+            kinds = {k: statistics.median(rate(runs["counted", r], k) / rate(runs["off", r], k) for r in ROUNDS) for k in KINDS}
+            print("counted over off by kind, median round: " + " ".join(f"{k} {v:.3f}" for k, v in kinds.items()))
+        print()
+
+    def line(name, holds, text, judged=True):
+        print(f"{name} {'HOLDS' if holds else 'FAILS'}: {text}" if judged else f"{name} NOT JUDGED, off swayed: {text}")
+
+    line("O1", same[1] and same[4], "the default changes no token of any reply, one stream or four")
+    if width == "8bit":
+        line("O2", middle[1] >= 1.10 and least[1] > 1, f"one stream: at least 1.10 times as fast ({middle[1]:.3f}) and faster in every round", steady[1])
+    else:
+        line("O3", middle[1] > 1, f"one stream: faster ({middle[1]:.3f})", steady[1])
+    line("O4", min(kinds.values()) >= 0.98, f"no kind of prompt loses more than 2 percent (least {min(kinds.values()):.3f})", steady[1])
+    line("O5", middle[4] >= 0.98, f"four streams: at most 2 percent slower ({middle[4]:.3f})", steady[4])
+    line("O6", max(opened.values()) <= 5, f"opening takes at most 5 seconds more ({max(opened.values()):.2f})")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) == 4 and sys.argv[1] == "default":
+        default(*sys.argv[2:])
+    elif len(sys.argv) != 3:
         sys.exit(__doc__)
-    print(prices(sys.argv[2])) if sys.argv[1] == "--prices" else read(*sys.argv[1:])
+    else:
+        print(prices(sys.argv[2])) if sys.argv[1] == "--prices" else read(*sys.argv[1:])

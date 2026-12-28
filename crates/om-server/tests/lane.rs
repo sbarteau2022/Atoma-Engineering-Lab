@@ -221,6 +221,56 @@ async fn a_served_lane_run_answers_the_tokens_of_a_run_without_it_and_its_record
     }
 }
 
+/// Packet DRAFT-ON: what `--engine mlx` serves unasked, on the reference
+/// engine. The server says what it measured, its tokens are the ones without
+/// the lane, and the record verifies with nothing stated beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lane_whose_prices_the_server_measured_is_stated_and_verifies_from_the_record() {
+    let srv = start(
+        "lane-open",
+        Options {
+            reference: ReferenceConfig {
+                draft: Some(DraftLane::counted_at_open()),
+                pipeline_depth: 1,
+                ..ReferenceConfig::default()
+            },
+            ..Options::default()
+        },
+    )
+    .await;
+    let engine = send(Version::HTTP_11, get(srv.addr, "/v1/engine"))
+        .await
+        .json()["engine"]
+        .clone();
+    let said = engine["draft"].as_str().unwrap().to_owned();
+    let source = engine["draft_source"].as_str().unwrap();
+    assert!(
+        said.starts_with("counted ") && source.starts_with("measured") || said == "off",
+        "{said} ({source})"
+    );
+    let plain = ReferenceConfig::default();
+    for (p, n) in [(looping(3, 5, 4), 24), (prompt(5, 9), 20)] {
+        let body = generate_body(&p, n, false);
+        let a = post_json(Version::HTTP_11, srv.addr, "/v1/generate", &body).await;
+        assert_eq!(a.status, StatusCode::OK, "{:?}", a.body);
+        let want = oracle(&srv.spec, &srv.identity, &plain, &p, n, &[]).0;
+        assert_eq!(tokens_of(&a.json()), want);
+    }
+    let (end, dir, spec) = srv.shutdown().await;
+    let rec = end.record.unwrap();
+    // The digest the server showed is the one the record binds.
+    let bound = rec.manifest.activation.unwrap().to_string();
+    assert_eq!(engine["activation_digest"], bound);
+    let stated = EngineSpec {
+        draft: Some(DraftLane::counted_at_open()),
+        ..spec.clone()
+    };
+    assert!(verify(&dir.0, rec.digest, &stated).unwrap().plans_rerun > 0);
+    if said != "off" {
+        assert!(verify(&dir.0, rec.digest, &spec).is_err());
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_backend_refuses_a_lane_it_cannot_run_by_name() {
     let checkpoint = checkpoint("lane-refuse", 260);

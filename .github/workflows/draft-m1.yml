@@ -1,5 +1,6 @@
-# Drafting without weights on a hosted Apple GPU (packet DRAFT-M1, evidence/metal4/draft-m1/PREREG.txt). By hand, or when this file changes on the
-# thread's branch. Not a merge check. In process, as metal-tile.yml and for its reason.
+# Drafting without weights on a hosted Apple GPU: the default of the server timed (packet DRAFT-ON, evidence/metal4/draft-on/PREREG.txt). Packet
+# DRAFT-M1 ran scripts/bench/draft_m1.sh from this file at commit 025311f3 and before. By hand, or when this file changes on the thread's branch.
+# Not a merge check. In process, as metal-tile.yml and for its reason.
 name: draft-m1
 
 on:
@@ -50,19 +51,14 @@ jobs:
           { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; } | tee "$RUNNER_TEMP/text/machine.txt"
 
       - name: Fetch the crates
-        run: cargo fetch --locked && cargo fetch --locked --manifest-path sandbox/mlx-executor/parity/Cargo.toml
+        run: cargo fetch --locked
 
-      # The weights digests of R-012 and R-017.
       - name: 8 bit
-        run: |
-          MODEL="$RUNNER_TEMP/8bit" scripts/bench/draft_m1.sh 8bit \
-            7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93 "$RUNNER_TEMP/text/8bit"
+        run: MODEL="$RUNNER_TEMP/8bit" scripts/bench/draft_on_m1.sh 8bit "$RUNNER_TEMP/text/8bit"
 
       - name: 4 bit
         if: ${{ !cancelled() }}
-        run: |
-          MODEL="$RUNNER_TEMP/4bit" scripts/bench/draft_m1.sh 4bit \
-            b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469 "$RUNNER_TEMP/text/4bit"
+        run: MODEL="$RUNNER_TEMP/4bit" scripts/bench/draft_on_m1.sh 4bit "$RUNNER_TEMP/text/4bit"
 
       - name: A lane changes no token and no state, 4 bit
         if: ${{ !cancelled() }}

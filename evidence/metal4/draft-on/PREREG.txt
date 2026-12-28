@@ -1,0 +1,34 @@
+PACKET DRAFT-ON, preregistration. 2026-12-28. Provenance: written in this repository, before any run named below.
+Asked for by the owner, 2026-12-28, after DRAFT-M1 (evidence/metal4/draft-m1/stage2.txt): "if it gains across the board then its on by default". The
+counted rule gained on every kind of prompt at both widths there, one greedy stream, at prices an offline runner had taken. Is it still a gain as a
+default, where the engine takes the prices itself in the seconds it opens (crates/om-drive/src/price.rs) and several requests may run at once?
+
+What is on by default: `om-server --engine mlx` without `--draft` serves draft lane N at prices measured when its engine opens, or no lane where no
+length pays. It stays off with a step program, fixed-point math, two steps in flight, and on the reference engine. `--draft off` turns it off.
+How the prices are taken was settled beforehand from the 20 rounds DRAFT-M1 recorded: the least of 5 rounds over the least plain step is within 10 to
+15 percent of the 20-round table in 9 cases of 10 and 5 to 9 percent dear on average; the middle of 5 rounds was off by up to 38 percent.
+
+Machine: GitHub's hosted M1 (label xcode-27), a virtual GPU told the M1's name, as in DRAFT-M1. om-server does not attach to a virtual chip (AI-S2),
+so the engine runs in process through the driver the server uses, with the server's page, regulator, overlap and resident state.
+Arms, each a process of its own (scripts/bench/draft_on_m1.sh): off, no drafting; counted, the default as it opens by itself; mlxlm, mlx-lm 0.32.2 with
+MLX 0.32.5, its BatchGenerator, reported only.
+Prompts: 16 public ones never answered here before, the next four of each kind (agent, code, math, chat) after those of LEFTOVERS-1 and DRAFT-M1, by the
+same rule (scripts/bench/draft_prompts.py DATA MODEL 4). Greedy, up to 256 tokens a reply, ended by either end token.
+Streams: one at a time, and four at once in groups of one of each kind. The rule drafts only while one greedy reply is being written, so four at once
+mostly shows what it costs to rank and count tokens for nothing; the last reply of a group may be drafted.
+Rounds: three, the order of the arms turned round in the second.
+Measure: tokens after the first of a group over the time from it to the group's last, summed over the groups; counted over off of the same round.
+
+Lines
+  O1  Both widths, one stream and four: counted gives the tokens of off for every prompt in every round.
+  O2  8 bit, one stream: counted over off is at least 1.10 in the middle round and above 1 in every round.
+  O3  4 bit, one stream: counted over off is above 1 in the middle round.
+  O4  Both widths, one stream: no kind of prompt is below 0.98 in the middle round.
+  O5  Both widths, four at once: counted over off is at least 0.98 in the middle round.
+  O6  Opening takes at most 5 seconds more than with drafting off, middle round, one stream and four.
+O2 to O5 are NOT JUDGED where the three rounds of off differ by more than a factor of 1.15.
+If one fails: O1, the default goes back to off. O2, O3 or O4, it goes back to off at that width until the engine can tell such a case by itself. O5, the
+lane must stop ranking while several replies are written, and four at once is timed again. O6, fewer rounds.
+Foreseen: O2 1.12 to 1.17, O3 1.02 to 1.06, agent and code most, math and chat 1.00 to 1.04, O5 0.97 to 1.00 and the least sure, O6 about 3.5 seconds.
+Not shown by this: the HTTP edge, sampling (the engine takes greedy requests only), or a real M1 rather than a virtual one.
+The job also runs the checks of crates/om-drive/tests/mlx_residency.rs that a lane, at prices given or measured, changes no token and no recurrent state.

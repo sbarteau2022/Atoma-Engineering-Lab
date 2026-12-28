@@ -574,8 +574,9 @@ pub struct MlxConfig {
     /// made, instead of being copied to the snapshot pool every step (packet
     /// RES, ONE_MIND.md 8.4.25). The bytes and the replies are the same.
     pub state_residency: bool,
-    /// The draft lane (`--draft`). `None` by default: no draft is planned and
-    /// the executor takes none.
+    /// The draft lane (`--draft`). `None`: no draft is planned and the
+    /// executor takes none, which `--draft off` asks for. A server started
+    /// without the flag gets [`default_draft`].
     pub draft: Option<DraftLane>,
     /// Prefix reuse (`--prefix`, packet DAG-2b): `Off` (the default) or `Dag`.
     /// The page index is refused: it can hand a block that decode steps wrote
@@ -1696,6 +1697,22 @@ pub fn check_draft(cfg: &MlxConfig) -> Result<(), OmError> {
     )))
 }
 
+/// Packet DRAFT-ON (ONE_MIND.md §3.7.23). The draft lane of a server started
+/// without `--draft`: lane N, at the prices the driver measures when it opens
+/// and off by itself where no pass that checks a draft pays for itself. `None`
+/// with a step program, fixed-point math or two steps in flight, which that
+/// pass or that measurement is not built for.
+pub fn default_draft(cfg: &MlxConfig) -> Option<DraftLane> {
+    let with = MlxConfig {
+        draft: Some(DraftLane::counted_at_open()),
+        ..cfg.clone()
+    };
+    if cfg.pipeline_depth != 1 || check_draft(&with).is_err() {
+        return None;
+    }
+    with.draft
+}
+
 /// Packet FX-5a. `--math fixed` serves the lazy step only: the engine refuses
 /// the overlapped step and the step program under fixed-point math, so the
 /// server refuses the flags first and says which flag to change.
@@ -1941,6 +1958,21 @@ mod tests {
             ..MlxConfig::default()
         })
         .unwrap();
+        // Packet DRAFT-ON: on by default exactly where it is built.
+        let default = |step_program, math, pipeline_depth| {
+            default_draft(&MlxConfig {
+                step_program,
+                math,
+                pipeline_depth,
+                ..MlxConfig::default()
+            })
+        };
+        let on = Some(DraftLane::counted_at_open());
+        assert_eq!(default(StepProgram::Off, Math::Library, 1), on);
+        assert_eq!(default(StepProgram::Off, Math::Exact, 1), on);
+        assert_eq!(default(StepProgram::Fused, Math::Library, 1), None);
+        assert_eq!(default(StepProgram::Off, Math::Fixed, 1), None);
+        assert_eq!(default(StepProgram::Off, Math::Library, 2), None);
     }
 
     #[test]
