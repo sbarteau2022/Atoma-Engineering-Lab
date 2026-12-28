@@ -4144,6 +4144,10 @@ So weightless drafting is known to bring about 2 tokens a pass at best, against 
 
 **So it stands on by default** on the MLX engine, left out where the engine measures that checking is dear. Not shown: `om-server` itself on a real Mac, other models and chips, sampled replies, and longer prompts.
 
+All three timings are of the engine before main's joined convolution windows and pieces of 512 (PIECE-SERVE) came in on 2026-12-28. After that merge the same tokens and states were checked again on the 4-bit model on the processor; the speed was not timed again.
+
+**What is left in the queue (idea, exploratory, not built).** A draft waits for the step already running, and the step after a pass costs about half a step more. `scripts/bench/leftovers/schedule.py` on LEFTOVERS-1's TEST replies, at the M1's 8 bit prices (`2=1.40,4=1.70,8=2.80,16=5.25`, `priced`), gives 1.52, 1.49, 1.07 and 1.05 tokens a step for agent, code, math and chat with `after=0.47`, and 1.65, 1.60, 1.18 and 1.12 with `after=0`, where nothing waits. So at most 7 to 11 % more. The next question is what a pass costs when it is queued behind a running step.
+
 ### 3.8 Hardware tiers (R13)
 
 | Tier | Machine | What may be gated here |
