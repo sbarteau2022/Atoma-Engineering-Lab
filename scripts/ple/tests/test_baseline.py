@@ -75,12 +75,62 @@ class Take(unittest.TestCase):
 
     def test_the_file_and_its_digest(self):
         (self.box / "work" / "model.txt").write_bytes(b"a model\n")
-        file, digest = baseline.take("box", "/work/model.txt", self.dir / "out")
+        file, digest, where = baseline.take("box", ["/work/model.txt"], self.dir / "out")
         self.assertEqual(file.read_bytes(), b"a model\n")
         self.assertEqual(digest, hashlib.sha256(b"a model\n").hexdigest())
+        self.assertEqual(where, "/work/model.txt")
 
     def test_nothing_was_written(self):
-        self.assertEqual(baseline.take("box", "/work/model.txt", self.dir / "out"), (None, None))
+        self.assertEqual(baseline.take("box", ["/work/model.txt"], self.dir / "out"), (None, None, None))
+
+    def test_a_task_may_name_two_places_and_the_file_is_in_the_second(self):
+        (self.box / "work" / "deep").mkdir()
+        (self.box / "work" / "deep" / "model.txt").write_bytes(b"deep\n")
+        file, _, where = baseline.take("box", ["/work/model.txt", "/work/deep/model.txt"], self.dir / "out")
+        self.assertEqual(file.read_bytes(), b"deep\n")
+        self.assertEqual(where, "/work/deep/model.txt")
+
+
+class Recipe(unittest.TestCase):
+    """A Dockerfile behind a proxy that reads TLS: the build trusts the proxy,
+    and the image that comes of it is the task's own."""
+
+    TEXT = "FROM python:3.11-slim\nCOPY requirements.txt /tmp/r.txt\nRUN pip install -r /tmp/r.txt\nWORKDIR /app\n"
+
+    def test_without_a_proxy_it_is_built_as_it_is(self):
+        self.assertEqual(baseline.recipe(self.TEXT, ca=False), self.TEXT)
+
+    def test_the_build_is_given_the_certificate_after_the_base(self):
+        lines = baseline.recipe(self.TEXT, ca=True).splitlines()
+        self.assertEqual(lines[0], "FROM python:3.11-slim")
+        self.assertEqual(lines[1], "COPY ca.pem /tmp/ca.pem")
+        self.assertTrue(all(line.startswith("ARG ") for line in lines[2:6]), lines[:7])
+        self.assertIn("ARG PIP_CERT=/tmp/ca.pem", lines)
+        # Nothing of the task's own is changed or left out.
+        self.assertEqual(lines[6:], self.TEXT.splitlines()[1:])
+
+    def test_what_the_build_is_told_does_not_stay_in_the_image(self):
+        self.assertNotIn("ENV ", baseline.recipe(self.TEXT, ca=True))
+
+    def test_every_stage_is_given_it(self):
+        text = "FROM a AS one\nRUN true\nFROM b\nRUN true\n"
+        self.assertEqual(baseline.recipe(text, ca=True).count("COPY ca.pem /tmp/ca.pem"), 2)
+
+
+class Graded(unittest.TestCase):
+    def test_a_run_told_to_leave_the_grader_scores_nothing_though_it_is_there(self):
+        d = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.assertFalse(baseline.graded(d, no_grader=False))
+        (d / "tests").mkdir()
+        self.assertTrue(baseline.graded(d, no_grader=False))
+        self.assertFalse(baseline.graded(d, no_grader=True))
+
+
+class Fetch(unittest.TestCase):
+    def test_the_grader_can_be_left_where_it_is(self):
+        self.assertEqual(baseline.wanted("some-task", grader=True), ["--include", "tasks/some-task/*"])
+        self.assertEqual(baseline.wanted("some-task", grader=False),
+                         ["--include", "tasks/some-task/*", "--exclude", "tasks/some-task/tests/*"])
 
 
 if __name__ == "__main__":

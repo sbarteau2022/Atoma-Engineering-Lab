@@ -10239,6 +10239,34 @@ Wrong means more than 1 % from the reference, so the first row only counts what 
 
 **Limits.** No model has run with it, so its gain is unknown, and it is off until a scored run shows one. It costs up to three fifths of the time left and as many tokens as a second attempt. Only JSON is compared by the script; for a workbook, a drawing, a model file or a memo the lead has the report and its own eye. A file of the task that the run wrote over cannot be shown as it was, and both are told. A copy that carries an old date is not recognised as made in the run. If the harness is killed while the second works, the files stay closed to other users.
 
+#### 8.4.81 Packets BENCH-1 and CLAUDE-1: many dev tasks hashed first and scored after, on a model the runner pays for (`scripts/ple`, 2026-12-28; no model has run through it)
+
+**Why.** One task run once says little, and the competition gives no model for dev runs. Its organisers wrote on 2026-12-22 (Kaggle discussion 771070) that there are no dev credits, that Kaggle's own model allowance and a model served from a Kaggle notebook are not for dev runs, and that a self-hosted open-weight model or "any personal API key/subscription you already have (with training and data-sharing turned off)" is. The dataset's own terms allow a model API that does not train on what it is sent. So the benchmark needs a list of tasks, a model the runner pays for, and a limit on what that costs.
+
+**What is built.**
+
+- `scripts/ple/bench.py run` gives every task of a list to `baseline.py` without its grader, each in a folder of its own, one after the other or `--at-once N`, and writes `handed-in.json`: for every task and harness whether a file was handed in and its SHA-256. A task that has a result is not run again, so the same command takes up a run that was cut short. `bench.py score` fetches the graders into another folder and scores each file that is still the one whose hash was written down. No file scores 0, as in the competition; a file the grader gave no score for is left out of the mean and counted apart.
+- The limit: with `--usd-per-million FRESH,CACHED,OUT` and `--stop-at DOLLARS`, no task is started once the finished runs have cost that much, counted from their token counts. A task held back says so in `handed-in.json`, and the same command with a higher limit runs it.
+- `scripts/ple/claude_proxy.yaml` puts Claude behind `om-ple`. Nothing in `om-ple` changes: it already speaks what the competition's gateway takes for Claude, which is LiteLLM before Claude on Vertex AI. The file is the same LiteLLM, version 1.90.0 as the kit pins it, before Anthropic's own Messages API with the runner's key from the environment. It serves `claude-sonnet-5-5`, `claude-sonnet-5-6`, `claude-opus-5-5` and `claude-opus-5-6`, passes every parameter through unchanged as the kit does for Claude, and asks Claude to leave out a thinking block that no longer fits the history (`drop_block`) where it could otherwise refuse the request after `om-ple` has shortened its history.
+
+**Why not Anthropic's OpenAI-compatible address.** `om-ple` could call it directly. Its documentation (read 2026-12-28) says it does no prompt caching, ignores `reasoning_effort` and returns no count of cached tokens. On the one measured run of the practice task, 6.4 of 7.1 million input tokens were read from the cache, so without it a task costs about three times as much.
+
+**Checked without the API.** A local program stood where Anthropic's API stands, wrote down each request and answered with the event shapes Anthropic documents. The built `om-ple`, the practice task, the file as committed and `bench.py run` as the header of the file gives it, 2026-12-28:
+
+| What | Seen |
+|---|---|
+| Requests that reached the Messages address | 8: the small call `baseline.py` makes first and 7 turns |
+| Thinking and effort | `thinking: adaptive` with `drop_block`, `output_config.effort: high`, no temperature |
+| Cache marks | on the system prompt and on the newest message of every turn, also on a tool's result |
+| The reply's thinking block, with its signature | sent back unchanged before the tool call of the same reply |
+| History between one turn and the next | the same, but for where the marks sit and a tool's result that is a text once and a list of one text the next time; Anthropic's check ignores both |
+| Read by `om-ple` from each reply | the tool call, which it ran in the container, and the counts: 6225 in, 5000 of them from the cache, 60 out |
+| A request with another key than the proxy's | refused |
+
+**Tests.** `scripts/ple/tests/test_bench.py`, 14 tests, in the gate: the list of tasks, the rows of `handed-in.json`, a file changed after its hash, the mean, the cost of finished runs, the limit, the three prices, and the proxy file read as text (every key from the environment, each name to the same model at Anthropic, nothing dropped).
+
+**Limits.** No request has gone to Claude through this, so three things are not known: whether the cache is read on the turn after a tool's result, where LiteLLM puts the mark on the text inside the result; whether the API takes the header that `drop_block` needs; and the cost of a task, estimated at 5 to 10 dollars on Claude Sonnet from the token counts of the one measured run of another model. The first run to make is the practice task, with the counts of cached tokens read turn by turn. The limit is looked at when a task is about to start, so the tasks running at that moment come on top; the hard limit is the balance of the account behind the key. The mean is over the tasks of the list, each run once, with the time limit given and not the competition's six hours: it is not the leaderboard's number. `baseline.py` tells every harness a window of 262,144 tokens unless `--window` says otherwise, which is a quarter of Claude's. A key in an environment variable can be read by every program of that session.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.
