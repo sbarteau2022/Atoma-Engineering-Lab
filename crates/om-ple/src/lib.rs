@@ -13,6 +13,7 @@
 //! are `om-harness`'s, and nothing in it is changed for this.
 
 pub mod board;
+pub mod certify;
 pub mod code;
 pub mod context;
 pub mod coordinate;
@@ -21,6 +22,7 @@ pub mod deliverables;
 pub mod documents;
 pub mod egress;
 pub mod gate;
+pub mod givens;
 pub mod mcp;
 pub mod meter;
 pub mod model;

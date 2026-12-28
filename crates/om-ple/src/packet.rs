@@ -14,6 +14,7 @@
 //! out, is kept where a path is used ([`crate::workspace::inside`]).
 
 use crate::board::{texts, Board, Package, Seat, State, LEAD, RESULT};
+use crate::givens::{may_rest, unanswered, GIVENS};
 use crate::meter::Allocation;
 use om_json::Node;
 
@@ -35,12 +36,15 @@ pub enum Role {
     Engineer,
     /// Reads one package, or the whole result, and signs it or does not.
     Signer(Seat),
+    /// The auditor at the start: finds the givens again, without being told
+    /// what was found.
+    Reader,
 }
 
 /// One subagent's piece of work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Packet {
-    /// The package's name, or [`RESULT`] for the whole.
+    /// The package's name, [`RESULT`] for the whole, or [`GIVENS`].
     pub scope: String,
     pub role: Role,
     pub round: u32,
@@ -75,6 +79,7 @@ impl Packet {
         match role {
             Role::Engineer => scope.to_string(),
             Role::Signer(seat) => format!("{}-{scope}", seat.prefix()),
+            Role::Reader => format!("{}-{scope}", Seat::Auditor.prefix()),
         }
     }
 
@@ -318,7 +323,7 @@ fn kept(name: &str) -> bool {
         .rsplit_once("-r")
         .is_some_and(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     round
-        || [RESULT, "coordinator", LEAD].contains(&name)
+        || [RESULT, GIVENS, "coordinator", LEAD].contains(&name)
         || Seat::ALL.iter().any(|s| {
             name.strip_prefix(s.prefix())
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
@@ -354,16 +359,31 @@ fn seats(name: &str, packet: &Node, writes: bool) -> Result<(Vec<Seat>, String),
 }
 
 /// The packages of a `delegate` call by name, each as its next round, or why
-/// the group is refused.
+/// the group is refused. With `survey` the task's instructions must have been
+/// set beside its files first.
 pub fn read(
     workdir: &str,
     board: &Board,
     args: &Node,
     most: u32,
+    survey: bool,
 ) -> Result<Vec<(String, Package)>, String> {
     let report = board.sitrep().ok_or(
         "there is no master report yet; file it with the sitrep tool before you give work out",
     )?;
+    let claims = board.claims();
+    if survey && claims.is_none() {
+        return Err("the task's instructions were not set beside its files yet: call survey, file each given with its source, then call certify_givens".to_string());
+    }
+    let claims = claims.unwrap_or_default();
+    let open = unanswered(&claims, &report.givens);
+    if !open.is_empty() {
+        let open: Vec<String> = open.iter().map(|c| c.render()).collect();
+        return Err(format!(
+            "the files speak against what the task's instructions state here, and no given of the master report answers it. File one for each, naming the claim, and call certify_givens:\n{}",
+            open.concat()
+        ));
+    }
     let list = args
         .get("packets")
         .and_then(|m| m.value.as_array())
@@ -408,11 +428,6 @@ pub fn read(
                 "the check of {name:?} spells a path in character codes; write it plainly, as relative/path or {workdir}/path: both mean the package's copy"
             ));
         }
-        for id in texts(packet, "givens") {
-            if !report.givens.iter().any(|g| g.name == id) {
-                return Err(format!("the packet {name:?} rests on the given {id:?}, which the master report does not hold; establish it, file the report again, then give the packet out"));
-            }
-        }
         let requirements = texts(packet, "requirements");
         if requirements.is_empty() {
             return Err(format!(
@@ -424,6 +439,18 @@ pub fn read(
                 return Err(format!("the packet {name:?} names the requirement {id:?}, which the master report does not hold"));
             }
         }
+        let gates = texts(packet, "quality_gates");
+        let mut said: Vec<&str> = gates.iter().map(String::as_str).collect();
+        said.extend(word(packet, "brief"));
+        said.extend(EDGES.iter().filter_map(|(key, _)| word(packet, key)));
+        let of = report.requirements.iter();
+        let of = of.filter(|r| requirements.contains(&r.id));
+        let orders: Vec<&str> = of
+            .flat_map(|r| [r.text.as_str(), r.check.as_str()])
+            .collect();
+        let givens = texts(packet, "givens");
+        may_rest(&givens, &said, &orders, &report.givens, &claims)
+            .map_err(|why| format!("the packet {name:?} {why}"))?;
         let needs = texts(packet, "needs");
         for before in &needs {
             let done = board.package(before).is_some_and(|p| match p.state {
@@ -461,10 +488,10 @@ pub fn read(
             role: needed("role")?,
             task: needed("brief")?,
             reads: paths(workdir, name, packet, "reads")?,
-            givens: texts(packet, "givens"),
+            givens,
             requirements,
             needs,
-            gates: texts(packet, "quality_gates"),
+            gates,
             edges: EDGES
                 .iter()
                 .map(|(key, _)| {
@@ -497,6 +524,7 @@ pub fn read(
 mod tests {
     use super::*;
     use crate::board::Sitrep;
+    use crate::givens::{Claim, Standing, Stated};
 
     fn board(name: &str) -> Board {
         let board = Board::new(
@@ -504,9 +532,10 @@ mod tests {
                 .join(format!("om-ple-packet-{}-{name}", std::process::id()))
                 .join("board.jsonl"),
         );
-        let args = r#"{"objective":"o","environment":"e","givens":[{"name":"q","value":"5 kPa","source":"s"}],"requirements":[{"id":"R1","text":"t","check":"c"}]}"#;
+        let args = r#"{"objective":"o","environment":"e","givens":[{"name":"q","what":"the load","value":"5","unit":"kPa","document":"brief","place":"p","quote":"5 kPa"}],"requirements":[{"id":"R1","text":"t","check":"c"}]}"#;
         let report = Sitrep::read(&om_json::parse(args.as_bytes()).unwrap()).unwrap();
         board.report(report).unwrap();
+        board.stand("q", Standing::BriefOnly).unwrap();
         board
     }
 
@@ -519,8 +548,14 @@ mod tests {
 
     fn list(board: &Board, list: &[String]) -> Result<Vec<Package>, String> {
         let args = format!("{{\"minutes\":5,\"packets\":[{}]}}", list.join(","));
-        read("/app", board, &om_json::parse(args.as_bytes()).unwrap(), 3)
-            .map(|l| l.into_iter().map(|(_, p)| p).collect())
+        read(
+            "/app",
+            board,
+            &om_json::parse(args.as_bytes()).unwrap(),
+            3,
+            false,
+        )
+        .map(|l| l.into_iter().map(|(_, p)| p).collect())
     }
 
     fn engineer(role: Role) -> Packet {
@@ -635,6 +670,7 @@ mod tests {
             (packet("auditor", "[]", ""), "kept for the harness"),
             (packet("result", "[]", ""), "kept for the harness"),
             (packet("a-r2", "[]", ""), "kept for the harness"),
+            (packet("givens", "[]", ""), "kept for the harness"),
             (packet("a", r#"["out",7]"#, ""), "not a path"),
             (packet("a", r#"[""]"#, ""), "not a path"),
             (packet("a", r#"["."]"#, ""), "whole working directory"),
@@ -674,6 +710,55 @@ mod tests {
             let why = list(&board, &[bad]).unwrap_err();
             assert!(why.contains(says), "{why}");
         }
+    }
+
+    #[test]
+    fn no_packet_goes_out_on_a_value_that_is_not_certified() {
+        let board = board("certified");
+        let on_q = packet("a", "[]", r#","givens":["q"]"#);
+        list(&board, std::slice::from_ref(&on_q)).unwrap();
+        for standing in [Standing::Claimed, Standing::Disputed("7 kPa".to_string())] {
+            board.stand("q", standing).unwrap();
+            let why = list(&board, std::slice::from_ref(&on_q)).unwrap_err();
+            assert!(why.contains("not certified"), "{why}");
+        }
+        board.stand("q", Standing::Confirmed).unwrap();
+        // The survey is owed where the readers are there.
+        let args = format!("{{\"packets\":[{on_q}]}}");
+        let args = om_json::parse(args.as_bytes()).unwrap();
+        let why = read("/app", &board, &args, 3, true).unwrap_err();
+        assert!(why.contains("call survey"), "{why}");
+        // What the files speak against must be answered by a given.
+        let claim = Claim {
+            id: "C1".to_string(),
+            quote: "12.5 m".to_string(),
+            sentence: "The tank is 12.5 m wide.".to_string(),
+            value: "12.5".to_string(),
+            unit: "m".to_string(),
+            same: Vec::new(),
+            others: vec![Stated {
+                value: "15.2".to_string(),
+                unit: "m".to_string(),
+                document: "/app/tank.csv".to_string(),
+                revision: String::new(),
+                place: "row=2".to_string(),
+                text: "tank width,15.2".to_string(),
+                loose: false,
+            }],
+        };
+        board.survey(vec![claim.clone()], Vec::new()).unwrap();
+        let why = read("/app", &board, &args, 3, true).unwrap_err();
+        assert!(why.contains("12.5 m") && why.contains("15.2 m"), "{why}");
+        // One nothing speaks against may not stand in a brief uncertified.
+        let quiet = Claim {
+            others: Vec::new(),
+            ..claim
+        };
+        board.survey(vec![quiet], Vec::new()).unwrap();
+        read("/app", &board, &args, 3, true).unwrap();
+        let wide = on_q.replace(r#""brief":"b""#, r#""brief":"make it 12.5 m wide""#);
+        let why = list(&board, &[wide]).unwrap_err();
+        assert!(why.contains("C1"), "{why}");
     }
 
     #[test]

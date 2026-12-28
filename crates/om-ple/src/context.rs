@@ -203,8 +203,7 @@ impl Graph {
             );
         }
         for g in &report.givens {
-            let text = format!("{} [{}]", g.value, g.source);
-            self.add(Kind::Given, &g.name, &text, Vec::new());
+            self.add(Kind::Given, &g.name, &g.said(), Vec::new());
         }
         for r in &report.requirements {
             let text = format!("{} (checked by: {})", r.text, r.check);
@@ -419,11 +418,11 @@ pub fn scoped(
     );
     section(
         &mut out,
-        "Givens, each with its source",
-        package.givens.iter().filter_map(|id| {
-            let g = report.givens.iter().find(|g| g.name == *id)?;
-            Some(format!("{} = {} [{}]", g.name, g.value, g.source))
-        }),
+        "Givens, each with its source and where it stands",
+        package
+            .givens
+            .iter()
+            .filter_map(|id| Some(report.givens.iter().find(|g| g.name == *id)?.render())),
     );
     section(&mut out, "Inputs in the workspace", package.reads.clone());
     section(
@@ -457,6 +456,9 @@ pub fn scoped(
         gates.push("every quantity handed in is a line of the calculator whose value a second route reached".to_string());
         gates.push("nothing in it is invented, a placeholder, unfinished, or a result written in by hand where it should be worked".to_string());
     }
+    let givens = report.givens.iter();
+    let mine = givens.filter(|g| package.givens.contains(&g.name));
+    gates.extend(mine.filter_map(|g| g.openly()));
     gates.extend(package.gates.iter().cloned());
     section(&mut out, "Quality gates", gates);
     section(
@@ -489,7 +491,7 @@ pub fn scoped(
         &mut out,
         match role {
             Role::Engineer => "What was found in the last round, to put right now",
-            Role::Signer(_) => "What was found in the last round",
+            _ => "What was found in the last round",
         },
         earlier.iter().cloned(),
     );
@@ -508,8 +510,9 @@ pub fn scoped(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::givens::Standing;
 
-    const REPORT: &str = r#"{"objective":"o","environment":"e","givens":[{"name":"q","value":"5 kPa","source":"loads.csv line 2"},{"name":"w","value":"1 kPa","source":"s"}],"requirements":[{"id":"R1","text":"t","check":"c"},{"id":"R2","text":"u","check":"c"}]}"#;
+    const REPORT: &str = r#"{"objective":"o","environment":"e","givens":[{"name":"q","what":"the roof load","value":"5","unit":"kPa","document":"loads.csv","place":"line 2","quote":"roof,5"},{"name":"w","what":"the wind","value":"1","unit":"kPa","document":"brief","place":"Loads","quote":"1 kPa"}],"requirements":[{"id":"R1","text":"t","check":"c"},{"id":"R2","text":"u","check":"c"}]}"#;
 
     fn package(round: u32, given: &str, needs: &[&str], state: State) -> Package {
         Package {
@@ -540,6 +543,7 @@ mod tests {
         );
         let report = Sitrep::read(&om_json::parse(REPORT.as_bytes()).unwrap()).unwrap();
         board.report(report).unwrap();
+        board.stand("q", Standing::BriefOnly).unwrap();
         board
     }
 
@@ -579,7 +583,7 @@ mod tests {
             "-rests_on->",
             "/app/geo.csv",
             "geometry/a",
-            "given \"q\": 5 kPa [loads.csv line 2]",
+            "given \"q\": 5 kPa [loads.csv, line 2] (only the task's instructions say so)",
         ] {
             assert!(text.contains(part), "{part:?} is not in {text}");
         }
@@ -596,7 +600,8 @@ mod tests {
         let faults = ["qa_engineer: the unit is missing".to_string()];
         let said = scoped(&board, "loads", &p, Role::Engineer, &faults, "file x.py").unwrap();
         for part in [
-            "q = 5 kPa [loads.csv line 2]",
+            "q = 5 kPa [loads.csv, line 2] (only the task's instructions say so)",
+            "it says that q = 5 kPa is used and that only",
             "## Submission criteria",
             "R1: t",
             "## Quality gates",

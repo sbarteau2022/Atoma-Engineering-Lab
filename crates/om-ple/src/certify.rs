@@ -1,0 +1,499 @@
+//! The principal engineer's check of the givens, before any subagent gets one.
+//!
+//! Provenance: written in this repository (packet GIVENS-1, 2026-12-28). No
+//! source file is carried. The rule is the owner's of that day (ONE_MIND.md
+//! section 8.4.79): what the task's own instructions state may be out of date
+//! or slightly wrong, on purpose, and is validated before it is trusted.
+//!
+//! - [`survey`] has the document readers set every value, date, revision and
+//!   code edition of the instructions beside what the project's files say.
+//! - The principal engineer files each given with the words of its source.
+//! - [`certify`] looks for those words in that source, then has the auditor
+//!   find each given again from the task and its files. The auditor is told
+//!   what to find and not what was found. A script holds the two together
+//!   ([`crate::givens::stands`]).
+//! - `delegate` gives no package out that rests on a given which is not
+//!   certified ([`crate::givens::may_rest`]).
+//!
+//! What this cannot find: a wrong value that looks right and stands in one
+//! place only, which both read there; and a mistake both make.
+
+use crate::board::LEAD;
+use crate::coordinate::watched;
+use crate::delegate::{green, list, readable, run, time, LEAST_TO_SIGN};
+use crate::documents::SURVEY_WALL;
+use crate::givens::{
+    agree, holds, quoted_in, stands, unanswered, Claim, Given, Reading, APPLICATION, BRIEF, CALC,
+    GIVENS, STANDARD,
+};
+use crate::meter::Allocation;
+use crate::packet::{absolute, clip, Packet, Role};
+use crate::plan::Desk;
+use crate::{team, workspace};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// The endings of files the readers take.
+const READ: [&str; 12] = [
+    "pdf", "xlsx", "xlsm", "docx", "dxf", "csv", "eml", "ifc", "md", "markdown", "txt", "tsv",
+];
+/// The most files one survey reads, and their bytes together.
+const SURVEY_FILES: usize = 60;
+const SURVEY_BYTES: usize = 64 << 20;
+/// The most of a survey the principal engineer is shown; the whole is a file.
+const SURVEY_SHOWN: usize = 24_000;
+const SURVEY_KEPT: &str = "/tmp/documents/survey.txt";
+/// How often a given is read before the principal engineer must settle it.
+const READINGS: usize = 2;
+
+/// Reads the task's instructions against the files of the working directory
+/// and those of `also`.
+pub fn survey(desk: &Desk, also: &[String], deadline: Instant) -> Result<String, String> {
+    let readers = desk.settings.readers.as_ref();
+    let readers = readers.ok_or("the document readers are not installed")?;
+    let workdir = absolute(&desk.task.workdir, "");
+    let mut paths: Vec<String> = also.iter().map(|p| absolute(&workdir, p)).collect();
+    if workdir != "/" {
+        let there = workspace::files(&desk.session, &workdir, &[])?;
+        let named = there.iter().filter(|p| p.starts_with('/'));
+        paths.extend(named.map(|p| format!("{workdir}{p}")));
+    }
+    paths.dedup();
+    let ends = |p: &String| {
+        let (_, end) = p.rsplit_once('.').unwrap_or_default();
+        READ.contains(&end.to_lowercase().as_str())
+    };
+    let (mut files, mut left, mut bytes) = (Vec::new(), Vec::new(), 0);
+    for path in paths {
+        if desk.deliverables.contains(&path) || files.iter().any(|(p, _)| *p == path) {
+            continue;
+        }
+        if !ends(&path) || files.len() == SURVEY_FILES {
+            left.push(path);
+            continue;
+        }
+        match desk.session.read_whole(&path) {
+            Ok(file) if !file.truncated && bytes + file.bytes.len() <= SURVEY_BYTES => {
+                bytes += file.bytes.len();
+                files.push((path, file.bytes));
+            }
+            _ => left.push(path),
+        }
+    }
+    let number = desk.documents.fetch_add(1, Ordering::Relaxed);
+    let dir = desk.records.join(format!("survey-{number}"));
+    let claims = readers.survey(&dir, &desk.task.instruction, &files, deadline);
+    if let Err(e) = std::fs::remove_dir_all(&dir) {
+        desk.session.log(&format!("om-ple: {}: {e}", dir.display()));
+    }
+    // The lead is not held up for good by a script that fails: the check of
+    // each given still stands.
+    let claims = match claims {
+        Ok(claims) => claims,
+        Err(why) => {
+            desk.board.note("unsurveyed", &[("why", &why)])?;
+            desk.board.survey(Vec::new(), paths_of(&files))?;
+            return Ok(format!("The survey could not be made: {why}. Set each value, date, revision and edition of the task's instructions beside the files yourself, before you file the report."));
+        }
+    };
+    let (against, rest): (Vec<&Claim>, Vec<&Claim>) = claims.iter().partition(|c| c.contradicted());
+    let mut out = format!(
+        "The task's instructions state {} values, dates, revisions and editions. The files speak against {} of them. A script set them side by side by their words: it can tie two things together that are not one, and it cannot read pictures. You decide which source governs.\n",
+        claims.len(),
+        against.len()
+    );
+    for claim in against.into_iter().chain(rest) {
+        out.push_str(&claim.render());
+    }
+    let read = paths_of(&files);
+    out.push_str(&list("Read", &read));
+    out.push_str(&list("Not read by the survey", &left));
+    desk.board.survey(claims, read)?;
+    desk.session
+        .write_file(SURVEY_KEPT, out.as_bytes())
+        .map_err(|e| e.to_string())?;
+    Ok(format!(
+        "The whole of this is in {SURVEY_KEPT}\n{}",
+        clip(&out, SURVEY_SHOWN)
+    ))
+}
+
+fn paths_of(files: &[(String, Vec<u8>)]) -> Vec<String> {
+    files.iter().map(|(p, _)| p.clone()).collect()
+}
+
+/// Refuses where the survey is owed.
+pub fn surveyed(desk: &Desk) -> Result<(), String> {
+    if desk.settings.readers.is_some() && desk.board.claims().is_none() {
+        return Err("the task's instructions were not set beside its files yet: call survey first, then file each given with its source and call certify_givens".to_string());
+    }
+    Ok(())
+}
+
+/// The text of a document, and whether that is all of it.
+struct Source {
+    text: String,
+    whole: bool,
+}
+
+/// The documents of the task as text, each read once.
+pub struct Sources<'d> {
+    desk: &'d Desk,
+    read: BTreeMap<String, Result<Source, String>>,
+}
+
+impl<'d> Sources<'d> {
+    pub fn new(desk: &'d Desk) -> Sources<'d> {
+        Sources {
+            desk,
+            read: BTreeMap::new(),
+        }
+    }
+
+    fn open(desk: &Desk, path: &str) -> Result<Source, String> {
+        let file = desk.session.read_whole(path).map_err(|e| e.to_string())?;
+        let mut source = Source {
+            text: String::new(),
+            whole: !file.truncated,
+        };
+        let plain = std::str::from_utf8(&file.bytes).ok();
+        if let Some(text) = plain.filter(|t| !t.contains('\0')) {
+            source.text = text.to_string();
+        }
+        let Some(readers) = desk.settings.readers.as_ref().filter(|_| source.whole) else {
+            source.whole &= !source.text.is_empty();
+            return Ok(source);
+        };
+        let number = desk.documents.fetch_add(1, Ordering::Relaxed);
+        let dir = desk.records.join(format!("source-{number}"));
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let ends = desk
+            .session
+            .deadline
+            .unwrap_or(Instant::now() + SURVEY_WALL);
+        let read = readers.read(&dir, name, &file.bytes, ends);
+        // Not there where the reader could not begin.
+        let _ = std::fs::remove_dir_all(&dir);
+        match read {
+            Ok(read) => {
+                source.whole = read.pictures.is_empty() && !read.text.contains("\nNOT READ: ");
+                // Once with the place before each line, as read_document
+                // shows it, and once without.
+                let _ = write!(source.text, "\n{}\n", read.text);
+                for line in read.text.lines() {
+                    let line = line.split_once('\t').map_or(line, |(_, l)| l);
+                    source.text.push_str(line);
+                    source.text.push('\n');
+                }
+            }
+            Err(_) => source.whole = !source.text.is_empty(),
+        }
+        Ok(source)
+    }
+
+    /// Why `quote` does not show `value` in `document`, if it does not. What
+    /// the harness cannot look into (a picture, an application, a standard
+    /// that is not there) is left to the two who read it.
+    pub fn show(&mut self, document: &str, quote: &str, value: &str) -> Result<(), String> {
+        if [CALC, APPLICATION, STANDARD].contains(&document) {
+            return Ok(());
+        }
+        if !holds(quote, value) {
+            return Err(format!(
+                "the quote {quote:?} does not hold the value {value:?}"
+            ));
+        }
+        let missing =
+            format!("the words {quote:?} are not in {document}: copy them as they stand there");
+        if document == BRIEF {
+            let there = quoted_in(&self.desk.task.instruction, quote);
+            return if there { Ok(()) } else { Err(missing) };
+        }
+        let path = absolute(&self.desk.task.workdir, document);
+        let desk = self.desk;
+        let source = self.read.entry(path);
+        let source = source.or_insert_with_key(|path| Sources::open(desk, path));
+        match source {
+            Err(e) => Err(format!("{document} cannot be read: {e}")),
+            Ok(s) if !s.whole || quoted_in(&s.text, quote) => Ok(()),
+            Ok(_) => Err(missing),
+        }
+    }
+}
+
+/// Why a given cannot go to the auditor yet, if it cannot.
+fn prove(sources: &mut Sources, given: &Given, claims: &[Claim]) -> Result<(), String> {
+    let claim = claims.iter().find(|c| c.id == given.claim);
+    if claim.is_none() && !given.claim.is_empty() && !claims.is_empty() {
+        return Err(format!("the survey has no claim {}", given.claim));
+    }
+    if let Some(claim) = claim.filter(|_| given.because.is_empty()) {
+        if !agree(
+            (&given.value, &given.unit),
+            (&claim.value, &claim.unit),
+            false,
+        ) {
+            return Err(format!(
+                "it differs from what the task's instructions say ({:?}): say in because why its source governs",
+                claim.quote
+            ));
+        }
+        if claim.contradicted() {
+            return Err("the files say otherwise: say in because why the task's instructions govern, or take the files' value".to_string());
+        }
+    }
+    if given.document != CALC {
+        return sources.show(&given.document, &given.quote, &given.value);
+    }
+    let books = sources.desk.board.books();
+    let mut why = format!("no workbook of yours has the line {:?}", given.place);
+    for ((_, path), text) in books.iter().filter(|((agent, _), _)| agent == LEAD) {
+        let book = om_calc::Book::read(text).map_err(|e| format!("{path}: {e}"))?;
+        if !book.names().contains(&given.place) {
+            continue;
+        }
+        if let Some((_, open)) = book.open().into_iter().find(|(n, _)| *n == given.place) {
+            return Err(format!(
+                "the line {} may not be used yet: {open}",
+                given.place
+            ));
+        }
+        match book.value(&given.place, &given.unit) {
+            Err(e) => why = e.to_string(),
+            Ok(worked) => {
+                let stated = om_calc::Rat::parse(&given.value).map_err(|e| e.to_string())?;
+                // As it is written down, rounded to three figures or more.
+                let apart = stated.sub(&worked).map_err(|e| e.to_string())?.abs();
+                let most = worked.abs().mul(&om_calc::Rat::ratio(1, 200));
+                if apart <= most.map_err(|e| e.to_string())? {
+                    return Ok(());
+                }
+                why = format!("the line {} is not {}", given.place, given.amount());
+            }
+        }
+    }
+    Err(why)
+}
+
+/// Sets where each given that is not certified stands by what was read, and
+/// gives those that still are not.
+fn judge(desk: &Desk, claims: &[Claim]) -> Result<Vec<Given>, String> {
+    let report = desk.board.sitrep().ok_or("there is no master report")?;
+    let mut left = Vec::new();
+    for given in report.givens {
+        if given.standing.certified() {
+            continue;
+        }
+        let (readings, anew) = desk.board.readings(&given.name);
+        let claim = claims.iter().find(|c| c.id == given.claim);
+        let standing = stands(&given, &readings, claim, anew);
+        if standing != given.standing {
+            desk.board.stand(&given.name, standing.clone())?;
+        }
+        if !standing.certified() {
+            left.push(Given { standing, ..given });
+        }
+    }
+    Ok(left)
+}
+
+/// Every given with its standing, and whether all are certified.
+fn told(desk: &Desk, left: &[Given]) -> Result<String, String> {
+    let report = desk.board.sitrep().ok_or("there is no master report")?;
+    let lines: Vec<String> = report.givens.iter().map(Given::render).collect();
+    let all = list("The givens", &lines);
+    if left.is_empty() {
+        return Ok(format!(
+            "CERTIFIED: every given may be built on. A given you change is a claim again.\n{all}"
+        ));
+    }
+    let mut out = format!("NOT CERTIFIED: {} of {} givens. Go back to the source of each before you do anything else: the auditor may be right.\n", left.len(), lines.len());
+    for given in left {
+        let (readings, _) = desk.board.readings(&given.name);
+        let _ = writeln!(
+            out,
+            "- {} = {} [{}, {}]",
+            given.name,
+            given.amount(),
+            given.document,
+            given.place
+        );
+        for (n, reading) in readings.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "  reading {} of the auditor: {}",
+                n + 1,
+                reading.words()
+            );
+        }
+    }
+    out.push_str("File the report again with the value the governing source gives, or make its what plainer if the auditor read another thing, and call certify_givens. After two readings, a given that you file again with because, naming the documents that settle it, is taken as settled and marked so. One that no document settles does not go to a package: put it in open, and have the deliverable say so.\n");
+    Err(out + &all)
+}
+
+/// What the auditor is told: what to find, never what was found.
+fn brief(desk: &Desk, round: u32, asked: &[Given]) -> String {
+    let mut out = format!(
+        "# The givens to read, reading {round}\n\nFind the value of each of these for the task below, from the project's own documents. Nothing of what others found is told you.\n\n## What to find\n"
+    );
+    for given in asked {
+        let _ = writeln!(out, "- {}: {}", given.name, given.what);
+        let (readings, _) = desk.board.readings(&given.name);
+        if let Some(last) = readings.last() {
+            // In an order that does not say whose is whose.
+            let mut two = [
+                last.words(),
+                format!("{} [{}, {}]", given.amount(), given.document, given.place),
+            ];
+            two.sort();
+            let _ = writeln!(out, "  Two readers differ on it: {}; and {}. Go to both places, and say which governs and why in doubts.", two[0], two[1]);
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\n## The task, as it was given\n{}",
+        desk.task.instruction
+    );
+    out
+}
+
+/// Certifies the givens of the master report, or says what keeps them from it.
+pub fn certify(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, String> {
+    let report = desk.board.sitrep();
+    let report = report.ok_or("there is no master report yet; file it with the sitrep tool")?;
+    surveyed(desk)?;
+    let claims = desk.board.claims().unwrap_or_default();
+    let mut refused: Vec<String> = unanswered(&claims, &report.givens)
+        .iter()
+        .map(|c| {
+            format!(
+                "no given answers claim {} (name it in the given's claim):\n{}",
+                c.id,
+                c.render()
+            )
+        })
+        .collect();
+    let mut sources = Sources::new(desk);
+    for given in report.givens.iter().filter(|g| !g.standing.certified()) {
+        if let Err(why) = prove(&mut sources, given, &claims) {
+            refused.push(format!("{}: {why}", given.name));
+        }
+    }
+    if !refused.is_empty() {
+        return Err(format!(
+            "Nothing was given to the auditor yet. Put these right in the report first:\n- {}",
+            refused.join("\n- ")
+        ));
+    }
+    let left = judge(desk, &claims)?;
+    let asked: Vec<Given> = left
+        .iter()
+        .filter(|g| desk.board.readings(&g.name).0.len() < READINGS)
+        .cloned()
+        .collect();
+    if asked.is_empty() {
+        return told(desk, &left);
+    }
+    let time_left = ends.saturating_duration_since(Instant::now());
+    if time_left < LEAST_TO_SIGN {
+        return Err("too little time is left for the auditor to read the givens".to_string());
+    }
+    let limit = time(minutes, time_left);
+    let round = desk.board.next_reading();
+    let mut reads = desk.board.surveyed();
+    let files = report.givens.iter().filter(|g| g.file());
+    reads.extend(files.map(|g| absolute(&desk.task.workdir, &g.document)));
+    reads.sort();
+    reads.dedup();
+    let mut packet = Packet {
+        scope: GIVENS.to_string(),
+        role: Role::Reader,
+        round,
+        brief: brief(desk, round, &asked),
+        owns: Vec::new(),
+        check: String::new(),
+        root: Packet::root_of(&Packet::agent_of(GIVENS, Role::Reader)),
+        apps: asked.iter().any(|g| g.document == APPLICATION),
+        uid: desk.uid(),
+        sums: String::new(),
+        allocation: Allocation::default(),
+    };
+    workspace::prepare(desk, &packet, &reads, workspace::Base::Real)?;
+    packet.brief.push_str(&readable(desk, &packet, &reads)?);
+    green(desk, &packet)?;
+    desk.board.ask(asked.into_iter().map(|g| g.name).collect());
+    team::start(desk, GIVENS, &[], move |desk, _| {
+        let said = watched(desk, &[packet.name()], |mut ends| {
+            desk.meters.open(&packet, Instant::now() + limit);
+            run(desk, &packet, limit, ends.pop())
+        })?;
+        let silent = !desk.board.asked().is_empty();
+        desk.board.ask(Vec::new());
+        if silent {
+            let why = said.err().unwrap_or("it filed nothing".to_string());
+            return Err(format!(
+                "The auditor filed no reading: {}",
+                clip(&why, 1_000)
+            ));
+        }
+        let left = judge(desk, &claims)?;
+        told(desk, &left)
+    })
+}
+
+/// Files what the auditor read, all it was asked for in one call.
+pub fn file(desk: &Desk, packet: &Packet, mut readings: Vec<Reading>) -> Result<String, String> {
+    let asked = desk.board.asked();
+    if asked.is_empty() {
+        return Err("your readings are filed already; call finish".to_string());
+    }
+    let named = |name: &String| readings.iter().filter(|r| r.name == *name).count();
+    let lost: Vec<String> = asked.iter().filter(|n| named(n) != 1).cloned().collect();
+    if !lost.is_empty() || readings.len() != asked.len() {
+        return Err(format!(
+            "file each given you were asked for once, and no other: {}. Amiss: {}",
+            asked.join(", "),
+            if lost.is_empty() {
+                "one that was not asked for".to_string()
+            } else {
+                lost.join(", ")
+            }
+        ));
+    }
+    let mut sources = Sources::new(desk);
+    let mut refused = Vec::new();
+    for r in readings.iter_mut().filter(|r| !r.value.is_empty()) {
+        if ![BRIEF, CALC, APPLICATION, STANDARD].contains(&r.document.as_str()) {
+            r.document = packet.named(&desk.task.workdir, &r.document);
+        }
+        if let Err(why) = sources.show(&r.document, &r.quote, &r.value) {
+            refused.push(format!("{}: {why}", r.name));
+        }
+    }
+    if !refused.is_empty() {
+        return Err(format!("nothing is filed yet:\n- {}", refused.join("\n- ")));
+    }
+    desk.board.read_givens(&packet.name(), readings)?;
+    Ok("Your readings are filed. Call finish.".to_string())
+}
+
+/// Why the whole may not be signed over its givens, if it may not.
+pub fn unsettled(desk: &Desk) -> Option<String> {
+    let givens = desk.board.sitrep()?.givens;
+    let packages = desk.board.packages();
+    let used = |g: &&Given| packages.values().any(|p| p.givens.contains(&g.name));
+    let left: Vec<String> = givens
+        .iter()
+        .filter(|g| !g.standing.certified() && used(g))
+        .map(|g| g.name.clone())
+        .collect();
+    (!left.is_empty()).then(|| {
+        format!(
+            "packages rest on givens that are not certified: {}; call certify_givens first",
+            left.join(", ")
+        )
+    })
+}

@@ -78,7 +78,7 @@ fn report(ended: Result<Ended, String>) -> Result<String, String> {
     Ok(ended.summary)
 }
 
-fn list(title: &str, lines: &[String]) -> String {
+pub(crate) fn list(title: &str, lines: &[String]) -> String {
     if lines.is_empty() {
         String::new()
     } else {
@@ -87,7 +87,7 @@ fn list(title: &str, lines: &[String]) -> String {
 }
 
 /// Leaves the agent's report in its workspace too, and says it is green.
-fn green(desk: &Desk, packet: &Packet) -> Result<(), String> {
+pub(crate) fn green(desk: &Desk, packet: &Packet) -> Result<(), String> {
     desk.session
         .write_file(&packet.place("/SITREP.md"), packet.brief.as_bytes())
         .map_err(|e| e.to_string())?;
@@ -140,7 +140,7 @@ fn engineer(
 }
 
 /// The list of every file the agent of `packet` can read: it has no search.
-fn readable(desk: &Desk, packet: &Packet, first: &[String]) -> Result<String, String> {
+pub(crate) fn readable(desk: &Desk, packet: &Packet, first: &[String]) -> Result<String, String> {
     let files = workspace::files(&desk.session, &packet.root, first)?;
     Ok(list("Every file you may read", &files))
 }
@@ -372,7 +372,7 @@ fn minor(desk: &Desk, scope: &str, seats: &[Seat]) -> Vec<String> {
 }
 
 /// Runs an agent whose meter is open, closes the meter and says what it used.
-fn run(
+pub(crate) fn run(
     desk: &Arc<Desk>,
     packet: &Packet,
     limit: Duration,
@@ -551,7 +551,7 @@ fn work(
 
 /// How long the agents of a call get: what the lead asked for, but the lead
 /// keeps a third of the time to put the pieces together.
-fn time(minutes: u64, left: Duration) -> Duration {
+pub(crate) fn time(minutes: u64, left: Duration) -> Duration {
     Duration::from_secs(minutes.saturating_mul(60)).min(left * 2 / 3)
 }
 
@@ -624,7 +624,7 @@ pub fn delegate(
     };
     let all: Vec<String> = packages.iter().flat_map(|(n, p)| names(n, p)).collect();
     let given: Vec<String> = packages.iter().map(|(n, _)| n.clone()).collect();
-    team::start(desk, &given, move |desk, posts| {
+    team::start(desk, RESULT, &given, move |desk, posts| {
         together(desk, &packets, &all, limit, posts, &real)
     })
 }
@@ -764,6 +764,9 @@ pub fn sign_off(
             waiting.join(", ")
         ));
     }
+    if let Some(why) = crate::certify::unsettled(desk) {
+        return Err(why);
+    }
     let left = ends.saturating_duration_since(Instant::now());
     if left < LEAST_TO_SIGN {
         return Err("too little time is left to have it signed; check it yourself".to_string());
@@ -782,7 +785,7 @@ pub fn sign_off(
     }
     let missing = crate::deliverables::missing(&desk.session, &files)?;
     let round = desk.board.next_whole();
-    team::start(desk, &[], move |desk, _| {
+    team::start(desk, RESULT, &[], move |desk, _| {
         whole(desk, round, &seats, &files, &sums, &missing, limit)
     })
 }

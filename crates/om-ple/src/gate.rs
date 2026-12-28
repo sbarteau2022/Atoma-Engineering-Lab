@@ -127,6 +127,13 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
         }
     }
     if let Some(report) = desk.board.sitrep() {
+        findings.extend(
+            report
+                .givens
+                .iter()
+                .filter(|g| !g.standing.certified())
+                .map(|g| format!("Not certified: {}", g.render())),
+        );
         let packages = desk.board.packages();
         for r in report.requirements {
             if !packages
@@ -308,6 +315,11 @@ impl FinishGate {
                 }
                 Ok(())
             }
+            Role::Reader if desk.board.asked().is_empty() => Ok(()),
+            Role::Reader => Err(format!(
+                "You have filed no reading yet: call file_givens with every one of these, then finish: {}",
+                desk.board.asked().join(", ")
+            )),
             Role::Signer(seat) => match desk.board.filed(&packet.scope, seat) {
                 Some(filed) if filed.sums == packet.sums => Ok(()),
                 _ => Err(

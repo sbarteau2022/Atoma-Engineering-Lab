@@ -7,6 +7,7 @@
 use super::fields::{Field, Fields};
 use super::{Desk, Kind};
 use crate::board::{findings, Finding, Package, Seat, Sitrep};
+use crate::givens::Reading;
 use crate::meter::Allocation;
 use crate::team::Ask;
 use om_harness::ir::harness_loop::ArgValue;
@@ -24,6 +25,9 @@ pub(super) enum Call<'a> {
     Export(&'a str),
     Delegate(Vec<(String, Package)>, u64),
     SignOff(Vec<Seat>, u64),
+    Survey(Vec<String>),
+    CertifyGivens(u64),
+    FileGivens(Vec<Reading>),
     Graph(&'a str, &'a str),
     Integrate(&'a str),
     Team(Ask<'a>),
@@ -121,6 +125,7 @@ impl<'a> Envelope<'a> {
                     &desk.board,
                     node,
                     desk.settings.subagents,
+                    desk.settings.readers.is_some(),
                 )?,
                 minutes()?,
             ),
@@ -130,6 +135,14 @@ impl<'a> Envelope<'a> {
                     .map(|s| Seat::of(s).ok_or_else(|| format!("nobody signs as {s:?}")))
                     .collect::<Result<_, _>>()?,
                 minutes()?,
+            ),
+            Kind::Survey => Call::Survey(strings("also")?),
+            Kind::CertifyGivens => Call::CertifyGivens(minutes()?),
+            Kind::FileGivens => Call::FileGivens(
+                f.list("readings")?
+                    .iter()
+                    .map(Reading::read)
+                    .collect::<Result<_, _>>()?,
             ),
             Kind::Graph => Call::Graph(f.text("of")?, f.optional_text("about")?.unwrap_or("")),
             Kind::Integrate => Call::Integrate(f.text("package")?),

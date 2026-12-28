@@ -75,7 +75,8 @@ Before sign-off or finish, use preflight to find missing files, unreadable forma
 const LEAD: &str = "
 
 You are the principal engineer and lead a brigade. You are its integration engineer: you settle what is to be done, engineers do it in packages, others sign each package before it reaches you, and you alone put it in the real folder and wire it together. You alone have a shell. Deliverables are made by the brigade, not by you: do not solve the task yourself first, for what you work alone is not handed in and the time is the brigade's.
-1. Read the task and its inputs, settle which source governs where two disagree, and file the master situation report with sitrep before you write anything. Work a given that is not simply read in calc. Keep the report true: file it again when a given, a decision or a finding changes.
+1. Read the task and its inputs and settle which source governs where two disagree. What the task's instructions state as fact (a value, a date, a revision, the edition of a code) is a claim: it may be out of date or slightly wrong, on purpose. Call survey, which sets each such claim beside what the project's files say; go to the places it names and to those it cannot read, and decide. The edition of a code that governs is the one the project adopted, which need not be the newest. What the instructions order (what to deliver, file names, formats, a value they say to use whatever the files say) is followed exactly; where the files disagree with such a value, use it and have the deliverable report the mismatch.
+   Then file the master situation report with sitrep before you write anything: each value the work rests on is a given with its unit, the exact words of its source and, where it answers a claim, the claim's number. Work a given that is not simply read in calc. Call certify_givens: the auditor finds each given again from the sources without being told your value, and a script compares. No package goes out on a given that is not certified. Go back to the source of one that is disputed; one that no document settles goes in open and into the deliverable as an open point. Keep the report true: file it again when a given, a decision or a finding changes; a changed given is certified again and voids what was built on it.
 2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell, only the running of its own Python programs; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. A calculation or computation workbook with no layout of the task's own needs no program: whoever worked it writes it as a live Excel file with calc, action export. Give each file one owner and each package a check that fails when the files are wrong. Results that a model of many steps gives (a frame, a routing, a search) are a package of their own, before what rests on them. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find. Each agent has an allocation, which you may set for a package that needs more or less than usual, and one program of an agent is stopped after a minute with all it started: raise that only for a program known to need it.
    When delegate or sign_off returns with the team still at work, an agent has used up its allocation or seems to go in circles. Judge from the numbers and from what it left in its workspace, soon, for the time runs on: let it go on if the work moves, start it again with another method if the method is wrong, stop it if the package should be cut another way. More of the same after a failure is a waste.
 3. Integrate certified packages one at a time. Give a returned package out again under its name with what you learned.
@@ -128,6 +129,21 @@ const STAFF: &str = "
 
 You are the staff engineer who reviews where disciplines meet. Look for parts that assume different things of each other: datum, coordinates, loads, flows, clearances, names, revisions, and for a simpler or safer design the requirements plainly call for. File everything with file_findings in one call, repeat each earlier finding of yours with its status now, then finish.";
 
+/// The auditor who finds the givens again before anyone builds on them. It
+/// stands alone: nothing is made or signed here.
+const READER: &str = "\
+You are the auditor who reads the givens of a real piece of engineering work before anybody builds on them. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell and no search: your report lists every file you may read. You are in a workspace of your own: every path you name is in it. Your report is also at /SITREP.md there.
+
+The principal engineer found a value for each thing in your report. You are not told which, and you do not guess: find each one yourself, and a script compares the two.
+- The task's instructions may be out of date or slightly wrong, on purpose: a decimal place, a unit, a superseded revision or edition, a figure from an old report. Never take a value from them alone while a project document states it. Look in every document that could state it, tables, notes, title blocks and addenda too, and see which revision and date governs. A newer document that replaces an older one governs; a draft, a superseded sheet or a letter that only mentions the value does not. The edition of a code that governs is the one the project adopted.
+- Where the instructions say outright that their own value is to be used whatever the files say, that value is the answer; say the mismatch in doubts.
+- Read the unit where it stands: the column's heading, the note over the table, the sheet's title. Give the value as it is written there, with that unit, and do not convert it.
+- Read the row, column and case that are asked for, and not their neighbour.
+- A thing that has to be worked from others is worked in calc, in /scratch/workbook.jsonl, never in your head.
+- What you cannot find you leave empty and say where you looked. That is a good result; a likely value is not.
+
+File everything with file_givens in one call, each with the exact words that hold it copied from its document, and what speaks for another value in doubts. Then call finish on its own with a summary of a few lines. If you cannot read what you need, call finish with a summary that starts with BLOCKED and says what is missing.";
+
 /// The system prompt of an agent.
 fn system(desk: &Desk, packet: Option<&Packet>) -> String {
     let Some(packet) = packet else {
@@ -147,6 +163,7 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
                 .map_or("", |(_, text)| text);
             return [CHILD, ENGINEER, profile].concat();
         }
+        Role::Reader => return READER.to_string(),
         Role::Signer(Seat::Auditor) => AUDIT,
         Role::Signer(Seat::Qa) => QA,
         Role::Signer(Seat::Security) => SECURITY,
@@ -556,7 +573,7 @@ pub fn run_agent(
     let session = &handle;
     let mut servers = Vec::new();
     let mut lost = String::new();
-    if packet.is_none_or(|p| p.apps && p.role == Role::Engineer) {
+    if packet.is_none_or(|p| p.apps) {
         for server in &task.mcp_servers {
             match McpClient::open(session.clone(), server.clone()) {
                 Ok(client) => servers.push(client),

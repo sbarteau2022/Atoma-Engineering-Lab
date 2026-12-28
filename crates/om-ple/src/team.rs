@@ -78,6 +78,9 @@ impl Post {
 type Said = Result<String, String>;
 
 pub struct Team {
+    /// What the agents read where no package is at work: the whole result or
+    /// the givens.
+    scope: &'static str,
     /// Each package at work, with the way to its worker and how often it was
     /// started again. The whole result has none.
     orders: BTreeMap<String, (Sender<Order>, u32)>,
@@ -101,9 +104,11 @@ impl Drop for Ending {
     }
 }
 
-/// Starts `work` for the packages `names` on a thread of its own and waits.
+/// Starts `work` for the packages `names`, or with none of them for `scope`,
+/// on a thread of its own and waits.
 pub fn start(
     desk: &Arc<Desk>,
+    scope: &'static str,
     names: &[String],
     work: impl FnOnce(&Arc<Desk>, Vec<(Post, Ending)>) -> Said + Send + 'static,
 ) -> Said {
@@ -134,6 +139,7 @@ pub fn start(
     wait(
         desk,
         Team {
+            scope,
             orders,
             held: BTreeSet::new(),
             done,
@@ -151,9 +157,10 @@ fn seat(desk: &Desk, team: Option<Team>) -> Option<Team> {
 /// The packages at work, if any are.
 pub fn at_work(desk: &Desk) -> Option<Vec<String>> {
     let at = desk.team.lock().unwrap_or_else(PoisonError::into_inner);
-    let names: Vec<String> = at.as_ref()?.orders.keys().cloned().collect();
+    let team = at.as_ref()?;
+    let names: Vec<String> = team.orders.keys().cloned().collect();
     Some(if names.is_empty() {
-        vec![RESULT.to_string()]
+        vec![team.scope.to_string()]
     } else {
         names
     })
@@ -313,16 +320,17 @@ fn send(team: &Team, name: &str, order: Order) {
 
 /// Why an order for `name` cannot be carried out, if it cannot.
 fn refuse(team: &Team, name: &str, ask: &Ask) -> Option<String> {
-    let whole = team.orders.is_empty() && name == RESULT;
+    let whole = team.orders.is_empty() && name == team.scope;
     let again = matches!(ask, Ask::Restart(..));
     match team.orders.get(name) {
         None if whole && again => Some(format!(
-            "those who read the whole are not started again; stop {RESULT}, put right what kept them, then call sign_off"
+            "those who read {name} are not started again; stop it, put right what kept them, then call {}",
+            if name == RESULT { "sign_off" } else { "certify_givens" }
         )),
         None if whole => None,
         None => {
             let names: Vec<&str> = team.orders.keys().map(String::as_str).collect();
-            let names = if names.is_empty() { RESULT.to_string() } else { names.join(", ") };
+            let names = if names.is_empty() { team.scope.to_string() } else { names.join(", ") };
             Some(format!("{name:?} is not at work; at work: {names}"))
         }
         Some((_, times)) if again && *times >= MAX_RESTARTS => Some(format!(
