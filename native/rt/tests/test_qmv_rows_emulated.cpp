@@ -125,6 +125,21 @@ struct Exact {
     operator float() const { return v; }
 };
 
+// A 16-bit float that a kernel text only stores whole numbers in: one it would have to round is a fault of the text.
+struct half {
+    float v = 0;
+    half() = default;
+    explicit half(int whole) : v(float(whole)) {
+        int bits = 0;
+        for (int rest = whole; rest != 0; rest /= 2) bits += (rest % 2 != 0 || bits != 0);
+        if (whole < 0 || whole > 65504 || bits > 11) {
+            std::fprintf(stderr, "  half cannot hold %d\n", whole);
+            std::abort();
+        }
+    }
+    explicit operator float() const { return v; }
+};
+
 #define device
 #define thread
 
@@ -134,6 +149,13 @@ template <typename T, int BITS, int COLS, int OUT, int ROWS, int RB, int GROUP_B
 void served(const uint32_t* w, const S* scales, const S* biases, const T* x, T* y, uint3 threadgroup_position_in_grid,
             uint3 thread_position_in_threadgroup, uint thread_index_in_simdgroup) {
 #include "rt_qmv_rows_body.inc"
+}
+
+// The body for 2 to 4 rows, as rt_qmv_rows_few.h states it.
+template <typename T, typename X, int BITS, int COLS, int OUT, int ROWS, int RB, bool ONCE, typename S = bf16>
+void few(const uint32_t* w, const S* scales, const S* biases, const T* x, T* y, uint3 threadgroup_position_in_grid,
+         uint3 thread_position_in_threadgroup, uint thread_index_in_simdgroup) {
+#include "rt_qmv_rows_few_body.inc"
 }
 
 // MLX 0.32.5 qmv_fast_impl for one row (tid.x), group 64, K a multiple of the block, out a multiple of 8. With
@@ -292,6 +314,24 @@ std::vector<Exact> run_served(const Matrix& m, const std::vector<Exact>& x) {
     return y;
 }
 
+template <typename X, int BITS, int ROWS, int HELD, bool ONCE>
+std::vector<Exact> run_few(const Matrix& m, const std::vector<Exact>& x) {
+    constexpr int held = ROWS < HELD ? ROWS : HELD, pairs = (ROWS + held - 1) / held;
+    std::vector<Exact> y(static_cast<size_t>(ROWS) * kOut, Exact(-12345.0f));
+    for (uint tg = 0; tg < uint(kOut / 8); ++tg) {
+        for (uint z = 0; z < uint(pairs); ++z) {
+            for (uint half = 0; half < 2; ++half) {
+                emu::simdgroup([&](uint lane) {
+                    emu::few<Exact, X, BITS, kCols, kOut, ROWS, held, ONCE>(m.w.data(), m.scales.data(), m.biases.data(),
+                                                                            x.data(), y.data(), uint3{0, tg, 0},
+                                                                            uint3{lane, half, z}, lane);
+                });
+            }
+        }
+    }
+    return y;
+}
+
 template <int BITS>
 std::vector<Exact> run_alone(const Matrix& m, const std::vector<Exact>& x, int rows, bool reversed) {
     std::vector<Exact> y(static_cast<size_t>(rows) * kOut, Exact(-12345.0f));
@@ -339,6 +379,30 @@ void rows_equal_qmv_fast_alone(std::integer_sequence<int, R...>) {
     CHECK(wrong == 0);
 }
 
+template <int BITS, int ROWS>
+int few_differ(const Matrix& m) {
+    const std::vector<Exact> x = rows_of_x(ROWS, 500 + ROWS * 3 + BITS), alone = run_alone<BITS>(m, x, ROWS, false);
+    int wrong = 0;
+    auto form = [&](const char* name, const std::vector<Exact>& got) {
+        const int d = differing(got, alone);
+        if (d != 0) std::fprintf(stderr, "  %d-bit, %d rows, %s: %d outputs differ from qmv_fast alone\n", BITS, ROWS, name, d);
+        wrong += d;
+    };
+    form("4 held", run_few<float, BITS, ROWS, 4, false>(m, x));
+    form("4 held as bfloat", run_few<bf16, BITS, ROWS, 4, false>(m, x));
+    form("4 held, once", run_few<float, BITS, ROWS, 4, true>(m, x));
+    form("4 held as bfloat, once", run_few<bf16, BITS, ROWS, 4, true>(m, x));
+    form("2 held", run_few<float, BITS, ROWS, 2, false>(m, x));
+    form("2 held, once", run_few<float, BITS, ROWS, 2, true>(m, x));
+    return wrong;
+}
+
+template <int BITS>
+void few_rows_equal_qmv_fast_alone() {
+    const Matrix m = matrix(BITS, 7 + BITS);
+    CHECK((few_differ<BITS, 1>(m) + few_differ<BITS, 2>(m) + few_differ<BITS, 3>(m) + few_differ<BITS, 4>(m)) == 0);
+}
+
 using Rows = std::integer_sequence<int, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 31, 32>;
 
 }  // namespace
@@ -350,6 +414,8 @@ RT_TEST(the_emulation_uses_the_headers_row_block_and_group_blocks) {
 
 RT_TEST(at_4bit_each_row_of_the_served_body_has_qmv_fast_bits_alone) { rows_equal_qmv_fast_alone<4>(Rows{}); }
 RT_TEST(at_8bit_each_row_of_the_served_body_has_qmv_fast_bits_alone) { rows_equal_qmv_fast_alone<8>(Rows{}); }
+RT_TEST(at_4bit_each_form_of_the_few_row_body_has_qmv_fast_bits_alone) { few_rows_equal_qmv_fast_alone<4>(); }
+RT_TEST(at_8bit_each_form_of_the_few_row_body_has_qmv_fast_bits_alone) { few_rows_equal_qmv_fast_alone<8>(); }
 
 int main() {
     const int rc = rt_test::run_all();
