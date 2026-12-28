@@ -3,17 +3,16 @@
 //!
 //! Provenance: written in this repository (2026-12-25, packet GATE).
 
-#![cfg(unix)]
-
-use om_gate::{
-    issue, CredentialDigest, Principals, Role, TokenAt, FILE_HEADER, MAX_FILE_BYTES,
-    MAX_TOKEN_BYTES, MIN_TOKEN_BYTES,
-};
+use om_gate::{issue, CredentialDigest, Principals, Role, TokenAt, FILE_HEADER};
 use om_ir::digest::hex;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// The bounds of a token, and of a file of 256 lines at their longest.
+const MIN_TOKEN_BYTES: usize = 32;
+const MAX_TOKEN_BYTES: usize = 512;
+const MAX_FILE_BYTES: usize = 27_409;
 const TOKEN: &str = "a-token-that-stands-0123456789-0123456789";
 const LONG_NAME: &str = "0123456789-abcdefghijklmnopqrstuvwxyz";
 

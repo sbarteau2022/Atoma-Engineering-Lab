@@ -23,3 +23,5 @@ R7  Page and state counters it named as dead are asked by the leak tests of om-d
 R8  The working brief and the call graph stand in crates/om-sched/.10x/notes. On purpose (owner, 2026-12-27).
 
 The fixes made after this review were checked with tests written first, planted faults, and the third whole planted-fault run, not by a second reviewer.
+
+CERTIFIED: PR 314 at 3f41fdd22de347a475418d0b159ec6738abe89c06850f9ba85df794938806415

@@ -362,7 +362,7 @@ fn the_system_gate_survives_a_server_kill_and_every_log_verifies() {
         auth: Vec::new(),
     };
     let bytes = seal.encode();
-    let v = verify(&bytes, &run, &servers, Requirement::Unsigned).unwrap();
+    let v = verify(&bytes, &run, &servers, Requirement::Unsigned, &[]).unwrap();
     println!(
         "system gate: killed at edge_frames={} checkpoints={}; unclosed run verified to checkpoint {} ({} checkpoints, torn {} bytes); seal calls={} served={} closed={}; loop entries={}",
         killed_at.0,

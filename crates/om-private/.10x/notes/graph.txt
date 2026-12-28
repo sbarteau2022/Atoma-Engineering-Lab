@@ -1,0 +1,170 @@
+Scoped call graph (typed IR DAG) for om-private at 27b130ec, made by om-code link --rust-only and om-code seams.
+Whole graph digest a16bd5ef. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-private::OWNER_ONLY
+crates/om-private/src/lib.rs from imp
+crates/om-private/src/lib.rs from imp::keep
+crates/om-private/src/lib.rs from imp::through
+crates/om-private/src/lib.rs from imp::by_name
+crates/om-private/src/lib.rs from imp::on_descriptor
+crates/om-server/src/private.rs from private::OWNER_ONLY
+## om-private::OWNER_FILE
+crates/om-private/src/lib.rs from imp
+crates/om-private/src/lib.rs from imp::new_own
+crates/om-private/src/lib.rs from imp::append_own x2
+## om-private::Kept
+crates/om-ares/src/events.rs from events
+crates/om-ares/src/events.rs from events::own
+crates/om-ares/src/events.rs from events::<impl EventsLog>::create
+crates/om-gate/src/gate.rs from gate::open_own_log x5
+crates/om-harness-model/src/main.rs from run_folder x4
+crates/om-harness-model/src/main.rs from run_in x4
+crates/om-harness-model/src/main.rs from acp_command x2
+crates/om-harness-model/src/record_lines.rs from record_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::run
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::at_the_end x4
+crates/om-private/src/lib.rs from keep
+crates/om-private/src/lib.rs from would_keep
+crates/om-private/src/lib.rs from keep_again
+crates/om-private/src/lib.rs from hold x5
+crates/om-private/src/lib.rs from <impl Held>::keep_again x3
+crates/om-private/src/lib.rs from keep_empty
+crates/om-private/src/lib.rs from empty_after x2
+crates/om-private/src/lib.rs from append_own
+crates/om-private/src/lib.rs from imp x2
+crates/om-private/src/lib.rs from imp::hold x3
+crates/om-private/src/lib.rs from imp::close_held x3
+crates/om-private/src/lib.rs from imp::keep x6
+crates/om-private/src/lib.rs from imp::closed x2
+crates/om-private/src/lib.rs from imp::on_descriptor x6
+crates/om-private/src/lib.rs from imp::append_own x7
+crates/om-private/src/lib.rs from tests
+crates/om-server/src/private.rs from private
+crates/om-server/src/private.rs from private::closed_line x2
+crates/om-server/src/private.rs from private::say_if_closed
+## om-private::keep
+crates/om-ares/src/live.rs from live::<impl Follower<'a>>::take
+crates/om-ares/src/record.rs from record::fill_from
+crates/om-ares/src/root.rs from root::add x2
+crates/om-ares/src/serve.rs from serve::<impl Edge>::open
+crates/om-ares/src/start.rs from start::spawn x2
+crates/om-drive/src/restore.rs from restore::<impl RestoreStore>::open
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_new
+crates/om-harness-model/src/coord_run.rs from coord_run::<impl CoordRun>::endpoint
+crates/om-harness-model/src/dispatch/again.rs from dispatch::again::<impl Again>::lay x2
+crates/om-harness-model/src/main.rs from run_folder
+crates/om-harness-model/src/main.rs from close_directories_in
+crates/om-harness-model/src/main.rs from acp_command
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::run
+crates/om-harness-model/src/step_command.rs from step_command::<impl From>::lay_out
+crates/om-mind/src/mind.rs from mind::<impl Mind>::open
+crates/om-ple/src/coordinate.rs from coordinate::watched
+crates/om-private/src/lib.rs from keep_empty
+crates/om-report/src/lib.rs from compile
+crates/om-server/src/private.rs from private::keep
+## om-private::would_keep
+crates/om-harness-model/src/main.rs from close_directories_in
+## om-private::keep_again
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::run
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::at_the_end
+## om-private::Held
+crates/om-harness-model/src/main.rs from run_folder
+crates/om-harness-model/src/record_lines.rs from record_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::folder_at_the_end
+crates/om-harness-model/src/record_lines.rs from record_lines::look
+crates/om-harness-model/src/record_lines.rs from record_lines::way
+crates/om-harness-model/src/record_lines.rs from record_lines::child_folder_at_the_end
+crates/om-harness-model/src/record_lines.rs from record_lines::FolderEnd
+crates/om-harness-model/src/record_lines.rs from record_lines::CommandFolder x2
+crates/om-private/src/lib.rs from hold x2
+crates/om-private/src/lib.rs from <impl Held>
+## om-private::Again
+crates/om-harness-model/src/record_lines.rs from record_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::look x4
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::run x4
+crates/om-private/src/lib.rs from <impl Held>::keep_again x4
+## om-private::Lost
+crates/om-harness-model/src/record_lines.rs from record_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::look x3
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::run x3
+crates/om-private/src/lib.rs from <impl Held>::keep_again x3
+## om-private::hold
+crates/om-harness-model/src/dispatch.rs from dispatch::dispatch_in
+crates/om-harness-model/src/main.rs from run_folder
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::taken
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl CommandFolder>::run
+## om-private::<impl Held>::dir  (none)
+## om-private::<impl Held>::keep_again  (none)
+## om-private::<impl Held>::way  (none)
+## om-private::NotKept
+crates/om-ares/src/start.rs from start
+crates/om-ares/src/start.rs from start::spawn x3
+crates/om-harness-model/src/dispatch.rs from dispatch::new_or_empty x4
+crates/om-harness-model/src/enrol.rs from enrol::new_folder x4
+crates/om-harness-model/src/step_command.rs from step_command::result x3
+crates/om-mind/src/command.rs from command::export x3
+crates/om-private/src/lib.rs from holds_something x2
+crates/om-private/src/lib.rs from keep_empty x3
+crates/om-private/src/lib.rs from empty_after x3
+crates/om-private/src/lib.rs from tests
+crates/om-report/src/lib.rs from compile x3
+crates/om-server/src/private.rs from private::keep_empty x3
+## om-private::keep_empty
+crates/om-ares/src/start.rs from start::spawn
+crates/om-harness-model/src/dispatch.rs from dispatch::new_or_empty
+crates/om-harness-model/src/enrol.rs from enrol::new_folder
+crates/om-harness-model/src/step_command.rs from step_command::result
+crates/om-mind/src/command.rs from command::export
+crates/om-report/src/lib.rs from compile
+crates/om-server/src/private.rs from private::keep_empty
+## om-private::own
+crates/om-ares/src/app.rs from app::<impl App>::read
+crates/om-ares/src/plans.rs from plans::<impl Library>::open
+crates/om-harness-model/src/main.rs from entries_are_own
+crates/om-server/src/private.rs from private::entries_are_own
+## om-private::append_own
+crates/om-ares/src/acts.rs from acts::<impl Acts>::open
+crates/om-ares/src/events.rs from events::own
+crates/om-gate/src/gate.rs from gate::open_own_log
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_new
+## om-private::read_own
+crates/om-ares/src/app.rs from app::<impl App>::read x2
+crates/om-ares/src/plans.rs from plans::<impl Library>::open
+crates/om-gate/src/principals.rs from principals::<impl Principals>::read
+crates/om-gate/src/principals.rs from principals::standing
+crates/om-gate/src/principals.rs from principals::token_in
+crates/om-harness-model/src/journal.rs from journal::<impl FileJournal>::finish
+crates/om-harness-model/src/journal.rs from journal::recover
+## om-private::new_own
+crates/om-ares/src/start.rs from start::write_new
+crates/om-ares/src/start.rs from start::spawn
+crates/om-drive/src/journal.rs from journal::<impl Journal>::write_logs
+crates/om-gate/src/principals.rs from principals::add x2
+crates/om-harness-model/src/journal.rs from journal::<impl FileJournal>::create
+crates/om-harness-model/src/journal.rs from journal::recover
+crates/om-harness-model/src/main.rs from <impl acp::Launcher for LoopLauncher>::run
+crates/om-harness-model/src/step_command.rs from step_command::<impl To>::put
+crates/om-harness-model/src/steps.rs from steps::<impl Keeper>::create
+crates/om-report/src/lib.rs from compile
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::write
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>::create
+crates/om-times/src/lib.rs from <impl Writer>::create
+## om-private::write_new_own
+crates/om-core/src/log.rs from log::<impl CoreLog>::write_new
+crates/om-drive/src/journal.rs from journal::<impl Journal>::create x2
+crates/om-drive/src/journal.rs from journal::<impl Journal>::fault
+crates/om-drive/src/run.rs from run::write_new
+crates/om-seal/src/bin/om-seal.rs from keygen_cmd
+## om-private::random_32
+crates/om-gate/src/principals.rs from principals::new_token
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::draw
+## om-private::hide_from_other_processes
+crates/om-ares/src/main.rs from served
+crates/om-harness-model/src/main.rs from main
+crates/om-server/src/main.rs from main
+## om-private::user
+crates/om-gate/src/gate.rs from gate::log_name_is_free
+crates/om-harness-model/src/main.rs from credential_lines
+crates/om-harness-model/src/record_lines.rs from record_lines::<impl Reach>::of_template
+crates/om-server/src/tls.rs from tls::read

@@ -2,7 +2,7 @@ om-sched: what the predictions became, and what the fixes showed. 2026-12-28.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on df4d8cee. Times on a cloud machine of 4 CPUs with
 other work running, so they are read as ratios.
 
-STATUS: waiting for the owner's certification. One independent review was finished (review-1.txt). What was fixed after it was checked by tests
+STATUS: certified by the owner and merged (PR 314). One independent review was finished (review-1.txt). What was fixed after it was checked by tests
 and planted faults, not by a second reviewer.
 
 PREDICTIONS (PREREG.txt, list A)
