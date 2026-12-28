@@ -608,12 +608,6 @@ public:
             // to mean(x^2), so it is scaled by inv_scale^2. The eps itself is the model's (conventions).
             gd_rms_eps_ = float(double(conv_.gd_l2_eps) * inv_d * inv_d);
         }
-        // Packet ROWS-CUDA: a CUDA step waits for its launches more than for their sums, and an output's bits do not
-        // depend on the other outputs of its launch, so the products that read one input share one launch.
-        if (rt::kMlxCuda && !fixed_) {
-            stack_projections();
-            stacked_ = true;
-        }
         // Packet S-7c. A model whose matrices the kernel does not have runs each sequence in its own pass.
         verify_arm_ = st.test_arm == RT_MLX_ARM_VERIFY;
         // Off Metal there is no paged read: the pass gathers each sequence's K/V as its own step does (packet RES), and
@@ -1177,21 +1171,9 @@ private:
         return "";
     }
 
-    // The products of x and each member: one launch over their stacked weights in the fused step (packet T-S1a) and,
-    // on CUDA, in every step and pass (stacked_, packet ROWS-CUDA), else one launch each. x [.., H], or with `rows`
-    // what linear_rows takes.
-    std::vector<mx::array> linear_each(const mx::array& x, const std::optional<Stacked>& st,
-                                       std::initializer_list<const std::optional<QLinear>*> members,
-                                       bool rows = false) const {
-        const auto product = [&](const QLinear& q) { return rows ? linear_rows(x, q) : linear(x, q); };
-        if (!st || !(stacked_ || (fused_ && !rows))) {
-            std::vector<mx::array> y;
-            for (const std::optional<QLinear>* m : members) y.push_back(product(**m));
-            return y;
-        }
-        return split_stacked(product(st->cat), *st);
-    }
-    std::vector<mx::array> split_stacked(const mx::array& y, const Stacked& st) const {
+    // The members' products from one launch over their stacked weights (packet T-S1a, the fused step).
+    std::vector<mx::array> linear_stacked(const mx::array& x, const Stacked& st) const {
+        auto y = linear(x, st.cat);
         mx::Shape at;
         int off = 0;
         for (size_t i = 0; i + 1 < st.outs.size(); ++i) at.push_back(off += st.outs[i]);
@@ -1390,13 +1372,11 @@ private:
     // down_proj(silu(gate_proj(x)) * up_proj(x)), the form of Qwen3NextMLP in mlx-lm 0.32.2 qwen3_next.py.
     // Same kernels as the shared expert of the MoE path above (linear, swiglu, linear).
     mx::array dense(const mx::array& x, const LayerWeights& lw) const {
-        const auto gu = linear_each(x, lw.st_ffn, {&lw.ff_gate_proj, &lw.ff_up_proj});
-        return linear(swiglu(gu[0], gu[1]), *lw.ff_down_proj);
-    }
-    // dense for the rows of a pass, x [N, 1, H].
-    mx::array dense_rows(const mx::array& x, const LayerWeights& lw) const {
-        const auto gu = linear_each(x, lw.st_ffn, {&lw.ff_gate_proj, &lw.ff_up_proj}, true);
-        return linear_rows(swiglu(gu[0], gu[1]), *lw.ff_down_proj);
+        if (fused_ && lw.st_ffn) {
+            const auto gu = linear_stacked(x, *lw.st_ffn);
+            return linear(swiglu(gu[0], gu[1]), *lw.ff_down_proj);
+        }
+        return linear(swiglu(linear(x, *lw.ff_gate_proj), linear(x, *lw.ff_up_proj)), *lw.ff_down_proj);
     }
 
     mx::array sdpa(const mx::array& q, const mx::array& k, const mx::array& v, float scale, const char* mask) const {
@@ -1421,8 +1401,9 @@ private:
         const rt_layer_desc& Ld = layers_[li];
         const LayerWeights& lw = w_->layers[li];
         const int L = x.shape(1), Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
-        const auto qkv = linear_each(x, lw.st_attn, {&lw.q_proj, &lw.k_proj, &lw.v_proj});
-        const mx::array& qp = qkv[0];
+        std::optional<std::vector<mx::array>> st;
+        if (fused_ && lw.st_attn) st = linear_stacked(x, *lw.st_attn);
+        auto qp = st ? (*st)[0] : linear(x, *lw.q_proj);
         mx::array q = qp, gate = qp;
         if (cfg_.attn_output_gate) {
             auto parts = mx::split(mx::reshape(qp, {1, L, Hq, 2 * D}, *s_), 2, -1, *s_);
@@ -1431,8 +1412,8 @@ private:
         } else {
             q = mx::reshape(qp, {1, L, Hq, D}, *s_);
         }
-        auto k = mx::reshape(qkv[1], {1, L, Hkv, D}, *s_);
-        auto v = mx::reshape(qkv[2], {1, L, Hkv, D}, *s_);
+        auto k = mx::reshape(st ? (*st)[1] : linear(x, *lw.k_proj), {1, L, Hkv, D}, *s_);
+        auto v = mx::reshape(st ? (*st)[2] : linear(x, *lw.v_proj), {1, L, Hkv, D}, *s_);
         if (cfg_.attn_qk_norm) {
             q = rms(q, *lw.q_norm);
             k = rms(k, *lw.k_norm);
@@ -1490,20 +1471,19 @@ private:
         return linear(y, *lw.o_proj);
     }
 
-    // A recurrent layer's products of its input: qkv, z, b, a.
-    std::vector<mx::array> gd_products(const mx::array& x, const LayerWeights& lw, bool rows) const {
-        return linear_each(x, lw.st_gd, {&lw.in_proj_qkv, &lw.in_proj_z, &lw.in_proj_b, &lw.in_proj_a}, rows);
-    }
-
     // Gated Delta Net. conv [1, K-1, cd], state [1, Hv, Dv, Dk] in; updated out.
     mx::array gated_delta(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state) const {
         const LayerWeights& lw = w_->layers[li];
         const int L = x.shape(1), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim), K = int(cfg_.gd_conv_kernel);
         const int kd = Hk * Dk, cd = 2 * kd + Hv * Dv;
-        const auto in = gd_products(x, lw, false);
-        // z [1, L, Hv*Dv]; the gated norm output is reshaped to match (one view node)
-        const mx::array &qkv = in[0], &z = in[1], &b = in[2], &a = in[3];
+        std::optional<std::vector<mx::array>> st;
+        if (fused_ && lw.st_gd) st = linear_stacked(x, *lw.st_gd);
+        auto qkv = st ? (*st)[0] : linear(x, *lw.in_proj_qkv);
+        // [1, L, Hv*Dv]; the gated norm output is reshaped to match (one view node)
+        auto z = st ? (*st)[1] : linear(x, *lw.in_proj_z);
+        auto b = st ? (*st)[2] : linear(x, *lw.in_proj_b);
+        auto a = st ? (*st)[3] : linear(x, *lw.in_proj_a);
         auto conv_in = mx::concatenate({conv, qkv}, 1, *s_);
         conv = mx::slice(conv_in, {0, L, 0}, {1, L + K - 1, cd}, *s_);
         auto conv_out = silu(L == 1 ? conv_rows(conv_in, *lw.conv1d_w, cd)
@@ -1547,10 +1527,9 @@ private:
     // threads of its own that read nothing of another; take_kernel_answer checks the bits at every width.
     mx::array gated_delta_rows(const mx::array& x, uint32_t li, mx::array& conv, mx::array& state) const {
         const int N = x.shape(0), K = int(cfg_.gd_conv_kernel);
-        const auto in = gd_products(x, w_->layers[li], true);
-        auto conv_in = mx::concatenate({conv, in[0]}, 1, *s_);
+        auto conv_in = mx::concatenate({conv, linear_rows(x, *w_->layers[li].in_proj_qkv)}, 1, *s_);
         conv = mx::slice(conv_in, {0, 1, 0}, {N, K, conv_in.shape(2)}, *s_);
-        return gated_delta_windows(in, li, conv_in, [&](const GdInputs& in) {
+        return gated_delta_windows(x, li, conv_in, [&](const GdInputs& in) {
             auto res = recur(in, state);
             state = res[1];
             return res[0];
@@ -1561,11 +1540,11 @@ private:
     mx::array gated_delta_verify(const mx::array& x, uint32_t li, const mx::array& conv, mx::array state,
                                  std::vector<mx::array>& convs, std::vector<mx::array>& states) const {
         const int M = x.shape(0), K = int(cfg_.gd_conv_kernel);
-        const auto from = gd_products(x, w_->layers[li], true);
-        const int cd = from[0].shape(2);
-        auto line = mx::concatenate({conv, mx::reshape(from[0], {1, M, cd}, *s_)}, 1, *s_);
+        auto qkv = linear_rows(x, *w_->layers[li].in_proj_qkv);
+        const int cd = qkv.shape(2);
+        auto line = mx::concatenate({conv, mx::reshape(qkv, {1, M, cd}, *s_)}, 1, *s_);
         for (int r = 0; r < M; ++r) convs.push_back(mx::slice(line, {0, r + 1, 0}, {1, r + K, cd}, *s_));
-        return gated_delta_windows(from, li, windows_of(line, M), [&](const GdInputs& in) {
+        return gated_delta_windows(x, li, windows_of(line, M), [&](const GdInputs& in) {
             if constexpr (rt::kMlxCuda)
                 if (cuda_recurs()) {
                     static_assert(rt::kCudaTokensMost > int(kMaxDrafts));
@@ -1598,15 +1577,15 @@ private:
     mx::array gated_delta_verify_replay(const mx::array& x, uint32_t li, const mx::array& conv, const mx::array& state,
                                         GdRows& rp) const {
         const int M = x.shape(0), K = int(cfg_.gd_conv_kernel);
-        const auto from = gd_products(x, w_->layers[li], true);
-        const int cd = from[0].shape(2);
-        auto line = mx::concatenate({conv, mx::reshape(from[0], {1, M, cd}, *s_)}, 1, *s_);
+        auto qkv = linear_rows(x, *w_->layers[li].in_proj_qkv);
+        const int cd = qkv.shape(2);
+        auto line = mx::concatenate({conv, mx::reshape(qkv, {1, M, cd}, *s_)}, 1, *s_);
         for (int r = 0; r < M; ++r) rp.convs.push_back(mx::slice(line, {0, r + 1, 0}, {1, r + K, cd}, *s_));
         rp.layer = li;
         rp.state0 = state;
         // The same single-step updates in the same order as gated_delta_verify; only the latest row's state is
         // referenced, each row's inputs are kept.
-        return gated_delta_windows(from, li, windows_of(line, M), [&](const GdInputs& in) {
+        return gated_delta_windows(x, li, windows_of(line, M), [&](const GdInputs& in) {
             std::vector<mx::array> y;
             mx::array running = state;
             for (int r = 0; r < M; ++r) {
@@ -1641,16 +1620,17 @@ private:
         for (int r = 0; r < conv_in.shape(0); ++r) y.push_back(one(row_of(conv_in, r)));
         return mx::concatenate(y, 0, *s_);
     }
-    // The rest of both: in is gd_products of the N rows, conv_in what conv_rows takes for them, update(GdInputs) the recurrence's output
+    // The rest of both: conv_in is what conv_rows takes for the N rows, update(GdInputs) the recurrence's output
     // [N, 1, Hv, Dv], its states kept by the caller.
     template <class Update>
-    mx::array gated_delta_windows(const std::vector<mx::array>& in, uint32_t li, const mx::array& conv_in,
-                                  Update&& update) const {
+    mx::array gated_delta_windows(const mx::array& x, uint32_t li, const mx::array& conv_in, Update&& update) const {
         const LayerWeights& lw = w_->layers[li];
-        const mx::array &z = in[1], &b = in[2], &a = in[3];
-        const int N = z.shape(0), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
+        const int N = x.shape(0), Hk = int(cfg_.gd_key_heads), Hv = int(cfg_.gd_value_heads),
                   Dk = int(cfg_.gd_key_dim), Dv = int(cfg_.gd_value_dim);
         const int kd = Hk * Dk, cd = 2 * kd + Hv * Dv;
+        auto z = linear_rows(x, *lw.in_proj_z);
+        auto b = linear_rows(x, *lw.in_proj_b);
+        auto a = linear_rows(x, *lw.in_proj_a);
         auto conv_out = silu(conv_rows(conv_in, *lw.conv1d_w, cd));
         auto parts = mx::split(conv_out, mx::Shape{kd, 2 * kd}, -1, *s_);
         auto q = mx::reshape(parts[0], {N, 1, Hk, Dk}, *s_);
@@ -2111,8 +2091,7 @@ private:
             if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
                 const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[li])];
                 const int Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
-                const auto qkv = linear_each(h, lw.st_attn, {&lw.q_proj, &lw.k_proj, &lw.v_proj}, true);
-                const mx::array& qp = qkv[0];
+                auto qp = linear_rows(h, *lw.q_proj);
                 mx::array q = qp, gate = qp;
                 if (cfg_.attn_output_gate) {
                     auto parts = mx::split(mx::reshape(qp, {N, 1, Hq, 2 * D}, *s_), 2, -1, *s_);
@@ -2121,8 +2100,8 @@ private:
                 } else {
                     q = mx::reshape(qp, {N, 1, Hq, D}, *s_);
                 }
-                auto k = mx::reshape(qkv[1], {N, 1, Hkv, D}, *s_);
-                auto v = mx::reshape(qkv[2], {N, 1, Hkv, D}, *s_);
+                auto k = mx::reshape(linear_rows(h, *lw.k_proj), {N, 1, Hkv, D}, *s_);
+                auto v = mx::reshape(linear_rows(h, *lw.v_proj), {N, 1, Hkv, D}, *s_);
                 if (cfg_.attn_qk_norm) {
                     q = rms(q, *lw.q_norm);
                     k = rms(k, *lw.k_norm);
@@ -2188,7 +2167,9 @@ private:
                                                     StateRow{conv, i}});
             }
             x = mx::add(x, r, *s_);
-            x = mx::add(x, dense_rows(rms(x, lw.post_attn_norm), lw), *s_);
+            auto m = rms(x, lw.post_attn_norm);
+            x = mx::add(x, linear_rows(swiglu(linear_rows(m, *lw.ff_gate_proj), linear_rows(m, *lw.ff_up_proj)),
+                                       *lw.ff_down_proj), *s_);
         }
         auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
                                   {N, int(vocab_)}, *s_);
@@ -2233,8 +2214,7 @@ private:
             if (Ld.kind == RT_LAYER_FULL_ATTENTION) {
                 const KvSlot& kv_s = layout_.slots[uint32_t(layout_.layer_slot[li])];
                 const int Hq = int(Ld.q_heads), Hkv = int(Ld.kv_heads), D = int(Ld.head_dim);
-                const auto qkv = linear_each(h, lw.st_attn, {&lw.q_proj, &lw.k_proj, &lw.v_proj}, true);
-                const mx::array& qp = qkv[0];
+                auto qp = linear_rows(h, *lw.q_proj);
                 mx::array q = qp, gate = qp;
                 if (cfg_.attn_output_gate) {
                     auto parts = mx::split(mx::reshape(qp, {M, 1, Hq, 2 * D}, *s_), 2, -1, *s_);
@@ -2243,8 +2223,8 @@ private:
                 } else {
                     q = mx::reshape(qp, {M, 1, Hq, D}, *s_);
                 }
-                auto k = mx::reshape(qkv[1], {M, 1, Hkv, D}, *s_);
-                auto v = mx::reshape(qkv[2], {M, 1, Hkv, D}, *s_);
+                auto k = mx::reshape(linear_rows(h, *lw.k_proj), {M, 1, Hkv, D}, *s_);
+                auto v = mx::reshape(linear_rows(h, *lw.v_proj), {M, 1, Hkv, D}, *s_);
                 if (cfg_.attn_qk_norm) {
                     q = rms(q, *lw.q_norm);
                     k = rms(k, *lw.k_norm);
@@ -2307,7 +2287,9 @@ private:
                 }
             }
             x = mx::add(x, r, *s_);
-            x = mx::add(x, dense_rows(rms(x, lw.post_attn_norm), lw), *s_);
+            auto m = rms(x, lw.post_attn_norm);
+            x = mx::add(x, linear_rows(swiglu(linear_rows(m, *lw.ff_gate_proj), linear_rows(m, *lw.ff_up_proj)),
+                                       *lw.ff_down_proj), *s_);
         }
         auto logits = mx::reshape(linear_rows(rms(x, w_->final_norm), w_->lm_head ? *w_->lm_head : w_->embed_tokens),
                                   {M, int(vocab_)}, *s_);
@@ -3505,9 +3487,6 @@ private:
                  {&l.q_proj, &l.k_proj, &l.v_proj, &l.o_proj, &l.in_proj_qkv, &l.in_proj_z, &l.in_proj_a, &l.in_proj_b,
                   &l.out_proj, &l.ff_gate_proj, &l.ff_up_proj, &l.ff_down_proj})
                 if (*q) all.push_back(&**q);
-        for (const LayerWeights& l : w_->layers)
-            for (const std::optional<Stacked>* st : {&l.st_attn, &l.st_ffn, &l.st_gd})
-                if (*st) all.push_back(&(*st)->cat);
         std::set<std::vector<int>> seen;
         uint32_t at = 0;
         for (const QLinear* q : all) {
@@ -3661,7 +3640,6 @@ private:
     bool nofuse_set_ = false;  // this executor turned MLX fusion off (pinned math on the CPU)  // RT_MATH_PINNED
     mutable std::atomic<uint64_t> pinned_nodes_{0};
     bool fused_ = false;           // RT_STEP_PROGRAM_FUSED: single-sequence steps read the stacked projections
-    bool stacked_ = false;         // every step and pass reads them (CUDA)
     uint64_t stacked_groups_ = 0;  // projection groups stacked by stack_projections()
     uint32_t attention_layers_ = 0;
     mutable std::unordered_map<std::string, CompiledFn> programs_;
