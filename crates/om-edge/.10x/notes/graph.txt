@@ -1,0 +1,77 @@
+Scoped call graph (typed IR DAG) for om-edge at 022af912, made by om-code link --rust-only and om-code seams.
+Whole graph digest f05994df. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-edge::admit::AUTH_SEQ
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::served
+crates/om-edge/src/admit.rs from admit::admit
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::served
+## om-edge::admit::Denied
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::<impl From<Denied> for Failed>
+crates/om-ares/src/serve.rs from serve::<impl From<Denied> for Failed>::from
+crates/om-edge/src/admit.rs from admit::<impl Denied>
+crates/om-edge/src/admit.rs from admit::<impl Denied>::new x2
+crates/om-edge/src/admit.rs from admit::<impl Denied>::transfer_coding
+crates/om-edge/src/admit.rs from admit::<impl Denied>::misdirected
+crates/om-edge/src/admit.rs from admit::meant_for_us
+crates/om-edge/src/admit.rs from admit::admit
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::denied
+## om-edge::admit::meant_for_us
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::served
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::served
+## om-edge::admit::admit
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::served
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::served
+## om-edge::limits::BODY_UNIT
+crates/om-edge/src/limits.rs from limits::<impl EdgeLimits>::check x3
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::<impl State>::new
+crates/om-server/src/intake.rs from intake
+crates/om-server/src/intake.rs from intake::units
+crates/om-server/src/intake.rs from intake::gather
+## om-edge::limits::LimitRefusal
+crates/om-edge/src/limits.rs from limits::<impl fmt::Display for LimitRefusal>
+crates/om-edge/src/limits.rs from limits::<impl fmt::Display for LimitRefusal>::fmt x5
+crates/om-edge/src/limits.rs from limits::<impl std::error::Error for LimitRefusal>
+crates/om-edge/src/limits.rs from limits::<impl EdgeLimits>::check x5
+## om-edge::limits::<impl EdgeLimits>::STATED  (none)
+## om-edge::limits::<impl EdgeLimits>::check  (none)
+## om-edge::limits::<impl EdgeLimits>::apply  (none)
+## om-edge::limits::<impl EdgeLimits>::shown  (none)
+## om-edge::listen::Framing
+crates/om-ares/src/serve.rs from serve
+crates/om-edge/src/listen.rs from listen::<impl Framing>
+crates/om-edge/src/listen.rs from listen::<impl Framing>::of x2
+crates/om-server/src/http.rs from http
+## om-edge::listen::<impl Framing>::of
+crates/om-ares/src/serve.rs from serve::route
+crates/om-server/src/http.rs from http::route
+## om-edge::listen::<impl Framing>::body_due  (none)
+## om-edge::listen::<impl Framing>::finish  (none)
+## om-edge::request::other_transfer_coding
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::meant_for_us
+## om-edge::request::field
+crates/om-ares/src/serve.rs from serve
+crates/om-ares/src/serve.rs from serve::events
+crates/om-ares/src/serve.rs from serve::body_of
+crates/om-edge/src/request.rs from request::other_transfer_coding
+crates/om-edge/src/request.rs from request::seen x3
+crates/om-edge/src/request.rs from request::shown
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::other_media_type
+crates/om-server/src/http.rs from http::media_type
+## om-edge::request::seen
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::meant_for_us
+## om-edge::request::shown
+crates/om-edge/src/admit.rs from admit
+crates/om-edge/src/admit.rs from admit::admit
