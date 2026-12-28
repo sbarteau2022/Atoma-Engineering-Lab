@@ -1,0 +1,14 @@
+PACKET DRAFT-M1, preregistration. 2026-12-28. Provenance: written in this repository, before any run named below.
+Does drafting without weights make our engine answer faster on an M1? The rule is `ours-line` of LEFTOVERS-1 (ONE_MIND.md 3.7.20), whose replay
+counted 1.340 tokens a step at the prices of R-042; nothing was timed there. Asked for by the owner, 2026-12-28: built in, then timed on GitHub's
+hosted M1, not on his Mac.
+
+Machine. GitHub's hosted M1 (label xcode-27), a virtual GPU told the M1's name (MLX_METAL_GPU_ARCH=applegpu_g13g), as in tile-m1. om-server does not
+attach to a virtual chip (AI-S2), so both engines run in process, as in share-m1, ttft-m1 and tile-m1.
+
+STAGE 1, the price of a drafted step. An input to the rule and not a claim: the runner of PR-SPEC-S1 (`parity verify-time`, 20 rounds, contexts of
+128, 512 and 1,024 tokens, 2, 4, 8 and 16 rows), whose table R-042 was taken on the real M1 before the row kernel was rebuilt (PR-ROWS-2).
+Foreseen: 2 rows 1.2 to 1.4 steps at 8 bit; 4 rows 1.6 to 2.0; 8 rows 2.5 to 3.5, no longer 14; 4 bit dearer at every width.
+Used: the medians over the three contexts, to two digits, become the price table of the rule in stage 2. No line rests on them.
+
+STAGE 2, drafting timed. Its arms, prompts and pass lines are written below this line after stage 1 has answered and before any of its own runs.

@@ -1,0 +1,78 @@
+# Drafting without weights on a hosted Apple GPU (packet DRAFT-M1, evidence/metal4/draft-m1/PREREG.txt). By hand, or when this file changes on the
+# thread's branch. Not a merge check. In process, as metal-tile.yml and for its reason.
+name: draft-m1
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-0oow7h]
+    paths:
+      - .github/workflows/draft-m1.yml
+
+permissions:
+  contents: read
+
+jobs:
+  price:
+    name: What a drafted step costs, ${{ matrix.width }} (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      # As metal-tile.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+      WIDTH: ${{ matrix.width }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The checkpoint's commit on the Hub, the SHA-256 of its file, and the weights digest of R-012 and R-017.
+          - width: 8bit
+            revision: 87e768fbfa03994095f3d14527c80c5ae70c5758
+            weights: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+            digest: 7c337305ca5f3e0bd72b1e44a7e76d1d73052ffbfddb85e071b24c232c509d93
+          - width: 4bit
+            revision: da28692b5f139cb0ec58a356b437486b7dac7462
+            weights: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
+            digest: b4e3f20b0fa40db5736291506428343ad0c1ea2fb9a376472a8c6ef4d547e469
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml.
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Install MLX and the checkpoint
+        env:
+          WEIGHTS: ${{ matrix.weights }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx-lm"
+          py="$RUNNER_TEMP/mlx-lm/bin/python"
+          "$py" -m pip install --quiet mlx==0.32.5 mlx-metal==0.32.5 mlx-lm==0.32.2 transformers==5.27.1 tokenizers==0.23.3 numpy==2.5.5
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/model" "$REVISION"
+          echo "$WEIGHTS  $RUNNER_TEMP/model/model.safetensors" | shasum -a 256 -c -
+          echo "OM_MLX_ROOT=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/text"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu
+            "$py" -I -c 'import mlx.core as mx; print(mx.device_info())'
+          } | tee "$RUNNER_TEMP/text/env-$WIDTH.txt"
+
+      - name: Build the runner
+        run: cargo build --release --locked --manifest-path sandbox/mlx-executor/parity/Cargo.toml
+
+      - name: Passes of 2, 4, 8 and 16 rows beside single steps
+        env:
+          DIGEST: ${{ matrix.digest }}
+        run: |
+          sandbox/mlx-executor/parity/target/release/sandbox-mlx-executor-parity verify-time "$RUNNER_TEMP/model" "$DIGEST" \
+            evidence/m1/paged-sdpa/token_ids_32784.u32 "$RUNNER_TEMP/text/$WIDTH.txt" "$WIDTH" "$(git rev-parse HEAD)" 20 vision_tower.
+          # The text files in the log too, for a reader who cannot fetch the artifact.
+          echo "TEXT-BEGIN"; tar -C "$RUNNER_TEMP/text" -czf - . | base64 -b 200; echo "TEXT-END"
+
+      - name: Keep the text files
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: draft-price-${{ matrix.width }}
+          path: ${{ runner.temp }}/text
+          retention-days: 90
