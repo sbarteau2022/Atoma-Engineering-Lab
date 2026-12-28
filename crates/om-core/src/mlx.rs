@@ -10,7 +10,8 @@
 //! handed. This entry is the one a caller with an attached [`Identity`] uses:
 //! it refuses unless the checkpoint about to be loaded is the one the
 //! identity was attached from, by the weights digest computed from the files
-//! now and by the geometry the description gives, and then passes the
+//! now and by the geometry the description gives, refuses an identity of an
+//! adapter or of another numeric profile, and then passes the
 //! identity's weights digest to the engine as the fingerprint every receipt
 //! carries.
 //!
@@ -24,7 +25,6 @@
 //! here only for a checkpoint with a passing PR-MLX-3 row (R-030; the list is
 //! `om_server::mlx::PROVEN`).
 
-use crate::ir::Geometry;
 use crate::Identity;
 use om_engine_ir::model::ModelDescription;
 use om_engine_sys::engine::{Engine, MlxSettings, PoolConfig};
@@ -62,10 +62,10 @@ pub struct MlxCheckpoint<'a> {
 /// Creates the engine for `identity` over `checkpoint`.
 ///
 /// Refuses, naming the cause and both values: a weights digest that is not
-/// the identity's; a layer list, vocabulary size or hidden size that is not
-/// the identity's; weight conventions that are not the ones discovery stated,
-/// naming the convention; whatever [`Engine::mlx`] refuses; and, as `H-KERNEL-PIN-01`,
-/// an engine whose known answer is not the pinned one.
+/// the identity's; whatever [`Identity::check_mlx`] refuses; weight conventions
+/// that are not the ones discovery stated, naming the convention; whatever
+/// [`Engine::mlx`] refuses; and, as `H-KERNEL-PIN-01`, an engine whose known
+/// answer is not the pinned one.
 pub fn mlx_engine(
     identity: &Identity,
     checkpoint: MlxCheckpoint<'_>,
@@ -83,45 +83,7 @@ pub fn mlx_engine(
             ),
         ));
     }
-    let found = Geometry::from_description(checkpoint.description)?;
-    let attached = &parts.geometry;
-    if found.layers.len() != attached.layers.len() {
-        return Err(refuse(
-            "the checkpoint's layer count is not the identity's",
-            format!(
-                "attached={}, found={}",
-                attached.layers.len(),
-                found.layers.len()
-            ),
-        ));
-    }
-    if let Some(layer) = (0..found.layers.len()).find(|&i| found.layers[i] != attached.layers[i]) {
-        return Err(refuse(
-            "a layer of the checkpoint is not the identity's",
-            format!(
-                "layer={layer}, attached={:?}, found={:?}",
-                attached.layers[layer], found.layers[layer]
-            ),
-        ));
-    }
-    if found.vocab_size != attached.vocab_size {
-        return Err(refuse(
-            "the checkpoint's vocabulary size is not the identity's",
-            format!(
-                "attached={}, found={}",
-                attached.vocab_size, found.vocab_size
-            ),
-        ));
-    }
-    if found.hidden_size != attached.hidden_size {
-        return Err(refuse(
-            "the checkpoint's hidden size is not the identity's",
-            format!(
-                "attached={:?}, found={:?}",
-                attached.hidden_size, found.hidden_size
-            ),
-        ));
-    }
+    identity.check_mlx(checkpoint.description)?;
     // Packet MC-1 (MC-1-M1 step 3): a descriptor changed after discovery is
     // refused naming the convention and both values, before any weight is
     // loaded, not left for the kernel pin to catch without a name.

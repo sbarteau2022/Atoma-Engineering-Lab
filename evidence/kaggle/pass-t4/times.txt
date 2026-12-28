@@ -1,0 +1,39 @@
+Kaggle kernel atoma-pass-t4 v1, 2026-12-28 00:31Z to 00:43Z; the run's own lines, whole. Script scripts/kaggle/pass_t4.py.
+GPU 0: Tesla T4
+PASS mlx 0.32.5 Device(gpu, 0)
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512: free step 14.24 ms
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 1: 18.29 ms = 1.284 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 2: 23.50 ms = 1.650 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 3: 30.58 ms = 2.147 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 4: 40.29 ms = 2.829 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 5: 48.78 ms = 3.425 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 6: 57.71 ms = 4.052 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 7: 67.94 ms = 4.770 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 512 rows 8: 173.00 ms = 12.147 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048: free step 16.30 ms
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 1: 18.63 ms = 1.143 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 2: 24.10 ms = 1.479 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 3: 31.63 ms = 1.941 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 4: 44.34 ms = 2.721 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 5: 52.87 ms = 3.244 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 6: 62.47 ms = 3.833 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 7: 72.77 ms = 4.465 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-8bit context 2048 rows 8: 176.48 ms = 10.829 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512: free step 17.57 ms
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 1: 20.23 ms = 1.151 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 2: 33.09 ms = 1.883 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 3: 47.72 ms = 2.716 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 4: 62.97 ms = 3.584 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 5: 76.83 ms = 4.373 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 6: 92.70 ms = 5.276 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 7: 106.42 ms = 6.057 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 512 rows 8: 174.87 ms = 9.953 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048: free step 18.35 ms
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 1: 20.93 ms = 1.140 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 2: 35.94 ms = 1.958 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 3: 50.16 ms = 2.733 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 4: 67.25 ms = 3.664 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 5: 81.00 ms = 4.413 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 6: 96.27 ms = 5.246 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 7: 113.08 ms = 6.161 free steps, first ids agree with one row True
+PASS mlx-community/Qwen3.5-0.8B-4bit context 2048 rows 8: 178.38 ms = 9.719 free steps, first ids agree with one row True

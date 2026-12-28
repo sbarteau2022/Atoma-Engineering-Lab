@@ -123,8 +123,7 @@ use om_sched::Completion;
 use om_sched::{DecisionLog, InputLog, Output};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const MANIFEST_MAGIC: &[u8; 21] = b"om-drive-run-manifest";
@@ -394,21 +393,13 @@ pub struct RunRecord {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
-    let io = |what: &str, e: std::io::Error| {
+    om_private::write_new_own(path, bytes).map_err(|e| {
         refuse(
             "drive.run",
-            what,
+            "cannot write the file",
             format!("path={}, error=\"{e}\"", path.display()),
         )
-    };
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| io("cannot create the file", e))?;
-    f.write_all(bytes)
-        .and_then(|()| f.sync_all())
-        .map_err(|e| io("cannot write the file", e))
+    })
 }
 
 /// The manifest of a run's logs as they stand.
@@ -949,26 +940,6 @@ pub fn verify_unclosed(
     spec: &EngineSpec,
     attached: Option<&[ActivationEntry]>,
 ) -> Result<VerifiedUnclosed, OmError> {
-    verify_unclosed_inner(dir, spec, attached, None)
-}
-
-/// As [`verify_unclosed`] with `env` for the forward-pass enumerator. Only
-/// under the `test-seam` feature.
-#[cfg(feature = "test-seam")]
-pub fn verify_unclosed_with(
-    dir: &Path,
-    spec: &EngineSpec,
-    env: &ForwardEnv,
-) -> Result<VerifiedUnclosed, OmError> {
-    verify_unclosed_inner(dir, spec, None, Some(env))
-}
-
-fn verify_unclosed_inner(
-    dir: &Path,
-    spec: &EngineSpec,
-    attached: Option<&[ActivationEntry]>,
-    env: Option<&ForwardEnv>,
-) -> Result<VerifiedUnclosed, OmError> {
     if dir.join(FILE_MANIFEST).exists() {
         return Err(refuse(
             "drive.verify",
@@ -1002,7 +973,7 @@ fn verify_unclosed_inner(
         digest,
         spec,
         attached,
-        env,
+        None,
         Some((&last, &journal.logs)),
     )?;
     Ok(VerifiedUnclosed {

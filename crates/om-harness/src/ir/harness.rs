@@ -370,13 +370,22 @@ pub(crate) fn put_dispatch(out: &mut Vec<u8>, dispatch: &Dispatch) {
 
 /// The strict field reader of the canonical encodings: every refusal names the
 /// site and the offset. Public for `om-code`, whose records are written in the
-/// same field forms; only what they read is public.
-pub struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    base: usize,
-    /// The `site` of every refusal this reader raises.
-    site: &'static str,
+/// same field forms; only what they read is public. The common fields are
+/// the shared record reader's ([`om_ir::reader`]); the byte field and the
+/// header are the harness's own.
+pub struct Reader<'a>(om_ir::reader::Reader<'a>);
+
+impl<'a> std::ops::Deref for Reader<'a> {
+    type Target = om_ir::reader::Reader<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Reader<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl<'a> Reader<'a> {
@@ -389,81 +398,7 @@ impl<'a> Reader<'a> {
     /// A reader whose refusals name `site` (another encoding that shares the
     /// field readers of this module).
     pub fn for_site(bytes: &'a [u8], base: usize, site: &'static str) -> Self {
-        Reader {
-            bytes,
-            pos: 0,
-            base,
-            site,
-        }
-    }
-
-    /// The offset of the next byte, counted from the start of the stream.
-    pub fn at(&self) -> usize {
-        self.base + self.pos
-    }
-
-    pub fn refuse_at(&self, offset: usize, what: &str, detail: impl fmt::Display) -> OmError {
-        refuse(self.site, what, format!("offset={offset}, {detail}"))
-    }
-
-    pub fn unknown_tag(&self, field: &str, offset: usize, tag: u8) -> OmError {
-        self.refuse_at(
-            offset,
-            &format!("unknown {field} tag"),
-            format!("tag={tag:#04x}"),
-        )
-    }
-
-    pub fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
-        let available = self.bytes.len() - self.pos;
-        match self
-            .pos
-            .checked_add(n)
-            .and_then(|end| self.bytes.get(self.pos..end))
-        {
-            Some(slice) => {
-                self.pos += n;
-                Ok(slice)
-            }
-            None => Err(self.refuse_at(
-                self.at(),
-                "input ends inside a field",
-                format!("field={field}, needed={n}, available={available}"),
-            )),
-        }
-    }
-
-    pub fn u8(&mut self, field: &str) -> Result<u8, OmError> {
-        Ok(self.take(1, field)?[0])
-    }
-
-    pub(crate) fn u16(&mut self, field: &str) -> Result<u16, OmError> {
-        let b = self.take(2, field)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-
-    pub fn u32(&mut self, field: &str) -> Result<u32, OmError> {
-        let b = self.take(4, field)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-
-    pub(crate) fn i32(&mut self, field: &str) -> Result<i32, OmError> {
-        let b = self.take(4, field)?;
-        Ok(i32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-
-    pub fn u64(&mut self, field: &str) -> Result<u64, OmError> {
-        let b = self.take(8, field)?;
-        let mut a = [0u8; 8];
-        a.copy_from_slice(b);
-        Ok(u64::from_le_bytes(a))
-    }
-
-    pub fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
-        let b = self.take(32, field)?;
-        let mut a = [0u8; 32];
-        a.copy_from_slice(b);
-        Ok(Digest32(a))
+        Reader(om_ir::reader::Reader::new(bytes, base, site))
     }
 
     /// A `bytes` field no longer than `max`. The length is checked before
@@ -505,19 +440,6 @@ impl<'a> Reader<'a> {
             ));
         }
         Ok(())
-    }
-
-    pub fn finish(&self, kind: &str) -> Result<(), OmError> {
-        let extra = self.bytes.len() - self.pos;
-        if extra == 0 {
-            Ok(())
-        } else {
-            Err(self.refuse_at(
-                self.at(),
-                &format!("bytes follow the end of the {kind}"),
-                format!("extra={extra}"),
-            ))
-        }
     }
 }
 

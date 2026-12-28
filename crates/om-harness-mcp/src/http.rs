@@ -234,50 +234,67 @@ fn session_id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_SESSION_ID && id.bytes().all(|b| (0x21..0x7f).contains(&b))
 }
 
-/// The messages of an SSE body: each event's `data:` lines joined by `\n`,
-/// with the offset of the event in the body. Events without data are left
-/// out, and so is an event whose data is empty (the specification's priming
-/// event: an id and an empty data field).
-pub fn sse_messages(body: &[u8]) -> Vec<(usize, Vec<u8>)> {
+/// One event of a server-sent event stream that carried a `data` field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SseEvent {
+    /// The offset of the event's first line in the body.
+    pub start: usize,
+    /// The offset just past the last `data:` line of the event.
+    pub end: usize,
+    /// The event's `data:` lines joined by `\n`; one leading space of each
+    /// is dropped, as the specification says.
+    pub data: Vec<u8>,
+}
+
+/// The events of an SSE body that carry data, in order: the one reader of
+/// the stream format for MCP over HTTP, a streamed model reply
+/// (`om-harness-model`) and the PLE kit's endpoints (`om-ple`). Lines end in
+/// `\n` or `\r\n`; a blank line closes an event; a last event with no blank
+/// line after it, as some endpoints end, still counts. `id:`, `event:`,
+/// `retry:` and comments carry nothing these clients read.
+pub fn sse_events(body: &[u8]) -> Vec<SseEvent> {
     let mut out = Vec::new();
-    let mut data: Option<Vec<u8>> = None;
-    let mut event_start = 0usize;
+    let mut open: Option<SseEvent> = None;
+    let mut start = 0usize;
     let mut at = 0usize;
-    while at <= body.len() {
-        let end = body[at..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map_or(body.len(), |p| at + p);
-        let mut line = &body[at..end];
-        if let Some(stripped) = line.strip_suffix(b"\r") {
-            line = stripped;
-        }
-        if line.is_empty() {
-            if let Some(d) = data.take().filter(|d| !d.is_empty()) {
-                out.push((event_start, d));
-            }
-            event_start = end + 1;
-        } else if let Some(value) = line.strip_prefix(b"data:") {
+    for line in body.split_inclusive(|b| *b == b'\n') {
+        at += line.len();
+        let text = line.strip_suffix(b"\n").unwrap_or(line);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if text.is_empty() {
+            out.extend(open.take());
+            start = at;
+        } else if let Some(value) = text.strip_prefix(b"data:") {
             let value = value.strip_prefix(b" ").unwrap_or(value);
-            match &mut data {
-                Some(d) => {
-                    d.push(b'\n');
-                    d.extend_from_slice(value);
+            match &mut open {
+                Some(e) => {
+                    e.data.push(b'\n');
+                    e.data.extend_from_slice(value);
+                    e.end = at;
                 }
-                None => data = Some(value.to_vec()),
+                None => {
+                    open = Some(SseEvent {
+                        start,
+                        end: at,
+                        data: value.to_vec(),
+                    })
+                }
             }
         }
-        // `id:`, `event:`, `retry:` and comments carry nothing this client
-        // reads.
-        if end == body.len() {
-            break;
-        }
-        at = end + 1;
     }
-    if let Some(d) = data.filter(|d| !d.is_empty()) {
-        out.push((event_start, d));
-    }
+    out.extend(open);
     out
+}
+
+/// The messages of an SSE body: each event's data with the offset of the
+/// event in the body. An event whose data is empty (the specification's
+/// priming event: an id and an empty data field) is left out.
+pub fn sse_messages(body: &[u8]) -> Vec<(usize, Vec<u8>)> {
+    sse_events(body)
+        .into_iter()
+        .filter(|e| !e.data.is_empty())
+        .map(|e| (e.start, e.data))
+        .collect()
 }
 
 struct HttpWire {
@@ -715,5 +732,27 @@ mod tests {
         assert_eq!(m.len(), 2, "{m:?}");
         assert_eq!(m[0].1, b"{\"a\":\n1}".to_vec());
         assert_eq!(m[1].1, b"{\"b\":2}".to_vec());
+    }
+
+    #[test]
+    fn sse_events_keep_empty_data_and_both_offsets() {
+        let body = b"id: 1\r\ndata:\r\n\r\nevent: m\ndata: a\ndata: b\n\ndata: c";
+        let e = sse_events(body);
+        let got: Vec<(usize, usize, &[u8])> = e
+            .iter()
+            .map(|e| (e.start, e.end, e.data.as_slice()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (0, 14, &b""[..]),
+                (16, 41, &b"a\nb"[..]),
+                (42, 49, &b"c"[..]),
+            ]
+        );
+        assert_eq!(
+            sse_messages(body),
+            [(16, b"a\nb".to_vec()), (42, b"c".to_vec())]
+        );
     }
 }

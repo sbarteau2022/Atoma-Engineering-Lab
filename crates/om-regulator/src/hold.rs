@@ -64,7 +64,7 @@
 //!   not here (§3.7.8, "Not carried").
 
 use crate::holding::{Governor, HoldingRefusal};
-use crate::ir::regulator::{ForwardField, ForwardPolicy, ForwardRefusal, MAX_DRAFTS};
+use crate::ir::regulator::{ForwardPolicy, ForwardRefusal, MAX_DRAFTS};
 use om_ir::q32::Q32_31;
 use sha2::{Digest, Sha256};
 
@@ -874,13 +874,5 @@ impl FailedClosed {
     /// Emit again only in a new request with a greater id.
     pub fn next_request(self, params: HoldParams, request: u64) -> Result<Emitting, Refusal> {
         next(params, self.request, request)
-    }
-}
-
-/// The field a refused plan names, if the refusal is a forward one.
-pub fn refused_field(r: &Refusal) -> Option<ForwardField> {
-    match r {
-        Refusal::Forward(f) => Some(f.field()),
-        _ => None,
     }
 }

@@ -8,6 +8,7 @@
 //! specifies it, first; `HoleId::section` must be that one. Later cells name
 //! other ids in prose, and a heading after §8.6 closes the section.
 
+use crate::files::{cells, is_separator};
 use om_ir::HoleId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -92,7 +93,7 @@ fn table_rows(section: &str) -> Result<BTreeMap<String, String>, String> {
         let line_no = idx + 1;
         let line = raw_line.trim();
         let Some(cols) = header_cols else {
-            if let Some(cells) = parse_row_cells(line) {
+            if let Some(cells) = cells(line) {
                 if cells.first().copied() == Some("Hole") {
                     header_cols = Some(cells.len());
                 }
@@ -108,7 +109,7 @@ fn table_rows(section: &str) -> Result<BTreeMap<String, String>, String> {
                 "§8.6 row {line_no} cannot be read (row after table ended): {line}"
             ));
         }
-        let cells = parse_row_cells(line).ok_or_else(|| {
+        let cells = cells(line).ok_or_else(|| {
             format!("§8.6 row {line_no} cannot be read (missing closing '|'): {line}")
         })?;
         if cells.len() != cols {
@@ -117,11 +118,11 @@ fn table_rows(section: &str) -> Result<BTreeMap<String, String>, String> {
                 cells.len()
             ));
         }
-        if !saw_separator && is_separator_row(&cells, cols) {
+        if !saw_separator && is_separator(&cells) {
             saw_separator = true;
             continue;
         }
-        if is_separator_row(&cells, cols) {
+        if is_separator(&cells) {
             return Err(format!(
                 "§8.6 row {line_no} cannot be read (unexpected separator row): {line}"
             ));
@@ -152,20 +153,6 @@ fn table_rows(section: &str) -> Result<BTreeMap<String, String>, String> {
         return Err("§8.6 hole table has no separator row".into());
     }
     Ok(rows)
-}
-
-fn parse_row_cells(line: &str) -> Option<Vec<&str>> {
-    let inner = line.strip_prefix('|')?.strip_suffix('|')?;
-    Some(inner.split('|').map(str::trim).collect())
-}
-
-fn is_separator_row(cells: &[&str], cols: usize) -> bool {
-    cells.len() == cols
-        && cells.iter().all(|c| {
-            let stripped = c.strip_prefix(':').unwrap_or(c);
-            let stripped = stripped.strip_suffix(':').unwrap_or(stripped);
-            !stripped.is_empty() && stripped.bytes().all(|b| b == b'-')
-        })
 }
 
 /// `H-ENGINE-01`, `H-KERNEL-PIN-01`: `H`, one or more uppercase words, a

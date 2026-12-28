@@ -104,24 +104,25 @@ pub struct Report {
     /// Entries (up to the first difference or the end) whose measured part
     /// differs. They are never a difference.
     pub measured_differing: usize,
-    /// The first difference, if any.
+    /// The first difference: none when the deterministic parts agree entry for
+    /// entry and the logs have the same length.
     pub first_difference: Option<Difference>,
-}
-
-impl Report {
-    /// True when the deterministic parts agree entry for entry and the logs
-    /// have the same length.
-    pub fn is_equal(&self) -> bool {
-        self.first_difference.is_none()
-    }
 }
 
 /// Compares `recorded` with `recomputed`.
 ///
+/// Refuses, naming the log, one that is not whole ([`CoreLog::whole`]).
 /// Refuses, naming the identity component, when the two logs were not made
 /// under the same identity (this includes the numeric profile), or digest
 /// their states under different schemes.
 pub fn compare(recorded: &CoreLog, recomputed: &CoreLog) -> Result<Report, OmError> {
+    for (name, log) in [("recorded", recorded), ("recomputed", recomputed)] {
+        log.whole().map_err(|e| {
+            OmError::Refused(format!(
+                "core.replay: a log that is not whole is not compared; log={name}, {e}"
+            ))
+        })?;
+    }
     recorded
         .identity()
         .check(recomputed.identity())

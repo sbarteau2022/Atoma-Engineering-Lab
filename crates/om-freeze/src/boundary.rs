@@ -254,7 +254,7 @@ pub fn read_layout(doc: &str) -> Result<Layout, String> {
 /// Run the scan over the repository at `root`, reading `ONE_MIND.md` there.
 pub fn check_boundary(root: &Path) -> Result<Vec<Finding>, String> {
     let doc_path = root.join("ONE_MIND.md");
-    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    let doc = crate::files::read_text(&doc_path)?;
     check_boundary_with_doc(root, &doc)
 }
 
@@ -695,7 +695,7 @@ fn scan_cargo_toml(
     renames: &BTreeMap<String, String>,
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
-    let src = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let src = crate::files::read_text(path)?;
     for (name, dep) in declared_deps(&src) {
         let package = match (&dep.package, dep.workspace) {
             (Some(p), _) => p.clone(),
@@ -721,40 +721,17 @@ fn relative(root: &Path, path: &Path) -> PathBuf {
 
 /// Walk `dir` and every subdirectory for files with a forbidden extension.
 fn scan_crate_dir(root: &Path, dir: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
-    let mut stack: Vec<PathBuf> = vec![dir.to_path_buf()];
-    while let Some(d) = stack.pop() {
-        let entries = fs::read_dir(&d).map_err(|e| format!("{}: {e}", d.display()))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{}: {e}", d.display()))?;
-            let path = entry.path();
-            let ft = entry
-                .file_type()
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            if ft.is_dir() {
-                let name = entry.file_name();
-                // Skip Cargo's target directory and VCS metadata.
-                if name == "target" || name == ".git" {
-                    continue;
-                }
-                stack.push(path);
-                continue;
-            }
-            if !ft.is_file() {
-                continue;
-            }
-            let ext = match path.extension().and_then(|s| s.to_str()) {
-                Some(s) => s.to_string(),
-                None => continue,
-            };
-            if FORBIDDEN_EXTS.contains(&ext.as_str()) {
+    crate::files::walk_files(dir, |path| {
+        if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+            if FORBIDDEN_EXTS.contains(&ext) {
                 out.push(Finding::ForbiddenFile {
-                    file: relative(root, &path),
-                    ext,
+                    file: relative(root, path),
+                    ext: ext.to_string(),
                 });
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 #[cfg(test)]

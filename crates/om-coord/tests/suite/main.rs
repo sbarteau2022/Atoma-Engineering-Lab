@@ -19,4 +19,12 @@ mod common;
 #[path = "../../../om-harness/tests/suite/agent_kit.rs"]
 mod agent_kit;
 
+/// The in-process bus the tests drive brigades on: compiled for tests only,
+/// here and in the crate's own unit tests.
+#[allow(dead_code)]
+#[path = "../../src/membus.rs"]
+mod membus;
+
+use om_coord::coordinator;
+
 mod coord;

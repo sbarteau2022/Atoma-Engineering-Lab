@@ -1,0 +1,56 @@
+om-core: predictions, written before they were measured.
+Written 2026-12-27 on 0dcbe35c (main).
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does: it holds what a model run leaves behind. An identity (the digest of weights, vocabulary, template, geometry,
+element types, numeric profile and adapter), one sealed receipt a step and one a request, a chained log checked against a head the
+caller holds, and the comparison of a recorded log with a replayed one.
+
+Trust boundary: the caller's memory is trusted; a log file, an identity record and a checkpoint folder are not. The reader refuses
+what is malformed, what does not chain and what does not end at the head the caller holds. The chain has no key, so if the head is
+not kept apart from the file, a whole log made anew is accepted: only a seal (om-seal) stands behind that.
+
+Already seen while reading, or confirmed on 2026-12-26, and so not predictions: COR-1, COR-2, COR-3, COR-4, COR-5, COR-6, COR-7,
+COR-11 (the SITREP lists them); the crate computes with whole numbers only, but for one float division in a report no program calls.
+
+LIST A. Checked before the fixes are merged.
+
+A1  No single changed bit of a recorded log is accepted.
+    Check: a real log of steps and requests; every bit of the file flipped in turn; decode_verified with the right head.
+    Predicted: 0 accepted, 0 panics. Wrong with one of either.
+A2  The records are the same bytes on a machine of another word size and another byte order.
+    Check: the pinned digests (tests/digests.rs) and the log tests under Miri for i686 (32 bits) and s390x (big endian).
+    Predicted: all pass unchanged. Wrong with one differing digest.
+A3  The tests let at least one changed line in twenty of log.rs, replay.rs, identity.rs and digest.rs pass unnoticed.
+    Check: cargo-mutants on those files with the crate's own tests. Predicted: 5 % or more of the viable mutants survive.
+    Wrong if under 5 %.
+A4  Reading a log costs more than twice what hashing its bytes costs.
+    Check: 100,000 steps; time of decode_verified against SHA-256 of the same bytes, best of 5, release build.
+    Predicted: over 2 times. Wrong if 2 or under.
+A5  A short hostile file cannot make the reader reserve much memory.
+    Check: files whose counts claim the most the reader allows, with nothing behind them; peak allocation.
+    Predicted: at most 16 MB and a refusal. Wrong over 16 MB, or with an abort.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+    The field-wide forecast is F1 to F5 of the project's frontier report (2026-12-24); this is F4 (exact inference, then reuse and
+    audit of exact answers) seen from the record a run leaves. Read as abstracts only.
+
+B1  A receipt names the arithmetic, not the kernel.                                               (60 %, by end of 2028)
+    Pattern: first an implementation is fixed (batch-invariant kernels; BlockLock 2611.06977; Vosti 2609.38981, proven), then the
+    result is specified and any implementation may give it: Certunda (2612.12468) gets the same bits on two makers' chips from
+    correct rounding, tritify (2611.13730) from whole numbers, and 2612.26952 shows the chip's own accumulator is what differs.
+    The step not taken: the identity of a run holds the rounding rule and drops the kernel family, so a record made on one chip is
+    replayed on another as a matter of course.
+    Wrong if no serving engine documents a run record that is checked bit for bit on another maker's chip by 31 Dec 2028.
+B2  A restored page carries where it came from into the receipt.                                  (55 %, by end of 2028)
+    Pattern: a flaw study, then a contract. Shared K/V tiers lose the adapter and the weights they were made under (2609.38706),
+    cached blocks have no integrity check (2604.17249), 67 cache bugs in three servers (2611.06138).
+    The step not taken: reuse across machines is only allowed with a tag of identity and content, and the reply's record says which
+    tokens were computed and which were taken over.
+    Wrong if neither vLLM nor SGLang binds a restored page to model, adapter and element type by default by 31 Dec 2028.
+B3  Audit samples steps instead of repeating the run.                                             (45 %, by end of 2028)
+    Pattern: when bits agree, checking is comparing a digest (2603.24904). Receipts per tool call are already made (2603.10060)
+    and durable logs before the effect (2609.38266, 2608.17176).
+    The step not taken: a third party draws steps of a sealed chain at random, recomputes those alone from a stored state, and
+    states the chance that a false step got through.
+    Wrong if no hosted model service offers a per-reply record that an outsider can recompute in part by 31 Dec 2028.

@@ -1376,21 +1376,6 @@ impl SelectionTable {
     }
 }
 
-/// A variant without a lossless receipt is no candidate (lossless-first,
-/// Q12). Refused with the variant's id.
-pub fn require_receipt(
-    variant: VariantId,
-    receipt: Option<LosslessReceipt>,
-) -> Result<LosslessReceipt, OmError> {
-    receipt.ok_or_else(|| {
-        OmError::Refused(format!(
-            "selection.controller: a variant without a lossless receipt is not a candidate \
-             (variant={})",
-            variant.0
-        ))
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
