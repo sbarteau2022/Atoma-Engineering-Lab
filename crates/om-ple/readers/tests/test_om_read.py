@@ -131,7 +131,7 @@ class Xlsx(unittest.TestCase):
 class Docx(unittest.TestCase):
     def test_table_cells_carry_their_column_header(self):
         r = om_read.read(DATA / "femp_uesc_task_order.docx")
-        price = facts(r, table=1, row=2, col=4)[0]
+        price = next(f for f in facts(r, table=1, row=2, col=4) if f.kind == "quantity")
         self.assertEqual((price.value, price.unit), ("0.00", "USD"))
         self.assertEqual(price.place["column_header"], "Price")
 
@@ -259,6 +259,308 @@ class DevTaskForms(unittest.TestCase):
             self.assertEqual(q[1]["revision"], "revision A; SUPERSEDED")
             self.assertEqual(q[1]["extra"]["line_names_revision"], ["revision B"])
             self.assertEqual(q[1]["place"]["to_line"], 4)
+
+
+class Tables(unittest.TestCase):
+    """A table under its notes keeps its header, units, labels and notes. The
+    files are of our own."""
+
+    def of(self, name, data):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / name
+        path.write_bytes(data) if isinstance(data, bytes) else path.write_text(data)
+        return om_read.read(path)
+
+    def cell(self, r, value, **where):
+        found = [f for f in facts(r, **where) if f.value == value]
+        self.assertEqual(len(found), 1, (value, where, [(f.value, f.place) for f in r.facts]))
+        return found[0]
+
+    def test_a_csv_table_below_note_lines(self):
+        r = self.of("s.csv", "Pump house equipment,,,\nRev 3 - loads in service,,,\n,,,\n"
+                             "Tag,Flow [gpm],Shaft power (kW),Note\nP-1,250,7.5,duty\nP-2,250,7.5,standby\n")
+        flow = self.cell(r, "250", row=5)
+        self.assertEqual((flow.unit, flow.extra["unit_source"]), ("gpm", "column header"))
+        self.assertEqual((flow.place["column_header"], flow.place["row_label"]), ("Flow [gpm]", "P-1"))
+        self.assertEqual(flow.place["note"], "Pump house equipment; Rev 3 - loads in service")
+        self.assertEqual(self.cell(r, "7.5", row=6).unit, "kW")
+        self.assertEqual([l["text"] for l in r.lines], ["Pump house equipment", "Rev 3 - loads in service"])
+        self.assertIn("Rev 3", [h["text"] for h in r.revision_hints])
+        self.assertEqual(r.unread, [])
+
+    def test_a_note_of_two_cells_and_one_with_no_separator(self):
+        r = self.of("a.csv", "Schedule,issue 7,,,\nline,wall_mm,temp_C,press_MPa,mass_kg_m3\nL-1,7.1,85,1.6,120\n")
+        units = [f.unit for f in r.facts if f.kind == "cell"]
+        self.assertEqual(units, ["mm", "°C", "MPa", "kg/m3"])
+        r = self.of("b.csv", "# lamps, issue C\ntype,count,input_W,volts\nL1,64,38,277\n")
+        self.assertEqual([f.unit for f in r.facts if f.kind == "cell"], [None, "W", "V"])
+
+    def test_a_header_that_names_its_unit_wins_over_the_unit_column(self):
+        r = self.of("bid.csv", "Item,Unit,Unit price (USD),Quantity\n12,CY,3.10,400\n")
+        self.assertEqual(self.cell(r, "3.10").unit, "USD")
+        self.assertEqual(self.cell(r, "400").unit, "CY")
+
+    def test_header_units_as_people_write_them(self):
+        from om_read.csvr import header_unit
+        for header, unit in (("Bulk unit weight (kN/m3)", "kN/m3"), ("Live load, psf", "psf"), ("Span [ft]", "ft"),
+                             ("volts", "V"), ("Limit", None), ("Unit", None), ("Head loss [ft of water]", "ft"),
+                             ("Status (see note 2)", None), ("Price in USD", "USD"), ("cut in", None)):
+            self.assertEqual(header_unit(header), unit, header)
+
+    def test_a_workbook_cell_has_its_header_label_and_unit(self):
+        sys.path.insert(0, str(HERE.parents[3] / "scripts/ple"))
+        import traps
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "l.xlsx"
+            traps.xlsx(path, {"Loads": [["Load list, issue 4", None, None], [None, None, None],
+                                        ["Panel", "Demand (kW)", "Phases"], ["LP-1", 41, 3], ["LP-2", 57.5, 3]],
+                              "Items": [["Item", "Weight", "Unit"], ["Skid", 14.5, "kips"]]})
+            r = om_read.read(path)
+        demand = self.cell(r, "57.5", sheet="Loads", cell="B5")
+        self.assertEqual((demand.unit, demand.place["column_header"], demand.place["row_label"], demand.place["note"]),
+                         ("kW", "Demand (kW)", "LP-2", "Load list, issue 4"))
+        skid = self.cell(r, "14.5", sheet="Items")
+        self.assertEqual((skid.unit, skid.extra["unit_source"], skid.place["row_label"]), ("kips", "unit column", "Skid"))
+
+    def test_a_table_of_a_word_file_has_labels_units_and_heading(self):
+        sys.path.insert(0, str(HERE.parents[3] / "scripts/ple"))
+        import traps
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "b.docx"
+            traps.docx(path, ["Basis", [["Item", "Value", "Unit"], ["Ambient", "40", "°C"]],
+                              [["Run", "Length (ft)"], ["Longest", "420"]]])
+            r = om_read.read(path)
+        ambient = self.cell(r, "40")
+        self.assertEqual((ambient.unit, ambient.place["row_label"]), ("°C", "Ambient"))
+        self.assertEqual(self.cell(r, "420").unit, "ft")
+
+
+class Units(unittest.TestCase):
+    def test_spellings_meet_and_values_compare(self):
+        from om_read.units import same, spell
+        self.assertEqual(spell("minutes"), spell("min"))
+        self.assertEqual(spell("kN/m³"), spell("kN/m3"))
+        self.assertTrue(same("1", "ft", "12", "in") and same("0.90", None, "0.9", None))
+        self.assertTrue(same("8", "ft/s", "480", "fpm") and same("10", "°C", "50", "°F"))
+        self.assertFalse(same("310", "m", "310", "ft") or same("1.6", "kPa", "1.6", "MPa"))
+        self.assertFalse(same("3", "ft", "3", "s"))
+
+    def test_every_spelling_the_number_rule_knows_is_in_the_table(self):
+        from om_read.facts import UNITS
+        from om_read.units import spell
+        for unit in UNITS:
+            self.assertIsNotNone(spell(unit), unit)
+
+
+class Statements(unittest.TestCase):
+    """What a line states beside plain quantities."""
+
+    def read(self, text):
+        r = Reading("x", "t", "0")
+        r.quantities(text, {})
+        return [(f.kind, f.value, f.unit) for f in r.facts]
+
+    def test_compound_and_hyphened_units(self):
+        self.assertEqual(self.read("weighs 1.95 kN/m3 and"), [("quantity", "1.95", "kN/m3")])
+        self.assertEqual(self.read("4.8 in/h over 148 acres"),
+                         [("quantity", "4.8", "in/h"), ("quantity", "148", "acres")])
+        self.assertEqual(self.read("the 25-year storm"), [("quantity", "25", "year")])
+        self.assertEqual(self.read("a pad 10-15 ft wide"), [("quantity", "10", None), ("quantity", "15", "ft")])
+
+    def test_ratios_and_dates(self):
+        self.assertEqual(self.read("limited to L/360 at 3:1"), [("ratio", "L/360", None), ("ratio", "3:1", None)])
+        self.assertEqual(self.read("on 14 May 2025 or 2025-05-14 or May 14, 2025"), [("date", "2025-05-14", None)] * 3)
+
+    def test_editions_of_codes(self):
+        for text, code, edition in (("to the 2017 NEC", "NEC", "2017"), ("ASCE 7-16", "ASCE 7", "2016"),
+                                    ("ASCE/SEI 7-22", "ASCE 7", "2022"), ("ASHRAE 90.1-2019", "ASHRAE 90.1", "2019"),
+                                    ("NFPA 13, 2022 edition", "NFPA 13", "2022"), ("AISC 360-22", "AISC 360", "2022"),
+                                    ("NFPA 70-2020", "NEC", "2020"), ("the 2021 IBC", "IBC", "2021"),
+                                    ("to EN 1993-6:2007", "EN 1993-6", "2007"), ("BS EN 1991-3:2006", "EN 1991-3", "2006"),
+                                    ("EN 1992-1-1:2004+A1:2014", "EN 1992-1-1", "2004+A1:2014"),
+                                    ("DIN EN ISO 898-1:2013", "ISO 898-1", "2013"), ("IEC 60909-0:2016", "IEC 60909-0", "2016"),
+                                    ("DIN 4085:2017-08", "DIN 4085", "2017"), ("API 650, 12th edition", "API 650", "12th"),
+                                    ("API 610 11th ed.", "API 610", "11th"), ("IEEE Std 141-1993", "IEEE 141", "1993"),
+                                    ("ANSI/HI 9.6.7-2015", "HI 9.6.7", "2015"), ("ANSI/ASHRAE 62.1-2022", "ASHRAE 62.1", "2022"),
+                                    ("ASTM A36/A36M-19", "ASTM A36", "2019")):
+            r = Reading("x", "t", "0")
+            r.quantities(text, {})
+            got = [(f.extra.get("code"), f.extra.get("edition")) for f in r.facts]
+            self.assertEqual(got, [(code, edition)], text)
+
+
+class Claims(unittest.TestCase):
+    """What a brief states beside what the project's files state."""
+
+    def survey(self, brief, **files):
+        from om_read import claims
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = []
+            for name, text in {"brief.md": brief, **{k.replace("__", "."): v for k, v in files.items()}}.items():
+                paths.append(Path(tmp) / name)
+                paths[-1].write_text(text)
+            return claims.survey(paths[0], paths[1:])
+
+    def one(self, found, quote):
+        hits = [c for c in found if c["quote"] == quote]
+        self.assertEqual(len(hits), 1, [c["quote"] for c in found])
+        return hits[0]
+
+    def test_a_slipped_decimal_is_shown_with_the_line_that_says_otherwise(self):
+        found = self.survey("The backfill weighs 1.95 kN/m3 and the wall is 38 m long.\n",
+                            soil__csv="layer,unit_weight_kN_m3\nbackfill,19.5\nclay,18\n",
+                            walls__csv="wall,length_m\nW1,38\n")
+        weight = self.one(found, "1.95 kN/m3")
+        self.assertEqual(weight["same"], [])
+        self.assertEqual([(s["value"], s["unit"], s["document"]) for s in weight["others"][:1]],
+                         [("19.5", "kN/m3", "soil.csv")])
+        length = self.one(found, "38 m")
+        self.assertEqual([(s["value"], s["document"]) for s in length["same"]], [("38", "walls.csv")])
+
+    def test_the_same_number_in_another_unit_is_no_agreement(self):
+        found = self.survey("The route is 310 m long.\n", notes__txt="Route walked: 310 ft\n")
+        route = self.one(found, "310 m")
+        self.assertEqual((route["same"], route["others"][0]["unit"]), ([], "ft"))
+
+    def test_an_edition_and_a_revision_meet_their_own_kind_only(self):
+        found = self.survey("Work to the 2017 NEC from drawing E-4 revision B.\n",
+                            basis__txt="The 2023 NEC is adopted. ASCE 7-22 governs loads.\n",
+                            register__csv="drawing,revision,status\nE-4,B,superseded\nE-4,D,issued\n")
+        code = self.one(found, "2017 NEC")
+        self.assertEqual([s["value"] for s in code["others"]], ["NEC 2023"])
+        rev = self.one(found, "revision B")
+        self.assertEqual(rev["others"][0]["value"], "D")
+        self.assertIn("superseded", rev["same"][0]["text"])
+
+    def test_the_word_in_is_not_always_the_inch(self) -> None:
+        def units(text: str) -> list:
+            r = Reading("", "", "")
+            r.quantities(text, {})
+            return [(f.value, f.unit) for f in r.facts]
+
+        for text, value in (("The beam is an HEB 320 in S355.", "320"), ("Use IPE 240 in grade S275", "240"),
+                            ("Replace all 14 in the north bay", "14"), ("Size 6 in accordance with the schedule", "6")):
+            self.assertIn((value, None), units(text), text)
+        for text, value in (("a 12 in pipe", "12"), ("#5 bars at 12 in each way", "12"), ("an 8 in A53 pipe", "8"),
+                            ("cover 3 in.", "3"), ("24 in", "24")):
+            self.assertNotIn((value, None), units(text), text)
+
+    def test_a_grade_stands_beside_the_grade_the_files_name(self) -> None:
+        found = self.survey("Use C30/37 concrete, GL24h beams and S275 plate.\n",
+                            order__txt="The slab was cast in C25/30.\nPlate delivered in S275.\n",
+                            wood__csv="member,grade\nbeams,GL28h\n")
+        self.assertEqual([(c["quote"], [s["value"] for s in c["same"]], [s["value"] for s in c["others"]]) for c in found],
+                         [("C30/37", [], ["C25/30"]), ("GL24h", [], ["GL28h"]), ("S275", ["S275"], [])])
+        # Not every letter with a number is one.
+        self.assertEqual(self.survey("Look at S101 and C12 in the set.\n", a__txt="S102\n"), [])
+
+    def test_a_number_without_a_unit_does_not_crowd_out_those_with_one(self) -> None:
+        rows = "".join(f"E{i},{i * 90},0.85\n" for i in range(1, 6))
+        found = self.survey("The essential load is 212 kW at a power factor of 0.85.\n",
+                            loads__csv=f"panel,load kW,power factor\n{rows}Total,221,0.85\n")
+        others = self.one(found, "212 kW")["others"]
+        # The nearest first, among those that fit as well.
+        self.assertEqual((others[0]["value"], {s["unit"] for s in others}), ("221", {"kW"}))
+
+    def test_the_nearest_is_found_across_units(self) -> None:
+        found = self.survey("The rising main is 2.35 km long.\n",
+                            s__csv="point,chainage (m),level (m)\nPump,0,112.4\nV1,1210,131.0\nV2,1900,140.5\nInlet,2530,159.4\n")
+        self.assertEqual(self.one(found, "2.35 km")["others"][0]["value"], "2530")
+        # Where the files name no unit, by the number alone.
+        found = self.survey("The rainfall intensity is 4.8 in/h.\n",
+                            r__csv="storm,rainfall intensity\nA,3.0\nB,5.4\nC,9.1\n")
+        self.assertEqual(self.one(found, "4.8 in/h")["others"][0]["value"], "5.4")
+
+    def test_a_bolt_in_the_sentence_does_not_let_another_item_in(self) -> None:
+        found = self.survey("Check gantry G-14. Each leg stands on six M30 anchors. The plate is 40 mm thick.\n",
+                            g__csv="gantry,anchors,size,plate thickness (mm)\nG-12,6,M30,40\nG-14,8,M24,45\n")
+        self.assertEqual([(c["quote"], [s["value"] for s in c["same"]], [s["value"] for s in c["others"]]) for c in found],
+                         [("six M30 anchors", [], ["8"]), ("M30", [], ["M24"]), ("40 mm", [], ["45"])])
+
+    def test_a_count_in_words_is_a_count(self) -> None:
+        found = self.survey("Each leg stands on six anchors.\n", legs__csv="leg,anchors\nG,8\n")
+        self.assertEqual([(c["quote"], c["value"], [s["value"] for s in c["others"]]) for c in found],
+                         [("six anchors", "6", ["8"])])
+        # Only where the files count the same thing: else it is part of the order.
+        self.assertEqual(self.survey("Write the mass of two beams in three parts.\n",
+                                     loads__csv="name,kg\nbeam,9.8\ncolumn,12\n"), [])
+
+    def test_a_space_between_thousands_is_read_both_ways(self) -> None:
+        found = self.survey("The bridge spans 14.2 m.\n", notes__txt="Span between bearings 14 200 mm.\n")
+        self.assertEqual([(s["value"], s["unit"]) for s in self.one(found, "14.2 m")["same"]], [("14200", "mm")])
+        r = Reading("", "", "")
+        r.quantities("B1 12 450 kN, 3 450 and 1 200 000 N", {})
+        got = [(f.value, f.unit) for f in r.facts]
+        for part in (("450", "kN"), ("12450", "kN"), ("1200000", "N")):
+            self.assertIn(part, got)
+        self.assertNotIn(("3450", None), got)
+
+    def test_a_note_above_a_table_names_the_unit_of_its_columns(self) -> None:
+        def units(note: str) -> list:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "loads.csv"
+                path.write_text(f"Clinic - loads\n{note}\npanel,load,power factor,length_m\nE1,96,0.85,3\nE2,74,0.85,4\n")
+                return [f.unit for f in om_read.read(path).facts if f.kind == "cell"][:3]
+
+        for note, wanted in (("Loads in kW", ["kW", None, "m"]), ("All loads are in kW.", ["kW", None, "m"]),
+                             ("Levels in m", [None, None, "m"]), ("Loads in the north wing", [None, None, "m"])):
+            self.assertEqual(units(note), wanted, note)
+
+    def test_an_older_eurocode_stands_beside_the_one_the_project_uses(self):
+        found = self.survey("Work to EN 1992-1-1:2004 and to API 650, 11th edition.\n",
+                            basis__txt="Concrete: BS EN 1992-1-1:2023. Tanks: API 650, 13th edition.\n")
+        self.assertEqual([(c["quote"], [s["value"] for s in c["others"]]) for c in found],
+                         [("EN 1992-1-1:2004", ["EN 1992-1-1 2023"]), ("API 650, 11th edition", ["API 650 13th"])])
+
+    def test_what_only_the_brief_states_and_what_is_an_order(self):
+        found = self.survey("Use a factor of safety of 1.5. Hand in `a_2.csv` with 3 decimals.\n",
+                            notes__txt="The gate is green.\n")
+        self.assertEqual([(c["quote"], c["same"], c["others"]) for c in found], [("1.5", [], [])])
+
+    def test_a_unit_with_a_note_behind_it_and_units_of_heat_transfer(self):
+        found = self.survey("The site has 14.6 acres. The motor draws 650 % at start. Fouling is 0.0035 m2K/W.\n",
+                            a__csv="site,Area (ac)\nall,16.4\n", b__csv="what,value,unit\nstart current,560,% FLA\n",
+                            c__md="Fouling resistance 0.00035 m²K/W\n")
+        self.assertEqual([(c["quote"], c["others"][0]["value"], c["others"][0]["unit"]) for c in found],
+                         [("14.6 acres", "16.4", "ac"), ("650 %", "560", "%"), ("0.0035 m2K/W", "0.00035", "m²K/W")])
+
+    def test_values_no_word_ties_to_a_claim_are_given_as_such(self):
+        found = self.survey("Pipe supports stand at 6.5 m.\n", rack__txt="Bent spacing 5.6 m typical\nMargin 12 kPa\n")
+        others = self.one(found, "6.5 m")["others"]
+        self.assertEqual([(s["value"], s["unit"], s["loose"]) for s in others], [("5.6", "m", True)])
+
+    def test_a_number_inside_a_designation_is_no_claim(self):
+        found = self.survey("Check line 6-CW-118 of 40 m.\n", list__csv="line,length_m\n6-CW-118,40\n")
+        self.assertEqual([c["quote"] for c in found], ["40 m"])
+
+    def test_the_row_a_survey_shows_is_one_of_the_reading_s_rows(self):
+        # Who checks a quote looks it up in the rows: both must be the same.
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "beams.csv"
+            path.write_text("Beam list, issue 2\ndrawing,title,span (m)\nK-12,Framing K-12,18\nK-13,Stair,6\n")
+            brief = Path(d) / "brief.md"
+            brief.write_text("The framing on K-12 has a span of 17 m.")
+            from om_read import claims
+            rows = om_read.read(path).to_json()["rows"]
+            self.assertIn({"text": "K-12 | Framing K-12 | 18",
+                           "shown": "drawing=K-12 | title=Framing K-12 | span (m)=18"
+                                    "  (above the table: Beam list; issue 2)"}, rows)
+            self.assertIn("drawing | title | span (m)", [r["text"] for r in rows])
+            found = [s["text"] for c in claims.survey(brief, [path]) for s in c["others"] + c["same"]]
+            self.assertTrue(found)
+            for text in found:
+                self.assertIn(text, [r["shown"] for r in rows])
+
+    def test_the_command_line_gives_the_survey_as_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            brief, notes = Path(tmp) / "brief.md", Path(tmp) / "notes.txt"
+            brief.write_text("The tank is 18 m high.\n")
+            notes.write_text("Tank height 16 m\n")
+            done = subprocess.run([sys.executable, "-m", "om_read", str(brief), "--against", str(notes)],
+                                  cwd=Path(om_read.__file__).parents[1], capture_output=True, text=True, check=True)
+        out = json.loads(done.stdout)
+        self.assertEqual([(c["quote"], c["others"][0]["value"]) for c in out["claims"]], [("18 m", "16")])
 
 
 class Ifc(unittest.TestCase):

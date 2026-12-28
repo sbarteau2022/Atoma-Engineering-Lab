@@ -13,6 +13,7 @@
 //! are `om-harness`'s, and nothing in it is changed for this.
 
 pub mod board;
+pub mod certify;
 pub mod code;
 pub mod context;
 pub mod coordinate;
@@ -20,14 +21,18 @@ pub mod delegate;
 pub mod deliverables;
 pub mod documents;
 pub mod egress;
+pub mod fit;
 pub mod gate;
+pub mod givens;
 pub mod mcp;
+pub mod meter;
 pub mod model;
 pub mod packet;
 pub mod plan;
 pub mod receipts;
 pub mod session;
 pub mod stream;
+pub mod team;
 pub mod tools;
 pub mod workspace;
 
@@ -93,12 +98,15 @@ impl Server {
                 records: record.clone(),
                 board: Board::new(record.join("board.jsonl")),
                 deliverables: Vec::new(),
+                opening: workspace::Opening::default(),
                 runs: AtomicU64::new(0),
                 groups: AtomicU64::new(0),
                 documents: AtomicU64::new(0),
                 checks: Mutex::new(()),
                 users: AtomicU32::new(0),
                 walled: OnceLock::new(),
+                meters: meter::Meters::default(),
+                team: Mutex::new(None),
             })
         }))
         .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));

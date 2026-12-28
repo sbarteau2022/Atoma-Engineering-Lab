@@ -18,20 +18,14 @@
 //!
 //! Every change is also a line of `board.jsonl` in the task's record.
 
+use crate::givens::{Claim, Given, Reading, Standing};
+use crate::meter::Allocation;
 use om_json::Node;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
-
-/// A value the work rests on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Given {
-    pub name: String,
-    pub value: String,
-    pub source: String,
-}
 
 /// Something the result must meet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,67 +96,72 @@ fn unique<'a>(names: impl Iterator<Item = &'a str>, of: &str) -> Result<(), Stri
 
 impl Sitrep {
     /// Reads the arguments of a `sitrep` call. A given with no source is
-    /// refused: it would be an assumption that reads as a fact.
+    /// refused: it would be an assumption that reads as a fact. One with a
+    /// source is a claim until [`crate::certify`] has certified it.
+    /// Every fault is named in one answer: a report is a long call, and one
+    /// fault at a time costs the lead one of them each.
     pub fn read(args: &Node) -> Result<Sitrep, String> {
+        let mut faults: Vec<String> = Vec::new();
         if list(args, "requirements").is_empty() {
-            return Err("the report names no requirement: enter each result or file the task asks for as one, with how it is checked".to_string());
+            faults.push("the report names no requirement: enter each result or file the task asks for as one, with how it is checked".to_string());
         }
         if texts(args, "open").is_empty() && list(args, "givens").is_empty() {
-            return Err("the report names no given: enter every value the work rests on with its source, those that a revision or memo changed above all; the brigade sees only what stands here. If the task has none, say so in open.".to_string());
+            faults.push("the report names no given: enter every value the work rests on with its source, those that a revision or memo changed above all; the brigade sees only what stands here. If the task has none, say so in open.".to_string());
         }
-        let report = Sitrep {
-            objective: text(args, "objective", "the report")?,
-            environment: text(args, "environment", "the report")?,
-            givens: list(args, "givens")
-                .iter()
-                .map(|g| {
-                    let name = text(g, "name", "a given")?;
-                    let of = format!("the given {name:?}");
-                    Ok(Given {
-                        value: text(g, "value", &of)?,
-                        source: text(g, "source", &of)?,
-                        name,
-                    })
-                })
-                .collect::<Result<_, String>>()?,
+        let mut take = |node: &Node, key: &str, of: &str| {
+            text(node, key, of).unwrap_or_else(|why| {
+                faults.push(why);
+                String::new()
+            })
+        };
+        let mut report = Sitrep {
+            objective: take(args, "objective", "the report"),
+            environment: take(args, "environment", "the report"),
+            givens: Vec::new(),
             requirements: list(args, "requirements")
                 .iter()
                 .map(|r| {
-                    let id = text(r, "id", "a requirement")?;
+                    let id = take(r, "id", "a requirement");
                     let of = format!("the requirement {id:?}");
-                    Ok(Requirement {
-                        text: text(r, "text", &of)?,
-                        check: text(r, "check", &of)?,
+                    Requirement {
+                        text: take(r, "text", &of),
+                        check: take(r, "check", &of),
                         id,
-                    })
+                    }
                 })
-                .collect::<Result<_, String>>()?,
+                .collect(),
             conflicts: list(args, "conflicts")
                 .iter()
                 .map(|c| {
-                    let about = text(c, "about", "a conflict")?;
+                    let about = take(c, "about", "a conflict");
                     let of = format!("the conflict about {about:?}");
-                    Ok(Conflict {
-                        governs: text(c, "governs", &of)?,
-                        superseded: text(c, "superseded", &of)?,
-                        because: text(c, "because", &of)?,
+                    Conflict {
+                        governs: take(c, "governs", &of),
+                        superseded: take(c, "superseded", &of),
+                        because: take(c, "because", &of),
                         about,
-                    })
+                    }
                 })
-                .collect::<Result<_, String>>()?,
+                .collect(),
             decisions: texts(args, "decisions"),
             open: texts(args, "open"),
             failed: texts(args, "failed"),
         };
-        if report.requirements.is_empty() {
-            return Err("the report lists no requirement; read the task and state what each deliverable must meet".to_string());
+        for given in list(args, "givens") {
+            match Given::read(given) {
+                Ok(given) => report.givens.push(given),
+                Err(why) => faults.push(why),
+            }
         }
-        unique(report.givens.iter().map(|g| g.name.as_str()), "givens")?;
-        unique(
-            report.requirements.iter().map(|r| r.id.as_str()),
-            "requirements",
-        )?;
-        Ok(report)
+        let names = report.givens.iter().map(|g| g.name.as_str());
+        faults.extend(unique(names, "givens").err());
+        let ids = report.requirements.iter().map(|r| r.id.as_str());
+        faults.extend(unique(ids, "requirements").err());
+        if faults.is_empty() {
+            Ok(report)
+        } else {
+            Err(faults.join("\n"))
+        }
     }
 
     fn render(&self) -> String {
@@ -172,7 +171,7 @@ impl Sitrep {
         );
         out.push_str("Givens:\n");
         for g in &self.givens {
-            let _ = writeln!(out, "- {} = {} [{}]", g.name, g.value, g.source);
+            let _ = writeln!(out, "- {}", g.render());
         }
         out.push_str("Requirements:\n");
         for r in &self.requirements {
@@ -298,6 +297,8 @@ pub struct Package {
     pub excused: String,
     /// Whether it may use the task's own applications.
     pub apps: bool,
+    /// What each agent on it may use.
+    pub allocation: Allocation,
     /// 1 for the first try; every handing back starts the next.
     pub round: u32,
     pub state: State,
@@ -377,6 +378,20 @@ struct Held {
     exports: BTreeMap<String, (String, String)>,
     /// Lines worked in the calculator by any agent.
     worked: usize,
+    /// What the task's instructions state, once surveyed.
+    claims: Option<Vec<Claim>>,
+    /// The files the survey read.
+    surveyed: Vec<String>,
+    /// The givens the auditor is reading now.
+    asked: Vec<String>,
+    /// What the auditor read for each given, the last one last.
+    readings: BTreeMap<String, Vec<Reading>>,
+    /// Givens filed anew since the auditor last read them.
+    refiled: BTreeSet<String>,
+    /// Givens read afresh because other words now say what is meant.
+    reworded: BTreeSet<String>,
+    /// How often the auditor was sent to read givens.
+    sent: u32,
 }
 
 /// What keeps a set of seats from having signed.
@@ -445,10 +460,202 @@ impl Board {
             .map_err(|e| format!("the board's record {}: {e}", self.file.display()))
     }
 
-    pub fn report(&self, sitrep: Sitrep) -> Result<(), String> {
+    /// Files the master report. A given filed as before keeps its standing;
+    /// any other starts as a claim. The packages that rest on a value that
+    /// changed go back, and what was signed on them counts no more: returned
+    /// are the words that say so.
+    pub fn report(&self, mut sitrep: Sitrep) -> Result<Vec<String>, String> {
+        let old = self.sitrep().unwrap_or_default().givens;
+        let mut changed: Vec<(String, String)> = Vec::new();
+        for given in &mut sitrep.givens {
+            let before = old.iter().find(|o| o.name == given.name);
+            if let Some(before) = before {
+                let as_filed = Given {
+                    standing: Standing::Claimed,
+                    ..before.clone()
+                };
+                if as_filed == *given {
+                    given.standing = before.standing.clone();
+                    continue;
+                }
+                if !before.same_value(given) {
+                    let how = format!("was {} and is {}", before.amount(), given.amount());
+                    changed.push((given.name.clone(), how));
+                }
+            }
+            let mut held = self.held();
+            held.refiled.insert(given.name.clone());
+            // Once: a report reworded each time would be read without end.
+            let other = before.is_some_and(|b| b.what != given.what);
+            if other && held.reworded.insert(given.name.clone()) {
+                held.readings.remove(&given.name);
+            }
+        }
+        for gone in &old {
+            if !sitrep.givens.iter().any(|g| g.name == gone.name) {
+                changed.push((gone.name.clone(), "is no longer in the report".to_string()));
+                self.held().readings.remove(&gone.name);
+            }
+        }
         self.note("sitrep", &[("text", &sitrep.render())])?;
         self.held().sitrep = Some(sitrep);
+        self.take_back(&changed)
+    }
+
+    /// Sends back every package that rests on a changed given, or on such a
+    /// package.
+    fn take_back(&self, changed: &[(String, String)]) -> Result<Vec<String>, String> {
+        let packages = self.packages();
+        let mut back: BTreeMap<String, String> = BTreeMap::new();
+        loop {
+            let before = back.len();
+            for (name, package) in &packages {
+                let done = matches!(
+                    package.state,
+                    State::Submitted(_) | State::Certified(_) | State::Integrated(_)
+                );
+                if !done || back.contains_key(name) {
+                    continue;
+                }
+                let given = changed.iter().find(|(g, _)| package.givens.contains(g));
+                let needed = package.needs.iter().find(|n| back.contains_key(*n));
+                let why = match (given, needed) {
+                    (Some((given, how)), _) => format!("the given {given} it rests on {how}"),
+                    (_, Some(needed)) => format!("the package {needed} it rests on goes back"),
+                    _ => continue,
+                };
+                back.insert(name.clone(), why);
+            }
+            if back.len() == before {
+                break;
+            }
+        }
+        for (name, why) in &back {
+            self.move_to(name, State::Returned(vec![why.clone()]))?;
+        }
+        if !back.is_empty() {
+            for ((scope, _), filed) in &mut self.held().filed {
+                if scope == RESULT || back.contains_key(scope) {
+                    filed.sums = "void: a given changed".to_string();
+                }
+            }
+        }
+        let words = back.iter().map(|(name, why)| {
+            format!("Package {name} went back and its signatures count no more: {why}.")
+        });
+        Ok(words.collect())
+    }
+
+    /// Keeps what the task's instructions state, as surveyed in `files`.
+    pub fn survey(&self, claims: Vec<Claim>, files: Vec<String>) -> Result<(), String> {
+        for claim in &claims {
+            self.note(
+                "claim",
+                &[
+                    ("id", &claim.id),
+                    ("quote", &claim.quote),
+                    (
+                        "contradicted",
+                        if claim.contradicted() {
+                            "true"
+                        } else {
+                            "false"
+                        },
+                    ),
+                    ("text", &claim.render()),
+                ],
+            )?;
+        }
+        let mut held = self.held();
+        held.claims = Some(claims);
+        held.surveyed = files;
         Ok(())
+    }
+
+    pub fn claims(&self) -> Option<Vec<Claim>> {
+        self.held().claims.clone()
+    }
+
+    pub fn surveyed(&self) -> Vec<String> {
+        self.held().surveyed.clone()
+    }
+
+    /// The number of the auditor's next reading, from 1.
+    pub fn next_reading(&self) -> u32 {
+        let mut held = self.held();
+        held.sent += 1;
+        held.sent
+    }
+
+    /// Names the givens the auditor is to read.
+    pub fn ask(&self, names: Vec<String>) {
+        self.held().asked = names;
+    }
+
+    pub fn asked(&self) -> Vec<String> {
+        self.held().asked.clone()
+    }
+
+    /// Keeps what the auditor read for the givens it was asked for.
+    pub fn read_givens(&self, by: &str, readings: Vec<Reading>) -> Result<(), String> {
+        for r in &readings {
+            self.note(
+                "reading",
+                &[
+                    ("given", &r.name),
+                    ("by", by),
+                    ("value", &r.value),
+                    ("unit", &r.unit),
+                    ("document", &r.document),
+                    ("place", &r.place),
+                    ("quote", &r.quote),
+                    ("doubts", &r.doubts),
+                    ("conflict", &r.conflict),
+                ],
+            )?;
+        }
+        let mut held = self.held();
+        held.asked.clear();
+        for r in readings {
+            held.refiled.remove(&r.name);
+            held.readings.entry(r.name.clone()).or_default().push(r);
+        }
+        Ok(())
+    }
+
+    /// What the auditor read for a given, and whether the given was filed
+    /// anew after that.
+    pub fn readings(&self, name: &str) -> (Vec<Reading>, bool) {
+        let held = self.held();
+        let readings = held.readings.get(name).cloned().unwrap_or_default();
+        (readings, held.refiled.contains(name))
+    }
+
+    /// Sets where a given stands.
+    pub fn stand(&self, name: &str, standing: Standing) -> Result<(), String> {
+        let given = {
+            let mut held = self.held();
+            let givens = held.sitrep.as_mut().map(|s| &mut s.givens);
+            let given = givens.and_then(|g| g.iter_mut().find(|g| g.name == name));
+            let given = given.ok_or_else(|| format!("there is no given {name:?}"))?;
+            given.standing = standing;
+            given.clone()
+        };
+        self.note(
+            "given",
+            &[
+                ("name", name),
+                ("standing", given.standing.word()),
+                ("value", &given.value),
+                ("unit", &given.unit),
+                ("document", &given.document),
+                ("place", &given.place),
+                ("quote", &given.quote),
+                ("claim", &given.claim),
+                ("because", &given.because),
+                ("text", &given.render()),
+            ],
+        )
     }
 
     pub fn sitrep(&self) -> Option<Sitrep> {
@@ -485,6 +692,7 @@ impl Board {
                 ("check", &package.check),
                 ("signoffs", &seats.join(", ")),
                 ("signoffs_why", &package.excused),
+                ("allocation", &package.allocation.words()),
                 ("detail", &detail),
             ],
         )?;
@@ -713,10 +921,10 @@ mod tests {
     #[test]
     fn a_given_without_a_source_is_refused() {
         let why = read(
-            r#"{"objective":"o","environment":"e","requirements":[{"id":"R1","text":"t","check":"c"}],"givens":[{"name":"q","value":"5 kPa","source":" "}]}"#,
+            r#"{"objective":"o","environment":"e","requirements":[{"id":"R1","text":"t","check":"c"}],"givens":[{"name":"q","value":"5"}]}"#,
         )
         .unwrap_err();
-        assert_eq!(why, "the given \"q\" has no source");
+        assert!(why.contains("the given \"q\" has no what"), "{why}");
         assert!(read(r#"{"objective":"o","environment":"e"}"#)
             .unwrap_err()
             .contains("no requirement"));
@@ -726,6 +934,21 @@ mod tests {
             ))
         };
         assert!(bare("").unwrap_err().contains("names no given"));
+        // Every fault in one answer, not the first of them.
+        let why = read(
+            r#"{"objective":"o","requirements":[{"id":"R1","text":"t"},{"id":"R1","text":"t","check":"c"}],"givens":[{"name":"q","value":"5","what":"w"},{"name":"r","value":"5","what":"w","document":"a.csv","place":"line 2"}],"conflicts":[{"about":"a","governs":"b","superseded":"c"}]}"#,
+        )
+        .unwrap_err();
+        for part in [
+            "the report has no environment",
+            "the requirement \"R1\" has no check",
+            "the given \"q\" has no document",
+            "the given \"q\" has no place",
+            "the given \"r\" has no quote",
+            "the conflict about \"a\" has no because",
+        ] {
+            assert!(why.contains(part), "{part}: {why}");
+        }
         assert!(bare(r#""the task gives no values""#).is_ok());
     }
 
@@ -755,6 +978,103 @@ mod tests {
         assert_eq!(board.unsigned("loads", &seats, "b").silent, seats);
         sign(Seat::Qa, "b", Vec::new()).unwrap();
         assert!(board.unsigned(RESULT, &seats, "b").none());
+        let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
+    }
+
+    /// Other words for what is meant are read afresh once. After that the
+    /// readings stay, or a report could be reworded and read without end.
+    #[test]
+    fn a_given_is_read_afresh_for_new_words_once() {
+        let board = board("reworded");
+        let report = |what: &str| {
+            let text = format!(
+                r#"{{"objective":"o","environment":"e","requirements":[{{"id":"R1","text":"t","check":"c"}}],"givens":[{{"name":"q","what":"{what}","value":"5","unit":"kPa","document":"loads.csv","place":"line 2","quote":"5"}}]}}"#
+            );
+            board.report(read(&text).unwrap()).unwrap();
+        };
+        let read_twice = || {
+            for _ in 0..2 {
+                let reading = Reading {
+                    name: "q".to_string(),
+                    doubts: "not found".to_string(),
+                    ..Reading::default()
+                };
+                board.read_givens("auditor", vec![reading]).unwrap();
+            }
+            board.readings("q").0.len()
+        };
+        report("roof load");
+        assert_eq!(read_twice(), 2);
+        report("roof load, imposed");
+        assert_eq!(board.readings("q").0.len(), 0);
+        assert_eq!(read_twice(), 2);
+        report("imposed load of the roof");
+        let (readings, anew) = board.readings("q");
+        assert_eq!((readings.len(), anew), (2, true));
+        let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
+    }
+
+    #[test]
+    fn a_changed_given_takes_back_what_was_built_and_signed_on_it() {
+        let board = board("changed");
+        let report = |q: &str, w: &str| {
+            let given = |name: &str, value: &str| {
+                format!(
+                    r#"{{"name":"{name}","what":"the load {name}","value":"{value}","unit":"kPa","document":"loads.csv","place":"line 2","quote":"{value}"}}"#
+                )
+            };
+            board.report(
+                read(&format!(
+                    r#"{{"objective":"o","environment":"e","requirements":[{{"id":"R1","text":"t","check":"c"}}],"givens":[{},{}]}}"#,
+                    given("q", q),
+                    given("w", w)
+                ))
+                .unwrap(),
+            )
+        };
+        assert!(report("5", "7").unwrap().is_empty());
+        for name in ["q", "w"] {
+            board.stand(name, Standing::Confirmed).unwrap();
+        }
+        let package = |givens: &[&str], needs: &[&str]| Package {
+            role: "software_engineer".to_string(),
+            task: "t".to_string(),
+            owns: Vec::new(),
+            reads: Vec::new(),
+            givens: givens.iter().map(|g| g.to_string()).collect(),
+            requirements: Vec::new(),
+            needs: needs.iter().map(|n| n.to_string()).collect(),
+            gates: Vec::new(),
+            edges: Vec::new(),
+            check: String::new(),
+            seats: vec![Seat::Qa],
+            excused: String::new(),
+            apps: false,
+            allocation: Allocation::default(),
+            round: 1,
+            state: State::Integrated("a".to_string()),
+        };
+        board.put("roof", package(&["q"], &[])).unwrap();
+        board.put("wall", package(&["w"], &[])).unwrap();
+        board.put("total", package(&[], &["roof"])).unwrap();
+        for scope in ["roof", "wall", RESULT] {
+            board.sign(scope, Seat::Qa, "a", Vec::new()).unwrap();
+        }
+        // Filed again as it was: nothing moves.
+        assert!(report("5", "7").unwrap().is_empty());
+        assert!(board.sitrep().unwrap().givens[0].standing.certified());
+        let said = report("6", "7").unwrap().join("\n");
+        assert!(said.contains("roof") && said.contains("total"), "{said}");
+        assert!(!said.contains("wall") && said.contains("was 5 kPa and is 6 kPa"));
+        let givens = board.sitrep().unwrap().givens;
+        assert_eq!(givens[0].standing, Standing::Claimed);
+        assert_eq!(givens[1].standing, Standing::Confirmed);
+        assert_eq!(board.package("wall").unwrap().state.word(), "integrated");
+        assert_eq!(board.package("total").unwrap().state.word(), "returned");
+        for (scope, signed) in [("roof", false), ("wall", true), (RESULT, false)] {
+            let left = board.unsigned(scope, &[Seat::Qa], "a");
+            assert_eq!(left.none(), signed, "{scope}");
+        }
         let _ = std::fs::remove_dir_all(board.file.parent().unwrap());
     }
 }

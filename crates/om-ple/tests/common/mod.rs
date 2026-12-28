@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tungstenite::{Message, WebSocket};
@@ -114,7 +115,13 @@ pub fn connect_keeping(
     more: &[(&str, &str)],
     keep: bool,
 ) -> (WebSocket<TcpStream>, PathBuf) {
+    // The tests' workspaces share one machine: each server has its own users.
+    static SERVERS: AtomicU32 = AtomicU32::new(0);
+    let first = 100_000
+        + std::process::id() % 10_000 * 10_000
+        + SERVERS.fetch_add(1, Ordering::Relaxed) % 100 * 100;
     let settings = Settings::read(|key| match key {
+        "OM_PLE_FIRST_USER" => Some(first.to_string()),
         "OM_PLE_SUBAGENTS" if more.is_empty() => Some("0".to_string()),
         "MODEL_NAME" => Some(name.to_string()),
         "MODEL_BASE_URL" => Some(base.to_string()),

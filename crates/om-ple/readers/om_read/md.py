@@ -10,8 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .csvr import REFERENCE_COLUMNS, UNIT_COLUMNS, fill_units
-from .facts import QUANTITY, Fact, Reading, Unread, exact_decimal, revision_hints
+from . import tables
+from .facts import Fact, Reading, Unread, revision_hints
 
 _HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _ITEM = re.compile(r"^\s*(?:[*+-]|\d+[.)])\s")
@@ -38,7 +38,7 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
     lines = text.splitlines()
     heads: list[str] = []
     table = None  # (header cells, table number, first row line)
-    tables = 0
+    count = 0
     fenced = False
     pending: list = []
     for i, line in enumerate(lines, 1):
@@ -56,10 +56,10 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
             place["heading"] = " > ".join(heads)
         # A pipe table: a header line, then a rule line, then rows.
         if not fenced and "|" in line and i < len(lines) and _RULE.match(lines[i]) and table is None:
-            tables += 1
-            table = (_cells(line), tables)
+            count += 1
+            table = (_cells(line), count)
             for c, h in enumerate(table[0], 1):
-                reading.add(Fact("header", h, None, {**place, "table": tables, "row": 1, "col": c}, line))
+                reading.add(Fact("header", h, None, {**place, "table": count, "row": 1, "col": c}, line))
             continue
         if table is not None:
             if _RULE.match(line):
@@ -69,29 +69,13 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
             else:
                 header, t = table
                 cells = _cells(line)
-                ucol = next((k for k, h in enumerate(header) if h.lower() in UNIT_COLUMNS), None)
+                ucol = tables.unit_column(header)
                 row_unit = cells[ucol] if ucol is not None and ucol < len(cells) and cells[ucol] else None
-                for c, v in enumerate(cells, 1):
-                    if not v:
-                        continue
-                    h = header[c - 1] if c <= len(header) else ""
-                    before = len(reading.facts)
-                    cp = {**place, "table": t, "col": c}
-                    if c <= len(header):
-                        cp["column_header"] = header[c - 1]
-                    if c > 1 and cells[0]:
-                        cp["row_label"] = cells[0]
-                    if h.lower() in REFERENCE_COLUMNS:
-                        reading.add(Fact("reference", v, None, cp, v, extra={"column": h}))
-                        continue
-                    q = QUANTITY.fullmatch(v.replace("*", ""))
-                    if q:
-                        reading.add(Fact("cell", exact_decimal(q.group("num")), q.group("unit"), cp, v))
-                    else:
-                        reading.add(Fact("text", v, None, cp, v))
-                        reading.quantities(v, cp)
-                    if c - 1 != ucol:
-                        fill_units(reading, before, h, row_unit)
+                for c, v in enumerate(cells):
+                    if v:
+                        h = header[c] if c < len(header) else ""
+                        cp = tables.surround({**place, "table": t, "col": c + 1}, h, cells[0] if c else None, "")
+                        tables.cell(reading, v, cp, h, row_unit, c == ucol)
                 reading.lines.append({"place": place, "text": line})
                 continue
         if line.strip():

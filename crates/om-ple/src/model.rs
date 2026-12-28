@@ -29,12 +29,14 @@
 use crate::delegate::MAX_PACKETS;
 use crate::documents::Readers;
 use crate::egress::{Egress, Proxies};
+use crate::fit::fit;
+use crate::meter::Meter;
 use crate::session::Session;
 use crate::stream::{assemble, events, Fields, Held, Kept, NO_USAGE};
 use crate::tools::{image_keys, Image, ImageShelf};
 use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::{
-    CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
+    CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
 };
 use om_harness::{sha256, ModelError, ModelPort};
 use om_harness_model::stream::{piece_ends, Details};
@@ -75,7 +77,14 @@ pub struct Settings {
     pub subagents: u32,
     /// The document readers, when they are installed.
     pub readers: Option<Readers>,
+    /// `OM_PLE_FIRST_USER`: the first user number given to a workspace. What
+    /// a workspace left running is ended by its user, so harnesses whose
+    /// task containers share one machine's processes need numbers apart.
+    pub first_user: u32,
 }
+
+/// No image gives numbers this high to its own users.
+const FIRST_USER: u32 = 61_000;
 
 impl Settings {
     /// The settings of an environment. A model this build does not know is
@@ -143,6 +152,7 @@ impl Settings {
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
             subagents,
+            first_user: number("OM_PLE_FIRST_USER")?.unwrap_or(FIRST_USER),
             readers: get("OM_PLE_PYTHON")
                 .zip(get("OM_PLE_READERS"))
                 .map(|(python, folder)| Readers {
@@ -593,10 +603,30 @@ impl StreamPort {
         (out, sent)
     }
 
+    /// Puts the arguments of a reply's calls into the shape their tools
+    /// declare ([`crate::fit`]). What the model wrote stays in its history.
+    fn fitted(&self, reply: &mut ModelReply, tools: &[ToolOffer]) {
+        for call in &mut reply.calls {
+            let CallArgs::Parsed { forward, .. } = &call.args else {
+                continue;
+            };
+            let tool = tools.iter().find(|t| t.name == call.call.name);
+            let Some(text) = tool.and_then(|t| fit(forward, &t.params)) else {
+                continue;
+            };
+            self.session.log(&format!(
+                "om-ple: the arguments of {} came in another shape than declared and were read in it",
+                String::from_utf8_lossy(&call.call.name)
+            ));
+            call.args = wire::parse_arguments_typed(&text);
+        }
+    }
+
     /// Asks once, with the wall that is left.
     fn ask(&mut self, body: &[u8], ends: Instant, seen: &mut Seen) -> Result<ModelReply, Failed> {
         let wall = ends.saturating_duration_since(Instant::now());
-        if wall.is_zero() || self.session.over() {
+        let may = self.session.meter().is_none_or(Meter::may_ask);
+        if wall.is_zero() || !may || self.session.over() {
             return Err(http_failure(HttpError::TimedOut).into());
         }
         let failed = |e: ModelError| {
@@ -605,7 +635,7 @@ impl StreamPort {
         };
         let answer = self
             .egress
-            .post(body, wall, &mut seen.when)
+            .post(body, wall, &mut seen.when, &|| self.session.over())
             .map_err(|e| failed(http_failure(e)))?;
         if !(200..300).contains(&answer.status) {
             // The failure's own words hold only the head of this.
@@ -781,7 +811,8 @@ impl StreamPort {
             let (body, shown) = self.render(request, output)?;
             *seen = Seen::new(sha256(&body));
             let failed = match self.ask(&body, ends, seen) {
-                Ok(reply) => {
+                Ok(mut reply) => {
+                    self.fitted(&mut reply, &request.tools);
                     self.silent = false;
                     self.taken.extend(shown);
                     return Ok(reply);
