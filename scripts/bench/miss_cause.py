@@ -1,9 +1,11 @@
 """What main does differently from mlx-lm that enlarges its error (PR-MISS-CAUSE, evidence/metal4/miss-cause/PREREG.txt).
 Provenance: written in this repository, 2026-12-28; the prompts, the feed and the bound are PR-JUDGE-RATE's (judge_rate.py).
-Three of main's choices are put into mlx-lm one by one and together; an arm is named by its three bits, cut, gate, rec:
+Four of main's choices are put into mlx-lm; an arm is named by its four bits, cut, gate, rec, out. Eight of the sixteen arms run, those
+whose fourth bit is the first three's sum: mlx-lm as it is and all four together are among them, and each effect is read from four pairs.
   cut   the prompt's last id goes in with its piece and only that row meets the output matrix, not a step of its own
   gate  the decay's a + dt_bias and softplus in float32, not in the stored types
   rec   the recurrence by MLX's gated_delta_update, eight tokens a block, not by mlx-lm's packed kernel
+  out   the recurrent layer's output gate silu(z) * norm in bfloat16, not in float32 and rounded once
 Usage (python -I -B): miss_cause.py prompts <checkpoint> <dolly jsonl> <out cases> <first rank> <count>
                       miss_cause.py feed <checkpoint> <cases> <out dir>
                       miss_cause.py part <checkpoint> <cases> <feed dir> <label> <out tsv> <dir of parity fed>
@@ -23,8 +25,8 @@ spec.loader.exec_module(g)
 FED, ROWS, TOP = g.FED, g.ROWS, g.g2.TOP
 SEED = b"PR-JUDGE-RATE"
 KEYS = ("1a", "1b", "2", "3", "4")
-ARMS = ["%d%d%d" % (c, a, r) for c in (0, 1) for a in (0, 1) for r in (0, 1)]
-USE = {"gate": False, "rec": False}
+ARMS = ["%d%d%d%d" % (c, a, r, c ^ a ^ r) for c in (0, 1) for a in (0, 1) for r in (0, 1)]
+USE = {"gate": False, "rec": False, "out": False}
 
 
 def sha(path):
@@ -90,7 +92,7 @@ def models(ckpt, half):
 def swap(mx):
     """mlx-lm's recurrence with USE's choices; both off, it is mlx-lm's own function."""
     from functools import partial
-    from mlx_lm.models import gated_delta, qwen3_5
+    from mlx_lm.models import gated_delta, qwen3_5, qwen3_next
 
     own = gated_delta.gated_delta_update
 
@@ -112,6 +114,19 @@ def swap(mx):
         return gated_delta.gated_delta_kernel(q, k, v, g, beta, state)
 
     qwen3_5.gated_delta_update = update
+    norm = qwen3_next.Qwen3NextRMSNormGated
+    own_call = norm.__call__
+
+    @partial(mx.compile, shapeless=True)
+    def swiglu(z, x):
+        return z * mx.sigmoid(z) * x
+
+    def call(self, x, gate=None):
+        if not USE["out"]:
+            return own_call(self, x, gate)
+        return swiglu(gate, mx.fast.rms_norm(x, self.weight, self.eps))
+
+    norm.__call__ = call
     # MLX 0.32.5 keeps the block of its first call; main fixes it at eight with a call of 64 tokens (fix_gated_delta_chunk).
     z = mx.zeros((1, 64, 1, 128), dtype=mx.bfloat16)
     mx.eval(mx.fast.gated_delta_update(z, z, z, mx.zeros((1, 64, 1)), mx.zeros((1, 64, 1), dtype=mx.bfloat16),
@@ -141,11 +156,11 @@ def run(mx, model, ids, fed, piece, cut=False):
 
 
 def with_use(bits, f):
-    USE.update(gate=bits[0] == "1", rec=bits[1] == "1")
+    USE.update(gate=bits[0] == "1", rec=bits[1] == "1", out=bits[2] == "1")
     try:
         return f()
     finally:
-        USE.update(gate=False, rec=False)
+        USE.update(gate=False, rec=False, out=False)
 
 
 def feed(ckpt, cases_path, out):
@@ -223,19 +238,19 @@ def part(ckpt, cases_path, feed_dir, label, out, main_dir):
 
         r = np.array(model32(mx.array([ids + fed]))[0, len(ids) - 1:, :].astype(mx.float32))
         q, o = bound_runs(r)
-        # The same bound made from main's recurrence and gates. It is read beside the judge's and replaces nothing.
-        q2, _ = with_use("11", lambda: bound_runs(r))
+        # The same bound made from main's gate, rec and out. It is read beside the judge's and replaces nothing.
+        q2, _ = with_use("111", lambda: bound_runs(r))
         arms = {a: with_use(a[1:], lambda: run(mx, model, ids, fed, 64, a[0] == "1"))[0] for a in ARMS}
         arms["main"] = np.fromfile("%s/ours-%s.f32" % (main_dir, name), dtype="<f4").reshape(ROWS, -1)
         if first:
-            same_as_judge(arms["000"], r, run(mx, model, ids, fed, 1)[0], o, q, b_max)
+            same_as_judge(arms["0000"], r, run(mx, model, ids, fed, 1)[0], o, q, b_max)
         for a, x in arms.items():
             worst, _ = fast(x, q, b_max)
             mean = np.abs(np.take_along_axis(x.astype(np.float64), q["heads"], 1) - q["top"]).mean(1)
             for n in range(ROWS):
                 lines.append("%s\t%s\t%d\t%s\t%.17g\t%.17g\t%.17g\t%.17g\t%d%d" % (
                     label, name, n, a, worst[n], q["d"][n], q2["d"][n], mean[n],
-                    np.array_equal(x[n], arms["main"][n]), np.array_equal(x[n], arms["000"][n])))
+                    np.array_equal(x[n], arms["main"][n]), np.array_equal(x[n], arms["0000"][n])))
         first = False
         mx.clear_cache()
     open(out, "a").write("\n".join(lines) + "\n")
@@ -259,7 +274,7 @@ def read(paths, machinery=False):
         print("%s: %d prompts, %d positions an arm" % (part, i.size, i.size * ROWS))
         for a in arms:
             s = same[a][i]
-            print("  %-4s bits of main at %.4f of positions (at the first %.4f), of mlx-lm at %.4f" % (
+            print("  %-5s bits of main at %.4f of positions (at the first %.4f), of mlx-lm at %.4f" % (
                 a, s[:, :, 0].mean(), s[:, 0, 0].mean(), s[:, :, 1].mean()))
         if machinery:
             continue
@@ -269,20 +284,20 @@ def read(paths, machinery=False):
         w = rng.multinomial(len(names), [1 / len(names)] * len(names), size=10000)[:, group]
 
         def ratio(x):
-            return "%.4f (%.4f to %.4f)" % (np.exp(x.mean()), *np.exp(np.quantile(w @ x / w.sum(1), (0.05 / 6, 1 - 0.05 / 6))))
+            return "%.4f (%.4f to %.4f)" % (np.exp(x.mean()), *np.exp(np.quantile(w @ x / w.sum(1), (0.05 / 8, 1 - 0.05 / 8))))
 
         for m, what in ((0, "worst of 64"), (3, "mean of 64")):
             log = {a: np.log(np.maximum(at[a][i][:, :, m], 1e-12)) for a in arms}
             for span, cols in (("all", slice(None)), ("first", slice(0, 1)), ("later", slice(1, None))):
-                for f, name in enumerate(("cut", "gate", "rec")):
+                for f, name in enumerate(("cut", "gate", "rec", "out")):
                     diff = sum((1 if a[f] == "1" else -1) * log[a] for a in ARMS) / 4
                     print("  %s, %s positions: %s %s" % (what, span, name, ratio(diff[:, cols].mean(1))))
-                for x, y in (("111", "000"), ("main", "111"), ("main", "000")):
+                for x, y in (("1111", "0000"), ("main", "1111"), ("main", "0000")):
                     print("  %s, %s positions: %s over %s %s" % (what, span, x, y, ratio((log[x] - log[y])[:, cols].mean(1))))
-        for b, what in ((1, "the judge's bound"), (2, "the bound of main's recurrence and gates")):
+        for b, what in ((1, "the judge's bound"), (2, "the bound of main's gate, rec and out")):
             miss = {a: (at[a][i][:, :, 0] > 2 * at[a][i][:, :, b]).sum(1) for a in arms}
             print("  misses by %s: %s" % (what, " ".join("%s %d" % (a, miss[a].sum()) for a in arms)))
-            for x, y in (("main", "000"), ("111", "000")):
+            for x, y in (("main", "0000"), ("1111", "0000")):
                 q = np.quantile((w @ miss[x] + 0.5) / (w @ miss[y] + 0.5), (0.025, 0.975))
                 print("    %s over %s %.3f (95 %%: %.3f to %.3f)" % (x, y, (miss[x].sum() + 0.5) / (miss[y].sum() + 0.5), *q))
 

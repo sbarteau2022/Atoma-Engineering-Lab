@@ -25,3 +25,13 @@ Reading (scripts/bench/miss_cause.py read), all parts together, once; prompts dr
 Expected: WHOLE 60 %. CAUSE rec 45 %, cut 35 % (at the first position), gate 15 % (it should shrink the error). LIMIT, both sides 50 %.
 Beside it, deciding nothing: the mean error of the 64, the first position and the later ones apart.
 No prompts are added after reading.
+
+Changed after the first pilot (run 52235500862, ranks 1600 to 1603; its 4-bit job ran, its 8-bit job got no machine), before any error was read
+  Its only output was which bits agree: 111 had main's bits nowhere, so the list above was not the whole difference. Reading the code again:
+  out   mlx-lm gates the recurrent layer's output in float32 and rounds once (precise_swiglu, qwen3_next.py line 58 on); main does it in
+        bfloat16 (swiglu). It was missed the first time.
+  The stored types are bfloat16 for dt_bias and float32 for A_log, so gate is a real difference.
+  Four factors now. Eight arms: the half of the sixteen whose out bit is the sum of the other three, so 0000 (mlx-lm) and 1111 (main in
+  Python) are among them and each effect is still the mean of four pairs, mixed only with the other three's joint effect. Interval 98.75 %.
+  WHOLE reads 1111 for 111. The second bound of LIMIT takes gate, rec and out.
+Expected now: WHOLE 70 %. CAUSE out 70 %, cut 35 %, rec 15 %, gate 10 %.
