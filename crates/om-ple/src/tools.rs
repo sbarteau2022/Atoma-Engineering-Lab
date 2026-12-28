@@ -40,10 +40,10 @@
 //! A line that names nothing on the shelf is only text, so nothing a command
 //! prints can put a picture in a request that the shelf does not hold.
 
-use crate::board::{findings, texts, Finding, Seat, Sitrep};
+use crate::board::{findings, texts, Finding, Seat, Sitrep, LEAD};
 use crate::code;
 use crate::context::Graph;
-use crate::delegate::{delegate, sign_off, unpackaged, LEAST_LEFT};
+use crate::delegate::{books_of, delegate, sign_off, spreadsheet, unpackaged, LEAST_LEFT};
 use crate::deliverables::{quoted, Watch};
 use crate::gate::REFUSALS;
 use crate::mcp::{McpClient, Part};
@@ -64,7 +64,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Hashed first in the transport's identity.
-pub const TOOLS_SCHEME: &str = "om-ple-tools-v3";
+pub const TOOLS_SCHEME: &str = "om-ple-tools-v4";
 /// The calls a lead with a brigade may make before it has filed its report.
 const GRACE: u32 = 12;
 /// The largest picture sent to a model, before base64.
@@ -294,7 +294,7 @@ Each of `lines` is a given (a value read from a document, with its source), a li
 Arithmetic is exact and units are carried and must agree; `unit` converts the result. sqrt, exp, ln, log10, sin, cos, tan, asin, acos, atan (angles in rad), abs, min, max, floor, ceil and pi are known; interp(x, x0, y0, x1, y1) reads between two rows of a table; ** is a power. \
 A line is computed until a recheck agrees, then recomputed. Run open before you hand in: it lists what has no second route yet, or one that rests on an unchecked line. A correction is a new line under a new name.",
             vec![
-                param("action", ParamType::StrEnum { values: vec![b"run".to_vec(), b"show".to_vec(), b"open".to_vec()] }, true, "run adds lines; show prints lines with value, unit, state and formula or source; open lists what may not be used yet."),
+                param("action", ParamType::StrEnum { values: vec![b"run".to_vec(), b"show".to_vec(), b"open".to_vec(), b"export".to_vec()] }, true, "run adds lines; show prints lines with value, unit, state and formula or source; open lists what may not be used yet; export writes the workbooks as an Excel file (.xlsx) at `to`, every number a live formula beside its source."),
                 param("book", text(4096), true, if child {
                     "The workbook file: /scratch/workbook.jsonl, made on the first run. Keep to one. Those under /workbook, where there are any, can only be shown."
                 } else {
@@ -322,6 +322,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
                     false,
                     "For show: the lines to show; all when left out.",
                 ),
+                param("to", text(4096), false, "For export: the .xlsx file to write. Do this where the task asks for a computation workbook or spreadsheet of the calculations."),
             ],
         ),
         Kind::View => (
@@ -704,6 +705,10 @@ impl PleTools {
     /// One call of the calculator (packet CALC-1) over a workbook file in
     /// the task's container. The numbers are worked here, in om-calc.
     fn calc(&self, action: &str, book: &str, args: &Node, bytes: &[u8]) -> Result<String, String> {
+        if action == "export" {
+            let to = args.get("to").and_then(|m| m.value.as_str());
+            return self.export(to.ok_or("export needs `to`, the .xlsx file to write")?);
+        }
         let action = match action {
             "run" => om_calc::Action::Run,
             "show" => om_calc::Action::Show,
@@ -749,7 +754,7 @@ impl PleTools {
             om_calc::call(&text, action, &entries, &names).map_err(|e| format!("refused: {e}"))?;
         if after != text {
             self.write(book, &after)?;
-            let agent = self.packet.as_ref().map_or("lead".into(), Packet::agent);
+            let agent = self.packet.as_ref().map_or(LEAD.into(), Packet::agent);
             self.desk.board.book(&agent, &self.named(book), &after);
             // A signer's own reckoning does not stand for the work's.
             if self
@@ -767,6 +772,46 @@ impl PleTools {
         } else {
             Ok(report)
         }
+    }
+
+    /// Writes the calculator's workbooks as one spreadsheet of live formulas.
+    fn export(&self, to: &str) -> Result<String, String> {
+        if !to.ends_with(".xlsx") {
+            return Err(format!("{to} is not an .xlsx file"));
+        }
+        let agent = match &self.packet {
+            None => LEAD.to_string(),
+            Some(p) if p.role != Role::Engineer => {
+                return Err("nothing you work is handed in; sign or file with your tool".to_string())
+            }
+            Some(p) if !p.may_write(&self.named(to)) => {
+                return Err(format!(
+                    "{to} is not yours to write; you may write {}",
+                    p.writes()
+                ))
+            }
+            Some(p) => p.agent(),
+        };
+        let (bytes, sum) = spreadsheet(&self.desk, &agent)?;
+        if bytes.len() as u64 > self.limits.max_write_bytes {
+            return Err(format!(
+                "the spreadsheet is {} bytes, over the bound of {}",
+                bytes.len(),
+                self.limits.max_write_bytes
+            ));
+        }
+        self.session
+            .write_file(&self.place(to)?, &bytes)
+            .map_err(words)?;
+        self.desk.board.export(&self.named(to), &agent, &sum)?;
+        let books = books_of(&self.desk, &agent)?;
+        let open: usize = books.iter().map(|(_, b)| b.open().len()).sum();
+        Ok(format!(
+            "wrote {} bytes to {to}: {} workbooks, {} lines, {open} of them marked as not to be used yet, and the rechecks, all as live formulas. Export again after any later line; do not change the file by hand",
+            bytes.len(),
+            books.len(),
+            books.iter().map(|(_, b)| b.names().len()).sum::<usize>(),
+        ))
     }
 
     fn edit(&self, path: &str, old: &str, new: &str) -> Result<String, String> {

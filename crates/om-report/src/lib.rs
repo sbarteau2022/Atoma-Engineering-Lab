@@ -51,7 +51,7 @@ mod page;
 mod served;
 
 use agent::{fault, Agent, Recorded};
-use json::Json;
+use json::{Had, Json};
 use om_ares::view::{EventBody, EventSource};
 use om_coord::CoordLog;
 use om_harness::ir::harness_loop::bus::CoordKind;
@@ -92,8 +92,9 @@ pub struct Task {
     pub agents: Vec<Agent>,
     /// What became of the dispatch's merge.
     pub merge: Option<String>,
-    /// The coordinator's chain, when there was one.
-    pub coordinator: Option<Digest32>,
+    /// The chain of the coordinator that watched every agent, or why there is
+    /// not one such chain.
+    pub coordinator: Had<Digest32>,
     /// Every entry of every chain. `task.json` says in `order_is` what kind of
     /// order this is.
     pub order: Vec<Entry>,
@@ -104,6 +105,8 @@ pub struct Task {
 
 /// Why a task has no decision log.
 const UNGOVERNED: &str = "the task was not governed: no frozen predictions, review or integration were recorded (om-loop dispatch --prereg, om-loop govern review)";
+
+const ALONE: &str = "the task had no coordinator";
 
 fn about(kind: &CoordKind) -> Option<String> {
     let name = |a: &[u8]| Some(String::from_utf8_lossy(a).into_owned());
@@ -180,7 +183,7 @@ impl Task {
         Ok(Task {
             head,
             merge: None,
-            coordinator: None,
+            coordinator: Err(ALONE.into()),
             order: own_order(&agent),
             agents: vec![agent],
             governed: Err(format!("{UNGOVERNED}; one run, not a dispatch")),
@@ -211,9 +214,9 @@ impl Task {
         let coordinated = std::fs::symlink_metadata(dir.join("coord/coord.log")).is_ok();
         let (coordinator, order) = if coordinated {
             let (head, order) = as_coordinated(dir)?;
-            (Some(head), order)
+            (Ok(head), order)
         } else {
-            (None, agents.iter().flat_map(own_order).collect())
+            (Err(ALONE.into()), order_of(&agents))
         };
         let governed = if std::fs::symlink_metadata(
             dir.join(om_harness_model::govern::DIR)
@@ -286,12 +289,7 @@ impl Task {
             ("format", "om-report task v1".into()),
             ("head", self.head.into()),
             ("merge", self.merge.clone().ok_or_else(alone).into()),
-            (
-                "coordinator",
-                self.coordinator
-                    .ok_or_else(|| "the task had no coordinator".to_string())
-                    .into(),
-            ),
+            ("coordinator", self.coordinator.clone().into()),
             ("agents", Json::List(agents)),
             ("decisions", self.decisions()),
             ("order_is", self.order_is().into()),
@@ -410,12 +408,17 @@ impl Task {
     }
 
     pub(crate) fn order_is(&self) -> &'static str {
-        match (self.coordinator, self.agents.len()) {
-            (Some(_), _) => "the order the coordinator saw",
-            (None, 1) => "the order of the run's chain",
-            (None, _) => "each agent's chain in turn: nothing in the record orders one agent's entries against another's",
+        match (&self.coordinator, self.agents.len()) {
+            (Ok(_), _) => "the order the coordinator saw",
+            (Err(_), 1) => "the order of the run's chain",
+            (Err(_), _) => "each agent's chain in turn: nothing in the record orders one agent's entries against another's",
         }
     }
+}
+
+/// Every entry of every agent's chain, one agent after another.
+pub fn order_of(agents: &[Agent]) -> Vec<Entry> {
+    agents.iter().flat_map(own_order).collect()
 }
 
 fn own_order(agent: &Agent) -> Vec<Entry> {

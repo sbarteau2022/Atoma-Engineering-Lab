@@ -24,9 +24,11 @@ pub mod expr;
 pub mod num;
 pub mod same;
 pub mod units;
+pub mod xlsx;
 
 pub use book::{Book, Entry, Shown};
 pub use num::{Rat, Refused};
+pub use xlsx::xlsx;
 
 /// What one call of the calculator asks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

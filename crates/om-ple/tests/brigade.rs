@@ -219,6 +219,81 @@ fn finding(id: &str, status: &str) -> Value {
         "evidence": "the task asks for it"}]})
 }
 
+/// The receipts say who signed the files as they were handed in, and the
+/// script beside them replays the record: all of it as it is, and none of it
+/// once a file, a receipt or a chain is another.
+fn receipts_hold(record: &Path, handed: &Path, deliverable: &Path) {
+    let at = record.join("receipts");
+    let json = |file: &str| -> Value {
+        serde_json::from_slice(&std::fs::read(at.join(file)).unwrap()).unwrap()
+    };
+    let receipt = json("receipt.json");
+    assert_eq!(
+        receipt["signed_as_handed_in_by"],
+        json!(["adversarial_auditor", "qa_engineer"])
+    );
+    assert_eq!(receipt["packages"][0]["state"], "integrated");
+    assert_eq!(receipt["workbook"]["lines"], 2);
+    assert_eq!(receipt["workbook"]["without_a_second_route"], 0);
+    let agents = receipt["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 11);
+    for agent in agents {
+        assert_eq!(agent["outcome"], "finished", "{agent}");
+        assert!(agent["tokens"]["input"].as_u64() > Some(0), "{agent}");
+        let name = agent["agent"].as_str().unwrap();
+        let log = json(&format!("report/agents/{name}.json"));
+        assert!(log["time_to_first_token_ns"]["median"].is_u64(), "{log}");
+        assert!(log["time_in_task_ms"]["total"].is_u64(), "{log}");
+    }
+    assert_eq!(receipt["coordinators"].as_array().unwrap().len(), 3);
+    let audit = json("Adversarial_Audit_Findings.json");
+    let filings = audit["filings"].as_array().unwrap();
+    let closed = |scope: &str| {
+        filings.iter().any(|f| {
+            f["seat"] == "adversarial_auditor"
+                && f["scope"].as_str().unwrap().starts_with(scope)
+                && f["findings"][0]["status"] == "closed"
+        })
+    };
+    assert!(closed("flow") && closed("result"), "{audit}");
+
+    let run = |folder: &Path| {
+        let ran = Command::new("sh")
+            .arg(at.join("replay.sh"))
+            .arg(folder)
+            .env("OM_PLE", env!("CARGO_BIN_EXE_om-ple"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8([ran.stdout, ran.stderr].concat()).unwrap();
+        (ran.status.success(), said)
+    };
+    let (same, said) = run(handed);
+    assert!(same && !said.contains("NOT SAME"), "{said}");
+    // 11 runs, 3 coordinators, the receipts, and the one file handed in.
+    let sums = std::fs::read_to_string(at.join("SHA256SUMS")).unwrap();
+    let held = said.lines().filter(|l| l.starts_with("same")).count();
+    assert_eq!(held, 11 + 3 + sums.lines().count() + 1 + 1, "{said}");
+
+    for file in [
+        deliverable.to_path_buf(),
+        at.join("Computation_Workbook.xlsx"),
+        record.join("0/loop.log"),
+        record.join("coord-0/coord.log"),
+        record.join("board.jsonl"),
+        record.join("0/times.log"),
+    ] {
+        let was = std::fs::read(&file).unwrap();
+        let mut other = was.clone();
+        let middle = other.len() / 2;
+        other[middle] ^= 1;
+        std::fs::write(&file, &other).unwrap();
+        let (same, said) = run(handed);
+        assert!(!same && said.contains("NOT SAME"), "{file:?}: {said}");
+        std::fs::write(&file, &was).unwrap();
+    }
+    assert!(run(handed).0);
+}
+
 fn states(record: &Path) -> Vec<String> {
     std::fs::read_to_string(record.join("board.jsonl"))
         .unwrap()
@@ -345,7 +420,12 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
             "{at}: {part:?} is not in {said}\n{logs}"
         );
     }
-    assert_eq!(done, "The mass is 19.6 kg.", "{logs}");
+    assert_eq!(
+        done,
+        "The mass is 19.6 kg.\n\nResults of the computation workbook, each recomputed by a second route:\n- M = 19.6 kg\n",
+        "{logs}"
+    );
+    assert!(logs.contains("om-ple: receipt (sha256="), "{logs}");
     assert_eq!(
         std::fs::read_to_string(&real).unwrap(),
         "{\"kg\": 19.6, \"unit\": \"kg\"}\n"
@@ -446,6 +526,96 @@ fn a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_l
             "integrated"
         ]
     );
+    receipts_hold(record, &place.dir, &real);
+    let _ = std::fs::remove_dir_all(&dir);
+    for at in ["auditor-result", "qa-result"] {
+        let _ = std::fs::remove_dir_all(format!("/tmp/packets/{at}"));
+    }
+}
+
+#[test]
+fn a_computation_workbook_is_the_calculators_and_goes_stale_with_its_next_line() {
+    let place = Place::new("book");
+    let (package, owned) = (place.package(), place.at("mass.xlsx"));
+    let book = "/scratch/book.jsonl";
+    let (base, asked) = model(move |n, body| {
+        let id = format!("c{n}");
+        let make = |tool: &str, args: Value| call(&id, tool, args);
+        let lines = |lines: Value| {
+            make(
+                "calc",
+                json!({"action": "run", "book": book, "lines": lines}),
+            )
+        };
+        let export = |to: &str| make("calc", json!({"action": "export", "book": book, "to": to}));
+        match (who(body), results(body).len()) {
+            (Who::Lead, 0) => make("sitrep", sitrep()),
+            (Who::Lead, 1) => make(
+                "delegate",
+                packet(&package, json!(["mass.xlsx"]), "test -s mass.xlsx"),
+            ),
+            (Who::Lead, 2) => make("integrate", json!({"package": package})),
+            (Who::Lead, 3) => make("sign_off", json!({"minutes": 60})),
+            (Who::Lead, _) => make("finish", json!({"summary": "Done."})),
+            (Who::Engineer, 0) => export("mass.xlsx"),
+            (Who::Engineer, 1) => lines(json!([
+                {"given": "m", "value": "9.8", "unit": "kg", "source": "loads.csv line 2"},
+                {"line": "M", "formula": "2*m", "unit": "kg"}])),
+            (Who::Engineer, 2) => export("elsewhere.xlsx"),
+            (Who::Engineer, 3) => export("mass.xlsx"),
+            (Who::Engineer, 4) => lines(json!([{"recheck": "M", "formula": "sqrt(2*m*2*m)"}])),
+            (Who::Engineer, 5) => make("finish", finish(0, "Stale.")),
+            (Who::Engineer, 6) => export("mass.xlsx"),
+            (Who::Engineer, _) => make("finish", finish(1, "Written.")),
+            (Who::Qa, 0) => make("run_check", json!({})),
+            (Who::Qa, 1) => make(
+                "certify",
+                json!({"findings": [], "integration": true, "genuine": true}),
+            ),
+            (Who::Auditor, 0) => export("mine.xlsx"),
+            (Who::Auditor, 1) => make("file_findings", json!({"findings": []})),
+            (Who::Qa | Who::Auditor, _) => make("finish", finish(0, "Signed.")),
+            (Who::Coordinator, _) => panic!("no proposal was made"),
+        }
+    });
+    let (mut ws, dir) = connect_keeping("gemini-test", &base, &[("OM_PLE_SUBAGENTS", "3")], true);
+    send(
+        &mut ws,
+        place.task(7200, "Write the computation workbook to `mass.xlsx`."),
+    );
+    let (done, logs) = serve(&mut ws, &place.dir);
+    assert!(done.ends_with("- M = 19.6 kg\n"), "{done}\n{logs}");
+
+    let asked = asked.lock().unwrap();
+    let last = |of: Who| asked.iter().rev().find(|b| who(b) == of).unwrap();
+    let engineer = results(last(Who::Engineer));
+    for (at, part) in [
+        (0, "nothing was worked in the calculator yet"),
+        (2, "is not yours to write"),
+        (3, "1 of them marked as not to be used yet"),
+        (5, "mass.xlsx is no longer what the calculator writes"),
+        (6, "0 of them marked"),
+    ] {
+        assert!(engineer[at].contains(part), "{at}: {}", engineer[at]);
+    }
+    let auditor = last(Who::Auditor);
+    let told = auditor["messages"][1]["content"].as_str().unwrap();
+    assert!(
+        told.contains("mass.xlsx is what the calculator writes from the workbooks"),
+        "{told}"
+    );
+    assert!(results(auditor)[0].contains("nothing you work is handed in"));
+    drop(asked);
+
+    let kept = records_after(ws, &dir);
+    let receipts = kept[0].join("receipts");
+    // The engineer is the only one with a book, so the two are the same.
+    assert_eq!(
+        std::fs::read(&owned).unwrap(),
+        std::fs::read(receipts.join("Computation_Workbook.xlsx")).unwrap()
+    );
+    let said = om_ple::receipts::replay(&kept[0], Some(&place.dir));
+    assert!(said.is_ok(), "{said:#?}");
     let _ = std::fs::remove_dir_all(&dir);
     for at in ["auditor-result", "qa-result"] {
         let _ = std::fs::remove_dir_all(format!("/tmp/packets/{at}"));

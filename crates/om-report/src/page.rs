@@ -759,7 +759,7 @@ fn decisions(task: &Task) -> String {
     for a in &task.agents {
         let _ = write!(who, "<option>{}</option>", esc(&a.name));
     }
-    if task.coordinator.is_some() {
+    if task.coordinator.is_ok() {
         who += "<option value=\"*coordinator\">the coordinator</option><option value=\"*person\">a person</option>";
     }
     format!(

@@ -3544,6 +3544,7 @@ dependencies = [
 name = "om-calc"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "num-bigint",
  "num-integer",
  "num-traits",
@@ -3832,6 +3833,8 @@ dependencies = [
  "om-ir",
  "om-json",
  "om-private",
+ "om-report",
+ "om-times",
  "rustls",
  "rustls-native-certs",
  "serde_json",

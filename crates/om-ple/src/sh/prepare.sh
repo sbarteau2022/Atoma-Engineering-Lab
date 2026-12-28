@@ -1,6 +1,8 @@
 # Makes one agent's workspace: a folder that mirrors the root and holds a real
 # copy of the working directory, so that nothing done in it reaches the real
-# one. Written in this repository (packet BRIGADE-PLE, 2026-12-28).
+# one.
+#
+# Provenance: written in this repository (packet BRIGADE-PLE, 2026-12-28).
 #
 # Run by `crate::workspace::prepare` as: bash -c THIS prepare
 #   ROOT WORKDIR UID FROM LIMIT KEEP OWNED... -- READ...

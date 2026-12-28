@@ -294,6 +294,23 @@ fn no_nul(what: &str, text: &str) -> Result<(), Fault> {
     Ok(())
 }
 
+/// The most characters of one log message the evaluator keeps
+/// (`MAX_LOG_CHARS` in the kit's `protocol.py`).
+const LOG_CHARS: usize = 20_000;
+
+/// `text` in parts of at most `most` characters, cut after a line end where
+/// one is there. Together they are the text.
+fn parts(text: &str, most: usize) -> Vec<&str> {
+    let (mut out, mut rest) = (Vec::new(), text);
+    while let Some((end, _)) = rest.char_indices().nth(most) {
+        let cut = rest[..end].rfind('\n').map_or(end, |at| at + 1);
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    out.push(rest);
+    out
+}
+
 impl Session {
     /// Accepts the WebSocket on `stream`, reads the task and starts the
     /// thread that owns the socket. The thread ends when the task is done or
@@ -476,15 +493,18 @@ impl Session {
         })
     }
 
-    /// A line of the run's log.
+    /// A line of the run's log. A longer text goes as several, because the
+    /// evaluator cuts each at `LOG_CHARS`.
     pub fn log(&self, text: &str) {
         let text = match &self.child {
             Some(name) => format!("[{name}] {text}"),
             None => text.to_string(),
         };
-        let _ = self.out.send(Outgoing::OneWay(
-            Frame::new("log").text("text", &text).end(),
-        ));
+        for part in parts(&text, LOG_CHARS) {
+            let _ = self
+                .out
+                .send(Outgoing::OneWay(Frame::new("log").text("text", part).end()));
+        }
     }
 
     /// The tokens of one model call, as the endpoint reported them.
@@ -639,7 +659,18 @@ fn idle(e: &tungstenite::Error) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Task;
+    use super::{parts, Task};
+
+    #[test]
+    fn a_long_log_goes_in_parts_the_evaluator_keeps_whole() {
+        assert_eq!(parts("short", 5), ["short"]);
+        assert_eq!(parts("one\ntwo\nthree", 8), ["one\ntwo\n", "three"]);
+        assert_eq!(parts("äöüß", 3), ["äöü", "ß"]);
+        let long = "a line of the receipt\n".repeat(5000);
+        let cut = parts(&long, 20_000);
+        assert!(cut.iter().all(|p| p.chars().count() <= 20_000));
+        assert_eq!(cut.concat(), long);
+    }
 
     fn task(servers: &str) -> String {
         format!(

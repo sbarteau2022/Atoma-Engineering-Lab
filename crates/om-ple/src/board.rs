@@ -200,6 +200,8 @@ impl Sitrep {
 
 /// The scope of the signatures on the whole result.
 pub const RESULT: &str = "result";
+/// The name the lead has on the board.
+pub const LEAD: &str = "lead";
 
 /// Who signs work off. None of them wrote it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -365,6 +367,8 @@ struct Held {
     filed: BTreeMap<(String, Seat), Filed>,
     /// The calculator's workbooks each agent wrote, by path, as last written.
     books: BTreeMap<(String, String), String>,
+    /// The spreadsheets the calculator wrote: whose books, and the digest.
+    exports: BTreeMap<String, (String, String)>,
     /// Lines worked in the calculator by any agent.
     worked: usize,
 }
@@ -555,7 +559,6 @@ impl Board {
                 lost.join(", ")
             ));
         }
-        let lines: Vec<String> = findings.iter().map(Finding::render).collect();
         let signs = !findings.iter().any(Finding::blocks);
         self.note(
             "signoff",
@@ -564,9 +567,23 @@ impl Board {
                 ("seat", seat.word()),
                 ("signed", if signs { "true" } else { "false" }),
                 ("files", sums),
-                ("findings", &lines.join("\n")),
             ],
         )?;
+        for f in &findings {
+            self.note(
+                "finding",
+                &[
+                    ("scope", scope),
+                    ("seat", seat.word()),
+                    ("id", &f.id),
+                    ("severity", &f.severity),
+                    ("status", if f.open { "open" } else { "closed" }),
+                    ("place", &f.place),
+                    ("what", &f.what),
+                    ("evidence", &f.evidence),
+                ],
+            )?;
+        }
         let sums = sums.to_string();
         self.held().filed.insert(key, Filed { sums, findings });
         Ok(())
@@ -609,6 +626,23 @@ impl Board {
     /// The workbooks by agent and path.
     pub fn books(&self) -> BTreeMap<(String, String), String> {
         self.held().books.clone()
+    }
+
+    /// Keeps that the calculator wrote `agent`'s books as the spreadsheet
+    /// `path`, whose digest is `sum`.
+    pub fn export(&self, path: &str, agent: &str, sum: &str) -> Result<(), String> {
+        let export = (agent.to_string(), sum.to_string());
+        self.held().exports.insert(path.to_string(), export);
+        self.note(
+            "export",
+            &[("path", path), ("books_of", agent), ("sha256", sum)],
+        )
+    }
+
+    /// The spreadsheets the calculator wrote, by path: whose books are in
+    /// each, and its digest when it was written.
+    pub fn exports(&self) -> BTreeMap<String, (String, String)> {
+        self.held().exports.clone()
     }
 
     pub fn add_worked(&self, lines: usize) {

@@ -82,7 +82,11 @@ pub fn watched<T>(
         desk.session.log(&format!("om-ple: the coordinator {said}"));
         desk.board.note(
             "coordinator",
-            &[("agents", &agents.join(", ")), ("ended", &said)],
+            &[
+                ("record", &format!("coord-{number}")),
+                ("agents", &agents.join(", ")),
+                ("ended", &said),
+            ],
         )?;
         Ok(worked)
     })

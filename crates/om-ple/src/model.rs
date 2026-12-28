@@ -30,15 +30,18 @@ use crate::delegate::MAX_PACKETS;
 use crate::documents::Readers;
 use crate::egress::{Egress, Proxies};
 use crate::session::Session;
-use crate::stream::{assemble, Fields, Held, Kept, NO_USAGE};
+use crate::stream::{assemble, events, Fields, Held, Kept, NO_USAGE};
 use crate::tools::{image_keys, Image, ImageShelf};
 use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::{
     CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
 };
 use om_harness::{sha256, ModelError, ModelPort};
+use om_harness_model::stream::{piece_ends, Details};
 use om_harness_model::wire;
+use om_hosted::http1::Arrivals;
 use om_hosted::http1::HttpError;
+use om_times::{Call, How, What, Writer};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -175,6 +178,51 @@ pub struct StreamPort {
     whole: bool,
     /// The endpoint refused a request with a temperature, so none is sent.
     no_temperature: bool,
+    /// When each call of the loop was sent and each piece of its reply came:
+    /// the run's `times.log` ([`crate::receipts`]). No agent is told of it.
+    times: Option<Writer>,
+    /// The loop's calls so far.
+    calls: u32,
+}
+
+/// What the last ask of one call saw, for the times log. A call the port asked
+/// again changed is one call of the loop, and its times are the last ask's.
+struct Seen {
+    request: Digest32,
+    sent: Instant,
+    when: Arrivals,
+    how: How,
+    /// Where each piece of the stream was whole.
+    pieces: Vec<usize>,
+    details: Details,
+}
+
+impl Seen {
+    fn new(request: Digest32) -> Seen {
+        Seen {
+            request,
+            sent: Instant::now(),
+            when: Arrivals::default(),
+            how: How::NoReply,
+            pieces: Vec::new(),
+            details: Details::default(),
+        }
+    }
+
+    fn call(&self, n: u32, log: &Writer) -> Call {
+        let at = |at| log.reading(at);
+        let ends = self.pieces.iter();
+        Call {
+            n,
+            request: self.request,
+            sent: at(self.sent),
+            answered: self.when.headers.map(at),
+            how: self.how,
+            cached: self.details.cached,
+            thinking: self.details.thinking,
+            pieces: ends.filter_map(|end| self.when.at(*end)).map(at).collect(),
+        }
+    }
 }
 
 /// Why an ask gave no reply.
@@ -247,7 +295,20 @@ impl StreamPort {
             silent: false,
             whole: false,
             no_temperature: false,
+            times: None,
+            calls: 0,
         })
+    }
+
+    /// Keeps in `log` when each call was sent and answered.
+    pub fn timed(&mut self, log: Writer) {
+        self.times = Some(log);
+    }
+
+    /// Closes the times log and gives its head: `None` where none was kept.
+    pub fn close_times(&mut self) -> Option<Result<Digest32, String>> {
+        let mut log = self.times.take()?;
+        Some(log.close().map_err(|e| e.to_string()))
     }
 
     /// Changes what the next request says, by why this one failed. `false`
@@ -530,7 +591,7 @@ impl StreamPort {
     }
 
     /// Asks once, with the wall that is left.
-    fn ask(&mut self, body: &[u8], ends: Instant) -> Result<ModelReply, Failed> {
+    fn ask(&mut self, body: &[u8], ends: Instant, seen: &mut Seen) -> Result<ModelReply, Failed> {
         let wall = ends.saturating_duration_since(Instant::now());
         if wall.is_zero() || self.session.over() {
             return Err(http_failure(HttpError::TimedOut).into());
@@ -541,7 +602,7 @@ impl StreamPort {
         };
         let answer = self
             .egress
-            .post(body, wall)
+            .post(body, wall, &mut seen.when)
             .map_err(|e| failed(http_failure(e)))?;
         if !(200..300).contains(&answer.status) {
             // The failure's own words hold only the head of this.
@@ -554,6 +615,12 @@ impl StreamPort {
         let streamed = answer
             .header("content-type")
             .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/event-stream"));
+        (seen.how, seen.pieces) = match (streamed, self.whole) {
+            (true, _) => (How::Streamed, piece_ends(&answer.body)),
+            (false, false) => (How::AnsweredWhole, Vec::new()),
+            (false, true) => (How::NotAsked, Vec::new()),
+        };
+        seen.details = details(&answer.body, streamed);
         self.named += 1;
         let (reply_number, mut n) = (self.named, 0);
         let mut got = assemble(&answer.body, streamed, || {
@@ -611,6 +678,15 @@ impl StreamPort {
     }
 }
 
+/// The counts an endpoint gives beside the two every reply has.
+fn details(body: &[u8], streamed: bool) -> Details {
+    if !streamed {
+        return Details::of_reply(body);
+    }
+    let of = |e: &Vec<u8>| Some(Details::of_reply(e)).filter(|d| *d != Details::default());
+    events(body).iter().rev().find_map(of).unwrap_or_default()
+}
+
 /// Marks a message as the end of a prefix Claude keeps.
 fn mark(message: &mut Fields) {
     let stamp = (
@@ -666,6 +742,28 @@ impl ModelPort for StreamPort {
         request: &ModelRequest,
         wall_millis: u64,
     ) -> Result<ModelReply, ModelError> {
+        self.calls = self.calls.saturating_add(1);
+        let mut seen = Seen::new(Digest32::ZERO);
+        let reply = self.asked(request, wall_millis, &mut seen);
+        if let Some(log) = &mut self.times {
+            let call = seen.call(self.calls, log);
+            // The first failure ends the log and is kept by it: the close
+            // says it. A record that breaks is not the work's end.
+            let _ = log.append(&What::Call(call));
+        }
+        reply
+    }
+}
+
+impl StreamPort {
+    /// Asks for one call of the loop, changed and asked again where that
+    /// can mend it.
+    fn asked(
+        &mut self,
+        request: &ModelRequest,
+        wall_millis: u64,
+        seen: &mut Seen,
+    ) -> Result<ModelReply, ModelError> {
         if !request.tools.is_empty() {
             self.offered.clone_from(&request.tools);
         }
@@ -677,7 +775,8 @@ impl ModelPort for StreamPort {
         let mut tried = Tried::default();
         loop {
             let (body, shown) = self.render(request)?;
-            let failed = match self.ask(&body, ends) {
+            *seen = Seen::new(sha256(&body));
+            let failed = match self.ask(&body, ends, seen) {
                 Ok(reply) => {
                     self.silent = false;
                     self.taken.extend(shown);

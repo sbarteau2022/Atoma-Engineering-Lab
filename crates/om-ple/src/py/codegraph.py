@@ -1,7 +1,7 @@
 """The code graph of a few files: what each defines, calls, imports, reads and
 writes, and which of those links are proven.
 
-Written in this repository (packet BRIGADE-PLE, 2026-12-28); standard library
+Provenance: written in this repository (packet BRIGADE-PLE, 2026-12-28); standard library
 only. Run by `crate::code` in the task container as
     python3 -I -c THIS FOLDER ASKED PATH...
 FOLDER stands before every path and is left out of what is shown. ASKED is

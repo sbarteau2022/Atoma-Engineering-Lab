@@ -9,14 +9,16 @@
 //! twentieth of the limit, where that is less). What the task leaves in its
 //! container counts whatever `done` says.
 
-use crate::board::{Board, Seat};
+use crate::board::{Board, Seat, LEAD as LEAD_NAME};
 use crate::coordinate::{ANSWER_MILLIS, MAX_REDESIGNS};
+use crate::delegate::books_of;
 use crate::deliverables::{self, Watch};
 use crate::egress::Proxies;
 use crate::gate::{FinishGate, FINISH_GATE};
 use crate::mcp::McpClient;
 use crate::model::{Settings, StreamPort};
 use crate::packet::{Packet, Role};
+use crate::receipts;
 use crate::session::{Session, Task};
 use crate::tools::{For, PleTools};
 use crate::workspace;
@@ -29,11 +31,12 @@ use om_harness::ir::harness_loop::{
     TokenCeiling, ToolDecl, ToolOffer, ToolTarget,
 };
 use om_harness::{
-    run_loop_ports, DirStore, Engine, EnginePort, Executor, LoopLog, LoopPorts, ModelPort, Reading,
-    RunControl, ToolExecutor,
+    run_loop_ports, sha256, DirStore, Engine, EnginePort, Executor, LoopLog, LoopPorts, ModelPort,
+    Reading, RunControl, ToolExecutor,
 };
 use om_harness_model::coord_run::propose_tool;
 use om_harness_model::journal::{FileJournal, FILE_JOURNAL};
+use om_report::agent::NO_TRANSCRIPT;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -71,7 +74,7 @@ const LEAD: &str = "
 
 You are the principal engineer and lead a brigade. You are its integration engineer: you settle what is to be done, engineers do it in packages, others sign each package before it reaches you, and you alone put it in the real folder and wire it together. You alone have a shell. Deliverables are made by the brigade, not by you.
 1. Read the task and its inputs, settle which source governs where two disagree, and file the master situation report with sitrep before you write anything. Work a given that is not simply read in calc. Keep the report true: file it again when a given, a decision or a finding changes.
-2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. Give each file one owner and each package a check that fails when the files are wrong. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find.
+2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. A calculation or computation workbook with no layout of the task's own needs no program: whoever worked it writes it as a live Excel file with calc, action export. Give each file one owner and each package a check that fails when the files are wrong. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find.
 3. Integrate certified packages one at a time. Give a returned package out again under its name with what you learned.
 4. When the last is in, wire the whole together, open each deliverable as its reader would, then call sign_off: the auditor and QA read the whole. Put right what is right in their findings and call it again; any change to a deliverable voids the signatures.
 You stay responsible for the whole: check what comes back against the inputs, and resolve disagreements by going to the source.";
@@ -95,8 +98,8 @@ Write only the files your package owns, and what you need for yourself in /scrat
 
 /// What each engineer's role adds, by the role the lead gave.
 const PROFILES: [(&str, &str); 4] = [
-    ("software_engineer", "\n\nYour role: software engineer. You make programs, data and files in exact formats. Read the code graph before you change code. Keep programs small, deterministic and free of anything not in the container; let them fail loudly on input that is missing or malformed; let them read their numbers from the inputs or the workbook and not from literals; and make the file the program writes, not a copy of what it should be."),
-    ("senior_engineer", "\n\nYour role: senior engineer. You make engineering design and numbers. Find the governing case before you work the rest, name the standard and clause behind each criterion, carry units throughout, check each result against an order of magnitude and a limiting case, and state each assumption with its reason."),
+    ("software_engineer", "\n\nYour role: software engineer. You make programs, data and files in exact formats. Read the code graph before you change code. Keep programs small, deterministic and free of anything not in the container; let them fail loudly on input that is missing or malformed; let them read their numbers from the inputs or the workbook and not from literals; and make the file the program writes, not a copy of what it should be. Where a spreadsheet's layout is the task's own, keep its formulas live."),
+    ("senior_engineer", "\n\nYour role: senior engineer. You make engineering design and numbers. Find the governing case before you work the rest, name the standard and clause behind each criterion, carry units throughout, check each result against an order of magnitude and a limiting case, and state each assumption with its reason. Write a computation workbook with calc, action export: Excel with live formulas, units, sources and second routes; export it again after its last change."),
     ("staff_engineer", "\n\nYour role: staff engineer. You work where disciplines meet. Look first for what one part assumes of another: datum, coordinates, loads, flows, clearances, names, revisions. Settle each interface in one place and make every file agree with it."),
     ("security_compliance", "\n\nYour role: security and compliance engineer. You answer for services, accounts, safety and the codes that bind them. Name each rule with its edition and clause, show for each how the work meets it, prefer the least access and the safe failure, and never put a secret in a file."),
 ];
@@ -104,7 +107,7 @@ const PROFILES: [(&str, &str); 4] = [
 /// What everyone who signs work is told, after [`CHILD`].
 const SIGNER: &str = "
 
-You did not do this work and are told nothing of what its engineer says of it. You change nothing in it. The files you sign are in your workspace, and the workbooks behind them under /workbook, which calc can show. Work the key numbers again yourself, from the sources, in a workbook of your own in /scratch. The requirements, quality gates and edge cases of your report are what you hold the files to. Where the deliverable is or comes with a calculation, check that its numbers are the workbook's and that each has a source and a second route.";
+You did not do this work and are told nothing of what its engineer says of it. You change nothing in it. The files you sign are in your workspace, and the workbooks behind them under /workbook, which calc can show. Work the key numbers again yourself, from the sources, in a workbook of your own in /scratch. The requirements, quality gates and edge cases of your report are what you hold the files to. Where the deliverable is or comes with a calculation, check that its numbers are the workbook's and that each has a source and a second route. A spreadsheet named in your brief as written by the calculator is judged on what was put in: the givens, the formulas, what is missing.";
 
 const QA: &str = "
 
@@ -479,15 +482,32 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
             .log("om-ple: the document readers are not installed; read_document is not offered");
     }
     let desk = Arc::new(desk);
-    let ended = run_agent(&desk, None, limit, None)?;
-    if ended.summary.is_empty() {
-        return Err(format!(
-            "the run ended with no summary (outcome={}); what it wrote is in the working directory.{}",
-            ended.how,
-            deliverables::status(&desk.session, &desk.deliverables)
-        ));
+    let answer = run_agent(&desk, None, limit, None).and_then(|ended| {
+        if ended.summary.is_empty() {
+            return Err(format!(
+                "the run ended with no summary (outcome={}); what it wrote is in the working directory.{}",
+                ended.how,
+                deliverables::status(&desk.session, &desk.deliverables)
+            ));
+        }
+        let books = books_of(&desk, LEAD_NAME)?;
+        Ok(receipts::with_results(&ended.summary, &books))
+    });
+    if let Ok(answer) = &answer {
+        // What goes out if the time ends while the receipts are compiled.
+        desk.session.last_words(answer);
     }
-    Ok(ended.summary)
+    // The receipts are evidence and not the work: neither a fault nor a
+    // defect in them may cost the answer.
+    let closed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        receipts::close(&desk, &answer)
+    }))
+    .unwrap_or_else(|_| Err("it broke off (a defect in the harness)".to_string()));
+    if let Err(e) = closed {
+        desk.session
+            .log(&format!("om-ple: the receipts were not compiled: {e}"));
+    }
+    answer
 }
 
 /// Runs one agent for at most `limit`: the lead, or a subagent on `packet`
@@ -588,8 +608,12 @@ pub fn run_agent(
     let mut store = DirStore::open(record.join("store")).map_err(|e| e.to_string())?;
     std::fs::write(record.join("plan.bin"), plan.encode())
         .map_err(|e| format!("the run's plan cannot be recorded: {e}"))?;
+    match om_times::Writer::create(&record, om_times::Side::Harness, sha256(&plan.encode())) {
+        Ok(log) => model.timed(log),
+        Err(e) => session.log(&format!("om-ple: the run is not timed: {e}")),
+    }
     let mut journal = FileJournal::create(&record.join(FILE_JOURNAL)).map_err(|e| e.to_string())?;
-    let agent = packet.map_or("lead".to_string(), Packet::name);
+    let agent = packet.map_or(LEAD_NAME.to_string(), Packet::name);
     desk.board.note(
         "run",
         &[
@@ -621,6 +645,17 @@ pub fn run_agent(
     );
     let log = ran.as_ref().map_or_else(|abort| &abort.log, |run| &run.log);
     close_record(session, &record, journal, log, ran.is_ok());
+    let facts = match model.close_times() {
+        Some(Ok(head)) => format!("times_head: {head}\n{NO_TRANSCRIPT}\n"),
+        Some(Err(e)) => {
+            session.log(&format!("om-ple: the run is no longer timed: {e}"));
+            format!("{NO_TRANSCRIPT}\n")
+        }
+        None => format!("{NO_TRANSCRIPT}\n"),
+    };
+    if let Err(e) = std::fs::write(record.join("run.txt"), facts) {
+        session.log(&format!("om-ple: the run's facts were not written: {e}"));
+    }
     let run = ran.map_err(|e| e.to_string())?;
     session.log(&format!(
         "om-ple: run closes (outcome={:?}, turns={}, tool_calls={}, tokens={}, faults={})",

@@ -251,7 +251,10 @@ fn numbers_are_worked_in_the_calculator_and_kept_in_a_workbook() {
     let mut ws = connect("gemini-test", &base);
     send(&mut ws, task(3600, json!([])));
     let seen = evaluate(&mut ws, HashMap::new());
-    assert_eq!(seen.done, "P = 38160 lb");
+    assert_eq!(
+        seen.done,
+        "P = 38160 lb\n\nResults of the computation workbook, each recomputed by a second route:\n- P = 38160 lb\n"
+    );
     let book = String::from_utf8(seen.files["notes/book.jsonl"].clone()).unwrap();
     assert_eq!(book.lines().count(), 5, "{book}");
     assert!(book.contains(r#""recheck":"P","formula":"q*s*s + f*s*s","shows":"agrees""#));

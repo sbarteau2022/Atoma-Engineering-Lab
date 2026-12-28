@@ -442,6 +442,11 @@ impl Book {
         })
     }
 
+    /// What a formula over the book's lines comes to, in SI.
+    pub fn worked(&self, e: &Expr) -> Result<Rat, Refused> {
+        Ok(expr::evaluate(e, &self.values)?.0.si)
+    }
+
     /// The names of the lines, in the order they came.
     pub fn names(&self) -> &[String] {
         &self.order

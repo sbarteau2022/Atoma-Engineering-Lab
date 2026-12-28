@@ -25,8 +25,14 @@ const NO_READING: &str =
 const NO_TAP: &str = "the run was not timed (run om-loop with --tap)";
 const UNWRITTEN: &str =
     "the run did not close and wrote no transcript; om-loop recover keeps the chain and store only";
+const NOT_KEPT: &str =
+    "the run says it keeps no transcript; each request's digest is in times.log only";
 const NOT_ASKED: &str = "the loop could not ask the model, so nothing was sent";
 const BEFORE: &str = "it was made by the run this one was started from, whose times.log has it";
+
+/// The line of `run.txt` by which a run says it writes no transcript: a missing
+/// one is then no sign of a folder that was changed.
+pub const NO_TRANSCRIPT: &str = "transcript: not kept";
 
 /// What an agent was doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -255,7 +261,8 @@ impl Recorded {
     /// did not close and whose transcript is absent or lists no request the
     /// requests are not compared, and the report says so; the count against
     /// the chain's attempts below still holds. A transcript that cannot be
-    /// read stays an error.
+    /// read stays an error. A run that said in `run.txt` that it keeps none
+    /// ([`NO_TRANSCRIPT`]) is not compared either.
     ///
     /// Returns whether the requests were compared, or why not.
     fn hold_times(&self, dir: &Path) -> Result<Had<bool>, String> {
@@ -274,7 +281,10 @@ impl Recorded {
             .filter(|d| *d != Digest32::ZERO)
             .collect();
         let sent = transcript(dir)?;
-        let checked = if sent.is_empty() && !self.finished() {
+        let facts = om_harness::run_facts(dir).map_err(|e| e.to_string())?;
+        let checked = if sent.is_empty() && facts.iter().any(|l| l == NO_TRANSCRIPT) {
+            Err(NOT_KEPT.to_string())
+        } else if sent.is_empty() && !self.finished() {
             Err(UNWRITTEN.to_string())
         } else {
             Ok(true)

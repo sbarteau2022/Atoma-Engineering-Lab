@@ -18,7 +18,7 @@
 //! The graph is made from the board alone: no word of an engineer's own
 //! report is in it.
 
-use crate::board::{Board, Finding, Package, Seat, Sitrep, State, RESULT};
+use crate::board::{Board, Finding, Package, Seat, Sitrep, State, LEAD, RESULT};
 use crate::packet::Role;
 use om_harness::sha256;
 use std::collections::{BTreeMap, BTreeSet};
@@ -171,7 +171,7 @@ impl Graph {
             }
         }
         for ((agent, _), text) in &books {
-            if agent == "lead" {
+            if agent == LEAD {
                 graph.lines(agent, text);
             }
         }

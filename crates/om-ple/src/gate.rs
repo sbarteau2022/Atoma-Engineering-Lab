@@ -19,7 +19,7 @@
 //! is a line of the board's record and of the log.
 
 use crate::board::RESULT;
-use crate::delegate::{result_files, unpackaged, LEAST_LEFT, LEAST_TO_SIGN, WHOLE};
+use crate::delegate::{result_files, spreadsheets, unpackaged, LEAST_LEFT, LEAST_TO_SIGN, WHOLE};
 use crate::deliverables::missing;
 use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
@@ -139,6 +139,14 @@ impl FinishGate {
                     return Err(format!(
                         "The package is not handed in: {}",
                         unfit.join("; ")
+                    ));
+                }
+                let sums = workspace::sums(&desk.session, &packet.root, &packet.owns)?;
+                let (_, stale) = spreadsheets(&desk, &sums)?;
+                if !stale.is_empty() {
+                    return Err(format!(
+                        "The package is not handed in: {} is no longer what the calculator writes from your workbook. Export it again with calc.",
+                        stale.join(", ")
                     ));
                 }
                 let open = open_lines(&desk, &packet.agent());

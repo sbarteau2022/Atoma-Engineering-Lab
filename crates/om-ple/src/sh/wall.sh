@@ -1,6 +1,7 @@
 # Whether the user UID can be used as a wall: it can work in a folder of its
-# own, and can write nothing of the real one. Written in this repository
-# (packet BRIGADE-PLE, 2026-12-28).
+# own, and can write nothing of the real one.
+#
+# Provenance: written in this repository (packet BRIGADE-PLE, 2026-12-28).
 #
 # Run by `crate::workspace::wall` as: bash -c THIS wall WORKDIR UID
 # Prints "walled", or "open: " and why not.

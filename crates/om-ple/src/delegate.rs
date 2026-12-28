@@ -28,7 +28,7 @@
 //! - A subagent is told how long it has, and nothing of tokens or cost. One
 //!   that was stopped before it finished has nothing certified.
 
-use crate::board::{Finding, Package, Seat, State, Unsigned, RESULT};
+use crate::board::{Finding, Package, Seat, State, Unsigned, LEAD, RESULT};
 use crate::context::{scoped, Graph};
 use crate::coordinate::watched;
 use crate::packet::{self, clip, within, Packet, Role, BLOCKED};
@@ -156,6 +156,66 @@ fn workbooks(desk: &Desk, of: impl Fn(&str) -> bool) -> (Vec<(String, String)>, 
     (files, open)
 }
 
+/// The calculator's books behind the work of `agent`, each with a name for its
+/// sheet: an engineer's own, or for the lead its own and every engineer's. No
+/// signer's reckoning is among them.
+pub fn books_of(desk: &Desk, agent: &str) -> Result<Vec<(String, om_calc::Book)>, String> {
+    let packages = desk.board.packages();
+    let mut out = Vec::new();
+    for ((of, path), text) in desk.board.books() {
+        if of == agent || (agent == LEAD && packages.contains_key(&of)) {
+            let book = om_calc::Book::read(&text).map_err(|e| format!("{of}, {path}: {e}"))?;
+            out.push((sheet_name(&of, &path), book));
+        }
+    }
+    Ok(out)
+}
+
+/// The name of the sheet of the book `agent` keeps at `path`.
+pub fn sheet_name(agent: &str, path: &str) -> String {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    let stem = file.strip_suffix(".jsonl").unwrap_or(file);
+    format!("{agent} {stem}")
+}
+
+/// The books of `agent` as one spreadsheet, and its digest.
+pub fn spreadsheet(desk: &Desk, agent: &str) -> Result<(Vec<u8>, String), String> {
+    let books = books_of(desk, agent)?;
+    if books.is_empty() {
+        return Err("nothing was worked in the calculator yet".to_string());
+    }
+    let bytes = om_calc::xlsx(&books).map_err(|e| e.to_string())?;
+    let sum = om_harness::sha256(&bytes).to_string();
+    Ok((bytes, sum))
+}
+
+/// Whether a spreadsheet among `sums` is still what the calculator would
+/// write: one line for each, and the paths of those that are not.
+pub fn spreadsheets(desk: &Desk, sums: &str) -> Result<(Vec<String>, Vec<String>), String> {
+    let exports = desk.board.exports();
+    let (mut said, mut stale) = (Vec::new(), Vec::new());
+    for (sum, path) in sums.lines().filter_map(|l| l.split_once("  ")) {
+        match exports.get(path) {
+            Some((agent, _)) if spreadsheet(desk, agent)?.1 == sum => said.push(format!(
+                "{path} is what the calculator writes from the workbooks: its formulas and values are theirs"
+            )),
+            Some(_) => {
+                said.push(format!(
+                    "{path} was written by the calculator and is no longer what it writes: the file was changed, or the workbooks have more lines now"
+                ));
+                stale.push(path.to_string());
+            }
+            None if path.ends_with(".xlsx") || path.ends_with(".xlsm") || path.ends_with(".ods") => {
+                said.push(format!(
+                    "{path} is a spreadsheet the calculator did not write: hold each number in it against the workbooks"
+                ));
+            }
+            None => {}
+        }
+    }
+    Ok((said, stale))
+}
+
 /// What one group of signers reads.
 struct Signing<'a> {
     scope: &'a str,
@@ -179,10 +239,11 @@ fn sign(
     brief: impl Fn(Seat, &[String], &str) -> Result<String, String>,
 ) -> Result<Unsigned, String> {
     let of = |agent: &str| match signing.scope {
-        RESULT => agent == "lead" || desk.board.package(agent).is_some(),
+        RESULT => agent == LEAD || desk.board.package(agent).is_some(),
         scope => agent == scope,
     };
     let (books, open) = workbooks(desk, of);
+    let (sheets, _) = spreadsheets(desk, signing.sums)?;
     let mut packets = Vec::new();
     for seat in signing.seats {
         let role = Role::Signer(*seat);
@@ -224,6 +285,9 @@ fn sign(
         packet
             .brief
             .push_str(&list("The workbooks behind them, which calc shows", &named));
+        packet
+            .brief
+            .push_str(&list("The spreadsheets among them", &sheets));
         packet.brief.push_str(&list(
             "Lines of the workbooks that no second route has reached: what rests on one is a fault",
             &open,
@@ -509,9 +573,11 @@ pub fn result_files(desk: &Desk) -> Vec<String> {
     files
 }
 
-/// The files the task asks for that no package in the real folder made.
+/// The files the task asks for that no package in the real folder made. A
+/// spreadsheet the calculator wrote is nobody's own work and is not one.
 pub fn unpackaged(desk: &Desk) -> Vec<String> {
-    let made = desk.board.integrated();
+    let mut made = desk.board.integrated();
+    made.extend(desk.board.exports().into_keys());
     let of = |file: &&String| {
         !made
             .iter()

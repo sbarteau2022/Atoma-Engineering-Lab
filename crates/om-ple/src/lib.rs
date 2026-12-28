@@ -25,6 +25,7 @@ pub mod mcp;
 pub mod model;
 pub mod packet;
 pub mod plan;
+pub mod receipts;
 pub mod session;
 pub mod stream;
 pub mod tools;

@@ -8,13 +8,14 @@
 //! the optional `OM_PLE_*` settings ([`om_ple::model::Settings`]). The key is
 //! never printed. `OM_PLE_RECORDS` names a folder to keep each task's record
 //! in (plan, log and store of every run, which hold the task's text);
-//! without it a record is removed when its task ends.
+//! without it a record is removed when its task ends. `om-ple replay RECORD`
+//! replays one that was kept.
 
 use om_ple::egress::Proxies;
 use om_ple::model::Settings;
 use om_ple::Server;
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 fn start() -> Result<(Server, TcpListener), String> {
@@ -47,7 +48,37 @@ fn start() -> Result<(Server, TcpListener), String> {
     Ok((server, listener))
 }
 
+/// `om-ple replay RECORD [FOLDER]`: the record's decisions made again and its
+/// receipts compiled again ([`om_ple::receipts::replay`]).
+fn replay(args: &[String]) -> ExitCode {
+    let (record, folder) = match args {
+        [record] => (record, None),
+        [record, folder] => (record, Some(Path::new(folder))),
+        _ => {
+            eprintln!("usage: om-ple replay RECORD [FOLDER OF THE FILES HANDED IN]");
+            return ExitCode::from(2);
+        }
+    };
+    let (said, code) = match om_ple::receipts::replay(Path::new(record), folder) {
+        Ok(said) => (said, ExitCode::SUCCESS),
+        Err(said) => (said, ExitCode::FAILURE),
+    };
+    for line in said {
+        println!("{line}");
+    }
+    code
+}
+
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.split_first() {
+        Some((word, rest)) if word == "replay" => return replay(rest),
+        Some((word, _)) => {
+            eprintln!("om-ple: {word:?} is not known; it takes `replay`, or nothing to serve");
+            return ExitCode::from(2);
+        }
+        None => {}
+    }
     match start() {
         Ok((server, listener)) => {
             eprintln!(

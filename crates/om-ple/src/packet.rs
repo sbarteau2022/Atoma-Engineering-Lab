@@ -13,7 +13,7 @@
 //! means a file outside it. The other half, that a link inside may not lead
 //! out, is kept where a path is used ([`crate::workspace::inside`]).
 
-use crate::board::{texts, Board, Package, Seat, State, RESULT};
+use crate::board::{texts, Board, Package, Seat, State, LEAD, RESULT};
 use om_json::Node;
 
 /// Where the workspaces are.
@@ -218,7 +218,7 @@ fn kept(name: &str) -> bool {
         .rsplit_once("-r")
         .is_some_and(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     round
-        || [RESULT, "coordinator", "lead"].contains(&name)
+        || [RESULT, "coordinator", LEAD].contains(&name)
         || Seat::ALL.iter().any(|s| {
             name.strip_prefix(s.prefix())
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
