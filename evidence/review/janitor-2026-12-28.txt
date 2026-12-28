@@ -1,0 +1,58 @@
+Janitor run 2026-12-28 (routine "Daily janitor v7", Central time)
+Base: origin/main e29b810 (merge of PR 317). Window swept: a54cd59 (origin/main at the previous
+scheduled run, 2026-12-27 05:37 Central)..e29b810, 22 first-parent commits,
+505 files changed (+31,676 / -70,755 lines).
+
+STEP 0: BRANCHES. Every commit of these 78 remote branches is in origin/main and none is the head of
+an open PR (open: 311, 312, 316):
+  claude/bugfix-frontier-1798240594, claude/bugfix-harness-1798238120, claude/bugfix-harness-tail-179825
+  0093, claude/bugfix-mid-crates-1798239185, claude/bugfix-sched-1798239636, claude/bugfix-small-crates-1
+  798237743, claude/coord1-live-1797984451, claude/piece-parity-results, claude/ple-entry-clean-179822200
+  8, claude/project-thread-0xjo64, claude/project-thread-0xjo64-gap, claude/project-thread-308ntd, claude/
+  project-thread-42a96l, claude/project-thread-441lx4, claude/project-thread-4jqnzs, claude/project-threa
+  d-7psh64, claude/project-thread-c5xh0d, claude/project-thread-gs3phd, claude/project-thread-h9rquv, clau
+  de/project-thread-hvnjld, claude/project-thread-j39gwa, claude/project-thread-j41gva, claude/project-th
+  read-lqvyhg, claude/project-thread-mc96ms, claude/project-thread-mq3p1u, claude/project-thread-o2fx4p, c
+  laude/project-thread-pi18sr, claude/project-thread-psstyb, claude/project-thread-qsktgr, claude/project
+  -thread-s9hoo6, claude/project-thread-sea30y, claude/project-thread-shfniu, claude/project-thread-sz292
+  f, claude/project-thread-tpfnin, claude/project-thread-uuokev, claude/project-thread-vsifyu, claude/proj
+  ect-thread-wv1pyo, claude/project-thread-xzksn1, claude/project-thread-yebbp2, claude/project-thread-ys
+  h38f, claude/remove-unread-sandbox-copies, codex/om-coord-shared-name-rule, codex/om-harness-model-shar
+  ed-readers, submit/block-1-conjunction-order, submit/conv-windows-joined, submit/docs-upkeep, submit/doc
+  s-upkeep-2026-12-23, submit/docs-upkeep-2026-12-24, submit/flux-clk-1-instrument, submit/fork-1-r22, sub
+  mit/govern-2-handback, submit/harness-verification, submit/helix-0-stage-a, submit/m1-ai1-2026-12-23, su
+  bmit/m1-att-2026-12-22, submit/m1-gdb-2026-12-22, submit/m1-gpubusy-2026-12-22, submit/m1-inf1d-2026-12
+  -22, submit/m1-pr170-2026-12-22, submit/m1-recordcost-2026-12-22, submit/m1-res-2026-12-22, submit/m1-ro
+  wsprof-2026-12-22, submit/m1-share-2026-12-22, submit/m1-ts1e-2026-12-22, submit/m1-unp-2026-12-22, subm
+  it/mac-baseline-red-2026-12-26, submit/metal-compile-ci, submit/night-fixes-2026-12-23, submit/night-fi
+  xes-2026-12-24, submit/night-fixes-2026-12-25, submit/night-fixes-2026-12-26, submit/night-fixes-2026-1
+  2-28, submit/om-loop-workspace-jail, submit/serve-pieces-512, submit/tc-0-ff-read, submit/two-plane-desi
+  gn-docs, submit/why-1-bound-contract, submit/xport-0-transport-audit
+  REFUSED: `git push origin --delete <branch>` exits non-zero for each (the session proxy does not
+  allow ref deletion). Not worked around; the owner deletes them from the Mac.
+
+STEP 1: DELETIONS. The only open row in ONE_MIND §8.9 is DEL-5, marked M1 (mlx-feature code).
+  Not deleted here; it waits for a run that can build and test it on the M1. No §8.7 row changed.
+
+STEP 2: GATES (on submit/docs-upkeep-2026-12-28, no code changed, so no cargo test is owed):
+  GitHub CI on main e29b810: scope success; the other jobs skipped by path filter (none red).
+  om-freeze verify (26 entries ok), check holes, boundary, doc, prov syn, claims, wiring,
+    intake parity: all exit 0.
+  fold_log.py --check-pr origin/main, gen_index.py --check: exit 0. check_readme.py: README OK.
+
+STEP 3: NO SYNTHETIC CODE. Searched the added non-test lines of crates/*/src, native/rt and
+  scripts for todo!/unimplemented!/TODO/FIXME/placeholder/stub/mock/fake/dummy/hard-coded, for
+  model-family names, and for known model constants (vocab sizes, rope theta, eos ids).
+  - No stubs, TODO-returns or model constants in Rust or C++ source.
+  - "todo" hits (om-calc book.rs:412-419, om-ple context.rs:314-328) are work-list variables.
+  - "placeholder" hits in om-ple context.rs:458, plan.rs:97/114, tools.rs:476 are the QA prompt's
+    own ban on placeholders; om-sched abi.rs:1028-1076 documents the protocol's placeholder token 0.
+  - Qwen names in scripts/bench/leftovers/record.py:2,24 and scripts/kaggle/pass_t4.py:28 pin the
+    model a measurement ran on (revision-pinned); measurement config, not model facts in code.
+  - FOR THE OWNER: scripts/ple/scripted_model.py (new, packet BRIGADE-PLE) is a scripted stand-in
+    model endpoint living outside any tests/ folder. Its docstring says plainly it is no model and
+    is only for the kit's packaging check, and nothing in the repo imports it. Not synthetic by
+    pretence, but it is a mock outside tests; consider moving it under a tests/ or fixtures path.
+    Not moved here (not a deletion row, and the brigade thread may reference the path).
+
+STEP 4: README AND INDEX. gen_index.py and check_readme.py report nothing stale; no edit.
