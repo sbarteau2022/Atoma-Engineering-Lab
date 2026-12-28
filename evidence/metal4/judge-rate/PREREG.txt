@@ -24,3 +24,12 @@ Fixed after the pilot (run 52196158063, 8 bits, ranks 1500 to 1505; its 4-bit jo
   different kernel answers. The pilot's misses were not read.
   The data: revision bdd27f4d94b9c1f951818a7da7fd7aeea5dbff1a, SHA-256 2df9083338b4abd6bceb5635764dab5d833b393b55759dffb0959b6fcbf794ec.
   Six parts of 250 ranks at each width. No part prints a rate; all twelve are read together, once. A job without a machine is run again.
+
+READ ONCE, all twelve parts together, 2026-12-28 (run 52199097774; READING.txt; the parts are the .tsv.gz, SHA256SUMS of the plain files)
+  Ours over mlx8, both widths: misses 227 to 172 of 99,000, ratio 1.319 (95 %: 1.080 to 1.623); at 4 bits 1.412 (1.066 to 1.881), at 8 bits
+  1.232 (0.933 to 1.662). By the rule: MORE OFTEN.
+  Beside it, deciding nothing: main over mlx8 is 1.296 (1.059 to 1.593), ours over main 1.018 (0.869 to 1.202), and the size of the error is
+  1.015 of mlx8's for main and 1.0145 for ours. So the two new kernels show no difference from main's; what misses more is something main and
+  ours share and mlx-lm does not. What, this does not say. Part of it may be the bound, which leans to MLX's side (S and O share its kernels).
+  The rates are three times the expected 0.06 %, for every arm. The largest single miss is mlx8's (2.185 of the bound).
+  The limit stays. Nothing goes to main by this.
