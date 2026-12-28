@@ -1,3 +1,4 @@
+# Provenance: written in this repository for the MLX GPU throughput comparison. Consumer: om-server operators.
 """Compare default and --gpu-throughput on one MLX checkpoint, in ABBA order.
 
 python3 -I -B scripts/bench/gpu_throughput.py target/release/om-server MODEL NEW_OUTPUT_DIR
