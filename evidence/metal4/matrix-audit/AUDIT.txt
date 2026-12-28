@@ -1,0 +1,163 @@
+Matrix audit: where the matrix math runs, how, what fusing can buy, the Metal 4.1 kernel, and the split K/V design
+2026-12-28. Provenance: written in this repository at 5f54b3d4 (branch claude/project-thread-cxm1ab, main a509728f merged in).
+Asked by the owner, 2026-12-28 17:07Z: "the audit on the matrix math, where it happens, how it happens, fusing the kernel
+potential, the metal 4.1 kernel audit and split kv design and certify it".
+
+Labels. READ: in the code at the line given. RAN: run today in the cloud session (Linux, no Metal), command and output named.
+MEASURED: an earlier run of this project, file named. DERIVED: arithmetic on READ or MEASURED numbers, the program named.
+EXTERNAL: a publication. HYPOTHESIS: proposed here, not measured. Nothing here was run on Metal today.
+Files: X = native/rt/rt_mlx_model_executor.cpp, R = native/rt/rt_qmv_rows.h, P = native/rt/rt_paged_sdpa.h/.cpp,
+M4 = sandbox/metal4/native/rt/rt_metal4_tensorops.mm (unchanged copy of the source engine's file; MANIFEST.sha256 verified
+today, 4 of 4 OK). Model: Qwen3.5-0.8B, the one checkpoint the MLX engine serves.
+
+==========================================================================================================================
+A. WHERE THE MATRIX MATH HAPPENS
+==========================================================================================================================
+A1 [READ] One decode pass of the served engine (Metal, library math, 1 to 8 streams) is X:2063 build_rows. It builds ONE graph
+   for all rows. Every weight product in it is one call of linear_rows (X:1202), which on Metal is one launch of the row
+   kernel rt_qmv_rows (R:170). Call sites: q, k, v, o (X:2094, 2103, 2104, 2140); the recurrence's qkv, z, b, a, out (X:1530 to
+   1643 through gated_delta_rows, called at X:2164); gate, up, down (X:2171); the output head (X:2174).
+A2 [DERIVED, scripts/verify/matrix_inventory.py, inventory.txt] From the checkpoint's config alone: 6 attention layers of 7
+   products and 18 recurrent layers of 8, plus the head: 187 products a pass, 751,894,528 multiply-adds for each row, and
+   761.9 MiB (8-bit) or 403.3 MiB (4-bit) of weights read once a pass. The head (248,320 x 1,024, tied to the embedding) is
+   34 % of those bytes. 187 is the number the reviewers of 2026-12-28 reached by reading (review-2026-12-28.md).
+A3 [READ] Attention's own products (scores Q.K and the weighted sum P.V) are inside the paged kernels of P: MLX 0.32.5's
+   vector attention kernels (sdpa_vector, sdpa_vector_2pass_1/_2) ported with one change, the K/V address (pool page through
+   the block table). All streams of a pass take one launch a layer (X:1732 attention_streams, P paged_sdpa_streams). K/V is
+   bf16 in the page pool. No K/V quantization exists in the served engine (P header: "Lossless only (Q12)").
+A4 [READ] The recurrence's state update is MLX's own kernel (mx::fast::gated_delta_update, X:1519), one call a layer for all
+   rows. Norms, rotation, SwiGLU, the gates and the residual adds are MLX graph nodes, one launch each.
+A5 [READ] Other paths. A single sequence's prompt and its lone decode (build_step) use MLX's own product
+   (mx::quantized_matmul, X:1131): the vector kernel for one row, MLX's matrix kernels for a piece of many rows. Off Metal:
+   MLX's product in calls of at most 7 rows, or rt_cuda_rows.h on CUDA (X:1189 library_rows). Exact math: rt_exact_qmv
+   (X:1128). Fixed math: rt_fx_qmv_rows (X:3095). None of these is the served default on the M1.
+A6 [READ + EXTERNAL] No matrix hardware is used anywhere on the M1 path, and none exists there. Every product above is
+   ordinary shader arithmetic. ONE_MIND §3.4.5 form (c) names this hole; LIT-A-KERN-05: the published matmul2d gain is on
+   M5 Neural Accelerators and earlier chips bypass it; LIT-A-KERN-03 (arXiv 2606.12765, on an M4 Max): matmul2d "runs on the
+   GPU shader cores" with no dedicated matrix datapath.
+
+==========================================================================================================================
+B. HOW THE ROW PRODUCT COMPUTES, AND WHAT IS CERTIFIED OF IT
+==========================================================================================================================
+B1 [READ R:1-60, 70-160] rt_qmv_rows is MLX's one-row kernel (affine qmv_fast) with the loads moved: a threadgroup owns 8
+   output rows in two simdgroups of four, holds the packed weights, scales and biases of the current 512-column block, and
+   streams each row of x over them. For one row and one output the statements and their order are qmv_fast's, so a row's
+   value does not depend on its neighbours or on the number of rows. A thread's state does not grow with the rows (about 62
+   registers by hand count, DERIVED in the file, not compiler output).
+B2 [RAN] native/rt/tests/run_tests.sh test_qmv_rows_emulated test_qmv_rows_check, today, ASan + UBSan: 3 and 7 tests, 0
+   failures. The served body, run on the CPU against a port of qmv_fast: rows 1 to 16, 17, 31 and 32, "0 float outputs differ
+   from qmv_fast alone" at 4 and at 8 bits; the same test with the sum reversed changes 1,011 and 346 values, so the check can
+   fail. This certifies the arithmetic and its order as written. It does not certify what Apple's compiler makes of it.
+B3 [MEASURED, not re-run today] On Metal the bit rule is held by native/rt/tests/test_qmv_rows.cpp and
+   crates/om-server/tests/rows.rs on a real M1 (nightly 2026-12-21, Q0 PASS; rows 1 to 16 and 32 at UNP-M1 2026-12-22) and by
+   PR-MLX-3's gate 7, bit-identical to a stream alone (R-030).
+B4 [MEASURED] Speed of the kernel alone: T(8 rows)/T(4 rows) 1.20 and 1.34 (8 and 4 bits) against 3.42 and 4.00 for the body
+   it replaced, no cliff to 32 rows (PR-ROWS-2, hosted M1).
+B5 [DERIVED from MEASURED share-m1, HYPOTHESIS as a cause] One stream is close to the weight read. mlx-lm's lone step takes
+   20.99 ms at 8 bits and 11.94 at 4 on the hosted M1; the checkpoints differ by 358.6 MiB of weights, so if the 9.05 ms are
+   those bytes the machine reads about 40 MiB a ms, and the weight read alone is about 19 of the 21 ms at 8 bits and 10 of
+   the 12 at 4. Ours at one stream: 21.57 and 15.98. So at 8 bits and one stream there is nothing left for a matrix kernel
+   to win, and at 4 bits about 4 ms, which the row kernel's own 15 to 25 % deficit at 1 to 4 rows (PR-ROWS-2) accounts for.
+
+==========================================================================================================================
+C. WHAT FUSING CAN AND CANNOT BUY
+==========================================================================================================================
+C1 [MEASURED] The multi-stream gap is not in the products. With MLX's own product in our step it is still 1.89 and 1.56 of
+   mlx-lm's at 8 streams, and a full 8-row tile was killed by its own line (PR-TILE-M1). With every product, the recurrence
+   and the attention read taken out, our 8-stream step is still 37.9 ms against mlx-lm's 1.7 (PR-OUT-M1, 8-bit). Fusing
+   arithmetic cannot recover time that is not spent on arithmetic.
+C2 [DERIVED] What fusing can remove is launches, which cost host time to encode, not bytes. Of 187 products, 90 go if the
+   projections that read one input are grouped: (q, k, v) in 6 layers, (gate, up) in 24, (qkv, z, b, a) in 18. The weights are
+   already stacked without extra memory for the one-stream fused program (X:1080 stack_projections; members are views of
+   the stacked array), and build_rows does not use them. With the row kernel a grouped launch gives each output row the
+   statements it has alone (B1), so the bits should not move; that is to be shown by rows.rs on Metal, not assumed.
+   MEASURED before, one stream only: about 0 on decode, 5 to 6 % on the first token.
+C3 [the decision line] Whether C2 is worth building is what PR-PASS-M1 reads (run 52342120159, queued): encode_ms and
+   graph_nodes a pass at 4 and 8 streams. Written here before that run is read: grouped projections are built if encode
+   plus host CPU is at least 0.30 of the pass at 8 streams on both checkpoints, and are not built if it is under 0.15.
+   Between the two, the kill test of the review stands (a probe; under 3 % at 4 streams ends it).
+C4 [READ + MEASURED] Refused or small, as the review found and this audit re-read: residual add with the norm (all norms,
+   gates and copies are 4 % of the 8-stream step; highest risk to the bits); the head's finite check with the argmax (7
+   launches to 3, 1 to 2 %). The 2 to 4 row form of the row kernel is the kernel thread's packet.
+C5 [READ M4:31-52 + EXTERNAL] The tensor-ops weight product (rt_m4_block_scaled_int4_matmul) is not a candidate on the M1:
+   it needs the weights in int4 with power-of-two block scales, which is a different quantization of the checkpoint (new
+   numbers, new accuracy gate), and it runs on the same shader cores (A6). On an M4 Max, FP8 matmul2d is 0.87 to 0.94 of FP16
+   and "a memory-footprint feature, not a performance feature" (LIT-A-KERN-03).
+
+==========================================================================================================================
+D. THE METAL 4.1 SPLIT K/V KERNEL, READ AGAIN IN THE SANDBOX COPY
+==========================================================================================================================
+D1 [READ] The audit of 2026-12-13 (evidence/intake/metal4-splitkv/AUDIT.txt) holds line for line in the sandbox copy: the
+   tile is 16 rows and a split is 64 keys (M4:164-166); each split stores partials for all 16 rows by D columns as float32
+   (M4:261); nothing is accumulated across key blocks inside a threadgroup; the reduce recomputes two exponentials a split
+   for each of D columns (M4:281-293); the score product's reduction extent is dynamic (M4:177).
+D2 [DERIVED, inventory.txt; NEW] For the model we serve the padding is worse than that audit's shape. It measured Hq = 16
+   over Hkv = 2 (8 real rows of 16). Qwen3.5-0.8B has 8 query heads over 2 K/V heads: 4 real rows of 16, 75 % padding at one
+   new token. Its "about parity when the tile is full" was derived at 50 %.
+D3 [READ; NEW, corrects project memory] Rows of different streams cannot share a tile. A tile multiplies its rows by one
+   K block, and each stream has its own K/V. The note "two streams in a tile would fill it" (project memory,
+   fused-metal-kernel, 2026-12-26) is wrong. Only rows of one sequence against the same keys can share: the query heads of
+   one K/V head, and the rows of a draft's verify pass. Four verify rows would fill a tile on this model.
+D4 [READ M4:415-472, 506-600, 737-784, 1095-1264; NEW] The kernel lives outside MLX. It has its own Metal 4 command queue,
+   allocator, argument tables, residency set and buffers, and its own commit. Our step is one MLX graph on MLX's queue,
+   and the step run ahead depends on that. Calling this kernel from a step needs the graph evaluated before each of the 6
+   attention layers and the result copied back: six waits a step and no step run ahead. Its inputs are also its own
+   copies of K/V ([Hkv][ctx][D] dense), not our page pool through a block table.
+D5 [MEASURED] It does not start on GitHub's hosted M1 ("MTL4 command queue/allocator unavailable", PR-SPLITKV-M1). A real M1
+   reports the tensor ops supported and the kernels compiled (R-015, 2026-12-13). Its speed on any M1 is not measured.
+D6 [READ M4:25-29, header lines 38-41; NEW] V's block scales run along the context, one scale for 32 keys. A new token's V
+   cannot be written into that form until its 32-key block is complete, or the block's scale is chosen before its values
+   are known. The source has no quantize-on-write kernel (its own F7). The scales are powers of two only (E8M0).
+D7 [EXTERNAL] LIT-A-KERN-03, M4 Max: attention fused on the tensor path is slower than the decomposed path, "matrix-unit and
+   split-K variants 3.6-5x slower, at S <= 8192". That is a second machine agreeing with the owner's own M5 Pro result
+   (0.48 to 0.63 of bf16 attention's speed at 8k and 32k, ahead only at 128k).
+D8 [DERIVED, inventory.txt] What K/V is worth on this model. At 4,096 tokens one stream's attention reads 48 MiB of K/V a
+   step: 6 % of the weights' bytes at 8 bits, 12 % at 4. At 8 streams of 4,096 it is 384 MiB, half of the 8-bit weights. A
+   3.76 times smaller K/V therefore saves at most about 7 ms of an 8-stream step at that length (at 40 MiB a ms), and
+   under 1 ms for one stream. The larger effect is memory: 12 KiB a token in bf16 against about 3.2.
+
+==========================================================================================================================
+E. THE SPLIT K/V DESIGN
+==========================================================================================================================
+E1 [READ P:1-16, A3] The served attention is already a split K/V kernel. MLX's two-pass vector kernel, which P ports, cuts
+   the keys into `blocks` splits, keeps a running maximum, sum and output inside each split across all its keys, and merges
+   the splits in a second pass. It has none of D1's three faults: no padding rows, one partial a split, no repeated
+   exponentials. What the Metal 4.1 kernel adds to it is two things only: 4-bit K/V, and matmul2d tiles.
+E2 The tiles are refused for the M1 on the evidence in hand: A6 (no hardware), D2 (75 % padding), D4 (outside the graph), D7
+   (published, slower), and the owner's own run. This is not a statement about the M5 family, where LIT-A-KERN-05 reports a
+   gain and this project has no machine.
+E3 The 4-bit K/V is a separate question and the design that survives is this, none of it built:
+   (a) a page format, not a kernel: a full page of the pool is rewritten in 4 bits when it fills, by a rule of position
+       alone; the open tail stays bf16 and is read through the existing new-key path of the paged kernels;
+   (b) read by the paged kernels' address function, in plain Metal, inside the MLX graph: it runs on the hosted M1, keeps
+       the single graph and the step run ahead, and keeps prefix reuse (pages stay the unit);
+   (c) blocks of 32 keys fit a 64-token page as two blocks, which answers D6 for full pages.
+E4 Conditions it must meet before it can be served, each a gate to write, not a claim:
+   (1) It is a lossy choice. Q12 keeps the lossy class closed until the regulator is proven on lossless choices. MEASURED so
+       far: a 4-bit cache beside a full state costs 0.011 nats a token at 48 % of the bytes (ONE_MIND §3.3.2, the om-engine-ir
+       audit), in an affine form; the E8M0 block form is not measured.
+   (2) The bits a token reads must not depend on the piece length or on reuse: inside a 256- or 512-token piece, keys of
+       pages that are already complete must be read in the 4-bit form too, as a token-by-token pass would read them.
+       Otherwise the judge has to pass for every piece length separately and a resumed prefix differs from a fresh one.
+   (3) PR-MLX-3's judge again on the 4-bit form, and the boundary gate at every page edge.
+   (4) Its share inside a running step first (the rule of §8.4.27 and §8.4.28), at 8 streams and 4,096 tokens, where D8 says the most
+       it can give is about 7 ms.
+
+==========================================================================================================================
+F. CERTIFICATION
+==========================================================================================================================
+CERTIFIED (read and run today, or read against a named earlier run):
+  F1 The inventory of A1, A2: 187 products a pass, their shapes and bytes. Program and output committed.
+  F2 The row product's arithmetic is MLX's one-row arithmetic for every row at 1 to 32 rows, 4 and 8 bits (B2, run today on
+     the CPU). On Metal it rests on the M1 gates of 2026-12-21/22 and R-030 (B3), not re-run today.
+  F3 The served attention is a two-pass split over bf16 pages with no K/V quantization (A3, E1).
+  F4 The sandbox copy of the Metal 4.1 file is the source's file, and findings F1 to F4 and F8 of the 2026-12-13 audit are
+     in it at the lines given (D1).
+NOT CERTIFIED, and why:
+  F5 The Metal 4.1 split K/V kernel, as a path of this engine: refused for the M1 (E2). No timing of it on an M1 exists.
+  F6 Any speed gain from fusing: none is measured. C2 is the one candidate with a decision line (C3); the rest are refused
+     or under 2 %.
+  F7 4-bit K/V: a design with four open gates (E4) and an owner's decision behind the first.
+  F8 B5's bandwidth figure: derived from two checkpoints on a virtual GPU, a ratio, not a measurement of the M1's bus.
+Independent review: this audit's author also wrote parts of the code it reads. The nightly review (not the author) takes
+PR 312 next; its verdict on this file is the independent one.
