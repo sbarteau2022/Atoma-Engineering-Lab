@@ -18,6 +18,7 @@ members = [
     "crates/om-harness-model",
     "crates/om-fixed",
     "crates/om-times",
+    "crates/om-energy",
     "crates/om-torus",
     "crates/om-regulator",
     "crates/om-transduce",

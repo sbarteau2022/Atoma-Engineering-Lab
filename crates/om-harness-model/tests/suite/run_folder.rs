@@ -601,6 +601,9 @@ fn a_run_that_leaves_in_an_error_after_its_loop_closes_its_folder_and_leaves_a_r
             "http_exchanges",
             "log_head",
             "times_head",
+            // Packet ENERGY-1: every run keeps an energy log, as it keeps
+            // a times log.
+            "energy_head",
             "plan_digest",
             "lane",
             "replay",
