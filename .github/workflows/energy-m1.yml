@@ -1,5 +1,6 @@
 # Packet ENERGY-1 (ONE_MIND.md §8.4.80): which energy counters a user, not root,
-# can read on GitHub's hosted M1. Runs the probe only; the owner's Mac is never used.
+# can read on GitHub's hosted Apple silicon (macos-latest; xcode-27 was not staffed in three tries
+# on 2026-12-28). Runs the probe only; the owner's Mac is never used.
 name: energy-m1
 
 on:
@@ -13,7 +14,7 @@ permissions:
 
 jobs:
   probe:
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
