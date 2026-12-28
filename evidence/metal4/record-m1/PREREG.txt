@@ -1,0 +1,49 @@
+PR-RECORD-M1: what fills the driver's `record` stage at 8 streams. 2026-12-28, before any run.
+Provenance: written in this repository.
+
+Seen (evidence/times/step-ledger/RESULTS-M1.txt; evidence/metal4/floor-m1/RESULTS.txt)
+  At 8 streams the step is two halves: the engine's execution, 34 to 36 ms, and the driver's `record` stage, 21 to 36 ms
+  (0.5 to 0.8 ms at 1 stream). Leaving the state's hash out, or the state unread, does not move the step (0.988, 1.002).
+  At 4 streams `wait` and `record` trade time between runs while the step stays.
+  The floor test had no times log, so it is not known whether `record` shrinks when the state is unread and `wait`
+  takes the time, or `record` stays and is not about the state at all.
+
+Read before this was written
+  1. `record` is Pipeline::conclude (om-drive/src/pipeline.rs). Per stream it reads and hashes each page the step wrote
+     (Recorder::page_ref: Engine::read_page, a memcpy of about 1 MB out of the pool's array, then SHA-256 on the driver's
+     thread), leases the stream's state from the engine, and hands the step to the log writer.
+  2. The hand-over is a bounded queue (writer.rs, sync_channel(QUEUE)). The writer takes steps in order and waits for
+     each state's digest. A writer that is behind makes the driver wait inside `record`.
+  3. A step's K/V are written to the pool's rows on the host inside the engine's execution (rt_mlx_model_executor.cpp,
+     rt_scatter_kv_rows), and the states are evaluated and synchronised there. Nothing in that path leaves GPU work for
+     a later reader, which is against the guess written in RESULTS-M1.txt.
+
+What is run (scripts/bench/step_inproc.sh record; .github/workflows/step-record.yml)
+  The floor patch's arms `served` and `nolease` (state not read at all), each as a journaled run, so each has a times
+  log; and scripts/bench/step_record.patch over it, which adds up `record`'s time by part and says it once a width:
+  pages (page_ref), lease (lease_snapshot), log (the hand-over to the writer), all. Never on a served path.
+  Prompts of 4,000 bytes, 160 tokens, 1, 4 and 8 streams, depth 1, pieces of 64, three runs an arm by turns.
+  Machines: GitHub's hosted M1 (3 cores), both checkpoints; and the owner's 8 GB M1 (8 cores), 8-bit, only our own
+  arms (mlx-lm ran that machine out of GPU memory in the floor test). The owner's machine is read by itself and is
+  marked if it is swapping.
+
+Hypotheses at 8 streams, served arm unless said, with what kills each
+  R1  pages + lease + log are at least 90 % of the `record` stage. 75 %. Under 70 %: the time is in conclude outside
+      Recorder::record (the regulator's events, the forward record), and that is split next.
+  R2  The hand-over (`log`) is the largest part and at least half of `record`. 50 %. It is the writer being behind.
+  R3  `pages` is under 8 ms a step (eight pages of about 1 MB read and hashed). 60 %. Over 15 ms: the page read is
+      the floor and it is not linear in the streams.
+  R4  In `nolease`, `record` falls to at most half of the served arm's. 55 %. If it does not fall, `record` is not
+      about the state, and R2 is dead with it.
+  R5  In `nolease`, `wait` rises by at least half of what `record` fell, the step staying within 0.95 to 1.05 of
+      served. 45 %. This is the trade. If `record` falls and `wait` does not rise, the step is shorter and the floor
+      test's 1.002 was wrong; the two tests are then read against each other.
+What is built from it
+  R2 and R4 hold, R5 does not: the writer's wait for digests is the cost; the digest is taken off the driver's wait
+     without changing a record's bytes (deeper queue or more digesters), and measured again.
+  R4 and R5 hold: removing work from `record` buys nothing because the engine's next pass slows by as much. Then the
+     limit is shared between the hashing threads and the engine's pass (cores or memory traffic), and the next test
+     pins it: the same arms with one digester thread and with the engine's host threads counted.
+  R3 fails high: the page read and its hash are moved (one read for all streams, or the hash on the writer's threads).
+  Nothing here turns anything on.
+Not shown by this: the server's HTTP path; prefill; depth 2.

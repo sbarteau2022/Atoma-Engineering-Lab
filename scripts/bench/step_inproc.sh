@@ -7,11 +7,12 @@
 #   out    the step with a part left out, and with MLX's memory kept resident or not (evidence/metal4/out-m1/PREREG.txt)
 #   floor  the step with the run record's state hash left out, and with MLX's command buffers left whole (evidence/metal4/floor-m1/PREREG.txt)
 #   ledger the step's stages and the bytes held, from a journaled run's own times log (evidence/times/step-ledger/PREREG-M1.txt)
+#   record the driver's `record` stage by part, with the state read and left unread (evidence/metal4/record-m1/PREREG.txt)
 #   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger <out dir>
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger|record <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
-[ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { sed -n 9p "$0" >&2; exit 2; }
+[ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { grep -m1 '^# Usage' "$0" >&2; exit 2; }
 WIDTH=${MODEL##*-} STREAMS=${STREAMS:-"1 4 8"} PIECES=${PIECES:-"64 256 512 1024"} SIZES=${SIZES:-"4000 16000"}
 mkdir -p "$2"; OUT=$(cd "$2" && pwd); W=$(mktemp -d); TREE=$PWD
 trap '[ ! -e "$W/tree" ] || git worktree remove --force "$W/tree"; rm -rf "$W"' EXIT
@@ -110,6 +111,32 @@ elif [ "$1" = floor ]; then
     { python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served ours-cap ours-nohash ours-nolease
       python3 -I scripts/bench/rows_tile_read.py "$OUT" mlxlm-served mlxlm-cap
       python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served mlxlm-served ours-nolease; } | tee "$OUT/summary.txt"
+elif [ "$1" = record ]; then
+    # PR-RECORD-M1: the floor patch's arms with a times log, and `record` split by part (step_record.patch, over it).
+    git worktree add -q --detach "$W/tree" HEAD
+    git -C "$W/tree" apply "$TREE/scripts/bench/step_floor.patch" "$TREE/scripts/bench/step_record.patch"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    cd "$W/tree"
+    for r in 1 2 3; do
+        [ $((r % 2)) = 1 ] && order="served nolease" || order="nolease served"
+        for a in $order; do
+            export OM_STEP_RUN_DIR="$OUT/runs/$a-r$r"
+            OM_FLOOR=$a one "ours-$a-r$r" ours "$W/ids-${BYTES:-4000}" none "$STREAMS" 64 "${NEW:-160}"
+            grep -q "OM_FLOOR arm=$a\$" "$OUT/ours-$a-r$r.stderr" || { echo "ours-$a did not say its arm" >&2; exit 1; }
+        done
+    done
+    unset OM_STEP_RUN_DIR
+    { for a in served nolease; do for r in 1 2 3; do
+        echo "== $a, run $r: record by part, one line a width in the order run ($STREAMS streams)"
+        grep OM_RECORD_SPLIT "$OUT/ours-$a-r$r.stderr"
+        for n in $STREAMS; do
+            echo "== $a, run $r, $n streams"
+            cargo run --release --offline --quiet -p om-report -- times "$OUT/runs/$a-r$r/streams-$n"
+        done
+      done; done; } > "$OUT/ledger.txt"
+    for d in "$OUT"/runs/*/streams-*; do find "$d" -type f ! -name times.log -delete; done
+    cd "$TREE"
+    { cat "$OUT/ledger.txt"; python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served ours-nolease; } | tee "$OUT/summary.txt"
 elif [ "$1" = ledger ]; then
     # No patch: the tree as it is. A journaled run and a run with no run directory by turns, three of each.
     ids "${BYTES:-4000}" "${STREAMS##* }"
