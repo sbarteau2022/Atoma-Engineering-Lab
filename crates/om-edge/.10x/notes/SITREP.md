@@ -17,3 +17,6 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | EDG-5 | low | three helpers and a macro column turn a field into a number where one conversion does | written per type | P1 |
 
 **Math.** None. Whole numbers only.
+
+**Found later:** EDG-6 (low), a header list limit of 1 byte passed `check` and then no HTTP/2 request was served; the least is now 1,024.
+**Stated, not changed:** a limit of one header field and clocks of one millisecond pass `check`: each serves, if narrowly.

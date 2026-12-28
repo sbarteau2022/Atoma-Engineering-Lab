@@ -5,6 +5,9 @@
 //! Provenance: written in this repository (packets SEC-1, HARDEN-1, GATE),
 //! moved here from `om-server` on 2026-12-25 (packet EDGE-2).
 
+use std::io::{stderr, Write};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
 use hyper::header::{HeaderName, HeaderValue, RETRY_AFTER, WWW_AUTHENTICATE};
 use hyper::{Request, StatusCode};
 use om_gate::origin::{judge, HostPolicy, Refusal};
@@ -14,6 +17,10 @@ use crate::request::{other_transfer_coding, seen, shown};
 
 /// The number of the decision's frame in the gate's log.
 pub const AUTH_SEQ: &str = "x-om-auth-seq";
+
+/// Whether it was said that the gate cannot decide: a fault that lasts is one
+/// line, however many ask.
+static SAID: AtomicBool = AtomicBool::new(false);
 
 /// Why a request goes no further.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,12 +85,18 @@ pub fn admit<C: Route, B>(
     let checked = gate
         .check(class, shown(&req), std::time::Instant::now())
         .map_err(|e| {
+            // The error may hold the machine's own words; the caller has shown
+            // nothing yet and is told the outcome alone.
+            if !SAID.swap(true, Relaxed) {
+                let _ = writeln!(stderr(), "{e}");
+            }
             Box::new(Denied::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "auth_log",
-                e.to_string(),
+                "edge.auth: the sign-in could not be recorded, so nothing is admitted".into(),
             ))
         })?;
+    SAID.store(false, Relaxed);
     let decision = checked.decision();
     checked.pass(req).map_err(|cause| {
         // No frame: over the rate at which callers with no right credential

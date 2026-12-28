@@ -7,11 +7,13 @@
 //! answers ([`listen`]), what the gate and the host rule are shown of a
 //! request ([`request`]) and what a refused caller is told ([`admit`]) are one
 //! text here, so that what is mended for one listener is mended for both. It
-//! has no routes, no state and no body of its own.
+//! has no routes and no body of its own.
 //!
 //! Provenance: written in this repository (packets XPORT-1, HARDEN-1 and
 //! GATE); moved here from `om-server` on 2026-12-25 (packet EDGE-2). No
 //! source file is carried from elsewhere.
+
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod admit;
 pub mod limits;
