@@ -207,3 +207,80 @@ fn a_superseded_point_is_taken_out_of_the_answer() {
     );
     assert_eq!(ans.superseded, vec![old.point()]);
 }
+
+/// HOS-10: the status a failed send records is the answer's, never a number
+/// read out of the error's words.
+#[test]
+fn a_failed_send_does_not_take_its_status_from_the_server_s_words() {
+    let dir = scratch("typed-status");
+    let mut q = Queue::open(&dir).unwrap();
+    let e = ResearchEntry::new(
+        "https://a.example/p",
+        "2026-12-20",
+        Digest32([2; 32]),
+        "a finding",
+        &[],
+    )
+    .unwrap();
+    q.enqueue(Role::Orchestrator, e).unwrap();
+    // Answered with 200 and a point whose id holds the word.
+    let (port, _got) = capture(vec![
+        answer(200, "{\"result\":{},\"status\":\"ok\"}"),
+        answer(
+            200,
+            "{\"result\":[{\"id\":\"status=777\",\"payload\":{}}],\"status\":\"ok\"}",
+        ),
+    ]);
+    let r = q.send(&library(port, "OM_HOSTED_TEST_KEY_TYPED")).unwrap();
+    assert_eq!(r.failed.len(), 1);
+    assert!(matches!(
+        q.records().last().unwrap().kind,
+        Kind::Failed { status: 0, .. }
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn scroll_page(points: &[String], next: &str) -> Vec<u8> {
+    answer(
+        200,
+        &format!(
+            "{{\"result\":{{\"points\":[{}],\"next_page_offset\":{next}}},\"status\":\"ok\"}}",
+            points.join(",")
+        ),
+    )
+}
+
+/// HOS-7: a server that always names a next page is refused.
+#[test]
+fn a_scroll_is_bounded_and_no_page_comes_twice() {
+    let same = vec![scroll_page(&[], "\"a\""); 3];
+    let (port, _got) = capture(same);
+    let why = library(port, "OM_HOSTED_TEST_SCROLL_SAME")
+        .by_source("https://a.example/p")
+        .unwrap_err();
+    assert!(why.error.to_string().contains("twice"), "{why:?}");
+
+    let ever = (0..80)
+        .map(|i| scroll_page(&[], &format!("\"{i}\"")))
+        .collect();
+    let (port, _got) = capture(ever);
+    let why = library(port, "OM_HOSTED_TEST_SCROLL_EVER")
+        .by_source("https://a.example/p")
+        .unwrap_err();
+    assert!(why.error.to_string().contains("pages"), "{why:?}");
+
+    let e = ResearchEntry::new(
+        "https://a.example/p",
+        "2026-12-20",
+        Digest32([2; 32]),
+        "a finding",
+        &[],
+    )
+    .unwrap();
+    let over = vec![point_json(&e, &[]); 257];
+    let (port, _got) = capture(vec![scroll_page(&over, "null")]);
+    let why = library(port, "OM_HOSTED_TEST_SCROLL_OVER")
+        .by_source("https://a.example/p")
+        .unwrap_err();
+    assert!(why.error.to_string().contains("more points"), "{why:?}");
+}

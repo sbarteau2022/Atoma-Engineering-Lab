@@ -26,3 +26,11 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 | HOS-14 | low | looking up a host's name has no time limit | the system's resolver has none | stated, not fixed |
 
 **Math.** None. Whole numbers only.
+
+**Found later, fixed:**
+- HOS-15 (medium), a TLS library makes several socket calls inside one, so a limit on the socket is stretched in the handshake too; `http1::Timed` keeps the moment. om-ple's wire had the same hole and uses it.
+- HOS-16 (medium), an error that quoted a server could hold the key in its quoted form, or cut in two; the scrub now comes first and knows both.
+- HOS-17 (low), over TLS a body that only the connection's end frames was taken as whole when the peer sent no close (RFC 9112 §9.8).
+- HOS-18 (low), a pull record had a file writer of its own; a name with several addresses gave each the whole time limit; the key's header could be one the client writes; only the first `Content-Encoding` was looked at; a 408 was not tried again.
+
+**Stated, not changed:** HOS-14; `Arrivals` keeps 24 bytes a read, so a server that sends its body a byte at a time costs up to 24 times the body's bound in memory; a queue entry cannot be submitted while a send holds the queue.

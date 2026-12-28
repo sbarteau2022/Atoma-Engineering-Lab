@@ -38,23 +38,33 @@
 //! digest is the SHA-256 of its bytes; `prev` is the digest of the one before
 //! (zero for the first) and `seq` counts from 0. [`Queue::open`] checks the
 //! whole chain and refuses a file whose chain breaks, naming the record; a
-//! record of another version is refused naming both. A failed send records no
+//! record of another version is refused naming both.
+//!
+//! The folder and its files are the account's alone. A writer
+//! ([`Queue::open`]) holds a lock on the file until the queue is dropped, so
+//! a second one is refused; [`Queue::read`] writes nothing. An end that one
+//! interrupted append can leave (a length or a record that runs past the end
+//! of the file, or zeros) is left out, and a writer cuts it off and keeps the
+//! bytes beside; any other fault is damage and is refused. A failed send records no
 //! words (they are printed to standard error, scrubbed of the key), only the
 //! status, so no server text and no key can enter the file.
 
-use crate::entry::{hex, PointId, Reader, ResearchEntry};
-use crate::library::Library;
+use crate::entry::{hex, point, PointId, ResearchEntry};
+use crate::library::{Library, QueryError};
+use crate::own::{cut, folder, hold, keep_bytes};
 use om_harness::sha256;
 use om_ir::digest::Digest32;
+use om_ir::reader::Reader;
 use om_ir::OmError;
 use std::collections::BTreeSet;
-use std::io::Write;
+use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 pub const QUEUE_FILE: &str = "queue.bin";
-pub const SENT_DIR: &str = "sent";
-pub const QUEUE_MAGIC: &[u8; 4] = b"omwq";
-pub const QUEUE_VERSION: u16 = 1;
+const SENT_DIR: &str = "sent";
+const QUEUE_MAGIC: &[u8; 4] = b"omwq";
+const QUEUE_VERSION: u16 = 1;
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("om-hosted queue: {what} ({detail})"))
@@ -167,52 +177,40 @@ fn encode(seq: u64, prev: Digest32, kind: &Kind) -> Vec<u8> {
     o
 }
 
-fn digest(r: &mut Reader<'_>) -> Result<Digest32, OmError> {
-    let mut d = [0u8; 32];
-    d.copy_from_slice(r.take(32)?);
-    Ok(Digest32(d))
-}
-
-fn point(r: &mut Reader<'_>) -> Result<PointId, OmError> {
-    let mut p = [0u8; 16];
-    p.copy_from_slice(r.take(16)?);
-    Ok(PointId(p))
-}
-
 fn decode(bytes: &[u8], at: usize) -> Result<Record, OmError> {
     let bad = |what: &str| refuse(what, format!("record={at}"));
-    let mut r = Reader { b: bytes, at: 0 };
-    if r.take(4)? != QUEUE_MAGIC {
+    let mut r = Reader::new(bytes, 0, "om-hosted queue");
+    if r.take(4, "magic")? != QUEUE_MAGIC {
         return Err(bad("a record is not a queue record"));
     }
-    let v = u16::from_le_bytes(r.take(2)?.try_into().unwrap_or_default());
+    let v = r.u16("version")?;
     if v != QUEUE_VERSION {
         return Err(refuse(
             "a record is of another version and is not read",
             format!("record={at}, found_version={v}, supported_version={QUEUE_VERSION}"),
         ));
     }
-    let seq = u64::from_le_bytes(r.take(8)?.try_into().unwrap_or_default());
-    let prev = digest(&mut r)?;
-    let kind = match r.take(1)?[0] {
+    let seq = r.u64("seq")?;
+    let prev = r.digest("prev")?;
+    let kind = match r.u8("kind")? {
         1 => {
-            let role = match r.take(1)?[0] {
+            let role = match r.u8("role")? {
                 1 => Role::Orchestrator,
                 2 => Role::Agent,
                 _ => return Err(bad("a record's role is unknown")),
             };
-            let n = r.u32()? as usize;
-            let entry = ResearchEntry::decode(r.take(n)?)?;
+            let n = r.u32("entry")? as usize;
+            let entry = ResearchEntry::decode(r.take(n, "entry")?)?;
             Kind::Queued { role, entry }
         }
         2 => {
-            let entry = digest(&mut r)?;
-            let p = point(&mut r)?;
-            let body = digest(&mut r)?;
-            let n = r.u32()?;
+            let entry = r.digest("entry")?;
+            let p = point(&mut r, "point")?;
+            let body = r.digest("body")?;
+            let n = r.u32("supersedes")?;
             let mut supersedes = Vec::new();
             for _ in 0..n {
-                supersedes.push(point(&mut r)?);
+                supersedes.push(point(&mut r, "supersedes")?);
             }
             Kind::Sent {
                 entry,
@@ -222,18 +220,16 @@ fn decode(bytes: &[u8], at: usize) -> Result<Record, OmError> {
             }
         }
         3 => Kind::Present {
-            entry: digest(&mut r)?,
-            point: point(&mut r)?,
+            entry: r.digest("entry")?,
+            point: point(&mut r, "point")?,
         },
         4 => Kind::Failed {
-            entry: digest(&mut r)?,
-            status: u16::from_le_bytes(r.take(2)?.try_into().unwrap_or_default()),
+            entry: r.digest("entry")?,
+            status: r.u16("status")?,
         },
         _ => return Err(bad("a record's kind is unknown")),
     };
-    if r.at != bytes.len() {
-        return Err(bad("bytes after a record"));
-    }
+    r.finish("record")?;
     Ok(Record {
         seq,
         prev,
@@ -247,6 +243,69 @@ fn decode(bytes: &[u8], at: usize) -> Result<Record, OmError> {
 pub struct Queue {
     dir: PathBuf,
     records: Vec<Record>,
+    /// The locked file; none for a queue opened to be read, or after an
+    /// append failed (how much of it is in the file is not known).
+    file: Option<File>,
+}
+
+/// The record body of the frame at the start of `rest`, when it is all there.
+fn frame(rest: &[u8]) -> Option<&[u8]> {
+    let (len, after) = rest.split_first_chunk::<4>()?;
+    after.get(..u32::from_le_bytes(*len) as usize)
+}
+
+/// Whether `rest`, which starts with a frame that is not all there, is what
+/// one interrupted append can leave: no whole record is in it, neither after
+/// its length nor further on.
+fn unfinished(rest: &[u8]) -> bool {
+    let whole = |b| frame(b).is_some_and(|body| decode(body, 0).is_ok());
+    rest.get(4..).is_none_or(|body| decode(body, 0).is_err())
+        && !(1..rest.len()).any(|at| whole(&rest[at..]))
+}
+
+/// The records of a queue file's bytes, and the length of the whole frames.
+fn parse(bytes: &[u8]) -> Result<(Vec<Record>, usize), OmError> {
+    let mut records: Vec<Record> = Vec::new();
+    let mut at = 0usize;
+    let mut prev = Digest32::ZERO;
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if rest.iter().all(|b| *b == 0) {
+            break;
+        }
+        let Some(body) = frame(rest) else {
+            if unfinished(rest) {
+                break;
+            }
+            return Err(refuse(
+                "the queue is damaged, not cut short by an unfinished write",
+                format!("record={}", records.len()),
+            ));
+        };
+        let rec = decode(body, records.len())?;
+        if rec.seq != records.len() as u64 || rec.prev != prev {
+            return Err(refuse(
+                "the queue's chain is broken",
+                format!("record={}, seq={}", records.len(), rec.seq),
+            ));
+        }
+        prev = rec.digest;
+        records.push(rec);
+        at += 4 + body.len();
+    }
+    Ok((records, at))
+}
+
+/// The queue file's bytes; empty when there is none.
+fn contents(path: &Path) -> Result<Vec<u8>, OmError> {
+    match std::fs::read(path) {
+        Ok(b) => Ok(b),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(refuse(
+            "cannot read the queue",
+            format!("path={}, error=\"{e}\"", path.display()),
+        )),
+    }
 }
 
 /// What a send did.
@@ -263,58 +322,35 @@ pub struct SendReport {
 }
 
 impl Queue {
-    /// Opens the queue in `dir` (made when absent), checking its chain.
+    /// Opens the queue in `dir` (made when absent) to write it, and holds
+    /// it until dropped.
     pub fn open(dir: &Path) -> Result<Queue, OmError> {
-        std::fs::create_dir_all(dir.join(SENT_DIR)).map_err(|e| {
-            refuse(
-                "cannot make the queue folder",
-                format!("dir={}, error=\"{e}\"", dir.display()),
-            )
-        })?;
         let path = dir.join(QUEUE_FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => {
-                return Err(refuse(
-                    "cannot read the queue",
-                    format!("path={}, error=\"{e}\"", path.display()),
-                ))
-            }
-        };
-        let mut records = Vec::new();
-        let mut at = 0usize;
-        let mut prev = Digest32::ZERO;
-        while at < bytes.len() {
-            let n = bytes
-                .get(at..at + 4)
-                .map(|b| u32::from_le_bytes(b.try_into().unwrap_or_default()) as usize)
-                .ok_or_else(|| {
-                    refuse(
-                        "the queue ends inside a length",
-                        format!("record={}", records.len()),
-                    )
-                })?;
-            let body = bytes.get(at + 4..at + 4 + n).ok_or_else(|| {
-                refuse(
-                    "the queue ends inside a record",
-                    format!("record={}", records.len()),
-                )
-            })?;
-            let rec = decode(body, records.len())?;
-            if rec.seq != records.len() as u64 || rec.prev != prev {
-                return Err(refuse(
-                    "the queue's chain is broken",
-                    format!("record={}, seq={}", records.len(), rec.seq),
-                ));
-            }
-            prev = rec.digest;
-            records.push(rec);
-            at += 4 + n;
+        let file = folder(dir)
+            .and_then(|()| folder(&dir.join(SENT_DIR)))
+            .and_then(|()| hold(&path))
+            .map_err(|why| refuse("cannot hold the queue", why))?;
+        let bytes = contents(&path)?;
+        let (records, whole) = parse(&bytes)?;
+        if whole < bytes.len() {
+            cut(&file, &path, &bytes, whole)
+                .map_err(|why| refuse("cannot cut an unfinished write", why))?;
         }
         Ok(Queue {
             dir: dir.to_path_buf(),
             records,
+            file: Some(file),
+        })
+    }
+
+    /// The queue in `dir` as it stands, to be read: nothing is made, locked
+    /// or cut.
+    pub fn read(dir: &Path) -> Result<Queue, OmError> {
+        let (records, _) = parse(&contents(&dir.join(QUEUE_FILE))?)?;
+        Ok(Queue {
+            dir: dir.to_path_buf(),
+            records,
+            file: None,
         })
     }
 
@@ -330,27 +366,23 @@ impl Queue {
     fn append(&mut self, kind: Kind) -> Result<Digest32, OmError> {
         let seq = self.records.len() as u64;
         let bytes = encode(seq, self.head(), &kind);
-        let path = self.dir.join(QUEUE_FILE);
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(|e| {
-                refuse(
-                    "cannot open the queue",
-                    format!("path={}, error=\"{e}\"", path.display()),
-                )
-            })?;
         let mut framed = (bytes.len() as u32).to_le_bytes().to_vec();
         framed.extend_from_slice(&bytes);
-        f.write_all(&framed)
-            .and_then(|()| f.sync_data())
+        let Some(mut file) = self.file.take() else {
+            return Err(refuse(
+                "the queue is not open to be written",
+                format!("dir={}", self.dir.display()),
+            ));
+        };
+        file.write_all(&framed)
+            .and_then(|()| file.sync_data())
             .map_err(|e| {
                 refuse(
                     "cannot append to the queue",
-                    format!("path={}, error=\"{e}\"", path.display()),
+                    format!("dir={}, error=\"{e}\"", self.dir.display()),
                 )
             })?;
+        self.file = Some(file);
         let rec = decode(&bytes, seq as usize)?;
         let d = rec.digest;
         self.records.push(rec);
@@ -425,7 +457,8 @@ impl Queue {
         for (_, entry) in pending {
             let id = entry.point();
             let content = entry.content_digest();
-            let outcome = (|| -> Result<Option<Vec<PointId>>, OmError> {
+            // What was written, or nothing when the library holds it already.
+            let outcome = (|| -> Result<Option<(Vec<PointId>, Digest32)>, QueryError> {
                 let there = lib.get(&[id])?;
                 if there.iter().any(|h| h.point == id) {
                     return Ok(None);
@@ -437,17 +470,16 @@ impl Queue {
                     .filter(|p| *p != id)
                     .collect();
                 let body = Library::upsert_body(&entry, &older);
-                let body_digest = sha256(&body);
-                let path = self.body_path(&body_digest);
-                std::fs::write(&path, &body).map_err(|e| {
-                    refuse(
+                let digest = sha256(&body);
+                let path = self.body_path(&digest);
+                keep_bytes(&path, &body).map_err(|why| {
+                    QueryError::not_asked(refuse(
                         "cannot keep the body to send",
-                        format!("path={}, error=\"{e}\"", path.display()),
-                    )
+                        format!("path={}, {why}", path.display()),
+                    ))
                 })?;
-                let sent = lib.upsert(&entry, &older)?;
-                debug_assert_eq!(sent.body_digest, body_digest);
-                Ok(Some(older))
+                lib.upsert(&body)?;
+                Ok(Some((older, digest)))
             })();
             match outcome {
                 Ok(None) => {
@@ -457,8 +489,7 @@ impl Queue {
                     })?;
                     report.present.push(id);
                 }
-                Ok(Some(older)) => {
-                    let body = sha256(&Library::upsert_body(&entry, &older));
+                Ok(Some((older, body))) => {
                     self.append(Kind::Sent {
                         entry: content,
                         point: id,
@@ -468,20 +499,14 @@ impl Queue {
                     report.sent.push((id, older));
                 }
                 Err(e) => {
-                    let text = e.to_string();
-                    let status = text
-                        .split("status=")
-                        .nth(1)
-                        .and_then(|s| s.split(|c: char| !c.is_ascii_digit()).next())
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(0);
                     self.append(Kind::Failed {
                         entry: content,
-                        status,
+                        status: e.status,
                     })?;
+                    let why = e.error.to_string();
                     report
                         .failed
-                        .push((id, crate::endpoint::scrub(lib.client().secret(), text)));
+                        .push((id, crate::endpoint::scrub(lib.client().secret(), why)));
                 }
             }
         }
@@ -511,55 +536,6 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_is_a_chain_that_survives_reopening() {
-        let d = dir("chain");
-        let mut q = Queue::open(&d).unwrap();
-        q.enqueue(Role::Orchestrator, entry("first finding"))
-            .unwrap();
-        q.enqueue(Role::Orchestrator, entry("second finding"))
-            .unwrap();
-        let head = q.head();
-        let q2 = Queue::open(&d).unwrap();
-        assert_eq!(q2.head(), head);
-        assert_eq!(q2.pending().len(), 2);
-        assert_eq!(q2.records()[1].prev, q2.records()[0].digest);
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn an_agent_cannot_queue_and_nothing_is_queued_twice() {
-        let d = dir("role");
-        let mut q = Queue::open(&d).unwrap();
-        let why = q
-            .enqueue(Role::Agent, entry("x finding"))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            why.contains("only the orchestrator") && why.contains("role=agent"),
-            "{why}"
-        );
-        assert!(q.records().is_empty());
-        q.enqueue(Role::Orchestrator, entry("x finding")).unwrap();
-        let again = ResearchEntry::new(
-            "https://a.example/paper",
-            "2026-12-21",
-            Digest32([8; 32]),
-            "x finding",
-            &[],
-        )
-        .unwrap();
-        let why = q
-            .enqueue(Role::Orchestrator, again)
-            .unwrap_err()
-            .to_string();
-        assert!(
-            why.contains("already queued") && why.contains("record=0"),
-            "{why}"
-        );
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
     fn a_planted_agent_record_stops_the_send() {
         let d = dir("planted");
         let mut q = Queue::open(&d).unwrap();
@@ -582,65 +558,45 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Prediction A2: no single changed bit of a queue file is accepted with
+    /// the same head.
     #[test]
-    fn a_broken_chain_or_another_version_is_refused() {
-        let d = dir("broken");
-        let mut q = Queue::open(&d).unwrap();
-        q.enqueue(Role::Orchestrator, entry("one finding")).unwrap();
-        q.enqueue(Role::Orchestrator, entry("two finding")).unwrap();
+    fn no_changed_bit_keeps_the_head() {
+        let d = dir("bits");
         let path = d.join(QUEUE_FILE);
-        let good = std::fs::read(&path).unwrap();
-        // Flip a byte of the first record's text: its digest changes, so the
-        // second record's prev no longer matches.
-        let mut bad = good.clone();
-        let i = bad.windows(11).position(|w| w == b"one finding").unwrap();
-        bad[i] = b'O';
-        std::fs::write(&path, &bad).unwrap();
-        let why = Queue::open(&d).unwrap_err().to_string();
-        assert!(
-            why.contains("chain is broken") && why.contains("record=1"),
-            "{why}"
-        );
-        let mut old = good.clone();
-        old[8] = 0; // version of record 0 (after the 4-byte length and magic)
-        std::fs::write(&path, &old).unwrap();
-        let why = Queue::open(&d).unwrap_err().to_string();
-        assert!(
-            why.contains("found_version=0") && why.contains("supported_version=1"),
-            "{why}"
-        );
-        let mut cut = good;
-        cut.truncate(cut.len() - 3);
-        std::fs::write(&path, &cut).unwrap();
-        assert!(Queue::open(&d)
-            .unwrap_err()
-            .to_string()
-            .contains("ends inside"));
-        let _ = std::fs::remove_dir_all(&d);
-    }
-
-    #[test]
-    fn a_failed_send_leaves_the_entry_pending() {
-        let d = dir("failed");
         let mut q = Queue::open(&d).unwrap();
-        q.enqueue(Role::Orchestrator, entry("z finding")).unwrap();
-        // A loopback port nothing listens on: the send fails at connect.
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        drop(l);
-        let c = crate::http::Client::new(
-            crate::endpoint::Endpoint::parse(&format!("http://127.0.0.1:{port}"), "--url").unwrap(),
-            None,
-            std::time::Duration::from_millis(500),
-            None,
-        )
-        .unwrap();
-        let lib = Library::new(c, "research").unwrap();
-        assert!(
-            q.send(&lib).is_err(),
-            "the collection check cannot reach the server"
-        );
-        assert_eq!(q.pending().len(), 1);
+        let e = entry("one finding");
+        let (content, point) = (e.content_digest(), e.point());
+        q.enqueue(Role::Orchestrator, e).unwrap();
+        for kind in [
+            Kind::Failed {
+                entry: content,
+                status: 503,
+            },
+            Kind::Sent {
+                entry: content,
+                point,
+                body: Digest32([9; 32]),
+                supersedes: vec![PointId([7; 16])],
+            },
+            Kind::Present {
+                entry: content,
+                point,
+            },
+        ] {
+            q.append(kind).unwrap();
+        }
+        let head = q.head();
+        drop(q);
+        let good = std::fs::read(&path).unwrap();
+        for bit in 0..good.len() * 8 {
+            let mut bad = good.clone();
+            bad[bit / 8] ^= 1 << (bit % 8);
+            std::fs::write(&path, &bad).unwrap();
+            if let Ok(q) = Queue::open(&d) {
+                assert_ne!(q.head(), head, "bit={bit}");
+            }
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }

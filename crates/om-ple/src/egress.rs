@@ -13,7 +13,8 @@
 
 use crate::session::LOOK_EVERY;
 use om_hosted::http1::{
-    read_response, read_response_timed, write_all, Arrivals, Deadline, HttpError, Response, Wire,
+    read_response, read_response_timed, write_all, Arrivals, Deadline, HttpError, Response, Timed,
+    Wire,
 };
 use rustls::pki_types::ServerName;
 use std::io::{ErrorKind, Read, Write};
@@ -146,7 +147,7 @@ enum Conn {
 /// `om-hosted`'s own TLS stays behind its feature `tls`. This crate does not
 /// turn it on: features join across a workspace build, and `om-loop` is to
 /// refuse `https://` unless it was asked for.
-struct TlsStream(rustls::StreamOwned<rustls::ClientConnection, TcpStream>);
+struct TlsStream(rustls::StreamOwned<rustls::ClientConnection, Timed>);
 
 impl Read for TlsStream {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -166,11 +167,11 @@ impl Write for TlsStream {
 
 impl Wire for TlsStream {
     fn read_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.0.sock.set_read_timeout(Some(limit))
+        self.0.sock.read_within(limit)
     }
 
     fn write_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.0.sock.set_write_timeout(Some(limit))
+        self.0.sock.write_within(limit)
     }
 }
 
@@ -357,24 +358,21 @@ impl Egress {
             .map_err(|e| HttpError::Url(format!("the host is not a TLS server name: {e}")))?;
         let mut conn = rustls::ClientConnection::new(config.clone(), name)
             .map_err(|e| HttpError::Url(format!("TLS setup failed: {e}")))?;
+        let mut sock = Timed::new(tcp, deadline);
         while conn.is_handshaking() {
-            let left = deadline.left()?;
-            tcp.set_read_timeout(Some(left))
-                .and_then(|()| tcp.set_write_timeout(Some(left)))
-                .and_then(|()| conn.complete_io(&mut tcp).map(|_| ()))
-                .map_err(|e| match e.kind() {
-                    // The certificate or the protocol: no retry mends it.
-                    std::io::ErrorKind::InvalidData => {
-                        HttpError::Url(format!("the TLS handshake failed: {e}"))
-                    }
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-                        HttpError::TimedOut
-                    }
-                    _ => HttpError::Io(format!("the TLS handshake broke: {e}")),
-                })?;
+            conn.complete_io(&mut sock).map_err(|e| match e.kind() {
+                // The certificate or the protocol: no retry mends it.
+                std::io::ErrorKind::InvalidData => {
+                    HttpError::Url(format!("the TLS handshake failed: {e}"))
+                }
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                    HttpError::TimedOut
+                }
+                _ => HttpError::Io(format!("the TLS handshake broke: {e}")),
+            })?;
         }
         Ok(Conn::Tls(Box::new(TlsStream(rustls::StreamOwned::new(
-            conn, tcp,
+            conn, sock,
         )))))
     }
 }
@@ -455,6 +453,38 @@ mod tests {
         };
         assert!(p.excepts("a.example") && p.excepts("x.b.example"));
         assert!(!p.excepts("xa.example"));
+    }
+
+    /// A server that sends its handshake a byte at a time does not stretch the
+    /// call's time.
+    #[test]
+    fn a_trickled_handshake_ends_with_the_call() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let _ = s.read(&mut [0; 4096]);
+            // The head of a 4096 byte handshake record, then its bytes.
+            let _ = s.write_all(&[0x16, 3, 3, 0x10, 0]);
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(100));
+                if s.write_all(&[0]).is_err() {
+                    break;
+                }
+            }
+        });
+        let url = format!("https://127.0.0.1:{port}/v1");
+        let mut to = Egress::new(&url, "k", &Proxies::default()).unwrap();
+        let started = Instant::now();
+        let got = to.post(
+            b"{}",
+            Duration::from_millis(500),
+            &mut Arrivals::default(),
+            &|| false,
+        );
+        assert_eq!(got.unwrap_err(), HttpError::TimedOut);
+        let took = started.elapsed();
+        assert!(took < Duration::from_secs(2), "{took:?}");
     }
 
     /// An answer that comes in pieces with pauses longer than one look is read

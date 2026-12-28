@@ -345,7 +345,7 @@ fn span_id(run: &Digest32, kind: u8, a: u64, b: u64) -> [u8; 8] {
 }
 
 /// The rows of one run, from a projection.
-struct RunRows<'a> {
+pub(crate) struct RunRows<'a> {
     run: &'a RunRow,
     inputs: Vec<&'a InputRow>,
     model_calls: Vec<&'a ModelCallRow>,
@@ -353,15 +353,36 @@ struct RunRows<'a> {
     decisions: Vec<&'a DecisionRow>,
 }
 
-fn rows_of<'a>(p: &'a Projection, run: &'a RunRow) -> RunRows<'a> {
-    let id = run.run_id;
-    RunRows {
-        run,
-        inputs: p.inputs.iter().filter(|r| r.run_id == id).collect(),
-        model_calls: p.model_calls.iter().filter(|r| r.run_id == id).collect(),
-        tool_calls: p.tool_calls.iter().filter(|r| r.run_id == id).collect(),
-        decisions: p.decisions.iter().filter(|r| r.run_id == id).collect(),
+/// Every run's rows, each table gone through once.
+pub(crate) fn by_run(p: &Projection) -> BTreeMap<Digest32, RunRows<'_>> {
+    let mut out: BTreeMap<Digest32, RunRows<'_>> = p
+        .runs
+        .iter()
+        .map(|run| {
+            let rows = RunRows {
+                run,
+                inputs: Vec::new(),
+                model_calls: Vec::new(),
+                tool_calls: Vec::new(),
+                decisions: Vec::new(),
+            };
+            (run.run_id, rows)
+        })
+        .collect();
+    macro_rules! file {
+        ($table:ident) => {
+            for row in &p.$table {
+                if let Some(rows) = out.get_mut(&row.run_id) {
+                    rows.$table.push(row);
+                }
+            }
+        };
     }
+    file!(inputs);
+    file!(model_calls);
+    file!(tool_calls);
+    file!(decisions);
+    out
 }
 
 fn spans_of(r: &RunRows<'_>) -> Result<Vec<Span>, OmError> {
@@ -371,8 +392,10 @@ fn spans_of(r: &RunRows<'_>) -> Result<Vec<Span>, OmError> {
     let root = span_id(&run.run_id, 0, 0, 0);
     // The reading the loop acted on at a point, by (turn, point, arg).
     let mut at: BTreeMap<(u32, &str, Option<u32>), u64> = BTreeMap::new();
+    let mut read_at: BTreeMap<u64, u64> = BTreeMap::new();
     let mut last = 0u64;
     for i in &r.inputs {
+        read_at.entry(i.entry_seq).or_insert(i.elapsed_millis);
         at.entry((i.turn, i.point.as_str(), i.point_arg))
             .or_insert(i.elapsed_millis);
         last = last.max(i.elapsed_millis);
@@ -412,8 +435,9 @@ fn spans_of(r: &RunRows<'_>) -> Result<Vec<Span>, OmError> {
         }
         let when = d
             .input_seq
-            .and_then(|s| r.inputs.iter().find(|i| i.entry_seq == s))
-            .map_or(0, |i| i.elapsed_millis);
+            .and_then(|s| read_at.get(&s))
+            .copied()
+            .unwrap_or(0);
         events.push((when, e));
     }
     out.push(Span {
@@ -573,11 +597,11 @@ fn nanos(anchor_ns: u64, ms: u64) -> String {
         .to_string()
 }
 
-/// The exact body sent for `runs` of `projection`: one
+/// The exact body sent for `runs`, whose rows are `rows` ([`by_run`]): one
 /// `ExportTraceServiceRequest`, one resource, one scope, the spans of each
 /// run. `anchor_ns` is the export clock in Unix nanoseconds.
-pub fn encode(
-    projection: &Projection,
+pub(crate) fn encode(
+    rows: &BTreeMap<Digest32, RunRows<'_>>,
     runs: &[&RunRow],
     anchor_ns: u64,
 ) -> Result<Vec<u8>, OmError> {
@@ -591,7 +615,9 @@ pub fn encode(
     )?;
     let mut spans = Vec::new();
     for run in runs {
-        spans.extend(spans_of(&rows_of(projection, run))?);
+        if let Some(rows) = rows.get(&run.run_id) {
+            spans.extend(spans_of(rows)?);
+        }
     }
     let mut out = Vec::new();
     out.extend_from_slice(b"{\"resourceSpans\":[{\"resource\":{\"attributes\":");
@@ -776,7 +802,7 @@ mod tests {
     #[test]
     fn every_key_written_is_in_the_allow_list() {
         let p = projection();
-        let body = encode(&p, &[&p.runs[0]], 1_700_000_000_000_000_000).unwrap();
+        let body = encode(&by_run(&p), &[&p.runs[0]], 1_700_000_000_000_000_000).unwrap();
         let keys = keys_in(&body).unwrap();
         assert!(keys.len() > 30, "{keys:?}");
         for k in &keys {
@@ -803,18 +829,20 @@ mod tests {
         ] {
             let mut p = projection();
             p.runs[0].outcome = Some(plant.into());
-            let why = encode(&p, &[&p.runs[0]], 0).unwrap_err().to_string();
+            let why = encode(&by_run(&p), &[&p.runs[0]], 0)
+                .unwrap_err()
+                .to_string();
             assert!(why.contains("column=run.outcome"), "{why}");
             assert!(!why.contains(plant), "{why}");
             let mut p = projection();
             p.tool_calls[0].disposition = plant.into();
-            assert!(encode(&p, &[&p.runs[0]], 0).is_err());
+            assert!(encode(&by_run(&p), &[&p.runs[0]], 0).is_err());
             let mut p = projection();
             p.model_calls[0].stop = Some(plant.into());
-            assert!(encode(&p, &[&p.runs[0]], 0).is_err());
+            assert!(encode(&by_run(&p), &[&p.runs[0]], 0).is_err());
             let mut p = projection();
             p.model_calls[0].failure = Some(plant.into());
-            assert!(encode(&p, &[&p.runs[0]], 0).is_err());
+            assert!(encode(&by_run(&p), &[&p.runs[0]], 0).is_err());
         }
     }
 
@@ -845,7 +873,7 @@ mod tests {
         for o in &outcomes {
             let mut p = projection();
             p.runs[0].outcome = Some(o.clone());
-            let body = encode(&p, &[&p.runs[0]], 0).unwrap();
+            let body = encode(&by_run(&p), &[&p.runs[0]], 0).unwrap();
             let text = String::from_utf8(body).unwrap();
             assert!(text.contains(&format!("\"stringValue\":\"{o}\"")), "{o}");
         }
@@ -853,7 +881,7 @@ mod tests {
         for d in DISPOSITIONS {
             let mut p = projection();
             p.tool_calls[0].disposition = d.to_string();
-            let body = encode(&p, &[&p.runs[0]], 0).unwrap();
+            let body = encode(&by_run(&p), &[&p.runs[0]], 0).unwrap();
             let text = String::from_utf8(body).unwrap();
             assert!(text.contains(&format!("\"stringValue\":\"{d}\"")), "{d}");
         }
@@ -863,7 +891,7 @@ mod tests {
             let mut p = projection();
             p.model_calls[0].stop = stop.map(str::to_string);
             p.model_calls[0].failure = failure.map(str::to_string);
-            let text = String::from_utf8(encode(&p, &[&p.runs[0]], 0).unwrap()).unwrap();
+            let text = String::from_utf8(encode(&by_run(&p), &[&p.runs[0]], 0).unwrap()).unwrap();
             assert!(text.contains(&format!("\"{word}\"")), "{word}");
         };
         for stop in STOPS {
@@ -880,7 +908,7 @@ mod tests {
         ] {
             let mut p = projection();
             p.runs[0].outcome = Some(near.into());
-            assert!(encode(&p, &[&p.runs[0]], 0).is_err(), "{near}");
+            assert!(encode(&by_run(&p), &[&p.runs[0]], 0).is_err(), "{near}");
         }
     }
 }

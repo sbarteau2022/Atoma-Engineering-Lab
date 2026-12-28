@@ -28,7 +28,7 @@
 //! # What an answer is
 //!
 //! [`LibraryAnswer`]: the hits in the server's order, each checked by
-//! [`crate::entry::check_payload`] (one bad point refuses the whole answer,
+//! `check_payload` in [`crate::entry`] (one bad point refuses the whole answer,
 //! naming it), with every hit that another point supersedes taken out and
 //! listed. Its digest covers this library's identity, the query, `k`, the
 //! ordered (point, entry) pairs and the superseded ids, and no score: a score
@@ -45,29 +45,45 @@ use om_ir::digest::Digest32;
 use om_ir::OmError;
 use om_json::{self as json, write_string, Node};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 /// The sparse vector the text is indexed under.
-pub const VECTOR: &str = "text";
+const VECTOR: &str = "text";
 /// Qdrant's server-side BM25 model name.
-pub const BM25_MODEL: &str = "qdrant/bm25";
+const BM25_MODEL: &str = "qdrant/bm25";
 /// The header the key goes in (Qdrant's `api-key`).
 pub const KEY_HEADER: &str = "api-key";
 /// The most hits one query asks for.
-pub const MAX_K: u32 = 64;
+pub(crate) const MAX_K: u32 = 64;
 /// The largest answer body read.
 pub const MAX_ANSWER: usize = 8 * 1024 * 1024;
-/// The most points one scroll page asks for.
+/// The most points one scroll page asks for, and the most pages one scroll
+/// reads: a server that always names a next page is refused.
 const PAGE: u32 = 256;
+const MAX_PAGES: u32 = 64;
 const IDENTITY_SCHEME: &[u8] = b"om-hosted-library-v1";
 const RAW_SCHEME: &[u8] = b"om-hosted-library-raw-v1";
 
 /// A call that failed, with the kind of the failure (packet LIB-PORT): the
 /// loop's library port records the kind and shows fixed text for it; the
-/// words (scrubbed of the key) go beside the run, never to the model.
+/// words (scrubbed of the key) go beside the run, never to the model. The
+/// queue records the status.
 #[derive(Debug)]
 pub struct QueryError {
     pub fault: LibraryFault,
+    /// The status of an answer that refused the call; 0 for any other fault.
+    pub status: u16,
     pub error: OmError,
+}
+
+impl QueryError {
+    pub(crate) fn not_asked(error: OmError) -> QueryError {
+        QueryError {
+            fault: LibraryFault::NotAsked,
+            status: 0,
+            error,
+        }
+    }
 }
 
 impl From<QueryError> for OmError {
@@ -136,14 +152,6 @@ impl LibraryAnswer {
         }
         sha256(&b)
     }
-}
-
-/// What a write sent: the body's bytes and digest, and the status.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sent {
-    pub body: Vec<u8>,
-    pub body_digest: Digest32,
-    pub status: u16,
 }
 
 fn check_collection(name: &str) -> Result<(), OmError> {
@@ -215,6 +223,7 @@ impl Library {
     fn bad(&self, what: &str, detail: String) -> QueryError {
         QueryError {
             fault: LibraryFault::BadReply,
+            status: 0,
             error: self.refuse(what, detail),
         }
     }
@@ -240,6 +249,7 @@ impl Library {
                     Fault::BadAnswer | Fault::TooLarge => LibraryFault::BadReply,
                     Fault::NotSent => LibraryFault::NotAsked,
                 },
+                status: 0,
                 error: e.into(),
             })?;
         let (status, body) = (answer.status, answer.body);
@@ -252,10 +262,13 @@ impl Library {
                 .and_then(|n| n.get("status"))
                 .and_then(|s| s.value.get("error"))
                 .and_then(|e| e.value.as_str())
+                // Scrubbed before the cut: a key cut in two is not found.
+                .map(|t| scrub(self.client.secret(), t.to_string()))
                 .map(|t| t.chars().take(200).collect::<String>())
                 .unwrap_or_else(|| "none".to_string());
             return Err(QueryError {
                 fault: LibraryFault::Refused,
+                status,
                 error: self.refuse(
                     "the library answered with an error status",
                     format!("status={status}, server=\"{words}\""),
@@ -307,10 +320,7 @@ impl Library {
         text: &str,
         k: u32,
     ) -> Result<(LibraryAnswer, Digest32), QueryError> {
-        let not_asked = |why: String| QueryError {
-            fault: LibraryFault::NotAsked,
-            error: OmError::Invalid(why),
-        };
+        let not_asked = |why: String| QueryError::not_asked(OmError::Invalid(why));
         if text.trim().is_empty() || text.len() > 4096 {
             return Err(not_asked(format!(
                 "om-hosted library: a query is 1 to 4096 bytes of text (bytes={})",
@@ -345,8 +355,8 @@ impl Library {
             ));
         }
         let ids: Vec<PointId> = found.iter().map(|h| h.point).collect();
-        let superseding = self.superseding_raw(&ids, &mut raw)?;
-        let gone: std::collections::BTreeSet<PointId> = superseding
+        let superseding = self.superseding(&ids, &mut raw)?;
+        let gone: BTreeSet<PointId> = superseding
             .iter()
             .flat_map(|h| h.supersedes.iter().copied())
             .collect();
@@ -376,18 +386,15 @@ impl Library {
             })?;
             out.push(check_payload(id, payload).map_err(|e| QueryError {
                 fault: LibraryFault::BadReply,
-                error: self.refuse_inner(e),
+                status: 0,
+                error: crate::endpoint::scrub_error(self.client.secret(), e),
             })?);
         }
         Ok(out)
     }
 
-    fn refuse_inner(&self, e: OmError) -> OmError {
-        crate::endpoint::scrub_error(self.client.secret(), e)
-    }
-
     /// The points with these ids that exist, checked.
-    pub fn get(&self, ids: &[PointId]) -> Result<Vec<LibraryHit>, OmError> {
+    pub(crate) fn get(&self, ids: &[PointId]) -> Result<Vec<LibraryHit>, QueryError> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -404,15 +411,16 @@ impl Library {
         let points = node
             .get("result")
             .and_then(|r| r.value.as_array())
-            .ok_or_else(|| self.refuse("a read answer has no result array", String::new()))?;
-        Ok(self.hits(points)?)
+            .ok_or_else(|| self.bad("a read answer has no result array", String::new()))?;
+        self.hits(points)
     }
 
     /// Every point matching one filter condition, by scroll pages.
     fn scroll(&self, condition: &[u8], raw: &mut Raw) -> Result<Vec<LibraryHit>, QueryError> {
         let mut out = Vec::new();
+        let mut offsets = BTreeSet::new();
         let mut offset: Option<String> = None;
-        loop {
+        for _ in 0..MAX_PAGES {
             let mut body = Vec::new();
             body.extend_from_slice(b"{\"filter\":{\"must\":[");
             body.extend_from_slice(condition);
@@ -433,40 +441,44 @@ impl Library {
                 .get("points")
                 .and_then(|p| p.value.as_array())
                 .ok_or_else(|| self.bad("a scroll answer has no points array", String::new()))?;
+            if points.len() > PAGE as usize {
+                return Err(self.bad(
+                    "a scroll page holds more points than were asked for",
+                    format!("points={}, limit={PAGE}", points.len()),
+                ));
+            }
             out.extend(self.hits(points)?);
             match result.value.get("next_page_offset").map(|m| &m.value) {
-                None => break,
-                Some(n) if matches!(n.value, json::Value::Null) => break,
+                None => return Ok(out),
+                Some(n) if matches!(n.value, json::Value::Null) => return Ok(out),
                 Some(n) => match n.as_str() {
-                    Some(s) => offset = Some(s.to_string()),
+                    Some(s) if offsets.insert(s.to_string()) => offset = Some(s.to_string()),
+                    Some(_) => {
+                        return Err(self.bad("a scroll offset came twice", String::new()));
+                    }
                     None => {
-                        return Err(self.bad("a scroll offset is not a point id", String::new()))
+                        return Err(self.bad("a scroll offset is not a point id", String::new()));
                     }
                 },
             }
         }
-        Ok(out)
+        Err(self.bad(
+            "a scroll goes on past the pages one reads",
+            format!("limit={MAX_PAGES}"),
+        ))
     }
 
     /// Every point read from `source`.
-    pub fn by_source(&self, source: &str) -> Result<Vec<LibraryHit>, OmError> {
+    pub fn by_source(&self, source: &str) -> Result<Vec<LibraryHit>, QueryError> {
         let mut c = Vec::new();
         c.extend_from_slice(b"{\"key\":\"source\",\"match\":{\"value\":");
         write_string(&mut c, source);
         c.extend_from_slice(b"}}");
-        Ok(self.scroll(&c, &mut Raw::new())?)
+        self.scroll(&c, &mut Raw::new())
     }
 
     /// Every point that supersedes one of `ids`.
-    pub fn superseding(&self, ids: &[PointId]) -> Result<Vec<LibraryHit>, OmError> {
-        Ok(self.superseding_raw(ids, &mut Raw::new())?)
-    }
-
-    fn superseding_raw(
-        &self,
-        ids: &[PointId],
-        raw: &mut Raw,
-    ) -> Result<Vec<LibraryHit>, QueryError> {
+    fn superseding(&self, ids: &[PointId], raw: &mut Raw) -> Result<Vec<LibraryHit>, QueryError> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -482,7 +494,7 @@ impl Library {
         self.scroll(&c, raw)
     }
 
-    /// The exact body [`Self::upsert`] sends for `entry`.
+    /// The exact body `upsert` sends for `entry`.
     pub fn upsert_body(entry: &ResearchEntry, supersedes: &[PointId]) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(b"{\"points\":[{\"id\":");
@@ -516,16 +528,11 @@ impl Library {
         b
     }
 
-    /// Writes one entry (waiting for the server to apply it).
-    pub fn upsert(&self, entry: &ResearchEntry, supersedes: &[PointId]) -> Result<Sent, OmError> {
-        let body = Library::upsert_body(entry, supersedes);
-        let body_digest = sha256(&body);
-        self.call("PUT", "/points?wait=true", Some(&body), &mut Raw::new())?;
-        Ok(Sent {
-            body,
-            body_digest,
-            status: 200,
-        })
+    /// Sends a body of [`Self::upsert_body`], waiting for the server to
+    /// apply it.
+    pub(crate) fn upsert(&self, body: &[u8]) -> Result<(), QueryError> {
+        self.call("PUT", "/points?wait=true", Some(body), &mut Raw::new())?;
+        Ok(())
     }
 }
 

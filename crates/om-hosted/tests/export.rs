@@ -80,13 +80,9 @@ fn an_export_writes_only_allow_listed_keys_and_changes_no_receipt() {
         assert_eq!(&snapshot(r), b, "{} changed", r.display());
         assert_eq!(&std::fs::read(r.join("loop.head")).unwrap(), h);
     }
-    // The cursor holds the three runs, and a second export sends nothing.
-    assert_eq!(read_cursor(&cursor).unwrap().len(), 3);
-    let (again, bodies) = dry(&db, &cursor);
-    assert_eq!(
-        (again.runs_sent, again.already_sent, bodies.len()),
-        (0, 3, 0)
-    );
+    // A dry run writes no cursor (HOS-5): run again, it shows the same.
+    assert!(!cursor.exists());
+    assert_eq!(dry(&db, &cursor).1, bodies);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -262,8 +258,83 @@ fn an_unreadable_rejected_count_is_refused_not_read_as_zero() {
             .unwrap_err()
             .to_string();
         assert!(why.contains("rejectedSpans is not a count"), "{bad}: {why}");
+        assert!(why.contains("was taken"), "{bad}: {why}");
         got.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(read_cursor(&cursor).unwrap().is_empty(), "{bad}");
+        // The endpoint said 200: the batch is not sent again (HOS-6).
+        assert_eq!(read_cursor(&cursor).unwrap().len(), 3, "{bad}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+fn endpoint(port: u16) -> Client {
+    Client::new(
+        Endpoint::parse(&format!("http://127.0.0.1:{port}"), "--url").unwrap(),
+        None,
+        Duration::from_secs(5),
+        None,
+    )
+    .unwrap()
+}
+
+/// HOS-6: an answer that says 200 and cannot be read still moves the cursor.
+#[test]
+fn a_batch_the_endpoint_took_is_not_sent_again() {
+    let (dir, _runs, db) = indexed("taken");
+    let cut = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{}".to_vec();
+    for (i, said) in [answer(200, "<html>"), cut].into_iter().enumerate() {
+        let cursor = dir.join(format!("cursor{i}"));
+        let (port, _got) = capture(vec![said]);
+        let why = export(&db, Target::Endpoint(&endpoint(port)), &cursor, 0, 16)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains("was taken"), "{why}");
+        assert_eq!(read_cursor(&cursor).unwrap().len(), 3);
+    }
+    // 408 is among OTLP's retryable codes, and the cursor stays.
+    let cursor = dir.join("cursor408");
+    let (port, _got) = capture(vec![answer(408, "")]);
+    let why = export(&db, Target::Endpoint(&endpoint(port)), &cursor, 0, 16)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("retryable"), "{why}");
+    assert!(read_cursor(&cursor).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// HOS-5: one export at a time writes a cursor, and a line a crash cut
+/// short does not stop the next one.
+#[test]
+fn the_cursor_has_one_writer_and_outlives_a_cut_line() {
+    let (dir, _runs, db) = indexed("cursor");
+    let cursor = dir.join("cursor");
+    let (port, _got) = capture(vec![answer(200, "")]);
+    export(&db, Target::Endpoint(&endpoint(port)), &cursor, 0, 16).unwrap();
+    let whole = std::fs::read_to_string(&cursor).unwrap();
+    let lines: Vec<&str> = whole.lines().collect();
+
+    let held = std::fs::File::open(&cursor).unwrap();
+    held.try_lock().unwrap();
+    let why = export(&db, Target::Endpoint(&endpoint(9)), &cursor, 0, 16)
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("another process"), "{why}");
+    drop(held);
+
+    // A cut id is dropped and its run sent; a whole id that lacks only its
+    // newline counts, and is closed before more is appended.
+    let cut = &lines[1][..20];
+    for (left, sent) in [
+        (format!("{}\n{cut}", lines[0]), 2),
+        (format!("{}\n{}", lines[0], lines[1]), 1),
+    ] {
+        std::fs::write(&cursor, left).unwrap();
+        let (port, _got) = capture(vec![answer(200, "")]);
+        let r = export(&db, Target::Endpoint(&endpoint(port)), &cursor, 0, 16).unwrap();
+        assert_eq!(r.runs_sent, sent);
+        assert_eq!(std::fs::read_to_string(&cursor).unwrap(), whole);
+    }
+    // Anything else is damage.
+    std::fs::write(&cursor, format!("{}\nnot a run id", lines[0])).unwrap();
+    assert!(read_cursor(&cursor).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }

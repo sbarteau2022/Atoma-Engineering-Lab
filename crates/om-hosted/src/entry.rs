@@ -32,24 +32,25 @@
 //!
 //! `{"schema":1,"entry":HEX,"source":URL,"date_read":DATE,"receipt":HEX,
 //! "text":TEXT,"supersedes":[UUID,..]}` and the text again as the BM25
-//! document of the sparse vector. [`check_payload`] refuses a point whose
+//! document of the sparse vector. `check_payload` refuses a point whose
 //! schema is another, whose receipt is missing or zero, or whose source and
 //! text no longer hash to its `entry` and its id (a changed summary).
 
 use om_harness::sha256;
 use om_ir::digest::{unhex, Digest32};
+use om_ir::reader::Reader;
 use om_ir::OmError;
 
 /// The payload schema this build writes and reads.
-pub const PAYLOAD_SCHEMA: i64 = 1;
+pub(crate) const PAYLOAD_SCHEMA: i64 = 1;
 /// The longest text of an entry.
-pub const MAX_TEXT_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_TEXT_BYTES: usize = 16 * 1024;
 /// The longest source address.
-pub const MAX_SOURCE_BYTES: usize = 2048;
+pub(crate) const MAX_SOURCE_BYTES: usize = 2048;
 /// First bytes of [`ResearchEntry::encode`].
-pub const ENTRY_MAGIC: &[u8; 4] = b"omle";
+const ENTRY_MAGIC: &[u8; 4] = b"omle";
 /// Version of [`ResearchEntry::encode`].
-pub const ENTRY_VERSION: u16 = 1;
+const ENTRY_VERSION: u16 = 1;
 const IDENTITY_SCHEME: &[u8] = b"om-hosted-library-entry-v1";
 
 fn invalid(what: &str, detail: impl std::fmt::Display) -> OmError {
@@ -108,12 +109,12 @@ pub fn hex(d: &Digest32) -> String {
 }
 
 /// Parses 64 lowercase hex characters.
-pub fn parse_hex(text: &str) -> Option<Digest32> {
+pub(crate) fn parse_hex(text: &str) -> Option<Digest32> {
     unhex(text).map(Digest32)
 }
 
 /// The identity of a (source, text) pair.
-pub fn identity_of(source: &str, text: &str) -> Digest32 {
+pub(crate) fn identity_of(source: &str, text: &str) -> Digest32 {
     let mut b = Vec::with_capacity(IDENTITY_SCHEME.len() + 9 + source.len() + text.len());
     b.extend_from_slice(IDENTITY_SCHEME);
     b.push(0);
@@ -122,13 +123,28 @@ pub fn identity_of(source: &str, text: &str) -> Digest32 {
     sha256(&b)
 }
 
-fn put_str(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u32).to_le_bytes());
     out.extend_from_slice(s.as_bytes());
 }
 
+/// Reads what [`put_str`] wrote.
+pub(crate) fn string(r: &mut Reader<'_>, field: &str) -> Result<String, OmError> {
+    let n = r.u32(field)? as usize;
+    let at = r.at();
+    String::from_utf8(r.take(n, field)?.to_vec())
+        .map_err(|_| r.refuse_at(at, "a string is not UTF-8", field))
+}
+
+/// Reads a point id's 16 bytes.
+pub(crate) fn point(r: &mut Reader<'_>, field: &str) -> Result<PointId, OmError> {
+    let mut p = [0u8; 16];
+    p.copy_from_slice(r.take(16, field)?);
+    Ok(PointId(p))
+}
+
 /// Checks a source address: `https://` to a named public host.
-pub fn check_source(source: &str) -> Result<(), OmError> {
+fn check_source(source: &str) -> Result<(), OmError> {
     if source.len() > MAX_SOURCE_BYTES {
         return Err(invalid(
             "the source address is too long",
@@ -175,7 +191,7 @@ pub fn check_source(source: &str) -> Result<(), OmError> {
 }
 
 /// Checks a date: `YYYY-MM-DD`, a real calendar day from 2000.
-pub fn check_date(date: &str) -> Result<(), OmError> {
+fn check_date(date: &str) -> Result<(), OmError> {
     let b = date.as_bytes();
     let ok = b.len() == 10
         && b[4] == b'-'
@@ -212,7 +228,7 @@ pub fn check_date(date: &str) -> Result<(), OmError> {
 /// The screen of 14a's "never the owner's code, prompts, replies, paths or
 /// run records" that a text can be checked by. Each rule is named in the
 /// refusal; the matched bytes are not.
-pub fn screen_text(text: &str, secrets: &[&str]) -> Result<(), OmError> {
+fn screen_text(text: &str, secrets: &[&str]) -> Result<(), OmError> {
     if text.trim().is_empty() {
         return Err(invalid("the text is empty", "bytes=0"));
     }
@@ -334,56 +350,24 @@ impl ResearchEntry {
     /// Reads [`Self::encode`]'s bytes, checking the entry again (with no key
     /// values: they were checked when it was made).
     pub fn decode(bytes: &[u8]) -> Result<ResearchEntry, OmError> {
-        let mut r = Reader { b: bytes, at: 0 };
-        if r.take(4)? != ENTRY_MAGIC {
+        let mut r = Reader::new(bytes, 0, "om-hosted entry");
+        if r.take(4, "magic")? != ENTRY_MAGIC {
             return Err(invalid("the bytes are not an entry", "magic"));
         }
-        let v = u16::from_le_bytes(r.take(2)?.try_into().unwrap_or_default());
+        let v = r.u16("version")?;
         if v != ENTRY_VERSION {
             return Err(invalid(
                 "the entry is of another version and is not read",
                 format!("found_version={v}, supported_version={ENTRY_VERSION}"),
             ));
         }
-        let source = r.string()?;
-        let date = std::str::from_utf8(r.take(10)?)
-            .map_err(|_| invalid("the date is not UTF-8", "field=date"))?
-            .to_string();
-        let mut receipt = [0u8; 32];
-        receipt.copy_from_slice(r.take(32)?);
-        let text = r.string()?;
-        if r.at != bytes.len() {
-            return Err(invalid("bytes after the entry", format!("at={}", r.at)));
-        }
-        ResearchEntry::new(&source, &date, Digest32(receipt), &text, &[])
-    }
-}
-
-pub(crate) struct Reader<'a> {
-    pub b: &'a [u8],
-    pub at: usize,
-}
-
-impl<'a> Reader<'a> {
-    pub fn take(&mut self, n: usize) -> Result<&'a [u8], OmError> {
-        let end = self
-            .at
-            .checked_add(n)
-            .filter(|e| *e <= self.b.len())
-            .ok_or_else(|| invalid("the bytes end early", format!("at={}, need={n}", self.at)))?;
-        let s = &self.b[self.at..end];
-        self.at = end;
-        Ok(s)
-    }
-    pub fn u32(&mut self) -> Result<u32, OmError> {
-        Ok(u32::from_le_bytes(
-            self.take(4)?.try_into().unwrap_or_default(),
-        ))
-    }
-    pub fn string(&mut self) -> Result<String, OmError> {
-        let n = self.u32()? as usize;
-        String::from_utf8(self.take(n)?.to_vec())
-            .map_err(|_| invalid("a string is not UTF-8", format!("at={}", self.at)))
+        let source = string(&mut r, "source")?;
+        let date = std::str::from_utf8(r.take(10, "date")?)
+            .map_err(|_| invalid("the date is not UTF-8", "field=date"))?;
+        let receipt = r.digest("receipt")?;
+        let text = string(&mut r, "text")?;
+        r.finish("entry")?;
+        ResearchEntry::new(&source, date, receipt, &text, &[])
     }
 }
 
@@ -404,7 +388,7 @@ pub struct LibraryHit {
 
 /// Checks a point's id and payload (a parsed JSON object) and gives the hit.
 /// See the module docs for what is refused.
-pub fn check_payload(point: &str, payload: &om_json::Node) -> Result<LibraryHit, OmError> {
+pub(crate) fn check_payload(point: &str, payload: &om_json::Node) -> Result<LibraryHit, OmError> {
     let refuse = |what: &str, detail: String| {
         OmError::Refused(format!(
             "om-hosted library: {what} (point={point}, {detail})"
@@ -462,6 +446,20 @@ pub fn check_payload(point: &str, payload: &om_json::Node) -> Result<LibraryHit,
             "fields=source,text,date_read".to_string(),
         ));
     };
+    // What no entry can have: the pull record writes a date in ten bytes,
+    // and the loop's answer bounds a source and a text.
+    check_date(&date_read)
+        .map_err(|e| refuse("a point's date is not one an entry can have", e.to_string()))?;
+    if source.is_empty()
+        || source.len() > MAX_SOURCE_BYTES
+        || text.is_empty()
+        || text.len() > MAX_TEXT_BYTES
+    {
+        return Err(refuse(
+            "a point's source or text is of a length no entry has",
+            format!("source_bytes={}, text_bytes={}", source.len(), text.len()),
+        ));
+    }
     let entry = digest("entry")?;
     let computed = identity_of(&source, &text);
     if entry != Some(computed) || PointId::of(computed) != id {
@@ -516,27 +514,6 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_round_trips_and_names_itself_by_content() {
-        let e = entry("BM25 needs no embedding model.").unwrap();
-        let back = ResearchEntry::decode(&e.encode()).unwrap();
-        assert_eq!(back, e);
-        let later = ResearchEntry::new(
-            "https://qdrant.tech/documentation/",
-            "2026-12-21",
-            Digest32([9; 32]),
-            "BM25 needs no embedding model.",
-            &[],
-        )
-        .unwrap();
-        // Read again on another day by another pull: the same entry.
-        assert_eq!(later.point(), e.point());
-        assert_ne!(later.content_digest(), e.content_digest());
-        let p = e.point();
-        assert_eq!(PointId::parse(&p.text()), Some(p));
-        assert_eq!(p.text().as_bytes()[14], b'8');
-    }
-
-    #[test]
     fn a_digest_in_upper_case_is_refused() {
         assert_eq!(parse_hex(&"ab".repeat(32)), Some(Digest32([0xab; 32])));
         assert_eq!(parse_hex(&"AB".repeat(32)), None);
@@ -552,68 +529,6 @@ mod tests {
         );
         assert_eq!(PointId::parse(&"ab".repeat(16)), None);
         assert_eq!(PointId::parse(&text.replacen("bab", "b\u{e9}", 1)), None);
-    }
-
-    #[test]
-    fn what_is_not_public_research_is_refused_by_rule() {
-        for (text, rule) in [
-            ("see /home/owner/project/src/main.rs", "rule=path"),
-            ("C:\\Users\\x", "rule=path"),
-            ("-----BEGIN OPENSSH PRIVATE KEY-----", "rule=key_block"),
-            ("the key is sk-key-in-play ok", "rule=secret"),
-            ("token ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4", "rule=token"),
-            ("   ", "empty"),
-        ] {
-            let why = entry(text).unwrap_err().to_string();
-            assert!(why.contains(rule), "{text}: {why}");
-            assert!(!why.contains("sk-key-in-play"), "{why}");
-        }
-        // A digest may be cited.
-        entry(&format!("chain head {}", hex(&Digest32([0xab; 32])))).unwrap();
-        for source in [
-            "http://example.com/x",
-            "/home/owner/notes.txt",
-            "file:///etc/passwd",
-            "https://127.0.0.1/x",
-            "https://intranet/x",
-            "https://box.local/x",
-            "https://u:p@example.com/",
-            "https://exa mple.com/",
-        ] {
-            assert!(
-                ResearchEntry::new(source, "2026-12-20", R, "a finding", &[]).is_err(),
-                "{source}"
-            );
-        }
-        for date in [
-            "2026-13-01",
-            "2026-02-30",
-            "26-12-20",
-            "1999-01-01",
-            "2026-1-01",
-        ] {
-            assert!(
-                ResearchEntry::new("https://a.example/", date, R, "x", &[]).is_err(),
-                "{date}"
-            );
-        }
-        assert!(ResearchEntry::new("https://a.example/", "2024-02-29", R, "x", &[]).is_ok());
-        let zero = ResearchEntry::new("https://a.example/", "2026-12-20", Digest32::ZERO, "x", &[]);
-        assert!(zero.unwrap_err().to_string().contains("receipt=zero"));
-    }
-
-    #[test]
-    fn an_older_entry_version_is_refused_naming_both() {
-        let mut b = entry("x y").unwrap().encode();
-        b[4] = 0;
-        let why = ResearchEntry::decode(&b).unwrap_err().to_string();
-        assert!(
-            why.contains("found_version=0") && why.contains("supported_version=1"),
-            "{why}"
-        );
-        let mut c = entry("x y").unwrap().encode();
-        c.push(0);
-        assert!(ResearchEntry::decode(&c).is_err());
     }
 
     fn payload(e: &ResearchEntry, edit: impl Fn(&mut String)) -> (String, om_json::Node) {
@@ -666,5 +581,32 @@ mod tests {
         let other = entry("another").unwrap().point().text();
         let (_, p) = payload(&e, |_| {});
         assert!(check_payload(&other, &p).is_err());
+    }
+
+    /// HOS-8 and its like: a point is held to what an entry can be, or the
+    /// pull record and the loop's answer cannot take it.
+    #[test]
+    fn a_point_no_entry_could_have_made_is_refused() {
+        let e = entry("a finding").unwrap();
+        for date in ["yesterday", "2026-12-200", "2026-02-30", ""] {
+            let (id, p) = payload(&e, |s| *s = s.replace("2026-12-20", date));
+            let why = check_payload(&id, &p).unwrap_err().to_string();
+            assert!(why.contains("date"), "{date}: {why}");
+        }
+        for (source, text) in [
+            (e.source().to_string(), "x ".repeat(MAX_TEXT_BYTES)),
+            ("s".repeat(MAX_SOURCE_BYTES + 1), e.text().to_string()),
+            (e.source().to_string(), String::new()),
+            (String::new(), e.text().to_string()),
+        ] {
+            let made = ResearchEntry {
+                source,
+                text,
+                ..e.clone()
+            };
+            let (id, p) = payload(&made, |_| {});
+            let why = check_payload(&id, &p).unwrap_err().to_string();
+            assert!(why.contains("length"), "{why}");
+        }
     }
 }

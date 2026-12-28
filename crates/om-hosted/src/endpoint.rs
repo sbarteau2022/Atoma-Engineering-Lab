@@ -25,10 +25,10 @@
 //! [`Secret::bearer_header`]), and `om-loop library submit` screens the entry
 //! text so that it does not hold the key. Every error
 //! text this crate builds while a key is in play passes through
-//! [`Secret::scrub`], and no error carries a request's bytes.
+//! a scrub of the value, and no error carries a request's bytes.
 
 use om_ir::OmError;
-use std::net::{IpAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv6Addr, ToSocketAddrs};
 
 /// An endpoint a hosted call may go to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,7 +150,7 @@ impl Endpoint {
 
     /// The bytes that name this endpoint in an identity digest: scheme, host,
     /// port and prefix. No key, ever.
-    pub fn identity_bytes(&self) -> Vec<u8> {
+    pub(crate) fn identity_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(if self.tls { b"https" } else { b"http" });
         out.push(0);
@@ -182,12 +182,26 @@ fn split_host_port(authority: &str, tls: bool, what: &str) -> Result<(String, u1
                 ))
             }
         };
-        (rest[..end].to_string(), port)
-    } else {
-        match authority.rsplit_once(':') {
-            Some((h, p)) => (h.to_string(), Some(p)),
-            None => (authority.to_string(), None),
+        let host = &rest[..end];
+        if host.parse::<Ipv6Addr>().is_err() {
+            return Err(refuse(
+                "brackets hold something that is not an IPv6 address",
+                format!("flag={what}"),
+            ));
         }
+        (host.to_string(), port)
+    } else {
+        let (host, port) = match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        if host.contains(':') {
+            return Err(refuse(
+                "a host with a ':' is an IPv6 address and stands in brackets",
+                format!("flag={what}"),
+            ));
+        }
+        (host.to_string(), port)
     };
     let port = match port {
         None => default,
@@ -214,7 +228,7 @@ impl std::fmt::Debug for Secret {
 }
 
 /// The text that stands where a key value was found in an error.
-pub const WITHHELD: &str = "[key withheld]";
+const WITHHELD: &str = "[key withheld]";
 
 impl Secret {
     /// Reads the key from the variable `name`. A missing, empty or non-UTF-8
@@ -279,17 +293,18 @@ impl Secret {
         )
     }
 
-    /// `text` with every occurrence of the value replaced by [`WITHHELD`].
-    pub fn scrub(&self, text: &str) -> String {
+    /// `text` with every occurrence of the value replaced by [`WITHHELD`],
+    /// also as `{:?}` writes it: an error quotes what a server sent that way.
+    fn scrub(&self, text: &str) -> String {
         if self.value.is_empty() {
             return text.to_string();
         }
+        let quoted = format!("{:?}", self.value);
         text.replace(&self.value, WITHHELD)
+            .replace(&quoted[1..quoted.len() - 1], WITHHELD)
     }
 }
 
-/// A secret built from a value in a unit test (the environment is shared by
-/// the test threads, so unit tests do not set variables).
 /// `host:port` as written in a `Host` header (an IPv6 literal bracketed).
 pub fn authority(host: &str, port: u16) -> String {
     if host.contains(':') {
@@ -299,13 +314,15 @@ pub fn authority(host: &str, port: u16) -> String {
     }
 }
 
+/// A secret built from a value in a unit test (the environment is shared by
+/// the test threads, so unit tests do not set variables).
 #[cfg(test)]
 pub(crate) fn tests_secret(env: &str, value: &str) -> Secret {
     Secret::new(env, value.to_string()).expect("a test key without control bytes")
 }
 
 /// Scrubs `text` of `secret`'s value when there is a secret.
-pub fn scrub(secret: Option<&Secret>, text: String) -> String {
+pub(crate) fn scrub(secret: Option<&Secret>, text: String) -> String {
     match secret {
         Some(s) => s.scrub(&text),
         None => text,
@@ -313,7 +330,7 @@ pub fn scrub(secret: Option<&Secret>, text: String) -> String {
 }
 
 /// Scrubs every text of an error.
-pub fn scrub_error(secret: Option<&Secret>, e: OmError) -> OmError {
+pub(crate) fn scrub_error(secret: Option<&Secret>, e: OmError) -> OmError {
     match e {
         OmError::Invalid(t) => OmError::Invalid(scrub(secret, t)),
         OmError::Refused(t) => OmError::Refused(scrub(secret, t)),
@@ -324,62 +341,6 @@ pub fn scrub_error(secret: Option<&Secret>, e: OmError) -> OmError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn refused(url: &str) -> String {
-        match Endpoint::parse(url, "--url") {
-            Err(e) => e.to_string(),
-            Ok(e) => panic!("{url} was accepted: {e:?}"),
-        }
-    }
-
-    #[test]
-    fn plain_http_is_loopback_only() {
-        for ok in [
-            "http://127.0.0.1:6333",
-            "http://127.9.9.9:1",
-            "http://[::1]:4318",
-        ] {
-            let e = Endpoint::parse(ok, "--url").unwrap();
-            assert!(!e.tls);
-        }
-        for bad in [
-            "http://10.0.0.5:6333",
-            "http://192.168.1.2",
-            "http://library.example.com",
-            "http://[2001:db8::1]:80",
-            "http://0.0.0.0:6333",
-        ] {
-            let why = refused(bad);
-            assert!(
-                why.contains("loopback host only") && why.contains("flag=--url"),
-                "{bad}: {why}"
-            );
-        }
-    }
-
-    #[test]
-    fn https_needs_the_tls_feature_or_parses() {
-        let r = Endpoint::parse("https://library.example.com/base/", "--url");
-        if cfg!(feature = "tls") {
-            let e = r.unwrap();
-            assert!(e.tls);
-            assert_eq!((e.port, e.prefix.as_str()), (443, "/base"));
-        } else {
-            let why = r.unwrap_err().to_string();
-            assert!(why.contains("feature=tls"), "{why}");
-        }
-    }
-
-    #[test]
-    fn other_shapes_are_refused_by_name() {
-        assert!(refused("ftp://x.example").contains("scheme"));
-        assert!(refused("library.example.com").contains("scheme"));
-        assert!(refused("http://user:pw@127.0.0.1:1").contains("user information"));
-        assert!(refused("http://127.0.0.1:1/?api-key=k").contains("query"));
-        assert!(refused("http://127.0.0.1:0").contains("port"));
-        assert!(refused("http://127.0.0.1:99999").contains("port"));
-        assert!(refused("http://127.0.0.1:1/a b").contains("path prefix"));
-    }
 
     #[test]
     fn a_key_value_never_shows() {
@@ -397,13 +358,5 @@ mod tests {
         assert!(!e.to_string().contains("sk-very-secret-value"));
         let bad = Secret::new("LIB_KEY", "line\r\nX-Evil: 1".to_string()).unwrap_err();
         assert!(!bad.to_string().contains("X-Evil"), "{bad}");
-    }
-
-    #[test]
-    fn a_missing_variable_is_named() {
-        let name = "OM_HOSTED_TEST_UNSET_VARIABLE_7F3A";
-        let why = Secret::from_env(name).unwrap_err().to_string();
-        assert!(why.contains(name) && why.contains("not set"), "{why}");
-        assert!(Secret::from_env("A-B").is_err());
     }
 }

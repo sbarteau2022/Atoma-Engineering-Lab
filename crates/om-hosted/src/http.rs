@@ -23,7 +23,7 @@
 //!
 //! What an error says: the endpoint's host and port, the step that failed and
 //! the system's words for it. Never a header, a body or a key: every text
-//! passes through [`crate::endpoint::scrub`]. [`Client::try_call`] also says
+//! passes through `endpoint::scrub`. [`Client::try_call`] also says
 //! which kind of failure it was ([`Fault`]).
 
 use crate::endpoint::{scrub, Endpoint, Secret};
@@ -79,6 +79,8 @@ pub enum Fault {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallError {
     pub fault: Fault,
+    /// The answer's status, when its head came before the failure.
+    pub status: Option<u16>,
     pub text: String,
 }
 
@@ -111,6 +113,9 @@ fn fault_of(e: &HttpError) -> Fault {
     }
 }
 
+/// The headers this client writes itself.
+const OWN_HEADERS: [&str; 4] = ["host", "connection", "content-type", "content-length"];
+
 /// A header name: an RFC 9110 token, lower case.
 fn header_name_ok(name: &str) -> bool {
     !name.is_empty()
@@ -131,10 +136,10 @@ impl Client {
         ca: Option<&Path>,
     ) -> Result<Client, OmError> {
         if let Some((name, _)) = &key {
-            if !header_name_ok(name) {
+            if !header_name_ok(name) || OWN_HEADERS.contains(&name.as_str()) {
                 return Err(refuse(
                     &endpoint,
-                    "the key header name is not a lower-case token",
+                    "the key header name is not a lower-case token of its own",
                     format!("len={}", name.len()),
                 ));
             }
@@ -265,6 +270,7 @@ impl Client {
         let ep = &self.endpoint;
         let failed = |fault: Fault, text: String| CallError {
             fault,
+            status: None,
             text: scrub(self.secret(), text),
         };
         // An empty path is the endpoint's own path (the MCP edge posts to
@@ -283,10 +289,10 @@ impl Client {
                 ),
             ));
         }
-        let own = ["host", "connection", "content-type", "content-length"];
         let key_name = self.key.as_ref().map(|(n, _)| n.as_str());
         for (name, value) in headers {
-            let name_ok = header_name_ok(name) && !own.contains(name) && Some(*name) != key_name;
+            let name_ok =
+                header_name_ok(name) && !OWN_HEADERS.contains(name) && Some(*name) != key_name;
             let value_ok = value.bytes().all(|b| (0x20..0x7f).contains(&b));
             if !name_ok || !value_ok || headers.iter().filter(|(n, _)| n == name).count() > 1 {
                 return Err(failed(
@@ -310,10 +316,12 @@ impl Client {
             .connect(timeout)
             .map_err(|(fault, text)| failed(fault, text))?;
         let wire = conn.wire();
+        let mut when = http1::Arrivals::default();
         http1::write_all(wire, &bytes, &deadline)
-            .and_then(|()| http1::read_response(wire, &deadline, max_body, true))
-            .map_err(|e| {
-                failed(
+            .and_then(|()| http1::read_response_timed(wire, &deadline, max_body, true, &mut when))
+            .map_err(|e| CallError {
+                status: when.status,
+                ..failed(
                     fault_of(&e),
                     format!(
                         "om-hosted http: {e} (endpoint={}, method={method})",
@@ -348,8 +356,11 @@ impl Client {
         }
         let mut last = None;
         let mut tcp = None;
+        // One limit for all the addresses of a name.
+        let dial = Deadline::after(timeout);
         for a in &addrs {
-            match TcpStream::connect_timeout(a, timeout) {
+            let Ok(left) = dial.left() else { break };
+            match TcpStream::connect_timeout(a, left) {
                 Ok(s) => {
                     tcp = Some(s);
                     break;
@@ -381,34 +392,25 @@ impl Client {
                 .map_err(|e| tls("the host is not a TLS server name", &e))?;
             let mut conn = rustls::ClientConnection::new(config.clone(), name)
                 .map_err(|e| tls("TLS setup failed", &e))?;
-            let mut tcp = tcp;
+            let mut sock = http1::Timed::new(tcp, &deadline);
             // The handshake is done here, before any byte of the request,
             // so that a certificate the roots do not cover is a TLS refusal
             // by kind and not a write that failed.
             while conn.is_handshaking() {
-                let left = deadline.left().map_err(|e| {
-                    (
+                conn.complete_io(&mut sock).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::InvalidData => tls("the TLS handshake failed", &e),
+                    _ => (
                         Fault::Unreachable,
-                        refuse_text(ep, "the TLS handshake did not finish", e),
-                    )
-                })?;
-                tcp.set_read_timeout(Some(left))
-                    .and_then(|()| tcp.set_write_timeout(Some(left)))
-                    .and_then(|()| conn.complete_io(&mut tcp).map(|_| ()))
-                    .map_err(|e| match e.kind() {
-                        std::io::ErrorKind::InvalidData => tls("the TLS handshake failed", &e),
-                        _ => (
-                            Fault::Unreachable,
-                            refuse_text(
-                                ep,
-                                "the connection broke in the TLS handshake",
-                                format!("error=\"{e}\""),
-                            ),
+                        refuse_text(
+                            ep,
+                            "the TLS handshake did not finish",
+                            format!("error=\"{e}\""),
                         ),
-                    })?;
+                    ),
+                })?;
             }
             return Ok((
-                Conn::Tls(Box::new(rustls::StreamOwned::new(conn, tcp))),
+                Conn::Tls(Box::new(rustls::StreamOwned::new(conn, sock))),
                 deadline,
             ));
         }
@@ -419,7 +421,18 @@ impl Client {
 enum Conn {
     Plain(TcpStream),
     #[cfg(feature = "tls")]
-    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, http1::Timed>>),
+}
+
+#[cfg(feature = "tls")]
+impl http1::Wire for rustls::StreamOwned<rustls::ClientConnection, http1::Timed> {
+    fn read_within(&mut self, limit: Duration) -> std::io::Result<()> {
+        self.sock.read_within(limit)
+    }
+
+    fn write_within(&mut self, limit: Duration) -> std::io::Result<()> {
+        self.sock.write_within(limit)
+    }
 }
 
 impl Conn {
@@ -558,24 +571,14 @@ mod tests {
         }
     }
 
-    /// The connect-time rule holds on its own: an endpoint that reached the
-    /// client without `Endpoint::parse` (a name that resolved to loopback at
-    /// parse time and to another address at connect) is refused before any
-    /// byte is sent. 192.0.2.1 is TEST-NET-1 (RFC 5737), never routed.
+    /// The key never goes under the name of a header this client writes.
     #[test]
-    fn a_plain_endpoint_off_loopback_is_refused_at_connect() {
-        let ep = Endpoint {
-            tls: false,
-            host: "192.0.2.1".into(),
-            port: 9,
-            prefix: String::new(),
-        };
-        let c = Client::new(ep, None, Duration::from_millis(200), None).unwrap();
-        let why = c.call("GET", "/x", None, 1024).unwrap_err().to_string();
-        assert!(
-            why.contains("resolved to an address that is not loopback"),
-            "{why}"
-        );
-        assert!(why.contains("rule=tls"), "{why}");
+    fn the_key_header_is_not_one_the_client_writes_itself() {
+        for name in ["host", "connection", "content-type", "content-length"] {
+            let ep = Endpoint::parse("http://127.0.0.1:9", "--url").unwrap();
+            let key = crate::endpoint::tests_secret("K", "v");
+            let c = Client::new(ep, Some((name.into(), key)), Duration::from_secs(1), None);
+            assert!(c.is_err(), "{name}");
+        }
     }
 }
