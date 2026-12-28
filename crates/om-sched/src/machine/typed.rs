@@ -25,7 +25,7 @@
 //!   decode step wrote, or one written under another chunk plan, has the same
 //!   hash. The listing names the page; it is dropped when that page leaves
 //!   the cache ([`TypedIndex::forget`]), so a hash registered again later (by
-//!   a decode step, by adoption) is never listed. A recurrent checkpoint is
+//!   a decode step) is never listed. A recurrent checkpoint is
 //!   stored only by the request whose page was registered in the same step,
 //!   so the listed page's checkpoint has the listed writer too. (Outside
 //!   review of DAG-2a, B1.)
@@ -67,8 +67,8 @@ pub(super) struct TypedIndex {
     /// them too, or a spilled run could never be found again (the ceiling
     /// is the cache's ids, and without this the run's node went first).
     disk_ids: u64,
-    /// Packet MEM-2. The disk has a budget, so `disk_ids` falls as well as
-    /// rises, and no node that lists a block goes.
+    /// The disk has a budget, so `disk_ids` falls as well as rises, and no node
+    /// that lists a block goes.
     bounded: bool,
     /// Ids held after the last eviction under a budget.
     kept_ids: u64,
@@ -178,7 +178,7 @@ impl TypedIndex {
         self.disk_ids = self.disk_ids.saturating_add(u64::from(self.page_tokens));
     }
 
-    /// Packet MEM-2. So many pages are on disk: some were dropped.
+    /// So many pages are on disk: some were dropped.
     pub(super) fn pages_on_disk(&mut self, pages: usize) {
         self.disk_ids = u64::from(self.page_tokens).saturating_mul(pages as u64);
         self.bounded = true;
@@ -473,7 +473,7 @@ impl TypedIndex {
     /// The nodes that list a block, in the cache or on disk, and their
     /// ancestors, with their lengths. There are no more of the first than
     /// such blocks, so keeping them all still bounds the DAG.
-    fn needed(&self) -> BTreeMap<SpanId, u32> {
+    pub(super) fn needed(&self) -> BTreeMap<SpanId, u32> {
         let mut kept = BTreeMap::new();
         for id in self.node_blocks.keys() {
             let mut at = Some(*id);

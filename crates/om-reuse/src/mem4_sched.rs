@@ -110,7 +110,6 @@ fn config(arm: &Arm, spill: bool) -> SchedulerConfig {
         prefill_chunk: PAGE,
         prefix_cache: true,
         max_waiting: 1024,
-        persist: false,
         spill_snapshots: spill,
         prefix_index: if arm.rule.decoded {
             PrefixIndex::DagDecoded

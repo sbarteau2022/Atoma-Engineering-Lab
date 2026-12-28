@@ -11,14 +11,24 @@
 //! and then that many bytes. A list is a `u32` count and then its elements.
 //! A digest is 32 raw bytes. An enum is one tag byte, and tag 0 is never
 //! used. The reader refuses input that ends inside a field (reporting where
-//! the field starts), an unknown tag (the tag's offset), a count above its
-//! limit (the offset of the count), and bytes after the last field. It
-//! allocates nothing larger than the bytes that exist, whatever a count says.
+//! the field starts), an unknown tag (the tag's offset), a count larger
+//! than the input behind it (the offset of the count), and bytes after the
+//! last field. It reserves no more elements than the bytes that exist can hold,
+//! whatever a count says. It has no limit of its own on a list: what the core
+//! seals it must read back, a request refused for its length too.
 //! Every refusal has the shape `sched.decode: <what> (offset=N, ...)`.
 
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use std::fmt;
+
+/// A count or length as it is stored. A longer list has no encoding, and
+/// writing a smaller count would seal a false record.
+pub(crate) fn len_bytes(n: usize) -> [u8; 4] {
+    u32::try_from(n)
+        .expect("a list in a record has fewer than 2^32 elements")
+        .to_le_bytes()
+}
 
 #[derive(Default)]
 pub(crate) struct Writer(pub Vec<u8>);
@@ -45,10 +55,9 @@ impl Writer {
     pub fn raw(&mut self, v: &[u8]) {
         self.0.extend_from_slice(v);
     }
-    /// A count or length. Every list the crate writes is far below `u32::MAX`
-    /// (limits are checked before a record is built).
+    /// A count or length.
     pub fn len(&mut self, n: usize) {
-        self.u32(n as u32);
+        self.raw(&len_bytes(n));
     }
     pub fn bytes(&mut self, v: &[u8]) {
         self.len(v.len());
@@ -106,18 +115,11 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A count of elements of `elem_size` bytes each, at most `max`, and no
-    /// more than the remaining input can hold.
-    pub fn count(&mut self, field: &str, elem_size: usize, max: usize) -> Result<usize, OmError> {
+    /// A count of elements of `elem_size` bytes each, no more than the
+    /// remaining input can hold.
+    pub fn count(&mut self, field: &str, elem_size: usize) -> Result<usize, OmError> {
         let at = self.at();
         let n = self.u32(field)? as usize;
-        if n > max {
-            return Err(self.refuse_at(
-                at,
-                "a count is above its limit",
-                format!("field={field}, count={n}, max={max}"),
-            ));
-        }
         let remaining = self.remaining();
         if n.saturating_mul(elem_size) > remaining {
             return Err(self.refuse_at(
@@ -129,13 +131,13 @@ impl<'a> Reader<'a> {
         Ok(n)
     }
 
-    pub fn bytes(&mut self, field: &str, max: usize) -> Result<Vec<u8>, OmError> {
-        let n = self.count(field, 1, max)?;
+    pub fn bytes(&mut self, field: &str) -> Result<Vec<u8>, OmError> {
+        let n = self.count(field, 1)?;
         Ok(self.take(n, field)?.to_vec())
     }
 
-    pub fn u32s(&mut self, field: &str, max: usize) -> Result<Vec<u32>, OmError> {
-        let n = self.count(field, 4, max)?;
+    pub fn u32s(&mut self, field: &str) -> Result<Vec<u32>, OmError> {
+        let n = self.count(field, 4)?;
         let mut v = Vec::with_capacity(n);
         for _ in 0..n {
             v.push(self.u32(field)?);
@@ -203,14 +205,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn count_accepts_exact_max_and_refuses_one_more() {
-        let accepted = [2u8, 0, 0, 0, 0, 0];
-        let mut r = Reader::new(&accepted, 0);
-        assert_eq!(r.count("x", 1, 2).unwrap(), 2);
+    fn a_count_may_claim_what_follows_it_and_no_more() {
+        let held = [2u8, 0, 0, 0, 0, 0];
+        let mut r = Reader::new(&held, 0);
+        assert_eq!(r.count("x", 1).unwrap(), 2);
         assert_eq!(r.at(), 4);
-
-        let refused = [3u8, 0, 0, 0, 0, 0, 0];
-        let mut r = Reader::new(&refused, 0);
-        assert!(r.count("x", 1, 2).is_err());
+        let short = [2u8, 0, 0, 0, 0];
+        assert!(Reader::new(&short, 0).count("x", 1).is_err());
+        assert!(Reader::new(&held, 0).count("x", 2).is_err());
     }
 }

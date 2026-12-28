@@ -12,6 +12,7 @@
 //!
 //! The scripted engine is input data, not evidence about any engine.
 
+use super::session::{unexpected, InputCode};
 use super::support::*;
 use super::*;
 use crate::abi::{RT_INTERNAL, RT_OUT_OF_PAGES, RT_UNSUPPORTED};
@@ -42,7 +43,7 @@ fn f1_refusals_do_not_stop_the_core() {
     c.tick(5).unwrap();
     let before = fingerprint(&c.core);
     for i in 0..40u64 {
-        let junk = match i % 8 {
+        let junk = match i % 7 {
             0 => c.submit(req(1, vec![1], 1)).unwrap_err(),
             1 => c.submit(req(i + 10, vec![], 1)).unwrap_err(),
             2 => c.cancel(999).unwrap_err(),
@@ -51,8 +52,7 @@ fn f1_refusals_do_not_stop_the_core() {
                 .complete_step(StepResult::from_answers(77, &scripted_answers(&p)))
                 .unwrap_err(),
             5 => c.fail_step(77, RT_INTERNAL).unwrap_err(),
-            6 => c.fail_step(p.plan_id(), RT_OK).unwrap_err(),
-            _ => c.adopt_block(None, &[1, 2, 3, 4], b"x", false).unwrap_err(),
+            _ => c.fail_step(p.plan_id(), RT_OK).unwrap_err(),
         };
         assert!(!junk.is_fault(), "{junk}");
         assert_eq!(
@@ -122,7 +122,7 @@ fn f3_failed_step_finishes_only_its_sequences_and_the_core_goes_on() {
         ]
     );
     assert_eq!(c.free_page_count(), 32);
-    assert_eq!(c.last_completed_plan(), Some(p.plan_id()));
+    assert_eq!(c.last_completed, Some(p.plan_id()));
     // The step is over: failing it again is refused by name.
     assert_eq!(
         c.fail_step(p.plan_id(), RT_INTERNAL).unwrap_err().kind,
@@ -357,15 +357,11 @@ fn f4_a_failing_row_needs_no_valid_token() {
 fn f7_last_completed_is_set_only_after_the_result_is_accepted() {
     let mut c = two_requests(cfg(false, false));
     let (p, bad) = damaged(&mut c);
-    assert_eq!(c.last_completed_plan(), None);
+    assert_eq!(c.last_completed, None);
     for (_, result, _) in bad {
         let plan_id = result.plan_id;
         assert!(c.complete_step(result).is_err());
-        assert_eq!(
-            c.last_completed_plan(),
-            None,
-            "a rejected result set a receipt"
-        );
+        assert_eq!(c.last_completed, None, "a rejected result set a receipt");
         // The id the rejected result named must not read as completed.
         assert_ne!(
             c.complete_step(StepResult::from_answers(plan_id, &[]))
@@ -376,7 +372,7 @@ fn f7_last_completed_is_set_only_after_the_result_is_accepted() {
     }
     c.complete_step(result_of(&p, &scripted_answers(&p)))
         .unwrap();
-    assert_eq!(c.last_completed_plan(), Some(p.plan_id()));
+    assert_eq!(c.last_completed, Some(p.plan_id()));
     assert_eq!(
         c.complete_step(result_of(&p, &scripted_answers(&p)))
             .unwrap_err()
@@ -1000,8 +996,9 @@ fn f8_nothing_grows_with_the_requests_served() {
     assert!(c.core.generated_offset.is_empty());
     assert!(c.core.times_preempted.is_empty());
     assert!(c.core.requeued.is_empty());
+    assert!(c.core.waiting_chains.is_empty());
     assert!(c.core.blocks_info.len() <= 16, "bounded by the pool");
-    assert!(c.core.cached_pages.len() <= 16);
+    assert!(c.core.blocks.cached().count() <= 16);
     assert!(c.core.snap_cache.len() <= 8);
 }
 
@@ -1099,7 +1096,10 @@ fn eviction_is_leaf_first_and_never_orphans_a_block() {
     for expected in [vec![1, 5], vec![1], vec![]] {
         c.core.evict_pages(1, 0).unwrap();
         assert_eq!(depth_tokens(&c), expected, "the deepest block goes first");
-        assert_eq!(c.orphaned_cached_pages(), 0);
+        let parents = c.core.blocks_info.values().filter_map(|b| b.parent);
+        assert!(parents
+            .into_iter()
+            .all(|p| c.core.blocks.page_of(&p).is_some()));
         c.check_conservation().unwrap();
     }
     assert_eq!(c.stats().evicted_pages, 3);
@@ -1135,14 +1135,6 @@ fn f18_an_output_an_input_never_gets_is_a_typed_invariant_naming_both() {
         },
         Output::Stepped { finished: vec![] },
         Output::StepFailed { finished: vec![] },
-        Output::Adopted {
-            hash: [7; 32],
-            page: PageRef {
-                index: 0,
-                generation: 1,
-            },
-            snapshot: None,
-        },
     ];
     let mut codes = BTreeSet::new();
     for o in &outputs {
@@ -1163,13 +1155,44 @@ fn f18_an_output_an_input_never_gets_is_a_typed_invariant_naming_both() {
             ]
         );
     }
-    assert_eq!(codes.len(), 10);
+    assert_eq!(codes.len(), 9);
     assert_eq!(
-        unexpected(InputCode::Adopt, &Output::Queued).to_string(),
-        "sched.invariant: an internal invariant broke (site=unexpected-output, a=7, b=2)"
+        unexpected(InputCode::Cancel, &Output::Queued).to_string(),
+        "sched.invariant: an internal invariant broke (site=unexpected-output, a=2, b=2)"
     );
     assert_eq!(
         InvariantSite::from_code(InvariantSite::UnexpectedOutput.code()),
         Some(InvariantSite::UnexpectedOutput)
     );
+}
+
+/// Two generations of one slot are one piece of memory: a pool that lists a
+/// slot twice opened, and the first step to use both latched a fault.
+#[test]
+fn a_pool_that_lists_a_slot_twice_is_refused_at_open() {
+    let k = cfg(true, true);
+    let (pages, snaps) = pool(&k);
+    let open = |pages: &[PageRef], snaps: &[SnapRef]| {
+        Session::open(
+            k.clone(),
+            pages.to_vec(),
+            snaps.to_vec(),
+            Box::new(crate::policy::FcfsLazyLru),
+        )
+        .err()
+        .map(|e| e.kind)
+    };
+    assert_eq!(open(&pages, &snaps), None);
+    let mut two = pages.clone();
+    two[1] = PageRef {
+        index: two[0].index,
+        generation: two[0].generation + 1,
+    };
+    assert_eq!(open(&two, &snaps), Some(RefusalKind::ConfigPool));
+    let mut two = snaps.clone();
+    two[1] = SnapRef {
+        index: two[0].index,
+        generation: two[0].generation + 1,
+    };
+    assert_eq!(open(&pages, &two), Some(RefusalKind::ConfigPool));
 }

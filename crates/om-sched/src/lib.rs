@@ -1,9 +1,9 @@
 //! `om-sched`: the request scheduler's planning core.
 //!
-//! Provenance: the planning core is carried from the source named below
+//! Provenance: the planning core is carried from the source
 //! (`sbarteau2022/Rust-TS-Tokio-Inference-Engine` at `e2ef7dc524`, record
-//! IR-A-SCHED-01, ONE_MIND.md §4.6), function by function, as each function
-//! states. The records, logs, refusals, replay and the policy interface are
+//! IR-A-SCHED-01, ONE_MIND.md §4.6; the audit it answers is
+//! `evidence/intake/scheduler/AUDIT.txt`). The records, logs, refusals, replay and the policy interface are
 //! written in this repository.
 //!
 //! A deterministic, synchronous state machine. Requests are submitted and
@@ -14,20 +14,12 @@
 //! `om-harness`, reusing `om_ir::digest::Digest32`), so a run is its input
 //! log: [`replay::replay`] reproduces the decision log byte for byte.
 //!
-//! Source: the request scheduler of `sandbox/scheduler/src/rt/` at commit
-//! e2ef7dc524. Each function says in its documentation which source function
-//! and lines it carries, rebuilds or adds. The audit it answers is
-//! `evidence/intake/scheduler/AUDIT.txt`.
-//!
 //! # Map
 //!
 //! - [`abi`]: the step plan and step result, field for field the ABI v3 of
 //!   `native/rt/rt_abi.h`, and the plan builder and validator.
-//! - [`machine`]: [`machine::SchedulerCore`] and [`machine::Session`].
-//! - [`policy`]: the decision points as a trait, the source's rules as the
-//!   default implementation, [`policy::FcfsLazyLru`], the reuse policy of
-//!   packet SC-1, [`policy::FcfsReuse`], and the lane policy of packet
-//!   SC-2, [`policy::FcfsLane`].
+//! - [`mod@machine`], the state machine: [`machine::SchedulerCore`].
+//! - [`policy`]: the decision points as a trait and its three implementations.
 //! - [`record`], [`log`], [`mod@replay`]: the records, the chained logs, replay.
 //! - [`refusal`]: every way the core says no, as data.
 //! - [`determinism`], [`pages`]: the source's seed derivation and block hash.
@@ -35,30 +27,11 @@
 //!
 //! # Stated limits
 //!
-//! - **Three policies.** The decision points are a trait; the default is the
-//!   source's rules (`fcfs-lazy-lru`, version 1, digest unchanged), and
-//!   packet SC-1 adds `fcfs-reuse` (version 3: the lowest predicted reuse
-//!   evicted, the lowest expected loss preempted with anti-thrash
-//!   protection, a shrink before a preemption). Measured on the reference
-//!   engine, P1 of the R22 report: 59 steps and 8 preemptions against the
-//!   default's 74 and 24; H-SC-1 (at most 56 and 4) is not met
-//!   (`om-drive/tests/sc1_reuse.rs`). Packet SC-2 adds `fcfs-lane`
-//!   (bounded skip-ahead admission with class order and an overtake bound,
-//!   a re-admission guard, class-first victims): P1 in 56 steps and 7
-//!   preemptions, none preempted more than twice, so H-SC-1 is met on steps
-//!   and on the worst victim and not on preemptions
-//!   (`om-drive/tests/sc2_admission.rs`). Packet SC-2b (`fcfs-lane`
-//!   version 2: class take order, admission preemption of background for
-//!   interactive, the own-class victim cost check, whole-recompute
-//!   re-admission): P1 in 49 steps and 5 preemptions, worst victim 2, still
-//!   not met on preemptions; the mixed-lane interactive request's first
-//!   token in 1 step, its stated bound of 3 met. The B4 and M6 flags
-//!   of the source (calibrated budget, superpage, SRPT, prefix-hit order,
-//!   weighted budget, session hazard, spill) are off by default there, have
-//!   no caller, and rest on simulated evidence; they are not here. Stage OFF's
-//!   spill to disk
-//!   ([`types::SchedulerConfig::spill_snapshots`]) is this repository's own,
-//!   not the source's.
+//! - **Three policies.** The decision points are a trait. The default is the
+//!   source's rules (`fcfs-lazy-lru`); `fcfs-reuse` evicts by predicted reuse
+//!   and shrinks before it preempts; `fcfs-lane` adds classes and bounded
+//!   skip-ahead. What each was measured to do is ONE_MIND.md's
+//!   (`om-drive/tests/sc1_reuse.rs`, `om-drive/tests/sc2_admission.rs`).
 //! - **Not the source's trie (audit F8).** The source's typed context trie
 //!   grows without bound and depends on a fixed-point module (`cordic`) that
 //!   is not in this repository. The default prefix index is the page chain;
@@ -78,8 +51,11 @@
 //!   that the placement was dropped.
 //! - **A chain without a key.** The receipts detect edits relative to a head
 //!   the caller holds; they do not authenticate their writer.
-//! - **Logs are in memory only through [`machine::Session`].** Persisting
-//!   the log bytes is the caller's.
+//! - **The core keeps no log.** Keeping the receipts and persisting the log
+//!   bytes is the caller's.
+
+#![forbid(unsafe_code)]
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod abi;
 mod codec;
@@ -95,7 +71,7 @@ pub mod types;
 
 pub use abi::{StepPlan, StepResult};
 pub use log::{DecisionLog, DecisionReceipt, InputLog, InputReceipt};
-pub use machine::{never_ahead, Applied, NoAhead, Output, SchedulerCore, Session};
+pub use machine::{never_ahead, Applied, NoAhead, Output, SchedulerCore};
 pub use policy::{FcfsLane, FcfsLazyLru, FcfsReuse, Policy};
 pub use record::{Decision, InputEvent};
 pub use refusal::{Refusal, RefusalKind};

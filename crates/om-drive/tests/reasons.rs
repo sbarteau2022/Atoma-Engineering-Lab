@@ -123,19 +123,3 @@ fn only_the_most_recent_failures_are_kept_and_the_older_ones_are_counted() {
     let kept: Vec<u64> = d.failures().iter().map(|k| k.plan_id).collect();
     assert_eq!(kept, tail, "the newest, oldest first");
 }
-
-#[test]
-fn work_the_driver_has_no_store_for_is_refused_when_the_driver_opens() {
-    let f = Fixture::new(false);
-    let mut cfg = drive_config(&f, serial(), Mode::Shadow);
-    cfg.sched.persist = true;
-    let e = Driver::open(cfg, &f.spec, f.identity.clone())
-        .err()
-        .expect("persist must be refused")
-        .to_string();
-    assert!(e.starts_with("drive.open: "), "{e}");
-    assert!(e.contains("no store") && e.contains("persist=true"), "{e}");
-    // Without it the same configuration opens.
-    let cfg = drive_config(&f, serial(), Mode::Shadow);
-    assert!(Driver::open(cfg, &f.spec, f.identity.clone()).is_ok());
-}

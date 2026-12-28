@@ -4,8 +4,7 @@
 //! `FinishReason`, `Completion` and `SchedStats` are the source's
 //! (`sandbox/scheduler/src/rt/scheduler.rs:27-142` at commit e2ef7dc524). The
 //! source's `StepBudget` (B4 weights) is not carried; see the crate
-//! documentation. Added here: `max_waiting` (finding F6), `persist` (the
-//! source's `set_persist` as a setting that the log records), a request
+//! documentation. Added here: `max_waiting` (finding F6), a request
 //! `deadline` in logical ticks (F6), and the finish reasons `Cancelled` (F5),
 //! `Deadline` (F6), `StepFailed` (F1, F3) and `PoolExhausted` (F2).
 
@@ -54,9 +53,6 @@ pub struct SchedulerConfig {
     /// the limit, and it counts in the queue length a later submit is checked
     /// against.
     pub max_waiting: u32,
-    /// Emit [`IoAction::PersistBlock`] and [`IoAction::PersistSnapshot`] for
-    /// newly cached blocks and checkpoints.
-    pub persist: bool,
     /// Packet GDN-REPLAY stage OFF (ONE_MIND.md §3.4.5.6). Keep evicted
     /// recurrent checkpoints off the device: an eviction asks the driver to
     /// copy the slot out ([`IoAction::SpillSnapshot`]), the driver confirms
@@ -65,7 +61,7 @@ pub struct SchedulerConfig {
     /// and asks for the bytes back ([`IoAction::RestoreSnapshot`]) instead
     /// of computing the prefix again. Evicted pages of such a run are spilled
     /// and restored too ([`IoAction::SpillPage`], [`IoAction::RestorePage`]).
-    /// Needs a recurrent model, the prefix cache on and `persist` off. Off is
+    /// Needs a recurrent model, and the prefix cache on. Off is
     /// every run before the packet, byte for byte.
     pub spill_snapshots: bool,
     /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
@@ -91,8 +87,7 @@ pub enum PrefixIndex {
     /// By typed span path through `om-dag`: reuse only along spans,
     /// only prefill-written state, and only at a cut of the chunk plan
     /// (`om_dag::next_cut`) that is also a page edge. Prefill steps run whole
-    /// planned chunks. Needs the prefix cache on and persistence
-    /// off (persisting the DAG is not built), and a `token_budget` of at
+    /// planned chunks. Needs the prefix cache on and a `token_budget` of at
     /// least one chunk plus `max_running - 1`. A page decoding wrote is not
     /// cached (packet MEM-7, ONE_MIND.md §3.5.6): no prompt may resume from
     /// it, and it held the hash its tokens have when a prefill computes them.
@@ -179,11 +174,11 @@ pub struct Request {
     /// finished if it is not already. `None` means no deadline. A deadline not
     /// after the current tick is refused at submit.
     pub deadline: Option<u64>,
-    /// Packet SC-3. The priority class and the agent and workflow that sent
-    /// the request ([`om_ir::lane`]). Recorded with the submit and hashed into
-    /// its input receipt. The core hands the class rank to the policy; only
-    /// `fcfs-lane` ([`crate::policy::FcfsLane`]) acts on it. The agent and
-    /// workflow ids are recorded and not read by the core.
+    /// The priority class and the agent and workflow that sent the request
+    /// ([`om_ir::lane`]). Recorded with the submit and hashed into its input
+    /// receipt. The core hands the class rank to the policy; only `fcfs-lane`
+    /// ([`crate::policy::FcfsLane`]) acts on it. The agent and workflow ids are
+    /// recorded and not read by the core.
     pub lane: Lane,
 }
 
@@ -218,7 +213,7 @@ pub struct Completion {
     pub reason: FinishReason,
     /// Prompt tokens served from the prefix cache.
     pub prefix_hit_tokens: u32,
-    /// Engine steps the request took part in.
+    /// Engine steps the request took part in since it was last admitted.
     pub steps: u32,
 }
 
@@ -247,54 +242,38 @@ pub struct SchedStats {
     /// Stage OFF, page runs. Spilled pages written back into a fresh page
     /// for a prefix hit.
     pub restored_pages: u64,
-    /// Packet MEM-2. Files dropped from the disk: checkpoints and pages.
+    /// Files dropped from the disk: checkpoints and pages.
     pub dropped_snapshots: u64,
     pub dropped_pages: u64,
-    /// Blocks put back into the prefix cache by an `Adopt` input.
-    pub adopted_blocks: u64,
     /// Recompute preemptions triggered by lazy page assignment.
     pub preemptions: u64,
     /// Requests refused at submit.
     pub rejected: u64,
     /// Requests that finished as cancelled or past their deadline.
     pub cancelled: u64,
-    /// Packet ASYNC-1. Steps planned ahead, while the step before them was
-    /// in flight.
+    /// Steps planned ahead, while the step before them was in flight.
     pub ahead_steps: u64,
-    /// Packet ASYNC-1. Sequences whose end (a stop token, an engine or step
-    /// failure, a cancel) was learnt while they were already in the step
-    /// planned ahead: they finish when that step completes, and its token for
-    /// them is dropped.
+    /// Sequences whose end (a stop token, an engine or step failure, a cancel)
+    /// was learnt while they were already in the step planned ahead: they
+    /// finish when that step completes, and its token for them is dropped.
     pub late_finishes: u64,
-    /// Packet SC-1. Evicted blocks computed again later: an evicted block
-    /// whose hash enters the cache again by a step (not by an `Adopt`)
-    /// while it is among the last `page_count` evicted. The ground truth an
-    /// eviction rule's prediction is scored against.
+    /// Evicted blocks computed again later: an evicted block whose hash enters
+    /// the cache again by a step while it is among the last `page_count`
+    /// evicted. The ground truth an eviction rule's prediction is scored
+    /// against.
     pub evicted_reasked_blocks: u64,
-    /// Packet SC-1. Tokens recompute preemptions threw away: the sum of the
-    /// victims' computed tokens at each preemption.
+    /// Tokens recompute preemptions threw away: the sum of the victims'
+    /// computed tokens at each preemption.
     pub preempted_tokens: u64,
 }
 
-/// Copy work the core asks its driver to do (sans-IO). The `Persist` actions
-/// are emitted only when `SchedulerConfig::persist` is set, the `Spill` and
-/// `Restore` actions only when `SchedulerConfig::spill_snapshots` is. The
+/// Copy work the core asks its driver to do (sans-IO). The `Spill` and
+/// `Restore` actions are emitted only when `SchedulerConfig::spill_snapshots` is. The
 /// driver must execute the actions of an input before it asks for the next
 /// step: only then are the named page and snapshot guaranteed to still hold
 /// what they name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IoAction {
-    /// A full block entered the prefix cache on `page`.
-    PersistBlock {
-        hash: BlockHash,
-        parent: Option<BlockHash>,
-        block_index: u32,
-        tokens: Vec<u32>,
-        salt: Vec<u8>,
-        page: PageRef,
-    },
-    /// The recurrent state at the end of block `hash` was cached in `snap`.
-    PersistSnapshot { hash: BlockHash, snap: SnapRef },
     /// Stage OFF (`spill_snapshots`). The checkpoint of block `hash` was
     /// evicted from `snap`: copy the slot's bytes out now, before any step
     /// this input planned runs (the slot is free and may be written by it),
@@ -315,9 +294,9 @@ pub enum IoAction {
     /// `page` before the step this input planned is submitted: a sequence
     /// admitted by it reads the page as its prefix.
     RestorePage { hash: BlockHash, page: PageRef },
-    /// Packet MEM-2. Delete the file written for block `hash`: nothing will
-    /// ask for it again unless it is spilled anew. Done in its place in the
-    /// list, after a restore of the same file.
+    /// Delete the file written for block `hash`: nothing will ask for it again
+    /// unless it is spilled anew. Done in its place in the list, after a
+    /// restore of the same file.
     DropSpilled { hash: BlockHash, file: DiskFile },
 }
 
@@ -328,14 +307,14 @@ pub enum DiskFile {
     Page,
 }
 
-/// A cached block as a restart needs it (parents before children).
+/// One block of the prefix cache.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CachedBlock {
     pub hash: BlockHash,
     pub parent: Option<BlockHash>,
     pub tokens: Vec<u32>,
     pub salt: Vec<u8>,
-    /// The engine page holding the block now (differs across a restart).
+    /// The engine page holding the block now.
     pub page: PageRef,
 }
 
