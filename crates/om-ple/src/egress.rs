@@ -123,6 +123,10 @@ impl Proxies {
     }
 }
 
+/// How long a connection may bring nothing before it is given up. In 1,179
+/// recorded calls no reply let more than 12 s pass (ONE_MIND §8.4.79).
+const PATIENCE: Duration = Duration::from_secs(180);
+
 /// Posts to one endpoint.
 pub struct Egress {
     to: Address,
@@ -130,6 +134,8 @@ pub struct Egress {
     tls: Option<Arc<rustls::ClientConfig>>,
     /// Header lines, the key's among them. Never shown.
     headers: String,
+    /// Doubles with each silent connection: some models think without a sign.
+    patience: Duration,
 }
 
 enum Conn {
@@ -173,12 +179,15 @@ struct Watched<'a> {
     wire: &'a mut dyn Wire,
     /// How long the next read may wait.
     within: Duration,
+    /// How long it waits for a sign, and whether that passed without one.
+    patience: Duration,
+    silent: bool,
     over: &'a dyn Fn() -> bool,
 }
 
 impl Read for Watched<'_> {
     fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-        let until = Instant::now() + self.within;
+        let until = Instant::now() + self.within.min(self.patience);
         loop {
             if (self.over)() {
                 return Err(std::io::ErrorKind::ConnectionAborted.into());
@@ -190,6 +199,11 @@ impl Read for Watched<'_> {
                 Err(e)
                     if !left.is_zero()
                         && matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) if left.is_zero() && self.patience < self.within => {
+                    self.silent = true;
+                    let secs = self.patience.as_secs();
+                    return Err(std::io::Error::other(format!("nothing came for {secs} s")));
+                }
                 done => return done,
             }
         }
@@ -259,13 +273,15 @@ impl Egress {
             proxy,
             tls,
             headers,
+            patience: PATIENCE,
         })
     }
 
     /// One POST of `body`, its whole answer read within `wall`, and in `when`
-    /// the moments its parts came. It is given up once `over` says so.
+    /// the moments its parts came. It is given up once `over` says so, and when
+    /// nothing comes for as long as this endpoint's patience.
     pub fn post(
-        &self,
+        &mut self,
         body: &[u8],
         wall: Duration,
         when: &mut Arrivals,
@@ -294,9 +310,15 @@ impl Egress {
         let mut wire = Watched {
             wire,
             within: wall,
+            patience: self.patience,
+            silent: false,
             over,
         };
-        read_response_timed(&mut wire, &deadline, MAX_REPLY, true, when)
+        let got = read_response_timed(&mut wire, &deadline, MAX_REPLY, true, when);
+        if wire.silent {
+            self.patience *= 2;
+        }
+        got
     }
 
     fn proxy_auth(&self) -> String {
@@ -468,6 +490,38 @@ mod tests {
         assert!(got.is_err() && took < LOOK_EVERY * 3, "{took:?}");
     }
 
+    /// A connection that stays open and says nothing is given up, and the next
+    /// request waits twice as long: a model may think that long in silence.
+    #[test]
+    fn a_silent_connection_is_given_up_and_the_next_waits_twice_as_long() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let patience = LOOK_EVERY * 4;
+        let server = std::thread::spawn(move || {
+            for quiet in [patience * 3, patience * 3 / 2] {
+                let (mut s, _) = listener.accept().unwrap();
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nab")
+                    .unwrap();
+                std::thread::sleep(quiet);
+                // The other end may be gone.
+                let _ = s.write_all(b"cd");
+                let _ = s.read(&mut [0; 1024]);
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/v1");
+        let mut out = Egress::new(&url, "k", &Proxies::default()).unwrap();
+        assert_eq!(out.patience, PATIENCE);
+        out.patience = patience;
+        let mut ask = || {
+            let wall = Duration::from_secs(30);
+            out.post(b"{}", wall, &mut Arrivals::default(), &|| false)
+        };
+        let gone = ask().unwrap_err();
+        assert!(gone.to_string().contains("nothing came for"), "{gone}");
+        assert_eq!(ask().unwrap().body, b"abcd");
+        server.join().unwrap();
+    }
+
     /// One accepted connection: what it read up to the blank line, after
     /// answering `answer`.
     fn once(answer: &'static str) -> (u16, std::thread::JoinHandle<String>) {
@@ -494,7 +548,7 @@ mod tests {
             https: Some(format!("http://u:p@127.0.0.1:{port}")),
             ..Proxies::default()
         };
-        let out = Egress::new("https://models.example/v1", "secret", &proxies).unwrap();
+        let mut out = Egress::new("https://models.example/v1", "secret", &proxies).unwrap();
         let e = out
             .post(
                 b"{}",
@@ -518,7 +572,7 @@ mod tests {
             http: Some(format!("http://127.0.0.1:{port}")),
             ..Proxies::default()
         };
-        let out = Egress::new("http://gateway:4000/v1/x", "k", &proxies).unwrap();
+        let mut out = Egress::new("http://gateway:4000/v1/x", "k", &proxies).unwrap();
         let answer = out
             .post(
                 b"",
