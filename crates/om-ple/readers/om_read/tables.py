@@ -87,11 +87,20 @@ def split(rows: list[list[str]]):
     wide = [n for n in counts if n > 1]
     usual = max(set(wide), key=lambda n: (wide.count(n), n)) if wide else 1
 
+    def below(i: int):
+        return next((j for j in range(i + 1, len(rows)) if counts[j]), None)
+
+    def words(i: int) -> bool:
+        return not any(map(_numeric, filled[i]))
+
     def heads(i: int) -> bool:
-        n = counts[i]
-        below = next((j for j in range(i + 1, len(rows)) if counts[j]), None)
-        return (n > 1 and n * 5 >= usual * 3 and below is not None and counts[below] > 1
-                and 2 * sum(map(_numeric, filled[i])) < n)
+        n, b = counts[i], below(i)
+        if not (n > 1 and n * 5 >= usual * 3 and b is not None and counts[b] > 1
+                and 2 * sum(map(_numeric, filled[i])) < n):
+            return False
+        # "Beam list, issue 2" on the headings of three columns is a title.
+        under = below(b)
+        return not (n < counts[b] == usual and words(b) and under is not None and not words(under))
 
     first = next((i for i in range(len(rows)) if heads(i)), 0)
     head, notes, gap = None, [], False
@@ -105,8 +114,7 @@ def split(rows: list[list[str]]):
             continue
         # Within a sheet only a row of nothing but words, with numbers below
         # it, starts another table.
-        fresh = gap and heads(i) and not any(map(_numeric, filled[i])) and any(
-            map(_numeric, next(filled[j] for j in range(i + 1, len(rows)) if counts[j])))
+        fresh = gap and heads(i) and words(i) and not words(below(i))
         if i == first or fresh:
             if i != first:
                 notes = [j for j in notes if j > (head or 0)]

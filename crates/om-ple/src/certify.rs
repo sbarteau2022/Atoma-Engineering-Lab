@@ -188,6 +188,7 @@ impl<'d> Sources<'d> {
                     source.text.push_str(line);
                     source.text.push('\n');
                 }
+                source.text.push_str(&read.rows);
             }
             Err(_) => source.whole = !source.text.is_empty(),
         }
@@ -360,13 +361,9 @@ fn brief(desk: &Desk, round: u32, asked: &[Given]) -> String {
     out
 }
 
-/// Certifies the givens of the master report, or says what keeps them from it.
-pub fn certify(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, String> {
-    let report = desk.board.sitrep();
-    let report = report.ok_or("there is no master report yet; file it with the sitrep tool")?;
-    surveyed(desk)?;
-    let claims = desk.board.claims().unwrap_or_default();
-    let mut refused: Vec<String> = unanswered(&claims, &report.givens)
+/// What keeps the givens of the report from the auditor.
+fn amiss(desk: &Desk, givens: &[Given], claims: &[Claim]) -> Vec<String> {
+    let mut found: Vec<String> = unanswered(claims, givens)
         .iter()
         .map(|c| {
             format!(
@@ -377,11 +374,34 @@ pub fn certify(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, 
         })
         .collect();
     let mut sources = Sources::new(desk);
-    for given in report.givens.iter().filter(|g| !g.standing.certified()) {
-        if let Err(why) = prove(&mut sources, given, &claims) {
-            refused.push(format!("{}: {why}", given.name));
+    for given in givens.iter().filter(|g| !g.standing.certified()) {
+        if let Err(why) = prove(&mut sources, given, claims) {
+            found.push(format!("{}: {why}", given.name));
         }
     }
+    found
+}
+
+/// What a report just filed still owes before its givens can be certified,
+/// in the words [`certify`] would refuse it with; nothing before the survey.
+pub fn owed(desk: &Desk) -> Option<String> {
+    let claims = desk.board.claims()?;
+    let found = amiss(desk, &desk.board.sitrep()?.givens, &claims);
+    (!found.is_empty()).then(|| {
+        format!(
+            "certify_givens will not take this report yet. Put these right first:\n- {}",
+            found.join("\n- ")
+        )
+    })
+}
+
+/// Certifies the givens of the master report, or says what keeps them from it.
+pub fn certify(desk: &Arc<Desk>, minutes: u64, ends: Instant) -> Result<String, String> {
+    let report = desk.board.sitrep();
+    let report = report.ok_or("there is no master report yet; file it with the sitrep tool")?;
+    surveyed(desk)?;
+    let claims = desk.board.claims().unwrap_or_default();
+    let refused = amiss(desk, &report.givens, &claims);
     if !refused.is_empty() {
         return Err(format!(
             "Nothing was given to the auditor yet. Put these right in the report first:\n- {}",

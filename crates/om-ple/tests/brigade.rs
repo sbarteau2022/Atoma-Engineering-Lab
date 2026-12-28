@@ -1434,7 +1434,15 @@ fn a_wrong_value_of_the_task_is_found_and_no_package_can_rest_on_it() {
             (Who::Lead, 2) => make("survey", json!({})),
             (Who::Lead, 3 | 7 | 11) => give("Write the mass of two beams."),
             (Who::Lead, 5) => make("sitrep", given("8.9", true, own)),
-            (Who::Lead, 8) => make("sitrep", given("9.8", false, own)),
+            (Who::Lead, 8) => {
+                // The row as the survey shows it, not as it stands in the file.
+                let mut own = own;
+                own["quote"] = json!("name=beam | kg=9.8");
+                // Lists as some models write them: as text, and boxed.
+                let mut filed = given("9.8", false, own);
+                filed["decisions"] = json!("[{\"text\": \"TWO-BEAMS-ALIKE\"}]");
+                make("sitrep", filed)
+            }
             (Who::Lead, 10) => give("Write the mass of two beams of 8.9 kg."),
             (Who::Lead, 12) => make("sitrep", given("9.9", false, own)),
             (Who::Lead, 13) => make("integrate", json!({"package": package})),
@@ -1482,11 +1490,14 @@ fn a_wrong_value_of_the_task_is_found_and_no_package_can_rest_on_it() {
         (6, "NOT CERTIFIED: 1 of 1 givens"),
         (6, "reading 1 of the auditor: 9.8 kg"),
         (7, "DISPUTED: the auditor reads 9.8 kg"),
+        (8, "- TWO-BEAMS-ALIKE"),
         (9, "CERTIFIED: every given may be built on"),
         (9, "corrected: the task's instructions say 8.9 kg"),
         (10, "which was corrected"),
         (11, "CERTIFIED in round 1"),
         (12, "went back and its signatures count no more"),
+        // Said when it is filed, not when it is to be certified.
+        (12, "does not hold the value \"9.9\""),
         (13, "is not certified"),
     ] {
         let said = lead.get(at).unwrap_or(&"nothing");

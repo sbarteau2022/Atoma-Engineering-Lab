@@ -24,7 +24,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from . import read
-from .facts import EDITION, Reading
+from .facts import EDITION, Reading, row_of, shown_row
 from .units import alike, same
 
 # The most statements given for one claim, of each sort.
@@ -145,12 +145,6 @@ def _around(text: str, at: int) -> tuple[str, str]:
     return part(_CLAUSE, sentence, at - begin)[0], sentence
 
 
-def _row_of(place: dict):
-    if "cell" in place:
-        return place.get("sheet"), re.sub(r"\D", "", place["cell"])
-    return place.get("table"), place.get("row", place.get("line"))
-
-
 def statements(reading: Reading) -> list[dict]:
     """Every statement of a document, with the words that say what it is of."""
     name = Path(reading.document).name
@@ -169,22 +163,16 @@ def statements(reading: Reading) -> list[dict]:
         for quote, kind, value, unit, code, at in _in_text(text):
             clause, sentence = _around(text, at)
             add(kind, value, unit, code, clause, f"{sentence} {place(at).get('heading', '')}", sentence, place(at), text)
-    rows: dict = {}
-    for f in reading.facts:
-        header = f.place.get("column_header")
-        if (header is not None or "row_label" in f.place) and f.kind in ("cell", "text", "reference"):
-            rows.setdefault(_row_of(f.place), []).append((f"{header}={f.value}" if header else f.value, f.value))
+    rows = reading.rows()
     done = set()
     for f in reading.facts:
         header, label = f.place.get("column_header"), f.place.get("row_label")
         if header is None and label is None or f.kind == "header":
             continue
-        row = rows.get(_row_of(f.place), [])
-        shown = " | ".join(dict.fromkeys(a for a, _ in row))
+        row = rows.get(row_of(f.place), [])
         near = f"{header or ''} ; {label or ''}"
         far = " ; ".join([*(v for _, v in row), f.place.get("heading", ""), f.place.get("note", ""), f.place.get("sheet", "")])
-        if f.place.get("note"):
-            shown += f"  (above the table: {f.place['note']})"
+        shown = shown_row(row, f.place)
         if re.match(r"(?i)\s*(?:rev|issue)", header or "") and f.kind in ("cell", "text"):
             add("revision", f.value, None, None, near, far, shown, f.place)
         elif f.kind == "cell":

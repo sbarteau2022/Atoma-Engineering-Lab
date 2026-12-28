@@ -29,13 +29,14 @@
 use crate::delegate::MAX_PACKETS;
 use crate::documents::Readers;
 use crate::egress::{Egress, Proxies};
+use crate::fit::fit;
 use crate::meter::Meter;
 use crate::session::Session;
 use crate::stream::{assemble, events, Fields, Held, Kept, NO_USAGE};
 use crate::tools::{image_keys, Image, ImageShelf};
 use om_harness::ir::harness::Digest32;
 use om_harness::ir::harness_loop::{
-    CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
+    CallArgs, CallRef, Message, ModelFailureKind, ModelReply, ModelRequest, ToolOffer,
 };
 use om_harness::{sha256, ModelError, ModelPort};
 use om_harness_model::stream::{piece_ends, Details};
@@ -602,6 +603,25 @@ impl StreamPort {
         (out, sent)
     }
 
+    /// Puts the arguments of a reply's calls into the shape their tools
+    /// declare ([`crate::fit`]). What the model wrote stays in its history.
+    fn fitted(&self, reply: &mut ModelReply, tools: &[ToolOffer]) {
+        for call in &mut reply.calls {
+            let CallArgs::Parsed { forward, .. } = &call.args else {
+                continue;
+            };
+            let tool = tools.iter().find(|t| t.name == call.call.name);
+            let Some(text) = tool.and_then(|t| fit(forward, &t.params)) else {
+                continue;
+            };
+            self.session.log(&format!(
+                "om-ple: the arguments of {} came in another shape than declared and were read in it",
+                String::from_utf8_lossy(&call.call.name)
+            ));
+            call.args = wire::parse_arguments_typed(&text);
+        }
+    }
+
     /// Asks once, with the wall that is left.
     fn ask(&mut self, body: &[u8], ends: Instant, seen: &mut Seen) -> Result<ModelReply, Failed> {
         let wall = ends.saturating_duration_since(Instant::now());
@@ -791,7 +811,8 @@ impl StreamPort {
             let (body, shown) = self.render(request, output)?;
             *seen = Seen::new(sha256(&body));
             let failed = match self.ask(&body, ends, seen) {
-                Ok(reply) => {
+                Ok(mut reply) => {
+                    self.fitted(&mut reply, &request.tools);
                     self.silent = false;
                     self.taken.extend(shown);
                     return Ok(reply);

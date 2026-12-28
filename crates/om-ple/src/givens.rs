@@ -155,27 +155,32 @@ impl Given {
             return Err("a given has no name".to_string());
         }
         let of = format!("the given {:?}", given.name);
-        for (key, text) in [
+        let mut faults: Vec<String> = [
             ("what", &given.what),
             ("value", &given.value),
             ("document", &given.document),
             ("place", &given.place),
-        ] {
-            if text.is_empty() {
-                return Err(format!("{of} has no {key}"));
-            }
+        ]
+        .iter()
+        .filter(|(_, text)| text.is_empty())
+        .map(|(key, _)| format!("{of} has no {key}"))
+        .collect();
+        if let Err(why) = plain(&given.value, &given.unit) {
+            faults.push(format!("{of} {why}"));
         }
-        plain(&given.value, &given.unit).map_err(|why| format!("{of} {why}"))?;
-        if given.quote.is_empty() && !given.unquoted() {
-            return Err(format!(
+        if given.quote.is_empty() && !given.document.is_empty() && !given.unquoted() {
+            faults.push(format!(
                 "{of} has no quote: copy the words of {} that hold the value",
                 given.document
             ));
         }
         if given.value.len() > 1 && holds(&given.what, &given.value) {
-            return Err(format!(
+            faults.push(format!(
                 "{of}: its what gives the value away; the auditor finds the value from it alone, so say only what is meant"
             ));
+        }
+        if !faults.is_empty() {
+            return Err(faults.join("\n"));
         }
         Ok(given)
     }
@@ -482,6 +487,20 @@ pub fn agree(a: (&str, &str), b: (&str, &str), worked: bool) -> bool {
     }
 }
 
+/// Whether the commas of a text stand between the columns of a CSV file: two
+/// or more with no space after them, not all of them in a number's thousands.
+fn is_csv_row(text: &str) -> bool {
+    let digits = |t: &str| t.chars().take_while(char::is_ascii_digit).count();
+    let commas = text.match_indices(',').filter_map(|(at, _)| {
+        let after = &text[at + 1..];
+        let spaced = after.is_empty() || after.starts_with(char::is_whitespace);
+        let before = text[..at].ends_with(|c: char| c.is_ascii_digit());
+        (!spaced).then(|| before && digits(after) == 3)
+    });
+    let thousands: Vec<bool> = commas.collect();
+    thousands.len() > 1 && thousands.contains(&false)
+}
+
 /// The numbers written in a text.
 fn numbers(text: &str) -> Vec<Rat> {
     // "2.1 × 10^11" and "2.1 x 10¹¹" are read as 2.1e11.
@@ -498,13 +517,15 @@ fn numbers(text: &str) -> Vec<Rat> {
     for power in [" x 10^", "x10^", " x 10", "x10"] {
         flat = flat.replace(power, "e");
     }
+    let row = is_csv_row(&flat);
     let part = |c: char| c.is_ascii_digit() || ".,/eE+-".contains(c);
     let mut out = Vec::new();
     for run in flat.split(|c: char| !part(c)) {
         let trim = |t: &str| t.trim_matches(|c: char| !c.is_ascii_digit()).to_string();
         // The whole run, then its pieces: "7-22" and "3/4" are both.
         let pieces = std::iter::once(run).chain(run.split(['-', '/', '+']));
-        for piece in pieces {
+        let cells = run.split(',').filter(|_| row);
+        for piece in pieces.chain(cells) {
             let bare = trim(piece);
             let negative = piece.starts_with('-') && !bare.is_empty();
             out.extend(Rat::parse(&bare));
@@ -530,13 +551,37 @@ pub fn holds(quote: &str, value: &str) -> bool {
 /// Whether a document has these words, spacing and the marks of a table
 /// aside.
 pub fn quoted_in(text: &str, quote: &str) -> bool {
-    let bare = |t: &str| -> String {
-        t.chars()
-            .filter(|c| !c.is_whitespace() && !"|*\"`".contains(*c))
-            .collect()
+    // What is left, and whether a gap stood before each character.
+    let bare = |t: &str| -> Vec<(char, bool)> {
+        let mut gap = true;
+        let mut out = Vec::new();
+        for c in t.chars() {
+            let mark = c.is_whitespace() || "|*\"`".contains(c);
+            if !mark {
+                out.push((c, gap));
+            }
+            gap = mark;
+        }
+        out
     };
-    let quote = bare(quote);
-    !quote.is_empty() && bare(text).contains(&quote)
+    let (text, quote) = (bare(text), bare(quote));
+    let digit = |at: usize| text.get(at).is_some_and(|c| c.0.is_ascii_digit());
+    let joined = |at: usize| text.get(at).is_some_and(|c| !c.1);
+    let point = |at: usize| text.get(at).is_some_and(|c| c.0 == '.' || c.0 == ',');
+    // Whether a number runs on across the place before `at`.
+    let cut = |at: usize| {
+        at > 0
+            && joined(at)
+            && (digit(at - 1) && digit(at)
+                || digit(at - 1) && point(at) && joined(at + 1) && digit(at + 1)
+                || at > 1 && digit(at - 2) && joined(at - 1) && point(at - 1) && digit(at))
+    };
+    let same = |w: &[(char, bool)]| w.iter().zip(&quote).all(|(a, b)| a.0 == b.0);
+    !quote.is_empty()
+        && text
+            .windows(quote.len())
+            .enumerate()
+            .any(|(at, w)| same(w) && !cut(at) && !cut(at + quote.len()))
 }
 
 /// Whether `text` names `quote` as words of its own.
@@ -857,6 +902,10 @@ mod tests {
             ("ASCE 7-22", "22"),
             ("at -40 °C", "-40"),
             ("designed to ASCE/SEI 7-22 throughout", "ASCE/SEI 7-22"),
+            // A line of a CSV file: these commas stand between columns.
+            ("P-1,P-2,140,250,0.6,2.7", "140"),
+            ("P-1,P-2,140,250,0.6,2.7", "250"),
+            ("P-1,P-2,140,250,0.6,2.7", "0.6"),
         ] {
             assert!(holds(quote, value), "{quote} {value}");
         }
@@ -864,11 +913,20 @@ mod tests {
             ("12.5 kPa", "125"),
             ("1250", "250"),
             ("ASCE 7-16", "ASCE 7-22"),
+            ("a load of 12,500 kN", "500"),
+            ("1,234,500 kWh a year, as metered", "500"),
+            ("3,5 m", "5"),
         ] {
             assert!(!holds(quote, value), "{quote} {value}");
         }
         assert!(quoted_in("a\n| Flow  | 460 |\n", "Flow | 460"));
         assert!(!quoted_in("Flow 46", "Flow 460") && !quoted_in("x", " | "));
+        // Part of a number is another number.
+        for cut in ["Flow 46", "Flow 460.2", "60.25 gpm", "0.25 gpm"] {
+            assert!(!quoted_in("Flow 460.25 gpm", cut), "{cut}");
+        }
+        assert!(quoted_in("| 46 | 0.5 |", "46") && quoted_in("Flow 46.\n", "Flow 46"));
+        assert!(quoted_in("Flow 460, Flow 46", "Flow 46"));
     }
 
     #[test]

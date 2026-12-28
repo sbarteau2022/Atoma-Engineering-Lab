@@ -98,58 +98,70 @@ impl Sitrep {
     /// Reads the arguments of a `sitrep` call. A given with no source is
     /// refused: it would be an assumption that reads as a fact. One with a
     /// source is a claim until [`crate::certify`] has certified it.
+    /// Every fault is named in one answer: a report is a long call, and one
+    /// fault at a time costs the lead one of them each.
     pub fn read(args: &Node) -> Result<Sitrep, String> {
+        let mut faults: Vec<String> = Vec::new();
         if list(args, "requirements").is_empty() {
-            return Err("the report names no requirement: enter each result or file the task asks for as one, with how it is checked".to_string());
+            faults.push("the report names no requirement: enter each result or file the task asks for as one, with how it is checked".to_string());
         }
         if texts(args, "open").is_empty() && list(args, "givens").is_empty() {
-            return Err("the report names no given: enter every value the work rests on with its source, those that a revision or memo changed above all; the brigade sees only what stands here. If the task has none, say so in open.".to_string());
+            faults.push("the report names no given: enter every value the work rests on with its source, those that a revision or memo changed above all; the brigade sees only what stands here. If the task has none, say so in open.".to_string());
         }
-        let report = Sitrep {
-            objective: text(args, "objective", "the report")?,
-            environment: text(args, "environment", "the report")?,
-            givens: list(args, "givens")
-                .iter()
-                .map(Given::read)
-                .collect::<Result<_, String>>()?,
+        let mut take = |node: &Node, key: &str, of: &str| {
+            text(node, key, of).unwrap_or_else(|why| {
+                faults.push(why);
+                String::new()
+            })
+        };
+        let mut report = Sitrep {
+            objective: take(args, "objective", "the report"),
+            environment: take(args, "environment", "the report"),
+            givens: Vec::new(),
             requirements: list(args, "requirements")
                 .iter()
                 .map(|r| {
-                    let id = text(r, "id", "a requirement")?;
+                    let id = take(r, "id", "a requirement");
                     let of = format!("the requirement {id:?}");
-                    Ok(Requirement {
-                        text: text(r, "text", &of)?,
-                        check: text(r, "check", &of)?,
+                    Requirement {
+                        text: take(r, "text", &of),
+                        check: take(r, "check", &of),
                         id,
-                    })
+                    }
                 })
-                .collect::<Result<_, String>>()?,
+                .collect(),
             conflicts: list(args, "conflicts")
                 .iter()
                 .map(|c| {
-                    let about = text(c, "about", "a conflict")?;
+                    let about = take(c, "about", "a conflict");
                     let of = format!("the conflict about {about:?}");
-                    Ok(Conflict {
-                        governs: text(c, "governs", &of)?,
-                        superseded: text(c, "superseded", &of)?,
-                        because: text(c, "because", &of)?,
+                    Conflict {
+                        governs: take(c, "governs", &of),
+                        superseded: take(c, "superseded", &of),
+                        because: take(c, "because", &of),
                         about,
-                    })
+                    }
                 })
-                .collect::<Result<_, String>>()?,
+                .collect(),
             decisions: texts(args, "decisions"),
             open: texts(args, "open"),
             failed: texts(args, "failed"),
         };
-        if report.requirements.is_empty() {
-            return Err("the report lists no requirement; read the task and state what each deliverable must meet".to_string());
+        for given in list(args, "givens") {
+            match Given::read(given) {
+                Ok(given) => report.givens.push(given),
+                Err(why) => faults.push(why),
+            }
         }
-        unique(report.givens.iter().map(|g| g.name.as_str()), "givens")?;
-        unique(
-            report.requirements.iter().map(|r| r.id.as_str()),
-            "requirements",
-        )?;
-        Ok(report)
+        let names = report.givens.iter().map(|g| g.name.as_str());
+        faults.extend(unique(names, "givens").err());
+        let ids = report.requirements.iter().map(|r| r.id.as_str());
+        faults.extend(unique(ids, "requirements").err());
+        if faults.is_empty() {
+            Ok(report)
+        } else {
+            Err(faults.join("\n"))
+        }
     }
 
     fn render(&self) -> String {
@@ -907,7 +919,7 @@ mod tests {
             r#"{"objective":"o","environment":"e","requirements":[{"id":"R1","text":"t","check":"c"}],"givens":[{"name":"q","value":"5"}]}"#,
         )
         .unwrap_err();
-        assert_eq!(why, "the given \"q\" has no what");
+        assert!(why.contains("the given \"q\" has no what"), "{why}");
         assert!(read(r#"{"objective":"o","environment":"e"}"#)
             .unwrap_err()
             .contains("no requirement"));
@@ -917,6 +929,21 @@ mod tests {
             ))
         };
         assert!(bare("").unwrap_err().contains("names no given"));
+        // Every fault in one answer, not the first of them.
+        let why = read(
+            r#"{"objective":"o","requirements":[{"id":"R1","text":"t"},{"id":"R1","text":"t","check":"c"}],"givens":[{"name":"q","value":"5","what":"w"},{"name":"r","value":"5","what":"w","document":"a.csv","place":"line 2"}],"conflicts":[{"about":"a","governs":"b","superseded":"c"}]}"#,
+        )
+        .unwrap_err();
+        for part in [
+            "the report has no environment",
+            "the requirement \"R1\" has no check",
+            "the given \"q\" has no document",
+            "the given \"q\" has no place",
+            "the given \"r\" has no quote",
+            "the conflict about \"a\" has no because",
+        ] {
+            assert!(why.contains(part), "{part}: {why}");
+        }
         assert!(bare(r#""the task gives no values""#).is_ok());
     }
 

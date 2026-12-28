@@ -1509,7 +1509,11 @@ impl PleTools {
             Call::Preflight => Ok(crate::gate::preflight(&self.desk, &self.session)),
             Call::Sitrep(report) => {
                 let mut said = match report {
-                    Some(report) => self.desk.board.report(*report)?.join("\n"),
+                    Some(report) => {
+                        let mut said = self.desk.board.report(*report)?;
+                        said.extend(certify::owed(&self.desk));
+                        said.join("\n")
+                    }
                     None => String::new(),
                 };
                 if !said.is_empty() {

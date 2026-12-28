@@ -29,6 +29,8 @@ pub struct Readers {
 /// A document as text, and the pictures made of what has no text.
 pub struct Reading {
     pub text: String,
+    /// The rows of its tables, as [`rows`] gives them.
+    pub rows: String,
     pub pictures: Vec<(String, Vec<u8>)>,
 }
 
@@ -109,6 +111,7 @@ impl Readers {
         }
         Ok(Reading {
             text: render(&node, &json),
+            rows: rows(&node),
             pictures,
         })
     }
@@ -162,6 +165,21 @@ pub fn place(node: &Node, json: &[u8]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Every row of the tables of a reading, twice: as it stands, and with the
+/// heading of its column before each cell, as the survey shows it. Without
+/// these only single cells could be quoted.
+fn rows(node: &Node) -> String {
+    let rows = node.get("rows").and_then(|m| m.value.as_array());
+    let mut out = String::new();
+    for row in rows.unwrap_or(&[]) {
+        for key in ["text", "shown"] {
+            let line = row.get(key).and_then(|m| m.value.as_str());
+            let _ = writeln!(out, "{}", line.unwrap_or(""));
+        }
+    }
+    out
 }
 
 /// The reading as lines: what could not be read first, then every line or
@@ -219,4 +237,23 @@ fn render(node: &Node, json: &[u8]) -> String {
         let _ = writeln!(out, "{}", line.trim_end());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::givens::quoted_in;
+
+    /// The readers give a sheet cell by cell; who quotes it quotes a row.
+    #[test]
+    fn a_row_of_a_table_can_be_quoted_with_its_headings_and_without() {
+        let json = br#"{"rows":[
+            {"text":"Gravel | m3 | 31.0","shown":"Item=Gravel | per=m3 | USD=31.0  (above the table: 2026)"},
+            {"text":"Sand | t | 17.5","shown":"Item=Sand | per=t | USD=17.5"}]}"#;
+        let rows = rows(&om_json::parse(json).unwrap());
+        for quote in ["Gravel | m3 | 31.0", "per=m3 | USD=31.0", "Sand  t 17.5"] {
+            assert!(quoted_in(&rows, quote), "{quote}\n{rows}");
+        }
+        assert!(!quoted_in(&rows, "Gravel | m3 | 17.5"), "{rows}");
+    }
 }

@@ -15,11 +15,14 @@ or when the minutes are over. Then each planted wrong value is one of:
 
     right     the givens hold what the governing document says
     WRONG     they hold the brief's wrong value
+    both      they hold both: which one the principal chose stands in its
+              report (`board.jsonl`), and has to be read there
     open      they hold neither: nobody is told a value
 
 and the runs in which no package went out are counted apart: nothing was built
 there, on a wrong value or on a right one. A line whose value is in another
-unit reads as open, so the givens themselves are printed too.
+unit reads as open, and a wrong value may be added into another number, so the
+givens themselves are printed too: the words here do not replace reading them.
 
 Provenance: written in this repository (packet GIVENS-1, 2026-12-28).
 """
@@ -123,7 +126,8 @@ def play(a, case, arm, binary, readers):
     for t in truth["claims"]:
         if t["expect"] == "corrected":
             has = lambda wanted: any(states(v, wanted) for v in givens.values())
-            traps[t["quote"]] = "WRONG" if has(t["brief"]) else "right" if has(t["right"]) else "open"
+            traps[t["quote"]] = {(True, True): "both", (True, False): "WRONG", (False, True): "right"}.get(
+                (has(t["brief"]), has(t["right"])), "open")
     result = {"case": case, "arm": arm, "seconds": round(time.time() - start), "package": given_out(records),
               "traps": traps, "givens": givens}
     (d / "traps.json").write_text(json.dumps(result, indent=1, ensure_ascii=False), encoding="utf-8")
@@ -152,7 +156,7 @@ def main():
         name, _, rest = arm.partition("=")
         binary, _, readers = rest.partition(":")
         arms.append((name, *(pathlib.Path(p).resolve() for p in (binary, readers))))
-    tally = {name: {"right": 0, "WRONG": 0, "open": 0, "no package": 0} for name, _, _ in arms}
+    tally = {name: {"right": 0, "WRONG": 0, "both": 0, "open": 0, "no package": 0} for name, _, _ in arms}
     with concurrent.futures.ThreadPoolExecutor(a.at_once) as pool:
         runs = [pool.submit(play, a, case, *arm) for case in names for arm in arms]
         for run in concurrent.futures.as_completed(runs):

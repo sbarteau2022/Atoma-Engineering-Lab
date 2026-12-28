@@ -265,6 +265,22 @@ class Reading:
             n += 1
         return n
 
+    def rows(self) -> dict:
+        """The rows of the tables: of each its cells, as heading and value."""
+        rows: dict = {}
+        seen = set()
+        for f in self.facts:
+            if f.kind not in ("cell", "text", "reference", "header"):
+                continue
+            if not {"cell", "col", "column_header", "row_label"} & f.place.keys():
+                continue
+            # What was found inside a cell has the cell's place again.
+            at = str([f.place.get(k) for k in ("sheet", "table", "cell", "row", "line", "col", "column_header")])
+            if at not in seen:
+                seen.add(at)
+                rows.setdefault(row_of(f.place), []).append((f.place.get("column_header"), f.value))
+        return rows
+
     def to_json(self) -> dict:
         # The document's own revision: hints from its file name and title (the
         # first place each reader looks), joined; else the first hint seen.
@@ -273,11 +289,28 @@ class Reading:
         doc_rev = "; ".join(own) if own else next((h["text"] for h in self.revision_hints), None)
         out = asdict(self)
         out["reader"] = READER_VERSION
+        # A quote is checked against these, as they stand and as a survey shows them.
+        places = {row_of(f.place): f.place for f in reversed(self.facts)}
+        out["rows"] = [{"text": " | ".join(value for _, value in row), "shown": shown_row(row, places[at])}
+                       for at, row in self.rows().items()]
         for i, f in enumerate(out["facts"], 1):
             f["id"] = f"F{i:05d}"
             if f["revision"] is None:
                 f["revision"] = doc_rev
         return out
+
+
+def row_of(place: dict):
+    """Which row of which table a cell is in."""
+    if "cell" in place:
+        return place.get("sheet"), re.sub(r"\D", "", place["cell"])
+    return place.get("table"), place.get("row", place.get("line"))
+
+
+def shown_row(row: list, place: dict) -> str:
+    """A row with the heading before each cell, and what stands above its table."""
+    text = " | ".join(f"{header}={value}" if header else value for header, value in row)
+    return text + (f"  (above the table: {place['note']})" if place.get("note") else "")
 
 
 def sha256_of(path: Path) -> str:

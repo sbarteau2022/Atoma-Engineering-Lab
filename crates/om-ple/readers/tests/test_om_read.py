@@ -473,6 +473,24 @@ class Claims(unittest.TestCase):
         found = self.survey("Check line 6-CW-118 of 40 m.\n", list__csv="line,length_m\n6-CW-118,40\n")
         self.assertEqual([c["quote"] for c in found], ["40 m"])
 
+    def test_the_row_a_survey_shows_is_one_of_the_reading_s_rows(self):
+        # Who checks a quote looks it up in the rows: both must be the same.
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "beams.csv"
+            path.write_text("Beam list, issue 2\ndrawing,title,span (m)\nK-12,Framing K-12,18\nK-13,Stair,6\n")
+            brief = Path(d) / "brief.md"
+            brief.write_text("The framing on K-12 has a span of 17 m.")
+            from om_read import claims
+            rows = om_read.read(path).to_json()["rows"]
+            self.assertIn({"text": "K-12 | Framing K-12 | 18",
+                           "shown": "drawing=K-12 | title=Framing K-12 | span (m)=18"
+                                    "  (above the table: Beam list; issue 2)"}, rows)
+            self.assertIn("drawing | title | span (m)", [r["text"] for r in rows])
+            found = [s["text"] for c in claims.survey(brief, [path]) for s in c["others"] + c["same"]]
+            self.assertTrue(found)
+            for text in found:
+                self.assertIn(text, [r["shown"] for r in rows])
+
     def test_the_command_line_gives_the_survey_as_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             brief, notes = Path(tmp) / "brief.md", Path(tmp) / "notes.txt"

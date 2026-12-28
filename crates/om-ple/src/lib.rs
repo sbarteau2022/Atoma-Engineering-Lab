@@ -21,6 +21,7 @@ pub mod delegate;
 pub mod deliverables;
 pub mod documents;
 pub mod egress;
+pub mod fit;
 pub mod gate;
 pub mod givens;
 pub mod mcp;
