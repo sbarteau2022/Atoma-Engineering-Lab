@@ -1,0 +1,23 @@
+PR-PIECE-WAIT, results. 2026-12-28. Provenance: written in this repository. GitHub Actions run 52215574048, hosted M1, both jobs whole.
+The logs' WAIT lines are 4bit.txt and 8bit.txt: first token, median gap, longest gap, time lost a stream, gap before, all ms.
+
+Medians of four rounds, ms               first token          longest gap        lost by a replying stream
+  prompt ids, width, piece            64    256    512       64   256   512        64     256    512
+     998  4bit                      1830   1383   1348      178   345   558      1462    1261   1268
+     998  8bit                      2403   1256   1266      255   316   539      1890    1112   1179
+    3995  4bit                     14891   4980   4877     3858   412   665     13353    4550   4624
+    3995  8bit                      8957   5025   4835      512   367   665      6954    4431   4526
+
+Read by the lines of PREREG.txt
+  W1 holds: the first token at 512 is 0.33 to 0.74 of that at 64.
+  W2 holds: the longest gap at 512 is 539 to 665 ms (medians). Single rounds reached 1,404 and 1,619.
+  W3 holds: a replying stream loses less time in all at 512 than at 64, in all four.
+  W4 holds: 256 has 93 to 101 % of 512's gain in first token, at 0.55 to 0.62 of its longest gap.
+So by the rule written before the run 512 stays the default. The rule did not foresee that 256 would be as good: it has 512's first token
+within 4 % and pauses the others about 40 % less. Which of the two is the default is the owner's to say. PR-MLX-3 has judged pieces of 512
+and of a page, not of 256 (PIECE-PARITY), so 256 as the default would need that judgement first.
+
+Tokens. At 4 bits every reply is the same at all three lengths. At 8 bits pieces of 256 and 512 give other tokens than 64 in some replies, as
+other bits can; the same length gave the same tokens in every round.
+Read with care. Pieces of 64 on the long prompt stalled for 2.4 to 8.0 s in most 4-bit rounds, 5.9 s in the unread 8-bit round. The cause is not
+known, so the gain over 64 there is overstated. The runner has 7 GB and 3 virtual cores. HTTP is not in it, nor two late prompts at once.
