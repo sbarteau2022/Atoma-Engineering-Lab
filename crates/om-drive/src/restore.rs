@@ -159,7 +159,7 @@ impl Writer {
             .spawn(move || {
                 for job in todo {
                     let out = write_file(&job.path, &job.bytes)
-                        .map(|()| Sha256::digest(job.bytes.as_slice()).into())
+                        .map(|()| digest_of(&job.bytes))
                         .map_err(|e| format!("{}: {e}", job.path.display()));
                     // The store may take the memory for its own again.
                     drop(job.bytes);
@@ -175,6 +175,13 @@ impl Writer {
             thread: Some(thread),
         })
     }
+}
+
+/// SHA-256 by the system's own code where one is bound, as pages and states
+/// are digested (`om-core::digest`): `sha2` alone does not use an M1's
+/// instructions for it.
+fn digest_of(bytes: &[u8]) -> [u8; 32] {
+    om_engine_sys::sha256::sha256_parts(&[bytes]).unwrap_or_else(|| Sha256::digest(bytes).into())
 }
 
 /// Under a temporary name and then renamed, so a file under its own name is
@@ -596,7 +603,7 @@ impl RestoreStore {
         }
         // Bytes that never left this process are the ones spilled.
         if waiting.is_none() {
-            let got: [u8; 32] = Sha256::digest(&bytes).into();
+            let got = digest_of(&bytes);
             if want != Some(got) {
                 return Err(refuse(
                     SITE,
