@@ -1,0 +1,10 @@
+PR-JUDGE-CONTROL 4bit
+miss eight-64 case held-c pos 1 worst 1.042311 of its bound, failed 2
+arm one       PASS: gate 2 missed at 0 of 429, worst over bound mean 0.4463, largest 0.853 0.831 0.828; copies alike True
+arm two       PASS: gate 2 missed at 0 of 429, worst over bound mean 0.4475, largest 0.945 0.815 0.806; copies alike True
+arm eight     PASS: gate 2 missed at 0 of 429, worst over bound mean 0.4459, largest 0.816 0.816 0.799; copies alike True
+arm one-64    PASS: gate 2 missed at 0 of 429, worst over bound mean 0.4403, largest 0.858 0.851 0.831; copies alike True
+arm one-512   PASS: gate 2 missed at 0 of 429, worst over bound mean 0.4483, largest 0.874 0.853 0.831; copies alike True
+gate eight-64, 2 error where it matters, held-out: FAIL (1 of 132 positions fail)
+arm eight-64  FAIL: gate 2 missed at 1 of 429, worst over bound mean 0.4493, largest 1.042 0.821 0.816; copies alike True
+arm ours      PASS: gate 2 missed at 0 of 429, worst over bound mean 0.4636, largest 0.951 0.932 0.900; copies alike True

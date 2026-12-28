@@ -14,3 +14,13 @@ Readings
   C2  no arm fails on either checkpoint. Then the miss at 8 bits counts against our products and they are worked on.
   C3  the mean of worst error over bound is 0.40 to 0.50 on every arm, as ours. 70 %. An arm far lower says ours is less exact.
 Whatever is read, the limit stays as it is. What to do about it is the owner's decision.
+
+Read after the run (Actions run 52192334633, 8bit.txt and 4bit.txt; ours' own judgement beside them)
+  C1 holds: 2 of the 12 runs of mlx-lm FAIL, by gate 2 alone. 8 bits, eight: 2 of 429 positions (1.049 and 1.038 of the bound).
+  4 bits, eight-64: 1 of 429 (1.042). The other ten pass, three of them with 0.93 to 1.00 at their worst position. C2 does not hold.
+  C3 holds: the mean of worst error over bound is 0.431 to 0.449 over mlx-lm's runs; ours 0.440 at 8 bits and 0.464 at 4.
+  ours gives the judgement's verdict: 8 bits FAIL at held-d 2 (1.090), 4 bits PASS (0.951).
+  So one miss of gate 2 in 429 does not by itself tell a worse kernel: MLX's own, unmodified, misses too.
+  Against ours: its miss, 1.090, is larger than any of mlx-lm's here, and its 4-bit mean is the highest of the seven. The products alone
+  missed by 1.27 at 4 bits (../qmv-tile). Twelve runs on one set of thirteen cases do not give a rate.
+  The limit is unchanged, and the pair stays off main.
