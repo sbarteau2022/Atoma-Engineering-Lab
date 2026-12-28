@@ -26,6 +26,7 @@ use om_engine_sys::engine::{
     AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
 };
 use om_ir::digest::Digest32;
+use om_ir::text::{Span, SpanKind};
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
 use std::collections::BTreeMap;
@@ -610,6 +611,134 @@ fn step_stream() {
                  \"text\": \"{tokens:?}\", \"chunk_ns\": {at:?}}}"
             );
         }
+    }
+}
+
+/// Packet PIECE-SERVE: how long the streams already replying wait while a
+/// prompt is read beside them, by the length of its pieces. The first three
+/// lines of `OM_STEP_PROMPTS`, cut to 128 ids, reply; once each has 16 tokens
+/// the last line arrives whole. `OM_WAIT_PIECES` names the lengths (64 is one
+/// page a piece, the plan before pieces). One pass is not read, then
+/// `OM_WAIT_ROUNDS` in order and in reverse by turns. The scheduler's plan is
+/// the server's: pages of 64, the budget one piece and a row for each other
+/// stream, the prompt one span, the step overlapped.
+#[test]
+#[ignore = "prints times"]
+fn piece_wait() {
+    const PAGE: u32 = 64;
+    const NEW: u32 = 160;
+    let path = std::env::var_os("OM_STEP_PROMPTS").expect("OM_STEP_PROMPTS names the prompts");
+    let mut prompts: Vec<Vec<u32>> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| l.split(' ').map(|t| t.parse().unwrap()).collect())
+        .collect();
+    let late = prompts.pop().unwrap();
+    prompts.truncate(3);
+    assert_eq!(prompts.len(), 3, "three prompts and the one that arrives");
+    let pieces: Vec<u32> = std::env::var("OM_WAIT_PIECES").map_or(vec![64, 256, 512], |v| {
+        v.split(' ').map(|n| n.parse().unwrap()).collect()
+    });
+    let rounds: usize = std::env::var("OM_WAIT_ROUNDS").map_or(4, |n| n.parse().unwrap());
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (mut spec, identity) = attach(&dir);
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let pages = 4 * (late.len() as u32 + NEW).div_ceil(PAGE);
+    // For each length: first token, median and longest gap while the prompt
+    // is read, the time those streams lost, and the median gap before it.
+    let mut seen: BTreeMap<u32, [Vec<f64>; 5]> = BTreeMap::new();
+    let mut texts: BTreeMap<u32, Vec<Vec<u32>>> = BTreeMap::new();
+    println!();
+    for round in 0..=rounds {
+        let mut order = pieces.clone();
+        if round % 2 == 0 {
+            order.reverse();
+        }
+        for piece in order {
+            let mut plan = sched(&spec, PAGE, pages, 24, 4);
+            if piece > PAGE {
+                plan.piece_tokens = Some(piece);
+                plan.token_budget = plan.token_budget.max(piece + 3);
+            }
+            let typed = plan.piece_tokens.is_some();
+            let mut driver = Driver::open(config(plan), &spec, identity.clone()).unwrap();
+            let submit = |driver: &mut Driver, i: usize, ids: Vec<u32>, new: u32| {
+                let end = ids.len() as u32;
+                let request = request(i, ids, new);
+                if typed {
+                    let span = Span {
+                        kind: SpanKind::Span,
+                        start: 0,
+                        end,
+                    };
+                    driver.submit_typed(request, vec![span]).unwrap();
+                } else {
+                    driver.submit(request).unwrap();
+                }
+            };
+            for (i, p) in prompts.iter().enumerate() {
+                submit(&mut driver, i, p[..128].to_vec(), NEW);
+            }
+            let start = std::time::Instant::now();
+            let mut out = vec![(Vec::new(), Vec::new()); 4];
+            let mut arrived = None;
+            while !driver.core().is_idle() {
+                if arrived.is_none() && out[..3].iter().all(|(t, _)| t.len() >= 16) {
+                    submit(&mut driver, 3, late.clone(), 16);
+                    arrived = Some(start.elapsed().as_secs_f64() * 1e3);
+                }
+                driver.step().unwrap();
+                let at = start.elapsed().as_secs_f64() * 1e3;
+                for (id, token) in driver.take_produced() {
+                    out[id as usize - 1].0.push(token);
+                    out[id as usize - 1].1.push(at);
+                }
+            }
+            driver.run_until_idle().unwrap();
+            let arrived = arrived.expect("the late prompt arrived");
+            let first = out[3].1[0];
+            let gaps = |from: f64, to: f64| -> Vec<f64> {
+                out[..3]
+                    .iter()
+                    .flat_map(|(_, at)| at.windows(2))
+                    .filter(|w| w[1] > from && w[1] <= to)
+                    .map(|w| w[1] - w[0])
+                    .collect()
+            };
+            let (before, during) = (median(gaps(out[2].1[4], arrived)), gaps(arrived, first));
+            assert!(
+                out[..3].iter().all(|(_, at)| *at.last().unwrap() > first),
+                "a stream ended before the late prompt was read"
+            );
+            let lost = (during.iter().sum::<f64>() - before * during.len() as f64) / 3.0;
+            let most = during.iter().copied().fold(0.0, f64::max);
+            let got = [first - arrived, median(during), most, lost, before];
+            println!("WAIT round={round} piece={piece} {got:.1?}");
+            if round > 0 {
+                let row = seen.entry(piece).or_default();
+                for (to, v) in row.iter_mut().zip(got) {
+                    to.push(v);
+                }
+            }
+            let text: Vec<Vec<u32>> = out.into_iter().map(|(t, _)| t).collect();
+            let had = texts.entry(piece).or_insert_with(|| text.clone());
+            assert_eq!(*had, text, "piece {piece}: other tokens in another round");
+        }
+    }
+    for (piece, row) in seen {
+        let [first, mid, most, lost, before] = row.map(median);
+        let same = |i: usize| texts[&piece][i] == texts[&pieces[0]][i];
+        println!(
+            "WAIT-SUMMARY prompt={} piece={piece} first_token_ms={first:.1} gap_before_ms={before:.1} \
+             gap_during_ms={mid:.1} longest_gap_ms={most:.1} lost_a_stream_ms={lost:.1} \
+             replying_same={} late_same={}",
+            late.len(),
+            (0..3).all(same),
+            same(3)
+        );
     }
 }
 

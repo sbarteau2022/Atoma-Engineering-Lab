@@ -1,0 +1,44 @@
+Night review 2026-12-28, PR 315 (submit/conv-windows-joined): MLX executor keeps the convolution windows joined between steps.
+
+Main merged up to: c91876d2c9a62b7f8b5a9617b2cae1358d742798054ec30c9de2e7348f964b6e (the PR was already level with main; nothing to merge).
+Head reviewed: 90269d3cc9785eb3123f39a9a061581059b678e60b32ccefb4b65ebbe58b6831.
+
+What was read
+- native/rt/rt_mlx_model_executor.cpp: StOut::conv_in, StepGraph outs, the gated-delta pass (states_of_pass for conv),
+  the held-snapshot commit (held.parts gets conv_in at off + state.size()). The commit order is {state, conv}
+  (commits.emplace_back(o.state, o.conv)), so the conv row's offset off + state.size() on the read side matches the
+  write side. states_of_pass sets `joined` with ||, so the joined counter cannot be double-counted by the conv call.
+- evidence/metal4/step-delta/PREREG.txt, run1.txt, run2.txt: the reading's numbers match the lines of the two logs
+  (H2 832 -> 688 launches; D1 0.969 / 0.970; D2 0.951 / 0.999; run 1's 1.052 at 4 bits kept and shown).
+- adjustment-log/2026-12-28-conv-windows.row: one line, folds (fold_log --check-pr origin/main: exit 0).
+- ONE_MIND §8.8: no row names the executor's state copying at this level; nothing to update.
+
+Checks run in session (cloud, Linux, 4 cores; MLX 0.32.5 CPU from scripts/verify/mlx_cpu_root.sh, OM_MLX_DEVICE=cpu)
+- H1 on the CPU build with the real checkpoint (mlx-community/Qwen3.5-0.8B-8bit, OM_MLX_MODEL_8BIT):
+  cargo +1.100.1 test -p om-core --features mlx --test mlx_real_model residency
+  -> test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 520.44s
+  (the six arms of the_8bit_checkpoint_gives_the_same_bits_wherever_its_states_are_kept, passes of one to three
+  sequences, a turned order and a held state). The 4-bit checkpoint was not run tonight.
+- native/rt/tests/run_tests.sh test_mlx_model_executor test_mlx_step_program test_mlx_fx_step test_engine (MLX CPU):
+  9 / 9 / 9 / 31 tests, 0 failures; summary: 4 passed, 0 failed.
+- om-freeze verify (26 entries ok); check holes, boundary, doc, prov syn, claims, wiring, intake parity: all ok.
+- python3 -I -B scripts/docs/check_readme.py: README OK. fold_log --check-pr origin/main: exit 0.
+- No Rust crate changed: no cargo fmt / clippy scope.
+
+Scoped CI on 90269d3c: all jobs green (scope, fmt/clippy/test/freeze, native suites portable and MLX CPU, PORT-0,
+Metal kernel text, Metal kernels compile with Apple's compiler, scripts and readers; the feature jobs skipped by scope).
+
+Mutants (one at a time, scratch copy, each against the residency test)
+- M1: the read side's conv row taken at state_off_[li] (the state's offset) instead of state_off_[li] + state.size().
+  CAUGHT: the arm {residency: true, together: true} fails loud, "MLX raised while running a sequence ...
+  [concatenate] All the input arrays must have the same number of dimensions" (exit 101).
+- Not planted: dropping conv_in from held.parts. It only changes how many copies a step makes (H2, the launch count),
+  which the CPU build does not count; H2 was read on GitHub's M1 by the PR's own runs, not here.
+
+Findings: none needing a change.
+
+Not measured on Metal by this review. The PR's M1 numbers were taken on the probe branch claude/engine-step-delta
+(02c5c213) over two proposed kernels that this PR does not bring, not on this head; they are the author's, recorded
+as such, and were not re-run tonight.
+
+CERTIFIED: PR 315 at 90269d3cc9785eb3123f39a9a061581059b678e60b32ccefb4b65ebbe58b6831 MLX-unverified (not measured on Metal)

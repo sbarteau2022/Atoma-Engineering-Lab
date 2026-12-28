@@ -1,0 +1,87 @@
+# How long replying streams wait while a prompt is read beside them in pieces of 64, 256 and 512 tokens, on a hosted Apple
+# GPU (PR-PIECE-WAIT, evidence/metal4/piece-wait/PREREG.txt). By hand, or when this file changes on its branch. Not a merge
+# check. In process, as metal-tile.yml and for its reason.
+name: metal-piece-wait
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [submit/serve-pieces-512]
+    paths:
+      - .github/workflows/metal-piece-wait.yml
+
+permissions:
+  contents: read
+
+jobs:
+  wait:
+    name: The wait of other streams by the length of a piece, ${{ matrix.width }} (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      # The virtual GPU calls itself air64_v27, which MLX reads as generation 2. It is told the M1's own name, so that
+      # MLX picks the kernels it picks on an M1 (backend/metal/device.cpp, metal_gpu_arch).
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The checkpoint's commit on the Hub and the SHA-256 of its model.safetensors. This is the file's own hash, not
+          # the weights digest of R-012 and R-017, which om-server computes over the tensors.
+          - width: 8bit
+            revision: 87e768fbfa03994095f3d14527c80c5ae70c5758
+            weights: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+          - width: 4bit
+            revision: da28692b5f139cb0ec58a356b437486b7dac7462
+            weights: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml. The prompts are read from the history.
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install MLX, mlx-lm and the checkpoint
+        env:
+          WIDTH: ${{ matrix.width }}
+          WEIGHTS: ${{ matrix.weights }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/base/mlx-lm"
+          py="$RUNNER_TEMP/base/mlx-lm/bin/python"
+          "$py" -m pip install --quiet "mlx==0.32.5" "mlx-lm==0.32.2"
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH" "$REVISION"
+          echo "$WEIGHTS  $RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/wait"
+          { sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu; } | tee "$RUNNER_TEMP/wait/machine.txt"
+
+      - name: Fetch the crates
+        run: cargo fetch --locked
+
+      - name: One prompt read beside three replies
+        env:
+          WIDTH: ${{ matrix.width }}
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target
+        run: |
+          py="$RUNNER_TEMP/base/mlx-lm/bin/python" out="$RUNNER_TEMP/wait"
+          export OM_STEP_MODEL="$RUNNER_TEMP/models/Qwen3.5-0.8B-$WIDTH"
+          git show 651cb11:ONE_MIND.md > "$RUNNER_TEMP/text"
+          git rev-parse HEAD | tee "$out/commit.txt"
+          for bytes in 4000 16000; do
+            "$py" scripts/bench/rows_share_inproc.py --prompts "$OM_STEP_MODEL" "$RUNNER_TEMP/text" "$bytes" 4 > "$RUNNER_TEMP/ids-$bytes"
+            OM_STEP_PROMPTS="$RUNNER_TEMP/ids-$bytes" cargo test --release --offline --quiet -p om-drive --features om-drive/mlx \
+              --test mlx_residency piece_wait -- --ignored --nocapture --test-threads=1 | tee "$out/$bytes.txt"
+            grep -q WAIT-SUMMARY "$out/$bytes.txt"
+          done
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: piece-wait-${{ matrix.width }}
+          path: ${{ runner.temp }}/wait
+          retention-days: 30

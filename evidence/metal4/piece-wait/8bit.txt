@@ -1,0 +1,46 @@
+commit dfe0be0bc518c2f1d6c2adf1f326b1be118db25e2a41b56a44ad258a2e5eedf2
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+== prompt of 4000 bytes
+WAIT round=0 piece=512 [1952.8, 633.1, 697.1, 1866.8, 28.7]
+WAIT round=0 piece=256 [1232.7, 277.5, 297.1, 948.1, 56.9]
+WAIT round=0 piece=64 [2958.3, 136.0, 732.3, 2436.9, 32.6]
+WAIT round=1 piece=64 [3222.7, 181.8, 336.1, 2374.4, 53.0]
+WAIT round=1 piece=256 [1482.3, 294.6, 337.0, 1329.4, 30.6]
+WAIT round=1 piece=512 [1241.3, 492.3, 507.5, 1152.9, 29.5]
+WAIT round=2 piece=512 [1357.7, 491.9, 519.4, 1267.7, 30.0]
+WAIT round=2 piece=256 [1194.2, 274.2, 280.1, 1049.9, 28.9]
+WAIT round=2 piece=64 [2920.0, 121.0, 609.4, 2461.8, 28.6]
+WAIT round=3 piece=64 [1886.1, 115.4, 173.4, 1406.4, 30.0]
+WAIT round=3 piece=256 [1201.7, 261.2, 294.0, 1059.8, 28.4]
+WAIT round=3 piece=512 [1169.3, 478.6, 559.3, 1083.2, 28.7]
+WAIT round=4 piece=512 [1290.3, 503.8, 595.2, 1205.1, 28.4]
+WAIT round=4 piece=256 [1309.8, 281.0, 351.0, 1163.7, 29.2]
+WAIT round=4 piece=64 [1802.7, 112.5, 127.8, 1343.0, 28.7]
+WAIT-SUMMARY prompt=998 piece=64 first_token_ms=2403.0 gap_before_ms=29.4 gap_during_ms=118.2 longest_gap_ms=254.7 lost_a_stream_ms=1890.4 replying_same=true late_same=true
+WAIT-SUMMARY prompt=998 piece=256 first_token_ms=1255.7 gap_before_ms=29.1 gap_during_ms=277.6 longest_gap_ms=315.5 lost_a_stream_ms=1111.7 replying_same=false late_same=true
+WAIT-SUMMARY prompt=998 piece=512 first_token_ms=1265.8 gap_before_ms=29.1 gap_during_ms=492.1 longest_gap_ms=539.4 lost_a_stream_ms=1179.0 replying_same=false late_same=true
+== prompt of 16000 bytes
+WAIT round=0 piece=512 [5248.6, 563.1, 790.5, 4899.2, 38.8]
+WAIT round=0 piece=256 [5036.0, 287.8, 436.9, 4546.7, 28.8]
+WAIT round=0 piece=64 [16636.8, 141.0, 5866.2, 14791.5, 29.3]
+WAIT round=1 piece=64 [8713.3, 121.0, 668.7, 6976.9, 27.6]
+WAIT round=1 piece=256 [5357.9, 299.9, 548.1, 4828.6, 31.1]
+WAIT round=1 piece=512 [6868.2, 575.4, 1618.5, 6585.0, 31.5]
+WAIT round=2 piece=512 [4431.5, 528.9, 573.7, 4088.5, 38.2]
+WAIT round=2 piece=256 [5102.5, 305.3, 405.6, 4451.4, 38.3]
+WAIT round=2 piece=64 [8886.6, 131.9, 242.4, 6486.9, 38.1]
+WAIT round=3 piece=64 [9026.8, 126.9, 354.4, 6931.1, 33.3]
+WAIT round=3 piece=256 [4947.0, 301.9, 327.5, 4410.8, 31.5]
+WAIT round=3 piece=512 [5238.7, 541.5, 757.1, 4945.1, 32.6]
+WAIT round=4 piece=512 [4402.7, 518.3, 555.6, 4107.5, 32.8]
+WAIT round=4 piece=256 [4776.9, 298.7, 313.9, 4295.8, 28.3]
+WAIT round=4 piece=64 [9250.4, 127.9, 852.8, 7409.6, 29.2]
+WAIT-SUMMARY prompt=3995 piece=64 first_token_ms=8956.7 gap_before_ms=31.2 gap_during_ms=127.4 longest_gap_ms=511.5 lost_a_stream_ms=6954.0 replying_same=true late_same=true
+WAIT-SUMMARY prompt=3995 piece=256 first_token_ms=5024.8 gap_before_ms=31.3 gap_during_ms=300.9 longest_gap_ms=366.6 lost_a_stream_ms=4431.1 replying_same=false late_same=false
+WAIT-SUMMARY prompt=3995 piece=512 first_token_ms=4835.1 gap_before_ms=32.7 gap_during_ms=535.2 longest_gap_ms=665.4 lost_a_stream_ms=4526.3 replying_same=false late_same=false

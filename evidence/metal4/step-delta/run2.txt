@@ -1,0 +1,34 @@
+job 161530868590
+1 streams base        step  24.03 ms, GPU at work  23.76, idle   0.27; 17.0 buffers, 626 launches, 391 barriers (busy by run 31.34 24.83 23.21 23.47 24.03 23.84 23.39 23.68; step by run 32.45 25.12 23.46 23.70 24.32 24.13 23.64 23.92)
+1 streams base-off    step  23.70 ms, GPU at work  23.44, idle   0.26; 17.0 buffers, 626 launches, 391 barriers (busy by run 23.59 24.59 23.73 23.71 23.28 23.20 22.19 22.70; step by run 23.81 25.56 23.98 24.03 23.59 23.49 22.47 22.98)
+1 streams delta       step  23.85 ms, GPU at work  23.60, idle   0.25; 17.0 buffers, 626 launches, 391 barriers (busy by run 25.58 24.38 22.93 23.41 23.37 23.80 23.83 23.16; step by run 25.88 25.06 23.16 23.65 23.65 24.06 24.10 23.41)
+1 streams delta-off   step  23.71 ms, GPU at work  23.44, idle   0.27; 17.0 buffers, 626 launches, 391 barriers (busy by run 24.96 24.18 23.13 22.65 23.07 23.78 22.50 23.76; step by run 25.18 24.41 23.39 22.93 23.36 24.07 22.77 24.03)
+8 streams base        step  47.74 ms, GPU at work  36.21, idle  11.52; 26.0 buffers, 832 launches, 421 barriers (busy by run 36.18 35.50 36.32 40.63 36.05 36.98 36.24 33.32; step by run 53.42 46.11 47.10 73.68 47.08 48.37 50.01 43.85)
+8 streams base-off    step  35.23 ms, GPU at work  34.23, idle   1.00; 26.0 buffers, 832 launches, 421 barriers (busy by run 35.95 34.49 34.03 34.19 34.27 34.91 33.57 32.58; step by run 37.81 35.47 35.05 35.18 35.28 36.10 34.48 33.47)
+8 streams delta       step  46.04 ms, GPU at work  35.68, idle  10.36; 21.0 buffers, 688 launches, 421 barriers (busy by run 35.76 35.61 35.97 35.97 35.81 35.44 35.46 35.40; step by run 46.41 45.67 46.68 54.48 51.92 44.14 45.50 43.43)
+8 streams delta-off   step  34.07 ms, GPU at work  33.15, idle   0.92; 21.0 buffers, 688 launches, 421 barriers (busy by run 33.83 34.43 33.09 33.13 32.97 33.63 32.57 33.18; step by run 35.09 35.99 34.09 34.05 34.03 34.55 33.46 34.04)
+PAIRED 1 streams delta/base step: median 0.992, by round 0.797 0.997 0.987 0.998 0.973 0.997 1.019 0.978
+PAIRED 1 streams delta/base busy: median 0.985, by round 0.816 0.982 0.988 0.997 0.973 0.998 1.019 0.978
+PAIRED 1 streams delta-off/base-off step: median 1.002, by round 1.058 0.955 0.976 0.955 0.990 1.025 1.013 1.046
+PAIRED 1 streams delta-off/base-off busy: median 1.003, by round 1.058 0.983 0.975 0.955 0.991 1.025 1.014 1.046
+PAIRED 8 streams delta/base step: median 0.951, by round 0.869 0.990 0.991 0.739 1.103 0.913 0.910 0.990
+PAIRED 8 streams delta/base busy: median 0.989, by round 0.988 1.003 0.990 0.885 0.993 0.958 0.978 1.062
+PAIRED 8 streams delta-off/base-off step: median 0.969, by round 0.928 1.015 0.972 0.968 0.965 0.957 0.970 1.017
+PAIRED 8 streams delta-off/base-off busy: median 0.970, by round 0.941 0.998 0.972 0.969 0.962 0.963 0.970 1.018
+job 161530868917
+1 streams base        step  13.37 ms, GPU at work  13.18, idle   0.19; 17.0 buffers, 626 launches, 390 barriers (busy by run 13.26 14.04 12.50 15.35 13.11 12.71 13.66 11.95; step by run 13.45 14.48 12.72 15.78 13.29 12.91 13.86 12.15)
+1 streams base-off    step  12.93 ms, GPU at work  12.66, idle   0.27; 17.0 buffers, 626 launches, 390 barriers (busy by run 13.91 14.41 14.03 11.87 11.78 12.82 12.49 12.44; step by run 14.10 14.96 14.41 12.07 11.99 13.04 12.68 12.82)
+1 streams delta       step  12.95 ms, GPU at work  12.74, idle   0.21; 17.0 buffers, 626 launches, 390 barriers (busy by run 15.86 13.71 14.35 12.12 12.13 12.99 12.48 12.03; step by run 16.09 13.88 16.05 12.32 12.33 13.20 12.69 12.27)
+1 streams delta-off   step  13.16 ms, GPU at work  12.92, idle   0.24; 17.0 buffers, 626 launches, 390 barriers (busy by run 13.74 13.81 12.94 13.31 11.75 12.36 12.90 12.89; step by run 13.96 14.06 13.18 13.51 11.96 12.57 13.14 13.11)
+8 streams base        step  38.48 ms, GPU at work  25.67, idle  12.82; 26.0 buffers, 832 launches, 421 barriers (busy by run 26.37 26.64 24.63 25.51 25.82 27.58 24.76 24.52; step by run 40.93 45.62 39.14 37.16 37.43 41.77 35.96 37.82)
+8 streams base-off    step  24.81 ms, GPU at work  24.06, idle   0.75; 26.0 buffers, 832 launches, 421 barriers (busy by run 25.44 25.69 23.77 24.35 24.68 22.89 23.71 23.60; step by run 27.29 26.65 24.55 25.06 25.51 23.54 24.33 24.26)
+8 streams delta       step  37.82 ms, GPU at work  24.53, idle  13.29; 21.0 buffers, 688 launches, 421 barriers (busy by run 25.57 24.61 24.67 24.48 24.41 24.59 24.36 24.03; step by run 43.68 36.37 36.22 38.18 38.26 40.73 37.47 33.73)
+8 streams delta-off   step  24.06 ms, GPU at work  23.37, idle   0.69; 21.0 buffers, 688 launches, 421 barriers (busy by run 26.73 24.61 23.58 23.54 23.20 22.59 23.04 22.63; step by run 28.28 25.40 24.29 24.23 23.88 23.25 23.67 23.29)
+PAIRED 1 streams delta/base step: median 0.984, by round 1.196 0.959 1.262 0.780 0.928 1.022 0.916 1.010
+PAIRED 1 streams delta/base busy: median 0.992, by round 1.197 0.976 1.149 0.789 0.925 1.023 0.914 1.007
+PAIRED 1 streams delta-off/base-off step: median 0.994, by round 0.990 0.939 0.915 1.119 0.997 0.964 1.036 1.023
+PAIRED 1 streams delta-off/base-off busy: median 0.993, by round 0.988 0.959 0.922 1.122 0.997 0.964 1.033 1.037
+PAIRED 8 streams delta/base step: median 0.999, by round 1.067 0.797 0.926 1.027 1.022 0.975 1.042 0.892
+PAIRED 8 streams delta/base busy: median 0.965, by round 0.970 0.924 1.002 0.960 0.945 0.891 0.984 0.980
+PAIRED 8 streams delta-off/base-off step: median 0.970, by round 1.037 0.953 0.989 0.967 0.936 0.988 0.973 0.960
+PAIRED 8 streams delta-off/base-off busy: median 0.969, by round 1.051 0.958 0.992 0.967 0.940 0.987 0.972 0.959

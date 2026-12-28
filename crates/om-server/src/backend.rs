@@ -378,7 +378,7 @@ impl Backend {
             liveness: Liveness::default(),
             record: None,
         };
-        let typed = sched.prefix_cache && sched.prefix_index.typed();
+        let typed = sends_spans(sched.prefix_cache, sched.prefix_index, sched.piece_tokens);
         let salt = identity.digest().0.to_vec();
         let identity_digest = identity.digest();
         let activation_digest = drive
@@ -588,11 +588,20 @@ fn restore_points_dir(dir: &Path) -> Result<(), String> {
     })
 }
 
+/// Whether requests go to the scheduler with their spans: under the typed DAG
+/// (packet DAG-2b), and with pieces (packet PIECE-SERVE), whose ends also fall
+/// at the last page edge inside each span. Without spans the scheduler reads
+/// the whole prompt as one span, and a piece would cross a turn's edge.
+fn sends_spans(prefix_cache: bool, index: PrefixIndex, piece_tokens: Option<u32>) -> bool {
+    (prefix_cache && index.typed()) || piece_tokens.is_some()
+}
+
 struct Bridge {
     handle: ServiceHandle,
     salt: Vec<u8>,
-    /// The scheduler's prefix index is the typed DAG: requests go with their
-    /// spans (packet DAG-2b).
+    /// Requests go with their spans: the scheduler's prefix index is the
+    /// typed DAG (packet DAG-2b), or it reads prompts in pieces that also end
+    /// inside spans (packet PIECE-SERVE).
     typed: bool,
     ingress: usize,
     /// Most positions one request may take (prompt plus new tokens less the
@@ -1012,6 +1021,20 @@ mod tests {
     use super::*;
     use om_sched::types::Completion;
     use om_sched::Refusal;
+
+    /// Packet PIECE-SERVE (night review 2026-12-28): pieces send the spans
+    /// whatever the prefix index is, as the typed DAG does; neither sends
+    /// none. A survivor before this test: dropping the piece arm passed.
+    #[test]
+    fn requests_carry_their_spans_under_pieces_or_the_typed_dag() {
+        for index in [PrefixIndex::Pages, PrefixIndex::Dag] {
+            for cache in [false, true] {
+                assert!(sends_spans(cache, index, Some(512)), "{cache} {index:?}");
+                let dag = cache && index == PrefixIndex::Dag;
+                assert_eq!(sends_spans(cache, index, None), dag, "{cache} {index:?}");
+            }
+        }
+    }
 
     fn refused(kind: RefusalKind, request: u64, detail: [u64; 3]) -> SubmitError {
         SubmitError::Rejected(DriveError::Refused(Refusal::new(kind, request, detail)))

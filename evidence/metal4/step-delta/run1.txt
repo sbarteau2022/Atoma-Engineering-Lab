@@ -1,0 +1,12 @@
+4bit.log test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 24.70s
+4bit.log tokens of all runs equal: yes (9 streams, 10 runs)
+4bit.log 1 streams base        step  16.99 ms, GPU at work  16.21, idle   0.79; 17.0 buffers, 626 launches, 390 barriers (busy by run 16.21 16.43 14.68 24.76 16.17)
+4bit.log 1 streams delta       step  15.38 ms, GPU at work  15.14, idle   0.24; 17.0 buffers, 626 launches, 390 barriers (busy by run 15.81 17.71 15.14 13.21 13.75)
+4bit.log 8 streams base        step  44.36 ms, GPU at work  31.57, idle  12.79; 26.0 buffers, 832 launches, 421 barriers (busy by run 32.10 31.57 27.05 32.74 28.25)
+4bit.log 8 streams delta       step  46.68 ms, GPU at work  27.55, idle  19.13; 21.0 buffers, 688 launches, 421 barriers (busy by run 31.84 30.50 27.55 25.92 26.55)
+8bit.log test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 33.20s
+8bit.log tokens of all runs equal: yes (9 streams, 10 runs)
+8bit.log 1 streams base        step  23.76 ms, GPU at work  23.53, idle   0.24; 17.0 buffers, 626 launches, 391 barriers (busy by run 22.65 23.50 36.22 23.53 23.60)
+8bit.log 1 streams delta       step  24.21 ms, GPU at work  24.02, idle   0.19; 17.0 buffers, 626 launches, 391 barriers (busy by run 21.07 27.21 24.23 24.02 23.51)
+8bit.log 8 streams base        step  52.45 ms, GPU at work  37.88, idle  14.58; 26.0 buffers, 832 launches, 421 barriers (busy by run 33.22 34.38 39.24 37.88 39.34)
+8bit.log 8 streams delta       step  46.67 ms, GPU at work  35.24, idle  11.43; 21.0 buffers, 688 launches, 421 barriers (busy by run 35.41 35.02 35.24 35.30 34.24)
