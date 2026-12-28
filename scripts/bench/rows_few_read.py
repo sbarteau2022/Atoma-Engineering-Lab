@@ -1,5 +1,7 @@
 """Reads runs of the test `rows_turns` (packet ROWS-FEW, evidence/metal4/rows-few/PREREG.txt).
 Provenance: written in this repository, 2026-12-28.
+The test, its workflow and rows_few_m1.sh are in the source at the commits run1.txt and run2.txt name and at no later one; the
+runs' own lines are in run1-runs.tar.gz and run2-runs.tar.gz beside them.
 A step is the median gap between tokens after the 16th. Every arm is set over `now` of the same round, and the median over
 the counted rounds is read, with the least and the greatest round beside it. `again` is the same kernel as `now`: how far it
 strays from 1 is what this machine cannot tell apart. Round 0 warms the kernels and is left out.

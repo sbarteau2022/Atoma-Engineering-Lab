@@ -1211,12 +1211,9 @@ private:
         // several launches would be chosen from a measured cost of this kernel by launch width; no such cell exists
         // (ledger row R-042 holds whole passes of the kernel at 659464b, which this one replaced), so the default is
         // one launch.
-        // PROBE rows-few (evidence/metal4/rows-few/PREREG.txt), not for main: the arm is read again at every product, so
-        // that arms can take turns in one process.
-        const char* named = std::getenv("OM_ROWS_ARM");
-        const std::string arm = named ? named : "now";
-        if (arm != "now" && arm != "again" && arm != "few") throw std::invalid_argument("OM_ROWS_ARM=" + arm);
-        if (arm == "few" && rt::qmv_rows_few_held(q.bits, N) != 0)
+        // The counts of rows a kernel of their own was measured faster for take that one (rt_qmv_rows_few.h, packet
+        // ROWS-FEW). Each row's bits are the same in both, so which one ran changes no reply.
+        if (rt::qmv_rows_few_held(q.bits, N) != 0)
             return mx::reshape(rt_qmv_rows_few(flat, q.weight, q.scales, q.biases, q.bits, *s_),
                                {N, 1, q.weight.shape(0)}, *s_);
         return mx::reshape(rt_qmv_rows(flat, q.weight, q.scales, q.biases, q.bits, *s_),

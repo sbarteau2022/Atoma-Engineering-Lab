@@ -1,13 +1,13 @@
 // Provenance: written in this repository for packet ROWS-FEW (ONE_MIND.md 3.7.24), 2026-12-28. The arithmetic and its
 // order are MLX 0.32.5's affine_qmv_fast (mlx/backend/metal/kernels/quantized.h: qmv_fast_impl, load_vector, qdot)
 // for group size 64 at 4 and 8 bits, as in rt_qmv_rows.h, which stays the reference and takes every other row count.
-// Consumer: rt_mlx_model_executor.cpp, for a pass of 2, 3, 4 or 8 rows.
+// Consumer: rt_mlx_model_executor.cpp (linear_rows), for the counts of rows qmv_rows_few_held() names.
 //
 // rt_qmv_rows holds a block's weights and streams the rows of x over them, so that a thread's state does not grow with
 // the rows; it masks and converts every weight again for every row. Here it is the other way round: a thread holds its
 // RB rows' slices of x and streams the weights, and each weight is masked and converted ONCE for all its rows. Rows
 // past RB go to further simdgroup pairs of the same threadgroup (along z). How many rows a thread holds is bounded by
-// its registers (qmv_rows_few_held). Five other forms were timed beside this one (evidence/metal4/rows-few/run1):
+// its registers (qmv_rows_few_held). Five other forms were timed beside this one (evidence/metal4/rows-few/run1.txt):
 // converting for every row, x held as bfloat (slower: an M1 has no bfloat), and each with two rows a thread.
 //
 // Why every row keeps the bits qmv_fast gives it alone. Each row's value is built by qmv_fast's statements in
@@ -25,16 +25,6 @@
 namespace rt {
 
 constexpr int kQmvRowsFewMax = 8;
-
-// The rows a thread holds for `rows` rows at `bits`, which `rows` is a multiple of; 0 where rt_qmv_rows takes them.
-// Registers of 32 bits a thread at 4 bits (hand count, DERIVED): x 16 a row, its sum 1, its partial sums 4, the codes 8
-// (as half), the packed weights 2, scale and bias 2, pointers and loop state about 12. Four rows held at 4 bits were
-// 4.3 times the step on an M1 (run1), a spill by the look of it, so there it is two. At 8 bits a row's x takes 8 and four fit.
-constexpr int qmv_rows_few_held(int bits, int rows) {
-    if (rows == 2 || rows == 3) return rows;
-    if (rows == 4 || rows == 8) return bits == 4 ? 2 : 4;
-    return 0;
-}
 
 inline const char* rt_qmv_rows_few_body() {
     return R"METAL(
@@ -143,7 +133,10 @@ inline mlx::core::array rt_qmv_rows_few(const mlx::core::array& x, const mlx::co
         throw std::invalid_argument("rt_qmv_rows_few: " + why);
     }
     const int rows = x.shape(0), out = w.shape(0), held = qmv_rows_few_held(bits, rows);
-    if (held == 0) throw std::invalid_argument("rt_qmv_rows_few: rows not 2, 3, 4 or 8 (rows=" + std::to_string(rows) + ")");
+    if (held == 0) {
+        throw std::invalid_argument("rt_qmv_rows_few: rt_qmv_rows takes this count (rows=" + std::to_string(rows) +
+                                    ", bits=" + std::to_string(bits) + ")");
+    }
     const int pairs = rows / held;
     return kernel({w, scales, biases, x}, {mx::Shape{rows, out}}, {mx::bfloat16}, {32, out / 4, pairs}, {32, 2, pairs},
                   {{"T", mx::bfloat16}, {"BITS", bits}, {"COLS", x.shape(1)}, {"OUT", out}, {"RB", held}}, std::nullopt,

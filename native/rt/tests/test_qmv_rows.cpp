@@ -14,6 +14,7 @@
 #include "rt_test.h"
 
 #include <cstring>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -80,8 +81,8 @@ void rows_equal_mlx_alone(int bits) {
     CHECK(wrong == 0);
 }
 
-// The kernel of 2, 3, 4 and 8 rows (rt_qmv_rows_few.h) on the same matrix. The last inputs are so small that x / 4096 is
-// no normal float32 any more.
+// The kernel of few rows (rt_qmv_rows_few.h) on the same matrix, at every count it takes. The last inputs are so small
+// that x / 4096 is no normal float32 any more.
 void few_rows_equal_mlx_alone(int bits) {
     constexpr int cols = 1536;
     const mx::Stream s = mx::default_stream(rt::mlx_device());
@@ -172,6 +173,24 @@ RT_TEST(at_8bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equa
 RT_TEST(at_4bit_each_row_of_1_to_32_has_the_bits_mlx_gives_it_alone) { rows_equal_mlx_alone(4); }
 RT_TEST(few_at_8bit_each_row_has_the_bits_mlx_gives_it_alone) { few_rows_equal_mlx_alone(8); }
 RT_TEST(few_at_4bit_each_row_has_the_bits_mlx_gives_it_alone) { few_rows_equal_mlx_alone(4); }
+
+// A count that rt_qmv_rows takes is refused by name before anything is launched.
+RT_TEST(few_refuses_the_counts_it_does_not_take) {
+    const mx::Stream s = mx::default_stream(rt::mlx_device());
+    for (int bits : {4, 8}) {
+        const auto q = mx::quantize(mx::zeros({8, kCols}, mx::bfloat16, s), 64, bits);
+        for (int rows = 1; rows <= rt::kQmvRowsFewMax; ++rows) {
+            if (rt::qmv_rows_few_held(bits, rows) != 0) continue;
+            std::string why;
+            try {
+                (void)rt::rt_qmv_rows_few(mx::zeros({rows, kCols}, mx::bfloat16, s), q[0], q[1], q[2], bits, s);
+            } catch (const std::invalid_argument& e) {
+                why = e.what();
+            }
+            CHECK(why.rfind("rt_qmv_rows_few: rt_qmv_rows takes this count (rows=" + std::to_string(rows), 0) == 0);
+        }
+    }
+}
 RT_TEST(ru_at_8bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(8); }
 RT_TEST(ru_at_4bit_each_row_of_32_has_the_bits_mlx_gives_it_alone) { ru_rows_equal_mlx_alone(4); }
 RT_TEST(ru_refuses_the_planted_faults_before_launch) {

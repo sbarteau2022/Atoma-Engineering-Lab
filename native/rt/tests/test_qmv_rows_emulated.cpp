@@ -18,6 +18,7 @@
 // hardware's order is not known, but both sides use this one, so equal outputs mean equal lane values. Float
 // arithmetic is IEEE single on x86-64 SSE (FLT_EVAL_METHOD 0, no FMA in the baseline ISA), so a product and a sum
 // round as written.
+#include "../rt_qmv_rows_check.h"
 #include "rt_test.h"
 
 #include <barrier>
@@ -151,7 +152,7 @@ void served(const uint32_t* w, const S* scales, const S* biases, const T* x, T* 
 #include "rt_qmv_rows_body.inc"
 }
 
-// The body for 2, 3, 4 and 8 rows, as rt_qmv_rows_few.h states it.
+// The body for few rows, as rt_qmv_rows_few.h states it.
 template <typename T, int BITS, int COLS, int OUT, int RB, typename S = bf16>
 void few(const uint32_t* w, const S* scales, const S* biases, const T* x, T* y, uint3 threadgroup_position_in_grid,
          uint3 thread_position_in_threadgroup, uint thread_index_in_simdgroup) {
@@ -378,22 +379,24 @@ void rows_equal_qmv_fast_alone(std::integer_sequence<int, R...>) {
     CHECK(wrong == 0);
 }
 
-// HELD is what qmv_rows_few_held gives; its header needs MLX, so it is written out here: the Metal suite
-// (test_qmv_rows.cpp) launches through it.
-template <int BITS, int ROWS, int HELD>
+template <int BITS, int ROWS>
 int few_differ(const Matrix& m) {
-    const std::vector<Exact> x = rows_of_x(ROWS, 500 + ROWS * 3 + BITS);
-    const int d = differing(run_few<BITS, ROWS, HELD>(m, x), run_alone<BITS>(m, x, ROWS, false));
-    if (d != 0) std::fprintf(stderr, "  %d-bit, %d rows, %d held: %d outputs differ from qmv_fast alone\n", BITS, ROWS, HELD, d);
-    return d;
+    constexpr int held = rt::qmv_rows_few_held(BITS, ROWS);
+    if constexpr (held == 0) {
+        return 0;
+    } else {
+        const std::vector<Exact> x = rows_of_x(ROWS, 500 + ROWS * 3 + BITS);
+        const int d = differing(run_few<BITS, ROWS, held>(m, x), run_alone<BITS>(m, x, ROWS, false));
+        if (d != 0) std::fprintf(stderr, "  %d-bit, %d rows, %d held: %d outputs differ from qmv_fast alone\n", BITS, ROWS, held, d);
+        return d;
+    }
 }
 
-template <int BITS>
-void few_rows_equal_qmv_fast_alone() {
+template <int BITS, int... R>
+void few_rows_equal_qmv_fast_alone(std::integer_sequence<int, R...>) {
     const Matrix m = matrix(BITS, 7 + BITS);
-    constexpr int four = BITS == 4 ? 2 : 4;
-    CHECK((few_differ<BITS, 2, 2>(m) + few_differ<BITS, 3, 3>(m) + few_differ<BITS, 4, four>(m) +
-           few_differ<BITS, 8, four>(m)) == 0);
+    CHECK(((rt::qmv_rows_few_held(BITS, R) != 0) || ...));
+    CHECK((few_differ<BITS, R>(m) + ...) == 0);
 }
 
 using Rows = std::integer_sequence<int, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 31, 32>;
@@ -407,8 +410,8 @@ RT_TEST(the_emulation_uses_the_headers_row_block_and_group_blocks) {
 
 RT_TEST(at_4bit_each_row_of_the_served_body_has_qmv_fast_bits_alone) { rows_equal_qmv_fast_alone<4>(Rows{}); }
 RT_TEST(at_8bit_each_row_of_the_served_body_has_qmv_fast_bits_alone) { rows_equal_qmv_fast_alone<8>(Rows{}); }
-RT_TEST(at_4bit_each_row_of_the_few_row_body_has_qmv_fast_bits_alone) { few_rows_equal_qmv_fast_alone<4>(); }
-RT_TEST(at_8bit_each_row_of_the_few_row_body_has_qmv_fast_bits_alone) { few_rows_equal_qmv_fast_alone<8>(); }
+RT_TEST(at_4bit_each_row_of_the_few_row_body_has_qmv_fast_bits_alone) { few_rows_equal_qmv_fast_alone<4>(Rows{}); }
+RT_TEST(at_8bit_each_row_of_the_few_row_body_has_qmv_fast_bits_alone) { few_rows_equal_qmv_fast_alone<8>(Rows{}); }
 
 int main() {
     const int rc = rt_test::run_all();
