@@ -17,7 +17,7 @@ import re
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 
-READER_VERSION = "om_read/0.1"
+READER_VERSION = "om_read/0.2"
 
 # Units the dev briefs and their documents use. Longest first, so "kVA" wins
 # over "V" and "ft/s" over "ft". Matched case-sensitively, because "mA" and
@@ -41,17 +41,22 @@ UNITS = sorted(
         # spelled out, as prose and code text print them
         "square feet", "sq ft", "sq. ft.", "feet", "foot", "inches", "inch", "pounds", "hours",
         "hour", "minutes", "seconds", "weeks", "months", "years", "degrees", "volts", "amperes",
-        "amps", "kilovolts", "watts", "kilowatts",
+        "amps", "kilovolts", "watts", "kilowatts", "acres", "acre", "ha", "cubic yards", "cubic yard",
+        "cubic feet", "gallons", "minute", "year", "week", "month", "degree", "deg", "GPa", "bar", "cfs", "yd3",
     },
     key=len,
     reverse=True,
 )
 
 _NUMBER = r"[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[-+−]?\.\d+"
-_UNIT = "|".join(re.escape(u) for u in UNITS)
-# A number, optional space, optional unit; the unit must end at a word edge.
+NUMBER = _NUMBER
+_ONE = "|".join(re.escape(u) for u in UNITS)
+# "kN/m3" and "W/ft²" are units of their own, not "kN" and "W".
+_UNIT = rf"(?:{_ONE})(?:/(?:{_ONE})(?![A-Za-z0-9]))?"
+# A number, optional space or hyphen ("25-year"), optional unit; the unit must
+# end at a word edge.
 QUANTITY = re.compile(
-    rf"(?<![\w.])(?P<num>{_NUMBER})(?:\s?(?P<unit>{_UNIT})(?![A-Za-z0-9]))?"
+    rf"(?<![\w.])(?P<num>{_NUMBER})(?:[\s-]?(?P<unit>{_UNIT})(?![A-Za-z0-9]))?"
 )
 _MONEY = re.compile(rf"\$\s?(?P<num>{_NUMBER})")
 # Standard, code and document designations ("NFPA 90A", "IEEE 1584", "Table 310.16"):
@@ -79,10 +84,42 @@ _PAIR = re.compile(
     rf"(?<![\w.])(?P<a>{_NUMBER})(?P<y>[YΔD]?)/(?P<b>{_NUMBER})\s?(?P<unit>{_UNIT})(?![A-Za-z0-9])"
 )
 
+# A limit or slope as a ratio: "L/360", "3:1".
+_RATIO = re.compile(r"(?<![\w/:.])(?P<ratio>[LHhl]/\d+(?:\.\d+)?|\d+(?:\.\d+)?\s?:\s?\d+(?:\.\d+)?)(?![\w/:])")
+_MONTH = "January|February|March|April|May|June|July|August|September|October|November|December"
+_DATE = re.compile(
+    rf"\b(?:(?P<d>\d{{1,2}})\s(?P<m>{_MONTH}|(?:{'|'.join(x[:3] for x in _MONTH.split('|'))})\.?),?\s(?P<y>\d{{4}})"
+    rf"|(?P<m2>{_MONTH})\s(?P<d2>\d{{1,2}}),?\s(?P<y2>\d{{4}})|(?P<iso>(?:19|20)\d\d-\d\d-\d\d))\b")
+# An edition of a code: "2017 NEC", "ASCE/SEI 7-16", "NFPA 13, 2022 edition".
+_CODES = (r"NEC|NESC|IBC|IPC|IMC|IFC|IECC|NFPA|IEEE|ASCE(?:/SEI)?|ACI|AISC|ASHRAE(?:/IES)?|ASME|AASHTO|API|AWS|ANSI|"
+          r"ASTM|TIA|NEMA|UL|CSA|BS|EN|ISO|IEC")
+_EDITION = re.compile(
+    rf"\b(?P<y1>(?:19|20)\d\d)\s(?P<c1>NEC|NESC|IBC|IPC|IMC|IFC|IECC)\b"
+    rf"|\b(?P<c3>NEC|NESC|IBC|IPC|IMC|IFC|IECC)[\s-](?P<y4>(?:19|20)\d\d)\b"
+    rf"|\b(?P<c2>{_CODES})\s?(?P<n2>[A-Z]{{0,3}}\d+[A-Z]?(?:\.\d+)*)"
+    rf"(?:-(?P<y2>\d{{4}}|\d{{2}})(?!\d|[.\-]\d)|,?\s\(?(?P<y3>(?:19|20)\d\d)\)?(?:\sedition)?)")
+
 REVISION_TOKENS = re.compile(
     r"(?i)\b(rev(?:ision)?[ ._-]?[A-Z0-9]{1,3}|superseded|cancell?ed|void|draft|issued for [a-z]+|"
     r"addendum[ ._-]?\d+|change[ ._-]?\d+)\b"
 )
+
+
+def _iso(m: re.Match) -> str:
+    if m.group("iso"):
+        return m.group("iso")
+    month = (m.group("m") or m.group("m2"))[:3]
+    number = [x[:3] for x in _MONTH.split("|")].index(month) + 1
+    return f"{m.group('y') or m.group('y2')}-{number:02d}-{int(m.group('d') or m.group('d2')):02d}"
+
+
+def _code(m: re.Match) -> tuple[str, str]:
+    """The code and the year of its edition. The NEC is NFPA 70."""
+    year = m.group("y1") or m.group("y2") or m.group("y3") or m.group("y4")
+    if len(year) == 2:
+        year = ("20" if int(year) < 60 else "19") + year
+    name = f"{(m.group('c1') or m.group('c2') or m.group('c3')).split('/')[0]} {m.group('n2') or ''}".strip()
+    return {"NFPA 70": "NEC"}.get(name, name), year
 
 
 def exact_decimal(text: str) -> str:
@@ -151,7 +188,21 @@ class Reading:
             return all(b <= x or a >= y for x, y in claimed)
 
         src = text.strip()
+        for m in _EDITION.finditer(text):
+            claimed.append(m.span())
+            code, year = _code(m)
+            self.add(Fact("reference", m.group(0), None, dict(place), src,
+                          extra={"match": m.group(0), "code": code, "edition": year}))
+            n += 1
+        for kind_, rule, value in (("date", _DATE, _iso), ("ratio", _RATIO, lambda m: re.sub(r"\s", "", m.group("ratio")))):
+            for m in rule.finditer(text):
+                if free(*m.span()):
+                    claimed.append(m.span())
+                    self.add(Fact(kind_, value(m), None, dict(place), src, extra={"match": m.group(0)}))
+                    n += 1
         for m in _REFERENCE.finditer(text):
+            if not free(*m.span()):
+                continue
             claimed.append(m.span())
             self.add(Fact("reference", f"{m.group('body')} {m.group('num')}", None, dict(place), src,
                           extra={"match": m.group(0)}))
