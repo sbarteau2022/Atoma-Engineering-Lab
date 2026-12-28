@@ -49,6 +49,7 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
     fi
     if [ "$(uname -s)" = Darwin ]; then
         ALL_TESTS+=("${MLX_TESTS[@]}")
+        MLX_NOTE="MLX kernel suites not run (no CUDA on this machine): test_mlx_cuda_rows"
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
     else
         ALL_TESTS+=(test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
@@ -57,7 +58,7 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
         if [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then ALL_TESTS+=(test_mlx_cuda_rows); else MLX_NOTE="$MLX_NOTE; (no CUDA): test_mlx_cuda_rows"; fi
     fi
 else
-    MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]}"
+    MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]} test_mlx_cuda_rows"
 fi
 
 is_mlx_test() {
@@ -128,37 +129,17 @@ plan() {
     if [ "$kind" = optimized ]; then
         flags+=(-O2 -D_GLIBCXX_ASSERTIONS -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
     fi
-    # The emulated row kernel compiles the Metal body of rt_qmv_rows.h as C++: take the raw string out of the header.
-    if [ "$t" = test_qmv_rows_emulated ]; then
-        gen="$WORK/gen"
-        mkdir -p "$gen"
-        awk '/^    return R"METAL\($/ { on = 1; n++; next } /^\)METAL";$/ { on = 0 } on { print } END { if (n != 1) exit 1 }' \
-            native/rt/rt_qmv_rows.h >"$gen/rt_qmv_rows_body.inc" ||
-            why="rt_qmv_rows.h does not hold exactly one METAL raw string (file=native/rt/rt_qmv_rows.h)"
-        if [ -z "$why" ] && [ ! -s "$gen/rt_qmv_rows_body.inc" ]; then
-            why="the METAL raw string of rt_qmv_rows.h is empty (file=native/rt/rt_qmv_rows.h)"
-        fi
-        if [ -n "$why" ]; then
+    # The emulated row kernels compile the GPU texts of rt_qmv_rows.h and rt_cuda_rows.h as C++.
+    if [ "$t" = test_qmv_rows_emulated ] || [ "$t" = test_cuda_rows_emulated ]; then
+        gen="$WORK/gen-$t"
+        if ! why="$(native/rt/tests/emulated_texts.sh "$gen" 2>&1)"; then
             short=body
             return 1
         fi
         flags+=(-I"$gen")
         kind=emulated
-    fi
-    # The NVIDIA texts of rt_cuda_rows.h, each a raw string of the function that names it.
-    if [ "$t" = test_cuda_rows_emulated ]; then
-        gen="$WORK/gen-cuda"
-        mkdir -p "$gen"
-        awk -v dir="$gen" '/^inline const char\* cuda_[a-z_]*\(\) \{$/ { name = $4; sub(/\(\)/, "", name) }
-            /^    return R"CUDA\($/ { on = 1; n++; next } /^\)CUDA";$/ { on = 0 } on { print >(dir "/" name ".inc") }
-            END { if (n != 4) exit 1 }' native/rt/rt_cuda_rows.h ||
-            why="rt_cuda_rows.h does not hold its four CUDA raw strings (file=native/rt/rt_cuda_rows.h)"
-        if [ -n "$why" ]; then
-            short=body
-            return 1
-        fi
-        flags+=(-I"$gen" -Wno-unknown-pragmas)  # NVIDIA's unroll means nothing to this compiler
-        kind=emulated-cuda
+        # NVIDIA's unroll means nothing to this compiler.
+        if [ "$t" = test_cuda_rows_emulated ]; then flags+=(-Wno-unknown-pragmas); kind=emulated-cuda; fi
     fi
     if is_mlx_test "$t"; then
         if [ -z "${OM_MLX_ROOT:-}" ]; then
