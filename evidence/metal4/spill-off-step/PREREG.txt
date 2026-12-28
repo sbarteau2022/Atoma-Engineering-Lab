@@ -1,0 +1,37 @@
+PR-SPILL-STEP: does handing a spill to a writer thread take the disk's time off the step? 2026-12-28, before any run.
+Provenance: written in this repository. Test reuse_and_restore of crates/om-drive/tests/mlx_residency.rs (PR-REUSE-M1's, its arms now chosen by
+the environment), workflow metal-spill.yml, probe branch claude/spill-off-step-m1. Never merged as it is; the change is its own commit,
+458251e4989078a975797025569d2bad99f41a2b611c60f418a1f1bb82f9f257, on main 9d59e281328310a41d162939b61b53e5604a1d314d2d7c26d40b635ea89f657d.
+
+Why. PR-REUSE-M1: taking a prompt back from the SSD takes 87 to 247 ms, but its first token came 2.0 to 6.1 times later than reading it again,
+since every page given up is written and synced, with a 20 MB state, on the step.
+The change. The store takes the bytes and a thread of its own writes them, without a sync, since no file outlives its run. A restore of what is
+not written yet takes the bytes from memory. At most 128 MiB wait; past that a spill waits for the writer. The scheduler and the log are as before.
+
+What is run. GitHub's hosted M1, both checkpoints, a runner each. Two builds of the same test: main's store and the thread's. Arms read512 (no
+reuse, main's default), lost (reuse, evicted, no SSD) and ssd, at 512, 1,024 and 2,048 ids, as PR-REUSE-M1. Turns thread, main, main, thread of 4 rounds each;
+a turn's round 0 is not read: 8 rounds a store, medians. First the disk itself: files of 20 MB with and without a sync.
+A pilot of round 0 alone at 128 and 1,024 shows that the arms do what they are named for; its times are not read.
+
+Predictions
+  T1  the tokens of ssd are the same with both stores and across lengths' rounds, and every record replays. 95 %.
+  T2  first token, ssd, thread over main: at most 0.5 at 1,024 and 2,048 on both checkpoints. 55 %.
+  T3  the load that evicts, ssd over lost, with the thread: at most 1.25 at every length on both. 40 %.
+  T4  first token, ssd with the thread over read512: at most 0.5 at 2,048 on both. 40 %.
+  The doubt is the disk: a load of four prompts of 2,048 writes about 2.7 GB of states, and a disk of 0.15 GB/s cannot take them in the time the
+  load runs. The thread then only moves the wait to the limit of what may wait in memory. What helps then is writing fewer states.
+What follows
+  T1 fails: the change is not proposed until the cause is found. T1 and T2 hold: it is proposed to main as a pull request; SSD stays off by default.
+  T3 or T4 fails: the next proposal is which states are worth writing (a hit takes back one; one is written every page).
+Limits. A virtual GPU with 3 cores and a cloud disk. One stream asks at a time.
+
+Pilot (run 52311342217, 8 bits; 4 bits found no machine twice), before any time was read: every turn stopped after 128 ids at the line that prints
+  the tokens, which compared them with an arm not run. Until there both stores do the same: ssd spills 26 pages and states, takes back 2 pages
+  and one state, hits the whole prompt, and its record replays. Only that line is changed. T1's tokens are compared between the stores' lines.
+  The DISK lines were seen: 20 MB in 8 to 21 ms with a sync, 4 to 5 ms without, about 1 GB/s and more. So this disk is much faster than the 0.15 GB/s
+  worked out from the spills in PR-REUSE-M1, and most of a spill's 110 to 150 ms is not the disk. Reading the slot, SHA-256 or the index is left.
+  The predictions stay as written; the thread also takes the write and the SHA-256 off the step, not the reading of the slot.
+
+Changed before the full run got a machine (run 52333499610, cancelled in the queue), before any time was read: restore.rs hashed with `sha2`, which
+  does not use the M1's SHA instructions (packet S-2 found the same for the states' digests); it now uses the system's, as om-core does
+  (50a1a362baf230a0ef23a387ecae98d9a98bfc65535b194781d00daa117ea779, on 458251e4989078a975797025569d2bad99f41a2b611c60f418a1f1bb82f9f257). The thread's store therefore also takes back faster; T2 and T4 read both changes together. The predictions stay.

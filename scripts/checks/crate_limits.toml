@@ -194,7 +194,8 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 18300 -> 18350, with POOLS with packet CIRC (PR-CIRC-2), 2026-12-26: lane S's read of recorded text with no engine (SessionRead).
 # 18350 -> 18900 with packets SPEC-D8 and DRAFT-ON (ONE_MIND.md §3.7.21, §3.7.23), 2026-12-28: lane N (lane.rs) and the prices of
 # a checking pass, measured when the driver opens (price.rs, 320 lines). The count is 18,857.
-src_lines = 18900
+# 18900 -> 19200, packet MEM-9 (ONE_MIND.md 3.5.6), 2026-12-28: the restore folder's writer thread, a third of it tests.
+src_lines = 19200
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
