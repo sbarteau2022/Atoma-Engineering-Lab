@@ -6,8 +6,9 @@
 
 use super::support::*;
 use super::*;
-use crate::policy::{AdmissionView, FcfsLane, FcfsLazyLru, WidthCost};
-use std::cell::RefCell;
+use crate::log::Body;
+use crate::policy::{AdmissionView, FcfsLane, FcfsLazyLru, FcfsReuse, WidthCost};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// What a [`Watch`] was shown.
@@ -26,6 +27,8 @@ struct Watch {
     order: Option<fn(usize) -> Vec<usize>>,
     admission_preempt: Option<usize>,
     skip: bool,
+    /// How many of the next admissions it holds.
+    hold: Rc<Cell<u32>>,
 }
 
 impl Policy for Watch {
@@ -37,6 +40,10 @@ impl Policy for Watch {
     }
     fn admission(&self, v: &AdmissionView) -> Admission {
         self.shown.borrow_mut().admissions.push(*v);
+        if self.hold.get() > 0 {
+            self.hold.set(self.hold.get() - 1);
+            return Admission::Hold;
+        }
         FcfsLazyLru.admission(v)
     }
     fn admission_order(&self, v: &crate::policy::WaitingView<'_>) -> Option<Vec<usize>> {
@@ -44,7 +51,7 @@ impl Policy for Watch {
     }
     fn admission_preempt(&self, v: &AdmissionPreemptView<'_>) -> Option<usize> {
         self.shown.borrow_mut().slot_free.push(v.slot_free);
-        self.admission_preempt
+        self.admission_preempt.filter(|_| !v.candidates.is_empty())
     }
     fn evict(&self, v: &EvictionView<'_>) -> Vec<crate::policy::Victim> {
         FcfsLazyLru.evict(v)
@@ -421,6 +428,7 @@ fn a_prompt_end_state_is_counted_and_goes_with_its_page() {
     let (ends, slots) = (s.core.prompt_ends.len(), s.core.snap_cache.len());
     assert!(ends == 1 && slots >= 1, "{ends} {slots}");
     assert_eq!(s.core.cached_snapshot_count(), ends + slots);
+    assert_eq!(s.stats().cached_snapshots, (ends + slots) as u64);
     let page = s.core.prompt_ends.values().next().unwrap().page;
     s.core.drop_prompt_ends_for_page(page).unwrap();
     assert_eq!(s.stats().evicted_snapshots, 1);
@@ -450,13 +458,24 @@ fn the_disk_holds_exactly_its_budget() {
     assert_eq!((stats.dropped_snapshots, stats.dropped_pages), (3, 3));
     assert_eq!(s.core.disk_bytes(), 0);
 
-    for page in [true, false] {
+    // Too late: a file is on its way, whether or not its confirm finds it
+    // stale.
+    for (stale, checkpoint_only) in [(false, false), (true, false), (false, true)] {
         let mut s = session(spilling());
-        if page {
-            s.core.stats.spilled_pages = 1;
+        s.submit(req(1, (1..=13).collect(), 1)).unwrap();
+        run_confirmed(&mut s);
+        if checkpoint_only {
+            s.core.evict_snapshots(1, None).unwrap();
         } else {
-            s.core.stats.spilled_snapshots = 1;
+            s.core.evict_pages(32, 0).unwrap();
         }
+        if stale {
+            for h in s.core.page_spill_pending.clone().keys() {
+                s.core.outdate_pending(h, true);
+            }
+        }
+        confirm(&mut s, |_| false);
+        assert_eq!(s.stats().spilled_snapshots == 0, stale);
         assert!(s.disk_budget(9, 1, 2).is_err(), "a file was never counted");
     }
 }
@@ -671,4 +690,197 @@ fn a_cheaper_request_of_a_more_urgent_class_is_spared() {
         slot_free: false,
     });
     assert_eq!(pick, Some(0));
+}
+
+/// Two requests that take one slot from each other: whatever the policy, a
+/// request preempted [`KEEP_AFTER`] times by an admission keeps its slot.
+#[test]
+fn an_admission_cannot_preempt_for_ever() {
+    let mut k = cfg(false, false);
+    k.max_running = 1;
+    k.token_budget = 4;
+    let w = Watch {
+        order: Some(|n| vec![n - 1]),
+        admission_preempt: Some(0),
+        ..Watch::default()
+    };
+    let mut s = session_with(k, Box::new(w));
+    for id in [1, 2] {
+        s.submit(req(id, vec![id as u32; 30], 4)).unwrap();
+    }
+    let (mut done, mut most) = (0, 0);
+    for _ in 0..200 {
+        let Some(p) = s.next_step().unwrap() else {
+            break;
+        };
+        most = most.max(*s.core.times_preempted.values().max().unwrap_or(&0));
+        let a = scripted_answers(&p);
+        done += s.complete_step(result_of(&p, &a)).unwrap().len();
+    }
+    assert_eq!((done, most), (2, KEEP_AFTER));
+}
+
+/// An admission that preempts the last running request and then holds plans
+/// nothing; the queue is asked once more before the core answers Stalled.
+#[test]
+fn a_queue_with_nothing_running_is_asked_again() {
+    let w = Watch {
+        order: Some(|n| vec![n - 1]),
+        admission_preempt: Some(0),
+        ..Watch::default()
+    };
+    let hold = w.hold.clone();
+    let mut k = cfg(false, false);
+    k.max_running = 2;
+    let mut s = session_with(k, Box::new(w));
+    s.submit(req(1, vec![1; 9], 4)).unwrap();
+    let p = s.next_step().unwrap().unwrap();
+    s.complete_step(result_of(&p, &scripted_answers(&p)))
+        .unwrap();
+    s.submit(req(2, vec![2; 9], 4)).unwrap();
+    hold.set(2);
+    let p = s.next_step().unwrap().expect("a plan, not Stalled");
+    assert_eq!(p.seqs()[0].seq_id, 2);
+    assert_eq!(s.stats().preemptions, 1);
+}
+
+/// A request that ends while it waits leaves nothing under its id, which
+/// another request may carry next.
+#[test]
+fn a_request_cancelled_in_the_queue_leaves_nothing_behind() {
+    let mut k = cfg(false, true);
+    k.page_count = 5;
+    k.prefill_chunk = 16;
+    let mut s = session_with(k, Box::new(FcfsLane));
+    s.submit(req(1, vec![1; 16], 4)).unwrap();
+    s.next_step().unwrap().unwrap();
+    s.submit(req(2, vec![2; 16], 4)).unwrap();
+    s.submit(req(3, vec![3; 2], 1)).unwrap();
+    s.core.admit().unwrap();
+    s.core.edges.insert(2, Default::default());
+    assert!(s.core.waiting_chains.contains_key(&2), "held once");
+    assert!(s.core.overtaken.contains_key(&2), "overtaken once");
+    s.cancel(2).unwrap();
+    assert_eq!(s.stats().cancelled, 1);
+    assert!(!s.core.waiting_chains.contains_key(&2));
+    assert!(!s.core.overtaken.contains_key(&2));
+    assert!(!s.core.edges.contains_key(&2));
+}
+
+/// The last receipt of a log, sealed again with another place or another
+/// link, is refused for that and not for its digest.
+#[test]
+fn a_receipt_out_of_place_is_refused_though_its_digest_is_right() {
+    let mut s = session(cfg(false, false));
+    s.submit(req(1, vec![1], 1)).unwrap();
+    let log = s.input_log();
+    let last = log.receipts().last().unwrap().body().encode();
+    let whole = log.encode();
+    let front = &whole[..whole.len() - last.len() - 32];
+    let seq_at = crate::record::INPUT_MAGIC.len() + 2;
+    for (at, says) in [
+        (seq_at, "sequence number is not its position"),
+        (seq_at + 8, "does not link to the one before it"),
+    ] {
+        let mut body = last.clone();
+        body[at] ^= 1;
+        let head = crate::log::sha256(&body);
+        let bytes = [front, &body, &head.0].concat();
+        let said = crate::InputLog::decode_verified(&bytes, head).unwrap_err();
+        assert!(said.to_string().contains(says), "{said}");
+    }
+}
+
+/// A step ahead holds every row of the step before it, and says which limit
+/// it reached.
+#[test]
+fn a_step_ahead_names_the_limit_it_reached() {
+    for (rows, budget, limit) in [
+        (3, 16, PlanLimit::Runnable),
+        (2, 16, PlanLimit::SeqCap),
+        (3, 2, PlanLimit::TokenBudget),
+    ] {
+        let mut k = cfg(false, false);
+        (k.max_seqs_per_step, k.token_budget) = (rows, budget);
+        (k.max_running, k.prefill_chunk) = (2, 1);
+        let mut s = session(k);
+        for id in [1, 2] {
+            s.submit(req(id, vec![1], 8)).unwrap();
+        }
+        s.next_step().unwrap().unwrap();
+        let Output::Plan { plan, .. } = s.apply(InputEvent::RequestStepAhead) else {
+            panic!("a step ahead");
+        };
+        assert_eq!(plan.seqs().len(), 2);
+        let said = decisions(&s).iter().rev().find_map(|d| match d {
+            Decision::Planned { limit, .. } => Some(*limit),
+            _ => None,
+        });
+        assert_eq!(said, Some(limit), "{rows} rows, {budget} tokens");
+    }
+}
+
+/// A smaller piece is offered only where pages are short after the eviction,
+/// and never to a prefill whose cuts are planned.
+#[test]
+fn a_smaller_piece_is_only_for_a_prefill_short_of_pages() {
+    // The rows of request 2 in its first two steps: request 1 holds two
+    // pages, and `idle` prompt tokens of an ended request are cached.
+    let rows = |mut k: SchedulerConfig, pages: u32, idle: usize| {
+        (k.page_count, k.prefill_chunk, k.token_budget) = (pages, 8, 64);
+        let mut s = session_with(k, Box::new(FcfsReuse));
+        s.submit(req(9, vec![9; idle], 1)).unwrap();
+        run(&mut s, scripted_answers);
+        let mut rows = Vec::new();
+        for (id, prompt) in [(1, 5), (2, 16), (0, 0)] {
+            if id > 0 {
+                s.submit(req(id, vec![id as u32; prompt], 3)).unwrap();
+            }
+            let p = s.next_step().unwrap().unwrap();
+            let row = p.seqs().iter().find(|q| q.seq_id == 2);
+            rows.push(row.map_or(0, |q| q.query_len));
+            s.complete_step(result_of(&p, &scripted_answers(&p)))
+                .unwrap();
+        }
+        rows[1..].to_vec()
+    };
+    let paged = cfg(false, true);
+    assert_eq!(rows(paged.clone(), 6, 8), [8, 8], "enough once evicted");
+    assert_eq!(rows(paged.clone(), 5, 4), [8, 4], "one page short");
+    let planned = dag_cfg(false);
+    assert_ne!(rows(planned, 5, 4)[1], 4, "its cuts are planned");
+}
+
+/// A lone request that lacks two pages, with one free, takes one cached
+/// block from under its children and no more.
+#[test]
+fn a_lone_request_takes_no_more_than_it_lacks() {
+    let mut k = cfg(false, true);
+    (k.page_count, k.prefill_chunk) = (6, 8);
+    let mut s = session(k);
+    s.submit(req(1, vec![1; 16], 4)).unwrap();
+    let p = s.next_step().unwrap().unwrap();
+    s.complete_step(result_of(&p, &scripted_answers(&p)))
+        .unwrap();
+    // Three idle blocks, each the parent of the next, and the last of a
+    // block that is held: none of them is a leaf.
+    let mut parent = None;
+    for depth in 0..3 {
+        let page = s.core.pop_page().unwrap();
+        let h = [depth as u8 + 1; 32];
+        s.core
+            .cache_block(h, page, parent, vec![9; 4], b"test".to_vec(), depth);
+        parent = Some(h);
+    }
+    s.core.blocks_info.get_mut(&[3; 32]).unwrap().children = 1;
+    assert_eq!(s.core.free_page_count(), 1);
+    s.core.pending.clear();
+    s.core.build_step().unwrap().unwrap();
+    let evicted = s.core.pending.iter().find_map(|d| match d {
+        Decision::Evicted { need, victims, .. } if !victims.is_empty() => {
+            Some((*need, victims.len()))
+        }
+        _ => None,
+    });
+    assert_eq!(evicted, Some((1, 1)));
 }

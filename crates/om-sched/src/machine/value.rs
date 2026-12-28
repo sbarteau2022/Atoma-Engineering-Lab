@@ -261,6 +261,7 @@ impl SchedulerCore {
             {
                 // Stage OFF. The slot is free from here on, so the driver
                 // copies it out before any step this input planned runs.
+                self.disk.asked = true;
                 self.spill_pending.insert(h, false);
                 self.io.push(IoAction::SpillSnapshot {
                     hash: h,

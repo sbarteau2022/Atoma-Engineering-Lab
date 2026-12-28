@@ -54,6 +54,15 @@ class Floats(unittest.TestCase):
                 (src / name).write_text("let x = 1.5;\n")
             self.assertEqual([b.split(":")[0] for b in ccm.check(src, set())], ["src/a/c.rs", "src/b.rs", "src/c.rs"])
 
+    def test_a_file_that_is_shipped_too_is_read(self):
+        for lib in ["#[cfg(test)] mod m;\n#[cfg(not(test))] mod m;\n", "mod m;\nmod inner { #[cfg(test)] mod m; }\n"]:
+            with tempfile.TemporaryDirectory() as d:
+                src = Path(d) / "src"
+                src.mkdir()
+                (src / "lib.rs").write_text(ccm.LINT + "\n" + lib)
+                (src / "m.rs").write_text("let x = 1.5;\n")
+                self.assertEqual([b.split(":")[0] for b in ccm.check(src, set())], ["src/m.rs"], lib)
+
     def test_a_named_line_passes_and_a_name_without_its_line_fails(self):
         self.assertEqual(self.found("let x = 1.5;\n", ["let x = 1.5;"]), [])
         self.assertEqual(len(self.found("\n", ["let x = 1.5;"])), 1)

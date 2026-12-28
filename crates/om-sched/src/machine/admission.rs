@@ -98,18 +98,27 @@ impl SchedulerCore {
         }) else {
             return Ok(false);
         };
-        if self.kept.is_some() && candidates.get(pick).map(|c| c.seq_id) == self.kept {
-            return Ok(false);
-        }
-        if pick >= candidates.len() {
+        let Some(victim) = candidates.get(pick) else {
             return Err(Refusal::new(
                 RefusalKind::PolicyAnswer,
                 w.request,
                 [POINT_ADMIT_PREEMPT, pick as u64, candidates.len() as u64],
             ));
+        };
+        if self.keeps(victim) {
+            return Ok(false);
         }
         self.preempt(pick, w.request)?;
         Ok(true)
+    }
+
+    /// Whether the policy's victim stays ([`KEEP_AFTER`]): it is the kept
+    /// request, or becomes it here.
+    pub(super) fn keeps(&mut self, victim: &RunView) -> bool {
+        if self.kept.is_none() && victim.times_preempted >= KEEP_AFTER {
+            self.kept = Some(victim.seq_id);
+        }
+        self.kept == Some(victim.seq_id)
     }
 
     /// One running sequence as the preemption rules read it.

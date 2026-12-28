@@ -118,11 +118,11 @@ impl SchedulerCore {
         self.admit()?;
         let mut plan = self.build_step()?;
         if plan.is_none() && self.running.is_empty() && !self.waiting.is_empty() {
-            // The step preempted the last running request for want of pages
-            // and so planned nothing, though the pages it freed may now admit
-            // the head of the queue. Admit once more rather than answer
-            // Stalled: a caller takes Stalled with work waiting as a fault
-            // (review om-dag-2a-R15, re-review). Once only, so it ends.
+            // The admission preempted the last running request for one that
+            // the policy then held, or the only running request was cut
+            // short; what that freed may admit the queue. Asked once more
+            // rather than answered Stalled, which a caller takes as a fault
+            // while work waits. Once only, so it ends.
             self.admit()?;
             plan = self.build_step()?;
         }
@@ -241,90 +241,80 @@ impl SchedulerCore {
                 let need = (self.running[i].computed + q).div_ceil(pt) as usize;
                 let mut missing = need.saturating_sub(self.running[i].pages.len());
                 let class = self.running[i].req.lane.class.rank();
-                if self.free_pages.len() < missing {
-                    self.evict_pages(missing - self.free_pages.len(), class)?;
-                    // Packet SC-1: a prefill still short of pages may take a
-                    // smaller piece that fits instead of preempting.
-                    if self.free_pages.len() < missing
-                        && !phase_decode
-                        && view.cut.is_none()
-                        && !self.cfg.has_recurrent
-                    {
-                        let held = self.running[i].pages.len() as u64;
-                        let room = (held + self.free_pages.len() as u64) * u64::from(pt);
-                        let fits = room
-                            .saturating_sub(u64::from(self.running[i].computed))
-                            .min(u64::from(q) - 1) as u32;
-                        if fits >= 1 {
-                            let shrink = ShrinkView {
-                                seq_id,
-                                asked: q,
-                                fits,
-                                pending,
-                            };
-                            if let Some(s) = self.policy.shrink(&shrink) {
-                                if s == 0 || s > fits {
-                                    return Err(Refusal::new(
-                                        RefusalKind::PolicyAnswer,
-                                        seq_id,
-                                        [POINT_SHRINK, u64::from(s), u64::from(fits)],
-                                    ));
-                                }
-                                q = s;
-                                cost = u64::from(q);
-                                let need = (self.running[i].computed + q).div_ceil(pt) as usize;
-                                missing = need.saturating_sub(self.running[i].pages.len());
+                self.free_up(missing, class)?;
+                // Packet SC-1: a prefill still short of pages may take a
+                // smaller piece that fits instead of preempting. One token
+                // that lacks a page has no smaller piece. The piece ends at a
+                // page's end, where a recurrent state may stand too.
+                if self.free_pages.len() < missing && view.cut.is_none() {
+                    let held = self.running[i].pages.len() + self.free_pages.len();
+                    let fits = (held as u32 * pt).saturating_sub(self.running[i].computed);
+                    if fits >= 1 {
+                        let shrink = ShrinkView {
+                            seq_id,
+                            asked: q,
+                            fits,
+                            pending,
+                        };
+                        if let Some(s) = self.policy.shrink(&shrink) {
+                            if s == 0 || s > fits {
+                                return Err(Refusal::new(
+                                    RefusalKind::PolicyAnswer,
+                                    seq_id,
+                                    [POINT_SHRINK, u64::from(s), u64::from(fits)],
+                                ));
                             }
+                            q = s;
+                            cost = u64::from(q);
+                            let need = (self.running[i].computed + q).div_ceil(pt) as usize;
+                            missing = need.saturating_sub(self.running[i].pages.len());
                         }
                     }
-                    while self.free_pages.len() < missing {
-                        let candidates: Vec<RunView> = self
-                            .running
-                            .iter()
-                            .filter(|s| s.req.id != seq_id && Some(s.req.id) != self.kept)
-                            .map(|s| self.run_view(s))
-                            .collect();
-                        let grower = self.run_view(&self.running[i]);
-                        let answer = self.policy.preempt(&PreemptView {
-                            growing: seq_id,
-                            candidates: &candidates,
-                            grower,
-                            step_empty: chosen.is_empty(),
-                        });
-                        let Some(pick) = answer else {
-                            break;
-                        };
-                        let Some(victim) = candidates.get(pick) else {
-                            return Err(Refusal::new(
-                                RefusalKind::PolicyAnswer,
-                                seq_id,
-                                [POINT_PREEMPT, pick as u64, candidates.len() as u64],
-                            ));
-                        };
-                        let victim_id = victim.seq_id;
-                        if self.kept.is_none() && victim.times_preempted >= KEEP_AFTER {
-                            self.kept = Some(victim_id);
-                            continue;
-                        }
-                        let v_idx = self
-                            .running
-                            .iter()
-                            .position(|s| s.req.id == victim_id)
-                            .ok_or_else(|| inv(InvariantSite::RunningLookup, victim_id, 2))?;
-                        if let Some(pos) = chosen.iter().position(|&(id, _, _)| id == victim_id) {
-                            let (_, _, refunded) = chosen.remove(pos);
-                            budget = budget.saturating_add(refunded);
-                        }
-                        self.preempt(v_idx, seq_id)?;
-                        i = self
-                            .running
-                            .iter()
-                            .position(|s| s.req.id == seq_id)
-                            .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 3))?;
-                        if self.free_pages.len() < missing {
-                            self.evict_pages(missing - self.free_pages.len(), class)?;
-                        }
+                }
+                while self.free_pages.len() < missing {
+                    let candidates: Vec<RunView> = self
+                        .running
+                        .iter()
+                        .filter(|s| s.req.id != seq_id && Some(s.req.id) != self.kept)
+                        .map(|s| self.run_view(s))
+                        .collect();
+                    let grower = self.run_view(&self.running[i]);
+                    let answer = self.policy.preempt(&PreemptView {
+                        growing: seq_id,
+                        candidates: &candidates,
+                        grower,
+                        step_empty: chosen.is_empty(),
+                    });
+                    let Some(pick) = answer else {
+                        break;
+                    };
+                    let Some(victim) = candidates.get(pick) else {
+                        return Err(Refusal::new(
+                            RefusalKind::PolicyAnswer,
+                            seq_id,
+                            [POINT_PREEMPT, pick as u64, candidates.len() as u64],
+                        ));
+                    };
+                    let victim_id = victim.seq_id;
+                    if self.keeps(victim) {
+                        continue;
                     }
+                    let v_idx = self
+                        .running
+                        .iter()
+                        .position(|s| s.req.id == victim_id)
+                        .ok_or_else(|| inv(InvariantSite::RunningLookup, victim_id, 2))?;
+                    if let Some(pos) = chosen.iter().position(|&(id, _, _)| id == victim_id) {
+                        let (_, _, refunded) = chosen.remove(pos);
+                        budget = budget.saturating_add(refunded);
+                    }
+                    self.preempt(v_idx, seq_id)?;
+                    i = self
+                        .running
+                        .iter()
+                        .position(|s| s.req.id == seq_id)
+                        .ok_or_else(|| inv(InvariantSite::RunningLookup, seq_id, 3))?;
+                    self.free_up(missing, class)?;
                 }
                 if self.free_pages.len() < missing && chosen.is_empty() && self.running.len() == 1 {
                     self.evict_under_children(missing - self.free_pages.len())?;
@@ -549,14 +539,11 @@ impl SchedulerCore {
             return Ok(None);
         }
         // The decode phase of `build_step`, after the result: every sequence
-        // decodes one token, in admission order.
-        let cap = u64::from(self.cfg.token_budget);
-        let mut budget = cap;
+        // decodes one token, in admission order. All of them ran in the step
+        // in flight, so the rows and the budget hold them all again.
+        let mut budget = u64::from(self.cfg.token_budget);
         let mut chosen: Vec<(u64, u32, usize)> = Vec::new();
         for &(seq_id, ctx, need) in &next {
-            if chosen.len() >= self.cfg.max_seqs_per_step as usize || budget == 0 {
-                break;
-            }
             let view = SeqView {
                 seq_id,
                 phase: Phase::Decode,
