@@ -5,11 +5,11 @@
 //! source file is carried.
 //!
 //! ```text
-//! om-seal seal   --loop DIR --server DIR... [--unclosed-server DIR...] --out FILE
-//! om-seal sign   --seal FILE --loop DIR --server DIR... --alg N --key FILE [--key-name NAME] --out FILE
-//! om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed|all:N,N...
+//! om-seal seal   --loop DIR [--server DIR...] [--unclosed-server DIR...] --out FILE
+//! om-seal sign   --seal FILE --loop DIR [--server DIR...] --alg N --key FILE [--key-name NAME] --out FILE
+//! om-seal verify --seal FILE --loop DIR [--server DIR...] --require unsigned|signed|all:N,N...
 //!                [--trust N:FILE...] [--trust-hmac NAME:FILE...]
-//! om-seal steps  --seal FILE --loop DIR --server DIR... --turn N
+//! om-seal steps  --seal FILE --loop DIR [--server DIR...] --turn N
 //! om-seal keygen --alg N --out FILE
 //! ```
 //!
@@ -31,8 +31,8 @@
 //! the account first. A public key (`--trust N:FILE`, as `keygen` writes
 //! `FILE.pub`) may be read by others: it must be a regular file of this
 //! account or root that neither group nor others can write. The directories
-//! above are not checked. Every file written is new, its owner's alone, and
-//! whole and durable or not there.
+//! above are not checked. Every file written is new, whole and
+//! durable or not there, and but for a public key its owner's alone.
 //!
 //! Exit 0 on success. 2 on an unknown subcommand or a command line that does
 //! not parse. 1 on everything else that fails, named on standard error: a
@@ -41,14 +41,15 @@
 
 use om_seal::auth::{alg_name, keygen, wipe, ALG_HMAC_SHA256};
 use om_seal::{
-    build, sign, steps, verify, LoopRun, Requirement, Seal, ServerRun, Signer, TrustedKey,
+    build, read_file, sign, steps, verify, LoopRun, Requirement, Seal, ServerRun, Signer,
+    TrustedKey,
 };
 use std::io::Read as _;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: om-seal seal --loop DIR --server DIR... [--unclosed-server DIR...] --out FILE\n       om-seal sign --seal FILE --loop DIR --server DIR... --alg N --key FILE [--key-name NAME] --out FILE\n       om-seal verify --seal FILE --loop DIR --server DIR... --require unsigned|signed|all:N,N... [--trust N:FILE...] [--trust-hmac NAME:FILE...]\n       om-seal steps --seal FILE --loop DIR --server DIR... --turn N\n       om-seal keygen --alg N --out FILE";
+const USAGE: &str = "usage: om-seal seal --loop DIR [--server DIR...] [--unclosed-server DIR...] --out FILE\n       om-seal sign --seal FILE --loop DIR [--server DIR...] --alg N --key FILE [--key-name NAME] --out FILE\n       om-seal verify --seal FILE --loop DIR [--server DIR...] --require unsigned|signed|all:N,N... [--trust N:FILE...] [--trust-hmac NAME:FILE...]\n       om-seal steps --seal FILE --loop DIR [--server DIR...] --turn N\n       om-seal keygen --alg N --out FILE";
 
 #[derive(Default)]
 struct Args {
@@ -71,49 +72,49 @@ fn alg_number(v: &str) -> Result<u16, String> {
         .map_err(|_| format!("an algorithm is a number of §8.4.48.1's table, not {v}"))
 }
 
+/// Sets an option that is given once.
+fn once<T>(slot: &mut Option<T>, flag: &str, value: T) -> Result<(), String> {
+    match slot.replace(value) {
+        None => Ok(()),
+        Some(_) => Err(format!("{flag} is given once")),
+    }
+}
+
+fn requirement(v: &str) -> Result<Requirement, String> {
+    Ok(match v {
+        "unsigned" => Requirement::Unsigned,
+        "signed" => Requirement::Signed,
+        v => {
+            let list = v.strip_prefix("all:").ok_or(format!(
+                "--require takes unsigned, signed or all:N,N..., not {v}"
+            ))?;
+            Requirement::All(list.split(',').map(alg_number).collect::<Result<_, _>>()?)
+        }
+    })
+}
+
 fn parse(rest: &[String]) -> Result<Args, String> {
     let mut a = Args::default();
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
         let mut val = || it.next().cloned().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
-            "--seal" => a.seal = Some(val()?.into()),
-            "--out" => a.out = Some(val()?.into()),
-            "--loop" => a.loop_dir = Some(val()?.into()),
+            "--seal" => once(&mut a.seal, flag, val()?.into())?,
+            "--out" => once(&mut a.out, flag, val()?.into())?,
+            "--loop" => once(&mut a.loop_dir, flag, val()?.into())?,
             "--server" => a.servers.push(val()?.into()),
             "--unclosed-server" => a.unclosed.push(val()?.into()),
-            "--require" => {
-                let v = val()?;
-                a.require = Some(match v.as_str() {
-                    "unsigned" => Requirement::Unsigned,
-                    "signed" => Requirement::Signed,
-                    v => match v.strip_prefix("all:") {
-                        Some(list) => Requirement::All(
-                            list.split(',').map(alg_number).collect::<Result<_, _>>()?,
-                        ),
-                        None => {
-                            return Err(format!(
-                                "--require takes unsigned, signed or all:N,N..., not {v}"
-                            ))
-                        }
-                    },
-                })
-            }
+            "--require" => once(&mut a.require, flag, requirement(&val()?)?)?,
             "--turn" => {
                 let v = val()?;
-                a.turn = Some(
-                    v.parse()
-                        .map_err(|_| format!("--turn takes a number, not {v}"))?,
-                )
+                let turn = v
+                    .parse()
+                    .map_err(|_| format!("--turn takes a number, not {v}"))?;
+                once(&mut a.turn, flag, turn)?
             }
-            "--alg" => {
-                if a.alg.is_some() {
-                    return Err("--alg is given once".into());
-                }
-                a.alg = Some(alg_number(&val()?)?)
-            }
-            "--key" => a.key = Some(val()?.into()),
-            "--key-name" => a.key_name = Some(val()?),
+            "--alg" => once(&mut a.alg, flag, alg_number(&val()?)?)?,
+            "--key" => once(&mut a.key, flag, val()?.into())?,
+            "--key-name" => once(&mut a.key_name, flag, val()?)?,
             "--trust" => {
                 let v = val()?;
                 let (n, f) = v
@@ -139,10 +140,6 @@ const MAX_SECRET_BYTES: usize = 16 * 1024;
 /// More than a public key of any algorithm in the table (ML-DSA-65: 1,952).
 const MAX_PUBLIC_KEY_BYTES: u64 = 4 * 1024;
 
-fn read(path: &Path) -> Result<Vec<u8>, String> {
-    std::fs::read(path).map_err(|x| cannot_read(path, x))
-}
-
 fn cannot_read(path: &Path, x: std::io::Error) -> String {
     format!("cannot read {}: {x}", path.display())
 }
@@ -156,12 +153,8 @@ fn read_secret(path: &Path) -> Result<Vec<u8>, String> {
 /// written it.
 fn read_trusted(path: &Path) -> Result<Vec<u8>, String> {
     let refused = |what: &str| format!("{}: {what}", path.display());
-    let found = std::fs::symlink_metadata(path).map_err(|x| cannot_read(path, x))?;
-    // Asked before the open, which would wait on a pipe.
-    if !found.is_file() {
-        return Err(refused("a trusted key is a regular file and no link"));
-    }
-    let file = std::fs::File::open(path).map_err(|x| cannot_read(path, x))?;
+    let file =
+        om_harness::open_to_read(path, MAX_PUBLIC_KEY_BYTES).map_err(|x| cannot_read(path, x))?;
     let held = file.metadata().map_err(|x| cannot_read(path, x))?;
     if held.mode() & 0o022 != 0 || (held.uid() != 0 && om_private::user() != Some(held.uid())) {
         return Err(refused(
@@ -169,12 +162,9 @@ fn read_trusted(path: &Path) -> Result<Vec<u8>, String> {
         ));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_PUBLIC_KEY_BYTES + 1)
+    file.take(MAX_PUBLIC_KEY_BYTES)
         .read_to_end(&mut bytes)
         .map_err(|x| cannot_read(path, x))?;
-    if bytes.len() as u64 > MAX_PUBLIC_KEY_BYTES {
-        return Err(refused("too long to be a public key"));
-    }
     Ok(bytes)
 }
 
@@ -212,10 +202,12 @@ fn keygen_cmd(a: Args) -> Result<(), String> {
         // that nothing is left to refuse the next try.
         let pub_path = PathBuf::from(format!("{}.pub", out.display()));
         let wrote = write_new(&pub_path, &public).and_then(|()| {
-            write_new(&out, &private).inspect_err(|_| {
-                // The write's error is the one to report.
-                let _ = std::fs::remove_file(&pub_path);
-            })
+            // Who verifies may be another account.
+            std::fs::set_permissions(&pub_path, std::fs::Permissions::from_mode(0o644))
+                .map_err(|x| format!("cannot open {} to readers: {x}", pub_path.display()))
+                .and_then(|()| write_new(&out, &private))
+                // The first error is the one to report.
+                .inspect_err(|_| drop(std::fs::remove_file(&pub_path)))
         });
         wipe(&mut private);
         wrote?;
@@ -237,9 +229,6 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
         hide()?;
     }
     let loop_dir = a.loop_dir.clone().ok_or("--loop is required")?;
-    if a.servers.is_empty() && a.unclosed.is_empty() {
-        return Err("at least one --server or --unclosed-server is required".into());
-    }
     let e = |x: om_ir::OmError| x.to_string();
     let run = LoopRun::open(&loop_dir).map_err(e)?;
     let servers = a
@@ -276,7 +265,7 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
             let signer = Signer::load(alg, &secret, a.key_name.as_deref());
             wipe(&mut secret);
             let signer = signer.map_err(e)?;
-            let signed = sign(&read(&path)?, &run, &servers, &signer).map_err(e)?;
+            let signed = sign(&read_file(&path).map_err(e)?, &run, &servers, &signer).map_err(e)?;
             write_new(&out, &signed)?;
             let seal = Seal::decode(&signed).map_err(e)?;
             println!(
@@ -301,7 +290,14 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
                 wipe(&mut secret);
                 trusted.push(key.map_err(e)?);
             }
-            let v = verify(&read(&path)?, &run, &servers, required, &trusted).map_err(e)?;
+            let v = verify(
+                &read_file(&path).map_err(e)?,
+                &run,
+                &servers,
+                required,
+                &trusted,
+            )
+            .map_err(e)?;
             println!(
                 "verified: calls={} served={} closed={} unclaimed={} signatures={} body_digest={}",
                 v.calls, v.served, v.closed, v.unclaimed, v.signatures, v.body_digest
@@ -311,7 +307,7 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
         "steps" => {
             let path = a.seal.ok_or("--seal is required")?;
             let turn = a.turn.ok_or("--turn is required")?;
-            for line in steps(&read(&path)?, &run, &servers, turn).map_err(e)? {
+            for line in steps(&read_file(&path).map_err(e)?, &run, &servers, turn).map_err(e)? {
                 println!("{line}");
             }
             println!("not done here: checking the seal's signatures (om-seal verify)");

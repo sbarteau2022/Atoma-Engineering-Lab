@@ -13,19 +13,36 @@ use om_harness::{replay_loop, DirStore};
 use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use om_sched::{Decision, DecisionLog, InputEvent, InputLog};
-use om_server::edge_log::{prompt_digest, read_edge_log, EdgeFrame, EdgeLog, RecordId};
+use om_server::edge_log::{
+    decode_edge_log, prompt_digest, EdgeFrame, EdgeLog, RecordId, FILE_EDGE_LOG, FILE_RECORD_ID,
+};
 use om_task::run::{harness_times, requests, times_beside};
 use om_times::{Side, Times};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-pub(crate) fn read(dir: &Path, name: &str) -> Result<Vec<u8>, OmError> {
-    std::fs::read(dir.join(name)).map_err(|e| {
-        refuse(
-            "cannot read a file of a run directory",
-            format!("path={}, error=\"{e}\"", dir.join(name).display()),
-        )
-    })
+/// The longest file of a run, and the longest seal, that is read: over it a
+/// file is refused, not held in memory.
+const MAX_FILE_BYTES: u64 = 1 << 32;
+
+/// The bytes of the regular file at `path`: no link, and no pipe, on which a
+/// reader would wait.
+pub fn read_file(path: &Path) -> Result<Vec<u8>, OmError> {
+    let mut bytes = Vec::new();
+    om_harness::open_to_read(path, MAX_FILE_BYTES)
+        .and_then(|file| file.take(MAX_FILE_BYTES).read_to_end(&mut bytes))
+        .map_err(|e| {
+            refuse(
+                "cannot read a file",
+                format!("path={}, error=\"{e}\"", path.display()),
+            )
+        })?;
+    Ok(bytes)
+}
+
+fn read(dir: &Path, name: &str) -> Result<Vec<u8>, OmError> {
+    read_file(&dir.join(name))
 }
 
 /// A server run directory, read and checked against its own manifest.
@@ -46,8 +63,8 @@ pub struct ServerRun {
 
 /// `record-id.bin` and `edge.log` of `dir`, which must name one record.
 fn edge_of(dir: &Path) -> Result<(RecordId, EdgeLog), OmError> {
-    let id = RecordId::read(dir)?;
-    let edge = read_edge_log(dir)?;
+    let id = RecordId::decode(&read(dir, FILE_RECORD_ID)?)?;
+    let edge = decode_edge_log(&read(dir, FILE_EDGE_LOG)?)?;
     if edge.record != id.record {
         return Err(refuse(
             "edge.log names another record than record-id.bin",
@@ -69,6 +86,16 @@ fn same_identity(
     whose: &str,
     field: &str,
 ) -> Result<(), OmError> {
+    if let Some(activation) = manifest.activation.filter(|a| *a != id.activation) {
+        return Err(refuse(
+            &format!("record-id.bin names another activation than the run's {whose}"),
+            format!(
+                "dir={}, record_id={}, {field}={activation}",
+                dir.display(),
+                id.activation
+            ),
+        ));
+    }
     if manifest.identity == id.identity {
         return Ok(());
     }
@@ -99,7 +126,14 @@ impl ServerRun {
         let core = CoreLog::decode_verified(&read(dir, FILE_CORE)?, heads.core)?;
         let inputs = InputLog::decode_verified(&read(dir, FILE_INPUTS)?, heads.input)?;
         let decisions = DecisionLog::decode_verified(&read(dir, FILE_DECISIONS)?, heads.decision)?;
-        let admitted = admissions(dir, &edge, &inputs, &decisions, true)?;
+        let admitted = admissions(
+            dir,
+            &edge,
+            &inputs,
+            &decisions,
+            receipts(&core).map(|(t, _)| t),
+            true,
+        )?;
         let times = times_beside(dir, Side::Server, id.identity)?;
         if let Some(t) = times.as_ref().filter(|t| !t.closed) {
             return Err(refuse(
@@ -155,7 +189,14 @@ impl ServerRun {
         let core = CoreLog::decode_verified_unclosed(&journal.logs[2], heads.core)?;
         let inputs = InputLog::decode_verified(&journal.logs[0], heads.input)?;
         let decisions = DecisionLog::decode_verified(&journal.logs[1], heads.decision)?;
-        let admitted = admissions(dir, &edge, &inputs, &decisions, false)?;
+        let admitted = admissions(
+            dir,
+            &edge,
+            &inputs,
+            &decisions,
+            receipts(&core).map(|(t, _)| t),
+            false,
+        )?;
         Ok(ServerRun {
             times: times_beside(dir, Side::Server, id.identity)?,
             dir: dir.to_path_buf(),
@@ -170,18 +211,13 @@ impl ServerRun {
 
     /// The core log's request receipts by ticket, in log order.
     pub(crate) fn receipts(&self) -> impl Iterator<Item = (u64, &RequestReceipt)> {
-        self.core.entries().iter().filter_map(|e| match e {
-            Entry::Request(r) => Some((r.body().request_id & om_drive::record::MAX_REQUEST_ID, r)),
-            _ => None,
-        })
+        receipts(&self.core)
     }
 
     /// The core receipt of the last attempt of `ticket`, if closed.
     pub fn closed(&self, ticket: u64) -> Option<&RequestReceipt> {
-        self.receipts()
-            .filter(|(t, _)| *t == ticket)
-            .map(|(_, r)| r)
-            .last()
+        let of = |(t, r)| (t == ticket).then_some(r);
+        self.receipts().filter_map(of).last()
     }
 
     /// The digest the seal stands for this run's record: the manifest's, or
@@ -192,6 +228,13 @@ impl ServerRun {
             Some(c) => c.digest(),
         }
     }
+}
+
+fn receipts(core: &CoreLog) -> impl Iterator<Item = (u64, &RequestReceipt)> {
+    core.entries().iter().filter_map(|e| match e {
+        Entry::Request(r) => Some((r.body().request_id & om_drive::record::MAX_REQUEST_ID, r)),
+        _ => None,
+    })
 }
 
 /// The admission log against the input and decision logs: the tickets the
@@ -210,6 +253,7 @@ fn admissions(
     edge: &EdgeLog,
     inputs: &InputLog,
     decisions: &DecisionLog,
+    mut served: impl Iterator<Item = u64>,
     closed: bool,
 ) -> Result<BTreeSet<u64>, OmError> {
     if closed && edge.torn > 0 {
@@ -218,19 +262,17 @@ fn admissions(
             format!("dir={}, torn_bytes={}", dir.display(), edge.torn),
         ));
     }
-    let refused: BTreeSet<u64> = decisions
-        .receipts()
-        .iter()
-        .map(|r| r.body())
-        .filter(|d| {
-            matches!(
-                d.decision,
-                Decision::Refused { .. } | Decision::Faulted { .. }
-            )
-        })
-        .map(|d| d.input)
-        .collect();
-    // `edge.log` names no ticket twice (`read_edge_log`).
+    // Queued and refused both, a submit counts as taken: a refusal added to
+    // the log hides no request.
+    let (mut taken, mut refused) = (BTreeSet::new(), BTreeSet::new());
+    for d in decisions.receipts().iter().map(|r| r.body()) {
+        match d.decision {
+            Decision::Queued { .. } => taken.insert(d.input),
+            Decision::Refused { .. } | Decision::Faulted { .. } => refused.insert(d.input),
+            _ => false,
+        };
+    }
+    // `edge.log` names no ticket twice (`decode_edge_log`).
     let mut frames: BTreeMap<u64, &EdgeFrame> = edge.frames.iter().map(|f| (f.ticket, f)).collect();
     let mut admitted = BTreeSet::new();
     for r in inputs.receipts() {
@@ -238,7 +280,8 @@ fn admissions(
         else {
             continue;
         };
-        if refused.contains(&r.body().seq) {
+        let input = r.body().seq;
+        if refused.contains(&input) && !taken.contains(&input) {
             continue;
         }
         if !admitted.insert(q.id) {
@@ -275,6 +318,12 @@ fn admissions(
         return Err(refuse(
             "the admission log holds a request the scheduler never admitted",
             format!("dir={}, ticket={ticket}, frame={}", dir.display(), f.seq),
+        ));
+    }
+    if let Some(ticket) = served.find(|t| !admitted.contains(t)) {
+        return Err(refuse(
+            "the core log served a request the scheduler never took",
+            format!("dir={}, ticket={ticket}", dir.display()),
         ));
     }
     Ok(admitted)

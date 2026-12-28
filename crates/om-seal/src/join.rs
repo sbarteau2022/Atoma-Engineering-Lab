@@ -7,7 +7,8 @@
 use crate::auth::{self, Signer, TrustedKey};
 use crate::codec::fields;
 use crate::{
-    refuse, LoopRun, Requirement, Seal, SealBody, SealedCall, SealedRecord, ServedAt, ServerRun,
+    read_file, refuse, LoopRun, Requirement, Seal, SealBody, SealedCall, SealedRecord, ServedAt,
+    ServerRun,
 };
 use om_core::receipt::RequestReceipt;
 use om_core::Entry;
@@ -81,9 +82,8 @@ fn rebuild(run: &LoopRun, servers: &[&ServerRun]) -> Result<SealBody, OmError> {
     let bodies: Vec<Digest32> = run
         .transcript
         .iter()
-        .map(|p| std::fs::read(p).map(|b| body_digest(&b)))
-        .collect::<Result<_, _>>()
-        .map_err(|e| refuse("cannot read a transcript request", format!("error=\"{e}\"")))?;
+        .map(|p| read_file(p).map(|b| body_digest(&b)))
+        .collect::<Result<_, _>>()?;
     if let Some(t) = &run.times {
         // A call whose request could not be written has no exchange.
         let timed = t
@@ -279,7 +279,14 @@ fn check_signatures(
                     "algs=0",
                 ));
             }
+            let mut named = BTreeSet::new();
             for alg in algs {
+                if !named.insert(*alg) {
+                    return Err(refuse(
+                        "a requirement names one algorithm twice; one entry would meet both",
+                        format!("alg={alg}"),
+                    ));
+                }
                 let name = auth::alg_name(*alg).map_err(|_| {
                     refuse(
                         "a requirement names an algorithm number that is not in the table",

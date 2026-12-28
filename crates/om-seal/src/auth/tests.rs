@@ -181,3 +181,29 @@ fn the_message_binds_the_algorithm_the_key_and_the_body() {
     h.update([1u8; 32]);
     assert_eq!(m, <[u8; 32]>::from(h.finalize()));
 }
+
+#[test]
+fn a_key_is_shown_by_number_name_and_id_and_a_secret_is_overwritten() {
+    let names = [1, 2, 3, 4, 16].map(|a| alg_name(a).unwrap());
+    let table = [
+        "ECDSA P-256 SHA-256",
+        "Ed25519",
+        "ML-DSA-65",
+        "ECDSA P-384 SHA-384",
+        "HMAC-SHA-256",
+    ];
+    assert_eq!(names, table);
+
+    let mut secret = [0x5a; 40];
+    let trusted = TrustedKey::hmac("team", &secret).unwrap();
+    let signer = Signer::load(ALG_HMAC_SHA256, &secret, Some("team")).unwrap();
+    let id = hex(&trusted.key_id);
+    for (shown, what) in [
+        (format!("{trusted:?}"), "TrustedKey"),
+        (format!("{signer:?}"), "Signer"),
+    ] {
+        assert_eq!(shown, format!("{what}(alg=16 HMAC-SHA-256, key_id={id})"));
+    }
+    wipe(&mut secret);
+    assert_eq!(secret, [0; 40]);
+}

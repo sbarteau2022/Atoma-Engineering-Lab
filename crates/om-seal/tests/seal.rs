@@ -6,10 +6,13 @@
 mod common;
 
 use common::*;
+use om_ir::digest::Digest32;
 use om_seal::auth::keygen;
 use om_seal::{
     build, sign, steps, verify, LoopRun, Requirement, Seal, ServerRun, Signer, TrustedKey,
 };
+use om_server::edge_log::{body_digest, EdgeWriter, RecordId, FILE_EDGE_LOG, FILE_RECORD_ID};
+use om_times::{How, Side, What, Writer};
 
 fn sealed(run: &LoopRun, servers: &[ServerRun]) -> Vec<u8> {
     Seal {
@@ -49,6 +52,11 @@ fn a_seal_checks_against_its_folders_given_in_any_order() {
     let bytes = sealed(&run, &two_servers());
     let v = verify(&bytes, &run, &swapped(), Requirement::Unsigned, &[]).unwrap();
     assert_eq!((v.calls, v.served, v.closed, v.unclaimed), (2, 2, 2, 0));
+    let a = server("a");
+    let ticket = a.edge.frames[0].ticket;
+    let receipt = a.closed(ticket).expect("the request ended");
+    assert_eq!(receipt.body().request_id, ticket);
+    assert!(a.closed(ticket + 1).is_none());
     let listed = steps(&bytes, &run, &two_servers(), 1).unwrap();
     assert_eq!(listed, steps(&bytes, &run, &swapped(), 1).unwrap());
     assert!(listed[0].contains("output_tokens="), "{listed:?}");
@@ -223,6 +231,9 @@ fn no_one_bit_change_of_a_signed_seal_verifies() {
     }
     let all = || Requirement::All(vec![1, 2, 3, 4]);
     verify(&signed, &run, &servers, all(), &trusted).unwrap();
+    let twice = Requirement::All(vec![2, 2]);
+    let said = refusal(verify(&signed, &run, &servers, twice, &trusted));
+    assert!(said.contains("one algorithm twice"), "{said}");
     let (mut accepted, mut panicked) = (Vec::new(), Vec::new());
     for bit in 0..signed.len() * 8 {
         let mut changed = signed.clone();
@@ -245,4 +256,114 @@ fn no_one_bit_change_of_a_signed_seal_verifies() {
     );
     assert!(accepted.is_empty(), "{accepted:?}");
     assert!(panicked.is_empty(), "{panicked:?}");
+}
+
+/// The requests of a transcript that no given server served are passed over,
+/// and each served call is tied to its own.
+#[test]
+fn a_served_call_is_tied_to_its_own_request_of_the_transcript() {
+    let dir = TempDir::new("between");
+    let calls = [unrecorded(), served_by("a"), unrecorded(), served_by("b")];
+    let run = loop_run(&dir, &calls);
+    let seal = Seal::decode(&sealed(&run, &two_servers())).unwrap();
+    let at = seal.body.calls.iter().map(|c| c.at.as_ref());
+    let at: Vec<Option<u32>> = at.map(|a| a.map(|a| a.transcript)).collect();
+    assert_eq!(at, [None, Some(1), None, Some(3)]);
+}
+
+#[test]
+fn a_required_signature_is_met_by_one_and_missed_by_none() {
+    let dir = TempDir::new("signed");
+    let run = loop_run(&dir, &[served_by("a")]);
+    let servers = [server("a")];
+    let bytes = sealed(&run, &servers);
+    let (signer, trusted) = keys(2);
+    let trusted = [trusted];
+    let said = refusal(verify(
+        &bytes,
+        &run,
+        &servers,
+        Requirement::Signed,
+        &trusted,
+    ));
+    assert!(said.contains("carries no signature"), "{said}");
+    let signed = sign(&bytes, &run, &servers, &signer).unwrap();
+    let v = verify(&signed, &run, &servers, Requirement::Signed, &trusted).unwrap();
+    assert_eq!(v.signatures, 1);
+}
+
+/// The times log of a harness run says the same calls as its transcript, and
+/// was closed.
+#[test]
+fn a_harness_times_log_that_is_open_or_of_other_calls_is_refused() {
+    let dir = TempDir::new("harness-times");
+    let out = dir.0.join("loop");
+    let calls = [served_by("a"), unrecorded()];
+    write_loop(&out, &calls);
+    let servers = [server("a")];
+    let plan = body_digest(&std::fs::read(out.join("plan.bin")).unwrap());
+    let [a, b] = calls.map(|c| body_digest(&c.request));
+    let timed = |requests: &[Digest32], close: bool| {
+        let _ = std::fs::remove_file(out.join(om_times::FILE_TIMES));
+        let mut w = Writer::create(&out, Side::Harness, plan).unwrap();
+        for (k, request) in requests.iter().enumerate() {
+            let call = om_times::Call {
+                n: k as u32 + 1,
+                request: *request,
+                sent: 0,
+                answered: None,
+                how: How::NoReply,
+                cached: None,
+                thinking: None,
+                pieces: Vec::new(),
+            };
+            w.append(&What::Call(call)).unwrap();
+        }
+        if close {
+            w.close().unwrap();
+        }
+        LoopRun::open(&out)
+    };
+    // A request that could not be written has no file in the transcript.
+    let whole = timed(&[a, Digest32::ZERO, b], true).unwrap();
+    let seal = Seal::decode(&sealed(&whole, &servers)).unwrap();
+    assert_eq!(seal.body.times, whole.times.as_ref().map(|t| t.head));
+    for other in [&[b, a][..], &[a], &[a, b, b]] {
+        let said = refusal(build(&timed(other, true).unwrap(), &servers));
+        assert!(said.contains("not the transcript's requests"), "{said}");
+    }
+    let said = refusal(timed(&[a, b], false));
+    assert!(said.contains("its times log did not"), "{said}");
+}
+
+/// A server run whose edge files are whole and agree, and are another run's.
+#[test]
+fn edge_files_of_another_run_or_cut_are_refused() {
+    let dir = TempDir::new("other-edge");
+    let from = server_dir("a");
+    let own = server("a").id;
+    let copy = |name: &str| {
+        let to = dir.0.join(name);
+        std::fs::create_dir(&to).unwrap();
+        for f in std::fs::read_dir(&from).unwrap() {
+            let f = f.unwrap();
+            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+        }
+        to
+    };
+    let other = Digest32([9; 32]);
+    let id = RecordId::from_nonce(&[1; 32], other, own.activation);
+    let at = copy("identity");
+    std::fs::write(at.join(FILE_RECORD_ID), id.encode()).unwrap();
+    std::fs::remove_file(at.join(FILE_EDGE_LOG)).unwrap();
+    drop(EdgeWriter::create(&at, id.record).unwrap());
+    let said = refusal(ServerRun::open(&at));
+    assert!(said.contains("another identity"), "{said}");
+
+    let at = copy("cut");
+    let mut edge = std::fs::read(at.join(FILE_EDGE_LOG)).unwrap();
+    edge.extend([7, 0]);
+    std::fs::write(at.join(FILE_EDGE_LOG), edge).unwrap();
+    let said = refusal(ServerRun::open(&at));
+    assert!(said.contains("ends inside a frame"), "{said}");
 }

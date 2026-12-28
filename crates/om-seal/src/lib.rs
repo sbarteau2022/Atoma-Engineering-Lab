@@ -69,7 +69,8 @@
 //! A chain that lost its newest entries still verifies. A closed run's
 //! admission log is therefore checked against its input and decision logs,
 //! whose heads the manifest holds: one whole frame per request the scheduler
-//! took (a submit it refused has none), or [`ServerRun::open`] refuses it.
+//! took (a submit it refused has none), or [`ServerRun::open`] refuses it, as it
+//! does when the core log holds the receipt of a request that was not taken.
 //! Every frame's prompt is the one the scheduler was given, in a run closed
 //! or not. [`Verified::unclaimed`] counts the admitted
 //! requests no call of the harness run names.
@@ -86,6 +87,12 @@
 //!   closed runs only: on an unclosed one a cut tail and a crash look alike.
 //! - **A run whose admission log could not be written does not seal.** The
 //!   server refuses that request's reply, but the input log still names it.
+//! - **A seal is named by its body's digest, not its file's.** Anyone can turn
+//!   an ECDSA signature (r, s) into (r, n-s), which holds too: other bytes,
+//!   the same body, the same key's word.
+//! - **A request no call was served for is not bound** in a run that was not
+//!   timed: the transcript may hold others than were there at sealing. A timed
+//!   run's `times.log` names each request.
 //! - **Who signs.** Unsigned, the seal detects an edit relative to a seal
 //!   digest someone holds; it does not say who made it. Signed, it says which
 //!   key vouched for the body, and only as far as the caller's trust in that
@@ -117,7 +124,7 @@ mod join;
 mod runs;
 pub use auth::{Signer, TrustedKey};
 pub use join::{build, sign, steps, verify, Verified};
-pub use runs::{LoopRun, ServerRun};
+pub use runs::{read_file, LoopRun, ServerRun};
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("seal: {what} ({detail})"))
