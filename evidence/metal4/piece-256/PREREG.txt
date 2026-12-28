@@ -59,3 +59,11 @@ Amendment, 2026-12-28, before the gate below was run: the boundaries on the serv
   Not known before the run: whether four sequences' states fit the runner's memory under this plan. A run that ends
   for memory is not a pass and not a failure of the bits; it is reported as not run.
   The decision above gains this: the default moves to 256 only if H5 holds at 256 as well.
+
+Second amendment, 2026-12-28, after the first run ended for memory and before any reply or page was read
+  Run 52351932560, 4 bit: the driver did not open. A state at every page edge at context 4,096 for four sequences is 264
+  states in one buffer, 5.33 GB, and the runner's GPU takes at most 3.76 GB a buffer. Not run, as stated above; nothing
+  was judged at 256 or at 512. The 8 bit job had the same plan and was cancelled before it started.
+  The plan becomes the server's for `--context 2688 --max-running 3 --prefix dag --checkpoint-stride 1`: 132 states, 2.67
+  GB. 2,688 is the least context in whole pages that holds the longest request (2,650 ids and 16 new), and three is the
+  number of prompts read together. The prompts, the reuse points, H5, its kill and the decision stay as they are.

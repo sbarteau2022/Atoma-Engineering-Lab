@@ -10,7 +10,7 @@
 //! `OM_PIECE_BY_VALUE=0` runs Part B on the served plan's own two fields
 //! instead (packet PIECE-256): no state given up by value, and
 //! `--checkpoint-stride 1`, a state at every page edge in a store of 2 + pages
-//! states a sequence.
+//! states a sequence, for three sequences of 2,688 tokens (see `SHORT_CONTEXT_PAGES`).
 //! The server's own attach is refused off the real M1, so this goes through
 //! the driver, as `mlx_residency.rs` does.
 //!
@@ -43,6 +43,11 @@ use std::time::Instant;
 const PAGE: u32 = 64;
 /// `--context 4096`, in pages.
 const CONTEXT_PAGES: u32 = 4096 / PAGE;
+/// `--context 2688`, in pages: the least that holds the longest request here
+/// (2,650 ids and 16 new). A state at every page edge of 4,096 tokens is a
+/// store of 5.3 GB for four sequences, over the largest buffer of the runner's
+/// GPU (3.76 GB; run 52351932560); at 2,688 and three sequences it is 2.7 GB.
+const SHORT_CONTEXT_PAGES: u32 = 2688 / PAGE;
 /// New tokens of a judged reply, as G-DAG-1.
 const NEW: u32 = 16;
 
@@ -72,12 +77,12 @@ fn model() -> (EngineSpec, Identity) {
     (spec, identity)
 }
 
-/// What the server plans for `--context 4096 --max-running <n>` and, with a
+/// What the server plans for `--context <64 * pages> --max-running <n>` and, with a
 /// stride, `--prefix dag --checkpoint-stride <stride>`; with a piece,
 /// `--piece-tokens <piece>` (with `resume_value`, see the file's head).
 fn planned(
     spec: &EngineSpec,
-    max_running: u32,
+    (max_running, context_pages): (u32, u32),
     stride: Option<u32>,
     piece: Option<u32>,
 ) -> SchedulerConfig {
@@ -91,8 +96,8 @@ fn planned(
         resume_value: by_value,
         byte_budget: None,
         page_tokens: PAGE,
-        page_count: max_running * CONTEXT_PAGES,
-        snapshot_count: max_running * (2 + stride.map_or(0, |s| CONTEXT_PAGES.div_ceil(s))),
+        page_count: max_running * context_pages,
+        snapshot_count: max_running * (2 + stride.map_or(0, |s| context_pages.div_ceil(s))),
         vocab_size: spec.model.vocab_size,
         has_recurrent: true,
         mode: om_sched::determinism::Mode::Deterministic,
@@ -111,7 +116,7 @@ fn planned(
         checkpoint_stride: Some(match (by_value, stride) {
             (true, _) => 1,
             (false, Some(s)) => s,
-            (false, None) => CONTEXT_PAGES,
+            (false, None) => context_pages,
         }),
     }
 }
@@ -227,7 +232,12 @@ fn long_pieces_together_and_reused_give_the_reply_alone() {
     let served_fields = std::env::var("OM_PIECE_BY_VALUE").is_ok_and(|v| v == "0");
     let sched = planned(
         &spec,
-        4,
+        // The three prompts of a wave together, either way.
+        if served_fields {
+            (3, SHORT_CONTEXT_PAGES)
+        } else {
+            (4, CONTEXT_PAGES)
+        },
         Some(if served_fields { 1 } else { 8 }),
         Some(piece),
     );
@@ -327,7 +337,12 @@ fn the_wait_of_another_stream_and_the_working_memory() {
     println!();
     let texts = prompts();
     let (spec, identity) = model();
-    let sched = planned(&spec, 2, None, (piece != PAGE).then_some(piece));
+    let sched = planned(
+        &spec,
+        (2, CONTEXT_PAGES),
+        None,
+        (piece != PAGE).then_some(piece),
+    );
     let mut d = open(&spec, &identity, sched);
     let caps = d.engine_mut().caps();
     let opened = d.engine_mut().memory().unwrap().active_bytes;

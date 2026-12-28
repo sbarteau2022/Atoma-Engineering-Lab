@@ -73,7 +73,7 @@ jobs:
       - name: Build
         run: cargo test --release --locked -p om-drive --features om-drive/mlx --test mlx_pieces --no-run
 
-      - name: Part B on the served plan's fields, pieces of 256 and 512
+      - name: Part B on the served plan's fields (context 2,688, three at once), pieces of 256 and 512
         if: always()
         env:
           OM_STEP_MODEL: ${{ runner.temp }}/model
