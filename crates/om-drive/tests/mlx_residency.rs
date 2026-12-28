@@ -742,6 +742,193 @@ fn piece_wait() {
     }
 }
 
+/// PR-REUSE-M1 (evidence/metal4/reuse-ssd/PREREG.txt): what a prompt read
+/// before costs when it comes again with 16 ids more. Arms, a fresh driver
+/// each: `read64` and `read512` read it whole, in pages and in pieces of 512
+/// (main's default); `kept` has its pages and state in memory; `lost` had them
+/// evicted by other prompts; `ssd` had them spilled and takes them back. The
+/// plan is the one the server makes for `--prefix dag --checkpoint-stride 1
+/// --max-running 2`.
+#[test]
+#[ignore = "prints times"]
+fn reuse_and_restore() {
+    const PAGE: u32 = 64;
+    const NEW: u32 = 16;
+    const ARMS: [&str; 5] = ["read64", "read512", "kept", "lost", "ssd"];
+    let raw = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../evidence/m1/paged-sdpa/token_ids_32784.u32"),
+    )
+    .unwrap();
+    let ids: Vec<u32> = raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect();
+    let rounds: usize = std::env::var("OM_REUSE_ROUNDS").map_or(8, |n| n.parse().unwrap());
+    let lengths: Vec<usize> = std::env::var("OM_REUSE_LENGTHS")
+        .map_or(vec![128, 512, 1024, 2048], |v| {
+            v.split(' ').map(|n| n.parse().unwrap()).collect()
+        });
+    let only = std::env::var("OM_REUSE_ARMS").ok();
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (mut spec, identity) = attach(&dir);
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let scratch = std::env::temp_dir().join(format!("om-reuse-{}", std::process::id()));
+    println!();
+    for length in lengths {
+        let load = length.max(1024);
+        let context = (load + 256) as u32;
+        let context_pages = context.div_ceil(PAGE);
+        let mut texts: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+        for round in 0..=rounds {
+            let mut order: Vec<&str> = ARMS
+                .into_iter()
+                .filter(|a| only.as_ref().is_none_or(|o| o.split(' ').any(|n| n == *a)))
+                .collect();
+            let arms = order.len();
+            order.rotate_left(round % arms);
+            if round % 2 == 1 {
+                order.reverse();
+            }
+            for arm in order {
+                let _ = std::fs::remove_dir_all(&scratch);
+                std::fs::create_dir_all(&scratch).unwrap();
+                let reuse = !arm.starts_with("read");
+                let mut plan = sched(&spec, PAGE, 2 * context_pages, 2 * (2 + context_pages), 2);
+                if reuse {
+                    plan.prefix_cache = true;
+                    plan.prefix_index = om_sched::PrefixIndex::Dag;
+                    plan.checkpoint_stride = Some(1);
+                    plan.spill_snapshots = arm == "ssd";
+                } else {
+                    plan.snapshot_count = 4;
+                    plan.checkpoint_stride = Some(context_pages);
+                }
+                if arm == "read512" {
+                    plan.piece_tokens = Some(512);
+                    plan.token_budget = 513;
+                }
+                let mut driver = Driver::open(config(plan), &spec, identity.clone()).unwrap();
+                if arm == "ssd" {
+                    driver
+                        .attach_restore_points(&scratch.join("points"))
+                        .unwrap();
+                }
+                let typed = arm != "read64";
+                let submit = |driver: &mut Driver, i: usize, ids: &[u32], new: u32| {
+                    if !typed {
+                        return driver.submit(request(i, ids.to_vec(), new)).unwrap();
+                    }
+                    // As a chat comes back: what was read before, then the new turn.
+                    let old = if i == 5 { length } else { ids.len() };
+                    let spans = [(0, old), (old, ids.len())]
+                        .into_iter()
+                        .filter(|(from, to)| from < to)
+                        .map(|(from, to)| Span {
+                            kind: SpanKind::Span,
+                            start: from as u32,
+                            end: to as u32,
+                        })
+                        .collect();
+                    driver
+                        .submit_typed(request(i, ids.to_vec(), new), spans)
+                        .unwrap();
+                };
+                let idle = |driver: &mut Driver| {
+                    while !driver.core().is_idle() {
+                        driver.step().unwrap();
+                    }
+                    driver.run_until_idle().unwrap();
+                    driver.take_produced();
+                };
+                submit(&mut driver, 0, &ids[..length], 1);
+                idle(&mut driver);
+                let clock = std::time::Instant::now();
+                if arm == "lost" || arm == "ssd" {
+                    for i in 0..4 {
+                        let at = 8192 + i * 4096;
+                        submit(&mut driver, 1 + i, &ids[at..at + load], 1);
+                    }
+                    idle(&mut driver);
+                }
+                let load_ms = clock.elapsed().as_secs_f64() * 1e3;
+                let before = driver.core().stats();
+                let clock = std::time::Instant::now();
+                submit(&mut driver, 5, &ids[..length + 16], NEW);
+                let (mut tokens, mut first) = (Vec::new(), 0.0);
+                while !driver.core().is_idle() {
+                    driver.step().unwrap();
+                    for (id, token) in driver.take_produced() {
+                        assert_eq!(id, 6);
+                        if tokens.is_empty() {
+                            first = clock.elapsed().as_secs_f64() * 1e3;
+                        }
+                        tokens.push(token);
+                    }
+                }
+                driver.run_until_idle().unwrap();
+                driver.check_conservation().unwrap();
+                let hit = driver
+                    .take_ended()
+                    .iter()
+                    .find_map(|e| match &e.outcome {
+                        Outcome::Completed(c) if e.request == 6 => Some(c.prefix_hit_tokens),
+                        _ => None,
+                    })
+                    .expect("the prompt that came again was answered");
+                let after = driver.core().stats();
+                let (mut spill, mut back, mut disk) = (0.0, 0.0, 0);
+                if let Some(times) = driver.restore_times() {
+                    for t in times {
+                        let ms = t.nanos as f64 / 1e6;
+                        if t.spill {
+                            spill += ms;
+                        } else {
+                            back += ms;
+                        }
+                    }
+                    disk = driver.restore_stats().unwrap().peak_bytes;
+                }
+                println!(
+                    "REUSE length={length} round={round} arm={arm} first_ms={first:.1} hit={hit} \
+                     load_ms={load_ms:.1} evicted_pages={} evicted_states={} spilled_pages={} \
+                     spilled_states={} restored_pages={} restored_states={} spill_ms={spill:.1} \
+                     restore_ms={back:.1} disk={disk}",
+                    before.evicted_pages,
+                    before.evicted_snapshots,
+                    before.spilled_pages,
+                    before.spilled_snapshots,
+                    after.restored_pages,
+                    after.restored_snapshots,
+                );
+                if arm == "ssd" && round == 0 {
+                    let record = driver.finish(&scratch.join("run")).unwrap();
+                    let v = om_drive::verify_run(&record.dir, record.digest, &spec, None);
+                    println!("REPLAY length={length} {:?}", v.map(|v| v.plans_rerun));
+                }
+                let had = texts.entry(arm).or_insert_with(|| tokens.clone());
+                if *had != tokens {
+                    println!("OTHER-TOKENS length={length} round={round} arm={arm} {tokens:?}");
+                }
+            }
+        }
+        for arm in ARMS.into_iter().filter(|a| texts.contains_key(a)) {
+            println!(
+                "TOKENS length={length} arm={arm} as_read64={} {:?}",
+                texts[arm] == texts["read64"],
+                texts[arm]
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+    println!("REUSE-END");
+}
+
 /// What a load holds and what each pass takes (A1 to A4 of
 /// evidence/crate-audit/om-intel/PREREG.txt). `OM_PLAN_LOAD` is
 /// `streams,prompt tokens,new tokens`; pages and chunks are the server's 64
