@@ -4,12 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
-description = "The energy log: the machine's own energy counters (Linux RAPL packages, NVIDIA GPUs) read beside a run, chained, and turned into joules over a window or refused; what cannot be read is absent with the reason."
+description = "The energy log: the machine's own energy counters (Linux RAPL packages, NVIDIA GPUs through NVML) read beside a run, chained, and turned into joules over a window or refused; what cannot be read is absent with the reason."
 
-[lints]
-workspace = true
+# A GPU's count is read through NVML, loaded with dlopen, so this crate
+# cannot inherit the workspace's `unsafe_code = "forbid"`. Unsafe is denied
+# crate-wide and allowed on the functions of `nvml.rs` that call it.
+[lints.rust]
+unsafe_code = "deny"
 
 [dependencies]
 om-ir = { path = "../om-ir" }
 om-private = { path = "../om-private" }
 sha2 = "0.10.9"
+# dlopen and dlsym, for NVML.
+libc = "0.2.191"

@@ -111,7 +111,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | Crate | Part | What it does |
 |---|---|---|
 | `om-edge` | base | what every HTTP listener does before a route: transport limits, accept loop, framing, host and origin rule |
-| `om-energy` | base | the chained `energy.log` beside a run: RAPL and NVIDIA joules sampled, absent with the reason where unread |
+| `om-energy` | base | the chained `energy.log` beside a run: RAPL and NVIDIA (NVML) joules sampled, absent with the reason where unread |
 | `om-gate` | base | the sign-in gate: principals and roles, route classes, the chained decision log and its check |
 | `om-ir` | base | what every crate shares: errors and holes, the digest, Q32.31 words, lanes, tokenizer and chat types |
 | `om-private` | base | record folders and files only the owner's account can reach; hiding a process from the user's others |

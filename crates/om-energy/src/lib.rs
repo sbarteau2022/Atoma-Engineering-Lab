@@ -13,10 +13,10 @@
 //! | Source | Where | Unit | Wraps |
 //! |---|---|---|---|
 //! | `rapl` | `/sys/class/powercap/intel-rapl:N/energy_uj`, one for each CPU package (the zones `intel-rapl:N:M` inside a package are not read, so nothing is counted twice) | µJ | at `max_energy_range_uj` |
-//! | `nvidia` | `nvidia-smi --query-gpu=index,name,total_energy_consumption`, one for each GPU | mJ, kept as µJ | no (a reload of the driver sets it back, which is refused) |
+//! | `nvidia` | NVML's `nvmlDeviceGetTotalEnergyConsumption` (`libnvidia-ml.so.1`, loaded when asked), one for each GPU | mJ, kept as µJ | no (a reload of the driver sets it back, which is refused) |
 //!
 //! What cannot be read is named in the log's header with the reason: no
-//! counter on this kernel, a counter only root may read, no `nvidia-smi`, a
+//! counter on this kernel, a counter only root may read, no NVML, a
 //! GPU that does not support the count, and macOS, which keeps no counter a
 //! user may read. A run on such a machine has a log with no source, and its
 //! energy is absent with those reasons, never zero.
@@ -69,13 +69,14 @@
 //! - **No text of a run.** A source's name is the hardware's (`package-0`,
 //!   `Tesla T4`); a reason is the machine's error.
 
+mod nvml;
+
 use om_ir::digest::Digest32;
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -95,9 +96,8 @@ const MAX_BODY: usize = BODY_MIN + MAX_SOURCES * (3 + MAX_TEXT);
 /// How often [`Recorder`] reads the counters between its first and last
 /// reading.
 pub const PERIOD: Duration = Duration::from_secs(5);
-/// The `nvidia-smi` field that holds a GPU's own energy count, in mJ since
-/// the driver was loaded (NVML's `nvmlDeviceGetTotalEnergyConsumption`).
-pub const NVIDIA_FIELD: &str = "total_energy_consumption";
+/// The NVML library [`Probe::machine`] loads for a GPU's own energy count.
+pub const NVML: &str = "libnvidia-ml.so.1";
 
 fn refuse(what: &str, detail: impl std::fmt::Display) -> OmError {
     OmError::Refused(format!("energy: {what} ({detail})"))
@@ -124,7 +124,7 @@ fn clip(text: &str) -> String {
 pub enum Kind {
     /// A CPU package's RAPL counter in the kernel's powercap tree.
     Rapl,
-    /// An NVIDIA GPU's own count, read through `nvidia-smi`.
+    /// An NVIDIA GPU's own count, read through NVML.
     Nvidia,
 }
 
@@ -174,16 +174,16 @@ pub struct Probe {
     /// The directory that stands for `/`: the powercap tree is under
     /// `sys/class/powercap`.
     pub root: PathBuf,
-    /// The `nvidia-smi` to run, or `None` to look for no GPU.
-    pub nvidia_smi: Option<PathBuf>,
+    /// The NVML library to load, or `None` to look for no GPU.
+    pub nvml: Option<String>,
 }
 
 impl Probe {
-    /// This machine: `/` and the `nvidia-smi` on `PATH`.
+    /// This machine: `/` and the NVML the loader finds.
     pub fn machine() -> Probe {
         Probe {
             root: PathBuf::from("/"),
-            nvidia_smi: Some(PathBuf::from("nvidia-smi")),
+            nvml: cfg!(target_os = "linux").then(|| NVML.to_string()),
         }
     }
 
@@ -267,10 +267,10 @@ impl Probe {
     }
 
     fn nvidia(&self, sources: &mut Vec<Source>, missing: &mut Vec<String>) {
-        let Some(program) = &self.nvidia_smi else {
+        let Some(lib) = &self.nvml else {
             return;
         };
-        match query_nvidia(program) {
+        match nvml::query(lib) {
             Err(why) => missing.push(clip(&format!("nvidia: {why}"))),
             Ok(gpus) => {
                 for (index, name, value) in gpus {
@@ -295,9 +295,9 @@ impl Probe {
         let gpus = sources
             .iter()
             .any(|s| s.kind == Kind::Nvidia)
-            .then(|| match &self.nvidia_smi {
-                Some(p) => query_nvidia(p),
-                None => Err("no nvidia-smi was given".into()),
+            .then(|| match &self.nvml {
+                Some(lib) => nvml::query(lib),
+                None => Err("no NVML was given".into()),
             });
         sources
             .iter()
@@ -325,62 +325,6 @@ impl Probe {
             })
             .collect()
     }
-}
-
-/// Runs `nvidia-smi` once: each GPU's index, name and count in µJ.
-fn query_nvidia(program: &Path) -> Result<Vec<(String, String, Value)>, String> {
-    let out = Command::new(program)
-        .arg(format!("--query-gpu=index,name,{NVIDIA_FIELD}"))
-        .arg("--format=csv,noheader,nounits")
-        .output()
-        .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => format!("no {} on this machine", program.display()),
-            _ => format!("{} cannot be run ({e})", program.display()),
-        })?;
-    let said = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let first = err
-            .lines()
-            .chain(said.lines())
-            .find(|l| !l.trim().is_empty());
-        return Err(format!(
-            "{} refused the query ({}): {}",
-            program.display(),
-            out.status,
-            first.unwrap_or("no message").trim()
-        ));
-    }
-    parse_nvidia(&said)
-}
-
-/// Reads `nvidia-smi`'s lines `index, name, mJ`. A GPU that does not keep
-/// the count says `[N/A]` or `[Not Supported]`: its value is that reason.
-pub fn parse_nvidia(text: &str) -> Result<Vec<(String, String, Value)>, String> {
-    let mut out = Vec::new();
-    for line in text.lines().filter(|l| !l.trim().is_empty()) {
-        let mut parts = line.split(',').map(str::trim);
-        let (Some(index), Some(value)) = (parts.next(), parts.next_back()) else {
-            return Err(format!("a line of nvidia-smi has no fields: {line:?}"));
-        };
-        let name: Vec<&str> = parts.collect();
-        if name.is_empty() || index.parse::<u32>().is_err() {
-            return Err(format!(
-                "a line of nvidia-smi is not index, name, count: {line:?}"
-            ));
-        }
-        let value = match value.parse::<u64>() {
-            Ok(mj) => mj
-                .checked_mul(1000)
-                .ok_or_else(|| format!("the count {mj} mJ is too large")),
-            Err(_) => Err(format!("the GPU gives no count: {value}")),
-        };
-        out.push((index.to_string(), name.join(","), value));
-    }
-    if out.is_empty() {
-        return Err("nvidia-smi listed no GPU".into());
-    }
-    Ok(out)
 }
 
 /// One frame as read back.
@@ -936,7 +880,7 @@ mod tests {
     fn probe(root: &Path) -> Probe {
         Probe {
             root: root.to_path_buf(),
-            nvidia_smi: None,
+            nvml: None,
         }
     }
 
@@ -968,7 +912,7 @@ mod tests {
         );
         let gone = Probe {
             root: d.clone(),
-            nvidia_smi: Some(d.join("no-such-nvidia-smi")),
+            nvml: Some(d.join("no-such-libnvidia-ml.so").display().to_string()),
         };
         let (_, missing) = gone.discover();
         assert!(
@@ -1070,14 +1014,5 @@ mod tests {
         let cut = decode(&bytes[..bytes.len() - 3]).unwrap();
         assert!(!cut.closed);
         assert!(cut.torn > 0);
-    }
-
-    #[test]
-    fn nvidia_smi_lines_are_read_and_a_gpu_without_a_count_says_so() {
-        let got = parse_nvidia("0, Tesla T4, 1234\n1, NVIDIA L4, [Not Supported]\n").unwrap();
-        assert_eq!(got[0], ("0".into(), "Tesla T4".into(), Ok(1_234_000)));
-        assert!(got[1].2.as_ref().unwrap_err().contains("Not Supported"));
-        assert!(parse_nvidia("").is_err());
-        assert!(parse_nvidia("x, y, 3").is_err());
     }
 }
