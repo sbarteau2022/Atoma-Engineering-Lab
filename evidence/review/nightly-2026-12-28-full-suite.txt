@@ -1,0 +1,28 @@
+Night review 2026-12-28: the full end-to-end suite (step g).
+
+gate.yml has a scheduled full run on main. Tonight's (07:00 UTC) had not fired when the night run started at 08:21 UTC;
+the last scheduled run is 52119827764 (2026-12-27 14:03 UTC, a54cd598, success). It was started by hand.
+
+1. Before any merge, main c91876d2c9a62b7f8b5a9617b2cae1358d742798054ec30c9de2e7348f964b6e:
+   run 52255908619 (workflow_dispatch). First attempt: every job green but "fmt / clippy / test / freeze", which failed
+   one test, om-ple tests/brigade.rs a_package_is_signed_repaired_integrated_and_signed_again_and_no_step_can_be_left_out
+   (line 430: "10: \"SIGNED by adversarial_auditor and qa_engineer\" is not in error: the tool reported an error /
+   the files changed while they were being given to their signers"; test result: FAILED. 7 passed; 1 failed).
+   Re-run of the failed job: success. In session at c91876d2 (cloud, root, cargo +1.100.1):
+   cargo test -p om-ple --test brigade -> ok, 8 passed; the one test alone five more times -> ok each time.
+2. Merged tonight: PR 315 (merge 718869a1), PR 313 (merge 36fd71d5); main folded to
+   a635b5589b7f33de9f4fb3d502d2c594daa1beb99cd402aa206ea96d8034ae03. Neither changes crates/om-ple.
+3. After the last merge, main a635b558: run 52266451917 (workflow_dispatch). First attempt: every job green but
+   "fmt / clippy / test / freeze", the same om-ple test failing the same way. This time the log shows QA's check
+   failing first: "bash: line 1: cd: /tmp/packets/qa-result/tmp/om-ple-brigade-flow122035: No such file or directory"
+   (a packet root joined to an absolute temp path). Re-run of the failed job: success.
+
+The same test also failed once on PR 313's own run (52259569523) and passed on its re-run. So: three failures on
+GitHub's runners tonight, none in session; it predates tonight's merges. Not fixed here: it is om-ple's (PR 305, 310's
+area) and goes back to its author with the line above. No test was loosened or skipped.
+
+What the workflow does not run: nothing of the native suites. gate.yml runs native/rt/tests/run_tests.sh plain (the
+portable half, under ASan + UBSan) and with OM_MLX_ROOT from scripts/verify/mlx_cpu_root.sh (MLX 0.32.5 CPU) and
+OM_MLX_DEVICE=cpu for all nine MLX CPU suites. In session tonight beside it (for PR 315): test_mlx_model_executor,
+test_mlx_step_program, test_mlx_fx_step, test_engine on MLX CPU, 58 tests, 0 failures; and om-core's real-checkpoint
+residency tests (Qwen3.5-0.8B-8bit) on MLX CPU, 3 passed. The workspace cargo suite was not run in session.
