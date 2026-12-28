@@ -354,7 +354,7 @@ A line is computed until a recheck agrees, then recomputed. Run open before you 
         ),
         Kind::Document => (
             "read_document",
-            "Read a document (pdf, xlsx, xlsm, docx, dxf, csv, eml, md, txt) with every line or cell and its place (page, sheet and cell, layer). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
+            "Read a document (pdf, xlsx, xlsm, docx, dxf, ifc, csv, eml, md, txt) with every line, cell or building element and its place (page, sheet and cell, layer, element id). Shows its revision marks and what could not be read first; the whole text is also written to a file. A page with no text is shown as a picture when you can look at pictures.",
             vec![param("path", text(4096), true, PATH)],
         ),
         Kind::Engineering => (
@@ -902,12 +902,10 @@ impl PleTools {
             .readers
             .as_ref()
             .ok_or("the document readers are not installed")?;
-        let file = self.session.read_file(&self.place(path)?).map_err(words)?;
+        let whole = self.session.read_whole(&self.place(path)?);
+        let file = whole.map_err(|e| format!("{path}: {}", words(e)))?;
         if file.truncated {
-            return Err(format!(
-                "{path} is {} bytes, too long to read whole",
-                file.size
-            ));
+            return Err(format!("{path} is {} bytes, too long to read", file.size));
         }
         let name = path.rsplit('/').next().unwrap_or(path);
         let key = sha256(&file.bytes).to_string();

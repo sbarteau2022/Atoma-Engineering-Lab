@@ -22,6 +22,7 @@
 //! No keepalive ping is sent (the protocol asks for none). A frame that is
 //! neither a `cancel` nor the result of a request waiting here is dropped.
 
+use crate::deliverables::quoted;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use om_json::Node;
@@ -47,6 +48,12 @@ const TICK: Duration = Duration::from_millis(5);
 const TASK_WAIT: Duration = Duration::from_secs(60);
 /// How long the peer may take to close after `done`.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+/// The part of a file moved by one frame: the evaluator gives and takes at
+/// most 10 MB of a file at a time.
+const PIECE: usize = 9_000_000;
+/// The longest file [`Session::read_whole`] puts together.
+const WHOLE: u64 = 100_000_000;
 
 /// The limits the evaluator states with the task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -442,15 +449,58 @@ impl Session {
         })
     }
 
-    /// Writes a whole file (parents are made). The caller keeps `bytes`
-    /// within the task's write bound.
+    /// Reads a whole file, however many reads it takes. A longer one than
+    /// [`WHOLE`] comes back cut and says so.
+    pub fn read_whole(&self, path: &str) -> Result<FileBytes, Fault> {
+        let first = self.read_file(path)?;
+        if !first.truncated || first.size > WHOLE {
+            return Ok(first);
+        }
+        let split = format!(
+            "d=$(mktemp -d) && split -a 3 -d -b {PIECE} -- {} \"$d/\" && echo \"$d\"",
+            quoted(path)
+        );
+        let ran = self.exec(&split, 120)?;
+        let dir = ran.output.trim();
+        if ran.exit_code != 0 || !dir.starts_with('/') || dir.contains('\n') {
+            return Err(Fault::Refused(format!("it could not be split: {dir}")));
+        }
+        let pieces = first.size.div_ceil(PIECE as u64);
+        let bytes = (0..pieces).try_fold(Vec::new(), |mut whole, n| {
+            whole.extend(self.read_file(&format!("{dir}/{n:03}"))?.bytes);
+            Ok(whole)
+        });
+        if let Err(e) = self.exec(&format!("rm -rf -- {}", quoted(dir)), 60) {
+            self.log(&format!("om-ple: {dir} was not removed: {e}"));
+        }
+        let bytes: Vec<u8> = bytes?;
+        if bytes.len() as u64 != first.size {
+            return Err(Fault::Refused(format!(
+                "{} of its {} bytes were read; it was changed meanwhile",
+                bytes.len(),
+                first.size
+            )));
+        }
+        Ok(FileBytes {
+            bytes,
+            truncated: false,
+            ..first
+        })
+    }
+
+    /// Writes a whole file (parents are made), a long one in several frames.
     pub fn write_file(&self, path: &str, bytes: &[u8]) -> Result<(), Fault> {
         no_nul("path", path)?;
-        let mut f = Frame::new("write_file");
-        f.text("path", path)
-            .text("content_b64", &B64.encode(bytes))
-            .raw("append", "false");
-        self.request(f, Duration::from_secs(180)).map(|_| ())
+        let (first, rest) = bytes.split_at(bytes.len().min(PIECE));
+        let pieces = std::iter::once(first).chain(rest.chunks(PIECE));
+        for (n, piece) in pieces.enumerate() {
+            let mut f = Frame::new("write_file");
+            f.text("path", path)
+                .text("content_b64", &B64.encode(piece))
+                .raw("append", if n == 0 { "false" } else { "true" });
+            self.request(f, Duration::from_secs(180))?;
+        }
+        Ok(())
     }
 
     /// Makes an HTTP POST from inside the task container.

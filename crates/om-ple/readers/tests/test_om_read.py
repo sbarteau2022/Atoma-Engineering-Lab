@@ -25,6 +25,8 @@ import om_read  # noqa: E402
 from om_read.facts import Reading  # noqa: E402
 
 SHA = {
+    "beam-standard-case.ifc": "856a51a9d110d9692800c1d25c374d714219ad470b67821f188c77efedbb46b6",
+    "wall-with-opening-and-window.ifc": "f1cfe45b18968f2edb925549219f3d62331246c84c48770b20cfd0ce66307351",
     "ufc_3_520_01.pdf": "0a08336d7ad94cbb44de3f92f5c344b39bf588e851cbd710ce4933f06e107970",
     "eia_table.xlsx": "883fb76ceebfd370b966ce79a9c08523746245bcb8743a6edb7027845325b9fd",
     "femp_uesc_task_order.docx": "2c046c06d84a281c0cec37e56bcfe27867d820739c696ff8acbc3ba0201d21b1",
@@ -257,6 +259,58 @@ class DevTaskForms(unittest.TestCase):
             self.assertEqual(q[1]["revision"], "revision A; SUPERSEDED")
             self.assertEqual(q[1]["extra"]["line_names_revision"], ["revision B"])
             self.assertEqual(q[1]["place"]["to_line"], 4)
+
+
+class Ifc(unittest.TestCase):
+    def line(self, r, name):
+        found = [l for l in r.lines if f'name="{name}"' in l["text"]]
+        self.assertEqual(len(found), 1, name)
+        return found[0]
+
+    def test_an_element_carries_its_place_shape_material_and_properties(self):
+        r = om_read.read(DATA / "wall-with-opening-and-window.ifc")
+        wall = self.line(r, "Wall for Test Example")
+        self.assertEqual(wall["place"], {"id": "#45", "entity": "IFCWALLSTANDARDCASE"})
+        for part in (
+            'in "Default Building Storey"',
+            "at (0, 0, 0)",
+            "extruded 2000 from (0, 0, 0) to (0, 0, 2000)",
+            "profile outline (0, 0) (0, 300) (3000, 300) (3000, 0) (0, 0)",
+            "material Name of the material used for the wall 300.",
+            "Pset_WallCommon.ThermalTransmittance=2.4E-1",
+            "Pset_WallCommon.IsExternal=T",
+        ):
+            self.assertIn(part, wall["text"])
+        # Placed relative to the opening, which is placed relative to the wall.
+        self.assertIn("at (1000, 50, 500)", self.line(r, "Window for Test Example")["text"])
+        self.assertIn("in the opening #80 of #45", self.line(r, "Window for Test Example")["text"])
+
+    def test_units_storeys_and_counts_come_first(self):
+        r = om_read.read(DATA / "wall-with-opening-and-window.ifc")
+        text = [l["text"] for l in r.lines]
+        self.assertTrue(text[0].startswith("schema IFC4"))
+        self.assertIn("LENGTHUNIT MILLI METRE", text[1])
+        self.assertIn("PLANEANGLEUNIT DEGREE", text[1])
+        self.assertTrue(any('IFCBUILDINGSTOREY "Default Building Storey"' in t and "elevation 0." in t for t in text))
+        self.assertIn("1 IFCWINDOW", " ".join(text[:8]))
+
+    def test_a_section_and_the_ends_of_a_beam(self):
+        r = om_read.read(DATA / "beam-standard-case.ifc")
+        beam = self.line(r, "A-1")["text"]
+        self.assertIn("IFCISHAPEPROFILEDEF IPE220 110. 220. 5.9 9.2 12.0", beam)
+        self.assertIn("extruded 2000 from (0, -55, 110) to (2000, -55, 110)", beam)
+
+    def test_text_is_decoded(self):
+        from om_read.ifc import decode
+        self.assertEqual(decode("Tr\\X2\\00E4\\X0\\ger 30\\X\\B0 O''Neil \\S\\d"), "Tr\u00e4ger 30\u00b0 O'Neil \u00e4")
+
+    def test_a_file_that_is_not_step_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.ifc"
+            path.write_text("not a model")
+            r = om_read.read(path)
+        self.assertEqual(r.lines, [])
+        self.assertIn("not a STEP file", r.unread[0].reason)
 
 
 if __name__ == "__main__":

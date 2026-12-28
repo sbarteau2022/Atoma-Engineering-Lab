@@ -292,6 +292,11 @@ fn the_model_reads_every_kind_of_document() {
         ),
         ("femp_uesc_task_order.docx", "revision: ", "DRAFT"),
         ("ezdxf_text.dxf", "block=att_block", "VALUE-rotated"),
+        (
+            "beam-standard-case.ifc",
+            "entity=IFCBEAMSTANDARDCASE\t",
+            "extruded 2000",
+        ),
         ("noaa_USW00003145_head31.csv", "row=1 col=1\t", "STATION"),
         ("cpython_msg_07.eml", "header=From\t", "Barry"),
         ("SOURCES.txt", "line=6", "Licence"),

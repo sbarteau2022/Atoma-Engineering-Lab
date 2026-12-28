@@ -21,6 +21,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tungstenite::WebSocket;
 
+/// The most one `read_file` gives and one `write_file` takes.
+const FILE_BOUND: usize = 10_000_000;
+
 /// A working directory of its own, and the workspaces of the packages a test
 /// names; all are removed at the end.
 struct Place {
@@ -98,14 +101,21 @@ fn serve(ws: &mut WebSocket<TcpStream>, workdir: &Path) -> (String, String) {
             }
             "read_file" => match std::fs::read(&path) {
                 Ok(bytes) => json!({"type": "result", "id": id, "ok": true,
-                    "content_b64": B64.encode(&bytes), "size": bytes.len(), "truncated": false}),
+                    "content_b64": B64.encode(&bytes[..bytes.len().min(FILE_BOUND)]),
+                    "size": bytes.len(), "truncated": bytes.len() > FILE_BOUND}),
                 Err(e) => json!({"type": "result", "id": id, "ok": false, "error": e.to_string()}),
             },
             "write_file" => {
                 let bytes = B64.decode(frame["content_b64"].as_str().unwrap()).unwrap();
+                assert!(bytes.len() <= FILE_BOUND, "a write over the bound");
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                std::fs::write(&path, &bytes).unwrap();
-                json!({"type": "result", "id": id, "ok": true, "size": bytes.len()})
+                let mut whole = match frame["append"].as_bool() {
+                    Some(true) => std::fs::read(&path).unwrap(),
+                    _ => Vec::new(),
+                };
+                whole.extend(&bytes);
+                std::fs::write(&path, &whole).unwrap();
+                json!({"type": "result", "id": id, "ok": true, "size": whole.len()})
             }
             "usage" => continue,
             "log" => {
@@ -751,4 +761,47 @@ fn a_check_that_writes_outside_its_workspace_never_reaches_the_lead_as_certified
     drop(asked);
     drop(ws);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The evaluator gives and takes at most 10 MB of a file at a time. The text
+/// reader needs nothing but Python itself, so this runs anywhere.
+#[test]
+fn a_document_longer_than_one_read_is_read_and_kept_whole() {
+    let place = Place::new("long");
+    let lines = 24_000;
+    let said = " as built".repeat(50);
+    let text: String = (1..=lines)
+        .map(|n| format!("reading {n} mm{said}\n"))
+        .collect();
+    assert!(text.len() > FILE_BOUND);
+    std::fs::write(place.at("it's long.txt"), &text).unwrap();
+    let (base, asked) = model(move |n, _| match n {
+        0 => call("r", "read_document", json!({"path": "it's long.txt"})),
+        _ => call("end", "finish", json!({"summary": "Read."})),
+    });
+    let settings = [
+        ("OM_PLE_SUBAGENTS", "0"),
+        ("OM_PLE_PYTHON", "/usr/bin/python3"),
+        (
+            "OM_PLE_READERS",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/readers"),
+        ),
+    ];
+    let (mut ws, _) = connect_keeping("gemini-test", &base, &settings, false);
+    send(&mut ws, place.task(3600, "Read it."));
+    let (done, logs) = serve(&mut ws, &place.dir);
+    assert_eq!(done, "Read.", "{logs}");
+
+    let asked = asked.lock().unwrap();
+    let shown = results(&asked[1])[0].to_string();
+    let (_, rest) = shown
+        .split_once("its whole text is in ")
+        .unwrap_or_else(|| panic!("{shown}"));
+    let kept = rest.lines().next().unwrap();
+    let whole = std::fs::read_to_string(kept).unwrap();
+    let _ = std::fs::remove_file(kept);
+    assert!(whole.len() > FILE_BOUND);
+    assert_eq!(whole.matches("\treading ").count(), lines);
+    let last = format!("line={lines}\treading {lines} mm{said}");
+    assert_eq!(whole.lines().last(), Some(last.as_str()));
 }
