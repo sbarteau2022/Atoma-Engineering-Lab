@@ -1,0 +1,96 @@
+8bit REPLAY length=128 Ok(50)
+8bit TOKENS length=128 arm=read64 as_read64=true 
+8bit TOKENS length=128 arm=read512 as_read64=true 
+8bit TOKENS length=128 arm=kept as_read64=true 
+8bit TOKENS length=128 arm=lost as_read64=true 
+8bit TOKENS length=128 arm=ssd as_read64=true 
+8bit REPLAY length=512 Ok(56)
+8bit TOKENS length=512 arm=read64 as_read64=true 
+8bit TOKENS length=512 arm=read512 as_read64=true 
+8bit TOKENS length=512 arm=kept as_read64=true 
+8bit TOKENS length=512 arm=lost as_read64=true 
+8bit TOKENS length=512 arm=ssd as_read64=true 
+8bit REPLAY length=1024 Ok(64)
+8bit TOKENS length=1024 arm=read64 as_read64=true 
+8bit TOKENS length=1024 arm=read512 as_read64=true 
+8bit TOKENS length=1024 arm=kept as_read64=true 
+8bit TOKENS length=1024 arm=lost as_read64=true 
+8bit TOKENS length=1024 arm=ssd as_read64=true 
+8bit REPLAY length=2048 Ok(112)
+8bit TOKENS length=2048 arm=read64 as_read64=true 
+8bit TOKENS length=2048 arm=read512 as_read64=true 
+8bit TOKENS length=2048 arm=kept as_read64=true 
+8bit TOKENS length=2048 arm=lost as_read64=true 
+8bit TOKENS length=2048 arm=ssd as_read64=true 
+8bit 128 read64 8 first 190 (182-206) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 128 read512 8 first 163 (159-167) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 128 kept 8 first 38 (36-46) load 0 hits {'128'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 128 lost 8 first 206 (193-270) load 5479 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 128 ssd 8 first 798 (685-1373) load 7966 hits {'128'} spill/state-pair 111.7 restore 87 rp {'2'} {'1'} disk 608649216
+8bit 128 ssd/read512 4.904 kept/read512 0.233 load ssd/lost 1.454 ssd/kept 21.03
+8bit 512 read64 8 first 655 (633-722) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 512 read512 8 first 507 (480-530) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 512 kept 8 first 36 (32-50) load 0 hits {'512'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 512 lost 8 first 696 (661-893) load 5352 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 512 ssd 8 first 1618 (1398-2063) load 8792 hits {'512'} spill/state-pair 131.7 restore 128 rp {'8'} {'1'} disk 860504064
+8bit 512 ssd/read512 3.189 kept/read512 0.071 load ssd/lost 1.643 ssd/kept 44.76
+8bit 1024 read64 8 first 1271 (1245-1360) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 1024 read512 8 first 983 (970-993) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 1024 kept 8 first 38 (35-45) load 0 hits {'1024'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 1024 lost 8 first 1294 (1266-1368) load 5101 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 1024 ssd 8 first 2206 (1876-2432) load 8856 hits {'1024'} spill/state-pair 132.3 restore 145 rp {'16'} {'1'} disk 1196310528
+8bit 1024 ssd/read512 2.243 kept/read512 0.038 load ssd/lost 1.736 ssd/kept 58.59
+8bit 2048 read64 8 first 2519 (2468-2551) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 2048 read512 8 first 1904 (1896-1914) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 2048 kept 8 first 43 (41-48) load 0 hits {'2048'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 2048 lost 8 first 2544 (2491-2685) load 10154 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+8bit 2048 ssd 8 first 3872 (3371-5217) load 18017 hits {'2048'} spill/state-pair 124.1 restore 188 rp {'32'} {'1'} disk 2539536384
+8bit 2048 ssd/read512 2.033 kept/read512 0.023 load ssd/lost 1.774 ssd/kept 89.83
+4bit REPLAY length=128 Ok(50)
+4bit TOKENS length=128 arm=read64 as_read64=true 
+4bit TOKENS length=128 arm=read512 as_read64=false 
+4bit TOKENS length=128 arm=kept as_read64=true 
+4bit TOKENS length=128 arm=lost as_read64=true 
+4bit TOKENS length=128 arm=ssd as_read64=true 
+4bit REPLAY length=512 Ok(56)
+4bit TOKENS length=512 arm=read64 as_read64=true 
+4bit TOKENS length=512 arm=read512 as_read64=true 
+4bit TOKENS length=512 arm=kept as_read64=true 
+4bit TOKENS length=512 arm=lost as_read64=true 
+4bit TOKENS length=512 arm=ssd as_read64=true 
+4bit REPLAY length=1024 Ok(64)
+4bit TOKENS length=1024 arm=read64 as_read64=true 
+4bit TOKENS length=1024 arm=read512 as_read64=false 
+4bit TOKENS length=1024 arm=kept as_read64=true 
+4bit TOKENS length=1024 arm=lost as_read64=true 
+4bit TOKENS length=1024 arm=ssd as_read64=true 
+4bit REPLAY length=2048 Ok(112)
+4bit TOKENS length=2048 arm=read64 as_read64=true 
+4bit TOKENS length=2048 arm=read512 as_read64=true 
+4bit TOKENS length=2048 arm=kept as_read64=true 
+4bit TOKENS length=2048 arm=lost as_read64=true 
+4bit TOKENS length=2048 arm=ssd as_read64=true 
+4bit 128 read64 8 first 196 (180-235) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 128 read512 8 first 167 (159-234) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 128 kept 8 first 44 (33-66) load 0 hits {'128'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 128 lost 8 first 215 (199-346) load 5876 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 128 ssd 8 first 1018 (860-1165) load 8910 hits {'128'} spill/state-pair 138.0 restore 115 rp {'2'} {'1'} disk 608649216
+4bit 128 ssd/read512 6.082 kept/read512 0.263 load ssd/lost 1.516 ssd/kept 23.11
+4bit 512 read64 8 first 668 (634-702) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 512 read512 8 first 499 (487-517) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 512 kept 8 first 35 (30-39) load 0 hits {'512'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 512 lost 8 first 682 (645-725) load 5405 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 512 ssd 8 first 1821 (1523-2370) load 8909 hits {'512'} spill/state-pair 145.3 restore 150 rp {'8'} {'1'} disk 860504064
+4bit 512 ssd/read512 3.648 kept/read512 0.070 load ssd/lost 1.648 ssd/kept 52.16
+4bit 1024 read64 8 first 1266 (1222-1298) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 1024 read512 8 first 972 (953-1003) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 1024 kept 8 first 33 (30-36) load 0 hits {'1024'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 1024 lost 8 first 1284 (1257-1314) load 5043 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 1024 ssd 8 first 2523 (1890-3883) load 9145 hits {'1024'} spill/state-pair 149.3 restore 178 rp {'16'} {'1'} disk 1196310528
+4bit 1024 ssd/read512 2.594 kept/read512 0.034 load ssd/lost 1.814 ssd/kept 75.76
+4bit 2048 read64 8 first 2557 (2442-2662) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 2048 read512 8 first 1928 (1912-1975) load 0 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 2048 kept 8 first 46 (40-54) load 0 hits {'2048'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 2048 lost 8 first 2617 (2538-2643) load 10465 hits {'0'} spill/state-pair 0.0 restore 0 rp {'0'} {'0'} disk 0
+4bit 2048 ssd 8 first 4508 (3770-5509) load 19682 hits {'2048'} spill/state-pair 143.8 restore 247 rp {'32'} {'1'} disk 2539536384
+4bit 2048 ssd/read512 2.338 kept/read512 0.024 load ssd/lost 1.881 ssd/kept 98.65

@@ -1,0 +1,18 @@
+PR-REUSE-M1, read 2026-12-28 (Actions run 52286405010, both widths, 8 rounds; run/ holds the lines and run/read.py prints the medians).
+
+First token in ms, medians, 8 bits / 4 bits          length 128      512          1,024         2,048
+  read512  read whole, main's default               163 / 167    507 / 499    983 / 972     1904 / 1928
+  read64   read whole a page at a time              190 / 196    655 / 668   1271 / 1266    2519 / 2557
+  kept     taken from memory                         38 / 44      36 / 35      38 / 33        43 / 46
+  ssd      taken back from the disk                 798 / 1018  1618 / 1821  2206 / 2523    3872 / 4508
+S1 holds. kept and ssd give read64's 16 tokens at every length and width; every record replays; no round is void.
+S2 fails. ssd over read512 is 2.0 to 6.1; the line was 0.5.
+S3 holds. kept over read512 is 0.023 to 0.071 at 512 and above.
+S4 fails. The load with the spills takes 1.45 to 1.88 times as long as without; the line was 1.5 at every length and width.
+Why ssd is slow (derived from the store's own times; no line of the PREREG). Taking back takes 87 to 247 ms. The rest of the first token, 0.7 to
+  4.2 s, matches the spills made while room is found for the prompt that comes back: each page given up is written with its 20 MB state, with a
+  sync, on the step, 110 to 150 ms a pair here. At a state every page nearly all of what is written is states nobody asks for: a hit takes back
+  one. Without spills on the step the parts add up to about 0.13 to 0.29 s: an estimate, not a run.
+By the PREREG: the store works on Metal; the proposal is to move the spill off the step first. PR-OFF-1b stays as it is: this disk is a cloud
+  machine's, about 0.15 GB/s with syncs, and the owner's SSD should write faster.
+Beside it: with reuse on, a prompt's first reading is a page at a time and not in pieces of 512, so it takes about 1.3 times as long.
