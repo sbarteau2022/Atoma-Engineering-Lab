@@ -25,7 +25,7 @@ mkdir -p "$OUT_DIR"
 WORK=$(mktemp -d "$OUT_DIR/run.XXXXXX")
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests)
 
-ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn test_fx_gdn test_qmv_rows_emulated)
+ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn test_fx_gdn test_qmv_rows_emulated test_cuda_rows_emulated)
 
 MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
 MLX_NOTE=""
@@ -66,7 +66,7 @@ is_mlx_test() {
 sources_for() {
     case "$1" in
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
-        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn) echo "" ;;
+        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_cuda_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_mlx_step_program | test_mlx_fx_step)
@@ -143,6 +143,21 @@ plan() {
         fi
         flags+=(-I"$gen")
         kind=emulated
+    fi
+    # The NVIDIA texts of rt_cuda_rows.h, each a raw string of the function that names it.
+    if [ "$t" = test_cuda_rows_emulated ]; then
+        gen="$WORK/gen-cuda"
+        mkdir -p "$gen"
+        awk -v dir="$gen" '/^inline const char\* cuda_[a-z_]*\(\) \{$/ { name = $4; sub(/\(\)/, "", name) }
+            /^    return R"CUDA\($/ { on = 1; n++; next } /^\)CUDA";$/ { on = 0 } on { print >(dir "/" name ".inc") }
+            END { if (n != 4) exit 1 }' native/rt/rt_cuda_rows.h ||
+            why="rt_cuda_rows.h does not hold its four CUDA raw strings (file=native/rt/rt_cuda_rows.h)"
+        if [ -n "$why" ]; then
+            short=body
+            return 1
+        fi
+        flags+=(-I"$gen" -Wno-unknown-pragmas)  # NVIDIA's unroll means nothing to this compiler
+        kind=emulated-cuda
     fi
     if is_mlx_test "$t"; then
         if [ -z "${OM_MLX_ROOT:-}" ]; then

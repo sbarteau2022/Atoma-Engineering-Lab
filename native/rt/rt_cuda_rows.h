@@ -13,6 +13,9 @@
 // native/rt/tests/test_cuda_rows_emulated.cpp runs these texts thread by thread.
 #pragma once
 
+#include <string>
+#include <vector>
+
 namespace rt {
 
 // Shared by the three bodies.
@@ -124,11 +127,11 @@ inline const char* cuda_qmv_rows_body() {
 )CUDA";
 }
 
-// The gated-delta recurrence over the T tokens of one sequence: each token's update starts from the state the token
-// before it left. q, k [T, Hk, Dk], v [T, Hv, Dv] and beta [T, Hv] bfloat16, g [T, Hv] and state [Hv, Dv, Dk] float32;
-// y [T, Hv, Dv] bfloat16 and the state after the last token. A warp holds one row of the state for the whole launch,
-// so T tokens read and write the state once. The first SKIP tokens only move the state (tokens accepted earlier,
-// whose outputs are known): y holds the T - SKIP after them.
+// The gated-delta recurrence over T tokens of each of S sequences: a token's update starts from the state the token
+// before it left. q, k [S, T, Hk, Dk], v [S, T, Hv, Dv] and beta [S, T, Hv] bfloat16, g [S, T, Hv] and state
+// [S, Hv, Dv, Dk] float32; y [S, T, Hv, Dv] bfloat16, and the state after every token, each an array [S, Hv, Dv, Dk]
+// of its own, so that keeping one of them keeps nothing of the others. A warp holds one row of the state for the whole
+// launch, so T tokens read the state once.
 inline const char* cuda_gdn_rows_body() {
     return R"CUDA(
   constexpr int N = Dk / 32;
@@ -136,13 +139,18 @@ inline const char* cuda_gdn_rows_body() {
   const int hv = blockIdx.y;
   const int dv = blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
   const int hk = hv / (Hv / Hk);
-  const float* from = state + size_t(hv * Dv + dv) * Dk + lane * N;
+  const int seq = blockIdx.z;
+  const size_t at = (size_t(seq * Hv + hv) * Dv + dv) * Dk + lane * N;
+  RT_AFTER  // float* after[T], the arrays the states go to
+  const float* from = state + at;
   float st[N];
 #pragma unroll
   for (int i = 0; i < N; ++i) st[i] = from[i];
+#pragma unroll
   for (int t = 0; t < T; ++t) {
-    const uint32_t* kp = reinterpret_cast<const uint32_t*>(k) + (size_t(t * Hk + hk) * Dk + lane * N) / 2;
-    const uint32_t* qp = reinterpret_cast<const uint32_t*>(q) + (size_t(t * Hk + hk) * Dk + lane * N) / 2;
+    const int row = seq * T + t;
+    const uint32_t* kp = reinterpret_cast<const uint32_t*>(k) + (size_t(row * Hk + hk) * Dk + lane * N) / 2;
+    const uint32_t* qp = reinterpret_cast<const uint32_t*>(q) + (size_t(row * Hk + hk) * Dk + lane * N) / 2;
     float kr[N];
     float qr[N];
 #pragma unroll
@@ -152,7 +160,7 @@ inline const char* cuda_gdn_rows_body() {
       qr[2 * i] = rt_bf_lo(qp[i]);
       qr[2 * i + 1] = rt_bf_hi(qp[i]);
     }
-    const float gate = g[t * Hv + hv];
+    const float gate = g[row * Hv + hv];
     float mem = 0.0f;
 #pragma unroll
     for (int i = 0; i < N; ++i) {
@@ -160,8 +168,8 @@ inline const char* cuda_gdn_rows_body() {
       mem = fmaf(st[i], kr[i], mem);
     }
     mem = rt_lanes_sum(mem);
-    const float gap = __uint_as_float(uint32_t(reinterpret_cast<const uint16_t*>(v)[size_t(t * Hv + hv) * Dv + dv]) << 16) - mem;
-    const float move = gap * __uint_as_float(uint32_t(reinterpret_cast<const uint16_t*>(beta)[t * Hv + hv]) << 16);
+    const float gap = __uint_as_float(uint32_t(reinterpret_cast<const uint16_t*>(v)[size_t(row * Hv + hv) * Dv + dv]) << 16) - mem;
+    const float move = gap * __uint_as_float(uint32_t(reinterpret_cast<const uint16_t*>(beta)[row * Hv + hv]) << 16);
     float o = 0.0f;
 #pragma unroll
     for (int i = 0; i < N; ++i) {
@@ -169,16 +177,27 @@ inline const char* cuda_gdn_rows_body() {
       o = fmaf(st[i], qr[i], o);
     }
     o = rt_lanes_sum(o);
-    if (lane == 0 && t >= SKIP) y[size_t((t - SKIP) * Hv + hv) * Dv + dv] = OutT(o);
-  }
-  float* to = state_out + size_t(hv * Dv + dv) * Dk + lane * N;
+    if (lane == 0) y[size_t(row * Hv + hv) * Dv + dv] = OutT(o);
 #pragma unroll
-  for (int i = 0; i < N; ++i) to[i] = st[i];
+    for (int i = 0; i < N; ++i) after[t][at + i] = st[i];
+  }
 )CUDA";
 }
+// What the states of T tokens are called as a kernel's outputs, and the RT_AFTER of its header.
+inline std::vector<std::string> cuda_gdn_rows_states(int tokens) {
+    std::vector<std::string> names;
+    for (int t = 0; t < tokens; ++t) names.push_back("after_" + std::to_string(t));
+    return names;
+}
+inline std::string cuda_gdn_rows_header(int tokens) {
+    std::string all;
+    for (const std::string& name : cuda_gdn_rows_states(tokens)) all += (all.empty() ? "" : ", ") + name;
+    return std::string(cuda_rows_header()) + "#define RT_AFTER float* const after[" + std::to_string(tokens) + "] = {" + all +
+           "};\n";
+}
 
-// The depthwise convolution of a line of tokens: line [K - 1 + T, C] bfloat16, taps [C, K] bfloat16; y [T, C]
-// bfloat16, token t from line rows t .. t + K - 1.
+// The depthwise convolution of T tokens: taps [C, K] and y [T, C], bfloat16. Token t reads the K rows of line [.., C]
+// from t * STEP on: STEP 1 for the tokens of one sequence, whose windows overlap, K for a window each.
 inline const char* cuda_conv_rows_body() {
     return R"CUDA(
   const int c = blockIdx.x * blockDim.x + threadIdx.x;
@@ -189,7 +208,7 @@ inline const char* cuda_conv_rows_body() {
       float sum = 0.0f;
 #pragma unroll
       for (int j = 0; j < K; ++j)
-        sum = fmaf(__uint_as_float(uint32_t(xp[size_t(t + j) * C]) << 16), __uint_as_float(uint32_t(tp[j]) << 16), sum);
+        sum = fmaf(__uint_as_float(uint32_t(xp[size_t(t * STEP + j) * C]) << 16), __uint_as_float(uint32_t(tp[j]) << 16), sum);
       y[size_t(t) * C + c] = OutT(sum);
     }
   }
