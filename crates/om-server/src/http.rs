@@ -122,6 +122,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::{GracefulShutdown, Watcher};
+use om_drive::lane::NO_LANE;
 use om_drive::MemoryWatch;
 use om_edge::admit::{admit, meant_for_us, Denied, AUTH_SEQ};
 use om_edge::limits::{EdgeLimits, LimitField, BODY_UNIT};
@@ -629,6 +630,9 @@ fn backend_json(r: &BackendInfo) -> serde_json::Value {
     engine["regulator"] = r.regulator.into();
     engine["identity"] = r.identity.clone().into();
     engine["activation_digest"] = r.activation.clone().into();
+    let draft = r.draft.as_ref();
+    engine["draft"] = draft.map_or(NO_LANE, |d| &d.value).into();
+    engine["draft_source"] = draft.map(|d| d.source.clone()).into();
     engine["run_dir"] = r.run_dir.clone().into();
     // Packet SEAL: the run record's id, also sent as `x-om-record`.
     engine["record"] = r.record.map(|d| d.to_string()).into();
@@ -1508,6 +1512,7 @@ mod tests {
             regulator: "shadow",
             identity: "ab".into(),
             activation: "cd".into(),
+            draft: Some(crate::AttachFact::new("draft", "off", "measured")),
             run_dir: "/r".into(),
             pages: 1,
             page_tokens: 16,
@@ -1530,13 +1535,21 @@ mod tests {
         assert_eq!(j["pipeline_depth"], 1);
         assert_eq!(j["pipeline_depth_asked"], 2);
         assert_eq!(j["no_step_ahead"], "typed_index");
+        assert_eq!(j["draft_source"], "measured");
         let open = BackendInfo {
+            draft: None,
             pipeline_depth: 2,
             no_step_ahead: None,
             sched_policy: "fcfs-lazy-lru",
             ..info
         };
-        assert!(backend_json(&open)["no_step_ahead"].is_null());
+        let open = backend_json(&open);
+        assert!(open["no_step_ahead"].is_null());
+        assert_eq!(
+            (&j["draft"], &open["draft"]),
+            (&"off".into(), &"off".into())
+        );
+        assert!(open["draft_source"].is_null());
         assert_eq!(j["cancel_refusals"], 1);
         assert_eq!(j["pump_faults"], 2);
         assert_eq!(j["lost_faults"], 3);

@@ -543,7 +543,28 @@ pub struct StepReport {
     /// left in every page and snapshot it may have written, taken by the
     /// engine at the end of the step (packet ASYNC-1); `None` with capture off.
     pub capture: Option<StepCapture>,
+    /// With ranks on ([`Engine::set_tops`]), what the model ranked next, one
+    /// entry a sequence in plan order (packet DRAFT-M1); empty with ranks off.
+    pub tops: Vec<SeqTops>,
 }
+
+/// What the model ranked next after the tokens a step gave one sequence
+/// (`rt_engine_tops_get`, packet DRAFT-M1).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeqTops {
+    /// For each token in [`SeqReport::tokens`], the likeliest tokens of the
+    /// row it was picked from, itself first. Empty for a sequence that failed
+    /// or was not sampled greedily.
+    pub rows: Vec<[u32; TOP_IDS]>,
+    /// The [`TOP_LAST`] likeliest tokens of the last row, each with minus its
+    /// log-probability in 1/1000 (at most 65,535). Empty as `rows` is.
+    pub last: Vec<(u32, u32)>,
+}
+
+/// How many tokens a row of [`SeqTops::rows`] names, and how many
+/// [`SeqTops::last`].
+pub const TOP_IDS: usize = abi::RT_TOP_IDS;
+pub const TOP_LAST: usize = abi::RT_TOP_LAST;
 
 /// What one step left in the pages and snapshots it may have written: for
 /// each sequence the pages holding positions `[context_len, context_len +
@@ -946,6 +967,19 @@ mod sys {
         ) -> i32;
         fn rt_engine_idle(engine: *const RtEngine, err: *mut abi::rt_error) -> i32;
         fn rt_engine_set_capture(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_set_tops(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
+        fn rt_engine_tops_get(
+            engine: *const RtEngine,
+            ticket: u64,
+            seq_id: u64,
+            ids: *mut u32,
+            ids_capacity: u64,
+            last: *mut u32,
+            odds: *mut u32,
+            tokens: *mut u64,
+            err: *mut abi::rt_error,
+        ) -> i32;
+        fn rt_engine_hold_ahead(engine: *mut RtEngine, on: u32, err: *mut abi::rt_error) -> i32;
         fn rt_capture_read(
             engine: *mut RtEngine,
             ticket: u64,
@@ -1431,6 +1465,46 @@ mod sys {
         unsafe { rt_engine_set_capture(h.engine.as_ptr(), u32::from(on), err) }
     }
 
+    pub fn set_tops(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_set_tops(h.engine.as_ptr(), u32::from(on), err) }
+    }
+
+    /// `out` holds a row of `RT_TOP_IDS` for each token the sequence may have.
+    pub fn tops_get(
+        h: &Handle,
+        ticket: u64,
+        seq_id: u64,
+        rows: &mut [[u32; abi::RT_TOP_IDS]],
+        last: [&mut [u32; abi::RT_TOP_LAST]; 2],
+        tokens: &mut u64,
+        err: &mut abi::rt_error,
+    ) -> i32 {
+        let ids = rows.as_flattened_mut();
+        let [last, odds] = last;
+        // SAFETY: `h` is live; `ids` is an exclusive slice of the capacity
+        // stated beside it, `last` and `odds` are of the RT_TOP_LAST entries
+        // the callee writes, and `tokens` and `err` are exclusive references.
+        unsafe {
+            rt_engine_tops_get(
+                h.engine.as_ptr(),
+                ticket,
+                seq_id,
+                ids.as_mut_ptr(),
+                ids.len() as u64,
+                last.as_mut_ptr(),
+                odds.as_mut_ptr(),
+                tokens,
+                err,
+            )
+        }
+    }
+
+    pub fn hold_ahead(h: &Handle, on: bool, err: &mut abi::rt_error) -> i32 {
+        // SAFETY: as `set_overlap`.
+        unsafe { rt_engine_hold_ahead(h.engine.as_ptr(), u32::from(on), err) }
+    }
+
     pub fn capture_read(
         h: &Handle,
         ticket: u64,
@@ -1612,6 +1686,8 @@ pub struct Engine {
     next_stamp: u64,
     /// Step capture is on ([`Engine::set_capture`], packet ASYNC-1).
     capture: bool,
+    /// Ranks are on ([`Engine::set_tops`], packet DRAFT-M1).
+    tops: bool,
 }
 
 impl Engine {
@@ -1768,6 +1844,7 @@ impl Engine {
             hidden,
             write_stamps: vec![0; caps.page_count as usize],
             capture: false,
+            tops: false,
             next_stamp: 0,
             caps,
         })
@@ -2296,6 +2373,29 @@ impl Engine {
         Ok(())
     }
 
+    /// Asks for what the model ranked next (`rt_engine_set_tops`, packet
+    /// DRAFT-M1): with it on, every report carries [`StepReport::tops`]. No
+    /// token, page or state changes. `BUSY` while a step is in flight; one
+    /// the engine enqueued ahead under the other setting is dropped.
+    pub fn set_tops(&mut self, on: bool) -> Result<(), OmError> {
+        self.call("set_tops", |h, err| sys::set_tops(h, on, err))?;
+        self.tops = on;
+        Ok(())
+    }
+
+    /// Whether the next step is ranked ([`Engine::set_tops`]).
+    pub fn ranks(&self) -> bool {
+        self.tops
+    }
+
+    /// While on, the engine enqueues no step ahead of the caller
+    /// (`rt_engine_hold_ahead`, packet DRAFT-M1): for the step after which
+    /// the caller sends drafts. No output changes. `BUSY` while a step is in
+    /// flight.
+    pub fn hold_ahead(&mut self, on: bool) -> Result<(), OmError> {
+        self.call("hold_ahead", |h, err| sys::hold_ahead(h, on, err))
+    }
+
     /// Submits `plan` without waiting (packet ASYNC-1): the depth-2 loop
     /// holds two of these. `drafts` as [`Engine::run_drafted`]; `relay` names
     /// the sequences whose one query token (the placeholder 0) is the token
@@ -2393,6 +2493,12 @@ impl Engine {
             self.check_logits_count(&pending, &result, logits_floats)?;
         }
         let seqs = self.build_seqs(&pending, &result)?;
+        let tops = if self.tops {
+            self.take_tops(pending.ticket, &seqs)
+                .map_err(RunFailure::Binding)?
+        } else {
+            Vec::new()
+        };
         let logits = if failed_step {
             Vec::new()
         } else {
@@ -2414,7 +2520,34 @@ impl Engine {
                 done_ns: result.detail.done_ns,
             },
             capture,
+            tops,
         })
+    }
+
+    /// Reads what the step's rows ranked next, one entry a sequence.
+    fn take_tops(&self, ticket: u64, seqs: &[SeqReport]) -> Result<Vec<SeqTops>, OmError> {
+        let read = |s: &SeqReport| {
+            let mut rows = vec![[0; TOP_IDS]; s.tokens.len()];
+            let (mut ids, mut odds, mut tokens) = ([0; TOP_LAST], [0; TOP_LAST], 0);
+            self.call("tops", |h, err| {
+                let last = [&mut ids, &mut odds];
+                sys::tops_get(h, ticket, s.seq_id, &mut rows, last, &mut tokens, err)
+            })?;
+            if tokens == 0 {
+                return Ok(SeqTops::default());
+            }
+            // The greedy pick is the first of its row, or the row is not the one the token came from.
+            if !rows.iter().map(|r| r[0]).eq(s.tokens.iter().copied()) {
+                return Err(refuse(
+                    "tops",
+                    "the ranks are not those of the tokens the step returned",
+                    format!("ticket={ticket}, seq_id={}, rows={tokens}", s.seq_id),
+                ));
+            }
+            let last = ids.into_iter().zip(odds).collect();
+            Ok(SeqTops { rows, last })
+        };
+        seqs.iter().map(read).collect()
     }
 
     /// Waits for the step and collects it into `result`.

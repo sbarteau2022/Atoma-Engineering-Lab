@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from . import tables
 from .facts import Fact, Reading, Unread, revision_hints
 
 NS = {
@@ -82,6 +83,7 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
 
 def _sheet(xml: bytes, name: str, shared, fmts, reading: Reading) -> None:
     root = ET.fromstring(xml)
+    first = len(reading.facts)
     for c in root.iter(f"{{{NS['m']}}}c"):
         ref = c.get("r")
         typ = c.get("t", "n")
@@ -126,3 +128,44 @@ def _sheet(xml: bytes, name: str, shared, fmts, reading: Reading) -> None:
         reading.add(Fact(kind, value, unit, place, value, extra=extra))
         if kind == "text":
             revision_hints(reading, value, f"{name}!{ref}")
+    _surround(reading, reading.facts[first:])
+
+
+def _surround(reading: Reading, cells: list[Fact]) -> None:
+    """Gives each cell of a sheet its column's header, its row's label, the
+    notes above its table and the unit these name."""
+    at = {}
+    for fact in cells:
+        m = _REF.fullmatch(fact.place["cell"] or "")
+        if m:
+            at[int(m.group(2)), _col(m.group(1))] = fact
+    if not at:
+        return
+    order = sorted({r for r, _ in at})
+    width = max(c for _, c in at)
+    # An empty row between two others stays, since it parts two tables.
+    numbers = sorted(set(order) | {r - 1 for r in order if r - 1 not in order and r > order[0]})
+    rows = [[at[r, c].value if (r, c) in at else "" for c in range(1, width + 1)] for r in numbers]
+    said = lambda i: "; ".join(v for v in rows[i] if v)
+    for head, notes, r in tables.split(rows):
+        if r is None or head is None:
+            continue
+        header, row = rows[head], rows[r]
+        ucol = tables.unit_column(header)
+        first = next((c for c, v in enumerate(row) if v.strip()), 0)
+        for c, text in enumerate(row):
+            fact = at.get((numbers[r], c + 1))
+            if fact is None:
+                continue
+            tables.surround(fact.place, header[c].strip(), row[first] if c > first else None,
+                            "; ".join(map(said, notes)))
+            if c == ucol or fact.kind != "cell":
+                continue
+            unit, source = tables.header_unit(header[c]), "column header"
+            if not unit and ucol is not None:
+                unit, source = row[ucol].strip(), "unit column"
+            if not unit:
+                unit, source = tables.note_unit(fact.place.get("note", ""), header[c]), "note above the table"
+            if unit and "note" not in fact.extra and not fact.extra.get("error"):
+                fact.unit = unit
+                fact.extra["unit_source"] = source

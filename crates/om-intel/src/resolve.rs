@@ -125,11 +125,16 @@ impl fmt::Display for Style {
     }
 }
 
+/// The rows of a verify pass the MLX executor takes: a sequence's own token
+/// and 1, 3, 7 or 15 drafts (`validate_mlx_step`, R-036's widths).
+pub const VERIFY_ROWS: [u32; 4] = [2, 4, 8, 16];
+
 /// The bands a served step can fall in (K-R3): a prefill chunk of 1 to
-/// `prefill_rows` rows at any context, and a decode pass of any number of
+/// `prefill_rows` rows at any context, a decode pass of any number of
 /// one-token rows once a prompt is held (a context of two or more after the
-/// step). The server binds these at attach with its page as the chunk;
-/// [`select_kernels`] binds them with [`PREFILL_CHUNK`].
+/// step), and a verify pass of [`VERIFY_ROWS`]. The server binds these at
+/// attach with its page as the chunk; [`select_kernels`] binds them with
+/// [`PREFILL_CHUNK`].
 pub fn served_bands(prefill_rows: u32) -> Vec<Band> {
     let mut bands = bands_within(
         Phase::PrefillChunk,
@@ -150,6 +155,19 @@ pub fn served_bands(prefill_rows: u32) -> Vec<Band> {
             max: u32::MAX,
         },
     ));
+    for rows in VERIFY_ROWS {
+        bands.extend(bands_within(
+            Phase::Verify,
+            RowSpan {
+                min: rows,
+                max: rows,
+            },
+            ContextSpan {
+                min: rows + 1,
+                max: u32::MAX,
+            },
+        ));
+    }
     bands
 }
 

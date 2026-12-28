@@ -25,7 +25,7 @@ mkdir -p "$OUT_DIR"
 WORK=$(mktemp -d "$OUT_DIR/run.XXXXXX")
 FLAGS=(-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g -pthread -DRT_TESTING -Inative/rt -Inative/rt/tests)
 
-ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn test_fx_gdn test_qmv_rows_emulated)
+ALL_TESTS=(test_plan_validator test_pools test_sha256 test_content_tag test_attention test_position test_reference_executor test_engine test_rope_tppe_ab test_diag test_completion test_fault test_substrate test_qmv_rows_check test_sampling test_pmath test_exact_qmv test_fx test_fx_qmv test_fx_kernels test_fx_ops test_fx_attn test_fx_gdn test_qmv_rows_emulated test_cuda_rows_emulated)
 
 MLX_TESTS=(test_paged_decode test_qmv_rows test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
 MLX_NOTE=""
@@ -49,24 +49,26 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
     fi
     if [ "$(uname -s)" = Darwin ]; then
         ALL_TESTS+=("${MLX_TESTS[@]}")
+        MLX_NOTE="MLX kernel suites not run (no CUDA on this machine): test_mlx_cuda_rows"
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -lobjc -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)" -framework Accelerate)
     else
         ALL_TESTS+=(test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
         MLX_NOTE="MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows"
+        if [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then ALL_TESTS+=(test_mlx_cuda_rows); else MLX_NOTE="$MLX_NOTE; (no CUDA): test_mlx_cuda_rows"; fi
     fi
 else
-    MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]}"
+    MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]} test_mlx_cuda_rows"
 fi
 
 is_mlx_test() {
-    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_fx_step) return 0 ;; *) return 1 ;; esac
+    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_fx_step | test_mlx_cuda_rows) return 0 ;; *) return 1 ;; esac
 }
 
 sources_for() {
     case "$1" in
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
-        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn) echo "" ;;
+        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_cuda_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_cuda_rows) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_mlx_step_program | test_mlx_fx_step)
@@ -127,22 +129,17 @@ plan() {
     if [ "$kind" = optimized ]; then
         flags+=(-O2 -D_GLIBCXX_ASSERTIONS -D_LIBCPP_HARDENING_MODE=_LIBCPP_HARDENING_MODE_FAST)
     fi
-    # The emulated row kernel compiles the Metal body of rt_qmv_rows.h as C++: take the raw string out of the header.
-    if [ "$t" = test_qmv_rows_emulated ]; then
-        gen="$WORK/gen"
-        mkdir -p "$gen"
-        awk '/^    return R"METAL\($/ { on = 1; n++; next } /^\)METAL";$/ { on = 0 } on { print } END { if (n != 1) exit 1 }' \
-            native/rt/rt_qmv_rows.h >"$gen/rt_qmv_rows_body.inc" ||
-            why="rt_qmv_rows.h does not hold exactly one METAL raw string (file=native/rt/rt_qmv_rows.h)"
-        if [ -z "$why" ] && [ ! -s "$gen/rt_qmv_rows_body.inc" ]; then
-            why="the METAL raw string of rt_qmv_rows.h is empty (file=native/rt/rt_qmv_rows.h)"
-        fi
-        if [ -n "$why" ]; then
+    # The emulated row kernels compile the GPU texts of rt_qmv_rows.h and rt_cuda_rows.h as C++.
+    if [ "$t" = test_qmv_rows_emulated ] || [ "$t" = test_cuda_rows_emulated ]; then
+        gen="$WORK/gen-$t"
+        if ! why="$(native/rt/tests/emulated_texts.sh "$gen" 2>&1)"; then
             short=body
             return 1
         fi
         flags+=(-I"$gen")
         kind=emulated
+        # NVIDIA's unroll means nothing to this compiler.
+        if [ "$t" = test_cuda_rows_emulated ]; then flags+=(-Wno-unknown-pragmas); kind=emulated-cuda; fi
     fi
     if is_mlx_test "$t"; then
         if [ -z "${OM_MLX_ROOT:-}" ]; then

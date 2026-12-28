@@ -41,10 +41,19 @@ pub enum Action {
     Open,
 }
 
+/// Whether an entry is worked from `name`.
+fn rests_on(e: &Entry, name: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let formula = e.formula.as_deref().unwrap_or("");
+    formula.split(|c| !word(c)).any(|w| w == name)
+        || (e.kind == book::Kind::Recheck && e.name == name)
+}
+
 /// One call over a book's text: the book's new text and the report.
 ///
-/// `Run` adds the entries in order and stops at the first one refused; the
-/// entries before it stay in the book. The book text is read first and each
+/// `Run` adds the entries in order. One that is refused is left out and named,
+/// with all that rest on it, and the others go on: what stands is entered, and
+/// one report names every fault. The book text is read first and each
 /// of its lines worked again, so a book changed by hand is refused whole.
 pub fn call(
     book_text: &str,
@@ -60,12 +69,19 @@ pub fn call(
     let mut report = String::new();
     match action {
         Action::Run => {
+            let (mut left_out, mut refused): (Vec<&str>, usize) = (Vec::new(), 0);
             for e in entries {
                 if book.holds(e) {
                     report.push_str(&format!("{}: already entered, the same\n", e.name));
                     continue;
                 }
-                match book.add(e) {
+                // The book may still hold a refused name under an older value.
+                let rests = left_out.iter().find(|name| rests_on(e, name));
+                let added = match rests {
+                    Some(name) => Err(Refused(format!("it rests on {name}, which was refused"))),
+                    None => book.add(e),
+                };
+                match added {
                     Ok(shown) => {
                         text.push_str(&e.to_json(&shown));
                         text.push('\n');
@@ -86,10 +102,20 @@ pub fn call(
                     }
                     Err(why) => {
                         report.push_str(&format!("refused: {}: {why}\n", e.name));
-                        report.push_str("Nothing after it was entered.\n");
-                        break;
+                        refused += 1;
+                        // A line stays in the book when its second route is
+                        // refused, and `open` names it as not checked.
+                        if e.kind != book::Kind::Recheck {
+                            left_out.push(&e.name);
+                        }
                     }
                 }
+            }
+            if refused > 0 && entries.len() > 1 {
+                report.push_str(&format!(
+                    "{refused} of {} were not entered; the others stand, so send only those again.\n",
+                    entries.len()
+                ));
             }
         }
         Action::Show => {

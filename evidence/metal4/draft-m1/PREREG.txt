@@ -1,0 +1,39 @@
+PACKET DRAFT-M1, preregistration. 2026-12-28. Provenance: written in this repository, before any run named below.
+Does drafting without weights make our engine answer faster on an M1? The rule is `ours-line` of LEFTOVERS-1 (ONE_MIND.md 3.7.20), whose replay
+counted 1.340 tokens a step at the prices of R-042; nothing was timed there. Asked for by the owner, 2026-12-28: built in, then timed on GitHub's
+hosted M1, not on his Mac.
+
+Machine. GitHub's hosted M1 (label xcode-27), a virtual GPU told the M1's name (MLX_METAL_GPU_ARCH=applegpu_g13g), as in tile-m1. om-server does not
+attach to a virtual chip (AI-S2), so both engines run in process, as in share-m1, ttft-m1 and tile-m1.
+
+STAGE 1, the price of a drafted step. An input to the rule and not a claim: the runner of PR-SPEC-S1 (`parity verify-time`, 20 rounds, contexts of
+128, 512 and 1,024 tokens, 2, 4, 8 and 16 rows), whose table R-042 was taken on the real M1 before the row kernel was rebuilt (PR-ROWS-2).
+Foreseen: 2 rows 1.2 to 1.4 steps at 8 bit; 4 rows 1.6 to 2.0; 8 rows 2.5 to 3.5, no longer 14; 4 bit dearer at every width.
+Used: the medians over the three contexts, to two digits, become the price table of the rule in stage 2. No line rests on them.
+
+STAGE 2, drafting timed. Its arms, prompts and pass lines are written below this line after stage 1 has answered and before any of its own runs.
+
+Stage 1 answered at 4 bit (run 52204039280, stage1-4bit.txt): passes of 2, 4, 8 and 16 rows cost 2.05, 3.05, 4.93 and 9.00 steps, the step after a
+pass 1.56. Far dearer than foreseen: a pass of 2 can never pay, and one of 4 only when nearly every draft is right. GitHub had no machine for the
+8-bit job, twice. So stage 2 takes the prices itself, first thing, at both widths, on the machine that is then timed.
+
+Arms, one stream, greedy, the served overlap and resident state on, all in process, each a process of its own (scripts/bench/draft_m1.sh):
+  off      no drafting
+  lookup   lane S as it is served today: copies the request's own earlier text wherever it repeats, and asks no price
+  counted  the new rule (ours-line, crates/om-regulator/src/counted.rs) at the prices just taken; a width that cannot pay is left out
+  mlxlm    mlx-lm 0.32.2 with MLX 0.32.5, its BatchGenerator, no drafting. Reported, no line rests on it
+Prompts: 16 public ones in turn agent, code, math, chat, four each, the next four of each kind after the 48 that LEFTOVERS-1 took and by its rule
+(scripts/bench/draft_prompts.py, prompts.txt), never answered here before. Up to 256 tokens a reply, ended by either end token.
+Rounds: three, the order of the arms turned round in the second. The rule starts empty in every process and learns from prompt to prompt.
+Measure: tokens after a reply's first over the time from its first token to its last, summed over the 16 replies; each arm over off of the same round.
+
+Lines
+  L1  8 bit and 4 bit: off, lookup and counted give the same tokens for every prompt in every round.
+  L2  8 bit: counted over off is at least 1.10 in the median round and above 1 in every round.
+  L3  8 bit: counted is no slower than lookup in the median round.
+  L4  4 bit: counted over off is at least 0.98 in the median round: where a pass is dear the rule must know to leave it.
+L2 to L4 are NOT JUDGED at a width where the three rounds of off differ by more than a factor of 1.15.
+Foreseen: L2 1.1 to 1.2 if the 8-bit prices are near R-042's (the replay of LEFTOVERS-1 cut to these lengths of reply gives 1.19 with more to learn
+from); most of it on agent and code prompts, about 1.05 on math and chat. L4 1.00 to 1.04. lookup below 1 at 4 bit.
+Not shown by this: the server's own overhead (in process), more than one stream, sampling, or a real M1 rather than a virtual one.
+The 4-bit job also runs the three checks of crates/om-drive/tests/mlx_residency.rs that a lane changes no token and no recurrent state.

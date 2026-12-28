@@ -23,6 +23,7 @@
 //! neither a `cancel` nor the result of a request waiting here is dropped.
 
 use crate::deliverables::quoted;
+use crate::meter::Meter;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 use om_json::Node;
@@ -163,6 +164,9 @@ impl Task {
     }
 }
 
+/// How soon a wait sees that its agent was stopped.
+pub(crate) const LOOK_EVERY: Duration = Duration::from_millis(200);
+
 /// Why a request has no result.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -172,6 +176,8 @@ pub enum Fault {
     TimedOut,
     /// The connection is over.
     Closed,
+    /// The agent that asked was stopped.
+    Stopped,
     /// The answer is not what the protocol says it is, or the request is
     /// over the frame bound.
     Protocol(String),
@@ -183,6 +189,7 @@ impl std::fmt::Display for Fault {
             Fault::Refused(why) => write!(f, "{why}"),
             Fault::TimedOut => write!(f, "the evaluator gave no answer in time"),
             Fault::Closed => write!(f, "the connection to the evaluator is over"),
+            Fault::Stopped => write!(f, "the agent was stopped"),
             Fault::Protocol(why) => write!(f, "{why}"),
         }
     }
@@ -251,6 +258,9 @@ pub struct Session {
     shared: Arc<Shared>,
     /// The subagent this handle is for; `None` is the lead.
     child: Option<Arc<str>>,
+    /// What that subagent uses. Once it is stopped the handle asks for
+    /// nothing more and waits for nothing.
+    meter: Option<Arc<Meter>>,
 }
 
 /// Builds one JSON object frame.
@@ -366,6 +376,7 @@ impl Session {
             out,
             shared,
             child: None,
+            meter: None,
         };
         Ok((session, task, thread))
     }
@@ -379,9 +390,28 @@ impl Session {
         }
     }
 
-    /// The evaluator has said the time is up, or the connection is over.
+    /// This handle for an agent whose use `meter` counts.
+    pub fn metered(&self, meter: Arc<Meter>) -> Session {
+        Session {
+            meter: Some(meter),
+            ..self.clone()
+        }
+    }
+
+    pub fn meter(&self) -> Option<&Meter> {
+        self.meter.as_deref()
+    }
+
+    fn stopped(&self) -> bool {
+        self.meter().is_some_and(Meter::stopped)
+    }
+
+    /// The evaluator has said the time is up, the connection is over, or the
+    /// agent of this handle was stopped.
     pub fn over(&self) -> bool {
-        self.shared.cancelled.load(Ordering::Relaxed) || self.shared.closed.load(Ordering::Relaxed)
+        self.stopped()
+            || self.shared.cancelled.load(Ordering::Relaxed)
+            || self.shared.closed.load(Ordering::Relaxed)
     }
 
     fn remaining(&self, limit: Duration) -> Duration {
@@ -416,12 +446,19 @@ impl Session {
         self.out
             .send(Outgoing::Request { id, frame, reply })
             .map_err(|_| Fault::Closed)?;
-        let bytes = answer
-            .recv_timeout(self.remaining(wait))
-            .map_err(|e| match e {
-                RecvTimeoutError::Timeout => Fault::TimedOut,
-                RecvTimeoutError::Disconnected => Fault::Closed,
-            })?;
+        let until = Instant::now() + self.remaining(wait);
+        let bytes = loop {
+            if self.stopped() {
+                return Err(Fault::Stopped);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            match answer.recv_timeout(left.min(LOOK_EVERY)) {
+                Ok(bytes) => break bytes,
+                Err(RecvTimeoutError::Disconnected) => return Err(Fault::Closed),
+                Err(RecvTimeoutError::Timeout) if left.is_zero() => return Err(Fault::TimedOut),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        };
         let node = om_json::parse(&bytes)
             .map_err(|e| Fault::Protocol(format!("a result is not strict JSON: {e}")))?;
         if node.get("ok").and_then(|m| m.value.as_bool()) == Some(false) {
@@ -584,6 +621,9 @@ impl Session {
 
     /// The tokens of one model call, as the endpoint reported them.
     pub fn usage(&self, model: &str, input: u64, output: u64, cached: u64) {
+        if let Some(meter) = self.meter() {
+            meter.reply(output);
+        }
         let mut f = Frame::new("usage");
         f.text("model", model)
             .raw("input_tokens", &input.to_string())

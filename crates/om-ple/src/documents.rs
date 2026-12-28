@@ -7,7 +7,9 @@
 //! The reader is a program of its own with nothing of the harness's
 //! environment, so a file that breaks it breaks only the call.
 
+use crate::givens::{self, Claim};
 use om_json::Node;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,31 +29,27 @@ pub struct Readers {
 /// A document as text, and the pictures made of what has no text.
 pub struct Reading {
     pub text: String,
+    /// The rows of its tables, as [`rows`] gives them.
+    pub rows: String,
     pub pictures: Vec<(String, Vec<u8>)>,
 }
 
+/// What a survey of the task's instructions may take: it reads every file.
+pub const SURVEY_WALL: Duration = Duration::from_secs(600);
+
 impl Readers {
-    /// Reads `bytes`, a file called `name`, in the empty folder `dir`.
-    pub fn read(
+    /// Runs the readers in `dir` with `args` and gives what they printed.
+    fn run(
         &self,
         dir: &Path,
-        name: &str,
-        bytes: &[u8],
-        deadline: Instant,
-    ) -> Result<Reading, String> {
-        let io = |e: std::io::Error| format!("the reader could not be run: {e}");
-        let (input, shown) = (dir.join("in"), dir.join("pictures"));
-        std::fs::create_dir_all(&input).map_err(io)?;
-        std::fs::create_dir_all(&shown).map_err(io)?;
-        let file = input.join(name);
-        std::fs::write(&file, bytes).map_err(io)?;
+        args: &[&std::ffi::OsStr],
+        ends: Instant,
+    ) -> Result<(Node, Vec<u8>), String> {
         let (out, err) = (dir.join("out.json"), dir.join("err.txt"));
         let mut child = Command::new(&self.python)
             .args(["-I", "-c", START])
             .arg(&self.folder)
-            .arg(&file)
-            .arg("--render-dir")
-            .arg(&shown)
+            .args(args)
             .env_clear()
             .env("HOME", dir)
             .env("MPLCONFIGDIR", dir)
@@ -61,7 +59,6 @@ impl Readers {
             .stderr(std::fs::File::create(&err).map_err(io)?)
             .spawn()
             .map_err(io)?;
-        let ends = deadline.min(Instant::now() + READ_WALL);
         let status = loop {
             match child.try_wait().map_err(io)? {
                 Some(status) => break status,
@@ -82,6 +79,25 @@ impl Readers {
                 said.lines().last().unwrap_or("it said nothing")
             )
         })?;
+        Ok((node, json))
+    }
+
+    /// Reads `bytes`, a file called `name`, in the empty folder `dir`.
+    pub fn read(
+        &self,
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        deadline: Instant,
+    ) -> Result<Reading, String> {
+        let (input, shown) = (dir.join("in"), dir.join("pictures"));
+        std::fs::create_dir_all(&input).map_err(io)?;
+        std::fs::create_dir_all(&shown).map_err(io)?;
+        let file = input.join(name);
+        std::fs::write(&file, bytes).map_err(io)?;
+        let args = [file.as_os_str(), "--render-dir".as_ref(), shown.as_os_str()];
+        let ends = deadline.min(Instant::now() + READ_WALL);
+        let (node, json) = self.run(dir, &args, ends)?;
         let mut pictures = Vec::new();
         let mut names: Vec<PathBuf> = std::fs::read_dir(&shown)
             .map_err(io)?
@@ -95,9 +111,75 @@ impl Readers {
         }
         Ok(Reading {
             text: render(&node, &json),
+            rows: rows(&node),
             pictures,
         })
     }
+
+    /// What the task's instructions `brief` state, each beside what `files`
+    /// (path and bytes) state of it, worked in the empty folder `dir`.
+    pub fn survey(
+        &self,
+        dir: &Path,
+        brief: &str,
+        files: &[(String, Vec<u8>)],
+        deadline: Instant,
+    ) -> Result<Vec<Claim>, String> {
+        let input = dir.join("in");
+        std::fs::create_dir_all(&input).map_err(io)?;
+        let said = input.join("brief.md");
+        std::fs::write(&said, brief).map_err(io)?;
+        // Two folders may hold a file of one name: a number tells them apart.
+        let mut names = BTreeMap::new();
+        for (n, (path, bytes)) in files.iter().enumerate() {
+            let name = format!("{n}_{}", path.rsplit('/').next().unwrap_or(path));
+            std::fs::write(input.join(&name), bytes).map_err(io)?;
+            names.insert(name, path.clone());
+        }
+        let against: Vec<PathBuf> = names.keys().map(|n| input.join(n)).collect();
+        let mut args = vec![said.as_os_str(), "--against".as_ref()];
+        args.extend(against.iter().map(|p| p.as_os_str()));
+        let ends = deadline.min(Instant::now() + SURVEY_WALL);
+        let (node, json) = self.run(dir, &args, ends)?;
+        let path = |name: &str| names.get(name).cloned().unwrap_or(name.to_string());
+        Ok(givens::claims(&node, &json, path))
+    }
+}
+
+fn io(e: std::io::Error) -> String {
+    format!("the reader could not be run: {e}")
+}
+
+/// The place of a line or value: `{"page": 3, "line": 2}` as `page=3 line=2`.
+pub fn place(node: &Node, json: &[u8]) -> String {
+    let members = node.get("place").and_then(|m| m.value.as_object());
+    members
+        .unwrap_or(&[])
+        .iter()
+        // Where on the page a line stands is in the JSON, not needed here.
+        .filter(|m| m.key != "bbox")
+        .map(|m| {
+            let raw = String::from_utf8_lossy(m.value.bytes(json)).into_owned();
+            let value = m.value.as_str().map_or(raw, str::to_string);
+            format!("{}={}", m.key, value.replace(['\n', ' '], ""))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Every row of the tables of a reading, twice: as it stands, and with the
+/// heading of its column before each cell, as the survey shows it. Without
+/// these only single cells could be quoted.
+fn rows(node: &Node) -> String {
+    let rows = node.get("rows").and_then(|m| m.value.as_array());
+    let mut out = String::new();
+    for row in rows.unwrap_or(&[]) {
+        for key in ["text", "shown"] {
+            let line = row.get(key).and_then(|m| m.value.as_str());
+            let _ = writeln!(out, "{}", line.unwrap_or(""));
+        }
+    }
+    out
 }
 
 /// The reading as lines: what could not be read first, then every line or
@@ -114,22 +196,7 @@ fn render(node: &Node, json: &[u8]) -> String {
             .unwrap_or("")
             .to_string()
     };
-    // `{"page": 3, "line": 2}` as `page=3 line=2`.
-    let place = |n: &Node| {
-        let members = n.get("place").and_then(|m| m.value.as_object());
-        members
-            .unwrap_or(&[])
-            .iter()
-            // Where on the page a line stands is in the JSON, not needed here.
-            .filter(|m| m.key != "bbox")
-            .map(|m| {
-                let raw = String::from_utf8_lossy(m.value.bytes(json)).into_owned();
-                let value = m.value.as_str().map_or(raw, str::to_string);
-                format!("{}={}", m.key, value.replace(['\n', ' '], ""))
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    let place = |n: &Node| place(n, json);
     let mut out = format!(
         "format={} sha256={}\n",
         word(node, "format"),
@@ -170,4 +237,23 @@ fn render(node: &Node, json: &[u8]) -> String {
         let _ = writeln!(out, "{}", line.trim_end());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::givens::quoted_in;
+
+    /// The readers give a sheet cell by cell; who quotes it quotes a row.
+    #[test]
+    fn a_row_of_a_table_can_be_quoted_with_its_headings_and_without() {
+        let json = br#"{"rows":[
+            {"text":"Gravel | m3 | 31.0","shown":"Item=Gravel | per=m3 | USD=31.0  (above the table: 2026)"},
+            {"text":"Sand | t | 17.5","shown":"Item=Sand | per=t | USD=17.5"}]}"#;
+        let rows = rows(&om_json::parse(json).unwrap());
+        for quote in ["Gravel | m3 | 31.0", "per=m3 | USD=31.0", "Sand  t 17.5"] {
+            assert!(quoted_in(&rows, quote), "{quote}\n{rows}");
+        }
+        assert!(!quoted_in(&rows, "Gravel | m3 | 17.5"), "{rows}");
+    }
 }

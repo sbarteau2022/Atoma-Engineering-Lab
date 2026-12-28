@@ -137,10 +137,9 @@ impl StepKernels {
     /// reference executor's, or the MLX executor's under the served settings
     /// ([`rows_read`], no test arm). Kernels bound under any other MLX
     /// setting are refused by name: what that executor groups is not stated
-    /// here. So is a draft lane with kernels bound under the MLX executor's
-    /// row grouping: [`PassRule::joint`] keeps a drafted step out of every
-    /// row group, and no MLX verify arm states that it does so (review
-    /// B2-NET N4), so the band such a step would name is not known.
+    /// here. A drafted step runs alone on either executor: the MLX one takes
+    /// drafts only for the one sequence of a plan (`validate_mlx_step`), and
+    /// [`PassRule::joint`] keeps it out of every row group.
     pub fn of(spec: &EngineSpec) -> Result<Option<StepKernels>, OmError> {
         let Some(binding) = &spec.kernels else {
             return Ok(None);
@@ -151,17 +150,6 @@ impl StepKernels {
                 if src.settings.attn_read == rows_read()
                     && src.settings.test_arm == TestArm::Off =>
             {
-                if let Some(lane) = &spec.draft {
-                    return Err(refuse(
-                        "drive.kernels",
-                        "a draft lane is refused with kernels bound under the MLX executor's row \
-                         grouping: how a drafted step groups is not stated",
-                        format!(
-                            "attn_read={:?}, test_arm={:?}, draft={:?}",
-                            src.settings.attn_read, src.settings.test_arm, lane.length
-                        ),
-                    ));
-                }
                 PassRule::Rows {
                     max: qmv_rows_max()?,
                 }
@@ -1769,6 +1757,7 @@ mod tests {
             logits: vec![],
             receipt_sha256: [0; 32],
             capture: None,
+            tops: vec![],
             encode_ns: 0,
             gpu_ns: 0,
             timeline: om_engine_sys::engine::Timeline {
@@ -1879,21 +1868,16 @@ mod tests {
         };
         let served = StepKernels::of(&spec(read, TestArm::Off)).unwrap().unwrap();
         assert!(matches!(served.rule, PassRule::Rows { max } if max >= 2));
-        // A draft lane beside that grouping is refused by name (review
-        // B2-NET N4): no MLX verify arm states how a drafted step groups.
+        // A draft lane beside that grouping: a drafted step is a pass alone.
         let mut drafting = spec(read, TestArm::Off);
         drafting.draft = Some(crate::lane::DraftLane {
             length: crate::lane::DraftLength::Fixed(2),
             source: crate::lane::DraftSource::Session,
             efe_beta: None,
         });
-        let e = StepKernels::of(&drafting).err().unwrap().to_string();
-        assert!(
-            e.starts_with("drive.kernels: a draft lane is refused")
-                && e.contains(&format!("attn_read={read:?}"))
-                && e.contains("test_arm=Off")
-                && e.contains("draft=Fixed(2)"),
-            "{e}"
+        assert_eq!(
+            StepKernels::of(&drafting).unwrap().unwrap().rule,
+            served.rule
         );
         for (read, arm) in [(read, TestArm::Verify), (other, TestArm::Off)] {
             let e = StepKernels::of(&spec(read, arm)).err().unwrap().to_string();

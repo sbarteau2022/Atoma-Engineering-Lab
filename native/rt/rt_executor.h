@@ -23,6 +23,8 @@ struct SeqOutput {
     rt_snapshot_ref snapshot_out{};
     std::vector<float> logits;     // vocab_size floats a row when emit_logits, 1 + drafts rows; 2 adds hidden_size; else empty
     std::string error;             // why status != RT_OK, in rt::Diag form; empty when RT_OK
+    std::vector<uint32_t> top_ids;  // rt_engine_set_tops: RT_TOP_IDS a token, or empty
+    std::array<uint32_t, RT_TOP_LAST> top_last{}, top_odds{};  // of the last token's row
 };
 
 // Packet ASYNC-1: what the step the worker ran last left for a sequence, the
@@ -99,6 +101,11 @@ public:
     virtual void set_overlap(bool on) {
         if (on) fail(RT_UNSUPPORTED, "this executor has no overlapped step");
     }
+    // Packet DRAFT-M1, rt_engine_set_tops and rt_engine_hold_ahead.
+    virtual void set_tops(bool on) {
+        if (on) fail(RT_UNSUPPORTED, "this executor does not say what its rows ranked next");
+    }
+    virtual void hold_ahead(bool) {}
     // The next three come from a caller's thread, also while a step runs, and must not wait for the device.
     // The sequence takes no more steps: a step enqueued ahead for it is discarded.
     virtual void end_sequence(uint64_t) {}

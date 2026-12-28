@@ -87,10 +87,11 @@ use crate::engine::{
 use crate::width_store::WidthFile;
 use om_core::Identity;
 use om_drive::activation::{logged_entries, prefix_name};
+use om_drive::lane::STATED;
 use om_drive::{
-    regulator_policy, unit_weights, Activation, ActivationEntry, DraftSource, DriveConfig,
-    DriveError, EngineSpec, Outcome, Service, ServiceHandle, ShutdownEnd, ShutdownMode,
-    SpawnOptions, SubmitError, SubmitSpec, TokenStream,
+    regulator_policy, unit_weights, Activation, ActivationEntry, DriveConfig, DriveError,
+    EngineSpec, Outcome, Service, ServiceHandle, ShutdownEnd, ShutdownMode, SpawnOptions,
+    SubmitError, SubmitSpec, TokenStream,
 };
 use om_engine_ir::substrate::Substrate;
 use om_intel::EngineDigest;
@@ -334,16 +335,10 @@ impl Backend {
             served.depth.to_string(),
             format!("--pipeline-depth {}, as the driver serves it", served.asked),
         ));
-        if let Some(lane) = &spec.draft {
-            let source = match lane.source {
-                DraftSource::Session => "lookup",
-                DraftSource::Recall(_) => "recall",
-            };
-            planned.push(ActivationEntry::new(
-                "draft",
-                format!("{source} {:?}", lane.length),
-                "--draft",
-            ));
+        // Packet DRAFT-ON: a lane that measures its prices when the driver
+        // opens is stated by the driver, below.
+        if let Some(lane) = spec.draft.as_ref().filter(|l| !l.is_measured_at_open()) {
+            planned.push(ActivationEntry::new(STATED, lane.stated(), "--draft"));
         }
         if let Some(n) = max_positions {
             planned.push(ActivationEntry::new(
@@ -353,14 +348,14 @@ impl Backend {
             ));
         }
         let stated = Activation::new(attached, planned)?;
-        let activation = stated.digest().to_string();
         drive.activation = Some(stated);
         let sched = &drive.sched;
         let mut info = BackendInfo {
             kind,
             regulator: regulator.name(),
             identity: identity.digest().to_string(),
-            activation,
+            activation: String::new(),
+            draft: None,
             run_dir: run_dir.display().to_string(),
             pages: sched.page_count,
             page_tokens: sched.page_tokens,
@@ -381,10 +376,6 @@ impl Backend {
         let typed = sends_spans(sched.prefix_cache, sched.prefix_index, sched.piece_tokens);
         let salt = identity.digest().0.to_vec();
         let identity_digest = identity.digest();
-        let activation_digest = drive
-            .activation
-            .as_ref()
-            .map_or(om_ir::digest::Digest32::ZERO, |a| a.digest());
         let service = Service::spawn_with(
             drive,
             spec,
@@ -396,6 +387,16 @@ impl Backend {
                 memory,
             },
         )?;
+        // What the driver opened as: with what it measured then.
+        let opened = service.opened();
+        info.pipeline_depth = opened.served.depth;
+        info.no_step_ahead = opened.served.no_ahead.map(|n| n.name());
+        let mut activation_digest = om_ir::digest::Digest32::ZERO;
+        if let Some(a) = &opened.activation {
+            activation_digest = a.digest();
+            info.draft = a.get(STATED).cloned();
+        }
+        info.activation = activation_digest.to_string();
         info.liveness = Liveness::watching(service.handle());
         // Packet SEAL: the record's id and the edge's admission log, beside
         // the run record the journal just created (crate::edge_log).

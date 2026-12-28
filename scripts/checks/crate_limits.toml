@@ -41,8 +41,10 @@ src_lines = 4000
 dependents = ["om-core", "om-discover", "om-drive", "om-engine-sys", "om-intel", "om-regulator", "om-server"]
 
 # Packet DOCS-1 (ONE_MIND.md §8.4.73), 2026-12-25: doc comments only (+21 lines, 6317); no code or dependent added.
+# Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 6350 -> 6500 for the model's runner-up tokens of a step, read over the
+# engine's C interface, which is this crate. 6,448 lines.
 [om-engine-sys]
-src_lines = 6350
+src_lines = 6500
 dependents = ["om-core", "om-discover", "om-drive", "om-server"]
 
 [om-fixed]
@@ -169,8 +171,10 @@ dependents = ["om-ares", "om-core", "om-drive", "om-gate", "om-harness-model", "
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.
+# Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 15300 -> 15600 for the counted rule (counted.rs), beside the pools
+# whose prices it shares. 15,517 lines.
 [om-regulator]
-src_lines = 15300
+src_lines = 15600
 dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # + om-harness-model, packet GOV-2, 2026-12-24 (DOC-6): the Shadow regulator of a governed plan
 # (`om-loop --governed`) decides the loop's decision points and writes regulator.log in the run folder.
@@ -188,7 +192,11 @@ dependents = ["om-drive", "om-harness-model", "om-intel", "om-server"]
 # 17900 -> 18300 with packet POOLS, 2026-12-26: lane R asks the regulator how much of an offer to draft and tells it how many
 # of the tokens were right (lane.rs). The count is 18,094.
 # 18300 -> 18350, with POOLS with packet CIRC (PR-CIRC-2), 2026-12-26: lane S's read of recorded text with no engine (SessionRead).
-src_lines = 18350
+# 18350 -> 18900 with packets SPEC-D8 and DRAFT-ON (ONE_MIND.md §3.7.21, §3.7.23), 2026-12-28: lane N (lane.rs) and the prices of
+# a checking pass, measured when the driver opens (price.rs, 320 lines). The count is 18,857.
+# 18900 -> 19200 at the merge of main into packet STEP-LEDGER's branch, 2026-12-28: the step's six stage clocks and the
+# memory frame (driver.rs), about 290 lines with the journal's part. The count is 19,150.
+src_lines = 19200
 dependents = ["om-harness-model", "om-seal", "om-server"]
 
 # Packet SEAL, 2026-12-24: first entry at 3 dependents. om-seal reads the input log to check that the prompt the
@@ -231,10 +239,17 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Packet POOLS, 2026-12-26: 24700 -> 24850 for the flag --draft-pools and its tests (main.rs). The count is 24,717.
 # Packet CIRC (PR-CIRC-2), 2026-12-26: 24850 -> 25250, with POOLS. relay-draft (draft_walk.rs) reads recorded replies against recall
 # stores, and a recorded reply that holds reasoning can be forced (text.rs).
+# Packet SPEC-D8 (ONE_MIND.md §3.7.21), 2026-12-28: 25250 -> 25400 for --draft counted and a lane on either engine
+# (main.rs, mlx.rs). The count is 25,314.
+# Packet DRAFT-ON (§3.7.23), 2026-12-28: 25400 -> 25450 for the lane as the MLX engine's default, --draft off and what
+# GET /v1/engine says of it. The count is 25,402.
 # Packet PIECE-SERVE, 2026-12-27: 25250 -> 25750 for `--piece-tokens` and the piece in the MLX plan (mlx.rs, main.rs);
 # about 300 of the 525 lines are tests. The count is 25,695.
+# Both merged, 2026-12-28: 25950. The count is 25,943.
+# 25950 -> 26000 with packet STEP-LEDGER, 2026-12-28: the two new kinds of a times frame named where the server reads
+# its own log (mlx.rs, reference.rs, 6 lines). The count is 25,951.
 [om-server]
-src_lines = 25750
+src_lines = 26000
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

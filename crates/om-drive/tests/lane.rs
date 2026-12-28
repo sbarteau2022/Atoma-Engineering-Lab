@@ -23,17 +23,25 @@
 mod common;
 
 use common::*;
-use om_drive::lane::prefix_digest;
-use om_drive::{DraftLane, DraftLength, DraftSource, Driver, EngineSpec, LaneTables, RecallLane};
+use om_drive::activation::logged_entries;
+use om_drive::lane::{prefix_digest, COUNTED_LANE};
+use om_drive::{
+    Activation, ActivationEntry, CountedLane, DraftLane, DraftLength, DraftSource, Driver,
+    EngineSpec, LaneTables, RecallLane,
+};
 use om_engine_ir::model::Dtype;
-use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StepPlan};
+use om_engine_sys::engine::{
+    Engine, PageId, PoolConfig, Sample, SeqPlan, SeqTops, SnapshotId, StepPlan, StepReport,
+};
 use om_regulator::balance::Pools;
+use om_regulator::counted::{Counted, Lengths, HISTORY};
 use om_regulator::ir::chance::{Held as Kind, Price};
-use om_regulator::ir::proposal::ProposalVerdict;
+use om_regulator::ir::proposal::{ProposalKind, ProposalVerdict};
 use om_regulator::ir::regulator::{EventBody, Mode};
+use om_regulator::proposal::lane_key;
 use om_sched::types::Request;
 use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 fn lane_spec(f: &Fixture, length: DraftLength) -> EngineSpec {
@@ -513,6 +521,295 @@ fn the_pools_decide_the_length_in_acting_and_change_no_token() {
     );
 }
 
+/// What the model ranked for every token of `text` past `prompt`, from solo
+/// steps.
+fn ranks(f: &Fixture, text: &[u32], prompt: usize) -> Vec<SeqTops> {
+    let mut b = bench(f, (text.len() as u32).div_ceil(PT));
+    b.engine.set_tops(true).unwrap();
+    let mut out = Vec::new();
+    for (n, p) in (prompt..text.len()).enumerate() {
+        let (context, tokens) = match n {
+            0 => (0, text[..p].to_vec()),
+            _ => (p as u32 - 1, vec![text[p - 1]]),
+        };
+        let r = b.report(context, tokens, &[], n);
+        assert_eq!(r.seqs[0].tokens, [text[p]], "solo at {p}");
+        out.push(r.tops[0].clone());
+    }
+    out
+}
+
+/// Packet SPEC-D8. The counted lane, off the served path and on it: the run's
+/// tokens are those of the run without it, every draft it plans is the one the
+/// rule alone makes from the replies and the ranks of solo steps, and the run
+/// replays from its record.
+#[test]
+fn the_counted_lane_drafts_what_its_rule_says_and_changes_no_token() {
+    let prices = [(7, 230), (3, 160), (1, 115)];
+    let prices = prices.map(|(length, hundredths)| Price { length, hundredths });
+    // Without the prefix cache: a request admitted onto its last prompt token
+    // is not the regulator's yet, and the lane is not asked there.
+    let shape = Shape {
+        pages: 64,
+        prefix_cache: false,
+        ..one_at_a_time()
+    };
+    for (recurrent, after) in [(false, 0), (true, 36)] {
+        let f = Fixture::new(recurrent);
+        let spec = EngineSpec {
+            draft: Some(DraftLane {
+                length: DraftLength::MatchLength,
+                source: DraftSource::Counted(CountedLane {
+                    prices: prices.to_vec(),
+                    after,
+                }),
+                efe_beta: None,
+            }),
+            ..f.spec.clone()
+        };
+        // Prompts one past a page, so the lane is asked from their end on;
+        // the third repeats the first, and the fourth names a salt.
+        let mut reqs: Vec<Request> = [(3, 9), (4, 17), (3, 9), (3, 9), (5, 9), (3, 9)]
+            .iter()
+            .zip(1..)
+            .map(|(&(seed, n), id)| request(id, prompt(seed, n), 40))
+            .collect();
+        reqs[3].cache_salt = b"mine".to_vec();
+        reqs[4].stop_tokens = vec![0];
+        let (_, plain) = drive(&f, shape, &f.spec, &reqs);
+        let (d, got) = drive(&f, shape, &spec, &reqs);
+        assert_eq!(got, plain, "recurrent={recurrent}");
+
+        let mut rule = Counted::new(&prices, after, Lengths::Priced, HISTORY).unwrap();
+        let mut by_hand = Vec::new();
+        let mut held = 0;
+        for r in &reqs {
+            let text = [r.prompt.clone(), plain[&r.id].clone()].concat();
+            let ranks = ranks(&f, &text, r.prompt.len());
+            rule.pay(0, 0);
+            rule.open(r.id, &r.prompt, !r.cache_salt.is_empty());
+            let mut p = r.prompt.len();
+            while p < text.len() {
+                let cap = (r.prompt.len() + 40 - p - 1).min(16);
+                let draft = match cap {
+                    0 => Default::default(),
+                    _ => rule.draft(r.id, cap, &r.stop_tokens),
+                };
+                held += u32::from(draft.hold);
+                let n = draft.tokens.len();
+                let same = draft.tokens.iter().zip(&text[p..]);
+                let end = p + 1 + same.take_while(|(a, b)| a == b).count();
+                if n > 0 {
+                    by_hand.push((r.id, p as u32, n as u8, end as u32 - p as u32 - 1));
+                }
+                let at = p - r.prompt.len();
+                let rows: Vec<_> = ranks[at..at + end - p].iter().map(|t| t.rows[0]).collect();
+                rule.pay(n, end - p);
+                rule.take(
+                    r.id,
+                    text[p - 1],
+                    &text[p..end],
+                    &rows,
+                    &ranks[at + end - p - 1].last,
+                );
+                p = end;
+            }
+            rule.close(r.id);
+        }
+        let log = d.regulator_log().unwrap().unwrap();
+        let mut planned: Vec<(u64, u32, u8, u32)> = Vec::new();
+        let key = lane_key(COUNTED_LANE);
+        for r in log.receipts() {
+            match &r.body().event {
+                EventBody::Propose(b) => {
+                    let fields = b.header.fields();
+                    assert_eq!((b.key, fields.kind), (key, ProposalKind::Counted));
+                    assert_eq!(b.verdict, ProposalVerdict::Admitted);
+                    planned.push((b.seq.0, fields.prefix_len, b.header.len(), 0));
+                }
+                EventBody::Observe(o) if o.key == key => {
+                    planned.last_mut().unwrap().3 = u32::from(o.source.counts().1);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(planned, by_hand, "recurrent={recurrent}");
+        let (passes, drafted, accepted) = totals(&d.lane_tables().unwrap());
+        assert!(passes > 0 && accepted > 0 && accepted < drafted);
+        assert_eq!(held > 0, after > 0, "held={held}");
+
+        let dir = Dir::new(&format!("lane-counted-{recurrent}"));
+        let rec = d.finish(&dir.file("run")).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None);
+        assert!(e.unwrap_err().to_string().contains("scheduler policy"));
+    }
+}
+
+/// Packet DRAFT-ON. Beside other replies the counted lane drafts nothing and
+/// its steps are not ranked, before and after it drafts and they are: the
+/// run's tokens are those of the run without it, and it replays.
+#[test]
+fn the_counted_lane_beside_other_replies_changes_no_token() {
+    let prices = [(7, 230), (3, 160), (1, 115)];
+    let prices = prices.map(|(length, hundredths)| Price { length, hundredths });
+    let shape = Shape {
+        pages: 64,
+        prefix_cache: false,
+        ..Shape::small()
+    };
+    let f = Fixture::new(true);
+    let spec = EngineSpec {
+        draft: Some(DraftLane {
+            source: DraftSource::Counted(CountedLane {
+                prices: prices.to_vec(),
+                after: 36,
+            }),
+            ..DraftLane::counted_at_open()
+        }),
+        ..f.spec.clone()
+    };
+    // Asked twice alone, thrice at once, one reply ending last, and once more.
+    let groups = [&[40][..], &[40], &[40, 12, 8], &[40]];
+    let (_, plain) = drive(&f, shape, &f.spec, &[request(1, prompt(3, 9), 40)]);
+    let config = lane_config(&f, shape, Mode::Shadow);
+    let mut d = Driver::open(config, &spec, f.identity.clone()).unwrap();
+    d.set_page_digest_check(true);
+    let (mut beside, mut passes, mut id) = (0, Vec::new(), 0);
+    for group in groups {
+        for new in group {
+            id += 1;
+            d.submit(request(id, prompt(3, 9), *new)).unwrap();
+        }
+        while !d.core().is_idle() {
+            d.step().unwrap();
+            let wrote: BTreeSet<u64> = d.take_produced().into_iter().map(|p| p.0).collect();
+            let ranked = d.engine_mut().ranks();
+            assert!(wrote.len() < 2 || !ranked, "{wrote:?}");
+            assert!(wrote.len() != 1 || group.len() > 1 || ranked);
+            beside += u32::from(wrote.len() > 1);
+        }
+        d.run_until_idle().unwrap();
+        for (r, tokens) in tokens_of(&d.take_ended()) {
+            assert_eq!(tokens, plain[&1][..tokens.len()], "request {r}");
+        }
+        passes.push(totals(&d.lane_tables().unwrap()).0);
+    }
+    assert!(
+        beside > 0 && passes[1] > 0 && passes[3] > passes[2],
+        "{beside}, {passes:?}"
+    );
+    let dir = Dir::new("lane-counted-beside");
+    let rec = d.finish(&dir.file("run")).unwrap();
+    om_drive::verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
+}
+
+/// Packet DRAFT-ON. The lane that measures its own prices: the run's tokens
+/// are those of the run without it, its activation states the prices (or
+/// `off`), and the run replays from its record alone, by a spec that names no
+/// price, in pools that the measurement left as a replay finds them.
+#[test]
+fn the_counted_lane_measures_its_prices_when_it_opens_and_the_record_states_them() {
+    let at_open = |f: &Fixture| EngineSpec {
+        draft: Some(DraftLane::counted_at_open()),
+        ..f.spec.clone()
+    };
+    // What a server states: every value the logs also hold, then `more`.
+    let stated = |mut c: om_drive::DriveConfig, more: Vec<ActivationEntry>| {
+        let logged = logged_entries(&c.sched, c.regulator.mode(), c.sched_policy, None);
+        let logged = logged.into_iter().filter_map(|(n, v)| Some((n, v?)));
+        let entries = logged.map(|(n, v)| ActivationEntry::new(n, v, "test"));
+        c.activation = Some(Activation::new(vec![], entries.chain(more).collect()).unwrap());
+        c.pipeline_depth = 1;
+        c
+    };
+    let config = |f: &Fixture, shape| stated(lane_config(f, shape, Mode::Shadow), Vec::new());
+    let small = Shape {
+        pages: 20,
+        ..one_at_a_time()
+    };
+    let big = Shape { pages: 64, ..small };
+    let cases = [
+        (false, big, None),
+        (true, big, None),
+        (true, small, None),
+        (true, big, Some(0)),
+    ];
+    for (recurrent, shape, dear) in cases {
+        let (f, at) = (Fixture::new(recurrent), (recurrent, shape.pages, dear));
+        let (_, plain) = drive(&f, shape, &f.spec, &reqs());
+        let mut spec = at_open(&f);
+        spec.draft.as_mut().unwrap().source = DraftSource::CountedAtOpen(dear);
+        let mut d = Driver::open(config(&f, shape), &spec, f.identity.clone()).unwrap();
+        d.set_page_digest_check(true);
+        let said = d.activation().unwrap().get("draft").unwrap().clone();
+        let lane = d.lane_tables().is_some();
+        assert_eq!(d.engine_mut().ranks(), lane, "{at:?}");
+        println!("{at:?}: {} ({})", said.value, said.source);
+        if shape.pages < 21 {
+            assert_eq!(said.value, "off", "{at:?}");
+            assert!(said.source.starts_with("not measured"), "{}", said.source);
+        } else if dear.is_some() {
+            assert_eq!(said.value, "off", "{at:?}");
+            assert!(said.source.contains("costs more than 0"), "{}", said.source);
+        } else {
+            assert!(said.source.starts_with("measured when"), "{}", said.source);
+            let prices = said.value.strip_prefix("counted ");
+            let prices = prices.and_then(|p| p.strip_suffix(" MatchLength"));
+            assert_eq!(prices.is_some(), lane, "{said:?}");
+            if let Some(p) = prices {
+                assert_eq!(p.parse::<CountedLane>().unwrap().to_string(), p);
+            }
+        }
+        for r in reqs() {
+            d.submit(r).unwrap();
+        }
+        run_checked(&mut d).unwrap();
+        assert_eq!(tokens_of(&d.take_ended()), plain, "{at:?}");
+        let dir = Dir::new(&format!(
+            "lane-at-open-{recurrent}-{}-{dear:?}",
+            shape.pages
+        ));
+        let rec = d.finish(&dir.file("run")).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &at_open(&f), Some(&[])).unwrap();
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, Some(&[]));
+        assert_eq!(e.is_err(), lane, "{at:?}");
+    }
+    // A run that could not say its prices, or would hold two steps in flight
+    // without the lane.
+    let f = Fixture::new(false);
+    for bad in [
+        om_drive::DriveConfig {
+            activation: None,
+            ..config(&f, big)
+        },
+        om_drive::DriveConfig {
+            pipeline_depth: 2,
+            ..config(&f, big)
+        },
+    ] {
+        let e = Driver::open(bad, &at_open(&f), f.identity.clone());
+        let e = e.err().unwrap().to_string();
+        assert!(e.contains("measures its prices with one step"), "{e}");
+    }
+    // A run of another lane says which flags its replay needs.
+    for (value, want) in [
+        ("lookup MatchLength", "draft flags"),
+        ("counted x MatchLength", "after=36"),
+    ] {
+        let entry = ActivationEntry::new("draft", value, "--draft");
+        let c = stated(lane_config(&f, big, Mode::Shadow), vec![entry]);
+        let mut d = Driver::open(c, &f.spec, f.identity.clone()).unwrap();
+        d.submit(request(1, prompt(3, 9), 4)).unwrap();
+        run_checked(&mut d).unwrap();
+        let dir = Dir::new(&format!("lane-at-open-{}", &value[..7]));
+        let rec = d.finish(&dir.file("run")).unwrap();
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &at_open(&f), Some(&[]));
+        let e = e.unwrap_err().to_string();
+        assert!(e.contains(want), "{e}");
+    }
+}
+
 #[test]
 fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
     let f = Fixture::new(false);
@@ -605,20 +902,20 @@ struct Bench {
 
 const PT: u32 = 4;
 
-fn bench(f: &Fixture) -> Bench {
+fn bench(f: &Fixture, pages: u32) -> Bench {
     let mut engine = Engine::reference(
         &f.spec.model,
         Dtype::F32,
         f.identity.record().parts().weights.0,
         PoolConfig {
             page_tokens: PT,
-            page_count: 8,
+            page_count: pages,
             snapshot_count: if f.recurrent { 4 } else { 0 },
             max_in_flight: 1,
         },
     )
     .unwrap();
-    let pages = engine.alloc_pages(8).unwrap();
+    let pages = engine.alloc_pages(pages).unwrap();
     let snaps = if f.recurrent {
         engine.alloc_snapshots(4).unwrap()
     } else {
@@ -640,6 +937,11 @@ impl Bench {
         drafts: &[u32],
         n: usize,
     ) -> (Vec<u32>, u32) {
+        let r = self.report(context, tokens, drafts, n);
+        (r.seqs[0].tokens.clone(), r.seqs[0].accepted_drafts)
+    }
+
+    fn report(&mut self, context: u32, tokens: Vec<u32>, drafts: &[u32], n: usize) -> StepReport {
         let rows = context + tokens.len() as u32 + drafts.len() as u32;
         let snap = |i: usize| self.snaps.get(i % 2).copied();
         let plan = StepPlan {
@@ -655,8 +957,7 @@ impl Bench {
                 emit_logits: false,
             }],
         };
-        let r = self.engine.run_drafted(&plan, drafts).unwrap();
-        (r.seqs[0].tokens.clone(), r.seqs[0].accepted_drafts)
+        self.engine.run_drafted(&plan, drafts).unwrap()
     }
 
     fn bytes(&mut self) -> Held {
@@ -686,7 +987,7 @@ fn exact_verify(recurrent: bool) {
     let f = Fixture::new(recurrent);
     let prompt = prompt(4, 6);
     // Solo: the prompt, then six decode steps.
-    let mut solo = bench(&f);
+    let mut solo = bench(&f, 8);
     let (t, _) = solo.step(0, prompt.clone(), &[], 0);
     let mut ys = vec![t[0]];
     let mut after = Vec::new();
@@ -698,7 +999,7 @@ fn exact_verify(recurrent: bool) {
     }
     // ys[0] is the prompt's token, ys[k] the k-th decode step's.
     for accept in 0..=5usize {
-        let mut drafted = bench(&f);
+        let mut drafted = bench(&f, 8);
         drafted.step(0, prompt.clone(), &[], 0);
         let before = drafted.bytes();
         // Five drafts: the solo run's next tokens, the one after `accept`

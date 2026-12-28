@@ -11,7 +11,10 @@
 //! of the run also states ([`logged_entries`], and `pipeline_depth` when the
 //! logs show a step planned ahead) and holds the rest by digest.
 //! Nothing that differs between two starts of one server on one machine
-//! belongs in either (no time, path, process id or free memory).
+//! belongs in either (no time, path, process id or free memory), but for two
+//! things measured at the start that the run's policy reads, and that a
+//! replay must therefore be told: the width seeds, and the prices of the
+//! counted draft lane (packet DRAFT-ON).
 //!
 //! # Encoding
 //!
@@ -99,6 +102,14 @@ impl Activation {
         };
         a.check()?;
         Ok(a)
+    }
+
+    /// The same with one more planned entry: a value only the opened driver
+    /// knows (packet DRAFT-ON).
+    pub(crate) fn with(self, entry: ActivationEntry) -> Result<Activation, OmError> {
+        let mut planned = self.planned;
+        planned.push(entry);
+        Activation::new(self.attached, planned)
     }
 
     /// The entry of this name in either part (the first, for a note).

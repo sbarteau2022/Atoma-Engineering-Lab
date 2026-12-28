@@ -160,8 +160,9 @@
 //!
 //! **Blocked on `H-KERNEL-01` for live multi-option runs.** No real
 //! registered kernel set in `native/` (`om_intel::kernels::Registry::shipped`)
-//! currently offers two or more `Phase::Verify` options (`H-KERNEL-01`), so
-//! a full driver run reaching multi-option `Speculation` regulator
+//! currently offers two or more `Phase::Verify` options of the oracle class,
+//! the one this policy asks for (`H-KERNEL-01`; the served class has had them
+//! since packet SPEC-D8), so a full driver run reaching multi-option `Speculation` regulator
 //! consultation is blocked on `H-KERNEL-01` rather than faked with
 //! invented kernel entries. `speculation_choice` itself is exercised
 //! directly on real `PlanAction`s and a live `Regulator`, and the driver

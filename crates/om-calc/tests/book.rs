@@ -82,20 +82,63 @@ fn what_is_already_entered_the_same_is_not_refused() {
     assert!(report.contains("already in the workbook"), "{report}");
 }
 
+/// Every fault of a call is named in one report, and what is sound stays: one
+/// fault at a time costs a model a whole reply each.
 #[test]
 fn what_is_refused_and_what_stays() {
     let bad = r#"[
      {"given":"a","value":"2","unit":"m","source":"x"},
      {"line":"b","formula":"a * 9.81","unit":"m"},
-     {"line":"c","formula":"a","unit":"m"}
+     {"line":"b2","formula":"b * 2","unit":"m"},
+     {"line":"c","formula":"a","unit":"m"},
+     {"line":"d","formula":"a^2","unit":"m^2"}
     ]"#;
     let (book, report) = call("", Action::Run, &entries(bad), &[]).unwrap();
-    assert!(
-        report.contains("refused: b: the bare number 9.81 needs a source"),
-        "{report}"
-    );
-    assert!(!report.contains("c ="));
-    assert_eq!(Book::read(&book).unwrap().names(), ["a"]);
+    for says in [
+        "refused: b: the bare number 9.81 needs a source",
+        "refused: b2: it rests on b, which was refused",
+        "c = 2 m\n",
+        "refused: d: write a power as **",
+        "3 of 5 were not entered; the others stand, so send only those again.\n",
+    ] {
+        assert!(report.contains(says), "{says}: {report}");
+    }
+    assert_eq!(Book::read(&book).unwrap().names(), ["a", "c"]);
+    // A value that was refused is not worked with under its old value.
+    let changed = r#"[
+     {"given":"a","value":"3","unit":"m","source":"x"},
+     {"line":"twice","formula":"a * 2","unit":"m"},
+     {"line":"more","formula":"twice * 2","unit":"m"},
+     {"recheck":"c","formula":"(a + a) / 2"},
+     {"given":"aa","value":"1","unit":"m","source":"x"}
+    ]"#;
+    let (after, report) = call(&book, Action::Run, &entries(changed), &[]).unwrap();
+    for says in [
+        "refused: a: a is already in the workbook",
+        "refused: twice: it rests on a, which was refused",
+        "refused: more: it rests on twice, which was refused",
+        "refused: c: it rests on a, which was refused",
+    ] {
+        assert!(report.contains(says), "{says}: {report}");
+    }
+    assert_eq!(Book::read(&after).unwrap().names(), ["a", "c", "aa"]);
+    // A second route that was refused leaves its line in the book, and what
+    // rests on the line is worked: `open` still names the line.
+    let mistyped = r#"[
+     {"line":"half","formula":"a / 2","unit":"m"},
+     {"recheck":"half","formula":"a^1 / 2"},
+     {"line":"whole","formula":"half * 2","unit":"m"}
+    ]"#;
+    let (after, report) = call(&book, Action::Run, &entries(mistyped), &[]).unwrap();
+    for says in [
+        "refused: half: write a power as **",
+        "whole = 2 m\n",
+        "1 of 3 were not entered",
+    ] {
+        assert!(report.contains(says), "{says}: {report}");
+    }
+    let open = Book::read(&after).unwrap().open();
+    assert!(open.iter().any(|(name, _)| name == "half"), "{open:?}");
     for (json, says) in [
         (r#"[{"given":"g","value":"9.8"}]"#, "has no source"),
         (
@@ -103,7 +146,7 @@ fn what_is_refused_and_what_stays() {
             "already in the workbook",
         ),
         (
-            r#"[{"line":"d","formula":"a","unit":"s"}]"#,
+            r#"[{"line":"e","formula":"a","unit":"s"}]"#,
             "units do not agree",
         ),
         (r#"[{"recheck":"a","formula":"a"}]"#, "no computed line a"),

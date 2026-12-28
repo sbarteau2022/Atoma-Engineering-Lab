@@ -1,0 +1,24 @@
+PACKET DRAFT-ON, preregistration of the third timing: the changed default. 2026-12-28. Provenance: written in this repository after the second timing
+(run2.txt) and before any run of the third.
+What the second one decided. 8 bit, one stream: 1.18 times as fast, and no kind of prompt slower, so the default stays on. 4 bit, one stream: 1.02, with
+math 0.976 and chat 0.969, not shown to lose nothing (T3, T4). 8 bit, four at once: 0.967, so T5 failed. By its frozen lines two things change:
+  1. The default is no lane where the engine measures a pass of 4 rows above 2.25 plain steps. `--draft counted` drafts there all the same.
+  2. A step is ranked only when one sequence runs alone in it. The rule never drafts beside another reply, so ranking there bought nothing.
+Asked here: whether the two changes do what they are for and leave the gain where it was. Nothing else is chosen by this run.
+How: as PREREG-2.txt (machine, model files, prompts-2.txt, 256 tokens at most, off, the default and off again in turn in one process, the same measure
+and the same rule of HOLDS, FAILS and NOT SHOWN). The prompts are the second timing's: no number of the rule is fitted on them, and the two runs can be
+laid side by side. 8 bit: three rounds with one stream, five with four at once. 4 bit: three rounds with one stream. mlx-lm did not change and is not run
+again. Script scripts/bench/draft_on_m1.sh, reader draft_read.py turns WIDTH DIR.
+
+Lines
+  V1  Every reply has the tokens of off.
+  V2  8 bit, four at once: at most 2 percent slower.
+  V3  8 bit, one stream: at least 1.10 times as fast, and faster in every round.
+  V4  The engine opens with the lane at every opening at 8 bit and without it at every opening at 4 bit, for its price.
+  V5  4 bit, one stream: at most 2 percent slower.
+What follows
+  V1 fails: the default is off everywhere. V2 fails: the default is off where a server runs more than one reply at a time, until what is left of the cost
+  is found; not shown: it stays and is reported as not shown. V3 fails: a step is ranked again whoever runs beside it. V4 fails: 2.25 does not part the
+  two cases, and the default is off until something does. V5 fails: opening leaves something behind, a fault to be found before the default is on.
+Foreseen: V2 0.985 to 1.01, V3 1.15 to 1.20, V4 at 1.6 to 1.95 and 2.5 to 2.9 plain steps, V5 0.99 to 1.01.
+Not shown by this: as in PREREG.txt.

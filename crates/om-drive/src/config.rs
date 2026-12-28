@@ -32,8 +32,9 @@ pub struct EngineSpec {
     /// binds none, and every step is written as version 1, as before.
     pub kernels: Option<om_core::KernelBinding>,
     /// The draft lane (packet B1-LANE). `None`, the default of every
-    /// caller, plans no drafts; `Some` is the operator's `--draft lookup` or
-    /// `--draft recall`, refused on any executor but the reference one.
+    /// caller, plans no drafts; `Some` is the operator's `--draft lookup`,
+    /// `--draft recall` or `--draft counted`. On the MLX executor it turns the
+    /// passes that verify drafts on.
     pub draft: Option<crate::lane::DraftLane>,
 }
 

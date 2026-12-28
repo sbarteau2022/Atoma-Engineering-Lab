@@ -32,10 +32,13 @@ use crate::board::{Finding, Package, Seat, State, Unsigned, LEAD, RESULT};
 use crate::code;
 use crate::context::{scoped, Graph};
 use crate::coordinate::watched;
+use crate::meter::Allocation;
 use crate::packet::{clip, within, Packet, Role, BLOCKED};
 use crate::plan::{run_agent, Desk, Ended};
+use crate::team::{self, Ending, Order, Post, MAX_RESTARTS, ORDERED};
 use crate::workspace::{self, Base};
 use om_coord::SpoolEndpoint;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -54,6 +57,8 @@ const LEAST_ROUND: Duration = Duration::from_secs(240);
 pub const LEAST_TO_SIGN: Duration = Duration::from_secs(150);
 /// Who signs the whole result, always.
 pub const WHOLE: [Seat; 2] = [Seat::Auditor, Seat::Qa];
+/// The ends of the coordinator's bus, by the name of their agent.
+type Ends = HashMap<String, SpoolEndpoint>;
 /// The most of one child's report the lead is given.
 const REPORT_BYTES: usize = 6_000;
 
@@ -73,7 +78,7 @@ fn report(ended: Result<Ended, String>) -> Result<String, String> {
     Ok(ended.summary)
 }
 
-fn list(title: &str, lines: &[String]) -> String {
+pub(crate) fn list(title: &str, lines: &[String]) -> String {
     if lines.is_empty() {
         String::new()
     } else {
@@ -82,7 +87,7 @@ fn list(title: &str, lines: &[String]) -> String {
 }
 
 /// Leaves the agent's report in its workspace too, and says it is green.
-fn green(desk: &Desk, packet: &Packet) -> Result<(), String> {
+pub(crate) fn green(desk: &Desk, packet: &Packet) -> Result<(), String> {
     desk.session
         .write_file(&packet.place("/SITREP.md"), packet.brief.as_bytes())
         .map_err(|e| e.to_string())?;
@@ -118,6 +123,7 @@ fn engineer(
         apps: package.apps,
         uid: desk.uid(),
         sums: String::new(),
+        allocation: package.allocation,
     };
     let left_out = workspace::prepare(desk, &packet, &package.reads, base)?;
     let touched = [package.reads.clone(), package.owns.clone()].concat();
@@ -128,8 +134,15 @@ fn engineer(
         "In the real folder and not in your workspace",
         &left_out,
     ));
+    packet.brief.push_str(&readable(desk, &packet, &touched)?);
     packet.brief.push_str("\n## Handing in\nA program you write must name files relative to the working directory. The package goes first to those who sign it, and to the principal engineer only when all of them have. If a given is not certified, or does not come out when you work it again from its source, do not build on it: hand the package back as BLOCKED and say which.\n");
     Ok(packet)
+}
+
+/// The list of every file the agent of `packet` can read: it has no search.
+pub(crate) fn readable(desk: &Desk, packet: &Packet, first: &[String]) -> Result<String, String> {
+    let files = workspace::files(&desk.session, &packet.root, first)?;
+    Ok(list("Every file you may read", &files))
 }
 
 /// The workbooks a signer reads, by the path each has in its workspace, and
@@ -225,6 +238,15 @@ struct Signing<'a> {
     reads: &'a [String],
     base: Base<'a>,
     seats: &'a [Seat],
+    allocation: Allocation,
+}
+
+/// What a group of signers runs with.
+struct Theirs<'a> {
+    limit: Duration,
+    ends: &'a mut Ends,
+    /// Where the lead's orders for their package come in.
+    post: Option<&'a Post>,
 }
 
 /// Has each seat read the same files in a fresh workspace of its own, all at
@@ -233,8 +255,7 @@ struct Signing<'a> {
 fn sign(
     desk: &Arc<Desk>,
     signing: &Signing,
-    limit: Duration,
-    ends: Vec<Option<SpoolEndpoint>>,
+    theirs: Theirs,
     brief: impl Fn(Seat, &[String], &str) -> Result<String, String>,
 ) -> Result<Unsigned, String> {
     let of = |agent: &str| match signing.scope {
@@ -257,6 +278,7 @@ fn sign(
             apps: false,
             uid: desk.uid(),
             sums: signing.sums.to_string(),
+            allocation: signing.allocation,
         };
         workspace::prepare(desk, &packet, signing.reads, signing.base)?;
         if workspace::sums(&desk.session, &packet.root, signing.files)? != signing.sums {
@@ -291,14 +313,28 @@ fn sign(
             "Lines of the workbooks that no second route has reached: what rests on one is a fault",
             &open,
         ));
+        if books.is_empty() {
+            packet.brief.push_str(&list("A quality gate that is not met", &["No line of the calculator is behind these files. If they hold a quantity, that is a major fault to file, however right the number looks; if they hold none, it is not.".to_string()]));
+        }
+        let first = [signing.files, signing.reads].concat();
+        packet.brief.push_str(&readable(desk, &packet, &first)?);
         green(desk, &packet)?;
         packets.push(packet);
+    }
+    let limit = theirs.limit;
+    for packet in &packets {
+        desk.meters.open(packet, Instant::now() + limit);
+    }
+    if theirs.post.is_some_and(Post::waiting) {
+        desk.meters.halt(signing.scope, ORDERED);
     }
     let reports = std::thread::scope(|scope| {
         let runs: Vec<_> = packets
             .iter()
-            .zip(ends)
-            .map(|(p, end)| scope.spawn(move || report(run_agent(desk, Some(p), limit, end))))
+            .map(|p| {
+                let end = theirs.ends.remove(&p.name());
+                scope.spawn(move || run(desk, p, limit, end))
+            })
             .collect();
         runs.into_iter()
             .map(|run| {
@@ -335,20 +371,62 @@ fn minor(desk: &Desk, scope: &str, seats: &[Seat]) -> Vec<String> {
         .collect()
 }
 
-/// One package through its rounds. Gives what the lead is told; the board
-/// holds where the package stands.
+/// Runs an agent whose meter is open, closes the meter and says what it used.
+pub(crate) fn run(
+    desk: &Arc<Desk>,
+    packet: &Packet,
+    limit: Duration,
+    end: Option<SpoolEndpoint>,
+) -> Result<String, String> {
+    let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_agent(desk, Some(packet), limit, end)
+    }))
+    .unwrap_or_else(|_| Err("the run broke off (a defect in the harness)".to_string()));
+    let ran = report(ran);
+    let Some(meter) = desk.meters.of(packet) else {
+        return ran;
+    };
+    let used = meter.close();
+    let used: Vec<(&str, &str)> = used.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    desk.board.note("meter", &used)?;
+    match (ran, meter.why()) {
+        (Err(_), Some(why)) => Err(format!("it {why}")),
+        (ran, _) => ran,
+    }
+}
+
+/// What a package is marked with when its agent was stopped: its next
+/// engineer reads it, who is told nothing of what may be used.
+const STOPPED: &str = "the last engineer was stopped before it finished; look at what it left in the workspace and choose another way where that one did not work";
+
+/// One package through its rounds, with the orders the lead gives at `post`
+/// while it runs. Gives what the lead is told; the board holds where the
+/// package stands.
 fn work(
     desk: &Arc<Desk>,
     first: &Packet,
     limit: Duration,
-    ends: Vec<SpoolEndpoint>,
+    mut ends: Ends,
+    post: &Post,
 ) -> Result<String, String> {
     let (board, name) = (&desk.board, first.scope.as_str());
     let until = Instant::now() + limit;
     let left = || until.saturating_duration_since(Instant::now());
-    let mut ends = ends.into_iter();
     let mut packet = first.clone();
-    let mut said;
+    let mut returned = 0;
+    // The next round, of the engineer who is told `faults`.
+    let next = |package: Package, allocation, faults: &[String]| -> Result<Packet, String> {
+        let next = Package {
+            round: package.round + 1,
+            state: State::Working,
+            allocation,
+            ..package
+        };
+        board.put(name, next.clone())?;
+        let packet = engineer(desk, name, &next, Base::Kept, faults)?;
+        green(desk, &packet)?;
+        Ok(packet)
+    };
     loop {
         let package = board
             .package(name)
@@ -359,7 +437,32 @@ fn work(
         } else {
             left() * 3 / 5
         };
-        said = match report(run_agent(desk, Some(&packet), time, ends.next())) {
+        let meter = desk.meters.open(&packet, Instant::now() + time);
+        if post.waiting() {
+            meter.halt(ORDERED, true);
+        }
+        let ran = run(desk, &packet, time, ends.remove(&packet.name()));
+        // An order comes before whatever the agent came to.
+        let order = match post.take() {
+            None if ran.is_err() && meter.stopped() => Some(post.hold(until)),
+            order => order,
+        };
+        match order {
+            Some(Order::Restart {
+                instruction,
+                allocation,
+            }) if left() >= LEAST_ROUND => {
+                packet = next(package, allocation, &[instruction])?;
+                continue;
+            }
+            Some(_) => {
+                board.move_to(name, State::Unfinished(STOPPED.to_string()))?;
+                let why = ran.err().unwrap_or_else(|| ORDERED.to_string());
+                return Ok(format!("UNFINISHED: {why}"));
+            }
+            None => {}
+        }
+        let said = match ran {
             Ok(said) => said,
             Err(why) => {
                 board.move_to(name, State::Unfinished(clip(&why, 1_000)))?;
@@ -390,14 +493,36 @@ fn work(
             reads: &package.reads,
             base: Base::Workspace(&packet.root),
             seats: &seats,
+            allocation: package.allocation,
         };
-        let theirs = seats.iter().map(|_| ends.next()).collect();
-        let unsigned = sign(desk, &signing, time, theirs, |seat, earlier, root| {
+        let theirs = Theirs {
+            limit: time,
+            ends: &mut ends,
+            post: Some(post),
+        };
+        let unsigned = sign(desk, &signing, theirs, |seat, earlier, root| {
             let touched = [package.reads.clone(), package.owns.clone()].concat();
             let code = code::graph(&desk.session, root, "", &touched);
             let package = board.package(name).ok_or("the package is gone")?;
             scoped(board, name, &package, Role::Signer(seat), earlier, &code)
         })?;
+        let stopped = desk.meters.stopped(name, package.round);
+        let order = match post.take() {
+            None if !unsigned.none() && !stopped.is_empty() => Some(post.hold(until)),
+            order => order,
+        };
+        let stop = match order {
+            Some(Order::Restart {
+                instruction,
+                allocation,
+            }) if left() >= LEAST_ROUND => {
+                board.move_to(name, State::Returned(unsigned.words()))?;
+                let faults = [vec![instruction], unsigned.faults].concat();
+                packet = next(package, allocation, &faults)?;
+                continue;
+            }
+            order => order.is_some(),
+        };
         if unsigned.none() {
             board.move_to(name, State::Certified(sums))?;
             let signed: Vec<&str> = seats.iter().map(|s| s.word()).collect();
@@ -409,33 +534,29 @@ fn work(
             ));
         }
         board.move_to(name, State::Returned(unsigned.words()))?;
+        returned += 1;
         // One who filed nothing is not the engineer's to put right.
-        let done = package.round >= first.round + MAX_ROUNDS - 1;
-        if done || !unsigned.silent.is_empty() || left() < LEAST_ROUND {
+        let done = returned >= MAX_ROUNDS;
+        if done || stop || !unsigned.silent.is_empty() || left() < LEAST_ROUND {
             return Ok(format!(
                 "RETURNED in round {}, not certified:\n- {}\nIts engineer's report:\n{said}",
                 package.round,
                 unsigned.words().join("\n- ")
             ));
         }
-        let next = Package {
-            round: package.round + 1,
-            state: State::Working,
-            ..package
-        };
-        board.put(name, next.clone())?;
-        packet = engineer(desk, name, &next, Base::Kept, &unsigned.faults)?;
-        green(desk, &packet)?;
+        let allocation = package.allocation;
+        packet = next(package, allocation, &unsigned.faults)?;
     }
 }
 
 /// How long the agents of a call get: what the lead asked for, but the lead
 /// keeps a third of the time to put the pieces together.
-fn time(minutes: u64, left: Duration) -> Duration {
+pub(crate) fn time(minutes: u64, left: Duration) -> Duration {
     Duration::from_secs(minutes.saturating_mul(60)).min(left * 2 / 3)
 }
 
-/// Gives out the checked packages and waits for each agent.
+/// Gives out the checked packages and waits for their agents, or until one of
+/// them needs the lead ([`crate::team`]).
 pub fn delegate(
     desk: &Arc<Desk>,
     packages: Vec<(String, Package)>,
@@ -491,7 +612,7 @@ pub fn delegate(
     // Every agent that may be needed, round by round.
     let names = |name: &str, p: &Package| -> Vec<String> {
         let rounds = if p.seats.is_empty() { 1 } else { MAX_ROUNDS };
-        (p.round..p.round + rounds)
+        (p.round..p.round + rounds + MAX_RESTARTS)
             .flat_map(|round| {
                 let signers = p.seats.iter().map(|s| Role::Signer(*s));
                 [Role::Engineer]
@@ -501,16 +622,46 @@ pub fn delegate(
             })
             .collect()
     };
-    let groups: Vec<Vec<String>> = packages.iter().map(|(n, p)| names(n, p)).collect();
-    let ran = watched(desk, &groups.concat(), |ends| {
-        let mut ends = ends.into_iter();
+    let all: Vec<String> = packages.iter().flat_map(|(n, p)| names(n, p)).collect();
+    let given: Vec<String> = packages.iter().map(|(n, _)| n.clone()).collect();
+    team::start(desk, RESULT, &given, move |desk, posts| {
+        together(desk, &packets, &all, limit, posts, &real)
+    })
+}
+
+/// Works the packages at the same time to their ends, and gives what the lead
+/// is told of them.
+fn together(
+    desk: &Arc<Desk>,
+    packets: &[Packet],
+    all: &[String],
+    limit: Duration,
+    posts: Vec<(Post, Ending)>,
+    real: &[String],
+) -> Result<String, String> {
+    let ran = watched(desk, all, |ends| {
+        let mut ends: Ends = all.iter().cloned().zip(ends).collect();
         std::thread::scope(|scope| {
             let children: Vec<_> = packets
                 .iter()
-                .zip(&groups)
-                .map(|(p, group)| {
-                    let mine: Vec<SpoolEndpoint> = ends.by_ref().take(group.len()).collect();
-                    (p, scope.spawn(move || work(desk, p, limit, mine)))
+                .zip(posts)
+                .map(|(p, (post, ending))| {
+                    let of = |agent: &String| {
+                        let agent = agent.rsplit_once("-r").map_or(agent.as_str(), |(a, _)| a);
+                        let seats = Seat::ALL.map(Role::Signer);
+                        [Role::Engineer]
+                            .into_iter()
+                            .chain(seats)
+                            .any(|role| Packet::agent_of(&p.scope, role) == agent)
+                    };
+                    let mine: Vec<String> = ends.keys().filter(|a| of(a)).cloned().collect();
+                    let mine: Ends = mine.iter().filter_map(|a| ends.remove_entry(a)).collect();
+                    let child = scope.spawn(move || {
+                        // Said when the worker ends, however it does.
+                        let _ending = ending;
+                        work(desk, p, limit, mine, &post)
+                    });
+                    (p, child)
                 })
                 .collect();
             children
@@ -526,7 +677,13 @@ pub fn delegate(
     });
     let ran = match ran {
         Ok(ran) => ran,
-        Err(why) => return none(why),
+        Err(why) => {
+            for packet in packets {
+                desk.board
+                    .move_to(&packet.scope, State::Unfinished(why.clone()))?;
+            }
+            return Err(format!("no agent was started: {why}"));
+        }
     };
     let mut out = String::from(
         "Before the start every workspace, record and bus end was checked: green.\n\n",
@@ -544,8 +701,8 @@ pub fn delegate(
         let _ = writeln!(out, "== {name} ==\n{}\n", clip(&said, REPORT_BYTES));
     }
     // Said, not judged: a program the lead left running may be the one.
-    let strays = match workspace::state(&desk.session, workdir) {
-        Ok(after) => workspace::changed(&real, &after).join("\n- "),
+    let strays = match workspace::state(&desk.session, &desk.task.workdir) {
+        Ok(after) => workspace::changed(real, &after).join("\n- "),
         Err(e) => format!("(the folder could not be read: {e})"),
     };
     if !strays.is_empty() {
@@ -607,6 +764,9 @@ pub fn sign_off(
             waiting.join(", ")
         ));
     }
+    if let Some(why) = crate::certify::unsettled(desk) {
+        return Err(why);
+    }
     let left = ends.saturating_duration_since(Instant::now());
     if left < LEAST_TO_SIGN {
         return Err("too little time is left to have it signed; check it yourself".to_string());
@@ -624,28 +784,47 @@ pub fn sign_off(
         return Err("none of the files the task asks for exists yet".to_string());
     }
     let missing = crate::deliverables::missing(&desk.session, &files)?;
+    let round = desk.board.next_whole();
+    team::start(desk, RESULT, &[], move |desk, _| {
+        whole(desk, round, &seats, &files, &sums, &missing, limit)
+    })
+}
+
+/// Has `seats` read the whole result, and gives what the lead is told.
+fn whole(
+    desk: &Arc<Desk>,
+    round: u32,
+    seats: &[Seat],
+    files: &[String],
+    sums: &str,
+    missing: &[String],
+    limit: Duration,
+) -> Result<String, String> {
     let there: Vec<String> = files
         .iter()
         .filter(|f| !missing.contains(f))
         .cloned()
         .collect();
-    let checks: Vec<String> = desk
-        .board
-        .packages()
+    let mut packages = desk.board.packages();
+    packages.retain(|_, p| matches!(p.state, State::Integrated(_)) && !p.check.is_empty());
+    let checks: Vec<String> = packages
         .values()
-        .filter(|p| matches!(p.state, State::Integrated(_)) && !p.check.is_empty())
         .map(|p| format!("( {} )", p.check))
         .collect();
-    let round = desk.board.next_whole();
+    // All the packages' checks run as one, so it gets the time of all.
+    let seconds = packages.values().map(|p| p.allocation.program_seconds);
+    let mut allocation = Allocation::default();
+    allocation.program_seconds = seconds.sum::<u64>().clamp(allocation.program_seconds, 600);
     let signing = Signing {
         scope: RESULT,
         round,
-        files: &files,
-        sums: &sums,
+        files,
+        sums,
         check: &checks.join(" && "),
         reads: &there,
         base: Base::Real,
-        seats: &seats,
+        seats,
+        allocation,
     };
     let names: Vec<String> = seats
         .iter()
@@ -656,7 +835,7 @@ pub fn sign_off(
         Ok(format!(
             "# Situation report: the whole result, reading {round}\n\nEvery package is integrated and wired together by the principal engineer. What you sign is what is handed in.\n\n## The master report\n{}{}{}\n## How it hangs together\nOne thing a line, with what it rests on; the graph tool shows any of them in full.\n{}\n## Code of the result\n{}\n\n## The task, as it was given\n{}\n",
             desk.board.render(),
-            list("Asked for and missing or empty", &missing),
+            list("Asked for and missing or empty", missing),
             list("What you found before; file each again with its status now", earlier),
             graph.render(&graph.slice(RESULT), false),
             code::graph(&desk.session, root, "", &there),
@@ -664,15 +843,15 @@ pub fn sign_off(
         ))
     };
     let unsigned = watched(desk, &names, |ends| {
-        sign(
-            desk,
-            &signing,
+        let mut ends: Ends = names.iter().cloned().zip(ends).collect();
+        let theirs = Theirs {
             limit,
-            ends.into_iter().map(Some).collect(),
-            brief,
-        )
+            ends: &mut ends,
+            post: None,
+        };
+        sign(desk, &signing, theirs, brief)
     })??;
-    let small = list("Minor findings left", &minor(desk, RESULT, &seats));
+    let small = list("Minor findings left", &minor(desk, RESULT, seats));
     if unsigned.none() {
         let signed: Vec<&str> = seats.iter().map(|s| s.word()).collect();
         return Ok(format!(

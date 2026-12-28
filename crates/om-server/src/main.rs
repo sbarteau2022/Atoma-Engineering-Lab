@@ -14,7 +14,7 @@
 //! no weights, and says so everywhere. Both run through the scheduler driver. The transport, limits and
 //! shutdown path are real.
 
-use om_drive::{DraftLane, DraftLength};
+use om_drive::{CountedLane, DraftLane, DraftLength};
 use om_engine_sys::engine::{Math, StepProgram};
 use om_gate::origin::HostPolicy;
 use om_gate::verify::{verify_frames, verify_log, Verified};
@@ -46,9 +46,7 @@ const USAGE: &str =
                   [--ref-pages N] [--ref-max-running N] [--ref-max-waiting N]
                   [--ref-ingress N] [--prefix off|pages|dag] [--checkpoint-stride PAGES]
                   [--restore-points DIR] [--checkpoint-every STEPS]
-                  [--draft lookup|recall [--draft-len N] [--efe-beta B]
-                   [--recall-store FILE] [--recall-rule recent|freq|torus|flat|scope]
-                   [--draft-pools N=C,...]]
+                  [--draft LANE ...]
                   [--pipeline-depth 1|2] [--sched-policy P] [--step-cost reported]
                   [--width-costs FILE]]
                  [--engine mlx --model DIR --run-dir DIR [--regulator shadow|off]
@@ -58,11 +56,11 @@ const USAGE: &str =
                   [--step-profile] [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--restore-points DIR] [--checkpoint-every STEPS]
+                  [--draft LANE ...]
                   [--pipeline-depth 1|2] [--sched-policy P]
                   [--step-cost reported] [--width-costs FILE]]
        om-server verify-run --run-dir DIR (--manifest-digest HEX | --unclosed) --model DIR
-                 [--engine reference|mlx] [--draft lookup|recall [--draft-len N] [--efe-beta B]
-                  [--recall-store FILE] [--recall-rule R] [--draft-pools N=C,...]]
+                 [--engine reference|mlx] [--draft LANE ...]
                  [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
@@ -302,7 +300,35 @@ const USAGE: &str =
   --step-cost     with --engine: reported, the only value served: each
                   step's cost is the executor's own encode_ns, the input
                   fcfs-lane+width reads. A stated table is refused.
-  --draft lookup  with --engine reference: OFF BY DEFAULT. Turn on draft lane
+  --draft LANE ...  with --engine: one of
+                  off
+                  lookup [--draft-len N] [--efe-beta B]
+                  recall --recall-store FILE [--draft-len N] [--efe-beta B]
+                         [--recall-rule recent|freq|torus|flat|scope]
+                         [--draft-pools N=C,...]
+                  counted [--draft-prices N=C,...,after=C]
+                  Default: with --engine mlx counted, but off where the server
+                  measures that a step with 3 drafts costs more than 2.25
+                  plain ones, as with a 4-bit model on an M1 (and off with
+                  --step-program, --math fixed or --pipeline-depth 2); off
+                  with --engine reference. The tokens are the ones of a run without drafts.
+                  With --engine mlx drafts are cut to 1, 3, 7 or 15 tokens,
+                  and --step-program and --math fixed are refused
+  --draft counted  with --engine: draft lane N (packets SPEC-D8 and DRAFT-ON,
+                  ONE_MIND 3.7.21 and 3.7.23): nothing is trained and no weight
+                  is added. Every repeat of the last tokens in this request and
+                  in earlier ones, and the tokens the model itself ranked next,
+                  are counted by how often their kind was right; the likeliest
+                  line is drafted at the length the prices say pays. Requests
+                  with a salt are neither read by others nor leave anything
+  --draft-prices N=C,...,after=C  with --draft counted: what a step with N
+                  drafts costs here, in hundredths of a plain step, longest
+                  first, and what the plain step after one costs more, as
+                  3=180,1=127,after=36. Not given, the server measures them
+                  when its engine opens (a few seconds), drafts nothing where
+                  no length pays, and says which in GET /v1/engine and in the
+                  run's activation, where verify-run reads them
+  --draft lookup  with --engine: OFF BY DEFAULT. Turn on draft lane
                   S (packet B1-LANE): a suffix automaton over the tokens of
                   the one greedy decode sequence of a step drafts what
                   followed the most recent earlier match of 3 tokens or
@@ -311,7 +337,7 @@ const USAGE: &str =
                   tokens are the ones of a run without it. The regulator
                   then holds two entries per running sequence. verify-run of
                   such a run needs the same --draft flags.
-  --draft recall  with --engine reference: OFF BY DEFAULT. Turn on draft lane
+  --draft recall  with --engine: OFF BY DEFAULT. Turn on draft lane
                   R (packet TORUS-RECALL): the toroidal recall store given by
                   --recall-store, written from earlier sessions, is read at
                   every step of the one greedy decode sequence; what it
@@ -884,9 +910,9 @@ enum EngineConfig {
     Mlx(MlxConfig),
 }
 
-/// `--draft lookup|recall`, `--draft-len N`, `--recall-store FILE`,
-/// `--recall-rule R` and `--draft-pools N=C,...`, read in any order and joined
-/// once every argument is read.
+/// `--draft off|lookup|recall|counted`, `--draft-len N`, `--recall-store FILE`,
+/// `--recall-rule R`, `--draft-pools N=C,...` and `--draft-prices
+/// N=C,...,after=C`, read in any order and joined once every argument is read.
 #[derive(Default)]
 struct DraftFlags {
     lane: Option<&'static str>,
@@ -895,6 +921,7 @@ struct DraftFlags {
     rule: Option<String>,
     efe_beta: Option<om_ir::q32::Q32_31>,
     pools: Option<Vec<Price>>,
+    prices: Option<CountedLane>,
 }
 
 /// Lane R's read rule when `--recall-rule` is not given: the rule with the
@@ -904,14 +931,11 @@ const RECALL_DEFAULT_RULE: om_torus::recall_store::Rule = om_torus::recall_store
 
 impl DraftFlags {
     fn draft(&mut self, v: &str) -> Result<(), String> {
-        let lane = match v {
-            "lookup" => "lookup",
-            "recall" => "recall",
-            _ => {
-                return Err(format!(
-                    "--draft {v}: need lookup or recall; no other draft lane exists"
-                ))
-            }
+        let lanes = ["off", "lookup", "recall", "counted"];
+        let Some(lane) = lanes.into_iter().find(|l| *l == v) else {
+            return Err(format!(
+                "--draft {v}: need off, lookup, recall or counted; no other draft lane exists"
+            ));
         };
         if let Some(old) = self.lane.filter(|o| *o != lane) {
             return Err(format!(
@@ -944,17 +968,17 @@ impl DraftFlags {
 
     /// `--draft-pools N=C,...`; om-drive checks the lengths and prices.
     fn pools(&mut self, v: &str) -> Result<(), String> {
-        let price = |part: &str| {
-            let (length, hundredths) = part.split_once('=')?;
-            Some(Price {
-                length: length.parse().ok()?,
-                hundredths: hundredths.parse().ok()?,
-            })
-        };
-        let prices: Option<Vec<Price>> = v.split(',').map(price).collect();
-        self.pools = Some(prices.ok_or_else(|| {
+        self.pools = Some(om_drive::parse_prices(v).ok_or_else(|| {
             format!("--draft-pools {v}: need lengths and their prices in hundredths of a plain step, as 3=216,1=163")
         })?);
+        Ok(())
+    }
+
+    /// `--draft-prices N=C,...,after=C`; om-drive checks the lengths and
+    /// prices.
+    fn prices(&mut self, v: &str) -> Result<(), String> {
+        let lane = v.parse().map_err(|e| format!("--draft-prices {v}: {e}"))?;
+        self.prices = Some(lane);
         Ok(())
     }
 
@@ -978,15 +1002,19 @@ impl DraftFlags {
                 return Err(format!("{flag} belongs to --draft recall"));
             }
         }
-        if self.lane.is_none() && self.efe_beta.is_some() {
+        if self.prices.is_some() && self.lane != Some("counted") {
+            return Err("--draft-prices belongs to --draft counted".into());
+        }
+        let none = matches!(self.lane, None | Some("off"));
+        if none && self.efe_beta.is_some() {
             return Err("--efe-beta belongs to --draft lookup or --draft recall".into());
         }
         let length = self
             .len
             .map_or(DraftLength::MatchLength, DraftLength::Fixed);
         let lane = match (self.lane, self.len) {
-            (None, None) => return Ok(None),
-            (None, Some(n)) => {
+            (None | Some("off"), None) => return Ok(None),
+            (None | Some("off"), Some(n)) => {
                 return Err(format!(
                     "--draft-len {n} belongs to --draft lookup or --draft recall"
                 ))
@@ -1021,6 +1049,14 @@ impl DraftFlags {
                     efe_beta: self.efe_beta,
                 }
             }
+            (Some("counted"), _) => DraftLane {
+                length,
+                source: self.prices.map_or(
+                    om_drive::DraftSource::CountedAtOpen(None),
+                    om_drive::DraftSource::Counted,
+                ),
+                efe_beta: self.efe_beta,
+            },
             (Some(_), _) => DraftLane {
                 length,
                 source: om_drive::DraftSource::Session,
@@ -1491,38 +1527,47 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 engine_flags.push(("--checkpoint-every", None));
             }
             "--draft" => {
-                let v = args.next().ok_or("--draft needs lookup or recall")?;
+                let v = args
+                    .next()
+                    .ok_or("--draft needs off, lookup, recall or counted")?;
                 draft.draft(&v)?;
-                engine_flags.push(("--draft", Some(EngineName::Reference)));
+                engine_flags.push(("--draft", None));
             }
             "--draft-len" => {
                 let v = args.next().ok_or("--draft-len needs a count")?;
                 draft.len(&v)?;
-                engine_flags.push(("--draft-len", Some(EngineName::Reference)));
+                engine_flags.push(("--draft-len", None));
             }
             "--efe-beta" => {
                 let v = args.next().ok_or("--efe-beta needs a decimal")?;
                 draft.efe_beta(&v)?;
-                engine_flags.push(("--efe-beta", Some(EngineName::Reference)));
+                engine_flags.push(("--efe-beta", None));
             }
             "--draft-pools" => {
                 let v = args
                     .next()
                     .ok_or("--draft-pools needs lengths and prices")?;
                 draft.pools(&v)?;
-                engine_flags.push(("--draft-pools", Some(EngineName::Reference)));
+                engine_flags.push(("--draft-pools", None));
+            }
+            "--draft-prices" => {
+                let v = args
+                    .next()
+                    .ok_or("--draft-prices needs lengths and prices")?;
+                draft.prices(&v)?;
+                engine_flags.push(("--draft-prices", None));
             }
             "--recall-store" => {
                 let v = args.next().ok_or("--recall-store needs a file")?;
                 draft.store(&v);
-                engine_flags.push(("--recall-store", Some(EngineName::Reference)));
+                engine_flags.push(("--recall-store", None));
             }
             "--recall-rule" => {
                 let v = args
                     .next()
                     .ok_or("--recall-rule needs recent, freq, torus, flat or scope")?;
                 draft.rule(&v);
-                engine_flags.push(("--recall-rule", Some(EngineName::Reference)));
+                engine_flags.push(("--recall-rule", None));
             }
             "--help" | "-h" => return Ok(Command::Help),
             other => {
@@ -1532,7 +1577,12 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             }
         }
     }
+    let asked = draft.lane.is_some();
     config.draft = draft.lane()?;
+    mlx_config.draft = match asked {
+        true => config.draft.clone(),
+        false => mlx::default_draft(&mlx_config),
+    };
     if let Some(DraftLane {
         source: om_drive::DraftSource::Recall(r),
         ..
@@ -1622,10 +1672,11 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             "--unclosed" => unclosed = true,
             "--model" => model = Some(PathBuf::from(value("a checkpoint directory")?)),
             "--engine" => engine = EngineName::parse(&value("mlx or reference")?)?,
-            "--draft" => draft.draft(&value("lookup or recall")?)?,
+            "--draft" => draft.draft(&value("off, lookup, recall or counted")?)?,
             "--draft-len" => draft.len(&value("a count")?)?,
             "--efe-beta" => draft.efe_beta(&value("a decimal")?)?,
             "--draft-pools" => draft.pools(&value("lengths and prices")?)?,
+            "--draft-prices" => draft.prices(&value("lengths and prices")?)?,
             "--recall-store" => draft.store(&value("a file")?),
             "--recall-rule" => draft.rule(&value("recent, freq, torus, flat or scope")?),
             "--step-program" => {
@@ -1635,13 +1686,11 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
-    let draft = draft.lane()?;
-    if draft.is_some() && engine != EngineName::Reference {
-        return Err(format!(
-            "verify-run: --draft belongs to --engine reference, not to --engine {}",
-            engine.name()
-        ));
-    }
+    // Packet DRAFT-ON: without --draft, the lane the run's record states.
+    let draft = match draft.lane {
+        None if draft.len.is_none() => Some(DraftLane::counted_at_open()),
+        _ => draft.lane()?,
+    };
     if step_program != StepProgram::Off && engine != EngineName::Mlx {
         return Err(format!(
             "verify-run: --step-program belongs to --engine mlx, not to --engine {}",
@@ -3294,7 +3343,7 @@ fn verify(
         }),
         EngineName::Mlx => mlx::attach_checkpoint(model).and_then(|a| {
             let entries = mlx::attached_entries(&a)?;
-            let mut spec = a.spec;
+            let mut spec = om_drive::EngineSpec { draft, ..a.spec };
             if let om_drive::Executor::Mlx(source) = &mut spec.executor {
                 source.step_program = step_program;
                 source.math = math;
@@ -3382,6 +3431,22 @@ fn verify(
     }
 }
 
+/// What the engine's label says of the draft lane; nothing without one.
+fn lane_words(lane: Option<&DraftLane>) -> String {
+    let Some(lane) = lane else {
+        return String::new();
+    };
+    let length = lane.length;
+    match &lane.source {
+        om_drive::DraftSource::Session => format!("; draft lane lookup on ({length:?})"),
+        om_drive::DraftSource::Recall(r) => format!("; draft lane recall on ({length:?}, {r:?})"),
+        om_drive::DraftSource::Counted(c) => format!("; draft lane counted on ({c})"),
+        om_drive::DraftSource::CountedAtOpen(_) => {
+            "; draft lane counted, its prices measured at the start".to_owned()
+        }
+    }
+}
+
 /// Starts the backend of an attached engine. The words say what it is.
 fn start(
     attached: AttachedEngine,
@@ -3391,29 +3456,16 @@ fn start(
     match attached {
         AttachedEngine::Reference(pair, config) => {
             let (identity, spec) = *pair;
-            let label = match &config.draft {
-                None => REFERENCE_LABEL.to_string(),
-                Some(lane) => match &lane.source {
-                    om_drive::DraftSource::Session => {
-                        format!(
-                            "{REFERENCE_LABEL}; draft lane lookup on ({:?})",
-                            lane.length
-                        )
-                    }
-                    om_drive::DraftSource::Recall(r) => {
-                        format!(
-                            "{REFERENCE_LABEL}; draft lane recall on ({:?}, {r:?})",
-                            lane.length
-                        )
-                    }
-                },
-            };
+            let label = format!("{REFERENCE_LABEL}{}", lane_words(config.draft.as_ref()));
             (label, reference::start(identity, spec, config, run_dir))
         }
         AttachedEngine::Mlx(attached, config) => (
             format!(
-                "MLX executor, {} (weights_digest={}, proven by {})",
-                attached.proof.name, attached.proof.weights_digest, attached.device_proof.row
+                "MLX executor, {} (weights_digest={}, proven by {}){}",
+                attached.proof.name,
+                attached.proof.weights_digest,
+                attached.device_proof.row,
+                lane_words(config.draft.as_ref())
             ),
             mlx::start(*attached, device, &config, run_dir),
         ),
@@ -3467,6 +3519,12 @@ fn start_lines(
         lines.push(format!(
             "om-server: scheduler policy {} (--sched-policy)",
             i.sched_policy
+        ));
+    }
+    if let Some(d) = &i.draft {
+        lines.push(format!(
+            "om-server: draft lane {} (source: {})",
+            d.value, d.source
         ));
     }
     if let om_server::EngineKind::Mlx { facts, .. } = &i.kind {
@@ -3904,7 +3962,7 @@ mod tests {
     }
 
     #[test]
-    fn the_draft_lane_is_off_unless_named_and_belongs_to_the_reference_engine() {
+    fn a_draft_lane_is_named_or_the_default_of_the_mlx_engine() {
         let base = ["--engine", "reference", "--model", "/m", "--run-dir", "/r"];
         let draft_of = |extra: &[&str]| {
             let mut a = base.to_vec();
@@ -3962,7 +4020,10 @@ mod tests {
         }
         assert_eq!(
             draft_of(&["--draft", "mtp"]),
-            Err("--draft mtp: need lookup or recall; no other draft lane exists".into())
+            Err(
+                "--draft mtp: need off, lookup, recall or counted; no other draft lane exists"
+                    .into()
+            )
         );
         assert_eq!(
             draft_of(&["--draft-len", "4"]),
@@ -4108,22 +4169,96 @@ mod tests {
             "{e}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+        // Packet SPEC-D8: lane N and what its steps cost, which it needs and
+        // no other lane takes; om-drive refuses prices that cannot pay.
+        let prices = "3=180,1=127,after=36";
+        let counted = || DraftLane {
+            length: DraftLength::MatchLength,
+            source: om_drive::DraftSource::Counted(om_drive::CountedLane {
+                prices: vec![
+                    Price {
+                        length: 3,
+                        hundredths: 180,
+                    },
+                    Price {
+                        length: 1,
+                        hundredths: 127,
+                    },
+                ],
+                after: 36,
+            }),
+            efe_beta: None,
+        };
+        let flags = ["--draft", "counted", "--draft-prices", prices];
+        assert_eq!(draft_of(&flags), Ok(Some(counted())));
         assert_eq!(
-            parse(&[
-                "--engine",
-                "mlx",
-                "--model",
-                "/m",
-                "--run-dir",
-                "/r",
-                "--draft",
-                "lookup"
-            ]),
-            Err("--draft belongs to --engine reference, not to --engine mlx".into())
+            lane_words(Some(&counted())),
+            format!("; draft lane counted on ({prices})")
         );
+        // Packet DRAFT-ON: without prices they are measured at the start.
+        let at_open = DraftLane::counted_at_open();
+        assert_eq!(draft_of(&["--draft", "counted"]), Ok(Some(at_open.clone())));
+        assert!(lane_words(Some(&at_open)).contains("measured at the start"));
+        assert_eq!(draft_of(&["--draft", "off"]), Ok(None));
+        for (args, says) in [
+            (&flags[2..], "belongs to --draft counted"),
+            (
+                &["--draft", "off", "--draft-len", "2"],
+                "belongs to --draft lookup",
+            ),
+            (&["--draft", "off", "--draft", "counted"], "one lane only"),
+            (
+                &["--draft", "counted", "--draft-len", "2"],
+                "chooses its lengths by its prices",
+            ),
+            (
+                &["--draft", "lookup", "--draft-prices", prices],
+                "belongs to --draft counted",
+            ),
+            (
+                &["--draft", "counted", "--draft-prices", "3=180,1=127"],
+                "then what the step after a draft costs more",
+            ),
+            (
+                &["--draft", "counted", "--draft-prices", "3=400,after=36"],
+                "can never be paid back",
+            ),
+            (
+                &[&flags[..], &["--draft-len", "2"]].concat(),
+                "chooses its lengths by its prices",
+            ),
+        ] {
+            let e = draft_of(args).unwrap_err();
+            assert!(e.contains(says), "{args:?}: {e}");
+        }
+        // Either engine takes a lane; without one there is nothing to draft.
+        let mlx = ["--engine", "mlx", "--model", "/m", "--run-dir", "/r"];
+        let served = |args: &[&str]| match parse(&[&mlx[..], args].concat()) {
+            Ok(Command::Serve {
+                engine:
+                    Some(EngineArgs {
+                        config: EngineConfig::Mlx(c),
+                        ..
+                    }),
+                ..
+            }) => c.draft,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(served(&flags), Some(counted()));
+        // Packet DRAFT-ON: on by default where it is built and checking is
+        // cheap, everywhere or off when asked.
+        assert_eq!(served(&[]), Some(DraftLane::counted_where_cheap()));
+        assert_eq!(served(&["--draft", "counted"]), Some(at_open));
+        assert_eq!(served(&["--draft", "off"]), None);
+        assert_eq!(served(&["--step-program", "compiled"]), None);
+        assert_eq!(served(&["--math", "fixed"]), None);
+        assert_eq!(served(&["--pipeline-depth", "2"]), None);
         assert_eq!(
             parse(&["--draft", "lookup"]),
-            Err("--draft belongs to --engine reference; without it no engine is linked (hole H-ENGINE-01)".into())
+            Err(
+                "--draft belongs to --engine; without it no engine is linked (hole H-ENGINE-01)"
+                    .into()
+            )
         );
         let digest = "ab".repeat(32);
         let verify = |extra: &[&str]| {
@@ -4162,10 +4297,10 @@ mod tests {
                 ..
             })
         ));
-        assert_eq!(
-            verify(&["--engine", "mlx", "--draft", "lookup"]),
-            Err("verify-run: --draft belongs to --engine reference, not to --engine mlx".into())
-        );
+        assert!(matches!(
+            verify(&[&["--engine", "mlx"][..], &flags[..]].concat()),
+            Ok(Command::VerifyRun { draft: Some(lane), .. }) if lane == counted()
+        ));
     }
 
     #[test]
@@ -4177,6 +4312,7 @@ mod tests {
             regulator: "shadow",
             identity: String::new(),
             activation: "a1".to_string(),
+            draft: None,
             run_dir: "/r".to_string(),
             pages: 256,
             page_tokens: 16,
@@ -4552,6 +4688,8 @@ mod tests {
                 args.config,
                 EngineConfig::Mlx(MlxConfig {
                     piece: Some(want),
+                    // On by default (packet DRAFT-ON).
+                    draft: Some(DraftLane::counted_where_cheap()),
                     ..MlxConfig::default()
                 })
             );
@@ -4597,7 +4735,8 @@ mod tests {
                 run_dir: "/r".into(),
                 manifest_digest: Some([0xab; 32]),
                 model: "/m".into(),
-                draft: None,
+                // Packet DRAFT-ON: the lane the record states.
+                draft: Some(DraftLane::counted_at_open()),
                 step_program: StepProgram::Off,
                 math: Math::Library,
             })

@@ -870,15 +870,17 @@ fn a_file_of_ones_own_is_made_closed_and_an_open_one_is_closed() {
 fn a_file_that_is_only_ones_own_is_read_and_an_open_one_is_refused_and_left() {
     let top = fresh("read-own");
     let file = top.join("who");
-    fs::write(&file, b"12345").unwrap();
+    // Letters: the path in a refusal holds this process's number, and a run
+    // whose number began with 1234 read as a leak of a file of digits.
+    fs::write(&file, b"QZXJK").unwrap();
     for closed in [0o600, 0o400, 0o700] {
         set(&file, closed);
-        assert_eq!(read_own(&file, 5).unwrap(), b"12345", "from {closed:o}");
+        assert_eq!(read_own(&file, 5).unwrap(), b"QZXJK", "from {closed:o}");
     }
-    assert_eq!(read_own(&file, usize::MAX >> 32).unwrap(), b"12345");
+    assert_eq!(read_own(&file, usize::MAX >> 32).unwrap(), b"QZXJK");
     let refused = read_own(&file, 4).unwrap_err();
     assert!(
-        refused.contains("more than 4 bytes") && !refused.contains("1234"),
+        refused.contains("more than 4 bytes") && !refused.contains("QZXJ"),
         "{refused}"
     );
     for right in [0o040, 0o020, 0o010, 0o004, 0o002, 0o001] {

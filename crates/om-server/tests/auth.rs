@@ -1070,6 +1070,7 @@ fn stopped(why: &'static str) -> BackendInfo {
         kind: EngineKind::Reference,
         regulator: "off",
         identity: String::new(),
+        draft: None,
         activation: String::new(),
         run_dir: String::new(),
         pages: 1,

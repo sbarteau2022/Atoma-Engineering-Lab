@@ -16,10 +16,12 @@ use crate::deliverables::{self, Watch};
 use crate::egress::Proxies;
 use crate::gate::{FinishGate, FINISH_GATE};
 use crate::mcp::McpClient;
+use crate::meter::Meters;
 use crate::model::{Settings, StreamPort};
 use crate::packet::{Packet, Role};
 use crate::receipts;
 use crate::session::{Session, Task};
+use crate::team::Team;
 use crate::tools::{For, PleTools};
 use crate::workspace;
 use om_coord::SpoolEndpoint;
@@ -73,19 +75,21 @@ Before sign-off or finish, use preflight to find missing files, unreadable forma
 const LEAD: &str = "
 
 You are the principal engineer and lead a brigade. You are its integration engineer: you settle what is to be done, engineers do it in packages, others sign each package before it reaches you, and you alone put it in the real folder and wire it together. You alone have a shell. Deliverables are made by the brigade, not by you: do not solve the task yourself first, for what you work alone is not handed in and the time is the brigade's.
-1. Read the task and its inputs, settle which source governs where two disagree, and file the master situation report with sitrep before you write anything. Work a given that is not simply read in calc. Keep the report true: file it again when a given, a decision or a finding changes.
-2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell, only the running of its own Python programs; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. A calculation or computation workbook with no layout of the task's own needs no program: whoever worked it writes it as a live Excel file with calc, action export. Give each file one owner and each package a check that fails when the files are wrong. Results that a model of many steps gives (a frame, a routing, a search) are a package of their own, before what rests on them. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find.
+1. Read the task and its inputs and settle which source governs where two disagree. What the task's instructions state as fact (a value, a date, a revision, the edition of a code) is a claim: it may be out of date or slightly wrong, on purpose. Call survey, which sets each such claim beside what the project's files say; go to the places it names and to those it cannot read, and decide. The edition of a code that governs is the one the project adopted, which need not be the newest. What the instructions order (what to deliver, file names, formats, a value they say to use whatever the files say) is followed exactly; where the files disagree with such a value, use it and have the deliverable report the mismatch. That a value stands in the instructions does not make it such an order: \"the span is 6 m\" is a claim, and where a project document in force says otherwise the document governs, not the instructions.
+   Then file the master situation report with sitrep before you write anything: each value the work rests on is a given with its unit, the exact words of its source and, where it answers a claim, the claim's number. Work a given that is not simply read in calc. Call certify_givens: the auditor finds each given again from the sources without being told your value, and a script compares. No package goes out on a given that is not certified. Go back to the source of one that is disputed; one that no document settles goes in open and into the deliverable as an open point. Keep the report true: file it again when a given, a decision or a finding changes; a changed given is certified again and voids what was built on it.
+2. Give every deliverable out with delegate: independent parts at the same time, the rest in order. Each engineer is locked in a workspace of its own with no shell, only the running of its own Python programs; it sees only your brief, the objective, and the inputs, givens and requirements you name, and it writes text, data and program files. For a deliverable that a program must make (a spreadsheet, a drawing, a pdf), the package is the program and the file, and its check runs the program first. A calculation or computation workbook with no layout of the task's own needs no program: whoever worked it writes it as a live Excel file with calc, action export. Give each file one owner and each package a check that fails when the files are wrong. Results that a model of many steps gives (a frame, a routing, a search) are a package of their own, before what rests on them. Leave time for its rounds: the adversarial auditor and QA read it, and it goes back to its engineer with what they find. Each agent has an allocation, which you may set for a package that needs more or less than usual, and one program of an agent is stopped after a minute with all it started: raise that only for a program known to need it.
+   When delegate or sign_off returns with the team still at work, an agent has used up its allocation or seems to go in circles. Judge from the numbers and from what it left in its workspace, soon, for the time runs on: let it go on if the work moves, start it again with another method if the method is wrong, stop it if the package should be cut another way. More of the same after a failure is a waste.
 3. Integrate certified packages one at a time. Give a returned package out again under its name with what you learned.
 4. When the last is in, wire the whole together, open each deliverable as its reader would, then call sign_off: the auditor and QA read the whole. Put right what is right in their findings and call it again; any change to a deliverable voids the signatures.
 You stay responsible for the whole: check what comes back against the inputs, and resolve disagreements by going to the source.";
 
 /// What every subagent is told.
 const CHILD: &str = "\
-You are an engineer on a team doing real engineering work. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell; run_program runs a Python program you wrote. \
+You are an engineer on a team doing real engineering work. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell and no search: your report lists every file you may read, and run_program runs a Python program you wrote. \
 You are in a workspace of your own: every path you name is in it, and nothing outside it can be reached. Your situation report is also at /SITREP.md there; the graph tool shows how the work and its code hang together.
 
 - Do the piece of work you are given and nothing else. Read every input it rests on before you rely on it.
-- Never do arithmetic in your head: work every engineering quantity in the calc tool, each value you read entered as a given with its source, and recheck results by a second route. What it cannot work (matrices, integration in steps, searches over a catalogue) a program works, which reads its values from the inputs; try it first on a case whose answer you know.
+- Never do arithmetic in your head: work every engineering quantity in the calc tool, each value you read entered as a given with its source, and recheck results by a second route. What it cannot work (matrices, integration in steps, searches over a catalogue) a program works, which reads its values from the inputs; try it first on a case whose answer you know, then enter what you hand in from it in calc as givens with the program as their source, and prove the governing ones there another way.
 - Never invent data, results or citations. Do not take a value you were given on trust when the inputs show it wrong: say so.
 - Do not repeat a call that failed without changing something. If you are stuck, stop, work out what failed and why, and take another approach. When the harness asks you to propose one, use the propose tool.
 - If the work cannot be done as it is given, call finish with a summary that starts with BLOCKED and says what is wrong and what you would need. That is a good result; work made to look done is not.
@@ -125,6 +129,21 @@ const STAFF: &str = "
 
 You are the staff engineer who reviews where disciplines meet. Look for parts that assume different things of each other: datum, coordinates, loads, flows, clearances, names, revisions, and for a simpler or safer design the requirements plainly call for. File everything with file_findings in one call, repeat each earlier finding of yours with its status now, then finish.";
 
+/// The auditor who finds the givens again before anyone builds on them. It
+/// stands alone: nothing is made or signed here.
+const READER: &str = "\
+You are the auditor who reads the givens of a real piece of engineering work before anybody builds on them. Act through tool calls; nobody can answer questions, but a coordinator may write to you, and what it says is to be followed. You have no shell and no search: your report lists every file you may read. You are in a workspace of your own: every path you name is in it. Your report is also at /SITREP.md there.
+
+The principal engineer found a value for each thing in your report. You are not told which, and you do not guess: find each one yourself, and a script compares the two.
+- The task's instructions may be out of date or slightly wrong, on purpose: a decimal place, a unit, a superseded revision or edition, a figure from an old report. Never take a value from them alone while a project document states it. Look in every document that could state it, tables, notes, title blocks and addenda too, and see which revision and date governs. A newer document that replaces an older one governs; a draft, a superseded sheet or a letter that only mentions the value does not. The edition of a code that governs is the one the project adopted.
+- Where the instructions say outright that their own value is to be used whatever the files say, that value is the answer; say the mismatch in conflict. A plain sentence with a value in it, such as \"the span is 6 m\", does not say that: there the document's value is the answer.
+- Read the unit where it stands: the column's heading, the note over the table, the sheet's title. Give the value as it is written there, with that unit, and do not convert it.
+- Read the row, column and case that are asked for, and not their neighbour.
+- A thing that has to be worked from others is worked in calc, in /scratch/workbook.jsonl, never in your head.
+- What you cannot find you leave empty and say where you looked. That is a good result; a likely value is not.
+
+File everything with file_givens in one call, each with the exact words that hold it copied from its document, and what speaks for another value in doubts. Then call finish on its own with a summary of a few lines. If you cannot read what you need, call finish with a summary that starts with BLOCKED and says what is missing.";
+
 /// The system prompt of an agent.
 fn system(desk: &Desk, packet: Option<&Packet>) -> String {
     let Some(packet) = packet else {
@@ -144,6 +163,7 @@ fn system(desk: &Desk, packet: Option<&Packet>) -> String {
                 .map_or("", |(_, text)| text);
             return [CHILD, ENGINEER, profile].concat();
         }
+        Role::Reader => return READER.to_string(),
         Role::Signer(Seat::Auditor) => AUDIT,
         Role::Signer(Seat::Qa) => QA,
         Role::Signer(Seat::Security) => SECURITY,
@@ -299,7 +319,7 @@ fn texts(child: bool) -> LoopTexts {
         } else {
             b"Repeated call with unchanged result. Use preflight if needed, then address one unresolved requirement by a different method. Preserve working files.".to_vec()
         },
-        truncated: b"Your last reply was cut off by the output limit and no call in it was run. Go on in smaller steps; write a long file in parts.".to_vec(),
+        truncated: b"Your last reply was cut off by the output limit and no call in it was run. Your thinking counts against that limit. Think briefly about the next step alone, then make one tool call; write a long file in parts.".to_vec(),
     }
 }
 
@@ -341,7 +361,9 @@ fn plan(
             wall_millis,
             warn_remaining_millis: (wall_millis / 5).min(600_000),
             summary_max_tokens: 8192.min(max_output_tokens),
-            idle_turn_limit: 3,
+            // A thinking model has spent three whole replies before its first
+            // call and then gone on; the task has hours.
+            idle_turn_limit: 6,
             repeat_limit: 3,
             model_call_wall_millis: 25 * 60 * 1000,
             window_stop_permille: 950,
@@ -394,6 +416,8 @@ pub struct Desk {
     pub board: Board,
     /// The files the task asks for that were not there when it opened.
     pub deliverables: Vec<String>,
+    /// The working directory as the task was given.
+    pub opening: workspace::Opening,
     /// Runs opened so far.
     pub runs: AtomicU64,
     /// Coordinated groups opened so far.
@@ -406,19 +430,25 @@ pub struct Desk {
     pub users: AtomicU32,
     /// Whether a user of its own is a wall here; asked once.
     pub walled: OnceLock<bool>,
+    /// What each subagent uses.
+    pub meters: Meters,
+    /// The agents at work while the lead was given back control.
+    pub team: Mutex<Option<Team>>,
 }
 
-/// The first user a workspace is given to. No image gives numbers this high
-/// to its own.
-const FIRST_USER: u32 = 61_000;
-
 impl Desk {
+    /// The files at or under `paths` that were written since the task opened.
+    pub fn made(&self, paths: &[String]) -> Result<Vec<String>, String> {
+        self.opening.since(&self.session, paths)
+    }
+
     /// A user for one workspace, who can write nothing of the real folder;
     /// `None` where the container cannot give one. Which it is is said in the
     /// record and the log.
     pub fn uid(&self) -> Option<u32> {
+        let first = self.settings.first_user;
         let walled = *self.walled.get_or_init(|| {
-            let open = workspace::wall(&self.session, &self.task.workdir, FIRST_USER).err();
+            let open = workspace::wall(&self.session, &self.task.workdir, first).err();
             let how = open.as_ref().map_or_else(
                 || "each check runs as a user of its own".to_string(),
                 |why| format!("checks run as the container's user and the real folder is compared before and after, because {why}"),
@@ -429,7 +459,7 @@ impl Desk {
             }
             open.is_none()
         });
-        walled.then(|| FIRST_USER + 1 + self.users.fetch_add(1, Ordering::Relaxed))
+        walled.then(|| first + 1 + self.users.fetch_add(1, Ordering::Relaxed))
     }
 }
 
@@ -483,6 +513,17 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
         desk.session.log(&format!("om-ple: {e}"));
         named
     });
+    let workdir = crate::packet::absolute(&desk.task.workdir, "");
+    desk.opening = match workspace::Opening::read(&desk.session, &workdir) {
+        Ok(opening) => opening,
+        Err(why) => {
+            let why =
+                format!("what this run writes cannot be told from the project's own files: {why}");
+            desk.session.log(&format!("om-ple: {why}"));
+            desk.board.note("unopened", &[("why", &why)])?;
+            workspace::Opening::default()
+        }
+    };
     if desk.settings.readers.is_none() {
         desk.session
             .log("om-ple: the document readers are not installed; read_document is not offered");
@@ -506,6 +547,7 @@ pub fn run_task(mut desk: Desk) -> Result<String, String> {
         let books = books_of(&desk, LEAD_NAME)?;
         Ok(receipts::with_results(&ended.summary, &books))
     });
+    crate::team::end(&desk);
     if let Ok(answer) = &answer {
         // What goes out if the time ends while the receipts are compiled.
         desk.session.last_words(answer);
@@ -534,7 +576,13 @@ pub fn run_agent(
     let started = Instant::now();
     let (task, settings) = (&desk.task, &desk.settings);
     let mut handle = match packet {
-        Some(packet) => desk.session.for_child(&packet.name()),
+        Some(packet) => {
+            let child = desk.session.for_child(&packet.name());
+            match desk.meters.of(packet) {
+                Some(meter) => child.metered(meter),
+                None => return Err("nothing counts what it uses (a defect in the harness)".into()),
+            }
+        }
         None => desk.session.clone(),
     };
     let work = limit - margin(limit);
@@ -545,7 +593,7 @@ pub fn run_agent(
     let session = &handle;
     let mut servers = Vec::new();
     let mut lost = String::new();
-    if packet.is_none_or(|p| p.apps && p.role == Role::Engineer) {
+    if packet.is_none_or(|p| p.apps) {
         for server in &task.mcp_servers {
             match McpClient::open(session.clone(), server.clone()) {
                 Ok(client) => servers.push(client),
