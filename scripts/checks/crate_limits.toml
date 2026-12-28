@@ -157,7 +157,9 @@ src_lines = 1450
 # a folder or log goes through this crate.
 # + om-times, packet TAP, 2026-12-25: a times log is made for this account alone.
 # + om-report, packet REPORT, 2026-12-25: the report reads closed records and writes one folder (a tool crate).
-dependents = ["om-ares", "om-gate", "om-harness-model", "om-mind", "om-report", "om-server", "om-times"]
+# + om-core, om-drive and om-seal, crate audit COR-3, 2026-12-27: run files hold prompt token ids, and they and the
+# signing secret are written by the one `write_new_own`: the owner's alone, durable, no part file left.
+dependents = ["om-ares", "om-core", "om-drive", "om-gate", "om-harness-model", "om-mind", "om-report", "om-seal", "om-server", "om-times"]
 
 # Packet POOLS (ONE_MIND.md §3.7.17), 2026-12-26: 14600 -> 15300 for the rule of the draft length (balance.rs) and its two
 # receipts (ir/chance.rs, kinds 9 and 10). The regulator decides by them and replays them, so they sit here. 15,090 lines.

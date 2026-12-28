@@ -11,14 +11,14 @@
 //!   `om-discover`, the typed vocabulary and template digests, the model's
 //!   geometry, the element types, the numeric profile, the adapter). There is
 //!   no function that takes a combined digest. [`Identity::check`] refuses
-//!   another identity naming the component that differs; [`PageTag`] and
-//!   [`Identity::verify_page`] bind a page to the identity it was written
-//!   under (the page digest's preimage contains the identity digest).
+//!   another identity naming the component that differs;
+//!   [`Identity::tag_page`] binds a page to the identity it was written under
+//!   (the page digest's preimage contains the identity digest).
 //! - [`StepReceipt`] and [`RequestReceipt`] have private fields and no public
 //!   constructor. Only [`CoreLog`] mints them, while recording, after the
 //!   per-step rules, or hands them back from a log read and checked against
 //!   a held head ([`CoreLog::decode_verified`],
-//!   [`CoreLog::decode_verified_unclosed`], [`CoreLog::read_verified`]).
+//!   [`CoreLog::decode_verified_unclosed`]).
 //! - [`CoreLog`] chains steps within a request, requests within a session and
 //!   frames within the file, and accepts a file only if its last link is the
 //!   head the caller holds.
@@ -26,7 +26,6 @@
 //!   field in which a recorded log and a recomputed log differ, never looks at
 //!   a measured field, and refuses (naming the component) logs made under
 //!   different identities or numeric profiles.
-//! - [`metric`] derives bytes read per output token from request receipts.
 //! - Receipts of real engine steps are recorded by `om-drive`'s `Recorder`
 //!   (the adapter `reference::ReferenceCore` that did this here was removed,
 //!   DEL-3).
@@ -85,8 +84,7 @@
 //! none. Not supplied by any engine yet: a launch list with bytes read and
 //! written per launch, compile and graph-build counters that read zero after
 //! warm-up, a store-call counter, K/V bytes read, per-launch and GPU times,
-//! and logits in the receipt. Until then the derived metric ([`metric`]) says
-//! `NotReported` with the reason for the weight and total parts.
+//! and logits in the receipt.
 //!
 //! # Stated limits
 //!
@@ -114,34 +112,36 @@
 //! - **`pages_read` over-approximates for a sliding window** and is the full
 //!   context for full attention; the engine does not say which pages a layer
 //!   read.
-//! - **Restores are not recorded.** `om-drive` can restore pages and
-//!   snapshots from disk (`restore.rs`), but `pages_restored` and
-//!   `snapshots_restored` are always empty; `Identity::verify_page` is the
-//!   check a store hydration must call and is tested on its own.
+//! - **Restores are not named in receipts.** `om-drive` restores pages and
+//!   snapshots from disk, but `pages_restored` and `snapshots_restored` are
+//!   always empty, and empty does not mean nothing was restored. The bytes are
+//!   checked by `om-drive`'s `restore.rs` against the SHA-256 it took when it
+//!   wrote them; its folder is emptied when opened, so they are this run's.
 //! - **Prompt ids are bound by digest.** The request receipt holds the prompt
 //!   length and the opening digest, whose preimage holds the prompt ids; the
 //!   ids themselves are in the input tokens of the prefill steps.
-//! - **A log is written whole after a run.** [`CoreLog::write_new`] syncs the
-//!   file but not its directory and refuses to overwrite; a crash mid-run
-//!   loses the run's receipts. A request that is still open cannot be written.
+//! - **[`CoreLog::write_new`] writes a finished log**, durably or not at all,
+//!   and refuses to overwrite. A log that must outlive a crash is written as it
+//!   grows ([`CoreLog::take_frames`]; `om-drive`'s journal does that).
 //! - **One engine step is recorded as one receipt per sequence.** A plan with
 //!   two sequences gives two step receipts that share a `plan_id` and an
 //!   `engine_receipt`.
 //! - **Not here:** fork and continue of a log, and any signature.
 #![forbid(unsafe_code)]
+// Certified bit exact (scripts/checks/crate_math.toml): no float is computed with.
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 pub mod digest;
 pub mod identity;
 mod ids;
 pub mod ir;
 pub mod log;
-pub mod metric;
 #[cfg(feature = "mlx")]
 pub mod mlx;
 pub mod receipt;
 pub mod replay;
 
 pub use digest::{request_open_digest, RequestOpen, StateScheme};
-pub use identity::{Attach, GeometryExtras, Identity, ModelSource, PageTag, StateTag};
+pub use identity::{Attach, GeometryExtras, Identity, ModelSource};
 pub use log::{CoreLog, KernelBinding, RequestClose, StepDraft};
 pub use receipt::{Entry, EntryKind, RequestReceipt, StepReceipt};

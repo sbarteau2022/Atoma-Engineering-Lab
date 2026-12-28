@@ -11,6 +11,7 @@ use om_freeze::intake::{
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -446,4 +447,143 @@ fn k4_the_live_checker_runs_and_every_finding_names_its_gate() {
     for f in &findings {
         assert!(f.to_string().contains("(G-"), "{f}");
     }
+}
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(["-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(root)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "git {args:?}: {err}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn commit_all(root: &Path) -> String {
+    git(root, &["add", "--all"]);
+    git(root, &["commit", "--quiet", "--no-verify", "-m", "t"]);
+    git(root, &["rev-parse", "HEAD"])
+}
+
+const REMOVED: &str = "evidence/intake/old/MANIFEST.sha256";
+
+/// A repository whose commit, returned, held the copy `sandbox/old`, removed
+/// since, with its manifest moved to `evidence/intake/old/`. `listed` is the
+/// manifest's second line.
+fn with_a_removed_copy(prefix: &str, listed: Option<(&str, &str)>) -> (Scratch, String) {
+    let scratch = Scratch::new(prefix);
+    let root = scratch.root();
+    let a = write_blob(root, "sandbox/old/src/a.rs", b"fn a() {}\n");
+    let mut entries = vec![("src/a.rs", a.as_str())];
+    entries.extend(listed);
+    let manifest = plant_manifest(root, "old", &entries);
+    let bytes = fs::read(manifest).unwrap();
+    git(root, &["init", "--quiet", "--initial-branch=main"]);
+    let held = commit_all(root);
+    fs::remove_dir_all(root.join("sandbox/old")).unwrap();
+    write_blob(root, REMOVED, &bytes);
+    commit_all(root);
+    (scratch, held)
+}
+
+fn removed_row(commit: &str) -> String {
+    make_doc_rows(&[row(
+        "IR-R-01",
+        &format!("2026-12-14, `{REMOVED}`. Copy removed, last held at lab commit `{commit}`"),
+    )])
+}
+
+#[test]
+fn a_removed_copy_is_proven_by_the_lab_commit_that_held_it() {
+    let (scratch, held) = with_a_removed_copy("removed", None);
+    let findings = check_intake_parity_with_doc(scratch.root(), &removed_row(&held)).unwrap();
+    assert!(findings.is_empty(), "{}", text_of(&findings));
+}
+
+#[test]
+fn a_removed_copy_the_history_does_not_prove_is_refused_by_name() {
+    let (scratch, held) = with_a_removed_copy("removed-bad", None);
+    let root = scratch.root();
+    let head = git(root, &["rev-parse", "HEAD"]);
+    let only = |doc: &str, why: &str| {
+        let findings = check_intake_parity_with_doc(root, doc).unwrap();
+        let text = text_of(&findings);
+        assert_eq!(findings.len(), 1, "{text}");
+        assert!(
+            matches!(&findings[0], IntakeFinding::RemovedCopy { record, .. } if record == "IR-R-01"),
+            "{text}"
+        );
+        assert!(text.contains(why), "{text}");
+    };
+    // No commit, a short one, one that is not there, and one after the removal.
+    only(
+        &make_doc_rows(&[row("IR-R-01", &format!("`{REMOVED}`"))]),
+        "no full commit id",
+    );
+    only(&removed_row(&held[..12]), "no full commit id");
+    only(
+        &removed_row(&"0".repeat(held.len())),
+        "not in the history of HEAD",
+    );
+    only(&removed_row(&head), "is not the manifest");
+    // A commit of another branch.
+    git(root, &["checkout", "--quiet", "--orphan", "side"]);
+    let side = commit_all(root);
+    git(root, &["checkout", "--quiet", "main"]);
+    only(&removed_row(&side), "not in the history of HEAD");
+    // A copy that came back, and a manifest edited since.
+    fs::create_dir_all(root.join("sandbox/old")).unwrap();
+    only(&removed_row(&held), "still in the tree");
+    fs::remove_dir_all(root.join("sandbox/old")).unwrap();
+    write_blob(root, REMOVED, b"# nothing listed\n");
+    only(&removed_row(&held), "is not the manifest");
+    fs::remove_file(root.join(REMOVED)).unwrap();
+    only(&removed_row(&held), "does not exist");
+}
+
+#[test]
+fn a_removed_copy_is_checked_file_by_file() {
+    let wrong = "0".repeat(64);
+    let (scratch, held) = with_a_removed_copy("removed-gone", Some(("src/b.rs", &wrong)));
+    let findings = check_intake_parity_with_doc(scratch.root(), &removed_row(&held)).unwrap();
+    let text = text_of(&findings);
+    assert_eq!(findings.len(), 1, "{text}");
+    assert!(
+        matches!(&findings[0], IntakeFinding::MissingManifestedFile { file, .. }
+            if file == Path::new("sandbox/old/src/b.rs")),
+        "{text}"
+    );
+    let (scratch, held) = with_a_removed_copy("removed-changed", Some(("src/a.rs", &wrong)));
+    let findings = check_intake_parity_with_doc(scratch.root(), &removed_row(&held)).unwrap();
+    let text = text_of(&findings);
+    assert_eq!(findings.len(), 1, "{text}");
+    assert!(
+        matches!(
+            &findings[0],
+            IntakeFinding::ManifestDigestMismatch { line: 3, .. }
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_manifest_of_a_removed_copy_that_no_row_names_is_an_orphan() {
+    let scratch = Scratch::new("removed-orphan");
+    let h = write_blob(scratch.root(), "sandbox/named/a.rs", b"x\n");
+    plant_manifest(scratch.root(), "named", &[("a.rs", &h)]);
+    write_blob(scratch.root(), REMOVED, b"# intake\n");
+    let doc = make_doc(&["sandbox/named/MANIFEST.sha256"]);
+    let findings = check_intake_parity_with_doc(scratch.root(), &doc).unwrap();
+    assert!(
+        matches!(&findings[..], [IntakeFinding::OrphanManifest { path }]
+            if path == Path::new(REMOVED)),
+        "{}",
+        text_of(&findings)
+    );
 }

@@ -113,6 +113,11 @@ jobs:
       - name: Base crates keep to their size and dependents
         run: python3 -I -B scripts/checks/check_crate_limits.py
 
+      # A crate certified bit exact holds no float but those named with their reason (§3.3.2,
+      # owner's rule of 2026-12-27).
+      - name: Certified crates hold no unnamed float
+        run: python3 -I -B scripts/checks/check_crate_math.py
+
       # The crate map: a SITREP per crate and the code graph, generated from the tree (ONE_MIND
       # §3.3.1). Not committed (a copy would be stale after the next edit and would conflict
       # between open pull requests); each run's summary and artifact hold the map of its own tree.
@@ -460,6 +465,7 @@ jobs:
           python3 -I -B scripts/ci/tests/test_step_times.py
           python3 -I -B scripts/ci/tests/test_root_tests.py
           python3 -I -B scripts/checks/tests/test_crate_map.py
+          python3 -I -B scripts/checks/tests/test_check_crate_math.py
           python3 -I -B scripts/ci/tests/test_engine_suites.py
 
       # A new check that builds no Rust goes here: the pull request that adds it then runs no mutants for it.
