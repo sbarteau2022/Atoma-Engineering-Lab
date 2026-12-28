@@ -398,6 +398,9 @@ fn rounds(f: &Fixture, depth: u32, name: &str, room: Option<om_drive::restore::R
             let r = d.step().unwrap();
             assert!(!matches!(r.kind, StepKind::NoPlan(_)), "stalled: {r:?}");
             if points.exists() {
+                // The writer may be behind; the folder never holds more.
+                assert!(bytes_in(&points) <= d.core().disk_bytes(), "request {id}");
+                d.flush_restore_points().unwrap();
                 let files = bytes_in(&points);
                 assert_eq!(files, d.core().disk_bytes(), "request {id}");
                 folder.push(files);

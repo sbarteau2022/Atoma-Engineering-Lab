@@ -799,6 +799,12 @@ impl Driver {
         self.pipe.set_room(Some(room));
     }
 
+    /// For tests: waits until every restore point is a file.
+    #[cfg(any(test, feature = "test-seam"))]
+    pub fn flush_restore_points(&mut self) -> Result<(), OmError> {
+        self.pipe.flush_restore_points()
+    }
+
     /// Context pages the receipt recorder read and digested, and digests it
     /// reused because the page was not written since (packet B1-REC).
     pub fn page_digest_counts(&self) -> (u64, u64) {

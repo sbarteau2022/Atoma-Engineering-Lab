@@ -1058,6 +1058,11 @@ impl Pipeline {
         self.restore.as_ref()
     }
 
+    #[cfg(any(test, feature = "test-seam"))]
+    pub(crate) fn flush_restore_points(&mut self) -> Result<(), OmError> {
+        self.restore.as_mut().map_or(Ok(()), |s| s.flush())
+    }
+
     /// The scheduler's copy work for one input, in the order it was
     /// asked: before any step that input planned is submitted, because a
     /// spilled slot is free from that input on and a restored one is a
