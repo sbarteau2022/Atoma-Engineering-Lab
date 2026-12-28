@@ -40,7 +40,7 @@
 //!
 //! Options: `--mode-file PATH` reads the mode from a file instead; `--tee PATH` appends every byte written to stdout to PATH, so a
 //! test can learn the exact offsets of what the client read; `--pidfile PATH`
-//! writes the process id at startup; `--grandchild PATH` starts `setsid sleep 600`,
+//! writes the process id at startup; `--grandchild PATH` starts `sleep 600`,
 //! which keeps the server's output pipes open, and writes its id to PATH; `--server-version V` sets the version in
 //! `serverInfo`; `--oversize N` sets the size of the `oversized` and `big`
 //! answers.
@@ -556,11 +556,17 @@ fn main() {
                 std::fs::write(path, std::process::id().to_string()).expect("write pid file");
             }
             "--grandchild" => {
-                // A process that left the server's session and holds its pipes,
-                // as a daemon a tool started would.
+                // A process that holds the server's pipes, as a daemon a tool
+                // started would. On Linux it left the server's session; where
+                // only the group can be ended it stays in it.
                 let path = args.next().expect("--grandchild needs a path");
+                let how = if cfg!(target_os = "linux") {
+                    "setsid"
+                } else {
+                    "env"
+                };
                 #[allow(clippy::zombie_processes)] // left running on purpose
-                let child = std::process::Command::new("setsid")
+                let child = std::process::Command::new(how)
                     .args(["sleep", "600"])
                     .stdin(std::process::Stdio::null())
                     .spawn()

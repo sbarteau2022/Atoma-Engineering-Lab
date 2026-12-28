@@ -45,11 +45,13 @@ async fn a_place_first_and_a_closed_listener_after_shutdown() {
 }
 
 /// In the child: a connection waits while no file descriptor is free, so
-/// every accept fails for a while; then two are taken.
+/// every accept fails for a while; then two are taken. macOS drops a
+/// connection it has no descriptor for, so two more come afterwards.
 async fn starved() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
-    let _waiting = [(); 2].map(|()| std::net::TcpStream::connect(at).unwrap());
+    let two = move || [(); 2].map(|()| std::net::TcpStream::connect(at).unwrap());
+    let _waiting = two();
     let mut held = Vec::new();
     while let Ok(f) = File::open("/dev/null") {
         held.push(f);
@@ -57,6 +59,8 @@ async fn starved() {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(400)).await;
         drop(held);
+        let _late = two();
+        std::future::pending::<()>().await;
     });
     let (stop, stopped) = oneshot::channel::<()>();
     let (mut stop, mut taken) = (Some(stop), 0);

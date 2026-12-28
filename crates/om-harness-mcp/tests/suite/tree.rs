@@ -1,6 +1,6 @@
 //! A server and everything it started end together: at a timeout, a fault,
 //! the client's end, and after the server exited by itself (audit MCP-1).
-//! The server's grandchild leaves its session and holds its pipes.
+//! The server's grandchild holds its pipes, and on Linux left its session.
 //!
 //! Provenance: written in this repository (2026-12-28, crate audit of om-harness-mcp).
 
@@ -37,9 +37,14 @@ fn start(mode: &str) -> (Rig, McpClient, Grandchild) {
 }
 
 fn assert_gone(rig: &Rig, grandchild: &Grandchild, when: &str) {
-    // `Tree::end` checks before it returns, so no waiting is owed.
+    // `Tree::end` checks before it returns, so no waiting is owed; but where
+    // the system reaps an orphan, it does so in its own time.
+    let reaping = Duration::from_secs(if cfg!(target_os = "linux") { 0 } else { 3 });
     assert!(!alive(rig.pid()), "{when}: the server is left");
-    assert!(!alive(grandchild.0), "{when}: the grandchild is left");
+    assert!(
+        gone_within(grandchild.0, reaping),
+        "{when}: the grandchild is left"
+    );
 }
 
 #[test]

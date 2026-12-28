@@ -510,7 +510,8 @@ mod sys {
     }
 
     /// Only the group can be ended and checked: `kill(-pgid, 0)` succeeds
-    /// while any member exists.
+    /// while any member runs. On macOS it fails as soon as all that is left
+    /// is a leader that ended and was not reaped, so that is asked first.
     pub fn end(tree: &Tree, child: &mut Child, deadline: Instant) -> Result<u32, String> {
         let group = -(tree.leader as libc::pid_t);
         loop {
@@ -519,11 +520,11 @@ mod sys {
             unsafe {
                 libc::kill(group, libc::SIGKILL);
             }
-            child
+            let reaped = child
                 .try_wait()
                 .map_err(|e| format!("cannot reap the leader: {e}"))?;
             // SAFETY: signal 0 checks existence and sends nothing.
-            if unsafe { libc::kill(group, 0) } != 0 {
+            if reaped.is_some() && unsafe { libc::kill(group, 0) } != 0 {
                 return Ok(0);
             }
             if Instant::now() >= deadline {

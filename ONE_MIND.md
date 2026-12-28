@@ -1211,6 +1211,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 | HOS-4, HOS-5, HOS-20 | medium | Two processes could break the queue's chain; a crash inside a write made the queue or the export's cursor unreadable for ever | a writer's lock; an unfinished end is cut and its bytes kept beside |
 | HOS-6 | medium | A batch the telemetry endpoint had taken was sent again if its answer could not be read | taken is written down first |
 | HOS-2, HOS-7 | medium | An answer could hold far more memory than its bound, and a list of pages without end was followed | read bytes are dropped; pages are bounded |
+| MCP-11 | medium | On macOS an ended tool server or shell command stayed in the process table until the harness exited (found by the run on an Apple M1) | reaped before its end is reported, in `om-jail` |
 | EDG-1 | medium | A failed accept ended the listener when nobody read its standard error | said without a panic, once for each fault |
 | EDG-2 | medium | A caller who had shown nothing got the text of the gate's log fault, with its path | the fact goes to the caller, the text to the operator |
 

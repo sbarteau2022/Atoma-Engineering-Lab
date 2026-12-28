@@ -26,6 +26,9 @@ MCP-5, 6  pass-through code; public names with no user                 removed o
 MCP-9   an object of 1 MiB from a server took 20 s to read             in line with its length (om-json keeps a set of names)
 MCP-10  a value handed on by name, or a bearer key, stood in a          starred out before anything is cut, quoted or kept, also where it is
         refusal the server had written it into                         escaped (the last found by the review)
+MCP-11  on macOS an ended server, and an ended shell command, stayed    reaped before the end is reported (om_jail::tree)
+        in the process table until the harness exited (found by the
+        run on an Apple M1)
 
 BYTES: both identity schemes, the tool ids, the digest of the tool list, requests, offers and the turn contract are as on main.
 NEW TEXT: a refusal after a timeout also says how the server ended (`exit=`).
