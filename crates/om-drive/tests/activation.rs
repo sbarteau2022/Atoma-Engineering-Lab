@@ -490,10 +490,21 @@ fn a_version_2_manifest_is_read_and_version_1_is_refused() {
 /// input head bc1c9f5a84674e9bf13c6b7fa32b33bd28e4bedbc8f670ce34d9bc081cf503bc,
 /// decision head
 /// 858823caa185b367096f99b56a4c5538b5ff2aa8493dd811e31aeccca98c0398.
+///
+/// Corrected 2026-12-26: the forward head follows whether an accelerator
+/// probe answers, not the `mlx` feature alone. The forward log hashes each
+/// step's kernel enumeration, and `enumerate` (`pipeline.rs`) refuses before
+/// any kernel fit, with H-ACCEL-01, when `describe_accelerator()` fails.
+/// It answers on macOS (Metal, `rt_accel_metal.mm`) with or without `mlx`,
+/// and elsewhere only with `mlx` (`rt_accel_mlx.cpp`, CPU or CUDA device).
+/// The fit after it reads no CPU name, core count or memory size, so every
+/// answering host writes one head. Keyed on `mlx` alone, this test failed on
+/// every Mac build without `mlx`; keyed on macOS alone it would fail the
+/// gate's Linux mlx-cpu job (R15 review of 56503e04).
 #[test]
 fn the_digests_of_what_did_not_change_are_the_base_commits() {
     let f = Fixture::new(false);
-    let forward = if cfg!(feature = "mlx") {
+    let forward = if cfg!(any(target_os = "macos", feature = "mlx")) {
         "d786ac7bcbf2816c967afb605d76aaebddb9930b5cd46b18f10b69b65ee5ebdf"
     } else {
         "cf33a7248c59971d27909ee10dff5b03cf875732f05399130354bc36de14b4dc"

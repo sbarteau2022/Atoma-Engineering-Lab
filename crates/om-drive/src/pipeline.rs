@@ -410,13 +410,6 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
             "ms_per_tick=0",
         ));
     }
-    if cfg.sched.persist {
-        return Err(refuse(
-            "drive.open",
-            "the driver has no store, so the persistence work the scheduler would ask for has nowhere to go",
-            "persist=true",
-        ));
-    }
     check_depth(cfg)?;
     if cfg.width_seeds.is_some() && cfg.sched_policy != SchedPolicy::FcfsLaneWidth {
         return Err(refuse(
@@ -439,18 +432,25 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
     Ok(())
 }
 
+/// A sequence of a step that was not ranked (`Engine::set_tops`).
+static UNRANKED: SeqTops = SeqTops {
+    rows: Vec::new(),
+    last: Vec::new(),
+};
+
 /// What a step wrote, by sequence: the token before, the tokens, and what the
-/// model ranked. Nothing without ranks (`Engine::set_tops`).
+/// model ranked.
 fn wrote<'a>(
     plan: &StepPlan,
     report: &'a StepReport,
     produced: &[(u64, u32)],
 ) -> Vec<(u64, u32, Vec<u32>, &'a SeqTops)> {
     let of = |id| produced.iter().filter(move |p| p.0 == id).map(|p| p.1);
-    let seqs = plan.seqs().iter().zip(&report.tops).enumerate();
-    seqs.filter_map(|(i, (s, tops))| {
+    let seqs = plan.seqs().iter().enumerate();
+    seqs.filter_map(|(i, s)| {
         let tokens: Vec<u32> = of(s.seq_id).collect();
         let before = *plan.query_tokens(i)?.last()?;
+        let tops = report.tops.get(i).unwrap_or(&UNRANKED);
         (!tokens.is_empty()).then_some((s.seq_id, before, tokens, tops))
     })
     .collect()
@@ -566,11 +566,17 @@ impl Pipeline {
         if lane.as_ref().is_some_and(DraftLane::is_counted) {
             engine.set_tops(true)?;
         }
-        let at_open = matches!(&lane, Some(l) if l.source == DraftSource::CountedAtOpen);
+        let at_open = match &lane {
+            Some(l) => match l.source {
+                DraftSource::CountedAtOpen(dear) => Some(dear),
+                _ => None,
+            },
+            None => None,
+        };
         // Without the lane the run could hold two steps in flight, and the
         // engine was made for one; without an activation nothing would say
         // at which prices the run was made.
-        if at_open && (served_depth(cfg, false)?.depth != 1 || activation.is_none()) {
+        if at_open.is_some() && (served_depth(cfg, false)?.depth != 1 || activation.is_none()) {
             return Err(refuse(
                 "drive.lane",
                 "the counted lane measures its prices with one step in flight and an activation to state them in",
@@ -605,11 +611,12 @@ impl Pipeline {
                 generation: s.generation,
             })
             .collect();
-        if at_open {
+        if let Some(dear) = at_open {
             let pages: Vec<PageId> = pages.iter().map(page_id).collect();
             let slots: Vec<SnapshotId> = snaps.iter().map(snap_id).collect();
             let (counted, why) =
-                price::measure(&mut engine, &pages, &slots, cfg.sched.page_tokens)?;
+                price::measure(&mut engine, &pages, &slots, cfg.sched.page_tokens, dear)?;
+            engine.set_tops(counted.is_some())?;
             lane = counted.map(|c| DraftLane {
                 source: DraftSource::Counted(c),
                 ..DraftLane::counted_at_open()
@@ -1046,31 +1053,17 @@ impl Pipeline {
         self.restore.as_ref()
     }
 
-    /// The scheduler's persistence work for one input, in the order it was
+    /// The scheduler's copy work for one input, in the order it was
     /// asked: before any step that input planned is submitted, because a
     /// spilled slot is free from that input on and a restored one is a
     /// planned step's state. A spill the store wrote is confirmed to the
     /// scheduler (`InputEvent::Spilled`) at once, so the logs hold the
-    /// confirmation right after the input that asked for it. Restart
-    /// persistence (`persist`) is refused at open, so its actions never come.
+    /// confirmation right after the input that asked for it.
     fn do_io(&mut self, io: &[om_sched::types::IoAction]) -> Result<(), OmError> {
         use crate::restore::Kind;
         use om_sched::types::IoAction;
         let mut confirmed: Vec<(Kind, [u8; 32])> = Vec::new();
-        let persist = || {
-            refuse(
-                "drive.apply",
-                "the scheduler asked for restart persistence work and the driver has no store for it",
-                format!("actions={}", io.len()),
-            )
-        };
         for a in io {
-            if matches!(
-                a,
-                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. }
-            ) {
-                return Err(persist());
-            }
             let Some(store) = self.restore.as_mut() else {
                 return Err(refuse(
                     "drive.apply",
@@ -1109,9 +1102,6 @@ impl Pipeline {
                 IoAction::DropSpilled { hash, file } => {
                     store.remove((*file).into(), hash)?;
                     continue;
-                }
-                IoAction::PersistBlock { .. } | IoAction::PersistSnapshot { .. } => {
-                    return Err(persist());
                 }
             };
             // Measurement only (PR-OFF-1, H-OFF-2): never part of the record.
@@ -1460,14 +1450,18 @@ impl Pipeline {
         // contract is broken.
         let pre = (self.depth == 1).then(|| self.rec.before(&mut self.engine, plan));
         // Lane N wants drafts next: no plain step is queued behind this one.
-        let hold = self
+        // It drafts for a sequence that runs alone, so only such a step is
+        // ranked: ranking costs each of several a part of every step
+        // (packet DRAFT-ON, `evidence/metal4/draft-on/run2.txt`).
+        let asks = self
             .shared
             .borrow_mut()
             .lane
             .as_mut()
-            .map(|l| std::mem::take(&mut l.hold));
-        if let Some(hold) = hold {
+            .map(|l| (std::mem::take(&mut l.hold), l.is_counted()));
+        if let Some((hold, counted)) = asks {
             self.engine.hold_ahead(hold)?;
+            self.engine.set_tops(counted && plan.seqs().len() == 1)?;
         }
         let state = match self.engine.submit(&eplan, &drafts, &relay) {
             Ok(pending) => SubState::Engine { pending, pre },
@@ -1702,10 +1696,9 @@ impl Pipeline {
                 if let (Some(p), Some(lane)) = (&planned, self.lane_key) {
                     self.conclude_lane(plan, &report, p, lane)?;
                 }
-                let wrote = wrote(plan, &report, &produced);
                 let mut sh = self.shared.borrow_mut();
-                if let Some(l) = sh.lane.as_mut() {
-                    l.learn(drafted, &wrote);
+                if let Some(l) = sh.lane.as_mut().filter(|l| l.is_counted()) {
+                    l.learn(drafted, &wrote(plan, &report, &produced));
                 }
                 for (id, token) in &produced {
                     if let Some(l) = sh.lane.as_mut() {

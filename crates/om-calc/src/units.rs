@@ -126,13 +126,15 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
     let force = dims(&[("kg", 1), ("m", 1), ("s", -2)]);
     let stress = dims(&[("kg", 1), ("m", -1), ("s", -2)]);
     let power = dims(&[("kg", 1), ("m", 2), ("s", -3)]);
+    let energy = dims(&[("kg", 1), ("m", 2), ("s", -2)]);
     let flow = dims(&[("m", 3), ("s", -1)]);
     Ok(match name {
-        "" | "ratio" => (k(1), Dims::new()),
+        "" | "1" | "ratio" | "dimensionless" => (k(1), Dims::new()),
         "pct" | "%" => (Rat::ratio(1, 100), Dims::new()),
         "m" => (k(1), length),
         "mm" => (Rat::ratio(1, 1000), length),
         "cm" => (Rat::ratio(1, 100), length),
+        "um" => (Rat::ratio(1, 1_000_000), length),
         "km" => (k(1000), length),
         "ft" => (ft, length),
         "in" => (inch, length),
@@ -142,9 +144,13 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
         "sy" => (ft.powi(2)?.mul(&k(9))?, dims(&[("m", 2)])),
         "cf" => (ft.powi(3)?, dims(&[("m", 3)])),
         "cy" => (ft.powi(3)?.mul(&k(27))?, dims(&[("m", 3)])),
+        "acre" => (ft.powi(2)?.mul(&k(43560))?, dims(&[("m", 2)])),
+        "ha" => (k(10_000), dims(&[("m", 2)])),
         "gal" => (gal, dims(&[("m", 3)])),
         "L" => (Rat::ratio(1, 1000), dims(&[("m", 3)])),
         "s" => (k(1), dims(&[("s", 1)])),
+        "ms" => (Rat::ratio(1, 1000), dims(&[("s", 1)])),
+        "Hz" => (k(1), dims(&[("s", -1)])),
         "min" => (k(60), dims(&[("s", 1)])),
         "hr" => (k(3600), dims(&[("s", 1)])),
         "day" => (k(86400), dims(&[("s", 1)])),
@@ -152,6 +158,13 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
         "cfm" => (ft.powi(3)?.div(&k(60))?, flow),
         "cfs" => (ft.powi(3)?, flow),
         "fps" => (ft, dims(&[("m", 1), ("s", -1)])),
+        "mph" => (
+            ft.mul(&k(5280))?.div(&k(3600))?,
+            dims(&[("m", 1), ("s", -1)]),
+        ),
+        "g" => (Rat::ratio(1, 1000), dims(&[("kg", 1)])),
+        "t" | "tonne" => (k(1000), dims(&[("kg", 1)])),
+        "K" => (k(1), dims(&[("K", 1)])),
         "kg" => (k(1), dims(&[("kg", 1)])),
         "lbm" => (lbm, dims(&[("kg", 1)])),
         "rad" => (k(1), Dims::new()),
@@ -160,6 +173,15 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
         "kN" => (k(1000), force),
         "lb" | "lbf" => (lbf, force),
         "kip" => (lbf.mul(&k(1000))?, force),
+        "plf" => (lbf.div(&ft)?, dims(&[("kg", 1), ("s", -2)])),
+        "klf" => (
+            lbf.mul(&k(1000))?.div(&ft)?,
+            dims(&[("kg", 1), ("s", -2)]),
+        ),
+        "MN" => (k(1_000_000), force),
+        "bar" => (k(100_000), stress),
+        "atm" => (k(101_325), stress),
+        "ksf" => (lbf.mul(&k(1000))?.div(&ft.powi(2)?)?, stress),
         "Pa" => (k(1), stress),
         "kPa" => (k(1000), stress),
         "MPa" => (k(1_000_000), stress),
@@ -171,18 +193,68 @@ fn unit(name: &str) -> Result<(Rat, Dims), Refused> {
             lbf.div(&ft.powi(3)?)?,
             dims(&[("kg", 1), ("m", -2), ("s", -2)]),
         ),
-        "W" | "VA" => (k(1), power),
-        "kW" | "kVA" => (k(1000), power),
-        "MW" | "MVA" => (k(1_000_000), power),
+        "W" | "VA" | "var" => (k(1), power),
+        "kW" | "kVA" | "kvar" => (k(1000), power),
+        "MW" | "MVA" | "Mvar" => (k(1_000_000), power),
+        // 550 ft lbf/s, the mechanical horsepower.
+        "hp" => (lbf.mul(&ft)?.mul(&k(550))?, power),
+        // The International Table Btu: exactly 1055.05585262 J.
+        "Btu" => (Rat::parse("1055.05585262")?, energy),
+        "kJ" => (k(1000), energy),
+        "MJ" => (k(1_000_000), energy),
+        "Wh" => (k(3600), energy),
+        "MWh" => (k(3_600_000_000), energy),
         "J" => (k(1), dims(&[("kg", 1), ("m", 2), ("s", -2)])),
         "kWh" => (k(3_600_000), dims(&[("kg", 1), ("m", 2), ("s", -2)])),
         "A" => (k(1), dims(&[("A", 1)])),
+        "mA" => (Rat::ratio(1, 1000), dims(&[("A", 1)])),
         "kA" => (k(1000), dims(&[("A", 1)])),
         "V" => (k(1), dims(&[("kg", 1), ("m", 2), ("s", -3), ("A", -1)])),
         "kV" => (k(1000), dims(&[("kg", 1), ("m", 2), ("s", -3), ("A", -1)])),
         "ohm" => (k(1), dims(&[("kg", 1), ("m", 2), ("s", -3), ("A", -2)])),
-        other => (k(1), dims(&[(&format!("[{other}]"), 1)])),
+        // Scales with a zero of their own: no factor carries them.
+        "degC" | "degF" | "\u{b0}C" | "\u{b0}F" => {
+            return refuse(format!(
+                "{name} has its own zero: give a temperature in K, and a difference in K too"
+            ))
+        }
+        "C" | "F" => {
+            return refuse(format!(
+                "{name} can be read two ways: give a temperature in K, a charge as A*s, a capacitance as A*s/V"
+            ))
+        }
+        "ton" | "tons" => {
+            return refuse(
+                "which ton? write 2000 lbf or 2000 lbm for the short ton, t for 1000 kg",
+            )
+        }
+        other => match unsigned_power(other) {
+            Some((base, power)) => {
+                let (scale, dims) = unit(base)?;
+                let dims = dims.into_iter().map(|(u, p)| (u, p * power)).collect();
+                (scale.powi(power)?, dims)
+            }
+            None => (k(1), dims(&[(&format!("[{other}]"), 1)])),
+        },
     })
+}
+
+/// `m3` and `s2` as they are often written: a known unit and a power of 2 to
+/// 9. A name that only ends in a digit is no power.
+fn unsigned_power(name: &str) -> Option<(&str, i64)> {
+    let power = i64::from(name.chars().next_back()?.to_digit(10)?);
+    let base = &name[..name.len() - 1];
+    let letters = !base.is_empty() && base.chars().all(char::is_alphabetic);
+    let known = letters && unit(base).is_ok_and(|(_, d)| !d.keys().any(|u| u.starts_with('[')));
+    (power >= 2 && known).then_some((base, power))
+}
+
+/// The names in a unit that are not in the table, each a kind of its own.
+pub fn strange(text: &str) -> Result<Vec<String>, Refused> {
+    let names = parse_unit(text)?.1.into_keys();
+    Ok(names
+        .filter_map(|n| Some(n.strip_prefix('[')?.strip_suffix(']')?.to_string()))
+        .collect())
 }
 
 /// Reads `lb/ft`, `kip*ft`, `ft^2`, `units/day`: the scale to SI and the
@@ -253,6 +325,22 @@ mod tests {
         assert_eq!(dims_text(&d), "[units] s^-1");
         assert!(parse_unit("ft^x").is_err());
         assert!(parse_unit("/ft").is_err());
+    }
+
+    #[test]
+    fn a_power_may_be_written_without_its_sign_and_a_pure_number_by_name() {
+        for (plain, signed) in [("kN/m3", "kN/m^3"), ("m/s2", "m/s^2"), ("cm4", "cm^4")] {
+            assert_eq!(parse_unit(plain).unwrap(), parse_unit(signed).unwrap());
+            assert!(strange(plain).unwrap().is_empty());
+        }
+        assert_eq!(
+            parse_unit("dimensionless").unwrap(),
+            parse_unit("").unwrap()
+        );
+        // Only of a unit that is known, and only a power.
+        for kind in ["PM10", "pipe2", "m1", "m0"] {
+            assert_eq!(strange(kind).unwrap(), [kind], "{kind}");
+        }
     }
 
     #[test]

@@ -84,7 +84,7 @@
 use crate::activation::{logged_entries, Activation, ActivationEntry};
 use crate::config::{DriveConfig, EngineSpec, LengthHistory, SchedPolicy};
 use crate::journal::{read_journal, Checkpoint, FILE_CHECKPOINTS, FILE_FAULT, LOG_FILES};
-use crate::lane::{DraftLane, DraftSource, NO_LANE, STATED};
+use crate::lane::{DraftLane, NO_LANE, STATED};
 // `ForwardEnv` lets a caller inject a substrate, an accelerator, a kernel
 // registry or model needs. It is reachable from outside the crate only
 // under the `test-seam` feature (off by default; see Cargo.toml).
@@ -1037,7 +1037,7 @@ fn verify_run_inner(
     // below, hashes them.
     let recorded_lane;
     let spec = match &spec.draft {
-        Some(l) if l.source == DraftSource::CountedAtOpen => {
+        Some(l) if l.is_measured_at_open() => {
             let said = activation.as_ref().and_then(|a| a.get(STATED));
             recorded_lane = EngineSpec {
                 draft: DraftLane::from_stated(said.map_or(NO_LANE, |e| &e.value))

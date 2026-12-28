@@ -683,6 +683,10 @@ public:
                                      .kv("fixed", int(fixed_))
                                      .kv("vocab", vocab_)
                                      .kv("ranks", RT_TOP_LAST));
+        if (on != tops_) {  // a step enqueued ahead was built with or without its ranks
+            std::lock_guard<std::mutex> lk(ahead_mu_);
+            void_ahead();
+        }
         tops_ = on;
     }
     void hold_ahead(bool on) override { hold_ = on; }
@@ -1686,8 +1690,9 @@ private:
     // `k_in`, `v_in`: the rows of the pass that made k and v, which are one of them each (packet ATT); unset for a
     // sequence's own step.
     struct KvOut { uint32_t layer; mx::array k, v; std::optional<StateRow> k_in = {}, v_in = {}; };
-    // `in`: the states of the pass that made `state`, which is its row (packet GDB); unset for a sequence's own step.
-    struct StOut { uint32_t layer; mx::array conv, state; std::optional<StateRow> in; };
+    // `in`, `conv_in`: the states and the convolution windows of the pass that made `state` and `conv`, which are one
+    // row of each (packet GDB); unset for a sequence's own step.
+    struct StOut { uint32_t layer; mx::array conv, state; std::optional<StateRow> in, conv_in = {}; };
     // The graph of one step, built and not evaluated. outs[0] is the token (greedy on the GPU) or the logits.
     struct StepGraph {
         std::vector<KvOut> kv_out;
@@ -1716,7 +1721,8 @@ private:
             for (auto& o : st_out) {
                 outs.push_back(o.conv);
                 outs.push_back(o.state);
-                if (o.in && o.in->row == 0) outs.push_back(o.in->pass);
+                for (const auto* in : {&o.in, &o.conv_in})
+                    if (*in && (*in)->row == 0) outs.push_back((*in)->pass);
             }
             for (auto& row : st_rows)
                 for (auto& o : row) { outs.push_back(o.conv); outs.push_back(o.state); }
@@ -2155,13 +2161,14 @@ private:
                 r = linear_rows(r, *lw.o_proj);
             } else {
                 std::vector<mx::array> convs, states;
-                std::vector<const StateRow*> at;  // where each state lies, null when it is no pass's row
+                std::vector<const StateRow*> at, conv_at;  // where each lies, null when it is no pass's row
                 for (size_t i = 0; i < in.size(); ++i) {
                     if (prev) {
                         const StOut& p = (*prev)[i].st_out[so[i].st_out.size()];
                         states.push_back(p.state);
                         convs.push_back(p.conv);
                         at.push_back(p.in ? &*p.in : nullptr);
+                        conv_at.push_back(p.conv_in ? &*p.conv_in : nullptr);
                         continue;
                     }
                     const StepIn& s = in[i];
@@ -2171,12 +2178,14 @@ private:
                     convs.push_back(conv);
                     const HeldState* held = snap ? snapshots.held(*snap) : nullptr;
                     at.push_back(held ? held->row_at(state_off_[li]) : nullptr);
+                    conv_at.push_back(held ? held->row_at(state_off_[li] + state.size()) : nullptr);
                 }
-                mx::array conv = mx::concatenate(convs, 0, *s_);
+                mx::array conv = states_of_pass(convs, conv_at, joined);
                 mx::array state = states_of_pass(states, at, joined);
                 r = gated_delta_rows(h, li, conv, state);
                 for (int i = 0; i < N; ++i)
-                    so[size_t(i)].st_out.push_back({li, row_of(conv, i), row_of(state, i), StateRow{state, i}});
+                    so[size_t(i)].st_out.push_back({li, row_of(conv, i), row_of(state, i), StateRow{state, i},
+                                                    StateRow{conv, i}});
             }
             x = mx::add(x, r, *s_);
             x = mx::add(x, dense_rows(rms(x, lw.post_attn_norm), lw), *s_);
@@ -2922,7 +2931,7 @@ private:
             for (size_t ci = 0; ci < st_out.size(); ++ci) {
                 const uint64_t off = state_off_[st_out[ci].layer];
                 held.parts.push_back({off, commits[ci].first, st_out[ci].in});
-                held.parts.push_back({off + commits[ci].first.size(), commits[ci].second, std::nullopt});
+                held.parts.push_back({off + commits[ci].first.size(), commits[ci].second, st_out[ci].conv_in});
             }
             snapshots.hold(uint32_t(s_idx), std::move(held));
             if (is_row(s)) {
@@ -3631,7 +3640,7 @@ private:
     bool rows_ = false;
     std::chrono::steady_clock::time_point last_exec_exit_{};  // --step-profile gap_ms
     bool verify_arm_ = false;  // packet U-1: RT_MLX_ARM_VERIFY
-    bool tops_ = false;        // rt_engine_set_tops, fixed before the first step
+    bool tops_ = false;        // rt_engine_set_tops, changed between steps
     std::atomic<bool> hold_{false};  // rt_engine_hold_ahead
     // Packet T-S1a. `program_` is fixed before the first step; the programs are made and run on the engine's worker.
     uint32_t program_ = RT_STEP_PROGRAM_OFF;

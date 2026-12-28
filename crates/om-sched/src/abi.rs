@@ -42,6 +42,11 @@ use std::fmt;
 
 /// `RT_ABI_VERSION` (4 since packet FX-5a: `rt_mlx_settings` gained `math`).
 pub const RT_ABI_VERSION: u32 = 4;
+/// The versions recorded runs were made in, newest first. A plan's digest
+/// covers its version, so a replay writes plans in the version of the record.
+/// Version 4 changed no field of a plan. A later version that does change one
+/// needs the older encoding kept, or this list cut and the loss recorded.
+pub const RECORDED_ABI_VERSIONS: [u32; 2] = [RT_ABI_VERSION, 3];
 
 /// `RT_OK`.
 pub const RT_OK: i32 = 0;
@@ -439,9 +444,9 @@ impl StepResult {
     }
 }
 
-/// `ceil((context_len + query_len) / page_tokens)` computed in u64
-/// (source `pages.rs:33`). Saturates at `u32::MAX`; `page_tokens == 0` returns
-/// `u32::MAX`, a count no pool can satisfy.
+/// `ceil((context_len + query_len) / page_tokens)` computed in u64. Saturates
+/// at `u32::MAX`; `page_tokens == 0` returns `u32::MAX`, a count no pool can
+/// satisfy.
 pub fn pages_needed(context_len: u32, query_len: u32, page_tokens: u32) -> u32 {
     if page_tokens == 0 {
         return u32::MAX;
@@ -494,7 +499,7 @@ impl Sampling {
     }
 }
 
-/// One sequence's work in a step before packing (source `plan.rs:94`).
+/// One sequence's work in a step before packing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeqStep {
     pub seq_id: u64,
@@ -520,7 +525,7 @@ pub struct SeqStep {
     pub embed_spans: Vec<EmbedSpan>,
 }
 
-/// The engine shape a plan is checked against (source `plan.rs:115`).
+/// The engine shape a plan is checked against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanLimits {
     /// Tokens in a page, at least 1.
@@ -588,9 +593,8 @@ fn check_snapshot(
 }
 
 impl StepPlan {
-    /// Validates `seqs` against `limits` and packs them in the order given.
-    /// The checks are the C++ `validate_plan`'s (source `plan.rs:149-420`);
-    /// the first violation is returned.
+    /// Validates `seqs` against `limits` and packs them in the order given. The
+    /// checks are the C++ `validate_plan`'s; the first violation is returned.
     pub fn build(
         plan_id: u64,
         mode: Mode,
@@ -1012,10 +1016,18 @@ impl StepPlan {
         plan
     }
 
-    /// Packet ASYNC-1. Marks the named sequences `RT_SEQ_RELAY`: each must
-    /// be a decode of the one placeholder token 0 after a context, with no
-    /// drafts and no embedded rows, the shape the engine's validator accepts
-    /// for a relay. The checks run before the first change.
+    /// The same plan as the build of ABI version `v` wrote it.
+    pub(crate) fn in_version(self, v: u32) -> StepPlan {
+        StepPlan {
+            abi_version: v,
+            ..self
+        }
+    }
+
+    /// Marks the named sequences `RT_SEQ_RELAY`: each must be a decode of the
+    /// one placeholder token 0 after a context, with no drafts and no embedded
+    /// rows, the shape the engine's validator accepts for a relay. The checks
+    /// run before the first change.
     pub fn with_relay(mut self, seq_ids: &[u64]) -> Result<StepPlan, PlanError> {
         let mut marked = BTreeSet::new();
         let mut rows = Vec::with_capacity(seq_ids.len());
@@ -1058,11 +1070,11 @@ impl StepPlan {
         Ok(self)
     }
 
-    /// Packet ASYNC-1. The plan as the engine runs it: each relay's
-    /// placeholder replaced by the token `relayed` names for its sequence
-    /// (the token the step run just before produced) and its flag cleared.
-    /// A relay with no token there keeps the placeholder 0, flag cleared:
-    /// the engine failed that sequence, and its row is not recorded.
+    /// The plan as the engine runs it: each relay's placeholder replaced by the
+    /// token `relayed` names for its sequence (the token the step run just
+    /// before produced) and its flag cleared. A relay with no token there keeps
+    /// the placeholder 0, flag cleared: the engine failed that sequence, and
+    /// its row is not recorded.
     pub fn resolve_relays(&self, relayed: &BTreeMap<u64, u32>) -> StepPlan {
         let mut out = self.clone();
         for i in 0..out.seqs.len() {
@@ -1078,12 +1090,12 @@ impl StepPlan {
         out
     }
 
-    /// Packet ASYNC-1. Whether any sequence is a relay.
+    /// Whether any sequence is a relay.
     pub fn has_relay(&self) -> bool {
         self.seqs.iter().any(|s| s.flags & RT_SEQ_RELAY != 0)
     }
 
-    /// Packet ASYNC-1. Whether `seqs()[i]` is a relay.
+    /// Whether `seqs()[i]` is a relay.
     pub fn is_relay(&self, i: usize) -> bool {
         self.seqs
             .get(i)

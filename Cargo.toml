@@ -39,6 +39,7 @@ members = [
     "crates/om-ple",
     "crates/om-calc",
     "crates/om-seal",
+    "crates/om-task",
     "crates/om-report",
     "crates/om-ares",
 ]

@@ -29,6 +29,7 @@
 //! Provenance: written in this repository (2026-12-25). No source file is
 //! carried.
 
+use crate::dispatch::{decimal, digest_from_hex};
 use crate::past_runs::PastRuns;
 use crate::port::{stated_identity, HttpConfig, HttpModelPort};
 use om_harness::ir::harness::Digest32;
@@ -65,24 +66,11 @@ pub struct AnswererEndpoint {
     pub key_env: Option<String>,
 }
 
-fn hex(v: &str) -> Option<Digest32> {
-    if v.len() != 64 || !v.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        return None;
-    }
-    let mut d = [0u8; 32];
-    for (i, out) in d.iter_mut().enumerate() {
-        *out = u8::from_str_radix(&v[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(Digest32(d))
-}
-
-fn decimal<T: std::str::FromStr>(v: &str) -> Option<T> {
-    let ok = !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) && !v.starts_with('0');
-    if ok {
-        v.parse().ok()
-    } else {
-        None
-    }
+/// A [`decimal`] of at least 1 that fits.
+fn count(v: &str) -> Option<u32> {
+    u32::try_from(decimal(v.as_bytes())?)
+        .ok()
+        .filter(|n| *n > 0)
 }
 
 impl EnvelopeFrom {
@@ -95,9 +83,10 @@ impl EnvelopeFrom {
                     .to_string(),
             );
         };
-        let file = hex(file).ok_or("the past-runs file's sha256 is 64 lowercase hex digits")?;
-        let margin_permille = decimal::<u32>(margin)
-            .ok_or("the envelope's margin is a decimal of thousandths, at least 1")?;
+        let file = digest_from_hex(file)
+            .ok_or("the past-runs file's sha256 is 64 lowercase hex digits")?;
+        let margin_permille =
+            count(margin).ok_or("the envelope's margin is a decimal of thousandths, at least 1")?;
         Ok(EnvelopeFrom {
             file,
             margin_permille,
@@ -144,7 +133,7 @@ impl AnswererEndpoint {
                     .to_string(),
             );
         };
-        let window = decimal::<u32>(window)
+        let window = count(window)
             .filter(|w| *w >= MIN_ANSWERER_WINDOW)
             .ok_or(format!(
                 "the answerer's context window is a decimal of at least {MIN_ANSWERER_WINDOW}"
@@ -241,7 +230,15 @@ mod tests {
             .envelope(other.as_bytes())
             .unwrap_err()
             .contains("not the one"));
-        for bad in [format!("{file}"), format!("{file} 0"), "AB 10".to_string()] {
+        for bad in [
+            format!("{file}"),
+            format!("{file} 0"),
+            format!("{file} 01"),
+            format!("{file} +5"),
+            format!("{file} 4294967296"),
+            format!("{} 10", "AB".repeat(32)),
+            "AB 10".to_string(),
+        ] {
             assert!(EnvelopeFrom::parse(&bad).is_err(), "{bad}");
         }
     }

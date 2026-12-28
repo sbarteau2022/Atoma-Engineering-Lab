@@ -12,9 +12,9 @@ use om_drive::{DriveError, Driver, Outcome, StepKind};
 use om_engine_sys::engine::PageId;
 use om_regulator::ir::regulator::Mode;
 use om_sched::abi::{PageRef, SnapRef, StepPlan, RT_INVALID_ARGUMENT, RT_OK, RT_STALE_REF};
-use om_sched::record::Decision;
+use om_sched::record::{Decision, InputEvent};
 use om_sched::types::FinishReason;
-use om_sched::RefusalKind;
+use om_sched::{Output, RefusalKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn serial_shape() -> Shape {
@@ -480,12 +480,14 @@ fn a_sequence_status_stays_that_sequences_and_ends_only_it() {
     let f = Fixture::new(false);
     let cfg = sched_config(&f, batch_shape());
     let (pages, snaps) = pool(&cfg);
-    let mut s =
-        om_sched::Session::open(cfg, pages, snaps, Box::new(om_sched::FcfsLazyLru)).unwrap();
+    let (mut s, _) =
+        om_sched::SchedulerCore::open(cfg, pages, snaps, Box::new(om_sched::FcfsLazyLru)).unwrap();
     for id in 1..=3u64 {
-        s.submit(request(id, prompt(id as u32, 5), 4)).unwrap();
+        s.apply(InputEvent::Submit(request(id, prompt(id as u32, 5), 4)));
     }
-    let plan = s.next_step().unwrap().unwrap();
+    let Output::Plan { plan, .. } = s.apply(InputEvent::RequestStep).output else {
+        panic!("no plan")
+    };
     assert_eq!(plan.seqs().len(), 3);
     let report = |statuses: [i32; 3]| om_engine_sys::engine::StepReport {
         plan_id: plan.plan_id(),
@@ -522,7 +524,9 @@ fn a_sequence_status_stays_that_sequences_and_ends_only_it() {
         result.seqs.iter().map(|r| r.status).collect::<Vec<_>>(),
         vec![RT_OK, RT_INVALID_ARGUMENT, RT_OK]
     );
-    let finished = s.complete_step(result).unwrap();
+    let Output::Stepped { finished, .. } = s.apply(InputEvent::StepResult(result)).output else {
+        panic!("not stepped")
+    };
     assert_eq!(finished.len(), 1, "one request ends");
     assert_eq!(finished[0].id, 2);
     assert_eq!(

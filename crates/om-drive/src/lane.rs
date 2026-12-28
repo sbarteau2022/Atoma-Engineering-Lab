@@ -245,13 +245,21 @@ pub enum DraftSource {
     /// (`--draft counted --draft-prices ...`).
     Counted(CountedLane),
     /// Packet DRAFT-ON. Lane N at the prices the driver measures when it
-    /// opens ([`crate::price`]): `--draft counted` without prices, and what
-    /// the MLX engine is served with by default. Opening makes it
-    /// [`DraftSource::Counted`], or no lane where no pass pays for itself,
-    /// so no run is recorded under it. To [`crate::verify_run`] it says: the
-    /// lane the run's activation states.
-    CountedAtOpen,
+    /// opens ([`crate::price`]): `--draft counted` without prices. Opening
+    /// makes it [`DraftSource::Counted`], or no lane where no pass pays for
+    /// itself, so no run is recorded under it. With a number, what the MLX
+    /// engine is served with by default, no lane either where checking three
+    /// drafts costs more than that many hundredths of a plain step. To
+    /// [`crate::verify_run`] it says: the lane the run's activation states.
+    CountedAtOpen(Option<u32>),
 }
+
+/// Checking three drafts, a pass of 4 rows, at more than this many hundredths
+/// of a plain step: the default is no lane. Set by the lines of the second
+/// timing (`evidence/metal4/draft-on/PREREG-2.txt`): on one chip the 8-bit
+/// model paid 162 to 191 there and gained on every kind of prompt, the 4-bit
+/// one 255 to 288 and was not shown to.
+pub const DEAR: u32 = 225;
 
 /// How many tokens the lane drafts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,17 +355,28 @@ impl DraftLane {
     pub fn counted_at_open() -> DraftLane {
         DraftLane {
             length: DraftLength::MatchLength,
-            source: DraftSource::CountedAtOpen,
+            source: DraftSource::CountedAtOpen(None),
             efe_beta: None,
         }
     }
 
+    /// The same, and no lane where checking a draft costs more than [`DEAR`]:
+    /// what a server drafts with when nobody asked.
+    pub fn counted_where_cheap() -> DraftLane {
+        DraftLane {
+            source: DraftSource::CountedAtOpen(Some(DEAR)),
+            ..DraftLane::counted_at_open()
+        }
+    }
+
+    /// The driver measures this lane's prices when it opens, and states it.
+    pub fn is_measured_at_open(&self) -> bool {
+        matches!(self.source, DraftSource::CountedAtOpen(_))
+    }
+
     /// Lane N, whoever measures its prices.
     pub(crate) fn is_counted(&self) -> bool {
-        matches!(
-            self.source,
-            DraftSource::Counted(_) | DraftSource::CountedAtOpen
-        )
+        matches!(self.source, DraftSource::Counted(_)) || self.is_measured_at_open()
     }
 
     /// What a run's activation says under [`STATED`].
@@ -366,7 +385,7 @@ impl DraftLane {
             DraftSource::Session => LOOKUP_LANE.to_owned(),
             DraftSource::Recall(_) => RECALL_LANE.to_owned(),
             DraftSource::Counted(c) => format!("{COUNTED_LANE} {c}"),
-            DraftSource::CountedAtOpen => format!("{COUNTED_LANE} (not measured yet)"),
+            DraftSource::CountedAtOpen(_) => format!("{COUNTED_LANE} (not measured yet)"),
         };
         format!("{source} {:?}", self.length)
     }
@@ -399,7 +418,7 @@ impl DraftLane {
     pub(crate) fn pools(&self) -> Option<&[Price]> {
         match &self.source {
             DraftSource::Recall(r) => r.pools.as_deref(),
-            DraftSource::Session | DraftSource::Counted(_) | DraftSource::CountedAtOpen => None,
+            DraftSource::Session | DraftSource::Counted(_) | DraftSource::CountedAtOpen(_) => None,
         }
     }
 
@@ -420,13 +439,13 @@ impl DraftLane {
     }
 
     fn base_rules(&self) -> String {
-        if self.source == DraftSource::CountedAtOpen {
+        if self.is_measured_at_open() {
             return "lane N (counted), its prices not measured yet".to_string();
         }
         if let DraftSource::Counted(c) = &self.source {
             return format!(
                 "lane N (counted): the rule of om_regulator::counted over every token of the one greedy decode sequence of a step, \
-                 what earlier requests without a salt left, and the {TOP_IDS} tokens the model ranked highest after each token; \
+                 what earlier requests without a salt left, and the {TOP_IDS} tokens the model ranked highest after each token of a step it ran alone in; \
                  drafts its likeliest line at the length its counts and these prices find worth it \
                  (length=hundredths of a plain step): {}, a plain step not queued ahead {} more, \
                  at most {HISTORY} tokens of earlier requests, at most the core's cap, cut before the request's first stop token; \
@@ -1105,7 +1124,7 @@ impl LaneState {
             DraftSource::Session => (LOOKUP_LANE, None),
             DraftSource::Recall(_) => (RECALL_LANE, None),
             DraftSource::Counted(c) => (COUNTED_LANE, Some(c.rule()?)),
-            DraftSource::CountedAtOpen => {
+            DraftSource::CountedAtOpen(_) => {
                 return Err(refuse(
                     "drive.lane",
                     "the counted lane has no prices yet",
@@ -1132,6 +1151,11 @@ impl LaneState {
             #[cfg(test)]
             last_appended: 0,
         })
+    }
+
+    /// Whether this is lane N.
+    pub fn is_counted(&self) -> bool {
+        self.counted.is_some()
     }
 
     /// Drops what the lane holds for a sequence that ended or gave up its

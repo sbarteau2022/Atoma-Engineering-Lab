@@ -985,8 +985,9 @@ int32_t rt_engine_gdn_verify_get(const rt_engine* engine, uint32_t* mode, uint64
  * lower id first on a tie) and, for its last token, the RT_TOP_LAST likeliest
  * and how unlikely each was: minus the log-probability in 1/1000, at most
  * 65,535.
- * The step's tokens, K/V and states are the ones it has without. Only before
- * the first rt_submit, RT_BUSY after; RT_UNSUPPORTED from an executor whose
+ * The step's tokens, K/V and states are the ones it has without. Changed only
+ * between steps, RT_BUSY while one is in flight; a step enqueued ahead under
+ * the other setting is dropped. RT_UNSUPPORTED from an executor whose
  * rows are not logits it can rank, and for a vocabulary under RT_TOP_LAST.
  * Added without a struct change, so RT_ABI_VERSION stays 4. */
 #define RT_TOP_IDS 8u

@@ -25,6 +25,8 @@ import om_read  # noqa: E402
 from om_read.facts import Reading  # noqa: E402
 
 SHA = {
+    "beam-standard-case.ifc": "856a51a9d110d9692800c1d25c374d714219ad470b67821f188c77efedbb46b6",
+    "wall-with-opening-and-window.ifc": "f1cfe45b18968f2edb925549219f3d62331246c84c48770b20cfd0ce66307351",
     "ufc_3_520_01.pdf": "0a08336d7ad94cbb44de3f92f5c344b39bf588e851cbd710ce4933f06e107970",
     "eia_table.xlsx": "883fb76ceebfd370b966ce79a9c08523746245bcb8743a6edb7027845325b9fd",
     "femp_uesc_task_order.docx": "2c046c06d84a281c0cec37e56bcfe27867d820739c696ff8acbc3ba0201d21b1",
@@ -44,6 +46,24 @@ class Data(unittest.TestCase):
             self.assertEqual(hashlib.sha256((DATA / name).read_bytes()).hexdigest(), sha, name)
 
 
+def one_page(content: bytes) -> bytes:
+    """A PDF of one Letter page that draws `content`, with Helvetica as /F1."""
+    parts = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+        b"<</Length %d>>stream\n%s\nendstream" % (len(content), content),
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    out, places = b"%PDF-1.4\n", []
+    for number, part in enumerate(parts, 1):
+        places.append(len(out))
+        out += b"%d 0 obj%sendobj\n" % (number, part)
+    table = b"".join(b"%010d 00000 n \n" % place for place in places)
+    return (out + b"xref\n0 6\n0000000000 65535 f \n" + table
+            + b"trailer<</Size 6/Root 1 0 R>>startxref\n%d\n%%%%EOF" % len(out))
+
+
 class Pdf(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -51,14 +71,14 @@ class Pdf(unittest.TestCase):
         cls.r = om_read.read(DATA / "ufc_3_520_01.pdf", Path(cls.tmp.name))
 
     def test_every_page_is_read_or_reported(self):
-        import pymupdf
-        pages = pymupdf.open(DATA / "ufc_3_520_01.pdf").page_count
+        import pypdfium2
+        pages = len(pypdfium2.PdfDocument(DATA / "ufc_3_520_01.pdf"))
         read = {l["place"]["page"] for l in self.r.lines}
         reported = {u.place["page"] for u in self.r.unread if "page" in u.place and "image" not in u.place}
         self.assertEqual(read | reported, set(range(1, pages + 1)))
 
     def test_paired_rating_keeps_both_values_and_the_line(self):
-        f = [f for f in facts(self.r, page=15, line=17) if f.value == "480Y/277"]
+        f = [f for f in facts(self.r, page=15, line=13) if f.value == "480Y/277"]
         self.assertEqual(len(f), 1)
         self.assertEqual(f[0].unit, "V")
         self.assertEqual(f[0].extra["pair"], ["480", "277"])
@@ -68,19 +88,33 @@ class Pdf(unittest.TestCase):
         self.assertEqual(facts(self.r, metadata="title")[0].value, "UFC 3-520-01 Interior Electrical Systems")
 
     def test_scanned_page_is_reported_and_rendered_never_empty(self):
-        import pymupdf
-        src = pymupdf.open(DATA / "ufc_3_520_01.pdf")
-        scan = pymupdf.open()
-        pix = src[14].get_pixmap(dpi=100)  # page 15 as a picture: no text layer
-        page = scan.new_page(width=src[14].rect.width, height=src[14].rect.height)
-        page.insert_image(page.rect, pixmap=pix)
+        import pypdfium2
+        # Page 15 as a picture: no text layer.
         path = Path(self.tmp.name) / "scan.pdf"
-        scan.save(path)
+        page = pypdfium2.PdfDocument(DATA / "ufc_3_520_01.pdf")[14]
+        page.render(scale=100 / 72).to_pil().save(path)
         r = om_read.read(path, Path(self.tmp.name))
         self.assertEqual(r.lines, [])
         self.assertEqual(len(r.unread), 1)
         self.assertEqual(r.unread[0].place, {"page": 1})
         self.assertIn("no text layer", r.unread[0].reason)
+        self.assertTrue(Path(r.unread[0].rendered).is_file())
+
+    def test_the_few_words_of_a_nearly_empty_page_are_read(self):
+        path = Path(self.tmp.name) / "short.pdf"
+        path.write_bytes(one_page(b"BT /F1 12 Tf 72 700 Td (Q = 42 kW) Tj ET"))
+        r = om_read.read(path, Path(self.tmp.name))
+        self.assertEqual([(l["place"]["line"], l["text"]) for l in r.lines], [(1, "Q = 42 kW")])
+        # From the top left corner of a page 792 points high.
+        left, top, _, bottom = r.lines[0]["place"]["bbox"]
+        self.assertTrue(70 < left < 74 and 80 < top < bottom < 96, r.lines[0]["place"])
+        self.assertEqual(r.unread, [])
+
+    def test_a_drawing_with_few_words_is_read_and_shown(self):
+        path = Path(self.tmp.name) / "drawn.pdf"
+        path.write_bytes(one_page(b"72 72 m 300 300 l S BT /F1 12 Tf 72 700 Td (DN 150) Tj ET"))
+        r = om_read.read(path, Path(self.tmp.name))
+        self.assertEqual([l["text"] for l in r.lines], ["DN 150"])
         self.assertTrue(Path(r.unread[0].rendered).is_file())
 
 
@@ -225,6 +259,58 @@ class DevTaskForms(unittest.TestCase):
             self.assertEqual(q[1]["revision"], "revision A; SUPERSEDED")
             self.assertEqual(q[1]["extra"]["line_names_revision"], ["revision B"])
             self.assertEqual(q[1]["place"]["to_line"], 4)
+
+
+class Ifc(unittest.TestCase):
+    def line(self, r, name):
+        found = [l for l in r.lines if f'name="{name}"' in l["text"]]
+        self.assertEqual(len(found), 1, name)
+        return found[0]
+
+    def test_an_element_carries_its_place_shape_material_and_properties(self):
+        r = om_read.read(DATA / "wall-with-opening-and-window.ifc")
+        wall = self.line(r, "Wall for Test Example")
+        self.assertEqual(wall["place"], {"id": "#45", "entity": "IFCWALLSTANDARDCASE"})
+        for part in (
+            'in "Default Building Storey"',
+            "at (0, 0, 0)",
+            "extruded 2000 from (0, 0, 0) to (0, 0, 2000)",
+            "profile outline (0, 0) (0, 300) (3000, 300) (3000, 0) (0, 0)",
+            "material Name of the material used for the wall 300.",
+            "Pset_WallCommon.ThermalTransmittance=2.4E-1",
+            "Pset_WallCommon.IsExternal=T",
+        ):
+            self.assertIn(part, wall["text"])
+        # Placed relative to the opening, which is placed relative to the wall.
+        self.assertIn("at (1000, 50, 500)", self.line(r, "Window for Test Example")["text"])
+        self.assertIn("in the opening #80 of #45", self.line(r, "Window for Test Example")["text"])
+
+    def test_units_storeys_and_counts_come_first(self):
+        r = om_read.read(DATA / "wall-with-opening-and-window.ifc")
+        text = [l["text"] for l in r.lines]
+        self.assertTrue(text[0].startswith("schema IFC4"))
+        self.assertIn("LENGTHUNIT MILLI METRE", text[1])
+        self.assertIn("PLANEANGLEUNIT DEGREE", text[1])
+        self.assertTrue(any('IFCBUILDINGSTOREY "Default Building Storey"' in t and "elevation 0." in t for t in text))
+        self.assertIn("1 IFCWINDOW", " ".join(text[:8]))
+
+    def test_a_section_and_the_ends_of_a_beam(self):
+        r = om_read.read(DATA / "beam-standard-case.ifc")
+        beam = self.line(r, "A-1")["text"]
+        self.assertIn("IFCISHAPEPROFILEDEF IPE220 110. 220. 5.9 9.2 12.0", beam)
+        self.assertIn("extruded 2000 from (0, -55, 110) to (2000, -55, 110)", beam)
+
+    def test_text_is_decoded(self):
+        from om_read.ifc import decode
+        self.assertEqual(decode("Tr\\X2\\00E4\\X0\\ger 30\\X\\B0 O''Neil \\S\\d"), "Tr\u00e4ger 30\u00b0 O'Neil \u00e4")
+
+    def test_a_file_that_is_not_step_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.ifc"
+            path.write_text("not a model")
+            r = om_read.read(path)
+        self.assertEqual(r.lines, [])
+        self.assertIn("not a STEP file", r.unread[0].reason)
 
 
 if __name__ == "__main__":

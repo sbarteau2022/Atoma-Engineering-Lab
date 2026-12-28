@@ -237,6 +237,20 @@ const USAGE: &str =
                   other three 128 was best. --engine
                   mlx needs it with --prefix dag and refuses it
                   otherwise; the reference engine uses it for any reuse.
+  --piece-tokens  N or page, --engine mlx, a model with recurrent layers:
+                  read a prompt in pieces of up to N tokens (a whole number
+                  of pages, at most 512), each also ending at the last page
+                  edge inside each span; page reads one page a piece, the
+                  plan before packet PIECE-SERVE. Default 512 under the
+                  library math with no prefix reuse; a page otherwise.
+                  Under --prefix dag taken when asked, and only with
+                  --checkpoint-stride 1; refused elsewhere. Pieces of 512
+                  read a fresh prompt in about 0.7 of the time of pages of
+                  64 (PR-PIECE-PLAN), give other bits within PR-MLX-3's
+                  bounds (PIECE-PARITY, GitHub's hosted M1), and make the
+                  other streams wait for one piece a step: at most about
+                  0.67 s at 512 and 0.41 s at 256 there, by the median of
+                  four rounds (PR-PIECE-WAIT). PR-MLX-3 has not judged 256.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot
@@ -293,9 +307,11 @@ const USAGE: &str =
                          [--recall-rule recent|freq|torus|flat|scope]
                          [--draft-pools N=C,...]
                   counted [--draft-prices N=C,...,after=C]
-                  Default: counted with --engine mlx (off with --step-program,
-                  --math fixed or --pipeline-depth 2), off with --engine
-                  reference. The tokens are the ones of a run without drafts.
+                  Default: with --engine mlx counted, but off where the server
+                  measures that a step with 3 drafts costs more than 2.25
+                  plain ones, as with a 4-bit model on an M1 (and off with
+                  --step-program, --math fixed or --pipeline-depth 2); off
+                  with --engine reference. The tokens are the ones of a run without drafts.
                   With --engine mlx drafts are cut to 1, 3, 7 or 15 tokens,
                   and --step-program and --math fixed are refused
   --draft counted  with --engine: draft lane N (packets SPEC-D8 and DRAFT-ON,
@@ -1036,7 +1052,7 @@ impl DraftFlags {
             (Some("counted"), _) => DraftLane {
                 length,
                 source: self.prices.map_or(
-                    om_drive::DraftSource::CountedAtOpen,
+                    om_drive::DraftSource::CountedAtOpen(None),
                     om_drive::DraftSource::Counted,
                 ),
                 efe_beta: self.efe_beta,
@@ -1475,6 +1491,17 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 config.prefix = choice;
                 mlx_config.prefix = choice;
                 engine_flags.push(("--prefix", None));
+            }
+            "--piece-tokens" => {
+                let v = args
+                    .next()
+                    .ok_or("--piece-tokens needs page or a token count")?;
+                mlx_config.piece = Some(if v == "page" {
+                    mlx::PieceChoice::Page
+                } else {
+                    mlx::PieceChoice::Tokens(parse_count("--piece-tokens", &v)?)
+                });
+                engine_flags.push(("--piece-tokens", Some(EngineName::Mlx)));
             }
             "--checkpoint-stride" => {
                 let v = args
@@ -3414,7 +3441,7 @@ fn lane_words(lane: Option<&DraftLane>) -> String {
         om_drive::DraftSource::Session => format!("; draft lane lookup on ({length:?})"),
         om_drive::DraftSource::Recall(r) => format!("; draft lane recall on ({length:?}, {r:?})"),
         om_drive::DraftSource::Counted(c) => format!("; draft lane counted on ({c})"),
-        om_drive::DraftSource::CountedAtOpen => {
+        om_drive::DraftSource::CountedAtOpen(_) => {
             "; draft lane counted, its prices measured at the start".to_owned()
         }
     }
@@ -4218,8 +4245,10 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(served(&flags), Some(counted()));
-        // Packet DRAFT-ON: on by default where it is built, off when asked.
-        assert_eq!(served(&[]), Some(at_open));
+        // Packet DRAFT-ON: on by default where it is built and checking is
+        // cheap, everywhere or off when asked.
+        assert_eq!(served(&[]), Some(DraftLane::counted_where_cheap()));
+        assert_eq!(served(&["--draft", "counted"]), Some(at_open));
         assert_eq!(served(&["--draft", "off"]), None);
         assert_eq!(served(&["--step-program", "compiled"]), None);
         assert_eq!(served(&["--math", "fixed"]), None);
@@ -4630,6 +4659,61 @@ mod tests {
                 }
             }
         }
+        // Packet PIECE-SERVE: `--piece-tokens` reaches the MLX engine as asked,
+        // a count or a page; nothing at all is the plan's default; it belongs
+        // to the MLX engine.
+        let piece = |v: &str| {
+            parse(&[
+                "--engine",
+                "mlx",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--piece-tokens",
+                v,
+            ])
+        };
+        for (v, want) in [
+            ("256", mlx::PieceChoice::Tokens(256)),
+            ("page", mlx::PieceChoice::Page),
+        ] {
+            let Ok(Command::Serve {
+                engine: Some(args), ..
+            }) = piece(v)
+            else {
+                panic!("--piece-tokens {v} is taken");
+            };
+            assert_eq!(
+                args.config,
+                EngineConfig::Mlx(MlxConfig {
+                    piece: Some(want),
+                    // On by default (packet DRAFT-ON).
+                    draft: Some(DraftLane::counted_where_cheap()),
+                    ..MlxConfig::default()
+                })
+            );
+        }
+        assert_eq!(MlxConfig::default().piece, None);
+        for v in ["0", "pages", "-1"] {
+            assert_eq!(
+                piece(v),
+                Err(format!("--piece-tokens {v}: need a count >= 1"))
+            );
+        }
+        assert_eq!(
+            parse(&[
+                "--engine",
+                "reference",
+                "--model",
+                "/m",
+                "--run-dir",
+                "/r",
+                "--piece-tokens",
+                "512"
+            ]),
+            Err("--piece-tokens belongs to --engine mlx, not to --engine reference".into())
+        );
         assert_eq!(PrefixChoice::parse("pages"), Ok(PrefixChoice::Pages));
         assert_eq!(PrefixChoice::parse("off"), Ok(PrefixChoice::Off));
         assert_eq!(

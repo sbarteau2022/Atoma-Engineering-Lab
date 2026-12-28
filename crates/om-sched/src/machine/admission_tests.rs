@@ -8,6 +8,7 @@
 
 use super::support::*;
 use super::*;
+use crate::policy::{FcfsLane, FcfsLazyLru, FcfsReuse};
 
 fn hex(d: Digest32) -> String {
     d.0.iter().map(|b| format!("{b:02x}")).collect()
@@ -676,4 +677,107 @@ fn the_width_rule_reads_measured_steps_from_the_log_only() {
         s.core().row_costs(),
         vec![cost(RowKind::Decode, 500), cost(RowKind::Prompt, 4_000)]
     );
+}
+
+/// Runs to the end within a bound no honest workload here comes near, and
+/// answers the completions.
+fn ends(s: &mut Session, what: &str) -> Vec<Completion> {
+    let mut done = Vec::new();
+    for _ in 0..4_000 {
+        let Some(p) = s.next_step().unwrap() else {
+            assert!(s.is_idle(), "{what}: stalled with work waiting");
+            s.check_conservation().unwrap();
+            return done;
+        };
+        let answers = scripted_answers(&p);
+        done.extend(s.complete_step(result_of(&p, &answers)).unwrap());
+    }
+    panic!("{what}: no end, {:?}", s.stats());
+}
+
+/// Two requests that each fit the pool, and not together, preempted each other
+/// for ever under the default policy: 995 preemptions in 2,000 steps and no
+/// token.
+#[test]
+fn two_requests_that_do_not_fit_together_both_end() {
+    let mut k = cfg(false, false);
+    k.page_count = 5;
+    k.prefill_chunk = 4;
+    k.token_budget = 64;
+    let mut s = session(k);
+    s.submit(req(1, vec![1], 14)).unwrap();
+    s.submit(req(2, vec![2], 14)).unwrap();
+    let done = ends(&mut s, "two requests");
+    assert_eq!(done.len(), 2);
+    assert!(done.iter().all(|c| c.reason == FinishReason::Length));
+    // Both reached the bound at most, plus what the kept one took.
+    assert!(s.stats().preemptions <= 3 * u64::from(KEEP_AFTER));
+    assert_eq!(s.core.kept, None);
+    crate::replay::verify(s.input_log(), s.decision_log(), Box::new(FcfsLazyLru)).unwrap();
+}
+
+/// The same for random workloads far over the pool, under every policy and
+/// every kind of model: all end, with the tokens each has alone.
+#[test]
+fn every_overcommitted_workload_ends() {
+    let (mut kept, mut hashes) = (0, 0);
+    for seed in 0..600u64 {
+        let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+        let mut below = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let mut k = cfg(seed % 2 == 1, seed / 2 % 2 == 1);
+        k.page_count = 5 + below(3) as u32;
+        k.max_running = 2 + below(3) as u32;
+        k.max_seqs_per_step = k.max_running;
+        k.prefill_chunk = 4 * (1 + below(2) as u32);
+        k.token_budget = 1 + below(12) as u32;
+        let policy = || -> Box<dyn Policy> {
+            match seed / 4 % 3 {
+                0 => Box::new(FcfsLazyLru),
+                1 => Box::new(FcfsReuse),
+                _ => Box::new(FcfsLane),
+            }
+        };
+        let mut s = session_with(k.clone(), policy());
+        let room = k.page_count * k.page_tokens;
+        let mut want = BTreeMap::new();
+        for id in 1..=2 + below(4) {
+            let prompt = 1 + below(u64::from(room) / 2) as u32;
+            let new = 1 + below(u64::from(room - prompt)) as u32;
+            let mut r = req(id, vec![id as u32; prompt as usize], new);
+            if below(2) == 0 {
+                r = background(r);
+            }
+            let mut alone = session(k.clone());
+            alone.submit(r.clone()).unwrap();
+            want.insert(id, ends(&mut alone, "alone").remove(0).tokens);
+            s.submit(r).unwrap();
+        }
+        let mut done = BTreeMap::new();
+        for _ in 0..4_000 {
+            let before = s.core.kept;
+            let Some(p) = s.next_step().unwrap() else {
+                break;
+            };
+            hashes += check_waiting_chains(&s.core);
+            if before.is_some() {
+                kept += 1;
+                assert_eq!(Some(p.seqs()[0].seq_id), before, "it goes first");
+            }
+            let answers = scripted_answers(&p);
+            for c in s.complete_step(result_of(&p, &answers)).unwrap() {
+                done.insert(c.id, c.tokens);
+            }
+        }
+        assert!(s.is_idle(), "seed {seed}: no end, {:?}", s.stats());
+        assert_eq!(done, want, "seed {seed}");
+        s.check_conservation().unwrap();
+        crate::replay::verify(s.input_log(), s.decision_log(), policy()).unwrap();
+    }
+    assert!(kept > 0, "no workload reached the bound");
+    assert!(hashes > 0, "no held request kept its prompt's hashes");
 }

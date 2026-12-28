@@ -9,7 +9,10 @@
 //! 2026-12-20, "audit om-sched: revert om-torus contamination; add abi
 //! hardening tests").
 
-use om_sched::abi::{EmbedRef, PageRef, PlanLimits, Sampling, SeqStep, StepPlan};
+use om_sched::abi::{
+    EmbedRef, EmbedSpan, PageRef, PlanLimits, Sampling, SeqStep, SnapRef, StepPlan,
+    MAX_BLOCK_TABLE_LEN, MAX_DRAFTS, MAX_SEQS_PER_PLAN, MAX_TOKENS_PER_PLAN,
+};
 use om_sched::determinism::Mode;
 use std::collections::BTreeMap;
 
@@ -852,4 +855,169 @@ fn fast_mode_is_distinct() {
     let p = StepPlan::build(99, Mode::Fast, seqs, &limits()).unwrap();
     assert_eq!(p.mode(), 2);
     assert_ne!(p.mode(), om_sched::determinism::Mode::Deterministic.raw());
+}
+
+/// Sequence `id` of `tokens` greedy ids after `context_len`, on one page.
+fn one(id: u64, tokens: Vec<u32>, context_len: u32) -> SeqStep {
+    SeqStep {
+        seq_id: id,
+        tokens,
+        context_len,
+        pages: vec![PageRef {
+            index: id as u32,
+            generation: 1,
+        }],
+        snapshot_in: None,
+        snapshot_out: None,
+        sample: Sampling::Greedy,
+        drafts: vec![],
+        emit_logits: false,
+        embed_spans: vec![],
+    }
+}
+
+/// The field a plan is refused by, or `None` for a plan that is built.
+fn refused(seqs: Vec<SeqStep>, limits: &PlanLimits) -> Option<&'static str> {
+    let built = StepPlan::build(1, Mode::Deterministic, seqs, limits);
+    built.err().map(|e| e.field)
+}
+
+/// Each count of a plan at its last value and one past it.
+#[test]
+fn a_plan_is_built_at_each_limit_and_not_past_it() {
+    let wide = PlanLimits {
+        page_tokens: u32::MAX,
+        page_count: 1000,
+        ..limits()
+    };
+    let rows = |n: usize| (0..n as u64).map(|id| one(id, vec![1], 0)).collect();
+    assert_eq!(refused(rows(MAX_SEQS_PER_PLAN), &wide), None);
+    assert_eq!(refused(rows(MAX_SEQS_PER_PLAN + 1), &wide), Some("seqs"));
+    let none = PlanLimits {
+        page_tokens: 0,
+        ..limits()
+    };
+    assert_eq!(refused(rows(1), &none), Some("page_tokens"));
+
+    // The ids of all sequences count together.
+    let most = MAX_TOKENS_PER_PLAN as usize;
+    let two = |more| vec![one(0, vec![1; most - 1], 0), one(1, vec![1; more], 0)];
+    assert_eq!(refused(two(1), &wide), None);
+    assert_eq!(refused(two(2), &wide), Some("tokens"));
+
+    // The last position a u32 counts.
+    assert_eq!(refused(vec![one(0, vec![1], u32::MAX - 1)], &wide), None);
+    let past = vec![one(0, vec![1], u32::MAX)];
+    assert_eq!(refused(past, &wide), Some("context_len"));
+
+    // The pages of all sequences count together. All but the written page of
+    // the long one are one page, read again and again.
+    let small = PlanLimits {
+        page_tokens: 1,
+        ..limits()
+    };
+    let long = |pages: u32| {
+        let mut s = one(5, vec![1], pages - 1);
+        let read = PageRef {
+            index: 9,
+            generation: 1,
+        };
+        s.pages.splice(0..0, vec![read; pages as usize - 1]);
+        vec![one(0, vec![1], 0), s]
+    };
+    let pages = MAX_BLOCK_TABLE_LEN as u32;
+    assert_eq!(refused(long(pages - 1), &small), None);
+    let e = StepPlan::build(1, Mode::Deterministic, long(pages), &small).unwrap_err();
+    assert!(e.message.contains("block table"), "{e}");
+}
+
+/// Snapshot slots, drafts, sampling and embedded rows, each fault alone.
+#[test]
+fn each_fault_of_a_sequence_is_refused_by_its_field() {
+    let base = || one(0, vec![1, 2], 0);
+    assert_eq!(refused(vec![base()], &limits()), None);
+    let slot = |index, generation| Some(SnapRef { index, generation });
+    let states = PlanLimits {
+        has_recurrent: true,
+        ..limits()
+    };
+    for (into, out, field) in [
+        (None, slot(3, 1), None),
+        (None, slot(4, 1), Some("snapshot_out")),
+        (None, slot(0, 0), Some("snapshot_out")),
+        (slot(1, 1), slot(0, 1), Some("snapshot_in")),
+    ] {
+        let mut s = base();
+        (s.snapshot_in, s.snapshot_out) = (into, out);
+        assert_eq!(refused(vec![s], &states), field, "{into:?} {out:?}");
+    }
+
+    let wide = PlanLimits {
+        page_tokens: 100,
+        ..limits()
+    };
+    for (drafts, field) in [
+        (vec![1; MAX_DRAFTS], None),
+        (vec![1; MAX_DRAFTS + 1], Some("drafts")),
+        (vec![9], None),
+        (vec![10], Some("drafts")),
+    ] {
+        let s = SeqStep { drafts, ..base() };
+        assert_eq!(refused(vec![s], &wide), field);
+    }
+
+    let sample = |temperature| Sampling::Seeded {
+        temperature,
+        top_p: 1.0,
+        top_k: 0,
+        seed: 1,
+    };
+    for (temperature, field) in [(0.5, None), (0.0, Some("sample"))] {
+        let s = SeqStep {
+            sample: sample(temperature),
+            ..base()
+        };
+        assert_eq!(refused(vec![s], &limits()), field);
+    }
+
+    // A row past the end of the query, and what a caller left in `reserved`.
+    for (rows, field) in [(1, None), (2, Some("embed_spans"))] {
+        let span = EmbedSpan {
+            query_offset: 1,
+            rows,
+            reserved: 7,
+            embed: EmbedRef {
+                index: 0,
+                generation: 1,
+            },
+            ..EmbedSpan::default()
+        };
+        let s = SeqStep {
+            embed_spans: vec![span],
+            ..base()
+        };
+        let built = StepPlan::build(1, Mode::Deterministic, vec![s], &limits());
+        assert_eq!(built.as_ref().err().map(|e| e.field), field);
+        if let Ok(p) = built {
+            assert_eq!(p.embed_spans()[0].reserved, 0);
+        }
+    }
+}
+
+/// Resolving gives a token to the relays and to no other sequence.
+#[test]
+fn only_a_relay_takes_the_token_it_is_given() {
+    let relay = one(1, vec![0], 1);
+    let plan = StepPlan::build(
+        1,
+        Mode::Deterministic,
+        vec![relay, one(2, vec![3], 1)],
+        &limits(),
+    )
+    .unwrap()
+    .with_relay(&[1])
+    .unwrap();
+    let out = plan.resolve_relays(&BTreeMap::from([(1, 8), (2, 9)]));
+    assert_eq!(out.tokens(), [8, 3]);
+    assert!(!out.has_relay());
 }

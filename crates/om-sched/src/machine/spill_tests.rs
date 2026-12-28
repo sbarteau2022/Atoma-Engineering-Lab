@@ -8,6 +8,7 @@
 
 use super::support::*;
 use super::*;
+use crate::log::{DecisionLog, InputLog};
 
 fn spill_cfg() -> SchedulerConfig {
     let mut k = cfg(true, true);
@@ -178,24 +179,15 @@ fn a_spill_confirmation_the_core_did_not_ask_for_is_refused() {
 }
 
 #[test]
-fn spill_needs_a_recurrent_model_the_prefix_cache_and_no_restart_persistence() {
-    for (recurrent, prefix, persist) in [
-        (false, true, false),
-        (true, false, false),
-        (true, true, true),
-    ] {
+fn spill_needs_a_recurrent_model_and_the_prefix_cache() {
+    for (recurrent, prefix) in [(false, true), (true, false)] {
         let mut k = cfg(recurrent, prefix);
         k.spill_snapshots = true;
-        k.persist = persist;
         let (pages, snaps) = pool(&k);
         let Err(e) = Session::open(k, pages, snaps, Box::new(crate::policy::FcfsLazyLru)) else {
-            panic!("opened with spill and {recurrent} {prefix} {persist}");
+            panic!("opened with spill and {recurrent} {prefix}");
         };
-        assert_eq!(
-            e.kind,
-            RefusalKind::ConfigSpill,
-            "{recurrent} {prefix} {persist}"
-        );
+        assert_eq!(e.kind, RefusalKind::ConfigSpill, "{recurrent} {prefix}");
     }
 }
 

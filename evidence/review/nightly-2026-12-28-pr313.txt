@@ -1,0 +1,47 @@
+Night review 2026-12-28, PR 313 (submit/serve-pieces-512): om-server reads prompts in pieces of 512 on MLX (PIECE-SERVE).
+
+Main merged up to: c91876d2c9a62b7f8b5a9617b2cae1358d742798054ec30c9de2e7348f964b6e (merge commit 3d0e2256115556e8113849483aa5e44aac25410940af3535b3211335c69ec52c; no conflicts,
+crate_limits.toml, mlx.rs and mlx_residency.rs auto-merged). Author's head before the review: 7f60d6aabe5d8c1a91095d7a826462b7acd7e44aa4814706cb954922f5acd73d.
+
+What was read
+- crates/om-server/src/mlx.rs: served_piece (every arm: page asked, no recurrent layer, unproven math / prefix / page size,
+  default 512, operator count), the token budget max(pages, piece + running - 1), served_rows bound for kernels, the plan line.
+- crates/om-server/src/backend.rs (span rule), main.rs (--piece-tokens parse and usage), intel.rs (served_rows),
+  crates/om-sched/src/machine/input.rs (with pieces and no typed index the scheduler takes the request's spans, or the whole
+  prompt as one span when none are sent), tests/mlx_server.rs (OM_S2_PIECE), om-drive tests/mlx_residency.rs piece_wait
+  (ignored, prints times), .github/workflows/metal-piece-wait.yml (by hand, not a merge check),
+  evidence/metal4/piece-wait (PREREG, 4bit, 8bit, RESULTS), ONE_MIND.md (the om-server inventory line and Result 5 updated
+  in the same change), adjustment-log/2026-12-27-piece-serve.row.
+- The default turns pieces on under the library math with no prefix reuse, in line with the owner's default-on rule
+  (2026-12-28); --piece-tokens page restores the plan before.
+
+Checks run in session (cloud, Linux, 4 cores; MLX 0.32.5 CPU, OM_MLX_DEVICE=cpu; cargo +1.100.1; CARGO_TARGET_DIR of its own)
+- cargo fmt --check -p om-server -p om-drive: clean (after the fix too).
+- cargo clippy -p om-server -p om-drive --features om-server/mlx,om-drive/mlx --all-targets -- -D warnings: clean.
+- cargo test -p om-server --features mlx --lib --bins: 143 passed (lib, 142 before the fix's test) and 22 passed (bins).
+- cargo test -p om-drive --features mlx --test mlx_residency: 4 passed, 5 ignored (the real-weights and timing tests).
+- cargo test -p om-server --features mlx --test mlx_server with OM_MLX_MODEL_8BIT (mlx-community/Qwen3.5-0.8B-8bit):
+  2 passed, 1 failed. The failure is the 8-bit acceptance test refused at start on the CPU build:
+  "H-KERNEL-01 ... no throughput variant for embed ... mlx-embed: it runs on device metal and the hardware record holds
+  none". The served path selects Metal kernels only, so this test cannot run off a Mac; it was not run on main tonight
+  to compare. Not a finding against this PR; the end-to-end served check stays with the M1.
+- om-freeze verify (26 entries ok); check holes, boundary, doc, prov syn, claims, wiring, intake parity: all ok.
+- check_readme.py: README OK. fold_log --check-pr origin/main: exit 0.
+
+Mutants (one at a time, against om-server lib + bins)
+- M1 default piece None instead of 512: CAUGHT (2 tests, incl. the_page_size_is_the_attached_one_and_a_bad_one_is_refused).
+- M2 token budget min instead of max: CAUGHT (3 tests, incl. the_plan_leaves_nothing_of_a_reply_to_the_load).
+- M3 the "n > PIECE_TOKENS_MAX" refusal removed: CAUGHT (a_piece_where_parity_did_not_prove_it_is_a_page_or_refused).
+- M4 backend.rs: requests send spans only under the typed DAG (the piece arm dropped): SURVIVED (142 + 22 passed).
+  Re-run against the fix: CAUGHT by requests_carry_their_spans_under_pieces_or_the_typed_dag.
+
+Findings
+1. crates/om-server/src/backend.rs (Backend::new, the "typed" flag): the claim that pieces also end at the last page edge
+   inside each span depends on the bridge sending the spans; nothing tested it (M4 survived). Without it the scheduler
+   reads the prompt as one span and a piece crosses a chat turn's edge. Fixed in 50efc34aa092cf4b7a89defaf3bd73850b212f7c8b40c0dbd48cceb906886cc1: the rule is the function
+   sends_spans(prefix_cache, index, piece_tokens), tested over both indexes, the cache on and off, pieces on and off.
+
+Not measured on Metal by this review. The PR's M1 numbers (PR-PIECE-WAIT, evidence/metal4/piece-wait) are the author's,
+taken on GitHub's hosted M1, and were not re-run tonight; no Metal result exists for this head.
+
+CERTIFIED: PR 313 at 50efc34aa092cf4b7a89defaf3bd73850b212f7c8b40c0dbd48cceb906886cc1 MLX-unverified (not measured on Metal)

@@ -1,0 +1,173 @@
+//! `read_document`: the document readers of `readers/om_read`, run beside the
+//! harness on a file of the task container.
+//!
+//! Provenance: written in this repository (packet BRIGADE-PLE, 2026-12-27).
+//! No source file is carried. The readers are packet READ-1's.
+//!
+//! The reader is a program of its own with nothing of the harness's
+//! environment, so a file that breaks it breaks only the call.
+
+use om_json::Node;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const READ_WALL: Duration = Duration::from_secs(180);
+const START: &str = "import sys; sys.path.insert(0, sys.argv.pop(1)); from om_read.__main__ import main; sys.exit(main())";
+
+/// Where the readers are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Readers {
+    pub python: PathBuf,
+    /// The folder that holds `om_read`.
+    pub folder: PathBuf,
+}
+
+/// A document as text, and the pictures made of what has no text.
+pub struct Reading {
+    pub text: String,
+    pub pictures: Vec<(String, Vec<u8>)>,
+}
+
+impl Readers {
+    /// Reads `bytes`, a file called `name`, in the empty folder `dir`.
+    pub fn read(
+        &self,
+        dir: &Path,
+        name: &str,
+        bytes: &[u8],
+        deadline: Instant,
+    ) -> Result<Reading, String> {
+        let io = |e: std::io::Error| format!("the reader could not be run: {e}");
+        let (input, shown) = (dir.join("in"), dir.join("pictures"));
+        std::fs::create_dir_all(&input).map_err(io)?;
+        std::fs::create_dir_all(&shown).map_err(io)?;
+        let file = input.join(name);
+        std::fs::write(&file, bytes).map_err(io)?;
+        let (out, err) = (dir.join("out.json"), dir.join("err.txt"));
+        let mut child = Command::new(&self.python)
+            .args(["-I", "-c", START])
+            .arg(&self.folder)
+            .arg(&file)
+            .arg("--render-dir")
+            .arg(&shown)
+            .env_clear()
+            .env("HOME", dir)
+            .env("MPLCONFIGDIR", dir)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .stdout(std::fs::File::create(&out).map_err(io)?)
+            .stderr(std::fs::File::create(&err).map_err(io)?)
+            .spawn()
+            .map_err(io)?;
+        let ends = deadline.min(Instant::now() + READ_WALL);
+        let status = loop {
+            match child.try_wait().map_err(io)? {
+                Some(status) => break status,
+                None if Instant::now() >= ends => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("the document reader reached its deadline".to_string());
+                }
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        let json = std::fs::read(&out).map_err(io)?;
+        let node = om_json::parse(&json).map_err(|_| {
+            let said = std::fs::read(&err).unwrap_or_default();
+            let said = String::from_utf8_lossy(&said).into_owned();
+            format!(
+                "the reader failed ({status}): {}",
+                said.lines().last().unwrap_or("it said nothing")
+            )
+        })?;
+        let mut pictures = Vec::new();
+        let mut names: Vec<PathBuf> = std::fs::read_dir(&shown)
+            .map_err(io)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_file())
+            .collect();
+        names.sort();
+        for path in names {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            pictures.push((name.into_owned(), std::fs::read(&path).map_err(io)?));
+        }
+        Ok(Reading {
+            text: render(&node, &json),
+            pictures,
+        })
+    }
+}
+
+/// The reading as lines: what could not be read first, then every line or
+/// cell with its place.
+fn render(node: &Node, json: &[u8]) -> String {
+    let list = |key: &str| {
+        node.get(key)
+            .and_then(|m| m.value.as_array())
+            .unwrap_or(&[])
+    };
+    let word = |n: &Node, key: &str| {
+        n.get(key)
+            .and_then(|m| m.value.as_str())
+            .unwrap_or("")
+            .to_string()
+    };
+    // `{"page": 3, "line": 2}` as `page=3 line=2`.
+    let place = |n: &Node| {
+        let members = n.get("place").and_then(|m| m.value.as_object());
+        members
+            .unwrap_or(&[])
+            .iter()
+            // Where on the page a line stands is in the JSON, not needed here.
+            .filter(|m| m.key != "bbox")
+            .map(|m| {
+                let raw = String::from_utf8_lossy(m.value.bytes(json)).into_owned();
+                let value = m.value.as_str().map_or(raw, str::to_string);
+                format!("{}={}", m.key, value.replace(['\n', ' '], ""))
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut out = format!(
+        "format={} sha256={}\n",
+        word(node, "format"),
+        word(node, "sha256")
+    );
+    for hint in list("revision_hints") {
+        let _ = writeln!(
+            out,
+            "revision: {} ({})",
+            word(hint, "text"),
+            word(hint, "where")
+        );
+    }
+    for gap in list("unread") {
+        let _ = writeln!(out, "NOT READ: {}: {}", place(gap), word(gap, "reason"));
+    }
+    for line in list("lines") {
+        let _ = writeln!(out, "{}\t{}", place(line), word(line, "text"));
+    }
+    for fact in list("facts") {
+        let kind = word(fact, "kind");
+        // A quantity of a document with lines stands in one of them already.
+        if !list("lines").is_empty() && ["quantity", "reference", "range"].contains(&kind.as_str())
+        {
+            continue;
+        }
+        let more = fact.get("extra").map_or("", |m| {
+            std::str::from_utf8(m.value.bytes(json)).unwrap_or("")
+        });
+        let more = if more == "{}" { "" } else { more };
+        let line = format!(
+            "{}\t{kind}: {} {} {}",
+            place(fact),
+            word(fact, "value"),
+            word(fact, "unit"),
+            more.split_whitespace().collect::<Vec<_>>().join(" ")
+        );
+        let _ = writeln!(out, "{}", line.trim_end());
+    }
+    out
+}

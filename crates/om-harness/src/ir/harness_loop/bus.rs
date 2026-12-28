@@ -471,6 +471,14 @@ impl Proposal {
 }
 
 impl BusMessage {
+    /// Whether a wait for the answer to a proposal ends on these bytes: an
+    /// answer, a cancel, or bytes the run will refuse. A nudge or an order
+    /// that was on its way when the proposal was sent answers nothing.
+    pub fn ends_wait(bytes: &[u8]) -> bool {
+        !BusMessage::decode(bytes)
+            .is_ok_and(|m| matches!(m.body, BusBody::Nudge { .. } | BusBody::Order { .. }))
+    }
+
     /// Every rule of the encoding, before a byte is written.
     pub fn check(&self) -> Result<(), OmError> {
         if !valid_name(&self.agent) {

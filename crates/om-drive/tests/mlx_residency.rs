@@ -28,6 +28,7 @@ use om_engine_sys::engine::{
     AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
 };
 use om_ir::digest::Digest32;
+use om_ir::text::{Span, SpanKind};
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
 use std::collections::BTreeMap;
@@ -176,7 +177,6 @@ fn sched(
         prefix_cache: false,
         spill_snapshots: false,
         max_waiting: 8,
-        persist: false,
         prefix_index: om_sched::PrefixIndex::Pages,
         checkpoint_stride: Some(3),
     }
@@ -618,13 +618,15 @@ fn step_stream() {
 
 /// The spec with the draft lane `OM_STEP_DRAFT` names, `off`, `lookup`,
 /// `counted:N=C,...,after=C` in hundredths of a plain step or `counted`, whose
-/// prices the driver measures when it opens and states (packet DRAFT-ON), and
-/// the regulator as the server starts it (`--regulator shadow`).
+/// prices the driver measures when it opens and states (packet DRAFT-ON), or
+/// `default`, the same as a server has it unasked, and the regulator as the
+/// server starts it (`--regulator shadow`).
 fn drafting(spec: &EngineSpec, sched: SchedulerConfig, lane: &str) -> (EngineSpec, DriveConfig) {
     let (mut spec, mut config, weights) = (spec.clone(), config(sched), unit_weights().unwrap());
     let source = match lane.strip_prefix("counted:") {
         Some(stated) => DraftSource::Counted(stated.parse().unwrap()),
-        None if lane == "counted" => DraftSource::CountedAtOpen,
+        None if lane == "counted" => DraftSource::CountedAtOpen(None),
+        None if lane == "default" => DraftLane::counted_where_cheap().source,
         None => DraftSource::Session,
     };
     let running = config.sched.max_running;
@@ -638,7 +640,7 @@ fn drafting(spec: &EngineSpec, sched: SchedulerConfig, lane: &str) -> (EngineSpe
         });
         lane_regulator_policy(Mode::Shadow, 2 * running, weights).unwrap()
     };
-    if lane == "counted" {
+    if ["counted", "default"].contains(&lane) {
         let logged = logged_entries(&config.sched, Mode::Shadow, config.sched_policy, None);
         let logged = logged.into_iter().filter_map(|(n, v)| Some((n, v?)));
         let entries = logged.map(|(n, v)| ActivationEntry::new(n, v, "test"));
@@ -657,12 +659,15 @@ fn drafts(driver: &Driver) -> (u64, u64, u64) {
     })
 }
 
-/// Packets DRAFT-M1 and DRAFT-ON (evidence/metal4/draft-m1/PREREG.txt and
-/// draft-on/PREREG.txt): the prompts of `OM_STEP_PROMPTS` through one driver,
+/// Packet DRAFT-ON (evidence/metal4/draft-on/PREREG-3.txt; DRAFT-M1 and the
+/// first run named one lane): the prompts of `OM_STEP_PROMPTS`,
 /// `OM_STEP_STREAMS` at once (1 unless given), each until a token of
-/// `OM_STEP_STOP` or `OM_STEP_NEW` tokens, under the lane of `OM_STEP_DRAFT`
-/// (`drafting`). A line of how the driver opened, one a prompt with times from
-/// its submission, and one of totals, for scripts/bench/draft_read.py.
+/// `OM_STEP_STOP` or `OM_STEP_NEW` tokens, under each lane `OM_STEP_DRAFT`
+/// names, a driver a lane (`drafting`). The lanes answer a group in turn, and
+/// the next group in the turned order, so that a machine whose speed drifts
+/// does so for all. A line of how each driver opened, one a prompt with times
+/// from its submission, and one of totals a lane, each with the lane's place
+/// in `OM_STEP_DRAFT`, for scripts/bench/draft_read.py.
 #[test]
 #[ignore = "prints times"]
 fn draft_stream() {
@@ -684,44 +689,53 @@ fn draft_stream() {
     // The server's page.
     let (n, longest) = (streams as u32, prompts.iter().map(Vec::len).max().unwrap());
     let pages = n * (longest as u32 + new).div_ceil(64);
-    let sched = sched(&spec, 64, pages, 6 * n, n);
-    let (spec, config) = drafting(&spec, sched, &var("OM_STEP_DRAFT"));
-    let start = std::time::Instant::now();
-    let mut driver = Driver::open(config, &spec, identity).unwrap();
-    let said = driver.activation().and_then(|a| a.get("draft"));
-    println!(
-        "{{\"open_ns\": {}, \"draft\": {:?}}}",
-        start.elapsed().as_nanos(),
-        said.map_or("", |e| &e.value)
-    );
+    let mut lanes: Vec<(usize, Driver)> = Vec::new();
+    for (at, lane) in var("OM_STEP_DRAFT").split(' ').enumerate() {
+        let (spec, config) = drafting(&spec, sched(&spec, 64, pages, 6 * n, n), lane);
+        let start = std::time::Instant::now();
+        let driver = Driver::open(config, &spec, identity.clone()).unwrap();
+        let said = driver.activation().and_then(|a| a.get("draft"));
+        println!(
+            "{{\"lane\": {at}, \"open_ns\": {}, \"draft\": {:?}, \"source\": {:?}}}",
+            start.elapsed().as_nanos(),
+            said.map_or("", |e| &e.value),
+            said.map_or("", |e| &e.source)
+        );
+        lanes.push((at, driver));
+    }
     for (group, asked) in prompts.chunks(streams).enumerate() {
-        let (before, start) = (driver.stats().steps, std::time::Instant::now());
-        for (i, prompt) in asked.iter().enumerate() {
-            let mut request = request(group * streams + i, prompt.clone(), new);
-            request.stop_tokens.clone_from(&stop);
-            driver.submit(request).unwrap();
-        }
-        let mut out = vec![(Vec::new(), Vec::new()); asked.len()];
-        while !driver.core().is_idle() {
-            driver.step().unwrap();
-            let now = start.elapsed().as_nanos();
-            for (id, token) in driver.take_produced() {
-                let (tokens, at) = &mut out[(id as usize - 1) % streams];
-                tokens.push(token);
-                at.push(now);
+        for (lane, driver) in &mut lanes {
+            let (before, start) = (driver.stats().steps, std::time::Instant::now());
+            for (i, prompt) in asked.iter().enumerate() {
+                let mut request = request(group * streams + i, prompt.clone(), new);
+                request.stop_tokens.clone_from(&stop);
+                driver.submit(request).unwrap();
+            }
+            let mut out = vec![(Vec::new(), Vec::new()); asked.len()];
+            while !driver.core().is_idle() {
+                driver.step().unwrap();
+                let now = start.elapsed().as_nanos();
+                for (id, token) in driver.take_produced() {
+                    let (tokens, at) = &mut out[(id as usize - 1) % streams];
+                    tokens.push(token);
+                    at.push(now);
+                }
+            }
+            driver.run_until_idle().unwrap();
+            let steps = driver.stats().steps - before;
+            for (i, (tokens, at)) in out.iter().enumerate() {
+                println!(
+                    "{{\"lane\": {lane}, \"prompt\": {}, \"tokens\": {tokens:?}, \"at_ns\": {at:?}, \"steps\": {steps}}}",
+                    group * streams + i
+                );
             }
         }
-        driver.run_until_idle().unwrap();
-        let steps = driver.stats().steps - before;
-        for (i, (tokens, at)) in out.iter().enumerate() {
-            println!(
-                "{{\"prompt\": {}, \"tokens\": {tokens:?}, \"at_ns\": {at:?}, \"steps\": {steps}}}",
-                group * streams + i
-            );
-        }
+        lanes.reverse();
     }
-    let (passes, drafted, accepted) = drafts(&driver);
-    println!("{{\"passes\": {passes}, \"drafted\": {drafted}, \"accepted\": {accepted}}}");
+    for (lane, driver) in &lanes {
+        let (passes, drafted, accepted) = drafts(driver);
+        println!("{{\"lane\": {lane}, \"passes\": {passes}, \"drafted\": {drafted}, \"accepted\": {accepted}}}");
+    }
 }
 
 /// Packet DRAFT-M1: with the real weights `lane` changes no token, and after
@@ -804,6 +818,134 @@ fn the_counted_lane_at_prices_it_measured_changes_nothing_of_the_4bit_model() {
 fn the_counted_lane_beside_steps_ahead_changes_nothing_of_the_4bit_model() {
     let used = a_lane_changes_nothing("counted:7=260,3=180,1=127,after=36", true);
     assert!(used.is_none_or(|n| n > 0));
+}
+
+/// Packet PIECE-SERVE: how long the streams already replying wait while a
+/// prompt is read beside them, by the length of its pieces. The first three
+/// lines of `OM_STEP_PROMPTS`, cut to 128 ids, reply; once each has 16 tokens
+/// the last line arrives whole. `OM_WAIT_PIECES` names the lengths (64 is one
+/// page a piece, the plan before pieces). One pass is not read, then
+/// `OM_WAIT_ROUNDS` in order and in reverse by turns. The scheduler's plan is
+/// the server's: pages of 64, the budget one piece and a row for each other
+/// stream, the prompt one span, the step overlapped.
+#[test]
+#[ignore = "prints times"]
+fn piece_wait() {
+    const PAGE: u32 = 64;
+    const NEW: u32 = 160;
+    let path = std::env::var_os("OM_STEP_PROMPTS").expect("OM_STEP_PROMPTS names the prompts");
+    let mut prompts: Vec<Vec<u32>> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|l| l.split(' ').map(|t| t.parse().unwrap()).collect())
+        .collect();
+    let late = prompts.pop().unwrap();
+    prompts.truncate(3);
+    assert_eq!(prompts.len(), 3, "three prompts and the one that arrives");
+    let pieces: Vec<u32> = std::env::var("OM_WAIT_PIECES").map_or(vec![64, 256, 512], |v| {
+        v.split(' ').map(|n| n.parse().unwrap()).collect()
+    });
+    let rounds: usize = std::env::var("OM_WAIT_ROUNDS").map_or(4, |n| n.parse().unwrap());
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (mut spec, identity) = attach(&dir);
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    let pages = 4 * (late.len() as u32 + NEW).div_ceil(PAGE);
+    // For each length: first token, median and longest gap while the prompt
+    // is read, the time those streams lost, and the median gap before it.
+    let mut seen: BTreeMap<u32, [Vec<f64>; 5]> = BTreeMap::new();
+    let mut texts: BTreeMap<u32, Vec<Vec<u32>>> = BTreeMap::new();
+    println!();
+    for round in 0..=rounds {
+        let mut order = pieces.clone();
+        if round % 2 == 0 {
+            order.reverse();
+        }
+        for piece in order {
+            let mut plan = sched(&spec, PAGE, pages, 24, 4);
+            if piece > PAGE {
+                plan.piece_tokens = Some(piece);
+                plan.token_budget = plan.token_budget.max(piece + 3);
+            }
+            let typed = plan.piece_tokens.is_some();
+            let mut driver = Driver::open(config(plan), &spec, identity.clone()).unwrap();
+            let submit = |driver: &mut Driver, i: usize, ids: Vec<u32>, new: u32| {
+                let end = ids.len() as u32;
+                let request = request(i, ids, new);
+                if typed {
+                    let span = Span {
+                        kind: SpanKind::Span,
+                        start: 0,
+                        end,
+                    };
+                    driver.submit_typed(request, vec![span]).unwrap();
+                } else {
+                    driver.submit(request).unwrap();
+                }
+            };
+            for (i, p) in prompts.iter().enumerate() {
+                submit(&mut driver, i, p[..128].to_vec(), NEW);
+            }
+            let start = std::time::Instant::now();
+            let mut out = vec![(Vec::new(), Vec::new()); 4];
+            let mut arrived = None;
+            while !driver.core().is_idle() {
+                if arrived.is_none() && out[..3].iter().all(|(t, _)| t.len() >= 16) {
+                    submit(&mut driver, 3, late.clone(), 16);
+                    arrived = Some(start.elapsed().as_secs_f64() * 1e3);
+                }
+                driver.step().unwrap();
+                let at = start.elapsed().as_secs_f64() * 1e3;
+                for (id, token) in driver.take_produced() {
+                    out[id as usize - 1].0.push(token);
+                    out[id as usize - 1].1.push(at);
+                }
+            }
+            driver.run_until_idle().unwrap();
+            let arrived = arrived.expect("the late prompt arrived");
+            let first = out[3].1[0];
+            let gaps = |from: f64, to: f64| -> Vec<f64> {
+                out[..3]
+                    .iter()
+                    .flat_map(|(_, at)| at.windows(2))
+                    .filter(|w| w[1] > from && w[1] <= to)
+                    .map(|w| w[1] - w[0])
+                    .collect()
+            };
+            let (before, during) = (median(gaps(out[2].1[4], arrived)), gaps(arrived, first));
+            assert!(
+                out[..3].iter().all(|(_, at)| *at.last().unwrap() > first),
+                "a stream ended before the late prompt was read"
+            );
+            let lost = (during.iter().sum::<f64>() - before * during.len() as f64) / 3.0;
+            let most = during.iter().copied().fold(0.0, f64::max);
+            let got = [first - arrived, median(during), most, lost, before];
+            println!("WAIT round={round} piece={piece} {got:.1?}");
+            if round > 0 {
+                let row = seen.entry(piece).or_default();
+                for (to, v) in row.iter_mut().zip(got) {
+                    to.push(v);
+                }
+            }
+            let text: Vec<Vec<u32>> = out.into_iter().map(|(t, _)| t).collect();
+            let had = texts.entry(piece).or_insert_with(|| text.clone());
+            assert_eq!(*had, text, "piece {piece}: other tokens in another round");
+        }
+    }
+    for (piece, row) in seen {
+        let [first, mid, most, lost, before] = row.map(median);
+        let same = |i: usize| texts[&piece][i] == texts[&pieces[0]][i];
+        println!(
+            "WAIT-SUMMARY prompt={} piece={piece} first_token_ms={first:.1} gap_before_ms={before:.1} \
+             gap_during_ms={mid:.1} longest_gap_ms={most:.1} lost_a_stream_ms={lost:.1} \
+             replying_same={} late_same={}",
+            late.len(),
+            (0..3).all(same),
+            same(3)
+        );
+    }
 }
 
 /// What a load holds and what each pass takes (A1 to A4 of

@@ -2,7 +2,7 @@
 """Fail when a crate certified bit exact (crate_math.toml) holds a float that its entry does not name.
 
 Integer math gives the same bits everywhere; a float does so only where it is stored or compared, so each such line is named
-with its reason. Comments, strings and unit-test modules are not read. A listed line that is gone fails too.
+with its reason. Comments, strings and unit-test modules, inline or in files of their own, are not read. A listed line that is gone fails too.
 Text does not show the type of a value that another crate made, so a certified crate also denies clippy::float_arithmetic, which
 does (the CI's clippy step enforces it), and takes in no source from elsewhere.
 Provenance: written in this repository (2026-12-27, owner's rule: certify the math of each crate). Consumer: the scope job of
@@ -17,6 +17,9 @@ HOLE = re.compile(r"\binclude!|#\[path\b|\b(?:allow|warn|expect)\([^)]*\bfloat_a
 # In order: raw string, string, char, line comment, block comment.
 SKIP = re.compile(r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"|\'(?:\\.[^\']*|[^\\\'])\'|//[^\n]*|/\*.*?\*/', re.S)
 TESTS = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod \w+ \{")
+TEST_FILE = re.compile(r"#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))? )?mod (\w+);")
+
+SHIPPED = re.compile(r"\bmod (\w+);")
 
 
 def code(text):
@@ -31,12 +34,22 @@ def code(text):
     return text
 
 
+def test_files(path, text):
+    """Where the modules that `path` declares under `#[cfg(test)]` live, and no other line of it declares: file and folder of each."""
+    home = path.parent if path.name in ("lib.rs", "main.rs", "mod.rs") else path.with_suffix("")
+    return {home / (name + end) for name in set(TEST_FILE.findall(text)) - set(SHIPPED.findall(TEST_FILE.sub("", text))) for end in (".rs", "")}
+
+
 def check(src, allowed):
     bad, seen = [], set()
     if LINT not in (src / "lib.rs").read_text().splitlines():
         bad.append(f"src/lib.rs: a certified crate states {LINT}")
-    for path in sorted(src.rglob("*.rs")):
-        for n, line in enumerate(code(path.read_text()).splitlines(), 1):
+    texts = {path: code(path.read_text()) for path in sorted(src.rglob("*.rs"))}
+    tests = set().union(*(test_files(path, text) for path, text in texts.items()))
+    for path, text in texts.items():
+        if tests & {path, *path.parents}:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
             line = line.strip()
             if HOLE.search(line):
                 bad.append(f"{path.relative_to(src.parent)}:{n}: this takes code out of the check's sight: {line}")

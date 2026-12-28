@@ -56,6 +56,7 @@ mod membus;
 pub mod monitor;
 pub mod seat;
 pub mod spool;
+mod words;
 
 pub use answer::ModelAnswerer;
 pub use coordinator::{
@@ -72,3 +73,4 @@ pub use spool::{
     read_recorded_tap, read_tap, read_tap_chain, SeatWriter, SpoolCoordinator, SpoolEndpoint,
     TapRead, SEAT_DIR,
 };
+pub use words::{coord_word, loop_word};

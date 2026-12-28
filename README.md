@@ -11,7 +11,7 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=56 prereg=26 crates=41 -->
+<!-- readme-facts: ledger=56 prereg=26 crates=42 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
@@ -24,7 +24,7 @@ Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit
 | Streaming and TLS at the edge | A streamed token reaches the client before the next one is made, over HTTP/1.1 and HTTP/2, in clear text and over TLS 1.3: at one token every 10 ms and 1 to 32 streams, 0.10 to 0.22 ms after the engine's side of the channel at the median, at most 1.4 times Go's `net/http`. Cloud CPU, a stand-in that keeps time in place of the engine, no model. TLS 1.3 alone, a new key for every connection, off until it is given a certificate. curl, Go, Node, Python and OpenAI's client stream from it. A relay still answers whole replies only. | ONE_MIND §8.4.56 |
 | Live requests at the edge | No thread per live request: 10 to 11 threads from 64 to 4,096 live requests; the 256 cap is gone. Cloud CPU, reference engine. | R-041 |
 | Speed against mlx-lm | **Lost** 36 of 36 verdicts, today's engine (main `ed03e56`). One stream, decode tok/s, ours against mlx-lm: 8-bit 51.7 vs 52.2 (inside the noise band), 4-bit 77.1 vs 85.3. At 4 streams per-stream decode is about half of mlx-lm's (8-bit 22.9 vs 39.5, 4-bit 22.5 vs 46.4), and first token takes 9 to 26% longer. oMLX not measured this time; R-035 (72 of 72 lost, 16 December) is superseded. | R-047 |
-| Batched verify and rollback | Exact at 2 to 16 rows. One verify pass costs 1.26 to 1.28 single steps at 2 rows, 1.79 to 1.81 at 4, 13.9 to 14.2 at 8 (cause unmeasured). Draft lanes that add no weights (copying, recall, the counted rule) run on either engine. The counted rule is on by default on the MLX engine, which measures the price of a verify pass when it opens; `--draft off` turns it off. It is 1.16 times as fast as no drafting at 8 bit on GitHub's hosted M1, 1.05 at 4 bit, same tokens. | R-036, R-042, DRAFT-M1 |
+| Batched verify and rollback | Exact at 2 to 16 rows. One verify pass costs 1.26 to 1.28 single steps at 2 rows, 1.79 to 1.81 at 4, 13.9 to 14.2 at 8 (cause unmeasured). Draft lanes that add no weights (copying, recall, the counted rule) run on either engine. The counted rule is on by default on the MLX engine, which measures the price of a verify pass when it opens and leaves the rule out where a pass is dear; `--draft off` turns it off. On GitHub's hosted M1 it is 1.18 times as fast as no drafting at 8 bit, same tokens, and left out at 4 bit, where math and chat prompts did not gain. | R-036, R-042, DRAFT-M1, DRAFT-ON |
 | Typed context DAG reuse | Exact on the served path (48 reuses, 444 pages byte-equal). Nothing about speed. | R-037 |
 | What to keep in the K/V cache | Simulated on 24 recorded agent sessions: the value-density rule recomputes 18% fewer prompt ids than LRU, against a 28.5% ceiling. Not yet run on the engine. | R-043 |
 | Relational lookup over the DAG | Measured across sessions, not built into the server. Across sessions the graph reads tree-like and a half-hyperbolic space fits it 21.5% better than a flat one. On 96 read-only question sessions, lookup by fitted node address recalls about 2,000 basis points more than recency, popularity or text (R-050). On 96 real refactoring sessions (94 diffs pass their checks, 72 of them now in the code) it still beats recency and its controls but not popularity or text, and every frozen reading is undetermined (R-051). Hyperbolic is not shown to beat flat in either, and a plain walk does at least as well. | R-044, R-045, R-046, R-050, R-051 |
@@ -99,7 +99,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 
 | Path | Holds |
 |---|---|
-| `crates/` | 41 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
+| `crates/` | 42 Rust crates (`om-*`) in four parts: base, engine, harness, tools (below) |
 | `native/rt/` | C++ engine core, C ABI, CPU reference executor, MLX executor behind a feature |
 | `apps/ares/` | the page `om-ares` serves (TypeScript, no packages) |
 | `bindings/` | TypeScript generated from Rust types by ts-rs; never edited by hand |
@@ -145,6 +145,7 @@ Rewritten 2026-12-25 against main `84c8987e` (packet DOCS-1, ONE_MIND §8.4.73):
 | `om-mind` | harness | the persistent mind in an embedded SurrealDB copy |
 | `om-ple` | harness | the harness as a Physical-Engineering's Last Exam entry |
 | `om-prereg` | harness | the frozen preregistration format |
+| `om-task` | harness | a finished task's logs, page and digests, from its closed record |
 | `om-telemetry` | harness | SQLite projection of run folders' receipt chains |
 | `om-bench` | tools | graph geometry measurements (PR-MEM-3, PR-SIG-1, PR-DIM-1) |
 | `om-freeze` | tools | preregistration freezer and the document and code gates |

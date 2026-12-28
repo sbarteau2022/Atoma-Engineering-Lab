@@ -35,8 +35,8 @@ const PROMPT: u32 = 64;
 /// The longest draft a pass checks.
 const MOST: u32 = MLX_DRAFTS[0] as u32;
 /// Counted rounds: this many, or as many as start within the budget.
-const ROUNDS: u32 = 5;
-const BUDGET: Duration = Duration::from_secs(3);
+const ROUNDS: u32 = 3;
+const BUDGET: Duration = Duration::from_secs(2);
 /// Plain steps timed in a round.
 const PLAIN: usize = 4;
 
@@ -163,8 +163,9 @@ impl Least {
     }
 
     /// The lane at these times: every length whose pass costs less than the
-    /// plain steps it can save. `Err` says why none does.
-    fn lane(&self) -> Result<CountedLane, String> {
+    /// plain steps it can save. `Err` says why there is none: no length is, or
+    /// checking three drafts costs more than `dear` hundredths of a step.
+    fn lane(&self, dear: Option<u32>) -> Result<CountedLane, String> {
         let plain = self.plain.as_secs_f64().max(f64::MIN_POSITIVE);
         let hundredths = |t: Duration| (100.0 * t.as_secs_f64() / plain).round().min(1e9) as u32;
         let all = MLX_DRAFTS.iter().zip(self.pass).map(|(&length, t)| Price {
@@ -175,30 +176,41 @@ impl Least {
             .clone()
             .filter(|p| p.hundredths < 100 * (1 + u32::from(p.length)))
             .collect();
-        if prices.is_empty() {
-            let each: Vec<String> = all
-                .map(|p| format!("{}={}", p.length, p.hundredths))
-                .collect();
-            return Err(format!(
-                "measured when the engine opened: no pass costs less than the steps it can save ({})",
-                each.join(",")
-            ));
-        }
-        Ok(CountedLane {
-            prices,
-            after: hundredths(self.after).saturating_sub(100).min(99),
-        })
+        let over = |most: &u32| all.clone().any(|p| p.length == 3 && p.hundredths > *most);
+        let why = match dear.filter(over) {
+            _ if prices.is_empty() => {
+                "no pass costs less than the steps it can save".to_owned()
+            }
+            Some(most) => format!(
+                "checking 3 drafts costs more than {most} hundredths of a plain step; --draft counted drafts all the same"
+            ),
+            None => {
+                return Ok(CountedLane {
+                    prices,
+                    after: hundredths(self.after).saturating_sub(100).min(99),
+                })
+            }
+        };
+        let each: Vec<String> = all
+            .map(|p| format!("{}={}", p.length, p.hundredths))
+            .collect();
+        Err(format!(
+            "measured when the engine opened: {why} ({})",
+            each.join(",")
+        ))
     }
 }
 
 /// The counted lane at the prices `engine` has now, or none, and where that
 /// came from in words. `engine` must have run nothing yet and rank its
-/// tokens, `pages` and `snaps` be its pools, all free.
+/// tokens, `pages` and `snaps` be its pools, all free; `dear` as the lane has
+/// it ([`crate::DraftSource::CountedAtOpen`]).
 pub(crate) fn measure(
     engine: &mut Engine,
     pages: &[PageId],
     snaps: &[SnapshotId],
     page_tokens: u32,
+    dear: Option<u32>,
 ) -> Result<(Option<CountedLane>, String), OmError> {
     // The longest run: the prompt, a token, the longest draft and two steps.
     let need = (PROMPT + MOST + 3).div_ceil(page_tokens) as usize;
@@ -252,7 +264,7 @@ pub(crate) fn measure(
         let bytes = b.engine.read_page(*p)?.len();
         b.engine.write_page(*p, &vec![0; bytes])?;
     }
-    Ok(match least.lane() {
+    Ok(match least.lane(dear) {
         Ok(lane) => (Some(lane), "measured when the engine opened".to_owned()),
         Err(why) => (None, why),
     })
@@ -261,16 +273,17 @@ pub(crate) fn measure(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lane::DEAR;
 
     /// The lane at these milliseconds: a plain step, the passes of 16, 8, 4
     /// and 2 rows, and the step after one.
-    fn lane(plain: u64, pass: [u64; 4], after: u64) -> Result<String, String> {
+    fn lane(plain: u64, pass: [u64; 4], after: u64, dear: Option<u32>) -> Result<String, String> {
         let least = Least {
             plain: Duration::from_millis(plain),
             pass: pass.map(Duration::from_millis),
             after: Duration::from_millis(after),
         };
-        least.lane().map(|l| l.to_string())
+        least.lane(dear).map(|l| l.to_string())
     }
 
     #[test]
@@ -278,25 +291,37 @@ mod tests {
         // The hosted M1's medians, both checkpoints: at 4 bit two rows cost
         // more than two steps.
         assert_eq!(
-            lane(200, [1162, 646, 450, 362], 288).unwrap(),
+            lane(200, [1162, 646, 450, 362], 288, None).unwrap(),
             "15=581,7=323,3=225,1=181,after=44"
         );
         assert_eq!(
-            lane(200, [1754, 974, 600, 410], 306).unwrap(),
+            lane(200, [1754, 974, 600, 410], 306, None).unwrap(),
             "15=877,7=487,3=300,after=53"
         );
         // A pass is never cheaper than a step, and the step after one costs
         // at most twice a step.
         assert_eq!(
-            lane(100, [90, 799, 400, 200], 250).unwrap(),
+            lane(100, [90, 799, 400, 200], 250, None).unwrap(),
             "15=100,7=799,after=99"
         );
         assert_eq!(
-            lane(100, [1599, 800, 400, 200], 90).unwrap(),
+            lane(100, [1599, 800, 400, 200], 90, None).unwrap(),
             "15=1599,after=0"
         );
-        let none = lane(100, [1600, 800, 400, 200], 100).unwrap_err();
+        let none = lane(100, [1600, 800, 400, 200], 100, None).unwrap_err();
         assert!(none.ends_with("(15=1600,7=800,3=400,1=200)"), "{none}");
-        assert!(lane(0, [1, 1, 1, 1], 1).is_err());
+        assert!(lane(0, [1, 1, 1, 1], 1, None).is_err());
+    }
+
+    #[test]
+    fn unasked_there_is_no_lane_where_checking_three_drafts_is_dear() {
+        // The same medians: 2.25 plain steps at 8 bit is not above the line,
+        // one hundredth more is, and so are the 3.00 of 4 bit.
+        let pass = |rows4| [1162, 646, rows4, 362];
+        assert!(lane(200, pass(450), 288, Some(DEAR)).is_ok());
+        let none = lane(200, pass(452), 288, Some(DEAR)).unwrap_err();
+        assert!(none.contains("more than 225 hundredths"), "{none}");
+        assert!(none.ends_with("(15=581,7=323,3=226,1=181)"), "{none}");
+        assert!(lane(200, [1754, 974, 600, 410], 306, Some(DEAR)).is_err());
     }
 }

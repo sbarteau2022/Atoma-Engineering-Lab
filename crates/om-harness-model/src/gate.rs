@@ -90,6 +90,7 @@
 //! digest and the replay's verifier reads them back in order
 //! (the recorded verifier of `om_harness::agent::replay`).
 
+use crate::dispatch::{decimal, digest_from_hex};
 use om_harness::{sha256, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -153,18 +154,6 @@ pub struct Gate {
 
 fn fault(what: &str, line: usize) -> String {
     format!("the gate file: {what} (line {line})")
-}
-
-fn decimal(text: &str) -> Option<u64> {
-    let ok = !text.is_empty()
-        && text.bytes().all(|b| b.is_ascii_digit())
-        && (text == "0" || !text.starts_with('0'))
-        && text.len() <= 19;
-    if ok {
-        text.parse().ok()
-    } else {
-        None
-    }
 }
 
 fn plain(text: &str) -> bool {
@@ -272,7 +261,7 @@ pub fn parse_gate(bytes: &[u8]) -> Result<Gate, String> {
                     return Err(fault("wall-seconds is given twice", n));
                 }
                 wall = Some(
-                    decimal(rest)
+                    decimal(rest.as_bytes())
                         .filter(|w| (1..=MAX_GATE_WALL_SECONDS).contains(w))
                         .ok_or_else(|| {
                             fault(
@@ -316,7 +305,7 @@ pub fn parse_gate(bytes: &[u8]) -> Result<Gate, String> {
             }
             "protect" => {
                 let (path, hex) = rest.rsplit_once(' ').unwrap_or((rest, ""));
-                let digest = crate::dispatch::digest_from_hex(hex).ok_or_else(|| {
+                let digest = digest_from_hex(hex).ok_or_else(|| {
                     fault("a protect line is not a path and a 64-digit SHA-256", n)
                 })?;
                 if !plain(path)

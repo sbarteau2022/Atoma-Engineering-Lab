@@ -1429,9 +1429,10 @@ int32_t rt_engine_set_tops(rt_engine* engine, uint32_t on, rt_error* err) {
         if (on > 1u) rt::fail(RT_INVALID_ARGUMENT, Diag("on: need 0 or 1").kv("got", on));
         std::lock_guard<std::mutex> lk(engine->mu);
         if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", on));
-        if (engine->submitted != 0)
-            rt::fail(RT_BUSY, Diag("ranks are fixed once a plan has been submitted")
-                                  .kv("submitted", engine->submitted)
+        // The worker reads it while it runs a step.
+        if (engine->in_flight != 0)
+            rt::fail(RT_BUSY, Diag("a step is in flight; whether it is ranked changes between steps")
+                                  .kv("in_flight", engine->in_flight)
                                   .kv("asked", on));
         engine->executor->set_tops(on == 1u);
         engine->tops = on == 1u;

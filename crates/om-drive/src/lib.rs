@@ -62,9 +62,7 @@
 //!   layers, the typed prefix index or the draft lane, which run at depth 1.
 //!   Ingress, planning, the engine wait and delivery share the one driver
 //!   thread; only the record writer ([`record`]) runs on a thread of its own.
-//! - **No async; no restart persistence.** A configuration with `persist` is
-//!   refused at open: the persistence work the scheduler would ask for has
-//!   nowhere to go. The one store is the restore points ([`restore`],
+//! - **No async; no restart persistence.** The one store is the restore points ([`restore`],
 //!   [`driver::Driver::attach_restore_points`]), which a scheduler with
 //!   `spill_snapshots` on spills to and restores from. A step refused by the
 //!   engine writes no core step receipt (the core log has no shape for it);
@@ -118,7 +116,7 @@ pub use front::{
 };
 pub use lane::{
     parse_prices, CountedLane, DraftLane, DraftLength, DraftSource, LaneTables, RecallLane,
-    SessionRead,
+    SessionRead, DEAR,
 };
 pub use memory::{MemoryReport, MemorySeen, MemoryWatch, PlannedMemory};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};

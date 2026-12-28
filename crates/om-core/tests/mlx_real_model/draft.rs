@@ -157,15 +157,21 @@ fn a_drafted_run_leaves_what_single_steps_leave(variable: &str) {
         let at = solo.tokens.len() - 1;
         solo.step(at, 1, &[]);
     }
+    // Ranks changed between steps, each time with a step enqueued ahead.
+    let ranked = |k: usize| k % 3 == 2;
     let bare = {
         let mut t = Text::new(&real, TestArm::Off, false);
-        for _ in 0..8 {
+        for k in 0..8 {
+            t.engine.set_tops(ranked(k)).unwrap();
             let at = t.tokens.len() - 1;
             t.step(at, 1, &[]);
         }
         t
     };
-    assert!(bare.ranks.is_empty());
+    let some = (0..8)
+        .filter(|k| ranked(*k))
+        .map(|k| solo.ranks[k + 1].clone());
+    assert_eq!(bare.ranks, some.collect::<Vec<_>>());
     assert_eq!(bare.tokens, solo.tokens[..bare.tokens.len()]);
     assert_eq!(bare.left, solo.left[..bare.left.len()]);
 
