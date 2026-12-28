@@ -517,7 +517,17 @@ fn step_stream() {
     let Executor::Mlx(source) = &mut spec.executor else {
         unreachable!()
     };
-    (source.overlap, source.state_residency) = (true, true);
+    // Packet PR-PASS-M1: `OM_STEP_OVERLAP=0` runs no step ahead, so the engine
+    // call is the whole pass; `OM_STEP_PROFILE` asks for the engine's own line
+    // of each pass.
+    let ahead = std::env::var("OM_STEP_OVERLAP").map_or(true, |v| v != "0");
+    (source.overlap, source.state_residency) = (ahead, true);
+    source.settings.profile = std::env::var_os("OM_STEP_PROFILE").is_some();
+    eprintln!(
+        "OM_STEP overlap={} profile={}",
+        u8::from(ahead),
+        u8::from(source.settings.profile)
+    );
     for streams in runs {
         let n = streams as u32;
         let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;

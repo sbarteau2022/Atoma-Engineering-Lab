@@ -8,8 +8,9 @@
 #   floor  the step with the run record's state hash left out, and with MLX's command buffers left whole (evidence/metal4/floor-m1/PREREG.txt)
 #   ledger the step's stages and the bytes held, from a journaled run's own times log (evidence/times/step-ledger/PREREG-M1.txt)
 #   record the driver's `record` stage by part, with the state read and left unread (evidence/metal4/record-m1/PREREG.txt)
+#   pass   the engine's pass with no step run ahead, by the engine's own clocks (evidence/metal4/pass-m1/PREREG.txt)
 #   tile   the served row kernel, MLX's own product and a full tile of 8 rows in the step (evidence/metal4/tile-m1/PREREG.txt)
-# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger|record <out dir>
+# Usage: OM_MLX_ROOT=<mlx> PY=<python with mlx-lm> MODEL=<.../Qwen3.5-0.8B-8bit> scripts/bench/step_inproc.sh share|ttft|tile|out|floor|ledger|record|pass <out dir>
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [ $# = 2 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -x "${PY:-}" ] && [ -d "${MODEL:-}" ] || { grep -m1 '^# Usage' "$0" >&2; exit 2; }
@@ -137,6 +138,36 @@ elif [ "$1" = record ]; then
     for d in "$OUT"/runs/*/streams-*; do find "$d" -type f ! -name times.log -delete; done
     cd "$TREE"
     { cat "$OUT/ledger.txt"; python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served ours-nolease; } | tee "$OUT/summary.txt"
+elif [ "$1" = pass ]; then
+    # PR-PASS-M1: the floor patch only, for its arm that leaves the state unread. With no step run ahead the engine's
+    # call is the whole pass and its own line splits it (RT_PROFILE: build, encode, wait, write-back, host CPU, nodes).
+    git worktree add -q --detach "$W/tree" HEAD
+    git -C "$W/tree" apply "$TREE/scripts/bench/step_floor.patch"
+    ids "${BYTES:-4000}" "${STREAMS##* }"
+    cd "$W/tree"
+    ARMS=(ours-served ours-alone ours-bare mlxlm-served)
+    run() { # arm run
+        [ "${1%%-*}" = ours ] && piece=64 || piece=2048
+        unset OM_STEP_OVERLAP; [ "$1" = ours-served ] || export OM_STEP_OVERLAP=0
+        local floor=served; [ "$1" != ours-bare ] || floor=nolease
+        OM_FLOOR=$floor one "$1-r$2" "${1%%-*}" "$W/ids-${BYTES:-4000}" none "$STREAMS" $piece "${NEW:-160}"
+        [ "${1%%-*}" != ours ] || grep -q "OM_FLOOR arm=$floor\$" "$OUT/$1-r$2.stderr" || { echo "$1 did not say its arm" >&2; exit 1; }
+        [ "${1%%-*}" != ours ] || grep -q "OM_STEP overlap=$([ "$1" = ours-served ] && echo 1 || echo 0) " "$OUT/$1-r$2.stderr" ||
+            { echo "$1 did not say whether a step ran ahead" >&2; exit 1; }
+    }
+    for r in 1 2 3; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
+        [ $((r % 2)) = 1 ] && run "${ARMS[i]}" $r || run "${ARMS[${#ARMS[@]} - 1 - i]}" $r
+    done; done
+    # The engine's own line counts the graph's nodes, which costs time: these runs are read for the split only.
+    mkdir -p "$OUT/profile"
+    for a in ours-served ours-bare; do
+        OM_STEP_PROFILE=1 run $a 0
+        grep RT_PROFILE "$OUT/$a-r0.stderr" > "$OUT/profile/$a.txt"; rm "$OUT/$a-r0.stderr"; mv "$OUT/$a-r0.jsonl" "$OUT/profile/"
+    done
+    unset OM_STEP_OVERLAP
+    cd "$TREE"
+    { python3 -I scripts/bench/rows_tile_read.py "$OUT" ours-served ours-alone ours-bare mlxlm-served
+      python3 -I scripts/bench/step_pass_read.py "$OUT/profile"; } | tee "$OUT/summary.txt"
 elif [ "$1" = ledger ]; then
     # No patch: the tree as it is. A journaled run and a run with no run directory by turns, three of each.
     ids "${BYTES:-4000}" "${STREAMS##* }"
