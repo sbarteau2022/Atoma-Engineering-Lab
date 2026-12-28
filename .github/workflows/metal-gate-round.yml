@@ -16,7 +16,7 @@ jobs:
   rate:
     name: Gate round, ${{ matrix.width }}, ranks from ${{ matrix.first }} (M1)
     if: ${{ !github.event.repository.private }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 240
     env:
       # As piece-parity.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
