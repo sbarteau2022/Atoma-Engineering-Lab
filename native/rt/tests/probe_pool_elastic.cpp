@@ -10,6 +10,14 @@
 //   6. the pages given back written again and read by the device
 // Usage: probe_pool_elastic <pages at the ceiling> <pages written> <pages given back>
 // One page is 786,432 bytes of bfloat16 (64 tokens of the 0.8B model's six attention layers), as the server's.
+// Without MLX's headers (the portable syntax check of gate.yml) this file is a program that says so and fails.
+#if !__has_include(<mlx/mlx.h>)
+#include <cstdio>
+int main() {
+    std::fprintf(stderr, "probe_pool_elastic: built without MLX's headers; build it with run_pool_elastic.sh\n");
+    return 2;
+}
+#else
 #include <mlx/mlx.h>
 
 #include <sys/mman.h>
@@ -171,3 +179,4 @@ int main(int argc, char** argv) {
     say("7_unmapped", base);
     return 0;
 }
+#endif  // __has_include(<mlx/mlx.h>)
