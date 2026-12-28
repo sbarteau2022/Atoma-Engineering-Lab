@@ -10273,6 +10273,32 @@ It found a fault in `baseline.py` too. This grader leaves its score in `reward.j
 
 **The blind check's test held only where the harness is root (2026-12-28).** On the hosted runner of pull request 321 the test of §8.4.80 failed: `"12.557438" reached it`. The runner is not root, so no check gets a user of its own, the lead's files stay open, and the second route's own program printed the first answer. The harness had done what §8.4.80 says for that case: it told the lead that every file stayed open. The test had asserted the walled case on every machine, and passed here only because this session runs as root. It now states both cases. With a user of its own, nothing of the first route reaches the second. Without one, the second route's tools still open neither file, its own program can, and the lead reads `could not keep a program of its from reading these in your folder: every one`. A second test plays the case without a user of its own on any machine, by giving the container a folder of programs that only its first user can reach, which is one of the reasons `sh/wall.sh` gives for no wall. Limit, stated plainly: where the container gives no user of its own, the blind check is blind through the tools only, and a second route that writes a program can read the first answer. A measurement with the check on has to report which case its container was.
 
+#### 8.4.82 Packet OPEN-1: a deliverable its reader cannot open is sent back at `finish` (`crates/om-ple`, 2026-12-28; on wherever the readers are installed, no model has run with it)
+
+**Why.** The three files of §8.4.81 scored 0.0 because the grader could use none of them, and each run had said done with most of its time left and without once opening its own file. The reader of that format ships with the harness, needs no library, and stood in each of the three runs as `read_document`. Run on the three files afterwards, it opens none of them. Run on the task's own sound file of that format and on the grader's reference file, it opens both and leaves nothing unread. So the harness held what it needed to send all three back, and did not use it: `finish` asked only whether each deliverable is there and, for a few formats, whether its outer shape holds.
+
+**What is built.**
+
+- The readers say that a file is broken, apart from what they only left out. `Reading.broken` (`om_read/0.3`) carries why a reader could not open the document at all: the file breaks the shape its format gives it (`Malformed`), or the reader failed on it. A format that has no reader is not a broken file and stays an unread note. A reader whose library is not installed still fails the whole read, because that says nothing of the file.
+- The model reader (`om_read/ifc.py`) names the fault where it died on a Python error before: `#7 IFCRELAGGREGATES: attribute 6 must be a list in brackets, and #5 stands there`, or `#1 IFCPROJECT: attribute 9 must be one reference, and a list stands there`.
+- At every `finish` of the lead, once no deliverable is missing, `FinishGate` runs the reader on each deliverable whose format is in `OPENED` (csv, docx, dxf, ifc, pdf, xlsm, xlsx), as the file stands at that moment. A broken one sends the finish back with the path, the reader's own words and what to do: read it with `read_document`, mend what is named, call `finish` again. A file that has not changed since it was read is not read again (the key is its path and SHA-256).
+- This reason refuses three times at most, as every reason of the gate does. After that the finish is taken and the log says `finish is taken though its reader cannot open <path>: <why>`.
+- A check that could not be made refuses nothing and says so in the log, once for each file: `<path> was not opened with its reader: the document readers are not installed`, or the reader's own failure (a library that is missing, the time limit, a file too long to read).
+
+**On the three files.** Each is refused, with the line and the place in it named. The three faults are of one kind: one reference stands where the format asks for a list, or a list where it asks for one reference.
+
+**Tests.** `crates/om-ple/tests/serve.rs`, three, each seen failing first, on a model file made up for the test: one with a single fault is sent back with the reader's words, mended and taken; one never mended is refused three times and then taken, and the log says so; without the readers the file is handed in and the log says once that it was not opened. `crates/om-ple/readers/tests/test_om_read.py`, classes `Ifc` and `Broken`, 11 tests of which 7 are new: both faults named, a sound file not called broken, a reader that fails, a format with no reader, a missing library. Those two classes need no library and now run in the gate's scripts job. No reader test ran there before.
+
+**Limits.**
+
+- A reader can be wrong about a sound file. That is why it holds a run three times and no longer, and why the refusal tells the lead to say so in its summary when another program it ran opens the file.
+- It judges whether a file opens, not what is in it. A file that opens can be wrong in every number.
+- It is stricter than the grader was on one of the three files, which the grader's library opened and then found nothing in to use.
+- Only formats that have a shipped reader. The pdf and dxf readers need their libraries in the readers' Python. Where one is missing, the file goes unopened and the log says so.
+- The check is the lead's. No test plays it with a brigade.
+- Not built: a run that stops with most of its time left and no check of its own file is still taken, if its file opens.
+- No model has run with it, so what it does to a score is not measured.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.

@@ -668,6 +668,7 @@ class Workflow(Scratch):
             "name: scripts and readers", "needs: scope", "if: contains(fromJSON(needs.scope.outputs.jobs), 'scripts')", "runs-on: ubuntu-latest",
             "timeout-minutes: 15",
             "uses: actions/checkout@v7", "with:", "fetch-depth: 0",
+            "run: python3 -I -B crates/om-ple/readers/tests/test_om_read.py Ifc Broken",  # the readers' own tests, beside the readers
             "env:", "MUTANTS: ${{ needs.scope.outputs.spec_s1_mutants == 'true' || contains(fromJSON(needs.scope.outputs.whole), 'scripts') }}",
             'if [ "$MUTANTS" = false ]; then',
             'echo "mutants not run: none of the three files they are made from changed (scripts/ci/scope.py)"', "else",

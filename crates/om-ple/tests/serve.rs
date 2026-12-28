@@ -596,6 +596,141 @@ fn a_file_the_model_never_writes_does_not_hold_it_for_ever() {
     );
 }
 
+/// The settings that offer the document readers. The reader of building
+/// models needs nothing but Python itself.
+const READERS: [(&str, &str); 3] = [
+    ("OM_PLE_SUBAGENTS", "0"),
+    ("OM_PLE_PYTHON", "/usr/bin/python3"),
+    (
+        "OM_PLE_READERS",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/readers"),
+    ),
+];
+
+/// A building model of this repository's own making: a yard with one shed.
+/// `shed` is how the relation that puts the shed in the yard names it.
+fn yard(shed: &str) -> String {
+    format!(
+        "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');\n\
+FILE_NAME('yard.ifc','2026-12-28T00:00:00',('om'),('om'),'om','om','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n\
+#1=IFCPROJECT('0000000000000000000001',$,'Yard',$,$,$,$,$,#2);\n#2=IFCUNITASSIGNMENT((#3));\n\
+#3=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#4=IFCSITE('0000000000000000000002',$,'Yard',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);\n\
+#5=IFCBUILDING('0000000000000000000003',$,'Shed',$,$,$,$,$,.ELEMENT.,$,$,$);\n\
+#6=IFCRELAGGREGATES('0000000000000000000004',$,$,$,#1,(#4));\n\
+#7=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#4,{shed});\nENDSEC;\nEND-ISO-10303-21;\n"
+    )
+}
+
+fn yard_task() -> Value {
+    let mut first = task(3600, json!([]));
+    first["instruction"] = json!("Write the model of the yard to `/app/yard.ifc`.");
+    first
+}
+
+/// What the recorded run of 2026-12-28 did: the model wrote a building model
+/// by hand, never opened it, and said done. The reader of its format is run on
+/// the file as it is at each finish, and what it cannot open is sent back with
+/// the reader's own words.
+#[test]
+fn a_file_its_reader_cannot_open_is_sent_back_at_finish() {
+    let (base, asked) = model(|n, _| match n {
+        0 => call(
+            "a",
+            "write_file",
+            json!({"path": "/app/yard.ifc", "content": yard("#5")}),
+        ),
+        1 => call("b", "finish", json!({"summary": "The model is written."})),
+        2 => call(
+            "c",
+            "write_file",
+            json!({"path": "/app/yard.ifc", "content": yard("(#5)")}),
+        ),
+        _ => call("d", "finish", json!({"summary": "The model opens."})),
+    });
+    let (mut ws, _) = connect_keeping("gemini-test", &base, &READERS, false);
+    send(&mut ws, yard_task());
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "The model opens.", "logs: {:?}", seen.logs);
+    assert_eq!(seen.files["/app/yard.ifc"], yard("(#5)").as_bytes());
+    let asked = asked.lock().unwrap();
+    // What the first finish was answered with.
+    let told = asked[2]["messages"].to_string();
+    for part in [
+        "The task is not finished",
+        "/app/yard.ifc: malformed: #7 IFCRELAGGREGATES: attribute 6 must be a list in brackets, and #5 stands there",
+        "read_document",
+    ] {
+        assert!(told.contains(part), "{part:?} is not in {told}");
+    }
+    // The repaired file is not sent back: one refusal over the reader, one
+    // over the calculator, then taken.
+    assert_eq!(asked.len(), 5, "logs: {:?}", seen.logs);
+    let logs = seen.logs.concat();
+    assert!(!logs.contains("its reader cannot open"), "{logs}");
+}
+
+/// A reader may be wrong about a file, so it holds a run no longer than any
+/// other rule, and what was let go is in the log.
+#[test]
+fn a_file_its_reader_cannot_open_does_not_hold_the_run_for_ever() {
+    let (base, asked) = model(|n, _| match n {
+        0 => call(
+            "a",
+            "write_file",
+            json!({"path": "/app/yard.ifc", "content": yard("#5")}),
+        ),
+        _ => call(
+            &format!("c{n}"),
+            "finish",
+            json!({"summary": "It is as it is."}),
+        ),
+    });
+    let (mut ws, _) = connect_keeping("gemini-test", &base, &READERS, false);
+    send(&mut ws, yard_task());
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "It is as it is.", "logs: {:?}", seen.logs);
+    // The write, three refusals over the reader, one over the calculator, then taken.
+    assert_eq!(asked.lock().unwrap().len(), 6);
+    let logs = seen.logs.concat();
+    assert!(
+        logs.contains("finish is taken though its reader cannot open /app/yard.ifc: malformed: #7"),
+        "{logs}"
+    );
+}
+
+/// Without the readers nothing is opened, and the log says which files went
+/// unopened.
+#[test]
+fn without_the_readers_a_model_file_is_handed_in_unopened_and_the_log_says_so() {
+    let (base, asked) = model(|n, _| match n {
+        0 => call(
+            "a",
+            "write_file",
+            json!({"path": "/app/yard.ifc", "content": yard("#5")}),
+        ),
+        _ => call("b", "finish", json!({"summary": "The model is written."})),
+    });
+    let mut ws = connect("gemini-test", &base);
+    send(&mut ws, yard_task());
+    let seen = evaluate(&mut ws, HashMap::new());
+    assert_eq!(seen.done, "The model is written.");
+    // The write, one refusal over the calculator, then taken.
+    assert_eq!(asked.lock().unwrap().len(), 3);
+    let logs = seen.logs.concat();
+    assert!(
+        logs.contains(
+            "/app/yard.ifc was not opened with its reader: the document readers are not installed"
+        ),
+        "{logs}"
+    );
+    // Said once, though finish was asked twice.
+    assert_eq!(
+        logs.matches("was not opened with its reader").count(),
+        1,
+        "{logs}"
+    );
+}
+
 fn pictures(body: &Value) -> usize {
     body["messages"].to_string().matches("data:image/").count()
 }
