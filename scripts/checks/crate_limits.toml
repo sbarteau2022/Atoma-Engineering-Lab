@@ -248,8 +248,10 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Both merged, 2026-12-28: 25950. The count is 25,943.
 # 25950 -> 26000 with packet STEP-LEDGER, 2026-12-28: the two new kinds of a times frame named where the server reads
 # its own log (mlx.rs, reference.rs, 6 lines). The count is 25,951.
+# GPU throughput mode: 25950 -> 26150 for opt-in MLX batch sizing and intel, including CLI and memory-boundary tests.
+# Both merged, 2026-12-28: 26200. The count is 26,110.
 [om-server]
-src_lines = 26000
+src_lines = 26200
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]

@@ -254,6 +254,7 @@ pub struct ModelRequest {
     pub working_reserve_bytes: Option<u64>,
     /// `--max-running`: sequences run at once, at most.
     pub max_running: Option<u32>,
+    pub gpu_throughput: bool,
     /// Checkpoint stride in pages. Packet SV-2, ONE_MIND.md §8.4.9.
     /// Verifying a recurrent model requires it. Serving reads it as `serve
     /// --prefix dag --checkpoint-stride`, in the server's pages.
@@ -656,6 +657,7 @@ fn serve_config(request: &ModelRequest, context_tokens: u32) -> MlxConfig {
     MlxConfig {
         context_tokens,
         max_running: request.max_running,
+        gpu_throughput: request.gpu_throughput,
         device_budget_bytes: request.device_budget_bytes,
         working_reserve_bytes: request
             .working_reserve_bytes
@@ -1372,6 +1374,7 @@ mod tests {
                 device_budget_bytes: None,
                 working_reserve_bytes: None,
                 max_running: None,
+                gpu_throughput: false,
                 checkpoint_stride: None,
                 hash_weights: false,
             }
@@ -1457,6 +1460,7 @@ mod tests {
             device_budget_bytes: None,
             working_reserve_bytes: None,
             max_running: None,
+            gpu_throughput: false,
             checkpoint_stride: None,
             hash_weights: false,
         };
