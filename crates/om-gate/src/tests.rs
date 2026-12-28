@@ -3,7 +3,8 @@
 //! Provenance: written in this repository (2026-12-23, packet SEC-1; version 2
 //! and the roles 2026-12-25, packet GATE).
 
-use crate::decision::{presented, DecisionBody, MAX_DECISION_BYTES};
+use crate::decision::{presented, DecisionBody, Presented, MAX_DECISION_BYTES};
+use crate::policy::{decide, MAX_TOKEN_BYTES};
 use crate::testing::{bearer, one, people, Class, Said, OWNER, TOKEN, VIEWER};
 use crate::wire::sha256;
 use crate::*;
@@ -79,7 +80,10 @@ fn auth_records_come_back_as_they_were_and_only_so() {
         }
         says(
             read_policy(&[&bytes[..], &[0]].concat()),
-            &format!("(offset={})", bytes.len()),
+            &format!(
+                "bytes follow the end of the policy (offset={}, extra=1)",
+                bytes.len()
+            ),
         );
     }
     let mut longest = 0;
@@ -162,7 +166,7 @@ fn auth_decoders_name_the_byte_they_refuse() {
     let mut admitted = decision.clone();
     admitted[92..94].copy_from_slice(&[1, 3]);
     says(decode(&admitted), "unknown principal (offset=93)");
-    says(d(92, 1), "the input ends inside a field");
+    says(d(92, 1), "input ends inside a field");
     // An edge of three classes has no fourth.
     let fourth = every_decision().pop().unwrap().encode();
     assert!(decode(&fourth).is_ok());

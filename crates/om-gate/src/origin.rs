@@ -33,8 +33,9 @@
 //! - It is no authentication. A program on the machine that is not a browser
 //!   writes any `Host` it likes and sends no `Origin`; only a token
 //!   ([`crate::Gate`]) tells it from the operator.
-//! - A browser older than `Sec-Fetch-Site` and a cross-site `GET` that sends
-//!   no `Origin` are stopped by the name alone.
+//! - A cross-site `GET` that sends no `Origin` and no `Sec-Fetch-Site` is
+//!   stopped by the name alone. A browser older than that field sends none,
+//!   and no browser sends it in clear text to an address off loopback.
 //! - A page of another origin cannot be a client: there is no flag that lets
 //!   an origin in. That holds for this server's own page behind a front that
 //!   ends TLS, whose origin is `https` while this listener speaks `http`.
@@ -60,7 +61,7 @@ use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// Longest name `--allow-host` takes (a DNS name's limit).
-pub const MAX_HOST_NAME_BYTES: usize = 253;
+const MAX_HOST_NAME_BYTES: usize = 253;
 
 /// The names, beside addresses and `localhost`, this server answers to.
 /// Lower case, each a DNS name and not an address.
