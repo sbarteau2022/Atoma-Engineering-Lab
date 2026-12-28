@@ -1207,6 +1207,13 @@ private:
         ++pinned_nodes_;
         return rt::pinned_swiglu(gate, up, *s_);
     }
+    // The recurrent layer's output: silu(gate) * y in float32, rounded once, as mlx-lm does it (precise_swiglu).
+    // Rounded after each product it was four fifths of what our error had over mlx-lm's (PR-MISS-CAUSE).
+    // RT_MATH_PINNED keeps its own op, which rounds each product.
+    mx::array gd_out(const mx::array& gate, const mx::array& y) const {
+        if (!pinned_) return c_gd_out_({gate, y})[0];
+        return swiglu(gate, y);
+    }
     mx::array sig_mul(const mx::array& x, const mx::array& gate) const {
         if (!pinned_) return c_sig_mul_({x, gate})[0];
         ++pinned_nodes_;
@@ -1457,7 +1464,7 @@ private:
         auto gb = gd_gates(a, b, lw);
         auto res = mx::fast::gated_delta_update(q, k, v, gb[0], gb[1], state, std::nullopt, *s_);
         state = res[1];
-        auto o = swiglu(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
+        auto o = gd_out(z, mx::reshape(rms(res[0], *lw.gd_norm), {1, L, Hv * Dv}, *s_));
         return linear(o, *lw.out_proj);
     }
 
@@ -1571,7 +1578,7 @@ private:
         q = c_scale_({mx::fast::rms_norm(q, std::nullopt, gd_rms_eps_, *s_), *gd_q_scale_})[0];
         k = c_scale_({mx::fast::rms_norm(k, std::nullopt, gd_rms_eps_, *s_), *gd_inv_scale_})[0];
         auto gb = gd_gates(a, b, lw);
-        auto o = swiglu(z, mx::reshape(rms(update(GdInputs{q, k, v, gb[0], gb[1]}), *lw.gd_norm), {N, 1, Hv * Dv}, *s_));
+        auto o = gd_out(z, mx::reshape(rms(update(GdInputs{q, k, v, gb[0], gb[1]}), *lw.gd_norm), {N, 1, Hv * Dv}, *s_));
         return linear_rows(o, *lw.out_proj);
     }
 
@@ -3152,6 +3159,13 @@ private:
                 return {mx::multiply(mx::multiply(in[0], mx::sigmoid(in[0], s), s), in[1], s)};
             },
             true);
+        c_gd_out_ = mx::compile(
+            [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
+                auto z = mx::astype(in[0], mx::float32, s);
+                auto y = mx::astype(in[1], mx::float32, s);
+                return {mx::astype(mx::multiply(mx::multiply(z, mx::sigmoid(z, s), s), y, s), in[0].dtype(), s)};
+            },
+            true);
         c_sig_mul_ = mx::compile(
             [s](const std::vector<mx::array>& in) -> std::vector<mx::array> {
                 return {mx::multiply(in[0], mx::sigmoid(in[1], s), s)};
@@ -3225,6 +3239,7 @@ private:
             const int Hv = int(cfg_.gd_value_heads);
             fix_gated_delta_chunk();
             outs.push_back(c_scale_({x, *gd_inv_scale_})[0]);
+            outs.push_back(c_gd_out_({x, x})[0]);
             auto a = mx::zeros({1, 1, Hv}, mx::bfloat16, *s_);
             auto f = mx::zeros({Hv}, mx::float32, *s_);
             auto gb = c_gd_gates_({a, a, f, f});
@@ -3416,7 +3431,7 @@ private:
     }
 
     using CompiledFn = std::function<std::vector<mx::array>(const std::vector<mx::array>&)>;
-    CompiledFn c_silu_, c_swiglu_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
+    CompiledFn c_silu_, c_swiglu_, c_gd_out_, c_sig_mul_, c_gd_gates_, c_scale_, c_div_, c_moe_comb_, c_moe_tail_;
     // Settings (rt_mlx_settings), fixed at construction.
     uint32_t attn_read_ = 0;
     bool moe_general_ = false;
