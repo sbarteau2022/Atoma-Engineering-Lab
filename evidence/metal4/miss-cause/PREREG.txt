@@ -35,3 +35,7 @@ Changed after the first pilot (run 52235500862, ranks 1600 to 1603; its 4-bit jo
   Python) are among them and each effect is still the mean of four pairs, mixed only with the other three's joint effect. Interval 98.75 %.
   WHOLE reads 1111 for 111. The second bound of LIMIT takes gate, rec and out.
 Expected now: WHOLE 70 %. CAUSE out 70 %, cut 35 %, rec 15 %, gate 10 %.
+
+Second pilot (run 52239144673, the same four prompts, both widths), before the run on the set: 1111 has main's bits at all 264 positions, no
+  other arm at any. So the four choices are the whole of what main does differently, on these prompts. No error was read. The set is run now,
+  four parts of 150 at each width; no part prints a rate or an error; all eight are read together, once.
