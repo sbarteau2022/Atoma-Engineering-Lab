@@ -24,7 +24,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from . import read
-from .facts import Reading
+from .facts import EDITION, Reading
 from .units import alike, same
 
 # The most statements given for one claim, of each sort.
@@ -102,8 +102,11 @@ def _in_text(text: str):
             taken.append((at, at + len(quote)))
             found.append((quote, kind, value, unit, code, at))
 
+    codes = [m.span() for m in EDITION.finditer(text)]
     for m in [*_STATION.finditer(text), *_TAG.finditer(text)]:
-        taken.append(m.span())
+        # The number of a code in parts, "EN 1992-1-1", looks like a tag.
+        if all(m.start() >= b or m.end() <= a for a, b in codes):
+            taken.append(m.span())
     for m in _REVISION.finditer(text):
         add(m.group(0), "revision", m.group("v"), None, None, m.start())
     for m in _NAMED.finditer(text):

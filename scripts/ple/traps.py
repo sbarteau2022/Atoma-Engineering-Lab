@@ -879,6 +879,7 @@ def score(out, each):
         kept = tally.setdefault("held back" if truth["held"] else "tuned on", dict.fromkeys(COUNTS, 0))
         readings = {p.name: om_read.read(p) for p in sorted((folder / "files").iterdir())}
         found = claims.survey(folder / "brief.md", sorted((folder / "files").iterdir())) if claims else []
+        judged = []
         for t in truth["claims"]:
             pair = number(t["right"])
             says = []
@@ -899,6 +900,7 @@ def score(out, each):
                 says.append("not pulled out of the brief")
             else:
                 kept["pulled out of the brief"] += 1
+                judged.append(claim)
                 shown = [s for s in claim["others"] if t["says"] and s["document"] == t["file"]
                          and says_it(s, t["right"], spell)]
                 if wrongly:
@@ -910,6 +912,14 @@ def score(out, each):
                     says.append("false alarm")
             if each and says:
                 print(f"{folder.name}: {t['quote']!r} ({t['trap'] or t['expect']}, {t['right']}): {', '.join(says)}")
+        # Whatever else the survey took for a claim. The briefs hold no other
+        # wrong value, so a contradiction shown there is a false alarm too.
+        for c in (c for c in found if not any(c is j for j in judged)):
+            kept["other claims made of the briefs"] += 1
+            if any(not s.get("loose") for s in c["others"]) and not c["same"]:
+                kept["of these shown as contradicted"] += 1
+                if each:
+                    print(f"{folder.name}: {c['quote']!r} is no planted value: false alarm")
     for name, kept in tally.items():
         print(f"\n{name}")
         for what, n in kept.items():
@@ -929,7 +939,7 @@ def says_it(statement, right, spell):
 
 COUNTS = ("values with a unit in the files", "read with that unit", "wrong values in the briefs",
           "right values in the briefs", "pulled out of the brief", "shown with the statement that governs",
-          "right values shown as contradicted")
+          "right values shown as contradicted", "other claims made of the briefs", "of these shown as contradicted")
 
 
 def main():

@@ -376,7 +376,14 @@ class Statements(unittest.TestCase):
         for text, code, edition in (("to the 2017 NEC", "NEC", "2017"), ("ASCE 7-16", "ASCE 7", "2016"),
                                     ("ASCE/SEI 7-22", "ASCE 7", "2022"), ("ASHRAE 90.1-2019", "ASHRAE 90.1", "2019"),
                                     ("NFPA 13, 2022 edition", "NFPA 13", "2022"), ("AISC 360-22", "AISC 360", "2022"),
-                                    ("NFPA 70-2020", "NEC", "2020"), ("the 2021 IBC", "IBC", "2021")):
+                                    ("NFPA 70-2020", "NEC", "2020"), ("the 2021 IBC", "IBC", "2021"),
+                                    ("to EN 1993-6:2007", "EN 1993-6", "2007"), ("BS EN 1991-3:2006", "EN 1991-3", "2006"),
+                                    ("EN 1992-1-1:2004+A1:2014", "EN 1992-1-1", "2004+A1:2014"),
+                                    ("DIN EN ISO 898-1:2013", "ISO 898-1", "2013"), ("IEC 60909-0:2016", "IEC 60909-0", "2016"),
+                                    ("DIN 4085:2017-08", "DIN 4085", "2017"), ("API 650, 12th edition", "API 650", "12th"),
+                                    ("API 610 11th ed.", "API 610", "11th"), ("IEEE Std 141-1993", "IEEE 141", "1993"),
+                                    ("ANSI/HI 9.6.7-2015", "HI 9.6.7", "2015"), ("ANSI/ASHRAE 62.1-2022", "ASHRAE 62.1", "2022"),
+                                    ("ASTM A36/A36M-19", "ASTM A36", "2019")):
             r = Reading("x", "t", "0")
             r.quantities(text, {})
             got = [(f.extra.get("code"), f.extra.get("edition")) for f in r.facts]
@@ -425,6 +432,12 @@ class Claims(unittest.TestCase):
         rev = self.one(found, "revision B")
         self.assertEqual(rev["others"][0]["value"], "D")
         self.assertIn("superseded", rev["same"][0]["text"])
+
+    def test_an_older_eurocode_stands_beside_the_one_the_project_uses(self):
+        found = self.survey("Work to EN 1992-1-1:2004 and to API 650, 11th edition.\n",
+                            basis__txt="Concrete: BS EN 1992-1-1:2023. Tanks: API 650, 13th edition.\n")
+        self.assertEqual([(c["quote"], [s["value"] for s in c["others"]]) for c in found],
+                         [("EN 1992-1-1:2004", ["EN 1992-1-1 2023"]), ("API 650, 11th edition", ["API 650 13th"])])
 
     def test_what_only_the_brief_states_and_what_is_an_order(self):
         found = self.survey("Use a factor of safety of 1.5. Hand in `a_2.csv` with 3 decimals.\n",

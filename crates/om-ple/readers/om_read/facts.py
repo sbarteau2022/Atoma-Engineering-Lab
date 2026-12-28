@@ -92,14 +92,18 @@ _MONTH = "January|February|March|April|May|June|July|August|September|October|No
 _DATE = re.compile(
     rf"\b(?:(?P<d>\d{{1,2}})\s(?P<m>{_MONTH}|(?:{'|'.join(x[:3] for x in _MONTH.split('|'))})\.?),?\s(?P<y>\d{{4}})"
     rf"|(?P<m2>{_MONTH})\s(?P<d2>\d{{1,2}}),?\s(?P<y2>\d{{4}})|(?P<iso>(?:19|20)\d\d-\d\d-\d\d))\b")
-# An edition of a code: "2017 NEC", "ASCE/SEI 7-16", "NFPA 13, 2022 edition".
+# An edition of a code: "2017 NEC", "ASCE/SEI 7-16", "NFPA 13, 2022 edition",
+# "BS EN 1993-6:2007", "API 650, 12th edition".
 _CODES = (r"NEC|NESC|IBC|IPC|IMC|IFC|IECC|NFPA|IEEE|ASCE(?:/SEI)?|ACI|AISC|ASHRAE(?:/IES)?|ASME|AASHTO|API|AWS|ANSI|"
-          r"ASTM|TIA|NEMA|UL|CSA|BS|EN|ISO|IEC")
-_EDITION = re.compile(
+          r"ASTM|TIA|NEMA|UL|CSA|BS|EN|ISO|IEC|DIN|HI|AWWA|SMACNA|AGMA")
+EDITION = re.compile(
     rf"\b(?P<y1>(?:19|20)\d\d)\s(?P<c1>NEC|NESC|IBC|IPC|IMC|IFC|IECC)\b"
     rf"|\b(?P<c3>NEC|NESC|IBC|IPC|IMC|IFC|IECC)[\s-](?P<y4>(?:19|20)\d\d)\b"
-    rf"|\b(?P<c2>{_CODES})\s?(?P<n2>[A-Z]{{0,3}}\d+[A-Z]?(?:\.\d+)*)"
-    rf"(?:-(?P<y2>\d{{4}}|\d{{2}})(?!\d|[.\-]\d)|,?\s\(?(?P<y3>(?:19|20)\d\d)\)?(?:\sedition)?)")
+    rf"|\b(?:(?:BS|DIN|NF|EN)\s)*(?P<c5>EN|ISO(?:/IEC)?|IEC|DIN|BS)\s?(?P<n5>\d+(?:-\d+)*)"
+    rf":(?P<y5>(?:19|20)\d\d(?:\s?\+\s?A\d+:\d{{4}})*)(?:-\d\d(?!\d))?"
+    rf"|\b(?:ANSI/)?(?P<c2>{_CODES})\s?(?:Std\.?\s)?(?P<n2>[A-Z]{{0,3}}\d+[A-Z]?(?:\.\d+)*)(?:/[A-Z]\d+M?)?"
+    rf"(?:-(?P<y2>\d{{4}}|\d{{2}})(?!\d|[.\-]\d)|,?\s\(?(?P<y3>(?:19|20)\d\d)\)?(?:\sedition)?"
+    rf"|,?\s(?P<y6>\d{{1,2}}(?:st|nd|rd|th))\sed(?:ition|\.))")
 
 REVISION_TOKENS = re.compile(
     r"(?i)\b(rev(?:ision)?[ ._-]?[A-Z0-9]{1,3}|superseded|cancell?ed|void|draft|issued for [a-z]+|"
@@ -116,11 +120,12 @@ def _iso(m: re.Match) -> str:
 
 
 def _code(m: re.Match) -> tuple[str, str]:
-    """The code and the year of its edition. The NEC is NFPA 70."""
-    year = m.group("y1") or m.group("y2") or m.group("y3") or m.group("y4")
+    """The code and the year or number of its edition. The NEC is NFPA 70."""
+    year = next(m.group(y) for y in ("y1", "y2", "y3", "y4", "y5", "y6") if m.group(y))
     if len(year) == 2:
         year = ("20" if int(year) < 60 else "19") + year
-    name = f"{(m.group('c1') or m.group('c2') or m.group('c3')).split('/')[0]} {m.group('n2') or ''}".strip()
+    body = next(m.group(c) for c in ("c1", "c2", "c3", "c5") if m.group(c)).split("/")[0]
+    name = f"{body} {m.group('n2') or m.group('n5') or ''}".strip()
     return {"NFPA 70": "NEC"}.get(name, name), year
 
 
@@ -190,7 +195,7 @@ class Reading:
             return all(b <= x or a >= y for x, y in claimed)
 
         src = text.strip()
-        for m in _EDITION.finditer(text):
+        for m in EDITION.finditer(text):
             claimed.append(m.span())
             code, year = _code(m)
             self.add(Fact("reference", m.group(0), None, dict(place), src,
