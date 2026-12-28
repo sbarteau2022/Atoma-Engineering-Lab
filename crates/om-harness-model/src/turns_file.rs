@@ -27,6 +27,7 @@
 //! The parser does not trim, guess or skip: a carriage return, a trailing
 //! blank line or a missing final line feed is refused.
 
+use crate::dispatch::decimal;
 use om_harness::ir::harness_loop::{MAX_USER_TURNS, MAX_USER_TURN_BYTES};
 
 /// The first line of a turns file.
@@ -36,24 +37,11 @@ fn refuse(what: &str, at: usize, turn: u32) -> String {
     format!("--turns: {what} (offset={at}, turn={turn})")
 }
 
-/// A decimal with no sign and no leading zero.
-fn decimal(field: &[u8], name: &str, at: usize, turn: u32) -> Result<u64, String> {
-    let ok = !field.is_empty()
-        && field.iter().all(u8::is_ascii_digit)
-        && (field == b"0" || field[0] != b'0')
-        && field.len() <= 19;
-    if !ok {
-        return Err(refuse(
-            &format!("{name} is not a decimal with no sign and no leading zero"),
-            at,
-            turn,
-        ));
-    }
-    let mut v = 0u64;
-    for d in field {
-        v = v * 10 + u64::from(d - b'0');
-    }
-    Ok(v)
+fn number(field: &[u8], name: &str, at: usize, turn: u32) -> Result<u64, String> {
+    decimal(field).ok_or_else(|| {
+        let what = format!("{name} is not a decimal with no sign and no leading zero");
+        refuse(&what, at, turn)
+    })
 }
 
 /// The turns of a turns file, in order: turn 2 first.
@@ -98,7 +86,7 @@ pub fn parse_turns(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
                 want,
             ));
         };
-        let n = decimal(n, "the turn number", at, want)?;
+        let n = number(n, "the turn number", at, want)?;
         if n != u64::from(want) {
             return Err(refuse(
                 &format!("the turn number is {n}; the next turn is {want}"),
@@ -106,7 +94,7 @@ pub fn parse_turns(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
                 want,
             ));
         }
-        let len = decimal(len, "the length", at, want)?;
+        let len = number(len, "the length", at, want)?;
         if len == 0 || len > MAX_USER_TURN_BYTES as u64 {
             return Err(refuse(
                 &format!("the length is {len}; a turn holds 1 ..= {MAX_USER_TURN_BYTES} bytes"),

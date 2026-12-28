@@ -53,8 +53,8 @@ use crate::coord_sources::{AnswererEndpoint, EnvelopeFrom};
 use om_coord::SpoolEndpoint;
 use om_harness::ir::harness_loop::bus::{AnswererPolicy, CoordinatorPolicy};
 use om_harness::ir::harness_loop::{
-    CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget, MAX_REDESIGNS,
-    MAX_STALL_LIMIT,
+    valid_name, CoordPolicy, OnSilence, ParamDecl, ParamType, ToolDecl, ToolOffer, ToolTarget,
+    MAX_REDESIGNS, MAX_STALL_LIMIT,
 };
 use om_harness::LoopReceipt;
 use std::path::{Path, PathBuf};
@@ -167,14 +167,6 @@ fn silence(option: &str, text: &str) -> Result<OnSilence, String> {
     }
 }
 
-fn valid_agent(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 /// The coordination of a run from its `--coord-*` options, or `None` when
 /// none is given. Every refusal names the option.
 pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>, String> {
@@ -195,7 +187,7 @@ pub fn resolve(flags: CoordFlags, run: RunFacts<'_>) -> Result<Option<CoordRun>,
         }
         (Some(a), Some(s)) => (a, s),
     };
-    if !valid_agent(&agent) {
+    if !valid_name(agent.as_bytes()) {
         return Err(format!(
             "--coord-agent is 1 to 64 bytes of [A-Za-z0-9_-], got {agent:?}"
         ));
