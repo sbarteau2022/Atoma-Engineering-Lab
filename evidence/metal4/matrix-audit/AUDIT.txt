@@ -190,3 +190,8 @@ FIXED, 2026-12-28, same branch:
      included (validate_table_pages, PR 320). A traced step program's table is a placeholder; the plan validator checks
      its page refs (rt_plan_validator.cpp:245). Tests in test_paged_sdpa.cpp run on Metal only: workflow paged-suite.yml
      runs them on the hosted M1; until that run is read this fix is compiled for syntax only.
+
+G2 on Metal, 2026-12-28, hosted M1, commit 8626f2bf, Actions run 52363414927 (paged-m1/): the paged attention suite
+passes, with the tables that name a page outside the pool refused in the single, runs, write-first and streams
+kernels, and every row still equal bit for bit. The executor suite passes there too, a matrix the row kernel does not
+take refused by name.

@@ -1,0 +1,28 @@
+warning: function `mapped` is never used
+   --> crates/om-private/src/lib.rs:498:19
+    |
+498 |     pub(super) fn mapped(map: &str, uid: u32) -> bool {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `om-private` (lib) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.56s
+     Running tests/mlx_pieces.rs (target/release/build/om-drive/5576816f1bb8cf21/out/mlx_pieces-5576816f1bb8cf21)
+
+running 1 test
+test long_pieces_together_and_reused_give_the_reply_alone ... 
+piece 256: resume_value=false checkpoint_stride=Some(1) states=132
+piece 256: requests 1.. ran together, 258 ids in one step of several at most
+piece 256: requests 4.. ran together, 256 ids in one step of several at most
+piece 256: request 1: reuse 0, 16 ids equal, 20 pages equal
+piece 256: request 2: reuse 0, 16 ids equal, 31 pages equal
+piece 256: request 3: reuse 0, 16 ids equal, 40 pages equal
+piece 256: request 4: reuse 1152, 16 ids equal, 21 pages equal
+piece 256: request 5: reuse 1856, 16 ids equal, 32 pages equal
+piece 256: request 6: reuse 2496, 16 ids equal, 41 pages equal
+piece 256: PASS, 6 requests, 185 pages byte-equal
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 80.49s
+

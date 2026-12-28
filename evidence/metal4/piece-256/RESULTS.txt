@@ -28,3 +28,8 @@ The default, 2026-12-28 20:15Z. The owner set 256 as the default before H5 was
 read ("Set 256 token pieces to default"). The written decision wanted H5 first;
 this is the owner's change to it, not a pass of H5. H5 still runs
 (piece-edges.yml) and is read here. If it fails at 256, the default is wrong.
+
+H5, 8 bit, 2026-12-28 20:22Z, hosted M1, commit 0b483c27, Actions run 52374543314 (edges-8bit-256.txt,
+edges-8bit-512.txt, edges-env-8bit.txt): PASS at 256 and at 512. Six requests, three together, three of them reusing
+1,152, 1,856 and 2,496 tokens: 185 pages equal byte for byte and every reply equal to the one alone, on the served
+plan's own fields. 4 bit: not run yet (the job was cancelled with no machine twice).
