@@ -23,14 +23,20 @@
 mod common;
 
 use common::*;
-use om_drive::lane::prefix_digest;
-use om_drive::{DraftLane, DraftLength, DraftSource, Driver, EngineSpec, LaneTables, RecallLane};
+use om_drive::lane::{prefix_digest, COUNTED_LANE};
+use om_drive::{
+    CountedLane, DraftLane, DraftLength, DraftSource, Driver, EngineSpec, LaneTables, RecallLane,
+};
 use om_engine_ir::model::Dtype;
-use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, SnapshotId, StepPlan};
+use om_engine_sys::engine::{
+    Engine, PageId, PoolConfig, Sample, SeqPlan, SeqTops, SnapshotId, StepPlan, StepReport,
+};
 use om_regulator::balance::Pools;
+use om_regulator::counted::{Counted, Lengths, HISTORY};
 use om_regulator::ir::chance::{Held as Kind, Price};
-use om_regulator::ir::proposal::ProposalVerdict;
+use om_regulator::ir::proposal::{ProposalKind, ProposalVerdict};
 use om_regulator::ir::regulator::{EventBody, Mode};
+use om_regulator::proposal::lane_key;
 use om_sched::types::Request;
 use om_torus::recall_store::{Rule, Store, Verdict, CARD_PARAMS};
 use std::collections::{BTreeMap, VecDeque};
@@ -513,6 +519,131 @@ fn the_pools_decide_the_length_in_acting_and_change_no_token() {
     );
 }
 
+/// What the model ranked for every token of `text` past `prompt`, from solo
+/// steps.
+fn ranks(f: &Fixture, text: &[u32], prompt: usize) -> Vec<SeqTops> {
+    let mut b = bench(f, (text.len() as u32).div_ceil(PT));
+    b.engine.set_tops(true).unwrap();
+    let mut out = Vec::new();
+    for (n, p) in (prompt..text.len()).enumerate() {
+        let (context, tokens) = match n {
+            0 => (0, text[..p].to_vec()),
+            _ => (p as u32 - 1, vec![text[p - 1]]),
+        };
+        let r = b.report(context, tokens, &[], n);
+        assert_eq!(r.seqs[0].tokens, [text[p]], "solo at {p}");
+        out.push(r.tops[0].clone());
+    }
+    out
+}
+
+/// Packet SPEC-D8. The counted lane, off the served path and on it: the run's
+/// tokens are those of the run without it, every draft it plans is the one the
+/// rule alone makes from the replies and the ranks of solo steps, and the run
+/// replays from its record.
+#[test]
+fn the_counted_lane_drafts_what_its_rule_says_and_changes_no_token() {
+    let prices = [(7, 230), (3, 160), (1, 115)];
+    let prices = prices.map(|(length, hundredths)| Price { length, hundredths });
+    // Without the prefix cache: a request admitted onto its last prompt token
+    // is not the regulator's yet, and the lane is not asked there.
+    let shape = Shape {
+        pages: 64,
+        prefix_cache: false,
+        ..one_at_a_time()
+    };
+    for (recurrent, after) in [(false, 0), (true, 36)] {
+        let f = Fixture::new(recurrent);
+        let spec = EngineSpec {
+            draft: Some(DraftLane {
+                length: DraftLength::MatchLength,
+                source: DraftSource::Counted(CountedLane {
+                    prices: prices.to_vec(),
+                    after,
+                }),
+                efe_beta: None,
+            }),
+            ..f.spec.clone()
+        };
+        // Prompts one past a page, so the lane is asked from their end on;
+        // the third repeats the first, and the fourth names a salt.
+        let mut reqs: Vec<Request> = [(3, 9), (4, 17), (3, 9), (3, 9), (5, 9), (3, 9)]
+            .iter()
+            .zip(1..)
+            .map(|(&(seed, n), id)| request(id, prompt(seed, n), 40))
+            .collect();
+        reqs[3].cache_salt = b"mine".to_vec();
+        reqs[4].stop_tokens = vec![0];
+        let (_, plain) = drive(&f, shape, &f.spec, &reqs);
+        let (d, got) = drive(&f, shape, &spec, &reqs);
+        assert_eq!(got, plain, "recurrent={recurrent}");
+
+        let mut rule = Counted::new(&prices, after, Lengths::Priced, HISTORY).unwrap();
+        let mut by_hand = Vec::new();
+        let mut held = 0;
+        for r in &reqs {
+            let text = [r.prompt.clone(), plain[&r.id].clone()].concat();
+            let ranks = ranks(&f, &text, r.prompt.len());
+            rule.pay(0, 0);
+            rule.open(r.id, &r.prompt, !r.cache_salt.is_empty());
+            let mut p = r.prompt.len();
+            while p < text.len() {
+                let cap = (r.prompt.len() + 40 - p - 1).min(16);
+                let draft = match cap {
+                    0 => Default::default(),
+                    _ => rule.draft(r.id, cap, &r.stop_tokens),
+                };
+                held += u32::from(draft.hold);
+                let n = draft.tokens.len();
+                let same = draft.tokens.iter().zip(&text[p..]);
+                let end = p + 1 + same.take_while(|(a, b)| a == b).count();
+                if n > 0 {
+                    by_hand.push((r.id, p as u32, n as u8, end as u32 - p as u32 - 1));
+                }
+                let at = p - r.prompt.len();
+                let rows: Vec<_> = ranks[at..at + end - p].iter().map(|t| t.rows[0]).collect();
+                rule.pay(n, end - p);
+                rule.take(
+                    r.id,
+                    text[p - 1],
+                    &text[p..end],
+                    &rows,
+                    &ranks[at + end - p - 1].last,
+                );
+                p = end;
+            }
+            rule.close(r.id);
+        }
+        let log = d.regulator_log().unwrap().unwrap();
+        let mut planned: Vec<(u64, u32, u8, u32)> = Vec::new();
+        let key = lane_key(COUNTED_LANE);
+        for r in log.receipts() {
+            match &r.body().event {
+                EventBody::Propose(b) => {
+                    let fields = b.header.fields();
+                    assert_eq!((b.key, fields.kind), (key, ProposalKind::Counted));
+                    assert_eq!(b.verdict, ProposalVerdict::Admitted);
+                    planned.push((b.seq.0, fields.prefix_len, b.header.len(), 0));
+                }
+                EventBody::Observe(o) if o.key == key => {
+                    planned.last_mut().unwrap().3 = u32::from(o.source.counts().1);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(planned, by_hand, "recurrent={recurrent}");
+        let (passes, drafted, accepted) = totals(&d.lane_tables().unwrap());
+        assert!(passes > 0 && accepted > 0 && accepted < drafted);
+        assert_eq!(held > 0, after > 0, "held={held}");
+
+        let dir = Dir::new(&format!("lane-counted-{recurrent}"));
+        let rec = d.finish(&dir.file("run")).unwrap();
+        om_drive::verify_run(&rec.dir, rec.digest, &spec, None).unwrap();
+        let e = om_drive::verify_run(&rec.dir, rec.digest, &f.spec, None);
+        assert!(e.unwrap_err().to_string().contains("scheduler policy"));
+    }
+}
+
 #[test]
 fn a_lane_the_configuration_cannot_hold_is_refused_by_name() {
     let f = Fixture::new(false);
@@ -605,20 +736,20 @@ struct Bench {
 
 const PT: u32 = 4;
 
-fn bench(f: &Fixture) -> Bench {
+fn bench(f: &Fixture, pages: u32) -> Bench {
     let mut engine = Engine::reference(
         &f.spec.model,
         Dtype::F32,
         f.identity.record().parts().weights.0,
         PoolConfig {
             page_tokens: PT,
-            page_count: 8,
+            page_count: pages,
             snapshot_count: if f.recurrent { 4 } else { 0 },
             max_in_flight: 1,
         },
     )
     .unwrap();
-    let pages = engine.alloc_pages(8).unwrap();
+    let pages = engine.alloc_pages(pages).unwrap();
     let snaps = if f.recurrent {
         engine.alloc_snapshots(4).unwrap()
     } else {
@@ -640,6 +771,11 @@ impl Bench {
         drafts: &[u32],
         n: usize,
     ) -> (Vec<u32>, u32) {
+        let r = self.report(context, tokens, drafts, n);
+        (r.seqs[0].tokens.clone(), r.seqs[0].accepted_drafts)
+    }
+
+    fn report(&mut self, context: u32, tokens: Vec<u32>, drafts: &[u32], n: usize) -> StepReport {
         let rows = context + tokens.len() as u32 + drafts.len() as u32;
         let snap = |i: usize| self.snaps.get(i % 2).copied();
         let plan = StepPlan {
@@ -655,8 +791,7 @@ impl Bench {
                 emit_logits: false,
             }],
         };
-        let r = self.engine.run_drafted(&plan, drafts).unwrap();
-        (r.seqs[0].tokens.clone(), r.seqs[0].accepted_drafts)
+        self.engine.run_drafted(&plan, drafts).unwrap()
     }
 
     fn bytes(&mut self) -> Held {
@@ -686,7 +821,7 @@ fn exact_verify(recurrent: bool) {
     let f = Fixture::new(recurrent);
     let prompt = prompt(4, 6);
     // Solo: the prompt, then six decode steps.
-    let mut solo = bench(&f);
+    let mut solo = bench(&f, 8);
     let (t, _) = solo.step(0, prompt.clone(), &[], 0);
     let mut ys = vec![t[0]];
     let mut after = Vec::new();
@@ -698,7 +833,7 @@ fn exact_verify(recurrent: bool) {
     }
     // ys[0] is the prompt's token, ys[k] the k-th decode step's.
     for accept in 0..=5usize {
-        let mut drafted = bench(&f);
+        let mut drafted = bench(&f, 8);
         drafted.step(0, prompt.clone(), &[], 0);
         let before = drafted.bytes();
         // Five drafts: the solo run's next tokens, the one after `accept`

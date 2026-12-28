@@ -16,7 +16,7 @@
 
 use crate::config::{DriveConfig, EngineSpec, Executor, LengthHistory, MlxSource, SchedPolicy};
 use crate::journal::{CheckpointParts, Journal};
-use crate::lane::{DraftLane, DraftingPolicy, LaneState, LaneTables};
+use crate::lane::{DraftLane, DraftSource, DraftingPolicy, LaneState, LaneTables, MLX_DRAFTS};
 use crate::map;
 use crate::policy::{
     prefill_choice, refuse, refused_enumeration, speculation_choice, Inner, Knowledge, RegSide,
@@ -34,7 +34,7 @@ use om_engine_ir::model::{
     RotaryPairs,
 };
 use om_engine_ir::substrate::{Accelerator, Backend, Substrate};
-use om_engine_sys::engine::{Engine, PageId, Pending, PoolConfig, SnapshotId, StepReport};
+use om_engine_sys::engine::{Engine, PageId, Pending, PoolConfig, SeqTops, SnapshotId, StepReport};
 use om_intel::kernels::{bind, needs, Machine, Need, Registry};
 use om_intel::resolve::Purpose;
 use om_intel::speculation::{speculation_options, Candidate, Pass};
@@ -292,6 +292,11 @@ fn mlx_engine(
     if source.math == om_engine_sys::engine::Math::Fixed {
         settings.math = om_engine_sys::engine::Math::Fixed;
     }
+    // The executor verifies drafts, in passes of 2, 4, 8 and 16 rows
+    // (PR-VERIFY-M-1, R-036), only when it was created to.
+    if spec.draft.is_some() {
+        settings.test_arm = om_engine_sys::engine::TestArm::Verify;
+    }
     om_core::mlx::mlx_engine(
         identity,
         om_core::mlx::MlxCheckpoint {
@@ -430,6 +435,23 @@ fn check_config(cfg: &DriveConfig) -> Result<(), OmError> {
     Ok(())
 }
 
+/// What a step wrote, by sequence: the token before, the tokens, and what the
+/// model ranked. Nothing without ranks (`Engine::set_tops`).
+fn wrote<'a>(
+    plan: &StepPlan,
+    report: &'a StepReport,
+    produced: &[(u64, u32)],
+) -> Vec<(u64, u32, Vec<u32>, &'a SeqTops)> {
+    let of = |id| produced.iter().filter(move |p| p.0 == id).map(|p| p.1);
+    let seqs = plan.seqs().iter().zip(&report.tops).enumerate();
+    seqs.filter_map(|(i, (s, tops))| {
+        let tokens: Vec<u32> = of(s.seq_id).collect();
+        let before = *plan.query_tokens(i)?.last()?;
+        (!tokens.is_empty()).then_some((s.seq_id, before, tokens, tops))
+    })
+    .collect()
+}
+
 impl Pipeline {
     pub fn open(
         cfg: &DriveConfig,
@@ -447,9 +469,9 @@ impl Pipeline {
     /// `backend` is the executor `engine` was built with; an acting
     /// regulator is held to its lossless sets. `kernels` are the kernels the
     /// run binds, written into every step receipt (K-R3). `lane` turns the
-    /// draft lane on (packet B1-LANE); it is refused on any executor but the
-    /// reference one, and with a regulator too small for two keys per
-    /// sequence.
+    /// draft lane on (packet B1-LANE); it is refused with a regulator too
+    /// small for two keys per sequence, and beside an acting one on the MLX
+    /// executor.
     // Each argument is one independent input of the run (the merge of K-R3's
     // kernels and B1-LANE's lane made it eight).
     #[allow(clippy::too_many_arguments)]
@@ -489,12 +511,24 @@ impl Pipeline {
         check_config(cfg)?;
         if let Some(l) = &lane {
             l.check()?;
-            if backend != Backend::Reference {
+            // Acting would choose between lengths, and more than one is no
+            // lossless set on MLX; lane N chooses its own.
+            let own = matches!(l.source, DraftSource::Counted(_));
+            if reg.mode() == Mode::Acting && (own || backend != Backend::Reference) {
                 return Err(refuse(
                     "drive.lane",
-                    "the draft lane verifies on the reference executor only; the MLX engine verifies drafts in its test arm alone",
-                    format!("executor={}", backend.name()),
+                    "an acting regulator does not choose lengths for the counted lane, nor on the MLX executor",
+                    format!("executor={}, lane={:?}", backend.name(), l.source),
                 ));
+            }
+            if let (DraftSource::Counted(c), Backend::Mlx) = (&l.source, backend) {
+                if let Some(p) = c.prices.iter().find(|p| !MLX_DRAFTS.contains(&p.length)) {
+                    return Err(refuse(
+                        "drive.lane",
+                        "a priced length is none the MLX executor verifies in one pass",
+                        format!("length={}, verified={MLX_DRAFTS:?}", p.length),
+                    ));
+                }
             }
             if l.pools().is_some() && reg.mode() == Mode::Off {
                 return Err(refuse(
@@ -525,6 +559,9 @@ impl Pipeline {
             }
         }
         let mut engine = engine;
+        if let Some(DraftSource::Counted(_)) = lane.as_ref().map(|l| &l.source) {
+            engine.set_tops(true)?;
+        }
         if served.depth > 1 {
             // Two steps in flight: the recorder cannot read a step's pages
             // live (the next step may already be writing them), so the engine
@@ -553,7 +590,8 @@ impl Pipeline {
         let prep = forward_prep(&identity, env);
         let lane_state = lane
             .clone()
-            .map(|l| LaneState::new(l, identity.digest(), reg.policy_digest()));
+            .map(|l| LaneState::new(l, identity.digest(), reg.policy_digest()))
+            .transpose()?;
         let lane_key = lane_state.as_ref().map(|l| l.key);
         let shared = Rc::new(RefCell::new(Shared {
             reg,
@@ -1385,6 +1423,16 @@ impl Pipeline {
         // could not be read, the recorder cannot write the step and the
         // contract is broken.
         let pre = (self.depth == 1).then(|| self.rec.before(&mut self.engine, plan));
+        // Lane N wants drafts next: no plain step is queued behind this one.
+        let hold = self
+            .shared
+            .borrow_mut()
+            .lane
+            .as_mut()
+            .map(|l| std::mem::take(&mut l.hold));
+        if let Some(hold) = hold {
+            self.engine.hold_ahead(hold)?;
+        }
         let state = match self.engine.submit(&eplan, &drafts, &relay) {
             Ok(pending) => SubState::Engine { pending, pre },
             Err(f) => match map::classify(&f) {
@@ -1550,8 +1598,12 @@ impl Pipeline {
             .lane
             .as_mut()
             .and_then(|l| l.planned.take());
+        let drafted = planned.as_ref().map_or(0, |p| p.tokens.len());
         match executed {
             Executed::Failed { status, text } => {
+                if let Some(l) = self.shared.borrow_mut().lane.as_mut() {
+                    l.learn(drafted, &[]);
+                }
                 self.keep_failure(plan.plan_id(), status, text);
                 for s in plan.seqs() {
                     self.shared
@@ -1614,7 +1666,11 @@ impl Pipeline {
                 if let (Some(p), Some(lane)) = (&planned, self.lane_key) {
                     self.conclude_lane(plan, &report, p, lane)?;
                 }
+                let wrote = wrote(plan, &report, &produced);
                 let mut sh = self.shared.borrow_mut();
+                if let Some(l) = sh.lane.as_mut() {
+                    l.learn(drafted, &wrote);
+                }
                 for (id, token) in &produced {
                     if let Some(l) = sh.lane.as_mut() {
                         l.follow(*id, *token);

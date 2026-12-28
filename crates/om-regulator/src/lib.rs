@@ -23,6 +23,8 @@
 //! - [`balance`]: how long a stored draft should be, by what drafts of its
 //!   kind would have saved so far (packet POOLS); a caller asks it by the
 //!   Chance event and pays in what followed by the Settled event;
+//! - [`counted`]: what to draft where nothing repeats, by counting how often
+//!   each kind of hint was right (packet SPEC-D8);
 //! - [`retired`]: the probability an observed outcome had before and after
 //!   the law's update (§3.7.1 L7a), recorded by the Observe receipt;
 //! - [`proposal`]: the one admission rule for a draft proposal (packet
@@ -97,6 +99,7 @@ pub mod balance;
 pub mod belief;
 pub mod benefit;
 pub mod cordic;
+pub mod counted;
 pub mod drift;
 pub mod epistemic;
 pub mod fixed;

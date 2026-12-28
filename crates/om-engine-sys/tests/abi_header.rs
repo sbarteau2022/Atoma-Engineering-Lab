@@ -213,7 +213,7 @@ fn every_bound_call_has_the_header_s_arguments_and_answer() {
             bound += 1;
         }
     }
-    assert_eq!(bound, 41);
+    assert_eq!(bound, 44);
     let callback = "typedef void (*rt_complete_fn)(void* ctx, uint64_t ticket);";
     assert!(HEADER.contains(callback));
     let bound = "type CompleteFn = unsafe extern \"C\" fn(*mut c_void, u64);";

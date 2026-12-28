@@ -506,6 +506,7 @@ fn a_sequence_status_stays_that_sequences_and_ends_only_it() {
         logits: vec![],
         receipt_sha256: [3; 32],
         capture: None,
+        tops: vec![],
         encode_ns: 0,
         gpu_ns: 0,
         timeline: om_engine_sys::engine::Timeline {

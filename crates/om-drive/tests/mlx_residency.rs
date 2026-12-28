@@ -17,8 +17,9 @@ use om_core::ir::{
 use om_core::{Attach, CoreLog, Entry, GeometryExtras, Identity, ModelSource, StepReceipt};
 use om_drive::width::WidthSeeds;
 use om_drive::{
-    regulator_policy, unit_weights, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch,
-    MlxSource, Outcome, PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
+    lane_regulator_policy, regulator_policy, unit_weights, CountedLane, DraftLane, DraftLength,
+    DraftSource, DriveConfig, Driver, EngineSpec, Executor, MemoryWatch, MlxSource, Outcome,
+    PlannedMemory, Service, ShutdownMode, SpawnOptions, SubmitSpec,
 };
 use om_engine_ir::fact::Fact;
 use om_engine_ir::model::Dtype;
@@ -26,6 +27,7 @@ use om_engine_sys::engine::{
     AttnRead, Math, MlxSettings, MoePath, StateCounts, TestArm, PAGED_DECODE_BUILT,
 };
 use om_ir::digest::Digest32;
+use om_regulator::ir::chance::Price;
 use om_regulator::ir::regulator::Mode;
 use om_sched::types::{Lane, Request, RequestSampling, SchedulerConfig};
 use std::collections::BTreeMap;
@@ -612,6 +614,176 @@ fn step_stream() {
             );
         }
     }
+}
+
+/// The spec with the draft lane `OM_STEP_DRAFT` names, `off`, `lookup` or
+/// `counted:N=C,...,after=C` in hundredths of a plain step, and the regulator
+/// as the server starts it (`--regulator shadow`).
+fn drafting(spec: &EngineSpec, sched: SchedulerConfig, lane: &str) -> (EngineSpec, DriveConfig) {
+    let (mut spec, mut config, weights) = (spec.clone(), config(sched), unit_weights().unwrap());
+    let source = match lane.strip_prefix("counted:") {
+        Some(stated) => {
+            let mut c = CountedLane {
+                prices: Vec::new(),
+                after: 0,
+            };
+            for part in stated.split(',') {
+                let (name, cost) = part.split_once('=').unwrap();
+                let hundredths = cost.parse().unwrap();
+                match name.parse() {
+                    Ok(length) => c.prices.push(Price { length, hundredths }),
+                    Err(_) => c.after = hundredths,
+                }
+            }
+            DraftSource::Counted(c)
+        }
+        None => DraftSource::Session,
+    };
+    let running = config.sched.max_running;
+    config.regulator = if lane == "off" {
+        regulator_policy(Mode::Shadow, running, weights).unwrap()
+    } else {
+        spec.draft = Some(DraftLane {
+            length: DraftLength::MatchLength,
+            source,
+            efe_beta: None,
+        });
+        lane_regulator_policy(Mode::Shadow, 2 * running, weights).unwrap()
+    };
+    (spec, config)
+}
+
+/// Verify passes, drafts, accepted drafts.
+fn drafts(driver: &Driver) -> (u64, u64, u64) {
+    let tables = driver.lane_tables().unwrap_or_default();
+    let rows = tables.cost.values();
+    rows.fold((0, 0, 0), |a, r| {
+        (a.0 + r.passes, a.1 + r.drafted, a.2 + r.accepted)
+    })
+}
+
+/// Packet DRAFT-M1 (evidence/metal4/draft-m1/PREREG.txt): the prompts of
+/// `OM_STEP_PROMPTS` one after another through one driver, until a token of
+/// `OM_STEP_STOP` or `OM_STEP_NEW` tokens, under the lane of `OM_STEP_DRAFT`
+/// (`drafting`). One line a prompt, times from its submission, and one line of
+/// totals, for scripts/bench/draft_read.py.
+#[test]
+#[ignore = "prints times"]
+fn draft_stream() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
+    let ids = |l: &str| -> Vec<u32> { l.split(' ').map(|t| t.parse().unwrap()).collect() };
+    println!(); // the harness leaves its own line open
+    let text = std::fs::read_to_string(var("OM_STEP_PROMPTS")).unwrap();
+    let prompts: Vec<Vec<u32>> = text.lines().map(ids).collect();
+    let (new, stop): (u32, _) = (
+        var("OM_STEP_NEW").parse().unwrap(),
+        ids(&var("OM_STEP_STOP")),
+    );
+    let (mut spec, identity) = attach(&PathBuf::from(var("OM_STEP_MODEL")));
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (true, true);
+    // The server's page.
+    let longest = prompts.iter().map(Vec::len).max().unwrap() as u32;
+    let sched = sched(&spec, 64, (longest + new).div_ceil(64), 6, 1);
+    let (spec, config) = drafting(&spec, sched, &var("OM_STEP_DRAFT"));
+    let mut driver = Driver::open(config, &spec, identity).unwrap();
+    for (i, prompt) in prompts.into_iter().enumerate() {
+        let mut request = request(i, prompt, new);
+        request.stop_tokens.clone_from(&stop);
+        let (before, start) = (driver.stats().steps, std::time::Instant::now());
+        driver.submit(request).unwrap();
+        let (mut tokens, mut at) = (Vec::new(), Vec::new());
+        while !driver.core().is_idle() {
+            driver.step().unwrap();
+            let now = start.elapsed().as_nanos();
+            for (_, token) in driver.take_produced() {
+                tokens.push(token);
+                at.push(now);
+            }
+        }
+        driver.run_until_idle().unwrap();
+        let steps = driver.stats().steps - before;
+        println!(
+            "{{\"prompt\": {i}, \"tokens\": {tokens:?}, \"at_ns\": {at:?}, \"steps\": {steps}}}"
+        );
+    }
+    let (passes, drafted, accepted) = drafts(&driver);
+    println!("{{\"passes\": {passes}, \"drafted\": {drafted}, \"accepted\": {accepted}}}");
+}
+
+/// Packet DRAFT-M1: with the real weights `lane` changes no token, and after
+/// every step the recurrent state is the one plain steps leave at that
+/// position. `ahead`: with the next step enqueued behind each. Returns the
+/// steps the lane's run took from there.
+fn a_lane_changes_nothing(lane: &str, ahead: bool) -> Option<u64> {
+    let Some(dir) = std::env::var_os("OM_MLX_MODEL_4BIT").map(PathBuf::from) else {
+        println!("not run (OM_MLX_MODEL_4BIT unset)");
+        return None;
+    };
+    let (mut spec, identity) = attach(&dir);
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    (source.overlap, source.state_residency) = (ahead, ahead);
+    // A text that repeats, asked twice, so that some drafts are right.
+    let said = [passage(0, 12), passage(0, 12), passage(0, 6)].concat();
+    let run = |lane: &str| {
+        let clock = std::time::Instant::now();
+        let (spec, config) = drafting(&spec, sched(&spec, PAGE, 3, 6, 1), lane);
+        let mut driver = Driver::open(config, &spec, identity.clone()).unwrap();
+        let mut tokens = Vec::new();
+        for i in 0..2 {
+            driver.submit(request(i, said.clone(), 16)).unwrap();
+            driver.run_until_idle().unwrap();
+            tokens.push(driver.take_produced().into_iter().map(|p| p.1).collect());
+        }
+        let log = driver.core_log().unwrap();
+        // By where the next step of the request begins.
+        let mut states: BTreeMap<(u64, u32), Digest32> = BTreeMap::new();
+        for id in 1..=2 {
+            let steps: Vec<_> = steps_of(&log, id).map(StepReceipt::body).collect();
+            for pair in steps.windows(2) {
+                let Reported::Value(Some(state)) = pair[0].state_after else {
+                    panic!("a step without its state's digest");
+                };
+                states.insert((id, pair[1].position_start), state);
+            }
+        }
+        let (drafts, used) = (drafts(&driver), driver.overlap().unwrap().used);
+        println!(
+            "{lane}: ahead={used} (passes, drafted, accepted)={drafts:?} in {:?}",
+            clock.elapsed()
+        );
+        (tokens, states, drafts, used)
+    };
+    let (tokens, states, none, plain): (Vec<Vec<u32>>, _, _, _) = run("off");
+    assert_eq!(plain > 0, ahead);
+    let (got, after, drafts, used) = run(lane);
+    assert_eq!(got, tokens);
+    assert!(after.iter().all(|(at, state)| states[at] == *state));
+    assert_eq!(none, (0, 0, 0));
+    assert!(after.len() < states.len() && drafts.2 > 0);
+    Some(used)
+}
+
+#[test]
+fn the_lookup_lane_changes_no_token_and_no_state_of_the_4bit_model() {
+    // It drafts wherever the text repeats, so that few steps follow a plain one.
+    a_lane_changes_nothing("lookup", true);
+}
+
+#[test]
+fn the_counted_lane_changes_no_token_and_no_state_of_the_4bit_model() {
+    let used = a_lane_changes_nothing("counted:7=260,3=180,1=127,after=0", false);
+    assert!(used.is_none_or(|n| n == 0));
+}
+
+#[test]
+fn the_counted_lane_beside_steps_ahead_changes_nothing_of_the_4bit_model() {
+    let used = a_lane_changes_nothing("counted:7=260,3=180,1=127,after=36", true);
+    assert!(used.is_none_or(|n| n > 0));
 }
 
 /// What a load holds and what each pass takes (A1 to A4 of

@@ -271,6 +271,9 @@ struct rt_engine {
     uint32_t math = RT_MATH_LIBRARY;              // rt_engine_set_math
     uint32_t gdn_verify = RT_GDN_VERIFY_KEEP;     // rt_engine_set_gdn_verify (packet GDN-REPLAY)
     bool capture = false;  // rt_engine_set_capture (packet ASYNC-1)
+    bool tops = false;                       // rt_engine_set_tops (packet DRAFT-M1)
+    uint64_t tops_ticket = 0;                // the ticket collected last
+    std::vector<rt::SeqOutput> tops_of;      // its sequences: ids and odds only
     // Collected tickets' captures, kept until rt_capture_release.
     std::unordered_map<uint64_t, std::vector<Captured>> captures;
     // Worker-only: the outputs of the step the worker ran last, by seq_id. A
@@ -753,6 +756,7 @@ struct rt_engine {
                 o.tokens.clear();
                 o.accepted_drafts = 0;
                 o.logits.clear();
+                o.top_ids.clear();
                 o.error = std::move(u.second);
             }
             // An executor may reject individual sequences (e.g. draft_count > 0
@@ -1418,6 +1422,71 @@ int32_t rt_engine_set_capture(rt_engine* engine, uint32_t on, rt_error* err) {
     });
 }
 
+int32_t rt_engine_set_tops(rt_engine* engine, uint32_t on, rt_error* err) {
+    static const char kSite[] = "rt_engine_set_tops";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (on > 1u) rt::fail(RT_INVALID_ARGUMENT, Diag("on: need 0 or 1").kv("got", on));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", on));
+        if (engine->submitted != 0)
+            rt::fail(RT_BUSY, Diag("ranks are fixed once a plan has been submitted")
+                                  .kv("submitted", engine->submitted)
+                                  .kv("asked", on));
+        engine->executor->set_tops(on == 1u);
+        engine->tops = on == 1u;
+    });
+}
+
+int32_t rt_engine_tops_get(const rt_engine* engine, uint64_t ticket, uint64_t seq_id, uint32_t* ids,
+                           uint64_t ids_capacity, uint32_t last[RT_TOP_LAST], uint32_t odds[RT_TOP_LAST],
+                           uint64_t* tokens, rt_error* err) {
+    static const char kSite[] = "rt_engine_tops_get";
+    if (!engine) return null_arg(err, kSite, "engine");
+    if (!ids && ids_capacity != 0) return null_arg(err, kSite, "ids");
+    if (!last) return null_arg(err, kSite, "last");
+    if (!odds) return null_arg(err, kSite, "odds");
+    if (!tokens) return null_arg(err, kSite, "tokens");
+    return guarded(err, kSite, [&] {
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (!engine->tops || ticket == 0 || ticket != engine->tops_ticket)
+            rt::fail(RT_UNKNOWN_TICKET, Diag("no ranks for this ticket; not the one collected last, or ranks off")
+                                            .kv("ticket", ticket)
+                                            .kv("collected_last", engine->tops_ticket)
+                                            .kv("ranks", engine->tops ? "on" : "off"));
+        for (const rt::SeqOutput& s : engine->tops_of) {
+            if (s.seq_id != seq_id) continue;
+            if (ids_capacity < s.top_ids.size())
+                rt::fail(RT_INVALID_ARGUMENT, Diag("ids: buffer too small")
+                                                  .kv("ids_capacity", ids_capacity)
+                                                  .kv("need", uint64_t(s.top_ids.size())));
+            std::copy(s.top_ids.begin(), s.top_ids.end(), ids);
+            *tokens = s.top_ids.size() / RT_TOP_IDS;
+            if (*tokens == 0) return;
+            std::copy(s.top_last.begin(), s.top_last.end(), last);
+            std::copy(s.top_odds.begin(), s.top_odds.end(), odds);
+            return;
+        }
+        rt::fail(RT_INVALID_ARGUMENT, Diag("the step had no such sequence").kv("ticket", ticket).kv("seq_id", seq_id));
+    });
+}
+
+int32_t rt_engine_hold_ahead(rt_engine* engine, uint32_t on, rt_error* err) {
+    static const char kSite[] = "rt_engine_hold_ahead";
+    if (!engine) return null_arg(err, kSite, "engine");
+    return guarded(err, kSite, [&] {
+        if (on > 1u) rt::fail(RT_INVALID_ARGUMENT, Diag("on: need 0 or 1").kv("got", on));
+        std::lock_guard<std::mutex> lk(engine->mu);
+        if (engine->shutting_down) rt::fail(RT_SHUTDOWN, Diag("engine is shutting down").kv("asked", on));
+        // The worker reads it once it has the step's graph.
+        if (engine->in_flight != 0)
+            rt::fail(RT_BUSY, Diag("a step is in flight; whether one is enqueued ahead changes between steps")
+                                  .kv("in_flight", engine->in_flight)
+                                  .kv("asked", on));
+        engine->executor->hold_ahead(on == 1u);
+    });
+}
+
 int32_t rt_capture_read(rt_engine* engine, uint64_t ticket, uint32_t kind, uint32_t index,
                         uint32_t generation, void* out, uint64_t bytes, rt_error* err) {
     static const char kSite[] = "rt_capture_read";
@@ -1851,6 +1920,10 @@ static int32_t collect_impl(const char* site, rt_engine* engine, uint64_t ticket
         }
 
         if (t.capture) engine->captures[ticket] = std::move(t.captured);
+        if (engine->tops) {
+            engine->tops_ticket = ticket;
+            engine->tops_of = std::move(t.out.seqs);
+        }
         engine->tickets.erase(it);
         --engine->in_flight;
     });

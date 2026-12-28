@@ -115,7 +115,9 @@ pub use driver::{
 pub use front::{
     Service, ServiceHandle, ShutdownEnd, SpawnOptions, SubmitError, SubmitSpec, TokenStream,
 };
-pub use lane::{DraftLane, DraftLength, DraftSource, LaneTables, RecallLane, SessionRead};
+pub use lane::{
+    CountedLane, DraftLane, DraftLength, DraftSource, LaneTables, RecallLane, SessionRead,
+};
 pub use memory::{MemoryReport, MemorySeen, MemoryWatch, PlannedMemory};
 pub use pipeline::{served_depth, ServedDepth, StepFailure, MAX_FAILURES_KEPT};
 pub use run::{

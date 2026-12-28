@@ -11,7 +11,9 @@ use om_engine_ir::model::{
     Attention, Dtype, FamilyStatus, FfnKind, LayerDescription, Mixer, ModelDescription,
     ModelNumerics, Origin, Position, RopeKind, RopeLayout, RopeOrigin, RotaryPairs, Span,
 };
-use om_engine_sys::engine::{Engine, PageId, PoolConfig, Sample, SeqPlan, StepPlan, StepProgram};
+use om_engine_sys::engine::{
+    Engine, PageId, PoolConfig, Sample, SeqPlan, SeqTops, StepPlan, StepProgram, TOP_IDS, TOP_LAST,
+};
 
 fn attention() -> LayerDescription {
     LayerDescription {
@@ -524,6 +526,77 @@ fn drafts_are_accepted_while_they_are_the_solo_steps_tokens() {
     assert_eq!(report.seqs[0].accepted_drafts, 2);
     assert_eq!(report.logits.len(), 4 * 256);
     assert_eq!(report.logits[..3 * 256], logits);
+}
+
+/// Packet DRAFT-M1: with ranks on a step returns, for every token it gives,
+/// the eight best of the row it was picked from, in the order a stable sort of
+/// that row's logits has, and of the last row the 64 best and how unlikely;
+/// the step itself is the one without. A seeded sequence has none.
+#[test]
+fn the_ranks_are_a_stable_sort_of_each_kept_row_and_change_nothing() {
+    let run = |ranks: bool| {
+        let mut e = engine(true);
+        e.set_tops(ranks).unwrap();
+        let (first, pages) = prefill(&mut e, Sample::Greedy);
+        let one = e.run_detailed(&first).unwrap();
+        let mut plan = decode(&mut e, &first, 5, one.seqs[0].tokens[0], &pages);
+        let guess = e.run(&plan).unwrap().seqs[0].tokens[0];
+        // The same position again, the token it gave drafted and a wrong one after it.
+        let two = e.run_drafted(&plan, &[guess, (guess + 1) % 256]).unwrap();
+        plan.seqs[0].sample = Sample::Seeded {
+            seed: 1,
+            temperature: 1.0,
+            top_k: 0,
+            top_p: 1.0,
+        };
+        let three = e.run_detailed(&plan).unwrap();
+        (one, two, three)
+    };
+    let (one, two, three) = run(true);
+    let (a, b, c) = run(false);
+    for (on, off) in [(&one, &a), (&two, &b), (&three, &c)] {
+        assert_eq!((&on.seqs, &on.logits), (&off.seqs, &off.logits));
+        assert_eq!(on.receipt_sha256, off.receipt_sha256);
+        assert!(off.tops.is_empty());
+    }
+    assert_eq!(three.tops, [SeqTops::default()]);
+    assert!(two.seqs[0].tokens.len() >= 2, "a draft was accepted");
+    for r in [&one, &two] {
+        let t = &r.tops[0];
+        assert_eq!(t.rows.len(), r.seqs[0].tokens.len());
+        let mut last = Vec::new();
+        for (row, ranks) in r.logits.chunks(256).zip(&t.rows) {
+            let mut order: Vec<u32> = (0..256).collect();
+            order.sort_by(|x, y| row[*y as usize].total_cmp(&row[*x as usize]));
+            assert_eq!(ranks[..], order[..TOP_IDS]);
+            let sum: f64 = row.iter().map(|v| f64::from(*v).exp()).sum();
+            let odds = |t: &u32| {
+                let p = f64::from(row[*t as usize]).exp() / sum;
+                (*t, (-p.ln() * 1000.0).round() as u32)
+            };
+            last = order[..TOP_LAST].iter().map(odds).collect();
+        }
+        assert_eq!(t.last, last);
+    }
+}
+
+/// Packet DRAFT-M1: ranks are fixed at the first step; holding the step ahead
+/// back is not, and is a no-op where nothing is enqueued ahead.
+#[test]
+fn ranks_are_fixed_at_the_first_step_and_the_step_ahead_is_not() {
+    let mut e = engine(true);
+    e.hold_ahead(true).unwrap();
+    let (plan, _) = prefill(&mut e, Sample::Greedy);
+    let pending = e.submit(&plan, &[], &[]).unwrap();
+    let busy = |r: Result<(), om_ir::OmError>| {
+        let m = r.unwrap_err().to_string();
+        assert!(m.contains("BUSY"), "{m}");
+    };
+    busy(e.set_tops(true));
+    busy(e.hold_ahead(false));
+    assert!(e.collect(pending).unwrap().tops.is_empty());
+    e.hold_ahead(false).unwrap();
+    busy(e.set_tops(true));
 }
 
 /// A cached digest of a page holds while its stamp does, so every call that

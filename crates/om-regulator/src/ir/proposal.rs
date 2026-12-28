@@ -25,7 +25,7 @@
 //!
 //! ```text
 //! proposal = "om-proposal" (11 bytes)  version:u16 (=1)
-//!            kind:u8 (0x01 lookup | 0x02 prefill | 0x03 recall)
+//!            kind:u8 (0x01 lookup | 0x02 prefill | 0x03 recall | 0x04 counted)
 //!            model:digest  prefix:digest  prefix_len:u32  policy:digest
 //!            made_at_step:u64  expires_after_steps:u64
 //!            count:u8 (1..=16)  token:u32*
@@ -64,6 +64,9 @@ pub enum ProposalKind {
     /// A continuation read from a store of earlier sessions (lane R, the
     /// toroidal recall store, `om_torus::recall_store`).
     Recall,
+    /// The likeliest line of every hint the run has, each trusted as often as
+    /// its kind was right (lane N, `crate::counted`, packet SPEC-D8).
+    Counted,
 }
 
 impl ProposalKind {
@@ -72,6 +75,7 @@ impl ProposalKind {
             ProposalKind::Lookup => 0x01,
             ProposalKind::Prefill => 0x02,
             ProposalKind::Recall => 0x03,
+            ProposalKind::Counted => 0x04,
         }
     }
 
@@ -80,6 +84,7 @@ impl ProposalKind {
             0x01 => Some(ProposalKind::Lookup),
             0x02 => Some(ProposalKind::Prefill),
             0x03 => Some(ProposalKind::Recall),
+            0x04 => Some(ProposalKind::Counted),
             _ => None,
         }
     }
@@ -403,6 +408,7 @@ mod tests {
             ProposalKind::Lookup,
             ProposalKind::Prefill,
             ProposalKind::Recall,
+            ProposalKind::Counted,
         ] {
             let p = Proposal::new(ProposalFields { kind, ..fields() }, vec![5, 6, 7]).unwrap();
             let b = p.encode();
@@ -462,7 +468,7 @@ mod tests {
         let e = Proposal::decode(&b).unwrap_err().to_string();
         assert!(e.contains("offset=11") && e.contains("version=2"), "{e}");
         let mut b = good.clone();
-        b[13] = 0x04;
+        b[13] = 0x05;
         let e = Proposal::decode(&b).unwrap_err().to_string();
         assert!(e.contains("offset=13") && e.contains("kind"), "{e}");
         let mut b = good.clone();

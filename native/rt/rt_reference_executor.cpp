@@ -43,6 +43,7 @@
 #include "rt_executor.h"
 #include "rt_attention_reference.h"
 #include "rt_position.h"
+#include "rt_tops.h"
 
 #include <algorithm>
 #include <cmath>
@@ -118,6 +119,13 @@ public:
     }
 
     uint32_t determinism_modes() const override { return RT_MODE_DETERMINISTIC | RT_MODE_FAST; }
+    void set_tops(bool on) override {
+        if (on && vocab_ < RT_TOP_LAST)
+            fail(RT_UNSUPPORTED, Diag("reference executor: the vocabulary is smaller than the ranks asked for")
+                                     .kv("vocab", vocab_)
+                                     .kv("ranks", RT_TOP_LAST));
+        tops_ = on;
+    }
     uint64_t page_floats() const override { return layout_.page_floats(); }
     uint64_t snapshot_floats() const override { return snapshot_floats_; }
 
@@ -294,6 +302,7 @@ public:
             SeqOutput& so = out.seqs[orig[i]];
             so.tokens.clear();
             so.logits.clear();
+            so.top_ids.clear();
             uint32_t accepted = 0;
             int32_t st = RT_OK;
             for (uint32_t j = 0; j <= D; ++j) {
@@ -319,6 +328,11 @@ public:
                 if (s.emit_logits) so.logits.insert(so.logits.end(), logits.begin(), logits.end());
                 if (so.tokens.size() == accepted) {
                     so.tokens.push_back(tok);
+                    if (tops_ && s.sample.kind == RT_SAMPLE_GREEDY) {
+                        so.top_last = top_ids<RT_TOP_LAST>(logits.data(), logits.size());
+                        so.top_ids.insert(so.top_ids.end(), so.top_last.begin(), so.top_last.begin() + RT_TOP_IDS);
+                        so.top_odds = top_odds(logits.data(), so.top_last, log_sum_exp(logits.data(), logits.size()));
+                    }
                     if (j < D && tok == plan.draft_tokens[plan.seqs[orig[i]].draft_offset + j]) ++accepted;
                 }
             }
@@ -326,6 +340,7 @@ public:
             if (st != RT_OK) {
                 so.tokens.clear();
                 so.logits.clear();
+                so.top_ids.clear();
                 continue;
             }
             so.accepted_drafts = accepted;
@@ -488,6 +503,7 @@ private:
     std::vector<rt_layer_desc> layers_;
     std::unique_ptr<TppeTable> tppe_;
     uint32_t vocab_ = 0;
+    bool tops_ = false;  // rt_engine_set_tops
     KvLayout layout_;
     uint64_t snapshot_floats_ = 0;
     std::vector<uint64_t> state_off_;
