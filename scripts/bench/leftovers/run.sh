@@ -5,10 +5,12 @@
 # Usage: run.sh record OUT     fetch the pinned prompts and the model, record its replies into OUT/rec (about 40 minutes
 #                              on 4 cores; other processors may give other bits, and so other replies at near-ties)
 #        run.sh replay OUT     check OUT/rec against evidence/regulator/leftovers/rec.sha256 and run every arm (minutes)
+#        run.sh parity OUT     check OUT/rec, then hold om-regulator's rule against the arm `ours-line` at every chance, at
+#                              the M1's prices and at made-up ones for all four of our passes (packet SPEC-D8; needs cargo)
 # Needs python3 with numpy; `record` also torch, transformers and pyarrow (PY=/path/to/python).
 set -euo pipefail
-WHAT=${1:?usage: run.sh record|replay OUT}
-OUT=${2:?usage: run.sh record|replay OUT}
+WHAT=${1:?usage: run.sh record|replay|parity OUT}
+OUT=${2:?usage: run.sh record|replay|parity OUT}
 PY=${PY:-python3}
 HERE=$(cd "$(dirname "$0")" && pwd)
 EVIDENCE=$(cd "$HERE/../../../evidence/regulator/leftovers" && pwd)
@@ -31,10 +33,25 @@ if [ "$WHAT" = record ]; then
   done
   exit
 fi
-[ "$WHAT" = replay ] || { echo "leftovers: no command $WHAT" >&2; exit 2; }
+[ "$WHAT" = replay ] || [ "$WHAT" = parity ] || { echo "leftovers: no command $WHAT" >&2; exit 2; }
 (cd "$OUT/rec" && sha256sum -c --quiet "$EVIDENCE/rec.sha256")
 files() { for kind in $KINDS; do printf '%s/rec/%s-%s.npz ' "$OUT" "$kind" "$1"; done | xargs | tr ' ' ,; }
 FIT=$(files fit) TEST=$(files test)
+if [ "$WHAT" = parity ]; then
+  cd "$HERE/../../.."
+  cargo test --release --locked -q -p om-regulator --test counted --no-run
+  held() { # NAME any|priced PRICES-OF-ROWS PRICES-OF-DRAFTS
+    "$PY" -I -B "$HERE/schedule.py" "$3" "$2" "$FIT,$TEST" "$OUT/$1.bin"
+    OM_COUNTED="$OUT/$1.bin" OM_COUNTED_PRICES=$4 OM_COUNTED_LENGTHS=$2 \
+      cargo test --release --locked -q -p om-regulator --test counted -- --ignored --nocapture the_rule_is_the_arm | grep '^chances'
+  }
+  held m1 any "$M1" 3=180,1=127,after=36 > "$OUT/parity-m1.txt" &
+  held wide priced 2=1.27,4=1.80,8=2.60,16=4.40,after=0 15=440,7=260,3=180,1=127,after=0 > "$OUT/parity-wide.txt" &
+  wait
+  for name in m1 wide; do sed "s/^/$name: /" "$OUT/parity-$name.txt"; done | tee "$OUT/parity.txt"
+  [ "$(grep -c 'other than tested 0,' "$OUT/parity.txt")" = 2 ]
+  exit
+fi
 export ARMS="$OUT/arms"
 {
   for b in 2 4 8; do for arm in copy sssd tr logit ours sssd-line ours-line; do echo "$b $arm"; done; done

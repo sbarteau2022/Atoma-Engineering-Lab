@@ -1,0 +1,4 @@
+m1: requests=192 tokens=47489 tokens_a_pass=1.324 tokens_a_step=1.1479
+m1: chances 35861, other than tested 0, 6.3 us a chance
+wide: requests=192 tokens=47489 tokens_a_pass=1.558 tokens_a_step=1.2531
+wide: chances 30485, other than tested 0, 25.4 us a chance
