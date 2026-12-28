@@ -1,4 +1,5 @@
-"""Compare default and --gpu-throughput on one MLX checkpoint, in ABBA order.
+"""Compare --max-running 4 (the default until 2026-12-28) and --gpu-throughput (the default since) on one MLX
+checkpoint, in ABBA order.
 
 python3 -I -B scripts/bench/gpu_throughput.py target/release/om-server MODEL NEW_OUTPUT_DIR
 
@@ -44,8 +45,7 @@ def run(binary, model, folder, gpu):
     cmd = [str(binary), "--listen", "127.0.0.1:0", "--engine", "mlx",
            "--model", str(model), "--tokenizer-dir", str(model),
            "--run-dir", str(folder / "run")]
-    if gpu:
-        cmd.append("--gpu-throughput")
+    cmd += ["--gpu-throughput"] if gpu else ["--max-running", "4"]
     with log.open("wb") as out:
         server = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
         try:
@@ -95,7 +95,7 @@ def main():
         (folder / "metrics.json").write_text(json.dumps(metrics) + "\n")
         print(json.dumps(metrics), flush=True)
     ratio = statistics.mean(rates[True]) / statistics.mean(rates[False])
-    print(f"mean throughput ratio (GPU mode / default): {ratio:.3f}")
+    print(f"mean throughput ratio (8 rows / 4 rows): {ratio:.3f}")
 
 
 if __name__ == "__main__":

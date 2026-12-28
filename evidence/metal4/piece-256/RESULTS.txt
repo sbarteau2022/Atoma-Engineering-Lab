@@ -23,3 +23,8 @@ What it settles. The correctness of pieces of 256 against the reference, on this
 and p1-1024 have 1,024) and both are within the bounds.
 What it does not. The default stays 512 until H5 (the boundaries on the served plan's fields, piece-edges.yml) holds at
 256: the amendment written before either run. Also not covered: prompts over 1,024 ids, other models, a real M1.
+
+The default, 2026-12-28 20:15Z. The owner set 256 as the default before H5 was
+read ("Set 256 token pieces to default"). The written decision wanted H5 first;
+this is the owner's change to it, not a pass of H5. H5 still runs
+(piece-edges.yml) and is read here. If it fails at 256, the default is wrong.
