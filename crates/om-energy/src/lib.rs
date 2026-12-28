@@ -17,8 +17,8 @@
 //!
 //! What cannot be read is named in the log's header with the reason: no
 //! counter on this kernel, a counter only root may read, no NVML, a
-//! GPU that does not support the count, and macOS, which keeps no counter a
-//! user may read. A run on such a machine has a log with no source, and its
+//! GPU that does not support the count, and macOS, where no source is built
+//! (`evidence/energy/macos-github.txt`). A run on such a machine has a log with no source, and its
 //! energy is absent with those reasons, never zero.
 //!
 //! # What the numbers cover, and what they do not
@@ -192,7 +192,7 @@ impl Probe {
         let (mut sources, mut missing) = (Vec::new(), Vec::new());
         if cfg!(target_os = "macos") {
             missing.push(
-                "macOS keeps no energy counter a user may read (powermetrics needs root)".into(),
+                "macos: no source is built: on GitHub's hosted Apple silicon (a virtual Mac) IOReport has no Energy Model group and proc_pid_rusage gives 0 nJ, and powermetrics needs root; a physical Mac is not measured".into(),
             );
         }
         self.rapl(&mut sources, &mut missing);
