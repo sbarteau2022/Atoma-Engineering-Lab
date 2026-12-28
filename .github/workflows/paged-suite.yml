@@ -14,6 +14,7 @@ on:
       - native/rt/rt_mlx_model_executor.cpp
       - native/rt/rt_paged_sdpa.cpp
       - native/rt/tests/test_mlx_model_executor.cpp
+      - native/rt/tests/run_paged_sdpa_tests.sh
       - native/rt/tests/test_paged_sdpa.cpp
 
 permissions:
