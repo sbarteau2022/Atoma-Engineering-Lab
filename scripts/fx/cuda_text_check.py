@@ -17,7 +17,7 @@ Provenance: written in this repository (2026-12-23, packet FX-CUDA). No source c
 import ctypes, glob, hashlib, os, re, subprocess, sys, tempfile
 
 SUITES = ["test_mlx_pmath", "test_mlx_exact_qmv", "test_mlx_fx_qmv", "test_mlx_fx_ops", "test_mlx_fx_attn",
-          "test_mlx_fx_gdn"]
+          "test_mlx_fx_gdn", "test_mlx_cuda_rows"]
 FLOAT_INSN = re.compile(r"^\s*([a-z0-9_.]*\.f(?:16|32|64))\b", re.M)
 
 
