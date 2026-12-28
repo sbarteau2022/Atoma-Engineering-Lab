@@ -2,7 +2,7 @@
 # PR-AHEAD-HOLD (evidence/metal4/ahead-drop/PREREG-HOLD.txt): the four workloads of ahead_drop.sh, the commit before
 # the change and this tree by turns, the step ahead on in both.
 # Provenance: written in this repository, 2026-12-28.
-# Usage: OM_MLX_ROOT=<mlx> MODEL=<checkpoint dir> BASE=<commit> scripts/bench/ahead_hold.sh <out dir>   (ROUNDS=5)
+# Usage: OM_MLX_ROOT=<mlx> MODEL=<checkpoint dir> BASE=<commit> scripts/bench/ahead_hold.sh <out dir>   (ROUNDS=17, the first not read)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [ $# = 1 ] && [ -n "${OM_MLX_ROOT:-}" ] && [ -d "${MODEL:-}" ] && [ -n "${BASE:-}" ] || { grep -m1 '^# Usage' "$0" >&2; exit 2; }
@@ -17,7 +17,7 @@ run() { # arm tree name gap new cancel
         | grep '^STAGGER' | sed "s/^STAGGER/STAGGER arm=$1 name=$3/" || { tail -20 "$OUT/last.stderr" >&2; exit 1; }
 }
 workloads() { run "$1" "$2" W1 0 64 0; run "$1" "$2" W2 8 64 0; run "$1" "$2" W3 4 16 0; run "$1" "$2" W4 8 64 20; }
-for round in $(seq "${ROUNDS:-5}"); do
+for round in $(seq "${ROUNDS:-17}"); do
     if [ $((round % 2)) = 1 ]; then workloads base "$WORK/base"; workloads hold "$HERE"
     else workloads hold "$HERE"; workloads base "$WORK/base"; fi
 done | tee "$OUT/hold.txt"

@@ -29,3 +29,17 @@ Not done here
 
 The trial, MLX CPU in the cloud, 2026-12-28 21:15Z, after the build and before any run on Metal: 12 steps, 16 tokens,
 4 passes of 8 rows, 9 enqueued ahead, 8 used, 1 dropped. As predicted. Its time says nothing about Metal.
+
+Run 1, hosted M1, 8 bit, 2026-12-28 21:35Z, Actions run 52387819307 (hold-1.txt, hold-1-summary.txt, hold-1-env.txt).
+A1, A2 and A3 HOLD, each count as predicted: dropped 8 to 0, 37 to 1, 11 to 1 and 33 to 5, used the same.
+A4 FAILS: W2 0.925 (line 1.00), W1 0.958 and W4 1.007 hold; W3 is 1.103 (line 1.02). The decision above names W2 only
+and says nothing of a fail elsewhere, so the change is neither confirmed nor taken out by it, and no gain is claimed.
+The rounds of one arm lie far apart (W3 3.1 to 4.7 s with the change, 3.6 to 7.5 without). Round 1 is the slowest in
+six of the eight arms, and the base always ran first in it. The two commits differ in the engine's path by this
+change alone (git diff 16e16e1d b9187024 over om-drive, om-sched and native).
+
+Run 2, written 2026-12-28 21:36Z, before it starts. The same job with 17 rounds, the first one run and not read, so 16
+are read, eight with each arm first. Lines and reading as in A1 to A4: the ratio of the medians of each arm. It is read
+instead of run 1, not joined to it.
+  W1, W3 and W4 at most 1.02 and W2 at most 1.00: the change stays. 65 %.
+  Any of the four over its line: the change is taken out. No third run.
