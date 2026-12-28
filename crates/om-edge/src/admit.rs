@@ -96,8 +96,11 @@ pub fn admit<C: Route, B>(
                 "edge.auth: the sign-in could not be recorded, so nothing is admitted".into(),
             ))
         })?;
-    SAID.store(false, Relaxed);
     let decision = checked.decision();
+    if decision.is_some() {
+        // Written again. An answer with no frame does not show that.
+        SAID.store(false, Relaxed);
+    }
     checked.pass(req).map_err(|cause| {
         // No frame: over the rate at which callers with no right credential
         // are recorded, the refusal is answered at once.

@@ -162,15 +162,30 @@ fn a_log_that_cannot_be_written_tells_the_caller_nothing_of_this_machine() {
         // In the child: files stop growing, so a write of the log fails with
         // the system's own words.
         let dir = Dir::new("full");
-        let gate = gate(&dir, RefusalRate::STATED);
-        let mut asked = 0;
-        while admit(&gate, Class::Act, bearer(OWNER)).is_ok() {
-            asked += 1;
-            assert!(asked < 100, "the log never filled");
+        let rate = RefusalRate {
+            per_second: 1,
+            burst: 100,
+        };
+        let gate = gate(&dir, rate);
+        // The smallest frame until none fits, then until the rate is spent.
+        for status in [401, 503] {
+            let mut asked = 0;
+            while admit(&gate, Class::Act, request(&[])).unwrap_err().status == status {
+                asked += 1;
+                assert!(asked < 200, "still {status}");
+            }
+            assert!(asked > 0, "never {status}");
         }
         for _ in 0..5 {
             assert_eq!(unrecorded(&gate).detail, UNRECORDED);
+            // Over the rate this is answered with no frame, which does not
+            // show that the log can be written again.
+            admit(&gate, Class::Act, request(&[])).unwrap_err();
         }
+        // A log that can be written, and then the fault again.
+        let other = Dir::new("not-full");
+        admit(&self::gate(&other, rate), Class::Act, bearer(OWNER)).unwrap();
+        unrecorded(&gate);
         return;
     }
     let name = "a_log_that_cannot_be_written_tells_the_caller_nothing_of_this_machine";
@@ -181,12 +196,12 @@ fn a_log_that_cannot_be_written_tells_the_caller_nothing_of_this_machine() {
         "{said}{}",
         String::from_utf8_lossy(&out.stdout)
     );
-    // The operator is told what the system said, once.
+    // The operator is told what the system said, once each time it starts.
     let told: Vec<_> = said
         .lines()
         .filter(|l| l.contains("File too large"))
         .collect();
-    assert_eq!(told.len(), 1, "{said}");
+    assert_eq!(told.len(), 2, "{said}");
 }
 
 #[test]

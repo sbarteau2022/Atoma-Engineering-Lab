@@ -45,10 +45,11 @@ async fn a_place_first_and_a_closed_listener_after_shutdown() {
 }
 
 /// In the child: a connection waits while no file descriptor is free, so
-/// every accept fails for a while; then one is taken.
+/// every accept fails for a while; then two are taken.
 async fn starved() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let _waiting = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let at = listener.local_addr().unwrap();
+    let _waiting = [(); 2].map(|()| std::net::TcpStream::connect(at).unwrap());
     let mut held = Vec::new();
     while let Ok(f) = File::open("/dev/null") {
         held.push(f);
@@ -58,12 +59,13 @@ async fn starved() {
         drop(held);
     });
     let (stop, stopped) = oneshot::channel::<()>();
-    let mut stop = Some(stop);
+    let (mut stop, mut taken) = (Some(stop), 0);
     let stopped = async move {
         let _ = stopped.await;
     };
     let serving = accept(listener, 8, "child", stopped, |_, _| {
-        if let Some(stop) = stop.take() {
+        taken += 1;
+        if let Some(stop) = stop.take_if(|_| taken == 2) {
             stop.send(()).unwrap();
         }
     });

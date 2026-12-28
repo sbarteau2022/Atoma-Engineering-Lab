@@ -18,5 +18,5 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 
 **Math.** None. Whole numbers only.
 
-**Found later:** EDG-6 (low), a header list limit of 1 byte passed `check` and then no HTTP/2 request was served; the least is now 1,024.
+**Found later:** EDG-6 (low), a header list limit of 1 byte passed `check` and then no HTTP/2 request was served; the least is now 1,024. EDG-7 (low, by the review), a lasting log fault was said again whenever a refusal over the rate, which writes nothing, had been answered in between.
 **Stated, not changed:** a limit of one header field and clocks of one millisecond pass `check`: each serves, if narrowly.
