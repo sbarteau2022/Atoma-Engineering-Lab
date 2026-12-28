@@ -566,6 +566,68 @@ fn step_stream() {
     }
 }
 
+/// Packet PR-AHEAD-DROP (evidence/metal4/ahead-drop/PREREG.txt): what of the
+/// work run ahead is thrown away when streams do not start and end together.
+/// `OM_STAGGER_GAP` driver steps lie between two arrivals (0: all at once),
+/// each of `OM_STAGGER_STREAMS` streams takes `OM_STEP_NEW` tokens, and
+/// `OM_STAGGER_CANCEL=n` cancels the second stream when it has n tokens.
+/// Prints the engine's counts; they are of plans, so any device gives them.
+#[test]
+#[ignore = "prints counts"]
+fn step_stagger() {
+    let var = |name: &str, or: u32| std::env::var(name).map_or(or, |n| n.parse().unwrap());
+    let (new, gap) = (var("OM_STEP_NEW", 64), var("OM_STAGGER_GAP", 0) as usize);
+    let (streams, cancel) = (
+        var("OM_STAGGER_STREAMS", 8) as usize,
+        var("OM_STAGGER_CANCEL", 0),
+    );
+    let dir = PathBuf::from(std::env::var_os("OM_STEP_MODEL").expect("OM_STEP_MODEL"));
+    let (mut spec, identity) = attach(&dir);
+    let Executor::Mlx(source) = &mut spec.executor else {
+        unreachable!()
+    };
+    let ahead = std::env::var("OM_STEP_OVERLAP").map_or(true, |v| v != "0");
+    (source.overlap, source.state_residency) = (ahead, true);
+    let (page, prompt, n) = (64, 70, streams as u32);
+    let pages = n * (prompt as u32 + new).div_ceil(page);
+    let mut driver =
+        Driver::open(config(sched(&spec, page, pages, 6 * n, n)), &spec, identity).unwrap();
+    let (mut steps, mut sent, mut cancelled) = (0, 0, false);
+    let mut tokens = vec![0u32; streams];
+    let start = std::time::Instant::now();
+    while sent < streams || !driver.core().is_idle() {
+        while sent < streams && steps >= sent * gap {
+            let ids = passage(sent * 55, prompt);
+            driver.submit(request(sent, ids, new)).unwrap();
+            sent += 1;
+        }
+        driver.step().unwrap();
+        steps += 1;
+        for (id, _) in driver.take_produced() {
+            tokens[id as usize - 1] += 1;
+        }
+        if cancel > 0 && !cancelled && tokens[1] == cancel {
+            driver.cancel(2).unwrap();
+            cancelled = true;
+        }
+    }
+    driver.run_until_idle().unwrap();
+    let wall_ms = start.elapsed().as_millis();
+    assert_eq!(cancel > 0, cancelled, "the cancel the run asked for");
+    let o = driver.overlap().unwrap();
+    let (passes, rows) = driver.engine_mut().rows_in_one_pass().unwrap();
+    assert!(!o.held, "a step outlived the run: {o:?}");
+    println!(
+        "\nSTAGGER streams={streams} gap={gap} new={new} cancel={cancel} overlap={} steps={steps} \
+         tokens={} passes={passes} rows={rows} enqueued={} used={} dropped={} wall_ms={wall_ms}",
+        u8::from(o.on),
+        tokens.iter().sum::<u32>(),
+        o.enqueued,
+        o.used,
+        o.dropped
+    );
+}
+
 /// The spec with the draft lane `OM_STEP_DRAFT` names, `off`, `lookup`,
 /// `counted:N=C,...,after=C` in hundredths of a plain step or `counted`, whose
 /// prices the driver measures when it opens and states (packet DRAFT-ON), or
