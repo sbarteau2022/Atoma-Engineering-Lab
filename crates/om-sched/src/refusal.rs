@@ -170,13 +170,6 @@ kinds! {
     ResultTokensOutside = 20, "sched.complete", "a result row names tokens outside the token buffer", ["token_offset", "token_count", "tokens"];
     StatusInconsistent = 21, "sched.complete", "the plan status is not the first failing sequence's status", ["status", "expected", ""];
     StepStatusOk = 22, "sched.complete", "a failed step must carry a failing status", ["plan_id", "", ""];
-    AdoptNotIdle = 23, "sched.adopt", "the scheduler is not idle", ["", "", ""];
-    AdoptCacheOff = 24, "sched.adopt", "the prefix cache is off", ["", "", ""];
-    AdoptBlockSize = 25, "sched.adopt", "the tokens are not exactly one block", ["tokens", "page_tokens", ""];
-    AdoptTokenOutOfVocab = 26, "sched.adopt", "a block token is not below vocab_size", ["token", "vocab_size", ""];
-    AdoptParentMissing = 27, "sched.adopt", "the parent block is not cached", ["", "", ""];
-    AdoptDuplicate = 28, "sched.adopt", "the block is already cached", ["", "", ""];
-    AdoptNoRoom = 29, "sched.adopt", "no free page, or fewer than two free snapshots would remain", ["free_pages", "free_snapshots", ""];
     ConfigPageTokens = 30, "sched.open", "page_tokens must be a power of two", ["page_tokens", "", ""];
     ConfigLimits = 31, "sched.open", "need 1 <= max_running <= max_seqs_per_step <= 256", ["max_running", "max_seqs_per_step", "max"];
     ConfigBudget = 32, "sched.open", "token_budget and prefill_chunk must be in 1..=1048576, vocab_size above 0", ["token_budget", "prefill_chunk", "vocab_size"];
@@ -190,12 +183,12 @@ kinds! {
     PolicyAnswer = 38, "sched.policy", "a policy answered outside the options it was given", ["point", "answer", "options"];
     ZeroId = 40, "sched.submit", "request id 0 is reserved", ["", "", ""];
     AlreadyOpen = 39, "sched.open", "the scheduler is already open", ["", "", ""];
-    ConfigPrefixIndex = 43, "sched.open", "the typed-DAG prefix index needs the prefix cache on and persistence off", ["prefix_cache", "persist", ""];
+    ConfigPrefixIndex = 43, "sched.open", "the typed-DAG prefix index needs the prefix cache on", ["prefix_cache", "", ""];
     SpansNotTiled = 44, "sched.submit", "the spans do not tile the prompt in order", ["spans", "prompt_len", ""];
     TypedNeedsDag = 45, "sched.submit", "a typed submit needs the typed-DAG prefix index", ["", "", ""];
     DraftAnswer = 47, "sched.policy", "a policy's drafts are more than the cap, outside the vocabulary or hold a stop token", ["drafts", "cap", "token"];
     ResultDrafts = 48, "sched.complete", "the accepted drafts are more than were planned or are not the planned ones", ["accepted_drafts", "drafts", "position"];
-    ConfigSpill = 49, "sched.open", "spilling checkpoints needs a recurrent model, the prefix cache on and restart persistence off", ["has_recurrent", "prefix_cache", "persist"];
+    ConfigSpill = 49, "sched.open", "spilling checkpoints needs a recurrent model and the prefix cache on", ["has_recurrent", "prefix_cache", ""];
     SpillNotPending = 50, "sched.spill", "no evicted checkpoint of this block waits for its spill", ["", "", ""];
     PageSpillNotPending = 51, "sched.spill", "no evicted page of this block waits for its spill", ["", "", ""];
     DiskBudget = 53, "sched.spill", "a disk budget needs a run that spills, comes before its first spill, and names the same two sizes, not 0, each time", ["bytes", "page_bytes", "snapshot_bytes"];

@@ -16,6 +16,7 @@ use crate::abi::{RT_INTERNAL, RT_UNSUPPORTED};
 use crate::determinism::{derive_seed, splitmix64};
 use crate::log::{Body, Chain, DecisionBody, DecisionLog, InputBody, InputLog, Log};
 use crate::replay::{replay, verify};
+use crate::types::DiskFile;
 use crate::types::PrefixIndex;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -68,7 +69,6 @@ fn shape_cfg(shape: Shape) -> SchedulerConfig {
     k.token_budget = 12;
     k.prefill_chunk = 6;
     k.max_waiting = 5;
-    k.persist = true;
     k
 }
 
@@ -298,12 +298,6 @@ impl Fuzz {
         }
     }
 
-    fn adopt(&mut self) {
-        let t = 100 + self.rng.below(200) as u32;
-        let snap = self.rng.below(2) == 0;
-        let _ = self.guard(|s| s.adopt_block(None, &[t, t + 1, t + 2, t + 3], b"a", snap));
-    }
-
     fn request_step(&mut self) {
         let plan = self.guard(|s| s.next_step());
         self.sweep();
@@ -421,7 +415,6 @@ impl Fuzz {
             0..=24 => self.submit(),
             25..=31 => self.cancel(),
             32..=39 => self.tick(),
-            40..=42 if self.s.is_idle() => self.adopt(),
             43..=75 => {
                 if in_flight {
                     self.answer();
@@ -1055,14 +1048,6 @@ fn every_decision() -> Vec<Decision> {
             now: 99,
             expired: 1,
         },
-        Decision::Adopted {
-            hash: [9; 32],
-            page: page(4),
-            snapshot: SnapRef {
-                index: 1,
-                generation: 1,
-            },
-        },
         Decision::Faulted {
             refusal: Refusal::invariant(InvariantSite::FreePage, 1, 2),
         },
@@ -1235,18 +1220,6 @@ fn every_event() -> Vec<InputEvent> {
             plan_id: 3,
             status: -9,
         },
-        InputEvent::Adopt {
-            parent: None,
-            tokens: vec![1, 2, 3, 4],
-            salt: vec![],
-            with_snapshot: false,
-        },
-        InputEvent::Adopt {
-            parent: Some([7; 32]),
-            tokens: vec![5, 6, 7, 8],
-            salt: b"s".to_vec(),
-            with_snapshot: true,
-        },
     ];
     e.push(InputEvent::Spilled { hash: [0x0b; 32] });
     e.push(InputEvent::PageSpilled { hash: [0x0c; 32] });
@@ -1260,17 +1233,6 @@ fn every_event() -> Vec<InputEvent> {
     let (pages, snapshots) = pool(&spill);
     e.push(InputEvent::Open {
         config: spill,
-        pages,
-        snapshots,
-    });
-    // Refused at open, but a value all the same: the codec takes it both
-    // ways (B19: the reader refused the 0x04 the writer wrote for it).
-    let mut both = cfg(true, true);
-    both.spill_snapshots = true;
-    both.persist = true;
-    let (pages, snapshots) = pool(&both);
-    e.push(InputEvent::Open {
-        config: both,
         pages,
         snapshots,
     });
@@ -1306,7 +1268,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(tags.len(), 27, "every decision tag was written: {tags:?}");
+    assert_eq!(tags.len(), 26, "every decision tag was written: {tags:?}");
     let mut etags = BTreeSet::new();
     for (i, e) in every_event().into_iter().enumerate() {
         let body = InputBody {
@@ -1321,7 +1283,7 @@ fn every_record_round_trips_canonically() {
         assert_eq!(back, body);
         assert_eq!(back.encode(), bytes);
     }
-    assert_eq!(etags.len(), 11, "every input tag was written: {etags:?}");
+    assert_eq!(etags.len(), 10, "every input tag was written: {etags:?}");
 }
 
 // Packet SC-3. The lane is part of the submit's canonical bytes, so the input
@@ -1490,7 +1452,6 @@ fn real_runs_reach_the_decision_kinds_they_can() {
         "Cancelling",
         "Finished",
         "Ticked",
-        "Adopted",
     ];
     for w in want {
         assert!(seen.contains(w), "no real run produced {w}: {seen:?}");
@@ -1560,6 +1521,63 @@ fn a_damaged_record_is_refused_with_its_offset() {
     assert!(e.contains("sched.decode") && e.contains("offset="), "{e}");
     // The same for a plan.
     assert!(StepPlan::decode(&[]).is_err());
+}
+
+// Restart persistence is retired: its event, its decision and its config bytes
+// read as unknown, so a later use cannot give them a second meaning.
+#[test]
+fn the_retired_restart_codes_are_refused() {
+    let head = |magic: &[u8], version: u16| {
+        let mut w = crate::codec::Writer::default();
+        w.raw(magic);
+        w.u16(version);
+        w.u64(0);
+        w.digest(&Digest32::ZERO);
+        w.digest(&Digest32::ZERO);
+        w
+    };
+    let mut event = head(crate::record::INPUT_MAGIC, crate::record::INPUT_VERSION);
+    event.u8(0x08);
+    let e = InputBody::decode(&event.0, 0).unwrap_err().to_string();
+    assert!(e.contains("unknown event tag"), "{e}");
+    let mut decision = head(crate::record::DECISION_MAGIC, crate::record::RECORD_VERSION);
+    decision.u64(0);
+    decision.u8(18);
+    let e = DecisionBody::decode(&decision.0, 0)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("unknown decision tag"), "{e}");
+    for code in 23..=29 {
+        assert_eq!(RefusalKind::from_code(code), None);
+    }
+    // The two configurations differ in the one byte: 0x01 and 0x03.
+    let open = |spill| {
+        let mut config = cfg(true, true);
+        config.spill_snapshots = spill;
+        let (pages, snapshots) = pool(&config);
+        InputBody {
+            seq: 0,
+            prev: Digest32::ZERO,
+            policy: Digest32::ZERO,
+            event: InputEvent::Open {
+                config,
+                pages,
+                snapshots,
+            },
+        }
+        .encode()
+    };
+    let (off, on) = (open(false), open(true));
+    let differ: Vec<usize> = (0..off.len()).filter(|&i| off[i] != on[i]).collect();
+    assert_eq!(differ.len(), 1);
+    let at = differ[0];
+    assert_eq!((off[at], on[at]), (0x01, 0x03));
+    for old in [0x02, 0x04] {
+        let mut bytes = off.clone();
+        bytes[at] = old;
+        let e = InputBody::decode(&bytes, 0).unwrap_err().to_string();
+        assert!(e.contains("unknown spill_snapshots tag"), "{e}");
+    }
 }
 
 // --------------------------------------------------------------- the pins
@@ -1757,4 +1775,41 @@ fn a_log_that_gives_its_frames_away_writes_the_same_file() {
         check(f.s.input_log(), every);
         check(f.s.decision_log(), every);
     }
+}
+
+// The core seals an input before it checks it, so the reader may refuse no
+// input for its size: one refused request would make the whole record of the
+// run unreadable.
+#[test]
+fn every_input_the_core_seals_reads_back() {
+    let reads_back = |s: &Session| {
+        let b = s.input_log().encode();
+        let read = InputLog::decode_verified(&b, s.input_log().head()).unwrap();
+        assert_eq!(read.encode(), b);
+        crate::replay::verify(
+            &read,
+            s.decision_log(),
+            Box::new(crate::policy::FcfsLazyLru),
+        )
+        .unwrap();
+    };
+    let long = |n: usize, f: &dyn Fn(&mut Request)| {
+        let mut s = session(cfg(false, true));
+        let mut q = req(1, vec![1, 2], 1);
+        f(&mut q);
+        assert!(s.submit(q).is_err(), "{n} is over the limit");
+        reads_back(&s);
+    };
+    long(65, &|q| q.stop_tokens = vec![3; 65]);
+    long(1025, &|q| q.cache_salt = vec![3; 1025]);
+    long(MAX_PROMPT_TOKENS + 1, &|q| {
+        q.prompt = vec![3; MAX_PROMPT_TOKENS + 1]
+    });
+
+    let mut s = session(cfg(false, true));
+    s.submit(req(1, vec![1, 2], 3)).unwrap();
+    let p = s.next_step().unwrap().unwrap();
+    let rows: Vec<_> = (0..300u64).map(|i| (i, 0, vec![1u32])).collect();
+    assert!(s.complete_step(result_of(&p, &rows)).is_err());
+    reads_back(&s);
 }

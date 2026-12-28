@@ -56,24 +56,16 @@ fn run_one(s: &mut Session, r: Request, spans: Option<Vec<Span>>) -> Vec<Complet
 }
 
 #[test]
-fn the_dag_index_needs_the_prefix_cache_and_no_persistence() {
-    for c in [
-        SchedulerConfig {
-            prefix_cache: false,
-            ..dag_cfg(false)
-        },
-        SchedulerConfig {
-            persist: true,
-            spill_snapshots: false,
-            ..dag_cfg(false)
-        },
-    ] {
-        let (pages, snaps) = pool(&c);
-        let r = Session::open(c, pages, snaps, Box::new(crate::policy::FcfsLazyLru))
-            .err()
-            .expect("refused");
-        assert_eq!(r.kind, RefusalKind::ConfigPrefixIndex);
-    }
+fn the_dag_index_needs_the_prefix_cache() {
+    let c = SchedulerConfig {
+        prefix_cache: false,
+        ..dag_cfg(false)
+    };
+    let (pages, snaps) = pool(&c);
+    let r = Session::open(c, pages, snaps, Box::new(crate::policy::FcfsLazyLru))
+        .err()
+        .expect("refused");
+    assert_eq!(r.kind, RefusalKind::ConfigPrefixIndex);
 }
 
 #[test]
@@ -608,6 +600,32 @@ fn reuse_is_counted_in_the_dag_and_the_dag_stays_under_the_pool() {
         assert!(ids <= 32 * 4, "{ids} ids in the DAG");
         assert!(s.core.typed.as_ref().unwrap().sizes().1 <= 32, "listings");
     }
+}
+
+/// The same with a disk that has a budget, where nodes that list a block must
+/// stay: the DAG is cut back to the ceiling, or to those nodes, whenever it
+/// has grown by an eighth.
+#[test]
+fn with_a_disk_budget_the_dag_grows_by_an_eighth_at_most() {
+    let mut k = dag_cfg(true);
+    k.spill_snapshots = true;
+    let mut s = session(k);
+    s.disk_budget(0, 1, 1).unwrap();
+    let mut most = 0;
+    for id in 1..80u64 {
+        let (p, sp) = chat(20 + 6 * id as u32, &[7, 8]);
+        run_one(&mut s, req(id, p, 1), Some(sp));
+        let t = s.core.typed.as_ref().unwrap();
+        let ids: usize = t.sizes().2.records.iter().map(|r| r.ids.len()).sum();
+        most = most.max(ids);
+        let needed = t.needed();
+        for (span, n) in &needed {
+            let r = t.sizes().2;
+            let r = r.records.iter().find(|r| r.id == *span).unwrap();
+            assert_eq!(r.ids.len(), *n as usize, "a node counts its own ids");
+        }
+    }
+    assert_eq!(most, 32 * 4 * 9 / 8);
 }
 
 /// The end of every step each request took, in order, its decode steps too.

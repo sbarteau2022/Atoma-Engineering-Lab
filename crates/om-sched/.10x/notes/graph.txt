@@ -1,0 +1,466 @@
+Scoped call graph (typed IR DAG) for om-sched at df4d8cee, made by om-code link --rust-only and om-code seams.
+Whole graph digest e23803b7. Lines: use FILE:LINE: KIND from SYMBOL. Uses from tests are left out.
+
+## SchedulerCore
+symbol om-sched::machine::SchedulerCore changes
+use crates/om-drive/src/driver.rs:51: imports from driver
+use crates/om-drive/src/driver.rs:753: refers_to from driver::<impl Driver>::core
+use crates/om-drive/src/pipeline.rs:50: imports from pipeline
+use crates/om-drive/src/pipeline.rs:130: refers_to from pipeline::Pipeline
+use crates/om-reuse/src/mem4_sched.rs:28: imports from mem4_sched
+use crates/om-reuse/src/mem4_sched.rs:73: refers_to from mem4_sched::Alone
+use crates/om-sched/src/lib.rs:98: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:713: refers_to from machine::<impl SchedulerCore>
+use crates/om-sched/src/machine.rs:727: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:751: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:1053: refers_to from machine::<impl SchedulerCore>::record_and_run
+use crates/om-sched/src/machine.rs:4064: refers_to from machine::Session
+use crates/om-sched/src/machine.rs:4072: refers_to from machine::<impl std::ops::Deref for Session>::Target
+use crates/om-sched/src/machine.rs:4073: refers_to from machine::<impl std::ops::Deref for Session>::deref
+use crates/om-sched/src/machine.rs:4093: refers_to from machine::<impl Session>::from_open
+use crates/om-sched/src/machine.rs:4141: refers_to from machine::<impl Session>::core
+use crates/om-sched/src/machine/disk.rs:44: refers_to from machine::disk::<impl SchedulerCore>
+use crates/om-sched/src/replay.rs:21: imports from replay
+use crates/om-sched/src/replay.rs:29: refers_to from replay::Replayed
+use crates/om-sched/src/replay.rs:103: refers_to from replay::verify
+seams: 0 hard, 0 soft, 21 use, 0 abi, 0 file
+
+## Session
+symbol om-sched::machine::Session changes
+use crates/om-sched/src/lib.rs:98: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:4071: refers_to from machine::<impl std::ops::Deref for Session>
+use crates/om-sched/src/machine.rs:4078: refers_to from machine::<impl Session>
+use crates/om-sched/src/machine.rs:4085: refers_to from machine::<impl Session>::open
+use crates/om-sched/src/machine.rs:4093: refers_to from machine::<impl Session>::from_open
+use crates/om-sched/src/machine.rs:4103: refers_to from machine::<impl Session>::from_open
+seams: 0 hard, 0 soft, 65 use, 0 abi, 0 file
+
+## verify
+symbol om-sched::replay::verify changes
+use crates/om-sched/src/lib.rs:102: imports from om-sched (crate root)
+file crates/om-drive/src/lane.rs: line 2710: unresolved (no_such_name) refers_to link verify (and 6 more sites in this file)
+file crates/om-intel/src/speculation.rs: line 426: unresolved (no_such_name) refers_to link verify (and 1 more sites in this file)
+file crates/om-server/src/intel.rs: line 1677: unresolved (no_such_name) refers_to link verify (and 1 more sites in this file)
+seams: 0 hard, 0 soft, 22 use, 0 abi, 7 file
+
+## InputLog
+symbol om-sched::log::InputLog changes
+use crates/om-drive/src/driver.rs:51: imports from driver
+use crates/om-drive/src/driver.rs:850: refers_to from driver::<impl Driver>::input_log
+use crates/om-drive/src/lane.rs:83: imports from lane
+use crates/om-drive/src/lane.rs:782: refers_to from lane::<impl LaneTables>::rebuild
+use crates/om-drive/src/pipeline.rs:50: imports from pipeline
+use crates/om-drive/src/pipeline.rs:140: refers_to from pipeline::Pipeline
+use crates/om-drive/src/pipeline.rs:1842: refers_to from pipeline::Logs
+use crates/om-drive/src/recall_source.rs:29: imports from recall_source
+use crates/om-drive/src/recall_source.rs:60: refers_to from recall_source::recall_sources
+use crates/om-drive/src/run.rs:123: imports from run
+use crates/om-sched/src/lib.rs:97: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:85: imports from machine
+use crates/om-sched/src/machine.rs:4065: refers_to from machine::Session
+use crates/om-sched/src/machine.rs:4145: refers_to from machine::<impl Session>::input_log
+use crates/om-sched/src/replay.rs:20: imports from replay
+use crates/om-sched/src/replay.rs:44: refers_to from replay::replay
+use crates/om-sched/src/replay.rs:100: refers_to from replay::verify
+use crates/om-seal/src/lib.rs:106: imports from om-seal (crate root)
+use crates/om-seal/src/lib.rs:484: refers_to from ServerRun
+use crates/om-seal/src/lib.rs:689: refers_to from check_admissions
+file crates/om-drive/src/lane.rs: line 2445: unresolved (through_type_alias) refers_to link InputLog::new (and 1 more sites in this file)
+file crates/om-drive/src/pipeline.rs: line 612: unresolved (through_type_alias) refers_to link InputLog::new (and 1 more sites in this file)
+file crates/om-drive/src/run.rs: line 1034: unresolved (through_type_alias) refers_to link InputLog::decode_verified (and 1 more sites in this file)
+file crates/om-sched/src/machine.rs: line 4105: unresolved (through_type_alias) refers_to link InputLog::new
+file crates/om-seal/src/lib.rs: line 553: unresolved (through_type_alias) refers_to link InputLog::decode_verified (and 1 more sites in this file)
+file crates/om-server/src/atom_store.rs: line 130: unresolved (through_type_alias) refers_to link om_sched::log::InputLog::decode_verified
+seams: 0 hard, 0 soft, 38 use, 0 abi, 16 file
+
+## DecisionLog
+symbol om-sched::log::DecisionLog changes
+use crates/om-drive/src/driver.rs:51: imports from driver
+use crates/om-drive/src/driver.rs:855: refers_to from driver::<impl Driver>::decision_log
+use crates/om-drive/src/ledger.rs:229: refers_to from ledger::read_decision_log
+use crates/om-drive/src/pipeline.rs:50: imports from pipeline
+use crates/om-drive/src/pipeline.rs:141: refers_to from pipeline::Pipeline
+use crates/om-drive/src/pipeline.rs:1843: refers_to from pipeline::Logs
+use crates/om-drive/src/run.rs:123: imports from run
+use crates/om-sched/src/lib.rs:97: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:85: imports from machine
+use crates/om-sched/src/machine.rs:4066: refers_to from machine::Session
+use crates/om-sched/src/machine.rs:4149: refers_to from machine::<impl Session>::decision_log
+use crates/om-sched/src/replay.rs:20: imports from replay
+use crates/om-sched/src/replay.rs:31: refers_to from replay::Replayed
+use crates/om-sched/src/replay.rs:73: refers_to from replay::replay
+use crates/om-sched/src/replay.rs:101: refers_to from replay::verify
+file crates/om-drive/src/ledger.rs: line 240: unresolved (through_type_alias) refers_to link om_sched::DecisionLog::decode_verified
+file crates/om-drive/src/pipeline.rs: line 613: unresolved (through_type_alias) refers_to link DecisionLog::new (and 1 more sites in this file)
+file crates/om-drive/src/run.rs: line 1037: unresolved (through_type_alias) refers_to link DecisionLog::decode_verified (and 1 more sites in this file)
+file crates/om-sched/src/machine.rs: line 4106: unresolved (through_type_alias) refers_to link DecisionLog::new
+file crates/om-sched/src/replay.rs: line 72: unresolved (through_type_alias) refers_to link DecisionLog::new
+seams: 0 hard, 0 soft, 23 use, 0 abi, 9 file
+
+## Policy
+symbol om-sched::policy::Policy changes
+use crates/om-drive/src/lane.rs:86: imports from lane
+use crates/om-drive/src/lane.rs:1368: implements from lane::<impl Policy for DraftingPolicy>
+use crates/om-drive/src/pipeline.rs:578: refers_to from pipeline::<impl Pipeline>::open_served
+use crates/om-drive/src/policy.rs:190: imports from policy
+use crates/om-drive/src/policy.rs:301: refers_to from policy::<impl Inner>::policy
+use crates/om-drive/src/policy.rs:1198: implements from policy::<impl Policy for RegulatedPolicy>
+use crates/om-drive/src/width.rs:54: imports from width
+use crates/om-drive/src/width.rs:223: refers_to from width::WidthPolicy
+use crates/om-drive/src/width.rs:233: refers_to from width::<impl WidthPolicy>::over
+use crates/om-drive/src/width.rs:296: implements from width::<impl Policy for WidthPolicy>
+use crates/om-sched/src/lib.rs:99: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:91: imports from machine
+use crates/om-sched/src/machine.rs:434: refers_to from machine::SchedulerCore
+use crates/om-sched/src/machine.rs:726: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:4084: refers_to from machine::<impl Session>::open
+use crates/om-sched/src/policy.rs:569: refers_to from policy::policy_digest
+use crates/om-sched/src/policy.rs:620: implements from policy::<impl Policy for FcfsLazyLru>
+use crates/om-sched/src/policy.rs:955: implements from policy::<impl Policy for FcfsReuse>
+use crates/om-sched/src/policy.rs:1069: implements from policy::<impl Policy for FcfsLane>
+use crates/om-sched/src/policy.rs:1345: implements from policy::tests::the_digest_names_name_version_and_rules::<impl Policy for Other>
+use crates/om-sched/src/replay.rs:22: imports from replay
+use crates/om-sched/src/replay.rs:44: refers_to from replay::replay
+use crates/om-sched/src/replay.rs:102: refers_to from replay::verify
+seams: 0 hard, 0 soft, 45 use, 0 abi, 0 file
+
+## SchedulerConfig
+symbol om-sched::types::SchedulerConfig changes
+use crates/om-drive/src/activation.rs:40: imports from activation
+use crates/om-drive/src/activation.rs:308: refers_to from activation::prefix_name
+use crates/om-drive/src/activation.rs:324: refers_to from activation::logged_entries
+use crates/om-drive/src/config.rs:17: imports from config
+use crates/om-drive/src/config.rs:107: refers_to from config::DriveConfig
+use crates/om-reuse/src/mem4_sched.rs:28: imports from mem4_sched
+use crates/om-reuse/src/mem4_sched.rs:97: refers_to from mem4_sched::config
+use crates/om-reuse/src/mem4_sched.rs:98: refers_to from mem4_sched::config
+use crates/om-sched/src/lib.rs:103: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:102: imports from machine
+use crates/om-sched/src/machine.rs:148: refers_to from machine::never_ahead
+use crates/om-sched/src/machine.rs:433: refers_to from machine::SchedulerCore
+use crates/om-sched/src/machine.rs:552: refers_to from machine::eff_chunk
+use crates/om-sched/src/machine.rs:563: refers_to from machine::validate_open
+use crates/om-sched/src/machine.rs:723: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:819: refers_to from machine::<impl SchedulerCore>::config
+use crates/om-sched/src/machine.rs:4081: refers_to from machine::<impl Session>::open
+use crates/om-sched/src/record.rs:88: imports from record
+use crates/om-sched/src/record.rs:281: refers_to from record::InputEvent::Open
+use crates/om-sched/src/record.rs:528: refers_to from record::put_config
+use crates/om-sched/src/record.rs:1301: refers_to from record::get_config
+use crates/om-sched/src/record.rs:1340: refers_to from record::get_config
+use crates/om-server/src/backend.rs:99: imports from backend
+use crates/om-server/src/backend.rs:139: refers_to from backend::BackendConfig
+use crates/om-server/src/mlx.rs:103: imports from mlx
+use crates/om-server/src/mlx.rs:1273: refers_to from mlx::Planned
+use crates/om-server/src/mlx.rs:1519: refers_to from mlx::plan_sourced
+use crates/om-server/src/mlx.rs:1568: refers_to from mlx::check_overlap
+use crates/om-server/src/mlx.rs:2038: refers_to from mlx::tests::sched_on
+use crates/om-server/src/mlx.rs:2089: refers_to from mlx::tests::the_overlap_is_refused_with_two_steps_served_not_asked
+use crates/om-server/src/mlx.rs:2102: refers_to from mlx::tests::the_overlap_is_refused_with_two_steps_served_not_asked
+use crates/om-server/src/reference.rs:55: imports from reference
+use crates/om-server/src/reference.rs:220: refers_to from reference::scheduler_config
+use crates/om-server/src/reference.rs:228: refers_to from reference::scheduler_config
+seams: 0 hard, 0 soft, 111 use, 0 abi, 0 file
+
+## PrefixIndex
+symbol om-sched::types::PrefixIndex changes
+use crates/om-drive/src/activation.rs:40: imports from activation
+use crates/om-drive/src/activation.rs:309: matches_on from activation::prefix_name
+use crates/om-drive/src/activation.rs:311: refers_to from activation::prefix_name
+use crates/om-drive/src/activation.rs:312: refers_to from activation::prefix_name
+use crates/om-drive/src/activation.rs:313: refers_to from activation::prefix_name
+use crates/om-reuse/src/mem4_sched.rs:27: imports from mem4_sched
+use crates/om-reuse/src/mem4_sched.rs:116: refers_to from mem4_sched::config
+use crates/om-reuse/src/mem4_sched.rs:118: refers_to from mem4_sched::config
+use crates/om-sched/src/lib.rs:103: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:101: imports from machine
+use crates/om-sched/src/machine.rs:599: refers_to from machine::validate_open
+use crates/om-sched/src/machine.rs:729: matches_on from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:730: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:731: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:731: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:3288: refers_to from machine::<impl SchedulerCore>::register_full_blocks
+use crates/om-sched/src/record.rs:88: imports from record
+use crates/om-sched/src/types.rs:83: refers_to from types::SchedulerConfig
+use crates/om-sched/src/types.rs:105: refers_to from types::<impl PrefixIndex>
+use crates/om-sched/src/types.rs:108: matches_on from types::<impl PrefixIndex>::typed
+use crates/om-sched/src/types.rs:108: refers_to from types::<impl PrefixIndex>::typed
+use crates/om-sched/src/types.rs:113: matches_on from types::<impl PrefixIndex>::raw
+use crates/om-sched/src/types.rs:114: refers_to from types::<impl PrefixIndex>::raw
+use crates/om-sched/src/types.rs:115: refers_to from types::<impl PrefixIndex>::raw
+use crates/om-sched/src/types.rs:116: refers_to from types::<impl PrefixIndex>::raw
+use crates/om-sched/src/types.rs:120: refers_to from types::<impl PrefixIndex>::from_raw
+use crates/om-sched/src/types.rs:122: refers_to from types::<impl PrefixIndex>::from_raw
+use crates/om-sched/src/types.rs:123: refers_to from types::<impl PrefixIndex>::from_raw
+use crates/om-sched/src/types.rs:124: refers_to from types::<impl PrefixIndex>::from_raw
+use crates/om-sched/src/types.rs:349: refers_to from types::tests::prefix_index_raw_round_trips
+use crates/om-sched/src/types.rs:350: refers_to from types::tests::prefix_index_raw_round_trips
+use crates/om-sched/src/types.rs:351: refers_to from types::tests::prefix_index_raw_round_trips
+use crates/om-server/src/backend.rs:99: imports from backend
+use crates/om-server/src/backend.rs:631: refers_to from backend::<impl PrefixChoice>::sched
+use crates/om-server/src/backend.rs:633: refers_to from backend::<impl PrefixChoice>::sched
+use crates/om-server/src/backend.rs:634: refers_to from backend::<impl PrefixChoice>::sched
+use crates/om-server/src/backend.rs:635: refers_to from backend::<impl PrefixChoice>::sched
+use crates/om-server/src/mlx.rs:2103: refers_to from mlx::tests::the_overlap_is_refused_with_two_steps_served_not_asked
+use crates/om-server/src/mlx.rs:2170: refers_to from mlx::tests::the_dag_keeps_its_checkpoints_and_the_page_index_is_refused
+seams: 0 hard, 0 soft, 108 use, 0 abi, 1 file
+
+## Request
+symbol om-sched::types::Request changes
+use crates/om-drive/src/driver.rs:50: imports from driver
+use crates/om-drive/src/driver.rs:439: refers_to from driver::<impl Driver>::submit
+use crates/om-drive/src/driver.rs:447: refers_to from driver::<impl Driver>::submit_typed
+use crates/om-drive/src/driver.rs:451: refers_to from driver::<impl Driver>::submit_event
+use crates/om-drive/src/front.rs:73: imports from front
+use crates/om-drive/src/front.rs:256: refers_to from front::Msg::Submit
+use crates/om-drive/src/front.rs:529: refers_to from front::<impl ServiceHandle>::request
+use crates/om-drive/src/front.rs:530: refers_to from front::<impl ServiceHandle>::request
+use crates/om-drive/src/front.rs:568: refers_to from front::<impl ServiceHandle>::parts
+use crates/om-drive/src/pipeline.rs:49: imports from pipeline
+use crates/om-drive/src/pipeline.rs:673: refers_to from pipeline::<impl Pipeline>::apply
+use crates/om-drive/src/pipeline.rs:696: refers_to from pipeline::<impl Pipeline>::after
+use crates/om-drive/src/record.rs:78: imports from record
+use crates/om-drive/src/record.rs:423: refers_to from record::<impl Recorder>::submitted
+use crates/om-drive/src/run.rs:120: imports from run
+use crates/om-drive/src/run.rs:761: refers_to from run::run_with_env
+use crates/om-reuse/src/mem4_sched.rs:27: imports from mem4_sched
+use crates/om-reuse/src/mem4_sched.rs:204: refers_to from mem4_sched::run
+use crates/om-sched/src/lib.rs:103: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:101: imports from machine
+use crates/om-sched/src/machine.rs:248: refers_to from machine::Seq
+use crates/om-sched/src/machine.rs:449: refers_to from machine::SchedulerCore
+use crates/om-sched/src/machine.rs:1146: refers_to from machine::<impl SchedulerCore>::handle_submit
+use crates/om-sched/src/machine.rs:1192: refers_to from machine::<impl SchedulerCore>::check_spans
+use crates/om-sched/src/machine.rs:1209: refers_to from machine::<impl SchedulerCore>::check_submit
+use crates/om-sched/src/machine.rs:1365: refers_to from machine::<impl SchedulerCore>::handle_tick
+use crates/om-sched/src/machine.rs:1429: refers_to from machine::<impl SchedulerCore>::lookup
+use crates/om-sched/src/machine.rs:2438: refers_to from machine::<impl SchedulerCore>::preempt
+use crates/om-sched/src/machine.rs:4171: refers_to from machine::<impl Session>::submit
+use crates/om-sched/src/machine.rs:4181: refers_to from machine::<impl Session>::submit_typed
+use crates/om-sched/src/record.rs:88: imports from record
+use crates/om-sched/src/record.rs:286: refers_to from record::InputEvent::Submit
+use crates/om-sched/src/record.rs:312: refers_to from record::InputEvent::SubmitTyped
+use crates/om-sched/src/record.rs:605: refers_to from record::put_request
+use crates/om-sched/src/record.rs:1362: refers_to from record::get_request
+use crates/om-sched/src/record.rs:1387: refers_to from record::get_request
+use crates/om-seal/src/lib.rs:675: refers_to from submitted
+seams: 0 hard, 0 soft, 161 use, 0 abi, 0 file
+
+## InputEvent
+symbol om-sched::record::InputEvent changes
+use crates/om-drive/src/driver.rs:49: imports from driver
+use crates/om-drive/src/driver.rs:425: refers_to from driver::<impl Driver>::apply
+use crates/om-drive/src/driver.rs:461: refers_to from driver::<impl Driver>::submit_event
+use crates/om-drive/src/driver.rs:462: refers_to from driver::<impl Driver>::submit_event
+use crates/om-drive/src/driver.rs:494: refers_to from driver::<impl Driver>::cancel
+use crates/om-drive/src/driver.rs:511: refers_to from driver::<impl Driver>::tick
+use crates/om-drive/src/driver.rs:564: refers_to from driver::<impl Driver>::step_once
+use crates/om-drive/src/driver.rs:599: refers_to from driver::<impl Driver>::step_once
+use crates/om-drive/src/driver.rs:660: refers_to from driver::<impl Driver>::step_once
+use crates/om-drive/src/driver.rs:682: refers_to from driver::<impl Driver>::step_once
+use crates/om-drive/src/lane.rs:89: imports from lane
+use crates/om-drive/src/lane.rs:786: matches_on from lane::<impl LaneTables>::rebuild
+use crates/om-drive/src/lane.rs:787: refers_to from lane::<impl LaneTables>::rebuild
+use crates/om-drive/src/pipeline.rs:48: imports from pipeline
+use crates/om-drive/src/pipeline.rs:671: refers_to from pipeline::<impl Pipeline>::apply
+use crates/om-drive/src/pipeline.rs:673: matches_on from pipeline::<impl Pipeline>::apply
+use crates/om-drive/src/pipeline.rs:674: refers_to from pipeline::<impl Pipeline>::apply
+use crates/om-drive/src/pipeline.rs:675: refers_to from pipeline::<impl Pipeline>::apply
+use crates/om-drive/src/pipeline.rs:817: refers_to from pipeline::<impl Pipeline>::measure_disk
+use crates/om-drive/src/pipeline.rs:1055: refers_to from pipeline::<impl Pipeline>::do_io
+use crates/om-drive/src/pipeline.rs:1056: refers_to from pipeline::<impl Pipeline>::do_io
+use crates/om-drive/src/recall_source.rs:30: imports from recall_source
+use crates/om-drive/src/recall_source.rs:76: matches_on from recall_source::recall_sources
+use crates/om-drive/src/recall_source.rs:77: refers_to from recall_source::recall_sources
+use crates/om-drive/src/recall_source.rs:78: refers_to from recall_source::recall_sources
+use crates/om-drive/src/recall_source.rs:78: refers_to from recall_source::recall_sources
+use crates/om-drive/src/run.rs:116: imports from run
+use crates/om-drive/src/run.rs:610: refers_to from run::row_costs
+use crates/om-drive/src/run.rs:787: refers_to from run::run_with_env
+use crates/om-drive/src/run.rs:811: refers_to from run::run_with_env
+use crates/om-drive/src/run.rs:839: refers_to from run::run_with_env
+use crates/om-drive/src/run.rs:850: refers_to from run::run_with_env
+use crates/om-drive/src/run.rs:1127: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1142: matches_on from run::verify_run_inner
+use crates/om-drive/src/run.rs:1142: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1402: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1406: matches_on from run::verify_run_inner
+use crates/om-drive/src/run.rs:1407: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1408: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1416: matches_on from run::verify_run_inner
+use crates/om-drive/src/run.rs:1417: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1424: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1424: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1428: matches_on from run::verify_run_inner
+use crates/om-drive/src/run.rs:1445: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1455: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1504: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1530: refers_to from run::verify_run_inner
+use crates/om-drive/src/run.rs:1530: refers_to from run::verify_run_inner
+use crates/om-reuse/src/mem4_sched.rs:27: imports from mem4_sched
+use crates/om-reuse/src/mem4_sched.rs:79: refers_to from mem4_sched::<impl Alone>::apply
+use crates/om-reuse/src/mem4_sched.rs:83: refers_to from mem4_sched::<impl Alone>::apply
+use crates/om-reuse/src/mem4_sched.rs:84: refers_to from mem4_sched::<impl Alone>::apply
+use crates/om-reuse/src/mem4_sched.rs:183: refers_to from mem4_sched::run
+use crates/om-reuse/src/mem4_sched.rs:215: refers_to from mem4_sched::run
+use crates/om-reuse/src/mem4_sched.rs:218: refers_to from mem4_sched::run
+use crates/om-reuse/src/mem4_sched.rs:234: refers_to from mem4_sched::run
+use crates/om-sched/src/lib.rs:100: imports from om-sched (crate root)
+use crates/om-sched/src/log.rs:60: imports from log
+use crates/om-sched/src/log.rs:110: refers_to from log::InputBody
+use crates/om-sched/src/machine.rs:96: imports from machine
+use crates/om-sched/src/machine.rs:745: refers_to from machine::<impl SchedulerCore>::open
+use crates/om-sched/src/machine.rs:1046: refers_to from machine::<impl SchedulerCore>::apply
+use crates/om-sched/src/machine.rs:1052: refers_to from machine::<impl SchedulerCore>::record_and_run
+use crates/om-sched/src/machine.rs:1053: refers_to from machine::<impl SchedulerCore>::record_and_run
+use crates/om-sched/src/machine.rs:1100: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1108: matches_on from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1109: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1110: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1111: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1112: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1113: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1114: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1115: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1116: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1117: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1118: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1124: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1125: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:1126: refers_to from machine::<impl SchedulerCore>::dispatch
+use crates/om-sched/src/machine.rs:4165: refers_to from machine::<impl Session>::apply
+use crates/om-sched/src/machine.rs:4172: refers_to from machine::<impl Session>::submit
+use crates/om-sched/src/machine.rs:4182: refers_to from machine::<impl Session>::submit_typed
+use crates/om-sched/src/machine.rs:4195: refers_to from machine::<impl Session>::cancel
+use crates/om-sched/src/machine.rs:4204: refers_to from machine::<impl Session>::tick
+use crates/om-sched/src/machine.rs:4214: refers_to from machine::<impl Session>::next_step
+use crates/om-sched/src/machine.rs:4232: refers_to from machine::<impl Session>::next_step_ahead
+use crates/om-sched/src/machine.rs:4248: refers_to from machine::<impl Session>::complete_step
+use crates/om-sched/src/machine.rs:4257: refers_to from machine::<impl Session>::fail_step
+use crates/om-sched/src/machine.rs:4266: refers_to from machine::<impl Session>::spilled
+use crates/om-sched/src/machine.rs:4276: refers_to from machine::<impl Session>::page_spilled
+use crates/om-sched/src/machine.rs:4290: refers_to from machine::<impl Session>::disk_budget
+use crates/om-sched/src/machine.rs:4310: refers_to from machine::<impl Session>::adopt_block
+use crates/om-sched/src/record.rs:685: refers_to from record::<impl InputEvent>
+use crates/om-sched/src/record.rs:688: matches_on from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:689: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:705: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:709: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:713: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:717: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:718: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:719: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:723: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:728: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:740: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:745: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:749: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:753: refers_to from record::<impl InputEvent>::encode_into
+use crates/om-sched/src/record.rs:1453: refers_to from record::<impl InputEvent>
+use crates/om-sched/src/record.rs:1455: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1470: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1476: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1477: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1480: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1481: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1482: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1483: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1484: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1488: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1494: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1498: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1501: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/record.rs:1504: refers_to from record::<impl InputEvent>::decode_from
+use crates/om-sched/src/replay.rs:23: imports from replay
+use crates/om-sched/src/replay.rs:59: refers_to from replay::replay
+use crates/om-seal/src/lib.rs:106: imports from om-seal (crate root)
+use crates/om-seal/src/lib.rs:675: refers_to from submitted
+use crates/om-seal/src/lib.rs:676: matches_on from submitted
+use crates/om-seal/src/lib.rs:677: refers_to from submitted
+use crates/om-seal/src/lib.rs:677: refers_to from submitted
+use crates/om-server/src/atom_store.rs:135: matches_on from atom_store::sources
+use crates/om-server/src/atom_store.rs:136: refers_to from atom_store::sources
+use crates/om-server/src/atom_store.rs:137: refers_to from atom_store::sources
+file crates/om-sched/src/machine.rs: line 804: unresolved (assoc_not_found) refers_to link disk::DiskBudget::default
+file crates/om-sched/src/machine/disk.rs: line 66: unresolved (macro_in_scope) refers_to link RefusalKind::DiskBudget
+file crates/om-sched/src/refusal.rs: line 150: macro_call hole: the macro call kinds! is not looked into
+seams: 0 hard, 0 soft, 222 use, 0 abi, 4 file
+
+## StepPlan
+symbol om-sched::abi::StepPlan changes
+use crates/om-drive/src/driver.rs:48: imports from driver
+use crates/om-drive/src/driver.rs:184: refers_to from driver::Driver
+use crates/om-drive/src/lane.rs:2552: imports from lane::record_faults
+use crates/om-drive/src/lane.rs:2587: refers_to from lane::record_faults::plan
+use crates/om-drive/src/map.rs:49: imports from map
+use crates/om-drive/src/map.rs:55: refers_to from map::relay_ids
+use crates/om-drive/src/map.rs:69: refers_to from map::engine_plan
+use crates/om-drive/src/map.rs:86: refers_to from map::engine_plan_with_drafts
+use crates/om-drive/src/map.rs:125: refers_to from map::plan_of
+use crates/om-drive/src/map.rs:251: refers_to from map::step_result
+use crates/om-drive/src/pipeline.rs:46: imports from pipeline
+use crates/om-drive/src/pipeline.rs:101: refers_to from pipeline::Submitted
+use crates/om-drive/src/pipeline.rs:1097: refers_to from pipeline::<impl Pipeline>::prepare_forward
+use crates/om-drive/src/pipeline.rs:1122: refers_to from pipeline::<impl Pipeline>::commit_forward
+use crates/om-drive/src/pipeline.rs:1146: refers_to from pipeline::<impl Pipeline>::build_forward
+use crates/om-drive/src/pipeline.rs:1212: refers_to from pipeline::<impl Pipeline>::enumerate
+use crates/om-drive/src/pipeline.rs:1312: refers_to from pipeline::<impl Pipeline>::execute
+use crates/om-drive/src/pipeline.rs:1332: refers_to from pipeline::<impl Pipeline>::submit
+use crates/om-drive/src/pipeline.rs:1417: refers_to from pipeline::<impl Pipeline>::submit_as_failed
+use crates/om-drive/src/pipeline.rs:1433: refers_to from pipeline::<impl Pipeline>::finish
+use crates/om-drive/src/pipeline.rs:1535: refers_to from pipeline::<impl Pipeline>::conclude
+use crates/om-drive/src/pipeline.rs:1544: refers_to from pipeline::<impl Pipeline>::conclude_inner
+use crates/om-drive/src/pipeline.rs:1649: refers_to from pipeline::<impl Pipeline>::conclude_lane
+use crates/om-drive/src/pipeline.rs:2036: refers_to from pipeline::pass_of
+use crates/om-drive/src/record.rs:77: imports from record
+use crates/om-drive/src/record.rs:209: refers_to from record::<impl PassRule>::joint
+use crates/om-drive/src/record.rs:542: refers_to from record::<impl Recorder>::before
+use crates/om-drive/src/record.rs:577: refers_to from record::<impl Recorder>::before_captured
+use crates/om-drive/src/record.rs:668: refers_to from record::<impl Recorder>::record
+use crates/om-drive/src/run.rs:1376: refers_to from run::verify_run_inner
+use crates/om-sched/src/abi.rs:308: refers_to from abi::<impl StepPlan>
+use crates/om-sched/src/abi.rs:590: refers_to from abi::<impl StepPlan>
+use crates/om-sched/src/abi.rs:599: refers_to from abi::<impl StepPlan>::build
+use crates/om-sched/src/abi.rs:969: refers_to from abi::<impl StepPlan>::pack
+use crates/om-sched/src/abi.rs:971: refers_to from abi::<impl StepPlan>::pack
+use crates/om-sched/src/abi.rs:1019: refers_to from abi::<impl StepPlan>::with_relay
+use crates/om-sched/src/abi.rs:1066: refers_to from abi::<impl StepPlan>::resolve_relays
+use crates/om-sched/src/lib.rs:96: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:80: imports from machine
+use crates/om-sched/src/machine.rs:385: refers_to from machine::Output::Plan
+use crates/om-sched/src/machine.rs:2594: refers_to from machine::<impl SchedulerCore>::build_step
+use crates/om-sched/src/machine.rs:2955: refers_to from machine::<impl SchedulerCore>::build_ahead
+use crates/om-sched/src/machine.rs:4213: refers_to from machine::<impl Session>::next_step
+use crates/om-sched/src/machine.rs:4231: refers_to from machine::<impl Session>::next_step_ahead
+use crates/om-sched/src/record.rs:80: imports from record
+use crates/om-sched/src/record.rs:1217: refers_to from record::<impl StepPlan>
+use crates/om-sched/src/record.rs:1740: refers_to from record::<impl StepPlan>
+seams: 0 hard, 0 soft, 70 use, 0 abi, 0 file
+
+## StepResult
+symbol om-sched::abi::StepResult changes
+use crates/om-drive/src/map.rs:49: imports from map
+use crates/om-drive/src/map.rs:251: refers_to from map::step_result
+use crates/om-drive/src/map.rs:314: refers_to from map::step_result
+use crates/om-drive/src/pipeline.rs:46: imports from pipeline
+use crates/om-drive/src/pipeline.rs:76: refers_to from pipeline::Executed::Report
+use crates/om-drive/src/pipeline.rs:120: refers_to from pipeline::Ran::Result
+use crates/om-drive/src/run.rs:113: imports from run
+use crates/om-drive/src/run.rs:732: refers_to from run::same_result
+use crates/om-drive/src/run.rs:732: refers_to from run::same_result
+use crates/om-reuse/src/mem4_sched.rs:28: imports from mem4_sched
+use crates/om-sched/src/abi.rs:399: refers_to from abi::<impl StepResult>
+use crates/om-sched/src/abi.rs:405: refers_to from abi::<impl StepResult>::from_answers
+use crates/om-sched/src/abi.rs:423: refers_to from abi::<impl StepResult>::from_answers
+use crates/om-sched/src/lib.rs:96: imports from om-sched (crate root)
+use crates/om-sched/src/machine.rs:80: imports from machine
+use crates/om-sched/src/machine.rs:2489: refers_to from machine::<impl SchedulerCore>::observe_width
+use crates/om-sched/src/machine.rs:3489: refers_to from machine::<impl SchedulerCore>::validate_result
+use crates/om-sched/src/machine.rs:3593: refers_to from machine::<impl SchedulerCore>::handle_step_result
+use crates/om-sched/src/machine.rs:4247: refers_to from machine::<impl Session>::complete_step
+use crates/om-sched/src/record.rs:80: imports from record
+use crates/om-sched/src/record.rs:300: refers_to from record::InputEvent::StepResult
+use crates/om-sched/src/record.rs:654: refers_to from record::put_step_result
+use crates/om-sched/src/record.rs:1399: refers_to from record::get_step_result
+use crates/om-sched/src/record.rs:1418: refers_to from record::get_step_result
+seams: 0 hard, 0 soft, 29 use, 0 abi, 0 file

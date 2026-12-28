@@ -43,7 +43,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// Source `Mode::raw`, `determinism.rs:35`. The `RT_MODE_*` value placed in `rt_step_plan::mode`.
+    /// The `RT_MODE_*` value placed in `rt_step_plan::mode`.
     pub fn raw(self) -> u32 {
         match self {
             Mode::Deterministic => abi::RT_MODE_DETERMINISTIC,
@@ -72,7 +72,7 @@ pub fn splitmix64(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-/// Source `derive_seed`, `determinism.rs:55`. Derives the sampling seed of one sequence at one decode step:
+/// Derives the sampling seed of one sequence at one decode step:
 /// `splitmix64(splitmix64(splitmix64(request_seed) ^ seq_id) ^ step)`. Pure and
 /// platform independent (wrapping `u64` arithmetic only). The core passes as
 /// `step` the index of the token being generated, counted across preemptions.
