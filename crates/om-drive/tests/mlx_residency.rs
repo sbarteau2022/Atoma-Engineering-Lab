@@ -814,14 +814,24 @@ fn reuse_and_restore() {
                         .attach_restore_points(&scratch.join("points"))
                         .unwrap();
                 }
+                let typed = arm != "read64";
                 let submit = |driver: &mut Driver, i: usize, ids: &[u32], new: u32| {
-                    let span = Span {
-                        kind: SpanKind::Span,
-                        start: 0,
-                        end: ids.len() as u32,
-                    };
+                    if !typed {
+                        return driver.submit(request(i, ids.to_vec(), new)).unwrap();
+                    }
+                    // As a chat comes back: what was read before, then the new turn.
+                    let old = if i == 5 { length } else { ids.len() };
+                    let spans = [(0, old), (old, ids.len())]
+                        .into_iter()
+                        .filter(|(from, to)| from < to)
+                        .map(|(from, to)| Span {
+                            kind: SpanKind::Span,
+                            start: from as u32,
+                            end: to as u32,
+                        })
+                        .collect();
                     driver
-                        .submit_typed(request(i, ids.to_vec(), new), vec![span])
+                        .submit_typed(request(i, ids.to_vec(), new), spans)
                         .unwrap();
                 };
                 let idle = |driver: &mut Driver| {

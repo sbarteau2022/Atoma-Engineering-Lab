@@ -27,3 +27,8 @@ What follows
   S4 fails: the proposal is to move the spill off the step first.
 Limits. A virtual GPU with 3 cores and a cloud disk: ratios of a restore to a read say little of another machine's SSD. One stream asks at a time.
 HTTP is not in it.
+
+Changes before any time was read
+  Pilot 1 (run 52272363870, 8-bit; 4-bit found no machine): stopped at the first submit, since a prompt with spans is refused where neither the
+  typed index nor pieces are on (`TypedNeedsDag`). read64 is submitted without spans. The prompt that comes again has two spans, what was read
+  before and the 16 new ids, as a chat's next turn has.

@@ -8,7 +8,7 @@ on:
     branches: [claude/ssd-restore-m1]
     paths:
       - .github/workflows/metal-reuse-ssd.yml
-      - evidence/metal4/reuse-ssd/rounds
+      - evidence/metal4/reuse-ssd/**
 
 permissions:
   contents: read
