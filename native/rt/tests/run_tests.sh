@@ -54,19 +54,20 @@ if [ -n "${OM_MLX_ROOT:-}" ]; then
         ALL_TESTS+=(test_mlx_model_executor test_mlx_step_program test_mlx_pmath test_mlx_exact_qmv test_mlx_fx_qmv test_mlx_fx_ops test_mlx_fx_attn test_mlx_fx_gdn test_mlx_fx_step)
         MLX_LINK=(-L"$OM_MLX_ROOT/lib" -lmlx -Wl,-rpath,"$(cd "$OM_MLX_ROOT/lib" && pwd)")
         MLX_NOTE="MLX kernel suites not run (no Metal on this machine): test_paged_decode test_qmv_rows"
+        if [ "${OM_MLX_DEVICE:-cpu}" = cuda ]; then ALL_TESTS+=(test_mlx_cuda_rows); else MLX_NOTE="$MLX_NOTE; (no CUDA): test_mlx_cuda_rows"; fi
     fi
 else
     MLX_NOTE="MLX suites not run (OM_MLX_ROOT unset): ${MLX_TESTS[*]}"
 fi
 
 is_mlx_test() {
-    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_fx_step) return 0 ;; *) return 1 ;; esac
+    case "$1" in test_paged_decode | test_qmv_rows | test_mlx_model_executor | test_mlx_step_program | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_fx_step | test_mlx_cuda_rows) return 0 ;; *) return 1 ;; esac
 }
 
 sources_for() {
     case "$1" in
         test_paged_decode) echo "rt_paged_sdpa.cpp" ;;
-        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_cuda_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn) echo "" ;;
+        test_qmv_rows | test_qmv_rows_check | test_qmv_rows_emulated | test_cuda_rows_emulated | test_sampling | test_pmath | test_exact_qmv | test_fx | test_fx_qmv | test_fx_kernels | test_fx_ops | test_fx_attn | test_fx_gdn | test_mlx_pmath | test_mlx_exact_qmv | test_mlx_fx_qmv | test_mlx_fx_ops | test_mlx_fx_attn | test_mlx_fx_gdn | test_mlx_cuda_rows) echo "" ;;
         test_mlx_model_executor)
             echo "rt_mlx_model_executor.cpp rt_paged_sdpa.cpp rt_reference_executor.cpp rt_position.cpp rt_attention_reference.cpp rt_page_pool.cpp rt_content_tag.cpp rt_snapshot_store.cpp rt_plan_validator.cpp rt_sha256.cpp" ;;
         test_mlx_step_program | test_mlx_fx_step)

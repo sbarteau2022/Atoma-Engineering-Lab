@@ -6,7 +6,7 @@
 // same alone and among 2 to 8 rows, at both widths of the weights and every split of a matrix into blocks; tokens of
 // the recurrence and their states have the bits they have one launch at a time, and so has each of several sequences;
 // and all three give the numbers of the plain formulas. What it cannot hold: what NVIDIA's compiler makes of the text. That is
-// scripts/kaggle/rows_t4.py, on a card.
+// test_mlx_cuda_rows.cpp, on a card.
 //
 // The texts are not copied: run_tests.sh takes the raw strings out of rt_cuda_rows.h before building this file.
 #include "rt_test.h"

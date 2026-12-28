@@ -9,7 +9,7 @@
 // Why they do not. ROWS only sets how often a statement runs, never what it adds: every product is an explicit fmaf or
 // a product nothing is added to, so the compiler has nothing to contract; every sum has an order fixed by the matrix's
 // width (V values in a thread, then the threads of a block in their order). A step of one token runs the same kernel
-// with ROWS 1. The check on a card is bit equality (scripts/kaggle/rows_t4.py); on a machine without one,
+// with ROWS 1. The check on a card is bit equality (test_mlx_cuda_rows.cpp); on a machine without one,
 // native/rt/tests/test_cuda_rows_emulated.cpp runs these texts thread by thread.
 #pragma once
 
