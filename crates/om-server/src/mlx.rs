@@ -28,10 +28,17 @@
 //! construction; [`plan_sourced`] sets them and this module's tests pin them.
 //!
 //! - **The token budget never cuts a chunk.** A recurrent model prefills one
-//!   page a step (its size is the PR-MLX-3 row's, [`Proven::page_tokens`]),
-//!   and the budget is `max_running` pages, so
-//!   every running sequence always fits whole. It also bounds a step: a long
-//!   prompt adds one page of work a step to the streams already decoding.
+//!   piece a step ([`MlxConfig::piece`], packet PIECE-SERVE): by default up to
+//!   [`PIECE_TOKENS_MAX`] tokens, ending also at the last page edge inside
+//!   each span of the prompt, so where a piece ends follows from the prompt
+//!   alone; with `--piece-tokens page`, one page (the PR-MLX-3 row's size,
+//!   [`Proven::page_tokens`]). The budget is one piece and a row for every
+//!   other running sequence, and never less than `max_running` pages, so a
+//!   planned piece always fits whole and waits a step rather than being cut.
+//!   It also bounds a step: a long prompt adds one piece of work a step to the
+//!   streams already decoding (a longest gap of 0.54 to 0.67 s at 512 tokens on
+//!   GitHub's hosted M1, medians, PR-PIECE-WAIT). Pieces of 512 give other bits than pieces of 64,
+//!   within PR-MLX-3's bounds on both checkpoints (packet PIECE-PARITY).
 //! - **No recompute.** A preempted sequence would have its generated tokens
 //!   prefilled in chunks instead of decoded one by one. Every sequence has its
 //!   whole context's pages and its own snapshot pair in the pool, so none is
@@ -187,6 +194,34 @@ pub const PROVEN: &[Proven] = &[
 
 /// The MLX version R-030 was taken on.
 pub const PROVEN_MLX_VERSION: &str = "0.32.5";
+
+/// The longest prefill piece served (PR-PIECE-PLAN, ONE_MIND.md §8.4.76). PR-MLX-3
+/// passed on prompts read in pieces of up to 512 tokens, with and without cuts
+/// at turns, on both proven checkpoints, on GitHub's hosted M1 under the
+/// library math (packet PIECE-PARITY, `evidence/metal4/piece-parity/RESULTS.txt`).
+/// Not on the owner's M1: the owner took the hosted machine's evidence as
+/// enough to serve on and left the real machine's bench for later
+/// (2026-12-27). The served kernels are bound for prefill passes of up to this
+/// many rows whatever piece is chosen ([`served_rows`]), so a served run and
+/// its verification attach the same kernels.
+pub const PIECE_TOKENS_MAX: u32 = 512;
+
+/// The prefill rows the served kernels are bound for: the longest piece, or a
+/// page if a page is longer.
+pub fn served_rows(page_tokens: u32) -> u32 {
+    page_tokens.max(PIECE_TOKENS_MAX)
+}
+
+/// How long the pieces of a recurrent model's prompt are (`--piece-tokens`,
+/// packet PIECE-SERVE).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PieceChoice {
+    /// One page a piece: the plan every run took before PIECE-SERVE.
+    Page,
+    /// Pieces of this many tokens: a whole number of pages, at most
+    /// [`PIECE_TOKENS_MAX`].
+    Tokens(u32),
+}
 
 /// The MLX version this build links; `None` without the `mlx` feature.
 pub const LINKED_MLX_VERSION: Option<&str> = option_env!("OM_MLX_VERSION");
@@ -606,6 +641,11 @@ pub struct MlxConfig {
     /// Steps between run-journal checkpoints (packet WAL-1,
     /// `--checkpoint-every`, default 1); see `BackendConfig`.
     pub checkpoint_every: u32,
+    /// The pieces a recurrent model's prompt is read in (`--piece-tokens`,
+    /// packet PIECE-SERVE). `None`: pieces of [`PIECE_TOKENS_MAX`] where they
+    /// passed PR-MLX-3 (the library math, no prefix reuse), else one page;
+    /// [`served_piece`] says which and why.
+    pub piece: Option<PieceChoice>,
 }
 
 impl MlxConfig {
@@ -640,6 +680,7 @@ impl Default for MlxConfig {
             width_costs: None,
             restore_points: None,
             checkpoint_every: 1,
+            piece: None,
         }
     }
 }
@@ -1186,7 +1227,7 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
         },
         &arch,
         &checkpoint.description.facts(),
-        facts.page_tokens.value,
+        served_rows(facts.page_tokens.value),
     )?;
     let device = accelerator.as_ref().map(|a| a.kind).ok_or_else(|| {
         OmError::Refused("server.mlx: kernels were bound with no device in the record".to_owned())
@@ -1278,6 +1319,9 @@ pub struct Planned {
     pub memory: PlannedMemory,
     /// The largest buffer the device reports.
     pub max_buffer_bytes: Option<u64>,
+    /// Packet PIECE-SERVE. The pieces a recurrent model's prompt is read in
+    /// (`None`: one page a piece), with where the choice came from.
+    pub piece_tokens: Sourced<Option<u32>>,
 }
 
 impl Planned {
@@ -1338,6 +1382,13 @@ impl Planned {
                     .map_or("not reported".to_string(), |n| n.to_string()),
                 plan("the largest buffer the device reports"),
             ),
+            line(
+                "piece_tokens",
+                self.piece_tokens
+                    .value
+                    .map_or("page".to_string(), |n| n.to_string()),
+                self.piece_tokens.source.clone(),
+            ),
         ];
         let unchecked = self
             .max_buffer_bytes
@@ -1349,6 +1400,114 @@ impl Planned {
                 .map(|n| line("note", n.to_string(), plan(&format!("rule {m0}")))),
         );
         lines
+    }
+}
+
+/// Packet PIECE-SERVE. The pieces a recurrent model's prompt is read in, with
+/// where the choice came from; `None` is one page a piece. Pieces of
+/// [`PIECE_TOKENS_MAX`] are the default where PIECE-PARITY proved them: under
+/// the library math with no prefix reuse. Under the typed DAG with a
+/// checkpoint at every page edge (the scheduler's rule for pieces, refusal
+/// `ConfigPieces`) the default is a page and a piece is taken when asked,
+/// since PIECE-PARITY reused nothing. Elsewhere the default is a page, and a
+/// piece the operator asks for is refused by name, as is one that is not a
+/// whole number of pages or is longer than [`PIECE_TOKENS_MAX`]. A model with no recurrent layer is read
+/// in chunks of `prefill_chunk`, so pieces do not apply to it.
+pub fn served_piece(
+    cfg: &MlxConfig,
+    has_recurrent: bool,
+    page_tokens: u32,
+) -> Result<Sourced<Option<u32>>, OmError> {
+    let plan = |value: Option<u32>, rule: String| Sourced {
+        value,
+        source: Source::Plan { rule },
+    };
+    let asked = match cfg.piece {
+        Some(PieceChoice::Page) => {
+            return Ok(Sourced {
+                value: None,
+                source: Source::Operator {
+                    flag: "--piece-tokens page",
+                },
+            })
+        }
+        Some(PieceChoice::Tokens(n)) => Some(n),
+        None => None,
+    };
+    if !has_recurrent {
+        return match asked {
+            None => Ok(plan(
+                None,
+                "no recurrent layer, so the prefill chunk is a page".to_string(),
+            )),
+            Some(n) => Err(OmError::Refused(format!(
+                "server.mlx: pieces are a recurrent model's plan and this model has no recurrent \
+                 layer (piece_tokens={n})"
+            ))),
+        };
+    }
+    let unproven = if cfg.math != Math::Library {
+        Some(format!(
+            "PIECE-PARITY proved pieces under the library math only (math={})",
+            math_name(cfg.math)
+        ))
+    } else if cfg.prefix != PrefixChoice::Off
+        && !(cfg.prefix == PrefixChoice::Dag && cfg.checkpoint_stride == Some(1))
+    {
+        Some(format!(
+            "under prefix reuse a piece ends where a state may be kept, which needs the typed DAG \
+             with one at every page edge (prefix={:?}, checkpoint_stride={})",
+            cfg.prefix,
+            cfg.checkpoint_stride
+                .map_or("absent".to_string(), |s| s.to_string())
+        ))
+    } else if page_tokens == 0 || !PIECE_TOKENS_MAX.is_multiple_of(page_tokens) {
+        Some(format!(
+            "a piece is a whole number of pages (page_tokens={page_tokens}, \
+             piece_tokens_max={PIECE_TOKENS_MAX})"
+        ))
+    } else {
+        None
+    };
+    match (asked, unproven) {
+        (None, Some(why)) => Ok(plan(None, format!("one page a piece, since {why}"))),
+        (None, None) if page_tokens >= PIECE_TOKENS_MAX => Ok(plan(
+            None,
+            "one page a piece, since a page is as long as the longest piece".to_string(),
+        )),
+        // The scheduler resumes a reused prompt in the pieces a fresh one is
+        // read in (PIECE-SCHED), but PIECE-PARITY read prompts with nothing
+        // reused: taken when asked, not the default.
+        (None, None) if cfg.prefix != PrefixChoice::Off => Ok(plan(
+            None,
+            "one page a piece, since PIECE-PARITY read prompts with nothing reused; under the \
+             typed DAG pieces are served when asked (--piece-tokens)"
+                .to_string(),
+        )),
+        (None, None) => Ok(plan(
+            Some(PIECE_TOKENS_MAX),
+            "pieces of up to 512 tokens, also cut at the last page edge inside each span \
+             (PR-PIECE-PLAN; PR-MLX-3 passed on GitHub's hosted M1, packet PIECE-PARITY)"
+                .to_string(),
+        )),
+        (Some(n), Some(why)) => Err(OmError::Refused(format!(
+            "server.mlx: --piece-tokens {n} is not served here: {why}; pass --piece-tokens page"
+        ))),
+        (Some(n), None) => {
+            if n == 0 || !n.is_multiple_of(page_tokens) || n > PIECE_TOKENS_MAX {
+                return Err(OmError::Refused(format!(
+                    "server.mlx: a piece is a whole number of pages and at most the longest piece \
+                     PR-MLX-3 passed on (piece_tokens={n}, page_tokens={page_tokens}, \
+                     piece_tokens_max={PIECE_TOKENS_MAX})"
+                )));
+            }
+            Ok(Sourced {
+                value: (n > page_tokens).then_some(n),
+                source: Source::Operator {
+                    flag: "--piece-tokens",
+                },
+            })
+        }
     }
 }
 
@@ -1405,6 +1564,8 @@ pub fn plan_sourced(
             }
             (_, _, None) => None,
         };
+    // Packet PIECE-SERVE, after the reuse refusals so theirs come first.
+    let piece = served_piece(cfg, has_recurrent, page_tokens)?;
     // `om-intel` counts in pages of its own size, so it is given whole pages of
     // this one.
     let reserved_tokens = context_pages.saturating_mul(page_tokens);
@@ -1516,9 +1677,22 @@ pub fn plan_sourced(
         })
     };
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
+    // Packet PIECE-SERVE. A step holds one piece and a row for every other
+    // running sequence (the scheduler's refusal `ConfigDagBudget` asks no
+    // less), and never less than a page for each, as before pieces.
+    let page_budget = product(max_running, page_tokens, "the token budget")?;
+    let token_budget = match piece.value {
+        None => page_budget,
+        Some(p) => page_budget.max(p.checked_add(max_running - 1).ok_or_else(|| {
+            OmError::Refused(format!(
+                "server.mlx: the token budget is above 32 bits (piece_tokens={p}, \
+                 max_running={max_running})"
+            ))
+        })?),
+    };
     let sched = SchedulerConfig {
         prompt_end_states: false,
-        piece_tokens: None,
+        piece_tokens: piece.value,
         resume_value: false,
         byte_budget: None,
         page_tokens,
@@ -1529,7 +1703,7 @@ pub fn plan_sourced(
         mode: DetMode::Deterministic,
         max_running,
         max_seqs_per_step: max_running,
-        token_budget: product(max_running, page_tokens, "the token budget")?,
+        token_budget,
         prefill_chunk: page_tokens,
         prefix_cache,
         max_waiting: cfg.max_waiting,
@@ -1553,6 +1727,7 @@ pub fn plan_sourced(
             working_reserve_bytes: cfg.working_reserve_bytes,
         },
         max_buffer_bytes,
+        piece_tokens: piece,
         sched,
     })
 }
@@ -2981,6 +3156,9 @@ mod tests {
                                     checkpoint_stride: stride,
                                     state_residency: false,
                                     overlap: false,
+                                    // The pin is main's plan, a page a piece
+                                    // (PIECE-SERVE made pieces the default).
+                                    piece: Some(PieceChoice::Page),
                                     ..MlxConfig::default()
                                 };
                                 let r = sched_on(&model, &facts, 1 << 30, budget, &cfg);
@@ -3178,6 +3356,14 @@ mod tests {
         other.page_tokens.value = 32;
         let s = sched_on(&facts, &other, 1 << 30, budget(1024), &cfg).unwrap();
         assert_eq!((s.page_tokens, s.prefill_chunk), (32, 32));
+        // Pieces of 512 are 16 of these pages (PIECE-SERVE).
+        assert_eq!(s.piece_tokens, Some(512));
+        assert_eq!((s.page_count, s.token_budget), (2 * 64, 512 + 1));
+        let paged = MlxConfig {
+            piece: Some(PieceChoice::Page),
+            ..cfg.clone()
+        };
+        let s = sched_on(&facts, &other, 1 << 30, budget(1024), &paged).unwrap();
         assert_eq!((s.page_count, s.token_budget), (2 * 64, 2 * 32));
         for bad in [0, 8, 24, 65] {
             other.page_tokens.value = bad;
@@ -3191,6 +3377,258 @@ mod tests {
                 "{e}"
             );
         }
+    }
+
+    /// Packet PIECE-SERVE. A recurrent model under the library math reads a
+    /// prompt in pieces of 512 unless asked for pages; the step holds one
+    /// piece and a row for every other sequence; nothing else in the plan
+    /// moves, and the plan says where the piece came from.
+    #[test]
+    fn a_recurrent_model_is_read_in_pieces_of_512_by_default() {
+        assert_eq!(PIECE_TOKENS_MAX, om_intel::PREFILL_CHUNK);
+        assert_eq!((served_rows(64), served_rows(1024)), (512, 1024));
+        let facts = hybrid();
+        let plan = |cfg: &MlxConfig| {
+            plan_sourced(
+                &facts,
+                &mlx(),
+                1 << 30,
+                Some(&reports(1024 << 30, None)),
+                cfg,
+            )
+        };
+        for (n, stride, prefix, piece) in [
+            (2u32, None, PrefixChoice::Off, None),
+            (3, None, PrefixChoice::Off, None),
+            (16, None, PrefixChoice::Off, None),
+            // Under the typed DAG, taken when asked.
+            (
+                4,
+                Some(1),
+                PrefixChoice::Dag,
+                Some(PieceChoice::Tokens(512)),
+            ),
+        ] {
+            let cfg = MlxConfig {
+                max_running: Some(n),
+                context_tokens: 2048,
+                prefix,
+                checkpoint_stride: stride,
+                piece,
+                ..MlxConfig::default()
+            };
+            let p = plan(&cfg).unwrap();
+            let s = p.sched.clone();
+            assert_eq!((s.piece_tokens, s.prefill_chunk), (Some(512), page()));
+            assert_eq!(s.token_budget, (n * page()).max(512 + n - 1));
+            let line = p
+                .lines()
+                .into_iter()
+                .find(|l| l.name == "piece_tokens")
+                .unwrap();
+            assert_eq!(line.value, "512");
+            let named = match piece {
+                None => "PIECE-PARITY",
+                Some(_) => "operator: --piece-tokens",
+            };
+            assert!(line.source.contains(named), "{}", line.source);
+            let paged = plan(&MlxConfig {
+                piece: Some(PieceChoice::Page),
+                ..cfg.clone()
+            })
+            .unwrap();
+            assert_eq!(
+                (paged.sched.piece_tokens, paged.sched.token_budget),
+                (None, n * page())
+            );
+            let line = paged
+                .lines()
+                .into_iter()
+                .find(|l| l.name == "piece_tokens")
+                .unwrap();
+            assert_eq!(line.value, "page");
+            let flag = Source::Operator {
+                flag: "--piece-tokens page",
+            };
+            assert_eq!(line.source, flag.to_string());
+            // The rest of the plan, memory included, is the same either way.
+            assert_eq!(
+                SchedulerConfig {
+                    piece_tokens: None,
+                    token_budget: 0,
+                    ..s
+                },
+                SchedulerConfig {
+                    token_budget: 0,
+                    ..paged.sched.clone()
+                }
+            );
+            assert_eq!(p.memory, paged.memory);
+        }
+    }
+
+    /// Packet PIECE-SERVE. Where PIECE-PARITY did not prove pieces the
+    /// default is a page and a piece asked for is refused by name, as is one
+    /// the scheduler would refuse (`ConfigPieces`) or longer than the rows
+    /// the kernels are bound for.
+    #[test]
+    fn a_piece_where_parity_did_not_prove_it_is_a_page_or_refused() {
+        let at = |cfg: &MlxConfig, recurrent: bool| served_piece(cfg, recurrent, 64);
+        let ask = |n: u32| MlxConfig {
+            piece: Some(PieceChoice::Tokens(n)),
+            ..MlxConfig::default()
+        };
+        // Asked for: whole pages up to 512; a page is one page a piece.
+        for (n, want) in [
+            (512, Some(512)),
+            (256, Some(256)),
+            (128, Some(128)),
+            (64, None),
+        ] {
+            let got = at(&ask(n), true).unwrap();
+            assert_eq!(got.value, want, "{n}");
+            assert_eq!(
+                got.source,
+                Source::Operator {
+                    flag: "--piece-tokens"
+                }
+            );
+        }
+        for n in [0, 96, 576, 1024] {
+            let e = at(&ask(n), true).unwrap_err().to_string();
+            assert!(
+                e.contains(&format!("piece_tokens={n}, page_tokens=64")),
+                "{e}"
+            );
+        }
+        // A page of 512 or more: one page a piece by default.
+        assert_eq!(
+            served_piece(&MlxConfig::default(), true, 512)
+                .unwrap()
+                .value,
+            None
+        );
+        // No recurrent layer: pieces are not its plan.
+        assert_eq!(at(&MlxConfig::default(), false).unwrap().value, None);
+        assert_eq!(
+            at(
+                &MlxConfig {
+                    piece: Some(PieceChoice::Page),
+                    ..MlxConfig::default()
+                },
+                false
+            )
+            .unwrap()
+            .value,
+            None
+        );
+        let e = at(&ask(256), false).unwrap_err().to_string();
+        assert!(e.contains("no recurrent layer"), "{e}");
+        // Unproven: another math, the typed DAG without a state at every page
+        // edge, a page that 512 is not a whole number of.
+        let unproven = [
+            (
+                MlxConfig {
+                    math: Math::Pinned,
+                    ..MlxConfig::default()
+                },
+                64,
+                "library math only (math=pinned)",
+            ),
+            (
+                MlxConfig {
+                    math: Math::Fixed,
+                    ..MlxConfig::default()
+                },
+                64,
+                "library math only (math=fixed)",
+            ),
+            (
+                MlxConfig {
+                    prefix: PrefixChoice::Dag,
+                    checkpoint_stride: Some(4),
+                    ..MlxConfig::default()
+                },
+                64,
+                "every page edge (prefix=Dag, checkpoint_stride=4)",
+            ),
+            (
+                MlxConfig {
+                    prefix: PrefixChoice::Pages,
+                    ..MlxConfig::default()
+                },
+                64,
+                "every page edge (prefix=Pages, checkpoint_stride=absent)",
+            ),
+            (MlxConfig::default(), 48, "page_tokens=48"),
+        ];
+        for (cfg, page_tokens, why) in unproven {
+            let d = served_piece(&cfg, true, page_tokens).unwrap();
+            assert_eq!(d.value, None, "{why}");
+            assert!(d.source.to_string().contains(why), "{}", d.source);
+            let asked = MlxConfig {
+                piece: Some(PieceChoice::Tokens(page_tokens * 2)),
+                ..cfg.clone()
+            };
+            let e = served_piece(&asked, true, page_tokens)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                e.contains("is not served here")
+                    && e.contains(why)
+                    && e.contains("--piece-tokens page"),
+                "{e}"
+            );
+            let paged = MlxConfig {
+                piece: Some(PieceChoice::Page),
+                ..cfg
+            };
+            assert_eq!(served_piece(&paged, true, page_tokens).unwrap().value, None);
+        }
+        // The typed DAG with a state at every page edge: a page by default,
+        // since PIECE-PARITY reused nothing, and a piece when asked.
+        let every = MlxConfig {
+            prefix: PrefixChoice::Dag,
+            checkpoint_stride: Some(1),
+            ..MlxConfig::default()
+        };
+        let d = at(&every, true).unwrap();
+        assert_eq!(d.value, None);
+        assert!(
+            d.source.to_string().contains("nothing reused"),
+            "{}",
+            d.source
+        );
+        let asked = MlxConfig {
+            piece: Some(PieceChoice::Tokens(512)),
+            ..every
+        };
+        assert_eq!(at(&asked, true).unwrap().value, Some(512));
+        // Through the plan: the DAG at a stride of 4 pages plans a page a
+        // piece, and refuses a piece asked for.
+        let facts = hybrid();
+        let dag = MlxConfig {
+            max_running: Some(2),
+            context_tokens: 2048,
+            prefix: PrefixChoice::Dag,
+            checkpoint_stride: Some(4),
+            ..MlxConfig::default()
+        };
+        let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &dag).unwrap();
+        assert_eq!((s.piece_tokens, s.token_budget), (None, 2 * page()));
+        let e = sched_on(
+            &facts,
+            &mlx(),
+            1 << 30,
+            budget(1024),
+            &MlxConfig {
+                piece: Some(PieceChoice::Tokens(512)),
+                ..dag
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(e.contains("--piece-tokens 512 is not served here"), "{e}");
     }
 
     /// Packet B1-FACTS. A row with no page size, and a checkpoint whose files
@@ -3771,7 +4209,7 @@ mod tests {
         let arch = arch_of(&machine);
         let cfg = MlxConfig::default();
         let text = serving_report(&machine, &arch, &baseline(), BASELINE_WEIGHTS[0], &cfg);
-        let served = served_kernels(&machine, &arch, &baseline(), page()).unwrap();
+        let served = served_kernels(&machine, &arch, &baseline(), served_rows(page())).unwrap();
         let planned =
             plan_sourced(&baseline(), &mlx(), BASELINE_WEIGHTS[0], Some(&metal), &cfg).unwrap();
         for f in attach_lines(&mlx(), &planned, &served) {

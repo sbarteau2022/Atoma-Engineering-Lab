@@ -8,9 +8,10 @@
 //! fresh cache holds is byte-equal to the served cache's page under the same
 //! hash. The bits on real weights are PR-MLX-3's to judge, on Metal.
 //!
-//! The plan is the one a server states with `--prefill-piece`: the typed
-//! index, a state wherever a piece ends, and states given up by what resumes
-//! from them (packet MEM-8), so a few slots serve it.
+//! The plan: the typed index, a state wherever a piece ends, and states
+//! given up by what resumes from them (packet MEM-8), so a few slots serve
+//! it. No server plan turns that last on: `om-server --piece-tokens` under
+//! the typed index asks a state at every page edge instead.
 //!
 //! Provenance: written in this repository (2026-12-28, packet PIECE-SERVE).
 

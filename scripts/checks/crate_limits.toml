@@ -231,10 +231,10 @@ dependents = ["om-drive", "om-harness-model", "om-reuse", "om-seal", "om-server"
 # Packet POOLS, 2026-12-26: 24700 -> 24850 for the flag --draft-pools and its tests (main.rs). The count is 24,717.
 # Packet CIRC (PR-CIRC-2), 2026-12-26: 24850 -> 25250, with POOLS. relay-draft (draft_walk.rs) reads recorded replies against recall
 # stores, and a recorded reply that holds reasoning can be forced (text.rs).
-# Packet PIECE-SERVE, 2026-12-28: 25250 -> 25450 for the flag --prefill-piece: the plan of the cut on both engines, the
-# refusal of a length no ledger row proves (mlx.rs) and its tests. The count is 25,406.
+# Packet PIECE-SERVE, 2026-12-27: 25250 -> 25750 for `--piece-tokens` and the piece in the MLX plan (mlx.rs, main.rs);
+# about 300 of the 525 lines are tests. The count is 25,695.
 [om-server]
-src_lines = 25450
+src_lines = 25750
 dependents = ["om-harness-model", "om-reuse", "om-seal"]
 
 [om-telemetry]
