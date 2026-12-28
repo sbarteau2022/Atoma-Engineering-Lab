@@ -167,6 +167,8 @@ pub fn table(dir: &Path) -> Result<String, String> {
     }
     let mut out = String::from(
         "microseconds a step, means; streams = requests the step gave a token to\n\
+         with a step run ahead the engine starts the next step before it answers: `exec` is then what was left of it \
+         (evidence/metal4/record-m1)\n\
          streams  steps      gap   p50gap   p99gap     plan   submit     wait   record    apply  journal  uncovered  covered   ledger  | engine: queue     exec  collect\n",
     );
     for (streams, group) in &by {
