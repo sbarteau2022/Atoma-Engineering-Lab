@@ -234,6 +234,11 @@ impl Seq {
     fn pending(&self) -> u32 {
         self.tokens.len() as u32 - self.computed
     }
+
+    /// Whether the next token it is given is the last it may have.
+    fn next_is_last(&self) -> bool {
+        self.generated + 1 >= self.req.max_new_tokens
+    }
 }
 
 /// What the core remembers about each cached block (for leaf-first
@@ -715,6 +720,19 @@ impl SchedulerCore {
     /// Steps in flight, 0 to [`MAX_IN_FLIGHT`].
     pub fn in_flight_count(&self) -> usize {
         self.in_flight.len()
+    }
+
+    /// Packet AHEAD-HOLD. Whether the newest step in flight gives a sequence
+    /// its last allowed token: the step after it then names other sequences.
+    /// A sequence that ends otherwise is not known here.
+    pub fn ends_by_length(&self) -> bool {
+        self.in_flight.back().is_some_and(|step| {
+            self.running.iter().any(|s| {
+                s.next_is_last()
+                    && (step.entries.iter())
+                        .any(|e| e.seq_id == s.req.id && e.query_len == s.pending())
+            })
+        })
     }
 
     /// Whether `id` is running and marked to finish when the last step naming

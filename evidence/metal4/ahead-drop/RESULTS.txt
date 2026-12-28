@@ -1,0 +1,29 @@
+PR-AHEAD-DROP, results. Provenance: written in this repository.
+
+GitHub's hosted M1 (virtual), macOS 27.0.1, 8-bit Qwen3.5-0.8B, commit ca96ac55, Actions run 52350873512, 2026-12-28
+20:59Z (stagger.txt, summary.txt, env.txt, machine.txt). Three rounds an arm; the counts are the same in all three.
+
+        rows enqueued  used  dropped  share    wall, step ahead on / off (medians)
+  W1        504         496      8    0.016    6515 / 7527 ms   0.866
+  W2        448         411     37    0.083    10782 / 11408    0.945
+  W3         80          69     11    0.138    5240 / 5692      0.921
+  W4        412         379     33    0.080    9723 / 9823      0.990
+
+  D1  enqueued = used + dropped            HOLDS
+  D2  W1 at most 0.03                      HOLDS
+  D3  W2 0.08 to 0.16                      HOLDS, for another reason than the one written (below)
+  D4  W3 at least 0.30                     FAILS: 0.138
+  D5  W4 above W2 by at most 0.03          HOLDS (it is not above it)
+  D6  W1 faster with the step ahead, W3 not   KILLED: W3 is faster with it too (0.921)
+  The rounds are uneven (W1 with it on: 5.9 to 8.6 s), so the ratios say "faster" and not by how much.
+
+What the counts say, found after the run by adding them up
+  A join costs almost nothing. The step that takes the new prompt in still names the same decoding rows in one pass,
+  so the pass run ahead is used; that mixed step then arms none. Only the first join, onto one stream alone, drops its
+  one row. The rest is ends by length: W2 is 8 + 7 + .. + 1 = 36 and 1; W1 is 8. W4 is 28 for its ends, 1, and 4 for
+  the cancel. In W3 some ends fall in a step that also takes a prompt in and has armed nothing.
+  The preregistration counted 28 rows for W2's joins. That was wrong.
+
+Decision, as written: W2's share is over 0.05, so the waste is real, and the remedy comes from what the driver knows.
+It knows every end by length before it submits the step. The remedy is PREREG-HOLD.txt. The step ahead itself stays
+on: it loses in no workload.

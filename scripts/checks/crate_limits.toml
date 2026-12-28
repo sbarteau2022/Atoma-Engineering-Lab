@@ -213,7 +213,8 @@ dependents = ["om-harness-model", "om-seal", "om-server"]
 # 21500 -> 22000 on 2026-12-28 with the crate's audit (§3.3.2 item 10): its code is about 600 lines shorter, its tests longer (one
 # for each fault that 1,269 planted ones showed nobody notices), and packet MEM-8 needs about 200.
 # 22000 -> 22500 at the merge of that audit into MEM-8's branch: the two together count 22,438 (MEM-8's tests are 440 of it).
-src_lines = 22500
+# 22500 -> 22600 with packet AHEAD-HOLD, 2026-12-28: whether a step ends a sequence by length, and its test. 22,531.
+src_lines = 22600
 # + om-reuse with packet MEM-4, 2026-12-25: it runs the scheduler itself over the recorded sessions (mem4_sched.rs).
 # + om-harness-model as a dev-dependency (B17, 2026-12-25): the seal test of a typed-DAG run reads the server's input
 # log and chains it again with a span changed.

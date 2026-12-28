@@ -526,7 +526,7 @@ impl SchedulerCore {
                 || seq.req.sampling.forced().is_some()
                 || !e.drafts.is_empty()
                 || seq.pending() != e.query_len
-                || seq.generated + 1 >= seq.req.max_new_tokens
+                || seq.next_is_last()
             {
                 return Ok(None);
             }

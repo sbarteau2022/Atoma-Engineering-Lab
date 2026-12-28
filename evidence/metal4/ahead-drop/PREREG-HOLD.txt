@@ -1,0 +1,31 @@
+PR-AHEAD-HOLD: no pass is run ahead behind the step that gives a sequence its last allowed token. 2026-12-28, before
+the build. Provenance: written in this repository. Follows RESULTS.txt (PR-AHEAD-DROP).
+
+The change
+  Before a step is submitted the driver asks the scheduler whether a sequence in the plan reaches its max_new_tokens
+  with it. If one does the engine is told to run nothing ahead behind that step (rt_engine_hold_ahead, there since
+  DRAFT-M1). The pass it would have run is thrown away for certain, since who is in the next pass changes. No plan, no
+  decision and no token can change; only what the GPU is given early. Nothing is asked at a depth of 2, where a step
+  is in flight when the next is submitted and no server runs the step ahead.
+
+Lines, with what kills each
+  A1  Rows dropped: W1 0, W2 1, W3 1, W4 5 (from 8, 37, 11, 33). 90 %. Any other count: the account in RESULTS.txt
+      is wrong and is looked at before the change is kept.
+  A2  Rows used do not fall: 496, 411, 69, 379. 95 %. A fall means a pass that would have been used was held back.
+  A3  Tokens, steps and passes are those of PR-AHEAD-DROP in every workload. 99 %.
+  A4  Wall time, base and change by turns in one job, five rounds, medians: W2 at most 1.00 of the base, W1, W3 and
+      W4 at most 1.02. 65 %. Expected gain at W2: 1 to 4 %.
+  Trial first on MLX CPU, two streams, gap 3, 8 new tokens: 1 row dropped where PR-AHEAD-DROP's trial dropped 4,
+  8 used.
+
+Decision, written first
+  A1 to A3 hold: the change stays in, on for every plan (no option), because it only takes away work that is thrown
+  away. A4 fails on W2: it is taken out, or its cause is found and written here. A gain is claimed only as A4 reads it.
+
+Not done here
+  A pass ahead of the sequences that go on, without the one that ends. It would keep the overlap too. It needs the
+  engine to be told which rows stay. Its worth is what is left after A4.
+  An end by a stop token cannot be known ahead.
+
+The trial, MLX CPU in the cloud, 2026-12-28 21:35Z, after the build and before any run on Metal: 12 steps, 16 tokens,
+4 passes of 8 rows, 9 enqueued ahead, 8 used, 1 dropped. As predicted. Its time says nothing about Metal.

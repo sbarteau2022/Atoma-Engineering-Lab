@@ -1,6 +1,6 @@
-# The work run ahead that is thrown away when streams arrive and end apart, counted by the engine, and each
-# workload's time with the step ahead on and off, on a hosted Apple GPU (PR-AHEAD-DROP,
-# evidence/metal4/ahead-drop/PREREG.txt). By hand, or when this file changes on the thread's branch. Not a merge check.
+# The work run ahead that is thrown away when streams arrive and end apart, before and after the driver holds a pass
+# back that nothing can use, on a hosted Apple GPU (PR-AHEAD-HOLD, evidence/metal4/ahead-drop/PREREG-HOLD.txt; the
+# run of PR-AHEAD-DROP, with the step ahead on and off, was this file at ca96ac55). By hand, or when this file changes on the thread's branch. Not a merge check.
 name: ahead-drop
 
 on:
@@ -29,6 +29,8 @@ jobs:
       # SHA-256 repository: see the first step of the first job of gate.yml.
       - name: Check out
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Install MLX and the checkpoint
         run: |
@@ -46,15 +48,15 @@ jobs:
       - name: Fetch the crates
         run: cargo fetch --locked
 
-      - name: Four workloads, the step ahead on and off
+      - name: Four workloads, the commit before the change and this one
         run: |
-          MODEL="$RUNNER_TEMP/Qwen3.5-0.8B-8bit" CARGO_TARGET_DIR="$RUNNER_TEMP/target" \
-            scripts/bench/ahead_drop.sh "$RUNNER_TEMP/share/out"
+          MODEL="$RUNNER_TEMP/Qwen3.5-0.8B-8bit" BASE=16e16e1d119af7056951f335b9304e74de20661b49a0205df7b517d78fbaaa1a \
+            scripts/bench/ahead_hold.sh "$RUNNER_TEMP/share/out"
 
       - name: Keep the run
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: ahead-drop-8bit
+          name: ahead-hold-8bit
           path: ${{ runner.temp }}/share
           retention-days: 30
