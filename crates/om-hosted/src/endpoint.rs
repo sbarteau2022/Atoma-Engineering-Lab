@@ -373,6 +373,10 @@ mod tests {
         let scrubbed = s.scrub("server said: bad key sk-very-secret-value here");
         assert!(!scrubbed.contains("sk-very-secret-value"));
         assert!(scrubbed.contains(WITHHELD));
+        // Escaped by the server and again by who quotes it, in mid-sentence.
+        let s2 = Secret::new("LIB_KEY", "a\"b\\c-secret".to_string()).unwrap();
+        let twice = r#"said a\\\"b\\\\c-secret here"#;
+        assert_eq!(s2.scrub(twice), format!("said {WITHHELD} here"));
         let e = scrub_error(
             Some(&s),
             OmError::Refused("x sk-very-secret-value y".to_string()),

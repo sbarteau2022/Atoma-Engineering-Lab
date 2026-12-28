@@ -275,11 +275,6 @@ fn zeros_at_end(rest: &[u8]) -> bool {
     })
 }
 
-/// Whether the entry a record queues has a zero in its text: none is queued so.
-fn holds_zero(rec: &Record) -> bool {
-    matches!(&rec.kind, Kind::Queued { entry, .. } if entry.text().contains('\0'))
-}
-
 /// The records of a queue file's bytes, and the length of the whole frames.
 fn parse(bytes: &[u8]) -> Result<(Vec<Record>, usize), OmError> {
     let mut records: Vec<Record> = Vec::new();
@@ -301,9 +296,9 @@ fn parse(bytes: &[u8]) -> Result<(Vec<Record>, usize), OmError> {
             ));
         };
         let rec = match decode(body, records.len()) {
-            Ok(rec) if !(zeros_at_end(rest) && holds_zero(&rec)) => rec,
-            Err(e) if !zeros_at_end(rest) => return Err(e),
-            _ => break,
+            Ok(rec) => rec,
+            Err(_) if zeros_at_end(rest) => break,
+            Err(e) => return Err(e),
         };
         if rec.seq != records.len() as u64 || rec.prev != prev {
             return Err(refuse(
