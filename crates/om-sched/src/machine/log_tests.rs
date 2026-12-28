@@ -16,6 +16,7 @@ use crate::abi::{RT_INTERNAL, RT_UNSUPPORTED};
 use crate::determinism::{derive_seed, splitmix64};
 use crate::log::{Body, Chain, DecisionBody, DecisionLog, InputBody, InputLog, Log};
 use crate::replay::{replay, verify};
+use crate::types::DiskFile;
 use crate::types::PrefixIndex;
 use std::collections::{BTreeMap, BTreeSet};
 

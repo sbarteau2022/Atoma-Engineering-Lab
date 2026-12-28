@@ -14,6 +14,7 @@
 use super::support::*;
 use super::*;
 use crate::determinism::splitmix64;
+use crate::types::DiskFile;
 use crate::types::PrefixIndex;
 use om_ir::text::SpanKind;
 struct Rng(u64);

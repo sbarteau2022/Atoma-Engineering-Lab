@@ -254,3 +254,76 @@ impl SchedulerCore {
         );
     }
 }
+
+impl SchedulerCore {
+    /// Block `h` was computed again: what is on its way to the disk
+    /// for it is another writer's. Answers whether its page was.
+    pub(super) fn outdate_pending(&mut self, h: &BlockHash, snapshot: bool) -> bool {
+        if snapshot {
+            if let Some(stale) = self.spill_pending.get_mut(h) {
+                *stale = true;
+            }
+        }
+        match self.page_spill_pending.get_mut(h) {
+            Some(b) => {
+                b.stale = true;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Stage OFF. The driver confirms the evicted checkpoint of block `hash`
+    /// is on disk; from now on a lookup counts it as a hit. Only a spill
+    /// this core asked for and has not yet been told of is accepted.
+    pub(super) fn handle_spilled(&mut self, hash: BlockHash) -> Result<Output, Refusal> {
+        let Some(stale) = self.spill_pending.remove(&hash) else {
+            return Err(Refusal::of(RefusalKind::SpillNotPending));
+        };
+        if stale {
+            // A checkpoint for this block was written again while the spill
+            // was in flight, and may be gone from its slot since: the file
+            // is the earlier writer's (see `handle_page_spilled`).
+            if self.has_disk_budget() {
+                self.drop_file(hash, DiskFile::Snapshot);
+                self.drop_unneeded_pages(Some(hash));
+            }
+            return Ok(Output::Spilled);
+        }
+        self.spilled.insert(hash);
+        self.stats.spilled_snapshots += 1;
+        self.pending.push(Decision::SnapshotSpilled { hash });
+        self.used_on_disk(&hash);
+        Ok(Output::Spilled)
+    }
+
+    /// Stage OFF, page runs. The driver confirms the evicted page of block
+    /// `hash` is on disk; from now on a lookup's chain may run through it.
+    pub(super) fn handle_page_spilled(&mut self, hash: BlockHash) -> Result<Output, Refusal> {
+        let Some(b) = self.page_spill_pending.remove(&hash) else {
+            return Err(Refusal::of(RefusalKind::PageSpillNotPending));
+        };
+        if b.stale {
+            // Computed again and registered while the spill was in flight:
+            // what the driver wrote is the earlier writer's. Not listed as
+            // on disk, so a later eviction spills the page over it. (Seeds
+            // 1800 and 2964 of the page-run fuzz: such a block evicted again
+            // before the confirm was listed with the earlier writer's bytes.)
+            if self.blocks.page_of(&hash).is_none() {
+                if let Some(t) = self.typed.as_mut() {
+                    t.forget(&hash);
+                }
+            }
+            self.drop_stale_page(&hash, b.parent);
+            return Ok(Output::PageSpilled);
+        }
+        self.spilled_pages.insert(hash, b);
+        if let Some(t) = self.typed.as_mut() {
+            t.page_on_disk();
+        }
+        self.stats.spilled_pages += 1;
+        self.pending.push(Decision::PageSpilled { hash });
+        self.drop_unneeded_pages(Some(hash));
+        Ok(Output::PageSpilled)
+    }
+}

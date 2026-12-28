@@ -12,6 +12,7 @@
 //!
 //! The scripted engine is input data, not evidence about any engine.
 
+use super::session::{unexpected, InputCode};
 use super::support::*;
 use super::*;
 use crate::abi::{RT_INTERNAL, RT_OUT_OF_PAGES, RT_UNSUPPORTED};
@@ -995,6 +996,7 @@ fn f8_nothing_grows_with_the_requests_served() {
     assert!(c.core.generated_offset.is_empty());
     assert!(c.core.times_preempted.is_empty());
     assert!(c.core.requeued.is_empty());
+    assert!(c.core.waiting_chains.is_empty());
     assert!(c.core.blocks_info.len() <= 16, "bounded by the pool");
     assert!(c.core.blocks.cached().count() <= 16);
     assert!(c.core.snap_cache.len() <= 8);
@@ -1162,4 +1164,35 @@ fn f18_an_output_an_input_never_gets_is_a_typed_invariant_naming_both() {
         InvariantSite::from_code(InvariantSite::UnexpectedOutput.code()),
         Some(InvariantSite::UnexpectedOutput)
     );
+}
+
+/// Two generations of one slot are one piece of memory: a pool that lists a
+/// slot twice opened, and the first step to use both latched a fault.
+#[test]
+fn a_pool_that_lists_a_slot_twice_is_refused_at_open() {
+    let k = cfg(true, true);
+    let (pages, snaps) = pool(&k);
+    let open = |pages: &[PageRef], snaps: &[SnapRef]| {
+        Session::open(
+            k.clone(),
+            pages.to_vec(),
+            snaps.to_vec(),
+            Box::new(crate::policy::FcfsLazyLru),
+        )
+        .err()
+        .map(|e| e.kind)
+    };
+    assert_eq!(open(&pages, &snaps), None);
+    let mut two = pages.clone();
+    two[1] = PageRef {
+        index: two[0].index,
+        generation: two[0].generation + 1,
+    };
+    assert_eq!(open(&two, &snaps), Some(RefusalKind::ConfigPool));
+    let mut two = snaps.clone();
+    two[1] = SnapRef {
+        index: two[0].index,
+        generation: two[0].generation + 1,
+    };
+    assert_eq!(open(&pages, &two), Some(RefusalKind::ConfigPool));
 }

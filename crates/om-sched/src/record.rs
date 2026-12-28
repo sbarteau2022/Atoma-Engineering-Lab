@@ -197,15 +197,14 @@ tagged! {
         /// Work exists and nothing could be planned. Not expected; the log
         /// says so when it happens.
         Stalled = 3,
-        /// Packet ASYNC-1. A step ahead was asked for with no step in
-        /// flight: the driver asks with `RequestStep` instead.
+        /// A step ahead was asked for with no step in flight: the driver asks
+        /// with `RequestStep` instead.
         NothingInFlight = 4,
-        /// Packet ASYNC-1. The result of the step in flight can change the
-        /// next plan (a request waits for admission, a prefill continues,
-        /// recurrent state, the typed index, drafts, a forced reply, a
-        /// sequence that ends by length or is cancelled, or pages that only an
-        /// eviction or a preemption could give), so it is planned after the
-        /// result.
+        /// The result of the step in flight can change the next plan (a request
+        /// waits for admission, a prefill continues, recurrent state, the typed
+        /// index, drafts, a forced reply, a sequence that ends by length or is
+        /// cancelled, or pages that only an eviction or a preemption could
+        /// give), so it is planned after the result.
         AheadUnsafe = 5,
     }
 }
@@ -306,9 +305,8 @@ pub enum InputEvent {
     /// block `hash`, which the core asked it to spill, is on disk. Only
     /// under `spill_snapshots`.
     PageSpilled { hash: [u8; 32] },
-    /// Packet MEM-2. The folder of restore points may hold `bytes`; a page
-    /// file weighs `page_bytes` and a checkpoint file `snapshot_bytes`
-    /// (tag 0x0d).
+    /// The folder of restore points may hold `bytes`; a page file weighs
+    /// `page_bytes` and a checkpoint file `snapshot_bytes` (tag 0x0d).
     DiskBudget {
         bytes: u64,
         page_bytes: u64,
@@ -422,22 +420,21 @@ pub enum Decision {
     /// An internal invariant broke, or a policy answered outside its options;
     /// the core stopped and refuses everything after this.
     Faulted { refusal: Refusal },
-    /// Packet SC-2. The request at index `index > 0` of the waiting queue
-    /// was admitted ahead of the `index` requests in front of it (bounded
-    /// skip-ahead or class order). Written just before its `Admitted`, and
-    /// only under a policy with an admission order
-    /// ([`crate::policy::Policy::admission_order`]): a log made under any
-    /// other policy holds no tag 20, so its bytes did not change.
+    /// The request at index `index > 0` of the waiting queue was admitted ahead
+    /// of the `index` requests in front of it (bounded skip-ahead or class
+    /// order). Written just before its `Admitted`, and only under a policy with
+    /// an admission order ([`crate::policy::Policy::admission_order`]): a log
+    /// made under any other policy holds no tag 20, so its bytes did not
+    /// change.
     AdmittedAhead { request: u64, index: u32, class: u8 },
-    /// Packet SC-4. The policy answered a width ([`crate::policy::Policy::width`]),
-    /// from 1 to `max_running`. Written only when a policy answers one: a
-    /// log made under a policy that does not holds no tag 21.
+    /// The policy answered a width ([`crate::policy::Policy::width`]), from 1
+    /// to `max_running`. Written only when a policy answers one: a log made
+    /// under a policy that does not holds no tag 21.
     Width { width: u32 },
-    /// Packet INT-7. The plan being built holds `drafts` drafts after the
-    /// query token of `seq` (tag 26). Written before that plan's `Planned`,
-    /// after any page the drafts were granted, and only when the policy
-    /// drafted: a log made under a
-    /// policy that does not draft holds no tag 26.
+    /// The plan being built holds `drafts` drafts after the query token of
+    /// `seq` (tag 26). Written before that plan's `Planned`, after any page the
+    /// drafts were granted, and only when the policy drafted: a log made under
+    /// a policy that does not draft holds no tag 26.
     Drafted { seq: u64, drafts: u32 },
     /// Stage OFF. The checkpoint of block `hash` is on disk (tag 22). Only a
     /// run with `spill_snapshots` writes tags 22 and 23.
@@ -459,8 +456,8 @@ pub enum Decision {
         hash: [u8; 32],
         page: PageRef,
     },
-    /// Packet MEM-2. The file of block `hash` was dropped from the disk
-    /// (tag 27, then 1 for a checkpoint or 2 for a page).
+    /// The file of block `hash` was dropped from the disk (tag 27, then 1 for a
+    /// checkpoint or 2 for a page).
     SpilledDropped { hash: [u8; 32], file: DiskFile },
 }
 
@@ -578,9 +575,9 @@ fn put_request(w: &mut Writer, r: &Request) {
             w.f32(top_p);
             w.u32(top_k);
         }
-        // Packet SYS-1. A tag the earlier input version-3 readers refuse by
-        // name (`unknown tag`); no byte string they accept changes meaning,
-        // so the version stays 3 and every recorded log still reads.
+        // A tag the earlier input version-3 readers refuse by name (`unknown
+        // tag`); no byte string they accept changes meaning, so the version
+        // stays 3 and every recorded log still reads.
         RequestSampling::Forced(ref tokens) => {
             w.u8(0x03);
             w.u32s(tokens);

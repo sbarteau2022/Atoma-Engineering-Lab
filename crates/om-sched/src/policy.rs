@@ -32,7 +32,7 @@
 //! | [`Policy::admission`], [`Policy::take`] | the default's |
 //! | [`Policy::evict`] | lowest predicted reuse first ([`reuse_probability`], Laplace's rule over hits and age; exact ratios), ties by LRU, then page index |
 //! | [`Policy::shrink`] | a prefill short of pages after eviction takes the most tokens that fit instead of preempting |
-//! | [`Policy::preempt`] | lowest [`expected_loss`] among the unprotected ([`protected`], [`PROTECT_STEPS`]), ties to the latest admitted |
+//! | [`Policy::preempt`] | lowest [`expected_loss`] among the unprotected ([`protected`], `PROTECT_STEPS`), ties to the latest admitted |
 //!
 //! The order of moves when a sequence needs pages is: evict cached pages,
 //! then shrink, then preempt. Packet SC-1b: the core settles every eviction
@@ -49,14 +49,14 @@
 //!
 //! The third policy, [`FcfsLane`] (`fcfs-lane`, version 2, packet SC-2,
 //! the same report's D4; version 2 is packet SC-2b), is `fcfs-reuse` with the admission and victim
-//! rules below; its rules text is [`LANE_OWN_RULES`] followed by the whole
+//! rules below; its rules text is `LANE_OWN_RULES` followed by the whole
 //! of [`REUSE_RULES`], so a change to `fcfs-reuse` changes its digest:
 //!
 //! | Method | Rule | Frontier |
 //! |---|---|---|
 //! | [`Policy::admission_order`] | the barrier alone (the first waiting request overtaken [`OVERTAKE_LIMIT`] = 8 times or more), else the waiting requests by (class rank, queue position), the first [`SKIP_AHEAD_WINDOW`] = 4 | bounded skip-ahead and quotas (LIT-A-SCHED-27, -44); the overtake bound is JustFit's (-44) |
 //! | [`Policy::admission`] | the default's fit rule, asked for each request of the order; a hold moves on to the next; version 2: while any sequence runs, a request put back by a preemption is held until its whole recompute fits (`prompt_pages`) | |
-//! | [`Policy::preempt`] | re-admission guard: a grower preempted before, fewer than [`PROTECT_STEPS`] steps since re-admission, preempts nobody while the step holds another sequence; else the highest class rank present, then `fcfs-reuse`'s rule; version 2: a victim of the grower's own class whose [`expected_loss`] exceeds the grower's is not taken while the step holds another sequence (the grower waits instead) | two classes, interactive over background (LIT-A-SCHED-46) |
+//! | [`Policy::preempt`] | re-admission guard: a grower preempted before, fewer than `PROTECT_STEPS` steps since re-admission, preempts nobody while the step holds another sequence; else the highest class rank present, then `fcfs-reuse`'s rule; version 2: a victim of the grower's own class whose [`expected_loss`] exceeds the grower's is not taken while the step holds another sequence (the grower waits instead) | two classes, interactive over background (LIT-A-SCHED-46) |
 //! | [`Policy::take_order`] (v2) | the running sequences by (class rank, admission order) | class order inside a step |
 //! | [`Policy::admission_preempt`] (v2) | a running sequence of a less urgent class than the waiting request, not [`protected`] and preempted fewer than [`OVERTAKE_LIMIT`] times: the least urgent class present, then the lowest [`expected_loss`], ties to the latest admitted | the overtake bound again (LIT-A-SCHED-44) as the starvation bound |
 //! | [`Policy::evict`], [`Policy::take`], [`Policy::shrink`] | `fcfs-reuse`'s | |
@@ -165,21 +165,21 @@ pub struct AdmissionView {
     pub hit_tokens: u32,
     pub running: u32,
     pub max_running: u32,
-    /// Packet SC-2. The rank of the request's lane class
-    /// ([`om_ir::lane::LaneClass::rank`], 0 = interactive, 1 = background).
+    /// The rank of the request's lane class ([`om_ir::lane::LaneClass::rank`],
+    /// 0 = interactive, 1 = background).
     pub class: u8,
-    /// Packet SC-2. The request's index in the waiting queue (0 = front).
+    /// The request's index in the waiting queue (0 = front).
     pub position: u32,
-    /// Packet SC-2. The request was put back by a preemption.
+    /// The request was put back by a preemption.
     pub requeued: bool,
-    /// Packet SC-2b. Pages its whole prompt needs beyond its cache hit (for
-    /// a request put back by a preemption, its whole recompute), plus the
-    /// pages that requests admitted earlier in this pass still draw at
-    /// their first step, as `pages_needed` counts them.
+    /// Pages its whole prompt needs beyond its cache hit (for a request put
+    /// back by a preemption, its whole recompute), plus the pages that requests
+    /// admitted earlier in this pass still draw at their first step, as
+    /// `pages_needed` counts them.
     pub prompt_pages: u32,
 }
 
-/// Packet SC-2. One waiting request as the admission order reads it.
+/// One waiting request as the admission order reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaitingEntry {
     pub request: u64,
@@ -192,8 +192,8 @@ pub struct WaitingEntry {
     pub overtaken: u32,
 }
 
-/// Packet SC-2. What the admission order reads: the waiting queue, front
-/// first (index = queue position).
+/// What the admission order reads: the waiting queue, front first (index =
+/// queue position).
 #[derive(Clone, Copy, Debug)]
 pub struct WaitingView<'a> {
     pub waiting: &'a [WaitingEntry],
@@ -201,7 +201,7 @@ pub struct WaitingView<'a> {
     pub max_running: u32,
 }
 
-/// Packet SC-2b. One running sequence as the take order reads it.
+/// One running sequence as the take order reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TakeEntry {
     pub seq_id: u64,
@@ -209,16 +209,16 @@ pub struct TakeEntry {
     pub class: u8,
 }
 
-/// Packet SC-2b. What the take order reads: the running sequences, in
-/// admission order (index = position in that order).
+/// What the take order reads: the running sequences, in admission order (index
+/// = position in that order).
 #[derive(Clone, Copy, Debug)]
 pub struct TakeOrderView<'a> {
     pub running: &'a [TakeEntry],
 }
 
-/// Packet SC-2b. What the admission-preemption rule reads: a waiting request
-/// the admission order named that cannot be admitted now (no running slot
-/// is free, or it was held), and the running sequences it could displace.
+/// What the admission-preemption rule reads: a waiting request the admission
+/// order named that cannot be admitted now (no running slot is free, or it was
+/// held), and the running sequences it could displace.
 #[derive(Clone, Copy, Debug)]
 pub struct AdmissionPreemptView<'a> {
     pub waiting: WaitingEntry,
@@ -228,13 +228,13 @@ pub struct AdmissionPreemptView<'a> {
     pub slot_free: bool,
 }
 
-/// Packet SC-4. One measured step, as the width rule reads it: the width in
-/// force when the step was planned, the rows it held, and the executor's
-/// `encode_ns` for it (from the logged step result) divided by its rows,
-/// rounded down, at least 1. A step whose `encode_ns` is 0 is no
-/// measurement and gives none. Only a decode step ([`RowKind::Decode`]) is
-/// read (packet INT-7): the width is the rows of a decode step, and a prompt
-/// chunk or a verify pass costs another amount per row.
+/// One measured step, as the width rule reads it: the width in force when the
+/// step was planned, the rows it held, and the executor's `encode_ns` for it
+/// (from the logged step result) divided by its rows, rounded down, at least 1.
+/// A step whose `encode_ns` is 0 is no measurement and gives none. Only a
+/// decode step ([`RowKind::Decode`]) is read (packet INT-7): the width is the
+/// rows of a decode step, and a prompt chunk or a verify pass costs another
+/// amount per row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidthObservation {
     pub plan_width: u32,
@@ -242,8 +242,8 @@ pub struct WidthObservation {
     pub ns_per_row: u64,
 }
 
-/// Packet SC-4. The cost table E(n) at one row count: the steps measured at
-/// it and the mean of their `ns_per_row`, rounded down.
+/// The cost table E(n) at one row count: the steps measured at it and the mean
+/// of their `ns_per_row`, rounded down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WidthCost {
     pub rows: u32,
@@ -251,9 +251,9 @@ pub struct WidthCost {
     pub mean_ns_per_row: u64,
 }
 
-/// Packet INT-7. What a step's rows are, read from its plan and from
-/// nothing else. A prompt chunk, a decode token and a verify pass cost
-/// differently per row, so a measured step is filed under its kind.
+/// What a step's rows are, read from its plan and from nothing else. A prompt
+/// chunk, a decode token and a verify pass cost differently per row, so a
+/// measured step is filed under its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RowKind {
     /// Every sequence of the step holds one query token and no draft.
@@ -288,8 +288,8 @@ impl RowKind {
     }
 }
 
-/// Packet INT-7. The measured steps of one kind at one row count: how many,
-/// and the mean of their `encode_ns` over rows, rounded down.
+/// The measured steps of one kind at one row count: how many, and the mean of
+/// their `encode_ns` over rows, rounded down.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RowCost {
     pub kind: RowKind,
@@ -298,8 +298,8 @@ pub struct RowCost {
     pub mean_ns_per_row: u64,
 }
 
-/// Packet SC-4. What the width rule reads. Every number is a function of
-/// the input log: no clock is read by the core.
+/// What the width rule reads. Every number is a function of the input log: no
+/// clock is read by the core.
 #[derive(Clone, Copy, Debug)]
 pub struct WidthView<'a> {
     pub max_running: u32,
@@ -319,17 +319,17 @@ pub struct EvictionView<'a> {
     pub need: u32,
     /// Cached leaf blocks with refcount 0, in `(index, generation)` order.
     pub candidates: &'a [PageMeta],
-    /// Packet SC-1. The scheduler's logical access counter now (the counter
-    /// each candidate's `last_access` was read from; not a clock). A
-    /// candidate's age is `now - last_access`.
+    /// The scheduler's logical access counter now (the counter each candidate's
+    /// `last_access` was read from; not a clock). A candidate's age is `now -
+    /// last_access`.
     pub now: u64,
-    /// Packet SC-1. Tokens a page holds.
+    /// Tokens a page holds.
     pub page_tokens: u32,
-    /// Packet SC-1b. The calibration counts of settled evictions, read by
-    /// [`calibrated_probability`]. Derived by the core from its inputs only,
-    /// so a replay rebuilds it exactly; the policy reads it and stays pure.
+    /// The calibration counts of settled evictions, read by
+    /// [`calibrated_probability`]. Derived by the core from its inputs only, so
+    /// a replay rebuilds it exactly; the policy reads it and stays pure.
     pub calibration: &'a ReuseCalibration,
-    /// Packet SC-2. The class rank of the request the pages are wanted for.
+    /// The class rank of the request the pages are wanted for.
     pub class: u8,
 }
 
@@ -391,16 +391,15 @@ pub struct RunView {
     pub generated: u32,
     /// How often this request has been preempted before (the thrash count).
     pub times_preempted: u32,
-    /// Packet SC-1. Tokens whose K/V the sequence has computed: what a
-    /// recompute preemption throws away (an upper bound on the recompute
-    /// when a prefix cache may serve part of it back).
+    /// Tokens whose K/V the sequence has computed: what a recompute preemption
+    /// throws away (an upper bound on the recompute when a prefix cache may
+    /// serve part of it back).
     pub computed: u32,
-    /// Packet SC-1. Steps the sequence has completed since it was last
-    /// admitted. With `times_preempted > 0`, the steps since its last
-    /// re-admission.
+    /// Steps the sequence has completed since it was last admitted. With
+    /// `times_preempted > 0`, the steps since its last re-admission.
     pub steps: u32,
-    /// Packet SC-2. The rank of the sequence's lane class (0 = interactive,
-    /// 1 = background; higher is less urgent).
+    /// The rank of the sequence's lane class (0 = interactive, 1 = background;
+    /// higher is less urgent).
     pub class: u8,
 }
 
@@ -411,18 +410,18 @@ pub struct PreemptView<'a> {
     pub growing: u64,
     /// Every other running sequence, in admission order.
     pub candidates: &'a [RunView],
-    /// Packet SC-2. The sequence that needs pages, as a candidate would be
-    /// described (`grower.seq_id == growing`).
+    /// The sequence that needs pages, as a candidate would be described
+    /// (`grower.seq_id == growing`).
     pub grower: RunView,
-    /// Packet SC-2. No sequence is in the step yet: if the grower takes
-    /// nothing, the step may hold nothing.
+    /// No sequence is in the step yet: if the grower takes nothing, the step
+    /// may hold nothing.
     pub step_empty: bool,
 }
 
-/// Packet SC-1. What the shrink rule reads: a prefill that wants `asked`
-/// query tokens and, after eviction, is short of pages for them. The core
-/// asks only for a prefill of a model without recurrent layers and without
-/// a planned chunk (`SeqView::cut`), and only when `fits >= 1`.
+/// What the shrink rule reads: a prefill that wants `asked` query tokens and,
+/// after eviction, is short of pages for them. The core asks only for a prefill
+/// of a model without recurrent layers and without a planned chunk
+/// (`SeqView::cut`), and only when `fits >= 1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShrinkView {
     pub seq_id: u64,
@@ -476,45 +475,45 @@ pub trait Policy {
     /// admission order ([`Policy::admission_order`]) the one the order names.
     fn admission(&self, view: &AdmissionView) -> Admission;
 
-    /// Packet SC-2. The waiting requests to consider for admission, as
-    /// indices into `view.waiting`, in the order to consider them; at most
-    /// [`MAX_ADMISSION_WINDOW`], distinct, each in range, else the core
-    /// faults. A request the admission rule holds does not stop the pass:
-    /// the next in the order is asked, and after every admission the order
-    /// is asked again. `None` (the default) is head-of-line FCFS: only the
-    /// front is asked and a hold ends the pass, and the digest of a policy
-    /// that answers `None` is not changed by this method.
+    /// The waiting requests to consider for admission, as indices into
+    /// `view.waiting`, in the order to consider them; at most
+    /// `MAX_ADMISSION_WINDOW`, distinct, each in range, else the core faults.
+    /// A request the admission rule holds does not stop the pass: the next in
+    /// the order is asked, and after every admission the order is asked again.
+    /// `None` (the default) is head-of-line FCFS: only the front is asked and a
+    /// hold ends the pass, and the digest of a policy that answers `None` is
+    /// not changed by this method.
     fn admission_order(&self, _view: &WaitingView<'_>) -> Option<Vec<usize>> {
         None
     }
 
-    /// Packet SC-2b. The order in which the running sequences are offered
-    /// the step's token budget, as a permutation of the indices of
-    /// `view.running`; asked once per phase of a step (decodes, then
-    /// prefills, as before), and the core faults on anything but a
-    /// permutation. `None` (the default) is admission order, and the digest
-    /// of a policy that answers `None` is not changed by this method.
+    /// The order in which the running sequences are offered the step's token
+    /// budget, as a permutation of the indices of `view.running`; asked once
+    /// per phase of a step (decodes, then prefills, as before), and the core
+    /// faults on anything but a permutation. `None` (the default) is admission
+    /// order, and the digest of a policy that answers `None` is not changed by
+    /// this method.
     fn take_order(&self, _view: &TakeOrderView<'_>) -> Option<Vec<usize>> {
         None
     }
 
-    /// Packet SC-2b. A waiting request named by the admission order cannot
-    /// be admitted now: preempt one running sequence for it (an index into
-    /// `view.candidates`, which the core preempts by recompute and then asks
-    /// admission again), or `None`. Asked only under a policy with an
-    /// admission order. The default answers `None`, and the digest of a
-    /// policy that answers `None` is not changed by this method.
+    /// A waiting request named by the admission order cannot be admitted now:
+    /// preempt one running sequence for it (an index into `view.candidates`,
+    /// which the core preempts by recompute and then asks admission again), or
+    /// `None`. Asked only under a policy with an admission order. The default
+    /// answers `None`, and the digest of a policy that answers `None` is not
+    /// changed by this method.
     fn admission_preempt(&self, _view: &AdmissionPreemptView<'_>) -> Option<usize> {
         None
     }
 
-    /// Packet SC-4. How many sequences may run, and be in one step, until it
-    /// is asked again: from 1 to `view.max_running`; asked once per
-    /// `RequestStep`, before admission. Admission stops at the width, and a
-    /// step holds at most `min(max_seqs_per_step, width)` sequences; a
-    /// lowered width preempts nobody. The core faults on an answer outside
-    /// `1..=max_running`. `None` (the default) is `max_running`, and the
-    /// digest of a policy that answers `None` is not changed by this method.
+    /// How many sequences may run, and be in one step, until it is asked again:
+    /// from 1 to `view.max_running`; asked once per `RequestStep`, before
+    /// admission. Admission stops at the width, and a step holds at most
+    /// `min(max_seqs_per_step, width)` sequences; a lowered width preempts
+    /// nobody. The core faults on an answer outside `1..=max_running`. `None`
+    /// (the default) is `max_running`, and the digest of a policy that answers
+    /// `None` is not changed by this method.
     fn width(&self, _view: &WidthView<'_>) -> Option<u32> {
         None
     }
@@ -530,21 +529,21 @@ pub trait Policy {
     /// to preempt nobody.
     fn preempt(&self, view: &PreemptView<'_>) -> Option<usize>;
 
-    /// Packet SC-1. A prefill is short of pages after eviction: take a
-    /// smaller piece that fits (`Some(q)`, `1 <= q <= view.fits`) instead of
-    /// preempting, or `None` to go on to preemption. The core refuses any
-    /// other answer. A policy that never shrinks (the default) answers
-    /// `None`, and its digest is the one it had before this method existed.
+    /// A prefill is short of pages after eviction: take a smaller piece that
+    /// fits (`Some(q)`, `1 <= q <= view.fits`) instead of preempting, or `None`
+    /// to go on to preemption. The core refuses any other answer. A policy that
+    /// never shrinks (the default) answers `None`, and its digest is the one it
+    /// had before this method existed.
     fn shrink(&self, _view: &ShrinkView) -> Option<u32> {
         None
     }
 
-    /// Packet SC-1b. The core reports the settled outcome of one eviction:
-    /// the block's window closed (it was not asked again) or it was asked
-    /// again inside it. The answer is nothing and the core does not read the
-    /// policy afterwards; a policy that keeps a ledger outside the core (the
-    /// regulated policy of `om-drive`) records it there. The default does
-    /// nothing, and the digest of a policy is not changed by this method.
+    /// The core reports the settled outcome of one eviction: the block's window
+    /// closed (it was not asked again) or it was asked again inside it. The
+    /// answer is nothing and the core does not read the policy afterwards; a
+    /// policy that keeps a ledger outside the core (the regulated policy of
+    /// `om-drive`) records it there. The default does nothing, and the digest
+    /// of a policy is not changed by this method.
     fn settled(&self, _outcome: &Settled) {}
 
     /// The draft rule, in words, or `None` for a policy that never drafts.
@@ -708,9 +707,8 @@ impl Policy for FcfsLazyLru {
 
 // ------------------------------------------------------- packet SC-1: reuse
 
-/// Packet SC-1. A probability as an exact ratio of two integers,
-/// `num / den`, `den > 0`. Compared exactly ([`Ratio::cmp_exact`]), never as a
-/// float.
+/// A probability as an exact ratio of two integers, `num / den`, `den > 0`.
+/// Compared exactly (`Ratio::cmp_exact`), never as a float.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ratio {
     pub num: u128,
@@ -741,8 +739,8 @@ impl Ratio {
     }
 }
 
-/// Packet SC-1. The predicted probability that a cached page is reused,
-/// from what the eviction view holds, as an exact ratio:
+/// The predicted probability that a cached page is reused, from what the
+/// eviction view holds, as an exact ratio:
 ///
 /// `P(reuse) = (hits + 1) / (hits + age + 2)`, `age = now - last_access`.
 ///
@@ -772,15 +770,14 @@ pub fn reuse_probability(meta: &PageMeta, now: u64) -> Ratio {
     }
 }
 
-/// Packet SC-1b. The log2 bucket of a count: its bit length, so 0 is
-/// bucket 0, 1 is bucket 1, 2..=3 is bucket 2, 4..=7 is bucket 3, and
-/// `u64::MAX` is bucket 64.
+/// The log2 bucket of a count: its bit length, so 0 is bucket 0, 1 is bucket 1,
+/// 2..=3 is bucket 2, 4..=7 is bucket 3, and `u64::MAX` is bucket 64.
 pub(crate) fn log2_bucket(x: u64) -> u8 {
     (64 - x.leading_zeros()) as u8
 }
 
-/// Packet SC-1b. The calibration cell of a candidate: the log2 buckets of
-/// its prefix hits and of its age (`now - last_access`).
+/// The calibration cell of a candidate: the log2 buckets of its prefix hits and
+/// of its age (`now - last_access`).
 pub(crate) fn buckets_of(meta: &PageMeta, now: u64) -> (u8, u8) {
     (
         log2_bucket(meta.hits),
@@ -788,9 +785,8 @@ pub(crate) fn buckets_of(meta: &PageMeta, now: u64) -> (u8, u8) {
     )
 }
 
-/// Packet SC-1b. The counts of one calibration cell: settled evictions of
-/// blocks in the cell, and how many of them were asked again inside their
-/// window.
+/// The counts of one calibration cell: settled evictions of blocks in the cell,
+/// and how many of them were asked again inside their window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cell {
     /// Evictions whose outcome is settled: the block was asked again, or
@@ -801,12 +797,11 @@ pub struct Cell {
     pub reasked: u64,
 }
 
-/// Packet SC-1b. Calibration counts by (hits bucket, age bucket), built by
-/// the core from the evictions it settles ([`Settled`]). The window of an
-/// eviction is the core's memory of evicted blocks: it closes when
-/// `page_count` later evictions have pushed the block out of that memory.
-/// Integers only; derived from the inputs only, so a replay rebuilds it
-/// byte for byte. At most 65 x 65 cells.
+/// Calibration counts by (hits bucket, age bucket), built by the core from the
+/// evictions it settles ([`Settled`]). The window of an eviction is the core's
+/// memory of evicted blocks: it closes when `page_count` later evictions have
+/// pushed the block out of that memory. Integers only; derived from the inputs
+/// only, so a replay rebuilds it byte for byte. At most 65 x 65 cells.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReuseCalibration {
     cells: std::collections::BTreeMap<(u8, u8), Cell>,
@@ -837,8 +832,8 @@ impl ReuseCalibration {
     }
 }
 
-/// Packet SC-1b. The settled outcome of one eviction, as the core reports
-/// it to [`Policy::settled`].
+/// The settled outcome of one eviction, as the core reports it to
+/// [`Policy::settled`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settled {
     /// The block's chain hash.
@@ -848,18 +843,17 @@ pub struct Settled {
     /// [`calibrated_probability`] of the block when it was evicted, read
     /// from the counts settled before it.
     pub predicted: Ratio,
-    /// Packet SC-1c. [`reuse_probability`] (Laplace's rule) of the block
-    /// when it was evicted.
+    /// [`reuse_probability`] (Laplace's rule) of the block when it was evicted.
     pub laplace: Ratio,
     /// Whether it was asked again inside its window.
     pub asked_again: bool,
 }
 
-/// Packet SC-1b. The learned estimate of the probability that a candidate
-/// is asked again inside its window: with `(e, r)` the counts of the
-/// candidate's cell ([`buckets_of`]), `(r + 1) / (e + 2)`; when the cell
-/// has no settled eviction, Laplace's rule of [`reuse_probability`]. An
-/// exact ratio of integers.
+/// The learned estimate of the probability that a candidate is asked again
+/// inside its window: with `(e, r)` the counts of the candidate's cell
+/// (`buckets_of`), `(r + 1) / (e + 2)`; when the cell has no settled
+/// eviction, Laplace's rule of [`reuse_probability`]. An exact ratio of
+/// integers.
 pub fn calibrated_probability(cal: &ReuseCalibration, meta: &PageMeta, now: u64) -> Ratio {
     match cal.cell(buckets_of(meta, now)) {
         Some(c) if c.evicted > 0 => Ratio {
@@ -870,33 +864,31 @@ pub fn calibrated_probability(cal: &ReuseCalibration, meta: &PageMeta, now: u64)
     }
 }
 
-/// Packet SC-1. The expected loss of preempting a running sequence: the
-/// tokens it would recompute times one more than the times it has been
-/// preempted (`computed * (times_preempted + 1)`), so a sequence thrown
-/// out before costs more to throw out again.
+/// The expected loss of preempting a running sequence: the tokens it would
+/// recompute times one more than the times it has been preempted (`computed *
+/// (times_preempted + 1)`), so a sequence thrown out before costs more to throw
+/// out again.
 pub fn expected_loss(run: &RunView) -> u64 {
     u64::from(run.computed) * (u64::from(run.times_preempted) + 1)
 }
 
-/// Packet SC-1. Steps after a re-admission during which a sequence that was
-/// preempted before is not chosen again, unless every candidate is
-/// protected. A stated constant: set before the policy was run on any
-/// trace and not fitted to one (the R22 report forbids tuning it on P1's);
-/// the freezer of PR-SCHED-3 settles it.
+/// Steps after a re-admission during which a sequence that was preempted before
+/// is not chosen again, unless every candidate is protected. A stated constant:
+/// set before the policy was run on any trace and not fitted to one (the R22
+/// report forbids tuning it on P1's); the freezer of PR-SCHED-3 settles it.
 pub(crate) const PROTECT_STEPS: u32 = 8;
 
-/// Packet SC-1. Whether `run` is protected from preemption: it was
-/// preempted before and has completed fewer than [`PROTECT_STEPS`] steps
-/// since its last admission.
+/// Whether `run` is protected from preemption: it was preempted before and has
+/// completed fewer than `PROTECT_STEPS` steps since its last admission.
 pub fn protected(run: &RunView) -> bool {
     run.times_preempted > 0 && run.steps < PROTECT_STEPS
 }
 
-/// Packet SC-1. The second policy: `fcfs-lazy-lru` with the victims chosen
-/// by predicted reuse and expected loss, and a shrink before a preemption.
-/// Version 3 ([`REUSE_POLICY_VERSION`]): the predicted reuse is Laplace's
-/// rule; version 2's calibrated order is kept as [`FcfsReuse::rank_cells`].
-/// The default policy is not changed and keeps its digest.
+/// The second policy: `fcfs-lazy-lru` with the victims chosen by predicted
+/// reuse and expected loss, and a shrink before a preemption. Version 3
+/// ([`REUSE_POLICY_VERSION`]): the predicted reuse is Laplace's rule; version
+/// 2's calibrated order is kept as [`FcfsReuse::rank_cells`]. The default
+/// policy is not changed and keeps its digest.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FcfsReuse;
 
@@ -927,8 +919,8 @@ impl FcfsReuse {
         Self::rank_by(view, |m| reuse_probability(m, view.now))
     }
 
-    /// Packet SC-1c. Version 2's order: lowest [`calibrated_probability`]
-    /// first, the same ties. Offered to a regulator as an option.
+    /// Version 2's order: lowest [`calibrated_probability`] first, the same
+    /// ties. Offered to a regulator as an option.
     pub fn rank_cells(view: &EvictionView<'_>) -> Vec<usize> {
         Self::rank_by(view, |m| {
             calibrated_probability(view.calibration, m, view.now)
@@ -1006,29 +998,28 @@ impl Policy for FcfsReuse {
 
 // ------------------------------------------------------- packet SC-2: lanes
 
-/// Packet SC-2. How many waiting requests one admission round considers:
-/// the bounded skip-ahead of LIT-A-SCHED-27 and -44, at the k of H-SC-2
+/// How many waiting requests one admission round considers: the bounded
+/// skip-ahead of LIT-A-SCHED-27 and -44, at the k of H-SC-2
 /// (`evidence/review/sched-concurrency-r22.txt` §5). A stated constant, not
 /// fitted to any trace; the freezer of PR-SCHED-3 settles it.
 pub const SKIP_AHEAD_WINDOW: usize = 4;
 
-/// Packet SC-2. The overtakes after which a waiting request becomes a
-/// barrier (nothing behind it is admitted before it): JustFit's bound, "a
-/// blocked request can be overtaken at most eight times" (LIT-A-SCHED-44).
-/// It is the class quota too: a background request is overtaken by at most
-/// this many admissions, of any class, before it is next. Taken from the
-/// frontier, not tuned here.
+/// The overtakes after which a waiting request becomes a barrier (nothing
+/// behind it is admitted before it): JustFit's bound, "a blocked request can be
+/// overtaken at most eight times" (LIT-A-SCHED-44). It is the class quota too:
+/// a background request is overtaken by at most this many admissions, of any
+/// class, before it is next. Taken from the frontier, not tuned here.
 pub const OVERTAKE_LIMIT: u32 = 8;
 
-/// Packet SC-2. The most indices an admission order may name; a longer
-/// answer is refused by the core as a policy answer outside its options.
+/// The most indices an admission order may name; a longer answer is refused by
+/// the core as a policy answer outside its options.
 pub(crate) const MAX_ADMISSION_WINDOW: usize = 16;
 
-/// Packet SC-2. The third policy: `fcfs-reuse` with admission beyond the
-/// front request (bounded skip-ahead), class order with an overtake bound,
-/// a re-admission guard and class-first victims. Version 2 (packet SC-2b)
-/// adds the class take order, admission preemption of a less urgent class
-/// and the own-class victim cost check.
+/// The third policy: `fcfs-reuse` with admission beyond the front request
+/// (bounded skip-ahead), class order with an overtake bound, a re-admission
+/// guard and class-first victims. Version 2 (packet SC-2b) adds the class take
+/// order, admission preemption of a less urgent class and the own-class victim
+/// cost check.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FcfsLane;
 
@@ -1049,7 +1040,7 @@ preempt: re-admission guard: a sequence that needs pages, was preempted before a
 every other point, and these points where the text above does not replace them, as fcfs-reuse version 3, whose rules are: ";
 
 impl FcfsLane {
-    /// The admission order of [`LANE_OWN_RULES`]: the barrier alone, else
+    /// The admission order of `LANE_OWN_RULES`: the barrier alone, else
     /// the first [`SKIP_AHEAD_WINDOW`] by (class rank, queue position).
     pub fn order(view: &WaitingView<'_>) -> Vec<usize> {
         if let Some(b) = view

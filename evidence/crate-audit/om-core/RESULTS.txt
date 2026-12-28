@@ -2,7 +2,7 @@ om-core: what the predictions became, and what the fixes showed. 2026-12-27.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 0dcbe35c; Linux 6.18, cloud machine of 4 CPUs with
 other work running, so times are read as ratios.
 
-STATUS: ready for the owner's certification. One independent attack review was finished (review-1.txt). What was fixed after it was checked by
+STATUS: certified by the owner, 2026-12-28 (pull request 308). One independent attack review was finished (review-1.txt). What was fixed after it was checked by
 planted faults and by the whole mutation run, not by a second reviewer. No line for the fixes was written before them (no PREREG-FIX): the
 failing test of each finding came first instead.
 

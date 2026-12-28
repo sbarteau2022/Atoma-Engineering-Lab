@@ -67,8 +67,8 @@ pub(super) struct TypedIndex {
     /// them too, or a spilled run could never be found again (the ceiling
     /// is the cache's ids, and without this the run's node went first).
     disk_ids: u64,
-    /// Packet MEM-2. The disk has a budget, so `disk_ids` falls as well as
-    /// rises, and no node that lists a block goes.
+    /// The disk has a budget, so `disk_ids` falls as well as rises, and no node
+    /// that lists a block goes.
     bounded: bool,
     /// Ids held after the last eviction under a budget.
     kept_ids: u64,
@@ -178,7 +178,7 @@ impl TypedIndex {
         self.disk_ids = self.disk_ids.saturating_add(u64::from(self.page_tokens));
     }
 
-    /// Packet MEM-2. So many pages are on disk: some were dropped.
+    /// So many pages are on disk: some were dropped.
     pub(super) fn pages_on_disk(&mut self, pages: usize) {
         self.disk_ids = u64::from(self.page_tokens).saturating_mul(pages as u64);
         self.bounded = true;

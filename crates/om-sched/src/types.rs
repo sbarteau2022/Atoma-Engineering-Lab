@@ -174,11 +174,11 @@ pub struct Request {
     /// finished if it is not already. `None` means no deadline. A deadline not
     /// after the current tick is refused at submit.
     pub deadline: Option<u64>,
-    /// Packet SC-3. The priority class and the agent and workflow that sent
-    /// the request ([`om_ir::lane`]). Recorded with the submit and hashed into
-    /// its input receipt. The core hands the class rank to the policy; only
-    /// `fcfs-lane` ([`crate::policy::FcfsLane`]) acts on it. The agent and
-    /// workflow ids are recorded and not read by the core.
+    /// The priority class and the agent and workflow that sent the request
+    /// ([`om_ir::lane`]). Recorded with the submit and hashed into its input
+    /// receipt. The core hands the class rank to the policy; only `fcfs-lane`
+    /// ([`crate::policy::FcfsLane`]) acts on it. The agent and workflow ids are
+    /// recorded and not read by the core.
     pub lane: Lane,
 }
 
@@ -213,7 +213,7 @@ pub struct Completion {
     pub reason: FinishReason,
     /// Prompt tokens served from the prefix cache.
     pub prefix_hit_tokens: u32,
-    /// Engine steps the request took part in.
+    /// Engine steps the request took part in since it was last admitted.
     pub steps: u32,
 }
 
@@ -242,7 +242,7 @@ pub struct SchedStats {
     /// Stage OFF, page runs. Spilled pages written back into a fresh page
     /// for a prefix hit.
     pub restored_pages: u64,
-    /// Packet MEM-2. Files dropped from the disk: checkpoints and pages.
+    /// Files dropped from the disk: checkpoints and pages.
     pub dropped_snapshots: u64,
     pub dropped_pages: u64,
     /// Recompute preemptions triggered by lazy page assignment.
@@ -251,21 +251,19 @@ pub struct SchedStats {
     pub rejected: u64,
     /// Requests that finished as cancelled or past their deadline.
     pub cancelled: u64,
-    /// Packet ASYNC-1. Steps planned ahead, while the step before them was
-    /// in flight.
+    /// Steps planned ahead, while the step before them was in flight.
     pub ahead_steps: u64,
-    /// Packet ASYNC-1. Sequences whose end (a stop token, an engine or step
-    /// failure, a cancel) was learnt while they were already in the step
-    /// planned ahead: they finish when that step completes, and its token for
-    /// them is dropped.
+    /// Sequences whose end (a stop token, an engine or step failure, a cancel)
+    /// was learnt while they were already in the step planned ahead: they
+    /// finish when that step completes, and its token for them is dropped.
     pub late_finishes: u64,
-    /// Packet SC-1. Evicted blocks computed again later: an evicted block
-    /// whose hash enters the cache again by a step
-    /// while it is among the last `page_count` evicted. The ground truth an
-    /// eviction rule's prediction is scored against.
+    /// Evicted blocks computed again later: an evicted block whose hash enters
+    /// the cache again by a step while it is among the last `page_count`
+    /// evicted. The ground truth an eviction rule's prediction is scored
+    /// against.
     pub evicted_reasked_blocks: u64,
-    /// Packet SC-1. Tokens recompute preemptions threw away: the sum of the
-    /// victims' computed tokens at each preemption.
+    /// Tokens recompute preemptions threw away: the sum of the victims'
+    /// computed tokens at each preemption.
     pub preempted_tokens: u64,
 }
 
@@ -296,9 +294,9 @@ pub enum IoAction {
     /// `page` before the step this input planned is submitted: a sequence
     /// admitted by it reads the page as its prefix.
     RestorePage { hash: BlockHash, page: PageRef },
-    /// Packet MEM-2. Delete the file written for block `hash`: nothing will
-    /// ask for it again unless it is spilled anew. Done in its place in the
-    /// list, after a restore of the same file.
+    /// Delete the file written for block `hash`: nothing will ask for it again
+    /// unless it is spilled anew. Done in its place in the list, after a
+    /// restore of the same file.
     DropSpilled { hash: BlockHash, file: DiskFile },
 }
 

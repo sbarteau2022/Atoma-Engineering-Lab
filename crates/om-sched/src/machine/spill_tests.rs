@@ -8,6 +8,7 @@
 
 use super::support::*;
 use super::*;
+use crate::log::{DecisionLog, InputLog};
 
 fn spill_cfg() -> SchedulerConfig {
     let mut k = cfg(true, true);

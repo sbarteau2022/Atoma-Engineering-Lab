@@ -228,6 +228,22 @@ pub(super) fn fingerprint(c: &SchedulerCore) -> String {
     s
 }
 
+/// The hashes kept for held requests are their prompts' own, and only a
+/// waiting request has any. Returns how many hashes are kept.
+pub(super) fn check_waiting_chains(c: &SchedulerCore) -> usize {
+    let pt = c.cfg.page_tokens as usize;
+    for (id, chain) in &c.waiting_chains {
+        let r = c.waiting.iter().find(|r| r.id == *id).expect("waiting");
+        let mut parent = None;
+        for (h, ids) in chain.iter().zip(r.prompt.chunks_exact(pt)) {
+            assert_eq!(*h, BlockManager::chain_hash(parent, ids, &r.cache_salt));
+            parent = Some(h);
+        }
+        assert!(chain.len() <= r.prompt.len() / pt);
+    }
+    c.waiting_chains.values().map(Vec::len).sum()
+}
+
 /// What a [`Double`] gets wrong. These exist only to put answers outside the
 /// options in front of the core's validation, and to show that a policy may
 /// hold: they are test doubles for the interface, never a shipped policy, and
