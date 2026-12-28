@@ -19,10 +19,15 @@
 
 use crate::board::{Board, State};
 use crate::deliverables::{missing, quoted};
-use crate::packet::{led_into, programs, Packet};
+use crate::meter::How;
+use crate::packet::{led_into, programs, within, Packet};
 use crate::plan::Desk;
 use crate::session::Session;
 use std::sync::PoisonError;
+use std::time::Instant;
+
+/// The most files an agent is told of.
+const MOST_FILES: usize = 200;
 
 const PREPARE: &str = include_str!("sh/prepare.sh");
 const WALL: &str = include_str!("sh/wall.sh");
@@ -108,6 +113,56 @@ pub fn state(session: &Session, workdir: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// How the working directory stood before the first agent began.
+#[derive(Clone, Debug, Default)]
+pub struct Opening {
+    /// The container's clock.
+    at: String,
+    files: Vec<String>,
+}
+
+impl Opening {
+    pub fn read(session: &Session, workdir: &str) -> Result<Opening, String> {
+        let at = must(session, "date +%s.%N", 60)?.trim().to_string();
+        if om_calc::Rat::parse(&at).is_err() {
+            return Err(format!("the container's clock says {at:?}"));
+        }
+        let files = match workdir {
+            "/" => Vec::new(),
+            dir => state(session, dir)?,
+        };
+        Ok(Opening { at, files })
+    }
+
+    /// The files at or under `paths` written since. One that carries an older
+    /// date (taken out of an archive) is not among them, nor one that stands
+    /// as it did, whatever its date.
+    pub fn since(&self, session: &Session, paths: &[String]) -> Result<Vec<String>, String> {
+        if self.at.is_empty() || paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = words(paths.iter().cloned());
+        let found = must(
+            session,
+            &format!("for f in {list}; do if [ -e \"$f\" ]; then find -L \"$f\" -path /tmp/packets -prune -o -type f -newermt @{} -printf '%p\\t%s %T@\\n'; fi; done | LC_ALL=C sort -u", self.at),
+            120,
+        )?;
+        let new = found.lines().filter(|l| !self.files.iter().any(|f| f == l));
+        Ok(new
+            .map(|l| l.split('\t').next().unwrap_or(l).to_string())
+            .collect())
+    }
+}
+
+/// Takes files of the real folder out of the workspace `root`.
+pub fn leave_out(session: &Session, root: &str, paths: &[String]) -> Result<(), String> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let list = words(paths.iter().map(|p| format!("{root}{p}")));
+    must(session, &format!("rm -f -- {list}"), 120).map(|_| ())
+}
+
 /// The files that differ between two readings of [`state`].
 pub fn changed(before: &[String], after: &[String]) -> Vec<String> {
     let only = |a: &[String], b: &[String]| -> Vec<String> {
@@ -149,18 +204,39 @@ pub fn readable(session: &Session, check: &str) -> Result<(), String> {
 pub fn check(desk: &Desk, packet: &Packet) -> Result<Checked, String> {
     let what = format!("The check `{}`", packet.check);
     let command = led_into(&packet.root, &desk.task.workdir, &packet.check);
-    run(desk, packet, &what, &command, CHECK_SEC, "")
+    run(desk, packet, &what, &command, None)
 }
 
-/// Runs `command` in the agent's copy of the working directory, for `longest`
-/// seconds at most. `what` names it in the answer.
+/// The most seconds between a program that is told to end and one that is
+/// ended, and what the steps around it may take.
+const KILL_AFTER: u64 = 5;
+const AROUND: u64 = 60;
+
+/// Ends every process of the workspace: those of its user, or where it has
+/// none those that were started with its scratch folder as `$HOME`.
+fn sweep(packet: &Packet) -> String {
+    let own = match packet.uid {
+        Some(uid) => format!("[ \"$(stat -c %u \"$p\" 2>/dev/null)\" = {uid} ]"),
+        None => format!(
+            "tr '\\0' '\\n' 2>/dev/null <\"$p/environ\" | grep -qxF {}",
+            quoted(&format!("HOME={}/scratch", packet.root))
+        ),
+    };
+    format!(
+        "for p in /proc/[0-9]*; do if {own}; then kill -9 \"${{p#/proc/}}\" 2>/dev/null; fi; done"
+    )
+}
+
+/// Runs `command` in the agent's copy of the working directory. `what` names
+/// it in the answer. It gets the seconds the lead allows one program of this
+/// package, or fewer when `asked` says so and why; then it is ended, and with
+/// it all it started. What it left running ends with it in any case.
 pub fn run(
     desk: &Desk,
     packet: &Packet,
     what: &str,
     command: &str,
-    longest: u64,
-    why: &str,
+    asked: Option<(u64, &str)>,
 ) -> Result<Checked, String> {
     let session = &desk.session;
     let root = &packet.root;
@@ -170,19 +246,44 @@ pub fn run(
         "env HOME={0} TMPDIR={0} PYTHONDONTWRITEBYTECODE=1",
         quoted(&scratch)
     );
-    let run = quoted(command);
+    let meter = desk.meters.of(packet).filter(|m| m.running());
+    let allowed = packet.allocation.program_seconds;
+    let (longest, mut why) = match asked {
+        Some((seconds, why)) if seconds < allowed => (seconds, why.to_string()),
+        _ => (
+            allowed,
+            ": no program here may take longer, with all it starts. Make it faster or have it try fewer cases; if that cannot be, hand the work back as BLOCKED and say how long it needs".to_string(),
+        ),
+    };
+    let own = desk.task.limits.exec_timeout_sec;
+    let longest = longest.min(own.saturating_sub(AROUND).max(own / 2)).max(1);
+    let longest = match &meter {
+        None => longest,
+        Some(meter) => {
+            let left = meter.seconds(longest).ok_or("the agent was stopped")?;
+            if left < longest {
+                why.clear();
+            }
+            left
+        }
+    };
+    let run = format!(
+        "timeout -k {KILL_AFTER} {longest} bash -c {}",
+        quoted(command)
+    );
+    let sweep = sweep(packet);
     // One at a time where a write outside is only seen: whose it was.
     let (command, turn) = match packet.uid {
         Some(uid) => (
             format!(
-                "chown -hR {uid}:{uid} {root}; find {work} -path /tmp/packets -prune -o ! -type l -uid 0 -perm /022 -exec chmod go-w {{}} +; cd {folder} && {env} setpriv --reuid {uid} --regid {uid} --clear-groups --no-new-privs bash -c {run}; code=$?; for p in /proc/[0-9]*; do if [ \"$(stat -c %u \"$p\" 2>/dev/null)\" = {uid} ]; then kill -9 \"${{p#/proc/}}\" 2>/dev/null; fi; done; exit $code",
+                "chown -hR {uid}:{uid} {root}; find {work} -path /tmp/packets -prune -o ! -type l -uid 0 -perm /022 -exec chmod go-w {{}} +; cd {folder} && {env} setpriv --reuid {uid} --regid {uid} --clear-groups --no-new-privs {run}; code=$?; {sweep}; exit $code",
                 root = quoted(root),
                 work = quoted(&desk.task.workdir),
             ),
             None,
         ),
         None => (
-            format!("cd {folder} && {env} bash -c {run}"),
+            format!("cd {folder} && {env} {run}; code=$?; {sweep}; exit $code"),
             Some(desk.checks.lock().unwrap_or_else(PoisonError::into_inner)),
         ),
     };
@@ -190,10 +291,23 @@ pub fn run(
         Some(_) => state(session, &desk.task.workdir)?,
         None => Vec::new(),
     };
-    let longest = longest.min(desk.task.limits.exec_timeout_sec);
-    let ran = session.exec(&command, longest).map_err(|e| e.to_string())?;
-    let mut passed = ran.exit_code == 0 && !ran.timed_out;
-    let how = if ran.timed_out {
+    let started = Instant::now();
+    // The agent's own handle gives up the wait when the agent is stopped.
+    let theirs = match &meter {
+        Some(meter) => session.metered(meter.clone()),
+        None => session.clone(),
+    };
+    let ran = match theirs.exec(&command, longest + AROUND) {
+        Ok(ran) => ran,
+        Err(e) => {
+            must(session, &sweep, CHECK_SEC)?;
+            return Err(e.to_string());
+        }
+    };
+    let took = started.elapsed();
+    let cut = ran.timed_out || (took.as_secs() >= longest && matches!(ran.exit_code, 124 | 137));
+    let mut passed = ran.exit_code == 0 && !cut;
+    let how = if cut {
         format!("was stopped after {longest} s{why}")
     } else {
         format!("ended with exit_code={}", ran.exit_code)
@@ -211,6 +325,14 @@ pub fn run(
                 outside.join(", ")
             ));
         }
+    }
+    if let Some(meter) = &meter {
+        let how = match (passed, cut) {
+            (true, _) => How::Passed,
+            (_, true) => How::Cut,
+            _ => How::Failed,
+        };
+        meter.program(took, how, &said);
     }
     Ok(Checked { passed, said })
 }
@@ -272,6 +394,30 @@ pub fn prepare(
     }
     must(session, &format!("rm -f {}", quoted(&probe)), 120)?;
     Ok(left_out)
+}
+
+/// The files in the workspace `root` by the names its agent gives them, those
+/// at or under `first` before the rest, and how many are left out of the
+/// list. The scratch folder and what Python compiled are not among them.
+pub fn files(session: &Session, root: &str, first: &[String]) -> Result<Vec<String>, String> {
+    let found = must(
+        session,
+        &format!(
+            "cd {} && find . \\( -path ./scratch -o -name __pycache__ -o -name .git \\) -prune -o \\( -type f -o -type l \\) -print | sort | cut -c2- | head -c 1000000",
+            quoted(root)
+        ),
+        CHECK_SEC.min(120),
+    )?;
+    let named = |path: &str| first.iter().any(|own| within(path, own));
+    let (mut out, rest): (Vec<String>, Vec<String>) =
+        found.lines().map(str::to_string).partition(|p| named(p));
+    out.extend(rest);
+    let more = out.len().saturating_sub(MOST_FILES);
+    out.truncate(MOST_FILES);
+    if more > 0 {
+        out.push(format!("and {more} more, which no input of yours names"));
+    }
+    Ok(out)
 }
 
 /// Refuses a path on the disk that a link takes out of the workspace `root`.
@@ -351,6 +497,7 @@ pub fn integrate(desk: &Desk, name: &str) -> Result<String, String> {
         apps: false,
         uid: desk.uid(),
         sums: signed.clone(),
+        allocation: package.allocation,
     };
     prepare(desk, &stage, &package.reads, Base::Workspace(&root))?;
     let checked = check(desk, &stage)?;

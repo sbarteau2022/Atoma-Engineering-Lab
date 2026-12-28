@@ -19,7 +19,9 @@
 //! is a line of the board's record and of the log.
 
 use crate::board::{State, LEAD, RESULT};
-use crate::delegate::{result_files, spreadsheets, unpackaged, LEAST_LEFT, LEAST_TO_SIGN, WHOLE};
+use crate::delegate::{
+    books_of, result_files, spreadsheets, unpackaged, LEAST_LEFT, LEAST_TO_SIGN, WHOLE,
+};
 use crate::deliverables::missing;
 use crate::packet::{Packet, Role, BLOCKED};
 use crate::plan::Desk;
@@ -125,6 +127,13 @@ pub(crate) fn preflight(desk: &Desk, session: &Session) -> String {
         }
     }
     if let Some(report) = desk.board.sitrep() {
+        findings.extend(
+            report
+                .givens
+                .iter()
+                .filter(|g| !g.standing.certified())
+                .map(|g| format!("Not certified: {}", g.render())),
+        );
         let packages = desk.board.packages();
         for r in report.requirements {
             if !packages
@@ -228,7 +237,8 @@ impl FinishGate {
         }
         if desk.settings.subagents > 0 {
             for (reason, least, rule) in [
-                ("report", LEAST_LEFT, unreported as Rule),
+                ("team", Duration::ZERO, unwaited as Rule),
+                ("report", LEAST_LEFT, unreported),
                 ("packages", LEAST_LEFT, unbuilt),
                 ("integration", Duration::ZERO, unintegrated),
                 ("signatures", LEAST_TO_SIGN, unsigned),
@@ -292,6 +302,9 @@ impl FinishGate {
                         stale.join(", ")
                     ));
                 }
+                if books_of(&desk, &packet.agent())?.is_empty() && self.may("calculator", 1) {
+                    return Err(UNWORKED.to_string());
+                }
                 let open = open_lines(&desk, &packet.agent());
                 // Once: a line never changes, so a wrong one stays open.
                 if !open.is_empty() && self.may("workbook", 1) {
@@ -302,6 +315,11 @@ impl FinishGate {
                 }
                 Ok(())
             }
+            Role::Reader if desk.board.asked().is_empty() => Ok(()),
+            Role::Reader => Err(format!(
+                "You have filed no reading yet: call file_givens with every one of these, then finish: {}",
+                desk.board.asked().join(", ")
+            )),
             Role::Signer(seat) => match desk.board.filed(&packet.scope, seat) {
                 Some(filed) if filed.sums == packet.sums => Ok(()),
                 _ => Err(
@@ -312,6 +330,19 @@ impl FinishGate {
         }
     }
 }
+
+/// Agents still at work are stopped when the lead ends.
+fn unwaited(desk: &Desk) -> Result<Option<String>, String> {
+    Ok(crate::team::at_work(desk).map(|names| {
+        format!(
+            "the team is still at work ({}). Call team to wait for it, or stop what is no longer needed",
+            names.join(", ")
+        )
+    }))
+}
+
+/// Why an engineer that never used the calculator is sent back, once.
+const UNWORKED: &str = "The package is not handed in: Nothing of this package was worked in the calculator, and its gate asks for every quantity there. Enter the values you read as givens with their sources, work the quantities you hand in with calc, and recheck each by a second route. What only a program can work (a matrix, steps in time, a search) goes in as a given whose source is that program, and calc proves it another way: an equilibrium, a limiting case, the governing check. Correct the files where they differ. If the files hold no quantity, say so and finish again.";
 
 /// The names of an agent's lines that may not be used yet.
 fn open_lines(desk: &Desk, agent: &str) -> Vec<String> {

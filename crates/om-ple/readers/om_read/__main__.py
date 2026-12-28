@@ -1,16 +1,21 @@
 """python -m om_read FILE [--render-dir DIR] [--lines] : prints the reading as JSON.
 Exit status 2 when nothing at all could be read.
 
+python -m om_read BRIEF --against FILE... : prints what the brief states beside
+what the files state (claims.py).
+
 Provenance: written in this repository (PLE readers, READ-1, 2026-12-25).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from pathlib import Path
 
 from . import read
-from .facts import dumps
+from .facts import READER_VERSION, dumps
 
 
 def main() -> int:
@@ -18,7 +23,13 @@ def main() -> int:
     ap.add_argument("file")
     ap.add_argument("--render-dir", default=None, help="where scanned pages and attachments are written")
     ap.add_argument("--no-lines", action="store_true", help="leave out the line-by-line text")
+    ap.add_argument("--against", nargs="*", metavar="FILE", help="survey the file, a brief, against these")
     a = ap.parse_args()
+    if a.against is not None:
+        from .claims import survey
+        found = {"reader_version": READER_VERSION, "claims": survey(Path(a.file), [Path(f) for f in a.against])}
+        sys.stdout.write(json.dumps(found, ensure_ascii=False) + "\n")
+        return 0
     r = read(a.file, a.render_dir)
     if a.no_lines:
         r.lines = []
