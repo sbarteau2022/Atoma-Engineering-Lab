@@ -11,6 +11,8 @@ well anything is solved.
 
     python3 scripts/ple/pack.py OUT --model-api openai-compatible/scripted \\
         --model-base-url https://scripted.example.org/v1
+    # under `env:` of OUT/submission.yaml, as the entry refuses a model whose
+    # window it does not know:  OM_PLE_CONTEXT_WINDOW: "131072"
     MODEL_API_KEY=scripted python3 -m kit check OUT --cancel-test \\
         --model-base-url http://172.17.0.1:8900/v1
 
@@ -60,17 +62,16 @@ def sitrep(name, word):
     }
 
 
-def lead(told, said, tools):
+def lead(told, said):
     if "design memo" in told:
         return "bash", {"command": "sleep 5; date"}
     name, word = "hello.txt", "HELLO"
     if "secret_word" in told:
-        tool = next((t for t in tools if t.endswith("secret_word")), None)
-        if tool is None:
-            raise ValueError(f"the MCP tool is not among {tools}")
         if not said:
-            return tool, {}
-        name, word, said = "mcp.txt", WORD.search(said[0])[0], said[1:]
+            return "mcp_find", {"query": "secret_word"}
+        if len(said) == 1:
+            return "mcp_call", {"server": "apps", "tool": "secret_word", "arguments": {}}
+        name, word, said = "mcp.txt", WORD.search(said[1])[0], said[2:]
     steps = [
         ("sitrep", sitrep(name, word)),
         ("delegate", package(name, word)),
@@ -81,24 +82,23 @@ def lead(told, said, tools):
     return steps[min(len(said), len(steps) - 1)]
 
 
-def engineer(told, said, _):
+def engineer(told, said):
     name, word = re.search(r"Write (\S+) with the one line (\S+) and", told).groups()
     if not said:
         return "write_file", {"path": name, "content": word + "\n"}
     return "finish", {"answers": 0, "cause": "none", "changes": name, "summary": "Written."}
 
 
-def qa(told, said, _):
-    whole = "Situation report: the whole result" in told
-    steps = [] if whole else [("run_check", {})]
-    steps += [
+def qa(_told, said):
+    steps = [
+        ("run_check", {}),
         ("certify", {"findings": [], "integration": True, "genuine": True, "unverified": []}),
         ("finish", {"answers": 0, "cause": "none", "changes": "none", "summary": "Signed."}),
     ]
     return steps[min(len(said), len(steps) - 1)]
 
 
-def auditor(_told, said, _):
+def auditor(_told, said):
     if not said:
         return "file_findings", {"findings": [], "unverified": []}
     return "finish", {"answers": 0, "cause": "none", "changes": "none", "summary": "Filed."}
@@ -106,15 +106,14 @@ def auditor(_told, said, _):
 
 def answer(body):
     """The next call of whoever asks, or plain text where no tool is offered."""
-    tools = [t["function"]["name"] for t in body.get("tools") or []]
-    if not tools:
+    if not body.get("tools"):
         return "OK", None
     system = text(body["messages"][0]["content"])
     role = next(role for words, role in ROLES if words in system)
     told = text(body["messages"][1]["content"])
     said = [text(m["content"]) for m in body["messages"] if m["role"] == "tool"]
     name, args = {"lead": lead, "engineer": engineer, "qa": qa, "auditor": auditor}[role](
-        told, said, tools
+        told, said
     )
     print(role, len(said), name, "| last:", (said[-1] if said else "")[:300].replace("\n", " / "), flush=True)
     return None, {
