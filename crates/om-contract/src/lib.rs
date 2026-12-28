@@ -92,7 +92,7 @@
 //! lines: where else the reason holds, or `none-found` and where that was
 //! looked for.
 
-use om_ir::digest::Digest32;
+use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use sha2::{Digest, Sha256};
 use std::cell::RefCell;
@@ -467,19 +467,7 @@ fn number(s: &str, line: usize) -> Result<u32, OmError> {
 
 /// 64 lowercase hex characters.
 pub fn digest_of(s: &str) -> Option<Digest32> {
-    let hex = |b: u8| {
-        char::from(b)
-            .to_digit(16)
-            .filter(|_| !b.is_ascii_uppercase())
-    };
-    let mut out = [0u8; 32];
-    if s.len() != 64 {
-        return None;
-    }
-    for (o, pair) in out.iter_mut().zip(s.as_bytes().chunks(2)) {
-        *o = u8::try_from(hex(pair[0])? * 16 + hex(pair[1])?).ok()?;
-    }
-    Some(Digest32(out))
+    unhex(s).map(Digest32)
 }
 
 fn digest_at(s: &str, line: usize) -> Result<Digest32, OmError> {

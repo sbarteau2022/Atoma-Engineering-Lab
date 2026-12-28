@@ -13,7 +13,6 @@
 //! reworded, or added here: a sentence with no row is removed by the
 //! packet that wrote it, not by this scan.
 
-use std::fs;
 use std::path::Path;
 
 /// A row of §9's ledger.
@@ -78,7 +77,7 @@ impl std::fmt::Display for Finding {
 /// Run `check claims` on `ONE_MIND.md` under `root`.
 pub fn check_claims(root: &Path) -> Result<Vec<Finding>, String> {
     let doc_path = root.join("ONE_MIND.md");
-    let doc = fs::read_to_string(&doc_path).map_err(|e| format!("{}: {e}", doc_path.display()))?;
+    let doc = crate::files::read_text(&doc_path)?;
     check_claims_from_doc(&doc)
 }
 

@@ -159,10 +159,7 @@ pub mod rpc;
 pub mod stdio;
 pub mod turns;
 
-pub use engineering::{
-    engineering_verify, verify_manifest_json, EngineeringVerifier, INPUT_SCHEMA, TOOL_DESCRIPTION,
-    TOOL_NAME,
-};
+pub use engineering::{verify_manifest_json, EngineeringVerifier};
 pub use http::{check_url, HttpAnswer, HttpPost, McpHttpConfig, PostFault, HTTP_IDENTITY_SCHEME};
 pub use offer::{arg_value, tool_offer};
 pub(crate) use om_json as json;

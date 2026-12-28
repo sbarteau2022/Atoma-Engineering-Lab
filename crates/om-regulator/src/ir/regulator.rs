@@ -3439,31 +3439,26 @@ pub fn acting_lossless(
 
 // -------------------------------------------------------------------- read
 
-struct Reader<'a> {
-    bytes: &'a [u8],
-    pos: usize,
-    base: usize,
+/// The shared record reader ([`om_ir::reader`]) at site `regulator.decode`,
+/// with the regulator's own fields and headers.
+struct Reader<'a>(om_ir::reader::Reader<'a>);
+
+impl<'a> std::ops::Deref for Reader<'a> {
+    type Target = om_ir::reader::Reader<'a>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Reader<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
 }
 
 impl<'a> Reader<'a> {
     fn new(bytes: &'a [u8], base: usize) -> Self {
-        Reader {
-            bytes,
-            pos: 0,
-            base,
-        }
-    }
-
-    fn at(&self) -> usize {
-        self.base + self.pos
-    }
-
-    fn refuse_at(&self, offset: usize, what: &str, detail: impl fmt::Display) -> OmError {
-        refuse(
-            "regulator.decode",
-            what,
-            format!("offset={offset}, {detail}"),
-        )
+        Reader(om_ir::reader::Reader::new(bytes, base, "regulator.decode"))
     }
 
     /// Re-words a constructor's refusal with the offset of the field.
@@ -3475,36 +3470,6 @@ impl<'a> Reader<'a> {
         )
     }
 
-    fn unknown_tag(&self, field: &str, offset: usize, tag: u8) -> OmError {
-        self.refuse_at(
-            offset,
-            &format!("unknown {field} tag"),
-            format!("tag={tag:#04x}"),
-        )
-    }
-
-    fn take(&mut self, n: usize, field: &str) -> Result<&'a [u8], OmError> {
-        let available = self.bytes.len() - self.pos;
-        match self
-            .pos
-            .checked_add(n)
-            .and_then(|end| self.bytes.get(self.pos..end))
-        {
-            Some(slice) => {
-                self.pos += n;
-                Ok(slice)
-            }
-            None => Err(self.refuse_at(
-                self.at(),
-                "input ends inside a field",
-                format!("field={field}, needed={n}, available={available}"),
-            )),
-        }
-    }
-
-    fn u8(&mut self, field: &str) -> Result<u8, OmError> {
-        Ok(self.take(1, field)?[0])
-    }
     /// Packet GOV: a yes/no byte, `0x01` no or `0x02` yes; any other is
     /// refused.
     fn flag(&mut self, field: &str) -> Result<bool, OmError> {
@@ -3514,35 +3479,6 @@ impl<'a> Reader<'a> {
             0x02 => Ok(true),
             tag => Err(self.unknown_tag(field, at, tag)),
         }
-    }
-    fn u16(&mut self, field: &str) -> Result<u16, OmError> {
-        let b = self.take(2, field)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-    fn u32(&mut self, field: &str) -> Result<u32, OmError> {
-        let b = self.take(4, field)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-    fn u64(&mut self, field: &str) -> Result<u64, OmError> {
-        let b = self.take(8, field)?;
-        let mut a = [0u8; 8];
-        a.copy_from_slice(b);
-        Ok(u64::from_le_bytes(a))
-    }
-    fn i64(&mut self, field: &str) -> Result<i64, OmError> {
-        Ok(self.u64(field)? as i64)
-    }
-    fn i128(&mut self, field: &str) -> Result<i128, OmError> {
-        let b = self.take(16, field)?;
-        let mut a = [0u8; 16];
-        a.copy_from_slice(b);
-        Ok(i128::from_le_bytes(a))
-    }
-    fn digest(&mut self, field: &str) -> Result<Digest32, OmError> {
-        let b = self.take(32, field)?;
-        let mut a = [0u8; 32];
-        a.copy_from_slice(b);
-        Ok(Digest32(a))
     }
 
     fn tagged<T: FromTag>(&mut self, field: &str) -> Result<T, OmError> {
@@ -3597,19 +3533,6 @@ impl<'a> Reader<'a> {
                 at,
                 &format!("unknown {kind} encoding version"),
                 format!("version={found}, supported={versions:?}"),
-            ))
-        }
-    }
-
-    fn finish(&self, kind: &str) -> Result<(), OmError> {
-        let extra = self.bytes.len() - self.pos;
-        if extra == 0 {
-            Ok(())
-        } else {
-            Err(self.refuse_at(
-                self.at(),
-                &format!("bytes follow the end of the {kind}"),
-                format!("extra={extra}"),
             ))
         }
     }

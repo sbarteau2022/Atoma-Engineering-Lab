@@ -3590,6 +3590,7 @@ dependencies = [
  "om-engine-ir",
  "om-engine-sys",
  "om-ir",
+ "om-private",
  "sha2 0.10.9",
 ]
 
@@ -3626,6 +3627,7 @@ dependencies = [
  "om-engine-sys",
  "om-intel",
  "om-ir",
+ "om-private",
  "om-regulator",
  "om-sched",
  "om-times",
@@ -3825,6 +3827,7 @@ dependencies = [
  "base64 0.22.1",
  "om-calc",
  "om-harness",
+ "om-harness-mcp",
  "om-harness-model",
  "om-hosted",
  "om-ir",
@@ -3913,6 +3916,7 @@ dependencies = [
  "om-drive",
  "om-harness",
  "om-ir",
+ "om-private",
  "om-sched",
  "om-server",
  "om-times",

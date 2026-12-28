@@ -21,25 +21,10 @@ use om_json::{Node, Value};
 
 /// The payload of every `data` event of an SSE body, in order.
 pub fn events(body: &[u8]) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut data: Option<Vec<u8>> = None;
-    for line in body.split(|b| *b == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        if line.is_empty() {
-            out.extend(data.take());
-        } else if let Some(rest) = line.strip_prefix(b"data:") {
-            let rest = rest.strip_prefix(b" ").unwrap_or(rest);
-            match &mut data {
-                Some(d) => {
-                    d.push(b'\n');
-                    d.extend_from_slice(rest);
-                }
-                None => data = Some(rest.to_vec()),
-            }
-        }
-    }
-    out.extend(data);
-    out
+    om_harness_mcp::http::sse_events(body)
+        .into_iter()
+        .map(|e| e.data)
+        .collect()
 }
 
 /// A JSON value held to be merged and written again.

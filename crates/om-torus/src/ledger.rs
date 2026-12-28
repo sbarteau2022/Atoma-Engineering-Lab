@@ -213,11 +213,6 @@ impl Ledger {
         self.flat
     }
 
-    /// The latest balance lift `a' − a`, before any shift.
-    pub fn last_lift(&self) -> Option<f64> {
-        self.prev_lift
-    }
-
     /// How many times the balance amplitude reached the threshold.
     pub fn crossings(&self) -> u64 {
         self.crossings

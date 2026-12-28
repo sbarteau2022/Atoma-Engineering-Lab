@@ -129,28 +129,26 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|x| format!("cannot read {}: {x}", path.display()))
 }
 
-/// Writes a new file; refuses one that exists. `secret` makes it readable by
-/// its owner only.
-fn write_new(path: &Path, bytes: &[u8], secret: bool) -> Result<(), String> {
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    if secret {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
-    o.open(path)
+fn cannot_write(path: &Path, x: std::io::Error) -> String {
+    format!("cannot write {}: {x}", path.display())
+}
+
+/// Writes a new file that is meant for others to read; refuses one that
+/// exists. A secret is written by [`om_private::write_new_own`].
+fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
         .and_then(|mut f| std::io::Write::write_all(&mut f, bytes))
-        .map_err(|x| format!("cannot write {}: {x}", path.display()))
+        .map_err(|x| cannot_write(path, x))
 }
 
 fn keygen_cmd(a: Args) -> Result<(), String> {
     let alg = a.alg.ok_or("--alg is required")?;
     let out = a.out.ok_or("--out is required")?;
     let (private, public) = keygen(alg).map_err(|e| e.to_string())?;
-    write_new(&out, &private, true)?;
+    om_private::write_new_own(&out, &private).map_err(|x| cannot_write(&out, x))?;
     if alg == ALG_HMAC_SHA256 {
         println!(
             "key: alg={alg} {} secret={} (shared: whoever verifies holds it too; name it with --key-name)",
@@ -159,7 +157,7 @@ fn keygen_cmd(a: Args) -> Result<(), String> {
         );
     } else {
         let pub_path = PathBuf::from(format!("{}.pub", out.display()));
-        write_new(&pub_path, &public, false)?;
+        write_new(&pub_path, &public)?;
         println!(
             "key: alg={alg} {} private={} public={} key_id={}",
             alg_name(alg),
@@ -197,7 +195,7 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
                 auth: Vec::new(),
             };
             let digest = seal.body.digest();
-            write_new(&out, &seal.encode(), false)?;
+            write_new(&out, &seal.encode())?;
             println!(
                 "sealed: calls={} served={} records={} body_digest={digest} signatures=0",
                 seal.body.calls.len(),
@@ -212,7 +210,7 @@ fn run(cmd: &str, a: Args) -> Result<(), String> {
             let key = a.key.ok_or("--key is required")?;
             let signer = Signer::load(alg, &read(&key)?, a.key_name.as_deref()).map_err(e)?;
             let signed = sign(&read(&path)?, &run, &servers, &signer).map_err(e)?;
-            write_new(&out, &signed, false)?;
+            write_new(&out, &signed)?;
             let seal = Seal::decode(&signed).map_err(e)?;
             println!(
                 "signed: alg={alg} {} key_id={} body_digest={} signatures={}",

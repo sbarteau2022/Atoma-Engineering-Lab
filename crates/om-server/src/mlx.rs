@@ -2516,7 +2516,7 @@ mod tests {
         // The receipt binding names one variant per operation in every band,
         // each with its bytes read as the named hole (K-R8).
         let binding = k.binding().unwrap();
-        assert_eq!(binding.bands().count(), k.bands.len());
+        assert!(k.bands.iter().all(|(b, _)| binding.get(b.id()).is_some()));
         let list = binding.get(decode4.id()).unwrap();
         assert!(list
             .iter()

@@ -68,7 +68,7 @@ fn two_requests() -> CoreLog {
 fn a_request_receipt_is_derived_from_its_steps_and_chains_to_the_one_before() {
     let l = two_requests();
     assert_eq!(
-        l.kinds(),
+        l.entries().iter().map(Entry::kind).collect::<Vec<_>>(),
         [
             EntryKind::Step,
             EntryKind::Step,
@@ -78,8 +78,8 @@ fn a_request_receipt_is_derived_from_its_steps_and_chains_to_the_one_before() {
             EntryKind::Request
         ]
     );
-    let r1 = l.request(1).unwrap();
-    let steps: Vec<_> = l.steps_of(1).collect();
+    let r1 = request(&l, 1);
+    let steps = steps_of(&l, 1);
     let b = r1.body();
     assert_eq!(b.step_count, 3);
     assert_eq!(b.first_step, steps[0].digest());
@@ -89,7 +89,7 @@ fn a_request_receipt_is_derived_from_its_steps_and_chains_to_the_one_before() {
     assert_eq!(b.weight_bytes_read, Reported::Value(3 * 128));
     assert_eq!(b.store_calls, Reported::Value(0));
     assert_eq!(b.previous_request, Digest32::ZERO);
-    assert_eq!(l.request(2).unwrap().body().previous_request, r1.digest());
+    assert_eq!(request(&l, 2).body().previous_request, r1.digest());
     // The first step links to the request's opening digest; the rest to the
     // step before.
     let opening = request_open_digest(l.identity().digest(), &open(1, 10));
@@ -123,14 +123,13 @@ fn the_log_round_trips_through_bytes_and_a_file_against_its_head() {
     assert_eq!(head, l.head());
     let m = refused(l.write_new(&path));
     assert!(m.contains("cannot create the log file"), "{m}");
+    let file = std::fs::read(&path).unwrap();
     assert_eq!(
-        CoreLog::read_verified(&path, head).unwrap().entries(),
+        CoreLog::decode_verified(&file, head).unwrap().entries(),
         l.entries()
     );
-    let m = refused(CoreLog::read_verified(&path, Digest32([0; 32])));
+    let m = refused(CoreLog::decode_verified(&file, Digest32([0; 32])));
     assert!(m.contains("not the head the caller holds"), "{m}");
-    let m = refused(CoreLog::read_verified(&dir.file("missing"), head));
-    assert!(m.contains("cannot read the log file"), "{m}");
     // An empty log is a log.
     let empty = log();
     let b = empty.encode().unwrap();
@@ -246,7 +245,7 @@ fn a_counter_the_engine_did_not_report_makes_the_request_total_not_reported() {
         RequestMeasured { total_wall_ns: 1 },
     )
     .unwrap();
-    let b = l.request(1).unwrap().body();
+    let b = request(&l, 1).body();
     // not 256, and not zero: once a step did not report, the sum is unknown
     assert_eq!(
         b.weight_bytes_read,
@@ -280,7 +279,7 @@ fn a_prefill_chunk_with_no_output_derives_no_token() {
         RequestMeasured { total_wall_ns: 1 },
     )
     .unwrap();
-    let b = l.request(1).unwrap().body();
+    let b = request(&l, 1).body();
     assert_eq!(b.output_tokens, 1);
     assert_eq!(b.output_digest, outputs_digest(&[10]));
     assert_eq!(b.step_count, 2);
@@ -546,6 +545,23 @@ fn forged_frame_structure_is_refused() {
         m.contains("a frame part is longer than the limit") && m.contains("frame=0"),
         "{m}"
     );
+    // a file cut inside a frame, and inside the header, names where
+    let cut_at = |n: usize| {
+        CoreLog::decode_verified(&bytes[..n], l.head())
+            .unwrap_err()
+            .to_string()
+    };
+    let m = cut_at(header.len() + 6);
+    let body = format!("offset={}", header.len() + 5);
+    assert!(
+        m.contains("frame=0") && m.contains("field=body,") && m.contains(&body),
+        "{m}"
+    );
+    let m = cut_at(12);
+    assert!(
+        m.contains("header") && m.contains("version") && m.contains("offset=11"),
+        "{m}"
+    );
     // not a log, and another version
     let m = CoreLog::decode_verified(b"not a log at all", l.head())
         .unwrap_err()
@@ -593,7 +609,11 @@ fn a_digest_that_is_not_the_digest_of_its_body_is_named_by_frame() {
 fn replay_names_a_kind_a_length_and_a_request_difference() {
     let a = two_requests();
     let report = compare(&a, &a).unwrap();
-    assert!(report.is_equal() && report.entries_compared == 6 && report.measured_differing == 0);
+    assert!(
+        report.first_difference.is_none()
+            && report.entries_compared == 6
+            && report.measured_differing == 0
+    );
 
     // a log that ends early
     let mut shorter = log();
@@ -707,85 +727,131 @@ fn replay_names_a_kind_a_length_and_a_request_difference() {
     }
 }
 
-// ------------------------------------------------------------------- metric
-
+/// A difference reads the same in every report, and what was measured counts
+/// for steps and receipts alike without being a difference.
 #[test]
-fn bytes_read_per_output_token_is_exact_when_reported_and_says_why_when_not() {
-    use om_core::metric::{
-        bytes_read_per_output_token, session_bytes_read_per_output_token, PerToken,
+fn a_difference_is_said_in_words_and_measured_times_are_counted() {
+    let one = |stop, out, wall| {
+        let mut l = log();
+        l.begin(open(1, 10)).unwrap();
+        l.record_step(1, draft(0, 3, 4), measured(wall)).unwrap();
+        l.record_step(1, draft(1, 4, out), measured(1)).unwrap();
+        l.finish(
+            1,
+            close(stop),
+            RequestMeasured {
+                total_wall_ns: wall,
+            },
+        )
+        .unwrap();
+        l
     };
+    let a = one(StopReason::Budget, 5, 1);
+    let r = compare(&a, &one(StopReason::Budget, 5, 2)).unwrap();
+    assert_eq!((r.entries_compared, r.measured_differing), (3, 2));
+    assert!(r.first_difference.is_none());
+
+    let r = compare(&a, &one(StopReason::Time, 6, 1)).unwrap();
+    assert_eq!(r.entries_compared, 2);
+    let mut step = draft(1, 4, 6);
+    step.plan_id += 1;
     let mut l = log();
     l.begin(open(1, 10)).unwrap();
-    for i in 0..4u32 {
-        l.record_step(1, draft(i, i + 1, i + 2), measured(1))
-            .unwrap();
+    l.record_step(1, draft(0, 3, 4), measured(1)).unwrap();
+    l.record_step(1, step, measured(1)).unwrap();
+    let said = |a: &CoreLog, b: &CoreLog| {
+        let r = compare(a, b).unwrap();
+        r.first_difference.unwrap().to_string()
+    };
+    assert_eq!(
+        said(&a, &l),
+        "entry=1 request_id=1 step_index=1: field=outputs (differing=outputs+plan_id)"
+    );
+    assert_eq!(
+        said(&a, &one(StopReason::Time, 5, 1)),
+        "entry=2 request_id=1: field=stop (differing=stop)"
+    );
+    assert_eq!(
+        said(&a, &two_requests()),
+        "entry=2: recorded Request, recomputed Step"
+    );
+    assert_eq!(said(&a, &log()), "recorded has 3 entries, recomputed has 0");
+}
+
+/// Every list and the budget hold as many as their limit and not one more,
+/// when recorded and when read back; a request may close with no step.
+#[test]
+fn a_request_holds_what_its_limits_say_and_not_one_more() {
+    use om_core::ir::{PageRef, MAX_LIST};
+    let page = PageRef {
+        id: 1,
+        digest: Digest32([7; 32]),
+    };
+    let wall = || RequestMeasured { total_wall_ns: 1 };
+    let over = [(MAX_LIST + 1, 0, "pages"), (0, MAX_LIST + 1, "snapshots")];
+    let mut l = log();
+    for (pages, snapshots, field) in over {
+        let mut o = open(1, 1);
+        o.pages_restored = vec![page; pages];
+        o.snapshots_restored = vec![Digest32([9; 32]); snapshots];
+        let m = refused(l.begin(o));
+        assert!(
+            m.contains(&format!("field={field}_restored, len=65537")),
+            "{m}"
+        );
+    }
+    let mut o = open(1, 1);
+    o.pages_restored = vec![page; MAX_LIST];
+    o.snapshots_restored = vec![Digest32([9; 32]); MAX_LIST];
+    l.begin(o).unwrap();
+    l.record_step(1, draft(0, 3, 4), measured(1)).unwrap();
+    for (pages, snapshots, field) in over {
+        let mut c = close(StopReason::Budget);
+        c.pages_published = vec![page; pages];
+        c.snapshots_published = vec![Digest32([9; 32]); snapshots];
+        let m = refused(l.finish(1, c, wall()).map(|r| r.body().step_count));
+        assert!(
+            m.contains(&format!("field={field}_published, len=65537")),
+            "{m}"
+        );
     }
     let mut c = close(StopReason::Budget);
-    c.kv_bytes_read = Reported::Value(4000);
-    l.finish(1, c, RequestMeasured { total_wall_ns: 1 })
-        .unwrap();
-    let m = bytes_read_per_output_token(l.request(1).unwrap()).unwrap();
-    assert_eq!(
-        m.weights,
-        Reported::Value(PerToken {
-            bytes: 512,
-            tokens: 4
-        })
-    );
-    assert_eq!(
-        m.kv,
-        Reported::Value(PerToken {
-            bytes: 4000,
-            tokens: 4
-        })
-    );
-    assert_eq!(
-        m.total,
-        Reported::Value(PerToken {
-            bytes: 4512,
-            tokens: 4
-        })
-    );
-    match m.total {
-        Reported::Value(r) => assert!((r.as_f64() - 1128.0).abs() < 1e-9),
-        _ => unreachable!(),
+    c.pages_published = vec![page; MAX_LIST];
+    c.snapshots_published = vec![Digest32([9; 32]); MAX_LIST];
+    // One token of a budget of one.
+    l.finish(1, c, wall()).unwrap();
+    l.begin(open(2, 1)).unwrap();
+    l.finish(2, close(StopReason::Cancelled), wall()).unwrap();
+    let back = CoreLog::decode_verified(&l.encode().unwrap(), l.head()).unwrap();
+    assert_eq!(back.entries(), l.entries());
+}
+
+/// A part of exactly the limit is read (here: found missing), one byte more
+/// is refused by its length.
+#[test]
+fn a_frame_part_is_held_to_the_limit_and_not_below_it() {
+    use om_core::log::MAX_FRAME_BYTES;
+    for (len, over) in [(MAX_FRAME_BYTES, false), (MAX_FRAME_BYTES + 1, true)] {
+        let mut b = log().encode_header();
+        b.push(1);
+        b.extend((len as u32).to_le_bytes());
+        let m = refused(CoreLog::decode_verified(&b, Digest32::ZERO));
+        assert_eq!(m.contains("longer than the limit"), over, "{m}");
     }
-    assert_eq!(session_bytes_read_per_output_token(&l).unwrap(), m);
+}
 
-    // kv not reported: the total says so, the weight part is still there
-    let l2 = two_requests();
-    let m = bytes_read_per_output_token(l2.request(1).unwrap()).unwrap();
-    assert_eq!(
-        m.weights,
-        Reported::Value(PerToken {
-            bytes: 384,
-            tokens: 3
-        })
-    );
-    assert_eq!(
-        m.kv,
-        Reported::NotReported(NotReportedReason::NoKvByteCounter)
-    );
-    assert_eq!(
-        m.total,
-        Reported::NotReported(NotReportedReason::NoKvByteCounter)
-    );
-
-    // no tokens: no rate
-    let mut z = log();
-    z.begin(open(1, 10)).unwrap();
-    let mut d = draft(0, 1, 0);
-    d.outputs = vec![RowOutput::Unused];
-    z.record_step(1, d, measured(1)).unwrap();
-    z.finish(
-        1,
-        close(StopReason::Budget),
-        RequestMeasured { total_wall_ns: 1 },
-    )
-    .unwrap();
-    let m = refused(bytes_read_per_output_token(z.request(1).unwrap()));
-    assert!(m.contains("no output tokens"), "{m}");
-    assert!(refused(session_bytes_read_per_output_token(&z)).contains("no output tokens"));
+/// The first version's logs, whose states are digested whole, are still read
+/// and are not compared with this version's.
+#[test]
+fn a_log_of_the_first_version_reads_back_as_one() {
+    use om_core::StateScheme;
+    let dir = Dir::new("log-v1");
+    let identity = Inputs::new(&dir).attach().unwrap();
+    let old = CoreLog::with_states(&identity, StateScheme::Whole);
+    let back = CoreLog::decode_verified(&old.encode().unwrap(), old.head()).unwrap();
+    assert_eq!(back.states(), StateScheme::Whole);
+    let m = refused(compare(&back, &CoreLog::new(&identity)));
+    assert!(m.contains("digest their states differently"), "{m}");
 }
 
 // ------------------------------------------------- kernels bound per band (K-R3)
@@ -835,7 +901,7 @@ mod kernels {
         l.begin(open(1, 10)).unwrap();
         l.record_step(1, in_band(0, 3, 4), measured(1)).unwrap();
         l.record_step(1, in_band(1, 4, 5), measured(2)).unwrap();
-        let steps: Vec<_> = l.steps_of(1).cloned().collect();
+        let steps: Vec<_> = steps_of(&l, 1).into_iter().cloned().collect();
         for s in &steps {
             assert_eq!(
                 s.body().kernels,
@@ -856,7 +922,7 @@ mod kernels {
         let mut plain = log();
         plain.begin(open(1, 10)).unwrap();
         plain.record_step(1, in_band(0, 3, 4), measured(1)).unwrap();
-        let a = plain.steps_of(1).next().unwrap().body().clone();
+        let a = steps_of(&plain, 1)[0].body().clone();
         assert!(a.is_version_1());
         assert_eq!(
             steps[0].body().differing_fields(&a),
@@ -885,7 +951,7 @@ mod kernels {
                 && m.contains(&format!("band={:#06x}", band(2, 3).0)),
             "{m}"
         );
-        assert_eq!(l.steps_of(1).count(), 0, "nothing was recorded");
+        assert_eq!(steps_of(&l, 1).len(), 0, "nothing was recorded");
     }
 
     #[test]
@@ -941,6 +1007,7 @@ mod kernels {
     fn a_forged_log_mixing_steps_that_name_kernels_with_steps_that_do_not_is_refused() {
         let mut l = log();
         l.bind_kernels(binding()).unwrap();
+        assert_eq!(l.kernels(), Some(&binding()));
         l.begin(open(1, 10)).unwrap();
         l.record_step(1, in_band(0, 3, 4), measured(1)).unwrap();
         l.record_step(1, in_band(1, 4, 5), measured(2)).unwrap();
@@ -981,6 +1048,8 @@ fn a_log_that_gives_its_frames_away_writes_the_same_file() {
     for (i, (tok, out)) in [(3u32, 4u32), (4, 5), (5, 6)].iter().enumerate() {
         l.record_step(1, draft(i as u32, *tok, *out), measured(10 + i as u64))
             .unwrap();
+        // One given away or held is an entry of the chain all the same.
+        assert_eq!(l.entry_count(), i + 1);
         take(&mut l, &mut file);
         assert_eq!(l.entry_count(), i + 1);
     }
@@ -1014,4 +1083,181 @@ fn a_log_that_gives_its_frames_away_writes_the_same_file() {
         "{e}"
     );
     assert!(whole.whole().is_ok());
+}
+
+/// Whichever bit it is: the head, the identity, a digest, a time.
+#[test]
+fn no_log_with_one_bit_changed_is_accepted() {
+    let l = two_requests();
+    let mut bytes = l.encode().unwrap();
+    for bit in 0..bytes.len() * 8 {
+        bytes[bit / 8] ^= 1 << (bit % 8);
+        let read = CoreLog::decode_verified(&bytes, l.head());
+        assert!(read.is_err(), "bit {bit} changed, and the log was accepted");
+        bytes[bit / 8] ^= 1 << (bit % 8);
+    }
+    CoreLog::decode_verified(&bytes, l.head()).unwrap();
+}
+
+/// A log that gave its entries away holds only a part of the run, so it is
+/// not compared: two different runs would read as equal.
+#[test]
+fn a_log_that_gave_entries_away_is_not_compared() {
+    let whole = two_requests();
+    let mut gone = two_requests();
+    gone.take_frames();
+    let mut other = log();
+    other.begin(open(1, 10)).unwrap();
+    other.record_step(1, draft(0, 3, 99), measured(1)).unwrap();
+    other.take_frames();
+    for (a, b, which) in [
+        (&gone, &other, "log=recorded"),
+        (&gone, &whole, "log=recorded"),
+        (&whole, &gone, "log=recomputed"),
+    ] {
+        let m = refused(compare(a, b));
+        assert!(m.contains("not whole") && m.contains(which), "{m}");
+    }
+}
+
+/// The receipt's list of refusals has the limit its reader holds it to.
+#[test]
+fn a_request_holds_no_more_refusals_than_its_receipt_is_read_with() {
+    use om_core::ir::MAX_LIST;
+    let mut l = log();
+    l.begin(open(1, 10)).unwrap();
+    let refusal = |i: usize| {
+        let mut d = draft(0, 3, 0);
+        d.position_start = i as u32;
+        d.outputs = vec![RowOutput::Unused];
+        d.refusal = Some(om_core::ir::StepRefusal {
+            hole: om_ir::HoleId::Kernel01,
+            operation: None,
+        });
+        d
+    };
+    for i in 0..MAX_LIST {
+        l.record_step(1, refusal(i), measured(1)).unwrap();
+    }
+    let (head, entries) = (l.head(), l.entries().len());
+    let m = refused(
+        l.record_step(1, refusal(MAX_LIST), measured(1))
+            .map(|s| s.body().step_index),
+    );
+    assert!(
+        m.contains("more refused steps than a receipt holds") && m.contains("step_index=65536"),
+        "{m}"
+    );
+    assert_eq!((l.head(), l.entries().len()), (head, entries));
+    // A step that refused nothing still has its place.
+    let mut last = draft(0, 3, 4);
+    last.position_start = MAX_LIST as u32;
+    l.record_step(1, last, measured(1)).unwrap();
+    // What was taken in is sealed and read back.
+    l.finish(
+        1,
+        close(StopReason::Refusal),
+        RequestMeasured { total_wall_ns: 1 },
+    )
+    .unwrap();
+    CoreLog::decode_verified(&l.encode().unwrap(), l.head()).unwrap();
+}
+
+/// A log read from bytes is a record that was read: its kernels and the
+/// inputs of its open requests are not in it, so nothing is recorded into it.
+#[test]
+fn a_log_read_back_is_not_recorded_into() {
+    let mut l = log();
+    let empty = CoreLog::decode_verified(&l.encode().unwrap(), l.head()).unwrap();
+    l.begin(open(1, 10)).unwrap();
+    l.record_step(1, draft(0, 3, 4), measured(1)).unwrap();
+    let mut file = l.encode_header();
+    file.extend(l.take_frames());
+    let unclosed = CoreLog::decode_verified_unclosed(&file, l.head()).unwrap();
+    for mut back in [empty, unclosed] {
+        let (head, entries) = (back.head(), back.entries().len());
+        for (call, m) in [
+            ("begin", refused(back.begin(open(2, 10)))),
+            (
+                "record_step",
+                refused(
+                    back.record_step(1, draft(1, 4, 5), measured(1))
+                        .map(|s| s.body().step_index),
+                ),
+            ),
+            (
+                "finish",
+                refused(
+                    back.finish(
+                        1,
+                        close(StopReason::Budget),
+                        RequestMeasured { total_wall_ns: 1 },
+                    )
+                    .map(|r| r.body().step_count),
+                ),
+            ),
+            (
+                "bind_kernels",
+                refused(back.bind_kernels(kernels::binding())),
+            ),
+        ] {
+            assert!(
+                m.contains("a log read back is not recorded into")
+                    && m.contains(&format!("call={call}")),
+                "{call}: {m}"
+            );
+        }
+        assert_eq!((back.head(), back.entries().len()), (head, entries));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_log_file_is_closed_to_other_accounts() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Dir::new("log-mode");
+    let path = dir.file("a.omlog");
+    two_requests().write_new(&path).unwrap();
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+    assert_eq!(mode & 0o7777, 0o600);
+}
+
+/// The kernel stops the write part of the way: this test runs itself again
+/// with the signal for the file size limit ignored, and the child lowers its
+/// own limit once the log stands in memory (`prlimit`, of util-linux).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_log_write_that_fails_leaves_nothing_and_the_next_try_writes_it() {
+    const PATH: &str = "OM_CORE_PART_WRITE";
+    if let Some(path) = std::env::var_os(PATH) {
+        let path = std::path::PathBuf::from(path);
+        let l = two_requests();
+        let lowered = std::process::Command::new("prlimit")
+            .arg(format!("--pid={}", std::process::id()))
+            .arg("--fsize=100")
+            .status()
+            .unwrap();
+        assert!(lowered.success(), "{lowered}");
+        let m = refused(l.write_new(&path));
+        assert!(m.contains("cannot write the log file"), "{m}");
+        assert!(m.contains("File too large"), "{m}");
+        return;
+    }
+    let dir = Dir::new("log-part");
+    let path = dir.file("a.omlog");
+    let out = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_log_write_that_fails_leaves_nothing_and_the_next_try_writes_it",
+        ])
+        .env(PATH, &path)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    assert!(!path.exists(), "a part file stayed");
+    let l = two_requests();
+    assert_eq!(l.write_new(&path).unwrap(), l.head());
 }

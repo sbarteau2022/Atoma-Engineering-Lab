@@ -29,9 +29,6 @@
 //!   through (delivery by place), and [`replay_coordinator`].
 //! - [`line`](mod@line): where a finished team stands when one agent is put
 //!   back to a turn.
-//! - [`membus`]: [`MemBus`], the in-process bus: a [`MemEndpoint`] per
-//!   agent implements the loop's `BusPort`; the bus itself is the
-//!   coordinator's side.
 //! - [`spool`]: the spool bus between `om-loop` processes (packet COORD-3):
 //!   a directory per agent with `up/`, `down/` and `tap.log`, a
 //!   [`SpoolEndpoint`] per agent (the loop's `BusPort`, which also writes
@@ -53,7 +50,9 @@ pub mod answer;
 pub mod coordinator;
 pub mod line;
 pub mod log;
-pub mod membus;
+#[cfg(test)]
+#[allow(dead_code)] // the integration tests mount this file too and use the rest
+mod membus;
 pub mod monitor;
 pub mod seat;
 pub mod spool;
@@ -68,7 +67,6 @@ pub use line::{line, reads_past, Line, Place};
 pub use log::{
     read_journal, CoordLog, CoordReceipt, Journal, JournalRead, COORD_LOG_MAGIC, COORD_LOG_VERSION,
 };
-pub use membus::{MemBus, MemEndpoint};
 pub use seat::{SeatAct, SeatKind, SEAT_ACT_MAGIC, SEAT_ACT_VERSION};
 pub use spool::{
     read_recorded_tap, read_tap, read_tap_chain, SeatWriter, SpoolCoordinator, SpoolEndpoint,
