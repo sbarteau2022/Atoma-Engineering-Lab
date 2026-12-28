@@ -17,7 +17,7 @@
 
 mod common;
 use common::*;
-use om_drive::{Driver, Outcome};
+use om_drive::{verify_run, Driver, Outcome};
 use om_engine_sys::engine::PageId;
 use om_ir::text::{Span, SpanKind};
 use om_regulator::ir::regulator::Mode;
@@ -235,4 +235,72 @@ fn a_prompt_parting_inside_a_span_resumes_at_the_last_shared_cut() {
     assert_eq!(with_reuse, fresh, "the reply with reuse");
     let last = *cuts(&second.1).last().unwrap();
     same_pages(&mut alone, &mut served, (last / PAGE) as usize, "request 2");
+}
+
+/// Owner's check, 2026-12-28: a run read in pieces is replayed from its
+/// record alone, at each piece length. The record holds the piece (the
+/// scheduler's Open), so the replay cuts every prompt where the run did:
+/// every plan is built again and run on a fresh engine, and one plan or page
+/// that differed would refuse. Two lengths, one twice the other, as 256 and
+/// 512 are; the cuts they give are not the same, so one length's replay is
+/// not the other's by accident.
+#[test]
+fn a_run_read_in_pieces_is_replayed_from_its_record_at_each_length() {
+    let f = Fixture::new(true);
+    let shared = vec![
+        (SpanKind::System, prompt(3, 10)),
+        (SpanKind::Document, prompt(7, 39)),
+    ];
+    let mut read = BTreeMap::new();
+    for piece in [PIECE / 2, PIECE] {
+        let mut d = open(&f, Some(piece));
+        let (mut steps, mut lengths) = (0usize, Vec::new());
+        // Two waves, so the second resumes at a cut the first wrote.
+        for first in [1u64, 4] {
+            for id in first..first + 3 {
+                let mut parts = shared.clone();
+                parts.push((
+                    SpanKind::UserTurn,
+                    prompt(17 + id as u32, 21 + 4 * (id as u32 % 3)),
+                ));
+                let (ids, spans) = typed(&parts);
+                d.submit_typed(request(id, ids, 6), spans).unwrap();
+            }
+            while !d.core().is_idle() {
+                let r = d.step().unwrap();
+                d.check_conservation().unwrap();
+                steps += 1;
+                lengths.push((r.sequences, r.tokens_in));
+            }
+            let ended = finish(&mut d);
+            assert_eq!(ended.len(), 3, "piece {piece}, requests {first}..");
+            let hits: Vec<u32> = ended.values().map(|(_, hit)| *hit).collect();
+            assert_eq!(
+                hits.iter().all(|h| *h > 0),
+                first == 4,
+                "piece {piece}: {hits:?}"
+            );
+        }
+        let dir = Dir::new(&format!("pieces-replay-{piece}"));
+        let record = d.finish(&dir.file("run")).unwrap();
+        let v = verify_run(&record.dir, record.digest, &f.spec, None).unwrap();
+        assert_eq!(v.plans_rerun, steps, "piece {piece}");
+        assert_eq!(v.plans_failed_as_logged, 0, "piece {piece}");
+        let logs = read_logs(&record);
+        let om_sched::InputEvent::Open { config, .. } = &logs.inputs.receipts()[0].body().event
+        else {
+            panic!("piece {piece}: the record does not open with the plan");
+        };
+        assert_eq!(
+            config.piece_tokens,
+            Some(piece),
+            "the record names its piece"
+        );
+        read.insert(piece, lengths);
+    }
+    assert_ne!(
+        read[&(PIECE / 2)],
+        read[&PIECE],
+        "the two lengths cut the prompts alike"
+    );
 }

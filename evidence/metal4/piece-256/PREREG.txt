@@ -1,0 +1,46 @@
+PACKET PIECE-256: pieces of 256 tokens as the served default. 2026-12-28, before the run.
+Provenance: written in this repository.
+
+Why. The owner, 2026-12-28 16:57Z, after reading main: 256 as the default for concurrent serving, 512 kept as a measured
+option for long prompts under lighter load; and before either is called ready, four things checked on the current main:
+the recorded plan holds the piece, replay reproduces the cuts and decisions, every K/V and state boundary is covered,
+and parity is judged at each piece length. PR-PIECE-WAIT had found 256 within 4 % of 512's first token at 0.55 to 0.62
+of its longest pause, and PIECE-SERVE's gate found the working memory beside the counted parts 440 MiB at 256 against
+774 MiB at 512.
+
+The four, as found on main (merged into this branch at e1534f74)
+  1. The plan holds the piece. The scheduler's Open, the first entry of the input log, encodes `piece_tokens`
+     (om-sched/src/record.rs); the activation has the entry `piece_tokens` (om-drive/src/activation.rs); the server's
+     plan prints it. HOLDS, by tests that were there.
+  2. Replay reproduces the cuts. The scheduler's fuzz replays with pieces on (fuzz_with_pieces_that_end_where_spans_end).
+     No test replayed a driver's run read in pieces from its record. Added with this packet:
+     crates/om-drive/tests/pieces.rs, a_run_read_in_pieces_is_replayed_from_its_record_at_each_length (two lengths, one
+     twice the other, two waves with reuse; verify_run builds and runs every plan again; the two lengths' cuts differ).
+     It passes. Reference executor: it shows the decisions, not an Apple GPU's bits.
+  3. Boundaries. On the hosted M1 at 512 and at 256, several sequences together and reuse at the last shared cut gave
+     the reply alone and 185 of 185 pages byte-equal (evidence/metal4/piece-serve/RESULTS.txt, B1, B2). That run kept
+     states by value (`resume_value`), which the served plan does not: the same gate on the served plan's two fields
+     is still owed and is not paid here.
+  4. Parity at each length. PR-MLX-3 passed at 512, with and without turns (PIECE-PARITY). At 256 it has never been
+     judged; the turns setting read some pieces of 256 by the way. This packet runs it.
+
+What is run (.github/workflows/piece-parity-256.yml; the runner's new settings in sandbox/mlx-executor/parity)
+  paged-decode-256         pieces of 256; 1,024 ids end at 256, 512, 768 and 1,024
+  paged-decode-256-turns   pieces of 256 and a turn ending at every 300th id; 1,024 ids end at 256, 512, 576, 768, 896, 1,024
+  PR-MLX-3 as frozen: its thirteen cases, reference program, judge, bounds and calibration. Each setting on both
+  checkpoints, twice (A and B), the reference on A's ids, then the judge. GitHub's hosted M1 under the M1's name. The
+  control at 64 is not run again: PIECE-PARITY's equalled R-034 byte for byte on this machine.
+
+Hypotheses
+  H1  paged-decode-256 passes on both checkpoints, old cases and held-out prompts alone. 92 %.
+  H2  paged-decode-256-turns passes the same way. 92 %.
+  H3  A and B are equal in each. 97 %.
+  H4  The logits at 256 are not those at 512 in the cases longer than 512 ids (other shapes, other bits), and equal
+      them in the cases of at most 256 ids. 85 %. This is the owner's point: a pass is "within the judge's bounds of the
+      reference", never "the same bits as another length".
+
+Decision written before the run
+  H1 to H3 hold: the default of `om-server --engine mlx` under the library math becomes 256; `--piece-tokens 512` stays
+  for long prompts under light load; PIECE_TOKENS_MAX stays 512 (the kernels are bound for it). A run records its piece,
+  so runs made at 512 verify as before. Any of H1 to H3 fails: the default stays 512 and the failure is read.
+  Either way the served-plan gate of item 3 and a real M1 remain owed, and are said so where the default is documented.
