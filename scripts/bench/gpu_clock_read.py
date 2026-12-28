@@ -52,7 +52,14 @@ for (n, arm), runs in sorted(cells.items()):
     med = {k: statistics.median(r[k] for r in runs) for k in ("step", "busy", "buffers", "launches", "barriers")}
     print(f"{n} streams {arm:11} step {med['step']:6.2f} ms, GPU at work {med['busy']:6.2f}, idle {med['step'] - med['busy']:6.2f}; "
           f"{med['buffers']:.1f} buffers, {med['launches']:.0f} launches, {med['barriers']:.0f} barriers "
-          f"(busy by run {' '.join(format(r['busy'], '.2f') for r in runs)})")
+          f"(busy by run {' '.join(format(r['busy'], '.2f') for r in runs)}; "
+          f"step by run {' '.join(format(r['step'], '.2f') for r in runs)})")
+for n in sorted({n for n, _ in cells}):  # PR-STEP-DELTA-2: the runs of one round against each other
+    for a, b in (("base", "delta"), ("base-off", "delta-off")):
+        if (n, a) in cells and (n, b) in cells:
+            for k in ("step", "busy"):
+                q = [y[k] / x[k] for x, y in zip(cells[n, a], cells[n, b], strict=True)]
+                print(f"PAIRED {n} streams {b}/{a} {k}: median {statistics.median(q):.3f}, by round {' '.join(format(v, '.3f') for v in q)}")
 for (n, arm), runs in sorted(cells.items()):
     each = arm.endswith("-each")
     table = {}

@@ -14,3 +14,20 @@ H3: the median step at 8 streams, delta / base, is at most 1.00. Kill: above 1.0
   under 0.98 is expected but not required: the copies are small (18 x 8 x 3 x 6,144 values).
   At 1 stream no difference is expected: it takes another path. Above 1.03 is a warning about the noise.
 Nothing here decides a merge: the kernels beneath are not approved for main.
+
+READ, run 52215664604, 2026-12-28 (run1.txt; the 4-bit job of its second attempt, the first got no machine)
+  H1 holds on both: the six arms' bits and joined passes, and every stream's tokens.
+  H2 holds on both: 832 launches a step to 688 at 8 streams.
+  H3, step delta / base at 8 streams: 8 bits 0.890. 4 bits 1.052, which is over the kill line of 1.02. By the line as written the change is
+  killed at 4 bits. The GPU's own work fell on both (8 bits 0.930, 4 bits 0.873); at 4 bits its idle time rose more, 12.8 to 19.1 ms. Idle at 8
+  streams is where the step waits for the state's digest on this machine's 3 cores (PR-QMV-TILE stage 3). Whether the change
+  itself lengthens that wait or the shared machine did is not known. It is not proposed for main unless the next packet says it does not.
+
+PR-STEP-DELTA-2. Written 2026-12-28, after the reading above and before its run. Not a repeat until it passes: more rounds, and the digest apart.
+Arms: base and delta as above; base-off and delta-off, the same with 4,096 bytes of each state digested (a record then proves nothing;
+measurement only). Eight rounds of the four, order turned each round. Compared within a round (PAIRED lines), 8 streams, both checkpoints.
+  D1 without the digest: median delta-off / base-off of the step at most 0.98 on both. 75 %.
+  D2 with it: median delta / base of the step at most 1.00 on both. 60 %.
+Decision. D1 and D2: the kill of the first run is laid to the machine, both runs are shown side by side, and the change is proposed again.
+D1 only: the work saved is real but the digest's wait hides it; the change waits for the digest's own decision. A median of delta / base
+over 1.02 on either: killed for good as it stands. Anything else: not settled, and it stays off main.

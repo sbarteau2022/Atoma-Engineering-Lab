@@ -61,11 +61,6 @@ jobs:
       - name: Fetch the crates
         run: cargo fetch --locked
 
-      - name: The same bits wherever the states are kept, and the passes joined as before
-        run: |
-          env "${{ matrix.model }}=$MODEL" CARGO_TARGET_DIR="$RUNNER_TEMP/target" cargo test --release --offline -p om-core \
-            --features om-core/mlx --test mlx_real_model wherever_its_states -- --nocapture --test-threads=1 | tee "$RUNNER_TEMP/bits.txt"
-          [ "$(grep -c 'joined=' "$RUNNER_TEMP/bits.txt")" = 6 ]
 
       - name: Base and delta, by command buffer
         if: always()

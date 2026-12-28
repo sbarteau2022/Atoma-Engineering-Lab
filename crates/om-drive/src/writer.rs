@@ -126,9 +126,15 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
                 let _ = spare.try_send(bytes);
                 Ok(digest)
             }
-            State::Leased(mut lease) => lease
-                .parts()
-                .map(|parts| identity.tag_state_parts(scheme, &parts)),
+            State::Leased(mut lease) => lease.parts().map(|parts| {
+                // PROBE (PR-STEP-DELTA-2), never on main: the first 4,096 bytes of
+                // a state in place of all of it. A record then proves nothing.
+                if std::env::var_os("OM_HASH").is_some_and(|v| v == "off") {
+                    return identity
+                        .tag_state_parts(scheme, &[&parts[0][..parts[0].len().min(4096)]]);
+                }
+                identity.tag_state_parts(scheme, &parts)
+            }),
         };
         // The writer has gone, or dropped the step after a refusal.
         let _ = to.send(digest);
