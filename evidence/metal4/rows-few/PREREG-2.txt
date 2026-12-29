@@ -1,0 +1,25 @@
+PR-ROWS-FEW-M1, second run: the one form that is left, on a fresh runner. 2026-12-28, before that run.
+Provenance: written in this repository.
+
+The kernel (native/rt/rt_qmv_rows_few.h as committed with this file): a thread holds its rows of x, streams the weights and converts each
+weight once for all its rows. Rows a thread holds: 2 of 2, 3 of 3; of 4 and of 8 it is two at 4 bits and four at 8 bits.
+  4 bit: once at 2 and 3 rows with pairs-once at 4. Chosen after the first run (run1.txt), whose numbers do not count for it.
+  8 bit: once, the candidate of the first run's rule.
+  8 rows: never timed in any form. New here, because the same text takes them with more pairs.
+Arms: now (rt_qmv_rows), few, again (now, a second time). In turns in one process, ten counted rounds after one that warms (the first file said
+nine; the noise of the first run asks for more). 2, 3, 4 and 8 streams, else as in PREREG.txt. For 8 streams the prompts are the 256
+tokens each of the four texts used so far and the 256 that follow. Read by rows_few_read.py: medians over the rounds of the ratio to now.
+First the bits: no output may differ from MLX's one-row product at 2, 3, 4 and 8 rows (test_qmv_rows), and no arm may change a token.
+
+Foreseen
+  G1  Bits and tokens: none differs. 98 %.
+  G2  4 bit: at 2, 3 and 4 streams few is between 0.84 and 0.94 of now, each. 65 %.
+  G3  8 bit: at 2, 3 and 4 streams few is between 0.89 and 0.98, each. 60 %.
+  G4  8 streams: at most 0.96 at 4 bit (55 %) and at most 0.99 at 8 bit (50 %).
+  G5  4 bit: a check of 3 drafts gets at least 0.10 plain steps cheaper (75 %) and still costs over 2.25 (75 %).
+The rule, for each width of the weights by itself
+  2 to 4 rows: few is taken if it is below 1 and below `again` at each of 2, 3 and 4 streams, and the mean of the three is at most 0.99.
+  8 rows: a decision of its own, by the same line at 8 streams alone: below 1, below `again`, at most 0.99.
+  Taken: on by default in every pass of so many rows. Not taken: rt_qmv_rows keeps those rows, and the form leaves the source if it keeps none.
+  Between the counts timed (5 to 7 rows, and over 8) rt_qmv_rows stays.
+The switch OM_ROWS_ARM and the test rows_turns are a probe and leave the source either way.

@@ -12,8 +12,8 @@ PREDICTIONS (PREREG.txt, list A)
 A1  HOLDS. 39,333 journals of a killed run (every zero length from 1 to 8,192 after the whole file, and 11 zero lengths after every cut
     of the last record): all verify up to the last whole checkpoint. Not every zero length was tried after every cut.
 A2  HOLDS. 20,496 flipped bytes before the last record (three masks a byte): 0 accepted.
-A3  On GitHub's M1, to follow.
-A4  On GitHub's M1, to follow.
+A3  NOT MEASURED. It needs the real model on a hosted M1. It stands open.
+A4  NOT MEASURED. The same.
 List B is a forecast to the end of 2028 and stands open.
 
 FIXES
@@ -60,3 +60,6 @@ PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
 LIMITS, stated: damage to the last record reads as a write that did not finish.
 Reading an unclosed journal now decodes its logs once to check the last record (the cost was not measured). Nothing
 that needs MLX or real weights was run.
+
+APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): 292 tests pass and one failed: a test of the priced lane expected one of two true reasons
+for having no lane. It takes both now. Another had taken a probe's other answer for another record; corrected before.

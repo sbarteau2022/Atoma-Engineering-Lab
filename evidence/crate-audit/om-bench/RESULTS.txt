@@ -19,3 +19,5 @@ MATH: f64 with the platform's acosh and exp, recorded for each machine; no certi
 PLANTED FAULTS: on GitHub, to follow (the crate is over 3,000 lines).
 LIMITS of the recorded method, left as they are: a swap that gives the same graph back counts as accepted (94 of 3,000 on the recorded
 component); three forms of TypeScript are misread (corpus_code.rs names them).
+
+APPLE M1: GitHub's hosted M1 (run 52469913499, 2026-12-29): all 101 tests pass.

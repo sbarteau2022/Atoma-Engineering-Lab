@@ -10,12 +10,14 @@ on:
     inputs:
       only_m1:
         description: Crates whose whole suites run on the M1, with no planted faults (empty; the full run)
+      part:
+        description: One machine's part of the planted faults alone, as {"include":[{"crate":"om-bench","shard":4}]} (empty; all of them)
   push:
     branches: [claude/project-thread-h9rquv]
     paths: [.github/workflows/crate-heavy.yml, scripts/verify/crate_faults.sh]
 
 concurrency:
-  group: crate-heavy-${{ inputs.only_m1 && 'm1' || 'faults' }}-${{ github.ref }}
+  group: crate-heavy-${{ inputs.only_m1 && 'm1' || inputs.part || 'faults' }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -30,7 +32,7 @@ env:
 jobs:
   m1:
     name: Whole suite (M1)
-    if: ${{ !github.event.repository.private }}
+    if: ${{ !github.event.repository.private && !inputs.part }}
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -53,9 +55,7 @@ jobs:
     if: ${{ !github.event.repository.private && !inputs.only_m1 }}
     strategy:
       fail-fast: false
-      matrix:
-        crate: [om-drive, om-frontier, om-bench, om-freeze]
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-drive","om-frontier","om-bench","om-freeze"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -71,9 +71,10 @@ jobs:
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
           mkdir "$RUNNER_TEMP/work"
       # All its processes together stay under the machine's 16 GB: several faults that ask for memory without end, at once,
-      # are the likely cause of a machine GitHub lost (run 52443850752, om-calc 5).
+      # are the likely cause of a machine GitHub lost (run 52443850752, om-calc 5). Past the limit only the process that asked
+      # is ended, a fault noticed; without OOMPolicy systemd ends the whole run (run 52461857375, om-bench 4).
       - run: >
-          sudo systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 --uid="$(id -u)" --gid="$(id -g)"
+          sudo systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 -p OOMPolicy=continue --uid="$(id -u)" --gid="$(id -g)"
           env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" TMPDIR="$RUNNER_TEMP/work"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" nice
           scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/10
@@ -88,7 +89,7 @@ jobs:
   read:
     name: What nobody noticed
     needs: faults
-    if: ${{ !cancelled() && !github.event.repository.private && !inputs.only_m1 }}
+    if: ${{ !cancelled() && !github.event.repository.private && !inputs.only_m1 && !inputs.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

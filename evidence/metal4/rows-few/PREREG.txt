@@ -1,0 +1,53 @@
+PR-ROWS-FEW-M1: does a kernel of its own for passes of 2 to 4 rows make whole steps shorter, with every row's bits kept?
+2026-12-28, before any run on a GPU. Provenance: written in this repository. Packet ROWS-FEW, ONE_MIND.md 3.7.24.
+
+Asked by the owner in an audit of 2026-12-28: keep the current row kernel as the reference, try a specialization for 2 to 4 rows,
+4 bit first, and require parity and whole-step measurements on the target M1.
+
+Known before this was written
+  rows-cloud (PR-ROWS-2), launches timed alone, hosted M1: today's kernel over the one it replaced, 1 to 4 rows: 1.15 1.25 1.24
+    1.20 at 4 bit, 0.95 1.03 1.05 0.88 at 8 bit.
+  evidence/m1/unp (packet UNP), whole steps, a real M1 that was swapping: the two kernels equal at 4 streams (34.24 and 34.16 ms
+    at 4 bit). A third that held every weight already converted: 38.45 at 4 bit, 33.02 against 33.17 at 8 bit.
+  tile-m1 (PR-TILE-M1), whole steps at 4 streams, hosted M1: with MLX's own product, whose rows do not keep their bits, 0.87 of the
+    step at 4 bit and 0.89 at 8 bit. That is about what a better row product can give at all.
+  draft-on, hosted M1: a pass that checks 3 drafts costs 2.46 to 3.44 plain steps at 4 bit and 1.61 to 2.25 at 8 bit. Drafting opens
+    by itself where it costs at most 2.25.
+  metal-benchmarks: on an M1 a conversion takes four cycles of a simdgroup where a multiply-add takes one or two; a core is busy
+    only from about 24 resident simdgroups on, which is about 69 registers a thread. Apple's feature tables: single-precision
+    denormals only from family Apple11, so an M1 flushes them.
+
+Arms (native/rt/rt_qmv_rows_few.h), by what a thread holds and how often it converts a weight. Registers at 4 bit and 4 rows are
+hand counts, not compiler output.
+  now          rt_qmv_rows, today's: the weights held, the rows streamed. 62
+  held         all rows of x held, the weights streamed, converted again for each row (the kernel before today's). 100
+  narrow       as held, x held as bfloat. 68
+  once         as held, a weight converted once for all rows. 108
+  narrow-once  both. 76
+  pairs        two rows a thread, a second simdgroup pair for the others. 58
+  pairs-once   as pairs, a weight converted once for the two. 66
+  library      MLX's own product: the ceiling, not a candidate (a row's bits change with the width)
+  again        now, a second time: what the machine cannot tell apart
+
+What is run (scripts/bench/rows_few_m1.sh, .github/workflows/metal-few.yml): GitHub's hosted M1, in process, both checkpoints of
+Qwen3.5-0.8B, 4 bit first. Before any time: every form against MLX's one-row product, bit by bit, 1 to 4 rows, two widths, also with
+inputs near the smallest numbers (test_qmv_rows). Then, the arms in turns in one process, five counted rounds after one that warms:
+  the step at 2, 3 and 4 streams, 256 tokens of prompt and 64 of reply (the median gap after the 16th token), and
+  the price of a check of 1, 3, 7 and 15 drafts as the engine measures it when it opens.
+Read by scripts/bench/rows_few_read.py: an arm over `now` of the same round, the median over the rounds.
+
+Hypotheses, with what kills each
+  F1  Every form keeps every bit. 93 %. Killed by one output that differs; that form is out whatever its time.
+  F2  4 bit, 4 streams: held at most 0.98 of now. 50 %. Killed above 1.00.
+  F3  4 bit, 4 streams: the best form between 0.90 and 0.97. 55 %. Above 0.98 there is nothing to build.
+  F4  8 bit: no form under 0.97 at 4 streams. 65 %.
+  F5  4 bit: the best form takes at least 0.10 plain steps off a check of 3 drafts. 50 %. And the check still costs over 2.25, so
+      that drafting still does not open by itself there. 85 %. Attention and the recurrence of a check run a row at a time.
+The rule, for each width of the weights by itself
+  A form is a candidate if its median is below 1 at 2, 3 and 4 streams, and below the least round of `again` at two of the three.
+  Of the candidates the one with the lowest mean of the three medians is taken.
+  It was picked as the best of six, so its own number flatters it. A second run on another machine, now, the taken form and again only,
+  nine rounds, decides: below 1 at all three widths and a mean of the medians of at most 0.99. Its numbers are the ones reported.
+  Passed: that form serves passes of 2 to 4 rows at that width, on by default, checked against the solo path as today's kernel is when
+  the engine starts, and the other forms leave the source. Not passed: nothing is added, and rt_qmv_rows_few.h does not reach main.
+Times are of a virtual GPU: only ratios within one run are read. A real M1 is not measured here.
