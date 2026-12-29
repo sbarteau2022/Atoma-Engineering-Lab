@@ -303,12 +303,7 @@ impl FolderEnd {
             self.before,
         );
         let record = out.join("run.txt");
-        let written = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&record)
-            .and_then(|mut file| std::io::Write::write_all(&mut file, text.as_bytes()));
-        match written {
+        match om_private::write_new_own(&record, text.as_bytes()) {
             Ok(()) => why,
             Err(e) => format!(
                 "{why}; and the record of this error could not be written to {}: {e}",

@@ -709,6 +709,9 @@ fn a_past_runs_file_is_written_new_and_never_through_a_link() {
     assert!(runs.write_new(&link).is_err());
     assert!(!there.exists());
     runs.write_new(&there).unwrap();
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&there).unwrap().permissions());
+    assert_eq!(mode & 0o077, 0, "for this account alone");
     assert!(runs.write_new(&there).is_err());
     assert_eq!(PastRuns::read(&there).unwrap(), runs);
     // Past the most that is read.
