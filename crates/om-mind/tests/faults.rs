@@ -739,7 +739,9 @@ fn a_load_counts_the_buckets_it_read_and_the_store_its_calls() {
     // A refusal names the copy it is about.
     corrupt_row(&local(&cfg), Table::Atom, &ids[0], b"damaged".to_vec());
     let why = &Mind::open(&cfg).unwrap().1.refused[0].reason;
-    let url = format!("local surrealkv://{}", cfg.dir.join("store").display());
+    // The mind opens the folder's real path; macOS reaches its temp folder by a link.
+    let real = std::fs::canonicalize(cfg.dir.join("store")).unwrap();
+    let url = format!("local surrealkv://{}", real.display());
     assert!(why.starts_with(&url), "{why}");
 }
 
