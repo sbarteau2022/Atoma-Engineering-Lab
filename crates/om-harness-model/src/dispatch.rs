@@ -575,6 +575,34 @@ pub(crate) fn template_value<'a>(args: &'a [String], option: &str) -> Option<&'a
     value
 }
 
+/// The arguments of the child that runs slice `name`, up to what only its
+/// dispatch knows: the template's settings, its own folders and its scope.
+/// `code` says that the decomposition needs the code graph. `template check`
+/// reads a coordinated plan by the same list.
+fn child_args(template: &[String], scope: &Scope, name: &str, code: bool) -> Vec<String> {
+    let has = |flag: &str| template.iter().any(|a| a == flag);
+    let mut args = template.to_vec();
+    let work = format!("slices/{name}/run/work");
+    args.extend(["--out".to_string(), format!("slices/{name}/run")]);
+    args.extend(["--workspace".to_string(), work.clone()]);
+    // Packet DISPATCH-ID: the child's shell executor is named by its scratch
+    // directory's path under OUT, not by where OUT is.
+    if !has("--no-executor") {
+        args.extend(["--executor-label".to_string(), work]);
+    }
+    args.extend(scope.flags());
+    args.extend([
+        "--slice".to_string(),
+        "plan/decomposition.txt".to_string(),
+        "--slice-name".to_string(),
+        name.to_string(),
+    ]);
+    if code && !has("--code") {
+        args.push("--code".to_string());
+    }
+    args
+}
+
 /// Reads a run template (the module docs).
 pub fn parse_template(bytes: &[u8]) -> Result<Template, String> {
     parse_template_of(bytes, true)
@@ -2068,27 +2096,8 @@ fn dispatch_in(
             }
         }
         let n = String::from_utf8_lossy(name).into_owned();
-        let mut args = template.args.clone();
-        args.extend([
-            "--out".to_string(),
-            format!("slices/{n}/run"),
-            "--workspace".to_string(),
-            format!("slices/{n}/run/work"),
-            // Packet DISPATCH-ID: the child's shell executor is named by
-            // its scratch directory's path under OUT, not by where OUT is.
-            "--executor-label".to_string(),
-            format!("slices/{n}/run/work"),
-        ]);
-        args.extend(start.scope.flags());
-        args.extend([
-            "--slice".to_string(),
-            "plan/decomposition.txt".to_string(),
-            "--slice-name".to_string(),
-            n.clone(),
-        ]);
-        if d.code.is_some() && !template.args.iter().any(|a| a == "--code") {
-            args.push("--code".to_string());
-        }
+        let code = d.code.is_some();
+        let mut args = child_args(&template.args, &start.scope, &n, code);
         // Packet COORD-3: the child is the agent of its slice's name on the
         // spool under OUT.
         if let Some((_, dc)) = &req.coord {

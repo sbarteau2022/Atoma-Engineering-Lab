@@ -32,8 +32,8 @@
 //! code from other repositories.
 
 use super::{
-    agree, decimal, dispatch, hands_nothing_over, parse_template, read, Request, Scope, Start,
-    Template, MAX_PARALLEL, MAX_WALL_SECONDS,
+    agree, child_args, decimal, dispatch, hands_nothing_over, parse_template, read, Request, Scope,
+    Start, Template, MAX_PARALLEL, MAX_WALL_SECONDS,
 };
 use crate::coord_run::{parse_dispatch_coord, DispatchCoord};
 use crate::slice_command::{commit_hex, exclusion_flag};
@@ -186,6 +186,11 @@ impl CoordinatedPlan {
             template_bytes,
             coord: (coord_bytes, coord),
         })
+    }
+
+    /// What `template check` reads: the arguments of a child of this plan.
+    pub fn child_args(&self) -> Vec<String> {
+        child_args(&self.template.args, &self.scope, "slice", false)
     }
 
     /// The template with `task` after each slice's own words.

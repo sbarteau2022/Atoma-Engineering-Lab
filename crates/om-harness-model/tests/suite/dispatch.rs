@@ -2228,3 +2228,66 @@ fn a_dispatch_says_once_who_can_read_the_token_its_children_hold() {
         assert!(!txt.contains("a-token-of-the-test") && !err.contains("a-token-of-the-test"));
     }
 }
+
+/// A template may give `--no-executor`, and its children then run with none:
+/// the dispatcher hands them no label for one.
+#[test]
+fn a_template_with_no_executor_starts_its_children() {
+    let dir = TempDir::new("dispatch-no-executor");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let done = vec!["finish-call".to_string()];
+    let peer = RoutedPeer::start(&[(ALPHA, done.clone()), (BRAVO, done)]);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let base = peer.base();
+    let tpl = template_with(dir.path(), "t", &base, 60, &tasks, &["--no-executor"]);
+    let out = dir.path().join("out");
+    let o = dispatch(&root, &decomp, &tpl, &out, &[]);
+    for name in ["packet-a", "packet-b"] {
+        let run = out.join("slices").join(name).join("run/run.txt");
+        let text = std::fs::read_to_string(run).unwrap_or_else(|e| panic!("{e}: {}", shown(&o)));
+        assert!(text.contains("outcome: Finished"), "{text}");
+    }
+}
+
+/// `template check` of a coordinated plan reads its settings as a child is
+/// given them: with a workspace.
+#[test]
+fn a_coordinated_plan_may_give_what_needs_a_workspace() {
+    let dir = TempDir::new("plan-code");
+    let root = repo(dir.path());
+    let decomp = decomposition(dir.path(), &root, SLICES);
+    let tasks = [("packet-a", TASK_A), ("packet-b", TASK_B)];
+    let more = [
+        "--code",
+        "--reset-trigger-permille",
+        "500",
+        "--graph-depth",
+        "1",
+        "--no-executor",
+    ];
+    let tpl = template_with(dir.path(), "t", "http://127.0.0.1:1", 60, &tasks, &more);
+    let coord = dir.path().join("coord.txt");
+    std::fs::write(&coord, "om-loop dispatch coord v1\nrepeat-window 8\nrepeat-count 3\nfailing-streak 4\ngrace-turns 3\nenvelope none\nanswerer rule\nredesign-bound 4\nwait-ms 0\non-silence own\nmax-redesigns 2\nsame-approach 2\nnudges on\ngoverned off\nseat off\n").unwrap();
+    let o = om_loop(&[
+        "template",
+        "coordinated",
+        "--workspace",
+        s(&root),
+        "--workspace-commit",
+        COMMIT,
+        "--decomposition",
+        s(&decomp),
+        "--template",
+        s(&tpl),
+        "--coord",
+        s(&coord),
+        "--wall-seconds",
+        "90",
+    ]);
+    assert!(o.status.success(), "{}", shown(&o));
+    let plan = dir.path().join("plan.txt");
+    std::fs::write(&plan, o.stdout).unwrap();
+    let o = om_loop(&["template", "check", s(&plan)]);
+    assert!(o.status.success(), "{}", shown(&o));
+}

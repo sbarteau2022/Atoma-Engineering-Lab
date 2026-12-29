@@ -3744,12 +3744,9 @@ fn check_jail(args: &Args) -> Result<(), String> {
 /// machine alone, before anything is written (packet EDGE-5, second
 /// independent read, finding 1): `om-loop template check` makes them too, so
 /// it passes no template whose every run would be refused.
-fn template_refusals(args: &Args, workspace: bool) -> Result<(), String> {
+fn template_refusals(args: &Args) -> Result<(), String> {
     open_library(args)?;
     endpoint_config(args, None)?;
-    if args.code.is_some() && !workspace {
-        return Err("--code needs --workspace".to_string());
-    }
     if !args.no_builtin_tools {
         shell::check()?;
     }
@@ -4875,24 +4872,25 @@ fn template_result(words: &[String]) -> Result<ExitCode, String> {
     let coordinated = plan::is_coordinated(&bytes)
         .then(|| plan::CoordinatedPlan::parse(&bytes))
         .transpose()?;
-    let (settings, wall) = match &coordinated {
-        Some(p) => (p.template.args.clone(), p.wall_seconds),
+    let [out, cancel, task] = given.unwrap_or(["run", "cancel", "task"]);
+    // A coordinated plan's settings are read as a child of it is given them.
+    let (mut one, wall) = match &coordinated {
+        Some(p) => (p.child_args(), p.wall_seconds),
         None => {
             let t = om_harness_model::dispatch::parse_template_alone(&bytes)?;
-            (t.args, t.wall_seconds)
+            let mut one = t.args;
+            // The plan's digest does not follow from where the run's folder
+            // is.
+            if !one.iter().any(|a| a == "--no-executor") {
+                one.extend(["--executor-label".into(), "run/work".into()]);
+            }
+            one.extend(["--out".into(), out.into()]);
+            (one, t.wall_seconds)
         }
     };
-    let [out, cancel, task] = given.unwrap_or(["run", "cancel", "task"]);
-    let mut one = settings;
-    // The plan's digest does not follow from where the run's folder is.
-    if !one.iter().any(|a| a == "--no-executor") {
-        one.extend(["--executor-label".into(), "run/work".into()]);
-    }
-    one.extend(["--out", out, "--cancel-file", cancel, task].map(String::from));
-    // A dispatch's child is given more than this and none of these: what it
-    // has of the template is read here as it will read it.
+    one.extend(["--cancel-file", cancel, task].map(String::from));
     let one = parse_args(one.into_iter())?;
-    template_refusals(&one, coordinated.is_some())?;
+    template_refusals(&one)?;
     // Read by every command, whatever the plan says.
     for dir in om_jail::SYSTEM_READ {
         keep_out("what every jail reads,", Path::new(dir), &keep)?;
