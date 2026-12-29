@@ -397,6 +397,57 @@ RT_TEST(the_step_profile_changes_no_token_or_state_byte) {
     }
 }
 
+// Packet OWN-STATE. A state is read three ways: from the arrays the last step left, from a copy of its row in the store
+// (a prompt that comes back: here every state is taken out and put back after each step, so its row is all there is),
+// and, with residency off, from the store itself. One sequence alone and two in one pass; the same tokens and states.
+RT_TEST(a_state_read_back_from_the_store_gives_the_same_bits) {
+    const std::string shard = write_checkpoint(17);
+    enum Way { HELD, PUT_BACK, OFF };
+    auto go = [&](Way way) {
+        Open o(shard);
+        Driver d(o.model, kPageTokens, o.factory());
+        rt_error err{};
+        if (rt_engine_set_state_residency(d.engine(), way != OFF, &err) != RT_OK) die("set_state_residency", err);
+        Outcome out;
+        uint64_t plan_id = 0;
+        for (const std::vector<uint64_t>& g : std::vector<std::vector<uint64_t>>{{1}, {2, 3}}) {
+            std::vector<Seq> seqs;
+            for (uint64_t id : g) {
+                Seq s;
+                s.id = id;
+                s.next = prompt(id * 7919, 7, kVocab);
+                s.sample.kind = RT_SAMPLE_GREEDY;
+                seqs.push_back(s);
+            }
+            StepBuf b;
+            for (uint32_t step = 0; step <= 12; ++step) {
+                d.build(b, seqs, ++plan_id, 0);
+                d.run(b, rt_collect);
+                d.advance(b, seqs);
+                for (Seq& s : seqs) {
+                    if (step < 12 && way != PUT_BACK) continue;
+                    std::vector<uint8_t> bytes(kStateBytes);
+                    if (rt_snapshot_read_raw(d.engine(), s.snap, bytes.data(), bytes.size(), &err) != RT_OK)
+                        die("rt_snapshot_read_raw", err);
+                    if (rt_snapshot_write_raw(d.engine(), s.snap, bytes.data(), bytes.size(), &err) != RT_OK)
+                        die("rt_snapshot_write_raw", err);
+                    if (step == 12) out.state.push_back(std::move(bytes));
+                }
+            }
+            for (Seq& s : seqs) out.emitted.push_back(s.emitted);
+        }
+        return out;
+    };
+    const Outcome held = go(HELD), back = go(PUT_BACK), off = go(OFF);
+    CHECK(held.emitted.size() == 3 && held.state.size() == 3);
+    CHECK(back.emitted == held.emitted);
+    CHECK(back.state == held.state);
+    CHECK(off.emitted == held.emitted);
+    CHECK(off.state == held.state);
+    CHECK(held.state[0] != held.state[1]);  // the comparison has something to tell apart
+    std::remove(shard.c_str());
+}
+
 // ESY-12 (evidence/crate-audit/om-engine-sys/PREREG-FIX.txt). While the gate is shut, whatever the executor enqueues
 // ahead does not end. No call a caller makes may wait for it, neither when it is only held nor when a step has taken it.
 std::mutex g_gate_mu;
