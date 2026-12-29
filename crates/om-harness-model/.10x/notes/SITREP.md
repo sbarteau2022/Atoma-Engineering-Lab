@@ -32,8 +32,8 @@ stood before the fixes.
 
 **Independent review (of the fixes).** No new hole; two regressions and some small items, all fixed: the bound after a work step (now on what
 a change step leaves), protected files behind a link or over 4 MiB (compared by digest again), the stream bound (48 MiB on the wire, 32 MiB
-assembled), the usage test (`--coord-*`), one bounded reader for the files of runs, dispatches, records and kits, `run.txt` 0600 always,
-`wire::parse_arguments` removed. Every changed behaviour is listed in RESULTS.txt. Source is 39,666 lines, over prediction A4 (39,600).
+assembled), the usage test (`--coord-*`), one reader for the files of runs, dispatches, records and kits (no links, pipes or devices), `run.txt` 0600 always,
+`wire::parse_arguments` removed, the work runner named v6. Every changed behaviour is listed in RESULTS.txt. Source is 39,666 lines, over prediction A4 (39,600).
 
 **Math.** Two uses of floating point: the seconds of a run written into the campaign receipt, and the seconds in one message of a work
 plan. Nothing in this crate decides or compares with either. Search was for `f32`, `f64` and `as_secs_f`.

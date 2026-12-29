@@ -68,11 +68,12 @@ use std::sync::{mpsc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// Hashed first in the runner's identity. `v4` followed the names of what it
+/// Hashed first in the runner's identity. `v5` had no bound on what a
+/// `change` leaves (`v6`: [`MAX_COPY`] in scope, [`MAX_READ`] in all). `v4` followed the names of what it
 /// granted anew for each step, and ended a step's processes as
 /// `om-harness-process-executor-tree-v1` did; the runs recorded under it
 /// replay, since a replay runs no step.
-pub const RUNNER_SCHEME: &str = "om-loop work runner v5";
+pub const RUNNER_SCHEME: &str = "om-loop work runner v6";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
 /// Most bytes of files in a copy that is read back after a `change`, in scope

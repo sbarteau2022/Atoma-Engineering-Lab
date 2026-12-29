@@ -1027,8 +1027,8 @@ fn the_identity_names_the_jail_by_what_it_closes() {
         .runner
         .identity();
 
-        // A changed rule gets a new name: the records of `v4` keep theirs.
-        assert_eq!(RUNNER_SCHEME, "om-loop work runner v5");
+        // A changed rule gets a new name: the records of `v5` keep theirs.
+        assert_eq!(RUNNER_SCHEME, "om-loop work runner v6");
         let mut h = RUNNER_SCHEME.as_bytes().to_vec();
         h.push(0);
         let mut put = |b: &[u8]| {
@@ -1182,5 +1182,19 @@ fn a_recorded_file_is_regular_and_a_named_one_may_be_a_link() {
     for name in ["z", "p"] {
         let e = read_named(&d.join(name), "record").unwrap_err();
         assert!(e.contains("not a regular file"), "{e}");
+    }
+}
+
+/// A record that was written is read, however long: here just under and just
+/// over 128 MiB, which was once the most.
+#[test]
+fn a_record_of_any_length_is_read() {
+    use om_harness_model::tree::read_what;
+    let temp = TempDir::new("long-record");
+    let path = temp.path().join("f");
+    let file = std::fs::File::create(&path).unwrap();
+    for len in [(128 << 20) - 1, (128 << 20) + 1] {
+        file.set_len(len).unwrap();
+        assert_eq!(read_what(&path, "record").unwrap().len() as u64, len);
     }
 }

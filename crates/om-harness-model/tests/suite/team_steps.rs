@@ -231,8 +231,18 @@ fn without_a_coordinator_the_others_are_kept() {
     };
     let a = edit("c1", super::dispatch::A_SCRIPT, "f0");
     let team = team(dir.path(), [a, edit("bc1", B_SCRIPT, "bf0")], KEEP, None);
-    let places = held(&team, "packet-b", 2, &dir.path().join("again"));
+    // What a kept agent's child said has no bound where it is written, so
+    // the attempt that keeps the agent copies it whatever its length.
+    let said = "slices/packet-a/child.stderr";
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(team.out.join(said));
+    file.unwrap().set_len((128 << 20) + 1).unwrap();
+    let next = dir.path().join("again");
+    let places = held(&team, "packet-b", 2, &next);
     assert_eq!(places, [None, Some(2)]);
+    let kept = std::fs::metadata(next.join(said)).unwrap();
+    assert_eq!(kept.len(), (128 << 20) + 1);
 }
 
 #[test]

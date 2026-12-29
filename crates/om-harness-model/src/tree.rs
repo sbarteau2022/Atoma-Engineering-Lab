@@ -216,13 +216,12 @@ impl Place {
     }
 }
 
-/// Most bytes of a file of a run, a dispatch, a governed record or a kit that
-/// is read whole: many times the largest recorded file.
-pub const MAX_RECORD: u64 = 128 << 20;
-
-/// [`read_file`] up to [`MAX_RECORD`].
+/// [`read_file`] of a file of a run, a dispatch, a governed record or a kit.
+/// It has no bound of length: several have no bound where they are written, and
+/// none that was written may be refused later. A link is refused at the last
+/// part of the path only, not in a folder above it.
 pub fn read_record(path: &Path) -> io::Result<Vec<u8>> {
-    read_file(path, MAX_RECORD)
+    read_file(path, u64::MAX)
 }
 
 /// [`read_record`] of a text.

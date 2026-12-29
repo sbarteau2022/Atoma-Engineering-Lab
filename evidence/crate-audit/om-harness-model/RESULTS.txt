@@ -53,15 +53,18 @@ What does change in behaviour:
   kept. A check step has no such bound. A folder a step leaves that cannot be searched is left out, and is no fault of the call.
 - Between the fixes and the review, a protected file that was a link or over 4 MiB read as changed, and a check step that built more than
   512 MiB (a file and its hard link counted twice) was refused. Both are put right.
-- The files of a run, a dispatch, a governed record and a kit are read by one reader: a link at the last part of the name, a pipe, a device
-  or more than 128 MiB is refused. A file named on the command line that went through the same code (decomposition, manifest, template, task
-  set, coordinator policy, past-runs) may be a link; a pipe there, such as a process substitution, is now refused, as is one over 128 MiB.
+- The files of a run, a dispatch, a governed record and a kit are read by one reader: a link at the last part of the path (not one in a
+  folder above it), a pipe or a device is refused. It has no bound of length, so nothing that was written is refused later for its size. A
+  file named on the command line that went through the same code (decomposition, manifest, template, task set, coordinator policy,
+  past-runs) may be a link; a pipe there, such as a process substitution, is now refused.
+- The work runner is named om-loop work runner v6, because what a change step may leave is a new rule. Records made under v5 keep that name;
+  replay and verify run no step, so the new bounds do not reach them.
 - run.txt is mode 0600 in every case (before: only the one an error left).
 - A govern record or kit ledger with a + or a leading zero in a length is refused, as a dispatch record was (the program writes neither).
 - The texts of the errors for a run folder that cannot be opened are one set now; no script or document quoted them.
 - wire::parse_arguments is gone from the public interface.
 
-SIZE: src 39,609 lines before, 39,666 after. tests 31,581 before, 31,696 after, with the new tests in. No test was removed or weakened.
+SIZE: src 39,609 lines before, 39,666 after. tests 31,581 before, 31,720 after, with the new tests in. No test was removed or weakened.
 Short of the plan: of about 320 duplicated source lines estimated, the record chain, the run-folder opener, the review rules, the tree writer
 and the dead items came out. The --workspace options were not joined (tried: no line gained). The refusals run_in repeats after parse_args
 stay (they keep a later change of the parser from leaving a gate or a slice out in silence). The line rules of three file formats stay.
@@ -76,6 +79,6 @@ LIMITS, stated: the planted faults are not run; the new bounds and the opener we
 
 INDEPENDENT REVIEW of the 19 commits of the fixes, and what was done. It found no new hole; two behaviour regressions (the bound after a
 work step failed legitimate steps; a protected file that was a link or over 4 MiB read as changed); a stream bound that refused long streams
-of short replies, under a comment that was not true; a usage test that did not see the --coord-* options; unbounded reads of the files of
+of short replies, under a comment that was not true; a usage test that did not see the --coord-* options; reads that waited at a pipe among the files of
 runs, dispatches, records and kits; run.txt with two modes; and repeated text. All are fixed, with tests for the two regressions, the stream,
 a folder that cannot be searched (tried as an ordinary user: it failed the whole call) and the reader.
