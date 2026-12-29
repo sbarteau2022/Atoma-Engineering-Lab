@@ -1,4 +1,4 @@
-Scoped call graph (typed IR DAG) for om-reuse at e5ce33f2, made by om-code link --rust-only and om-code seams.
+Scoped call graph (typed IR DAG) for om-reuse at HEAD, made by om-code link --rust-only and om-code seams.
 Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
 so a method with (none) can have callers: grep before calling it dead.
 
