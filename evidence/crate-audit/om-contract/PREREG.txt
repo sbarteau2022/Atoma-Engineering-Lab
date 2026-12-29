@@ -1,0 +1,26 @@
+om-contract: predictions, written before they were measured.
+Written 2026-12-29 on bf1cc8ba.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (CON-1 to CON-7, so not predictions): crates/om-contract/.10x/notes/SITREP.md.
+If this layer fails, work that does not answer its contract is taken; the tests and gates that run on the submitted tree still judge it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  Text of every kind (200,000 edits of true records: bytes changed, lines dropped, doubled, swapped): the three readers never panic, and
+    what they take renders back to the same bytes. Predicted: 0 failures. Wrong with one.
+A2  With tests of its own, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+A3  A handback of 1,000 places in one file of 1 MiB is judged in a tenth of the time or less once a file is read once.
+    Wrong if the gain is under ten times.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  Contracts are kept for review and evidence, not because they raise the pass rate.                                  (65 %, end of 2028)
+    Pattern: Software Delegation Contracts (arXiv 2606.17099): 64 of 64 runs passed with or without one, evidence was better in 22 of
+    30 pairs, at 13 % more tokens. What Survives Preregistered Testing in Multi-Agent Handoffs (arXiv 2612.04274): no effect of the
+    form of a handoff held over task sets, and one agent with the whole request was the cheapest design for every model.
+    The step not taken: our own claim for the contract is that a neighbour is read. That has to be measured as faults caught in the
+    neighbourhood, with and without the contract, before the contract is made longer.
+    Wrong if a preregistered study over two task sets or more shows a pass rate gain of 5 points or more from the contract alone.
+B2  A handback names machine-checked places, derived by the receiver from its own graph, in a public agent framework.   (40 %, end of 2028)
+    Wrong if none of the five most used frameworks documents it by 31 Dec 2028.

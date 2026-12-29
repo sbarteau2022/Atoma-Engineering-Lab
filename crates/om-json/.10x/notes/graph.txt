@@ -1,0 +1,350 @@
+Scoped call graph (typed IR DAG) for om-json at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-json::MAX_DEPTH
+crates/om-json/src/lib.rs from <impl Parser<'_>>::array
+crates/om-json/src/lib.rs from <impl Parser<'_>>::object
+## om-json::spelled
+crates/om-harness-mcp/src/stdio.rs from stdio::cover
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Secret>::scrub
+## om-json::JsonError
+crates/om-harness-mcp/src/rpc.rs from rpc
+crates/om-harness-mcp/src/rpc.rs from rpc::bad x2
+crates/om-harness-mcp/src/rpc.rs from rpc::classify
+crates/om-harness-mcp/src/rpc.rs from rpc::check_error_object
+crates/om-harness-model/src/acp.rs from acp::<impl Message>::parse
+crates/om-json/src/lib.rs from <impl fmt::Display for JsonError>
+crates/om-json/src/lib.rs from parse x2
+crates/om-json/src/lib.rs from <impl Parser<'_>>::err x2
+crates/om-json/src/lib.rs from <impl Parser<'_>>::err_at x2
+crates/om-json/src/lib.rs from <impl Parser<'_>>::value
+crates/om-json/src/lib.rs from <impl Parser<'_>>::literal
+crates/om-json/src/lib.rs from <impl Parser<'_>>::number
+crates/om-json/src/lib.rs from <impl Parser<'_>>::hex4
+crates/om-json/src/lib.rs from <impl Parser<'_>>::string
+crates/om-json/src/lib.rs from <impl Parser<'_>>::array
+crates/om-json/src/lib.rs from <impl Parser<'_>>::object
+## om-json::Member
+crates/om-ares/src/view.rs from view
+crates/om-ares/src/view.rs from view::closed
+crates/om-ares/src/view.rs from view::field
+crates/om-ares/src/view.rs from view::variant
+crates/om-json/src/lib.rs from Value::Object
+crates/om-json/src/lib.rs from <impl Node>::get
+crates/om-json/src/lib.rs from <impl Node>::as_object
+crates/om-json/src/lib.rs from <impl Parser<'_>>::object x3
+crates/om-json/src/lib.rs from canonical
+crates/om-ple/src/fit.rs from fit
+crates/om-ple/src/fit.rs from fit::object
+crates/om-ple/src/fit.rs from fit::value
+crates/om-ple/src/receipts.rs from receipts::board
+## om-json::Value
+crates/om-ares/src/view.rs from view
+crates/om-ares/src/view.rs from view::<impl View for String>::read x2
+crates/om-ares/src/view.rs from view::<impl View for u64>::read
+crates/om-ares/src/view.rs from view::<impl View for Option<T>>::read x2
+crates/om-ares/src/view.rs from view::read_hex
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Entry>::from_json x4
+crates/om-harness-mcp/src/engineering.rs from engineering::value_of x8
+crates/om-harness-mcp/src/offer.rs from offer
+crates/om-harness-mcp/src/offer.rs from offer::arg_value x8
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::schema x2
+crates/om-harness-mcp/src/rpc.rs from rpc
+crates/om-harness-mcp/src/rpc.rs from rpc::classify x4
+crates/om-harness-mcp/src/rpc.rs from rpc::check_error_object
+crates/om-harness-mcp/src/stdio.rs from stdio
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl ToolTransport for McpClient>::call x2
+crates/om-harness-mcp/src/turns.rs from turns
+crates/om-harness-mcp/src/turns.rs from turns::read_answer x2
+crates/om-harness-model/src/acp.rs from acp
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::handle
+crates/om-harness-model/src/stream.rs from stream
+crates/om-harness-model/src/stream.rs from stream::text
+crates/om-harness-model/src/stream.rs from stream::<impl Joined>::add x2
+crates/om-harness-model/src/wire.rs from wire
+crates/om-harness-model/src/wire.rs from wire::read_arguments x9
+crates/om-harness-model/src/wire.rs from wire::read_reasoning x2
+crates/om-harness-model/src/wire.rs from wire::read_left_form x2
+crates/om-harness-model/src/wire.rs from wire::parse_reply x5
+crates/om-hosted/src/library.rs from library::<impl Library>::scroll x2
+crates/om-hosted/src/otlp.rs from otlp::keys_in
+crates/om-hosted/src/otlp.rs from otlp::keys_in::walk x3
+crates/om-json/src/lib.rs from Node
+crates/om-json/src/lib.rs from <impl Node>::get x2
+crates/om-json/src/lib.rs from <impl Node>::as_str x2
+crates/om-json/src/lib.rs from <impl Node>::as_bool x2
+crates/om-json/src/lib.rs from <impl Node>::as_i64 x2
+crates/om-json/src/lib.rs from <impl Node>::as_array x2
+crates/om-json/src/lib.rs from <impl Node>::as_object x2
+crates/om-json/src/lib.rs from <impl Node>::is_object x2
+crates/om-json/src/lib.rs from <impl Node>::kind x8
+crates/om-json/src/lib.rs from <impl Parser<'_>>::value x4
+crates/om-json/src/lib.rs from <impl Parser<'_>>::number x2
+crates/om-json/src/lib.rs from <impl Parser<'_>>::array x3
+crates/om-json/src/lib.rs from <impl Parser<'_>>::object x3
+crates/om-json/src/lib.rs from canonical x8
+crates/om-ple/src/fit.rs from fit
+crates/om-ple/src/fit.rs from fit::value x7
+crates/om-ple/src/stream.rs from stream
+crates/om-ple/src/stream.rs from stream::<impl Held>::of x4
+crates/om-ple/src/stream.rs from stream::extras
+crates/om-ple/src/stream.rs from stream::<impl Reply>::add
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::lower x6
+## om-json::Node
+crates/om-ares/src/view.rs from view
+crates/om-ares/src/view.rs from view::View::read
+crates/om-ares/src/view.rs from view::closed
+crates/om-ares/src/view.rs from view::variant
+crates/om-ares/src/view.rs from view::sent
+crates/om-ares/src/view.rs from view::<impl View for String>::read
+crates/om-ares/src/view.rs from view::<impl View for bool>::read
+crates/om-ares/src/view.rs from view::<impl View for u64>::read
+crates/om-ares/src/view.rs from view::<impl View for Vec<T>>::read
+crates/om-ares/src/view.rs from view::<impl View for Option<T>>::read
+crates/om-ares/src/view.rs from view::read_hex
+crates/om-ares/src/view.rs from view::<impl View for Digest>::read
+crates/om-ares/src/view.rs from view::<impl View for RunId>::read
+crates/om-ares/src/view.rs from view::<impl View for RunState>::read
+crates/om-ares/src/view.rs from view::<impl View for StartRun>::read
+crates/om-ares/src/view.rs from view::<impl View for EventSource>::read
+crates/om-ares/src/view.rs from view::<impl View for EventBody>::read
+crates/om-ares/src/view.rs from view::<impl View for SeatAct>::read
+crates/om-ares/src/view.rs from view::<impl View for SeatVerdict>::read
+crates/om-ares/src/view.rs from view::<impl View for LogName>::read
+crates/om-calc/src/book.rs from book
+crates/om-calc/src/book.rs from book::<impl Entry>::from_json
+crates/om-harness-mcp/examples/test_server.rs from om-harness-mcp#example=om-mcp-test-server (crate root)
+crates/om-harness-mcp/examples/test_server.rs from handle_list
+crates/om-harness-mcp/examples/test_server.rs from honest_result
+crates/om-harness-mcp/examples/test_server.rs from turn_result
+crates/om-harness-mcp/examples/test_server.rs from handle_call
+crates/om-harness-mcp/src/engineering.rs from engineering
+crates/om-harness-mcp/src/engineering.rs from engineering::value_of
+crates/om-harness-mcp/src/offer.rs from offer
+crates/om-harness-mcp/src/offer.rs from offer::arg_value
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::shown
+crates/om-harness-mcp/src/offer.rs from offer::tool_offer x2
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::members x2
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::decl
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::schema x5
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::enum_strings
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::enum_integers
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::enum_items x2
+crates/om-harness-mcp/src/rpc.rs from rpc
+crates/om-harness-mcp/src/rpc.rs from rpc::check_error_object
+crates/om-harness-mcp/src/stdio.rs from stdio
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::parse_answer
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+crates/om-harness-model/src/acp.rs from acp
+crates/om-harness-model/src/acp.rs from acp::Message
+crates/om-harness-model/src/acp.rs from acp::<impl Message>::member
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::handle
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::initialize
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_new x2
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_of
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::set_mode
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::cancel
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::session_prompt
+crates/om-harness-model/src/acp.rs from acp::prompt_text
+crates/om-harness-model/src/port.rs from port::window_from_models
+crates/om-harness-model/src/port.rs from port::window_from_models::first x2
+crates/om-harness-model/src/stream.rs from stream
+crates/om-harness-model/src/stream.rs from stream::<impl Details>::of_usage
+crates/om-harness-model/src/stream.rs from stream::delta_of x2
+crates/om-harness-model/src/stream.rs from stream::has_text
+crates/om-harness-model/src/stream.rs from stream::is_piece
+crates/om-harness-model/src/stream.rs from stream::text
+crates/om-harness-model/src/stream.rs from stream::<impl Joined>::add
+crates/om-harness-model/src/stream.rs from stream::<impl Joined>::add_call
+crates/om-harness-model/src/wire.rs from wire
+crates/om-harness-model/src/wire.rs from wire::field x2
+crates/om-harness-model/src/wire.rs from wire::read_call
+crates/om-harness-model/src/wire.rs from wire::count
+crates/om-harness-model/src/wire.rs from wire::read_reasoning
+crates/om-harness-model/src/wire.rs from wire::read_left_form x2
+crates/om-hosted/src/entry.rs from entry::check_payload
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::<impl Library>::call
+crates/om-hosted/src/library.rs from library::<impl Library>::hits
+crates/om-hosted/src/otlp.rs from otlp::keys_in
+crates/om-hosted/src/otlp.rs from otlp::keys_in::walk
+crates/om-json/src/lib.rs from Member
+crates/om-json/src/lib.rs from Value::Array
+crates/om-json/src/lib.rs from <impl Node>
+crates/om-json/src/lib.rs from <impl Node>::as_array
+crates/om-json/src/lib.rs from parse
+crates/om-json/src/lib.rs from <impl Parser<'_>>::value x2
+crates/om-json/src/lib.rs from canonical
+crates/om-ple/src/board.rs from board
+crates/om-ple/src/board.rs from board::text
+crates/om-ple/src/board.rs from board::list x2
+crates/om-ple/src/board.rs from board::texts
+crates/om-ple/src/board.rs from board::<impl Sitrep>::read x2
+crates/om-ple/src/board.rs from board::findings
+crates/om-ple/src/documents.rs from documents
+crates/om-ple/src/documents.rs from documents::<impl Readers>::run
+crates/om-ple/src/documents.rs from documents::place
+crates/om-ple/src/documents.rs from documents::rows
+crates/om-ple/src/documents.rs from documents::render x3
+crates/om-ple/src/fit.rs from fit
+crates/om-ple/src/fit.rs from fit::value x2
+crates/om-ple/src/givens.rs from givens
+crates/om-ple/src/givens.rs from givens::field
+crates/om-ple/src/givens.rs from givens::source_field
+crates/om-ple/src/givens.rs from givens::unit_field
+crates/om-ple/src/givens.rs from givens::<impl Given>::read
+crates/om-ple/src/givens.rs from givens::<impl Reading>::read
+crates/om-ple/src/givens.rs from givens::table
+crates/om-ple/src/givens.rs from givens::claims x4
+crates/om-ple/src/mcp.rs from mcp
+crates/om-ple/src/mcp.rs from mcp::message x2
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::ask
+crates/om-ple/src/meter.rs from meter
+crates/om-ple/src/meter.rs from meter::<impl Allocation>::read
+crates/om-ple/src/packet.rs from packet
+crates/om-ple/src/packet.rs from packet::word
+crates/om-ple/src/packet.rs from packet::paths
+crates/om-ple/src/packet.rs from packet::seats
+crates/om-ple/src/packet.rs from packet::read
+crates/om-ple/src/receipts.rs from receipts
+crates/om-ple/src/receipts.rs from receipts::parsed
+crates/om-ple/src/receipts.rs from receipts::text
+crates/om-ple/src/receipts.rs from receipts::had
+crates/om-ple/src/receipts.rs from receipts::books
+crates/om-ple/src/session.rs from session
+crates/om-ple/src/session.rs from session::<impl Task>::parse
+crates/om-ple/src/session.rs from session::<impl Session>::request
+crates/om-ple/src/session.rs from session::flag
+crates/om-ple/src/session.rs from session::decoded
+crates/om-ple/src/stream.rs from stream
+crates/om-ple/src/stream.rs from stream::<impl Held>::of
+crates/om-ple/src/stream.rs from stream::str_of
+crates/om-ple/src/stream.rs from stream::extras
+crates/om-ple/src/stream.rs from stream::said_error
+crates/om-ple/src/stream.rs from stream::<impl Reply>::add x2
+crates/om-ple/src/stream.rs from stream::<impl Reply>::add_call
+crates/om-ple/src/tools/ingress.rs from tools::ingress
+crates/om-ple/src/tools/ingress.rs from tools::ingress::Envelope
+crates/om-report/src/index.rs from index::text
+## om-json::<impl Node>::get  (none)
+## om-json::<impl Node>::as_str
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::handle
+crates/om-ple/src/givens.rs from givens::table
+crates/om-ple/src/receipts.rs from receipts::books
+## om-json::<impl Node>::as_bool  (none)
+## om-json::<impl Node>::as_i64
+crates/om-harness-model/src/acp.rs from acp::<impl Server>::handle
+## om-json::<impl Node>::as_array  (none)
+## om-json::<impl Node>::as_object
+crates/om-harness-mcp/src/offer.rs from offer::<impl Read<'_>>::members
+## om-json::<impl Node>::is_object  (none)
+## om-json::<impl Node>::bytes  (none)
+## om-json::<impl Node>::kind  (none)
+## om-json::parse
+crates/om-ares/src/view.rs from view
+crates/om-ares/src/view.rs from view::from_json
+crates/om-calc/examples/calc.rs from main
+crates/om-calc/src/book.rs from book::<impl Book>::read
+crates/om-harness-mcp/examples/test_server.rs from main
+crates/om-harness-mcp/src/engineering.rs from engineering::evaluate
+crates/om-harness-mcp/src/http.rs from http::<impl Wire for HttpWire>::exchange
+crates/om-harness-mcp/src/offer.rs from offer::tool_offer
+crates/om-harness-mcp/src/rpc.rs from rpc::check_arguments
+crates/om-harness-mcp/src/rpc.rs from rpc::classify
+crates/om-harness-mcp/src/stdio.rs from stdio::mcp_tool_id
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::parse_answer
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl ToolTransport for McpClient>::call
+crates/om-harness-mcp/src/turns.rs from turns::read_answer
+crates/om-harness-model/src/acp.rs from acp::<impl Message>::parse
+crates/om-harness-model/src/port.rs from port::window_from_models
+crates/om-harness-model/src/step_command.rs from step_command::<impl Past>::sent
+crates/om-harness-model/src/stream.rs from stream::<impl Details>::of_reply
+crates/om-harness-model/src/stream.rs from stream::response_id
+crates/om-harness-model/src/stream.rs from stream::piece_ends
+crates/om-harness-model/src/stream.rs from stream::assemble
+crates/om-harness-model/src/wire.rs from wire::read_arguments
+crates/om-harness-model/src/wire.rs from wire::parse_reply
+crates/om-harness-model/src/wire.rs from wire::error_code_is
+crates/om-hosted/src/export.rs from export::rejected
+crates/om-hosted/src/library.rs from library::<impl Library>::call
+crates/om-hosted/src/otlp.rs from otlp::keys_in x2
+crates/om-ple/src/documents.rs from documents::<impl Readers>::run
+crates/om-ple/src/fit.rs from fit::fit x2
+crates/om-ple/src/fit.rs from fit::value
+crates/om-ple/src/gate.rs from gate::formats x2
+crates/om-ple/src/givens.rs from givens::table
+crates/om-ple/src/mcp.rs from mcp::message x2
+crates/om-ple/src/receipts.rs from receipts::parsed
+crates/om-ple/src/receipts.rs from receipts::board
+crates/om-ple/src/session.rs from session::<impl Task>::parse
+crates/om-ple/src/session.rs from session::<impl Session>::request
+crates/om-ple/src/session.rs from session::<impl Owner>::take
+crates/om-ple/src/stream.rs from stream::<impl Call>::is_done_before
+crates/om-ple/src/stream.rs from stream::assemble
+crates/om-ple/src/tools/ingress.rs from tools::ingress::<impl Envelope<'a>>::read
+crates/om-report/src/index.rs from index::facts
+crates/om-report/src/index.rs from index::compiled_with_record
+## om-json::write_string
+crates/om-ares/src/view.rs from view
+crates/om-ares/src/view.rs from view::<impl Obj<'a>>::tagged
+crates/om-ares/src/view.rs from view::<impl Obj<'a>>::key
+crates/om-ares/src/view.rs from view::<impl View for String>::write
+crates/om-calc/src/book.rs from book::<impl Entry>::to_json x3
+crates/om-harness-mcp/examples/test_server.rs from quoted
+crates/om-harness-mcp/src/engineering.rs from engineering::error_json
+crates/om-harness-mcp/src/engineering.rs from engineering::write_report x5
+crates/om-harness-mcp/src/rpc.rs from rpc::request
+crates/om-harness-mcp/src/rpc.rs from rpc::initialize_request x3
+crates/om-harness-mcp/src/rpc.rs from rpc::tools_list_request
+crates/om-harness-mcp/src/rpc.rs from rpc::tools_call_request
+crates/om-harness-mcp/src/turns.rs from turns::turn_arguments
+crates/om-harness-model/src/acp.rs from acp::<impl J>::write x2
+crates/om-harness-model/src/stream.rs from stream::<impl Joined>::body x8
+crates/om-harness-model/src/wire.rs from wire::put_str
+crates/om-harness-model/src/wire.rs from wire::put_key
+crates/om-hosted/src/endpoint.rs from endpoint::<impl Secret>::scrub
+crates/om-hosted/src/library.rs from library
+crates/om-hosted/src/library.rs from library::<impl Library>::ensure
+crates/om-hosted/src/library.rs from library::<impl Library>::query_recorded x3
+crates/om-hosted/src/library.rs from library::<impl Library>::get
+crates/om-hosted/src/library.rs from library::<impl Library>::scroll
+crates/om-hosted/src/library.rs from library::<impl Library>::by_source
+crates/om-hosted/src/library.rs from library::<impl Library>::superseding
+crates/om-hosted/src/library.rs from library::<impl Library>::upsert_body x10
+crates/om-hosted/src/otlp.rs from otlp::write_attrs x4
+crates/om-hosted/src/otlp.rs from otlp::encode x4
+crates/om-json/src/lib.rs from canonical x2
+crates/om-ple/src/board.rs from board::<impl Board>::note x3
+crates/om-ple/src/fit.rs from fit::object
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::list
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::call
+crates/om-ple/src/model.rs from model::<impl StreamPort>::render x2
+crates/om-ple/src/session.rs from session::<impl Frame>::key
+crates/om-ple/src/session.rs from session::<impl Frame>::text
+crates/om-ple/src/stream.rs from stream::<impl Held>::write x2
+crates/om-task/src/json.rs from json::<impl Json>::write x3
+## om-json::canonical
+crates/om-harness-mcp/src/engineering.rs from engineering::evaluate
+crates/om-harness-mcp/src/rpc.rs from rpc::check_arguments
+crates/om-harness-mcp/src/stdio.rs from stdio::mcp_tool_id
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::handshake
+crates/om-harness-model/src/wire.rs from wire::read_arguments
+crates/om-json/src/lib.rs from canonical x2
+crates/om-ple/src/fit.rs from fit::fit
+crates/om-ple/src/fit.rs from fit::object
+crates/om-ple/src/fit.rs from fit::value x4
+crates/om-ple/src/mcp.rs from mcp::<impl McpClient>::list
+## om-json::excerpt
+crates/om-harness-mcp/src/http.rs from http::<impl Wire for HttpWire>::exchange
+crates/om-harness-mcp/src/rpc.rs from rpc::check_arguments x2
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl Session>::bad_line
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl McpClient>::parse_answer
+crates/om-harness-mcp/src/stdio.rs from stdio::<impl ToolTransport for McpClient>::call
+crates/om-harness-model/src/port.rs from port::window_from_models
+crates/om-harness-model/src/stream.rs from stream::assemble
+crates/om-harness-model/src/wire.rs from wire::parse_reply
+crates/om-harness-model/src/wire.rs from wire::status_failure
+crates/om-ple/src/stream.rs from stream::assemble
