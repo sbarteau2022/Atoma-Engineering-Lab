@@ -162,3 +162,9 @@ and must not be used for speed claims.
 See [dream replay and marginal routing](DREAM.md) for the offline confidence audit, replication and results.
 
 See [executable replay](REPLAY.md) for pinned Rust refactor trials and [tiled recall](../../../evidence/mem/well-probe/README.md) for the geometric index and held-out prefix benchmark.
+
+## Does dreaming improve repair?
+
+The [crate-disjoint repair study](repair_study/README.md) compares eight
+policies on 100 demonstrations and 100 held-out Rust predicates, including
+a source removal audit and a learning-only promotion decision.
