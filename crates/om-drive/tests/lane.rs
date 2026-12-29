@@ -751,7 +751,9 @@ fn the_counted_lane_measures_its_prices_when_it_opens_and_the_record_states_them
             assert!(said.source.starts_with("not measured"), "{}", said.source);
         } else if dear.is_some() {
             assert_eq!(said.value, "off", "{at:?}");
-            assert!(said.source.contains("costs more than 0"), "{}", said.source);
+            // On a slow machine no pass may be worth its price in any case.
+            let why = ["costs more than 0", "no pass costs less"];
+            assert!(why.iter().any(|w| said.source.contains(w)), "{said:?}");
         } else {
             assert!(said.source.starts_with("measured when"), "{}", said.source);
             let prices = said.value.strip_prefix("counted ");
