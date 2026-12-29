@@ -4,20 +4,30 @@
 # `om-server relay`; what the library, a second model and the checks let through is minted in one mind; a third model
 # then reads every cited statement again, and the two readings are compared.
 #
-#   mint_x1.sh peer OUT           the path with no model and no API: fixed replies from the harness's protocol peer, on a
-#                                 library and tasks written here. One reading run, one work run, one chat.
+#   mint_x1.sh peer OUT [clock]   the path with no model and no API: fixed replies from the harness's protocol peer, on a
+#                                 library and tasks written here. One reading run, one work run, one chat. With
+#                                 `clock`, one command of the work run prints the clock and its folder, which no
+#                                 second execution prints again: the case a replay has to report and not hide.
 #   mint_x1.sh replay OUT FROM    every run of FROM (a folder this script wrote) again, answered from FROM's relay
-#                                 records by the digest of each request; nothing is called. It passes when no request
-#                                 misses the record and both minds hold FROM's atoms by payload digest, with FROM's
-#                                 counts. An atom's id is not compared: it binds the run's chain head, and a chain
-#                                 holds the clock readings its run acted on (entry 0x02), so no two runs share one.
+#                                 records by the digest of each request; no model is called, but the shell's commands
+#                                 run again and the clock is read again. So it reports each unit (a reading run, a
+#                                 work run, a chat) as `exact`, when none of its requests misses the records, or as
+#                                 `diverged`. An exact unit has to mint FROM's atoms (kind, payload digest, length);
+#                                 a diverged one is counted and not compared. It fails when an exact unit mints other
+#                                 atoms, when a record does not verify, or when no unit diverged and the minds or the
+#                                 counts differ. An atom's id is not compared: it binds the run's chain head, and a
+#                                 chain holds the clock readings its run acted on (entry 0x02).
 #   mint_x1.sh live OUT LIB       the pilot itself, on the hosted models of evidence/mint/api/ROSTER.txt and the papers
 #                                 mint_x1_tasks.py picks from LIB. Refused until preregistrations.freeze holds
-#                                 PR-DISTILL-X1 and this script, the task writer and the code are the freeze commit's.
+#                                 PR-DISTILL-X1 and the tree it runs from (FROZEN_PATHS below) is the freeze
+#                                 commit's with nothing added. It builds the binaries it runs.
 #
-# BIN (default target/debug) holds om-loop built with the mind (--features om-harness-model/mind), om-server (with
-# upstream-tls for `live`) and examples/om-protocol-peer (for `peer`). The chat is driven by the ignored test
-# cite_judge::live_chat_from_a_prompts_file, so cargo is needed too.
+# Every mode ends by enrolling each run again from its stored record, with no model and no command run, into a third
+# mind (a fourth for the second reading): the listing of each has to be the first's, byte for byte (`rederive`).
+#
+# BIN (default target/debug; `live` takes none and builds its own) holds om-loop built with the mind (--features
+# om-harness-model/mind), om-server and examples/om-protocol-peer (for `peer`). The chat is driven by the ignored
+# test cite_judge::live_chat_from_a_prompts_file, so cargo is needed too.
 #
 # OUT/TALLY.txt holds counts and digests and no word a model wrote: of a live run it is the one file that may be
 # committed. The rest of a live run holds generated text and stays out of this repository (ROSTER.txt, rule R2).
@@ -30,9 +40,14 @@ tport=18431; jport=18432; rport=18433
 [ ! -e "$out" ] || { echo "mint_x1: $out exists" >&2; exit 2; }
 out="$(mkdir -p -m 700 "$out" && cd "$out" && pwd)"
 
+# What the binaries of a pilot are built from, and its scripts: `live` runs only from the freeze commit's.
+FROZEN_PATHS=(crates native third_party Cargo.toml Cargo.lock scripts/bench/mint_x1.sh scripts/bench/mint_x1_tasks.py
+  scripts/bench/mint_x1_tally.py scripts/bench/mint_x1_measures.py)
+label="$mode"
 case "$mode" in
   peer)
-    [ "$#" -eq 2 ] || { echo "usage: mint_x1.sh peer OUT" >&2; exit 2; }
+    [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = clock ]; } || { echo "usage: mint_x1.sh peer OUT [clock]" >&2; exit 2; }
+    [ "$#" -eq 2 ] || label=peer-clock
     teacher=peer-teacher; judge=peer-judge; reader=peer-reader; twin=65536; jwin=65536; rwin=65536 ;;
   replay)
     [ "$#" -eq 3 ] || { echo "usage: mint_x1.sh replay OUT FROM" >&2; exit 2; }
@@ -42,9 +57,15 @@ case "$mode" in
     [ "$#" -eq 3 ] || { echo "usage: mint_x1.sh live OUT LIB" >&2; exit 2; }
     frozen="$(awk '$1 == "PR-DISTILL-X1" { c = $3 } END { print c }' "$root/preregistrations.freeze")"
     [ -n "$frozen" ] || { echo "mint_x1: PR-DISTILL-X1 is not frozen: no model is asked" >&2; exit 2; }
-    git -C "$root" diff --quiet "$frozen" -- scripts/bench/mint_x1.sh scripts/bench/mint_x1_tasks.py \
-      scripts/bench/mint_x1_tally.py crates/om-cite crates/om-harness crates/om-harness-model \
+    git -C "$root" diff --quiet "$frozen" -- "${FROZEN_PATHS[@]}" \
       || { echo "mint_x1: the pilot's scripts or code differ from the freeze commit $frozen" >&2; exit 2; }
+    # `git diff` does not see a file git does not track; one beside the sources would be built in unseen.
+    [ -z "$(git -C "$root" status --porcelain -- "${FROZEN_PATHS[@]}")" ] \
+      || { echo "mint_x1: the pilot's tree holds a file the freeze commit $frozen does not" >&2; exit 2; }
+    [ -z "${BIN:-}" ] || { echo "mint_x1: live takes no BIN: it builds the binaries it runs" >&2; exit 2; }
+    (cd "$root" && cargo build -p om-harness-model --features mind --locked --target-dir "$root/target" \
+      && cargo build -p om-server --features upstream-tls --locked --target-dir "$root/target") > "$out/build.out" 2>&1 \
+      || { echo "mint_x1: the build failed (see $out/build.out)" >&2; exit 2; }
     teacher=nvidia/nemotron-3.5-super-vl-120b-a12b; twin=262144
     judge=qwen/qwen4-35b-a3b; jwin=1048576
     reader=thinkingmachines/inkling-2-small; rwin=1048576
@@ -81,11 +102,13 @@ case "$mode" in
     python3 -I -B "$here/mint_x1_tasks.py" "$out/tasks" --manifest "$lib/manifest.txt" > "$out/tasks.out" ;;
 esac
 "$loop" papers check --dir "$lib" > "$out/library.txt"
-{ echo "om-mint-x1 1 $mode commit $(git -C "$root" rev-parse HEAD)"
+{ echo "om-mint-x1 2 $label commit $(git -C "$root" rev-parse HEAD)"
   echo "models $teacher $twin $judge $jwin $reader $rwin"
   echo "library $lib"
   echo "manifest $(sha256sum "$lib/manifest.txt" | cut -d' ' -f1)"
-  echo "runs $(sha256sum "$out/tasks/RUNS.txt" | cut -d' ' -f1)"; } > "$out/MODE.txt"
+  echo "runs $(sha256sum "$out/tasks/RUNS.txt" | cut -d' ' -f1)"
+  echo "binaries om-loop $(sha256sum "$loop" | cut -d' ' -f1) om-server $(sha256sum "$server" | cut -d' ' -f1)"
+} > "$out/MODE.txt"
 
 # --- the relays, one for each of the three models ------------------------------------------------------------------
 pids=()
@@ -96,7 +119,7 @@ wait_line() { # file, needle
   echo "mint_x1: no line with '$2' in $1:" >&2; cat "$1" >&2; exit 1
 }
 peer_script() { # role: the fixed replies of the path's proof, in the order the runs ask
-  python3 -I -B - "$1" <<'PY'
+  python3 -I -B - "$1" "$label" <<'PY'
 import json, sys
 PAPER = "arxiv:2401.00001v2/full"
 FIRST = "We study rotary position codes in attention and measure them on 3 tasks"
@@ -132,7 +155,8 @@ if role == "teacher":
     shell("w1", "sh check.sh")
     shell("w2", "printf '%s\\n' " + " ".join(f"'{line}'" for line in FIXED) + " > median.py")
     shell("w3", "sh check.sh")
-    shell("w4", "python3 median.py 5 1 4 2 3")
+    # A second look. Under `clock` it prints what no second execution prints again: the time and the folder.
+    shell("w4", "date +%s%N; pwd" if sys.argv[2] == "peer-clock" else "python3 median.py 5 1 4 2 3")
     shell("w5", "sh check.sh")
     print("finish-call")
     # The chat, one run over both prompts: a new statement, then the reading run's first one again.
@@ -169,18 +193,26 @@ start_relay judge "$jport" "$judge" "$jwin"
 template() { # role, port, model, window: a judge's run, bounded
   { printf 'om-loop dispatch template v2\nwall-seconds 1800\n'
     printf 'arg %s\n' --endpoint "http://127.0.0.1:$2" --model "$3" --context-window "$4" \
-      --token-ceiling 400000 --max-turns 80 --max-output-tokens 8192 --offline-shell; } > "$out/$1.template"
+      --token-ceiling 400000 --max-turns 80 --max-output-tokens 8192 --model-call-seconds 630 --offline-shell
+  } > "$out/$1.template"
 }
 template judge "$jport" "$judge" "$jwin"
 template reader "$rport" "$reader" "$rwin"
-bounds=(--token-ceiling 600000 --max-turns 60 --wall-seconds 1800 --max-output-tokens 8192 --offline-shell)
+# The relay ends an exchange at 600 seconds and records how it ended; the loop waits longer (630), so that it is the
+# relay's limit that ends a call and the end is in the record.
+bounds=(--token-ceiling 600000 --max-turns 60 --wall-seconds 1800 --max-output-tokens 8192 --model-call-seconds 630
+  --offline-shell)
 served=(--endpoint "http://127.0.0.1:$tport" --model "$teacher" --context-window "$twin")
 cited=(--papers "$lib" --cite-judge "$out/judge.template" --enrol-mind "$out/mind")
 
 # --- the runs, in the order of RUNS.txt ----------------------------------------------------------------------------
+# In a replay, the requests so far that FROM's records do not hold. A fault FROM recorded (an upstream that timed out,
+# say) is replayed as that fault; only `replay_miss` is a miss. MISSES.txt gets the count of each unit, in each pass.
+missed() { cat "$out"/record/*/relay.log 2>/dev/null | grep -c "$(printf '\toutcome=fault:replay_miss')" || true; }
+unit_missed() { [ "$mode" != replay ] || echo "$1 $2 $(( $(missed) - $3 ))" >> "$out/MISSES.txt"; }
 # A run's exit status is recorded and the pilot goes on: a run that ends in a budget or a fault is a result.
 while read -r kind name _; do
-  dir="$out/runs/$name"; mkdir "$dir"
+  dir="$out/runs/$name"; mkdir "$dir"; before="$(missed)"
   case "$kind" in
     om-mint-x1-runs) rmdir "$dir"; continue ;;
     read)
@@ -203,7 +235,7 @@ while read -r kind name _; do
           -- --ignored --exact --nocapture) > "$dir/loop.out" 2> "$dir/cargo.err" || rc=$? ;;
     *) echo "mint_x1: RUNS.txt: a line begins $kind" >&2; exit 2 ;;
   esac
-  echo "$kind $name exit $rc" >> "$out/RUNS.out"
+  echo "$kind $name exit $rc" >> "$out/RUNS.out"; unit_missed first "$name" "$before"
 done < "$out/tasks/RUNS.txt"
 # Every run folder: one for a reading or a work run, and for a chat one for each run its session made (one run
 # takes every prompt until a bound ends it; the next prompt then opens another).
@@ -225,39 +257,54 @@ mkdir "$out/second"
 mapfile -t reader_options < <(sed -n 's/^arg //p' "$out/reader.template")
 while read -r kind name rel; do
   run="$out/$rel"; [ -e "$run/judge/items.txt" ] || continue
-  copy="$out/second/$name"; mkdir "$copy"
+  copy="$out/second/$name"; mkdir "$copy"; before="$(missed)"
   (cd "$run" && tar -cf - --exclude=./enrol --exclude=./judge/run --exclude=./judge/run.report .) | (mkdir "$copy/run" && cd "$copy/run" && tar -xf -)
   rc=0; "$loop" "${reader_options[@]}" --wall-seconds 1800 --cite-items "$copy/run/judge/items.txt" \
     --out "$copy/run/judge/run" "$copy/run/judge/task.txt" > "$copy/loop.out" 2>&1 || rc=$?
   "$loop" mind enrol --run-dir "$copy/run" --out "$copy/enrol" --dir "$out/mind2" > "$copy/enrol.out" 2>&1 \
     || echo "enrol exit $?" >> "$copy/enrol.out"
-  echo "second $name exit $rc" >> "$out/RUNS.out"
+  echo "second $name exit $rc" >> "$out/RUNS.out"; unit_missed second "${name%%.*}" "$before"
 done < "$out/RUNDIRS.txt"
 cleanup; trap - EXIT
 for role in teacher judge reader; do "$server" relay-verify "$out/record/$role" > "$out/record-$role.txt" 2>&1 || true; done
 
+# --- every run enrolled again from its stored record: no model, no command, the clock not read ---------------------
+# What a mind holds has to follow from the records alone. Each run goes into a third mind and each second reading
+# into a fourth; the tally compares their listings (atom, run, receipt and payload digests) with the first two.
+mkdir "$out/again" "$out/again2"
+while read -r kind name rel; do
+  accept=(); [ "$kind" != work ] || accept=(--accept "$out/runs/$name/verify.txt")
+  "$loop" mind enrol --run-dir "$out/$rel" ${accept[@]+"${accept[@]}"} --out "$out/again/$name" --dir "$out/mind3" \
+    > "$out/again/$name.out" 2>&1 || echo "enrol exit $?" >> "$out/again/$name.out"
+  [ -d "$out/second/$name/run" ] || continue
+  "$loop" mind enrol --run-dir "$out/second/$name/run" --out "$out/again2/$name" --dir "$out/mind4" \
+    > "$out/again2/$name.out" 2>&1 || echo "enrol exit $?" >> "$out/again2/$name.out"
+done < "$out/RUNDIRS.txt"
+
 # --- what was minted, read again with no run, and the tally --------------------------------------------------------
-for mind in mind mind2; do
+for mind in mind mind2 mind3 mind4; do
   [ -d "$out/$mind" ] || continue
   "$loop" mind export --dir "$out/$mind" --out "$out/atoms-$mind" > "$out/export-$mind.txt"
+  case "$mind" in mind3|mind4) continue ;; esac
   "$loop" mind cite-check --atoms "$out/atoms-$mind" --papers "$lib" > "$out/cite-check-$mind.txt" 2>&1 \
     || echo "cite-check exit $?" >> "$out/cite-check-$mind.txt"
 done
-python3 -I -B "$here/mint_x1_tally.py" "$out" > "$out/TALLY.txt"
+if [ "$mode" = replay ]; then tally=("$out" "$from"); else tally=("$out"); fi
+python3 -I -B "$here/mint_x1_tally.py" "${tally[@]}" > "$out/TALLY.txt"
 if [ "$mode" = replay ]; then
-  payloads() { awk '{ print $(NF-2), $(NF-1), $NF }' "$1" | sort; }  # `payload DIGEST BYTES` of each atom
-  counts() { grep -E '^(activity|atoms|second) ' "$1"; }
   for role in teacher judge reader; do
-    # A fault FROM recorded (an upstream that timed out, say) is replayed as that fault; only `replay_miss` is a miss.
-    ! grep -q "$(printf '\toutcome=fault:replay_miss')" "$out/record/$role/relay.log" \
-      && [ "$(tail -1 "$out/record-$role.txt")" = PASS ] \
-      || { echo "mint_x1: replay: the $role's record has a request FROM's does not hold, or does not verify" >&2; exit 1; }
+    [ "$(tail -1 "$out/record-$role.txt")" = PASS ] \
+      || { echo "mint_x1: replay: the $role's record does not verify" >&2; exit 1; }
   done
-  for mind in mind mind2; do
-    cmp <(payloads "$out/atoms-$mind/atoms.txt") <(payloads "$from/atoms-$mind/atoms.txt") \
-      || { echo "mint_x1: replay: $mind does not hold the first pass's atoms" >&2; exit 1; }
-  done
-  cmp <(counts "$out/TALLY.txt") <(counts "$from/TALLY.txt") || { echo "mint_x1: replay: the counts differ" >&2; exit 1; }
-  echo "replay requests-missed 0 atoms-by-payload same counts same of $(sha256sum "$from/TALLY.txt" | cut -d' ' -f1)" >> "$out/TALLY.txt"
+  # The tally's last line is the replay's summary (mint_x1_tally.py, `replay`).
+  read -r -a sum < <(tail -1 "$out/TALLY.txt")
+  [ "${sum[0]}" = replay ] && [ "${sum[1]}" = of ] || { echo "mint_x1: replay: the tally has no summary" >&2; exit 1; }
+  word() { local i; for i in "${!sum[@]}"; do [ "${sum[$i]}" != "$1" ] || { echo "${sum[$((i + 1))]}"; return; }; done; }
+  [ "$(word exact-with-other-atoms)" = 0 ] \
+    || { echo "mint_x1: replay: a unit that missed no request mints other atoms than FROM's" >&2; exit 1; }
+  if [ "$(word diverged)" = 0 ]; then
+    [ "$(word minds)" = same ] && [ "$(word counts)" = same ] \
+      || { echo "mint_x1: replay: no unit diverged, and the minds or the counts are not FROM's" >&2; exit 1; }
+  fi
 fi
 cat "$out/TALLY.txt"
