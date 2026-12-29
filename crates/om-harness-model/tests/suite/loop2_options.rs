@@ -377,3 +377,33 @@ fn with_the_edge_feature_the_run_commits_and_recalls_and_replays_with_the_shard_
         other => panic!("{other:?}"),
     }
 }
+
+/// A commit whose flush failed is not on disk. Sent again it must not be
+/// answered as held until a flush has taken it there.
+#[cfg(feature = "edge")]
+#[test]
+fn a_commit_sent_again_after_a_failed_flush_flushes_first() {
+    use om_harness::MemoryPort;
+    let dir = TempDir::new("loop2-flush");
+    let shard = dir.path().join("memory");
+    let mut memory = om_harness_model::memory::ShardMemory::open(&shard, b"m").unwrap();
+    let mut commit =
+        |text: &[u8], n: u8| memory.commit(text, om_ir::digest::Digest32([n; 32]), &[]);
+    commit(b"one", 1).unwrap();
+    // A folder where a flush writes a file fails it, for every account.
+    let segments = std::fs::read_dir(shard.join("shard/segments")).unwrap();
+    let in_the_way: Vec<_> = segments
+        .map(|s| s.unwrap().path().join("mutable_id_tracker.versions"))
+        .collect();
+    assert!(!in_the_way.is_empty());
+    for path in &in_the_way {
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+    }
+    commit(b"two", 2).unwrap_err();
+    commit(b"two", 2).unwrap_err();
+    for path in &in_the_way {
+        std::fs::remove_dir(path).unwrap();
+    }
+    commit(b"two", 2).unwrap();
+}

@@ -14,11 +14,11 @@
 //! # Durability rule
 //!
 //! `om-memory` writes a committed entry to its shard but makes it durable
-//! only at `flush` (or drop). The port flushes after every commit that wrote
-//! something (`already_present` false) and before it answers, so a commit
-//! the run's record calls new is on disk before the record names it. A commit
-//! of an entry already held writes nothing and flushes nothing. This costs a
-//! synced write per new entry (about 2.4 ms on the M1, MEM-1's measurement).
+//! only at `flush` (or drop). The port flushes after every commit and before
+//! it answers, so an entry the run's record names is on disk. That holds for
+//! an entry already held too: the flush that should have taken it there may
+//! have failed. A flush costs a synced write (about 2.4 ms on the M1, MEM-1's
+//! measurement).
 //!
 //! The run's record never depends on the shard: every answer is kept in the
 //! run's own store by digest and replay reads it from there (the loop does
@@ -104,9 +104,7 @@ impl MemoryPort for ShardMemory {
         })?;
         let entry = om_memory::Entry::new(text, receipt, sources.to_vec())?;
         let committed = self.memory.commit(&entry)?;
-        if !committed.already_present {
-            self.memory.flush()?;
-        }
+        self.memory.flush()?;
         Ok(MemoryAnswer::Committed {
             entry: committed.id.0,
             content: entry.content_digest(),

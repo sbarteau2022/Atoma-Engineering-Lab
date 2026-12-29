@@ -1339,7 +1339,7 @@ fn usage(why: &str) -> ExitCode {
          --keep-steps               keep the files of OUT/work and the shell's TMPDIR as they stood before each model call, so the finished run can be opened at any turn and a run started from there\n  \
          --from RUN --from-turn N   go on from the start of turn N of the finished run RUN, which kept its steps: the same options and task, a new OUT (packet STEP)\n  \
          --coord-spool DIR          the bus's directory, made or closed as this account's own (mode 0700) before it is used; a link, another account's directory and a shared one are refused\n  \
-         --memory DIR               the short-term memory the run recalls from and commits to; the folder is made at the umask, so it belongs under a directory of the operator's own\n\
+         --memory DIR               the short-term memory the run recalls from and commits to; a new folder is made for this account alone, and one another account could change is refused\n\
          \n\
          om-loop template check FILE | run FILE --out DIR --cancel-file PATH TASKFILE | coordinated ...  one run on \
          a version 2 run template with no task, or one dispatch of a coordinated plan (EDGE-5)\n\
