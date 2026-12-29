@@ -797,8 +797,9 @@ enum Command {
         step_program: StepProgram,
         /// The math the run was served with (`--math`).
         math: Math,
-        /// The recurrent kernel the run was served with (`--recurrence`).
-        recurrence: Recurrence,
+        /// The recurrent kernel the run was served with (`--recurrence`);
+        /// `None` is the one its record states.
+        recurrence: Option<Recurrence>,
     },
     /// `ids`: token ids of the head of a text file, for a measurement input.
     Ids {
@@ -1449,11 +1450,11 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 engine_flags.push(("--math", Some(EngineName::Mlx)));
             }
             "--recurrence" => {
-                mlx_config.recurrence = mlx::parse_recurrence(
+                mlx_config.recurrence = Some(mlx::parse_recurrence(
                     &args
                         .next()
                         .ok_or("--recurrence needs library or one-token")?,
-                )?;
+                )?);
                 engine_flags.push(("--recurrence", Some(EngineName::Mlx)));
             }
             "--step-profile" => {
@@ -1685,7 +1686,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     let mut draft = DraftFlags::default();
     let mut step_program = StepProgram::Off;
     let mut math = Math::Library;
-    let mut recurrence = Recurrence::Library;
+    let mut recurrence = None;
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -1711,7 +1712,9 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
                 step_program = mlx::parse_step_program(&value("off, compiled or fused")?)?
             }
             "--math" => math = mlx::parse_math(&value("library, pinned, exact or fixed")?)?,
-            "--recurrence" => recurrence = mlx::parse_recurrence(&value("library or one-token")?)?,
+            "--recurrence" => {
+                recurrence = Some(mlx::parse_recurrence(&value("library or one-token")?)?)
+            }
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -1732,7 +1735,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             engine.name()
         ));
     }
-    if recurrence != Recurrence::Library && engine != EngineName::Mlx {
+    if recurrence.is_some() && engine != EngineName::Mlx {
         return Err(format!(
             "verify-run: --recurrence belongs to --engine mlx, not to --engine {}",
             engine.name()
@@ -3371,7 +3374,7 @@ fn verify(
     digest: Option<[u8; 32]>,
     model: &std::path::Path,
     draft: Option<DraftLane>,
-    (step_program, math, recurrence): (StepProgram, Math, Recurrence),
+    (step_program, math, recurrence): (StepProgram, Math, Option<Recurrence>),
 ) -> ExitCode {
     // With the spec, what the engine is attached as now: the run's activation
     // must say the same.
@@ -3383,12 +3386,13 @@ fn verify(
             ))
         }),
         EngineName::Mlx => mlx::attach_checkpoint(model).and_then(|a| {
+            let kernel = recurrence.map_or_else(|| mlx::recorded_recurrence(run_dir), Ok)?;
+            let a = a.with_recurrence(kernel)?;
             let entries = mlx::attached_entries(&a)?;
             let mut spec = om_drive::EngineSpec { draft, ..a.spec };
             if let om_drive::Executor::Mlx(source) = &mut spec.executor {
                 source.step_program = step_program;
                 source.math = math;
-                source.settings.recurrence = recurrence;
             }
             Ok((spec, entries))
         }),
@@ -4781,7 +4785,7 @@ mod tests {
                 draft: Some(DraftLane::counted_at_open()),
                 step_program: StepProgram::Off,
                 math: Math::Library,
-                recurrence: Recurrence::Library,
+                recurrence: None,
             })
         );
     }

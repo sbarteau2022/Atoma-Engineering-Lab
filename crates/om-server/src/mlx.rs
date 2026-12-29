@@ -136,6 +136,10 @@ pub struct Proven {
     /// each with the known answer its device gives (packet PORT-1). `row`
     /// and `kernel_answer` above are Metal's.
     pub off_metal: &'static [DeviceProof],
+    /// The row and known answer on Metal with the one-token recurrent kernel
+    /// ([`Recurrence::OneToken`], packet GDN-ONE). Where there is one, it is
+    /// the kernel served by default.
+    pub one_token: Option<DeviceProof>,
     /// Tokens in a page, and in a prefill chunk, when the row was taken
     /// (`page_tokens` in its run files). A reply's bytes depend on where a
     /// prompt is cut, so the checkpoint is served at this size only.
@@ -162,6 +166,18 @@ pub struct DeviceProof {
 /// Where the run files of the Metal rows (R-030) are.
 pub const METAL_RUN_FILES: &str = "evidence/m1/mlx3/run/";
 
+/// R-057 with this known answer: PR-MLX-3 with the one-token kernel, on
+/// GitHub's hosted M1. That machine gives MLX's kernel the answer the owner's
+/// M1 pinned (`evidence/metal4/draft-m1/stage1-4bit.txt`, 4 bit).
+const fn one_token(kernel_answer: &'static str) -> Option<DeviceProof> {
+    Some(DeviceProof {
+        device: AcceleratorKind::Metal,
+        row: "R-057",
+        kernel_answer,
+        run_files: "evidence/metal4/gdn-one/",
+    })
+}
+
 /// Every checkpoint that may be served. A line is added only with a ledger row
 /// (ONE_MIND.md §9) that passed PR-MLX-3 on that digest. `page_tokens` and
 /// `ran_without` are what that row's run files record
@@ -179,6 +195,7 @@ pub const PROVEN: &[Proven] = &[
         // R-052 (PR-MLX-3 judged on the MLX CPU build) failed gate 2 on
         // both checkpoints, so neither is served off Metal.
         off_metal: &[],
+        one_token: one_token("8ad9ae9618cc8401be484a8684db93c5cf26e1424f92ed8729103d544229faff"),
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -192,6 +209,7 @@ pub const PROVEN: &[Proven] = &[
         // R-052 (PR-MLX-3 judged on the MLX CPU build) failed gate 2 on
         // both checkpoints, so neither is served off Metal.
         off_metal: &[],
+        one_token: one_token("057f06a89c8676a465f65bf933e98103c5f8a12b47ea4efe596c3509115fc69f"),
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -620,12 +638,11 @@ pub struct MlxConfig {
     /// `--step-program off` only ([`check_math`]).
     pub math: Math,
     /// The kernel of a recurrent update of one token (`--recurrence`, packet
-    /// GDN-ONE): `Library` (the default, MLX's own) or `OneToken`. One kernel
-    /// serves every decode step at every width, so a reply does not depend on
-    /// what runs beside it. No PR-MLX-3 row has judged `OneToken`: its known
-    /// answer is not the pinned one, and the start refuses it by
-    /// `H-KERNEL-PIN-01` until a row does.
-    pub recurrence: Recurrence,
+    /// GDN-ONE). `None` is the default ([`served_recurrence`]): `OneToken`
+    /// under the library math where a row judged it, else `Library`, MLX's
+    /// own. One kernel serves every decode step at every width, so a reply
+    /// does not depend on what runs beside it.
+    pub recurrence: Option<Recurrence>,
     /// One `RT_PROFILE` timing line per sequence step on stderr
     /// (`--step-profile`): build, encode (Metal commands recorded on the host),
     /// GPU wait, write-back and the graph's node count. Off by default; it
@@ -705,7 +722,7 @@ impl Default for MlxConfig {
             overlap: true,
             step_program: StepProgram::Off,
             math: Math::Library,
-            recurrence: Recurrence::Library,
+            recurrence: None,
             step_profile: false,
             state_residency: true,
             draft: None,
@@ -761,16 +778,44 @@ impl Proven {
             })
     }
 
-    /// The known answer pinned for `device` ([`Proven::on`]).
-    pub fn pinned_answer_on(&self, device: AcceleratorKind) -> Result<[u8; 32], OmError> {
+    /// The row and known answer of `recurrence` on `device`, or the refusal
+    /// that says no row judged that kernel there.
+    pub fn judged(
+        &self,
+        device: AcceleratorKind,
+        recurrence: Recurrence,
+    ) -> Result<DeviceProof, OmError> {
+        match (recurrence, self.one_token) {
+            (Recurrence::Library, _) => self.on(device),
+            (Recurrence::OneToken, Some(p)) if p.device == device => Ok(p),
+            (Recurrence::OneToken, _) => Err(unproven(
+                "this checkpoint has no passing PR-MLX-3 row with this recurrent kernel on this \
+                 build's device; pass --recurrence library",
+                format!(
+                    "checkpoint={}, device={}, recurrence={}",
+                    self.name,
+                    device.name(),
+                    recurrence_name(recurrence)
+                ),
+            )),
+        }
+    }
+
+    /// The known answer pinned for `device` with `recurrence`
+    /// ([`Proven::judged`]).
+    pub fn pinned_answer_on(
+        &self,
+        device: AcceleratorKind,
+        recurrence: Recurrence,
+    ) -> Result<[u8; 32], OmError> {
         Proven {
-            kernel_answer: self.on(device)?.kernel_answer,
+            kernel_answer: self.judged(device, recurrence)?.kernel_answer,
             ..*self
         }
         .pinned_answer()
     }
 
-    /// The pinned known answer as bytes.
+    /// The pinned known answer of MLX's kernel on Metal, as bytes.
     pub fn pinned_answer(&self) -> Result<[u8; 32], OmError> {
         let text = self.kernel_answer;
         unhex(text).ok_or_else(|| {
@@ -948,6 +993,28 @@ pub struct ServedKernels {
 }
 
 impl ServedKernels {
+    /// The same kernels with `recurrence` named wherever a pass updates a
+    /// recurrent state one token at a time: every decode and verify row, and
+    /// a prefill chunk of one (`recur` in `rt_mlx_model_executor.cpp`). The
+    /// registry names MLX's kernel for all of them.
+    pub fn with_recurrence(mut self, recurrence: Recurrence) -> ServedKernels {
+        for (band, chosen) in &mut self.bands {
+            if !read_row_by_row(*band) {
+                continue;
+            }
+            for (_, variant) in chosen
+                .iter_mut()
+                .filter(|(o, _)| *o == Operation::GatedDeltaUpdate)
+            {
+                *variant = match recurrence {
+                    Recurrence::Library => KernelVariant::MlxGatedDelta,
+                    Recurrence::OneToken => KernelVariant::RtGdnOne,
+                };
+            }
+        }
+        self
+    }
+
     /// The rows read on this machine's key: a line of the start line, of
     /// `GET /v1/engine` and of a run's record. Which engine they were read on
     /// is [`Self::engine_line`]'s to say.
@@ -1221,14 +1288,16 @@ pub(crate) fn read_unproven(checkpoint: &Checkpoint) -> Read {
     read_checkpoint(checkpoint, &PROVEN[0]).unwrap()
 }
 
-/// The row and known answer of `device`, and `facts` naming that row as the
-/// page size's source (the size is the same in every row of a checkpoint).
+/// The row and known answer of `device` with `recurrence`, and `facts` naming
+/// that row as the page size's source (the size is the same in every row of a
+/// checkpoint).
 pub(crate) fn on_device(
     proof: &'static Proven,
     mut facts: MlxFacts,
     device: AcceleratorKind,
+    recurrence: Recurrence,
 ) -> Result<(DeviceProof, MlxFacts), OmError> {
-    let device_proof = proof.on(device)?;
+    let device_proof = proof.judged(device, recurrence)?;
     facts.page_tokens.source = Source::Proof {
         row: device_proof.row,
         field: "page_tokens",
@@ -1237,8 +1306,47 @@ pub(crate) fn on_device(
     Ok((device_proof, facts))
 }
 
+/// The recurrent kernel served when none is asked for: the one-token kernel
+/// under the library math on a device where a row judged it, else MLX's. The
+/// other maths were judged with MLX's kernel or have a recurrence of their own.
+pub fn served_recurrence(proof: &Proven, device: AcceleratorKind, math: Math) -> Recurrence {
+    match proof.one_token {
+        Some(p) if p.device == device && math == Math::Library => Recurrence::OneToken,
+        _ => Recurrence::Library,
+    }
+}
+
+impl Attached {
+    /// The same checkpoint with this recurrent kernel, and the row and known
+    /// answer that judged it.
+    pub fn with_recurrence(mut self, recurrence: Recurrence) -> Result<Attached, OmError> {
+        let device = self.device_proof.device;
+        (self.device_proof, self.facts) = on_device(self.proof, self.facts, device, recurrence)?;
+        self.kernels = self.kernels.with_recurrence(recurrence);
+        let answer = self.proof.pinned_answer_on(device, recurrence)?;
+        if let Executor::Mlx(source) = &mut self.spec.executor {
+            source.settings.recurrence = recurrence;
+            source.kernel_answer = Some(answer);
+        }
+        Ok(self)
+    }
+}
+
+/// The recurrent kernel a run was served with, from its record. A run that
+/// states none was made before there was a choice, with MLX's.
+pub fn recorded_recurrence(run_dir: &Path) -> Result<Recurrence, OmError> {
+    let recorded = om_drive::run::recorded_activation(run_dir)?;
+    match recorded.as_ref().and_then(|a| a.get("recurrence")) {
+        None => Ok(Recurrence::Library),
+        Some(e) => parse_recurrence(&e.value)
+            .map_err(|why| OmError::Refused(format!("server.mlx: the run's record: {why}"))),
+    }
+}
+
 /// Reads the folder, hashes its weight files and attaches the identity.
-/// Refuses an unproven checkpoint before anything is planned or loaded.
+/// Refuses an unproven checkpoint before anything is planned or loaded. The
+/// recurrent kernel is the default of [`served_recurrence`];
+/// [`Attached::with_recurrence`] takes another.
 pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     check_build(LINKED_MLX_VERSION)?;
     let checkpoint = discover(dir)?;
@@ -1269,7 +1377,9 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     let device = accelerator.as_ref().map(|a| a.kind).ok_or_else(|| {
         OmError::Refused("server.mlx: kernels were bound with no device in the record".to_owned())
     })?;
-    let (device_proof, facts) = on_device(proof, facts, device)?;
+    let recurrence = served_recurrence(proof, device, Math::Library);
+    let kernels = kernels.with_recurrence(recurrence);
+    let (device_proof, facts) = on_device(proof, facts, device, recurrence)?;
     let mut elements = ElementTypes::for_model(
         &checkpoint.description.facts(),
         KernelTypes {
@@ -1304,11 +1414,12 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 stated_conventions: weights.conventions.clone(),
                 weights,
                 weights_digest,
-                kernel_answer: Some(proof.pinned_answer_on(device)?),
+                kernel_answer: Some(proof.pinned_answer_on(device, recurrence)?),
                 // The read follows the kernels bound through the registry
                 // (`served_kernels`); the rest is what the facts give.
                 settings: MlxSettings {
                     attn_read: kernels.attn_read,
+                    recurrence,
                     ..settings(&facts)
                 },
                 // Serving sets these from its own flags. `verify-run` leaves
@@ -1936,12 +2047,12 @@ pub fn check_math(cfg: &MlxConfig) -> Result<(), OmError> {
     if cfg.math != Math::Fixed {
         return Ok(());
     }
-    if cfg.recurrence != Recurrence::Library {
-        return Err(OmError::Refused(format!(
-            "server.mlx: --math fixed with --recurrence {}: fixed-point math has a recurrence of \
-             its own; pass --recurrence library",
-            recurrence_name(cfg.recurrence)
-        )));
+    if cfg.recurrence == Some(Recurrence::OneToken) {
+        return Err(OmError::Refused(
+            "server.mlx: --math fixed with --recurrence one-token: fixed-point math has a \
+             recurrence of its own; leave --recurrence out"
+                .into(),
+        ));
     }
     if cfg.overlap {
         return Err(OmError::Refused(
@@ -2045,6 +2156,11 @@ pub fn start(
     cfg: &MlxConfig,
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
+    check_math(cfg)?;
+    let recurrence = cfg.recurrence.unwrap_or_else(|| {
+        served_recurrence(attached.proof, attached.device_proof.device, cfg.math)
+    });
+    let attached = attached.with_recurrence(recurrence)?;
     let entries = attached_entries(&attached)?;
     let Attached {
         identity,
@@ -2060,14 +2176,12 @@ pub fn start(
         source.step_program = cfg.step_program;
         source.math = cfg.math;
         source.settings.profile = cfg.step_profile;
-        source.settings.recurrence = cfg.recurrence;
         source.state_residency = cfg.state_residency;
     }
     spec.draft.clone_from(&cfg.draft);
     let planned = plan_sourced(&spec.model.facts(), &facts, weights_bytes, device, cfg)?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     check_step_program(cfg)?;
-    check_math(cfg)?;
     check_draft(cfg)?;
     let mut lines = attach_lines(&facts, &planned, &kernels);
     if let Executor::Mlx(source) = &spec.executor {
@@ -2090,11 +2204,7 @@ pub fn start(
             "--step-program",
         ),
         ("math", math_name(cfg.math), "--math"),
-        (
-            "recurrence",
-            recurrence_name(cfg.recurrence),
-            "--recurrence",
-        ),
+        ("recurrence", recurrence_name(recurrence), "--recurrence"),
     ] {
         let fact = AttachFact::new(name, value.to_string(), flag);
         lines.push(fact.clone());
@@ -2232,7 +2342,7 @@ mod tests {
             assert_eq!(parse_recurrence(recurrence_name(r)), Ok(r));
         }
         assert!(parse_recurrence("packed").is_err());
-        assert_eq!(MlxConfig::default().recurrence, Recurrence::Library);
+        assert_eq!(MlxConfig::default().recurrence, None);
     }
 
     #[test]
@@ -2306,7 +2416,7 @@ mod tests {
             let metal = p.on(AcceleratorKind::Metal).unwrap();
             assert_eq!((metal.row, metal.kernel_answer), (p.row, p.kernel_answer));
             assert_eq!(
-                p.pinned_answer_on(AcceleratorKind::Metal),
+                p.pinned_answer_on(AcceleratorKind::Metal, Recurrence::Library),
                 p.pinned_answer()
             );
             // R-052 failed: the MLX CPU device and CUDA are both refused by
@@ -2320,9 +2430,80 @@ mod tests {
                         && !e.contains("rows_on=metal|"),
                     "{e}"
                 );
-                assert!(p.pinned_answer_on(device).is_err());
+                for r in [Recurrence::Library, Recurrence::OneToken] {
+                    assert!(p.pinned_answer_on(device, r).is_err());
+                }
             }
         }
+    }
+
+    /// GDN-ONE: the one-token kernel is the default where its row judged it,
+    /// under the library math only, and its pin is the answer its run files
+    /// state, which is not the pin of MLX's kernel.
+    #[test]
+    fn the_one_token_kernel_is_served_where_its_row_judged_it() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (p, width) in PROVEN.iter().zip(["8bit", "4bit"]) {
+            let metal = AcceleratorKind::Metal;
+            let one = p.judged(metal, Recurrence::OneToken).unwrap();
+            assert_ne!(one.kernel_answer, p.kernel_answer);
+            for feed in ["paged-decode-256-one", "paged-decode-256-turns-one"] {
+                for run in ["A", "B"] {
+                    let read = |kind: &str| {
+                        let file = format!("{}{feed}/{width}-{kind}-{run}.txt", one.run_files);
+                        std::fs::read_to_string(root.join(&file))
+                            .unwrap_or_else(|e| panic!("{file}: {e}"))
+                    };
+                    assert!(read("said").contains(&format!("kernel_answer={}", one.kernel_answer)));
+                    let ours = read("ours");
+                    assert!(ours.contains(&format!("weights_digest {}", p.weights_digest)));
+                    assert!(ours.contains(&format!("page_tokens {}\n", p.page_tokens)));
+                }
+            }
+            assert_eq!(
+                served_recurrence(p, metal, Math::Library),
+                Recurrence::OneToken
+            );
+            for math in [Math::Pinned, Math::Exact, Math::Fixed] {
+                assert_eq!(served_recurrence(p, metal, math), Recurrence::Library);
+            }
+            let cpu = AcceleratorKind::MlxCpu;
+            assert_eq!(
+                served_recurrence(p, cpu, Math::Library),
+                Recurrence::Library
+            );
+            let unjudged = Proven {
+                one_token: None,
+                ..*p
+            };
+            assert_eq!(
+                served_recurrence(&unjudged, metal, Math::Library),
+                Recurrence::Library
+            );
+            let e = unjudged.judged(metal, Recurrence::OneToken).unwrap_err();
+            assert!(e.to_string().contains("H-ENGINE-01"), "{e}");
+        }
+    }
+
+    /// A run is replayed with the kernel its record states, and one that
+    /// states none with MLX's.
+    #[test]
+    fn the_recurrence_of_a_run_is_read_from_its_record() {
+        use om_drive::{Activation, ActivationEntry};
+        let dir = std::env::temp_dir().join(format!("om-recurrence-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(recorded_recurrence(&dir).unwrap(), Recurrence::Library);
+        let write = |planned| {
+            let a = Activation::new(vec![], planned).unwrap();
+            std::fs::write(dir.join(om_drive::run::FILE_ACTIVATION), a.encode()).unwrap();
+            recorded_recurrence(&dir)
+        };
+        let stated = |v: &str| vec![ActivationEntry::new("recurrence", v, "--recurrence")];
+        assert_eq!(write(vec![]).unwrap(), Recurrence::Library);
+        assert_eq!(write(stated("library")).unwrap(), Recurrence::Library);
+        assert_eq!(write(stated("one-token")).unwrap(), Recurrence::OneToken);
+        assert!(write(stated("packed")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2842,7 +3023,9 @@ mod tests {
             let text = serving_report(&machine, &arch, &dense_4bit(), 625_000_000, &cfg);
             assert!(text.contains("  kernel_set=mlx-network ["), "{id}\n{text}");
             assert!(text.contains("  parity_receipts=R-0"), "{text}");
-            let served = served_kernels(&machine, &arch, &dense_4bit(), page()).unwrap();
+            let served = served_kernels(&machine, &arch, &dense_4bit(), page())
+                .unwrap()
+                .with_recurrence(Recurrence::OneToken);
             let mut rows: std::collections::BTreeMap<Operation, std::collections::BTreeSet<&str>> =
                 std::collections::BTreeMap::new();
             for (operation, variant) in served.bands.iter().flat_map(|(_, list)| list) {
@@ -2910,6 +3093,18 @@ mod tests {
                 assert_eq!(chosen(&k, b, Operation::AttentionPaged), RtPagedSdpa, "{b}");
             }
         }
+        // The registry names MLX's recurrence; the one-token kernel stands in
+        // its place where the executor updates one token at a time.
+        let one = k.clone().with_recurrence(Recurrence::OneToken);
+        for b in [decode4, prefill1, band(Phase::Verify, 2, 300)] {
+            assert_eq!(chosen(&k, b, Operation::GatedDeltaUpdate), MlxGatedDelta);
+            assert_eq!(chosen(&one, b, Operation::GatedDeltaUpdate), RtGdnOne);
+        }
+        assert_eq!(
+            chosen(&one, prefill13, Operation::GatedDeltaUpdate),
+            MlxGatedDelta
+        );
+        assert_eq!(one.with_recurrence(Recurrence::Library), k);
         // The receipt binding names one variant per operation in every band,
         // each with its bytes read as the named hole (K-R8).
         let binding = k.binding().unwrap();
@@ -4453,9 +4648,14 @@ mod tests {
         let cfg = MlxConfig::default();
         let text = serving_report(&machine, &arch, &baseline(), BASELINE_WEIGHTS[0], &cfg);
         let served = served_kernels(&machine, &arch, &baseline(), served_rows(page())).unwrap();
+        let (_, facts) = on_device(&PROVEN[0], mlx(), metal.kind, Recurrence::OneToken).unwrap();
+        assert!(
+            text.contains("  gated_delta_update -> mlx-gated-delta, rt-gdn-one\n"),
+            "{text}"
+        );
         let planned =
-            plan_sourced(&baseline(), &mlx(), BASELINE_WEIGHTS[0], Some(&metal), &cfg).unwrap();
-        for f in attach_lines(&mlx(), &planned, &served) {
+            plan_sourced(&baseline(), &facts, BASELINE_WEIGHTS[0], Some(&metal), &cfg).unwrap();
+        for f in attach_lines(&facts, &planned, &served) {
             let line = format!("  {}={} [{}]\n", f.name, f.value, f.source);
             assert!(text.contains(&line), "missing {line}in\n{text}");
         }

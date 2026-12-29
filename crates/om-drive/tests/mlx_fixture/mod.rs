@@ -30,9 +30,11 @@ pub fn held(name: &str, at: usize, n: usize) -> Vec<u32> {
         .collect()
 }
 
-/// `OM_RECURRENCE=one-token` runs a test with packet GDN-ONE's kernel.
+/// The kernel `om-server` serves by default: packet GDN-ONE's on Metal, MLX's
+/// elsewhere. `OM_RECURRENCE=library|one-token` runs a test with the other.
 fn recurrence() -> Recurrence {
     match std::env::var("OM_RECURRENCE").as_deref() {
+        Err(_) if PAGED_DECODE_BUILT => Recurrence::OneToken,
         Err(_) | Ok("library") => Recurrence::Library,
         Ok("one-token") => Recurrence::OneToken,
         Ok(v) => panic!("OM_RECURRENCE={v}: need library or one-token"),
