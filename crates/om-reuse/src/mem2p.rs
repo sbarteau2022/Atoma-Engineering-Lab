@@ -125,6 +125,26 @@ pub fn recorded(text: &str) -> Result<Recorded, OmError> {
     Ok(out)
 }
 
+/// The proof that the recorded run scored the same lookups as this one: for
+/// session `name`, the recorded positives are `pn` and each arm of [`PROOF`]
+/// kept as many as `hits` (in the order of [`ARMS`]) says it kept here.
+pub(crate) fn same_lookups(
+    name: &str,
+    recorded_pn: usize,
+    recorded: &BTreeMap<String, usize>,
+    pn: usize,
+    hits: &[usize],
+) -> Result<(), OmError> {
+    for (arm, h) in ARMS.iter().zip(hits) {
+        if PROOF.contains(arm) && (recorded_pn != pn || recorded.get(*arm) != Some(h)) {
+            return Err(bad(format!(
+                "--recorded is of other lookups: {name} {arm} is {h}/{pn} here"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// The recorded mean nodes and edge ends the walk read per lookup, by session
 /// (`cost session NAME ... W n W_edge_ends m`).
 pub fn recorded_walk(text: &str) -> BTreeMap<String, (f64, f64)> {
@@ -267,14 +287,7 @@ pub fn cmd_mem2p(args: &[String]) -> Result<(), OmError> {
             let Some((rp, arms)) = rec.get(&s.name) else {
                 return Err(bad(format!("--recorded has no line of {}", s.name)));
             };
-            for (name, h) in ARMS.iter().zip(hits) {
-                if PROOF.contains(name) && (*rp != pn || arms.get(*name) != Some(&h)) {
-                    return Err(bad(format!(
-                        "--recorded is of other lookups: {} {name} is {h}/{pn} here",
-                        s.name
-                    )));
-                }
-            }
+            same_lookups(&s.name, *rp, arms, pn, &hits)?;
             for name in TAKEN {
                 let Some(h) = arms.get(name) else {
                     return Err(bad(format!("--recorded has no {name} of {}", s.name)));
@@ -494,6 +507,40 @@ mod tests {
         assert_eq!(recorded_walk(text)["s010"], (15.6, 3248.1));
         assert!(recorded("session s1 held lookups 1 TH=x/2 (0bp)").is_err());
         assert!(recorded("session s1 held lookups 1 TH=1/2 (0bp) W=1/3 (0bp)").is_err());
+    }
+
+    /// Night review 2026-12-29 (PR 330): the proof that `--recorded` holds the
+    /// same lookups had no test; each arm of PROOF and the total are checked,
+    /// and the arms computed here alone (PW, PWS) are not.
+    #[test]
+    fn the_recorded_run_is_refused_unless_every_proof_arm_and_total_match() {
+        let hits = [5, 1, 4, 2, 3, 0]; // PW, PWS, W, MRU, BM25, POP
+        let rec: BTreeMap<String, usize> = [("W", 4), ("MRU", 2), ("BM25", 3), ("POP", 0)]
+            .into_iter()
+            .map(|(a, h)| (a.to_string(), h))
+            .collect();
+        assert!(same_lookups("s1", 7, &rec, 7, &hits).is_ok());
+        // PW and PWS are not in the recorded run and are not compared.
+        let mut other = hits;
+        other[0] = 6;
+        other[1] = 0;
+        assert!(same_lookups("s1", 7, &rec, 7, &other).is_ok());
+        let e = same_lookups("s1", 8, &rec, 7, &hits)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("--recorded is of other lookups: s1 W is 4/7"),
+            "{e}"
+        );
+        for (i, arm) in [(2, "W"), (3, "MRU"), (4, "BM25"), (5, "POP")] {
+            let mut h = hits;
+            h[i] += 1;
+            let e = same_lookups("s1", 7, &rec, 7, &h).unwrap_err().to_string();
+            assert!(e.contains(&format!("s1 {arm} is {}/7", h[i])), "{e}");
+            let mut r = rec.clone();
+            r.remove(arm);
+            assert!(same_lookups("s1", 7, &r, 7, &hits).is_err(), "{arm}");
+        }
     }
 
     #[test]
