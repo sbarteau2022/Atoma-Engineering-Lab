@@ -3374,7 +3374,7 @@ Owner, verbatim: "I would require that the math be reproven and rederived , the 
 - **G1 (PROVED, CHECKED).** `(cosh u, sinh u · n̂)` lies on the upper sheet `x₀² − |x|² = 1`, and its Poincare radius is `sinh u / (1 + cosh u) = tanh(u/2)`, strictly increasing in u and below 1. `x₀/|x| = coth u`, which tends to 1: the trajectory approaches the light cone and never reaches it.
 - **G2 (PROVED).** A turn at rapidity u has length `2π sinh u`.
 - **G3 (PROVED, CHECKED). Spiral and corkscrew.** The radius is a spiral if and only if u is strictly increasing in the continuous winding w. Both coded laws have `du/dw > 0`. `ToroidalHarmonicFieldState` evaluates the law at `floor(w)`, so the radius is constant inside every turn and jumps at the turn: a stack of corkscrew segments, which the owner's own contract forbids. Checked: 380 of 399 steps at 0.05 turn per step have zero lift. Replacing `floor(w)` by w is required by the owner's statement and is recorded here as the correction to make when this code is ported.
-- **G4 (OPEN).** The quotient `H3 × T² / Γ12` is specified in the source and certified nowhere. The code realises a product of a radius on the upper sheet and a flat two-torus. Whether the owner's wrapped doughnut with the singularity in the middle is that product, a Clifford torus in S³, or the quotient, is not settled by any source read.
+- **G4 (OPEN).** The quotient `H3 × T² / Γ12` is specified in the source and certified nowhere. The code realises a product of a radius on the upper sheet and a flat two-torus. Whether the owner's wrapped doughnut with the singularity in the middle is that product, a Clifford torus in S³, or the quotient, is not settled by any source read. *Since 2026-12-29 (§3.7.25):* the group is identified and checked. Under four stated premises Γ12 is the group of the Whitehead link complement: one ideal octahedron of 12 cells around one hub, two wells, each with a cross-section of two circles at right angles locked 2:1, so the torus is the cross-section of a well and not a separate factor (that last is a reading, not a proof). Still open: the code realises the product and no quotient or tiling is built, and no value of the quotient to the mind is shown; §3.7.25 names the test.
 
 **What did not hold.** (1) The radial constants are not derivable from the papers or the atlas (L5). (2) The coded kernel is not positive (K3). (3) The runtime radius is a staircase (G3). (4) Withdrawn 2026-12-14: the 2:1 lock is the clock on the owner's reading, and the orbit is kept open by the lift (W3, W4). (5) Corrected 2026-12-14 (§3.7.3): an amplitude state does exist in one place, MetaHackathon `ablation_benchmarks/cuda_rust/src/toroidal.rs`, and it is unused; elsewhere the lift is driven by position alone. Depletion against a holding cost and a restoration regime (A2 to A6) have no counterpart in any code (L4 is new). (6) One statement of this file's own first draft was wrong and the check caught it: the Hurwitz bound is a limit over large denominators, not a minimum over all of them (q = 1 gives 0.382 for the golden ratio).
 
@@ -4352,6 +4352,98 @@ All three timings are of the engine before main's joined convolution windows and
 - A virtual M1 and ratios within one runner; no real Mac, and mlx-lm was not timed beside it.
 - At 8 bit, 3 and 4 rows read faster in both runs (0.944 and 0.936, then 0.964 and 0.954). A line for each count on a fresh machine would settle them. 5, 6 and 7 rows, which a server of 8 streams passes through, were never timed with this form.
 - *A larger gain exists that gives up today's bits.* On branch `claude/qmv-tile` a pair of kernels on the M1's matrix instruction takes 0.72 (4 bit) and 0.89 (8 bit) of the step at 8 streams, and 1.07 and 1.06 of it at one. A row has the same bits there alone and in a pass, but not those of MLX's kernel, so it needs PR-MLX-3's judgement; it failed that at 1 or 2 positions and is not on main.
+
+#### 3.7.25 A fixed-point address on the space the owner named: CORDIC depth, the Whitehead cell, a tile word with two bodies (owner's request, 2026-12-29)
+
+**The order.** Owner, 2026-12-28 and 2026-12-29, in three notes. (a) Do every rotation in fixed point by CORDIC, Q1.31 or Q1.15, and choose the number of steps for a tile from the leading zeros of a margin, so that "80%+ of interior-manifold tiles fly through at 4-to-8 shift-add cycles". (b) Store an address as a stream of 4-bit wall ids of Γ12, a bounded vector inside the tile and two phases locked 2:1, and find shared prefixes by XOR and leading zeros. (c) "the idea is that information gathers in 12 around the 1  ( whitehead ) like gravity wells .. but I’m open to what they could be". Then the rule for all three: "I want what the math requires , not my preference , so work it out , and let the math decide", and "if it doesn’t hold or add value we kill it"; and after the first answers: "whats the solution.. dont need you to just refute it". So for each idea this section gives the form that holds, then what did not hold, then the test that decides whether any of it is worth building.
+
+**What this is and is not.** Four scripts under `scripts/verify/`, each run once more from a clean folder before this was written, with their output in `evidence/d2-attention/linux-x86_64/`. Nothing is built, nothing is timed, and no atom of the mind was placed: the mind is empty. Every table of right and wrong answers below is a **simulation on made-up positions** (§0.4): it shows where a format can and cannot hold a point, and licenses no claim about the live system.
+
+| Script | What it does | Output |
+|---|---|---|
+| `cordic_depth_check.py` | CORDIC gains, ranges and rounding against 400,000 angles; what a tier's error does to a distance; the ranking simulation | `cordic_depth_check.txt` |
+| `whitehead_cell.py` | the octahedron, its eight faces and their gluing by the group as exact Gaussian-integer matrices; the two wells; SnapPy 3.3.2 reads the link drawn from it as the Whitehead link | `whitehead_cell.txt`, `whitehead_cell.json` |
+| `whitehead_forced.py` | every subgroup of index 12 of the Picard group that fixes no point, by exhaustive search on integer matrices; SnapPy's census of one-octahedron spaces | `whitehead_forced.txt` |
+| `whitehead_address.py` | the address below against an 80-digit reference | `whitehead_address.txt`, `whitehead_address.json` |
+
+**Part 1. CORDIC and depth by leading zeros (CHECKED, `cordic_depth_check.txt`).**
+
+- *Holds.* The three CORDIC modes and their constants are right, and `om-fixed` already has them at 48 steps with 60 bits inside (`ATAN_PI`, `HYP_GAIN_60` in `crates/om-fixed/src/cordic.rs`). Integers give the same bits on every machine. The leading zeros of a point's margin `1 − r²` do say how much precision that point needs.
+- *Corrected.* The circular gain is the product from step 0, 1.6467602581; the product from step 1, as pasted, is 1.1644353455. The hyperbolic gain must count the repeated steps: 0.8281593610 with them, 0.8297816201 without, and the range with them is 1.1181730155. The gain's own error falls by 4 a step (ratio 0.2501 at 4 steps), so a gain cut at N steps errs as much as the angle does. Six guard bits at 24 steps do not give 24 right bits: 0.5677 of results are not correctly rounded (worst 3 units); 26 steps give 0.1699 (worst 1). Q1.31 needs 33 steps and 7 guard bits (0.1684, worst 1); at 24 steps 0.9958 are off, by up to 256 units. The OR of a tile's margins has the leading zeros of its largest margin in every trial and of its smallest in none, so it finds the loosest element; the depth a tile needs is set by its smallest margin.
+- *Does not hold.* A tile of 16 is interior 80 % of the time only if each element is interior with probability 0.9862 (0.9931 for 32), and in H3 the fast tier (margin above 1/4, radius 2.634) holds 0.0619 of a ball of radius 4 and 0.0011 of radius 6. The tiers are not equally accurate: 4 steps leave an angle error of 0.124, which is 0.8364 of distance at margin 1/4. A tier that changes the result is the lossy class, which Q12 keeps closed.
+- *Speed: not measured.* By a hand count of cycles, which is not a measurement, an M1 CORDIC step is 11 cycles, so 4 steps are 44 and 24 are 264, against 34 for a rotation by a known sine and cosine with 32-bit multiplies and 4 in float32. Nothing here speeds the served model, whose positions are flat.
+- *Where the idea does work: ranking candidates (simulation).* Stopping a candidate's CORDIC at the first tier whose bound rules it out of the nearest 8 leaves 0.0800 to 0.0815 of the full-depth steps (12.3 to 12.5 times fewer). Comparing integers first and running full depth only on what is left leaves 0.01196, 0.00438, 0.00195 and 0.00266 of the full-depth distances at 10,000 points (84, 228, 512 and 376 times fewer), with the same 8 nearest in all 12 rows. So the adaptive depth belongs to the candidates of a lookup, not to the tiles of a forward pass.
+
+**Part 2. What Γ12 is, and what is forced (CHECKED, `whitehead_forced.txt`, `whitehead_cell.txt`).**
+
+*What the sources say (INHERITED, read-only).* `atoma-rust-runtime` @ `d31b11f`, `QUOTIENT_PROOF.md`: Γ12 is a subgroup of index 12 of the Picard group `PSL(2, Z[i])` whose quotient is the Whitehead link complement; its generators are "Not in code" and the volume 3.6639 is "Unverified". `PLE-Harness` @ `6596cad`, `runtime/globalmind-runtime/src/whitehead.rs`: `Gamma_12 = Gamma_0(2 + 2i)`, with 12 sectors on an icosahedral shell at `2 - phi`.
+
+*Four premises (POSTULATED; nothing below proves them).* P1: the lattice is the Gaussian integers, so the group lies in the Picard group (the sources). P2: no point of the space is special, so no element but the identity fixes a point (this thread's reading of the owner's "homogeneity"). P3: the smallest space that satisfies the rest (this thread's reading of "minimum needed to hold a thing"). P4: a well's cross-section is two circles at right angles, one twice the other (the owner's clock, 2026-12-14, §3.7.13).
+
+*What follows from them.*
+
+- **Twelve is forced by P1 and P2.** The hub of the regular ideal octahedron is fixed by 12 elements of the Picard group. A group that fixes no point holds only the identity among them, so its index is a multiple of 12. "12 around the 1" is those 12 cells around one hub: one octahedron.
+- **There are exactly two such spaces.** The search finds exactly 24 subgroups of index 12 that fix no point (515 elements of finite order are tested on each, and the hub's 12 cells are checked to be all different), in 6 conjugacy classes (sizes 6, 6, 3, 3, 3, 3) and 2 families. Each has 1 hub, 2 wells and first homology Z². Family A: wells of 2 and 10 cells with square cross-sections. Family B: wells of 4 and 8 cells whose cross-sections are both right-angled and exactly 2:1; it contains `W = ⟨z+2, z+i, z/((−1−i)z+1)⟩`. SnapPy's census holds exactly two orientable cusped spaces made of one regular ideal octahedron, m125 (cusp shapes i, i) and m129 (2i, 2i), and m129 is the Whitehead link complement (volume 3.663862, homology Z + Z). So A is m125 and B is m129. Agol (Proc. AMS 2010; abstract read) names the same two as the orientable hyperbolic spaces with two cusps of least volume.
+- **P4 picks the Whitehead space.** The two differ in how the 12 cells split between the wells and in the wells' cross-sections, and only B's are 2:1. So under P1 to P4 the Whitehead space, 12 around 1 and the 2:1 lock are one object, and the owner's three ideas were one idea.
+- **The cell** (`whitehead_cell.txt`). Corners ∞ and (1+i)/2 are one well and 1+i, 0, i, 1 the other; the 8 faces are glued in the pairs (0,3), (1,7), (2,4), (5,6); unrolled, the copies number 1, 8, 44, 224, 1124, 5624 by crossings. The glued cell has 8 symmetries, 4 of which swap the two wells.
+- **The lock is a closed path of a well.** On both wells the path that advances the two circles at one speed closes after 2 turns of the short circle and 1 of the long. That is the clock of §3.7.13 as a curve in the space. What a closed loop carries exactly is a pair of whole numbers (Z × Z), not a phase.
+
+*What did not survive.*
+
+- **Twelve wells.** There are 2. At index 12 at most 6 wells fit and at most 3 that are 2:1. Twelve wells of any shape need 2 octahedra and are then square; twelve that are 2:1 need 4.
+- **`Γ0(2+2i)` as Γ12.** By the source's own count it has index 12, but it contains `z ↦ −z` (the matrix with i and −i on its diagonal), which has order 2 and fixes points, so it fails P2 (PROVED in that line). It is the source's reading; the source is read-only and unchanged.
+- **The icosahedral shell.** The 12 cells sit on the 12 edges of the octahedron, each 0.88137359 from the hub: the corners of a cuboctahedron.
+- **Sectors of a twelfth of a turn.** Nothing in the space turns by a twelfth; the 12 counts cells.
+- **The exact shift lock as a sensor.** `ψ = θf − 2θs` is zero by construction under an exact lock and so reads nothing. The owner's ruling of 2026-12-14 has the phase hover about 2:1, and `crates/om-torus/src/clock.rs` keeps that and counts slips. Unchanged.
+- **The spinor reading.** The 2:1 lock is a winding on a flat torus. Nothing found ties it to the double cover of the rotations of H3. Not claimed.
+
+**Part 3. The address (DESIGNED; checked in `whitehead_address.txt`).**
+
+*Why two bodies.* The tile is not bounded. Cut at the six corner balls that touch at the 12 edge points, its middle lies within 0.881374 of the hub and holds 18.1 % of its volume (0.663862 of 3.663862); the six well parts hold 81.9 %. A bounded vector covers the middle only. And by volume the folded space holds at most 6 disjoint balls of radius 0.5, so atoms live in the unrolled space and Γ12 is its tiling, not its store (this thread's reading).
+
+| Part | What it is | Size |
+|---|---|---|
+| Tile word | which of 8 faces was crossed, in order; equal to an exact 2×2 matrix of Gaussian integers, which is the hash key | 3 bits a crossing, 3.60 bits per unit of radius |
+| Body M, in the middle | a ball-model point about the tile's hub, length at most 0.414214 | three Q1.31 words |
+| Body W, in a well | the well's corner p/q in lowest terms; a level k, the whole octaves of depth; a cell (i, j), a square of side 2^k on the well's sheet; two fractions inside the cell; the depth in octaves | whole numbers, two 31-bit fractions, a 24-bit fraction |
+
+- *Distance in one well:* `cosh d = cosh(s1 − s2) + (ΔU² + ΔV²) / (2 e^(s1+s2))`, with (U, V) the sheet position and s the depth.
+- *One frame per well (CHECKED).* 1401 tiles show 8406 corners of 3750 different wells; whole-number arithmetic on p/q alone gives each well one frame, whichever tile it is seen from.
+- *What a lookup reads (CHECKED).* Body M: its own tile, the 8 across a face, the 12 that share only an edge, and the rims of its wells. Body W: its own cell and the 28 that touch it (16 one level up, 8 beside, 4 one level down). A cell is 1.316958 across at every level.
+
+*Simulation: which of two neighbours, 0.100 and 0.101 away, is the nearer; share of wrong answers.*
+
+| Where the point is | Global Q32.31 (`om-mind` today) | Tile word + body M | Tile word + body W |
+|---|---|---|---|
+| middle, up to 12 crossings out (radius 10.09) | 0 | 0 | |
+| middle, 14, 16, 18 crossings (radius 11.62 to 15.00) | 0.020, 0.150, 0.310 | 0 | |
+| down a well of its own tile, depth 14 | | 0 | 0 |
+| the same, depth 16 | | 0.780 | 0 |
+| the same, depth 24 to 40 | | cannot store | 0 |
+| 16 crossings out and depth 16 | cannot store | 0.62 | 0 |
+
+- Body M's lookup breaks sooner than its numbers: down a well a ball of radius 0.11 is 1.629 tile columns wide at depth 2 and 12.04 at depth 4, so the tiles to read multiply.
+- *Prefix (200,000 pairs a row).* Two atoms 0.1 apart share a cell in 0.799 of pairs and are in one cell or touching cells in all; at 0.5 apart 0.218 and all; at 1.0 apart 0.001 and 0.6923. A shared prefix alone is not nearness; the prefix with the touching cells finds every pair up to 0.5 apart.
+- Volume deeper than 1, 2 and 4 in a well: 11.081 %, 1.500 % and 0.027 % of a tile.
+
+*Where each of the owner's ideas does work.*
+
+| Idea | Form that holds |
+|---|---|
+| a stream of wall ids | the tile word, 3 bits a crossing for 8 faces |
+| a bounded local vector | body M, in the middle of a tile |
+| leading zeros choose the depth | the level of a well cell is the leading 1 bit of the height |
+| one depth for a whole tile | one level for a whole well cell |
+| XOR and leading zeros find the shared prefix | a cell's parent is a one-bit right shift of (i, j), so XOR and leading zeros give the smallest cell that holds two atoms |
+| two phases locked 2:1 | the two fractions of the sheet position in a well, whose sides are 2:1; their whole parts count turns |
+
+**What is not shown (OPEN).** Value. No real atom has an address, so nothing says addresses reach the radius or depth where today's format fails. Also not measured: speed of any of it; drift when a point is handed across a face or between the two bodies and rounded again; a whole-number kernel for the well distance.
+
+**The test that decides (PROPOSED, not preregistered; no measurement before a freeze).** It waits on real atoms being placed (PR-MEM-2). First read where they sit: if none is more than about 12 crossings out or deeper than about 2 in a well, today's coordinates are enough and the tile word and body W are dropped. Otherwise rank neighbours under flat, global H3 × T2 and this address against a high-precision reference. Kill the address if any ordering differs from the reference, or if lookup by tile word and touching cells is under 5 times faster than a scan at 10,000 real atoms. If PR-MEM-2 fails, the geometry goes with it.
+
+**Sources.** The tile word with a local point is Yu and De Sa (NeurIPS 2019). Agol (Proc. AMS 2010) was read as an abstract. Wielenberg (1978) on subgroups of the Picard group was recalled, not looked up, so the search trusts no recalled generator: every subgroup is checked on matrices. An earlier reading in this thread, Γ12 as a group of reflections in a dodecahedron, was wrong and is withdrawn; none of it is here.
+
+**Reproduce.** Python 3.13.18, numpy 2.5.3, mpmath 1.4.1, SnapPy 3.3.2; under a minute in all on a cloud machine. `python3 scripts/verify/cordic_depth_check.py`, `python3 scripts/verify/whitehead_cell.py evidence/d2-attention/linux-x86_64`, `python3 scripts/verify/whitehead_forced.py`, `python3 scripts/verify/whitehead_address.py`, each with its output sent to the file of its name. The two `.json` files came out byte for byte the same on the second run.
 
 ### 3.8 Hardware tiers (R13)
 
