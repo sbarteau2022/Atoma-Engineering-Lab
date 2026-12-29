@@ -16,7 +16,6 @@ use om_harness::ir::harness_loop::{
 };
 use om_harness::{replay_loop, DirStore, LoopLog};
 use om_harness_mcp::file_sha256;
-use om_harness_model::turns_file::write_turns;
 use om_ir::digest::Digest32;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

@@ -16,7 +16,6 @@ use super::common::*;
 use om_harness::ir::harness_loop::{
     Disposition, EntryKind, LoopOutcome, ToolTarget, TurnFrom, TurnSource, YieldNext,
 };
-use om_harness_model::turns_file::write_turns;
 use std::path::PathBuf;
 
 const TASK: &str = "Say what the pump does.";

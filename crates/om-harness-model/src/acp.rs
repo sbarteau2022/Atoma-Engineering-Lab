@@ -2035,11 +2035,6 @@ fn changed_names(
     names
 }
 
-/// Whether `path` is inside `root` (both as given; the caller resolves).
-pub fn within(path: &Path, root: &Path) -> bool {
-    path.starts_with(root)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

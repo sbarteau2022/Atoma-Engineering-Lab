@@ -26,7 +26,6 @@ use om_harness::ir::harness_loop::{
     CallRefusal, Disposition, EntryKind, InputPoint, LoopOutcome, LoopPlan, ModelFailureKind,
     ToolTarget, TurnSource,
 };
-use om_harness_model::turns_file::write_turns;
 use std::path::{Path, PathBuf};
 
 /// The names of the tools a recorded request offers, in order.

@@ -797,9 +797,8 @@ struct Args {
     mcp: Option<McpArgs>,
     judges: Vec<Judge>,
     campaign: Option<String>,
-    hooks: bool,
     /// Packet TAP: how replies are asked for in a timed run.
-    tap: Option<Asked>,
+    tap: Asked,
     /// `--keep-steps` (packet STEP): the files are kept before each call.
     keep_steps: bool,
     /// `--from RUN --from-turn N` (packet STEP).
@@ -1390,7 +1389,6 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut no_builtin_tools = false;
     let mut judges: Vec<Judge> = Vec::new();
     let mut campaign = None;
-    let mut _hooks = false;
     let mut tap = false;
     let mut whole_replies = false;
     let mut keep_steps = false;
@@ -1577,7 +1575,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 judges.push(judge);
             }
             "--campaign" => campaign = Some(value("--campaign")?),
-            "--hooks" => _hooks = true,
+            "--hooks" => {}
             "--tap" => tap = true,
             "--whole-replies" => whole_replies = true,
             "--keep-steps" => keep_steps = true,
@@ -2235,10 +2233,9 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         mcp,
         judges,
         campaign,
-        hooks: true,
         tap: match (tap, whole_replies) {
-            (true, false) => Some(Asked::Streamed),
-            _ => Some(Asked::Whole),
+            (true, false) => Asked::Streamed,
+            _ => Asked::Whole,
         },
         seal,
         governed,
@@ -2947,7 +2944,7 @@ fn plan_for(
         lean_reset: args.reset.is_some(),
         turn_start_reset: args.turn_start_reset,
         library,
-        hooks: args.hooks,
+        hooks: true,
         phases,
         attempts: args
             .stall_limit
@@ -3711,7 +3708,7 @@ fn endpoint_config(
     // sends it back.
     config.reasoning = true;
     config.typed_calls = true;
-    config.reply = args.tap.unwrap_or_default();
+    config.reply = args.tap;
     // The endpoint's own rules, the token that is not sent in the clear to
     // another machine among them, with no connection made.
     config.checked_base().map_err(|e| e.to_string())?;
@@ -4120,11 +4117,9 @@ fn run_in(
         port.set_lane(lane);
         say!("lane: {}", lane_text(&lane));
     }
-    if args.tap.is_some() {
-        let log = om_times::Writer::create(&out, om_times::Side::Harness, sha256(&plan.encode()))
-            .map_err(|e| e.to_string())?;
-        port.set_times(log);
-    }
+    let times = om_times::Writer::create(&out, om_times::Side::Harness, sha256(&plan.encode()))
+        .map_err(|e| e.to_string())?;
+    port.set_times(times);
     // Packet ENERGY-1: the model's name for the price list, and the
     // machine's energy counters, beside the chain from here to the close.
     meter::write_model_name(&out, port.identity(), &args.model)?;

@@ -541,3 +541,14 @@ pub fn mkfifo(path: &Path) {
     let made = Command::new("mkfifo").arg(path).status().unwrap();
     assert!(made.success());
 }
+
+/// The bytes of a turns file holding `turns` (turn 2 first).
+pub fn write_turns(turns: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = om_harness_model::turns_file::TURNS_HEADER.to_vec();
+    for (i, t) in turns.iter().enumerate() {
+        out.extend_from_slice(format!("turn {} {}\n", i + 2, t.len()).as_bytes());
+        out.extend_from_slice(t);
+        out.push(b'\n');
+    }
+    out
+}

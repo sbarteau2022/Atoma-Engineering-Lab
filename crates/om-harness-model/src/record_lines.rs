@@ -636,6 +636,11 @@ impl CommandFolder {
 /// owed (ONE_MIND.md §8.4.48).
 pub const MCP_CONFINEMENT: &str = "mcp-confinement: os=none cwd=work (the server runs outside the shell's jail, as this user, with the network; the jailed shell writes its working directory)\n";
 
+/// The confinement line of a run whose MCP tools are an endpoint's (packet
+/// MCP-HTTP): nothing runs here, and that URL is the tools' whole egress.
+pub const MCP_REMOTE: &str =
+    "mcp-confinement: remote (the tools are served at mcp_url; nothing of the server runs on this machine, and that URL is the only place they reach)\n";
+
 /// The `mcp-confinement:` line of a run, from what the run has (second
 /// review, finding HV2-11). [`MCP_CONFINEMENT`] spoke of a jailed shell for
 /// every run. It stays, byte for byte, for a run that has one. A run whose
@@ -643,11 +648,6 @@ pub const MCP_CONFINEMENT: &str = "mcp-confinement: os=none cwd=work (the server
 /// (`--no-executor`, `--no-builtin-tools`, `--work-plans`) say that there
 /// is no jailed shell. `shell`: the run has the shell tool. The line is
 /// written into `run.txt` only; no plan and no digest holds it.
-/// The confinement line of a run whose MCP tools are an endpoint's (packet
-/// MCP-HTTP): nothing runs here, and that URL is the tools' whole egress.
-pub const MCP_REMOTE: &str =
-    "mcp-confinement: remote (the tools are served at mcp_url; nothing of the server runs on this machine, and that URL is the only place they reach)\n";
-
 pub fn mcp_confinement(shell: bool, unjailed: bool) -> String {
     let about_the_shell = match (shell, unjailed) {
         (true, false) => return MCP_CONFINEMENT.to_string(),
