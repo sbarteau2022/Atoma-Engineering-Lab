@@ -1,0 +1,22 @@
+PR-STATE-ADD, read once on 2026-12-29. Actions run 52497077142 (branch claude/state-add-m1, commit 59c01f26, never merged), GitHub's hosted M1.
+`main` is 63cf4f17, before the few-rows kernels became the default. Read from the job logs' last step (run/8bit.txt, run/4bit.txt).
+
+FAILS HIGH: A4. One stream, 8-bit, no journal: 1.031 of main, over its 1.02. The four runs of the two arms overlap (20.6 to 23.8 against 21.4 to 24.0 ms),
+and the other three one-stream cells are 0.955, 0.973 and 0.983; whether the 3 % is real is not settled by this run.
+
+Step over main, medians of four runs     8-bit                       4-bit
+  8 streams, journal                     51.71 to 46.46 ms  0.898    59.19 to 47.26 ms  0.798
+  8 streams, plain                       49.71 to 47.81 ms  0.962    49.86 to 47.42 ms  0.951
+  1 stream,  journal                     21.30 to 20.33 ms  0.955    12.90 to 12.68 ms  0.983
+  1 stream,  plain                       22.25 to 22.94 ms  1.031    13.34 to 12.97 ms  0.973
+Tokens a second, 8 streams with a journal: 155 to 172 (8-bit), 135 to 169 (4-bit).
+
+  A1  at most 0.95 with a journal, 8 streams: 0.898, 0.798. Holds.
+  A2  0.93 to 1.01 without one: 0.962, 0.951. Holds.
+  A3  `record` at most 6 ms, 8 streams, journal: 21.6 to 1.06 ms (8-bit), 26.9 to 1.11 ms (4-bit). Holds. `journal` falls from 8 ms to 0.04.
+  A4  at most 1.02 at one stream: 1.031 in one cell of four. FAILS.
+  A5  `leaves` over main 0.97 to 1.03 in all cells: 1.034, 0.985, 1.049, 1.021 (8-bit), 1.069, 1.010, 1.011, 0.970 (4-bit; one stream then eight, plain
+      then journal: 1 plain, 8 plain, 1 journal, 8 journal). FAILS in three one-stream cells. `leaves` records as main does, so the noise of a one-stream cell
+      here, or a cost of saying what was added, is up to 7 %. This run does not tell which.
+  A6  the same tokens in every arm, 9 of 9 requests at both widths, plain and journaled. Holds.
+Limits: a virtual GPU and 3 cores; a real M1 has more cores to hash on, so it may gain less. The check of the whole at a reply's end is not timed apart.

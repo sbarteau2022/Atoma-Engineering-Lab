@@ -7889,7 +7889,7 @@ The one-stream change is mostly not this packet's: the overlap of one sequence w
 
 **Next.** H-RES-6 in a timed sitting on the M1; a CUDA run on Kaggle.
 
-**Packet STATE-ADD (2026-12-29): a step proves what it added, a request's end the whole.** Owner, 2026-12-29: "Prove only the memory each token adds. Run a full 20 MB verification at the end of the reply. The performance gain is worth the loss of exact fault localization." Until then every step's receipt proved all of the state (about 20 MB a stream) and all of the page its row went into (786 KB), for a token that adds one row of K/V and one update of the recurrence. Core log version 3 names the new rule; versions 1 and 2 are still read, and are replayed by their own.
+**Packet STATE-ADD (2026-12-29): a step proves what it added, a request's end the whole.** Owner, 2026-12-29: "Prove only the memory each token adds. Run a full 20 MB verification at the end of the reply. The performance gain is worth the loss of exact fault localization." Until then every step's receipt proved all of the state (about 20 MB a stream) and all of the page its row went into (786 KB), for a token that adds one row of K/V and one update of the recurrence. Core log version 3 names the new rule; versions 1 and 2 are still read, and are replayed by their own. Timed on GitHub's hosted M1 (PR-STATE-ADD, evidence/metal4/state-add/RESULTS.txt): the step at 8 streams with a journal 0.898 (8-bit) and 0.798 (4-bit) of before, without one 0.962 and 0.951; `record` 22 to 27 ms down to 1.1; the same tokens. One stream without a journal read 1.031 at 8 bits, over its bound of 1.02, inside the spread of its runs.
 
 | What | A step of one token proves | The request's end proves |
 |---|---|---|
