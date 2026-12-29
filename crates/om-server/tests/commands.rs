@@ -81,11 +81,15 @@ fn each_command_refuses_by_name_and_fails_on_what_it_cannot_read() {
             1,
             "--tokenizer-dir",
         ),
-        // A tap that cannot run fails.
+        // A tap that cannot run fails: with no MLX, or on the model it reads.
         (
             &["tap", "--model", "m", "--out", "o", "--steps", "1", "p"],
             1,
-            "MLX",
+            if cfg!(feature = "mlx") {
+                "m/tokenizer.json"
+            } else {
+                "MLX"
+            },
         ),
         (&["relay-report", &none], 1, "none"),
         (
