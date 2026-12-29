@@ -74,7 +74,9 @@
 use crate::http::{self, Arrivals, HttpError, Url};
 use crate::stream::{self, Details};
 use crate::wire::{self, Asked};
-use om_harness::ir::harness_loop::{ModelFailureKind, ModelReply, ModelRequest};
+use om_harness::ir::harness_loop::{
+    ModelFailureKind, ModelReply, ModelRequest, MAX_RAW_REPLY_BYTES,
+};
 use om_harness::{sha256, ModelError, ModelPort};
 use om_hosted::endpoint::{is_loopback_literal, Secret};
 use om_ir::digest::{unhex, Digest32};
@@ -108,9 +110,6 @@ pub fn served_at_of(record: Option<&str>, ticket: Option<&str>) -> Option<(Diges
     let record = Digest32(unhex(record?.trim())?);
     (record != Digest32::ZERO).then_some((record, ticket))
 }
-
-/// The most bytes of reply body the port reads.
-pub const MAX_REPLY_BODY: usize = 48 << 20;
 
 /// Where a context window came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -717,7 +716,8 @@ impl HttpModelPort {
             &headers,
             &body,
             Duration::from_millis(wall_millis),
-            MAX_REPLY_BODY,
+            // No run can record a longer reply, so none is read.
+            MAX_RAW_REPLY_BYTES,
             &mut seen.when,
         );
         let response = match answer {

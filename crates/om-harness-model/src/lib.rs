@@ -104,6 +104,6 @@ pub use clock::WallClock;
 pub use memory::{shard_memory_identity, ShardMemory, SHARD_MEMORY_SCHEME};
 pub use port::{
     run_lane, window_from_models, Exchange, ExchangeOutcome, HttpConfig, HttpModelPort, NoWindow,
-    WindowSource, HTTP_MODEL_SCHEME, MAX_REPLY_BODY, REQUEST_ID_HEADER,
+    WindowSource, HTTP_MODEL_SCHEME, REQUEST_ID_HEADER,
 };
 pub use workspace::DirWorkspace;
