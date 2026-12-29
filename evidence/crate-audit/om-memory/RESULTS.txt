@@ -20,3 +20,5 @@ After the independent review. Four tests of tests/memory.rs failed on 91b618e6 a
 an empty withdrawal flushes, a linked directory opens, more sources than the limit are read and not committed); the 30 tests
 pass. The unit test of the limit moved into the last of them, since the check moved to the commit. A1 to A4 were not measured
 again.
+
+Apple M1 (GitHub, 02c4bc9f, run 52593878653): 40 tests pass with `edge`, 1 is ignored (a cost measurement).

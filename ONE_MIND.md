@@ -1306,7 +1306,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 
 *Security card (§3.9).* Opens: nothing. For whom: the server against a user's text. Held by: the control tokens a user cannot write, and refusals at compile. If a layer fails: a named refusal. Off by: nothing. Shown by: `crates/om-transduce/tests/`, `crates/om-fixed/tests/`.
 
-**23 to 25. `om-memory`, `om-mind`, `om-dag` (audited together on main `f031097f`).** 1,262, 3,243 and 979 lines of source before, 1,335, 3,665 and 689 after. They are what the system remembers: a run's own summaries, the mind that outlives runs, and the prompt state a server may reuse. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
+**23 to 25. `om-memory`, `om-mind`, `om-dag` (audited together on main `f031097f`).** 1,262, 3,243 and 979 lines of source before, 1,335, 3,758 and 689 after. They are what the system remembers: a run's own summaries, the mind that outlives runs, and the prompt state a server may reuse. All findings are in the three `.10x/notes/SITREP.md`; the ones that decide something:
 
 | Id | Severity | Finding | Fix |
 |---|---|---|---|
@@ -1320,7 +1320,7 @@ SCH-4 (a submit that latches a fault after its checks) turned out to be none.
 | DAG-1 to DAG-3 | medium | A lookup of shared starts read every node: 107 ms at 100,001 nodes | an index: 24 to 29 microseconds; 100 victims in 23 to 35 ms |
 | DAG-5 | low | The restart store and the decode-written nodes had no caller | removed (§3.5.2 rule 5) |
 
-*Predictions checked* (`evidence/crate-audit/om-{memory,mind,dag}/`, preregistered). 200 random damages of a mind with a home: nothing owed was missing and every record not served was in a bucket named as refused. 88 damages of a memory folder: no panic reaches the caller, no recall gives a text never committed, 2 lose entries in silence (MEM-1). Old and new `om-dag` agree over 120,000 random operations, and over 2,999 random sequences of the reviewer's. One was wrong: 25 of 96 planted faults of `om-memory` passed unnoticed, 10 of 81 in the code that is compiled with the engine; 6 of those 10 set a value the engine has by default. The planted faults of `om-mind` run on GitHub (A5).
+*Predictions checked* (`evidence/crate-audit/om-{memory,mind,dag}/`, preregistered). 200 random damages of a mind with a home: nothing owed was missing and every record not served was in a bucket named as refused. 88 damages of a memory folder: no panic reaches the caller, no recall gives a text never committed, 2 lose entries in silence (MEM-1). Old and new `om-dag` agree over 120,000 random operations, and over 2,999 random sequences of the reviewer's. One was wrong: 25 of 96 planted faults of `om-memory` passed unnoticed, 10 of 81 in the code that is compiled with the engine; 6 of those 10 set a value the engine has by default. Another was wrong too (A5): 74 of 385 of `om-mind` passed unnoticed (GitHub, under 10 % predicted); 13 were in code that build does not compile, 2 showed a condition with no effect, now removed, 54 are noticed by a test added since, and 5 stay, each named. The five suites pass on an Apple M1 (GitHub, run 52593878653).
 
 *Independent review.* Eleven findings in `om-memory` and `om-mind`, none in `om-dag`; all fixed, each but one with a test that failed before.
 

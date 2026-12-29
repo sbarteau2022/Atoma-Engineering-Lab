@@ -44,4 +44,5 @@ Could be seen only by an argument whose result stands on, or within about 1e-4 o
   atanh_60 `y < 0` to `<=`: a rotation of a zero starts to the other side.
   exp_neg, two faults in the count of halvings: the count comes out one lower for about half the arguments, which the rotation still covers.
 
-NOT DONE: nothing was run on Metal, CUDA or an Apple M1. The C++ and Metal ports of these functions were not changed and not compared again.
+Apple M1 (GitHub, 02c4bc9f, run 52593878653): the whole suite, 14 tests, passes.
+NOT DONE: nothing was run on Metal or CUDA. The C++ and Metal ports of these functions were not changed and not compared again.

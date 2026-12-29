@@ -724,18 +724,6 @@ fn a_record_that_fails_its_check_or_shares_an_id_is_not_written() {
 }
 
 #[test]
-fn a_store_of_another_schema_version_is_refused() {
-    let s = Scratch::new("schema");
-    let url = s.url("a");
-    Store::open(&url)
-        .unwrap()
-        .raw("UPDATE meta:mind SET schema = 2;", "", &[])
-        .unwrap();
-    let e = Store::open(&url).unwrap_err().to_string();
-    assert!(e.contains("schema version 2"), "{e}");
-}
-
-#[test]
 fn a_load_counts_the_buckets_it_read_and_the_store_its_calls() {
     let s = Scratch::new("counts");
     let cfg = s.cfg("a", None);

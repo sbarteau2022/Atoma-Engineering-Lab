@@ -44,4 +44,5 @@ PLANTED FAULTS LEFT (13 of 309; each gives the same answers as the code it repla
   nfc_into `at > start` to `>=`: places an empty piece.
 
 LIMITS, stated: one word of megabytes takes as long as before.
-NOT DONE: nothing was run on Metal, CUDA or an Apple M1.
+Apple M1 (GitHub, 02c4bc9f, run 52593878653): 73 tests pass, 11 are ignored (they need a model's files or measure time).
+NOT DONE: nothing was run on Metal or CUDA.

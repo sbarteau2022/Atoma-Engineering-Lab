@@ -23,7 +23,8 @@ A5  wrong.  GitHub at a6b3f658, ten machines, feature surreal: 385 faults tried,
           refusal); a sync giving up after 65 tries instead of 64; an erase note that was read and cannot be removed,
           taken as removed (a test would need a file system that refuses root; the note is read again at the next open).
     The planted faults were not run on GitHub again, so no share of a whole run is claimed. The tests found no fault in
-    the code itself.
+    the code itself. Reading beside them found one: a store of another schema version had this build's tables defined in it
+    before it was refused. The version is read first now, and the test of it fails on the old order.
 
 All thirteen tests of tests/faults.rs failed on the old code, each for its own finding, and pass. crate_bits.sh om-mind
 passes on aarch64 and s390x (without the engine). om-harness-model's tests pass with `mind`.
@@ -32,3 +33,6 @@ After the independent review. Eight more tests of tests/faults.rs (the erase not
 conflict, two buckets brought back by a withdrawal, a source read while written, the second pass, a linked directory) failed on
 91b618e6 and pass; 21 faults tests, 9 gates and 14 unit tests pass with `surreal`. The gate runs tests/faults.rs from here on;
 before this change it did not. A1 to A4 were not measured again.
+
+Apple M1 (GitHub, 02c4bc9f, run 52593878653): 44 tests pass with `surreal`, 2 are ignored (cost measurements). That is the
+code before the tests A5 names were added; those pass on Linux, 60 with `surreal` and 17 without.

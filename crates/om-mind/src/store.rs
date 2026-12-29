@@ -133,9 +133,7 @@ fn schema() -> String {
          DEFINE FIELD IF NOT EXISTS key ON summary TYPE string;\n\
          DEFINE FIELD IF NOT EXISTS tab ON summary TYPE int;\n\
          DEFINE FIELD IF NOT EXISTS body ON summary TYPE bytes;\n\
-         DEFINE INDEX IF NOT EXISTS summary_tab ON summary FIELDS tab;\n\
-         DEFINE TABLE IF NOT EXISTS meta SCHEMAFULL;\n\
-         DEFINE FIELD IF NOT EXISTS schema ON meta TYPE int;\n",
+         DEFINE INDEX IF NOT EXISTS summary_tab ON summary FIELDS tab;\n",
     );
     q
 }
@@ -175,7 +173,14 @@ impl Store {
             url: url.to_string(),
             calls: AtomicU64::new(0),
         };
-        s.query(&schema(), Vec::<(&str, Value)>::new(), "define schema")?;
+        // The version is read before anything but its own table is defined: a
+        // store of another version is refused as it was found.
+        s.query(
+            "DEFINE TABLE IF NOT EXISTS meta SCHEMAFULL;\n\
+             DEFINE FIELD IF NOT EXISTS schema ON meta TYPE int;",
+            Vec::<(&str, Value)>::new(),
+            "define schema version",
+        )?;
         let mut res = s.query(
             "SELECT VALUE schema FROM ONLY meta:mind;",
             Vec::<(&str, Value)>::new(),
@@ -184,21 +189,19 @@ impl Store {
         let found: Option<i64> = res
             .take(0)
             .map_err(|e| err("cannot read the schema version", e))?;
-        match found {
-            None => {
-                s.query(
-                    "CREATE meta:mind SET schema = $v;",
-                    vec![("v", sv(i64::from(SCHEMA_VERSION)))],
-                    "write schema",
-                )?;
-            }
-            Some(v) if v == i64::from(SCHEMA_VERSION) => {}
-            Some(v) => {
-                return Err(OmError::Refused(format!(
-                    "om-mind store open: the store holds schema version {v}, this build reads \
-                     {SCHEMA_VERSION} (url={url})"
-                )))
-            }
+        if let Some(v) = found.filter(|v| *v != i64::from(SCHEMA_VERSION)) {
+            return Err(OmError::Refused(format!(
+                "om-mind store open: the store holds schema version {v}, this build reads \
+                 {SCHEMA_VERSION} (url={url})"
+            )));
+        }
+        s.query(&schema(), Vec::<(&str, Value)>::new(), "define schema")?;
+        if found.is_none() {
+            s.query(
+                "CREATE meta:mind SET schema = $v;",
+                vec![("v", sv(i64::from(SCHEMA_VERSION)))],
+                "write schema",
+            )?;
         }
         Ok(s)
     }
@@ -704,7 +707,7 @@ fn waited<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::{moved, unhex, Store};
+    use super::{connect, moved, unhex, Store, Value, DATABASE, NAMESPACE};
     use crate::record::Table;
 
     /// Two writers meet here by chance only, so the stale read is handed in.
@@ -721,6 +724,35 @@ mod tests {
         s.replace_bucket(Table::Atom, 0, &[], None).unwrap();
         assert!(s.stored_summaries(Table::Atom).unwrap()[0].is_some());
         drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_of_another_version_is_refused_as_it_was_found() {
+        let dir = std::env::temp_dir().join(format!("om-mind-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let url = format!("surrealkv://{}", dir.display());
+        Store::open(&url)
+            .unwrap()
+            .raw(
+                "REMOVE TABLE atom; UPDATE meta:mind SET schema = 2;",
+                "",
+                &[],
+            )
+            .unwrap();
+        let e = Store::open(&url).unwrap_err().to_string();
+        assert!(e.contains("schema version 2"), "{e}");
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let tables = rt.block_on(async {
+            let db = connect(&url).await.unwrap();
+            db.use_ns(NAMESPACE).use_db(DATABASE).await.unwrap();
+            let mut res = db.query("INFO FOR DB;").await.unwrap();
+            let v: Value = res.take(0).unwrap();
+            let _ = db.shutdown().await;
+            format!("{v:?}")
+        });
+        assert!(tables.contains("TABLE link"), "{tables}");
+        assert!(!tables.contains("TABLE atom"), "{tables}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
