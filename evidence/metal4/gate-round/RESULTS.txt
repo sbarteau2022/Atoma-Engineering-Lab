@@ -1,0 +1,8 @@
+PR-GATE-ROUND, read once on 2026-12-29. GitHub Actions run 52319665177, hosted M1, all 12 parts; each part's SHA-256 is the one its log names.
+Provenance: written in this repository. run/*.tsv.gz are the parts, run/out.txt what gate_round.py read printed. 3,000 cases, 99,000 positions an arm.
+Machinery: sound, 120 of 120 cases with main's bits and with the fix's bits.
+  ERROR   LOWER. Fix over main 0.9881 (0.9858 to 0.9904), alike at both widths. Over mlx-lm main has 1.0164, the fix 1.0043 (1.0021 to 1.0066).
+  MISSES  NOT SETTLED. Main 212, fix 181, mlx-lm 162. Fix over main 0.854 (0.701 to 1.032).
+  LEVEL   NOT SETTLED. Fix over mlx-lm 1.117 (0.904 to 1.373); the line was an upper end of 1.15.
+Beside it: main over mlx-lm 1.308 (1.072 to 1.605), PR-JUDGE-RATE's 1.296 again on other prompts.
+So the fix takes away about three quarters of main's extra error. That it brings fewer misses is likely by the counts and not shown.

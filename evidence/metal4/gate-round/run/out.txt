@@ -1,0 +1,14 @@
+emulation: cases checked 120, main's bits 120, fix's bits 120
+fix has main's bits at 0.0000 of positions
+4bit: 1500 prompts, 49500 positions an arm; misses main 101 fix 95 mlx 76
+  fix over main: error 0.9879 (0.9847 to 0.9910) misses 0.941 (0.722 to 1.220)
+  fix over mlx: error 1.0033 (1.0002 to 1.0065) misses 1.248 (0.926 to 1.696)
+  main over mlx: error 1.0156 (1.0124 to 1.0189) misses 1.327 (0.989 to 1.800)
+8bit: 1500 prompts, 49500 positions an arm; misses main 111 fix 86 mlx 86
+  fix over main: error 0.9883 (0.9851 to 0.9915) misses 0.776 (0.584 to 1.021)
+  fix over mlx: error 1.0053 (1.0022 to 1.0086) misses 1.000 (0.751 to 1.331)
+  main over mlx: error 1.0172 (1.0141 to 1.0205) misses 1.289 (0.976 to 1.729)
+both: 3000 prompts, 99000 positions an arm; misses main 212 fix 181 mlx 162
+  fix over main: error 0.9881 (0.9858 to 0.9904) misses 0.854 (0.701 to 1.032)
+  fix over mlx: error 1.0043 (1.0021 to 1.0066) misses 1.117 (0.904 to 1.373)
+  main over mlx: error 1.0164 (1.0142 to 1.0187) misses 1.308 (1.072 to 1.605)
