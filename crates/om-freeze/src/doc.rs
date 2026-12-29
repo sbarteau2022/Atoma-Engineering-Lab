@@ -177,8 +177,10 @@ pub fn check_doc_with(
         } else if ft.is_file() && !allowed_files.contains(&name) {
             findings.push(Finding::LooseRootFile { file: path });
         }
-        // Symlinks and others fall through without being flagged; the
-        // workspace has none, and a new policy will be its own packet.
+        // A link or any other kind of entry is not one the layout names.
+        if !ft.is_dir() && !ft.is_file() {
+            findings.push(Finding::LooseRootFile { file: entry.path() });
+        }
     }
 
     // Root markdown already covered by the root-file scan (ONE_MIND.md etc.
@@ -249,30 +251,13 @@ pub const REASON_MARKERS: &[&str] = &[
     "produced by",
 ];
 
-/// The lines of the section whose heading starts with `heading`, up to the
-/// next heading of the same or a higher level.
-fn section_lines<'a>(doc: &'a str, heading: &str) -> Option<Vec<&'a str>> {
-    let level = heading.chars().take_while(|c| *c == '#').count();
-    let mut lines = doc.lines();
-    lines.by_ref().find(|l| l.starts_with(heading))?;
-    let mut out = Vec::new();
-    for line in lines {
-        let l = line.chars().take_while(|c| *c == '#').count();
-        if l > 0 && l <= level && line[l..].starts_with(' ') {
-            break;
-        }
-        out.push(line);
-    }
-    Some(out)
-}
-
 /// The labels §0.2 defines: the bold first cell of its table.
 fn read_labels(doc: &str) -> Result<Vec<String>, String> {
-    let lines = section_lines(doc, "### 0.2 ").ok_or("§0.2 (`### 0.2 `) not found")?;
+    let lines = crate::files::section(doc, "### 0.2")?.ok_or("§0.2 (`### 0.2 `) not found")?;
     let labels: Vec<String> = lines
         .iter()
-        .filter(|l| l.starts_with('|'))
-        .filter_map(|l| l.split('|').nth(1))
+        .filter(|(_, l)| l.starts_with('|'))
+        .filter_map(|(_, l)| l.split('|').nth(1))
         .filter_map(|c| {
             let c = c.trim();
             c.strip_prefix("**")?.strip_suffix("**").map(str::to_string)
@@ -303,10 +288,7 @@ fn finding(row: &str, field: &str, problem: impl Into<String>) -> Finding {
 }
 
 fn run_git(root: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
+    crate::freeze::git_command(root, args)
         .output()
         .map_err(|e| format!("git {}: {e}", args.join(" ")))
 }
@@ -382,36 +364,25 @@ pub fn check_ledger(root: &Path, doc: &str) -> Result<Vec<Finding>, String> {
         c_command,
         shallow,
     };
-    for c in &rows {
+    for (_, c) in &rows {
         check_ledger_row(&ctx, c, &mut seen, &mut findings)?;
     }
     Ok(findings)
 }
 
-/// Parse the first contiguous table of §9 into its header and data rows.
-pub fn parse_ledger_table(doc: &str) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
-    let section = section_lines(doc, "## 9. ").ok_or("§9 (`## 9. `) not found")?;
-    // The ledger is the first contiguous table of §9. Later tables in §9
-    // (such as §9.1 Claims, packet R-1) are read by their own gate.
-    let mut table = section
-        .iter()
-        .skip_while(|l| !l.starts_with('|'))
-        .take_while(|l| l.starts_with('|'));
-    let row = |l: &str| -> Result<Vec<String>, String> {
-        let c = crate::files::cells(l.trim_end())
-            .ok_or_else(|| format!("§9 ledger row cannot be read (no closing '|'): {l}"))?;
-        Ok(c.into_iter().map(str::to_string).collect())
-    };
-    let header = row(table.next().ok_or("§9 has no ledger table")?)?;
-    let mut rows = Vec::new();
-    for l in table {
-        let c = row(l)?;
-        let refs: Vec<&str> = c.iter().map(String::as_str).collect();
-        if !crate::files::is_separator(&refs) {
-            rows.push(c);
-        }
-    }
-    Ok((header, rows))
+/// The ledger of §9: its header, and every table row before the first
+/// subsection with the line it is on. Subsections hold other tables (§9.1 is
+/// read by G-CLAIM).
+#[allow(clippy::type_complexity)]
+pub fn parse_ledger_table(doc: &str) -> Result<(Vec<String>, Vec<(usize, Vec<String>)>), String> {
+    let section = crate::files::section(doc, "## 9")?.ok_or("§9 (`## 9. `) not found")?;
+    let end = section.iter().position(|(_, l)| l.starts_with("### "));
+    let rows = crate::files::table(&section[..end.unwrap_or(section.len())], "§9 ledger")?;
+    let mut rows = rows
+        .into_iter()
+        .map(|(n, c)| (n, c.into_iter().map(str::to_string).collect::<Vec<_>>()));
+    let header = rows.next().ok_or("§9 has no ledger table")?.1;
+    Ok((header, rows.collect()))
 }
 
 /// Resolve the four ledger columns by name.

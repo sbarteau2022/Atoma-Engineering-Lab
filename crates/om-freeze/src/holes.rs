@@ -23,7 +23,7 @@ pub fn hole_rows() -> Vec<(&'static str, &'static str)> {
 /// Fail unless `holes` (code, section) and the §8.6 rows are the same set and
 /// each hole's section is the first its row names.
 pub fn check_holes(doc: &str, holes: &[(&str, &str)]) -> Result<(), String> {
-    let table = table_rows(section_8_6(doc)?)?;
+    let table = table_rows(&section_8_6(doc)?)?;
     let rows: BTreeSet<_> = table.keys().cloned().collect();
     let mut have = BTreeSet::new();
     for (code, _) in holes {
@@ -65,23 +65,10 @@ fn list(items: &BTreeSet<String>) -> String {
     }
 }
 
-fn section_8_6(doc: &str) -> Result<&str, String> {
-    let mut start = None;
-    let mut pos = 0;
-    for line in doc.split_inclusive('\n') {
-        if let Some(at) = start {
-            if line.starts_with("## ") || line.starts_with("### ") {
-                return Ok(&doc[at..pos]);
-            }
-        } else if line.trim_start().starts_with("### 8.6") {
-            start = Some(pos);
-        }
-        pos += line.len();
-    }
-    match start {
-        Some(at) => Ok(&doc[at..]),
-        None => Err("ONE_MIND.md has no §8.6 heading".into()),
-    }
+fn section_8_6(doc: &str) -> Result<String, String> {
+    let lines = crate::files::section(doc, "### 8.6")?;
+    let lines = lines.ok_or("ONE_MIND.md has no §8.6 heading")?;
+    Ok(crate::files::text_of(&lines))
 }
 
 fn table_rows(section: &str) -> Result<BTreeMap<String, String>, String> {

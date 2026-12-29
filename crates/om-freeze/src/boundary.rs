@@ -141,31 +141,14 @@ impl Layout {
     }
 }
 
-/// The lines of the `### <number> ` section of `doc`, up to the next `##` or
-/// `###` heading.
+/// The lines of subsection `number`, which the document must have.
 fn section<'a>(doc: &'a str, number: &str) -> Result<Vec<&'a str>, String> {
-    let head = format!("### {number} ");
-    let mut lines = doc.lines();
-    let mut found = false;
-    for line in lines.by_ref() {
-        if line.starts_with(&head) {
-            found = true;
-            break;
-        }
-    }
-    if !found {
-        return Err(format!(
-            "§{number} heading (`{head}`) not found in ONE_MIND.md"
-        ));
-    }
-    let mut body = Vec::new();
-    for line in lines {
-        if line.starts_with("## ") || line.starts_with("### ") {
-            break;
-        }
-        body.push(line);
-    }
-    Ok(body)
+    let head = format!("### {number}");
+    let lines = crate::files::section(doc, &head)?;
+    let lines = lines.ok_or(format!(
+        "§{number} heading (`{head}`) not found in ONE_MIND.md"
+    ))?;
+    Ok(lines.into_iter().map(|(_, l)| l).collect())
 }
 
 /// Read the boundary from `ONE_MIND.md`: §3.3 for the crates, §3.2 for the
@@ -288,10 +271,8 @@ pub fn check_boundary_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, S
             let ft = entry
                 .file_type()
                 .map_err(|e| format!("{}: {e}", entry.path().display()))?;
-            let Some(name) = entry.file_name().to_str().map(str::to_string) else {
-                continue;
-            };
-            if !ft.is_dir() || name == "target" || name.starts_with('.') {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !(ft.is_dir() || ft.is_symlink()) || name == "target" || name.starts_with('.') {
                 continue;
             }
             let path = format!("crates/{name}");
@@ -353,14 +334,14 @@ fn key(f: &Finding) -> (u8, PathBuf, usize, String) {
 /// One logical statement of a manifest: a table header or `key = value`,
 /// with a value that runs over several lines kept whole. `line` is the first
 /// physical line (1-based).
-struct Statement {
+pub(crate) struct Statement {
     line: usize,
-    text: String,
+    pub(crate) text: String,
 }
 
 /// Split a manifest into statements, removing comments and honouring strings
 /// (basic, literal, and the multi-line forms) and bracket depth.
-fn statements(src: &str) -> Vec<Statement> {
+pub(crate) fn statements(src: &str) -> Vec<Statement> {
     let mut out: Vec<Statement> = Vec::new();
     let mut cur = String::new();
     let mut start = 0usize;
@@ -456,7 +437,7 @@ fn statements(src: &str) -> Vec<Statement> {
 }
 
 /// Split `a.b."c.d".'e'` into `["a", "b", "c.d", "e"]`.
-fn split_dotted(s: &str) -> Vec<String> {
+pub(crate) fn split_dotted(s: &str) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
@@ -484,7 +465,7 @@ fn split_dotted(s: &str) -> Vec<String> {
 }
 
 /// Split `key = value` at the first `=` that is outside a quoted key.
-fn split_assignment(text: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_assignment(text: &str) -> Option<(&str, &str)> {
     let mut quote: Option<char> = None;
     for (i, c) in text.char_indices() {
         match quote {
@@ -664,6 +645,36 @@ fn entry<'a>(deps: &'a mut Vec<(String, Dep)>, name: &str, line: usize) -> &'a m
     &mut deps[last].1
 }
 
+/// The line of the first dependency declaration [`declared_deps`] would not
+/// see as cargo does: one written with an escape, or a whole table of
+/// dependencies given as a value or a dotted key instead of under its header.
+fn unreadable(src: &str) -> Option<usize> {
+    let kind = |path: &[String]| path.iter().any(|k| DEP_KINDS.contains(&k.as_str()));
+    let mut header: Vec<String> = Vec::new();
+    for st in statements(src) {
+        let bad = if st.text.starts_with('[') {
+            header = split_dotted(st.text.trim_matches(['[', ']']));
+            st.text.contains('\\')
+        } else if let Some((key, value)) = split_assignment(&st.text) {
+            let path = split_dotted(key);
+            let outside = header.is_empty()
+                || matches!(header[0].as_str(), "target" | "workspace") && !kind(&header);
+            key.contains('\\')
+                || kind(&header) && value.contains('\\')
+                || outside && kind(&path)
+                || header.is_empty()
+                    && matches!(path[0].as_str(), "target" | "workspace")
+                    && value.contains("dependencies")
+        } else {
+            false
+        };
+        if bad {
+            return Some(st.line);
+        }
+    }
+    None
+}
+
 /// Renames declared in the root `[workspace.dependencies]`: key to package.
 fn workspace_renames(root_manifest: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
@@ -696,6 +707,12 @@ fn scan_cargo_toml(
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
     let src = crate::files::read_text(path)?;
+    if let Some(line) = unreadable(&src) {
+        return Err(format!(
+            "{}:{line}: a dependency declaration this gate cannot read; write each under its own table, without escapes (G-BND-1)",
+            relative(root, path).display()
+        ));
+    }
     for (name, dep) in declared_deps(&src) {
         let package = match (&dep.package, dep.workspace) {
             (Some(p), _) => p.clone(),
@@ -723,7 +740,7 @@ fn relative(root: &Path, path: &Path) -> PathBuf {
 fn scan_crate_dir(root: &Path, dir: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
     crate::files::walk_files(dir, |path| {
         if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
-            if FORBIDDEN_EXTS.contains(&ext) {
+            if FORBIDDEN_EXTS.contains(&ext.to_ascii_lowercase().as_str()) {
                 out.push(Finding::ForbiddenFile {
                     file: relative(root, path),
                     ext: ext.to_string(),

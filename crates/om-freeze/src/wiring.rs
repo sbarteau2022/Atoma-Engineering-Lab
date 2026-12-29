@@ -37,6 +37,7 @@
 //! `#[path]` module is not seen. The only binary read is `src/main.rs`;
 //! `src/bin/` is not.
 
+use crate::boundary::{split_assignment, split_dotted, statements};
 use crate::files::{cells, is_separator};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -145,7 +146,7 @@ pub fn check_wiring(root: &Path) -> Result<Vec<Finding>, String> {
 
 /// G-WIRE over crates already read.
 pub fn check_wiring_with(doc: &str, crates: &[CrateSrc]) -> Result<Vec<Finding>, String> {
-    let rows = read_rows(section_8_7(doc)?)?;
+    let rows = read_rows(&section_8_7(doc)?)?;
     let by_name: BTreeMap<&str, &CrateSrc> = crates.iter().map(|c| (c.name.as_str(), c)).collect();
     let mut found = Vec::new();
 
@@ -634,23 +635,10 @@ fn public_items(c: &CrateSrc, m: &str) -> Vec<String> {
 
 // ---------------------------------------------------------------- reading
 
-fn section_8_7(doc: &str) -> Result<&str, String> {
-    let mut start = None;
-    let mut pos = 0;
-    for line in doc.split_inclusive('\n') {
-        if let Some(at) = start {
-            if line.starts_with("## ") || line.starts_with("### ") {
-                return Ok(&doc[at..pos]);
-            }
-        } else if line.trim_start().starts_with("### 8.7") {
-            start = Some(pos);
-        }
-        pos += line.len();
-    }
-    match start {
-        Some(at) => Ok(&doc[at..]),
-        None => Err("ONE_MIND.md has no §8.7 heading (the wiring ledger)".into()),
-    }
+fn section_8_7(doc: &str) -> Result<String, String> {
+    let lines = crate::files::section(doc, "### 8.7")?;
+    let lines = lines.ok_or("ONE_MIND.md has no §8.7 heading (the wiring ledger)")?;
+    Ok(crate::files::text_of(&lines))
 }
 
 fn read_rows(section: &str) -> Result<Vec<Row>, String> {
@@ -760,6 +748,7 @@ pub fn read_workspace(root: &Path) -> Result<Vec<CrateSrc>, String> {
             files,
         });
     }
+    strip_unused_macros(&mut out);
     Ok(out)
 }
 
@@ -793,16 +782,23 @@ fn walk(
 }
 
 fn workspace_members(toml: &str) -> Result<Vec<String>, String> {
-    let i = toml
-        .find("members")
-        .ok_or("root Cargo.toml has no workspace members")?;
-    let open = toml[i..].find('[').ok_or("members has no list")? + i;
-    let close = toml[open..].find(']').ok_or("members list is not closed")? + open;
-    Ok(toml[open + 1..close]
-        .split(',')
-        .map(|s| s.trim().trim_matches('"').to_string())
-        .filter(|s| !s.is_empty())
-        .collect())
+    let mut header = String::new();
+    for st in statements(toml) {
+        if st.text.starts_with('[') {
+            header = st.text;
+        } else if let Some(("members", list)) = split_assignment(&st.text) {
+            if header == "[workspace]" {
+                let list = list.strip_prefix('[').and_then(|l| l.strip_suffix(']'));
+                return Ok(list
+                    .ok_or("members is not a list")?
+                    .split(',')
+                    .map(|s| s.trim().trim_matches(['"', '\'']).to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect());
+            }
+        }
+    }
+    Err("root Cargo.toml has no workspace members".into())
 }
 
 fn package_name(toml: &str) -> Option<String> {
@@ -823,34 +819,89 @@ fn package_name(toml: &str) -> Option<String> {
     None
 }
 
-/// Workspace crates under `[dependencies]` and `[target.*.dependencies]`.
+/// Workspace crates a build with default features links: those under
+/// `[dependencies]` and `[target.*.dependencies]`, an optional one only when
+/// the default features turn it on.
 fn runtime_deps(toml: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let mut in_deps = false;
-    for line in toml.lines() {
-        let l = line.trim();
-        if l.starts_with('[') {
-            let h = l.trim_matches(|c| c == '[' || c == ']');
-            in_deps =
-                h == "dependencies" || (h.starts_with("target.") && h.ends_with(".dependencies"));
-            if let Some(name) = h.strip_prefix("dependencies.") {
-                if names.contains(name) {
-                    out.insert(name.to_string());
-                }
-            }
+    let mut header: Vec<String> = Vec::new();
+    let mut deps = BTreeSet::new();
+    let mut optional = BTreeSet::new();
+    let mut features: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for st in statements(toml) {
+        let (full, value) = if st.text.starts_with('[') {
+            header = split_dotted(st.text.trim_matches(['[', ']']));
+            (header.clone(), String::new())
+        } else if let Some((key, value)) = split_assignment(&st.text) {
+            let path = split_dotted(key);
+            let value: String = value.split_whitespace().collect();
+            ([header.clone(), path].concat(), value)
+        } else {
             continue;
+        };
+        if full.len() == 2 && full[0] == "features" {
+            let on = value.split(['"', '\'']).skip(1).step_by(2);
+            features.insert(full[1].clone(), on.map(str::to_string).collect());
         }
-        if !in_deps {
+        let at = match full.first().map(String::as_str) {
+            Some("dependencies") => 1,
+            Some("target") if full.get(2).is_some_and(|k| k == "dependencies") => 3,
+            _ => continue,
+        };
+        let Some(name) = full.get(at).filter(|n| names.contains(*n)) else {
             continue;
+        };
+        deps.insert(name.clone());
+        let attr = full.get(at + 1).is_some_and(|a| a == "optional") && value == "true";
+        if attr || value.contains("optional=true") {
+            optional.insert(name.clone());
         }
-        if let Some((k, _)) = l.split_once('=') {
-            let k = k.trim().trim_matches('"');
-            if names.contains(k) {
-                out.insert(k.to_string());
+    }
+    let mut on = BTreeSet::new();
+    let mut stack = features.get("default").cloned().unwrap_or_default();
+    while let Some(item) = stack.pop() {
+        let name = item.trim_start_matches("dep:");
+        let name = name.split('/').next().unwrap_or(name);
+        if !name.ends_with('?') && on.insert(name.to_string()) {
+            stack.extend(features.get(name).cloned().unwrap_or_default());
+        }
+    }
+    deps.retain(|d| !optional.contains(d) || on.contains(d));
+    deps
+}
+
+/// Blank the body of each `macro_rules!` that no file of the workspace calls:
+/// what such a body names is named by nothing that is compiled.
+fn strip_unused_macros(crates: &mut [CrateSrc]) {
+    let all: Vec<String> = crates
+        .iter()
+        .flat_map(|c| c.files.values().cloned())
+        .collect();
+    let called = |name: &str| {
+        let call = format!("{name}!");
+        all.iter().any(|t| {
+            t.match_indices(&call)
+                .any(|(i, _)| i == 0 || !is_word(t.as_bytes()[i - 1]))
+        })
+    };
+    for text in crates.iter_mut().flat_map(|c| c.files.values_mut()) {
+        let mut from = 0;
+        while let Some(i) = text[from..].find("macro_rules!") {
+            from += i + "macro_rules!".len();
+            let rest = text[from..].trim_start();
+            let name: String = rest.chars().take_while(|c| is_word(*c as u8)).collect();
+            let Some(open) = text[from..].find('{').map(|j| from + j) else {
+                break;
+            };
+            let end = matching(&text[open..], b'{', b'}').map_or(text.len(), |j| open + j);
+            if !called(&name) {
+                let gone: String = text[open + 1..end]
+                    .chars()
+                    .map(|c| if c == '\n' { c } else { ' ' })
+                    .collect();
+                text.replace_range(open + 1..end, &gone);
             }
         }
     }
-    out
 }
 
 /// `mod name;` declarations at depth 0 of a cleaned file.
@@ -891,115 +942,69 @@ fn mod_decls(text: &str) -> Vec<String> {
 /// Blank comments and the insides of string and char literals, then blank
 /// every item under `#[cfg(test)]`. Newlines stay, so offsets stay.
 pub fn clean(src: &str) -> String {
-    strip_cfg_test(&blank(src))
+    strip_cfg_test(&crate::files::blank(src, true, true))
 }
 
-fn blank(src: &str) -> String {
-    let b = src.as_bytes();
-    let mut out = b.to_vec();
-    let mut i = 0;
-    let fill = |out: &mut Vec<u8>, from: usize, to: usize| {
-        for c in &mut out[from..to] {
-            if *c != b'\n' {
-                *c = b' ';
+/// The value of a `cfg` predicate in a build without tests, when the text
+/// alone decides it.
+fn cfg_value(predicate: &str) -> Option<bool> {
+    let p = predicate.trim();
+    if p == "test" {
+        return Some(false);
+    }
+    let (head, rest) = p.split_once('(')?;
+    let mut parts = Vec::new();
+    let (mut depth, mut from) = (0i32, 0);
+    let rest = rest.strip_suffix(')')?;
+    for (i, c) in rest.bytes().enumerate() {
+        match c {
+            b'(' => depth += 1,
+            b')' => depth -= 1,
+            b',' if depth == 0 => {
+                parts.push(&rest[from..i]);
+                from = i + 1;
             }
+            _ => {}
         }
+    }
+    parts.push(&rest[from..]);
+    let values: Vec<_> = parts
+        .iter()
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| cfg_value(p))
+        .collect();
+    // `any` holds with one true part, `all` fails with one false part.
+    let decides = match head.trim() {
+        "any" => true,
+        "all" => false,
+        "not" => return values.first().copied()?.map(|v| !v),
+        _ => return None,
     };
-    while i < b.len() {
-        let c = b[i];
-        if c == b'/' && b.get(i + 1) == Some(&b'/') {
-            let end = src[i..].find('\n').map_or(b.len(), |j| i + j);
-            fill(&mut out, i, end);
-            i = end;
-        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
-            let mut depth = 1;
-            let mut j = i + 2;
-            while j < b.len() && depth > 0 {
-                if b[j] == b'/' && b.get(j + 1) == Some(&b'*') {
-                    depth += 1;
-                    j += 2;
-                } else if b[j] == b'*' && b.get(j + 1) == Some(&b'/') {
-                    depth -= 1;
-                    j += 2;
-                } else {
-                    j += 1;
-                }
-            }
-            fill(&mut out, i, j);
-            i = j;
-        } else if (c == b'r' || (c == b'b' && b.get(i + 1) == Some(&b'r')))
-            && (i == 0 || !is_word(b[i - 1]))
-            && raw_start(&b[i..]).is_some()
-        {
-            let (skip, hashes) = raw_start(&b[i..]).unwrap_or((0, 0));
-            let body = i + skip;
-            let close: Vec<u8> = std::iter::once(b'"')
-                .chain(std::iter::repeat_n(b'#', hashes))
-                .collect();
-            let end = find_bytes(&b[body..], &close).map_or(b.len(), |j| body + j + close.len());
-            fill(&mut out, body, end.saturating_sub(close.len()).max(body));
-            i = end;
-        } else if c == b'"' {
-            let mut j = i + 1;
-            while j < b.len() && b[j] != b'"' {
-                j += if b[j] == b'\\' { 2 } else { 1 };
-            }
-            fill(&mut out, i + 1, j.min(b.len()));
-            i = j + 1;
-        } else if c == b'\'' {
-            // A char literal, or a lifetime / label.
-            if b.get(i + 1) == Some(&b'\\') {
-                let mut j = i + 2;
-                while j < b.len() && b[j] != b'\'' {
-                    j += 1;
-                }
-                fill(&mut out, i + 1, j.min(b.len()));
-                i = j + 1;
-            } else {
-                let ch_len = src[i + 1..].chars().next().map_or(0, char::len_utf8);
-                if ch_len > 0 && b.get(i + 1 + ch_len) == Some(&b'\'') {
-                    fill(&mut out, i + 1, i + 1 + ch_len);
-                    i += 2 + ch_len;
-                } else {
-                    i += 1;
-                }
-            }
-        } else {
-            i += 1;
-        }
+    if values.contains(&Some(decides)) {
+        Some(decides)
+    } else {
+        values
+            .iter()
+            .all(|v| *v == Some(!decides))
+            .then_some(!decides)
     }
-    // Only ASCII bytes inside literals were replaced, never the bytes of a
-    // multi-byte character outside them, except inside filled spans where
-    // every byte became a space; the result is valid UTF-8.
-    String::from_utf8(out).unwrap_or_default()
 }
 
-/// `r"`, `r#"`, `br##"`: bytes before the body, and the number of `#`.
-fn raw_start(b: &[u8]) -> Option<(usize, usize)> {
-    let mut i = if b.first() == Some(&b'b') { 1 } else { 0 };
-    if b.get(i) != Some(&b'r') {
-        return None;
-    }
-    i += 1;
-    let mut hashes = 0;
-    while b.get(i) == Some(&b'#') {
-        hashes += 1;
-        i += 1;
-    }
-    (b.get(i) == Some(&b'"')).then_some((i + 1, hashes))
-}
-
-fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
+/// `text` with every item no build without tests compiles blanked.
 fn strip_cfg_test(text: &str) -> String {
     let mut out = text.as_bytes().to_vec();
     let b = text.as_bytes();
     let mut from = 0;
-    while let Some(i) = text[from..].find("#[cfg(test)]") {
+    while let Some(i) = text[from..].find("#[cfg(") {
         let at = from + i;
-        let mut j = at + "#[cfg(test)]".len();
+        from = at + "#[cfg(".len();
+        let Some(end) = matching(&text[from - 1..], b'(', b')').map(|e| from - 1 + e) else {
+            continue;
+        };
+        if cfg_value(&text[from..end]) != Some(false) || b.get(end + 1) != Some(&b']') {
+            continue;
+        }
+        let mut j = end + 2;
         // Further attributes.
         loop {
             while j < b.len() && b[j].is_ascii_whitespace() {

@@ -38,7 +38,7 @@ use crate::freeze::git;
 use crate::hex_lower;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// The start of §4's header in `ONE_MIND.md`.
 pub const SECTION_START: &str = "## 4. ";
@@ -92,6 +92,18 @@ pub enum Finding {
         manifest: String,
         problem: String,
     },
+    /// A manifest lists no file.
+    EmptyManifest { record: String, manifest: PathBuf },
+    /// A manifest line names a path that leaves its copy.
+    OutsideCopy {
+        record: String,
+        manifest: PathBuf,
+        line: usize,
+        file: PathBuf,
+    },
+    /// A file of a copy that no line of its manifest lists, outside the
+    /// folders for files of our own.
+    UnlistedFile { record: String, file: PathBuf },
     /// A parity receipt named by a row does not exist on disk.
     MissingParityArtifact { record: String, path: PathBuf },
     /// A row claims parity and names no harness.
@@ -160,6 +172,27 @@ impl std::fmt::Display for Finding {
                 f,
                 "row {record}: removed copy `{manifest}`: {problem} (G-INTAKE, §4.0)"
             ),
+            Finding::EmptyManifest { record, manifest } => write!(
+                f,
+                "row {record}: {}: lists no file, so it holds the copy to nothing (G-INTAKE)",
+                manifest.display()
+            ),
+            Finding::OutsideCopy {
+                record,
+                manifest,
+                line,
+                file,
+            } => write!(
+                f,
+                "row {record}: {}:{line}: `{}` leaves the copy (G-INTAKE)",
+                manifest.display(),
+                file.display()
+            ),
+            Finding::UnlistedFile { record, file } => write!(
+                f,
+                "row {record}: `{}` is in the copy and no line of its manifest lists it; files of our own go under harness/ or parity/ (G-INTAKE, §3.3)",
+                file.display()
+            ),
             Finding::MissingParityArtifact { record, path } => write!(
                 f,
                 "row {record}: parity artifact `{}` named in §4.6 does not exist (G-PARITY)",
@@ -199,16 +232,11 @@ pub fn check_intake_parity(root: &Path) -> Result<Vec<Finding>, String> {
 /// The rows of the table under `### 4.6 ` inside §4.
 pub fn read_rows(doc: &str) -> Result<Vec<Row>, String> {
     let section_4 = extract_section_4(doc)?;
-    let mut lines = section_4.lines();
-    if !lines.by_ref().any(|l| l.starts_with("### 4.6 ")) {
-        return Err("§4.6 (`### 4.6 `) not found inside §4".into());
-    }
+    let records = crate::files::section(&section_4, "### 4.6")?
+        .ok_or("§4.6 (`### 4.6 `) not found inside §4")?;
     let mut rows = Vec::new();
-    for line in lines {
-        if line.starts_with("## ") || line.starts_with("### ") {
-            break;
-        }
-        if !line.starts_with('|') {
+    for (_, line) in records {
+        if !line.trim_start().starts_with('|') {
             continue;
         }
         let first = line.split('|').nth(1).unwrap_or("").trim().to_string();
@@ -429,6 +457,7 @@ pub fn check_intake_parity_with_doc(root: &Path, doc: &str) -> Result<Vec<Findin
             verified.push(manifest_rel.clone());
             let text = crate::files::read_text(&abs)?;
             let copy = root.join(&dir);
+            unlisted(&record, root, &copy, &text, &mut findings)?;
             verify_manifest(
                 &record,
                 &manifest_rel,
@@ -509,6 +538,14 @@ fn key(f: &Finding) -> (u8, String, PathBuf, usize) {
             line,
             ..
         } => (5, record.clone(), manifest.clone(), *line),
+        Finding::EmptyManifest { record, manifest } => (3, record.clone(), manifest.clone(), 0),
+        Finding::OutsideCopy {
+            record,
+            manifest,
+            line,
+            ..
+        } => (3, record.clone(), manifest.clone(), *line),
+        Finding::UnlistedFile { record, file } => (5, record.clone(), file.clone(), 0),
         Finding::MissingParityArtifact { record, path } => (6, record.clone(), path.clone(), 0),
         Finding::ParityWithoutHarness { record, artifact } => {
             (7, record.clone(), PathBuf::from(artifact), 0)
@@ -521,20 +558,10 @@ fn key(f: &Finding) -> (u8, String, PathBuf, usize) {
     }
 }
 
-/// Isolate the bytes of ONE_MIND.md between the `## 4.` header and the next
-/// `## N.` section header.
+/// The text of §4 of ONE_MIND.md.
 pub fn extract_section_4(doc: &str) -> Result<String, String> {
-    let start_idx = doc.find(SECTION_START).ok_or("§4 header not found")?;
-    let tail = &doc[start_idx..];
-    // Skip past the header's first line, then find the next `## ` at line start.
-    let after_hdr = match tail.find('\n') {
-        Some(i) => &tail[i..],
-        None => tail,
-    };
-    let end_in_tail = after_hdr
-        .find(SECTION_END)
-        .ok_or("§4 end not found (no next `## N.` header)")?;
-    Ok(tail[..(after_hdr.as_ptr() as usize - tail.as_ptr() as usize) + end_in_tail].to_string())
+    let lines = crate::files::section(doc, "## 4")?.ok_or("§4 header not found")?;
+    Ok(crate::files::text_of(&lines))
 }
 
 /// Each distinct token of `text` that starts with `evidence/intake/` and holds
@@ -591,6 +618,48 @@ fn list_disk_manifests(root: &Path) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// The entries of a manifest: line number, then hash and path, or `None` for a
+/// line that is not one.
+fn entries(text: &str) -> impl Iterator<Item = (usize, Option<(&str, &str)>)> {
+    let lines = text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, l.trim_start()));
+    lines
+        .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'))
+        .map(|(n, l)| {
+            let entry = split_hash_and_path(l);
+            let hex = |h: &str| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit());
+            (n, entry.filter(|(h, _)| hex(h)))
+        })
+}
+
+/// The files of a copy on disk that its manifest does not list. Files of our
+/// own stand under `harness/` and `parity/` (§3.3) and are not held to it.
+fn unlisted(
+    record: &str,
+    root: &Path,
+    copy: &Path,
+    text: &str,
+    out: &mut Vec<Finding>,
+) -> Result<(), String> {
+    let listed: Vec<&Path> = entries(text)
+        .filter_map(|(_, e)| e)
+        .map(|(_, p)| Path::new(p.strip_prefix("./").unwrap_or(p)))
+        .collect();
+    crate::files::walk_files(copy, |path| {
+        let rel = path.strip_prefix(copy).unwrap_or(path);
+        let ours = rel.starts_with("harness") || rel.starts_with("parity");
+        if !ours && rel != Path::new("MANIFEST.sha256") && !listed.contains(&rel) {
+            out.push(Finding::UnlistedFile {
+                record: record.to_string(),
+                file: path.strip_prefix(root).unwrap_or(path).to_path_buf(),
+            });
+        }
+        Ok(())
+    })
+}
+
 /// The bytes of a file, or `None` when there is no such file.
 fn read_if_there(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::read(path) {
@@ -611,15 +680,10 @@ fn verify_manifest(
     read: impl Fn(&Path) -> Result<Option<Vec<u8>>, String>,
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
-    for (idx, raw) in text.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = raw.trim_start();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        // Expect `<64 hex>  <path>` (two spaces between). `sha256sum`
-        // tolerates one or two; be strict on two but accept one.
-        let Some((hash_part, path_part)) = split_hash_and_path(line) else {
+    let mut listed = 0;
+    for (line_no, entry) in entries(text) {
+        listed += 1;
+        let Some((hash_part, path_part)) = entry else {
             out.push(Finding::MalformedManifestLine {
                 record: record.to_string(),
                 manifest: PathBuf::from(rel),
@@ -627,11 +691,13 @@ fn verify_manifest(
             });
             continue;
         };
-        if hash_part.len() != 64 || !hash_part.chars().all(|c| c.is_ascii_hexdigit()) {
-            out.push(Finding::MalformedManifestLine {
+        let inside = |c| matches!(c, Component::Normal(_) | Component::CurDir);
+        if !Path::new(path_part).components().all(inside) {
+            out.push(Finding::OutsideCopy {
                 record: record.to_string(),
                 manifest: PathBuf::from(rel),
                 line: line_no,
+                file: PathBuf::from(path_part),
             });
             continue;
         }
@@ -657,6 +723,12 @@ fn verify_manifest(
                 actual,
             });
         }
+    }
+    if listed == 0 {
+        out.push(Finding::EmptyManifest {
+            record: record.to_string(),
+            manifest: PathBuf::from(rel),
+        });
     }
     Ok(())
 }

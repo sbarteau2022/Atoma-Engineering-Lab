@@ -31,3 +31,20 @@ Each finding was planted in a small repository built for it, and the gate printe
 **Redundant.** Six readers of "the section under this heading" and two readers of the ledger table that disagree. One reader that refuses what it cannot read closes FZ-1, FZ-2 and FZ-12 and removes code.
 
 **For the owner.** (1) FZ-10: may a copy hold files its manifest does not list (harnesses added here)? Refusing them needs manifest lines or a named folder. (2) FZ-11: does G-DOC-1 mean the whole repository? (3) FZ-7: an entry's date is not evidence today. (4) §5.1's gate texts may need a line each once the gates refuse more; ONE_MIND is the orchestrator's.
+
+## After the fix (2026-12-29)
+
+FZ-1 to FZ-10 and FZ-12 are closed; `tests/planted.rs` plants each and was seen failing on the code before. One reader (`files::section`, `files::table`) takes the place of the six section finders, and one lexer (`files::blank`) serves prov syn and wiring. `introducing_commit` was only called by tests and moved into them.
+
+What the gates refuse now that they passed before: a link anywhere they walk or at the root; two headings of one number; a table row that does not open and close with `|`; a ledger or claim row without its cells; a manifest with no entry, a path that leaves the copy, or a file in the copy that no line lists outside `harness/` and `parity/`; a dependency written with an escape or as a whole table in one value; `verify` in a shallow clone, with an entry whose commit is not in the history of HEAD, or with any field of an entry changed. All eight checks pass on the tree.
+
+**Limits.**
+- FZ-11 stays. One reason phrase excuses every path of its Evidence cell. Markdown is scanned in `crates/` and the root only: widening would refuse files under `third_party/` and `scripts/` that are neither plans nor evidence.
+- Files under `harness/` and `parity/` of a copy are not listed in its manifest and are held to nothing.
+- A `target` folder outside `src`, `tests`, `benches` and `examples` is taken for build output and not read.
+- The `cfg` reading decides only what the words alone decide: `feature = ...` and the like count as compiled. A `macro_rules!` body counts when any file of the workspace calls a macro of that name.
+- prov syn reads shell and Python line by line, as before.
+
+Predictions: A1 held. A2 failed: `src` grew from 5160 to 5255 lines; the shared reader removed the copies, and the lexer, the new refusals and their messages cost more than it saved. A3 held (under 40 lines, no manifest refused). A4 failed at first (`check prov syn` 17 % slower with the new lexer) and holds after the lexer skips bytes that start nothing (faster than before).
+
+Math: `src` has no floating point; the crate denies it outside tests. The list in `scripts/checks/crate_math.toml` needs an empty `[om-freeze]` section, which is the orchestrator's file.

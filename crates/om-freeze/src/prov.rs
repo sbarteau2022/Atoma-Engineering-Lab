@@ -83,24 +83,6 @@ impl std::fmt::Display for Finding {
     }
 }
 
-/// The text of the section whose heading starts with `heading`, to the next
-/// heading of the same or a higher level.
-fn section_text(doc: &str, heading: &str) -> Option<String> {
-    let level = heading.chars().take_while(|c| *c == '#').count();
-    let mut lines = doc.lines();
-    lines.by_ref().find(|l| l.starts_with(heading))?;
-    let mut out = String::new();
-    for line in lines {
-        let l = line.chars().take_while(|c| *c == '#').count();
-        if l > 0 && l <= level && line[l..].starts_with(' ') {
-            break;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    Some(out)
-}
-
 /// Read the forbidden-word list from the document: the G-SYN row of §5.1,
 /// and `fake` when §0.4 names it.
 ///
@@ -141,8 +123,8 @@ pub fn read_forbidden_words(doc: &str) -> Result<Vec<String>, String> {
     if words.is_empty() {
         return Err("G-SYN row has no words between the anchors".into());
     }
-    let s04 = section_text(doc, "### 0.4 ").ok_or("§0.4 (`### 0.4 `) not found")?;
-    let names_fake = s04
+    let s04 = crate::files::section(doc, "### 0.4")?.ok_or("§0.4 (`### 0.4 `) not found")?;
+    let names_fake = crate::files::text_of(&s04)
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .any(|w| w == "fake");
@@ -194,8 +176,11 @@ fn scan_dir(root: &Path, dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> 
     // Build output and VCS metadata are not source; no other directory is
     // skipped, `tests` included.
     crate::files::walk_files(dir, |path| {
-        match path.extension().and_then(|s| s.to_str()) {
-            Some(ext) if SOURCE_EXTS.contains(&ext) => scan_file(root, path, ext, words, out),
+        let ext = path.extension().and_then(|s| s.to_str());
+        match ext.map(str::to_ascii_lowercase) {
+            Some(ext) if SOURCE_EXTS.contains(&ext.as_str()) => {
+                scan_file(root, path, &ext, words, out)
+            }
             _ => Ok(()),
         }
     })
@@ -204,17 +189,19 @@ fn scan_dir(root: &Path, dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> 
 /// How a source kind writes comments.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
-    /// `//` and `/* */`.
+    /// Rust: `//`, nested `/* */`.
     Slash,
+    /// The C family: `//` and `/* */`.
+    C,
     /// `#`, and for Python `"""` and `'''` docstrings.
     Hash,
 }
 
 fn style_of(ext: &str) -> Style {
-    if matches!(ext, "sh" | "py") {
-        Style::Hash
-    } else {
-        Style::Slash
+    match ext {
+        "sh" | "py" => Style::Hash,
+        "rs" => Style::Slash,
+        _ => Style::C,
     }
 }
 
@@ -291,7 +278,7 @@ fn has_provenance_header(text: &str, style: Style, python: bool) -> bool {
             continue;
         }
         match style {
-            Style::Slash => {
+            Style::Slash | Style::C => {
                 if line.starts_with("//") {
                     if line.contains("Provenance") {
                         return true;
@@ -339,6 +326,10 @@ const DOCSTRING_QUOTES: [&str; 2] = ["\"\"\"", "'''"];
 /// a word is looked for only where code names something. Line numbers are
 /// kept: the result has one entry per line.
 fn code_lines(text: &str, style: Style, python: bool) -> Vec<String> {
+    if style != Style::Hash {
+        let code = crate::files::blank(text, style == Style::Slash, false);
+        return code.lines().map(str::to_string).collect();
+    }
     let mut out: Vec<String> = Vec::new();
     let mut in_block: Option<&str> = None;
     for raw in text.lines() {
@@ -373,36 +364,19 @@ fn code_lines(text: &str, style: Style, python: bool) -> Vec<String> {
                 i += 1;
                 continue;
             }
-            match style {
-                Style::Slash => {
-                    if c == '/' && chars.get(i + 1) == Some(&'/') {
-                        break;
-                    }
-                    if c == '/' && chars.get(i + 1) == Some(&'*') {
-                        in_block = Some("*/");
-                        i += 2;
-                        continue;
-                    }
-                    if c == '"' {
-                        quote = Some('"');
-                    }
+            if c == '#' {
+                break;
+            }
+            if python && (c == '"' || c == '\'') {
+                let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
+                if triple {
+                    in_block = DOCSTRING_QUOTES.iter().find(|q| q.starts_with(c)).copied();
+                    i += 3;
+                    continue;
                 }
-                Style::Hash => {
-                    if c == '#' {
-                        break;
-                    }
-                    if python && (c == '"' || c == '\'') {
-                        let triple = chars.get(i + 1) == Some(&c) && chars.get(i + 2) == Some(&c);
-                        if triple {
-                            in_block = DOCSTRING_QUOTES.iter().find(|q| q.starts_with(c)).copied();
-                            i += 3;
-                            continue;
-                        }
-                    }
-                    if c == '"' || c == '\'' {
-                        quote = Some(c);
-                    }
-                }
+            }
+            if c == '"' || c == '\'' {
+                quote = Some(c);
             }
             code.push(c);
             i += 1;

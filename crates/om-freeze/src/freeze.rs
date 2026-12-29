@@ -95,8 +95,21 @@ pub fn verify_root(root: &Path) -> Result<usize, String> {
     let freeze = crate::files::read_text(&path)?;
     let entries = parse_freeze(&freeze)?;
     let n = verify_text(&doc, &freeze)?;
+    if crate::doc::git_is_shallow(root)? {
+        return Err(
+            "verify reads the history of HEAD and this clone is shallow; fetch the full history"
+                .into(),
+        );
+    }
     check_no_removed_entries(root, &entries)?;
     for entry in entries {
+        let ancestor = ["merge-base", "--is-ancestor", &entry.commit, "HEAD"];
+        git(root, &ancestor).map_err(|e| {
+            format!(
+                "entry {}: its commit {} is not in the history of HEAD ({e})",
+                entry.id, entry.commit
+            )
+        })?;
         let then = document_at(root, &entry.commit)?;
         let body = block(&then, &entry.id)
             .map_err(|e| format!("{e} at the recorded commit {}", entry.commit))?;
@@ -146,10 +159,12 @@ fn check_no_removed_entries(root: &Path, current: &[Entry]) -> Result<(), String
                     old.id
                 ));
             };
-            if now.sha256 != old.sha256 || now.commit != old.commit {
+            if **now != old {
                 return Err(format!(
-                    "changed entry {}: recorded in {FREEZE_FILE} at {commit} as {} at {}, now {} at {}",
-                    old.id, old.sha256, old.commit, now.sha256, now.commit
+                    "changed entry {}: recorded in {FREEZE_FILE} at {commit} as `{}`, now `{}`",
+                    old.id,
+                    old.line(),
+                    now.line()
                 ));
             }
         }
@@ -159,13 +174,7 @@ fn check_no_removed_entries(root: &Path, current: &[Entry]) -> Result<(), String
 
 fn rev_parse_optional(root: &Path, spec: &str) -> Result<Option<String>, String> {
     let rev = format!("{spec}^{{commit}}");
-    let out = Command::new("git")
-        .arg("--no-pager")
-        .args(["rev-parse", "--verify", "--quiet", &rev])
-        .current_dir(root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+    let out = git_command(root, &["rev-parse", "--verify", "--quiet", &rev])
         .output()
         .map_err(|e| format!("git rev-parse {spec}: {e}"))?;
     if !out.status.success() {
@@ -290,33 +299,6 @@ pub fn freeze_commit(root: &Path, id: &str, body_now: &str) -> Result<String, St
     found.ok_or_else(|| format!("no commit of {DOCUMENT} holds the block {id} as it is now"))
 }
 
-/// Oldest commit that changed the number of times this id's BEGIN marker
-/// appears in `ONE_MIND.md`.
-pub fn introducing_commit(root: &Path, id: &str) -> Result<String, String> {
-    check_id(id)?;
-    let marker = format!("<!-- PREREG:{id}:BEGIN -->");
-    let stdout = git(
-        root,
-        &[
-            "log",
-            "--reverse",
-            "--format=%H",
-            "-S",
-            &marker,
-            "--",
-            DOCUMENT,
-        ],
-    )?;
-    let text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
-    let commit = text
-        .lines()
-        .next()
-        .ok_or_else(|| format!("no commit adds the block markers for {id}"))?
-        .trim();
-    check_commit(commit)?;
-    Ok(commit.to_string())
-}
-
 /// The text of `ONE_MIND.md` as committed at `commit`, not the working tree.
 pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
     check_commit(commit)?;
@@ -325,15 +307,19 @@ pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| format!("{DOCUMENT} at {commit} is not UTF-8: {e}"))
 }
 
+/// `git` in `root`, deaf to the variables that would point it elsewhere.
+pub(crate) fn git_command(root: &Path, args: &[&str]) -> Command {
+    let mut git = Command::new("git");
+    git.arg("--no-pager").args(args).current_dir(root);
+    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        git.env_remove(var);
+    }
+    git
+}
+
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let shown = args.join(" ");
-    let out = Command::new("git")
-        .arg("--no-pager")
-        .args(args)
-        .current_dir(root)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
+    let out = git_command(root, args)
         .output()
         .map_err(|e| format!("git {shown}: {e}"))?;
     if !out.status.success() {
