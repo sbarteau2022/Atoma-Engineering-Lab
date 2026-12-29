@@ -1,0 +1,23 @@
+PR-GATE-PARITY, read once on 2026-12-29. Actions run 52438778967, GitHub's hosted M1 under the M1's name.
+Provenance: written in this repository; the numbers are in run/*/*-judgement.txt.
+H1  DOES NOT HOLD. One of the eight results passes.
+      setting                  8-bit   4-bit
+      paged-decode-served      FAIL    PASS
+      paged-decode-256         FAIL    FAIL
+      paged-decode-256-turns   FAIL    FAIL
+      paged-decode-512-turns   FAIL    FAIL
+    Every failure is gate 2 (the error where it matters). All other gates pass in every result.
+    Four positions in all, the same ones again and again across the settings:
+      checkpoint  case      position  error    bound    error over bound
+      8-bit       chat-b04  27        0.25129  0.22791  1.103   all four settings
+      8-bit       held-a    7         0.33136  0.31170  1.063   all four settings
+      8-bit       new-b     14        0.21481  0.20597  1.043   three settings (not paged-decode-served)
+      4-bit       held-b    24        0.20799  0.19906  1.045   three settings (not paged-decode-served)
+    So the four settings are not four independent readings: a case of 33 answered positions that a cut does not
+    change gives the same bytes in each.
+H2  HOLDS. A and B are equal in all eight.
+H3  HOLDS as far as it was read: no case of paged-decode-served is R-034's bytes at either checkpoint.
+Decision, as written before the run: the change does not go up as proven, and nothing is run again to get a pass.
+What this does not say: that the change is worse than main. PR-GATE-ROUND read its error as 0.988 of main's over 99,000
+  positions. Main was not run beside it here. MLX's own unmodified kernels failed this judge in 2 of 12 runs, worst 1.05
+  of the bound (judge-control); 1.103 is over that.

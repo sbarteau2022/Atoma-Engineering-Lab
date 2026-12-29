@@ -1,0 +1,13 @@
+control against R-034, chat-b02: other
+control against R-034, chat-b04: other
+control against R-034, p1-64: other
+control against R-034, p1-256: other
+control against R-034, p1-1024: other
+control against R-034, one: other
+control against R-034, new-a: other
+control against R-034, new-b: other
+control against R-034, new-c: other
+control against R-034, held-a: other
+control against R-034, held-b: other
+control against R-034, held-c: other
+control against R-034, held-d: other
