@@ -37,8 +37,16 @@ Each finding below was run, in a scratch test built from the helpers of `tests/f
 FR-1 to FR-8 are fixed, each with a test in `tests/frontier.rs` that failed before. Predictions: A1 held (the earlier tests are unedited; their helpers gained two fields). A2 held: three runs, two of them killed and resumed, give the same log bytes. A3 failed in part: no log byte differs, but `codec.rs` loses 20 lines, not 40, because the reader has no byte string, bool or f64 of its own. A4 held: 414 MiB at the peak before; 312 MiB after.
 
 Limits left:
-- A change under `target/`, `node_modules/`, `__pycache__/` or `.pytest_cache/` neither voids an order nor stops a merge.
+- Folders named `target`, `node_modules`, `__pycache__` or `.pytest_cache` are not read (see the fix round below).
 - A gate word that holds a path inside a longer text, such as a line of shell, is not seen.
 - Over many merges a metric may fall by more than the baseline's noise (C91).
 - The target is read before the merge, not locked: a write between that read and the merge is not seen.
 - A log left at `MergeIntent` by the earlier build holds no reviewed change and is refused.
+
+## Fix round after the review of 2026-12-29
+
+Each is fixed with a test in `tests/frontier.rs` that failed before. A rollback reads the paths again and, when one is neither as before the merge nor as after it, rolls back nothing and names it; a rollback removes the folders the merge made. The reviewer reads the pinned preregistration. A merge refused because the target moved, and a copy that cannot be read, are logged with the tokens spent. A file keeps its mode. A log cut off before its first `HEAD` starts again.
+
+Behaviour that changed: build output is not read, so an order's copy holds none of it. A gate that needs `node_modules` or a built `target` has to make it in the copy. In the tree state of a rollback snapshot a file with a mode other than 644 is written with tag 2 and four bytes of mode; snapshots of the released format still read.
+
+The limit "the target is read before the merge, not locked" stays.

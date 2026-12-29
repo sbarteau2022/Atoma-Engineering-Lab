@@ -68,6 +68,7 @@ fn list(items: &BTreeSet<String>) -> String {
 fn section_8_6(doc: &str) -> Result<String, String> {
     let lines = crate::files::section(doc, "### 8.6")?;
     let lines = lines.ok_or("ONE_MIND.md has no §8.6 heading")?;
+    crate::files::table(&lines, "§8.6")?;
     Ok(crate::files::text_of(&lines))
 }
 

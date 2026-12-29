@@ -41,10 +41,20 @@ What the gates refuse now that they passed before: a link anywhere they walk or 
 **Limits.**
 - FZ-11 stays. One reason phrase excuses every path of its Evidence cell. Markdown is scanned in `crates/` and the root only: widening would refuse files under `third_party/` and `scripts/` that are neither plans nor evidence.
 - Files under `harness/` and `parity/` of a copy are not listed in its manifest and are held to nothing.
-- A `target` folder outside `src`, `tests`, `benches` and `examples` is taken for build output and not read.
-- The `cfg` reading decides only what the words alone decide: `feature = ...` and the like count as compiled. A `macro_rules!` body counts when any file of the workspace calls a macro of that name.
+- A `target` folder outside `src`, `tests`, `benches` and `examples` is not read only when git ignores it.
+- The `cfg` reading decides only what the words alone decide: `feature = ...` and the like count as compiled. A `macro_rules!` body counts when it is called from outside every macro body, or from the body of one that counts, by name alone.
 - prov syn reads shell and Python line by line, as before.
 
 Predictions: A1 held. A2 failed: `src` grew from 5160 to 5255 lines; the shared reader removed the copies, and the lexer, the new refusals and their messages cost more than it saved. A3 held (under 40 lines, no manifest refused). A4 failed at first (`check prov syn` 17 % slower with the new lexer) and holds after the lexer skips bytes that start nothing (faster than before).
 
 Math: `src` has no floating point; the crate denies it outside tests. The list in `scripts/checks/crate_math.toml` needs an empty `[om-freeze]` section, which is the orchestrator's file.
+
+## Fix round after the review of 2026-12-29
+
+`tests/planted.rs` holds one test or more for each finding, each seen failing before. One fence rule (CommonMark) serves the section and the table readers; every line directly under a table row is a row; a document without §9.1 is refused. `verify` reads every version of the freeze file that any commit made, side branches and merges included, in one listing, and takes no replaced object or graft.
+
+Two lists in the code excuse named paths, both to be emptied:
+- `prov::PROVENANCE_OWED`: two files the wider scan came to read that have no Provenance line and are not this crate's.
+- `intake::OWN_RECORDS`: `sandbox/crate-audit` and `sandbox/tokenizer`, which hold files of our own and have no §4.6 row.
+
+Limit: `freeze_commit`, which picks the commit a new entry records, still walks first parents. It decides what is written, not what is accepted: `verify` checks the block at the recorded commit.

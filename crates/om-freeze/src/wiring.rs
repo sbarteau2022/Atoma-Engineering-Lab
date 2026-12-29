@@ -638,6 +638,7 @@ fn public_items(c: &CrateSrc, m: &str) -> Vec<String> {
 fn section_8_7(doc: &str) -> Result<String, String> {
     let lines = crate::files::section(doc, "### 8.7")?;
     let lines = lines.ok_or("ONE_MIND.md has no §8.7 heading (the wiring ledger)")?;
+    crate::files::table(&lines, "§8.7")?;
     Ok(crate::files::text_of(&lines))
 }
 
@@ -645,6 +646,7 @@ fn read_rows(section: &str) -> Result<Vec<Row>, String> {
     let mut rows = Vec::new();
     let mut in_table = false;
     let mut saw_sep = false;
+    let mut ended = false;
     let mut seen = BTreeSet::new();
     for (idx, raw) in section.lines().enumerate() {
         let line = raw.trim();
@@ -662,7 +664,11 @@ fn read_rows(section: &str) -> Result<Vec<Row>, String> {
             continue;
         }
         if !line.starts_with('|') {
-            break;
+            ended = true;
+            continue;
+        }
+        if ended {
+            return Err(format!("§8.7 row {n} stands after the table ended: {line}"));
         }
         let c = cells(line)
             .ok_or_else(|| format!("§8.7 row {n} cannot be read (no closing '|'): {line}"))?;
@@ -719,9 +725,14 @@ pub fn read_workspace(root: &Path) -> Result<Vec<CrateSrc>, String> {
         tomls.push((root.join(m), name, t));
     }
     let names: BTreeSet<String> = tomls.iter().map(|(_, n, _)| n.clone()).collect();
+    let manifests: BTreeMap<String, Manifest> = tomls
+        .iter()
+        .map(|(_, n, t)| (n.clone(), read_manifest(t, &names)))
+        .collect();
+    let mut links = runtime_deps(&manifests);
     let mut out = Vec::new();
-    for (dir, name, t) in tomls {
-        let deps = runtime_deps(&t, &names);
+    for (dir, name, _) in tomls {
+        let deps = links.remove(&name).unwrap_or_default();
         let src = dir.join("src");
         let mut files = BTreeMap::new();
         let mut modules = Vec::new();
@@ -819,14 +830,27 @@ fn package_name(toml: &str) -> Option<String> {
     None
 }
 
-/// Workspace crates a build with default features links: those under
-/// `[dependencies]` and `[target.*.dependencies]`, an optional one only when
-/// the default features turn it on.
-fn runtime_deps(toml: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
+/// What one manifest says of its workspace dependencies and its features.
+#[derive(Default)]
+struct Manifest {
+    /// Workspace crates under `[dependencies]` and `[target.*.dependencies]`:
+    /// whether optional, and the features asked of each.
+    deps: BTreeMap<String, (bool, Vec<String>)>,
+    features: BTreeMap<String, Vec<String>>,
+}
+
+/// The strings of an array, or of one value.
+fn strings(value: &str) -> impl Iterator<Item = String> + '_ {
+    value
+        .split(['"', '\''])
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+}
+
+fn read_manifest(toml: &str, names: &BTreeSet<String>) -> Manifest {
     let mut header: Vec<String> = Vec::new();
-    let mut deps = BTreeSet::new();
-    let mut optional = BTreeSet::new();
-    let mut features: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut out = Manifest::default();
     for st in statements(toml) {
         let (full, value) = if st.text.starts_with('[') {
             header = split_dotted(st.text.trim_matches(['[', ']']));
@@ -839,8 +863,8 @@ fn runtime_deps(toml: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
             continue;
         };
         if full.len() == 2 && full[0] == "features" {
-            let on = value.split(['"', '\'']).skip(1).step_by(2);
-            features.insert(full[1].clone(), on.map(str::to_string).collect());
+            out.features
+                .insert(full[1].clone(), strings(&value).collect());
         }
         let at = match full.first().map(String::as_str) {
             Some("dependencies") => 1,
@@ -850,56 +874,146 @@ fn runtime_deps(toml: &str, names: &BTreeSet<String>) -> BTreeSet<String> {
         let Some(name) = full.get(at).filter(|n| names.contains(*n)) else {
             continue;
         };
-        deps.insert(name.clone());
-        let attr = full.get(at + 1).is_some_and(|a| a == "optional") && value == "true";
-        if attr || value.contains("optional=true") {
-            optional.insert(name.clone());
+        let (optional, asked) = out.deps.entry(name.clone()).or_default();
+        match full.get(at + 1).map(String::as_str) {
+            Some("optional") => *optional |= value == "true",
+            Some("features") => asked.extend(strings(&value)),
+            _ => {
+                *optional |= value.contains("optional=true");
+                let list = ["{features=[", ",features=["]
+                    .iter()
+                    .find_map(|k| value.split_once(k));
+                if let Some((_, list)) = list {
+                    asked.extend(strings(list.split(']').next().unwrap_or(list)));
+                }
+            }
         }
     }
-    let mut on = BTreeSet::new();
-    let mut stack = features.get("default").cloned().unwrap_or_default();
-    while let Some(item) = stack.pop() {
-        let name = item.trim_start_matches("dep:");
-        let name = name.split('/').next().unwrap_or(name);
-        if !name.ends_with('?') && on.insert(name.to_string()) {
-            stack.extend(features.get(name).cloned().unwrap_or_default());
-        }
-    }
-    deps.retain(|d| !optional.contains(d) || on.contains(d));
-    deps
+    out
 }
 
-/// Blank the body of each `macro_rules!` that no file of the workspace calls:
-/// what such a body names is named by nothing that is compiled.
-fn strip_unused_macros(crates: &mut [CrateSrc]) {
-    let all: Vec<String> = crates
-        .iter()
-        .flat_map(|c| c.files.values().cloned())
+/// The workspace crates each member links when every member is built with its
+/// default features and whatever its users ask of it: an optional one only
+/// when a feature turns it on.
+fn runtime_deps(manifests: &BTreeMap<String, Manifest>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut on: BTreeMap<&str, BTreeSet<String>> = manifests
+        .keys()
+        .map(|n| (n.as_str(), BTreeSet::from(["default".to_string()])))
         .collect();
-    let called = |name: &str| {
-        let call = format!("{name}!");
-        all.iter().any(|t| {
-            t.match_indices(&call)
-                .any(|(i, _)| i == 0 || !is_word(t.as_bytes()[i - 1]))
-        })
-    };
-    for text in crates.iter_mut().flat_map(|c| c.files.values_mut()) {
-        let mut from = 0;
-        while let Some(i) = text[from..].find("macro_rules!") {
-            from += i + "macro_rules!".len();
-            let rest = text[from..].trim_start();
-            let name: String = rest.chars().take_while(|c| is_word(*c as u8)).collect();
-            let Some(open) = text[from..].find('{').map(|j| from + j) else {
-                break;
-            };
-            let end = matching(&text[open..], b'{', b'}').map_or(text.len(), |j| open + j);
-            if !called(&name) {
-                let gone: String = text[open + 1..end]
-                    .chars()
-                    .map(|c| if c == '\n' { c } else { ' ' })
-                    .collect();
-                text.replace_range(open + 1..end, &gone);
+    loop {
+        let mut grew: Vec<(String, String)> = Vec::new();
+        let mut links = BTreeMap::new();
+        for (name, m) in manifests {
+            // Features of this crate, and the dependencies they name.
+            let mut turned = BTreeSet::new();
+            let mut stack: Vec<String> = on[name.as_str()].iter().cloned().collect();
+            let mut seen = BTreeSet::new();
+            while let Some(item) = stack.pop() {
+                if !seen.insert(item.clone()) {
+                    continue;
+                }
+                stack.extend(m.features.get(&item).cloned().unwrap_or_default());
+                let plain = item.trim_start_matches("dep:");
+                match plain.split_once('/') {
+                    Some((dep, feature)) => {
+                        let weak = dep.ends_with('?');
+                        let dep = dep.trim_end_matches('?');
+                        if !weak {
+                            turned.insert(dep.to_string());
+                        }
+                        grew.push((dep.to_string(), feature.to_string()));
+                    }
+                    None => {
+                        turned.insert(plain.to_string());
+                    }
+                }
             }
+            let linked: BTreeSet<String> = m
+                .deps
+                .iter()
+                .filter(|(d, (optional, _))| !optional || turned.contains(*d))
+                .map(|(d, _)| d.clone())
+                .collect();
+            for d in &linked {
+                grew.extend(m.deps[d].1.iter().map(|f| (d.clone(), f.clone())));
+            }
+            links.insert(name.clone(), linked);
+        }
+        let mut changed = false;
+        for (krate, feature) in grew {
+            if let Some(set) = on.get_mut(krate.as_str()) {
+                changed |= set.insert(feature);
+            }
+        }
+        if !changed {
+            return links;
+        }
+    }
+}
+
+/// Blank the body of each `macro_rules!` that nothing compiled calls: one is
+/// called from outside every macro body, or from the body of a called one.
+fn strip_unused_macros(crates: &mut [CrateSrc]) {
+    // Name, and the body as (crate, file, start, end).
+    let mut defs: Vec<(String, usize, PathBuf, usize, usize)> = Vec::new();
+    for (krate, c) in crates.iter().enumerate() {
+        for (path, text) in &c.files {
+            let mut from = 0;
+            while let Some(i) = text[from..].find("macro_rules!") {
+                from += i + "macro_rules!".len();
+                let rest = text[from..].trim_start();
+                let name: String = rest.chars().take_while(|c| is_word(*c as u8)).collect();
+                let Some(open) = text[from..].find(['{', '(', '[']).map(|j| from + j) else {
+                    break;
+                };
+                let (a, z) = match text.as_bytes()[open] {
+                    b'{' => (b'{', b'}'),
+                    b'(' => (b'(', b')'),
+                    _ => (b'[', b']'),
+                };
+                let end = matching(&text[open..], a, z).map_or(text.len(), |j| open + j);
+                defs.push((name, krate, path.clone(), open + 1, end.max(open + 1)));
+            }
+        }
+    }
+    let blank = |text: &mut String, start: usize, end: usize| {
+        let gone: String = text[start..end]
+            .bytes()
+            .map(|c| if c == b'\n' { '\n' } else { ' ' })
+            .collect();
+        text.replace_range(start..end, &gone);
+    };
+    let mut outside: Vec<BTreeMap<PathBuf, String>> =
+        crates.iter().map(|c| c.files.clone()).collect();
+    for (_, krate, path, start, end) in &defs {
+        if let Some(text) = outside[*krate].get_mut(path) {
+            blank(text, *start, *end);
+        }
+    }
+    let calls = |text: &str, name: &str| {
+        text.match_indices(&format!("{name}!"))
+            .any(|(i, _)| i == 0 || !is_word(text.as_bytes()[i - 1]))
+    };
+    let mut live: BTreeSet<&str> = BTreeSet::new();
+    let mut texts: Vec<&str> = outside
+        .iter()
+        .flat_map(|c| c.values().map(String::as_str))
+        .collect();
+    while let Some(text) = texts.pop() {
+        for (name, krate, path, start, end) in &defs {
+            if !live.contains(name.as_str()) && calls(text, name) {
+                live.insert(name);
+                texts.extend(crates[*krate].files.get(path).map(|t| &t[*start..*end]));
+            }
+        }
+    }
+    let dead: Vec<_> = defs
+        .iter()
+        .filter(|d| !live.contains(d.0.as_str()))
+        .collect();
+    for (_, krate, path, start, end) in dead {
+        if let Some(text) = crates[*krate].files.get_mut(path) {
+            blank(text, *start, *end);
         }
     }
 }
@@ -940,7 +1054,7 @@ fn mod_decls(text: &str) -> Vec<String> {
 // ---------------------------------------------------------------- lexing
 
 /// Blank comments and the insides of string and char literals, then blank
-/// every item under `#[cfg(test)]`. Newlines stay, so offsets stay.
+/// every item no build without tests compiles. Newlines stay, so offsets stay.
 pub fn clean(src: &str) -> String {
     strip_cfg_test(&crate::files::blank(src, true, true))
 }
@@ -949,8 +1063,10 @@ pub fn clean(src: &str) -> String {
 /// alone decides it.
 fn cfg_value(predicate: &str) -> Option<bool> {
     let p = predicate.trim();
-    if p == "test" {
-        return Some(false);
+    match p {
+        "test" | "false" => return Some(false),
+        "true" => return Some(true),
+        _ => {}
     }
     let (head, rest) = p.split_once('(')?;
     let mut parts = Vec::new();
@@ -990,50 +1106,40 @@ fn cfg_value(predicate: &str) -> Option<bool> {
     }
 }
 
-/// `text` with every item no build without tests compiles blanked.
+/// `text` with every item no build without tests compiles blanked: under
+/// `#[test]`, `#[bench]` or a `cfg` that is false, and the whole block or file
+/// that holds such a `#![cfg(..)]`.
 fn strip_cfg_test(text: &str) -> String {
     let mut out = text.as_bytes().to_vec();
     let b = text.as_bytes();
     let mut from = 0;
-    while let Some(i) = text[from..].find("#[cfg(") {
+    while let Some(i) = text[from..].find('#') {
         let at = from + i;
-        from = at + "#[cfg(".len();
-        let Some(end) = matching(&text[from - 1..], b'(', b')').map(|e| from - 1 + e) else {
+        from = at + 1;
+        let inner = b.get(at + 1) == Some(&b'!');
+        let open = at + 1 + usize::from(inner);
+        if b.get(open) != Some(&b'[') {
+            continue;
+        }
+        let Some(close) = matching(&text[open..], b'[', b']').map(|j| open + j) else {
             continue;
         };
-        if cfg_value(&text[from..end]) != Some(false) || b.get(end + 1) != Some(&b']') {
+        let attr = text[open + 1..close].trim();
+        let test = !inner && matches!(attr, "test" | "bench");
+        let off = attr
+            .strip_prefix("cfg")
+            .map(str::trim_start)
+            .and_then(|a| a.strip_prefix('(')?.strip_suffix(')'))
+            .is_some_and(|p| cfg_value(p) == Some(false));
+        if !test && !off {
             continue;
         }
-        let mut j = end + 2;
-        // Further attributes.
-        loop {
-            while j < b.len() && b[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if b.get(j) == Some(&b'#') && b.get(j + 1) == Some(&b'[') {
-                match matching(&text[j + 1..], b'[', b']') {
-                    Some(k) => j = j + 1 + k + 1,
-                    None => break,
-                }
-            } else {
-                break;
-            }
-        }
-        // The item: up to `;` at depth 0 or a balanced `{ .. }`.
-        let mut k = j;
-        let mut end = b.len();
-        while k < b.len() {
-            if b[k] == b';' {
-                end = k + 1;
-                break;
-            }
-            if b[k] == b'{' {
-                end = matching(&text[k..], b'{', b'}').map_or(b.len(), |m| k + m + 1);
-                break;
-            }
-            k += 1;
-        }
-        for c in &mut out[at..end] {
+        let (start, end) = if inner {
+            enclosing(b, at)
+        } else {
+            (at, item_end(text, close + 1))
+        };
+        for c in &mut out[start..end] {
             if *c != b'\n' {
                 *c = b' ';
             }
@@ -1041,4 +1147,96 @@ fn strip_cfg_test(text: &str) -> String {
         from = end.max(at + 1);
     }
     String::from_utf8(out).unwrap_or_default()
+}
+
+/// The inside of the braces that hold byte `at`, or the whole text.
+fn enclosing(b: &[u8], at: usize) -> (usize, usize) {
+    let mut depth = 0usize;
+    let start = b[..at]
+        .iter()
+        .rposition(|&c| {
+            depth += usize::from(c == b'}');
+            let opens = c == b'{' && depth == 0;
+            depth -= usize::from(c == b'{' && !opens);
+            opens
+        })
+        .map_or(0, |i| i + 1);
+    let mut depth = 0usize;
+    let end = b[at..]
+        .iter()
+        .position(|&c| {
+            depth += usize::from(c == b'{');
+            let closes = c == b'}' && depth == 0;
+            depth -= usize::from(c == b'}' && !closes);
+            closes
+        })
+        .map_or(b.len(), |i| at + i);
+    (start, end)
+}
+
+/// Where the item that follows an attribute at `from` ends: past its `;` or
+/// `{ .. }` outside brackets. A field, a variant or a match arm ends at its
+/// `,`, or before the bracket that holds it.
+fn item_end(text: &str, from: usize) -> usize {
+    let b = text.as_bytes();
+    let mut j = from;
+    // Further attributes.
+    loop {
+        while j < b.len() && b[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        if !text[j..].starts_with("#[") {
+            break;
+        }
+        match matching(&text[j + 1..], b'[', b']') {
+            Some(k) => j += k + 2,
+            None => break,
+        }
+    }
+    let word = |s: &str| s.len() - s.trim_start_matches(|c: char| is_word(c as u8)).len();
+    let mut head = &text[j..];
+    if &head[..word(head)] == "pub" {
+        head = head[3..].trim_start();
+        if head.starts_with('(') {
+            head = matching(head, b'(', b')').map_or("", |k| head[k + 1..].trim_start());
+        }
+    }
+    let item = [
+        "async",
+        "const",
+        "enum",
+        "extern",
+        "fn",
+        "impl",
+        "let",
+        "macro_rules",
+        "mod",
+        "static",
+        "struct",
+        "trait",
+        "type",
+        "union",
+        "unsafe",
+        "use",
+    ]
+    .contains(&&head[..word(head)]);
+    let (mut depth, mut angle) = (0usize, 0usize);
+    for k in j..b.len() {
+        match b[k] {
+            b'(' | b'[' => depth += 1,
+            b')' | b']' | b'}' if depth == 0 => return k,
+            b')' | b']' => depth -= 1,
+            b'<' => angle += 1,
+            b'>' if k > 0 && b[k - 1] != b'-' && b[k - 1] != b'=' => {
+                angle = angle.saturating_sub(1)
+            }
+            b';' if depth == 0 => return k + 1,
+            b',' if depth == 0 && angle == 0 && !item => return k + 1,
+            b'{' if depth == 0 => {
+                return matching(&text[k..], b'{', b'}').map_or(b.len(), |m| k + m + 1);
+            }
+            _ => {}
+        }
+    }
+    b.len()
 }

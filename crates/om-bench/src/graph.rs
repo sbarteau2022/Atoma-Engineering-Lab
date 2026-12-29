@@ -280,6 +280,28 @@ pub fn parse_edge_file(bytes: &[u8]) -> Result<Graph, Refuse> {
     })
 }
 
+/// Nodes of the largest connected component of `g`, without its distances.
+pub(crate) fn largest_component_size(g: &Graph) -> usize {
+    let mut seen = vec![false; g.nodes()];
+    let mut largest = 0;
+    for start in 0..g.nodes() {
+        if std::mem::replace(&mut seen[start], true) {
+            continue;
+        }
+        let (mut size, mut stack) = (0, vec![start]);
+        while let Some(u) = stack.pop() {
+            size += 1;
+            for &v in g.neighbours(u) {
+                if !std::mem::replace(&mut seen[v as usize], true) {
+                    stack.push(v as usize);
+                }
+            }
+        }
+        largest = largest.max(size);
+    }
+    largest
+}
+
 /// Build the largest connected component of `g` with its exact distance matrix.
 pub fn largest_component(g: &Graph) -> Result<Component, Refuse> {
     let n_total = g.nodes();

@@ -29,6 +29,7 @@ use om_ir::digest::{unhex, Digest32};
 use om_ir::OmError;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 pub const LOG_MAGIC: &[u8; 15] = b"om-frontier-log";
@@ -136,6 +137,19 @@ pub fn decode_frames(bytes: &[u8]) -> Result<Vec<Entry>, OmError> {
     Ok(out)
 }
 
+/// Whether `bytes` are no more than the start of a log: its head and at most
+/// one frame, whole or cut.
+fn never_begun(bytes: &[u8]) -> bool {
+    let head = LOG_MAGIC.len() + 2;
+    let magic = bytes.len().min(LOG_MAGIC.len());
+    let first = bytes.get(head..head + 4).map_or(bytes.len(), |n| {
+        let mut len = [0; 4];
+        len.copy_from_slice(n);
+        head + 4 + u32::from_le_bytes(len) as usize + 32
+    });
+    bytes[..magic] == LOG_MAGIC[..magic] && bytes.len() <= first.max(head + 4)
+}
+
 impl FrontierLog {
     pub fn log_path(dir: &Path) -> PathBuf {
         dir.join("log.bin")
@@ -153,13 +167,13 @@ impl FrontierLog {
             return Ok(None);
         }
         let bytes = fs::read(&lp).map_err(|e| refuse("cannot read the log", e))?;
-        let mut frames = decode_frames(&bytes)?;
-        // `create` died before the first `HEAD`: nothing was done under this
-        // log, so it is made again.
-        if !Self::head_path(dir).exists() && frames.len() <= 1 {
+        // `HEAD` is written after the first frame is synced, so a log without
+        // it that holds no second frame was never begun: it is made again.
+        if !Self::head_path(dir).exists() && never_begun(&bytes) {
             fs::remove_file(&lp).map_err(|e| refuse("cannot remove a log never begun", e))?;
             return Ok(None);
         }
+        let mut frames = decode_frames(&bytes)?;
         let head_text =
             fs::read_to_string(Self::head_path(dir)).map_err(|e| refuse("cannot read HEAD", e))?;
         let head = parse_hex(&head_text)
@@ -181,7 +195,7 @@ impl FrontierLog {
                     keep.extend_from_slice(&body);
                     keep.extend_from_slice(&f.digest.0);
                 }
-                write_replace(&lp, &keep)?;
+                write_replace(&lp, &keep, None)?;
             } else {
                 return Err(refuse(
                     "the log does not end at HEAD",
@@ -261,6 +275,7 @@ impl FrontierLog {
         write_replace(
             &Self::head_path(&self.dir),
             format!("{}\n", hex(&digest)).as_bytes(),
+            None,
         )?;
         self.entries.push(Entry {
             seq,
@@ -277,11 +292,20 @@ impl FrontierLog {
     }
 }
 
-pub(crate) fn write_replace(path: &Path, bytes: &[u8]) -> Result<(), OmError> {
-    let tmp = path.with_extension("tmp");
+/// Put `bytes` at `path` through a file beside it, so that `path` holds the old
+/// bytes or the new ones. With `mode`, the file has it from before its first
+/// byte is readable.
+pub(crate) fn write_replace(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<(), OmError> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".om-frontier-tmp");
+    let tmp = PathBuf::from(tmp);
     {
         let mut f = fs::File::create(&tmp)
             .map_err(|e| refuse("cannot write a file", format!("{}: {e}", tmp.display())))?;
+        if let Some(mode) = mode {
+            f.set_permissions(fs::Permissions::from_mode(mode))
+                .map_err(|e| refuse("cannot write a file", e))?;
+        }
         f.write_all(bytes)
             .map_err(|e| refuse("cannot write a file", e))?;
         f.sync_all().map_err(|e| refuse("cannot sync a file", e))?;
@@ -299,7 +323,10 @@ pub struct Blobs {
 impl Blobs {
     pub fn open(loop_dir: &Path) -> Result<Blobs, OmError> {
         let dir = loop_dir.join("blobs");
-        fs::create_dir_all(&dir).map_err(|e| refuse("cannot create the blob folder", e))?;
+        // Blobs hold bytes of the target's files, private ones included.
+        fs::create_dir_all(&dir)
+            .and_then(|()| fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)))
+            .map_err(|e| refuse("cannot create the blob folder", e))?;
         Ok(Blobs { dir })
     }
 
@@ -307,7 +334,7 @@ impl Blobs {
         let d = sha(bytes);
         let p = self.dir.join(hex(&d));
         if !p.exists() {
-            write_replace(&p, bytes)?;
+            write_replace(&p, bytes, None)?;
         }
         Ok(d)
     }

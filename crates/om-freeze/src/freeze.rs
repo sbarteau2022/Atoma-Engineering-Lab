@@ -48,23 +48,6 @@ pub fn find_root(start: &Path) -> Result<PathBuf, String> {
     Err(format!("no {DOCUMENT} found from {}", start.display()))
 }
 
-/// Walk up from the crate directory to the workspace root whose `Cargo.toml`
-/// mentions `crates/om-freeze`.
-pub fn workspace_root() -> PathBuf {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    loop {
-        if dir.join("Cargo.toml").exists() {
-            let body = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
-            if body.contains("crates/om-freeze") {
-                return dir;
-            }
-        }
-        if !dir.pop() {
-            panic!("could not find workspace root");
-        }
-    }
-}
-
 /// Recompute every entry against the text. Fails on an empty freeze file,
 /// a changed block, a missing or unterminated block, repeated markers, or a
 /// second entry for one id. It does not look at git; [`verify_root`] does.
@@ -125,31 +108,43 @@ pub fn verify_root(root: &Path) -> Result<usize, String> {
 }
 
 fn check_no_removed_entries(root: &Path, current: &[Entry]) -> Result<(), String> {
+    // Every version of the file that any commit made, side branches and
+    // merges included. One command lists them, and each is read once.
     let stdout = git(
         root,
-        &["log", "--first-parent", "--format=%H", "--", FREEZE_FILE],
+        &[
+            "log",
+            "--full-history",
+            "-m",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--format=%H",
+            "--",
+            FREEZE_FILE,
+        ],
     )?;
     let log_text = String::from_utf8(stdout).map_err(|e| format!("git log: {e}"))?;
-    let mut commits: Vec<String> = log_text
-        .lines()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
-    if let Some(last) = commits.first().cloned() {
-        let parent_spec = format!("{last}~1");
-        if let Some(parent) = rev_parse_optional(root, &parent_spec)? {
-            if !commits.contains(&parent) {
-                commits.push(parent);
-            }
+    let mut versions: Vec<(&str, &str)> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut commit = "";
+    for line in log_text.lines().filter(|l| !l.is_empty()) {
+        let Some(change) = line.strip_prefix(':') else {
+            commit = line;
+            continue;
+        };
+        // `mode mode old new status`; an object of zeros is no file.
+        let new = change.split_whitespace().nth(3).unwrap_or("");
+        if new.bytes().any(|b| b != b'0') && seen.insert(new) {
+            versions.push((commit, new));
         }
     }
     let current_map: std::collections::BTreeMap<&str, &Entry> =
         current.iter().map(|e| (e.id.as_str(), e)).collect();
-    for commit in commits {
-        let Some(old_freeze) = freeze_at_optional(root, &commit)? else {
-            continue;
-        };
+    for (commit, object) in versions {
+        let bytes = git(root, &["cat-file", "blob", object])?;
+        let old_freeze = String::from_utf8(bytes)
+            .map_err(|e| format!("{FREEZE_FILE} at {commit} is not UTF-8: {e}"))?;
         let old_entries =
             parse_freeze(&old_freeze).map_err(|e| format!("{FREEZE_FILE} at {commit}: {e}"))?;
         for old in old_entries {
@@ -170,36 +165,6 @@ fn check_no_removed_entries(root: &Path, current: &[Entry]) -> Result<(), String
         }
     }
     Ok(())
-}
-
-fn rev_parse_optional(root: &Path, spec: &str) -> Result<Option<String>, String> {
-    let rev = format!("{spec}^{{commit}}");
-    let out = git_command(root, &["rev-parse", "--verify", "--quiet", &rev])
-        .output()
-        .map_err(|e| format!("git rev-parse {spec}: {e}"))?;
-    if !out.status.success() {
-        return Ok(None);
-    }
-    let sha = String::from_utf8(out.stdout)
-        .map_err(|e| format!("git rev-parse {spec}: {e}"))?
-        .trim()
-        .to_string();
-    check_commit(&sha)?;
-    Ok(Some(sha))
-}
-
-fn freeze_at_optional(root: &Path, commit: &str) -> Result<Option<String>, String> {
-    check_commit(commit)?;
-    let listed = git(root, &["ls-tree", "--name-only", commit, "--", FREEZE_FILE])?;
-    let listed = String::from_utf8(listed).map_err(|e| format!("git ls-tree {commit}: {e}"))?;
-    if listed.trim() != FREEZE_FILE {
-        return Ok(None);
-    }
-    let spec = format!("{commit}:{FREEZE_FILE}");
-    let bytes = git(root, &["show", &spec])?;
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|e| format!("{FREEZE_FILE} at {commit} is not UTF-8: {e}"))
 }
 
 /// Append one id. Writes nothing when the block does not state it is frozen,
@@ -307,13 +272,26 @@ pub fn document_at(root: &Path, commit: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|e| format!("{DOCUMENT} at {commit} is not UTF-8: {e}"))
 }
 
-/// `git` in `root`, deaf to the variables that would point it elsewhere.
+/// `git` in `root`, deaf to the variables that would point it elsewhere, and
+/// reading the history as it was written: no replaced objects, no grafts.
 pub(crate) fn git_command(root: &Path, args: &[&str]) -> Command {
     let mut git = Command::new("git");
     git.arg("--no-pager").args(args).current_dir(root);
-    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+    ] {
         git.env_remove(var);
     }
+    git.env("GIT_NO_REPLACE_OBJECTS", "1");
+    git.env("GIT_GRAFT_FILE", "/dev/null");
     git
 }
 

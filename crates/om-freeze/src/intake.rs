@@ -40,10 +40,6 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// The start of §4's header in `ONE_MIND.md`.
-pub const SECTION_START: &str = "## 4. ";
-/// What ends §4: the next `## ` header.
-pub const SECTION_END: &str = "\n## ";
 /// Parity artifacts live under this prefix.
 pub const PARITY_PREFIX: &str = "evidence/intake/";
 pub const PARITY_INFIX: &str = "/parity/";
@@ -110,8 +106,8 @@ pub enum Finding {
     ParityWithoutHarness { record: String, artifact: String },
     /// A row names a harness that does not exist.
     MissingHarness { record: String, path: String },
-    /// A `sandbox/<record>/MANIFEST.sha256` exists on disk but no row of
-    /// §4.6 names it. The sandbox is orphaned.
+    /// A folder of `sandbox/`, or a manifest of a removed copy, that no row
+    /// of §4.6 names.
     OrphanManifest { path: PathBuf },
 }
 
@@ -235,14 +231,12 @@ pub fn read_rows(doc: &str) -> Result<Vec<Row>, String> {
     let records = crate::files::section(&section_4, "### 4.6")?
         .ok_or("§4.6 (`### 4.6 `) not found inside §4")?;
     let mut rows = Vec::new();
-    for (_, line) in records {
-        if !line.trim_start().starts_with('|') {
+    for (n, cells) in crate::files::table(&records, "§4.6")? {
+        let first = cells.first().copied().unwrap_or_default();
+        if first == "Record" {
             continue;
         }
-        let first = line.split('|').nth(1).unwrap_or("").trim().to_string();
-        if first == "Record" || first.chars().all(|c| c == '-' || c == ':' || c == ' ') {
-            continue;
-        }
+        let line = records.iter().find(|r| r.0 == n).map_or("", |r| r.1);
         rows.push(Row {
             record: first.trim_matches('`').to_string(),
             text: line.to_string(),
@@ -424,6 +418,8 @@ pub fn check_intake_parity_with_doc(root: &Path, doc: &str) -> Result<Vec<Findin
         let removed = removed_copies(&row.text);
         for (manifest, name) in &removed {
             named_manifests.push(manifest.clone());
+            // A copy still on disk is reported as that, not as unnamed too.
+            named_manifests.push(format!("{SANDBOX_PREFIX}{name}{MANIFEST_SUFFIX}"));
             verify_removed(root, row, manifest, name, &mut findings)?;
         }
         if dirs.is_empty() && removed.is_empty() {
@@ -593,7 +589,13 @@ fn extract_path_tokens(text: &str, prefix: &str) -> Vec<String> {
     out
 }
 
-/// The manifests in the tree: of the copies, and of the removed ones.
+/// Folders of `sandbox/` that no row of §4.6 names because they are no
+/// copies: this repository's own audit scripts and tokenizer parity programs,
+/// which §8.9 keeps.
+const OWN_RECORDS: &[&str] = &["crate-audit", "tokenizer"];
+
+/// The manifests in the tree, of the copies and of the removed ones, and the
+/// one each folder of `sandbox/` should have.
 fn list_disk_manifests(root: &Path) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     for prefix in [SANDBOX_PREFIX, PARITY_PREFIX] {
@@ -609,7 +611,11 @@ fn list_disk_manifests(root: &Path) -> Result<Vec<String>, String> {
             let Some(name) = name_os.to_str() else {
                 continue;
             };
-            if entry.path().join("MANIFEST.sha256").exists() {
+            // Every folder of `sandbox/` needs a row, with a manifest or
+            // without one, but those that hold files of our own.
+            let copy =
+                prefix == SANDBOX_PREFIX && entry.path().is_dir() && !OWN_RECORDS.contains(&name);
+            if copy || entry.path().join("MANIFEST.sha256").exists() {
                 out.push(format!("{prefix}{name}{MANIFEST_SUFFIX}"));
             }
         }
@@ -745,6 +751,8 @@ fn split_hash_and_path(line: &str) -> Option<(&str, &str)> {
     }
     let (hash, rest) = line.split_at(i);
     let path = rest.trim_start();
+    // `sha256sum -b` marks the path of a file read as binary.
+    let path = path.strip_prefix('*').unwrap_or(path);
     if path.is_empty() {
         return None;
     }

@@ -185,6 +185,7 @@ fn a_crate_audit_note_is_allowed_only_in_its_notes_folder() {
 fn a_target_or_git_subdir_inside_a_crate_is_skipped() {
     let scratch = Scratch::new("skip-target");
     populate_clean(scratch.root());
+    common::ignore_target(scratch.root());
     let hidden_md = scratch.root().join("crates/om-other/target/release/x.md");
     fs::create_dir_all(hidden_md.parent().unwrap()).unwrap();
     fs::write(&hidden_md, b"build output\n").unwrap();

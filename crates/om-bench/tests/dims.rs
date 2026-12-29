@@ -28,7 +28,7 @@ fn decide(graphs: &[String]) -> String {
         .enumerate()
         .map(|(i, g)| {
             let first = "om-bench dim raw 1\n";
-            let of = format!("{first}edge_file_sha256 {i}\n");
+            let of = format!("{first}edge_file_sha256 {i:064x}\n");
             ("g".to_string(), g.replace(first, &of))
         })
         .collect();
@@ -94,6 +94,7 @@ fn a_run_is_the_same_on_one_thread_and_on_four() {
 fn a_reading_needs_three_different_graphs() {
     let good = raw([0.40, 0.30, 0.42, 0.50, 0.45], true);
     let of = |d: &str| {
+        let d = d.repeat(64);
         good.replace(
             "om-bench dim raw 1\n",
             &format!("om-bench dim raw 1\nedge_file_sha256 {d}\n"),
@@ -116,4 +117,38 @@ fn a_reading_needs_three_different_graphs() {
         );
     }
     assert!(read(&named(&[of("a"), of("b"), of("c")])).is_ok());
+}
+
+#[test]
+fn a_number_no_fit_can_give_and_a_digest_that_is_none_are_refused() {
+    let good = raw([0.40, 0.30, 0.42, 0.50, 0.45], true);
+    let graph = |digest: String, text: &str| {
+        let head = "om-bench dim raw 1\n";
+        let with = text.replace(head, &format!("{head}edge_file_sha256 {digest}\n"));
+        ("g".to_string(), with)
+    };
+    let three = |last: (String, String)| {
+        read(&[
+            graph("a".repeat(64), &good),
+            graph("b".repeat(64), &good),
+            last,
+        ])
+    };
+    three(graph("c".repeat(64), &good)).unwrap();
+    for bad in [
+        good.replace("ap 0.5", "ap 999"),
+        good.replace("ap 0.5", "ap -0.5"),
+        good.replace("d_held 0.2", "d_held NaN"),
+        good.replace("d_held 0.2", "d_held -1"),
+    ] {
+        assert!(three(graph("c".repeat(64), &bad)).is_err());
+    }
+    for digest in [
+        "A".repeat(64),
+        format!("{} ", "a".repeat(64)),
+        "c".to_string(),
+        format!("{}\nedge_file_sha256 {}", "c".repeat(64), "d".repeat(64)),
+    ] {
+        assert!(three(graph(digest.clone(), &good)).is_err(), "{digest:?}");
+    }
 }

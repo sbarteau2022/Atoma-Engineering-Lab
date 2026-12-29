@@ -4,8 +4,9 @@
 //! isolation, C96 a merge and rollback). The walk skips the loop's own folder
 //! `frontier-loop/` and `.git/` at the root; symbolic links are refused, never
 //! followed, and so is a name that is not UTF-8. Paths are relative,
-//! `/`-separated strings in sorted order. A file is its bytes and whether it is
-//! executable. Empty folders are not part of a tree.
+//! `/`-separated strings in sorted order. A file is its bytes and its mode; two
+//! files differ by their bytes or by whether they are executable. Build output
+//! ([`build_output`]) and empty folders are not part of a tree.
 
 use crate::codec::{refuse, Dec, Enc};
 use om_ir::OmError;
@@ -21,8 +22,9 @@ fn skipped(name: &str) -> bool {
     name == LOOP_DIR || name == ".git"
 }
 
-/// Folders a build or a test run writes. A change under one of them is not a
-/// change of the work: it neither voids an order nor stops a merge.
+/// Folders a build or a test run writes. They are not read: nothing in one is
+/// copied for an order, compared, merged or restored, and a link in one is not
+/// seen. A gate in a copy therefore builds what it needs.
 const BUILD_OUTPUT: [&str; 4] = ["target", "node_modules", "__pycache__", ".pytest_cache"];
 
 /// Whether `path` lies in a folder of build output.
@@ -31,11 +33,26 @@ pub fn build_output(path: &str) -> bool {
 }
 
 /// One file of a tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct File {
     pub bytes: Vec<u8>,
-    pub executable: bool,
+    /// The permission bits.
+    pub mode: u32,
 }
+
+impl File {
+    fn executable(&self) -> bool {
+        self.mode & 0o111 != 0
+    }
+}
+
+impl PartialEq for File {
+    fn eq(&self, other: &File) -> bool {
+        self.executable() == other.executable() && self.bytes == other.bytes
+    }
+}
+
+impl Eq for File {}
 
 /// The files of a tree by relative path.
 pub type Tree = BTreeMap<String, File>;
@@ -66,6 +83,10 @@ fn walk(root: &Path, dir: &Path, out: &mut Tree) -> Result<(), OmError> {
             continue;
         }
         let meta = fs::symlink_metadata(&p).map_err(|e| refuse("cannot stat a file", e))?;
+        let name = ent.file_name();
+        if !meta.is_file() && BUILD_OUTPUT.iter().any(|b| name == *b) {
+            continue;
+        }
         if meta.file_type().is_symlink() {
             return Err(refuse("a symbolic link in the target", rel));
         }
@@ -74,8 +95,8 @@ fn walk(root: &Path, dir: &Path, out: &mut Tree) -> Result<(), OmError> {
         } else if meta.is_file() {
             let bytes =
                 fs::read(&p).map_err(|e| refuse("cannot read a file", format!("{rel}: {e}")))?;
-            let executable = meta.permissions().mode() & 0o111 != 0;
-            out.insert(rel, File { bytes, executable });
+            let mode = meta.permissions().mode() & 0o777;
+            out.insert(rel, File { bytes, mode });
         }
     }
     Ok(())
@@ -111,6 +132,8 @@ pub fn write_tree(dest: &Path, files: &Tree) -> Result<(), OmError> {
     Ok(())
 }
 
+/// Write one file whole or not at all. A file that is already there keeps its
+/// mode, except that its executable bits follow a change of executability.
 fn write_file(root: &Path, rel: &str, file: &File) -> Result<(), OmError> {
     let full = root.join(rel);
     let fail = |e: std::io::Error| refuse("cannot write a file", format!("{rel}: {e}"));
@@ -118,31 +141,38 @@ fn write_file(root: &Path, rel: &str, file: &File) -> Result<(), OmError> {
         fs::create_dir_all(parent).map_err(|e| refuse("cannot create a folder", e))?;
     }
     if full.is_dir() {
-        remove_empty_folders(&full).map_err(fail)?;
+        remove_folders(&full).map_err(fail)?;
     }
-    fs::write(&full, &file.bytes).map_err(fail)?;
-    let mut perms = fs::metadata(&full).map_err(fail)?.permissions();
-    let mode = perms.mode();
-    // Whoever may read an executable file may run it.
-    let want = if file.executable {
-        mode | ((mode & 0o444) >> 2)
-    } else {
-        mode & !0o111
+    let mode = match fs::metadata(&full) {
+        Ok(there) => {
+            let mode = there.permissions().mode() & 0o777;
+            match (mode & 0o111 != 0, file.executable()) {
+                // Whoever may read an executable file may run it.
+                (false, true) => mode | ((mode & 0o444) >> 2),
+                (true, false) => mode & !0o111,
+                _ => mode,
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => file.mode,
+        Err(e) => return Err(fail(e)),
     };
-    if want != mode {
-        perms.set_mode(want);
-        fs::set_permissions(&full, perms).map_err(fail)?;
-    }
-    Ok(())
+    crate::log::write_replace(&full, &file.bytes, Some(mode))
 }
 
-/// Remove `dir` when it holds nothing but folders; a file anywhere in it is an
-/// error.
-fn remove_empty_folders(dir: &Path) -> std::io::Result<()> {
+/// Remove `dir` when it holds nothing but folders and build output; any other
+/// file in it is an error.
+fn remove_folders(dir: &Path) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            remove_empty_folders(&entry.path())?;
+        let name = entry.file_name();
+        if BUILD_OUTPUT.iter().any(|b| name == *b) {
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            } else {
+                fs::remove_file(entry.path())?;
+            }
+        } else if entry.file_type()?.is_dir() {
+            remove_folders(&entry.path())?;
         }
     }
     fs::remove_dir(dir)
@@ -174,12 +204,17 @@ pub fn check_scope_path(p: &[u8]) -> Result<(), String> {
     if skipped(t.split('/').next().unwrap_or("")) {
         return Err(format!("scope path `{s}` is the loop's own folder or .git"));
     }
+    if build_output(t) {
+        return Err(format!(
+            "scope path `{s}` is build output, which is not read"
+        ));
+    }
     Ok(())
 }
 
-/// `paths` as they are in `tree`, in bytes [`restore`] reads back: a present
-/// file with its bytes (tag 1, or 2 when executable), an absent one as absent
-/// (tag 0).
+/// `paths` as they are in `tree`, in bytes [`restore`] reads back: an absent
+/// file as absent (tag 0); one that is readable by all and not executable with
+/// its bytes (tag 1); any other with its mode and its bytes (tag 2).
 pub fn state(tree: &Tree, paths: &[String]) -> Vec<u8> {
     let mut e = Enc::default();
     e.u32(paths.len() as u32);
@@ -187,7 +222,12 @@ pub fn state(tree: &Tree, paths: &[String]) -> Vec<u8> {
         e.bytes(p.as_bytes());
         match tree.get(p) {
             Some(f) => {
-                e.u8(if f.executable { 2 } else { 1 });
+                if f.mode & 0o155 == 0o044 {
+                    e.u8(1);
+                } else {
+                    e.u8(2);
+                    e.u32(f.mode);
+                }
                 e.bytes(&f.bytes);
             }
             None => e.u8(0),
@@ -206,10 +246,13 @@ pub fn read_state(snap: &[u8]) -> Result<Vec<(String, Option<File>)>, OmError> {
             .map_err(|_| refuse("a snapshot path is not UTF-8", "restore"))?;
         let file = match d.u8()? {
             0 => None,
-            t @ (1 | 2) => Some(File {
-                bytes: d.bytes()?,
-                executable: t == 2,
-            }),
+            t @ (1 | 2) => {
+                let mode = if t == 1 { 0o644 } else { d.u32()? };
+                Some(File {
+                    bytes: d.bytes()?,
+                    mode,
+                })
+            }
             t => return Err(refuse("unknown snapshot tag", format!("tag={t}"))),
         };
         out.push((p, file));

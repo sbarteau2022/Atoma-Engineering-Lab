@@ -41,7 +41,7 @@ pub use doc::{
 };
 pub use freeze::{
     block, document_at, enter, find_root, freeze_commit, hex_lower, parse_freeze, sha256_hex,
-    utc_date, verify_root, verify_text, workspace_root, Entry, DOCUMENT, FREEZE_FILE,
+    utc_date, verify_root, verify_text, Entry, DOCUMENT, FREEZE_FILE,
 };
 pub use holes::{check_holes, hole_rows};
 pub use intake::{

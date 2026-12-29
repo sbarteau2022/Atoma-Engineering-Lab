@@ -24,6 +24,18 @@ fn batches(h: &str, n: usize) -> String {
     s
 }
 
+/// An edge file of one path through `nodes` nodes, its own for each `of`.
+fn edges(nodes: usize, of: &str) -> Vec<u8> {
+    let tag = of
+        .bytes()
+        .fold(0usize, |t, b| (t * 31 + b as usize) % 100_000);
+    let mut s = format!("om-edges 1\nnodes {}\n", nodes + tag);
+    for u in 1..nodes {
+        s.push_str(&format!("{} {u}\n", u - 1));
+    }
+    s.into_bytes()
+}
+
 fn measure_block(bytes: &[u8], nodes: usize, batch_text: &str) -> String {
     format!(
         "\
@@ -35,10 +47,11 @@ component_nodes {nodes}
 component_edges 1
 diameter 1
 mean_distance 1
-largest_four_point 0
+largest_four_point {}
 batches 20 per_batch 1 mode enumeration
 {batch_text}",
-        sha256_hex(bytes)
+        sha256_hex(bytes),
+        nodes / 2
     )
 }
 
@@ -59,9 +72,9 @@ fn write_graph_batches(
     tree_h: &str,
     randoms: &[RandomSpec],
 ) {
-    let corpus = format!("corpus-{name}").into_bytes();
+    let corpus = edges(nodes, &format!("corpus-{name}"));
     std::fs::write(dir.join(format!("{name}.edges")), &corpus).unwrap();
-    let tree = format!("tree-{name}").into_bytes();
+    let tree = edges(nodes, &format!("tree-{name}"));
     std::fs::write(dir.join(format!("{name}.tree.edges")), &tree).unwrap();
     let mut raw = format!("om-bench mem3 raw 1\ngraph {name}\nkind K-CODE\ncorpus\n");
     raw.push_str(&measure_block(&corpus, nodes, corpus_batches));
@@ -73,7 +86,7 @@ fn write_graph_batches(
         match spec {
             RandomSpec::NoMatch => raw.push_str("no-matched-control attempts 10\n"),
             RandomSpec::H(h) => {
-                let bytes = format!("random-{name}-{r}").into_bytes();
+                let bytes = edges(nodes, &format!("random-{name}-{r}"));
                 std::fs::write(dir.join(format!("{name}.random-{r:02}.edges")), &bytes).unwrap();
                 raw.push_str(&measure_block(&bytes, nodes, &batches(h, 20)));
             }
@@ -414,5 +427,46 @@ fn a_second_corpus_or_tree_section_is_refused() {
         std::fs::write(&raw, text).unwrap();
         let e = read_dir(&dir).expect_err("read the second section");
         assert!(e.to_string().contains("twice"), "{e}");
+    }
+}
+
+/// One graph of 80 nodes, read after `edit` changed its raw text.
+fn read_edited(name: &str, edit: impl Fn(String) -> String) -> Result<String, String> {
+    let dir = scratch(name);
+    write_graph(&dir, "code-elle", 80, "0.1", &twenty("0.5"));
+    let raw = dir.join("code-elle.raw");
+    let text = std::fs::read_to_string(&raw).unwrap();
+    std::fs::write(&raw, edit(text)).unwrap();
+    let read = read_dir(&dir).map_err(|e| e.to_string());
+    let _ = std::fs::remove_dir_all(&dir);
+    read
+}
+
+#[test]
+fn a_number_no_graph_can_give_is_refused() {
+    read_edited("possible", |t| t).unwrap();
+    for (name, from, to) in [
+        ("negative", "h 0.1\n", "h -5\n"),
+        ("above", "h 0.5\n", "h 1e308\n"),
+        (
+            "largest",
+            "largest_four_point 40",
+            "largest_four_point 1e308",
+        ),
+        ("no-largest", "largest_four_point 40\n", ""),
+    ] {
+        let read = read_edited(name, |t| t.replace(from, to));
+        assert!(read.is_err(), "{name}: {read:?}");
+    }
+}
+
+#[test]
+fn a_component_count_is_stated_once_and_is_the_edge_files() {
+    for (name, to) in [
+        ("twice", "component_nodes 5\ncomponent_nodes 80\n"),
+        ("other", "component_nodes 5\n"),
+    ] {
+        let read = read_edited(name, |t| t.replace("component_nodes 80\n", to));
+        assert!(read.is_err(), "{name}: {read:?}");
     }
 }

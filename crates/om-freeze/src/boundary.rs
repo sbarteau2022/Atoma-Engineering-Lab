@@ -272,7 +272,8 @@ pub fn check_boundary_with_doc(root: &Path, doc: &str) -> Result<Vec<Finding>, S
                 .file_type()
                 .map_err(|e| format!("{}: {e}", entry.path().display()))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if !(ft.is_dir() || ft.is_symlink()) || name == "target" || name.starts_with('.') {
+            let skip = name == ".git" || crate::files::ignored(&entry.path());
+            if !(ft.is_dir() || ft.is_symlink()) || skip {
                 continue;
             }
             let path = format!("crates/{name}");
@@ -335,7 +336,7 @@ fn key(f: &Finding) -> (u8, PathBuf, usize, String) {
 /// with a value that runs over several lines kept whole. `line` is the first
 /// physical line (1-based).
 pub(crate) struct Statement {
-    line: usize,
+    pub(crate) line: usize,
     pub(crate) text: String,
 }
 
@@ -550,7 +551,24 @@ struct Dep {
     workspace: bool,
 }
 
-const DEP_KINDS: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
+const DEP_KINDS: &[&str] = &[
+    "dependencies",
+    "dev-dependencies",
+    "build-dependencies",
+    "dev_dependencies",
+    "build_dependencies",
+];
+
+/// Where a path names a dependency table: first, or after `target.<cfg>` or
+/// `workspace`.
+fn dep_at(path: &[String]) -> Option<usize> {
+    let at = match path.first()?.as_str() {
+        "target" => 2,
+        "workspace" => 1,
+        _ => 0,
+    };
+    DEP_KINDS.contains(&path.get(at)?.as_str()).then_some(at)
+}
 
 /// Where the statements after a header belong.
 enum Ctx {
@@ -563,7 +581,7 @@ enum Ctx {
 }
 
 fn context_of(header: &[String]) -> Ctx {
-    let Some(i) = header.iter().position(|s| DEP_KINDS.contains(&s.as_str())) else {
+    let Some(i) = dep_at(header) else {
         return Ctx::Other;
     };
     match header.len() - i {
@@ -645,26 +663,34 @@ fn entry<'a>(deps: &'a mut Vec<(String, Dep)>, name: &str, line: usize) -> &'a m
     &mut deps[last].1
 }
 
+/// Whether `s` writes a character by its number, which could spell any name.
+fn escapes(s: &str) -> bool {
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' && matches!(chars.next(), Some('u' | 'U')) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The line of the first dependency declaration [`declared_deps`] would not
-/// see as cargo does: one written with an escape, or a whole table of
-/// dependencies given as a value or a dotted key instead of under its header.
+/// see as cargo does: one written with an escape, or a table of dependencies
+/// given as a value or a dotted key instead of under its header.
 fn unreadable(src: &str) -> Option<usize> {
-    let kind = |path: &[String]| path.iter().any(|k| DEP_KINDS.contains(&k.as_str()));
     let mut header: Vec<String> = Vec::new();
     for st in statements(src) {
         let bad = if st.text.starts_with('[') {
             header = split_dotted(st.text.trim_matches(['[', ']']));
-            st.text.contains('\\')
+            escapes(&st.text)
         } else if let Some((key, value)) = split_assignment(&st.text) {
-            let path = split_dotted(key);
-            let outside = header.is_empty()
-                || matches!(header[0].as_str(), "target" | "workspace") && !kind(&header);
-            key.contains('\\')
-                || kind(&header) && value.contains('\\')
-                || outside && kind(&path)
-                || header.is_empty()
-                    && matches!(path[0].as_str(), "target" | "workspace")
-                    && value.contains("dependencies")
+            let full = [header.clone(), split_dotted(key)].concat();
+            let table = dep_at(&header).is_some();
+            let holds_tables = matches!(full[0].as_str(), "target" | "workspace");
+            escapes(key)
+                || table && escapes(value)
+                || !table
+                    && (dep_at(&full).is_some() || holds_tables && value.contains("dependencies"))
         } else {
             false
         };
@@ -675,14 +701,24 @@ fn unreadable(src: &str) -> Option<usize> {
     None
 }
 
+fn readable(path: &Path, src: &str) -> Result<(), String> {
+    match unreadable(src) {
+        Some(line) => Err(format!(
+            "{}:{line}: a dependency declaration this gate cannot read; write each under its own table, without escapes (G-BND-1)",
+            path.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Renames declared in the root `[workspace.dependencies]`: key to package.
 fn workspace_renames(root_manifest: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut map = BTreeMap::new();
     if !root_manifest.is_file() {
         return Ok(map);
     }
-    let src = fs::read_to_string(root_manifest)
-        .map_err(|e| format!("{}: {e}", root_manifest.display()))?;
+    let src = crate::files::read_text(root_manifest)?;
+    readable(root_manifest, &src)?;
     for (name, dep) in declared_deps(&src) {
         if let Some(pkg) = dep.package {
             map.insert(name, pkg);
@@ -707,12 +743,7 @@ fn scan_cargo_toml(
     out: &mut Vec<Finding>,
 ) -> Result<(), String> {
     let src = crate::files::read_text(path)?;
-    if let Some(line) = unreadable(&src) {
-        return Err(format!(
-            "{}:{line}: a dependency declaration this gate cannot read; write each under its own table, without escapes (G-BND-1)",
-            relative(root, path).display()
-        ));
-    }
+    readable(&relative(root, path), &src)?;
     for (name, dep) in declared_deps(&src) {
         let package = match (&dep.package, dep.workspace) {
             (Some(p), _) => p.clone(),
@@ -739,7 +770,9 @@ fn relative(root: &Path, path: &Path) -> PathBuf {
 /// Walk `dir` and every subdirectory for files with a forbidden extension.
 fn scan_crate_dir(root: &Path, dir: &Path, out: &mut Vec<Finding>) -> Result<(), String> {
     crate::files::walk_files(dir, |path| {
-        if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+        // By the end of the name: a file called `.json` has no extension.
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if let Some((_, ext)) = name.rsplit_once('.') {
             if FORBIDDEN_EXTS.contains(&ext.to_ascii_lowercase().as_str()) {
                 out.push(Finding::ForbiddenFile {
                     file: relative(root, path),

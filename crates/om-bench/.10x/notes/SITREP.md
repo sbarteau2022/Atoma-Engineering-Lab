@@ -30,8 +30,14 @@ Each finding below was run unless it says otherwise.
 
 ## After the fix
 
-BE-1 to BE-5 and BE-8 are fixed, each with a test that failed before. BE-6 and BE-7 are stated in the module docs as limits. `dim read` now needs three graphs with different `edge_file_sha256` lines; an edge file declares at most 1,048,576 nodes. `prediction_block` moved into its test.
+BE-1 to BE-5 and BE-8 are fixed, each with a test that failed before. BE-6 and BE-7 are stated in the module docs as limits, but for the non-ASCII path of BE-7, fixed in the round below. `dim read` now needs three graphs with different `edge_file_sha256` lines; an edge file declares at most 1,048,576 nodes. `prediction_block` moved into its test.
 
 Predictions: A1 held and A2 held. Old and new give the same bytes for `mem3 read` of both recorded runs, `dim read` (equal to `evidence/mem/dim1/read.txt`), `sig read`, `mem3 extract-code` of this repository at `f031097f`, `mem3 measure` of the ten recorded graphs and `mem3 controls` of one (A3). A4 held: with the no-op swaps refused in a scratch build, 20 of 20 random controls of `code-elle-worker` differ and it still reads TREE-LIKE.
 
 **Math.** The crate computes with `f64` and the platform's `acosh` and `exp`. It cannot state the float lint that `crate_math.toml` asks of a listed crate, so it is not certified and not listed.
+
+## Fix round after the review of 2026-12-29
+
+Fixed, each with a test that failed before: the readers refuse numbers no graph or fit can give and a repeated key, `mem3 read` counts the component in the edge file, `dim read` takes a digest only as 64 lowercase hex digits, the extractor reads names of any alphabet and does not panic on them, and its `git` takes no replaced object. `mem3 read` of both recorded runs and `dim read` print the same bytes as before.
+
+`corpus_code::extract_sources` is public for the crate's integration tests only.

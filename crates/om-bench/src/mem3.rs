@@ -16,6 +16,7 @@
 //! is undetermined.
 
 use crate::controls::{self, ControlFail};
+use crate::graph::{largest_component_size, parse_edge_file};
 use crate::run_mem3_measure;
 use crate::sha256_hex;
 use std::fs;
@@ -535,6 +536,33 @@ fn check_measure(
             which: which.to_string(),
         });
     }
+    // The count is what the edge file holds, not what the raw lines say.
+    let refuse = |why: String| ReadFail::Malformed {
+        graph: graph.to_string(),
+        detail: format!("{which}: {why}"),
+    };
+    let n = measured.component_nodes;
+    let held = parse_edge_file(&bytes).map(|g| largest_component_size(&g));
+    if held != Ok(n) {
+        return Err(refuse(format!(
+            "component_nodes {n} is not the largest component of {file_name}"
+        )));
+    }
+    // Distances are under the node count, and so is the largest four-point
+    // value. `h` is a mean of such values over a mean distance of 1 or more.
+    let largest = measured
+        .largest_four_point
+        .filter(|l| (0.0..=n as f64).contains(l))
+        .ok_or_else(|| refuse("no largest_four_point it could have".to_string()))?;
+    if let Some(h) = measured
+        .batches
+        .iter()
+        .find(|h| !(0.0..=largest).contains(*h))
+    {
+        return Err(refuse(format!(
+            "h {h} is not between 0 and largest_four_point {largest}"
+        )));
+    }
     Ok(())
 }
 
@@ -561,6 +589,7 @@ enum SectionBody {
 struct Measure {
     sha: String,
     component_nodes: usize,
+    largest_four_point: Option<f64>,
     batches: Vec<f64>,
 }
 
@@ -670,15 +699,31 @@ fn is_header(line: &str) -> bool {
 fn parse_measure(block: &str) -> Result<Measure, String> {
     let mut sha = None;
     let mut nodes = None;
+    let mut largest = None;
     let mut batches = vec![None; 20];
     let mut found = 0usize;
     for line in block.lines() {
+        let key = line.split(' ').next().unwrap_or_default();
+        let repeated = match key {
+            "edge_file_sha256" => sha.is_some(),
+            "component_nodes" => nodes.is_some(),
+            "largest_four_point" => largest.is_some(),
+            _ => false,
+        };
+        if repeated {
+            return Err(format!("{key} repeated"));
+        }
         if let Some(rest) = line.strip_prefix("edge_file_sha256 ") {
             sha = Some(rest.to_string());
         } else if let Some(rest) = line.strip_prefix("component_nodes ") {
             nodes = Some(
                 rest.parse::<usize>()
                     .map_err(|_| format!("bad component_nodes `{rest}`"))?,
+            );
+        } else if let Some(rest) = line.strip_prefix("largest_four_point ") {
+            largest = Some(
+                rest.parse::<f64>()
+                    .map_err(|_| format!("bad largest_four_point `{rest}`"))?,
             );
         } else if let Some(rest) = line.strip_prefix("batch ") {
             let mut parts = rest.split_whitespace();
@@ -725,6 +770,7 @@ fn parse_measure(block: &str) -> Result<Measure, String> {
             return Ok(Measure {
                 sha,
                 component_nodes,
+                largest_four_point: largest,
                 batches: present,
             });
         }
@@ -732,6 +778,7 @@ fn parse_measure(block: &str) -> Result<Measure, String> {
     Ok(Measure {
         sha,
         component_nodes,
+        largest_four_point: largest,
         batches: batches.into_iter().map(|b| b.unwrap_or(0.0)).collect(),
     })
 }

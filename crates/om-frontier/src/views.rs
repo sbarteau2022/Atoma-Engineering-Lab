@@ -180,6 +180,6 @@ pub fn goal_page(log: &FrontierLog, blobs: &Blobs) -> String {
 }
 
 pub fn write_views(dir: &Path, log: &FrontierLog, blobs: &Blobs) -> Result<(), OmError> {
-    write_replace(&dir.join("GOAL.md"), goal_page(log, blobs).as_bytes())?;
-    write_replace(&dir.join("LOG.md"), log_lines(log, blobs).as_bytes())
+    write_replace(&dir.join("GOAL.md"), goal_page(log, blobs).as_bytes(), None)?;
+    write_replace(&dir.join("LOG.md"), log_lines(log, blobs).as_bytes(), None)
 }

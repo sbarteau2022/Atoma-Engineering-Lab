@@ -103,12 +103,12 @@ fn an_empty_claims_table_passes() {
 }
 
 #[test]
-fn no_section_9_1_is_not_an_error() {
+fn no_section_9_1_is_refused() {
     // Remove the claims subsection entirely.
     let doc = CLEAN_DOC.split("### 9.1 ").next().unwrap().to_string()
         + "\n## 10. What we learned\n\nNothing here.\n";
-    let findings = check_claims_from_doc(&doc).unwrap();
-    assert!(findings.is_empty(), "{findings:?}");
+    let err = check_claims_from_doc(&doc).unwrap_err();
+    assert!(err.contains("9.1"), "{err}");
 }
 
 #[test]

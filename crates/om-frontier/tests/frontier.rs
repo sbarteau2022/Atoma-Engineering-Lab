@@ -162,6 +162,8 @@ struct Peer {
     hook: Option<fn(&Path)>,
     /// The paths every order allows.
     allow: Vec<Vec<u8>>,
+    /// Seen by the reviewer: the preregistration it was shown.
+    reviewed: Vec<Vec<u8>>,
 }
 
 impl Peer {
@@ -182,6 +184,7 @@ impl Peer {
             lessons: Vec::new(),
             hook: None,
             allow: vec![b"src/score".to_vec()],
+            reviewed: Vec::new(),
         }
     }
     fn trip(&mut self, seat: &'static str) -> Result<(), OmError> {
@@ -337,6 +340,7 @@ impl FrontierPorts for Peer {
 
     fn review(&mut self, req: &ReviewRequest) -> Result<Option<ReviewVerdict>, OmError> {
         assert!(!req.changes.is_empty());
+        self.reviewed.push(req.preregistration.to_vec());
         match self.review {
             None => Err(OmError::Refused("the reviewer's seat failed".into())),
             Some(approve) => Ok(Some(ReviewVerdict {
@@ -1153,4 +1157,226 @@ fn a_run_that_died_before_its_first_head_starts_again() {
     fs::remove_file(FrontierLog::head_path(&loop_dir(&target))).unwrap();
     one_round(&target, &skills, &mut peer).unwrap();
     assert_eq!(score(&target), "3");
+}
+
+/// Gates through the real runner; `meddle` runs once, at the first read in the
+/// target after the change is there.
+struct Meddled {
+    inner: ProcessGates,
+    target: PathBuf,
+    meddle: Option<fn(&Path)>,
+}
+
+impl GateRunner for Meddled {
+    fn run(&mut self, gate: &Gate, dir: &Path) -> Result<GateReading, OmError> {
+        if dir == self.target && fs::read_to_string(dir.join("src/score")).unwrap() != "1" {
+            if let Some(m) = self.meddle.take() {
+                m(dir)
+            }
+        }
+        self.inner.run(gate, dir)
+    }
+}
+
+/// The verdicts after one round whose worker does `hook` and writes `score`.
+fn round_with(tag: &str, score: u32, hook: fn(&Path)) -> (Dir, PathBuf, Vec<OrderVerdict>) {
+    let (r, target, skills) = world(tag);
+    let mut peer = Peer::new(vec![Work::Set(score)]);
+    peer.allow = vec![b"src".to_vec()];
+    peer.hook = Some(hook);
+    one_round(&target, &skills, &mut peer).unwrap();
+    let v = verdicts(&target);
+    (r, target, v)
+}
+
+#[test]
+fn what_the_owner_writes_during_the_gates_is_not_rolled_over() {
+    let (_r, target, skills) = world("owner-gates");
+    let mut peer = Peer::new(vec![Work::Set(2)]);
+    peer.allow = vec![b"src".to_vec()];
+    peer.hook = Some(|copy| fs::write(copy.join("src/other"), "new").unwrap());
+    let mut g = Meddled {
+        inner: process_gates(),
+        target: target.clone(),
+        meddle: Some(|t| fs::write(t.join("src/score"), "0").unwrap()),
+    };
+    let mut set = SkillSet::new(vec![skills.clone()]);
+    let mut s = spec();
+    s.max_rounds = 1;
+    let e = run(&target, &s, &mut set, &mut peer, &mut g).unwrap_err();
+    assert!(e.to_string().contains("src/score"), "{e}");
+    assert_eq!(score(&target), "0");
+    assert_eq!(
+        fs::read_to_string(target.join("src/other")).unwrap(),
+        "new",
+        "nothing is rolled back"
+    );
+}
+
+#[test]
+fn a_rollback_clears_a_folder_that_holds_only_build_output() {
+    let (_r, target, skills) = world("rollback-cache");
+    fs::write(target.join("src/f"), "f").unwrap();
+    let mut peer = Peer::new(vec![Work::Set(0)]);
+    peer.allow = vec![b"src".to_vec()];
+    peer.prereg.gates.push(sh(
+        "if test -d src/f; then mkdir -p src/f/__pycache__ && touch src/f/__pycache__/m.pyc; fi",
+    ));
+    peer.hook = Some(|copy| {
+        fs::remove_file(copy.join("src/f")).unwrap();
+        fs::create_dir(copy.join("src/f")).unwrap();
+        fs::write(copy.join("src/f/b"), "b").unwrap();
+    });
+    one_round(&target, &skills, &mut peer).unwrap();
+    assert!(matches!(
+        verdicts(&target)[..],
+        [OrderVerdict::RolledBack(_)]
+    ));
+    assert_eq!(score(&target), "1");
+    assert_eq!(fs::read_to_string(target.join("src/f")).unwrap(), "f");
+}
+
+#[test]
+fn a_link_in_the_copy_is_a_verdict_and_one_in_build_output_is_nothing() {
+    let (_r, target, v) = round_with("link-built", 3, |copy| {
+        fs::create_dir_all(copy.join("node_modules/.bin")).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", copy.join("node_modules/.bin/x")).unwrap();
+    });
+    assert!(matches!(v[..], [OrderVerdict::Kept]), "{v:?}");
+    assert_eq!(score(&target), "3");
+    let (_r, target, v) = round_with("link-work", 3, |copy| {
+        std::os::unix::fs::symlink("/bin/sh", copy.join("src/l")).unwrap();
+    });
+    assert!(matches!(v[..], [OrderVerdict::VoidPaths(_)]), "{v:?}");
+    assert_eq!(score(&target), "1");
+}
+
+#[test]
+fn a_merge_refused_for_a_moved_target_still_counts_its_tokens() {
+    let (_r, target, skills) = world("moved-usage");
+    fs::write(target.join("src/where"), target.to_str().unwrap()).unwrap();
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.hook = Some(|copy| {
+        let t = PathBuf::from(fs::read_to_string(copy.join("src/where")).unwrap());
+        fs::write(t.join("notes.txt"), "mine").unwrap();
+    });
+    one_round(&target, &skills, &mut peer).unwrap_err();
+    let used: Vec<Usage> = events(&target)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::OrderDone { usage, .. } => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(used.len(), 1, "the order's tokens are in the log");
+}
+
+#[test]
+fn the_reviewer_reads_the_pinned_preregistration() {
+    let (_r, target, skills) = world("pinned-text");
+    let mut peer = Peer::new(vec![Work::Set(3)]);
+    peer.hook = Some(|copy| {
+        let loop_folder = copy.parent().unwrap().parent().unwrap();
+        fs::remove_file(loop_folder.join(Stage::Preregistration.document())).unwrap();
+    });
+    // What the loop does after the review is not this test's matter.
+    let _ = one_round(&target, &skills, &mut peer);
+    assert!(
+        !peer.reviewed.is_empty() && peer.reviewed.iter().all(|t| !t.is_empty()),
+        "the reviewer was shown no preregistration"
+    );
+}
+
+#[test]
+fn build_output_a_worker_writes_voids_nothing_and_is_not_merged() {
+    let (_r, target, v) = round_with("worker-builds", 3, |copy| {
+        fs::create_dir_all(copy.join("target")).unwrap();
+        fs::write(copy.join("target/x.o"), "object").unwrap();
+    });
+    assert!(matches!(v[..], [OrderVerdict::Kept]), "{v:?}");
+    assert!(!target.join("target").exists());
+}
+
+#[test]
+fn a_merge_keeps_the_modes_it_has_no_reason_to_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let chmod = |p: &Path, m: u32| fs::set_permissions(p, fs::Permissions::from_mode(m)).unwrap();
+    for (score_after, kept) in [(3, true), (0, false)] {
+        let (_r, target, skills) = world("modes");
+        chmod(&target.join("src/score"), 0o744);
+        fs::write(target.join("src/secret"), "s").unwrap();
+        chmod(&target.join("src/secret"), 0o600);
+        let mut peer = Peer::new(vec![Work::Set(score_after)]);
+        peer.allow = vec![b"src".to_vec()];
+        peer.hook = Some(|copy| {
+            assert_eq!(mode_of(&copy.join("src/secret")), 0o600, "in the copy");
+            fs::remove_file(copy.join("src/secret")).unwrap();
+        });
+        one_round(&target, &skills, &mut peer).unwrap();
+        assert_eq!(mode_of(&target.join("src/score")), 0o744);
+        assert_eq!(target.join("src/secret").exists(), !kept);
+        if !kept {
+            assert_eq!(mode_of(&target.join("src/secret")), 0o600);
+        }
+    }
+}
+
+#[test]
+fn a_gate_word_by_the_real_path_of_a_linked_target_is_refused() {
+    let (r, target, _skills) = world("linked-root");
+    let link = r.0.join("link");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let scope = vec![b"src".to_vec()];
+    let real = fs::canonicalize(&target).unwrap().join("src/score");
+    for (root, word) in [(&link, real), (&target, link.join("src/score"))] {
+        let g = gate("g", word.to_str().unwrap(), None, None, false);
+        assert!(
+            om_frontier::gates::check_gates(&[g], &scope, root, true).is_err(),
+            "{}",
+            word.display()
+        );
+    }
+}
+
+#[test]
+fn an_owner_edit_that_looks_like_a_cut_off_write_is_kept() {
+    let (_r, target, skills) = world("torn");
+    let mut peer = Peer::new(vec![Work::Set(30)]);
+    let mut s = spec();
+    s.max_rounds = 1;
+    let mut g = gates(&target);
+    g.kill_at = Some("30");
+    let mut set = SkillSet::new(vec![skills.clone()]);
+    run(&target, &s, &mut set, &mut peer, &mut g).unwrap_err();
+    fs::write(target.join("src/score"), "3").unwrap();
+    let mut set = SkillSet::new(vec![skills.clone()]);
+    let e = run(&target, &s, &mut set, &mut peer, &mut g).unwrap_err();
+    assert!(e.to_string().contains("cut-off merge"), "{e}");
+    assert_eq!(score(&target), "3");
+}
+
+#[test]
+fn a_log_cut_off_before_its_first_head_starts_again() {
+    for keep in [0, 5, 14, 40] {
+        let (_r, target, skills) = world("short-log");
+        let mut peer = Peer::new(vec![Work::Set(3)]);
+        peer.kill = Some("research");
+        one_round(&target, &skills, &mut peer).unwrap_err();
+        let bytes = log_bytes(&target);
+        fs::write(FrontierLog::log_path(&loop_dir(&target)), &bytes[..keep]).unwrap();
+        fs::remove_file(FrontierLog::head_path(&loop_dir(&target))).unwrap();
+        one_round(&target, &skills, &mut peer).unwrap();
+        assert_eq!(score(&target), "3", "kept {keep}");
+    }
+}
+
+#[test]
+fn a_rollback_takes_the_folders_the_order_made() {
+    let (_r, target, v) = round_with("made-folders", 0, |copy| {
+        fs::create_dir_all(copy.join("src/new/deep")).unwrap();
+        fs::write(copy.join("src/new/deep/x"), "x").unwrap();
+    });
+    assert!(matches!(v[..], [OrderVerdict::RolledBack(_)]), "{v:?}");
+    assert!(!target.join("src/new").exists());
+    assert!(target.join("src").is_dir());
 }

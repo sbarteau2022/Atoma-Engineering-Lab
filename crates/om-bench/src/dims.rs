@@ -203,10 +203,20 @@ fn parse(text: &str) -> Result<Table, SigFail> {
     if text.lines().next() != Some("om-bench dim raw 1") {
         return Err(bad("first line is not `om-bench dim raw 1`"));
     }
+    for key in ["edge_file_sha256 ", "component_nodes "] {
+        if let Some(twice) = text.lines().filter(|l| l.starts_with(key)).nth(1) {
+            return Err(bad(twice));
+        }
+    }
     let edges = text
         .lines()
         .find_map(|l| l.strip_prefix("edge_file_sha256 "))
         .unwrap_or("");
+    // A digest spelled another way would pass for another graph.
+    let hex = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    if !edges.is_empty() && !(edges.len() == 64 && edges.bytes().all(hex)) {
+        return Err(bad(edges));
+    }
     let mut t = Table {
         edges: edges.to_string(),
         ap: [[f64::NAN; SEEDS as usize]; ARMS.len()],
@@ -229,7 +239,8 @@ fn parse(text: &str) -> Result<Table, SigFail> {
         }
         t.ap[arm][r - 1] = f[17].parse().map_err(|_| bad(line))?;
         t.d[arm][r - 1] = f[13].parse().map_err(|_| bad(line))?;
-        if !t.ap[arm][r - 1].is_finite() {
+        let d = t.d[arm][r - 1];
+        if !(0.0..=1.0).contains(&t.ap[arm][r - 1]) || !(d.is_finite() && d >= 0.0) {
             return Err(bad(line));
         }
         t.unsettled[arm] += usize::from(f[7] != "1");

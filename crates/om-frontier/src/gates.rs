@@ -219,7 +219,9 @@ pub fn check_gates(
     need_visible: bool,
 ) -> Result<(), String> {
     let root = std::path::absolute(target).map_err(|e| format!("the target's path: {e}"))?;
-    let root = normal(&root);
+    // The target and a word may each be written through a link.
+    let real = |p: &Path| std::fs::canonicalize(p).ok();
+    let roots = [Some(normal(&root)), real(&root)];
     let mut seen: Vec<&[u8]> = Vec::new();
     for g in gates {
         if g.name.is_empty()
@@ -256,10 +258,15 @@ pub fn check_gates(
         for word in std::iter::once(&g.program).chain(g.args.iter()) {
             let w = String::from_utf8_lossy(word);
             let named = normal(&root.join(&*w));
-            let Ok(inside) = named.strip_prefix(&root) else {
-                continue;
-            };
-            if crate::tree::path_allowed(&inside.to_string_lossy(), scope) {
+            let spellings = [real(&named), Some(named)];
+            let changeable = spellings.iter().flatten().any(|named| {
+                roots.iter().flatten().any(|root| {
+                    named.strip_prefix(root).is_ok_and(|inside| {
+                        crate::tree::path_allowed(&inside.to_string_lossy(), scope)
+                    })
+                })
+            });
+            if changeable {
                 return Err(format!(
                     "gate `{}` runs `{w}`, which the builders may change",
                     String::from_utf8_lossy(&g.name)

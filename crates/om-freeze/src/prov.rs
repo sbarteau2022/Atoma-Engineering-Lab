@@ -36,7 +36,15 @@ pub const SCAN_ROOTS: &[&str] = &["crates", "native", "scripts"];
 
 /// File extensions read as source.
 pub const SOURCE_EXTS: &[&str] = &[
-    "rs", "cpp", "cc", "c", "h", "hpp", "mm", "metal", "cu", "sh", "py",
+    "rs", "cpp", "cc", "cxx", "c", "h", "hh", "hpp", "inc", "m", "mm", "metal", "cu", "js", "sh",
+    "py",
+];
+
+/// Files the scan came to read with no Provenance line in them, in places
+/// this crate does not own. Each entry goes when its file has the line.
+const PROVENANCE_OWED: &[&str] = &[
+    "crates/om-task/src/page.js",
+    "scripts/ple/tasks/pump-station-package/environment/Dockerfile",
 ];
 
 /// The one file allowed to hold the forbidden words: the checker's own.
@@ -176,14 +184,71 @@ fn scan_dir(root: &Path, dir: &Path, words: &[&str], out: &mut Vec<Finding>) -> 
     // Build output and VCS metadata are not source; no other directory is
     // skipped, `tests` included.
     crate::files::walk_files(dir, |path| {
+        let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
         let ext = path.extension().and_then(|s| s.to_str());
         match ext.map(str::to_ascii_lowercase) {
             Some(ext) if SOURCE_EXTS.contains(&ext.as_str()) => {
                 scan_file(root, path, &ext, words, out)
             }
+            _ if name == "Cargo.toml" => scan_features(root, path, words, out),
+            _ if name.starts_with("Dockerfile") || name == "Makefile" => {
+                scan_file(root, path, "sh", words, out)
+            }
+            None => match shebang(path)? {
+                Some(first) if first.contains("python") => scan_file(root, path, "py", words, out),
+                Some(_) => scan_file(root, path, "sh", words, out),
+                None => Ok(()),
+            },
             _ => Ok(()),
         }
     })
+}
+
+/// The first line of a file that names its interpreter.
+fn shebang(path: &Path) -> Result<Option<String>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let first = bytes.split(|&c| c == b'\n').next().unwrap_or_default();
+    Ok(first
+        .starts_with(b"#!")
+        .then(|| String::from_utf8_lossy(first).into_owned()))
+}
+
+/// One finding for each word that `ident`, a name on `line` of `file`, holds.
+fn named(file: &Path, line: usize, ident: &str, words: &[&str], out: &mut Vec<Finding>) {
+    let lower = ident.to_ascii_lowercase();
+    for w in words {
+        let word = w.to_ascii_lowercase();
+        if lower.contains(&word) {
+            out.push(Finding::ForbiddenWord {
+                file: file.to_path_buf(),
+                line,
+                word,
+                ident: ident.to_string(),
+            });
+        }
+    }
+}
+
+/// G-SYN names features too: the keys under `[features]`.
+fn scan_features(
+    root: &Path,
+    path: &Path,
+    words: &[&str],
+    out: &mut Vec<Finding>,
+) -> Result<(), String> {
+    let text = crate::files::read_text(path)?;
+    let rel = path.strip_prefix(root).unwrap_or(path);
+    let mut features = false;
+    for st in crate::boundary::statements(&text) {
+        if st.text.starts_with('[') {
+            features = st.text == "[features]";
+        } else if let Some((key, _)) = crate::boundary::split_assignment(&st.text) {
+            if features {
+                named(rel, st.line, key.trim(), words, out);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// How a source kind writes comments.
@@ -217,12 +282,15 @@ fn scan_file(
     let rel = path.strip_prefix(root).unwrap_or(path).to_path_buf();
     let style = style_of(ext);
     let python = ext == "py";
-    if !has_provenance_header(&text, style, python) {
+    let owed = PROVENANCE_OWED.iter().any(|p| rel == Path::new(p));
+    if !owed && !has_provenance_header(&text, style, python) {
         out.push(Finding::MissingProvenance { file: rel.clone() });
     }
     if rel == Path::new(WORD_LIST_FILE) {
         return Ok(());
     }
+    // A file or a folder name is a module name.
+    named(&rel, 0, &rel.to_string_lossy(), words, out);
     for (idx, code) in code_lines(&text, style, python).iter().enumerate() {
         let lower = code.to_ascii_lowercase();
         for w in words {
@@ -364,7 +432,10 @@ fn code_lines(text: &str, style: Style, python: bool) -> Vec<String> {
                 i += 1;
                 continue;
             }
-            if c == '#' {
+            // In a shell `#` opens a comment only where a word could start:
+            // `$#` and `${y#z}` are code.
+            let starts = i == 0 || chars[i - 1].is_whitespace() || ";|&()".contains(chars[i - 1]);
+            if c == '#' && (python || starts) {
                 break;
             }
             if python && (c == '"' || c == '\'') {

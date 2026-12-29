@@ -325,7 +325,7 @@ fn standing(root: &Path, id: &str) -> Result<Standing, String> {
 }
 
 fn is_commit_id(span: &str) -> bool {
-    (7..=40).contains(&span.len()) && span.chars().all(|c| c.is_ascii_hexdigit())
+    (7..=64).contains(&span.len()) && span.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn is_path_span(span: &str) -> bool {
@@ -505,7 +505,7 @@ pub fn check_ledger_commit(
         findings.push(finding(
             row,
             "Commit",
-            "has no commit id (a backticked hex id of 7 to 40 digits)",
+            "has no commit id (a backticked hex id of 7 to 64 digits)",
         ));
     }
     for id in ids {
@@ -532,6 +532,15 @@ pub fn check_ledger_evidence(root: &Path, row: &str, evidence_cell: &str) -> Vec
         .into_iter()
         .filter(|s| is_path_span(s))
         .collect();
+    let leaves = |s: &&str| {
+        !s.contains(char::is_whitespace)
+            && s.contains('/')
+            && (s.starts_with('/') || s.split('/').any(|part| part == ".."))
+    };
+    for p in code_spans(evidence_cell).into_iter().filter(leaves) {
+        let why = format!("`{p}` is not a path inside the repository (no `..`, not absolute)");
+        findings.push(finding(row, "Evidence", why));
+    }
     if evidence_cell.is_empty() {
         findings.push(finding(row, "Evidence", "empty"));
     } else if paths.is_empty() {

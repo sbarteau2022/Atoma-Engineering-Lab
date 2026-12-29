@@ -92,10 +92,9 @@ pub fn check_claims_from_doc(doc: &str) -> Result<Vec<Finding>, String> {
             findings.push(Finding::RowMissing { claim });
             continue;
         };
-        let measured = row
-            .label
-            .strip_prefix("MEASURED")
-            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric));
+        // `MEASURED`, alone or with a note in brackets.
+        let measured = row.label == "MEASURED"
+            || row.label.starts_with("MEASURED (") && row.label.ends_with(')');
         if !measured {
             findings.push(Finding::RowNotMeasured {
                 claim,
@@ -146,11 +145,10 @@ pub fn extract_ledger(doc: &str) -> Result<Vec<LedgerRow>, String> {
 /// Parse §9.1's claims table, `Claim | Row | Tier`. Every row but the header
 /// is a claim, whether or not its second cell is a `R-###` id; one that is not
 /// is later reported as [`Finding::RowMissing`]. A row without three cells is
-/// refused. A document with no §9.1 has no claims.
+/// refused, and so is a document with no §9.1.
 pub fn extract_claims(doc: &str) -> Result<Vec<Claim>, String> {
-    let Some(section) = crate::files::section(doc, "### 9.1")? else {
-        return Ok(Vec::new());
-    };
+    let section = crate::files::section(doc, "### 9.1")?
+        .ok_or("§9.1 (`### 9.1 `) not found, so no claim can be checked")?;
     let mut claims: Vec<Claim> = Vec::new();
     for (line, cells) in crate::files::table(&section, "§9.1 claims")? {
         let [text, row_id, tier] = cells[..] else {

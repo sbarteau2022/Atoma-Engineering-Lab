@@ -27,8 +27,7 @@
 //! edges from the same input than the recorded ones: a string that follows
 //! `export` with no `;` between counts as an import (`export const API =
 //! "./b"`); an apostrophe in JSX text, or a quote in a regular expression,
-//! opens a string and hides the next import; a path with a letter outside
-//! ASCII does not resolve.
+//! opens a string and hides the next import.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -520,8 +519,7 @@ fn rust_use_paths(text: &str) -> Vec<(Vec<String>, Vec<String>)> {
             i = skip_tick(text, i);
             continue;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_ident(text, i).unwrap_or((i + 1, String::new()));
+        if let Some((j, ident)) = read_ident(text, i) {
             if ident == "mod" {
                 let k = skip_trivia(text, j);
                 if let Some((k2, name)) = read_ident(text, k) {
@@ -586,7 +584,11 @@ fn parse_use_tree(text: &str, i: usize) -> (usize, Vec<Vec<String>>) {
             path.truncate(prefix);
             let next = parse_use_node(text, i, &mut path, &mut groups, &mut paths);
             // Do not spin on a token this parser does not own.
-            i = if next == i { i + 1 } else { next };
+            i = if next == i {
+                i + text[i..].chars().next().map_or(1, char::len_utf8)
+            } else {
+                next
+            };
         }
     }
     i = skip_trivia(text, i);
@@ -788,57 +790,42 @@ fn skip_tick(text: &str, i: usize) -> usize {
         if b.get(j) == Some(&b'\'') {
             j += 1;
         }
-        return j.min(b.len());
-    }
-    // `'a'` is a character. `'static` is a lifetime: more than one ident byte and no closer.
-    if b.get(j).map(|c| is_ident_start(*c)).unwrap_or(false) && b.get(j + 1) == Some(&b'\'') {
-        return (j + 2).min(b.len());
-    }
-    if b.get(j).map(|c| is_ident_start(*c)).unwrap_or(false) {
-        j += 1;
-        while j < b.len() && is_ident_continue(b[j]) {
+        // An escape of a character of many bytes ends inside it.
+        let mut j = j.min(b.len());
+        while !text.is_char_boundary(j) {
             j += 1;
         }
         return j;
     }
-    if b.get(j + 1) == Some(&b'\'') {
-        return (j + 2).min(b.len());
+    // `'a'` is a character. `'static` is a lifetime: a name and no closer.
+    let one = text[j..].chars().next().map_or(0, char::len_utf8);
+    if one > 0 && b.get(j + one) == Some(&b'\'') {
+        return j + one + 1;
+    }
+    if let Some((end, _)) = read_plain_ident(text, j) {
+        return end;
     }
     (i + 1).min(b.len())
 }
 
 fn read_ident(text: &str, i: usize) -> Option<(usize, String)> {
-    let b = text.as_bytes();
-    if i >= b.len() || !is_ident_start(b[i]) {
-        return None;
-    }
-    if b[i] == b'r'
-        && b.get(i + 1) == Some(&b'#')
-        && b.get(i + 2).map(|c| is_ident_start(*c)).unwrap_or(false)
-    {
+    let raw = text.get(i..)?.strip_prefix("r#");
+    if raw.is_some_and(|r| read_plain_ident(r, 0).is_some()) {
         return read_plain_ident(text, i + 2);
     }
     read_plain_ident(text, i)
 }
 
+/// A name from `i`: a letter or `_`, then letters, digits and `_`, of any
+/// alphabet. `None` inside a character.
 fn read_plain_ident(text: &str, i: usize) -> Option<(usize, String)> {
-    let b = text.as_bytes();
-    if i >= b.len() || !is_ident_start(b[i]) {
+    let rest = text.get(i..)?;
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    if !rest.starts_with(|c: char| word(c) && !c.is_numeric()) {
         return None;
     }
-    let mut j = i + 1;
-    while j < b.len() && is_ident_continue(b[j]) {
-        j += 1;
-    }
-    Some((j, text[i..j].to_string()))
-}
-
-fn is_ident_start(c: u8) -> bool {
-    c.is_ascii_alphabetic() || c == b'_'
-}
-
-fn is_ident_continue(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_'
+    let len = rest.find(|c| !word(c)).unwrap_or(rest.len());
+    Some((i + len, rest[..len].to_string()))
 }
 
 // ----- Python ---------------------------------------------------------------
@@ -996,8 +983,7 @@ fn python_imports(text: &str) -> Vec<PyImport> {
             i = j;
             continue;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_plain_ident(text, i).unwrap_or((i + 1, String::new()));
+        if let Some((j, ident)) = read_plain_ident(text, i) {
             if ident == "from" {
                 let (k, imp) = parse_py_from(text, j);
                 if let Some(imp) = imp {
@@ -1306,8 +1292,7 @@ fn ts_specifiers(text: &str) -> Vec<String> {
             i = j;
             continue;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_plain_ident(text, i).unwrap_or((i + 1, String::new()));
+        if let Some((j, ident)) = read_plain_ident(text, i) {
             if ident == "require" {
                 let k = skip_trivia(text, j);
                 if text[k..].starts_with('(') {
@@ -1364,8 +1349,7 @@ fn ts_from_specifier(text: &str, mut i: usize) -> Option<String> {
         if depth == 0 && b[i] == b';' {
             return None;
         }
-        if is_ident_start(b[i]) {
-            let (j, ident) = read_plain_ident(text, i)?;
+        if let Some((j, ident)) = read_plain_ident(text, i) {
             if ident == "from" && depth == 0 {
                 return ts_string_after(text, j);
             }
@@ -1396,20 +1380,20 @@ fn ts_quoted(text: &str, i: usize) -> Option<String> {
     }
     let quote = b[i];
     let mut j = i + 1;
-    let mut s = String::new();
+    let mut s = Vec::new();
     while j < b.len() {
         if b[j] == b'\\' {
             if j + 1 < b.len() {
-                s.push(b[j + 1] as char);
+                s.push(b[j + 1]);
                 j += 2;
                 continue;
             }
             break;
         }
         if b[j] == quote {
-            return Some(s);
+            return Some(String::from_utf8_lossy(&s).into_owned());
         }
-        s.push(b[j] as char);
+        s.push(b[j]);
         j += 1;
     }
     None
@@ -1484,8 +1468,26 @@ fn git(root: &Path, args: &[&str]) -> Result<String, CheckoutFail> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+/// `git` in `root`, deaf to the variables that would point it elsewhere, and
+/// reading objects as they were written: none replaced, no grafts.
 fn git_bytes(root: &Path, args: &[&str]) -> Result<Vec<u8>, CheckoutFail> {
-    let output = Command::new("git")
+    let mut git = Command::new("git");
+    for var in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE",
+    ] {
+        git.env_remove(var);
+    }
+    let output = git
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_GRAFT_FILE", "/dev/null")
         .arg("-C")
         .arg(root)
         .args(args)
