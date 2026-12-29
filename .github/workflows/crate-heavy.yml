@@ -24,7 +24,14 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-drive om-frontier om-bench om-freeze
+  CRATES: om-fixed om-transduce om-memory om-mind om-dag
+  FAULTS_IN: om-mind
+  # A store's engine is behind a feature of its crate. SurrealDB's core takes more memory than the other crates' faults may, and at
+  # the third level of optimisation more than the machine has: its faults are tried one at a time over dependencies built at the first.
+  FEATURES: om-memory/edge om-mind/surreal
+  JOBS: 1
+  MEMORY_KB: 11000000
+  OPT_LEVEL: 1
   SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
@@ -47,7 +54,10 @@ jobs:
           ONLY: ${{ inputs.only_m1 }}
         run: |
           bad=0
-          for c in ${ONLY:-$CRATES}; do cargo test --locked --no-fail-fast -p "$c" || bad=1; done
+          for c in ${ONLY:-$CRATES}; do
+            f=$(printf '%s\n' $FEATURES | grep "^$c/" || true)
+            cargo test --locked --no-fail-fast -p "$c" ${f:+--features "$f"} || bad=1
+          done
           exit $bad
 
   faults:
@@ -55,7 +65,7 @@ jobs:
     if: ${{ !github.event.repository.private && !inputs.only_m1 }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-drive","om-frontier","om-bench","om-freeze"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-mind"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -75,7 +85,7 @@ jobs:
       # is ended, a fault noticed; without OOMPolicy systemd ends the whole run (run 52461857375, om-bench 4).
       - run: >
           sudo systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 -p OOMPolicy=continue --uid="$(id -u)" --gid="$(id -g)"
-          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" TMPDIR="$RUNNER_TEMP/work"
+          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" FEATURES="$(printf '%s\n' $FEATURES | grep '^${{ matrix.crate }}/')" JOBS="$JOBS" MEMORY_KB="$MEMORY_KB" OPT_LEVEL="$OPT_LEVEL" TMPDIR="$RUNNER_TEMP/work"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" nice
           scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/10
       - if: always()
@@ -98,7 +108,7 @@ jobs:
           pattern: faults-*
           path: faults
       - run: |
-          for c in $CRATES; do
+          for c in $FAULTS_IN; do
               echo "== $c"
               for i in $(seq 0 9); do [ -f "faults/faults-$c-$i/tried.txt" ] || echo "NO RESULT from $c part $i"; done | tee -a broken
               echo "tried $(cat faults/faults-$c-*/tried.txt | paste -sd+ | bc)"
