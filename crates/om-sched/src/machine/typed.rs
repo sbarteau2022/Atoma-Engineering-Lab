@@ -15,7 +15,7 @@
 //!   cut is then the state a fresh prefill writes whatever the load, and the
 //!   cuts are those of a run with no prefix cache.
 //! - **Insert** happens as prefill passes a span's end. Only prompt spans are
-//!   inserted, so every node is prefill-written; generated replies are not
+//!   inserted, so every node's state is a prefill's; generated replies are not
 //!   stored (§3.5.2, "Found by the outside review of DAG-1", item a).
 //!
 //! - **Writer.** A node lists a block only when this request's own page was
@@ -91,9 +91,9 @@ pub(super) struct TypedHit {
 }
 
 impl TypedIndex {
-    pub(super) fn new(chunk: u32, page_tokens: u32, ceiling_ids: u64) -> Result<Self, OmError> {
-        Ok(TypedIndex {
-            dag: Dag::new(chunk)?,
+    pub(super) fn new(chunk: u32, page_tokens: u32, ceiling_ids: u64) -> Self {
+        TypedIndex {
+            dag: Dag::new(),
             chunk,
             turns: false,
             page_tokens,
@@ -106,7 +106,7 @@ impl TypedIndex {
             owner: BTreeMap::new(),
             #[cfg(test)]
             from_sibling: std::cell::Cell::new(0),
-        })
+        }
     }
 
     pub(super) fn with_turns(self, turns: bool) -> Self {
@@ -236,7 +236,7 @@ impl TypedIndex {
     /// after block, contiguous from 0, while one is listed and cached. A
     /// block ending inside span `i` is taken from the listing of the span's
     /// own node, or else from a shared start of the span
-    /// ([`Dag::shared_starts`]: a prefill-written sibling under the same
+    /// ([`Dag::shared_starts`]: a sibling under the same
     /// parent, kind, start and salt) that shares this prompt's ids to the
     /// block's end. Such a listing names this prompt's own chain: the parent
     /// identity fixes every id before the span, the shared start the ids in
@@ -509,8 +509,8 @@ impl TypedIndex {
 
     /// Live request paths, block listings, and the DAG's export, for tests.
     #[cfg(test)]
-    pub(super) fn sizes(&self) -> (usize, usize, om_dag::Store) {
-        (self.reqs.len(), self.owner.len(), self.dag.export())
+    pub(super) fn sizes(&self) -> (usize, usize, &Dag) {
+        (self.reqs.len(), self.owner.len(), &self.dag)
     }
 }
 
@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn a_gap_in_a_block_list_stops_the_reuse_before_it() {
         // Chunk 4 = page: every page edge is a cut.
-        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let mut t = TypedIndex::new(4, 4, 1 << 20);
         let (a, a_spans) = prompt(1, false);
         t.add(1, a_spans, &a, b"s").unwrap();
         note(&mut t, 1, &a, 3);
@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn a_node_evicted_from_the_dag_keeps_the_listings_of_its_cached_pages() {
         // Ceiling 12 ids: one prompt's two nodes fit, two prompts' do not.
-        let mut t = TypedIndex::new(6, 4, 12).unwrap();
+        let mut t = TypedIndex::new(6, 4, 12);
         let (a, a_spans) = prompt(1, false);
         t.add(1, a_spans.clone(), &a, b"s").unwrap();
         note(&mut t, 1, &a, 3);
@@ -601,7 +601,7 @@ mod tests {
 
     #[test]
     fn only_a_kept_page_is_listed_and_a_forgotten_one_is_not_reused() {
-        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let mut t = TypedIndex::new(4, 4, 1 << 20);
         let (a, a_spans) = prompt(1, false);
         t.add(1, a_spans.clone(), &a, b"s").unwrap();
         let hs = note(&mut t, 1, &a, 3);
@@ -632,7 +632,7 @@ mod tests {
         // differs from id `at` on: the blocks that end at or before `at` are
         // reused, at a cut of its own plan (chunk 4 = page).
         for (at, want) in [(4u32, 1usize), (5, 1), (8, 2), (11, 2)] {
-            let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+            let mut t = TypedIndex::new(4, 4, 1 << 20);
             let (a, a_spans) = prompt(1, false);
             t.add(1, a_spans, &a, b"s").unwrap();
             note(&mut t, 1, &a, 3);
@@ -646,7 +646,7 @@ mod tests {
 
     #[test]
     fn a_shared_start_under_another_kind_salt_or_parent_is_not_reused() {
-        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let mut t = TypedIndex::new(4, 4, 1 << 20);
         let (a, a_spans) = prompt(1, false);
         t.add(1, a_spans, &a, b"s").unwrap();
         note(&mut t, 1, &a, 3);
@@ -713,7 +713,7 @@ mod tests {
         // block 1 again and lists it under its own node. Z's document shares
         // six ids with X and four with Y. X is the longest shared start, but
         // its block 1 is gone; Y's is cached, so Z reuses two blocks.
-        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let mut t = TypedIndex::new(4, 4, 1 << 20);
         let (x, x_spans) = doc([10, 11, 12, 13, 14, 15, 16, 17], false);
         t.add(1, x_spans, &x, b"s").unwrap();
         let xs = note_as_core(&mut t, 1, &x, 3);
@@ -747,7 +747,7 @@ mod tests {
         // reusable whole, but its listing starts at block 2; block 1 is X's,
         // found through X, a shared start of the document that shares its
         // ids up to the block's end.
-        let mut t = TypedIndex::new(4, 4, 1 << 20).unwrap();
+        let mut t = TypedIndex::new(4, 4, 1 << 20);
         let (x, x_spans) = doc([10, 11, 12, 13, 14, 15, 16, 17], false);
         t.add(1, x_spans, &x, b"s").unwrap();
         let xs = note_as_core(&mut t, 1, &x, 3);
@@ -778,7 +778,7 @@ mod tests {
         // 8 and 16. Request 2's document is its first eight ids, 4..12, then
         // a user turn: its own plan cuts at 12, the stored prefill did not,
         // so the reuse stops at 8.
-        let mut t = TypedIndex::new(8, 4, 1 << 20).unwrap();
+        let mut t = TypedIndex::new(8, 4, 1 << 20);
         let a: Vec<TokenId> = (1..17).collect();
         let a_spans = vec![sp(SpanKind::System, 0, 4), sp(SpanKind::Document, 4, 16)];
         t.add(1, a_spans, &a, b"s").unwrap();

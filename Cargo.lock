@@ -3601,7 +3601,6 @@ version = "0.1.0"
 dependencies = [
  "om-ir",
  "om-transduce",
- "sha2 0.10.9",
 ]
 
 [[package]]
@@ -3822,6 +3821,7 @@ name = "om-memory"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+ "om-private",
  "qdrant-edge",
  "sha2 0.10.9",
 ]
@@ -3831,6 +3831,7 @@ name = "om-mind"
 version = "0.1.0"
 dependencies = [
  "om-ir",
+ "om-mind",
  "om-private",
  "sha2 0.10.9",
  "surrealdb",
@@ -3858,10 +3859,6 @@ dependencies = [
  "serde_json",
  "tungstenite",
 ]
-
-[[package]]
-name = "om-pmath"
-version = "0.1.0"
 
 [[package]]
 name = "om-prereg"

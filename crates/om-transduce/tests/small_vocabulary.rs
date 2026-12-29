@@ -345,3 +345,162 @@ fn the_crate_has_no_forbidden_dependency() {
         ]
     );
 }
+
+/// Text is cut around added tokens at their first and last byte, so a token
+/// whose content is not text would cut a character in two.
+#[test]
+fn an_added_token_whose_content_is_not_utf8_is_refused_by_name() {
+    let mut p = parts();
+    p.added[0].content = vec![0xa9]; // the second byte of "é"
+    let why = refusal(program_of(p));
+    assert!(why.contains("not UTF-8") && why.contains("id=259"), "{why}");
+}
+
+/// The text of an id is its piece's bytes, so a merge into another spelling
+/// would change the text on the way back.
+#[test]
+fn a_merge_that_does_not_spell_its_pair_is_refused_by_name() {
+    for (rank, merged) in [(0, 257), (1, 256), (2, 256)] {
+        let mut p = parts();
+        p.merges[rank].merged = merged;
+        let why = refusal(program_of(p));
+        assert!(
+            why.contains("does not spell") && why.contains(&format!("rank={rank}")),
+            "{why}"
+        );
+    }
+}
+
+/// A word met again gives the ids it gave before, however many other words
+/// stand between, in one call: the same as each word on its own.
+#[test]
+fn a_word_gives_the_same_ids_every_time_it_is_met() {
+    let program = program();
+    let alone = |word: &str| program.ingress(word.as_bytes()).unwrap().ids;
+    // Words of letters only, far more than are remembered, each with a space
+    // before it, which the split rule keeps with the word.
+    let letters = |mut n: u32| {
+        let mut word = " ".to_string();
+        for _ in 0..4 {
+            word.push(char::from(b'a' + (n % 26) as u8));
+            n /= 26;
+        }
+        word
+    };
+    let mut words = Vec::new();
+    for i in 0..20_000u32 {
+        words.push(letters(i));
+        words.push([" abc", " aab", " aaaa"][(i % 3) as usize].to_string());
+        words.push(letters(i / 7));
+        if i % 1_000 == 0 {
+            words.push(format!(" {}", "ab".repeat(40)));
+            words.push("<x>".to_string());
+        }
+    }
+    let want: Vec<u32> = words.iter().flat_map(|w| alone(w)).collect();
+    let got = program.ingress(words.concat().as_bytes()).unwrap();
+    assert_eq!(got.ids, want);
+}
+
+/// Every byte, then `pieces`, with `merges` in rank order and `<x>` added
+/// after the last piece.
+fn parts_of(pieces: &[&[u8]], merges: &[(u32, u32, u32)]) -> VocabularyParts {
+    let mut p = parts();
+    p.piece_bytes.truncate(256);
+    p.piece_ends.truncate(256);
+    for piece in pieces {
+        p.piece_bytes.extend_from_slice(piece);
+        p.piece_ends.push(p.piece_bytes.len() as u32);
+    }
+    p.merges = merges
+        .iter()
+        .map(|&(first, second, merged)| Merge {
+            first,
+            second,
+            merged,
+        })
+        .collect();
+    let added = p.piece_ends.len() as u32;
+    p.added[0].id = added;
+    p.eos = Some(added);
+    p
+}
+
+#[test]
+fn a_new_piece_merges_with_the_piece_on_its_left() {
+    let (a, b, c) = (u32::from(b'a'), u32::from(b'b'), u32::from(b'c'));
+    let p = program_of(parts_of(&[b"ab", b"cab"], &[(a, b, 256), (c, 256, 257)])).unwrap();
+    assert_eq!(p.ingress(b"cab").unwrap().ids, [257]);
+}
+
+#[test]
+fn a_queued_pair_whose_right_side_is_gone_is_passed_over() {
+    // (b,c) merges first, then (a,bc); the queued (a,b) then stands at the
+    // last piece of the word.
+    let (a, b, c) = (u32::from(b'a'), u32::from(b'b'), u32::from(b'c'));
+    let p = program_of(parts_of(
+        &[b"bc", b"abc", b"ab"],
+        &[(b, c, 256), (a, 256, 257), (a, b, 258)],
+    ))
+    .unwrap();
+    assert_eq!(p.ingress(b"abc").unwrap().ids, [257]);
+}
+
+#[test]
+fn a_refused_id_is_reported_at_the_offset_of_the_first_bad_byte() {
+    let p = program_of(parts_of(&[b"z\xff"], &[])).unwrap();
+    let mut state = EgressState::new();
+    assert_eq!(state.push(&p, u32::from(b'a')).unwrap(), "a");
+    let why = refusal(state.push(&p, 256));
+    assert!(why.contains("offset=2,"), "{why}");
+}
+
+#[test]
+fn the_counts_of_merges_and_added_tokens_are_those_of_the_vocabulary() {
+    let mut p = parts();
+    p.added.push(AddedToken {
+        id: 260,
+        content: b"<y>".to_vec(),
+        special: false,
+    });
+    let p = program_of(p).unwrap();
+    assert_eq!((p.merge_count(), p.added_count()), (3, 2));
+}
+
+#[test]
+fn the_split_rule_gives_these_many_words() {
+    for (text, words) in [
+        // A newline does not lead a word.
+        ("a\nb", 3),
+        // A run of punctuation stops at a letter.
+        ("!!a", 2),
+        // The contractions, in either case and with the long s.
+        ("'sx", 2),
+        ("'Sx", 2),
+        ("'\u{17F}x", 2),
+        ("'rex", 2),
+        ("'rxy", 1),
+        // The long s is an s only, so it does not end `'re`.
+        ("'r\u{17F}x", 1),
+    ] {
+        let got = program().ingress(text.as_bytes()).unwrap();
+        assert_eq!(got.receipt.words, words, "{text:?}");
+    }
+}
+
+#[test]
+fn each_place_the_normalizer_changes_is_counted_and_marks_stay_together() {
+    let p = program();
+    // Two places, parted by a character that starts a place of its own.
+    let got = p.ingress("e\u{301}\u{4e2d}e\u{301}".as_bytes()).unwrap();
+    assert_eq!(got.receipt.normalizer_changes, 2);
+    // The same where the character that starts the second place is not ASCII.
+    let got = p
+        .ingress("\u{3b1}\u{301}\u{3b5}\u{301}".as_bytes())
+        .unwrap();
+    assert_eq!(got.receipt.normalizer_changes, 2);
+    // U+05AE is a mark that the form moves before the accent, so it does not
+    // start a place.
+    let got = p.ingress("q\u{301}\u{5ae}".as_bytes()).unwrap();
+    assert_eq!(p.egress(&got.ids).unwrap().0, "q\u{5ae}\u{301}");
+}

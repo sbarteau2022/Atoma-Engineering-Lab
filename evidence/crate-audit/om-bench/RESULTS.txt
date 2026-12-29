@@ -27,3 +27,6 @@ LIMITS of the recorded method, left as they are: a swap that gives the same grap
 component); three forms of TypeScript are misread (corpus_code.rs names them).
 
 APPLE M1: GitHub's hosted M1 (run 52539950403, 2026-12-29, with the planted-fault tests): all 143 tests pass.
+
+CERTIFIED: PR 335 at 5390a291aa7673c330ee9be7d3d4340cd643af8c102b31cdc0d1c6949b0e49d6
+    by the owner, 2026-12-29 (decision card in the project thread: "Certify, merge when checks pass").

@@ -9,7 +9,9 @@ mod common;
 use common::{corpus_query, corpus_text, digest_of, TempDir};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use om_memory::{open, Entry, EntryId, Memory, IDENTITY_FILE, SCHEMA_VERSION, SHARD_DIR};
+use om_memory::{
+    open, Entry, EntryId, Memory, IDENTITY_FILE, MAX_SOURCES, SCHEMA_VERSION, SHARD_DIR,
+};
 use qdrant_edge::external::serde_json::Value;
 use qdrant_edge::{
     EdgeShard, PointId, PointInsertOperations, PointOperations, PointStruct,
@@ -645,4 +647,251 @@ fn a_summary_with_no_indexable_terms_is_refused_at_commit() {
     let err = memory.commit(&e).unwrap_err();
     assert!(message(&err).contains("no indexable terms"), "{err:?}");
     assert_eq!(memory.len().unwrap(), 0);
+}
+
+/// Every file called `name` under `dir`.
+fn files_named(dir: &Path, name: &str, found: &mut Vec<std::path::PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            files_named(&p, name, found);
+        } else if p.file_name().is_some_and(|n| n == name) {
+            found.push(p);
+        }
+    }
+}
+
+#[test]
+fn a_shard_file_the_engine_panics_on_is_refused_by_folder_and_words() {
+    for name in ["mutable_id_tracker.mappings", "status.dat"] {
+        let dir = TempDir::new("fault-panic");
+        {
+            let mut memory = open(dir.path()).unwrap();
+            fill(&mut memory, 20, 10);
+        }
+        let mut found = Vec::new();
+        files_named(dir.path(), name, &mut found);
+        found.retain(|p| name != "status.dat" || p.to_string_lossy().contains("deleted"));
+        assert!(!found.is_empty(), "{name}");
+        for p in &found {
+            std::fs::write(p, b"").unwrap();
+        }
+        let err = open(dir.path()).unwrap_err();
+        let text = message(&err);
+        assert!(text.contains("panicked"), "{name}: {err:?}");
+        assert!(text.contains(&dir.path().display().to_string()), "{err:?}");
+    }
+}
+
+/// The engine writes a removal to its log at once and to its own files at a
+/// flush; only the second is synced.
+#[test]
+fn a_withdrawal_is_in_the_synced_files_when_it_returns() {
+    let dir = TempDir::new("withdraw-durable");
+    let mut memory = open(dir.path()).unwrap();
+    fill(&mut memory, 4, 2);
+    memory.flush().unwrap();
+    assert_eq!(memory.withdraw(digest_of("receipt", 1)).unwrap(), 2);
+    let mut found = Vec::new();
+    files_named(dir.path(), "mutable_id_tracker.mappings", &mut found);
+    let written: Vec<u8> = found
+        .iter()
+        .flat_map(|p| std::fs::read(p).unwrap())
+        .collect();
+    for i in [2, 3] {
+        // A removal of a UUID point: the byte 4, then the id.
+        let removal = [&[4u8][..], &entry(i, 1).id().0].concat();
+        assert!(written.windows(17).any(|w| w == removal), "entry {i}");
+    }
+}
+
+#[test]
+fn a_panic_in_a_search_is_a_refusal_and_the_shard_is_not_used_again() {
+    let dir = TempDir::new("fault-search-panic");
+    {
+        let mut memory = open(dir.path()).unwrap();
+        fill(&mut memory, 2000, 50);
+    }
+    let mut found = Vec::new();
+    files_named(dir.path(), "tracker.dat", &mut found);
+    found.retain(|p| p.to_string_lossy().contains("payload_storage"));
+    assert!(!found.is_empty());
+    for p in &found {
+        let mut bytes = std::fs::read(p).unwrap();
+        bytes[..64].fill(0xff);
+        std::fs::write(p, bytes).unwrap();
+    }
+    let mut memory = open(dir.path()).unwrap();
+    // Something the drop of a whole shard would write.
+    memory.commit(&entry(5000, 1)).unwrap();
+    let err = memory.recall(&corpus_query(3), 5).unwrap_err();
+    assert!(message(&err).contains("panicked"), "{err:?}");
+    let err = memory.len().unwrap_err();
+    assert!(message(&err).contains("not used again"), "{err:?}");
+    let before = files(dir.path());
+    drop(memory);
+    assert!(before == files(dir.path()), "the drop wrote the shard");
+}
+
+/// Every file under `dir` with its bytes.
+fn files(dir: &Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut found = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.is_dir() {
+            found.extend(files(&p));
+        } else {
+            found.insert(p.clone(), std::fs::read(&p).unwrap());
+        }
+    }
+    found
+}
+
+/// A first call may have deleted and failed to flush; the retry finds nothing.
+#[test]
+fn a_withdrawal_that_finds_nothing_still_flushes() {
+    let dir = TempDir::new("withdraw-nothing");
+    let mut memory = open(dir.path()).unwrap();
+    fill(&mut memory, 4, 2);
+    let before = files(dir.path());
+    assert_eq!(memory.withdraw(digest_of("receipt", 9)).unwrap(), 0);
+    assert!(before != files(dir.path()), "nothing was flushed");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_memory_directory_reached_by_a_link_opens() {
+    let dir = TempDir::new("linked");
+    drop(open(&dir.path().join("real")).unwrap());
+    std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
+    let mut memory = open(&dir.path().join("link")).unwrap();
+    memory.commit(&entry(1, 1)).unwrap();
+}
+
+/// The limit is on what is committed, repeats not counted. An entry an earlier
+/// build stored with more is still read.
+#[test]
+fn more_sources_than_the_limit_are_not_committed_and_stored_ones_are_read() {
+    let dir = TempDir::new("sources-limit");
+    let receipt = digest_of("receipt", 1);
+    let most: Vec<_> = (0..MAX_SOURCES as u64)
+        .map(|i| digest_of("source", i))
+        .collect();
+    let over = [most.clone(), vec![digest_of("source", MAX_SOURCES as u64)]].concat();
+    let small = Entry::new("a summary", receipt, vec![]).unwrap();
+    let large = Entry::new("a summary", receipt, over).unwrap();
+    {
+        let mut memory = open(dir.path()).unwrap();
+        let twice = [most.clone(), most].concat();
+        memory
+            .commit(&Entry::new("a summary", receipt, twice).unwrap())
+            .unwrap();
+        let err = memory.commit(&large).unwrap_err();
+        assert!(matches!(&err, OmError::Invalid(m) if m.contains("sources=4097")));
+        memory.commit(&small).unwrap();
+    }
+    let sources = large.sources().iter().map(|d| Value::from(d.to_string()));
+    store_under(dir.path(), small.id(), large.id(), sources.collect());
+    assert_eq!(open(dir.path()).unwrap().verify().unwrap(), 3);
+}
+
+/// Stores a copy of the point `from` under `to`, with `sources` for its own.
+fn store_under(dir: &Path, from: EntryId, to: EntryId, sources: Vec<Value>) {
+    let shard = EdgeShard::load(&dir.join(SHARD_DIR), None).unwrap();
+    let id = |e: EntryId| PointId::Uuid(qdrant_edge::external::uuid::Uuid::from_bytes(e.0));
+    let record = shard
+        .retrieve(
+            RetrieveRequestBuilder::new(vec![id(from)])
+                .with_payload(WithPayloadInterface::Bool(true))
+                .with_vector(WithVector::Bool(true))
+                .build(),
+        )
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let mut payload = record.payload.unwrap().0;
+    payload.insert("sources".to_string(), Value::Array(sources));
+    let point = PointStruct::new(
+        id(to),
+        Vectors(record.vector.unwrap()),
+        Value::Object(payload),
+    );
+    shard
+        .update(UpdateOperation::PointOperation(
+            PointOperations::UpsertPoints(PointInsertOperations::PointsList(vec![point.into()])),
+        ))
+        .unwrap();
+}
+
+#[test]
+fn ids_the_identity_and_the_memory_print_what_they_are() {
+    let dir = TempDir::new("printing");
+    let memory = open(dir.path()).unwrap();
+    let id = EntryId([0xab; 16]);
+    assert_eq!(id.to_string(), "ab".repeat(16));
+    assert_eq!(format!("{id:?}"), format!("EntryId({id})"));
+    let identity = memory.identity();
+    assert_eq!(format!("{identity:?}"), format!("Identity({identity})"));
+    assert_eq!(format!("{memory:?}"), format!("Memory({identity})"));
+    assert_eq!(om_memory::MAX_SUMMARY_BYTES, 65_536);
+}
+
+#[test]
+fn emptiness_and_a_small_shard_with_nothing_to_optimize_are_said() {
+    let dir = TempDir::new("empty-says");
+    let mut memory = open(dir.path()).unwrap();
+    assert!(memory.is_empty().unwrap());
+    memory.commit(&entry(1, 1)).unwrap();
+    assert!(!memory.is_empty().unwrap());
+    assert!(!memory.optimize().unwrap());
+}
+
+#[test]
+fn an_identity_record_that_cannot_be_read_is_not_taken_for_none() {
+    let dir = TempDir::new("identity-unreadable");
+    std::fs::create_dir_all(dir.path().join(IDENTITY_FILE)).unwrap();
+    let err = open(dir.path()).unwrap_err();
+    assert!(message(&err).contains("cannot be read"), "{err:?}");
+}
+
+/// The identity record is this build's and the shard under it is not.
+#[test]
+fn a_shard_of_another_configuration_under_the_right_record_is_refused() {
+    use qdrant_edge::{EdgeConfigBuilder, EdgeSparseVectorParamsBuilder, Modifier};
+    let sparse = |modifier: Option<Modifier>| {
+        let params = EdgeSparseVectorParamsBuilder::new();
+        match modifier {
+            Some(m) => params.modifier(m).build(),
+            None => params.build(),
+        }
+    };
+    let text = om_memory::TEXT_VECTOR;
+    let wrong = [
+        EdgeConfigBuilder::new()
+            .sparse_vector(text, sparse(None))
+            .build(),
+        EdgeConfigBuilder::new()
+            .sparse_vector(text, sparse(Some(Modifier::Idf)))
+            .sparse_vector("another", sparse(None))
+            .build(),
+    ];
+    for config in wrong {
+        let dir = TempDir::new("wrong-config");
+        drop(open(dir.path()).unwrap());
+        let shard = dir.path().join(SHARD_DIR);
+        std::fs::remove_dir_all(&shard).unwrap();
+        drop(EdgeShard::new(&shard, config).unwrap());
+        assert!(open(dir.path()).is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_memory_folder_is_for_this_account_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("closed");
+    drop(open(dir.path()).unwrap());
+    let mode = std::fs::metadata(dir.path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o077, 0, "{mode:o}");
 }

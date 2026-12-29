@@ -42,24 +42,21 @@
 use std::ops::Range;
 
 use om_ir::text::{
-    check_tiling, ChatMessage, ChatRequest, Content, ContentPart, Role, Span, SpanId, SpanKind,
-    Template, TokenId, TurnPiece,
+    check_tiling, ChatMessage, ChatRequest, Content, ContentPart, Role, Span, SpanKind, Template,
+    TokenId, TurnPiece,
 };
 use om_ir::{HoleId, OmError};
 
 use crate::ingress::IngressReceipt;
 use crate::program::TransducerProgram;
 use crate::refuse;
-use crate::span::span_identities;
 
-/// Ids, the spans that tile them, the identity of each span and the receipt of
-/// the transducer run that made the ids.
+/// Ids, the spans that tile them and the receipt of the transducer run that
+/// made the ids. [`crate::span_identities`] names the spans.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transduced {
     pub ids: Vec<TokenId>,
     pub spans: Vec<Span>,
-    /// One per span, chained in order.
-    pub identities: Vec<SpanId>,
     pub receipt: IngressReceipt,
 }
 
@@ -387,8 +384,7 @@ pub fn render_text(template: &Template, request: &ChatRequest) -> Result<Rendere
 
 impl TransducerProgram {
     /// Renders `request` with `template`, turns the text into ids with this
-    /// program, and cuts the ids into one typed span per turn. `salt` enters
-    /// every span identity.
+    /// program, and cuts the ids into one typed span per turn.
     ///
     /// Only the template's literals give added tokens: a marker written in the
     /// request's text stays text, and the receipt's `held` counts it (packet
@@ -402,7 +398,6 @@ impl TransducerProgram {
         &self,
         template: &Template,
         request: &ChatRequest,
-        salt: &[u8],
     ) -> Result<Transduced, OmError> {
         let rendered = render_text(template, request)?;
         let run = self.ingress_guarded(rendered.text.as_bytes(), &rendered.content)?;
@@ -447,18 +442,16 @@ impl TransducerProgram {
             })
             .collect();
         check_tiling(&spans, run.ids.len())?;
-        let identities = span_identities(&spans, &run.ids, salt);
         Ok(Transduced {
             ids: run.ids,
             spans,
-            identities,
             receipt: run.receipt,
         })
     }
 
     /// Turns plain text into ids with one span of the untyped kind over all of
     /// them (none when the text is empty): the shape of a completion prompt.
-    pub fn render_plain(&self, input: &[u8], salt: &[u8]) -> Result<Transduced, OmError> {
+    pub fn render_plain(&self, input: &[u8]) -> Result<Transduced, OmError> {
         let run = self.ingress(input)?;
         let spans = if run.ids.is_empty() {
             Vec::new()
@@ -477,11 +470,9 @@ impl TransducerProgram {
             }]
         };
         check_tiling(&spans, run.ids.len())?;
-        let identities = span_identities(&spans, &run.ids, salt);
         Ok(Transduced {
             ids: run.ids,
             spans,
-            identities,
             receipt: run.receipt,
         })
     }

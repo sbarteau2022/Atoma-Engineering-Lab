@@ -1,0 +1,157 @@
+Scoped call graph (typed IR DAG) for om-fixed at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-fixed::cordic::HYP_GAIN_60
+crates/om-fixed/src/cordic.rs from cordic::cosh_sinh
+crates/om-fixed/src/cordic.rs from cordic::exp_neg
+crates/om-regulator/src/cordic.rs from cordic
+## om-fixed::cordic::LN2_60
+crates/om-fixed/src/cordic.rs from cordic::cosh_sinh x3
+crates/om-fixed/src/cordic.rs from cordic::ln
+crates/om-fixed/src/cordic.rs from cordic::exp_neg x3
+crates/om-regulator/src/belief.rs from belief::ln_wide
+crates/om-regulator/src/cordic.rs from cordic
+crates/om-regulator/src/retired.rs from retired
+crates/om-regulator/src/retired.rs from retired::exp_neg_defined x2
+## om-fixed::cordic::CIRCULAR_GAIN
+crates/om-fixed/src/cordic.rs from cordic::sin_cos_pi
+crates/om-torus/src/block.rs from block
+crates/om-torus/src/block.rs from block::circle
+## om-fixed::cordic::ATANH
+crates/om-fixed/src/cordic.rs from cordic::cosh_sinh
+crates/om-fixed/src/cordic.rs from cordic::atanh_60
+crates/om-fixed/src/cordic.rs from cordic::exp_neg
+crates/om-regulator/src/cordic.rs from cordic
+## om-fixed::cordic::ATAN_PI
+crates/om-fixed/src/cordic.rs from cordic::sin_cos_pi
+crates/om-fixed/src/cordic.rs from cordic::atan2_pi
+crates/om-torus/src/block.rs from block
+crates/om-torus/src/block.rs from block::circle
+## om-fixed::cordic::from_f64
+crates/om-fixed/src/cordic.rs from cordic::pi_q
+crates/om-regulator/src/cordic.rs from cordic
+crates/om-regulator/src/fixed.rs from fixed
+crates/om-regulator/src/fixed.rs from fixed::z_q
+crates/om-regulator/src/regulator.rs from regulator::<impl Regulator>::score_drafts
+crates/om-regulator/src/retired.rs from retired
+crates/om-regulator/src/retired.rs from retired::weights x4
+crates/om-server/src/d2.rs from d2
+crates/om-server/src/d2.rs from d2::hold_q_tail
+crates/om-server/src/tap.rs from tap
+crates/om-server/src/tap.rs from tap::entropy_bits
+crates/om-torus/src/clock.rs from clock
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_locked_q x2
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_at_q
+crates/om-torus/src/clock.rs from clock::<impl PhaseQ>::add
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::lock_turn
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::offset_raw
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::advance x4
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::<impl Flux>::new x3
+crates/om-torus/src/hold.rs from hold
+crates/om-torus/src/hold.rs from hold::<impl Hold>::keep_raw
+crates/om-torus/src/hold.rs from hold::<impl Hold>::leaked x2
+crates/om-torus/src/hold.rs from hold::pumped x2
+crates/om-torus/src/kernel.rs from kernel::q
+crates/om-torus/src/ledger.rs from ledger::fixed
+crates/om-torus/src/ledger.rs from ledger::tests
+## om-fixed::cordic::saturating_add
+crates/om-fixed/src/cordic.rs from cordic::exp_neg
+crates/om-regulator/src/cordic.rs from cordic
+crates/om-regulator/src/fixed.rs from fixed
+crates/om-regulator/src/fixed.rs from fixed::kappa_q
+crates/om-torus/src/ledger.rs from ledger::tests
+## om-fixed::cordic::div
+crates/om-fixed/src/cordic.rs from cordic::ln
+crates/om-fixed/src/cordic.rs from cordic::sin
+crates/om-fixed/src/cordic.rs from cordic::cos
+crates/om-regulator/src/cordic.rs from cordic
+crates/om-regulator/src/fixed.rs from fixed
+crates/om-regulator/src/fixed.rs from fixed::kappa_q x2
+crates/om-regulator/src/retired.rs from retired
+crates/om-regulator/src/retired.rs from retired::weights x2
+crates/om-regulator/src/retired.rs from retired::distribution
+crates/om-regulator/src/retired.rs from retired::one
+crates/om-torus/src/feed.rs from feed
+crates/om-torus/src/feed.rs from feed::gain
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::<impl Flux>::push
+crates/om-torus/src/kernel.rs from kernel::<impl RunningQ>::readout_q
+## om-fixed::cordic::mul
+crates/om-fixed/src/cordic.rs from cordic::atan2
+crates/om-regulator/src/benefit.rs from benefit
+crates/om-regulator/src/benefit.rs from benefit::expected_accepted
+crates/om-regulator/src/holding.rs from holding
+crates/om-regulator/src/holding.rs from holding::pow x2
+crates/om-regulator/src/holding.rs from holding::<impl Valve>::factor
+crates/om-regulator/src/holding.rs from holding::<impl Valve>::step x2
+crates/om-regulator/src/holding.rs from holding::<impl Valve>::loss
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::step
+crates/om-regulator/src/regulator.rs from regulator::expected_outcome_surprise
+crates/om-torus/src/clock.rs from clock
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::advance
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::<impl Flux>::new
+crates/om-torus/src/flux.rs from flux::<impl Flux>::push
+crates/om-torus/src/hold.rs from hold
+crates/om-torus/src/hold.rs from hold::<impl Hold>::leaked
+crates/om-torus/src/hold.rs from hold::tests
+crates/om-torus/src/ledger.rs from ledger::tests
+crates/om-torus/src/recall_store.rs from recall_store
+crates/om-torus/src/recall_store.rs from recall_store::kernel_table
+## om-fixed::cordic::cosh_sinh
+crates/om-fixed/src/cordic.rs from cordic::exp_neg
+crates/om-regulator/src/cordic.rs from cordic
+crates/om-regulator/src/holding.rs from holding
+crates/om-regulator/src/holding.rs from holding::<impl Valve>::loss
+crates/om-regulator/src/holding.rs from holding::<impl Governor>::new
+## om-fixed::cordic::LnRefusal
+crates/om-fixed/src/cordic.rs from cordic::<impl std::fmt::Display for LnRefusal>
+crates/om-fixed/src/cordic.rs from cordic::<impl std::fmt::Display for LnRefusal>::fmt x2
+crates/om-fixed/src/cordic.rs from cordic::<impl std::error::Error for LnRefusal>
+crates/om-fixed/src/cordic.rs from cordic::ln x2
+crates/om-regulator/src/belief.rs from belief
+crates/om-regulator/src/belief.rs from belief::ln_wide
+crates/om-regulator/src/epistemic.rs from epistemic
+crates/om-regulator/src/epistemic.rs from epistemic::information_gain x2
+## om-fixed::cordic::ln
+crates/om-regulator/src/belief.rs from belief::ln_wide
+crates/om-regulator/src/epistemic.rs from epistemic::information_gain
+crates/om-regulator/src/regulator.rs from regulator::outcome_surprise
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::<impl Flux>::retired x2
+## om-fixed::cordic::exp_neg
+crates/om-regulator/src/cordic.rs from cordic
+crates/om-regulator/src/fixed.rs from fixed
+crates/om-regulator/src/fixed.rs from fixed::kappa_q
+crates/om-regulator/src/retired.rs from retired
+crates/om-regulator/src/retired.rs from retired::weights
+crates/om-torus/src/flux.rs from flux
+crates/om-torus/src/flux.rs from flux::<impl Flux>::push
+crates/om-torus/src/hold.rs from hold
+crates/om-torus/src/hold.rs from hold::pumped
+crates/om-torus/src/ledger.rs from ledger
+crates/om-torus/src/ledger.rs from ledger::<impl LedgerQ>::new
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled
+crates/om-torus/src/mind_read_scaled.rs from mind_read_scaled::<impl Table>::read
+## om-fixed::cordic::wrap_pi
+crates/om-fixed/src/cordic.rs from cordic::sin_cos_pi
+## om-fixed::cordic::sin_cos_pi
+crates/om-fixed/src/cordic.rs from cordic::sin
+crates/om-fixed/src/cordic.rs from cordic::cos
+crates/om-torus/src/recall_store.rs from recall_store
+crates/om-torus/src/recall_store.rs from recall_store::kernel_table
+## om-fixed::cordic::atan2_pi
+crates/om-fixed/src/cordic.rs from cordic::atan2
+## om-fixed::cordic::sin
+crates/om-torus/src/clock.rs from clock
+crates/om-torus/src/clock.rs from clock::<impl StateQ>::advance
+crates/om-torus/src/kernel.rs from kernel
+crates/om-torus/src/kernel.rs from kernel::phi_q
+## om-fixed::cordic::cos
+crates/om-torus/src/kernel.rs from kernel
+crates/om-torus/src/kernel.rs from kernel::phi_q
+## om-fixed::cordic::atan2
+crates/om-torus/src/clock.rs from clock
+crates/om-torus/src/clock.rs from clock::<impl Clock>::start_locked_q

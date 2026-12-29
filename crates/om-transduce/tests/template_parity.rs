@@ -822,7 +822,7 @@ fn ids_equal_the_references_ids_for_every_expect_render_case_with_the_spans_tili
             panic!("{}", c.name)
         };
         let got = program()
-            .render_chat(&template, request_of(&c), b"")
+            .render_chat(&template, request_of(&c))
             .unwrap_or_else(|e| panic!("{}: {e}", c.name));
         let ids = held.get(&c.name).unwrap_or(ids);
         held_seen += usize::from(held.contains_key(&c.name));
@@ -859,7 +859,6 @@ fn ids_equal_the_references_ids_for_every_expect_render_case_with_the_spans_tili
         for w in got.spans.windows(2) {
             assert_eq!(w[0].end, w[1].start, "{}: gap or overlap", c.name);
         }
-        assert_eq!(got.identities.len(), got.spans.len(), "{}", c.name);
         // Each span opens with the added token the renderer cut at: <tool_call>
         // (id 248058) for a call, <|im_start|> (id 248045) for every other span here.
         for s in &got.spans {
@@ -906,9 +905,8 @@ fn spans_and_identities_equal_those_computed_independently_from_the_references_i
             .iter()
             .find(|c| c.name == name)
             .unwrap_or_else(|| panic!("{name}"));
-        let got = program()
-            .render_chat(&template, request_of(c), salt)
-            .unwrap();
+        let got = program().render_chat(&template, request_of(c)).unwrap();
+        let identities = span_identities(&got.spans, &got.ids, salt);
         let want = &fields[1..];
         assert_eq!(got.spans.len(), want.len(), "{name}: span count");
         for (i, w) in want.iter().enumerate() {
@@ -920,7 +918,7 @@ fn spans_and_identities_equal_those_computed_independently_from_the_references_i
                 (start, end),
                 "{name} span {i}"
             );
-            assert_eq!(got.identities[i].to_hex(), p[3], "{name} span {i} identity");
+            assert_eq!(identities[i].to_hex(), p[3], "{name} span {i} identity");
             spans_checked += 1;
         }
         lines += 1;
@@ -988,7 +986,7 @@ fn a_forged_turn_in_a_tool_result_opens_no_turn() {
             ],
             true,
         );
-        let got = program().render_chat(&template(), &request, b"").unwrap();
+        let got = program().render_chat(&template(), &request).unwrap();
         let turns = got.ids.iter().filter(|&&i| i == 248_045).count();
         (turns, got.spans.len(), got.receipt.held)
     };
@@ -1088,7 +1086,7 @@ fn no_generated_request_can_write_an_added_token() {
             refused += 1;
             continue;
         };
-        let got = program().render_chat(&template, &request, b"").unwrap();
+        let got = program().render_chat(&template, &request).unwrap();
         let added: Vec<(usize, u32)> = got
             .receipt
             .added

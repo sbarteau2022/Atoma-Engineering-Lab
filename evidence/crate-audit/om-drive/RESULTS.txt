@@ -91,3 +91,6 @@ Reading an unclosed journal now decodes its logs once to check the last record (
 that needs MLX or real weights was run.
 
 APPLE M1: GitHub's hosted M1 (run 52557881039, 2026-12-29, with the planted-fault tests): all 323 tests pass, 9 are set aside.
+
+CERTIFIED: PR 335 at 5390a291aa7673c330ee9be7d3d4340cd643af8c102b31cdc0d1c6949b0e49d6
+    by the owner, 2026-12-29 (decision card in the project thread: "Certify, merge when checks pass").

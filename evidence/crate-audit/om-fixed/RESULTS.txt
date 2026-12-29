@@ -1,0 +1,48 @@
+om-fixed: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f031097f. A cloud machine of 4 CPUs.
+
+STATUS: one independent review was finished, of this crate with om-transduce and the removal of om-pmath. It found no differing word; its two
+points on this crate (the stated bounds of ln and atan2) were fixed after it and checked by a test, not by a second reviewer.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. Old against new, no differing word on 6.8 million grid and 10 million random hyperbolic arguments of magnitude at most 22.5, 10
+    million random word pairs for the other functions, 283 million float patterns for from_f64. Words differ only above 22.5.
+A2  HOLDS. The 13 digests of tests/digests.rs, every public function over 1,000,000 arguments each, are the same on x86-64, ARM64 and s390x.
+A3  HOLDS. Over 1,000,000 arguments of the whole range no cosh, sinh or exp result is further than 1e-8 relative or 2 units from the true value
+    held into the range.
+A4  HOLDS. 13 of 306 planted faults unnoticed (4.2 %). See PLANTED FAULTS.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+FX-1    from about 22.6 cosh and sinh were up to 23 % short, and any  the range's end; above 22.5 the count of halvings is the nearest one
+        larger argument gave 3,284,855,277
+FX-2    exp_neg of the least word panicked, or gave the word 1        the range's end
+FX-3    what from_f64 does with NaN was said nowhere                  said
+FX-4    the error of radian sin and cos was stated for three turns    bounded over the whole range: |radians| times 4e-11 plus 2e-9
+FX-5    rounding, division by zero, the cut of atan2 and the errors   said on the functions; ln within 3.6 units, atan2 within 5, atan2_pi
+        were said nowhere or wrongly                                  within 1.001 (the review's worst arguments are in tests/range.rs)
+FX-6    no certificate                                                a digest of every public function; crate_math.toml
+FX-7    the hyperbolic rotation written three times                   once; two branches that changed nothing are gone
+
+BYTES: every word for a hyperbolic argument up to 22.5, and every word of the other functions, is the old code's on all that was tried. The
+committed d2 replay digest is reproduced.
+SIZE: src 581 lines before, 615 now (what is stated about the functions is most of it); tests 116 and 390.
+
+MATH CERTIFICATE: no float is computed with. clippy::float_arithmetic is denied; from_f64 reads the float's bits as whole numbers, and
+scripts/checks/crate_math.toml names the two lines where a float stands. The same words on x86-64, ARM64 and big-endian s390x.
+
+PLANTED FAULTS LEFT (13 of 306, the run of scripts/verify/crate_faults.sh after the last change)
+Give the same word for every argument, by what stands around them:
+  from_f64 `|` to `^`: the added bit is above every bit of the fraction.
+  cosh_sinh `u < 0` to `<=`: zero is answered before.
+  q60_to_q32 `z < 0` to `<=`: minus nought is nought.
+  sin_cos_pi `z > half` to `>=` and `z < -half` to `<=`: the angles of exactly a half are answered before.
+  atan2_pi `y > 0` to `>=`: y of zero is answered before. `shift > 0` to `>=` and `shift < 0` to `<=`: a shift by nought.
+Could be seen only by an argument whose result stands on, or within about 1e-4 of a unit of, the point where rounding turns; none is known:
+  q60_to_q32 `z < 0` to `==` and to `>`: only an exact half is rounded the other way.
+  atanh_60 `y < 0` to `<=`: a rotation of a zero starts to the other side.
+  exp_neg, two faults in the count of halvings: the count comes out one lower for about half the arguments, which the rotation still covers.
+
+Apple M1 (GitHub, 02c4bc9f, run 52593878653): the whole suite, 14 tests, passes.
+NOT DONE: nothing was run on Metal or CUDA. The C++ and Metal ports of these functions were not changed and not compared again.

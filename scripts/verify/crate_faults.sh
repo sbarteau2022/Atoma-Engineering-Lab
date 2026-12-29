@@ -5,7 +5,8 @@
 # Provenance: written in this repository (2026-12-28).
 # Usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]
 #        SLOW: a nextest regular expression of the tests the first pass leaves out.  JOBS: faults at a time (3).
-#        FEATURES: the crate's features to build with.
+#        FEATURES: the crate's features to build with.  OPT_LEVEL: of its dependencies (3).  MEMORY_KB: of one process (5000000).
+#        TIMEOUT: seconds the quick tests may take (120).
 set -uo pipefail
 crate=${1:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
 out=${2:?usage: crate_faults.sh CRATE OUT_DIR [SHARD/SHARDS]}
@@ -17,12 +18,12 @@ ulimit -v "${MEMORY_KB:-5000000}"
 export CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=1 NEXTEST_TEST_THREADS=2
 # The copy it works in takes the history along: some tests read it.
 faults=(cargo mutants --package "$crate" --copy-vcs=true --test-tool nextest --build-timeout 600
-    --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=3" --jobs "${JOBS:-3}" ${FEATURES:+--features "$FEATURES"})
+    --cargo-arg=--config "--cargo-arg=profile.dev.package.\"*\".opt-level=${OPT_LEVEL:-3}" --jobs "${JOBS:-3}" ${FEATURES:+--features "$FEATURES"})
 
 # cargo-mutants ends with 0 (all noticed), 2 (some not) or 3 (some ran out of time); anything else is a broken run.
 ran() { case $1 in 0 | 2 | 3) ;; *) echo "crate_faults: cargo-mutants broke (exit $1)" >&2; exit 1 ;; esac; }
 
-"${faults[@]}" --timeout 120 --shard "$shard" --sharding round-robin --output "$out/quick" ${SLOW:+-- -E "not test(/$SLOW/)"}
+"${faults[@]}" --timeout "${TIMEOUT:-120}" --shard "$shard" --sharding round-robin --output "$out/quick" ${SLOW:+-- -E "not test(/$SLOW/)"}
 ran $?
 missed=$out/quick/mutants.out/missed.txt
 if [ -n "${SLOW:-}" ] && [ -s "$missed" ]; then

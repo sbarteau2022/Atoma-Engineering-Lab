@@ -21,7 +21,7 @@
 //! A search here is exact: no index is built unless the caller asks
 //! ([`Memory::optimize`]), and the engine runs no optimizer of its own.
 
-use crate::entry::{Answer, Committed, Entry, EntryId, Hit};
+use crate::entry::{Answer, Committed, Entry, EntryId, Hit, MAX_SOURCES};
 use crate::identity::{
     parse_hex32, Identity, BM25_AVG_LEN, BM25_B, BM25_K, IDENTITY_FILE, LANGUAGE, SCHEMA_VERSION,
     SHARD_DIR, TEXT_VECTOR,
@@ -40,7 +40,9 @@ use qdrant_edge::{
     VectorInternal, Vectors, WithPayloadInterface,
 };
 use std::cmp::Ordering;
-use std::path::Path;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 /// Threads of the engine's search pool. The engine's default is four per core;
 /// `om-loop` shares the four performance cores of the M1 with the served model
@@ -79,9 +81,12 @@ fn engine<T, E: std::fmt::Display>(site: &str, r: Result<T, E>) -> Result<T, OmE
 /// One process owns a shard directory. `commit` and `withdraw` take `&mut
 /// self`, so one `Memory` has one writer; `recall` and `verify` take `&self`.
 pub struct Memory {
-    shard: EdgeShard,
+    shard: Arc<EdgeShard>,
     bm25: EdgeBm25,
     identity: Identity,
+    dir: PathBuf,
+    /// The refusal of the first call the engine panicked in.
+    broken: OnceLock<String>,
 }
 
 impl std::fmt::Debug for Memory {
@@ -120,6 +125,36 @@ fn shard_config() -> qdrant_edge::EdgeConfig {
         .build()
 }
 
+impl Drop for Memory {
+    /// Dropping the engine's shard writes it, so a broken one is forgotten
+    /// instead; the process then keeps its lock until it ends.
+    fn drop(&mut self) {
+        if self.broken.get().is_some() {
+            std::mem::forget(Arc::clone(&self.shard));
+        }
+    }
+}
+
+/// Runs one call into the engine, turning a panic of it (a damaged file can
+/// cause one) into a refusal that keeps the engine's words. The panic itself is
+/// still printed by the process's panic hook. Carrying on is sound only if what
+/// the call was working on is never used again: a load that panicked returns no
+/// shard, and a [`Memory`] whose call panicked refuses every later call.
+fn unpanicked<T>(site: &str, dir: &Path, call: impl FnOnce() -> T) -> Result<T, OmError> {
+    catch_unwind(AssertUnwindSafe(call)).map_err(|panic| {
+        let words = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("no message");
+        refused(
+            site,
+            format!("the engine panicked: {words}"),
+            format!("dir={}", dir.display()),
+        )
+    })
+}
+
 /// Opens the memory at `dir`, creating it when `dir` holds none.
 ///
 /// A new directory gets an identity record (schema version and configuration
@@ -131,13 +166,10 @@ fn shard_config() -> qdrant_edge::EdgeConfig {
 /// modifier).
 pub fn open(dir: &Path) -> Result<Memory, OmError> {
     let expected = Identity::current();
-    std::fs::create_dir_all(dir).map_err(|e| {
-        refused(
-            "open",
-            format!("the directory cannot be created: {e}"),
-            format!("dir={}", dir.display()),
-        )
-    })?;
+    // A link to the directory is followed here: `keep` refuses one.
+    let dir = &dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    // The memory holds what past runs said: only this account may enter it.
+    om_private::keep(dir).map_err(|e| refused("open", e, format!("dir={}", dir.display())))?;
     let shard_path = dir.join(SHARD_DIR);
     match Identity::read(dir, "om-memory open")? {
         Some(found) if found != expected => {
@@ -159,11 +191,14 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
             expected.write(dir, "om-memory open")?;
         }
     }
-    let shard = if shard_path.is_dir() {
-        engine("open", EdgeShard::load(&shard_path, Some(shard_config())))?
-    } else {
-        engine("open", EdgeShard::new(&shard_path, shard_config()))?
-    };
+    let shard = unpanicked("open", dir, || {
+        if shard_path.is_dir() {
+            EdgeShard::load(&shard_path, Some(shard_config()))
+        } else {
+            EdgeShard::new(&shard_path, shard_config())
+        }
+    })?;
+    let shard = engine("open", shard)?;
     {
         let config = shard.config();
         let sparse_ok = config.sparse_vectors.len() == 1
@@ -184,9 +219,11 @@ pub fn open(dir: &Path) -> Result<Memory, OmError> {
         }
     }
     Ok(Memory {
-        shard,
+        shard: Arc::new(shard),
         bm25: bm25_model()?,
         identity: expected,
+        dir: dir.to_path_buf(),
+        broken: OnceLock::new(),
     })
 }
 
@@ -321,6 +358,28 @@ fn receipt_filter(receipt: Digest32) -> Result<Filter, OmError> {
 }
 
 impl Memory {
+    /// Every call into the shard goes through here ([`unpanicked`]).
+    fn call<T, E: std::fmt::Display>(
+        &self,
+        site: &str,
+        call: impl FnOnce(&EdgeShard) -> Result<T, E>,
+    ) -> Result<T, OmError> {
+        if let Some(first) = self.broken.get() {
+            return Err(refused(
+                site,
+                "the engine panicked earlier and the shard is not used again",
+                format!("first={first}"),
+            ));
+        }
+        match unpanicked(site, &self.dir, || call(&self.shard)) {
+            Ok(r) => engine(site, r),
+            Err(e) => {
+                let _ = self.broken.set(e.to_string());
+                Err(e)
+            }
+        }
+    }
+
     /// The identity this directory was opened under.
     pub fn identity(&self) -> Identity {
         self.identity
@@ -337,15 +396,19 @@ impl Memory {
     /// Refused when the summary has no indexable terms (only stopwords or
     /// punctuation): such an entry could never be recalled.
     pub fn commit(&mut self, entry: &Entry) -> Result<Committed, OmError> {
+        // Checked here and not in `Entry::new`, which also reads what an
+        // earlier build stored.
+        if entry.sources().len() > MAX_SOURCES {
+            return Err(OmError::Invalid(format!(
+                "om-memory commit: more sources than the limit (sources={}, limit={MAX_SOURCES})",
+                entry.sources().len()
+            )));
+        }
         let id = entry.id();
-        let existing = engine(
-            "commit",
-            self.shard.retrieve(
-                RetrieveRequestBuilder::new(vec![point_id(id)])
-                    .with_payload(WithPayloadInterface::Bool(true))
-                    .build(),
-            ),
-        )?;
+        let request = RetrieveRequestBuilder::new(vec![point_id(id)])
+            .with_payload(WithPayloadInterface::Bool(true))
+            .build();
+        let existing = self.call("commit", |shard| shard.retrieve(request))?;
         if let Some(record) = existing.first() {
             let (stored_id, stored) = read_point("commit", &record.id, record.payload.as_ref())?;
             if stored_id != id || stored != *entry {
@@ -371,14 +434,10 @@ impl Memory {
             Vectors::new_named([(TEXT_VECTOR, Vector::from(terms))]),
             Value::Object(payload_of(entry)),
         );
-        engine(
-            "commit",
-            self.shard.update(UpdateOperation::PointOperation(
-                PointOperations::UpsertPoints(PointInsertOperations::PointsList(
-                    vec![point.into()],
-                )),
-            )),
-        )?;
+        let upsert = UpdateOperation::PointOperation(PointOperations::UpsertPoints(
+            PointInsertOperations::PointsList(vec![point.into()]),
+        ));
+        self.call("commit", |shard| shard.update(upsert))?;
         Ok(Committed {
             id,
             already_present: false,
@@ -457,7 +516,7 @@ impl Memory {
                 })))
                 .with_payload(WithPayloadInterface::Bool(true))
                 .build();
-            let points = engine("recall", self.shard.query(request))?;
+            let points = self.call("recall", |shard| shard.query(request))?;
             let may_have_more = points.len() == limit && limit < total;
             if !may_have_more {
                 return Ok(points);
@@ -474,7 +533,7 @@ impl Memory {
     }
 
     /// Removes exactly the entries committed under `receipt`, and returns how
-    /// many. A receipt that admitted nothing removes nothing and returns zero.
+    /// many. The removal is on disk when this returns. A receipt that admitted nothing removes nothing and returns zero.
     /// The zero digest is refused: it is the harness's "no receipt".
     ///
     /// The points are found by a payload filter on the receipt field, listed,
@@ -498,7 +557,7 @@ impl Memory {
             if let Some(from) = offset {
                 request = request.offset(from);
             }
-            let (page, next) = engine("withdraw", self.shard.scroll(request.build()))?;
+            let (page, next) = self.call("withdraw", |shard| shard.scroll(request.build()))?;
             ids.extend(page.into_iter().map(|r| r.id));
             match next {
                 Some(from) => offset = Some(from),
@@ -506,15 +565,14 @@ impl Memory {
             }
         }
         if ids.is_empty() {
+            // An earlier call may have deleted them and failed to flush.
+            self.flush()?;
             return Ok(0);
         }
         let count = ids.len();
-        engine(
-            "withdraw",
-            self.shard.update(UpdateOperation::PointOperation(
-                PointOperations::DeletePoints { ids },
-            )),
-        )?;
+        let delete = UpdateOperation::PointOperation(PointOperations::DeletePoints { ids });
+        self.call("withdraw", |shard| shard.update(delete))?;
+        self.flush()?;
         Ok(count)
     }
 
@@ -532,7 +590,7 @@ impl Memory {
             if let Some(from) = offset {
                 request = request.offset(from);
             }
-            let (page, next) = engine("verify", self.shard.scroll(request.build()))?;
+            let (page, next) = self.call("verify", |shard| shard.scroll(request.build()))?;
             for record in &page {
                 read_point("verify", &record.id, record.payload.as_ref())?;
                 checked += 1;
@@ -546,11 +604,8 @@ impl Memory {
 
     /// The number of entries stored (exact).
     pub fn len(&self) -> Result<usize, OmError> {
-        engine(
-            "len",
-            self.shard
-                .count(qdrant_edge::CountRequestBuilder::new().exact(true).build()),
-        )
+        let request = qdrant_edge::CountRequestBuilder::new().exact(true).build();
+        self.call("len", |shard| shard.count(request))
     }
 
     /// True when no entry is stored.
@@ -564,14 +619,14 @@ impl Memory {
     /// and after is the same answer digest (tested) and may differ in score
     /// bits (measured, see the tests).
     pub fn optimize(&mut self) -> Result<bool, OmError> {
-        engine("optimize", self.shard.optimize())
+        self.call("optimize", |shard| shard.optimize())
     }
 
     /// Makes every committed entry durable now. Dropping a `Memory` flushes
     /// too (the engine has no `close`); call this at a step boundary when the
     /// process might die before the drop.
     pub fn flush(&self) -> Result<(), OmError> {
-        engine("flush", self.shard.flush())
+        self.call("flush", |shard| shard.flush())
     }
 }
 

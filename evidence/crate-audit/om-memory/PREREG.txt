@@ -1,0 +1,22 @@
+om-memory: predictions, written before they were measured.
+Written 2026-12-29 on f031097f.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (not predictions): crates/om-memory/.10x/notes/SITREP.md.
+If this layer fails, a later run recalls less or other than what was committed; the run's own record is not touched, and every recalled entry is still checked against its id.
+
+LIST A. Checked before the fixes are merged.
+
+A1  After the fix, the damage sweep over every file of a shard of 2,000 entries with 4 damages each (first bytes set, one bit
+    flipped in the middle, cut in half, emptied): 0 panics reach the caller. Wrong with one.
+A2  In the same sweep, 0 recalls return a summary that was never committed. Wrong with one.
+A3  200,000 random summaries, queries and source lists against the typed API: no panic. Wrong with one.
+A4  With the edge tests, under 10 % of the planted faults of the crate pass unnoticed. Wrong at 10 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources seen as search summaries only.
+
+B1  A widely used agent framework checks a signed record of origin on every memory entry it reads back.      (40 %, end of 2028)
+    Pattern: MemLineage (arXiv 2605.14421) signs each entry and keeps a Merkle log; SMSR (arXiv 2606.12703) puts a keyed tag on it.
+    Taken here: no entry without a receipt digest, and recall checks each entry against its id.
+    The step not taken: a keyed tag, so that a writer of the directory cannot make an entry.
+    Wrong if no such framework documents it by 31 Dec 2028.

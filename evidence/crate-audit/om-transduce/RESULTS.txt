@@ -1,0 +1,48 @@
+om-transduce: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on f031097f. A cloud machine of 4 CPUs with other work
+running, so times are read as ratios.
+
+STATUS: one independent review was finished, of this crate with om-fixed and the removal of om-pmath. It found no differing id; its points on
+this crate (the size limit, the missing CI run of the parity tests, how A1 was stated) were fixed after it and checked by the gate's own checks
+and by running the new step's commands, not by a second reviewer. The new step has not yet run on GitHub.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  CANNOT BE JUDGED as written. The 4.5 MB/s the threshold of 9 was set from was one reading on a loaded machine. The same old code on the
+    same 1 MB of prose, measured again with the wall clock, best of 5, on a quiet machine, gives 9.2 to 11.5 MB/s, so it can pass the threshold
+    itself. The new code gives 20.7 to 24.7 MB/s on that measure (old and new run in turn, seven times). What the threshold stood for, twice as
+    fast, holds: about 2.2 times on the wall clock and on CPU time. No id differs.
+A2  HOLDS. 125,000 distinct words, CPU time of one call, 15 runs each in turn on one CPU: median 64.3 ms before and 66.4 ms after (3 % slower).
+    Single readings differ by up to a third on this machine.
+A3  HOLDS. 200,000 random hostile vocabularies (90,566 compiled): no panic, no text changed without NFC, no id changed on the way back.
+A4  HOLDS. 13 of 309 planted faults unnoticed (4.2 %). See PLANTED FAULTS. Counted as unnoticed, the 5 that ran out of time would make it
+    18 (5.8 %); each stops a loop from ending, which the time limit of a test run shows.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+TR-1    every word merged anew                                        a call keeps the ids of the first 8,192 distinct words of 2 to 32 bytes
+                                                                      (under 1 MB)
+TR-2    an added token that is not UTF-8 compiled, and ingress then   refused by compile, by name
+        panicked on a text holding part of a character
+TR-3    a merge whose result does not spell its pair compiled         refused by compile, by name
+TR-4    the parity tests on the real tokenizer ran in no CI job       a step of the gate, when this crate or one it depends on changes
+TR-5    render_chat hashed span identities that the server dropped    gone; span_identities names the spans
+TR-6    items public without a user                                   is_special and SPAN_IDENTITY_TAG private; the tests read the rest
+
+BYTES: ids are those of the old code on every text, chat and vocabulary compared, on the real Qwen3.5 tokenizer too. No recorded digest or
+receipt read the identities.
+SIZE: src 1,735 lines before, 1,818 now (limit raised from 1,800 to 1,850, scripts/checks/crate_limits.toml); tests 2,286 and 2,496.
+
+MATH CERTIFICATE: no float. clippy::float_arithmetic is denied and scripts/checks/crate_math.toml lists none. All tests pass on ARM64 and on
+big-endian s390x (scripts/verify/crate_bits.sh om-transduce).
+
+PLANTED FAULTS LEFT (13 of 309; each gives the same answers as the code it replaces)
+  split.rs, eight times `|` to `^` between class bits: no two share a bit.
+  chat.rs `i > last_query` to `>=`: an assistant's message is never the last query.
+  ingress_guarded `at < len` to `<=`: no token starts at the end. `limit < len` to `<=`: at equality the search is the one just made.
+  nfc_into `is_ascii || already normal` to `&&`: a normal text goes the long way and comes out the same; time only.
+  nfc_into `at > start` to `>=`: places an empty piece.
+
+LIMITS, stated: one word of megabytes takes as long as before.
+Apple M1 (GitHub, 02c4bc9f, run 52593878653): 73 tests pass, 11 are ignored (they need a model's files or measure time).
+NOT DONE: nothing was run on Metal or CUDA.

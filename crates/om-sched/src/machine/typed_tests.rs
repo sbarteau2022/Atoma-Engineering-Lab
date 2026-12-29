@@ -588,15 +588,15 @@ fn reuse_is_counted_in_the_dag_and_the_dag_stays_under_the_pool() {
     run_one(&mut s, req(1, a, 2), Some(a_spans));
     let (b, b_spans) = chat(100, &[9, 9, 9]);
     run_one(&mut s, req(2, b, 2), Some(b_spans));
-    let store = s.core.typed.as_ref().unwrap().sizes().2;
-    let hits: u64 = store.records.iter().map(|r| r.hits).sum();
+    let dag = s.core.typed.as_ref().unwrap().sizes().2;
+    let hits: u64 = dag.nodes().map(|n| n.hits).sum();
     assert_eq!(hits, 2, "system and document each reused once");
     // Many distinct prompts: the DAG never holds more ids than the pool.
     for id in 3..40u64 {
         let (p, sp) = chat(100 + 10 * id as u32, &[7, 8]);
         run_one(&mut s, req(id, p, 1), Some(sp));
-        let store = s.core.typed.as_ref().unwrap().sizes().2;
-        let ids: usize = store.records.iter().map(|r| r.ids.len()).sum();
+        let dag = s.core.typed.as_ref().unwrap().sizes().2;
+        let ids = dag.held_ids();
         assert!(ids <= 32 * 4, "{ids} ids in the DAG");
         assert!(s.core.typed.as_ref().unwrap().sizes().1 <= 32, "listings");
     }
@@ -616,13 +616,12 @@ fn with_a_disk_budget_the_dag_grows_by_an_eighth_at_most() {
         let (p, sp) = chat(20 + 6 * id as u32, &[7, 8]);
         run_one(&mut s, req(id, p, 1), Some(sp));
         let t = s.core.typed.as_ref().unwrap();
-        let ids: usize = t.sizes().2.records.iter().map(|r| r.ids.len()).sum();
+        let ids = t.sizes().2.held_ids();
         most = most.max(ids);
         let needed = t.needed();
         for (span, n) in &needed {
-            let r = t.sizes().2;
-            let r = r.records.iter().find(|r| r.id == *span).unwrap();
-            assert_eq!(r.ids.len(), *n as usize, "a node counts its own ids");
+            let held = t.sizes().2.get(span).unwrap();
+            assert_eq!(held.end - held.start, *n, "a node counts its own ids");
         }
     }
     assert_eq!(most, 32 * 4 * 9 / 8);

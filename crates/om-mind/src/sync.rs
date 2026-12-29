@@ -14,12 +14,15 @@
 //!   the count and sum recomputed and compared with the source's summary. A
 //!   bucket that fails is REFUSED by name and the target's copy is left as it
 //!   was; the sync goes on (rule 2: "refused block by block while the run
-//!   continues");
+//!   continues"). A target bucket that fails is named too: its good rows are
+//!   kept, the source's are added, and a damaged row the source does not hold
+//!   is named and removed, except a withdrawal, which stays;
 //! - a bucket that passes is merged into the target: a union, since atoms,
 //!   trajectories and withdrawals are content-addressed. Where both sides
 //!   hold one id with different bytes (a link whose belief changed, an atom
 //!   re-placed), the higher version wins; equal versions with different bytes
-//!   are a CONFLICT, named, and the target keeps its own.
+//!   are a CONFLICT, named, and the target keeps its own unless its bucket
+//!   fails its checks.
 //!
 //! After the merge, every withdrawal the target holds is enforced in it, so a
 //! copy that still held a withdrawn run's records loses them instead of
@@ -27,11 +30,12 @@
 
 use crate::bucket::{bucket_of, Summary, BUCKETS};
 use crate::record::{Record, Table};
-use crate::store::Store;
+use crate::store::{moved, summary_of, unhex, Row, Store, TRIES};
 use crate::withdraw::enforce_withdrawals;
 use om_ir::digest::Digest32;
 use om_ir::OmError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// A bucket that was not merged, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,36 +67,52 @@ pub struct SyncReport {
     pub withdrawn_removed: usize,
 }
 
-/// Reads and checks one bucket of `store`. Returns the records, or the reason
-/// the bucket is refused. `expect` is the summary the bucket must match.
-pub(crate) fn read_checked(
-    store: &Store,
-    table: Table,
-    bucket: u8,
-    expect: &Summary,
-) -> Result<Result<Vec<Record>, String>, OmError> {
-    let rows = store.bucket_rows(table, bucket)?;
-    let mut recs = Vec::with_capacity(rows.len());
+/// One bucket, checked row by row and against its summary.
+pub(crate) struct Checked {
+    /// The rows that decode, are stored under their own id and in their own
+    /// bucket.
+    pub(crate) good: Vec<Record>,
+    /// Why the bucket is refused; none when every row is good and the summary
+    /// matches them.
+    pub(crate) fault: Option<String>,
+    /// The keys of the rows that are not good.
+    pub(crate) bad: Vec<String>,
+}
+
+pub(crate) fn check(table: Table, bucket: u8, rows: &[Row], stored: Option<&[u8]>) -> Checked {
+    let mut good = Vec::with_capacity(rows.len());
+    let mut bad = Vec::new();
+    let mut fault = None;
     let mut sum = Summary::EMPTY;
-    for (key, body) in &rows {
-        if bucket_of(key) != bucket {
-            return Ok(Err(format!(
-                "row {key} is stored in bucket {bucket}, not its own"
-            )));
-        }
-        match Record::from_row(table, key, body) {
-            Ok(r) => recs.push(r),
-            Err(e) => return Ok(Err(format!("row {key}: {e}"))),
-        }
+    for (key, body) in rows {
         sum.add(body);
+        let read = unhex(key).and_then(|id| {
+            if bucket_of(&id) != bucket {
+                return Err(OmError::Refused(format!(
+                    "row {key} is stored in bucket {bucket}, not its own"
+                )));
+            }
+            Record::from_row(table, &id, body)
+        });
+        match read {
+            Ok(r) => good.push(r),
+            Err(e) => {
+                bad.push(key.clone());
+                fault.get_or_insert_with(|| format!("row {key}: {e}"));
+            }
+        }
     }
-    if sum != *expect {
-        return Ok(Err(format!(
-            "the bucket's rows do not match its summary (rows={}, summary_count={})",
-            sum.count, expect.count
-        )));
+    if fault.is_none() {
+        fault = match summary_of(stored, table, bucket) {
+            Err(e) => Some(format!("its summary is damaged: {e}")),
+            Ok(expect) if expect != sum => Some(format!(
+                "the bucket's rows do not match its summary (rows={}, summary_count={})",
+                sum.count, expect.count
+            )),
+            Ok(_) => None,
+        };
     }
-    Ok(Ok(recs))
+    Checked { good, fault, bad }
 }
 
 fn version(r: &Record) -> u64 {
@@ -109,79 +129,152 @@ fn version(r: &Record) -> u64 {
 /// a [`Refused`] entry, not an error.
 pub fn sync(from: &Store, to: &Store) -> Result<SyncReport, OmError> {
     let mut rep = SyncReport::default();
+    sync_into(from, to, None, None, &mut rep)?;
+    Ok(rep)
+}
+
+/// [`sync`], added to `rep`. With `only`, those buckets are read though both
+/// summaries agree (rows damaged under an unchanged summary), and no other.
+/// The payloads its withdrawals remove are noted in the mind at `erase`.
+pub(crate) fn sync_into(
+    from: &Store,
+    to: &Store,
+    only: Option<&BTreeSet<(Table, u8)>>,
+    erase: Option<&Path>,
+    rep: &mut SyncReport,
+) -> Result<(), OmError> {
     for table in Table::ALL {
-        let src = from.summaries(table)?;
-        let dst = to.summaries(table)?;
+        let src = from.stored_summaries(table)?;
+        let dst = to.stored_summaries(table)?;
         for b in 0..BUCKETS {
             let bucket = b as u8;
-            if src[b] == dst[b] {
+            if only.is_some_and(|o| !o.contains(&(table, bucket))) {
+                continue;
+            }
+            if only.is_none() && src[b] == dst[b] {
                 rep.equal += 1;
                 continue;
             }
-            let incoming = match read_checked(from, table, bucket, &src[b])? {
-                Ok(r) => r,
-                Err(reason) => {
-                    rep.refused.push(Refused {
-                        table,
-                        bucket,
-                        reason: format!("source {}: {reason}", from.url()),
-                    });
-                    continue;
+            let rows = from.bucket_rows(table, bucket)?;
+            let mut incoming = check(table, bucket, &rows, src[b].as_deref());
+            // A writer may have moved the bucket between the two reads. Under
+            // a summary that has not moved, what was read is damaged.
+            let mut read = src[b].clone();
+            for _ in 1..TRIES {
+                if incoming.fault.is_none() {
+                    break;
                 }
-            };
-            // The target's own copy is checked too: a corrupt target bucket is
-            // replaced by the source's, and the bad rows are named.
-            let mut merged: BTreeMap<[u8; 32], Record> = BTreeMap::new();
-            match read_checked(to, table, bucket, &dst[b])? {
-                Ok(own) => {
-                    for r in own {
-                        merged.insert(r.id().0, r);
-                    }
+                let now = from.stored_summaries(table)?.swap_remove(b);
+                if now == read {
+                    break;
                 }
-                Err(reason) => rep.refused.push(Refused {
+                let rows = from.bucket_rows(table, bucket)?;
+                incoming = check(table, bucket, &rows, now.as_deref());
+                read = now;
+            }
+            if let Some(reason) = incoming.fault {
+                rep.refused.push(Refused {
                     table,
                     bucket,
-                    reason: format!(
-                        "target {} (its copy is replaced by the source's): {reason}",
-                        to.url()
-                    ),
-                }),
+                    reason: format!("source {}: {reason}", from.url()),
+                });
+                continue;
             }
-            let mut written = 0usize;
-            for r in incoming {
-                let id = r.id();
-                match merged.get(&id.0) {
-                    None => {
-                        merged.insert(id.0, r);
-                        written += 1;
-                    }
-                    Some(have) if have.encode() == r.encode() => {}
-                    Some(have) => {
-                        let (vh, vr) = (version(have), version(&r));
-                        if vr > vh {
-                            merged.insert(id.0, r);
-                            written += 1;
-                        } else if vr == vh {
-                            rep.conflicts.push(Conflict { table, id });
-                        }
-                    }
-                }
-            }
-            let recs: Vec<Record> = merged.into_values().collect();
-            let now = Summary::of(
-                recs.iter()
-                    .map(|r| r.encode())
-                    .collect::<Vec<_>>()
-                    .iter()
-                    .map(|v| v.as_slice()),
-            );
-            if now != dst[b] {
-                to.replace_bucket(table, bucket, &recs)?;
-            }
-            rep.merged += 1;
-            rep.records_written += written;
+            merge(to, table, bucket, incoming.good, rep)?;
         }
     }
-    rep.withdrawn_removed = enforce_withdrawals(to)?;
-    Ok(rep)
+    rep.withdrawn_removed += enforce_withdrawals(to, erase)?;
+    Ok(())
+}
+
+/// Merges the checked records of one source bucket into `to`, working the
+/// bucket out again when another writer moves it meanwhile.
+fn merge(
+    to: &Store,
+    table: Table,
+    bucket: u8,
+    incoming: Vec<Record>,
+    rep: &mut SyncReport,
+) -> Result<(), OmError> {
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let stored = to.stored_summaries(table)?;
+        let stored = stored[usize::from(bucket)].as_deref();
+        let own = check(table, bucket, &to.bucket_rows(table, bucket)?, stored);
+        let mut merged: BTreeMap<[u8; 32], Record> =
+            own.good.into_iter().map(|r| (r.id().0, r)).collect();
+        let mut taken = Vec::new();
+        let mut conflicts = Vec::new();
+        for r in &incoming {
+            let id = r.id();
+            match merged.get(&id.0) {
+                Some(have) if have.encode() == r.encode() => continue,
+                Some(have) if version(r) < version(have) => continue,
+                // Different bytes at one version are a conflict. The target
+                // keeps its own, unless its bucket fails its check: then the
+                // source's row, which passed one, takes its place.
+                Some(have) if version(r) == version(have) => {
+                    conflicts.push(Conflict { table, id });
+                    if own.fault.is_none() {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            merged.insert(id.0, r.clone());
+            taken.push(r.clone());
+        }
+        // A damaged withdrawal the source cannot replace stays where it is:
+        // it is the only sign left that a run was withdrawn.
+        let lost: Vec<&String> = own
+            .bad
+            .iter()
+            .filter(|k| !merged.keys().any(|id| Digest32(*id).to_string() == **k))
+            .collect();
+        // Rows only the target holds: whole, but their bucket's summary no
+        // longer says they are what was written.
+        let unchecked = merged
+            .keys()
+            .filter(|id| !incoming.iter().any(|r| r.id().0 == **id))
+            .count();
+        let written = taken.len();
+        let done = if table == Table::Withdrawal && !lost.is_empty() {
+            to.apply(&taken, &[])
+        } else {
+            let recs: Vec<Record> = merged.into_values().collect();
+            let bodies: Vec<Vec<u8>> = recs.iter().map(Record::encode).collect();
+            let now = Summary::of(bodies.iter().map(Vec::as_slice));
+            if own.fault.is_none() && summary_of(stored, table, bucket)? == now {
+                Ok(())
+            } else {
+                to.replace_bucket(table, bucket, &recs, stored)
+            }
+        };
+        match done {
+            Err(e) if moved(&e) && attempt < TRIES => continue,
+            done => done?,
+        }
+        if let Some(reason) = own.fault {
+            let lost: Vec<&str> = lost.iter().map(|k| k.as_str()).collect();
+            rep.refused.push(Refused {
+                table,
+                bucket,
+                reason: format!(
+                    "target {} (its good rows are kept and the source's added; rows neither holds \
+                     whole: {}; rows only it holds, kept unchecked: {unchecked}): {reason}",
+                    to.url(),
+                    if lost.is_empty() {
+                        "none".to_string()
+                    } else {
+                        lost.join(" ")
+                    }
+                ),
+            });
+        }
+        rep.conflicts.extend(conflicts);
+        rep.merged += 1;
+        rep.records_written += written;
+        return Ok(());
+    }
 }

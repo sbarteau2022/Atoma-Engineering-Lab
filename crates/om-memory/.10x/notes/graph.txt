@@ -1,0 +1,137 @@
+Scoped call graph (typed IR DAG) for om-memory at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-memory::absent::Memory
+crates/om-memory/src/absent.rs from absent::open
+crates/om-memory/src/absent.rs from absent::<impl Memory>
+crates/om-memory/src/lib.rs from om-memory (crate root)
+## om-memory::absent::open
+crates/om-memory/src/lib.rs from om-memory (crate root)
+## om-memory::absent::<impl Memory>::identity  (none)
+## om-memory::absent::<impl Memory>::commit  (none)
+## om-memory::absent::<impl Memory>::recall  (none)
+## om-memory::absent::<impl Memory>::withdraw  (none)
+## om-memory::absent::<impl Memory>::verify  (none)
+## om-memory::absent::<impl Memory>::len  (none)
+## om-memory::absent::<impl Memory>::is_empty  (none)
+## om-memory::absent::<impl Memory>::optimize  (none)
+## om-memory::absent::<impl Memory>::flush  (none)
+## om-memory::entry::MAX_SUMMARY_BYTES
+crates/om-memory/src/entry.rs from entry::<impl Entry>::new
+crates/om-memory/src/lib.rs from om-memory (crate root)
+## om-memory::entry::EntryId
+crates/om-memory/src/entry.rs from entry::<impl fmt::Display for EntryId>
+crates/om-memory/src/entry.rs from entry::<impl fmt::Debug for EntryId>
+crates/om-memory/src/entry.rs from entry::<impl Entry>::id x2
+crates/om-memory/src/entry.rs from entry::Committed
+crates/om-memory/src/entry.rs from entry::Hit
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::point_id
+crates/om-memory/src/store.rs from store::read_point x2
+## om-memory::entry::Entry
+crates/om-hosted/src/pull.rs from pull::memory_entries
+crates/om-memory/src/absent.rs from absent
+crates/om-memory/src/absent.rs from absent::<impl Memory>::commit
+crates/om-memory/src/entry.rs from entry::<impl Entry>
+crates/om-memory/src/entry.rs from entry::<impl Entry>::new x2
+crates/om-memory/src/entry.rs from entry::Hit
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::payload_of
+crates/om-memory/src/store.rs from store::read_point
+crates/om-memory/src/store.rs from store::<impl Memory>::commit
+## om-memory::entry::<impl Entry>::new
+crates/om-harness-model/src/memory.rs from memory::<impl MemoryPort for ShardMemory>::commit
+crates/om-hosted/src/pull.rs from pull::memory_entries
+crates/om-memory/src/store.rs from store::read_point
+## om-memory::entry::<impl Entry>::summary  (none)
+## om-memory::entry::<impl Entry>::receipt  (none)
+## om-memory::entry::<impl Entry>::sources  (none)
+## om-memory::entry::<impl Entry>::text_digest  (none)
+## om-memory::entry::<impl Entry>::content_digest  (none)
+## om-memory::entry::<impl Entry>::id  (none)
+## om-memory::entry::Committed
+crates/om-memory/src/absent.rs from absent
+crates/om-memory/src/absent.rs from absent::<impl Memory>::commit
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::<impl Memory>::commit x3
+## om-memory::entry::Hit
+crates/om-memory/src/entry.rs from entry::Answer
+crates/om-memory/src/entry.rs from entry::<impl Answer>::new
+crates/om-memory/src/entry.rs from entry::<impl Answer>::hits
+crates/om-memory/src/entry.rs from entry::answer_digest
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::<impl Memory>::recall
+## om-memory::entry::Answer
+crates/om-memory/src/absent.rs from absent
+crates/om-memory/src/absent.rs from absent::<impl Memory>::recall
+crates/om-memory/src/entry.rs from entry::<impl Answer>
+crates/om-memory/src/entry.rs from entry::<impl Answer>::new x2
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::<impl Memory>::recall
+## om-memory::entry::<impl Answer>::hits  (none)
+## om-memory::entry::<impl Answer>::digest  (none)
+## om-memory::identity::SCHEMA_VERSION
+crates/om-memory/src/identity.rs from identity::<impl Identity>::current
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::payload_of
+crates/om-memory/src/store.rs from store::read_point
+## om-memory::identity::ENGINE_VERSION
+crates/om-memory/src/lib.rs from om-memory (crate root)
+## om-memory::identity::IDENTITY_FILE
+crates/om-memory/src/identity.rs from identity::<impl Identity>::read
+crates/om-memory/src/identity.rs from identity::<impl Identity>::write
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+## om-memory::identity::SHARD_DIR
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::open
+## om-memory::identity::TEXT_VECTOR
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::shard_config
+crates/om-memory/src/store.rs from store::open
+crates/om-memory/src/store.rs from store::<impl Memory>::commit
+crates/om-memory/src/store.rs from store::<impl Memory>::search
+## om-memory::identity::config_description
+crates/om-memory/src/identity.rs from identity::<impl Identity>::current
+crates/om-memory/src/lib.rs from om-memory (crate root)
+## om-memory::identity::Identity
+crates/om-harness-model/src/memory.rs from memory::shard_memory_identity
+crates/om-memory/src/absent.rs from absent
+crates/om-memory/src/absent.rs from absent::<impl Memory>::identity
+crates/om-memory/src/identity.rs from identity::<impl Identity>
+crates/om-memory/src/identity.rs from identity::<impl Identity>::current x2
+crates/om-memory/src/identity.rs from identity::<impl Identity>::decode x2
+crates/om-memory/src/identity.rs from identity::<impl Identity>::read
+crates/om-memory/src/identity.rs from identity::<impl fmt::Display for Identity>
+crates/om-memory/src/identity.rs from identity::<impl fmt::Debug for Identity>
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store
+crates/om-memory/src/store.rs from store::Memory
+crates/om-memory/src/store.rs from store::<impl Memory>::identity
+## om-memory::identity::<impl Identity>::current
+crates/om-memory/src/store.rs from store::open
+## om-memory::store::Memory
+crates/om-memory/src/lib.rs from om-memory (crate root)
+crates/om-memory/src/store.rs from store::<impl std::fmt::Debug for Memory>
+crates/om-memory/src/store.rs from store::open x2
+crates/om-memory/src/store.rs from store::<impl Memory>
+## om-memory::store::open
+crates/om-memory/src/lib.rs from om-memory (crate root)
+## om-memory::store::<impl Memory>::identity  (none)
+## om-memory::store::<impl Memory>::commit  (none)
+## om-memory::store::<impl Memory>::recall  (none)
+## om-memory::store::<impl Memory>::withdraw  (none)
+## om-memory::store::<impl Memory>::verify  (none)
+## om-memory::store::<impl Memory>::len  (none)
+## om-memory::store::<impl Memory>::is_empty  (none)
+## om-memory::store::<impl Memory>::optimize  (none)
+## om-memory::store::<impl Memory>::flush  (none)
