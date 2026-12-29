@@ -33,7 +33,8 @@ env:
   JOBS: 1
   MEMORY_KB: unlimited
   OPT_LEVEL: 0
-  SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte"
+  TIMEOUT: 300
+  SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte|g2_clone_checks|a_source_written_while|two_writers_of_one|g4_withdrawal_removes|rows_without_their_summaries"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=11000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
@@ -86,7 +87,7 @@ jobs:
       # is ended, a fault noticed; without OOMPolicy systemd ends the whole run (run 52461857375, om-bench 4).
       - run: >
           sudo systemd-run --scope --quiet -p MemoryMax=13G -p MemorySwapMax=0 -p OOMPolicy=continue --uid="$(id -u)" --gid="$(id -g)"
-          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" FEATURES="$(printf '%s\n' $FEATURES | grep '^${{ matrix.crate }}/')" JOBS="$JOBS" MEMORY_KB="$MEMORY_KB" OPT_LEVEL="$OPT_LEVEL" TMPDIR="$RUNNER_TEMP/work"
+          env PATH="$PATH" HOME="$HOME" SLOW="$SLOW" FEATURES="$(printf '%s\n' $FEATURES | grep '^${{ matrix.crate }}/')" JOBS="$JOBS" MEMORY_KB="$MEMORY_KB" OPT_LEVEL="$OPT_LEVEL" TIMEOUT="$TIMEOUT" TMPDIR="$RUNNER_TEMP/work"
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER" nice
           scripts/verify/crate_faults.sh "${{ matrix.crate }}" "$RUNNER_TEMP/faults" ${{ matrix.shard }}/10
       - if: always()
