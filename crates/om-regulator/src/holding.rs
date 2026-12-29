@@ -631,3 +631,15 @@ impl RhoPersistence {
         self.streak
     }
 }
+
+#[test]
+fn zero_cap_refuses_an_empty_draft_without_changing_the_governor() {
+    let mut governor = Governor::new(None).unwrap();
+    let before = governor;
+    assert_eq!(
+        governor.step(0, 0, 0),
+        Err(HoldingRefusal::CapOutOfRange { cap: 0 })
+    );
+    assert_eq!(governor, before);
+    governor.step(0, 0, 1).unwrap();
+}

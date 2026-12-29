@@ -201,6 +201,12 @@ mod tests {
     }
 
     #[test]
+    fn zero_predictive_variance_gives_zero_gain_for_a_nonempty_draft() {
+        let gain = information_gain(Some(Q32_31::HALF), 2, rho_present(), Q32_31::ZERO).unwrap();
+        assert_eq!(gain.0, 0);
+    }
+
+    #[test]
     fn i_zero_is_exact_and_ignores_a_null_input() {
         let got = information_gain(
             None,
