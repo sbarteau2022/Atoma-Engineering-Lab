@@ -1,0 +1,17 @@
+PR-GDN-M1, 1 stream again (PREREG-1.txt), results. Hosted M1, Actions run 52420816910, ended 2026-12-29 01:12Z, commit
+d37676aa, nine rounds (summary-1-, env-1- and machine-1-4bit.txt and -8bit.txt).
+
+                          4 bit            8 bit
+  served, middle five     17.34 to 19.45   22.63 to 25.69 ms: 12 % and 14 % apart, the line was 10
+  packed over served      0.949            0.978   the median round
+  rounds                  0.811 to 1.143   0.858 to 1.133
+
+UNREAD on both checkpoints, by the rule written first. Both medians are under 1.00, but single rounds spread by a third,
+so they are not taken as the answer. G2b is neither held nor failed.
+
+Decision, as written: not built on this machine's word. The kernel for one token has met its lines at 4 and 8 streams
+(RESULTS.txt) and has no reading at 1. A real M1 can give it, and that is the owner's to allow. The hosted M1 is not
+asked a third time: a third try until the rule passes would be choosing the answer.
+
+Lesson: one stream's step on the hosted M1 moves by 10 % and more between runs, with 128 tokens or 512, three rounds or
+nine. Only effects well over that are read there at 1 stream.
