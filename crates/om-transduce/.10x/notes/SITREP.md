@@ -30,7 +30,7 @@ Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-
 **Done (2026-12-29).**
  - TR-1: a call keeps the ids of the first 8,192 distinct words of 2 to 32 bytes (under 1 MB) and copies them. CPU time for 1 MB of prose 87.7 to 41.1 ms; for 125,000 distinct words 60.9 to 65.0 ms. Ids equal the old code's. One word of megabytes is as before.
  - TR-2, TR-3: `compile` refuses by name; tests in `tests/small_vocabulary.rs`. 200,000 hostile vocabularies: no panic, no text or id changed on the way back.
- - TR-4: the job `tokenizer` of `.github/workflows/crate-heavy.yml`.
+ - TR-4: a step of `.github/workflows/gate.yml`, when this crate or one it depends on changes.
  - TR-5: `Transduced.identities` and the `salt` of `render_chat` and `render_plain` are gone; `span_identities` names the spans.
  - TR-6: `is_special` and `SPAN_IDENTITY_TAG` are private; the tests read the rest.
- - Planted faults: of 309 tried, the first run left 37 unnoticed. After the added tests, runs of those alone leave 13 (about 4 %; not one full rerun), each of which gives the same results as the code it replaces.
+ - Predictions against results and planted faults: `evidence/crate-audit/om-transduce/RESULTS.txt`.

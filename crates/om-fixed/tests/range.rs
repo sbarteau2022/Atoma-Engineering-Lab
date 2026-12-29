@@ -1,10 +1,10 @@
 //! The stated limits over the whole range: past the largest value a word holds
 //! the hyperbolic functions give that end, they take every word, and the radian
-//! functions keep their bound.
+//! functions, the logarithm and the arctangent keep their bounds.
 //!
 //! Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
 
-use om_fixed::cordic::{cos, cosh_sinh, exp_neg, from_f64, sin};
+use om_fixed::cordic::{atan2, atan2_pi, cos, cosh_sinh, exp_neg, from_f64, ln, sin};
 use om_ir::q32::Q32_31;
 
 const MAX: Q32_31 = Q32_31(i64::MAX);
@@ -106,4 +106,35 @@ fn from_f64_rounds_half_away_from_zero_and_saturates() {
     ] {
         assert_eq!(from_f64(value).0, word, "from_f64({value:e})");
     }
+}
+
+/// The worst arguments an independent review found for the logarithm and the
+/// arctangent, with the words they give and how far those are from the true
+/// values, in units of the last place. A double holds these to under 1e-4 of
+/// a unit.
+#[test]
+fn the_worst_known_arguments_of_ln_and_atan2_keep_the_stated_bounds() {
+    let units = 2_147_483_648.0;
+    for (raw, word) in [
+        (4_719_612_387_578_821_462_i64, 46_193_867_380),
+        (4_778_594_870_649_961_976, 46_220_538_844),
+    ] {
+        let got = ln(Q32_31(raw)).unwrap().0;
+        assert_eq!(got, word, "ln of word {raw}");
+        let error =
+            (got as f64 - ((raw as f64).ln() - 31.0 * core::f64::consts::LN_2) * units).abs();
+        assert!(error > 3.3 && error <= 3.6, "ln of word {raw}: {error}");
+    }
+
+    let (y, x) = (796_874_639_i64, -10_884_735_216_430_i64);
+    let got = atan2(Q32_31(y), Q32_31(x)).0;
+    assert_eq!(got, 6_746_361_630);
+    let error = (got as f64 - (y as f64).atan2(x as f64) * units).abs();
+    assert!(error > 4.3 && error <= 5.0, "atan2: {error}");
+
+    let (y, x) = (8_193_i64, 4_234_915_542_180_833_512_i64);
+    let got = atan2_pi(Q32_31(y), Q32_31(x)).0;
+    assert_eq!(got, -1);
+    let error = (got as f64 - (y as f64).atan2(x as f64) / core::f64::consts::PI * units).abs();
+    assert!(error > 1.0 && error <= 1.001, "atan2_pi: {error}");
 }

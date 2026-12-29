@@ -308,8 +308,9 @@ fn q60_to_q32(z: i128) -> Q32_31 {
 ///
 /// A power-of-two reduction writes `x = m·2^k` with `m ∈ [1, 2)`, so the
 /// argument of `atanh` is in `[0, 1/3]` and inside the convergence radius.
-/// `x <= 0` is refused by name and is not clamped. The result is within 3.3
-/// units of the last place.
+/// `x <= 0` is refused by name and is not clamped. The result is within 3.6
+/// units of the last place: the cut of the input to 31 bits, the cut of the
+/// quotient and the last rounding.
 pub fn ln(x: Q32_31) -> Result<Q32_31, LnRefusal> {
     if x.0 <= 0 {
         return Err(LnRefusal::NonPositive { raw: x.0 });
@@ -403,6 +404,8 @@ pub fn sin_cos_pi(angle: Q32_31) -> (Q32_31, Q32_31) {
 /// once scaled back to radians). `f64::atan2` returns `+π` there; they are the
 /// same angle. So does a `y` just above zero with a negative `x`, whose angle
 /// is within a unit of π: the two ends of the range are one angle.
+/// The result is within 1.001 units of the last place: it is cut downward, and
+/// what the rotations leave of the angle stands below that.
 pub fn atan2_pi(y_in: Q32_31, x_in: Q32_31) -> Q32_31 {
     if y_in.0 == 0 {
         return if x_in.0 < 0 {
@@ -473,7 +476,9 @@ pub fn cos(radians: Q32_31) -> Q32_31 {
     sin_cos_pi(div(radians, pi_q())).1
 }
 
-/// `atan2(y, x)` in radians, via [`atan2_pi`].
+/// `atan2(y, x)` in radians, via [`atan2_pi`], within 5 units of the last
+/// place: the product by π rounded to a word takes the error of the angle with
+/// it and is cut downward again.
 pub fn atan2(y: Q32_31, x: Q32_31) -> Q32_31 {
     mul(atan2_pi(y, x), pi_q())
 }

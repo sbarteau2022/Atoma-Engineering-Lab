@@ -2,7 +2,7 @@ om-pmath: predictions, written before they were measured.
 Written 2026-12-29 on f031097f.
 Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
 
-What the crate does and what was already seen (PM-1 to PM-3): crates/om-pmath/.10x/notes/SITREP.md.
+What the crate does and what was already seen (PM-1 to PM-3): RESULTS.txt beside this file.
 If this layer goes wrong, pinned replay differs between machines; the C++ digests in CI still stand against it.
 
 LIST A. Checked before the removal is merged.

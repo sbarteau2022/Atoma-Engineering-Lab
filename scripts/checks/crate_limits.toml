@@ -289,8 +289,10 @@ dependents = ["om-drive", "om-harness-model", "om-regulator", "om-server"]
 
 # + om-harness-model, packet SEAL, 2026-12-24: a dev-dependency only (the end-to-end seal test compiles the small
 # vocabulary for the server's text edge).
+# 1850, crate audit, 2026-12-29: 1,818 lines. compile refuses two vocabularies it took before and a call keeps the ids of the
+# words it has merged, with the test of that bound beside it because it reads private state. No dependent was added.
 [om-transduce]
-src_lines = 1800
+src_lines = 1850
 dependents = ["om-dag", "om-harness-model", "om-intel", "om-reuse", "om-server"]
 
 # Packet TAP (ONE_MIND.md §8.4.64), 2026-12-25: first entry at 3 dependents: the two that write a times log and the seal
