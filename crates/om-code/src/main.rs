@@ -445,9 +445,7 @@ fn index(root: &str, list: &str, out: &str, commit: &str, rust_only: bool) -> Re
     let mut index_pre = Vec::from(INDEX_DOMAIN);
     index_pre.push(0);
     for path in read {
-        let file = Path::new(root).join(path);
-        let bytes = std::fs::read(&file)
-            .map_err(|e| Fail::Error(format!("cannot read {}: {e}", file.display())))?;
+        let bytes = tree_file(root, path)?;
         let (facts, digest) = facts_of(path, commit, &bytes)?;
         let encoded = facts
             .encode()
@@ -582,24 +580,28 @@ fn pct(n: usize, d: usize) -> String {
     }
 }
 
+/// One listed file of the tree at `root`, as [`contract_command::plain`]
+/// reads it.
+fn tree_file(root: &str, path: &str) -> Result<Vec<u8>, Fail> {
+    contract_command::plain(root, path)
+        .map_err(|why| Fail::Error(format!("cannot read {root}/{path}: {why}")))
+}
+
 fn link_cmd(root: &str, list: &str, out: &str, commit: &str, rust_only: bool) -> Result<(), Fail> {
     let paths = read_list(list)?;
     let (read, c_left_out) = code_paths(&paths, rust_only)?;
     let mut manifests = BTreeMap::new();
     for p in &paths {
         if p == "Cargo.toml" || p.ends_with("/Cargo.toml") {
-            let file = Path::new(root).join(p);
-            let text = std::fs::read_to_string(&file)
-                .map_err(|e| Fail::Error(format!("cannot read {}: {e}", file.display())))?;
+            let text = String::from_utf8(tree_file(root, p)?)
+                .map_err(|_| Fail::Error(format!("{p} is not UTF-8")))?;
             manifests.insert(p.clone(), text);
         }
     }
     let ws = read_workspace(&manifests, &paths).map_err(|e| Fail::Error(e.to_string()))?;
     let mut units = Vec::new();
     for p in read {
-        let file = Path::new(root).join(p);
-        let bytes = std::fs::read(&file)
-            .map_err(|e| Fail::Error(format!("cannot read {}: {e}", file.display())))?;
+        let bytes = tree_file(root, p)?;
         let (facts, digest) = facts_of(p, commit, &bytes)?;
         units.push(LinkUnit {
             path: p.clone(),

@@ -140,6 +140,7 @@
 //! (a single name that is one of them is unresolved, reason
 //! [`Reason::NoSuchName`]), `<T>::x` ([`Reason::QualifiedSelf`]).
 
+use crate::bounds::MAX_DEPTH;
 use crate::code_graph::{
     AbiRole, CodePath, HoleKind as UnitHoleKind, IncludeForm, Language, ParseStatus, PathAttr,
     Place, Span, SymbolKind, UnitFacts, Visibility, MAX_SEGMENT_BYTES,
@@ -442,6 +443,13 @@ enum Outcome {
     Unresolved(Reason),
 }
 
+/// What a scope gives for a name: `None` when it is not bound there, and
+/// whether a glob of an outside crate is in the scope.
+type Member = (Option<Res>, bool);
+
+/// No identifier holds this byte: the key of a name no scope binds.
+const UNBOUND: &[u8] = &[0];
+
 struct Linker<'a> {
     units: &'a [LinkUnit],
     syms: Vec<GSym>,
@@ -454,12 +462,28 @@ struct Linker<'a> {
     named: HashMap<(usize, Vec<u8>), Vec<usize>>,
     globs: HashMap<usize, Vec<usize>>,
     imp_state: Vec<ImpState>,
-    member_memo: HashMap<(usize, Vec<u8>), (Option<Res>, bool)>,
+    member_memo: HashMap<(usize, Vec<u8>), Member>,
     member_active: HashSet<(usize, Vec<u8>)>,
     /// Cycle cuts: imports skipped because they were being resolved, and
     /// `usize::MAX` for a scope lookup cut short by its own cycle. A result
     /// computed across a cut is not memoized (it may lack what the cut hid).
     cuts: Vec<usize>,
+    /// What was found across a cut, with the cuts: it stands until the
+    /// lookup that began all of this has its answer, so a cycle is walked
+    /// once and not once for every way round it.
+    open_imports: HashMap<usize, (Res, Vec<usize>)>,
+    open_members: HashMap<(usize, Vec<u8>), (Member, Vec<usize>)>,
+    /// How many imports and scopes are being looked into, each from inside
+    /// the one before (at most [`MAX_DEPTH`]).
+    depth: usize,
+    /// Every name some scope binds. All other names have one answer in a
+    /// scope, which is found once.
+    bound: HashSet<Vec<u8>>,
+    /// The placements made, as crate, unit and module path.
+    placed_at: HashSet<(usize, usize, Vec<u8>)>,
+    /// Placements and the symbols they made, against [`Self::most`].
+    work: usize,
+    most: usize,
     without_file: HashSet<usize>,
     /// Modules that hold an item-level macro call.
     macro_modules: HashSet<usize>,
@@ -469,14 +493,6 @@ struct Linker<'a> {
     impls_ready: bool,
     by_name: HashMap<Vec<u8>, u32>,
     holes: Vec<FileHole>,
-}
-
-fn segs_text(segments: &[Vec<u8>]) -> String {
-    let parts: Vec<String> = segments
-        .iter()
-        .map(|s| String::from_utf8_lossy(s).into_owned())
-        .collect();
-    parts.join("::")
 }
 
 /// Path segments joined by `/`, as an include wrote them.
@@ -663,6 +679,21 @@ impl<'a> Linker<'a> {
         }
         let facts = &u.facts;
         let base_q = self.syms[module].qpath.clone();
+        // `mod s;` under each of two `cfg`s is one module of one file.
+        if !self.placed_at.insert((krate, unit, base_q.clone())) {
+            return Ok(());
+        }
+        self.work = self.work.saturating_add(1 + facts.symbols.len());
+        if self.work > self.most {
+            return Err(LinkError {
+                file: u.path.clone(),
+                line: 1,
+                what: format!(
+                    "the files are placed into modules too many times (bound {} placements and symbols; a file that `#[path]` declares again and again?)",
+                    self.most
+                ),
+            });
+        }
         let root = self.crates[krate].root.clone();
         let mut local = Vec::with_capacity(facts.symbols.len());
         for (i, s) in facts.symbols.iter().enumerate() {
@@ -880,6 +911,14 @@ impl<'a> Linker<'a> {
             ImpState::Visiting => return Res::Fail(Reason::ImportCycle),
             ImpState::Todo => {}
         }
+        if let Some((res, cuts)) = self.open_imports.get(&i) {
+            self.cuts.extend_from_slice(cuts);
+            return res.clone();
+        }
+        if self.depth >= MAX_DEPTH {
+            return Res::Fail(Reason::ReexportDepth);
+        }
+        self.depth += 1;
         self.imp_state[i] = ImpState::Visiting;
         let mark = self.cuts.len();
         let im = &self.imports[i];
@@ -920,8 +959,21 @@ impl<'a> Linker<'a> {
         } else {
             self.keep_cuts(mark, Some(i));
             self.imp_state[i] = ImpState::Todo;
+            let cuts = self.cuts[mark..].to_vec();
+            self.open_imports.insert(i, (res.clone(), cuts));
         }
+        self.depth -= 1;
+        self.settle();
         res
+    }
+
+    /// Once the first lookup has its answer, nothing is half found.
+    fn settle(&mut self) {
+        if self.depth == 0 && self.member_active.is_empty() {
+            self.cuts.clear();
+            self.open_imports.clear();
+            self.open_members.clear();
+        }
     }
 
     /// Keeps the cuts made since `mark`, once each, less `own`.
@@ -951,24 +1003,51 @@ impl<'a> Linker<'a> {
     /// The names of scope `scope` (a module, or a function's body): `None`
     /// when the name is not bound there. The flag says an external glob is
     /// in this scope.
-    fn scope_member(&mut self, scope: usize, name: &[u8]) -> (Option<Res>, bool) {
+    fn scope_member(&mut self, scope: usize, name: &[u8]) -> Member {
+        let name = if self.bound.contains(name) {
+            name
+        } else {
+            UNBOUND
+        };
         let key = (scope, name.to_vec());
         if let Some(r) = self.member_memo.get(&key) {
             return r.clone();
+        }
+        if let Some((r, cuts)) = self.open_members.get(&key) {
+            self.cuts.extend_from_slice(cuts);
+            return r.clone();
+        }
+        if self.depth >= MAX_DEPTH {
+            return (Some(Res::Fail(Reason::ReexportDepth)), false);
         }
         if !self.member_active.insert(key.clone()) {
             self.cuts.push(usize::MAX);
             return (None, false);
         }
+        self.depth += 1;
         let mark = self.cuts.len();
         let out = self.scope_member_uncached(scope, name);
+        self.depth -= 1;
         self.member_active.remove(&key);
         if self.cuts.len() == mark {
             self.member_memo.insert(key, out.clone());
         } else {
             self.keep_cuts(mark, None);
+            let cuts = self.cuts[mark..].to_vec();
+            self.open_members.insert(key, (out.clone(), cuts));
         }
+        self.settle();
         out
+    }
+
+    /// Whether `scope` itself binds `name`, leaving its globs aside.
+    fn binds(&self, scope: usize, name: &[u8]) -> bool {
+        let key = (scope, name.to_vec());
+        let krate = self.syms[scope].krate;
+        self.children.contains_key(&key)
+            || self.named.contains_key(&key)
+            || (self.crates[krate].root_module == scope
+                && self.exported_macros.contains_key(&(krate, key.1)))
     }
 
     fn scope_member_uncached(&mut self, scope: usize, name: &[u8]) -> (Option<Res>, bool) {
@@ -1027,6 +1106,11 @@ impl<'a> Linker<'a> {
                 Res::Syms(targets) => {
                     for t in targets {
                         match self.syms[t.sym].kind {
+                            // A module with no globs that does not
+                            // bind the name has nothing to say.
+                            SymbolKind::Module
+                                if !self.globs.contains_key(&t.sym) && !self.binds(t.sym, name) => {
+                            }
                             SymbolKind::Module => {
                                 let (r, eg) = self.scope_member(t.sym, name);
                                 ext_glob |= eg;
@@ -1430,6 +1514,19 @@ pub fn link(
         member_memo: HashMap::new(),
         member_active: HashSet::new(),
         cuts: Vec::new(),
+        open_imports: HashMap::new(),
+        open_members: HashMap::new(),
+        depth: 0,
+        bound: HashSet::new(),
+        placed_at: HashSet::new(),
+        work: 0,
+        // Every file a few times over, and room for a small tree whose files
+        // many targets take in.
+        most: 4 * units
+            .iter()
+            .map(|u| 1 + u.facts.symbols.len())
+            .sum::<usize>()
+            + (1 << 16),
         without_file: HashSet::new(),
         macro_modules: HashSet::new(),
         impl_self: HashMap::new(),
@@ -1715,6 +1812,13 @@ pub fn link(
         }
     }
     lk.imp_state = vec![ImpState::Todo; lk.imports.len()];
+    lk.bound = lk
+        .children
+        .keys()
+        .chain(lk.named.keys())
+        .map(|k| k.1.clone())
+        .chain(lk.exported_macros.keys().map(|k| k.1.clone()))
+        .collect();
 
     // Impl self types and traits first.
     for pi in 0..lk.placements.len() {
@@ -2374,9 +2478,4 @@ pub fn graph_digest(g: &CodeGraph) -> Result<Digest32, om_ir::OmError> {
     Ok(render::sha256(&crate::code_link::graph_digest_preimage(
         &g.encode()?,
     )))
-}
-
-/// A text name of a path, for messages.
-pub fn path_text(segments: &[Vec<u8>]) -> String {
-    segs_text(segments)
 }

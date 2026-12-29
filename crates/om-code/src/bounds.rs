@@ -20,9 +20,19 @@
 //!
 //! A run (a segment) ends after
 //! - `;` and `=>`, always (and the count of open `<` is reset);
-//! - `,`, when no `<` of the segment is still open;
-//! - a `{ .. }` group, when no `<` is open and the next token is not
-//!   `else` (an `else if` chain stays one segment).
+//! - `,`, when no `<` of the segment is still open and no closure's
+//!   parameter list is (`|a, b|` goes on past its commas);
+//! - a `{ .. }` group, when neither is open and the next token can only
+//!   begin something new: not `else` or `as`, not `(` or `[` (a call or an
+//!   index of the block), not a second block (`if {c} {t} else if ..`),
+//!   and not an operator (`{} + x`, `a = {} = b`, `{}.f()`); `#` and a
+//!   label do begin something new.
+//!
+//! A `|` opens a parameter list where an expression may start: first in
+//! its group, after a punctuation mark, a block, an attribute or a keyword
+//! such as `move` or `return`. After a name, a literal or a group it is an
+//! operator. A `|` taken for an opening that is none makes a segment
+//! longer, never shorter.
 //!
 //! `<` opens and `>` closes (never below zero; `->` and `=>` are not
 //! counted), whether they are generics or comparisons: a comparison only
@@ -66,6 +76,8 @@
 //!   before the parser runs: `<` opened again and again inside one
 //!   statement with no `>`, the slowest shape measured. It takes that one
 //!   shape out early; it is not what bounds the work (the byte bound is).
+//! - [`MAX_C_DECLARATORS`]: functions or type names in one declaration.
+//!   The surface of each keeps the commas between all of them.
 //! - [`MAX_C_SYMBOL_DEPTH`]: namespaces and classes inside one another. A
 //!   symbol's digest reads its whole node, so the work is the file's
 //!   length times this depth at most.
@@ -78,6 +90,8 @@ pub const MAX_C_UNIT_BYTES: usize = 1 << 20;
 pub const MAX_C_BRACKET_DEPTH: usize = 256;
 /// Deepest syntax tree a C-family file may have.
 pub const MAX_C_TREE_DEPTH: usize = 2048;
+/// Most functions, or type names, one C-family declaration may declare.
+pub const MAX_C_DECLARATORS: usize = 1024;
 /// Most symbols (namespaces, classes) that may enclose a C-family symbol.
 pub const MAX_C_SYMBOL_DEPTH: usize = 32;
 
@@ -148,8 +162,13 @@ pub fn angle_depth(bytes: &[u8]) -> Result<usize, usize> {
     Ok(deepest)
 }
 
+/// The one depth bound of the crate: the delimiter nesting of a file, the
+/// nesting of a manifest value, and how deep the link step follows one
+/// import or glob into the next. None of those recursions goes further, so
+/// all of them fit a thread of 2 MiB.
+pub const MAX_DEPTH: usize = 128;
 /// Deepest delimiter nesting a file may have.
-pub const MAX_DELIMITER_DEPTH: usize = 128;
+pub const MAX_DELIMITER_DEPTH: usize = MAX_DEPTH;
 /// Largest chain a token may have.
 pub const MAX_CHAIN: usize = 4096;
 
@@ -182,6 +201,8 @@ struct Level {
     pos: usize,
     /// Open `<` in the current segment.
     angle: usize,
+    /// A closure's parameter list is open.
+    params: bool,
     depth: usize,
 }
 
@@ -193,6 +214,7 @@ impl Level {
             base,
             pos: 0,
             angle: 0,
+            params: false,
             depth,
         }
     }
@@ -200,6 +222,45 @@ impl Level {
     fn split(&mut self) {
         self.pos = 0;
         self.angle = 0;
+        self.params = false;
+    }
+
+    /// Whether the token after the `{ .. }` group at `i` can only begin
+    /// something new.
+    fn ends_after_block(&self, i: usize) -> bool {
+        match self.tokens.get(i + 1) {
+            Some(TokenTree::Ident(id)) => id != "else" && id != "as",
+            Some(TokenTree::Punct(p)) => matches!(p.as_char(), '#' | '\''),
+            Some(TokenTree::Group(_)) => false,
+            Some(TokenTree::Literal(_)) | None => true,
+        }
+    }
+
+    /// Whether an expression may start at token `i`, so that a `|` there
+    /// opens a closure's parameters.
+    fn expression_starts_at(&self, i: usize) -> bool {
+        let Some(before) = i.checked_sub(1) else {
+            return true;
+        };
+        match &self.tokens[before] {
+            TokenTree::Punct(_) => true,
+            // A label after `break` is a name after a quote mark.
+            TokenTree::Ident(id) => {
+                const BEFORE: [&str; 11] = [
+                    "return", "move", "static", "async", "const", "mut", "break", "in", "match",
+                    "if", "while",
+                ];
+                BEFORE.iter().any(|w| id == w)
+                    || id == "yield"
+                    || before.checked_sub(1).and_then(|q| self.punct_at(q)) == Some('\'')
+            }
+            TokenTree::Group(g) => {
+                g.delimiter() == Delimiter::Brace
+                    || (g.delimiter() == Delimiter::Bracket
+                        && before.checked_sub(1).and_then(|q| self.punct_at(q)) == Some('#'))
+            }
+            TokenTree::Literal(_) => false,
+        }
     }
 
     fn punct_at(&self, i: usize) -> Option<char> {
@@ -247,7 +308,15 @@ pub fn check(tokens: TokenStream) -> Result<Reach, Beyond> {
         match &tok {
             TokenTree::Punct(p) => match p.as_char() {
                 ';' => level.split(),
-                ',' if level.angle == 0 => level.split(),
+                ',' if level.angle == 0 && !level.params => level.split(),
+                '|' if level.params => level.params = false,
+                '|' if level.expression_starts_at(i) => level.params = true,
+                // `||` after an operand is one operator: the second mark
+                // opens nothing.
+                '|' if level.joint_at(i) && level.punct_at(i + 1) == Some('|') => {
+                    level.at += 1;
+                    level.pos += 1;
+                }
                 '=' if level.joint_at(i) && level.punct_at(i + 1) == Some('>') => {
                     // `=>`: take the `>` with it, then split.
                     level.at += 1;
@@ -276,9 +345,7 @@ pub fn check(tokens: TokenStream) -> Result<Reach, Beyond> {
                     });
                 }
                 let brace = g.delimiter() == Delimiter::Brace;
-                let next_is_else =
-                    matches!(level.tokens.get(i + 1), Some(TokenTree::Ident(id)) if id == "else");
-                if brace && level.angle == 0 && !next_is_else {
+                if brace && level.angle == 0 && !level.params && level.ends_after_block(i) {
                     level.split();
                 }
                 let inner = Level::new(g.stream(), chain, depth);

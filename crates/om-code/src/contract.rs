@@ -495,8 +495,11 @@ pub fn seen(
         ..Seen::default()
     };
     for path in differ {
-        let was = symbols(base, path).zip(read(false, path));
-        let is = symbols(sent, path).zip(read(true, path));
+        let indexed = |code: &LinkedCode, is_sent| {
+            let bytes = read(is_sent, path).filter(|b| code.holds(path, b));
+            symbols(code, path).zip(bytes)
+        };
+        let (was, is) = (indexed(base, false), indexed(sent, true));
         let (Some(was), Some(is)) = (was, is) else {
             out.also.push(path.clone());
             continue;

@@ -176,11 +176,45 @@ impl Surface {
 
 /// The body digest of `tokens`.
 pub fn body_digest(tokens: TokenStream) -> Digest32 {
-    let mut pre = Vec::from(BODY_DOMAIN);
-    pre.push(0);
-    render_into(&mut pre, tokens);
-    sha256(&pre)
+    let mut body = Body::new();
+    body.add(&render(tokens));
+    body.digest()
 }
+
+/// A body digest taken piece by piece. The rendering of a token sequence is
+/// the renderings of its parts in order, so a module's body is hashed as
+/// its items are rendered, and no item is rendered again for each module
+/// around it.
+pub(crate) struct Body(Sha256);
+
+impl Body {
+    pub(crate) fn new() -> Body {
+        let mut h = Sha256::new();
+        h.update(BODY_DOMAIN);
+        h.update([0]);
+        Body(h)
+    }
+
+    /// Adds rendered bytes.
+    pub(crate) fn add(&mut self, rendering: &[u8]) {
+        self.0.update(rendering);
+    }
+
+    pub(crate) fn digest(self) -> Digest32 {
+        Digest32(self.0.finalize().into())
+    }
+}
+
+impl Default for Body {
+    fn default() -> Body {
+        Body::new()
+    }
+}
+
+/// What opens and what closes the rendering of a `{ .. }` group around the
+/// rendering of its contents.
+pub(crate) const BRACE_OPEN: [u8; 2] = [OPEN, b'{'];
+pub(crate) const BRACE_CLOSE: [u8; 1] = [CLOSE];
 
 /// The short text form of `tokens` used in an impl's name: tokens in
 /// order, groups with their delimiters, a single space only between two

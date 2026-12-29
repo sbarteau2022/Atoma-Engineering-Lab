@@ -665,6 +665,12 @@ impl LinkedCode {
         (self.files.len(), floored)
     }
 
+    /// Whether `bytes` are the bytes `path` was indexed from: its symbols'
+    /// spans are offsets into those and into no others.
+    pub(crate) fn holds(&self, path: &str, bytes: &[u8]) -> bool {
+        matches!(self.listed(path.as_bytes()), Ok(f) if f.bytes == bytes)
+    }
+
     fn listed(&self, path: &[u8]) -> Result<&LinkedFile, CodeRefusal> {
         self.files.get(path).ok_or_else(|| CodeRefusal::NoSuchFile {
             path: path.to_vec(),

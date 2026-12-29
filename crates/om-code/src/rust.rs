@@ -92,7 +92,7 @@ use crate::code_graph::{
     MAX_UNIT_BYTES,
 };
 use crate::line_of;
-use crate::render::{self, Surface};
+use crate::render::{self, Body, Surface};
 use om_ir::digest::Digest32;
 use proc_macro2::{LineColumn, TokenStream, TokenTree};
 use quote::ToTokens;
@@ -310,6 +310,11 @@ struct Collector<'a> {
     holes: Vec<Hol>,
     /// The symbols whose items hold the walk now, innermost last.
     stack: Vec<usize>,
+    /// The body digests of the inline modules around the walk, which take
+    /// every byte of what is in them.
+    bodies: Vec<Body>,
+    /// The next item walked is one of the innermost such module's own.
+    in_module: bool,
     /// The visibility a variant or a trait item takes from its parent.
     inherited: Vec<Visibility>,
     /// The pattern references of the arm being walked, innermost match last.
@@ -552,6 +557,8 @@ impl<'a> Collector<'a> {
             mats: Vec::new(),
             holes: Vec::new(),
             stack: Vec::new(),
+            bodies: Vec::new(),
+            in_module: false,
             inherited: Vec::new(),
             captures: Vec::new(),
             in_pat: 0,
@@ -760,8 +767,18 @@ impl<'a> Collector<'a> {
     }
 
     fn item(&mut self, item: &Item) {
+        let in_module = std::mem::take(&mut self.in_module);
+        // An inline module is composed from its parts: see `item_mod`.
+        if let Item::Mod(m) = item {
+            if m.content.is_some() {
+                return self.item_mod_inline(m, in_module);
+            }
+        }
         let at = item.span();
         let body = tokens(item);
+        if in_module {
+            self.hash(&render::render(body.clone()));
+        }
         match item {
             Item::Const(c) => self.item_const(c, at, body),
             Item::Enum(e) => self.item_enum(e, at, body),
@@ -883,15 +900,79 @@ impl<'a> Collector<'a> {
         }
     }
 
+    /// `mod m;`.
     fn item_mod(&mut self, m: &syn::ItemMod, at: proc_macro2::Span, body: TokenStream) {
+        self.module(m, at, render::body_digest(body));
+    }
+
+    fn module(&mut self, m: &syn::ItemMod, at: proc_macro2::Span, body: Digest32) -> usize {
         let mut s = Surface::new();
         s.piece(attr_tokens(&m.attrs));
         s.piece(tokens(&m.vis));
         s.piece(tokens(&m.ident));
         let name = self.ident_bytes(&m.ident);
-        let id = self.symbol(SymbolKind::Module, name, visibility(&m.vis), at, &s, body);
+        let empty = TokenStream::new();
+        let id = self.symbol(SymbolKind::Module, name, visibility(&m.vis), at, &s, empty);
+        self.syms[id].body = body;
         self.syms[id].module = Some((m.content.is_some(), path_attribute(&m.attrs)));
-        self.within(id, |v| visit::visit_item_mod(v, m));
+        id
+    }
+
+    /// Adds rendered bytes to the body of every module around the walk.
+    fn hash(&mut self, rendering: &[u8]) {
+        for b in &mut self.bodies {
+            b.add(rendering);
+        }
+    }
+
+    /// `mod m { .. }`, as `syn` prints it: the outer attributes and the
+    /// words before the brace, then in the brace the inner attributes and
+    /// the items.
+    fn item_mod_inline(&mut self, m: &syn::ItemMod, in_module: bool) {
+        let Some((brace, items)) = &m.content else {
+            return;
+        };
+        let mut head = TokenStream::new();
+        let mut inner = TokenStream::new();
+        for a in &m.attrs {
+            match a.style {
+                syn::AttrStyle::Outer => a.to_tokens(&mut head),
+                syn::AttrStyle::Inner(_) => a.to_tokens(&mut inner),
+            }
+        }
+        m.vis.to_tokens(&mut head);
+        m.unsafety.to_tokens(&mut head);
+        m.mod_token.to_tokens(&mut head);
+        m.ident.to_tokens(&mut head);
+        let first = head.clone().into_iter().next().map(|t| t.span());
+        let first = first.unwrap_or(m.mod_token.span);
+        let at = first.join(brace.span.join()).unwrap_or(first);
+        // The symbol comes before its items; its body is known after them.
+        let id = self.module(m, at, Digest32([0; 32]));
+        // A module inside something else of a module (a function, a
+        // constant) is in that item's rendering already.
+        let outside = if in_module {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.bodies)
+        };
+        self.bodies.push(Body::new());
+        self.hash(&render::render(head));
+        self.hash(&render::BRACE_OPEN);
+        self.hash(&render::render(inner));
+        self.within(id, |v| {
+            for item in items {
+                v.in_module = true;
+                v.visit_item(item);
+            }
+        });
+        self.hash(&render::BRACE_CLOSE);
+        if let Some(body) = self.bodies.pop() {
+            self.syms[id].body = body.digest();
+        }
+        if !in_module {
+            self.bodies = outside;
+        }
     }
 
     fn item_static(&mut self, st: &syn::ItemStatic, at: proc_macro2::Span, body: TokenStream) {

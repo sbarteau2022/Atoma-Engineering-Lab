@@ -171,7 +171,7 @@ use crate::code_graph::{
 use crate::line_of;
 use crate::render::{sha256, PIECE};
 use om_ir::digest::Digest32;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use tree_sitter::Node;
 
 /// Domain of a C-family surface digest.
@@ -674,7 +674,7 @@ fn collect(
 
 /// The leaf tokens of `root` in order, comments and the subtrees in `skip`
 /// (node ids) left out, each as `0x01 len:u32 bytes`. Iterative.
-fn tokens(root: Node<'_>, src: &[u8], skip: &[usize], out: &mut Vec<u8>) {
+fn tokens(root: Node<'_>, src: &[u8], skip: &HashSet<usize>, out: &mut Vec<u8>) {
     let mut cur = root.walk();
     loop {
         let n = cur.node();
@@ -916,7 +916,7 @@ fn function_declarator<'t>(mut d: Node<'t>) -> Option<Node<'t>> {
 /// The ids of the name nodes the parameters under `list` declare, at any
 /// depth (the parameters of a parameter that is a function, too).
 /// Iterative.
-fn parameter_names(list: Node<'_>, out: &mut Vec<usize>) {
+fn parameter_names(list: Node<'_>, out: &mut HashSet<usize>) {
     let mut cur = list.walk();
     loop {
         let n = cur.node();
@@ -929,7 +929,7 @@ fn parameter_names(list: Node<'_>, out: &mut Vec<usize>) {
             if let Some(d) = n.child_by_field_name("declarator") {
                 if let Declared::Function(name) | Declared::Other(name) = declared(d) {
                     if name.kind() == "identifier" {
-                        out.push(name.id());
+                        out.insert(name.id());
                     }
                 }
             }
@@ -980,7 +980,7 @@ impl<'s> Collector<'s> {
         name: Vec<u8>,
         node: Node<'_>,
         span: Span,
-        skip: &[usize],
+        skip: &HashSet<usize>,
         whole_body: bool,
         ctx: &Ctx,
     ) -> Option<usize> {
@@ -1000,7 +1000,7 @@ impl<'s> Collector<'s> {
         tokens(node, self.src, skip, &mut surface);
         let body = if whole_body && !skip.is_empty() {
             let mut whole = Vec::new();
-            tokens(node, self.src, &[], &mut whole);
+            tokens(node, self.src, &HashSet::new(), &mut whole);
             body_digest(&whole)
         } else {
             body_digest(&surface)
@@ -1035,14 +1035,14 @@ impl<'s> Collector<'s> {
     /// The signature digest of the function `declarator` declares in
     /// `decl` (the module documentation says which tokens it leaves out).
     /// `skip` are the body and the other declarators.
-    fn signature(&self, decl: Node<'_>, declarator: Node<'_>, skip: &[usize]) -> Digest32 {
-        let mut skip = skip.to_vec();
+    fn signature(&self, decl: Node<'_>, declarator: Node<'_>, skip: &HashSet<usize>) -> Digest32 {
+        let mut skip = skip.clone();
         let mut cur = decl.walk();
         for child in decl.children(&mut cur) {
             let is_extern =
                 child.kind() == "storage_class_specifier" && self.text(child) == b"extern";
             if is_extern || child.kind() == ";" {
-                skip.push(child.id());
+                skip.insert(child.id());
             }
         }
         let params =
@@ -1062,7 +1062,7 @@ impl<'s> Collector<'s> {
         name: Node<'_>,
         decl: Node<'_>,
         declarator: Node<'_>,
-        skip: &[usize],
+        skip: &HashSet<usize>,
         ctx: &Ctx,
     ) {
         if name.kind() != "identifier" || ctx.in_class || ctx.in_template || self.is_static(decl) {
@@ -1158,7 +1158,7 @@ impl<'s> Collector<'s> {
                     None => ANONYMOUS_NAMESPACE.to_vec(),
                 };
                 let body = node.child_by_field_name("body");
-                let skip: Vec<usize> = body.iter().map(|b| b.id()).collect();
+                let skip: HashSet<usize> = body.iter().map(|b| b.id()).collect();
                 let id = self.symbol(SymbolKind::Module, name, node, span, &skip, false, &ctx);
                 if let (Some(id), Some(body)) = (id, body) {
                     let ctx = Ctx {
@@ -1178,7 +1178,8 @@ impl<'s> Collector<'s> {
                         self.type_specifier(t, span_of(t), inner, work);
                     }
                 }
-                self.each_declarator(node, span, &ctx, |c, d, span, skip, ctx| {
+                let named = |d| !matches!(declared(d), Declared::Nothing);
+                self.each_declarator(node, span, &ctx, named, |c, d, span, skip, ctx| {
                     let name = match declared(d) {
                         Declared::Function(n) | Declared::Other(n) => n,
                         Declared::Nothing => return,
@@ -1190,7 +1191,15 @@ impl<'s> Collector<'s> {
             "alias_declaration" => {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = name_text(n, self.src);
-                    self.symbol(SymbolKind::TypeAlias, name, node, span, &[], false, &ctx);
+                    self.symbol(
+                        SymbolKind::TypeAlias,
+                        name,
+                        node,
+                        span,
+                        &HashSet::new(),
+                        false,
+                        &ctx,
+                    );
                 }
             }
             "struct_specifier" | "union_specifier" | "class_specifier" | "enum_specifier" => {
@@ -1199,7 +1208,15 @@ impl<'s> Collector<'s> {
             "preproc_def" | "preproc_function_def" => {
                 if let Some(n) = node.child_by_field_name("name") {
                     let name = self.text(n).to_vec();
-                    self.symbol(SymbolKind::MacroDef, name, node, span, &[], false, &ctx);
+                    self.symbol(
+                        SymbolKind::MacroDef,
+                        name,
+                        node,
+                        span,
+                        &HashSet::new(),
+                        false,
+                        &ctx,
+                    );
                 }
             }
             "preproc_include" => self.include(node, &ctx),
@@ -1207,28 +1224,33 @@ impl<'s> Collector<'s> {
         }
     }
 
-    /// Calls `f` for each `declarator` child of `node`, with the span the
-    /// declared symbol takes and the node ids its surface leaves out (the
-    /// other declarators).
+    /// Calls `f` for each `declarator` child of `node` that `makes` a
+    /// symbol, with the span the symbol takes and the node ids its surface
+    /// leaves out (the other declarators). A surface keeps the commas
+    /// between them all, so the work is the square of their number: past
+    /// [`bounds::MAX_C_DECLARATORS`] the file is kept at the file floor.
     fn each_declarator<'t>(
         &mut self,
         node: Node<'t>,
         span: Span,
         ctx: &Ctx,
-        mut f: impl FnMut(&mut Self, Node<'t>, Span, &[usize], &Ctx),
+        makes: impl Fn(Node<'t>) -> bool,
+        mut f: impl FnMut(&mut Self, Node<'t>, Span, &HashSet<usize>, &Ctx),
     ) {
         let mut cur = node.walk();
         let ds: Vec<Node<'t>> = node
             .children_by_field_name("declarator", &mut cur)
             .collect();
-        for d in &ds {
-            let (span, skip) = if ds.len() == 1 {
-                (span, Vec::new())
-            } else {
-                let others = ds.iter().filter(|o| o.id() != d.id()).map(|o| o.id());
-                (span_of(*d), others.collect())
-            };
-            f(self, *d, span, &skip, ctx);
+        let chosen: Vec<Node<'t>> = ds.iter().copied().filter(|d| makes(*d)).collect();
+        if chosen.len() > bounds::MAX_C_DECLARATORS {
+            return self.fail(FloorReason::NotModelled, span);
+        }
+        let mut others: HashSet<usize> = ds.iter().map(|d| d.id()).collect();
+        for d in chosen {
+            others.remove(&d.id());
+            let span = if ds.len() == 1 { span } else { span_of(d) };
+            f(self, d, span, &others, ctx);
+            others.insert(d.id());
         }
     }
 
@@ -1246,7 +1268,8 @@ impl<'s> Collector<'s> {
                 self.type_specifier(t, span_of(t), inner, work);
             }
         }
-        self.each_declarator(node, span, &ctx, |c, d, span, skip, ctx| {
+        let function = |d| matches!(declared(d), Declared::Function(_));
+        self.each_declarator(node, span, &ctx, function, |c, d, span, skip, ctx| {
             if let Declared::Function(name) = declared(d) {
                 let text = c.fn_name(name);
                 let id = c.symbol(SymbolKind::ExternFn, text, node, span, skip, false, ctx);
@@ -1265,12 +1288,12 @@ impl<'s> Collector<'s> {
             // A body nobody names: this build states no facts for it.
             return self.fail(FloorReason::NotModelled, span_of(node));
         };
-        let mut skip: Vec<usize> = Vec::new();
+        let mut skip: HashSet<usize> = HashSet::new();
         let mut cur = node.walk();
         for (i, child) in node.children(&mut cur).enumerate() {
             let is_body = node.field_name_for_child(i as u32) == Some("body");
             if is_body || child.kind() == "field_initializer_list" {
-                skip.push(child.id());
+                skip.insert(child.id());
             }
         }
         let text = self.fn_name(name);
@@ -1297,7 +1320,7 @@ impl<'s> Collector<'s> {
         let id = match node.child_by_field_name("name") {
             Some(n) => {
                 let name = name_text(n, self.src);
-                match self.symbol(kind, name, node, span, &[], false, &ctx) {
+                match self.symbol(kind, name, node, span, &HashSet::new(), false, &ctx) {
                     Some(id) => Some(id),
                     None => return,
                 }

@@ -19,6 +19,7 @@ mod cli;
 mod digests;
 mod h_parse;
 mod hostile;
+mod limits;
 mod link;
 mod link_seams;
 mod macros;

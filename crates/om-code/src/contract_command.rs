@@ -86,12 +86,9 @@ fn read(path: &str) -> Result<String, Fail> {
     std::fs::read_to_string(path).map_err(|e| Fail::Error(format!("cannot read {path}: {e}")))
 }
 
-fn build(root: &str, list: &str, commit: &str) -> Result<LinkedCode, Fail> {
-    let paths = read_list(list)?;
-    LinkedCode::build(&paths, commit.as_bytes(), &mut |p| {
-        std::fs::read(Path::new(root).join(p)).map_err(|e| e.to_string())
-    })
-    .map_err(|e| Fail::Error(e.to_string()))
+fn build(root: &str, paths: &BTreeSet<String>, commit: &str) -> Result<LinkedCode, Fail> {
+    LinkedCode::build(paths, commit.as_bytes(), &mut |p| plain(root, p))
+        .map_err(|e| Fail::Error(e.to_string()))
 }
 
 fn refused(e: om_ir::OmError) -> Fail {
@@ -120,7 +117,8 @@ fn issue_cmd(root: &str, a: &Args) -> Result<(), Fail> {
         ));
     }
     let out = need(&a.out, "--out")?;
-    let code = build(root, need(&a.list, "--list")?, &a.commit)?;
+    let paths = read_list(need(&a.list, "--list")?)?;
+    let code = build(root, &paths, &a.commit)?;
     let mut ask = a.ask.clone();
     ask.base = if a.commit.is_empty() {
         "-".to_string()
@@ -150,24 +148,33 @@ fn issue_cmd(root: &str, a: &Args) -> Result<(), Fail> {
 }
 
 /// The bytes of a regular file of the tree at `root`: no path that leaves it,
-/// no link, no device, nothing over the limit.
-fn in_tree(root: &str, path: &str) -> Option<Vec<u8>> {
+/// no link, no pipe or device, nothing over [`MAX_EVIDENCE`] bytes. A tree
+/// under review is another's work, and every file of it is read through here.
+pub(crate) fn plain(root: &str, path: &str) -> Result<Vec<u8>, String> {
     let inside = |c| matches!(c, Component::Normal(_));
     if path.is_empty() || !Path::new(path).components().all(inside) {
-        return None;
+        return Err("the path leaves the tree".into());
     }
     let mut at = Path::new(root).to_path_buf();
+    let mut meta = None;
     for part in Path::new(path).components() {
         at.push(part);
-        if at.symlink_metadata().ok()?.is_symlink() {
-            return None;
+        let found = at.symlink_metadata().map_err(|e| e.to_string())?;
+        if found.is_symlink() {
+            return Err("it is a link, or lies behind one".into());
         }
+        meta = Some(found);
     }
-    let meta = at.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_EVIDENCE {
-        return None;
+    if !meta.is_some_and(|m| m.is_file() && m.len() <= MAX_EVIDENCE) {
+        return Err(format!(
+            "it is no regular file of at most {MAX_EVIDENCE} bytes"
+        ));
     }
-    std::fs::read(at).ok()
+    std::fs::read(at).map_err(|e| e.to_string())
+}
+
+fn in_tree(root: &str, path: &str) -> Option<Vec<u8>> {
+    plain(root, path).ok()
 }
 
 /// Whether the file may be run; `None` where [`in_tree`] reads nothing.
@@ -193,12 +200,26 @@ struct Listed<'a> {
 }
 
 impl<'a> Listed<'a> {
-    fn open(root: &'a str, list: &str, commit: &str) -> Result<Listed<'a>, Fail> {
-        Ok(Listed {
-            root,
-            paths: read_list(list)?,
-            code: build(root, list, commit)?,
-        })
+    /// The tree the change was asked over: every listed code file and
+    /// manifest of it has to be there as a plain file.
+    fn base(root: &'a str, list: &str, commit: &str) -> Result<Listed<'a>, Fail> {
+        let paths = read_list(list)?;
+        let code = build(root, &paths, commit)?;
+        Ok(Listed { root, paths, code })
+    }
+
+    /// The submitted tree. A listed path that is there and is no plain file
+    /// is left out of the graph; the comparison reports it as a difference.
+    fn sent(root: &'a str, list: &str, commit: &str) -> Result<Listed<'a>, Fail> {
+        let paths = read_list(list)?;
+        let there = |p: &String| Path::new(root).join(p).symlink_metadata().is_ok();
+        let readable = paths
+            .iter()
+            .filter(|p| !there(p) || plain(root, p).is_ok())
+            .cloned()
+            .collect();
+        let code = build(root, &readable, commit)?;
+        Ok(Listed { root, paths, code })
     }
 }
 
@@ -235,8 +256,8 @@ fn check_cmd(base_root: &str, sent_root: &str, a: &Args) -> Result<(), Fail> {
         )));
     }
     let handback = Handback::parse(&read(need(&a.handback, "--handback")?)?).map_err(refused)?;
-    let base = Listed::open(base_root, need(&a.list, "--list")?, &a.commit)?;
-    let sent = Listed::open(sent_root, need(&a.sent_list, "--sent-list")?, &a.commit)?;
+    let base = Listed::base(base_root, need(&a.list, "--list")?, &a.commit)?;
+    let sent = Listed::sent(sent_root, need(&a.sent_list, "--sent-list")?, &a.commit)?;
     let (v, differs) = check(&contract, &handback, &base, &sent).map_err(Fail::Error)?;
     println!(
         "packet {} base {} may-leave {} contract {issued}",
