@@ -11,10 +11,11 @@ use om_ir::digest::Digest32;
 use om_mind::bucket::bucket_of;
 use om_mind::command::{parse, run};
 use om_mind::store::Store;
+use om_mind::sync::{sync, SyncReport};
 use om_mind::withdraw::withdraw;
 use om_mind::{
     Address, Atom, AtomClass, BetaCounts, Link, LinkKind, Mind, MindConfig, MintAtom, Record,
-    Table, Withdrawal,
+    Table, Trajectory, Withdrawal,
 };
 use std::path::{Path, PathBuf};
 
@@ -476,8 +477,30 @@ fn an_unreadable_line_of_the_erase_note_erases_nothing() {
     std::fs::write(cfg.dir.join("erase"), "not a digest\n").unwrap();
     let e = Mind::open(&cfg).unwrap_err().to_string();
     assert!(e.contains("line 1 of the note"), "{e}");
+    // A note that cannot be read at all is not an empty one.
+    std::fs::write(cfg.dir.join("erase"), [0xff]).unwrap();
+    assert!(Mind::open(&cfg).is_err());
     assert_eq!(blobs(&cfg.dir), 1);
     assert!(cfg.dir.join("erase").exists());
+}
+
+#[test]
+fn a_payload_that_cannot_be_removed_is_an_error() {
+    let s = Scratch::new("erase-fails");
+    let cfg = s.cfg("a", None);
+    let mut m = open(&cfg);
+    m.mint(d(1), d(2), &batch("c", 1), false).unwrap();
+    let path = om_mind::blob::Blobs::open(&cfg.dir.join("blobs"))
+        .unwrap()
+        .path(&om_mind::sha256(b"c-0"));
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let w = Withdrawal {
+        run: d(1),
+        receipt: d(5),
+    };
+    assert!(m.withdraw(w).is_err());
+    assert!(cfg.dir.join("erase").exists(), "the note was dropped");
 }
 
 #[test]
@@ -627,6 +650,280 @@ fn a_mind_directory_reached_by_a_link_opens() {
     open(&s.cfg("link", None))
         .mint(d(1), d(2), &batch("l", 1), false)
         .unwrap();
+}
+
+fn atom(seed: &str, run: u8) -> Atom {
+    Atom {
+        class: AtomClass::Text,
+        payload: om_mind::sha256(seed.as_bytes()),
+        payload_len: seed.len() as u64,
+        run: d(run),
+        receipt: d(9),
+        address: Address::UNPLACED,
+    }
+}
+
+/// `n` atoms whose ids fall in one bucket.
+fn neighbours(n: usize) -> Vec<Atom> {
+    let first = atom("neighbour", 1);
+    let bucket = bucket_of(&first.id());
+    let rest = (0..)
+        .map(|i| atom(&format!("neighbour-{i}"), 1))
+        .filter(|a| bucket_of(&a.id()) == bucket);
+    std::iter::once(first).chain(rest).take(n).collect()
+}
+
+/// The atom at another placement version: the same id, other bytes.
+fn placed(mut a: Atom, version: u32, phase: u32) -> Record {
+    a.address.version = version;
+    a.address.phase = [phase, 0];
+    Record::Atom(a)
+}
+
+fn held(s: &Store, r: &Record) -> Option<Vec<u8>> {
+    let id = r.id();
+    let rows = s.bucket_rows(r.table(), bucket_of(&id)).unwrap();
+    let key = id.to_string();
+    rows.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
+#[test]
+fn a_record_that_fails_its_check_or_shares_an_id_is_not_written() {
+    let s = Scratch::new("unchecked");
+    let store = Store::open(&s.url("a")).unwrap();
+    let no_receipt = [
+        Record::Atom(Atom {
+            receipt: Digest32::ZERO,
+            ..atom("x", 1)
+        }),
+        Record::Trajectory(Trajectory {
+            run: d(1),
+            receipt: Digest32::ZERO,
+            atoms: vec![d(2)],
+        }),
+        Record::Withdrawal(Withdrawal {
+            run: d(1),
+            receipt: Digest32::ZERO,
+        }),
+    ];
+    for r in no_receipt {
+        let e = store.apply(std::slice::from_ref(&r), &[]).unwrap_err();
+        assert!(e.to_string().contains("receipt"), "{e}");
+        assert_eq!(held(&store, &r), None);
+    }
+    let a = atom("x", 1);
+    let e = store
+        .apply(&[placed(a, 1, 1), placed(a, 1, 2)], &[])
+        .unwrap_err();
+    assert!(e.to_string().contains("under one id"), "{e}");
+    assert_eq!(held(&store, &Record::Atom(a)), None);
+    store
+        .apply(&[placed(a, 1, 1), placed(a, 1, 1)], &[])
+        .unwrap();
+    assert!(held(&store, &Record::Atom(a)).is_some());
+}
+
+#[test]
+fn a_store_of_another_schema_version_is_refused() {
+    let s = Scratch::new("schema");
+    let url = s.url("a");
+    Store::open(&url)
+        .unwrap()
+        .raw("UPDATE meta:mind SET schema = 2;", "", &[])
+        .unwrap();
+    let e = Store::open(&url).unwrap_err().to_string();
+    assert!(e.contains("schema version 2"), "{e}");
+}
+
+#[test]
+fn a_load_counts_the_buckets_it_read_and_the_store_its_calls() {
+    let s = Scratch::new("counts");
+    let cfg = s.cfg("a", None);
+    let ids = open(&cfg).mint(d(1), d(2), &batch("n", 5), false).unwrap();
+    let buckets: std::collections::BTreeSet<u8> = ids.iter().map(bucket_of).collect();
+    let (mut m, rep) = Mind::open(&cfg).unwrap();
+    assert_eq!(rep.buckets_read, buckets.len());
+    let before = m.store_calls();
+    assert!(before > 1, "{before}");
+    m.mint(d(1), d(2), &batch("o", 1), false).unwrap();
+    assert!(m.store_calls() > before);
+    drop(m);
+    // A refusal names the copy it is about.
+    corrupt_row(&local(&cfg), Table::Atom, &ids[0], b"damaged".to_vec());
+    let why = &Mind::open(&cfg).unwrap().1.refused[0].reason;
+    let url = format!("local surrealkv://{}", cfg.dir.join("store").display());
+    assert!(why.starts_with(&url), "{why}");
+}
+
+/// Makes every write of an atom row fail, saying `said`.
+fn atom_writes_throw(s: &Store, said: &str) {
+    let q =
+        format!("DEFINE EVENT OVERWRITE stop ON TABLE atom WHEN true THEN {{ THROW '{said}' }};");
+    s.raw(&q, "", &[]).unwrap();
+}
+
+#[test]
+fn a_write_is_tried_again_only_while_another_writer_moves_it() {
+    let s = Scratch::new("tries");
+    let from = Store::open(&s.url("from")).unwrap();
+    let to = Store::open(&s.url("to")).unwrap();
+    let r = Record::Atom(atom("x", 1));
+    from.apply(std::slice::from_ref(&r), &[]).unwrap();
+    // The text of a moved summary is what the store's own guard throws.
+    let (done, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for (said, again) in [("the disk said no", false), ("om-mind summary moved", true)] {
+            atom_writes_throw(&to, said);
+            for by_sync in [false, true] {
+                let before = to.calls();
+                let e = if by_sync {
+                    sync(&from, &to).unwrap_err()
+                } else {
+                    to.apply(std::slice::from_ref(&r), &[]).unwrap_err()
+                };
+                let calls = to.calls() - before;
+                assert!(e.to_string().contains(said), "{e}");
+                // 64 tries of several calls each, against one try.
+                assert_eq!(calls >= 64, again, "sync={by_sync} {said}: {calls}");
+            }
+        }
+        done.send(()).unwrap();
+    });
+    heard
+        .recv_timeout(std::time::Duration::from_secs(120))
+        .expect("every write gave up");
+}
+
+#[test]
+fn a_sync_takes_a_higher_version_and_names_an_equal_one_that_differs() {
+    let s = Scratch::new("versions");
+    let from = Store::open(&s.url("from")).unwrap();
+    let to = Store::open(&s.url("to")).unwrap();
+    let [same, higher, lower, equal, new]: [Atom; 5] = neighbours(5).try_into().unwrap();
+    from.apply(
+        &[
+            placed(same, 1, 0),
+            placed(higher, 2, 0),
+            placed(lower, 1, 0),
+            placed(equal, 1, 1),
+            placed(new, 1, 0),
+        ],
+        &[],
+    )
+    .unwrap();
+    to.apply(
+        &[
+            placed(same, 1, 0),
+            placed(higher, 1, 0),
+            placed(lower, 2, 0),
+            placed(equal, 1, 2),
+        ],
+        &[],
+    )
+    .unwrap();
+    let rep = sync(&from, &to).unwrap();
+    assert_eq!(rep.records_written, 2, "{rep:?}");
+    let conflicts: Vec<Digest32> = rep.conflicts.iter().map(|c| c.id).collect();
+    assert_eq!(conflicts, [equal.id()]);
+    for want in [
+        placed(higher, 2, 0),
+        placed(lower, 2, 0),
+        placed(equal, 1, 2),
+        placed(new, 1, 0),
+    ] {
+        assert_eq!(held(&to, &want), Some(want.encode()), "{want:?}");
+    }
+}
+
+#[test]
+fn a_sync_names_what_a_damaged_bucket_loses_and_keeps_unchecked() {
+    let s = Scratch::new("damaged-target");
+    let from = Store::open(&s.url("from")).unwrap();
+    let to = Store::open(&s.url("to")).unwrap();
+    let [shared, new, own, broken]: [Atom; 4] = neighbours(4).try_into().unwrap();
+    let rec = Record::Atom;
+    from.apply(&[rec(shared), rec(new)], &[]).unwrap();
+    to.apply(&[rec(shared), rec(own), rec(broken)], &[])
+        .unwrap();
+    corrupt_row(&to, Table::Atom, &broken.id(), b"damaged".to_vec());
+    let why = |rep: SyncReport| rep.refused[0].reason.clone();
+    let said = why(sync(&from, &to).unwrap());
+    let lost = format!("rows neither holds whole: {};", broken.id());
+    assert!(said.contains(&lost), "{said}");
+    assert!(said.contains("kept unchecked: 1)"), "{said}");
+    assert_eq!(held(&to, &rec(broken)), None);
+    assert!(held(&to, &rec(own)).is_some() && held(&to, &rec(new)).is_some());
+
+    // A damaged withdrawal stays, beside others of its bucket or not.
+    let order = |receipt: Digest32| Withdrawal { run: d(7), receipt };
+    let first = Record::Withdrawal(order(d(1)));
+    let second = (0..)
+        .map(|i: u32| order(om_mind::sha256(&i.to_le_bytes())))
+        .map(Record::Withdrawal)
+        .find(|w| bucket_of(&w.id()) == bucket_of(&first.id()))
+        .unwrap();
+    to.apply(std::slice::from_ref(&first), &[]).unwrap();
+    corrupt_row(&to, Table::Withdrawal, &first.id(), b"damaged".to_vec());
+    from.apply(std::slice::from_ref(&second), &[]).unwrap();
+    sync(&from, &to).unwrap();
+    assert_eq!(held(&to, &first), Some(b"damaged".to_vec()));
+    assert!(held(&to, &second).is_some());
+}
+
+#[test]
+fn a_mint_makes_a_trajectory_only_when_asked_and_only_through_atoms() {
+    let s = Scratch::new("trajectory");
+    let cfg = s.cfg("a", None);
+    let mut m = open(&cfg);
+    assert!(m.mint(d(1), d(2), &[], true).unwrap().is_empty());
+    m.mint(d(1), d(2), &batch("t", 2), false).unwrap();
+    assert_eq!(m.view().trajectory_count(), 0);
+}
+
+#[test]
+fn a_link_may_be_written_again_at_the_version_held() {
+    let s = Scratch::new("relink");
+    let cfg = s.cfg("a", None);
+    let mut m = open(&cfg);
+    let ids = m.mint(d(1), d(2), &batch("l", 2), false).unwrap();
+    m.link(link(ids[0], ids[1], 3)).unwrap();
+    m.link(link(ids[0], ids[1], 3)).unwrap();
+    assert_eq!(m.view().link_count(), 1);
+}
+
+#[test]
+fn a_withdrawal_is_read_from_its_bytes_and_not_from_the_run_column() {
+    let s = Scratch::new("column");
+    let from = Store::open(&s.url("from")).unwrap();
+    let to = Store::open(&s.url("to")).unwrap();
+    let a = atom("x", 1);
+    let w = Record::Withdrawal(Withdrawal {
+        run: a.run,
+        receipt: d(5),
+    });
+    to.apply(&[Record::Atom(a), w.clone()], &[]).unwrap();
+    to.raw("UPDATE withdrawal SET run = $k;", &d(8).to_string(), &[])
+        .unwrap();
+    assert_eq!(sync(&from, &to).unwrap().withdrawn_removed, 1);
+    assert_eq!(held(&to, &Record::Atom(a)), None);
+}
+
+#[test]
+fn export_writes_the_text_atoms_and_no_other_class() {
+    let s = Scratch::new("classes");
+    let cfg = s.cfg("a", None);
+    let weights = MintAtom {
+        class: AtomClass::Weight,
+        ..text("weights".to_string())
+    };
+    let words = [text("words".to_string()), text("more words".to_string())];
+    let mut atoms = vec![weights];
+    atoms.extend(words);
+    open(&cfg).mint(d(1), d(2), &atoms, false).unwrap();
+    let (dir, out) = (cfg.dir.display(), s.0.join("out").display().to_string());
+    let args = ["--dir", &dir.to_string(), "--out", &out].map(str::to_string);
+    let said = run("export", &parse(&args).unwrap()).unwrap();
+    assert_eq!(said[0], "exported 2");
 }
 
 /// A server that takes the connection and then says nothing.

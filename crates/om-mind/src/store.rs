@@ -589,9 +589,9 @@ impl Store {
 
     /// Replaces one bucket with exactly `records` and sets its summary to
     /// theirs, in one transaction that refuses when the stored summary is no
-    /// longer `expect` (another writer moved the bucket since it was read). A
-    /// record of another table or bucket is refused; [`Record::check`] is not
-    /// run, so the caller has checked them.
+    /// longer `expect` (another writer moved the bucket since it was read). The
+    /// caller has checked the records and that each is of this table and
+    /// bucket ([`crate::sync`] reads them through its own check).
     pub(crate) fn replace_bucket(
         &self,
         table: Table,
@@ -606,12 +606,6 @@ impl Store {
         let mut sum = Summary::EMPTY;
         for (i, r) in records.iter().enumerate() {
             let id = r.id();
-            if r.table() != table || bucket_of(&id) != bucket {
-                return Err(OmError::Invalid(format!(
-                    "om-mind store replace bucket: record {id} is not in {} bucket {bucket}",
-                    table.name()
-                )));
-            }
             let body = r.encode();
             sum.add(&body);
             let (run, ends) = row_fields(r);
@@ -710,7 +704,25 @@ fn waited<T>(
 
 #[cfg(test)]
 mod tests {
-    use super::unhex;
+    use super::{moved, unhex, Store};
+    use crate::record::Table;
+
+    /// Two writers meet here by chance only, so the stale read is handed in.
+    #[test]
+    fn a_bucket_is_not_replaced_under_a_summary_that_has_moved() {
+        let dir = std::env::temp_dir().join(format!("om-mind-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = Store::open(&format!("surrealkv://{}", dir.display())).unwrap();
+        let e = s
+            .replace_bucket(Table::Atom, 0, &[], Some(b"read before"))
+            .unwrap_err();
+        assert!(moved(&e), "{e}");
+        assert_eq!(s.stored_summaries(Table::Atom).unwrap()[0], None);
+        s.replace_bucket(Table::Atom, 0, &[], None).unwrap();
+        assert!(s.stored_summaries(Table::Atom).unwrap()[0].is_some());
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_key_of_64_bytes_that_is_not_ascii_is_refused_and_does_not_panic() {

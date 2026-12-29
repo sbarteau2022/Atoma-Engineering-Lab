@@ -68,7 +68,7 @@ pub struct OpenReport {
     pub home: HomeState,
     /// Local buckets that failed their checks at load and are not served.
     pub refused: Vec<Refused>,
-    /// Buckets read at load (non-empty ones).
+    /// Buckets read at load: the non-empty and the refused.
     pub buckets_read: usize,
     pub atoms: usize,
     pub links: usize,
@@ -103,7 +103,7 @@ pub struct Mind {
 struct Loaded {
     records: Vec<Record>,
     refused: Vec<Refused>,
-    /// Buckets read (non-empty ones).
+    /// Buckets read: the non-empty and the refused.
     read: usize,
 }
 

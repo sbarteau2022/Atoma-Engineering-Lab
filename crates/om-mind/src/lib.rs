@@ -69,4 +69,4 @@ pub use view::{Loose, MindView};
 pub use mind::{HomeState, Mind, MindConfig, MintAtom, OpenReport};
 
 #[cfg(not(feature = "surreal"))]
-pub use absent::{Mind, MindConfig, MintAtom, OpenReport};
+pub use absent::{Mind, MindConfig, OpenReport};

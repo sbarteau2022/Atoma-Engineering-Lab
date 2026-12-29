@@ -9,7 +9,21 @@ A2  holds.  29 records were not served in those runs, each in a bucket the open 
 A3  holds.  The view digests of the cost runs are the recorded ones: 2,079 atoms 7ddee128...8c8736, 100,000 atoms
     8f325c2f...58256d, old code and new.
 A4  holds, on one run of each.  Reopen at 100,000 atoms: 1.086 s before, 0.964 s after.
-A5  not run here: the crate is over 3,000 lines, so GitHub runs the planted faults.
+A5  wrong.  GitHub at a6b3f658, ten machines, feature surreal: 385 faults tried, 74 not noticed (19.2 %, the line was
+    under 10 %), 2 out of time.
+    Of the 74:
+      13  sat in code that build does not compile (src/absent.rs, the body of command::run without the engine). Without the
+          feature cargo-mutants notices every fault of the code compiled there, or it does not build. The stubs Mind::view,
+          mint, link, withdraw and payload, which no caller could reach, are removed.
+       2  showed a condition that could not change the result, removed: replace_bucket's test of table and bucket (its one
+          caller checks both) and export's test of withdrawn runs (the view holds no atom of one).
+      54  are noticed by a test added since, each seen by planting it again here against that test.
+       5  stay: the Debug text of Store; `waited` treating a server as an embedded copy (only a surreal-ws build differs,
+          and its silent-server test is not in this run); the header length `< 5` read as `<= 5` (other words in the same
+          refusal); a sync giving up after 65 tries instead of 64; an erase note that was read and cannot be removed,
+          taken as removed (a test would need a file system that refuses root; the note is read again at the next open).
+    The planted faults were not run on GitHub again, so no share of a whole run is claimed. The tests found no fault in
+    the code itself.
 
 All thirteen tests of tests/faults.rs failed on the old code, each for its own finding, and pass. crate_bits.sh om-mind
 passes on aarch64 and s390x (without the engine). om-harness-model's tests pass with `mind`.

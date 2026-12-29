@@ -308,10 +308,31 @@ mod tests {
         assert_eq!(v.atom_count(), 3);
         assert_eq!(v.out_links(&a.id()).len(), 2);
         assert_eq!(v.in_links(&c.id()).len(), 1);
+        assert_eq!(v.link_count(), 2);
         assert_eq!(v.atoms_of_run(&d(10)).len(), 2);
+        assert_eq!(v.atoms_of_run(&d(11)), [c.id()]);
         assert_eq!(v.loose().dangling_links.len(), 1);
-        assert_eq!(v.loose().broken_trajectories.len(), 1);
+        let broken = Trajectory {
+            run: d(10),
+            receipt: d(99),
+            atoms: vec![a.id(), ghost.id()],
+        };
+        assert_eq!(v.loose().broken_trajectories, [broken.id()]);
         assert_eq!(v.trajectory_count(), 1);
+
+        // A trajectory held twice is one; others beside it are kept.
+        let walk = |atoms| {
+            Record::Trajectory(Trajectory {
+                run: d(10),
+                receipt: d(99),
+                atoms,
+            })
+        };
+        let mut twice = recs.clone();
+        twice.push(walk(vec![a.id(), b.id()]));
+        twice.push(walk(vec![b.id(), a.id()]));
+        twice.push(walk(vec![a.id()]));
+        assert_eq!(MindView::build(twice).trajectory_count(), 3);
 
         // The same records in another order give the same digest.
         let mut rev = recs.clone();

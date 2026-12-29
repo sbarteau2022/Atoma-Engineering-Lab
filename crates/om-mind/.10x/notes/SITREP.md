@@ -49,3 +49,9 @@ cannot be read stops the open. A withdrawal that takes a bucket's damaged rows a
 its rows where every other row passes; the other rows are then taken unchecked, as the sync's repair takes them. A row replaced
 by the home's at an equal version is a conflict in the report. A source bucket that fails is read again while its summary moves. A mind
 directory reached by a symbolic link opens; one under a folder others can write is still refused.
+
+## Planted faults from GitHub (2026-12-29)
+
+At `a6b3f658`: 385 tried, 74 not noticed. What became of them: A5 in `evidence/crate-audit/om-mind/RESULTS.txt`. No fault of
+the code itself came out of it. Without the feature `surreal` the public surface is now `Mind::open`, `MindConfig` and the
+empty types `Mind` and `OpenReport`; `MintAtom` and the other methods of `Mind` exist only with the engine.
