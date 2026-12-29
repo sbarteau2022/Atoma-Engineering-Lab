@@ -1,0 +1,1246 @@
+Scoped call graph (typed IR DAG) for om-code at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-code::bounds::MAX_C_UNIT_BYTES
+crates/om-code/src/c_family.rs from c_family::unit x2
+## om-code::bounds::MAX_C_BRACKET_DEPTH
+crates/om-code/src/bounds.rs from bounds::bracket_depth
+## om-code::bounds::MAX_C_TREE_DEPTH
+crates/om-code/src/c_family.rs from c_family::collect
+## om-code::bounds::MAX_C_SYMBOL_DEPTH
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::symbol
+## om-code::bounds::bracket_depth
+crates/om-code/src/c_family.rs from c_family::unit
+## om-code::bounds::MAX_C_ANGLE_DEPTH
+crates/om-code/src/bounds.rs from bounds::angle_depth
+## om-code::bounds::angle_depth
+crates/om-code/src/c_family.rs from c_family::unit
+## om-code::bounds::MAX_DELIMITER_DEPTH
+crates/om-code/src/bounds.rs from bounds::check
+## om-code::bounds::MAX_CHAIN
+crates/om-code/src/bounds.rs from bounds::check
+## om-code::bounds::Reach
+crates/om-code/src/bounds.rs from bounds::check
+## om-code::bounds::Beyond
+crates/om-code/src/bounds.rs from bounds::check x3
+## om-code::bounds::check
+crates/om-code/src/rust.rs from rust::unit
+## om-code::c_family::C_SURFACE_DOMAIN
+crates/om-code/src/c_family.rs from c_family::surface_digest x2
+## om-code::c_family::C_BODY_DOMAIN
+crates/om-code/src/c_family.rs from c_family::body_digest x2
+## om-code::c_family::C_SIGNATURE_DOMAIN
+crates/om-code/src/c_family.rs from c_family::signature_digest x2
+## om-code::c_family::identifiers
+crates/om-code/src/c_family.rs from c_family::floor
+## om-code::c_family::Guard
+crates/om-code/src/c_family.rs from c_family::linkage_guard x2
+crates/om-code/src/c_family.rs from c_family::blanked
+crates/om-code/src/c_family.rs from c_family::guard_confirmed
+crates/om-code/src/c_family.rs from c_family::collect
+crates/om-code/src/c_family.rs from c_family::Collector
+## om-code::c_family::linkage_guard
+crates/om-code/src/c_family.rs from c_family::unit
+## om-code::code_graph::FACTS_MAGIC
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::encode
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+## om-code::code_graph::FACTS_VERSION
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::encode
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+## om-code::code_graph::SYMBOL_ID_DOMAIN
+crates/om-code/src/code_graph.rs from code_graph::symbol_id_preimage x2
+## om-code::code_graph::FACTS_DIGEST_DOMAIN
+crates/om-code/src/code_graph.rs from code_graph::facts_digest_preimage x2
+## om-code::code_graph::MAX_UNIT_BYTES
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::uncovered x2
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/lib.rs from om-code (crate root)
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::unit x2
+## om-code::code_graph::MAX_ELEMENTS
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::symbol
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::count
+crates/om-code/src/code_graph.rs from code_graph::check_count
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish
+## om-code::code_graph::MAX_SYMBOL_NAME_BYTES
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::symbol
+crates/om-code/src/code_graph.rs from code_graph::read_symbol
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::symbol
+crates/om-code/src/rust.rs from rust::path_attribute
+## om-code::code_graph::MAX_SEGMENTS
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::include
+crates/om-code/src/code_graph.rs from code_graph::read_path
+crates/om-code/src/code_graph.rs from code_graph::check_path
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::path_of
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::import
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::claimed
+## om-code::code_graph::MAX_SEGMENT_BYTES
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::identifiers
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::include
+crates/om-code/src/code_graph.rs from code_graph::read_path
+crates/om-code/src/code_graph.rs from code_graph::read_reference
+crates/om-code/src/code_graph.rs from code_graph::check_path
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::ident_bytes
+## om-code::code_graph::MAX_REASON_BYTES
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode x2
+crates/om-code/src/code_graph.rs from code_graph::check_facts x2
+## om-code::code_graph::MAX_ABI_NAME_BYTES
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::name_attribute
+## om-code::code_graph::LANGUAGE_TAG_C_FAMILY
+crates/om-code/src/code_graph.rs from code_graph::<impl Language>::tag
+crates/om-code/src/code_graph.rs from code_graph::<impl Language>::from_tag
+## om-code::code_graph::HOLE_TAG_FILE_FLOOR
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::encode
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+## om-code::code_graph::HOLE_TAG_LINKAGE_GUARD
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::encode
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+## om-code::code_graph::ANONYMOUS_NAMESPACE
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::item
+## om-code::code_graph::Language
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor x2
+crates/om-code/src/c_family.rs from c_family::too_long
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::<impl Language>
+crates/om-code/src/code_graph.rs from code_graph::<impl Language>::tag x3
+crates/om-code/src/code_graph.rs from code_graph::<impl Language>::from_tag x3
+crates/om-code/src/code_graph.rs from code_graph::<impl Language>::name x3
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::refused
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::refused_in
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/code_link.rs from code_link
+crates/om-code/src/code_link.rs from code_link::GraphUnit
+crates/om-code/src/code_link.rs from code_link::check_units
+crates/om-code/src/code_link.rs from code_link::check_proven_links x3
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x6
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from <impl Totals>::add x3
+crates/om-code/src/main.rs from print_units
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish
+crates/om-code/src/seams.rs from seams
+crates/om-code/src/seams.rs from seams::in_c_family
+## om-code::code_graph::<impl Language>::tag  (none)
+## om-code::code_graph::<impl Language>::from_tag
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+crates/om-code/src/code_link.rs from code_link::read_unit
+## om-code::code_graph::<impl Language>::name  (none)
+## om-code::code_graph::ParseStatus
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::refused_in
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::encode x3
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode x2
+crates/om-code/src/code_graph.rs from code_graph::check_facts x2
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x7
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from unit x3
+crates/om-code/src/main.rs from <impl Totals>::add x5
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build x3
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish
+## om-code::code_graph::Visibility
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::<impl Visibility>
+crates/om-code/src/code_graph.rs from code_graph::<impl Visibility>::tag x4
+crates/om-code/src/code_graph.rs from code_graph::Symbol
+crates/om-code/src/code_graph.rs from code_graph::read_symbol x3
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::GSym
+crates/om-code/src/link.rs from link::link x3
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::Sym
+crates/om-code/src/rust.rs from rust::Collector
+crates/om-code/src/rust.rs from rust::visibility x4
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::symbol
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_macro x2
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_impl
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_variant
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_trait_item
+## om-code::code_graph::<impl Visibility>::tag  (none)
+## om-code::code_graph::Span
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::identifiers x2
+crates/om-code/src/c_family.rs from c_family::floor x2
+crates/om-code/src/c_family.rs from c_family::point x2
+crates/om-code/src/c_family.rs from c_family::span_of x2
+crates/om-code/src/c_family.rs from c_family::Guard x2
+crates/om-code/src/c_family.rs from c_family::linkage_guard x3
+crates/om-code/src/c_family.rs from c_family::file_level_list
+crates/om-code/src/c_family.rs from c_family::TreeScan
+crates/om-code/src/c_family.rs from c_family::Ctx
+crates/om-code/src/c_family.rs from c_family::CSym
+crates/om-code/src/c_family.rs from c_family::CRef
+crates/om-code/src/c_family.rs from c_family::Collector
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::fail
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::symbol
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::each_declarator x2
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::declaration
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::function_definition
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::type_specifier
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::include
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::<impl Span>
+crates/om-code/src/code_graph.rs from code_graph::<impl Span>::contains
+crates/om-code/src/code_graph.rs from code_graph::Symbol
+crates/om-code/src/code_graph.rs from code_graph::Reference
+crates/om-code/src/code_graph.rs from code_graph::MatchFact
+crates/om-code/src/code_graph.rs from code_graph::HoleKind::FileFloor
+crates/om-code/src/code_graph.rs from code_graph::ClaimedRef
+crates/om-code/src/code_graph.rs from code_graph::Hole
+crates/om-code/src/code_graph.rs from code_graph::put_span
+crates/om-code/src/code_graph.rs from code_graph::read_span x2
+crates/om-code/src/code_graph.rs from code_graph::check_span
+crates/om-code/src/code_graph.rs from code_graph::check_enclosing
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/code_link.rs from code_link
+crates/om-code/src/code_link.rs from code_link::GraphSymbol
+crates/om-code/src/code_link.rs from code_link::Site
+crates/om-code/src/code_link.rs from code_link::Hop
+crates/om-code/src/code_link.rs from code_link::check_unit_span
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::GSym
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::site
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::Sym
+crates/om-code/src/rust.rs from rust::Ref
+crates/om-code/src/rust.rs from rust::Mat
+crates/om-code/src/rust.rs from rust::Hol
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::span x3
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::path_span x2
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::reference
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_extern_crate
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::use_tree
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::import
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::hole
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::claimed
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_expr_match
+## om-code::code_graph::<impl Span>::contains  (none)
+## om-code::code_graph::Symbol
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish x2
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::put_symbol
+crates/om-code/src/code_graph.rs from code_graph::read_symbol x2
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish x2
+## om-code::code_graph::CodePath
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/c_family.rs from c_family::CRef
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::include
+crates/om-code/src/code_graph.rs from code_graph::<impl CodePath>
+crates/om-code/src/code_graph.rs from code_graph::Reference
+crates/om-code/src/code_graph.rs from code_graph::HoleKind::MacroCall
+crates/om-code/src/code_graph.rs from code_graph::ClaimedRef
+crates/om-code/src/code_graph.rs from code_graph::put_path
+crates/om-code/src/code_graph.rs from code_graph::read_path x2
+crates/om-code/src/code_graph.rs from code_graph::check_path
+crates/om-code/src/code_link.rs from code_link
+crates/om-code/src/code_link.rs from code_link::ClaimedLink
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::Import
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::Ref
+crates/om-code/src/rust.rs from rust::Hol
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::path_of x2
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::reference
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_extern_crate
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::import
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::claimed
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_expr_method_call
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_pat
+## om-code::code_graph::<impl CodePath>::text  (none)
+## om-code::code_graph::Place
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::<impl Place>
+crates/om-code/src/code_graph.rs from code_graph::<impl Place>::tag x9
+crates/om-code/src/code_graph.rs from code_graph::<impl Place>::name x9
+crates/om-code/src/code_graph.rs from code_graph::Reference
+crates/om-code/src/code_graph.rs from code_graph::put_reference x3
+crates/om-code/src/code_graph.rs from code_graph::read_reference x8
+crates/om-code/src/code_graph.rs from code_graph::check_facts x6
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::place_admits x10
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::narrow
+crates/om-code/src/link.rs from link::link x13
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from unit x8
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::Ref
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::reference x2
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::path_ref
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_extern_crate
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_impl x2
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::import
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_type_path
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_trait_bound
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_expr_path x2
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_expr_struct
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_expr_method_call
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_pat
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_pat_struct
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_pat_tuple_struct
+## om-code::code_graph::IncludeForm
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::CRef
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::include x6
+crates/om-code/src/code_graph.rs from code_graph::Place::Include
+crates/om-code/src/code_graph.rs from code_graph::<impl IncludeForm>
+crates/om-code/src/code_graph.rs from code_graph::<impl IncludeForm>::tag x4
+crates/om-code/src/code_graph.rs from code_graph::<impl IncludeForm>::name x4
+crates/om-code/src/code_graph.rs from code_graph::read_reference x3
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x5
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from unit
+## om-code::code_graph::<impl IncludeForm>::tag  (none)
+## om-code::code_graph::<impl IncludeForm>::name  (none)
+## om-code::code_graph::<impl Place>::name  (none)
+## om-code::code_graph::Reference
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish x2
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::put_reference
+crates/om-code/src/code_graph.rs from code_graph::reference_bytes
+crates/om-code/src/code_graph.rs from code_graph::reference_cmp x2
+crates/om-code/src/code_graph.rs from code_graph::read_reference x2
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish x3
+## om-code::code_graph::MatchFact
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish x2
+## om-code::code_graph::PathAttr
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::ModDecl
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::encode x4
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode x3
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::place x6
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::Sym
+crates/om-code/src/rust.rs from rust::path_attribute x7
+## om-code::code_graph::ModDecl
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish x2
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish x2
+## om-code::code_graph::HoleKind
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::Hole
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::file_floor x2
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::encode x4
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode x3
+crates/om-code/src/code_graph.rs from code_graph::check_facts x5
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from unit x3
+crates/om-code/src/main.rs from <impl Totals>::add x2
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish
+## om-code::code_graph::FloorReason
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/c_family.rs from c_family::uncovered
+crates/om-code/src/c_family.rs from c_family::unit x4
+crates/om-code/src/c_family.rs from c_family::collect x2
+crates/om-code/src/c_family.rs from c_family::Collector
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::fail
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::symbol x3
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::function_definition
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::include x5
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish x3
+crates/om-code/src/code_graph.rs from code_graph::HoleKind::FileFloor
+crates/om-code/src/code_graph.rs from code_graph::FLOOR_REASONS x8
+crates/om-code/src/code_graph.rs from code_graph::<impl FloorReason>
+crates/om-code/src/code_graph.rs from code_graph::<impl FloorReason>::tag x8
+crates/om-code/src/code_graph.rs from code_graph::<impl FloorReason>::from_tag
+crates/om-code/src/code_graph.rs from code_graph::<impl FloorReason>::all
+crates/om-code/src/code_graph.rs from code_graph::<impl FloorReason>::text x8
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+## om-code::code_graph::<impl FloorReason>::tag  (none)
+## om-code::code_graph::<impl FloorReason>::from_tag
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+## om-code::code_graph::<impl FloorReason>::all
+crates/om-code/src/main.rs from <impl Totals>::print_c_family
+## om-code::code_graph::<impl FloorReason>::text  (none)
+## om-code::code_graph::AbiRole
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::Collector
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::abi_of x2
+crates/om-code/src/code_graph.rs from code_graph::ABI_ROLES x6
+crates/om-code/src/code_graph.rs from code_graph::<impl AbiRole>
+crates/om-code/src/code_graph.rs from code_graph::<impl AbiRole>::tag x6
+crates/om-code/src/code_graph.rs from code_graph::<impl AbiRole>::from_tag
+crates/om-code/src/code_graph.rs from code_graph::<impl AbiRole>::is_rust x4
+crates/om-code/src/code_graph.rs from code_graph::<impl AbiRole>::name x6
+crates/om-code/src/code_graph.rs from code_graph::AbiItem
+crates/om-code/src/code_graph.rs from code_graph::check_facts x6
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::AbiSite
+crates/om-code/src/link.rs from link::AbiOutside
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from ABI_ROLES x6
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::Collector
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::abi_import x3
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::abi_export x3
+## om-code::code_graph::<impl AbiRole>::tag  (none)
+## om-code::code_graph::<impl AbiRole>::from_tag
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+## om-code::code_graph::<impl AbiRole>::is_rust  (none)
+## om-code::code_graph::<impl AbiRole>::name  (none)
+## om-code::code_graph::AbiItem
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish x2
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish x2
+## om-code::code_graph::ClaimedRef
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/code_graph.rs from code_graph::Hole
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::Hol
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::claimed x2
+## om-code::code_graph::Hole
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::UnitFacts
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::file_floor
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish x2
+## om-code::code_graph::UnitFacts
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor x2
+crates/om-code/src/c_family.rs from c_family::uncovered
+crates/om-code/src/c_family.rs from c_family::too_long
+crates/om-code/src/c_family.rs from c_family::unit
+crates/om-code/src/c_family.rs from c_family::collect
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish x2
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::refused
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::refused_in x2
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::decode x2
+crates/om-code/src/code_graph.rs from code_graph::check_enclosing
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/lib.rs from om-code (crate root)
+crates/om-code/src/lib.rs from rust_unit
+crates/om-code/src/lib.rs from on_parse_thread x2
+crates/om-code/src/lib.rs from c_family_unit
+crates/om-code/src/lib.rs from unit
+crates/om-code/src/lib.rs from facts_digest
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::LinkUnit
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from facts_of
+crates/om-code/src/main.rs from <impl Totals>::add
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::unit
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish x2
+## om-code::code_graph::symbol_id_preimage
+crates/om-code/src/lib.rs from om-code (crate root)
+crates/om-code/src/lib.rs from symbol_id
+## om-code::code_graph::facts_digest_preimage
+crates/om-code/src/lib.rs from om-code (crate root)
+crates/om-code/src/lib.rs from facts_digest
+## om-code::code_graph::<impl UnitFacts>::refused
+crates/om-code/src/rust.rs from rust::unit
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish
+## om-code::code_graph::<impl UnitFacts>::refused_in
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/c_family.rs from c_family::too_long
+crates/om-code/src/code_graph.rs from code_graph::<impl UnitFacts>::refused
+## om-code::code_graph::<impl UnitFacts>::file_floor  (none)
+## om-code::code_graph::<impl UnitFacts>::in_file_path  (none)
+## om-code::code_graph::<impl UnitFacts>::check  (none)
+## om-code::code_graph::<impl UnitFacts>::encode  (none)
+## om-code::code_graph::<impl UnitFacts>::decode  (none)
+## om-code::code_graph::reference_cmp
+crates/om-code/src/c_family.rs from c_family::<impl Collector<'s>>::finish
+crates/om-code/src/code_graph.rs from code_graph::check_facts
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::finish
+## om-code::code_link::GRAPH_MAGIC
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::encode
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::decode
+## om-code::code_link::GRAPH_VERSION
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::encode
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::decode
+## om-code::code_link::GRAPH_DIGEST_DOMAIN
+crates/om-code/src/code_link.rs from code_link::graph_digest_preimage x2
+## om-code::code_link::MAX_GRAPH_ELEMENTS
+crates/om-code/src/code_link.rs from code_link::count
+crates/om-code/src/code_link.rs from code_link::check_graph_counts
+## om-code::code_link::MAX_NAME_BYTES
+crates/om-code/src/code_link.rs from code_link::read_unit
+crates/om-code/src/code_link.rs from code_link::read_crate x3
+crates/om-code/src/code_link.rs from code_link::read_hole
+crates/om-code/src/code_link.rs from code_link::check_units
+crates/om-code/src/code_link.rs from code_link::check_crates
+crates/om-code/src/code_link.rs from code_link::check_holes
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::clamp_detail x2
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::MAX_QPATH_BYTES
+crates/om-code/src/code_link.rs from code_link::read_symbol
+crates/om-code/src/code_link.rs from code_link::check_symbols
+## om-code::code_link::MAX_HOPS
+crates/om-code/src/code_link.rs from code_link::read_proven_link
+crates/om-code/src/code_link.rs from code_link::check_proven_links
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::resolve_segments
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::REEXPORT_DEPTH
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::resolve_import x2
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::scope_member_uncached
+## om-code::code_link::C_FAMILY_PACKAGE
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x2
+## om-code::code_link::UnitStanding
+crates/om-code/src/code_link.rs from code_link::<impl UnitStanding>
+crates/om-code/src/code_link.rs from code_link::<impl UnitStanding>::tag x5
+crates/om-code/src/code_link.rs from code_link::<impl UnitStanding>::name x5
+crates/om-code/src/code_link.rs from code_link::GraphUnit
+crates/om-code/src/code_link.rs from code_link::read_unit x4
+crates/om-code/src/code_link.rs from code_link::check_units
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x4
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_units x6
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build x5
+## om-code::code_link::<impl UnitStanding>::tag  (none)
+## om-code::code_link::<impl UnitStanding>::name  (none)
+## om-code::code_link::GraphUnit
+crates/om-code/src/code_link.rs from code_link::CodeGraph
+crates/om-code/src/code_link.rs from code_link::read_unit x2
+crates/om-code/src/code_link.rs from code_link::read_units
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::TargetKind
+crates/om-code/src/code_link.rs from code_link::TARGET_KINDS x8
+crates/om-code/src/code_link.rs from code_link::<impl TargetKind>
+crates/om-code/src/code_link.rs from code_link::<impl TargetKind>::tag x8
+crates/om-code/src/code_link.rs from code_link::<impl TargetKind>::from_tag
+crates/om-code/src/code_link.rs from code_link::<impl TargetKind>::name x8
+crates/om-code/src/code_link.rs from code_link::crate_root x2
+crates/om-code/src/code_link.rs from code_link::GraphCrate
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::CrateInfo
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::extern_lookup
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/manifest.rs from manifest
+crates/om-code/src/manifest.rs from manifest::Target
+crates/om-code/src/manifest.rs from manifest::<impl Package>::lib
+crates/om-code/src/manifest.rs from manifest::<impl Workspace>::extern_prelude x4
+crates/om-code/src/manifest.rs from manifest::package x8
+## om-code::code_link::<impl TargetKind>::tag  (none)
+## om-code::code_link::<impl TargetKind>::from_tag
+crates/om-code/src/code_link.rs from code_link::read_crate
+## om-code::code_link::<impl TargetKind>::name  (none)
+## om-code::code_link::crate_root
+crates/om-code/src/code_link.rs from code_link::check_crates
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x2
+## om-code::code_link::GraphCrate
+crates/om-code/src/code_link.rs from code_link::CodeGraph
+crates/om-code/src/code_link.rs from code_link::read_crate x2
+crates/om-code/src/code_link.rs from code_link::read_crates
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::GraphSymbol
+crates/om-code/src/code_link.rs from code_link::CodeGraph
+crates/om-code/src/code_link.rs from code_link::symbol_cmp x2
+crates/om-code/src/code_link.rs from code_link::read_symbol x2
+crates/om-code/src/code_link.rs from code_link::read_symbols
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x3
+## om-code::code_link::LinkKind
+crates/om-code/src/code_link.rs from code_link::LINK_KINDS x11
+crates/om-code/src/code_link.rs from code_link::<impl LinkKind>
+crates/om-code/src/code_link.rs from code_link::<impl LinkKind>::tag x11
+crates/om-code/src/code_link.rs from code_link::<impl LinkKind>::from_tag
+crates/om-code/src/code_link.rs from code_link::<impl LinkKind>::all
+crates/om-code/src/code_link.rs from code_link::<impl LinkKind>::name x11
+crates/om-code/src/code_link.rs from code_link::ProvenLink
+crates/om-code/src/code_link.rs from code_link::ClaimedLink
+crates/om-code/src/code_link.rs from code_link::put_kind x2
+crates/om-code/src/code_link.rs from code_link::read_kind x2
+crates/om-code/src/code_link.rs from code_link::check_proven_links x4
+crates/om-code/src/code_link.rs from code_link::check_claimed_links
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x19
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_path_references x6
+crates/om-code/src/main.rs from edges_cmd x4
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::dependencies x4
+crates/om-code/src/port.rs from port::<impl LinkedCode>::reach x3
+crates/om-code/src/port.rs from port::<impl LinkedCode>::reach_through_traits x3
+crates/om-code/src/seams.rs from seams
+crates/om-code/src/seams.rs from seams::c_family_floor
+crates/om-code/src/seams.rs from seams::abi_seams x2
+crates/om-code/src/seams.rs from seams::enum_seams x2
+crates/om-code/src/seams.rs from seams::symbol_seams x5
+## om-code::code_link::<impl LinkKind>::tag  (none)
+## om-code::code_link::<impl LinkKind>::from_tag
+crates/om-code/src/code_link.rs from code_link::read_kind
+## om-code::code_link::<impl LinkKind>::all
+crates/om-code/src/main.rs from print_links
+## om-code::code_link::<impl LinkKind>::name  (none)
+## om-code::code_link::Site
+crates/om-code/src/code_link.rs from code_link::ProvenLink
+crates/om-code/src/code_link.rs from code_link::ClaimedLink
+crates/om-code/src/code_link.rs from code_link::put_site
+crates/om-code/src/code_link.rs from code_link::read_site x2
+crates/om-code/src/code_link.rs from code_link::check_site
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::site x2
+crates/om-code/src/link.rs from link::link x3
+crates/om-code/src/main.rs from print_path_references
+## om-code::code_link::Hop
+crates/om-code/src/code_link.rs from code_link::ProvenLink
+crates/om-code/src/code_link.rs from code_link::read_proven_link
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::Cand
+crates/om-code/src/link.rs from link::Outcome::Proven
+crates/om-code/src/link.rs from link::hop_key
+crates/om-code/src/link.rs from link::prefixed x2
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::hop_of x2
+crates/om-code/src/link.rs from link::link x3
+## om-code::code_link::ProvenLink
+crates/om-code/src/code_link.rs from code_link::CodeGraph
+crates/om-code/src/code_link.rs from code_link::proven_bytes
+crates/om-code/src/code_link.rs from code_link::read_proven_link x2
+crates/om-code/src/code_link.rs from code_link::read_proven_links
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x5
+## om-code::code_link::Reason
+crates/om-code/src/code_link.rs from code_link::REASONS x20
+crates/om-code/src/code_link.rs from code_link::<impl Reason>
+crates/om-code/src/code_link.rs from code_link::<impl Reason>::tag x20
+crates/om-code/src/code_link.rs from code_link::<impl Reason>::from_tag
+crates/om-code/src/code_link.rs from code_link::<impl Reason>::all
+crates/om-code/src/code_link.rs from code_link::<impl Reason>::name x20
+crates/om-code/src/code_link.rs from code_link::Standing::Unresolved
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::AbiStanding::Unresolved
+crates/om-code/src/link.rs from link::Res::Fail
+crates/om-code/src/link.rs from link::Claim::Unresolved
+crates/om-code/src/link.rs from link::Outcome::Unresolved
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::resolve_import x2
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::scope_member_uncached x2
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::extern_lookup
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::lexical x3
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::self_type x2
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::assoc x2
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::member_of x7
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::step x2
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::resolve_segments x5
+crates/om-code/src/link.rs from link::link x7
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_path_references x2
+## om-code::code_link::<impl Reason>::tag  (none)
+## om-code::code_link::<impl Reason>::from_tag
+crates/om-code/src/code_link.rs from code_link::read_claimed_link
+## om-code::code_link::<impl Reason>::all
+crates/om-code/src/main.rs from print_abi
+crates/om-code/src/main.rs from print_path_references
+## om-code::code_link::<impl Reason>::name  (none)
+## om-code::code_link::Standing
+crates/om-code/src/code_link.rs from code_link::<impl Standing>
+crates/om-code/src/code_link.rs from code_link::<impl Standing>::tag x6
+crates/om-code/src/code_link.rs from code_link::<impl Standing>::name x6
+crates/om-code/src/code_link.rs from code_link::ClaimedLink
+crates/om-code/src/code_link.rs from code_link::claimed_bytes x6
+crates/om-code/src/code_link.rs from code_link::read_claimed_link x5
+crates/om-code/src/code_link.rs from code_link::check_claimed_links x3
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x5
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_links
+crates/om-code/src/main.rs from print_path_references x15
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::unresolved_through x2
+crates/om-code/src/port.rs from port::<impl LinkedCode>::crates_that_can_name
+crates/om-code/src/port.rs from port::<impl LinkedCode>::reach
+crates/om-code/src/port.rs from port::<impl LinkedCode>::reach_through_traits
+crates/om-code/src/seams.rs from seams
+crates/om-code/src/seams.rs from seams::c_family_floor x2
+crates/om-code/src/seams.rs from seams::abi_seams x2
+crates/om-code/src/seams.rs from seams::file_floor x8
+crates/om-code/src/seams.rs from seams::method_floor x2
+crates/om-code/src/seams.rs from seams::enum_seams
+## om-code::code_link::<impl Standing>::name  (none)
+## om-code::code_link::ClaimedLink
+crates/om-code/src/code_link.rs from code_link::CodeGraph
+crates/om-code/src/code_link.rs from code_link::claimed_bytes
+crates/om-code/src/code_link.rs from code_link::read_claimed_link x2
+crates/om-code/src/code_link.rs from code_link::read_claimed_links
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x3
+## om-code::code_link::HoleKind
+crates/om-code/src/code_link.rs from code_link::HOLE_KINDS x7
+crates/om-code/src/code_link.rs from code_link::<impl HoleKind>
+crates/om-code/src/code_link.rs from code_link::<impl HoleKind>::tag x7
+crates/om-code/src/code_link.rs from code_link::<impl HoleKind>::from_tag
+crates/om-code/src/code_link.rs from code_link::<impl HoleKind>::name x7
+crates/om-code/src/code_link.rs from code_link::FileHole
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::hole
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::place x7
+crates/om-code/src/link.rs from link::link x4
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_holes x9
+crates/om-code/src/seams.rs from seams
+crates/om-code/src/seams.rs from seams::file_floor
+## om-code::code_link::<impl HoleKind>::tag  (none)
+## om-code::code_link::<impl HoleKind>::from_tag
+crates/om-code/src/code_link.rs from code_link::read_hole
+## om-code::code_link::<impl HoleKind>::name  (none)
+## om-code::code_link::FileHole
+crates/om-code/src/code_link.rs from code_link::CodeGraph
+crates/om-code/src/code_link.rs from code_link::hole_bytes
+crates/om-code/src/code_link.rs from code_link::read_hole x2
+crates/om-code/src/code_link.rs from code_link::read_holes
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::Linker
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::hole
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::CodeGraph
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::decode x2
+crates/om-code/src/code_link.rs from code_link::check_unit_span
+crates/om-code/src/code_link.rs from code_link::check_site
+crates/om-code/src/code_link.rs from code_link::check_symbol_index
+crates/om-code/src/code_link.rs from code_link::check_graph_counts
+crates/om-code/src/code_link.rs from code_link::check_units
+crates/om-code/src/code_link.rs from code_link::check_crates
+crates/om-code/src/code_link.rs from code_link::check_symbols
+crates/om-code/src/code_link.rs from code_link::check_parent_chains
+crates/om-code/src/code_link.rs from code_link::check_proven_links
+crates/om-code/src/code_link.rs from code_link::check_claimed_links
+crates/om-code/src/code_link.rs from code_link::check_holes
+crates/om-code/src/code_link.rs from code_link::check_graph
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::Linked
+crates/om-code/src/link.rs from link::link
+crates/om-code/src/link.rs from link::graph_digest
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_units
+crates/om-code/src/main.rs from print_crates_and_symbols
+crates/om-code/src/main.rs from print_links
+crates/om-code/src/main.rs from print_path_references
+crates/om-code/src/main.rs from print_holes
+crates/om-code/src/main.rs from print_graph
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::LinkedCode
+crates/om-code/src/port.rs from port::<impl LinkedCode>::graph
+crates/om-code/src/seams.rs from seams
+crates/om-code/src/seams.rs from seams::find_symbols
+crates/om-code/src/seams.rs from seams::in_c_family
+crates/om-code/src/seams.rs from seams::refuse_c_family_enum
+crates/om-code/src/seams.rs from seams::c_family_floor
+crates/om-code/src/seams.rs from seams::abi_seams
+crates/om-code/src/seams.rs from seams::same_identity
+crates/om-code/src/seams.rs from seams::qpath_of
+crates/om-code/src/seams.rs from seams::file_floor
+crates/om-code/src/seams.rs from seams::method_floor
+crates/om-code/src/seams.rs from seams::enum_seams
+crates/om-code/src/seams.rs from seams::symbol_seams
+## om-code::code_link::graph_digest_preimage
+crates/om-code/src/link.rs from link::graph_digest
+## om-code::code_link::proven_bytes
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::encode
+crates/om-code/src/code_link.rs from code_link::check_proven_links
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::claimed_bytes
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::encode
+crates/om-code/src/code_link.rs from code_link::check_claimed_links
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::hole_bytes
+crates/om-code/src/code_link.rs from code_link::<impl CodeGraph>::encode
+crates/om-code/src/code_link.rs from code_link::check_holes
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link
+## om-code::code_link::symbol_cmp
+crates/om-code/src/code_link.rs from code_link::check_symbols
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link x2
+## om-code::code_link::<impl CodeGraph>::check  (none)
+## om-code::code_link::<impl CodeGraph>::encode  (none)
+## om-code::code_link::<impl CodeGraph>::decode
+crates/om-code/src/main.rs from edges_cmd
+crates/om-code/src/main.rs from seams_cmd
+## om-code::contract::Ask
+crates/om-code/src/contract.rs from contract::issue
+crates/om-code/src/contract.rs from contract::issue_over
+crates/om-code/src/contract.rs from contract::ask_of x2
+crates/om-code/src/contract.rs from contract::crossings
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::Args
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::ask_for x2
+## om-code::contract::issue
+crates/om-code/src/contract.rs from contract::issue_over
+crates/om-code/src/contract.rs from contract::check
+crates/om-code/src/contract.rs from contract::crossings
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::issue_cmd
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::govern_slices
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::answer
+crates/om-harness-model/src/handback.rs from handback::<impl HandbackVerifier>::open
+## om-code::contract::issue_over
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::answer
+## om-code::contract::Tree
+crates/om-code/src/contract.rs from contract::differences x2
+crates/om-code/src/contract.rs from contract::check x2
+crates/om-code/src/contract.rs from contract::crossings x5
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::<impl Tree for Listed<'_>>
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::<impl Tree for HeldTree>
+## om-code::contract::differences
+crates/om-code/src/contract.rs from contract::check
+## om-code::contract::check
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::check_cmd
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::answer
+## om-code::contract::ask_of
+crates/om-code/src/contract.rs from contract::check
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::answer
+crates/om-harness-model/src/handback.rs from handback::<impl HandbackVerifier>::open
+## om-code::contract::Crossing
+crates/om-code/src/contract.rs from contract::crossings x4
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::points x4
+## om-code::contract::crossings
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::points
+## om-code::contract::seen
+crates/om-code/src/contract.rs from contract::differences
+crates/om-code/src/contract.rs from contract::check x2
+## om-code::contract::moved
+crates/om-code/src/contract.rs from contract::issue_over
+crates/om-code/src/contract.rs from contract::crossings
+crates/om-code/src/contract.rs from contract::seen
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::answer
+## om-code::contract_command::run  (not in the graph)
+## om-code::PARSE_STACK_BYTES
+crates/om-code/src/lib.rs from on_parse_thread
+## om-code::C_FAMILY_FEATURE
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+## om-code::CodeErrorKind
+crates/om-code/src/lib.rs from CodeError
+crates/om-code/src/lib.rs from on_parse_thread
+crates/om-code/src/lib.rs from c_family_unit x3
+crates/om-code/src/lib.rs from unit
+## om-code::CodeError
+crates/om-code/src/lib.rs from <impl fmt::Display for CodeError>
+crates/om-code/src/lib.rs from <impl std::error::Error for CodeError>
+crates/om-code/src/lib.rs from rust_unit
+crates/om-code/src/lib.rs from on_parse_thread x2
+crates/om-code/src/lib.rs from c_family_unit x4
+crates/om-code/src/lib.rs from unit x2
+## om-code::FileClass
+crates/om-code/src/lib.rs from classify x4
+crates/om-code/src/lib.rs from c_family_unit x4
+crates/om-code/src/lib.rs from unit x4
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from code_paths x4
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build x4
+## om-code::C_FAMILY_EXTENSIONS
+crates/om-code/src/lib.rs from classify
+## om-code::C_FAMILY_UNCOVERED_EXTENSIONS
+crates/om-code/src/lib.rs from classify
+## om-code::classify
+crates/om-code/src/lib.rs from c_family_unit
+crates/om-code/src/lib.rs from unit
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from code_paths
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::c_family_enabled
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from code_paths
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+crates/om-code/src/port.rs from port::<impl CodePort for LinkedCode>::c_family
+## om-code::rust_unit
+crates/om-code/src/lib.rs from unit
+## om-code::c_family_unit
+crates/om-code/src/lib.rs from unit
+## om-code::unit
+crates/om-code/src/main.rs from facts_of
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::symbol_id
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::place
+crates/om-code/src/link.rs from link::link x2
+## om-code::facts_digest
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from facts_of
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::line_of
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::floor
+crates/om-code/src/main.rs from unit x3
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::unit x2
+## om-code::line_of_starts
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::site
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::place x2
+crates/om-code/src/link.rs from link::link x4
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::link::LinkUnit
+crates/om-code/src/link.rs from link::Linker
+crates/om-code/src/link.rs from link::link x3
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from link_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::link::line_starts
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from link_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::link::Linked
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_units
+crates/om-code/src/main.rs from print_graph
+## om-code::link::AbiWhy
+crates/om-code/src/link.rs from link::<impl AbiWhy>
+crates/om-code/src/link.rs from link::<impl AbiWhy>::text x3
+crates/om-code/src/link.rs from link::AbiStanding::Ambiguous
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_abi x2
+## om-code::link::<impl AbiWhy>::text  (none)
+## om-code::link::AbiSite
+crates/om-code/src/link.rs from link::Linked
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_abi
+## om-code::link::AbiStanding
+crates/om-code/src/link.rs from link::AbiSite
+crates/om-code/src/link.rs from link::<impl AbiStanding>
+crates/om-code/src/link.rs from link::<impl AbiStanding>::text x5
+crates/om-code/src/link.rs from link::<impl AbiStanding>::class x5
+crates/om-code/src/link.rs from link::AbiOutside
+crates/om-code/src/link.rs from link::link::AbiAnswer
+crates/om-code/src/link.rs from link::link x11
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_abi x8
+## om-code::link::<impl AbiStanding>::text  (none)
+## om-code::link::<impl AbiStanding>::class  (none)
+## om-code::link::AbiOutside
+crates/om-code/src/link.rs from link::Linked
+crates/om-code/src/link.rs from link::link x2
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from print_abi
+## om-code::link::LinkError
+crates/om-code/src/link.rs from link::<impl fmt::Display for LinkError>
+crates/om-code/src/link.rs from link::<impl std::error::Error for LinkError>
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::place x3
+crates/om-code/src/link.rs from link::link x10
+## om-code::link::MAX_MODULE_DEPTH
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::place
+## om-code::link::link
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from link_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::link::graph_digest
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from link_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::link::path_text  (none)
+## om-code::manifest::ManifestError
+crates/om-code/src/manifest.rs from manifest::<impl fmt::Display for ManifestError>
+crates/om-code/src/manifest.rs from manifest::<impl std::error::Error for ManifestError>
+crates/om-code/src/manifest.rs from manifest::<impl Lexer<'a>>::fail x2
+crates/om-code/src/manifest.rs from manifest::<impl Lexer<'a>>::skip_across_lines
+crates/om-code/src/manifest.rs from manifest::<impl Lexer<'a>>::key
+crates/om-code/src/manifest.rs from manifest::<impl Lexer<'a>>::value
+crates/om-code/src/manifest.rs from manifest::read_toml
+crates/om-code/src/manifest.rs from manifest::str_of x2
+crates/om-code/src/manifest.rs from manifest::read_workspace x11
+crates/om-code/src/manifest.rs from manifest::deps_of x3
+crates/om-code/src/manifest.rs from manifest::package x3
+## om-code::manifest::Value
+crates/om-code/src/manifest.rs from manifest::Value::Array
+crates/om-code/src/manifest.rs from manifest::Value::Table
+crates/om-code/src/manifest.rs from manifest::Table
+crates/om-code/src/manifest.rs from manifest::<impl Table>::get
+crates/om-code/src/manifest.rs from manifest::<impl Lexer<'a>>::value x8
+crates/om-code/src/manifest.rs from manifest::str_of x2
+crates/om-code/src/manifest.rs from manifest::bool_of x2
+crates/om-code/src/manifest.rs from manifest::read_workspace x4
+crates/om-code/src/manifest.rs from manifest::deps_of x8
+crates/om-code/src/manifest.rs from manifest::package x3
+## om-code::manifest::Table
+crates/om-code/src/manifest.rs from manifest::<impl Table>
+crates/om-code/src/manifest.rs from manifest::read_toml x3
+crates/om-code/src/manifest.rs from manifest::str_of
+crates/om-code/src/manifest.rs from manifest::bool_of
+crates/om-code/src/manifest.rs from manifest::read_workspace
+crates/om-code/src/manifest.rs from manifest::deps_of x2
+crates/om-code/src/manifest.rs from manifest::package x2
+## om-code::manifest::<impl Table>::get  (none)
+## om-code::manifest::read_toml
+crates/om-code/src/manifest.rs from manifest::read_workspace x2
+## om-code::manifest::Target
+crates/om-code/src/manifest.rs from manifest::Package
+crates/om-code/src/manifest.rs from manifest::<impl Package>::lib
+crates/om-code/src/manifest.rs from manifest::package x8
+## om-code::manifest::Dep
+crates/om-code/src/manifest.rs from manifest::Package x3
+crates/om-code/src/manifest.rs from manifest::<impl Workspace>::extern_prelude
+crates/om-code/src/manifest.rs from manifest::deps_of x2
+## om-code::manifest::Package
+crates/om-code/src/manifest.rs from manifest::<impl Package>
+crates/om-code/src/manifest.rs from manifest::Workspace
+crates/om-code/src/manifest.rs from manifest::<impl Workspace>::package_of
+crates/om-code/src/manifest.rs from manifest::<impl Workspace>::package
+crates/om-code/src/manifest.rs from manifest::<impl Workspace>::extern_prelude
+crates/om-code/src/manifest.rs from manifest::package x2
+## om-code::manifest::<impl Package>::lib  (none)
+## om-code::manifest::Workspace
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::link
+crates/om-code/src/manifest.rs from manifest::<impl Workspace>
+crates/om-code/src/manifest.rs from manifest::read_workspace x2
+## om-code::manifest::Extern
+crates/om-code/src/link.rs from link
+crates/om-code/src/link.rs from link::CrateInfo
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::extern_lookup x3
+crates/om-code/src/manifest.rs from manifest::<impl Workspace>::extern_prelude x4
+## om-code::manifest::<impl Workspace>::package_of  (none)
+## om-code::manifest::<impl Workspace>::package  (none)
+## om-code::manifest::<impl Workspace>::extern_prelude  (none)
+## om-code::manifest::normalize
+crates/om-code/src/link.rs from link::<impl Linker<'a>>::place
+crates/om-code/src/link.rs from link::link
+crates/om-code/src/manifest.rs from manifest::read_workspace
+crates/om-code/src/manifest.rs from manifest::deps_of
+crates/om-code/src/manifest.rs from manifest::package x3
+## om-code::manifest::read_workspace
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from link_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build
+## om-code::port::LinkedCode
+crates/om-code/src/contract.rs from contract
+crates/om-code/src/contract.rs from contract::issue
+crates/om-code/src/contract.rs from contract::members
+crates/om-code/src/contract.rs from contract::issue_over
+crates/om-code/src/contract.rs from contract::Tree::code
+crates/om-code/src/contract.rs from contract::seen x3
+crates/om-code/src/contract.rs from contract::moved x2
+crates/om-code/src/contract_command.rs from contract_command
+crates/om-code/src/contract_command.rs from contract_command::build
+crates/om-code/src/contract_command.rs from contract_command::Listed
+crates/om-code/src/contract_command.rs from contract_command::<impl Tree for Listed<'_>>::code
+crates/om-code/src/port.rs from port::<impl LinkedCode>
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build x2
+crates/om-code/src/port.rs from port::<impl CodePort for LinkedCode>
+crates/om-harness-model/src/code_command.rs from code_command
+crates/om-harness-model/src/code_command.rs from code_command::linked_code
+crates/om-harness-model/src/code_command.rs from code_command::linked_workspace
+crates/om-harness-model/src/code_command.rs from code_command::graph_lines
+crates/om-harness-model/src/dispatch.rs from dispatch
+crates/om-harness-model/src/dispatch.rs from dispatch::Judge
+crates/om-harness-model/src/handback.rs from handback
+crates/om-harness-model/src/handback.rs from handback::HeldTree
+crates/om-harness-model/src/handback.rs from handback::<impl Tree for HeldTree>::code
+crates/om-harness-model/src/slice_command.rs from slice_command
+crates/om-harness-model/src/slice_command.rs from slice_command::tree_code
+crates/om-harness-model/src/slice_command.rs from slice_command::merged_tree_code
+crates/om-harness-model/src/slice_command.rs from slice_command::tree_graph
+crates/om-harness-model/src/slice_command.rs from slice_command::check_tree
+crates/om-harness-model/src/slice_command.rs from slice_command::submit_tree
+crates/om-harness-model/src/slice_command.rs from slice_command::merge_trees x2
+## om-code::port::BuildError
+crates/om-code/src/port.rs from port::<impl std::fmt::Display for BuildError>
+crates/om-code/src/port.rs from port::<impl std::error::Error for BuildError>
+crates/om-code/src/port.rs from port::<impl LinkedCode>::build x12
+## om-code::port::<impl LinkedCode>::paths  (none)
+## om-code::port::<impl LinkedCode>::dependencies  (none)
+## om-code::port::<impl LinkedCode>::seams_of  (none)
+## om-code::port::<impl LinkedCode>::unresolved_through  (none)
+## om-code::port::<impl LinkedCode>::build
+crates/om-code/src/contract_command.rs from contract_command::build
+crates/om-harness-model/src/code_command.rs from code_command::linked_code
+crates/om-harness-model/src/handback.rs from handback::<impl HeldTree>::open x2
+crates/om-harness-model/src/slice_command.rs from slice_command::merged_tree_code
+## om-code::port::<impl LinkedCode>::graph  (none)
+## om-code::port::<impl LinkedCode>::c_family_not_read  (none)
+## om-code::port::<impl LinkedCode>::file_counts  (none)
+## om-code::render::SURFACE_DOMAIN
+crates/om-code/src/render.rs from render::<impl Surface>::digest x2
+## om-code::render::BODY_DOMAIN
+crates/om-code/src/render.rs from render::body_digest
+## om-code::render::PIECE
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::surface_digest
+crates/om-code/src/render.rs from render::<impl Surface>::piece
+## om-code::render::sha256
+crates/om-code/src/c_family.rs from c_family
+crates/om-code/src/c_family.rs from c_family::surface_digest
+crates/om-code/src/c_family.rs from c_family::signature_digest
+crates/om-code/src/c_family.rs from c_family::body_digest
+crates/om-code/src/lib.rs from symbol_id
+crates/om-code/src/lib.rs from facts_digest
+crates/om-code/src/link.rs from link::graph_digest
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from index
+crates/om-code/src/render.rs from render::<impl Surface>::digest
+crates/om-code/src/render.rs from render::body_digest
+## om-code::render::render_into
+crates/om-code/src/render.rs from render::render
+crates/om-code/src/render.rs from render::<impl Surface>::piece
+crates/om-code/src/render.rs from render::body_digest
+## om-code::render::render  (none)
+## om-code::render::Surface
+crates/om-code/src/render.rs from render::<impl Surface>
+crates/om-code/src/render.rs from render::<impl Surface>::new
+crates/om-code/src/rust.rs from rust
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::symbol
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::whole
+## om-code::render::<impl Surface>::new
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::whole
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_const
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_fn
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_mod
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_static
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_trait
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_impl
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_trait_item
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_impl_item
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_foreign_item x2
+## om-code::render::<impl Surface>::piece  (none)
+## om-code::render::<impl Surface>::digest  (none)
+## om-code::render::body_digest
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::symbol
+## om-code::render::text
+crates/om-code/src/rust.rs from rust::<impl Collector<'a>>::item_impl x2
+## om-code::rust::EXPR_MACROS
+crates/om-code/src/rust.rs from rust::is_std_macro
+## om-code::rust::mask
+crates/om-code/src/rust.rs from rust::unit
+## om-code::rust::catches_all
+crates/om-code/src/rust.rs from rust::catches_all x5
+crates/om-code/src/rust.rs from rust::<impl Visit<'ast> for Collector<'_>>::visit_expr_match
+## om-code::seams::SeamClass
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from seams_cmd x7
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::seams_of x6
+crates/om-code/src/port.rs from port::class_of x7
+crates/om-code/src/seams.rs from seams::<impl SeamClass>
+crates/om-code/src/seams.rs from seams::<impl SeamClass>::name x6
+crates/om-code/src/seams.rs from seams::Seam
+crates/om-code/src/seams.rs from seams::c_family_floor
+crates/om-code/src/seams.rs from seams::abi_seams x3
+crates/om-code/src/seams.rs from seams::file_floor
+crates/om-code/src/seams.rs from seams::method_floor
+crates/om-code/src/seams.rs from seams::finish x2
+crates/om-code/src/seams.rs from seams::enum_seams x3
+crates/om-code/src/seams.rs from seams::symbol_seams
+## om-code::seams::<impl SeamClass>::name  (none)
+## om-code::seams::Seam
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from seams_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::seams_of
+crates/om-code/src/seams.rs from seams::c_family_floor x2
+crates/om-code/src/seams.rs from seams::abi_seams x4
+crates/om-code/src/seams.rs from seams::file_floor x2
+crates/om-code/src/seams.rs from seams::method_floor x2
+crates/om-code/src/seams.rs from seams::finish x3
+crates/om-code/src/seams.rs from seams::enum_seams x3
+crates/om-code/src/seams.rs from seams::symbol_seams x2
+## om-code::seams::find_symbols
+crates/om-code/src/main.rs from seams_cmd x2
+## om-code::seams::CFamilyEnum
+crates/om-code/src/seams.rs from seams::<impl fmt::Display for CFamilyEnum>
+crates/om-code/src/seams.rs from seams::<impl std::error::Error for CFamilyEnum>
+crates/om-code/src/seams.rs from seams::refuse_c_family_enum x2
+## om-code::seams::refuse_c_family_enum
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from seams_cmd
+## om-code::seams::method_floor
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::seams_of
+## om-code::seams::enum_seams
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from seams_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::seams_of
+## om-code::seams::symbol_seams
+crates/om-code/src/main.rs from om-code#bin=om-code (crate root)
+crates/om-code/src/main.rs from seams_cmd
+crates/om-code/src/port.rs from port
+crates/om-code/src/port.rs from port::<impl LinkedCode>::seams_of x2

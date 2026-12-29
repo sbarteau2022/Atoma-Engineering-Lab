@@ -1,0 +1,30 @@
+om-code: predictions, written before they were measured.
+Written 2026-12-29 on e5ce33f2.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (CD-1 to CD-11, so not predictions): crates/om-code/.10x/notes/SITREP.md.
+If this layer fails, a subagent is checked against a graph that misses a caller, or the run stops; the build and the tests still stand against a wrong change.
+
+LIST A. Checked before the fixes are merged.
+
+A1  The workspace at e5ce33f2 links to a graph with the same digest before and after the fixes. Wrong if the digests differ.
+A2  After the fix of CD-1, no file of this repository that parses today is refused by the bound, and generated chains of 18 shapes
+    (the 14 of hostile.rs and the 4 of CD-1) at 1,000,000 levels are each refused or parsed with no abort. Wrong with one of either.
+A3  After the fix of CD-7, `unit` reads a 1 MiB C file of any one of: a declaration of many functions, of many variables, a flat
+    run of declarations, one enum, one struct, one parameter list, in under 10 s each in release. Wrong if any takes longer.
+A4  200,000 cuts, splices and repeats of the tracked .rs files and manifests, linked after the fixes: no abort and no panic.
+    Wrong with one.
+A5  With tests, the fix of CD-6 links its 4,000-glob input in under 3 s and under 500 MB. Wrong if either is over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  A code graph given to an agent says for each link whether it is proven or guessed, and a widely used coding agent shows that
+    mark to its model.                                                                                          (40 %, end of 2028)
+    Today the published graphs are syntax trees with heuristic call resolution (Codebase-Memory, arXiv 2603.27277, March 2026),
+    and they are measured by task success (CodeCompass, arXiv 2602.20048, February 2026), not by how often a link is wrong.
+    Taken here: proven and claimed links are apart in the record. The step not taken: a measured error rate of the claimed ones
+    against the compiler on a large workspace.
+    Wrong if no coding agent in wide use documents such a mark by 31 Dec 2028.
+B2  A merge gate for agent work that asks, for each changed symbol, an answer for every caller the graph names, is offered by a
+    hosted code-review product.                                                                                 (35 %, end of 2028)
+    Taken here: the contract of WHY-1 does this for one workspace. Wrong if no such product documents it by 31 Dec 2028.
