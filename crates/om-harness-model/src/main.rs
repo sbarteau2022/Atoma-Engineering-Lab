@@ -160,6 +160,15 @@
 //!   finish its own verifier passed, its text atoms go to `DIR/enrol/` and are
 //!   minted in MIND. Any other run enrols nothing; `run.txt` says which
 //!   (`enrol:`). A run that ends in an error enrols nothing.
+//! - `--papers DIR` (packet CITE-1): the pinned paper library in DIR
+//!   ([`om_harness_model::papers`]). Every text is read and checked against
+//!   the manifest before the run starts. The plan offers `paper` (lines of a
+//!   text) and `cite` (a quote and a statement; refused unless the quote
+//!   stands in the text byte for byte and the statement's numbers stand in
+//!   the quote), granted to an executor whose identity holds the manifest's
+//!   digest, and `DIR/papers.txt` of the run names the library. The two are
+//!   declared last, so a plan without the option keeps its bytes. With
+//!   `--no-executor` they are offered and, like every call, refused.
 //! - `--build-tool NAME` (repeatable): research, hypothesize, build. The plan
 //!   offers `note_research` (finding, question, source) and
 //!   `state_hypothesis` (claim, refuted_if, test); a call of a named build
@@ -698,6 +707,7 @@ use om_harness_model::http::Url;
 use om_harness_model::journal::{FileJournal, FILE_JOURNAL};
 use om_harness_model::mcp_http::HostedPost;
 use om_harness_model::meter;
+use om_harness_model::papers;
 use om_harness_model::slice_command::{
     canonical_exclusions, commit_hex, exclusion_flag, manifest_command, run_slice, slice_command,
     WORKSPACE_NAME,
@@ -811,6 +821,9 @@ struct Args {
     /// `--enrol-mind DIR` (packet CIRC-1): enrol the run's atoms in a mind
     /// at close, when its own verifier passed.
     enrol_mind: Option<PathBuf>,
+    /// `--papers DIR` (packet CITE-1): the pinned paper library whose texts
+    /// the run may read and cite.
+    papers: Option<PathBuf>,
     build_tools: Vec<String>,
     stall_limit: Option<u32>,
     memory: Option<(PathBuf, u32)>,
@@ -1294,7 +1307,7 @@ fn usage(why: &str) -> ExitCode {
          [--cancel-file PATH] [--no-executor] [--executor-label LABEL] [--no-lane] [--archive-trigger-permille N --archive-keep-turns N] \
          [--verifier engineering_verify | --verifier test_command --gate FILE] [--mcp-server PATH --mcp-server-sha256 HEX --mcp-tool NAME... \
          [--mcp-arg VALUE...] [--mcp-env KEY=VALUE...] [--mcp-env-from KEY=VAR...] [--turns-tool NAME] [--mcp-tool-from-turn NAME=N...]] \
-         [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--build-tool NAME...] [--stall-limit N] \
+         [--judge NAME...] [--campaign NAME] [--hooks] [--tap [--whole-replies]] [--keep-steps] [--from RUN --from-turn N] [--seal] [--governed | --governor-acts FILE] [--enrol-mind DIR] [--papers DIR] [--build-tool NAME...] [--stall-limit N] \
          [--memory DIR [--memory-recall-k N]] \
          [--reset-trigger-permille N [--reset-budget-permille N] [--readback-limit N] [--turn-start-reset-permille N]] \
          [--workspace DIR --workspace-commit HEX [--workspace-exclude PATH...] [--workspace-exclude-name NAME...] \
@@ -1400,6 +1413,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut governed = false;
     let mut governor_acts = None;
     let mut enrol_mind: Option<PathBuf> = None;
+    let mut papers: Option<PathBuf> = None;
     let mut unjailed_shell = false;
     let (mut offline_shell, mut shell_gpu) = (false, false);
     let mut shell_env: Vec<String> = Vec::new();
@@ -1607,6 +1621,11 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                     .is_some()
                 {
                     return Err("--enrol-mind is given twice".to_string());
+                }
+            }
+            "--papers" => {
+                if papers.replace(PathBuf::from(value("--papers")?)).is_some() {
+                    return Err("--papers is given twice".to_string());
                 }
             }
             "--unjailed-shell" => unjailed_shell = true,
@@ -2245,6 +2264,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         governor_acts,
         turn_start_reset,
         enrol_mind,
+        papers,
         build_tools,
         stall_limit,
         memory,
@@ -3001,7 +3021,10 @@ fn plan_for(
         format!("{}\n{}", work_tool::system().trim_end(), note.trim_start())
     });
     let kit = args.kit.as_ref().map(|k| k.system(args.work_plans));
-    for part in told.into_iter().chain(kit) {
+    // Packet CITE-1: the library's two tools, said last. A plan without
+    // `--papers` keeps its bytes.
+    let cited = args.papers.as_ref().map(|_| papers::SYSTEM.to_string());
+    for part in told.into_iter().chain(kit).chain(cited) {
         system.extend_from_slice(b"\n\n");
         system.extend_from_slice(part.as_bytes());
     }
@@ -4081,13 +4104,35 @@ fn run_in(
         Some(grants) => work_tools(&args, &out, grants)?,
         None => None,
     };
-    let (work_decls, work_executor) = match offered {
+    let (mut work_decls, work_executor) = match offered {
         None => (Vec::new(), None),
         Some(offered) => {
             let mut grants = mcp_tools.capabilities.grants().to_vec();
             grants.extend(offered.grants);
             mcp_tools.capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
             (offered.decls, Some(offered.executor))
+        }
+    };
+    // Packet CITE-1: the paper library. Every text is read and held to the
+    // manifest before the plan is made; the plan's grants name an executor
+    // whose identity holds the manifest's digest.
+    let (papers_executor, papers_line) = match &args.papers {
+        None => (None, String::new()),
+        Some(dir) => {
+            let lib = papers::Library::open(dir)?;
+            let (texts, bytes) = lib.check_all()?;
+            let offered = papers::offer(lib, args.max_tool_calls)?;
+            papers::write_run_file(&out, dir, offered.manifest)?;
+            let line = format!(
+                "papers: manifest {} texts {texts} bytes {bytes} (--papers: `paper` reads them, `cite` records a statement only with a quote that stands in one of them)\n",
+                offered.manifest
+            );
+            say_part!("{line}");
+            let mut grants = mcp_tools.capabilities.grants().to_vec();
+            grants.extend(offered.grants);
+            mcp_tools.capabilities = CapabilitySet::new(grants).map_err(|e| e.to_string())?;
+            work_decls.extend(offered.decls);
+            (Some(offered.executor), line)
         }
     };
     let plan = plan_for(
@@ -4208,6 +4253,12 @@ fn run_in(
     };
     let engine = match work_executor {
         Some(runner) => engine.attach(runner).map_err(|e| e.to_string())?,
+        None => engine,
+    };
+    // `--no-executor` attaches nothing: the library's calls are refused at
+    // the gate like every other.
+    let engine = match papers_executor.filter(|_| !args.no_executor) {
+        Some(cited) => engine.attach(cited).map_err(|e| e.to_string())?,
         None => engine,
     };
     let mut store = DirStore::open(out.join("store")).map_err(|e| e.to_string())?;
@@ -4411,6 +4462,7 @@ fn run_in(
             text.push_str(&reach);
             text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
             text.push_str(&work_lines(&args));
+            text.push_str(&papers_line);
             text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
             text.push_str(&contract_line);
             text.push_str(&coord_lines(&args));
@@ -4535,6 +4587,7 @@ fn run_in(
     text.push_str(&reach);
     text.push_str(&args.kit.as_ref().map(|k| k.line()).unwrap_or_default());
     text.push_str(&work_lines(&args));
+    text.push_str(&papers_line);
     text.push_str(&gate.as_ref().map(gate_line).unwrap_or_default());
     text.push_str(&contract_line);
     text.push_str(&coord_lines(&args));
@@ -4985,6 +5038,11 @@ fn main() -> ExitCode {
                 return om_harness_model::enrol::enrol_command(&rest[1..]);
             }
             return om_mind::command::mind(&rest);
+        }
+        // Packet CITE-1: a paper library checked with no run.
+        Some("papers") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            return papers::papers_command(&rest);
         }
         // Packet WHY-1: what a finished run hands the contract of the next.
         Some("context") => {
