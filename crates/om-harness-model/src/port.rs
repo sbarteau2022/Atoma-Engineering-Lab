@@ -769,7 +769,10 @@ impl HttpModelPort {
             joined.body
         } else if is("application/json") {
             seen.answered = true;
-            seen.details = Details::of_reply(&response.body);
+            // A longer one is refused below, and is not parsed.
+            if response.body.len() <= MAX_RAW_REPLY_BYTES {
+                seen.details = Details::of_reply(&response.body);
+            }
             response.body
         } else {
             return Err(ModelError::new(
