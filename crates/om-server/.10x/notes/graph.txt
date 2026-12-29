@@ -1,0 +1,972 @@
+Scoped call graph (typed IR DAG) for om-server at bf1cc8ba, made by om-code link --rust-only and om-code seams.
+Whole graph digest e43bf94a. Per public name: who uses it, tests left out. The graph does not follow a method call through a value,
+so a method with (none) can have callers: grep before calling it dead.
+
+## om-server::atom_store::ExportedAtom
+crates/om-server/src/atom_store.rs from atom_store::read_export x2
+crates/om-server/src/atom_store.rs from atom_store::build
+## om-server::atom_store::read_export
+crates/om-server/src/main.rs from recall_store_build
+## om-server::atom_store::build
+crates/om-server/src/main.rs from recall_store_build
+## om-server::atom_store::sources  (none)
+## om-server::auth::Gate
+crates/om-server/src/auth.rs from auth::open_to_all
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::ServerConfig
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from <impl AuthArgs>::open
+crates/om-server/src/main.rs from open_relay
+crates/om-server/src/main.rs from run
+## om-server::auth::Admitted
+crates/om-server/src/auth.rs from auth::ungated
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::answer
+crates/om-server/src/http.rs from http::gated
+crates/om-server/src/http.rs from http::read_body
+crates/om-server/src/http.rs from http::text_route
+crates/om-server/src/http.rs from http::relay_route
+crates/om-server/src/http.rs from http::generate
+## om-server::auth::RouteClass
+crates/om-server/src/auth.rs from auth::Gate
+crates/om-server/src/auth.rs from auth::Admitted
+crates/om-server/src/auth.rs from auth::<impl RouteClass>
+crates/om-server/src/auth.rs from auth::<impl RouteClass>::of x5
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>::ALL x5
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>::word x5
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>::public
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>::opens_to x7
+crates/om-server/src/edge_log.rs from edge_log
+crates/om-server/src/edge_log.rs from edge_log::served_by
+crates/om-server/src/http.rs from http
+## om-server::auth::<impl RouteClass>::of
+crates/om-server/src/http.rs from http::served
+## om-server::auth::NoGate
+crates/om-server/src/auth.rs from auth::<impl Route for RouteClass>::NoGate
+crates/om-server/src/auth.rs from auth::open_to_all
+crates/om-server/src/auth.rs from auth::ungated
+## om-server::auth::open_to_all
+crates/om-server/src/main.rs from <impl AuthArgs>::open
+## om-server::backend::RegulatorChoice
+crates/om-server/src/backend.rs from backend::<impl RegulatorChoice>
+crates/om-server/src/backend.rs from backend::<impl RegulatorChoice>::name x3
+crates/om-server/src/backend.rs from backend::<impl RegulatorChoice>::mode x3
+crates/om-server/src/backend.rs from backend::BackendConfig
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from parse_args x2
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::MlxConfig
+crates/om-server/src/mlx.rs from mlx::<impl Default for MlxConfig>::default
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::ReferenceConfig
+crates/om-server/src/reference.rs from reference::<impl Default for ReferenceConfig>::default
+## om-server::backend::<impl RegulatorChoice>::name  (none)
+## om-server::backend::BackendConfig
+crates/om-server/src/backend.rs from backend::<impl Backend>::start x2
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::backend_config x2
+crates/om-server/src/mlx.rs from mlx::start
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::start
+## om-server::backend::Backend
+crates/om-server/src/backend.rs from backend::<impl Backend>
+crates/om-server/src/backend.rs from backend::<impl Backend>::start x2
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from start
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::start
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::start
+## om-server::backend::<impl Backend>::width_file  (none)
+## om-server::backend::<impl Backend>::start
+crates/om-server/src/mlx.rs from mlx::start
+crates/om-server/src/reference.rs from reference::start
+## om-server::backend::PrefixChoice
+crates/om-server/src/backend.rs from backend::<impl PrefixChoice>
+crates/om-server/src/backend.rs from backend::<impl PrefixChoice>::parse x4
+crates/om-server/src/backend.rs from backend::<impl PrefixChoice>::sched x4
+crates/om-server/src/intel.rs from intel
+crates/om-server/src/intel.rs from intel::serve_config x2
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::MlxConfig
+crates/om-server/src/mlx.rs from mlx::<impl Default for MlxConfig>::default
+crates/om-server/src/mlx.rs from mlx::served_piece x3
+crates/om-server/src/mlx.rs from mlx::plan_sourced x5
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::ReferenceConfig
+crates/om-server/src/reference.rs from reference::<impl Default for ReferenceConfig>::default
+## om-server::backend::<impl PrefixChoice>::parse
+crates/om-server/src/main.rs from parse_args
+## om-server::backend::<impl PrefixChoice>::sched  (none)
+## om-server::d2::BOUND
+crates/om-server/src/d2.rs from d2::handle_csl
+crates/om-server/src/d2.rs from d2::<impl Acc>::finish
+## om-server::d2::VECTORS_SHA256
+crates/om-server/src/d2.rs from d2::verify
+crates/om-server/src/main.rs from d2_verify
+## om-server::d2::REPLAY_SHA256
+crates/om-server/src/d2.rs from d2::verify
+## om-server::d2::PARITY_TAG  (none)
+## om-server::d2::Gate
+crates/om-server/src/d2.rs from d2::Report
+crates/om-server/src/d2.rs from d2::<impl Acc>::finish x2
+## om-server::d2::Report
+crates/om-server/src/d2.rs from d2::<impl Report>
+crates/om-server/src/d2.rs from d2::verify
+crates/om-server/src/d2.rs from d2::verify_text x2
+crates/om-server/src/d2.rs from d2::receipt
+## om-server::d2::<impl Report>::passed  (none)
+## om-server::d2::<impl Report>::replay_holds  (none)
+## om-server::d2::<impl Report>::render  (none)
+## om-server::d2::Ops
+crates/om-server/src/d2.rs from d2::<impl Default for Ops>
+crates/om-server/src/d2.rs from d2::<impl Default for Ops>::default x2
+crates/om-server/src/d2.rs from d2::verify
+crates/om-server/src/d2.rs from d2::verify_text
+crates/om-server/src/d2.rs from d2::handle_k1
+crates/om-server/src/d2.rs from d2::handle_clk
+crates/om-server/src/d2.rs from d2::handle_led
+crates/om-server/src/d2.rs from d2::handle_hld
+crates/om-server/src/d2.rs from d2::handle_krun
+crates/om-server/src/d2.rs from d2::handle_csl
+crates/om-server/src/d2.rs from d2::handle_lxn
+crates/om-server/src/d2.rs from d2::handle_hrc
+crates/om-server/src/d2.rs from d2::handle_hmm
+crates/om-server/src/d2.rs from d2::handle_hrm
+## om-server::d2::verify
+crates/om-server/src/main.rs from d2_verify
+## om-server::d2::verify_text
+crates/om-server/src/d2.rs from d2::verify
+## om-server::d2::replay_lines
+crates/om-server/src/d2.rs from d2::verify_text
+crates/om-server/src/main.rs from d2_verify
+## om-server::d2::receipt
+crates/om-server/src/main.rs from d2_verify
+## om-server::d2::machine_dir
+crates/om-server/src/d2.rs from d2::default_receipt
+## om-server::d2::git_commit
+crates/om-server/src/main.rs from d2_verify
+## om-server::d2::sha256_hex
+crates/om-server/src/d2.rs from d2::verify
+crates/om-server/src/d2.rs from d2::verify_text
+## om-server::d2::write_receipt
+crates/om-server/src/main.rs from d2_verify x2
+## om-server::d2::default_receipt
+crates/om-server/src/main.rs from d2_verify
+## om-server::draft_walk::Offer
+crates/om-server/src/draft_walk.rs from draft_walk::offer x2
+crates/om-server/src/draft_walk.rs from draft_walk::self_offers
+crates/om-server/src/draft_walk.rs from draft_walk::store_offers
+crates/om-server/src/draft_walk.rs from draft_walk::longer x3
+crates/om-server/src/draft_walk.rs from draft_walk::walk
+## om-server::draft_walk::Walk
+crates/om-server/src/draft_walk.rs from draft_walk::walk
+crates/om-server/src/draft_walk.rs from draft_walk::line
+## om-server::draft_walk::ended
+crates/om-server/src/draft_walk.rs from draft_walk::report
+## om-server::draft_walk::self_offers
+crates/om-server/src/draft_walk.rs from draft_walk::report
+## om-server::draft_walk::store_offers
+crates/om-server/src/draft_walk.rs from draft_walk::report
+## om-server::draft_walk::longer
+crates/om-server/src/draft_walk.rs from draft_walk::report
+## om-server::draft_walk::walk
+crates/om-server/src/draft_walk.rs from draft_walk::report x3
+## om-server::draft_walk::report
+crates/om-server/src/main.rs from relay_draft
+## om-server::edge_log::FILE_RECORD_ID
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::edge_of
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::write
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::read
+## om-server::edge_log::FILE_EDGE_LOG
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::edge_of
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>::create
+crates/om-server/src/edge_log.rs from edge_log::read_edge_log
+## om-server::edge_log::RECORD_ID_LEN
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::encode
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::decode x2
+## om-server::edge_log::EDGE_HEADER_LEN
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>::create
+crates/om-server/src/edge_log.rs from edge_log::decode_edge_log x3
+## om-server::edge_log::EDGE_FRAME_LEN
+crates/om-server/src/edge_log.rs from edge_log::frame_bytes
+crates/om-server/src/edge_log.rs from edge_log::decode_edge_log x6
+## om-server::edge_log::prompt_digest
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::admissions
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>::append
+## om-server::edge_log::body_digest
+crates/om-seal/src/join.rs from join
+crates/om-seal/src/join.rs from join::rebuild
+crates/om-server/src/http.rs from http::text_route
+crates/om-server/src/http.rs from http::generate
+## om-server::edge_log::RecordId
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::ServerRun
+crates/om-seal/src/runs.rs from runs::edge_of
+crates/om-seal/src/runs.rs from runs::same_identity
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::draw
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::from_nonce x2
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::decode x2
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::read
+## om-server::edge_log::<impl RecordId>::draw
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-server::edge_log::<impl RecordId>::from_nonce
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::draw
+## om-server::edge_log::<impl RecordId>::encode  (none)
+## om-server::edge_log::<impl RecordId>::decode
+crates/om-seal/src/runs.rs from runs::edge_of
+crates/om-server/src/edge_log.rs from edge_log::<impl RecordId>::read
+## om-server::edge_log::<impl RecordId>::write  (none)
+## om-server::edge_log::<impl RecordId>::read  (none)
+## om-server::edge_log::Gated
+crates/om-server/src/edge_log.rs from edge_log::EdgeFrame
+crates/om-server/src/edge_log.rs from edge_log::frame_bytes x3
+crates/om-server/src/edge_log.rs from edge_log::gated_of x3
+crates/om-server/src/edge_log.rs from edge_log::decode_edge_log x3
+crates/om-server/src/edge_log.rs from edge_log::served_by x3
+crates/om-server/src/engine.rs from engine
+crates/om-server/src/engine.rs from engine::Asked
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::gated x3
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive
+## om-server::edge_log::EdgeFrame
+crates/om-seal/src/join.rs from join
+crates/om-seal/src/join.rs from join::Tickets
+crates/om-seal/src/join.rs from join::rebuild
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::admissions
+crates/om-server/src/edge_log.rs from edge_log::frame_bytes
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>::append x2
+crates/om-server/src/edge_log.rs from edge_log::EdgeLog
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeLog>::by_ticket
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeLog>::by_edge_id
+crates/om-server/src/edge_log.rs from edge_log::decode_edge_log x3
+## om-server::edge_log::EdgeWriter
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::Bridge
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>::create x2
+## om-server::edge_log::<impl EdgeWriter>::create
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-server::edge_log::<impl EdgeWriter>::append  (none)
+## om-server::edge_log::EdgeLog
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::ServerRun
+crates/om-seal/src/runs.rs from runs::edge_of
+crates/om-seal/src/runs.rs from runs::admissions
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeLog>
+crates/om-server/src/edge_log.rs from edge_log::decode_edge_log x2
+crates/om-server/src/edge_log.rs from edge_log::served_by
+crates/om-server/src/edge_log.rs from edge_log::read_edge_log
+## om-server::edge_log::<impl EdgeLog>::head  (none)
+## om-server::edge_log::<impl EdgeLog>::by_ticket  (none)
+## om-server::edge_log::<impl EdgeLog>::by_edge_id  (none)
+## om-server::edge_log::decode_edge_log
+crates/om-seal/src/runs.rs from runs
+crates/om-seal/src/runs.rs from runs::edge_of
+crates/om-server/src/edge_log.rs from edge_log::read_edge_log
+## om-server::edge_log::Served
+crates/om-server/src/edge_log.rs from edge_log::served_by x2
+## om-server::edge_log::served_by
+crates/om-server/src/main.rs from served_words
+## om-server::edge_log::read_edge_log
+crates/om-server/src/main.rs from served_words
+## om-server::engine::REFERENCE_LABEL
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+## om-server::engine::REFERENCE_HEADER
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::labelled
+crates/om-server/src/lib.rs from om-server (crate root)
+## om-server::engine::Faults
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::Bridge
+crates/om-server/src/backend.rs from backend::tell
+crates/om-server/src/backend.rs from backend::lose
+crates/om-server/src/backend.rs from backend::settle_cancel
+crates/om-server/src/backend.rs from backend::settle_pump
+crates/om-server/src/backend.rs from backend::follow
+crates/om-server/src/backend.rs from backend::carry
+crates/om-server/src/backend.rs from backend::cancel_departed
+crates/om-server/src/backend.rs from backend::departed
+crates/om-server/src/engine.rs from engine::<impl Faults>
+crates/om-server/src/engine.rs from engine::BackendInfo
+crates/om-server/src/lib.rs from om-server (crate root)
+## om-server::engine::<impl Faults>::cancel_refusals  (none)
+## om-server::engine::<impl Faults>::pump_faults  (none)
+## om-server::engine::<impl Faults>::lost_faults  (none)
+## om-server::engine::EngineKind
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start x4
+crates/om-server/src/engine.rs from engine::BackendInfo
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::is_reference
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::backend_json x3
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/main.rs from start_lines
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::start
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::start
+## om-server::engine::BackendInfo
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+crates/om-server/src/engine.rs from engine::Link::Driven
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::driven_channel
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::backend_info
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::backend_json
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/main.rs from start_lines
+## om-server::engine::Liveness
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/engine.rs from engine::BackendInfo
+crates/om-server/src/engine.rs from engine::<impl Liveness>
+crates/om-server/src/engine.rs from engine::<impl Liveness>::watching x2
+crates/om-server/src/engine.rs from engine::<impl Liveness>::from_fn x2
+crates/om-server/src/engine.rs from engine::<impl std::fmt::Debug for Liveness>
+## om-server::engine::<impl Liveness>::watching
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-server::engine::<impl Liveness>::from_fn  (none)
+## om-server::engine::<impl Liveness>::stopped_why  (none)
+## om-server::engine::GenerateRequest
+crates/om-server/src/engine.rs from engine::Submission
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::try_submit_body
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::generate
+crates/om-server/src/http.rs from http::run
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive
+crates/om-server/src/text.rs from text
+crates/om-server/src/text.rs from text::Prepared
+crates/om-server/src/text.rs from text::<impl TextEdge>::prepare
+## om-server::engine::FinishReason
+crates/om-server/examples/stream_clock.rs from om-server#example=stream_clock (crate root)
+crates/om-server/examples/stream_clock.rs from answer x2
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::event_of_outcome x2
+crates/om-server/src/engine.rs from engine::<impl FinishReason>
+crates/om-server/src/engine.rs from engine::<impl FinishReason>::as_str x3
+crates/om-server/src/engine.rs from engine::Event::Done
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/reply.rs from reply
+crates/om-server/src/reply.rs from reply::<impl Shape>::read x2
+crates/om-server/src/reply.rs from reply::End
+crates/om-server/src/reply.rs from reply::<impl Writer>::end x7
+crates/om-server/src/reply.rs from reply::<impl Writer>::ended
+## om-server::engine::<impl FinishReason>::as_str  (none)
+## om-server::engine::Event
+crates/om-server/examples/stream_clock.rs from om-server#example=stream_clock (crate root)
+crates/om-server/examples/stream_clock.rs from answer x4
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::bridge
+crates/om-server/src/backend.rs from backend::submit_one x3
+crates/om-server/src/backend.rs from backend::tell x3
+crates/om-server/src/backend.rs from backend::settle_pump x2
+crates/om-server/src/backend.rs from backend::follow
+crates/om-server/src/backend.rs from backend::carry x2
+crates/om-server/src/backend.rs from backend::departed
+crates/om-server/src/backend.rs from backend::event_of_outcome x5
+crates/om-server/src/backend.rs from backend::event_of_submit_error x9
+crates/om-server/src/engine.rs from engine::Submission
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::try_submit_body
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::run_text x6
+crates/om-server/src/http.rs from http::run x6
+crates/om-server/src/http.rs from http::<impl Failure>::of_event x8
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive x7
+crates/om-server/src/reply.rs from reply
+crates/om-server/src/reply.rs from reply::<impl Fault>::failure
+crates/om-server/src/reply.rs from reply::TextSse x3
+crates/om-server/src/reply.rs from reply::<impl TextSse>::new x2
+crates/om-server/src/reply.rs from reply::<impl TextSse>::take x7
+crates/om-server/src/reply.rs from reply::<impl Body for TextSse>::poll_frame
+crates/om-server/src/sse.rs from sse
+crates/om-server/src/sse.rs from sse::SseBody x3
+crates/om-server/src/sse.rs from sse::<impl SseBody>::new x2
+crates/om-server/src/sse.rs from sse::<impl SseBody>::terminal x5
+crates/om-server/src/sse.rs from sse::<impl SseBody>::next x7
+## om-server::engine::Asked
+crates/om-server/src/edge_log.rs from edge_log
+crates/om-server/src/edge_log.rs from edge_log::<impl EdgeWriter>::append x2
+crates/om-server/src/engine.rs from engine::Submission
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::try_submit_body
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::text_route
+crates/om-server/src/http.rs from http::run_text
+crates/om-server/src/http.rs from http::generate
+crates/om-server/src/http.rs from http::run
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive
+## om-server::engine::Submission
+crates/om-server/examples/stream_clock.rs from om-server#example=stream_clock (crate root)
+crates/om-server/examples/stream_clock.rs from answer
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::bridge
+crates/om-server/src/backend.rs from backend::submit_one x2
+crates/om-server/src/engine.rs from engine::Link::Linked
+crates/om-server/src/engine.rs from engine::Link::Driven
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::channel
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::driven_channel
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::try_submit_body
+crates/om-server/src/lib.rs from om-server (crate root)
+## om-server::engine::Ticket
+crates/om-server/src/engine.rs from engine::Submission
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::try_submit_body
+crates/om-server/src/http.rs from http::Ids
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive
+## om-server::engine::EngineHandle
+crates/om-server/examples/stream_clock.rs from om-server#example=stream_clock (crate root)
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::unlinked x2
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::channel x2
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::driven_channel x2
+crates/om-server/src/engine.rs from engine::<impl EngineHandle>::with_memory x2
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::State
+crates/om-server/src/http.rs from http::<impl State>::new
+crates/om-server/src/http.rs from http::serve
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from start
+crates/om-server/src/mlx.rs from mlx
+crates/om-server/src/mlx.rs from mlx::start
+crates/om-server/src/reference.rs from reference
+crates/om-server/src/reference.rs from reference::start
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive
+## om-server::engine::<impl EngineHandle>::unlinked
+crates/om-server/src/main.rs from run x2
+## om-server::engine::<impl EngineHandle>::channel
+crates/om-server/examples/stream_clock.rs from serve
+## om-server::engine::<impl EngineHandle>::driven_channel
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-server::engine::<impl EngineHandle>::with_memory  (none)
+## om-server::engine::<impl EngineHandle>::memory  (none)
+## om-server::engine::<impl EngineHandle>::is_linked  (none)
+## om-server::engine::<impl EngineHandle>::is_reference  (none)
+## om-server::engine::<impl EngineHandle>::backend_info  (none)
+## om-server::engine::<impl EngineHandle>::try_submit_body  (none)
+## om-server::http::ServerConfig
+crates/om-server/examples/stream_clock.rs from om-server#example=stream_clock (crate root)
+crates/om-server/examples/stream_clock.rs from serve
+crates/om-server/src/http.rs from http::<impl Default for ServerConfig>
+crates/om-server/src/http.rs from http::<impl Default for ServerConfig>::default x2
+crates/om-server/src/http.rs from http::State
+crates/om-server/src/http.rs from http::<impl State>::new
+crates/om-server/src/http.rs from http::serve
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from run
+## om-server::http::REFERENCE_TEXT_REPLY  (none)
+## om-server::ids::head
+crates/om-server/src/ids.rs from ids::token_ids x3
+crates/om-server/src/ids.rs from ids::write
+## om-server::ids::token_ids
+crates/om-server/src/ids.rs from ids::write
+## om-server::ids::encode
+crates/om-server/src/ids.rs from ids::write
+crates/om-server/src/tap.rs from tap::write_out
+## om-server::ids::Written
+crates/om-server/src/ids.rs from ids::write x2
+crates/om-server/src/ids.rs from ids::<impl std::fmt::Display for Written>
+## om-server::ids::write
+crates/om-server/src/main.rs from main
+## om-server::intel::AcceleratorAnswer
+crates/om-server/src/http.rs from http::ServerConfig
+crates/om-server/src/intel.rs from intel::<impl From<Result<Option<Accelerator>,OmError>> for AcceleratorAnswer>
+crates/om-server/src/intel.rs from intel::<impl From<Result<Option<Accelerator>,OmError>> for AcceleratorAnswer>::from x4
+crates/om-server/src/intel.rs from intel::<impl std::fmt::Display for AcceleratorAnswer>
+crates/om-server/src/intel.rs from intel::<impl std::fmt::Display for AcceleratorAnswer>::fmt x4
+crates/om-server/src/intel.rs from intel::report x8
+crates/om-server/src/intel.rs from intel::model_report
+crates/om-server/src/intel.rs from intel::model_report_on x5
+crates/om-server/src/intel.rs from intel::accelerator_json x5
+crates/om-server/src/main.rs from run_relay_load x3
+crates/om-server/src/main.rs from run x3
+## om-server::intel::report
+crates/om-server/src/main.rs from main
+## om-server::intel::arch_report
+crates/om-server/src/main.rs from main
+## om-server::intel::ModelRequest
+crates/om-server/src/intel.rs from intel::model_report
+crates/om-server/src/intel.rs from intel::model_report_on
+crates/om-server/src/intel.rs from intel::serve_config
+crates/om-server/src/main.rs from Command::Intel
+crates/om-server/src/main.rs from parse_intel x2
+## om-server::intel::model_report
+crates/om-server/src/main.rs from main
+## om-server::intel::machine_json  (none)
+## om-server::intel::accelerator_json  (none)
+## om-server::intel::kernel_sets_json  (none)
+## om-server::mlx::Proven
+crates/om-server/src/intel.rs from intel
+crates/om-server/src/intel.rs from intel::write_served
+crates/om-server/src/mlx.rs from mlx::PROVEN x3
+crates/om-server/src/mlx.rs from mlx::read_facts
+crates/om-server/src/mlx.rs from mlx::<impl Proven>
+crates/om-server/src/mlx.rs from mlx::<impl Proven>::pinned_answer_on
+crates/om-server/src/mlx.rs from mlx::proven
+crates/om-server/src/mlx.rs from mlx::Attached
+crates/om-server/src/mlx.rs from mlx::Read
+crates/om-server/src/mlx.rs from mlx::read_checkpoint
+crates/om-server/src/mlx.rs from mlx::on_device
+## om-server::mlx::DeviceProof
+crates/om-server/src/mlx.rs from mlx::Proven
+crates/om-server/src/mlx.rs from mlx::<impl Proven>::on x2
+crates/om-server/src/mlx.rs from mlx::Attached
+crates/om-server/src/mlx.rs from mlx::on_device
+## om-server::mlx::METAL_RUN_FILES
+crates/om-server/src/mlx.rs from mlx::read_facts
+crates/om-server/src/mlx.rs from mlx::<impl Proven>::on
+## om-server::mlx::PROVEN
+crates/om-server/src/mlx.rs from mlx::proven
+crates/om-server/src/mlx.rs from mlx::read_unproven
+## om-server::mlx::PROVEN_MLX_VERSION
+crates/om-server/src/mlx.rs from mlx::check_build
+## om-server::mlx::PIECE_TOKENS_MAX
+crates/om-server/src/mlx.rs from mlx::served_rows
+crates/om-server/src/mlx.rs from mlx::served_piece x4
+## om-server::mlx::PIECE_TOKENS_DEFAULT  (not in the graph)
+## om-server::mlx::served_rows
+crates/om-server/src/intel.rs from intel::write_served
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+## om-server::mlx::PieceChoice
+crates/om-server/src/main.rs from parse_args x2
+crates/om-server/src/mlx.rs from mlx::MlxConfig
+crates/om-server/src/mlx.rs from mlx::served_piece x3
+## om-server::mlx::LINKED_MLX_VERSION
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+crates/om-server/src/mlx.rs from mlx::attached_entries
+crates/om-server/src/mlx.rs from mlx::start
+crates/om-server/src/tap.rs from tap::live
+crates/om-server/src/tap.rs from tap::live::trace x2
+## om-server::mlx::DEFAULT_MAX_RUNNING
+crates/om-server/src/mlx.rs from mlx::plan_sourced x2
+## om-server::mlx::MIN_RUNNING
+crates/om-server/src/mlx.rs from mlx::plan_sourced x2
+## om-server::mlx::Source
+crates/om-server/src/mlx.rs from mlx::<impl std::fmt::Display for Source>
+crates/om-server/src/mlx.rs from mlx::<impl std::fmt::Display for Source>::fmt x6
+crates/om-server/src/mlx.rs from mlx::Sourced
+crates/om-server/src/mlx.rs from mlx::<impl MlxFacts>::lines
+crates/om-server/src/mlx.rs from mlx::read_facts x3
+crates/om-server/src/mlx.rs from mlx::on_device
+crates/om-server/src/mlx.rs from mlx::<impl Planned>::lines x3
+crates/om-server/src/mlx.rs from mlx::served_piece x3
+crates/om-server/src/mlx.rs from mlx::plan_sourced x5
+## om-server::mlx::Sourced
+crates/om-server/src/mlx.rs from mlx::MlxFacts x4
+crates/om-server/src/mlx.rs from mlx::read_facts x4
+crates/om-server/src/mlx.rs from mlx::Planned x2
+crates/om-server/src/mlx.rs from mlx::served_piece x4
+crates/om-server/src/mlx.rs from mlx::plan_sourced x5
+## om-server::mlx::MlxFacts
+crates/om-server/src/intel.rs from intel
+crates/om-server/src/intel.rs from intel::write_served
+crates/om-server/src/mlx.rs from mlx::<impl MlxFacts> x2
+crates/om-server/src/mlx.rs from mlx::read_facts x2
+crates/om-server/src/mlx.rs from mlx::Attached
+crates/om-server/src/mlx.rs from mlx::settings
+crates/om-server/src/mlx.rs from mlx::Read
+crates/om-server/src/mlx.rs from mlx::on_device x2
+crates/om-server/src/mlx.rs from mlx::plan_sourced
+crates/om-server/src/mlx.rs from mlx::attach_lines
+## om-server::mlx::<impl MlxFacts>::lines  (none)
+## om-server::mlx::convention_lines
+crates/om-server/src/mlx.rs from mlx::attached_entries
+crates/om-server/src/mlx.rs from mlx::start
+## om-server::mlx::<impl MlxFacts>::storage  (none)
+## om-server::mlx::<impl MlxFacts>::layout  (none)
+## om-server::mlx::MlxConfig
+crates/om-server/src/intel.rs from intel
+crates/om-server/src/intel.rs from intel::serve_config x2
+crates/om-server/src/intel.rs from intel::write_served
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from EngineConfig::Mlx
+crates/om-server/src/main.rs from AttachedEngine::Mlx
+crates/om-server/src/mlx.rs from mlx::<impl MlxConfig>
+crates/om-server/src/mlx.rs from mlx::<impl Default for MlxConfig>
+crates/om-server/src/mlx.rs from mlx::<impl Default for MlxConfig>::default x2
+crates/om-server/src/mlx.rs from mlx::served_piece
+crates/om-server/src/mlx.rs from mlx::plan_sourced
+crates/om-server/src/mlx.rs from mlx::check_overlap
+crates/om-server/src/mlx.rs from mlx::check_step_program
+crates/om-server/src/mlx.rs from mlx::check_draft
+crates/om-server/src/mlx.rs from mlx::default_draft x2
+crates/om-server/src/mlx.rs from mlx::check_math
+crates/om-server/src/mlx.rs from mlx::backend_config
+crates/om-server/src/mlx.rs from mlx::start
+## om-server::mlx::<impl MlxConfig>::states_outside_pool  (none)
+## om-server::mlx::<impl Proven>::on  (none)
+## om-server::mlx::<impl Proven>::pinned_answer_on  (none)
+## om-server::mlx::<impl Proven>::pinned_answer  (none)
+## om-server::mlx::proven
+crates/om-server/src/mlx.rs from mlx::checkpoint_facts
+## om-server::mlx::check_build
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+crates/om-server/src/tap.rs from tap::run
+crates/om-server/src/tap.rs from tap::live
+crates/om-server/src/tap.rs from tap::live::trace
+## om-server::mlx::executor_runs
+crates/om-server/src/mlx.rs from mlx::agree
+## om-server::mlx::DISPATCH_ROWS_MAX  (none)
+## om-server::mlx::ServedKernels
+crates/om-server/src/intel.rs from intel::write_variants
+crates/om-server/src/mlx.rs from mlx::<impl ServedKernels>
+crates/om-server/src/mlx.rs from mlx::served_kernels
+crates/om-server/src/mlx.rs from mlx::agree x2
+crates/om-server/src/mlx.rs from mlx::Attached
+crates/om-server/src/mlx.rs from mlx::attach_lines
+## om-server::mlx::<impl ServedKernels>::binding  (none)
+## om-server::mlx::served_kernels
+crates/om-server/src/intel.rs from intel::write_served
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+## om-server::mlx::Attached
+crates/om-server/src/main.rs from AttachedEngine::Mlx
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint x2
+crates/om-server/src/mlx.rs from mlx::attached_entries
+crates/om-server/src/mlx.rs from mlx::start x2
+## om-server::mlx::settings
+crates/om-server/src/mlx.rs from mlx::attach_checkpoint
+crates/om-server/src/mlx.rs from mlx::attached_entries
+crates/om-server/src/tap.rs from tap::live
+crates/om-server/src/tap.rs from tap::live::trace
+## om-server::private::OWNER_ONLY  (none)
+## om-server::private::keep_empty
+crates/om-server/src/backend.rs from backend::prepare_run_dir
+crates/om-server/src/relay.rs from relay::<impl Record>::create
+crates/om-server/src/tap.rs from tap::write_out
+## om-server::private::keep
+crates/om-server/src/backend.rs from backend::restore_points_dir
+## om-server::private::NotOwn
+crates/om-server/src/backend.rs from backend::restore_points_dir x5
+crates/om-server/src/private.rs from private::entries_are_own x4
+## om-server::private::entries_are_own
+crates/om-server/src/backend.rs from backend::restore_points_dir
+## om-server::reference::PAGE_TOKENS
+crates/om-server/src/reference.rs from reference::scheduler_config
+## om-server::reference::ReferenceConfig
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from EngineConfig::Reference
+crates/om-server/src/main.rs from AttachedEngine::Reference
+crates/om-server/src/reference.rs from reference::<impl Default for ReferenceConfig>
+crates/om-server/src/reference.rs from reference::<impl Default for ReferenceConfig>::default x2
+crates/om-server/src/reference.rs from reference::scheduler_config
+crates/om-server/src/reference.rs from reference::start
+## om-server::reference::attach_checkpoint
+crates/om-server/src/main.rs from attach
+## om-server::reference::attach
+crates/om-server/src/reference.rs from reference::attach_checkpoint
+## om-server::reference::REFERENCE_KERNELS
+crates/om-server/src/reference.rs from reference::attach
+crates/om-server/src/reference.rs from reference::engine_spec
+## om-server::reference::attached_entries
+crates/om-server/src/main.rs from verify
+crates/om-server/src/reference.rs from reference::start
+## om-server::reference::engine_spec
+crates/om-server/src/main.rs from verify
+## om-server::reference::scheduler_config
+crates/om-server/src/reference.rs from reference::start
+## om-server::reference::start
+crates/om-server/src/main.rs from start
+## om-server::relay::CHAIN_TAG
+crates/om-server/src/relay.rs from relay::chain_next
+## om-server::relay::MAX_REPLY_BYTES
+crates/om-server/src/relay.rs from relay::request
+## om-server::relay::PASSED_HEADERS
+crates/om-server/src/relay.rs from relay::<impl Record>::exchange
+crates/om-server/src/relay.rs from relay::verify
+crates/om-server/src/relay.rs from relay::request
+## om-server::relay::MAX_PASSED_HEADER_BYTES
+crates/om-server/src/relay.rs from relay::request
+## om-server::relay::UpstreamUrl
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from RelaySource::Live
+crates/om-server/src/relay.rs from relay::<impl UpstreamUrl>
+crates/om-server/src/relay.rs from relay::<impl UpstreamUrl>::parse x2
+crates/om-server/src/relay.rs from relay::Mode::Live
+crates/om-server/src/relay.rs from relay::connect
+crates/om-server/src/relay.rs from relay::call
+crates/om-server/src/relay.rs from relay::request
+## om-server::relay::<impl UpstreamUrl>::parse
+crates/om-server/src/main.rs from parse_relay
+## om-server::relay::<impl UpstreamUrl>::display  (none)
+## om-server::relay::UpstreamKey
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/relay.rs from relay::<impl UpstreamKey>
+crates/om-server/src/relay.rs from relay::<impl UpstreamKey>::new x2
+crates/om-server/src/relay.rs from relay::<impl std::fmt::Debug for UpstreamKey>
+crates/om-server/src/relay.rs from relay::Mode::Live
+## om-server::relay::<impl UpstreamKey>::new
+crates/om-server/src/main.rs from open_relay
+## om-server::relay::<impl UpstreamKey>::expose  (none)
+## om-server::relay::Mode
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from open_relay x2
+crates/om-server/src/main.rs from run x3
+crates/om-server/src/relay.rs from relay::RelayConfig
+crates/om-server/src/relay.rs from relay::<impl Record>::create x3
+crates/om-server/src/relay.rs from relay::<impl Relay>::open x3
+crates/om-server/src/relay.rs from relay::<impl Relay>::exchange x3
+crates/om-server/src/relay.rs from relay::info_json x3
+## om-server::relay::RelayConfig
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from open_relay
+crates/om-server/src/relay.rs from relay::<impl Record>::create
+crates/om-server/src/relay.rs from relay::Relay
+crates/om-server/src/relay.rs from relay::<impl Relay>::open
+crates/om-server/src/relay.rs from relay::<impl Relay>::config
+## om-server::relay::Answer
+crates/om-server/src/relay.rs from relay::<impl Record>::exchange
+crates/om-server/src/relay.rs from relay::Exchange
+crates/om-server/src/relay.rs from relay::verify
+crates/om-server/src/relay.rs from relay::Replayable
+crates/om-server/src/relay.rs from relay::Relayed
+crates/om-server/src/relay.rs from relay::<impl Relay>::replayed
+crates/om-server/src/relay.rs from relay::call
+crates/om-server/src/relay.rs from relay::request x2
+crates/om-server/src/relay_report.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::read_reply
+## om-server::relay::NotPassed
+crates/om-server/src/relay.rs from relay::<impl NotPassed>
+crates/om-server/src/relay.rs from relay::<impl NotPassed>::ALL x6
+crates/om-server/src/relay.rs from relay::<impl NotPassed>::word x6
+crates/om-server/src/relay.rs from relay::<impl NotPassed>::of_word
+crates/om-server/src/relay.rs from relay::<impl NotPassed>::text x6
+crates/om-server/src/relay.rs from relay::Fault::NotPassed
+crates/om-server/src/relay.rs from relay::Exchange
+crates/om-server/src/relay.rs from relay::<impl Relay>::open
+crates/om-server/src/relay.rs from relay::not_passed x6
+## om-server::relay::<impl NotPassed>::word  (none)
+## om-server::relay::Fault
+crates/om-server/src/relay.rs from relay::<impl Fault>
+crates/om-server/src/relay.rs from relay::<impl Fault>::word x12
+crates/om-server/src/relay.rs from relay::<impl Fault>::message x12
+crates/om-server/src/relay.rs from relay::<impl Record>::exchange x2
+crates/om-server/src/relay.rs from relay::Replayable
+crates/om-server/src/relay.rs from relay::Relayed
+crates/om-server/src/relay.rs from relay::<impl Relay>::open x3
+crates/om-server/src/relay.rs from relay::<impl Relay>::replayed x2
+crates/om-server/src/relay.rs from relay::<impl Relay>::exchange x3
+crates/om-server/src/relay.rs from relay::proxy_for x5
+crates/om-server/src/relay.rs from relay::tunnel x7
+crates/om-server/src/relay.rs from relay::tls x7
+crates/om-server/src/relay.rs from relay::connect x3
+crates/om-server/src/relay.rs from relay::call
+crates/om-server/src/relay.rs from relay::request x8
+## om-server::relay::FAULT_WORDS
+crates/om-server/src/relay.rs from relay::known_fault
+## om-server::relay::<impl Fault>::word  (none)
+## om-server::relay::<impl Fault>::message  (none)
+## om-server::relay::<impl Fault>::status  (none)
+## om-server::relay::Record
+crates/om-server/src/relay.rs from relay::<impl Record>
+crates/om-server/src/relay.rs from relay::<impl Record>::create x2
+crates/om-server/src/relay.rs from relay::Relay
+## om-server::relay::<impl Record>::create
+crates/om-server/src/relay.rs from relay::<impl Relay>::open
+## om-server::relay::<impl Record>::exchange  (none)
+## om-server::relay::<impl Record>::head  (none)
+## om-server::relay::<impl Record>::count  (none)
+## om-server::relay::Exchange
+crates/om-server/src/relay.rs from relay::Verified
+crates/om-server/src/relay.rs from relay::verify
+## om-server::relay::Verified
+crates/om-server/src/relay.rs from relay::verify x2
+## om-server::relay::verify
+crates/om-server/examples/stream_clock.rs from recorded
+crates/om-server/src/draft_walk.rs from draft_walk
+crates/om-server/src/draft_walk.rs from draft_walk::report
+crates/om-server/src/main.rs from relay_verify
+crates/om-server/src/relay.rs from relay::<impl Relay>::open
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive
+crates/om-server/src/relay_report.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::report
+## om-server::relay::Relay
+crates/om-server/src/http.rs from http::ServerConfig
+crates/om-server/src/http.rs from http::relay_route
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from open_relay
+crates/om-server/src/main.rs from run
+crates/om-server/src/relay.rs from relay::<impl PartialEq for Relay>
+crates/om-server/src/relay.rs from relay::<impl PartialEq for Relay>::eq
+crates/om-server/src/relay.rs from relay::<impl Eq for Relay>
+crates/om-server/src/relay.rs from relay::<impl Relay>
+crates/om-server/src/relay.rs from relay::<impl Relay>::open x2
+crates/om-server/src/relay.rs from relay::info_json
+## om-server::relay::Relayed
+crates/om-server/src/relay.rs from relay::<impl Relay>::exchange x2
+## om-server::relay::Unforwardable
+crates/om-server/src/http.rs from http::relay_route
+crates/om-server/src/relay.rs from relay::<impl Relay>::forwardable x7
+## om-server::relay::<impl Relay>::open
+crates/om-server/src/main.rs from open_relay
+## om-server::relay::<impl Relay>::stop  (none)
+## om-server::relay::<impl Relay>::config  (none)
+## om-server::relay::<impl Relay>::state  (none)
+## om-server::relay::<impl Relay>::forwardable  (none)
+## om-server::relay::info_json
+crates/om-server/src/http.rs from http::engine_info
+## om-server::relay_load::Served
+crates/om-server/src/relay_load.rs from relay_load::Load
+crates/om-server/src/relay_load.rs from relay_load::drive
+## om-server::relay_load::Skipped
+crates/om-server/src/relay_load.rs from relay_load::Load
+crates/om-server/src/relay_load.rs from relay_load::drive
+## om-server::relay_load::Load
+crates/om-server/src/relay_load.rs from relay_load::<impl Load>
+crates/om-server/src/relay_load.rs from relay_load::drive x2
+## om-server::relay_load::<impl Load>::render  (none)
+## om-server::relay_report::Inputs
+crates/om-server/src/main.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::report
+## om-server::relay_report::report
+crates/om-server/src/main.rs from relay_report
+## om-server::tap::ENTROPY_LIMIT
+crates/om-server/src/tap.rs from tap::write_out
+## om-server::tap::MAGIC
+crates/om-server/src/tap.rs from tap::<impl HiddenAtom>::encode
+crates/om-server/src/tap.rs from tap::<impl HiddenAtom>::decode
+## om-server::tap::entropy_bits
+crates/om-server/src/tap.rs from tap::candidate
+## om-server::tap::HiddenAtom
+crates/om-server/src/tap.rs from tap::<impl HiddenAtom>
+crates/om-server/src/tap.rs from tap::<impl HiddenAtom>::decode x2
+crates/om-server/src/tap.rs from tap::candidate x2
+crates/om-server/src/tap.rs from tap::Trace
+crates/om-server/src/tap.rs from tap::live::follow
+## om-server::tap::<impl HiddenAtom>::encode  (none)
+## om-server::tap::<impl HiddenAtom>::decode  (none)
+## om-server::tap::candidate
+crates/om-server/src/tap.rs from tap::live::follow
+## om-server::tap::TapArgs
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from Command::Tap
+crates/om-server/src/main.rs from parse_tap
+crates/om-server/src/tap.rs from tap::run x2
+crates/om-server/src/tap.rs from tap::live::trace
+## om-server::tap::run  (none)
+## om-server::tap::run  (none)
+## om-server::text::Prepared
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::run_text x2
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/text.rs from text::<impl TextEdge>::prepare x2
+## om-server::text::ForcedReply
+crates/om-server/src/text.rs from text::<impl TextEdge>::forced_reply x2
+## om-server::text::TextRoute
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::answer x2
+crates/om-server/src/http.rs from http::text_route
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/relay_report.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::report
+crates/om-server/src/reply.rs from reply
+crates/om-server/src/reply.rs from reply::Shape
+crates/om-server/src/reply.rs from reply::<impl Shape>::base x3
+crates/om-server/src/reply.rs from reply::<impl Shape>::collected x3
+crates/om-server/src/reply.rs from reply::<impl Shape>::stream_object x3
+crates/om-server/src/reply.rs from reply::<impl Shape>::opening x3
+crates/om-server/src/reply.rs from reply::<impl Shape>::chunk x3
+crates/om-server/src/reply.rs from reply::<impl Shape>::closing x3
+crates/om-server/src/text.rs from text::Prepared
+crates/om-server/src/text.rs from text::<impl TextEdge>::prepare x4
+## om-server::text::TextEdge
+crates/om-server/examples/stream_clock.rs from om-server#example=stream_clock (crate root)
+crates/om-server/examples/stream_clock.rs from recorded
+crates/om-server/src/atom_store.rs from atom_store
+crates/om-server/src/atom_store.rs from atom_store::build
+crates/om-server/src/draft_walk.rs from draft_walk
+crates/om-server/src/draft_walk.rs from draft_walk::report
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::ServerConfig
+crates/om-server/src/http.rs from http::run_text
+crates/om-server/src/lib.rs from om-server (crate root)
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from run_relay_load
+crates/om-server/src/main.rs from run
+crates/om-server/src/relay_load.rs from relay_load
+crates/om-server/src/relay_load.rs from relay_load::drive
+crates/om-server/src/relay_report.rs from relay_report
+crates/om-server/src/relay_report.rs from relay_report::Inputs
+crates/om-server/src/reply.rs from reply
+crates/om-server/src/reply.rs from reply::Writer
+crates/om-server/src/reply.rs from reply::<impl Writer>::new
+crates/om-server/src/text.rs from text::<impl TextEdge>
+crates/om-server/src/text.rs from text::<impl TextEdge>::load x2
+crates/om-server/src/text.rs from text::<impl TextEdge>::new x2
+crates/om-server/src/text.rs from text::<impl TextEdge>::named
+## om-server::text::<impl TextEdge>::load
+crates/om-server/examples/stream_clock.rs from serve
+crates/om-server/src/main.rs from scope_table_matches
+crates/om-server/src/main.rs from relay_draft
+crates/om-server/src/main.rs from recall_store_build x2
+crates/om-server/src/main.rs from relay_report
+crates/om-server/src/main.rs from main
+## om-server::text::<impl TextEdge>::new  (none)
+## om-server::text::<impl TextEdge>::named  (none)
+## om-server::text::<impl TextEdge>::model_name  (none)
+## om-server::text::<impl TextEdge>::program  (none)
+## om-server::text::<impl TextEdge>::prepare  (none)
+## om-server::text::<impl TextEdge>::stop_tokens  (none)
+## om-server::text::<impl TextEdge>::forced_reply  (none)
+## om-server::text::chat_history
+crates/om-reuse/src/corpus.rs from corpus::convert_session
+## om-server::tls::TlsRefusal
+crates/om-server/src/tls.rs from tls::<impl fmt::Display for TlsRefusal>
+crates/om-server/src/tls.rs from tls::<impl fmt::Display for TlsRefusal>::fmt x9
+crates/om-server/src/tls.rs from tls::<impl std::error::Error for TlsRefusal>
+crates/om-server/src/tls.rs from tls::read x6
+crates/om-server/src/tls.rs from tls::pair x5
+crates/om-server/src/tls.rs from tls::<impl TlsEdge>::load x2
+crates/om-server/src/tls.rs from tls::<impl TlsEdge>::reload
+## om-server::tls::TlsEdge
+crates/om-server/examples/stream_clock.rs from om-server#example=stream_clock (crate root)
+crates/om-server/src/http.rs from http
+crates/om-server/src/http.rs from http::ServerConfig
+crates/om-server/src/http.rs from http::Secured
+crates/om-server/src/main.rs from om-server#bin=om-server (crate root)
+crates/om-server/src/main.rs from <impl TlsArgs>::open
+crates/om-server/src/main.rs from read_again_on_sighup
+crates/om-server/src/main.rs from run
+crates/om-server/src/tls.rs from tls::<impl fmt::Debug for TlsEdge>
+crates/om-server/src/tls.rs from tls::<impl PartialEq for TlsEdge>
+crates/om-server/src/tls.rs from tls::<impl PartialEq for TlsEdge>::eq
+crates/om-server/src/tls.rs from tls::<impl Eq for TlsEdge>
+crates/om-server/src/tls.rs from tls::<impl TlsEdge>
+crates/om-server/src/tls.rs from tls::<impl TlsEdge>::load x2
+## om-server::tls::<impl TlsEdge>::load
+crates/om-server/examples/stream_clock.rs from serve
+crates/om-server/src/main.rs from <impl TlsArgs>::open
+## om-server::tls::<impl TlsEdge>::reload  (none)
+## om-server::tls::<impl TlsEdge>::certificate  (none)
+## om-server::tls::<impl TlsEdge>::failed  (none)
+## om-server::width_store::ArchAnswer
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>::new
+## om-server::width_store::WidthFile
+crates/om-server/src/backend.rs from backend
+crates/om-server/src/backend.rs from backend::Backend
+crates/om-server/src/backend.rs from backend::<impl Backend>::width_file
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>
+crates/om-server/src/width_store.rs from width_store::<impl WidthFile>::new x2
+## om-server::width_store::<impl WidthFile>::new
+crates/om-server/src/backend.rs from backend::<impl Backend>::start
+## om-server::width_store::<impl WidthFile>::path  (none)
+## om-server::width_store::<impl WidthFile>::seeds  (none)
+## om-server::width_store::<impl WidthFile>::merge_run  (none)
