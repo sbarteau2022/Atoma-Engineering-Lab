@@ -1,0 +1,28 @@
+om-harness-model: predictions, written before they were measured.
+Written 2026-12-29 on e5ce33f2.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (MDL-1 to MDL-6, so not predictions): crates/om-harness-model/.10x/notes/SITREP.md.
+If this layer fails, a run is done or recorded wrongly while its record looks sound; the replay of the run and the second reading of a dispatch
+record still stand against it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  The dispatch and govern record readers, 100,000 changed records each (cut, joined, bytes turned, chain worked out again), after the fixes:
+    0 panics. Wrong with one.
+A2  The two readers of the chain (dispatch's and govern's), before they are joined, on 100,000 changed records: they differ on at least one
+    input, in a number written with a sign or a leading zero. Wrong with 0 differences.
+A3  After they are joined, every record the present tests write is read, and written again byte for byte: 0 differences. Wrong with one.
+A4  The crate ends the audit with every fix in at 39,600 source lines or fewer. Wrong at 39,601 or over.
+A5  With tests, under 10 % of the planted faults in the record readers and in memory.rs pass unnoticed. Wrong at 10 % or over.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now.
+
+B1  A record of an agent's run that a second program checks offline (hash chained, and able to replay the run) is a documented part of at least
+    one widely used coding agent harness.                                                                       (60 %, by 31 Dec 2028)
+    Seen: NovaFabric (arXiv 2609.12582, abstract only) does it beside a harness and reports that its own replay of file-writing agents failed.
+    Taken here: the loop already replays a run. The step not taken: a checker written apart from the writer.
+    Wrong if no such harness documents it by 31 Dec 2028.
+B2  A memory store for agents states what is on disk after a failed flush and tests it with injected faults.      (30 %, by 31 Dec 2028)
+    Seen: fault injection of this kind is established for databases (LazyFS, PVLDB 17, 2024; only a search summary read).
+    Wrong if no widely used agent memory store documents such a test by 31 Dec 2028.
