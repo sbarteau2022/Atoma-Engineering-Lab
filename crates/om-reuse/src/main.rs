@@ -38,6 +38,7 @@ mod helix0;
 mod mem2;
 mod mem2c;
 mod mem2d;
+mod mem2p;
 mod mem2x;
 mod mem4;
 mod mem4_sched;
@@ -67,6 +68,7 @@ const USAGE: &str = "usage: om-reuse corpus --tokenizer DIR --split FILE --out F
        om-reuse mem2x LOAD [--arms]
        om-reuse mem2c LOAD [--excluded FILE] [--budget-ids ruled]
        om-reuse mem2d LOAD --code-commit HEX [--excluded FILE] [--budget-ids ruled] [--ruled-out FILE] [--timing]
+       om-reuse mem2p LOAD [--code-commit HEX] [--excluded FILE] [--recorded FILE]
        om-reuse helix0 LOAD --code-commit HEX [--excluded FILE] [--rows FILE]
        om-reuse ktrace LOAD --out DIR
        om-reuse ktrace2 LOAD --out DIR
@@ -91,6 +93,7 @@ fn main() {
         "ktrace" => mem2::cmd_ktrace(rest),
         "mem2c" => mem2c::cmd_mem2c(rest),
         "mem2d" => mem2d::cmd_mem2d(rest),
+        "mem2p" => mem2p::cmd_mem2p(rest),
         "mem2x" => mem2x::cmd_mem2x(rest),
         "mem4" => mem4::cmd_mem4(rest),
         "mem4-sched" => mem4_sched::cmd(rest),
@@ -186,7 +189,7 @@ mod tests {
             .filter_map(|l| l.trim().strip_prefix('"')?.split_once("\" =>"))
             .map(|(c, _)| c)
             .collect();
-        assert_eq!(cmds.len(), 13, "{cmds:?}");
+        assert_eq!(cmds.len(), 14, "{cmds:?}");
         for c in cmds {
             assert!(
                 super::USAGE.contains(&format!("om-reuse {c} ")),
