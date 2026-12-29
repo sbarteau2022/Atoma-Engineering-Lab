@@ -75,13 +75,15 @@ pub fn verdict(legs: &[ReplayLeg]) -> LegVerdict {
     }
 }
 
-/// The store in `dir`. `DirStore::open` makes a folder that is missing; a
-/// replay makes nothing.
+/// The store in `dir`, which has to be there.
 fn store(dir: &Path) -> Result<DirStore, String> {
-    if !dir.is_dir() {
-        return Err(at("the run's store is not there", dir.display()));
-    }
-    DirStore::open(dir).map_err(|e| e.to_string())
+    DirStore::open_recorded(dir).map_err(|e| {
+        if dir.is_dir() {
+            e.to_string()
+        } else {
+            at("the run's store is not there", dir.display())
+        }
+    })
 }
 
 /// One `om-loop` run, whose log ends at `head`.

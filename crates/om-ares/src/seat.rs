@@ -233,14 +233,9 @@ pub(crate) fn asks(
     Ok((open, nudges))
 }
 
-/// The coordinator's store. It stands since the coordinator opened, and
-/// opening would make one that is missing.
+/// The coordinator's store, which stands since the coordinator opened.
 fn store_of(run: &Path) -> Result<DirStore, String> {
-    let store = run.join("coord/store");
-    if !store.is_dir() {
-        return Err("edge.seat: the coordinator's store is not there".into());
-    }
-    DirStore::open(store).map_err(|e| e.to_string())
+    DirStore::open_recorded(run.join("coord/store")).map_err(|e| format!("edge.seat: {e}"))
 }
 
 fn words(bytes: &[u8]) -> String {

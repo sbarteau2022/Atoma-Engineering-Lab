@@ -1,7 +1,7 @@
 # om-ares: SITREP
 
-Crate 32 to 37 group, set F. Written 2026-12-29 on `e5ce33f2`, before any fix. Decisions and results go into ONE_MIND §3.3.2; this note is the working brief.
-Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-ares/PREREG.txt`.
+Crate 32 to 37 group, set F. Written 2026-12-29 on `e5ce33f2`; AR-1 to AR-4 are fixed in the commit that brought this text. Decisions and results go into ONE_MIND §3.3.2; this note is the working brief.
+Call graph: `graph.txt` beside this file. Predictions: `evidence/crate-audit/om-ares/PREREG.txt`; what they became: `RESULTS.txt` beside it.
 
 **Goal.** The app edge (ONE_MIND §3.4.2.1): a loopback HTTP listener behind `om-gate` that shows the runs of one root after verifying them, replays them, starts them from a plan library, takes a person's acts on a run under way, and serves the page of `apps/ares`.
 **Dependents.** The `om-ares` binary and the page. om-harness-model and om-report use its readers and view types. `bindings/ares/view.ts` is generated from `view`.
@@ -25,8 +25,10 @@ No wrong result, panic or lost bound was found. The four findings are repeats an
 
 **Kept and why.** The body reader: `om-server` counts a byte budget across bodies, and here the bound of one body times the bound of connections is 16 MiB. No heartbeat on a stream, as ONE_MIND §3.4.2.1 says. Nothing was found dead.
 
-**Run.** `cargo test -p om-ares`: all passed. Clippy with `-D warnings` clean.
+**Run.** `cargo test -p om-ares`: 76 passed. om-harness-model `app_edge` (10) and `app_page` (in Chromium) pass. Clippy with `-D warnings` clean.
 
-**Not read or not shown.** The tests of the crate were not read, but for the first part of `tests/serve.rs`; nor `apps/ares/test/page.mjs` and `app.css`. The page was not driven in a browser here. The start and seat routes were not driven on the edge here.
+**Read.** After the list above was made: all tests of the crate, `apps/ares/test/page.mjs` and `app.css`. No test was found that asserts nothing or repeats another. The page was driven in Chromium by `app_page`: load, replay, a refused start and act, an agent's markup and turned-around text shown as characters and numbers.
+
+**Not shown.** AR-4 has no test. The start and seat routes were driven only through the page.
 
 **Open questions for the owner.** None.

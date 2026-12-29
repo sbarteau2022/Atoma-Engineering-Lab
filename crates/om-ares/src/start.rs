@@ -16,7 +16,6 @@
 //! source file is carried.
 
 use std::fs::{File, TryLockError};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::{Duration, Instant};
@@ -46,14 +45,12 @@ fn place(root: &Path, run: &Started) -> PathBuf {
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    om_private::new_own(path)
-        .and_then(|mut f| f.write_all(bytes))
-        .map_err(|e| {
-            at(
-                "cannot write a file of the start",
-                format!("{}: {e}", path.display()),
-            )
-        })
+    om_private::write_new_own(path, bytes).map_err(|e| {
+        at(
+            "cannot write a file of the start",
+            format!("{}: {e}", path.display()),
+        )
+    })
 }
 
 /// Starts the process of `run`. It is given the files of the run's start, the
