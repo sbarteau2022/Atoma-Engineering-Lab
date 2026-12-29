@@ -386,7 +386,8 @@ pub(crate) fn words(text: &str) -> (usize, bool) {
     let Some(at) = text.rfind('<') else {
         return (text.len(), false);
     };
-    let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    // From the line's break on: the trim below takes it.
+    let line = text[..at].rfind('\n').unwrap_or(0);
     let starts_line = text[line..at].trim_start().is_empty();
     let may = |mark: &str| mark.starts_with(&text[at..]);
     let held = may(CALL_OPEN) || (starts_line && LEFT_OPEN.iter().any(|m| may(m)));
@@ -541,6 +542,20 @@ mod tests {
         let c = read_calls(text, &shell()).unwrap().unwrap();
         assert_eq!((c.calls.len(), &*c.calls[0].name), (1, "shell"));
         c.calls[0].arguments.clone()
+    }
+
+    #[test]
+    fn a_value_is_the_declared_type_when_it_spells_one() {
+        for (value, ty, read) in [
+            ("False", "boolean", "false"),
+            ("2.5", "number", "2.5"),
+            (r#"{"a":1}"#, "object", r#"{"a":1}"#),
+            ("x", "object", r#""x""#),
+        ] {
+            assert_eq!(typed(value, Some(ty)), json(read), "{value} {ty}");
+        }
+        assert!(can_be_name("its", &"a".repeat(MAX_NAME_BYTES), 0).is_ok());
+        assert!(can_be_name("its", &"a".repeat(MAX_NAME_BYTES + 1), 0).is_err());
     }
 
     #[test]
@@ -949,7 +964,8 @@ mod tests {
         let read: Json = serde_json::from_str(&format!("{{{members}\"z\":0}}")).unwrap();
         assert!(matches!(read, Json::Object(m) if m.len() == 200_001));
         assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
-        for twice in ["m0000007", "m0100000"] {
+        // The first, the one the set is begun after, and one far in.
+        for twice in ["m0000007", "m0000032", "m0100000"] {
             let text = format!("{{{members}\"{twice}\":0}}");
             let said = serde_json::from_str::<Json>(&text).unwrap_err();
             assert!(said.to_string().contains("appears twice"), "{said}");

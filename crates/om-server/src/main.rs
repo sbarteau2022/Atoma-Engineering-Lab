@@ -1101,39 +1101,17 @@ impl DraftFlags {
     }
 }
 
-/// Refuses a scope store whose byte table is not the tokenizer's in `dir`,
-/// naming the first id that differs: the scope key reads a context's text
-/// through the table, so another tokenizer's table would type the wrong text.
+/// Refuses a scope store whose byte table is not the tokenizer's in `dir`
+/// ([`TextEdge::check_table`]).
 fn scope_table_matches(
     store: &om_torus::recall_store::Store,
     dir: &std::path::Path,
 ) -> Result<(), String> {
-    let edge =
-        TextEdge::load(dir).map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?;
-    let program = edge.program();
-    let table = store
-        .pieces()
-        .ok_or("--recall-rule scope: the store has no byte table")?;
-    if table.len() != program.id_count() {
-        return Err(format!(
-            "--recall-rule scope: the store's byte table has {} ids, the tokenizer in {} has {}",
-            table.len(),
-            dir.display(),
-            program.id_count()
-        ));
-    }
-    for id in 0..table.len() as u32 {
-        if table.get(id) != program.bytes_of(id) {
-            return Err(format!(
-                "--recall-rule scope: id {id} has other bytes in the store's table than in the tokenizer in {}",
-                dir.display()
-            ));
-        }
-    }
-    Ok(())
+    TextEdge::load(dir)
+        .map_err(|e| format!("--tokenizer-dir {}: {e}", dir.display()))?
+        .check_table(store.pieces(), dir)
 }
 
-/// A count of at least 1.
 fn parse_count(flag: &str, v: &str) -> Result<u32, String> {
     match v.parse::<u32>() {
         Ok(n) if n >= 1 => Ok(n),
@@ -3383,11 +3361,13 @@ fn attach(
     if let Some(dir) = tokenizer_dir {
         // The text routes tokenize with --tokenizer-dir; the engine's identity
         // binds the tokenizer of --model. They must be the same one.
-        let same = om_discover::vocabulary(dir)?.digest()
-            == om_discover::vocabulary(model)?.digest()
-            && om_discover::template(dir)?.source_digest()
-                == om_discover::template(model)?.source_digest();
-        if !same {
+        let read = |d| {
+            Ok::<_, om_ir::OmError>((
+                *om_discover::vocabulary(d)?.digest(),
+                *om_discover::template(d)?.source_digest(),
+            ))
+        };
+        if read(dir)? != read(model)? {
             return Err(om_ir::OmError::Refused(format!(
                 "server.engine: --tokenizer-dir is not the tokenizer of --model (tokenizer_dir={}, model={})",
                 dir.display(),

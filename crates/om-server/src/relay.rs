@@ -892,16 +892,6 @@ impl Drop for InFlight<'_> {
     }
 }
 
-/// Two relays are the same only when they are the same relay: each owns its
-/// record. (The edge's configuration compares by value.)
-impl PartialEq for Relay {
-    fn eq(&self, other: &Relay) -> bool {
-        std::ptr::eq(self, other)
-    }
-}
-
-impl Eq for Relay {}
-
 /// What the edge answers for one request.
 #[derive(Debug)]
 pub struct Relayed {

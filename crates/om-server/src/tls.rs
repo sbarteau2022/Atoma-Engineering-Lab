@@ -347,16 +347,6 @@ impl fmt::Debug for TlsEdge {
     }
 }
 
-/// Two are equal only when they are the same one: each holds its own pair.
-/// (The edge's configuration compares by value.)
-impl PartialEq for TlsEdge {
-    fn eq(&self, other: &TlsEdge) -> bool {
-        std::ptr::eq(self, other)
-    }
-}
-
-impl Eq for TlsEdge {}
-
 impl TlsEdge {
     /// Reads the two files, or says why the pair is not taken.
     pub fn load(cert: &Path, key: &Path) -> Result<TlsEdge, TlsRefusal> {

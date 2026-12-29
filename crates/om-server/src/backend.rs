@@ -1123,6 +1123,14 @@ mod tests {
             let mode = std::fs::metadata(dir).unwrap().permissions().mode() & 0o7777;
             assert_eq!(mode, 0o700, "{}", dir.display());
         }
+        // Any other failure to read it is said, not passed over.
+        let file = base.join("file");
+        std::fs::write(&file, b"").unwrap();
+        let refused = prepare_run_dir(&file).unwrap_err().to_string();
+        assert!(
+            refused.contains("cannot read the run directory"),
+            "{refused}"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
