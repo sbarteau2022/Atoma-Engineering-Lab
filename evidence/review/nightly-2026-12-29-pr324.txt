@@ -1,0 +1,38 @@
+Night review 2026-12-29, PR 324 (claude/spill-off-step, packet MEM-9: restore points written off the step).
+Provenance: written in this repository by the nightly review run. Cloud container, Linux x86-64, 4 cores, cargo +1.100.1.
+
+Main merged up to: 63cf4f1705c90228f81d961614a49210c85b9b75d89a5e828a2ae6fddcbc45ce (the branch already held it; no merge commit needed).
+
+Scoped checks at 4fbad29e51667404ac2d3a7e31ad3810777ac2f5581588718867335d10a004be
+  cargo fmt -p om-drive -- --check: ok
+  cargo clippy -p om-drive --all-targets -- -D warnings: ok
+  cargo test -p om-drive: 288 passed, 0 failed (39 test binaries; 287 before the night's test was added)
+  cargo check -p om-server -p om-seal -p om-harness-model --all-targets (direct users of om-drive; the public
+    changes are Driver::close_restore_points, RestoreStore::spill/spill_page taking owned bytes, rows taking &mut): ok
+  python3 scripts/docs/fold_log.py --check-pr origin/main: ok
+  om-freeze verify: 26 entries ok; check holes, boundary, doc, claims, wiring, prov syn, intake parity: ok
+  scripts/docs/check_readme.py: README OK; check_crate_limits.py: OK; check_crate_math.py: OK
+  Repeat runs: restore:: unit tests 120 of 120 pass after the fix below; tests/restore_points.rs 15 of 15.
+Scoped CI: the GitHub gate run on the pushed head (see the PR's checks).
+
+Mutants, one at a time, each against the tests named:
+  A  spill_kind does not wait for a block still waiting for the writer        SURVIVED (lib restore::), now CAUGHT (a_held_writer...: unwritten left at 4096)
+  B  spill_kind has no limit on what waits (UNWRITTEN_MOST)                    SURVIVED (lib restore::), now CAUGHT (a_held_writer...: 134217792 waited)
+  C  restore never checks a file's digest                                      CAUGHT (a_changed_short_or_unknown_restore_point_is_refused_by_name)
+  D  the budget rises while bytes still wait (pipeline.rs)                     CAUGHT (the_budget_is_half_the_disk_and_moves_both_ways)
+  E  a service with no record directory does not close the restore points     CAUGHT (a_last_write_that_fails_is_returned_at_the_end_of_the_run)
+  F  Driver::finish drops the restore points' failure                          CAUGHT (a_last_write_that_fails_is_returned_at_the_end_of_the_run)
+
+Findings and fixes (commits on this branch)
+  1. crates/om-drive/src/restore.rs: mutants A and B survived because an unheld writer finishes each file before the next
+     call, so neither wait was ever reached in a test. Added held() (the writer is held on a FIFO at the file's temporary
+     name until released) and a_held_writer_bounds_what_waits_and_a_respill_waits_for_its_file. Commit 94a172d1.
+  2. crates/om-drive/src/restore.rs after_a_failed_write_every_call_returns_its_error_and_none_waits failed 10 of 80 runs
+     of restore:: here: the writer had answered before the second spill, which then returned the failure first, as the
+     store is meant to do, and the test unwrapped it. The second spill may now return the failure, and then it must equal
+     the one flush returns. The code was right; the test was not. Commit 4fbad29e.
+  No other finding. The §3.5.6 text and the §8.8 MEM-9 row are in the change; the adjustment-log row is a file.
+  The timings in evidence/metal4/spill-off-step were not re-run (hosted M1 run 52333675837); the read script
+  run/read.py was read, not re-run against new logs.
+
+CERTIFIED: PR 324 at 4fbad29e51667404ac2d3a7e31ad3810777ac2f5581588718867335d10a004be

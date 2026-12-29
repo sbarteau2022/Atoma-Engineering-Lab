@@ -912,14 +912,100 @@ mod tests {
         s
     }
 
+    /// A writer held on the file of block `[9; 32]` until `release` is sent:
+    /// its temporary name is a FIFO, which no write gets past until it is read.
+    #[cfg(unix)]
+    fn held(dir: &Path) -> (RestoreStore, Sender<()>, JoinHandle<()>) {
+        let s = RestoreStore::open(dir).unwrap();
+        let fifo = dir.join(format!("{}.snap.tmp", hex(&[9; 32])));
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+        let (release, go) = channel::<()>();
+        let reader = std::thread::spawn(move || {
+            let _ = go.recv();
+            let mut sink = Vec::new();
+            std::fs::File::open(&fifo)
+                .unwrap()
+                .read_to_end(&mut sink)
+                .unwrap();
+        });
+        (s, release, reader)
+    }
+
+    /// Night review 2026-12-29 (PR 324): with the writer held, a second spill of a
+    /// block whose file is still waiting waits for that file, so the count of what
+    /// waits comes back to 0 and the block gives back its last bytes; and no spill
+    /// takes more than the limit into memory. Both passed with the waits removed,
+    /// because an unheld writer is done before the next call.
+    #[cfg(unix)]
+    #[test]
+    fn a_held_writer_bounds_what_waits_and_a_respill_waits_for_its_file() {
+        in_time(|| {
+            let dir = tmp();
+            let (mut s, release, reader) = held(&dir);
+            s.spill(&[9; 32], [9u8; 64]).unwrap();
+            s.spill(&[5; 32], vec![5u8; 4096]).unwrap();
+            assert_eq!(s.unwritten_bytes(), 64 + 4096);
+            let late = {
+                let release = release.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = release.send(());
+                })
+            };
+            // Block [5; 32] waits behind [9; 32]: this spill must wait for it.
+            s.spill(&[5; 32], vec![6u8; 4096]).unwrap();
+            late.join().unwrap();
+            reader.join().unwrap();
+            s.flush().unwrap();
+            assert_eq!((s.unwritten_bytes(), s.waiting.len()), (0, 0));
+            assert_eq!(s.restore(&[5; 32], 4096).unwrap(), vec![6u8; 4096]);
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let dir = tmp();
+            let (mut s, release, reader) = held(&dir);
+            s.spill(&[9; 32], [9u8; 64]).unwrap();
+            let quarter = (UNWRITTEN_MOST / 4) as usize;
+            for i in 0..3u8 {
+                s.spill(&[i; 32], vec![i; quarter]).unwrap();
+            }
+            let late = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = release.send(());
+            });
+            // A fourth quarter is past the limit while the writer is held.
+            s.spill(&[3; 32], vec![3u8; quarter]).unwrap();
+            assert!(
+                s.unwritten_bytes() <= UNWRITTEN_MOST,
+                "{}",
+                s.unwritten_bytes()
+            );
+            late.join().unwrap();
+            reader.join().unwrap();
+            s.flush().unwrap();
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
     #[test]
     fn after_a_failed_write_every_call_returns_its_error_and_none_waits() {
         in_time(|| {
             let dir = tmp();
             let mut s = blocked(&dir);
             s.spill(&[1; 32], [1; 64]).unwrap();
-            s.spill(&[2; 32], [2; 32]).unwrap();
+            // The writer may have answered already, and then this call is the
+            // first to return the failure (night review 2026-12-29: about one
+            // run in eight under load).
+            let second = s.spill(&[2; 32], [2; 32]);
             let first = s.flush().unwrap_err().to_string();
+            if let Err(e) = second {
+                assert_eq!(e.to_string(), first);
+            }
             assert!(first.contains("cannot write a restore point"), "{first}");
             assert!(first.contains(&hex(&[1; 32])), "{first}");
             let again = [

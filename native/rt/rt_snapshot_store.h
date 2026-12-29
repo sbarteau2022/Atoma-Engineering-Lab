@@ -83,6 +83,7 @@ public:
     // the pool array itself: the step program, whose traced input is the pool and a row number (packet T-S1a).
     void settle_row(rt_snapshot_ref snap);
     void set_residency(bool on);
+    bool residency() const { return residency_; }
     struct StateCounts {
         uint64_t held = 0;     // slots holding arrays now
         uint64_t kept = 0;     // states put in a slot as arrays
