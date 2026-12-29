@@ -91,8 +91,6 @@
 //! (the recorded verifier of `om_harness::agent::replay`).
 
 use crate::dispatch::{decimal, digest_from_hex};
-use crate::tree::read_file;
-use om_harness::agent::workspace::READ_LIMIT;
 use om_harness::{sha256, VerifierPort, VerifyAnswer};
 use om_ir::digest::Digest32;
 use om_ir::OmError;
@@ -467,6 +465,14 @@ pub fn ready(
     })
 }
 
+/// The digest of the file a protected path names, read in pieces. A link is
+/// followed, as it is when the file is named; a pipe or device is refused
+/// without waiting at it.
+fn digest_of(path: &Path) -> std::io::Result<Digest32> {
+    let file = om_harness::open_to_read(&std::fs::canonicalize(path)?, u64::MAX)?;
+    Ok(crate::tree::hashed(file, &mut std::io::sink())?.1)
+}
+
 fn executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -496,10 +502,7 @@ impl ReadyGate {
             .gate
             .protect
             .iter()
-            .filter(|(path, want)| {
-                let now = read_file(&self.dir.join(path), READ_LIMIT);
-                now.ok().map(|b| sha256(&b)) != Some(*want)
-            })
+            .filter(|(path, want)| digest_of(&self.dir.join(path)).ok() != Some(*want))
             .map(|(path, _)| path.clone())
             .collect();
         let (mut reader, writer) =
@@ -882,6 +885,31 @@ mod tests {
             assert!(e.contains("not relative"), "{bad}: {e}");
         }
         assert!(gate("program ls\nwall-seconds 1\nprotect t.rs nothex\n").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A protected path may be a link and its file of any length: what is
+    /// compared is the digest of the file it names. A pipe there is refused.
+    #[test]
+    fn a_protected_file_behind_a_link_or_over_four_mebibytes_is_compared_by_its_digest() {
+        let dir = tmp("protect-link");
+        let long = vec![b'x'; (4 << 20) + 1];
+        std::fs::write(dir.join("real.rs"), &long).unwrap();
+        std::os::unix::fs::symlink("real.rs", dir.join("t.rs")).unwrap();
+        let want = sha256(&long).to_string();
+        let lines =
+            format!("program ls\nwall-seconds 10\nprotect t.rs {want}\nprotect real.rs {want}\n");
+        assert_eq!(run_in(&dir, &lines).changed, [""; 0]);
+        std::fs::write(dir.join("other.rs"), "assert!(true);").unwrap();
+        std::fs::remove_file(dir.join("t.rs")).unwrap();
+        std::os::unix::fs::symlink("other.rs", dir.join("t.rs")).unwrap();
+        assert_eq!(run_in(&dir, &lines).changed, ["t.rs"]);
+        std::fs::remove_file(dir.join("t.rs")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(dir.join("t.rs"))
+            .status();
+        assert!(made.unwrap().success());
+        assert_eq!(run_in(&dir, &lines).changed, ["t.rs"]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
