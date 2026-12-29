@@ -214,7 +214,17 @@ fn a_contract_that_is_not_its_one_text_is_refused() {
     );
     let cut = &text[..text.find("base").unwrap()];
     let e = Contract::parse(cut).unwrap_err().to_string();
-    assert!(e.contains("ends where `base` is needed"), "{e}");
+    assert!(e.contains("ends where `base` is needed (line=3)"), "{e}");
+    // The line that is named is the line that is wrong.
+    let line_of = |from: &str, to: &str| {
+        let at = 1 + text[..text.find(from).unwrap()].matches('\n').count();
+        let e = Contract::parse(&text.replacen(from, to, 1)).unwrap_err();
+        let (e, line) = (e.to_string(), format!("(line={at})"));
+        assert!(e.ends_with(&line), "{from:?} to {to:?}: {e}, not {line}");
+    };
+    line_of("base c0", "base  c0");
+    line_of("my%20100", "my%2f100");
+    line_of("end\n", "ends\n");
     let less = Contract::parse(&text.replace("context R-050\n", "")).unwrap();
     assert_ne!(less.digest(), contract().digest());
 }

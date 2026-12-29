@@ -444,3 +444,180 @@ fn a_site_line_differs_by_its_count() {
     assert!(site_lines_differ(&p, base, base, twice.as_bytes()));
     assert!(site_lines_differ(&p, base, b"", base));
 }
+
+/// Three words with a letter are a reason, wherever one is asked for.
+#[test]
+fn a_reason_of_three_words_is_taken_everywhere() {
+    let mut c = contract();
+    c.may_leave = 1;
+    let mut h = good(&c);
+    let because = "one two three".to_string();
+    h.places[0] = holds("p.push(4);", &because);
+    h.places[1] = Answer::Unread {
+        because: because.clone(),
+    };
+    h.context[0].1 = because.clone();
+    h.also = vec![("x.sh".into(), because.clone())];
+    let seen = Seen {
+        also: vec!["x.sh".into()],
+        ..pushed()
+    };
+    assert_eq!(check(&c, &h, &sent(), &seen).wrong, [""; 0]);
+    let c = contract();
+    let mut h = good(&c);
+    h.untouched = vec![("a.rs".into(), "push".into(), because)];
+    h.bounds = vec![Bound::parse(&measured()).unwrap()];
+    let sent = |p: &str| evidence(p).or_else(|| read(&BASE, p));
+    let v = check_handback(&c, &h, &|p| read(&BASE, p), &sent, &Seen::default());
+    assert_eq!(v.wrong, [""; 0]);
+}
+
+/// The path and the name both say which symbol is meant.
+#[test]
+fn a_symbol_is_known_by_its_path_and_its_name() {
+    let pair = |path: &str, name: &str| (path.to_string(), name.to_string());
+    let mut c = contract();
+    c.touched = vec![pair("a.rs", "push"), pair("b.rs", "push")];
+    let mut h = good(&c);
+    let v = check(&c, &h, &sent(), &pushed());
+    one(&v.wrong, "b.rs push was to be changed and was not");
+    assert_eq!(v.untouched, [pair("b.rs", "push")]);
+    assert_eq!(v.reworded, []);
+    let line = |path: &str, name: &str| {
+        let why = "it was right already".to_string();
+        (path.to_string(), name.to_string(), why)
+    };
+    h.untouched = vec![line("b.rs", "push")];
+    assert_eq!(check(&c, &h, &sent(), &pushed()).wrong, [""; 0]);
+    for (path, name) in [("b.rs", "through"), ("c.rs", "push")] {
+        h.untouched = vec![line(path, name)];
+        let wrong = check(&c, &h, &sent(), &pushed()).wrong;
+        assert_eq!(wrong.len(), 2, "{wrong:?}");
+        assert!(wrong[0].contains("b.rs push was to be changed"));
+        assert!(wrong[1].contains("was not to be"));
+    }
+    h.untouched = vec![line("b.rs", "push"), line("b.rs", "through")];
+    let wrong = check(&c, &h, &sent(), &pushed()).wrong;
+    one(&wrong, "untouched b.rs through");
+}
+
+/// A contract that names nothing to change is answered by any change.
+#[test]
+fn a_contract_with_nothing_named_is_answered_by_any_change() {
+    let mut c = contract();
+    c.touched.clear();
+    let mut h = good(&c);
+    let none = check(&c, &h, &BASE, &Seen::default()).wrong;
+    one(&none, "no bound says why");
+    h.also = vec![("x.sh".into(), WHY.into())];
+    let seen = Seen {
+        also: vec!["x.sh".into()],
+        ..Seen::default()
+    };
+    assert_eq!(check(&c, &h, &BASE, &seen).wrong, [""; 0]);
+}
+
+/// Whether a place is as it was is seen in its file, in its own lines, or by
+/// the graphs, as it is a whole file, stands outside every symbol, or in one.
+#[test]
+fn a_place_that_changed_is_known_by_what_it_is() {
+    // The answer to place `n`, with `path` as `now` in the tree handed back.
+    let judge = |c: &Contract, n: usize, a: &Answer, path: &str, now: &str, moved: &[&str]| {
+        let mut h = good(c);
+        h.places[n] = a.clone();
+        h.also = vec![(path.into(), WHY.into())];
+        let mut seen = pushed();
+        seen.also = vec![path.into()];
+        let names = moved.iter().map(|m| (path.to_string(), m.to_string()));
+        seen.moved.extend(names);
+        check(c, &h, &with(path, now), &seen)
+    };
+    let changed = Answer::Changed;
+    // A whole file: any byte of it. It may hold still, with its quote there.
+    let c = contract();
+    let b = B.replace("use crate::a;", "use crate::a as b;");
+    let v = judge(&c, 0, &changed, "b.rs", &b, &[]);
+    one(&v.wrong, "place 1 is not an earlier one with a reason");
+    assert_eq!((v.changed, v.held), (1, 2));
+    let quote = holds("p.push(4);", WHY);
+    assert_eq!(judge(&c, 0, &quote, "b.rs", &b, &[]).wrong, [""; 0]);
+    // Outside every symbol: its own lines, by their count.
+    let mut c = contract();
+    c.places[1] = place(Side::Caller, "c.rs", "-", vec![site(C, "crate::a::push")]);
+    let quote = holds("use crate::a::push;", "the path is the same");
+    let gone = C.replace("use crate::a::push;", "use crate::a::pull;");
+    let more = C.replace("fn fill", "use crate::a::push;\nfn fill");
+    assert_eq!(judge(&c, 1, &changed, "c.rs", &gone, &[]).wrong, [""; 0]);
+    let v = judge(&c, 1, &quote, "c.rs", &gone, &[]);
+    one(&v.wrong, "said to hold as it was and it changed");
+    for same in [C, &more] {
+        assert_eq!(judge(&c, 1, &quote, "c.rs", same, &[]).wrong, [""; 0]);
+        let v = judge(&c, 1, &changed, "c.rs", same, &[]);
+        one(&v.wrong, "said to be changed and it is not");
+    }
+    // In a symbol: the graphs, though the line of the site is still there.
+    let mut c = contract();
+    c.touched.push(("c.rs".into(), "fill".into()));
+    let more = C.replace("push(3);", "push(3);\n    push(5);");
+    let v = judge(&c, 1, &changed, "c.rs", &more, &["fill"]);
+    assert_eq!((v.wrong, v.changed), (vec![], 1));
+    let quote = holds("push(3);", "as 1");
+    let v = judge(&c, 1, &quote, "c.rs", &more, &["fill"]);
+    one(&v.wrong, "said to hold as it was and it changed");
+    // In one that holds others: when one of those changed, its own lines.
+    c.touched[1].1 = "fill::deep".into();
+    let v = judge(&c, 1, &quote, "c.rs", &more, &["fill::deep"]);
+    assert_eq!(v.wrong, [""; 0]);
+    let other = C.replace("push(3);", "push(4);");
+    let v = judge(&c, 1, &changed, "c.rs", &other, &["fill::deep"]);
+    assert_eq!(v.wrong, [""; 0]);
+}
+
+/// The line that is quoted is one that says something of the place.
+#[test]
+fn a_quote_is_a_line_that_cannot_be_guessed() {
+    // Place `n` of a contract whose file `path` is `text`.
+    let judge = |p: Place, n: usize, text: &str, quote: &str| {
+        let path = p.path.clone();
+        let mut c = contract();
+        c.places[n] = p;
+        let mut h = good(&c);
+        h.places[n] = holds(quote, WHY);
+        let base = with(&path, text);
+        let mut now = sent();
+        now.retain(|f| f.0 != path);
+        now.push((&path, text));
+        let v = check_handback(&c, &h, &|p| read(&base, p), &|p| read(&now, p), &pushed());
+        let about = format!("place {} ", n + 1);
+        let of_it: Vec<String> = v
+            .wrong
+            .into_iter()
+            .filter(|w| w.starts_with(&about))
+            .collect();
+        of_it
+    };
+    // A definition: code without its name, where there is some.
+    let d = "#[must_use]\n// a note on parity\npub fn round(x: u64) -> u64 {\n    x - x % 2\n}\n";
+    let definition = |quote: &str| judge(leans_on(d), 2, d, quote);
+    let named = |of: &[String]| of.iter().any(|w| w.contains("or only names it"));
+    for quote in [
+        "// a note on parity",
+        "#[must_use]",
+        "pub fn round(x: u64) -> u64 {",
+    ] {
+        assert!(named(&definition(quote)), "{quote}");
+    }
+    assert!(!named(&definition("x - x % 2")));
+    let line = "pub const round: u64 = 2;\n";
+    assert!(!named(&judge(leans_on(line), 2, line, line.trim_end())));
+    // A whole file: code that writes the name, else a comment that does, else
+    // any line of it.
+    let whole = |text: &str, quote: &str| judge(contract().places[0].clone(), 0, text, quote);
+    let b = "// to push is the task\nfn through() {\n    p.push(4);\n}\n";
+    one(&whole(b, "// to push is the task"), "that writes push");
+    assert_eq!(whole(b, "p.push(4);"), [""; 0]);
+    let b = "// to push is the task\nfn through() {}\n";
+    assert_eq!(whole(b, "// to push is the task"), [""; 0]);
+    one(&whole(b, "fn through() {}"), "that writes push");
+    assert_eq!(whole("fn through() {}\n", "fn through() {}"), [""; 0]);
+}

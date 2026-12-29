@@ -36,6 +36,14 @@ fn a_text_is_found_however_it_is_escaped() {
     }
 }
 
+/// `\0` is the zero character, and of the digit 0 a needless escape.
+#[test]
+fn an_escaped_nought_is_either() {
+    found(b"\\0", "\0");
+    found(b"\\0", "0");
+    assert_eq!(spelled(b"\\0", "o"), None);
+}
+
 #[test]
 fn every_json_spelling_of_a_character_is_found() {
     let chars = (0..0x80)

@@ -303,6 +303,9 @@ fn an_honest_report_is_not_pushed_into_an_untruth() {
         // The owner is asked with a redesign that was tried and works.
         m.replace("state proposed", "state kept run.txt")
             .replace("ends iterate 1", "ends owner may we pay for the runner?"),
+        // A question of three words is one.
+        m.replace("state proposed", "state kept run.txt")
+            .replace("ends iterate 1", "ends owner may we pay?"),
         // One that failed even on the data that suggested it.
         m.replace(
             "redesign question\n",

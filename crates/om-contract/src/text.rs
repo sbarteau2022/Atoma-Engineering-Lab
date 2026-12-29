@@ -80,11 +80,10 @@ impl<'a> Lines<'a> {
         }
     }
 
-    fn end(&mut self) -> Result<(), OmError> {
+    fn end(&self) -> Result<(), OmError> {
         if self.lines.get(self.at) != Some(&"end") || self.at + 1 != self.lines.len() {
             return Err(bad(self.at + 1, "need a last line `end`"));
         }
-        self.at += 1;
         Ok(())
     }
 }
@@ -167,17 +166,14 @@ fn split<'a>(v: &'a str, line: usize, what: &str) -> Result<(&'a str, &'a str), 
 
 /// Refuses a text its own record would not have written.
 fn canonical(text: &str, again: &str) -> Result<(), OmError> {
-    let differs = text
-        .split('\n')
-        .zip(again.split('\n'))
-        .position(|(a, b)| a != b);
-    match differs {
-        None if text == again => Ok(()),
-        n => Err(bad(
-            n.map_or(0, |n| n + 1),
-            "the text is not the canonical form of its record",
-        )),
+    if text == again {
+        return Ok(());
     }
+    let mut lines = text.split('\n').zip(again.split('\n'));
+    Err(bad(
+        lines.position(|(a, b)| a != b).map_or(0, |n| n + 1),
+        "the text is not the canonical form of its record",
+    ))
 }
 
 fn named(domain: &str, text: &str) -> Digest32 {
