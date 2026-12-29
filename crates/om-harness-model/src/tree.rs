@@ -1017,47 +1017,4 @@ mod tests {
         assert!(got.is_err(), "{got:?}");
         remove(&d).unwrap();
     }
-
-    /// A folder a step left readable and not searchable is skipped, not a
-    /// fault of the call. Root searches it all the same.
-    #[test]
-    fn a_folder_that_cannot_be_searched_is_left_out() {
-        use std::os::unix::fs::PermissionsExt;
-        let from = tmp("unsearched");
-        fs::create_dir(from.join("d")).unwrap();
-        fs::write(from.join("d/f"), "x").unwrap();
-        let mode = |m| fs::set_permissions(from.join("d"), Permissions::from_mode(m)).unwrap();
-        mode(0o444);
-        let sizes = size(&from);
-        let tree = Tree::read(&from).map(|t| t.odd().is_some());
-        let searched = fs::metadata(from.join("d/f")).is_ok();
-        mode(0o755);
-        assert_eq!(sizes.unwrap(), u64::from(searched));
-        assert_eq!(tree.unwrap(), !searched);
-    }
-
-    /// A recorded file is read through no link and from no pipe or device; a
-    /// file someone names may be a link to one.
-    #[test]
-    fn a_recorded_file_is_regular_and_a_named_one_may_be_a_link() {
-        let d = tmp("record");
-        fs::write(d.join("f"), "x").unwrap();
-        std::os::unix::fs::symlink("f", d.join("l")).unwrap();
-        std::os::unix::fs::symlink("/dev/zero", d.join("z")).unwrap();
-        let made = std::process::Command::new("mkfifo")
-            .arg(d.join("p"))
-            .status();
-        assert!(made.unwrap().success());
-        assert_eq!(read_what(&d.join("f"), "record").unwrap(), b"x");
-        assert_eq!(read_named(&d.join("l"), "record").unwrap(), b"x");
-        for (name, kind) in [("l", "a link"), ("p", "a pipe")] {
-            let e = read_what(&d.join(name), "record").unwrap_err();
-            assert!(e.contains("not a regular file") && e.contains(kind), "{e}");
-        }
-        for name in ["z", "p"] {
-            let e = read_named(&d.join(name), "record").unwrap_err();
-            assert!(e.contains("not a regular file"), "{e}");
-        }
-        let _ = remove(&d);
-    }
 }

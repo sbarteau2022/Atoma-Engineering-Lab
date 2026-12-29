@@ -1208,3 +1208,32 @@ fn a_pipe_in_a_protected_files_place_does_not_hold_the_gate() {
     let said = String::from_utf8_lossy(&out.stdout);
     assert!(said.contains("test.txt"), "{said}");
 }
+
+/// A protected path may be a link and its file of any length: what is compared
+/// is the digest of the file it names. A pipe there is refused.
+#[test]
+fn a_protected_file_behind_a_link_or_over_four_mebibytes_is_compared_by_its_digest() {
+    use om_harness_model::gate::{parse_gate, ready};
+    let temp = TempDir::new("protect-link");
+    let dir = temp.path();
+    let long = vec![b'x'; (4 << 20) + 1];
+    std::fs::write(dir.join("real.rs"), &long).unwrap();
+    std::os::unix::fs::symlink("real.rs", dir.join("t.rs")).unwrap();
+    let want = om_harness::sha256(&long);
+    let text = format!(
+        "om-loop gate v1\nprogram ls\nwall-seconds 10\nprotect t.rs {want}\nprotect real.rs {want}\n"
+    );
+    let changed = || {
+        let gate = parse_gate(text.as_bytes()).unwrap();
+        ready(gate, dir, &|_| None).unwrap().run().unwrap().changed
+    };
+    assert_eq!(changed(), [""; 0]);
+    std::fs::write(dir.join("other.rs"), "assert!(true);").unwrap();
+    std::fs::remove_file(dir.join("t.rs")).unwrap();
+    std::os::unix::fs::symlink("other.rs", dir.join("t.rs")).unwrap();
+    assert_eq!(changed(), ["t.rs"]);
+    std::fs::remove_file(dir.join("t.rs")).unwrap();
+    let made = Command::new("mkfifo").arg(dir.join("t.rs")).status();
+    assert!(made.unwrap().success());
+    assert_eq!(changed(), ["t.rs"]);
+}

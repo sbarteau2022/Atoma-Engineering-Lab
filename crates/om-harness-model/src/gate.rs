@@ -888,31 +888,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// A protected path may be a link and its file of any length: what is
-    /// compared is the digest of the file it names. A pipe there is refused.
-    #[test]
-    fn a_protected_file_behind_a_link_or_over_four_mebibytes_is_compared_by_its_digest() {
-        let dir = tmp("protect-link");
-        let long = vec![b'x'; (4 << 20) + 1];
-        std::fs::write(dir.join("real.rs"), &long).unwrap();
-        std::os::unix::fs::symlink("real.rs", dir.join("t.rs")).unwrap();
-        let want = sha256(&long).to_string();
-        let lines =
-            format!("program ls\nwall-seconds 10\nprotect t.rs {want}\nprotect real.rs {want}\n");
-        assert_eq!(run_in(&dir, &lines).changed, [""; 0]);
-        std::fs::write(dir.join("other.rs"), "assert!(true);").unwrap();
-        std::fs::remove_file(dir.join("t.rs")).unwrap();
-        std::os::unix::fs::symlink("other.rs", dir.join("t.rs")).unwrap();
-        assert_eq!(run_in(&dir, &lines).changed, ["t.rs"]);
-        std::fs::remove_file(dir.join("t.rs")).unwrap();
-        let made = std::process::Command::new("mkfifo")
-            .arg(dir.join("t.rs"))
-            .status();
-        assert!(made.unwrap().success());
-        assert_eq!(run_in(&dir, &lines).changed, ["t.rs"]);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
     #[test]
     fn a_zero_status_passes_and_runs_in_the_workspace() {
         let dir = tmp("pass");
