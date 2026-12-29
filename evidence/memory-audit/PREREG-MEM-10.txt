@@ -1,0 +1,29 @@
+PACKET MEM-10, preregistration. 2026-12-29. Written before the code. Provenance: written in this repository.
+Which states are worth writing to the restore folder.
+
+Why. The owner, 2026-12-29: "Make checkpoint storage selective. Only spill states whose expected reuse savings justify their cost." PR-RESTORE-PARTS
+(claude/restore-latency-m1): a prompt of 2,048 ids taken back reads one state of the 32 its pages saved; pushing the others out took 957 to
+1,012 ms of a first token of 1,937 to 1,967 ms, about 30 ms a state (reading out and waiting for the writer, GitHub's hosted M1).
+Known before: with room for all, the folder resumes 3.4 times what no folder does, and a twentieth of its bytes keeps 97 % (MEM-3). MEM-4 dropped
+"few states for each request" in the device pool, where a state left out was judged against pages in the same budget. Here only what is WRITTEN is chosen.
+
+The rule. Pages leave leaves first, so when a page with a state leaves the pool, what was written below it on its chain is known. The state is
+written when
+  a  nothing below it on its chain has a written state (it is where the chain's next turn resumes), or
+  b  two or more children of its page are in the folder (prompts have parted here), or
+  c  the nearest written state below it is G pages or more away.
+Otherwise it is dropped and its page is still written. G = 1 is today's rule. "Ends" is a and b alone (no G).
+First a throwaway switch in the scheduler, read by the simulation only (`om-reuse mem4-sched --disk`); a recorded option only if the rule is kept.
+
+Runs. Corpus c1, --no-think --replies, 4 GB, the folder with room for all, a state every 16, 32 and 64 pages, and again with --piece 512. G in 1, 8, 16, 32,
+64, ends. Dev first, G chosen there; held read once.
+Price, from the M1 numbers above: 30 ms for each state written, 62 ms for each page of 64 tokens computed (2,016 ms for 32). Net = 62 x pages resumed
+- 30 x states written. Pages written cost the same under every G to a few per cent and are reported, not priced.
+
+Predictions
+  E1  Ends writes at most a third of the states of G = 1 at 16 pages for each state, dev and held.            75 %
+  E2  Ends keeps at least 97 % of the tokens G = 1 resumes, in all twelve cases.                               70 %
+  E3  The net of ends is at least that of G = 1 in all twelve cases.                                           70 %
+Decision. The G with the best net summed over the dev cases is taken to held. It is proposed to the owner if on held it keeps at least 97 % of the tokens in
+every case and its net is not below G = 1's in any. Otherwise it is dropped and the numbers kept.
+Not shown by this: any time (the price is an estimate from one probe, and a step waits only when the writer is behind), a model, more than one corpus.
