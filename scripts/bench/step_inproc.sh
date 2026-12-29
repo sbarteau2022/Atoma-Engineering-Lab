@@ -228,8 +228,10 @@ elif [ "$1" = states ]; then
     git worktree add -q --detach "$W/tree" "${BASE:?BASE names the commit before the packet}"
     ids "${BYTES:-4000}" "${STREAMS##* }"
     ARMS=(main-plain leaves-plain added-plain main-journal leaves-journal added-journal)
+    # Each tree builds in a folder of its own: in one, cargo took the first tree's native library for the second's.
+    BUILT=$CARGO_TARGET_DIR
     run() { # arm run
-        cd "$TREE"; [ "${1%-*}" != main ] || cd "$W/tree"
+        cd "$TREE"; export CARGO_TARGET_DIR=$BUILT; [ "${1%-*}" != main ] || { cd "$W/tree"; export CARGO_TARGET_DIR=$BUILT/main; }
         unset OM_STEP_RUN_DIR; [ "${1#*-}" = plain ] || export OM_STEP_RUN_DIR="$OUT/runs/${1%-*}-r$2"
         OM_STEP_STATES=${1%-*} one "$1-r$2" ours "$W/ids-${BYTES:-4000}" none "$STREAMS" 64 "${NEW:-160}"
         case $1 in main-*) said= ;; leaves-*) said=Leaves ;; *) said=Added ;; esac
@@ -240,7 +242,7 @@ elif [ "$1" = states ]; then
     for r in 1 2 3 4; do for ((i = 0; i < ${#ARMS[@]}; i++)); do
         [ $((r % 2)) = 1 ] && run "${ARMS[i]}" $r || run "${ARMS[${#ARMS[@]} - 1 - i]}" $r
     done; done
-    unset OM_STEP_RUN_DIR; cd "$TREE"
+    unset OM_STEP_RUN_DIR; cd "$TREE"; export CARGO_TARGET_DIR=$BUILT
     { for a in main leaves added; do for r in 1 2 3 4; do for n in $STREAMS; do
         echo "== $a, run $r, $n streams"
         cargo run --release --offline --quiet -p om-report -- times "$OUT/runs/$a-r$r/streams-$n"
