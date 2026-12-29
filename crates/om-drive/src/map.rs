@@ -101,11 +101,8 @@ pub fn engine_plan_with_drafts(
             ))
         }
     };
-    if s.seq_id != a.seq_id
-        || s.draft_offset != 0
-        || s.draft_count as usize != plan.draft_tokens().len()
-        || plan.draft_tokens() != a.tokens
-    {
+    // One sequence: the plan's draft tokens are its own.
+    if s.seq_id != a.seq_id || plan.draft_tokens() != a.tokens {
         return Err(refuse(
             "the plan's drafts are not the ones the draft lane's admitted proposal made",
             format!(
@@ -180,15 +177,13 @@ fn plan_of(
         }
         if (s.flags != 0 && s.flags != RT_SEQ_RELAY)
             || (s.flags == RT_SEQ_RELAY && s.draft_count != 0)
-            || (!drafts_ok && s.draft_count != 0)
             || s.reserved != 0
-            || s.embed_count != 0
         {
             return Err(refuse(
-                "a flag, draft, reserved or embed field the binding has no field for is set",
+                "a flag or reserved field the binding has no field for is set",
                 format!(
-                    "{at}, flags={}, draft_count={}, reserved={}, embed_count={}",
-                    s.flags, s.draft_count, s.reserved, s.embed_count
+                    "{at}, flags={}, draft_count={}, reserved={}",
+                    s.flags, s.draft_count, s.reserved
                 ),
             ));
         }

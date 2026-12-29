@@ -1203,8 +1203,7 @@ pub(crate) fn check_record(record: &ForwardRecord) -> Result<(), OmError> {
 }
 
 fn encode_body(seq: u64, prev: Digest32, record: &ForwardRecord) -> Vec<u8> {
-    let extra = record.cause.as_ref().map_or(0, |s| 4 + s.len());
-    let mut out = Vec::with_capacity(FIXED_BODY_LEN + extra);
+    let mut out = Vec::new();
     out.extend_from_slice(STEP_MAGIC);
     out.extend_from_slice(&STEP_VERSION.to_le_bytes());
     out.extend_from_slice(&seq.to_le_bytes());
@@ -1675,6 +1674,27 @@ mod tests {
         assert_eq!(rec.page_digest_counts(), (1, 1));
     }
 
+    /// The state digest is chosen before the log begins: not with a request
+    /// live, nor with one already logged.
+    #[test]
+    fn the_state_digest_is_not_chosen_after_the_log_began() {
+        let (_, mut rec) = engine_and_recorder();
+        let req = crate::test_common::request(1, vec![1; 4], 2);
+        rec.record_states_as(StateScheme::default()).unwrap();
+        rec.submitted(&req);
+        rec.admitted(1, 0).unwrap();
+        assert!(rec.record_states_as(StateScheme::default()).is_err());
+        rec.finished(&Completion {
+            id: 1,
+            reason: FinishReason::Cancelled,
+            tokens: vec![],
+            prefix_hit_tokens: 0,
+            steps: 0,
+        })
+        .unwrap();
+        assert!(rec.record_states_as(StateScheme::default()).is_err());
+    }
+
     /// The MLX executor's grouping (`rt_mlx_model_executor.cpp`, `execute`):
     /// the rows the engine answered, in plan order, `max` at a time; a group
     /// of two or more is one decode pass at the longest context reached
@@ -1707,6 +1727,8 @@ mod tests {
             (6, 1, 1, true, 0),
             (5, 1, 0, false, 0),
             (4, 1, 0, true, 2),
+            // A prompt of one token: a prefill, not a row.
+            (0, 1, 0, true, 0),
         ];
         let seqs = shape
             .iter()
@@ -1774,16 +1796,16 @@ mod tests {
         assert_ne!(pair, Some(Band::of(Phase::Decode, 2, 8).unwrap()));
         assert_eq!(
             PassRule::Rows { max: 2 }.joint(&plan, &report).unwrap(),
-            vec![pair, None, pair, None, None, None, None]
+            vec![pair, None, pair, None, None, None, None, None]
         );
         let three = Some(Band::of(Phase::Decode, 3, 9).unwrap());
         assert_eq!(
             PassRule::Rows { max: 8 }.joint(&plan, &report).unwrap(),
-            vec![three, None, three, three, None, None, None]
+            vec![three, None, three, three, None, None, None, None]
         );
         assert_eq!(
             PassRule::Alone.joint(&plan, &report).unwrap(),
-            vec![None; 7]
+            vec![None; 8]
         );
         // The cap the served rule uses is the executor header's.
         assert!(qmv_rows_max().unwrap() >= 2);

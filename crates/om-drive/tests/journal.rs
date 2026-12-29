@@ -12,7 +12,8 @@
 mod common;
 use common::*;
 use om_drive::journal::{
-    read_checkpoints, read_journal, CHECKPOINT_LEN, FILE_CHECKPOINTS, FILE_FAULT, RECORD_PREFIX_LEN,
+    read_checkpoints, read_journal, Checkpoint, CHECKPOINT_LEN, FILE_CHECKPOINTS, FILE_FAULT,
+    RECORD_PREFIX_LEN,
 };
 use om_drive::run::{verify_unclosed, FILE_INPUTS, FILE_MANIFEST};
 use om_drive::{verify_run, DriveError, Driver, ShutdownMode};
@@ -371,6 +372,10 @@ fn an_edit_before_the_last_checkpoint_is_refused_by_name() {
     fs::write(h.join(FILE_CHECKPOINTS), [0u8; 10]).unwrap();
     let e = verify_unclosed(&h, &f.spec, None).unwrap_err().to_string();
     assert!(e.contains("not a journal"), "{e}");
+    // Its magic and version alone are a journal, with its headers cut.
+    fs::write(h.join(FILE_CHECKPOINTS), &journal[..18]).unwrap();
+    let e = verify_unclosed(&h, &f.spec, None).unwrap_err().to_string();
+    assert!(e.contains("log headers are cut short"), "{e}");
     fs::write(
         h.join(FILE_CHECKPOINTS),
         &journal[cps.ends[0] as usize - CHECKPOINT_LEN..cps.ends[0] as usize],
@@ -1193,4 +1198,61 @@ fn a_pipe_in_a_run_directory_is_refused_and_not_waited_on() {
         let e = got.unwrap_err().to_string();
         assert!(e.contains("not a regular file"), "{name}: {e}");
     }
+}
+
+/// A whole checkpoint that does not chain from the one before it, or that
+/// counts less, is refused by name, each field on its own.
+#[test]
+fn a_whole_checkpoint_that_does_not_follow_the_one_before_is_refused() {
+    let f = Fixture::new(false);
+    let dir = Dir::new("wal-follows");
+    let run = small_journal(&f, &dir);
+    let path = run.join(FILE_CHECKPOINTS);
+    let whole = fs::read(&path).unwrap();
+    let cps = read_checkpoints(&run).unwrap();
+    let (last, before) = (cps.all[cps.all.len() - 1], cps.all[cps.all.len() - 2]);
+    type Edit = fn(&mut Checkpoint, &Checkpoint);
+    let table: [(&str, Edit); 7] = [
+        ("does not follow", |c, _| c.seq += 1),
+        ("does not follow", |c, _| c.prev.0[0] ^= 1),
+        ("counts less", |c, p| {
+            c.manifest.counts.inputs = p.manifest.counts.inputs - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.decisions = p.manifest.counts.decisions - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.core_entries = p.manifest.counts.core_entries - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.regulator_receipts = p.manifest.counts.regulator_receipts - 1
+        }),
+        ("counts less", |c, p| {
+            c.manifest.counts.forward_records = p.manifest.counts.forward_records - 1
+        }),
+    ];
+    let mut tried = 0;
+    for (n, (want, edit)) in table.iter().enumerate() {
+        // A count the record before has none of cannot be less.
+        let c = before.manifest.counts;
+        let held = [
+            c.inputs,
+            c.decisions,
+            c.core_entries,
+            c.regulator_receipts,
+            c.forward_records,
+        ];
+        if n >= 2 && held[n - 2] == 0 {
+            continue;
+        }
+        let mut cp = last;
+        edit(&mut cp, &before);
+        let mut bytes = whole[..whole.len() - CHECKPOINT_LEN].to_vec();
+        bytes.extend_from_slice(&cp.encode());
+        replace(&path, &bytes);
+        let e = read_checkpoints(&run).unwrap_err().to_string();
+        assert!(e.contains(want), "row {n}: {e}");
+        tried += 1;
+    }
+    assert_eq!(tried, table.len(), "every count has something to lose");
 }

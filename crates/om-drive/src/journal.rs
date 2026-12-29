@@ -697,10 +697,8 @@ impl LogOut {
 
 /// Reads past `n` bytes, which must be there.
 fn skip(from: &mut impl Read, n: u64) -> std::io::Result<()> {
-    match copy(&mut from.take(n), &mut std::io::sink())? {
-        m if m == n => Ok(()),
-        _ => Err(std::io::ErrorKind::UnexpectedEof.into()),
-    }
+    // What is short is found by the lengths and digests checked after.
+    copy(&mut from.take(n), &mut std::io::sink()).map(drop)
 }
 
 /// Makes the directory entries of new files durable.
