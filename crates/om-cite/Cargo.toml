@@ -1,0 +1,15 @@
+[package]
+name = "om-cite"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Sourced statements (packet CITE-1): a pinned paper library with the calls that read it and cite from it, and the items and the one call of the second model that judges a statement against its quote."
+
+[lints]
+workspace = true
+
+[dependencies]
+om-ir = { path = "../om-ir" }
+om-json = { path = "../om-json" }
+om-harness = { path = "../om-harness" }

@@ -16,6 +16,7 @@ members = [
     "crates/om-json",
     "crates/om-harness-mcp",
     "crates/om-harness-model",
+    "crates/om-cite",
     "crates/om-fixed",
     "crates/om-times",
     "crates/om-energy",
