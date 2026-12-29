@@ -22,7 +22,17 @@
 //! `<dir>/<block hash hex>.page`, indexed in its own table
 //! (`restore_pages`, same columns).
 //!
-//! A restore checks the bytes against the digest this store took when it
+//! The write is not the step's. A spill hands the bytes to the store's writer
+//! thread and returns; until the file is there the store keeps them in memory
+//! and a restore takes them from there, so what a caller sees does not depend
+//! on how far the writer is. At most [`UNWRITTEN_MOST`] bytes wait: a spill
+//! beyond that waits for the writer. The first write that failed is refused by
+//! name at the next call and at every call after it, none of which waits for
+//! the writer; [`RestoreStore::close`] waits for the last file and returns the
+//! error of a write no call came after. No file is synced, because none is read
+//! after its run: a start removes them all.
+//!
+//! A restore from a file checks the bytes against the digest this store took when it
 //! wrote them. A file that no longer holds them is refused by name: the
 //! scheduler has already planned on the restore, so the run stops rather
 //! than resume a sequence from bytes nobody computed.
@@ -48,6 +58,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::TryLockError;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SITE: &str = "drive.restore";
@@ -117,6 +130,77 @@ pub fn half_of_the_room(held: u64, index: u64, free: u64, unit: u64) -> u64 {
     let half = half.saturating_sub(index);
     half - half % unit.max(1)
 }
+/// The most bytes that wait in memory for the writer: about six checkpoints of
+/// 20 MB. One spill is taken whatever its size.
+pub const UNWRITTEN_MOST: u64 = 128 << 20;
+
+type Key = (Kind, [u8; 32]);
+
+/// One file for the writer thread.
+struct Job {
+    key: Key,
+    path: PathBuf,
+    bytes: Arc<Vec<u8>>,
+}
+
+/// The thread that writes files, in the order they were handed over.
+struct Writer {
+    /// None once the store is dropped: the thread ends after the last job.
+    jobs: Option<Sender<Job>>,
+    /// Each file's digest, or why it could not be written.
+    done: Receiver<(Key, Result<[u8; 32], String>)>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Writer {
+    fn start() -> Result<Writer, OmError> {
+        let (jobs, todo) = channel::<Job>();
+        let (say, done) = channel();
+        let thread = std::thread::Builder::new()
+            .name("om-restore-write".into())
+            .spawn(move || {
+                for job in todo {
+                    let out = write_file(&job.path, &job.bytes)
+                        .map(|()| digest_of(&job.bytes))
+                        .map_err(|e| format!("{}: {e}", job.path.display()));
+                    // The store may take the memory for its own again.
+                    drop(job.bytes);
+                    if say.send((job.key, out)).is_err() {
+                        return;
+                    }
+                }
+            })
+            .map_err(|e| refuse(SITE, "cannot start the writer of restore points", e))?;
+        Ok(Writer {
+            jobs: Some(jobs),
+            done,
+            thread: Some(thread),
+        })
+    }
+}
+
+/// SHA-256 by the system's own code where one is bound, as pages and states
+/// are digested (`om-core::digest`): `sha2` alone does not use an M1's
+/// instructions for it.
+fn digest_of(bytes: &[u8]) -> [u8; 32] {
+    om_engine_sys::sha256::sha256_parts(&[bytes]).unwrap_or_else(|| Sha256::digest(bytes).into())
+}
+
+/// Under a temporary name and then renamed, so a file under its own name is
+/// whole.
+fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let whole = || {
+        let mut f = std::fs::File::create(&tmp)?;
+        uncached(&f)?;
+        f.write_all(bytes)?;
+        drop(f);
+        std::fs::rename(&tmp, path)
+    };
+    // What a full disk took of it is given back.
+    whole().inspect_err(|_| drop(std::fs::remove_file(&tmp)))
+}
 
 /// The page files of one run's spilled checkpoints and pages, and their
 /// index.
@@ -126,10 +210,18 @@ pub struct RestoreStore {
     _lock: Locked,
     db: Connection,
     /// Kind and block hash to the SHA-256 and the length of the bytes
-    /// written for it.
-    files: BTreeMap<(Kind, [u8; 32]), ([u8; 32], u64)>,
+    /// spilled for it; no SHA-256 while they wait for the writer.
+    files: BTreeMap<Key, (Option<[u8; 32]>, u64)>,
     /// The bytes of those files.
     held: u64,
+    writer: Writer,
+    /// What the writer has not said it wrote, and its bytes.
+    waiting: BTreeMap<Key, Arc<Vec<u8>>>,
+    unwritten: u64,
+    /// The first write that failed, and whether a call has returned it. The
+    /// store takes and gives nothing after it.
+    failed: Option<String>,
+    told: bool,
     /// The wall times of the last spills and restores ([`TIMES_KEPT`]).
     times: VecDeque<IoTime>,
     /// Files written and read, and bytes moved, since open.
@@ -143,8 +235,8 @@ pub struct RestoreStore {
 pub const TIMES_KEPT: usize = 4096;
 
 /// One spill or restore as the driver timed it: for a spill, the read of the
-/// slot from the engine and the file's write, sync and rename; for a restore,
-/// the file's read and digest check and the write of the slot.
+/// slot from the engine and the hand-over to the writer, with the wait for it
+/// when too much is unwritten; for a restore, the file's read and digest check and the write of the slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IoTime {
     pub spill: bool,
@@ -325,6 +417,11 @@ impl RestoreStore {
             db,
             files: BTreeMap::new(),
             held: 0,
+            writer: Writer::start()?,
+            waiting: BTreeMap::new(),
+            unwritten: 0,
+            failed: None,
+            told: false,
             times: VecDeque::new(),
             stats: RestoreStats {
                 cleared,
@@ -343,72 +440,179 @@ impl RestoreStore {
         self.dir.join(format!("{}.{}", hex(hash), kind.ext()))
     }
 
-    /// Writes the bytes of block `hash`'s checkpoint and indexes them. The
-    /// file is written under a temporary name, synced and then renamed, so
-    /// a crash leaves either the whole file or none.
-    pub fn spill(&mut self, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
-        self.spill_kind(Kind::Snapshot, hash, bytes)
+    /// Takes the bytes of block `hash`'s checkpoint and indexes them; the
+    /// writer thread writes the file.
+    pub fn spill(&mut self, hash: &[u8; 32], bytes: impl Into<Vec<u8>>) -> Result<(), OmError> {
+        self.spill_kind(Kind::Snapshot, hash, bytes.into())
     }
 
-    /// Revision 3. Writes the bytes of block `hash`'s K/V page, as
+    /// Revision 3. Takes the bytes of block `hash`'s K/V page, as
     /// [`RestoreStore::spill`] does a checkpoint's.
-    pub fn spill_page(&mut self, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
-        self.spill_kind(Kind::Page, hash, bytes)
+    pub fn spill_page(
+        &mut self,
+        hash: &[u8; 32],
+        bytes: impl Into<Vec<u8>>,
+    ) -> Result<(), OmError> {
+        self.spill_kind(Kind::Page, hash, bytes.into())
     }
 
-    fn spill_kind(&mut self, kind: Kind, hash: &[u8; 32], bytes: &[u8]) -> Result<(), OmError> {
-        let path = self.path_of(kind, hash);
-        let tmp = path.with_extension(format!("{}.tmp", kind.ext()));
-        let write = || -> std::io::Result<()> {
-            let mut f = std::fs::File::create(&tmp)?;
-            uncached(&f)?;
-            f.write_all(bytes)?;
-            f.sync_all()?;
-            std::fs::rename(&tmp, &path)
+    /// Keeps the first failure: what follows it is its consequence.
+    fn fail(&mut self, e: OmError) {
+        self.failed.get_or_insert(match e {
+            OmError::Refused(why) => why,
+            other => other.to_string(),
+        });
+    }
+
+    /// The writer has ended: nothing that waits for it will be written.
+    fn ended(&mut self) {
+        self.waiting.clear();
+        self.unwritten = 0;
+        self.fail(refuse(
+            SITE,
+            "the writer of restore points ended early",
+            self.dir.display(),
+        ));
+    }
+
+    /// One answer of the writer. The bytes wait no longer, whatever it says.
+    fn written(&mut self, key: Key, out: Result<[u8; 32], String>) {
+        if let Some(bytes) = self.waiting.remove(&key) {
+            self.unwritten -= bytes.len() as u64;
+        }
+        let digest = match out {
+            Ok(d) => d,
+            Err(e) => {
+                if let Some((_, len)) = self.files.remove(&key) {
+                    self.held -= len;
+                }
+                return self.fail(refuse(SITE, "cannot write a restore point", e));
+            }
         };
-        write().map_err(|e| {
-            refuse(
-                SITE,
-                "cannot write a restore point",
-                format!("{}: {e}", path.display()),
-            )
+        if let Some(file) = self.files.get_mut(&key) {
+            file.0 = Some(digest);
+        }
+        let row = self.db.execute(
+            &format!(
+                "UPDATE {} SET sha256 = ?2 WHERE block_hash = ?1",
+                key.0.table()
+            ),
+            params![hex(&key.1), hex(&digest)],
+        );
+        if let Err(e) = row {
+            self.fail(sql(e, "cannot write the restore index"));
+        }
+    }
+
+    /// Takes what the writer has said so far, and then waits for it as long
+    /// as `more` says. After a failure it returns that one and never waits.
+    fn settle(&mut self, more: impl Fn(&RestoreStore) -> bool) -> Result<(), OmError> {
+        while self.failed.is_none() {
+            let Ok((key, out)) = self.writer.done.try_recv() else {
+                break;
+            };
+            self.written(key, out);
+        }
+        while self.failed.is_none() && more(self) {
+            match self.writer.done.recv() {
+                Ok((key, out)) => self.written(key, out),
+                Err(_) => self.ended(),
+            }
+        }
+        self.sound()
+    }
+
+    fn sound(&mut self) -> Result<(), OmError> {
+        let Some(why) = &self.failed else {
+            return Ok(());
+        };
+        self.told = true;
+        Err(OmError::Refused(why.clone()))
+    }
+
+    /// Waits until every file is written.
+    pub fn flush(&mut self) -> Result<(), OmError> {
+        self.settle(|s| !s.waiting.is_empty())
+    }
+
+    /// Waits until every file is written, ends the writer, and returns the
+    /// first write that failed. A run calls this at its end: a write no call
+    /// came after is answered here and nowhere else.
+    pub fn close(&mut self) -> Result<(), OmError> {
+        let out = self.flush();
+        self.end_writer();
+        out
+    }
+
+    fn end_writer(&mut self) {
+        self.writer.jobs = None;
+        if let Some(t) = self.writer.thread.take() {
+            // One that panicked left files unanswered: `settle` says so.
+            let _ = t.join();
+        }
+    }
+
+    /// The bytes that wait for the writer, by what it has said so far.
+    pub fn unwritten_bytes(&self) -> u64 {
+        self.unwritten
+    }
+
+    fn spill_kind(&mut self, kind: Kind, hash: &[u8; 32], bytes: Vec<u8>) -> Result<(), OmError> {
+        let key = (kind, *hash);
+        let len = bytes.len() as u64;
+        self.settle(|s| {
+            s.waiting.contains_key(&key)
+                || (s.unwritten > 0 && s.unwritten.saturating_add(len) > UNWRITTEN_MOST)
         })?;
-        let digest: [u8; 32] = Sha256::digest(bytes).into();
+        let path = self.path_of(kind, hash);
         self.db
             .execute(
                 &format!(
                     "INSERT INTO {} (block_hash, sha256, path, bytes, written_ms)
-                     VALUES (?1, ?2, ?3, ?4, ?5)
-                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?2, path = ?3, bytes = ?4,
-                         written_ms = ?5",
+                     VALUES (?1, ?5, ?2, ?3, ?4)
+                     ON CONFLICT(block_hash) DO UPDATE SET sha256 = ?5, path = ?2, bytes = ?3,
+                         written_ms = ?4",
                     kind.table()
                 ),
                 params![
                     hex(hash),
-                    hex(&digest),
                     path.display().to_string(),
-                    bytes.len() as i64,
-                    now_ms()
+                    len as i64,
+                    now_ms(),
+                    // As long as the digest that takes its place, or the index grows.
+                    "0".repeat(64)
                 ],
             )
             .map_err(|e| sql(e, "cannot write the restore index"))?;
-        let len = bytes.len() as u64;
-        let old = self.files.insert((kind, *hash), (digest, len));
+        let bytes = Arc::new(bytes);
+        self.waiting.insert(key, Arc::clone(&bytes));
+        self.unwritten += len;
+        let sent = self
+            .writer
+            .jobs
+            .as_ref()
+            .map(|j| j.send(Job { key, path, bytes }));
+        if !matches!(sent, Some(Ok(()))) {
+            self.ended();
+            return self.sound();
+        }
+        let old = self.files.insert(key, (None, len));
         self.held = self.held - old.map_or(0, |o| o.1) + len;
         match kind {
             Kind::Snapshot => {
                 self.stats.spilled += 1;
-                self.stats.spilled_bytes += bytes.len() as u64;
+                self.stats.spilled_bytes += len;
             }
             Kind::Page => {
                 self.stats.spilled_pages += 1;
-                self.stats.spilled_page_bytes += bytes.len() as u64;
+                self.stats.spilled_page_bytes += len;
             }
         }
         Ok(())
     }
 
-    /// The bytes written for block `hash`, checked against their digest.
+    /// The bytes spilled for block `hash`: from memory while they wait for
+    /// the writer, else from the file, checked against their digest.
     /// Refused by name when the store wrote nothing for `hash`, when the
     /// file cannot be read, when it is not `len` bytes, or when its bytes
     /// are not the ones written.
@@ -428,6 +632,7 @@ impl RestoreStore {
         hash: &[u8; 32],
         len: usize,
     ) -> Result<Vec<u8>, OmError> {
+        self.settle(|_| false)?;
         let key = hex(hash);
         let (want, _) = *self.files.get(&(kind, *hash)).ok_or_else(|| {
             refuse(
@@ -436,6 +641,7 @@ impl RestoreStore {
                 format!("block={key}, kind={}", kind.noun()),
             )
         })?;
+        let waiting = self.waiting.get(&(kind, *hash)).cloned();
         let path = self.path_of(kind, hash);
         let read = || -> std::io::Result<Vec<u8>> {
             let mut f = std::fs::File::open(&path)?;
@@ -444,13 +650,16 @@ impl RestoreStore {
             f.read_to_end(&mut out)?;
             Ok(out)
         };
-        let bytes = read().map_err(|e| {
-            refuse(
-                SITE,
-                "cannot read a restore point",
-                format!("{}: {e}", path.display()),
-            )
-        })?;
+        let bytes = match &waiting {
+            Some(b) => b.as_ref().clone(),
+            None => read().map_err(|e| {
+                refuse(
+                    SITE,
+                    "cannot read a restore point",
+                    format!("{}: {e}", path.display()),
+                )
+            })?,
+        };
         if bytes.len() != len {
             return Err(refuse(
                 SITE,
@@ -462,13 +671,20 @@ impl RestoreStore {
                 ),
             ));
         }
-        let got: [u8; 32] = Sha256::digest(&bytes).into();
-        if got != want {
-            return Err(refuse(
-                SITE,
-                "a restore point's bytes are not the ones written",
-                format!("block={key}, written={}, read={}", hex(&want), hex(&got)),
-            ));
+        // Bytes that never left this process are the ones spilled.
+        if waiting.is_none() {
+            let got = digest_of(&bytes);
+            if want != Some(got) {
+                return Err(refuse(
+                    SITE,
+                    "a restore point's bytes are not the ones written",
+                    format!(
+                        "block={key}, written={}, read={}",
+                        want.map_or("none".into(), |w| hex(&w)),
+                        hex(&got)
+                    ),
+                ));
+            }
         }
         self.db
             .execute(
@@ -498,6 +714,7 @@ impl RestoreStore {
     /// it holds, and nothing else in it is touched. A file somebody removed
     /// already is as gone as it was to be.
     pub fn remove(&mut self, kind: Kind, hash: &[u8; 32]) -> Result<(), OmError> {
+        self.settle(|s| s.waiting.contains_key(&(kind, *hash)))?;
         let key = hex(hash);
         let (_, len) = self.files.remove(&(kind, *hash)).ok_or_else(|| {
             refuse(
@@ -526,7 +743,7 @@ impl RestoreStore {
         Ok(())
     }
 
-    /// The bytes of the files in the folder.
+    /// The bytes of the files in the folder, with those still to be written.
     pub fn held_bytes(&self) -> u64 {
         self.held
     }
@@ -562,7 +779,8 @@ impl RestoreStore {
     }
 
     /// The index rows, for a readout: (block hash, sha256, bytes, restores).
-    pub fn rows(&self) -> Result<Vec<(String, String, u64, u64)>, OmError> {
+    pub fn rows(&mut self) -> Result<Vec<(String, String, u64, u64)>, OmError> {
+        self.flush()?;
         let mut q = self
             .db
             .prepare(
@@ -582,6 +800,19 @@ impl RestoreStore {
             .map_err(|e| sql(e, "cannot read the restore index"))?;
         it.collect::<Result<_, _>>()
             .map_err(|e| sql(e, "cannot read the restore index"))
+    }
+}
+
+/// Every file handed over is written before the folder's lock goes: a later
+/// store must find whole files to clear, not one being written. A failure no
+/// call has returned (the run ended without [`RestoreStore::close`]) goes to
+/// standard error, the only place left.
+impl Drop for RestoreStore {
+    fn drop(&mut self) {
+        let told = self.told;
+        if let (Err(e), false) = (self.close(), told) {
+            eprintln!("om-drive: {e}");
+        }
     }
 }
 
@@ -609,7 +840,7 @@ mod tests {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
         let bytes: Vec<u8> = (0..4096u32).map(|i| (i * 7 % 251) as u8).collect();
-        s.spill(&[3; 32], &bytes).unwrap();
+        s.spill(&[3; 32], bytes.clone()).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -626,6 +857,214 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// What a caller sees does not depend on the writer: while it cannot get on,
+    /// a restore has the bytes, a removal and a second spill of the block wait
+    /// for the file, and no more than the limit is held in memory.
+    #[test]
+    fn what_waits_for_the_writer_is_restored_from_memory_and_is_bounded() {
+        let dir = tmp();
+        let mut s = RestoreStore::open(&dir).unwrap();
+        let big = |i: u8| vec![i; (UNWRITTEN_MOST / 4) as usize];
+        for i in 0..12u8 {
+            s.spill(&[i; 32], big(i)).unwrap();
+            assert!(s.unwritten_bytes() <= UNWRITTEN_MOST);
+            assert_eq!(s.restore(&[i; 32], big(i).len()).unwrap(), big(i));
+        }
+        assert_eq!(s.held_bytes(), 3 * UNWRITTEN_MOST);
+        s.spill(&[11; 32], big(77)).unwrap();
+        assert_eq!(s.restore(&[11; 32], big(0).len()).unwrap(), big(77));
+        s.remove(Kind::Snapshot, &[11; 32]).unwrap();
+        assert!(!dir.join(format!("{}.snap", hex(&[11; 32]))).exists());
+        s.flush().unwrap();
+        assert_eq!((s.unwritten_bytes(), s.waiting.len()), (0, 0));
+        // Now from the files.
+        for i in 0..11u8 {
+            assert_eq!(s.restore(&[i; 32], big(i).len()).unwrap(), big(i));
+        }
+        let rows = s.rows().unwrap();
+        assert_eq!(rows.len(), 11);
+        assert!(rows.iter().all(|r| r.1.len() == 64 && r.3 == 2), "{rows:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Runs `f` on a thread of its own: a call that waits for an answer that
+    /// never comes fails the test instead of holding it.
+    fn in_time(f: impl FnOnce() + Send + 'static) {
+        let (say, done) = channel();
+        let t = std::thread::spawn(move || {
+            f();
+            let _ = say.send(());
+        });
+        match done.recv_timeout(std::time::Duration::from_secs(60)) {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => panic!("a call never returned"),
+            _ => t.join().unwrap(),
+        }
+    }
+
+    /// A store in `dir` that cannot write the file of block `[1; 32]`: a
+    /// folder has its name.
+    fn blocked(dir: &Path) -> RestoreStore {
+        let s = RestoreStore::open(dir).unwrap();
+        std::fs::create_dir(dir.join(format!("{}.snap", hex(&[1; 32])))).unwrap();
+        s
+    }
+
+    /// A writer held on the file of block `[9; 32]` until `release` is sent:
+    /// its temporary name is a FIFO, which no write gets past until it is read.
+    #[cfg(unix)]
+    fn held(dir: &Path) -> (RestoreStore, Sender<()>, JoinHandle<()>) {
+        let s = RestoreStore::open(dir).unwrap();
+        let fifo = dir.join(format!("{}.snap.tmp", hex(&[9; 32])));
+        let made = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(made.success(), "mkfifo {}", fifo.display());
+        let (release, go) = channel::<()>();
+        let reader = std::thread::spawn(move || {
+            let _ = go.recv();
+            let mut sink = Vec::new();
+            std::fs::File::open(&fifo)
+                .unwrap()
+                .read_to_end(&mut sink)
+                .unwrap();
+        });
+        (s, release, reader)
+    }
+
+    /// Night review 2026-12-29 (PR 324): with the writer held, a second spill of a
+    /// block whose file is still waiting waits for that file, so the count of what
+    /// waits comes back to 0 and the block gives back its last bytes; and no spill
+    /// takes more than the limit into memory. Both passed with the waits removed,
+    /// because an unheld writer is done before the next call.
+    #[cfg(unix)]
+    #[test]
+    fn a_held_writer_bounds_what_waits_and_a_respill_waits_for_its_file() {
+        in_time(|| {
+            let dir = tmp();
+            let (mut s, release, reader) = held(&dir);
+            s.spill(&[9; 32], [9u8; 64]).unwrap();
+            s.spill(&[5; 32], vec![5u8; 4096]).unwrap();
+            assert_eq!(s.unwritten_bytes(), 64 + 4096);
+            let late = {
+                let release = release.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    let _ = release.send(());
+                })
+            };
+            // Block [5; 32] waits behind [9; 32]: this spill must wait for it.
+            s.spill(&[5; 32], vec![6u8; 4096]).unwrap();
+            late.join().unwrap();
+            reader.join().unwrap();
+            s.flush().unwrap();
+            assert_eq!((s.unwritten_bytes(), s.waiting.len()), (0, 0));
+            assert_eq!(s.restore(&[5; 32], 4096).unwrap(), vec![6u8; 4096]);
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let dir = tmp();
+            let (mut s, release, reader) = held(&dir);
+            s.spill(&[9; 32], [9u8; 64]).unwrap();
+            let quarter = (UNWRITTEN_MOST / 4) as usize;
+            for i in 0..3u8 {
+                s.spill(&[i; 32], vec![i; quarter]).unwrap();
+            }
+            let late = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                let _ = release.send(());
+            });
+            // A fourth quarter is past the limit while the writer is held.
+            s.spill(&[3; 32], vec![3u8; quarter]).unwrap();
+            assert!(
+                s.unwritten_bytes() <= UNWRITTEN_MOST,
+                "{}",
+                s.unwritten_bytes()
+            );
+            late.join().unwrap();
+            reader.join().unwrap();
+            s.flush().unwrap();
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn after_a_failed_write_every_call_returns_its_error_and_none_waits() {
+        in_time(|| {
+            let dir = tmp();
+            let mut s = blocked(&dir);
+            s.spill(&[1; 32], [1; 64]).unwrap();
+            // The writer may have answered already, and then this call is the
+            // first to return the failure (night review 2026-12-29: about one
+            // run in eight under load).
+            let second = s.spill(&[2; 32], [2; 32]);
+            let first = s.flush().unwrap_err().to_string();
+            if let Err(e) = second {
+                assert_eq!(e.to_string(), first);
+            }
+            assert!(first.contains("cannot write a restore point"), "{first}");
+            assert!(first.contains(&hex(&[1; 32])), "{first}");
+            let again = [
+                s.flush(),
+                s.spill(&[1; 32], [1; 64]),
+                s.spill(&[3; 32], vec![3; UNWRITTEN_MOST as usize]),
+                s.restore(&[1; 32], 64).map(|_| ()),
+                s.remove(Kind::Snapshot, &[1; 32]),
+                s.rows().map(|_| ()),
+                s.close(),
+            ];
+            for e in again {
+                assert_eq!(e.unwrap_err().to_string(), first);
+            }
+            // The file that is not there is not counted, nor its bytes held.
+            assert!(!s.waiting.contains_key(&(Kind::Snapshot, [1; 32])));
+            assert!(s.held_bytes() <= 32 && s.unwritten_bytes() <= 32);
+            assert!(!dir.join(format!("{}.snap.tmp", hex(&[1; 32]))).exists());
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn a_writer_that_ended_early_is_refused_and_not_waited_for() {
+        in_time(|| {
+            let dir = tmp();
+            let mut s = RestoreStore::open(&dir).unwrap();
+            s.writer.jobs = None;
+            s.writer.thread.take().unwrap().join().unwrap();
+            let first = s.spill(&[1; 32], [1; 64]).unwrap_err().to_string();
+            assert!(first.contains("ended early"), "{first}");
+            assert_eq!(s.flush().unwrap_err().to_string(), first);
+            assert_eq!((s.unwritten_bytes(), s.waiting.len()), (0, 0));
+            assert_eq!(s.close().unwrap_err().to_string(), first);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn closing_waits_for_the_last_write_and_returns_its_error() {
+        in_time(|| {
+            let dir = tmp();
+            let mut s = blocked(&dir);
+            s.spill(&[2; 32], [2; 32]).unwrap();
+            s.spill(&[1; 32], [1; 64]).unwrap();
+            let e = s.close().unwrap_err().to_string();
+            assert!(e.contains("cannot write a restore point"), "{e}");
+            drop(s);
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let mut s = RestoreStore::open(&dir).unwrap();
+            s.spill(&[2; 32], [2; 32]).unwrap();
+            s.close().unwrap();
+            assert!(dir.join(format!("{}.snap", hex(&[2; 32]))).exists());
+            // Closed is closed: nothing more is taken, and nothing waits.
+            s.close().unwrap();
+            let e = s.spill(&[3; 32], [3; 32]).unwrap_err().to_string();
+            assert!(e.contains("ended early"), "{e}");
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
     /// Packet MEM-2. A dropped file leaves the folder, the index and the
     /// count, once; its neighbour of the other kind stays; the same block may
     /// be written again; a file the store did not write is never touched.
@@ -633,8 +1072,8 @@ mod tests {
     fn a_dropped_file_leaves_the_folder_the_index_and_the_count() {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
-        s.spill(&[3; 32], &[7; 512]).unwrap();
-        s.spill_page(&[3; 32], &[8; 100]).unwrap();
+        s.spill(&[3; 32], [7; 512]).unwrap();
+        s.spill_page(&[3; 32], [8; 100]).unwrap();
         s.settled();
         assert_eq!(s.held_bytes(), 612);
         s.remove(Kind::Snapshot, &[3; 32]).unwrap();
@@ -656,16 +1095,18 @@ mod tests {
             assert!(e.contains("no restore point was written"), "{e}");
         }
         assert!(stranger.exists());
-        s.spill(&[3; 32], &[9; 256]).unwrap();
-        s.spill(&[3; 32], &[9; 128]).unwrap();
+        s.spill(&[3; 32], [9; 256]).unwrap();
+        s.spill(&[3; 32], [9; 128]).unwrap();
         assert_eq!(s.held_bytes(), 228, "a file written over counts once");
         // Somebody else's removal is no reason to stop; a file that is there
         // and cannot be removed is.
+        s.flush().unwrap();
         let path = dir.join(format!("{}.snap", hex(&[3; 32])));
         std::fs::remove_file(&path).unwrap();
         s.remove(Kind::Snapshot, &[3; 32]).unwrap();
         assert_eq!(s.held_bytes(), 100);
-        s.spill(&[3; 32], &[9; 128]).unwrap();
+        s.spill(&[3; 32], [9; 128]).unwrap();
+        s.flush().unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         let e = s.remove(Kind::Snapshot, &[3; 32]).unwrap_err().to_string();
@@ -740,7 +1181,7 @@ mod tests {
         let name = |i: u32| -> [u8; 32] { Sha256::digest(i.to_le_bytes()).into() };
         let mut early = 0;
         for i in 0..4000u32 {
-            s.spill_page(&name(i), &[1; 8]).unwrap();
+            s.spill_page(&name(i), [1; 8]).unwrap();
             if i >= 50 {
                 s.remove(Kind::Page, &name(i - 50)).unwrap();
             }
@@ -760,7 +1201,7 @@ mod tests {
         std::fs::write(dir.join("index.sqlite"), vec![7u8; 9000]).unwrap();
         std::fs::write(dir.join("index.sqlite-journal"), b"half").unwrap();
         let mut s = RestoreStore::open(&dir).unwrap();
-        s.spill(&[1; 32], &[1; 64]).unwrap();
+        s.spill(&[1; 32], [1; 64]).unwrap();
         assert_eq!(s.rows().unwrap().len(), 1);
         drop(s);
         std::fs::remove_file(dir.join("index.sqlite")).unwrap();
@@ -775,7 +1216,8 @@ mod tests {
         let dir = tmp();
         let mut s = RestoreStore::open(&dir).unwrap();
         let bytes = vec![9u8; 512];
-        s.spill(&[1; 32], &bytes).unwrap();
+        s.spill(&[1; 32], bytes.clone()).unwrap();
+        s.flush().unwrap();
         let e = s.restore(&[2; 32], 512).unwrap_err().to_string();
         assert!(e.contains("no restore point was written"), "{e}");
         let e = s.restore(&[1; 32], 1024).unwrap_err().to_string();
@@ -795,8 +1237,8 @@ mod tests {
         let snap = vec![7u8; 1024];
         {
             let mut s = RestoreStore::open(&dir).unwrap();
-            s.spill_page(&[4; 32], &page).unwrap();
-            s.spill(&[4; 32], &snap).unwrap();
+            s.spill_page(&[4; 32], page.clone()).unwrap();
+            s.spill(&[4; 32], snap.clone()).unwrap();
             assert_eq!(s.restore_page(&[4; 32], page.len()).unwrap(), page);
             assert_eq!(s.restore(&[4; 32], snap.len()).unwrap(), snap);
             assert_eq!((s.stats.spilled, s.stats.spilled_pages), (1, 1));
@@ -822,8 +1264,8 @@ mod tests {
         {
             let mut s = RestoreStore::open(&dir).unwrap();
             assert_eq!((s.stats.cleared, s.stats.cleared_bytes), (0, 0));
-            s.spill(&[1; 32], &[1u8; 64]).unwrap();
-            s.spill_page(&[2; 32], &[2u8; 100]).unwrap();
+            s.spill(&[1; 32], [1u8; 64]).unwrap();
+            s.spill_page(&[2; 32], [2u8; 100]).unwrap();
         }
         // What a crash in the middle of a write leaves.
         for (kind, len) in [("snap", 7usize), ("page", 9)] {
@@ -879,7 +1321,7 @@ mod tests {
         let dir = tmp();
         let mut first = RestoreStore::open(&dir).unwrap();
         let before = now_ms();
-        first.spill(&[1; 32], &[1u8; 64]).unwrap();
+        first.spill(&[1; 32], [1u8; 64]).unwrap();
         let at: i64 = first
             .db
             .query_row("SELECT written_ms FROM restore_points", [], |r| r.get(0))

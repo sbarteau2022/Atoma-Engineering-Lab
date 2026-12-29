@@ -893,6 +893,11 @@ fn run(
         deliver(&mut driver, &mut sinks);
         drop(sinks);
         stopped.set(why.clone());
+        // A write that failed beside the fault is named too.
+        let points = match driver.close_restore_points() {
+            Err(e) if !why.contains(&e.to_string()) => format!(", restore_points=\"{e}\""),
+            _ => String::new(),
+        };
         let record = match driver.journal_dir() {
             Some(d) => format!("unclosed run record in {}", d.display()),
             None => "no run record: no journal was attached".to_string(),
@@ -900,7 +905,7 @@ fn run(
         return Err(refuse(
             "drive.service",
             "the driver stopped on a fault",
-            format!("why=\"{why}\", record=\"{record}\""),
+            format!("why=\"{why}\", record=\"{record}\"{points}"),
         ));
     }
     // Settle what is live, then write the run if a directory was given.
@@ -926,7 +931,10 @@ fn run(
     let restore = driver.restore_stats().zip(driver.restore_times());
     let record = match dir {
         Some(d) => Some(driver.finish(&d)?),
-        None => None,
+        None => {
+            driver.close_restore_points()?;
+            None
+        }
     };
     stopped.set("shut down".to_string());
     Ok(ShutdownEnd {
