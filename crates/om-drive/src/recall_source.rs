@@ -161,3 +161,163 @@ pub fn recall_sources(
     }
     Ok(out)
 }
+
+/// A verified run's lane R evidence, keyed by stream within this exact store.
+/// No replay observation is fed back into the running regulator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallAudit {
+    pub store: om_ir::digest::Digest32,
+    pub streams: BTreeMap<u32, SourceEvidence>,
+    /// In verification order. No token or payload bytes are retained.
+    pub passes: Vec<RecallPass>,
+}
+
+/// One verified draft. The alternate count is censored at the first
+/// rejected draft plus its correction, or the served length if smaller.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallPass {
+    pub seq: u64,
+    pub prefix_len: u32,
+    pub stream: u32,
+    pub drafted: u8,
+    pub accepted: u8,
+    /// Stream and known matching tokens after removing the served stream.
+    pub without: Option<(u32, u8)>,
+}
+
+/// One accepted prefix contributes N successes and at most one rejection.
+/// The four deletion counts partition completed engine verifications.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SourceEvidence {
+    pub atom: Option<om_ir::digest::Digest32>,
+    pub belief: om_regulator::belief::AcceptanceBelief,
+    pub drafted: u64,
+    pub accepted: u64,
+    /// Removing this stream shortened the verified prefix.
+    pub helped: u64,
+    /// Another stream matched through the first rejection.
+    pub hurt: u64,
+    /// Equal accepted prefixes, including equal zeroes.
+    pub tied: u64,
+    /// After deletion the rule abstained. No alternative was tested.
+    pub alone: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Challenge {
+    pub stream: u32,
+    pub atom: Option<om_ir::digest::Digest32>,
+    pub seq: u64,
+    pub prefix_len: u32,
+    pub alternative: Option<(u32, Vec<u32>)>,
+}
+
+impl RecallAudit {
+    /// Confidence order, breaking ties by more observed passes then stream id.
+    pub fn ranked(&self) -> Vec<(u32, &SourceEvidence)> {
+        use std::cmp::Reverse;
+        let mut rows: Vec<_> = self.streams.iter().map(|(&id, row)| (id, row)).collect();
+        rows.sort_unstable_by_key(|(id, r)| {
+            (Reverse(r.belief.mean().0), Reverse(r.belief.steps()), *id)
+        });
+        rows
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        probe: &Challenge,
+        drafted: u8,
+        accepted: u8,
+        output: &[u32],
+    ) -> Result<(), OmError> {
+        if output.len() != usize::from(accepted) + 1 {
+            return Err(OmError::Invalid(
+                "drive.recall_audit: incomplete verify output".into(),
+            ));
+        }
+        let row = self
+            .streams
+            .entry(probe.stream)
+            .or_insert_with(|| SourceEvidence {
+                atom: probe.atom,
+                ..Default::default()
+            });
+        row.belief
+            .observe(drafted, accepted)
+            .map_err(|e| OmError::Invalid(format!("drive.recall_audit: {e}")))?;
+        row.drafted += u64::from(drafted);
+        row.accepted += u64::from(accepted);
+        // A match at N+1 proves a strict improvement. Nothing after that
+        // position is known, and we never credit the alternative's belief.
+        let without = if let Some((other, tokens)) = &probe.alternative {
+            let matched = tokens
+                .iter()
+                .take(usize::from(drafted))
+                .zip(output)
+                .take_while(|(a, b)| a == b)
+                .count();
+            match matched.cmp(&usize::from(accepted)) {
+                std::cmp::Ordering::Less => row.helped += 1,
+                std::cmp::Ordering::Greater => row.hurt += 1,
+                std::cmp::Ordering::Equal => row.tied += 1,
+            }
+            Some((*other, matched as u8))
+        } else {
+            row.alone += 1;
+            None
+        };
+        self.passes.push(RecallPass {
+            seq: probe.seq,
+            prefix_len: probe.prefix_len,
+            stream: probe.stream,
+            drafted,
+            accepted,
+            without,
+        });
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+    use om_ir::digest::Digest32;
+
+    #[test]
+    fn challenges_cannot_train_or_claim_tokens_beyond_the_correction() {
+        let mut audit = RecallAudit {
+            store: Digest32::ZERO,
+            streams: BTreeMap::new(),
+            passes: Vec::new(),
+        };
+        let mut p = Challenge {
+            stream: 3,
+            atom: Some(Digest32([5; 32])),
+            seq: 9,
+            prefix_len: 4,
+            alternative: None,
+        };
+        for alt in [
+            None,
+            Some(vec![8]),
+            Some(vec![1, 8]),
+            Some(vec![1, 2, 3, 4]),
+        ] {
+            p.alternative = alt.map(|tokens| (4, tokens));
+            audit.observe(&p, 4, 1, &[1, 2]).unwrap();
+        }
+        let r = &audit.streams[&3];
+        assert_eq!((r.alone, r.helped, r.tied, r.hurt), (1, 1, 1, 1));
+        assert_eq!(r.belief.steps(), 4);
+        assert_eq!(r.belief.mean().0, om_ir::q32::Q32_31::HALF.0);
+        assert_eq!(audit.passes[3].without, Some((4, 2)));
+        assert!(!audit.streams.contains_key(&4));
+        let before = audit.clone();
+        assert!(audit.observe(&p, 4, 1, &[1]).is_err());
+        assert_eq!(audit, before);
+        p.stream = 2;
+        audit.observe(&p, 2, 2, &[1, 2, 3]).unwrap();
+        assert_eq!(audit.passes[4].without, Some((4, 2)));
+        assert_eq!(audit.ranked()[0].0, 2);
+    }
+}
