@@ -1,0 +1,15 @@
+PR-GATE-PARITY, written before the run, 2026-12-29. Asked: does the executor pass PR-MLX-3 with its recurrent output gate rounded once?
+Provenance: written in this repository. The change is commit 7ba9b55dffa6f249a705caf6a9c5285168514ff7a6d9c10299f10f8f973611be
+  on main 5a3969cfc177fd1e76a6130ec63f3b8c3a81316d622b6577cf7ee6e04f1780e7. PR-GATE-ROUND read its error as 0.988 of main's (0.986 to 0.990)
+  and its misses of gate 2 as 181 against 212, not settled.
+What is run: PR-MLX-3 as frozen (thirteen cases, reference program, judge, bounds, calibration), both checkpoints, twice each (A and B), on
+  GitHub's hosted M1 under the M1's name, at the four ways the server cuts a prompt: a page of 64 (paged-decode-served), 256 (the default),
+  256 with a turn ending at every 300th id, 512 with the same turns (.github/workflows/gate-parity.yml).
+Hypotheses
+  H1  all four pass on both checkpoints. 80 %. Main's own passes were 1 run each, and the judge of kernels alike to these failed in 2 of 12 runs
+      of MLX's own unmodified kernels (judge-control), so a FAIL is possible with nothing wrong.
+  H2  A and B are equal in each. 97 %.
+  H3  paged-decode-served is not R-034's bytes in any case: the change moves bits. 97 %.
+Decision written before the run
+  H1 and H2 hold: the change goes up as a pull request for the owner to decide, and says that no real M1 has run it.
+  Any FAIL: the change does not go up as proven. The failing case and its margin are reported as they are; nothing is run again to get a pass.
