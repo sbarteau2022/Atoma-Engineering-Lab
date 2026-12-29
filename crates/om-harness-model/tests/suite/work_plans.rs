@@ -418,3 +418,30 @@ fn a_step_that_grows_the_copy_past_its_limit_fails_by_that_limit() {
     );
     assert_eq!(std::fs::read(tree.join("n.txt")).unwrap(), b"one\n");
 }
+
+/// What a step builds outside scope is not read back: a large output, hard
+/// linked, does not fail the step or lose what it printed.
+#[test]
+fn a_large_hard_linked_output_outside_scope_does_not_fail_a_step() {
+    let build = "head -c 314572800 /dev/zero > out.bin && ln out.bin same.bin && echo built";
+    let plan = json!({"order": "one_at_a_time", "scope": ["n.txt"], "solutions": [{"steps": [
+        {"kind": "change", "run": format!("{build} && echo two > n.txt")},
+        {"kind": "check", "run": format!("grep two n.txt && {build}"), "expect": ["built"]},
+    ]}]});
+    let peer = Peer::start(&[&work("c1", plan), "finish-call"]);
+    let dir = TempDir::new("work-built");
+    let out = dir.path().join("run");
+    let tree = out.join("work");
+    write(&tree, "n.txt", "one\n");
+    let flags = [
+        "--work-plans",
+        "--work-seconds",
+        "60",
+        "--workspace",
+        d::s(&tree),
+        "--workspace-commit",
+        COMMIT,
+    ];
+    ok(&om_loop_unlimited(&peer, &out, &task_file(&dir), &flags));
+    assert_eq!(std::fs::read(tree.join("n.txt")).unwrap(), b"two\n");
+}

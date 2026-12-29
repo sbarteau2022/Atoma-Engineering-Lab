@@ -233,7 +233,7 @@ pub fn contents(path: &Path) -> Result<Vec<u8>, Fault> {
 
 /// Reads `from` in pieces into `to`: how many bytes there were, and their
 /// SHA-256.
-fn hashed(mut from: File, to: &mut dyn Write) -> io::Result<(u64, Digest32)> {
+pub(crate) fn hashed(mut from: File, to: &mut dyn Write) -> io::Result<(u64, Digest32)> {
     let mut hash = Sha256::new();
     let mut piece = vec![0; 1 << 16];
     let mut len = 0;
@@ -309,24 +309,39 @@ pub fn make_dir(path: &Path) -> Result<(), Fault> {
     fs::create_dir(&place.path).map_err(|e| fault("create", path, e))
 }
 
-/// The bytes of the files under `dir`, by their lengths alone. What is in a
-/// directory that cannot be listed is not read by a tree either, and counts
-/// nothing.
+/// The bytes of the files under `dir`, by their lengths alone.
 pub fn size(dir: &Path) -> Result<u64, Fault> {
-    let mut sum = 0;
+    let mut sum: u64 = 0;
+    lengths(dir, b"", &mut |_, len| sum = sum.saturating_add(len))?;
+    Ok(sum)
+}
+
+/// Hands `each` the path (after `under`) and length of each file under `dir`.
+/// What is in a directory that cannot be listed or searched is not read by a
+/// tree either, and is not handed.
+pub fn lengths(dir: &Path, under: &[u8], each: &mut dyn FnMut(&[u8], u64)) -> Result<(), Fault> {
     let listed = match fs::read_dir(dir) {
-        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Ok(0),
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Ok(()),
         listed => listed.map_err(|e| fault("list", dir, e))?,
     };
     for e in listed {
         let e = e.map_err(|e| fault("list", dir, e))?;
-        let meta = e.metadata().map_err(|x| fault("read", &e.path(), x))?;
-        sum += match meta.is_dir() {
-            true => size(&e.path())?,
-            false => meta.len(),
+        let meta = match e.metadata() {
+            Err(x) if x.kind() == ErrorKind::PermissionDenied => return Ok(()),
+            meta => meta.map_err(|x| fault("read", &e.path(), x))?,
         };
+        let path = [under, e.file_name().as_bytes()].join(&b"/"[..]);
+        let path = if under.is_empty() {
+            &path[1..]
+        } else {
+            &path[..]
+        };
+        match meta.is_dir() {
+            true => lengths(&e.path(), path, each)?,
+            false => each(path, meta.len()),
+        }
     }
-    Ok(sum)
+    Ok(())
 }
 
 impl Tree {
@@ -370,7 +385,14 @@ impl Tree {
             }
             path.extend_from_slice(name.as_bytes());
             let full = at(root, &path);
-            let meta = fs::symlink_metadata(&full).map_err(|e| fault("read", &full, e))?;
+            let meta = match fs::symlink_metadata(&full) {
+                Err(e) if e.kind() == ErrorKind::PermissionDenied && !under.is_empty() => {
+                    let why = "a directory that cannot be searched".to_string();
+                    self.0.insert(under.to_vec(), Node::Odd(why));
+                    return Ok(());
+                }
+                meta => meta.map_err(|e| fault("read", &full, e))?,
+            };
             if meta.is_dir() {
                 self.add(root, &path, known)?;
             } else {
@@ -434,7 +456,11 @@ impl Tree {
             }
             let full = at(root, path);
             let same = match fs::symlink_metadata(&full) {
-                Ok(meta) => was.same(&node_of(&full, &meta, None)?),
+                // Another length is a change, and the file is not read.
+                Ok(meta) => match was {
+                    Node::File { len, .. } if meta.is_file() && *len != meta.len() => false,
+                    _ => was.same(&node_of(&full, &meta, None)?),
+                },
                 Err(e) => match e.kind() {
                     ErrorKind::NotFound | ErrorKind::PermissionDenied => false,
                     _ => return Err(fault("read", &full, e)),
@@ -964,5 +990,23 @@ mod tests {
             .expect("it waits");
         assert!(got.is_err(), "{got:?}");
         remove(&d).unwrap();
+    }
+
+    /// A folder a step left readable and not searchable is skipped, not a
+    /// fault of the call. Root searches it all the same.
+    #[test]
+    fn a_folder_that_cannot_be_searched_is_left_out() {
+        use std::os::unix::fs::PermissionsExt;
+        let from = tmp("unsearched");
+        fs::create_dir(from.join("d")).unwrap();
+        fs::write(from.join("d/f"), "x").unwrap();
+        let mode = |m| fs::set_permissions(from.join("d"), Permissions::from_mode(m)).unwrap();
+        mode(0o444);
+        let sizes = size(&from);
+        let tree = Tree::read(&from).map(|t| t.odd().is_some());
+        let searched = fs::metadata(from.join("d/f")).is_ok();
+        mode(0o755);
+        assert_eq!(sizes.unwrap(), u64::from(searched));
+        assert_eq!(tree.unwrap(), !searched);
     }
 }

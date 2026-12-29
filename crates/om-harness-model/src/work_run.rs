@@ -75,6 +75,9 @@ use std::time::{Duration, Instant};
 pub const RUNNER_SCHEME: &str = "om-loop work runner v5";
 /// The largest workspace a change plan copies, in bytes of its files.
 pub const MAX_COPY: u64 = 512 << 20;
+/// Most bytes of files in a copy that is read back after a `change`, in scope
+/// or not: what bounds the time of reading it.
+const MAX_READ: u64 = 16 * MAX_COPY;
 /// Most bytes a script may write to its output.
 pub const MAX_OUTPUT: u64 = 1 << 20;
 /// Most bytes of a report.
@@ -840,15 +843,18 @@ impl Call<'_> {
             (None, false) => return Ok(Did::not(format!("there is no file {path}"))),
             (Some(Node::File { mode, .. }), false) => {
                 let was = tree::contents(&file)?;
-                let places: Vec<usize> = was
+                let mut all = was
                     .windows(find.len())
                     .enumerate()
                     .filter(|(_, w)| *w == find.as_bytes())
-                    .map(|(i, _)| i)
-                    .collect();
-                let [place] = places[..] else {
-                    return Ok(Did::not(occurs(path, &was, &places)));
+                    .map(|(i, _)| i);
+                // The report names the first few; the rest are only counted.
+                let places: Vec<usize> = all.by_ref().take(MAX_PATHS).collect();
+                let count = places.len() + all.count();
+                let (1, [place]) = (count, &places[..]) else {
+                    return Ok(Did::not(occurs(path, &was, &places, count)));
                 };
+                let place = *place;
                 let mut is = was[..place].to_vec();
                 is.extend_from_slice(put.as_bytes());
                 is.extend_from_slice(&was[place + find.len()..]);
@@ -871,6 +877,10 @@ impl Call<'_> {
         let ran = self.copied(&part, run, lane);
         let gated = ran.and_then(|mut did| {
             if did.end != End::Passed {
+                return Ok(did);
+            }
+            if let Some(why) = self.too_large(&part)? {
+                (did.end, did.why) = (End::Failed, why);
                 return Ok(did);
             }
             let (tree, changed) = self.after(&part)?;
@@ -1072,17 +1082,31 @@ impl Call<'_> {
         let draft = self.on.kit.then(|| part.dir.join("kit-draft"));
         let draft = draft.into_iter().collect();
         let jail = also(self.jails.copy.clone(), Vec::new(), draft);
-        let did = self.script(&part.dir, &part.work(), jail, run, lane)?;
-        // Before anything of the copy is read: the harness has no jail.
-        let mut bytes = tree::size(&part.work()).map_err(underneath)?;
+        self.script(&part.dir, &part.work(), jail, run, lane)
+    }
+
+    /// Why what a `change` left is not read back: the harness has no jail, and
+    /// each path in scope is written into the workspace as a file of its own.
+    fn too_large(&self, part: &Part) -> Result<Option<String>, Fault> {
+        let (mut scoped, mut all) = (0u64, 0u64);
+        let mut count = |path: &[u8], len: u64| {
+            all = all.saturating_add(len);
+            if self.in_scope(path) {
+                scoped = scoped.saturating_add(len);
+            }
+        };
+        tree::lengths(&part.work(), b"", &mut count).map_err(underneath)?;
         if self.on.kit {
-            bytes += tree::size(&part.dir.join("kit-draft")).map_err(underneath)?;
+            let draft = part.dir.join("kit-draft");
+            tree::lengths(&draft, DRAFT.as_bytes(), &mut count).map_err(underneath)?;
         }
-        Ok(match bytes > MAX_COPY {
-            true => Did::not(format!(
-                "its copy then holds {bytes} bytes; the most is {MAX_COPY}"
-            )),
-            false => did,
+        Ok(if scoped > MAX_COPY {
+            Some(format!(
+                "its scope then holds {scoped} bytes; the most is {MAX_COPY}"
+            ))
+        } else {
+            (all > MAX_READ)
+                .then(|| format!("its copy then holds {all} bytes; the most read is {MAX_READ}"))
         })
     }
 
@@ -1353,24 +1377,20 @@ fn discard(part: Part) {
     }
 }
 
-fn occurs(path: &str, text: &[u8], places: &[usize]) -> String {
+fn occurs(path: &str, text: &[u8], places: &[usize], count: usize) -> String {
     if places.is_empty() {
         return format!("`find` does not occur in {path}; it must be there exactly once");
     }
     let line = |i: &usize| 1 + text[..*i].iter().filter(|b| **b == b'\n').count();
-    let lines: Vec<String> = places
-        .iter()
-        .take(MAX_PATHS)
-        .map(|i| line(i).to_string())
-        .collect();
-    let more = if places.len() > MAX_PATHS {
+    let lines: Vec<String> = places.iter().map(|i| line(i).to_string()).collect();
+    let more = if count > places.len() {
         " and more"
     } else {
         ""
     };
     format!(
         "`find` occurs {} times in {path}, on lines {}{more}; it must be there exactly once",
-        places.len(),
+        count,
         lines.join(", ")
     )
 }
