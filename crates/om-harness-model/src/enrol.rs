@@ -868,7 +868,7 @@ fn judging(
     let items = items_of(cited);
     let bytes = judge::encode(&items)?;
     let (plan, log, store) = replayed(&dir).map_err(|r| fault(r.to_string()))?;
-    let executor = judge::executor_identity(&bytes).map_err(&fault)?;
+    let executor = judge::executor_identity(&bytes).map_err(fault)?;
     let tool = judge::verdict_tool();
     if plan
         .parts()
@@ -887,7 +887,7 @@ fn judging(
         ));
     }
     let model = model_of(&dir, &log)
-        .map_err(&fault)?
+        .map_err(fault)?
         .ok_or_else(|| fault("it has no model.name".into()))?;
     if teacher.is_some_and(|t| t.1 == model.1) {
         return Err(fault(format!(
@@ -896,7 +896,7 @@ fn judging(
         )));
     }
     let mut verdicts = BTreeMap::new();
-    for call in taken(&log, &store, executor, &tool).map_err(&fault)? {
+    for call in taken(&log, &store, executor, &tool).map_err(fault)? {
         if call.ended != Ended::ToolReturned {
             continue;
         }
