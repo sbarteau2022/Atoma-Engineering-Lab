@@ -24,17 +24,16 @@ permissions:
   contents: read
 
 env:
-  CRATES: om-fixed om-transduce om-memory om-mind om-dag
-  FAULTS_IN: om-mind
-  # A store's engine is behind a feature of its crate. Compiling SurrealDB's core with any optimisation
-  # takes more than 11 GB (run 52566522947): its faults are tried one at a time over dependencies built without, and the memory limit
-  # holds for the test programs, not for the compiler.
-  FEATURES: om-memory/edge om-mind/surreal
-  JOBS: 1
-  MEMORY_KB: unlimited
-  OPT_LEVEL: 0
-  TIMEOUT: 300
-  SLOW: "length_history|cut_and_flipped_byte|cost_a_page_at_any_length|four_clients_two_hundred|hashes_a_page_at_any|every_seventh_byte|g2_clone_checks|a_source_written_while|two_writers_of_one|g4_withdrawal_removes|rows_without_their_summaries"
+  CRATES: om-torus om-regulator om-harness-model
+  FAULTS_IN: om-torus om-regulator
+  # A crate's own features, as om-memory/edge; a store's engine is behind one. SurrealDB's core (om-mind/surreal) needs JOBS 1,
+  # MEMORY_KB unlimited, OPT_LEVEL 0 and TIMEOUT 300: compiling it with any optimisation takes more than 11 GB (run 52566522947).
+  FEATURES: ""
+  JOBS: 3
+  MEMORY_KB: 5000000
+  OPT_LEVEL: 3
+  TIMEOUT: 120
+  SLOW: "hundred_thousand_pushes|allocate_nothing_after_admit|lazy_and_eager_agree|does_not_scan_the_live|agrees_on_every_triple|settings_that_were_refused_are_read|identical_to_live_over_random|any_one_bit_flipped|keys_of_weight_zero_change|for_every_history|hover_width_matches"
   # Each test program gets a /tmp of its own: several faults are tried at once, and some tests take turns on files of fixed names.
   CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: prlimit --as=11000000000 bwrap --dev-bind / / --tmpfs /tmp --die-with-parent --
 
@@ -43,7 +42,7 @@ jobs:
     name: Whole suite (M1)
     if: ${{ !github.event.repository.private && !inputs.part }}
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       # SHA-256 repository: see the first step of the first job of gate.yml.
       - uses: actions/checkout@v7
@@ -67,7 +66,7 @@ jobs:
     if: ${{ !github.event.repository.private && !inputs.only_m1 }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-mind"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
+      matrix: ${{ fromJSON(inputs.part || '{"crate":["om-torus","om-regulator"],"shard":[0,1,2,3,4,5,6,7,8,9]}') }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
