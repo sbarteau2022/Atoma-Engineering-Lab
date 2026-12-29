@@ -12,7 +12,7 @@ use om_harness::ir::harness_loop::{
     StopReason, ToolOffer,
 };
 use om_harness::{ModelError, ModelPort};
-use om_harness_model::{ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource};
+use om_harness_model::{wire::Asked, ExchangeOutcome, HttpConfig, HttpModelPort, WindowSource};
 use om_hosted::endpoint::Secret;
 use std::time::{Duration, Instant};
 
@@ -624,6 +624,39 @@ fn a_reply_names_its_record_and_ticket_only_when_both_are_well_formed() {
     assert_eq!(served_at_of(Some(&record), Some("7x")), None);
     assert_eq!(served_at_of(Some(&record), None), None);
     assert_eq!(served_at_of(None, Some("7")), None);
+}
+
+/// An event stream is mostly framing: its bytes on the wire may be more than
+/// a run records, when what they assemble to is not.
+#[test]
+fn a_stream_with_much_framing_and_a_short_reply_is_read() {
+    use om_harness::ir::harness_loop::MAX_RAW_REPLY_BYTES;
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut peer, _) = listener.accept().unwrap();
+        let mut request = [0; 65536];
+        let _ = peer.read(&mut request).unwrap();
+        let padding = format!(": {}\n", "p".repeat(1021));
+        let mut body = padding.repeat(MAX_RAW_REPLY_BYTES / 1024 + 1);
+        body += "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\
+                 \"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1}}\n\ndata: [DONE]\n\n";
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        );
+        let _ = peer
+            .write_all(head.as_bytes())
+            .and_then(|()| peer.write_all(body.as_bytes()));
+    });
+    let mut config = HttpConfig::new(&base, "m");
+    config.context_window = Some(8192);
+    config.reply = Asked::Streamed;
+    let mut port = HttpModelPort::connect(config).unwrap().0;
+    let reply = port.complete(&request(), 60_000).unwrap();
+    assert_eq!(reply.text, b"hi");
+    server.join().unwrap();
 }
 
 /// A reply no run could record is not read: the port stops at the most raw

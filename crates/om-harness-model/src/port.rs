@@ -111,6 +111,10 @@ pub fn served_at_of(record: Option<&str>, ticket: Option<&str>) -> Option<(Diges
     (record != Digest32::ZERO).then_some((record, ticket))
 }
 
+/// The most bytes of an event stream read from the wire. A stream is mostly
+/// framing: what it assembles to may be at most [`MAX_RAW_REPLY_BYTES`].
+const MAX_STREAM_BYTES: usize = 48 << 20;
+
 /// Where a context window came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowSource {
@@ -716,8 +720,10 @@ impl HttpModelPort {
             &headers,
             &body,
             Duration::from_millis(wall_millis),
-            // No run can record a longer reply, so none is read.
-            MAX_RAW_REPLY_BYTES,
+            match self.reply {
+                Asked::Streamed => MAX_STREAM_BYTES,
+                Asked::Whole => MAX_RAW_REPLY_BYTES,
+            },
             &mut seen.when,
         );
         let response = match answer {
@@ -774,6 +780,16 @@ impl HttpModelPort {
                 ),
             ));
         };
+        // A run records no longer a reply than this, assembled or whole.
+        if whole.len() > MAX_RAW_REPLY_BYTES {
+            return Err(ModelError::new(
+                ModelFailureKind::Malformed,
+                format!(
+                    "the reply is longer than a run records (bytes={}, max={MAX_RAW_REPLY_BYTES})",
+                    whole.len()
+                ),
+            ));
+        }
         let how = wire::Reading {
             reasoned: self.reasoning,
             // Packet HAR-OFFER: a request that offers a typed parameter
