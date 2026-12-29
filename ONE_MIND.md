@@ -10432,6 +10432,32 @@ It found a fault in `baseline.py` too. This grader leaves its score in `reward.j
 - Not built: a run that stops with most of its time left and no check of its own file is still taken, if its file opens.
 - No model has run with it, so what it does to a score is not measured.
 
+#### 8.4.83 Packet PATH-1: lookup across sessions by path word (`crates/om-reuse`, 2026-12-29; a labelled reading on corpora already read, it closes nothing)
+
+**Why.** The owner asked on 2026-12-29 whether the address form proposed for the mind (an exact word that says where a point is, with a small local point beside it) can also serve an agent's lookup on the code graph and on the typed context DAG. For a file of a repository the word exists already and costs nothing to make: the components of its path. R-050 and R-051 ranked candidates by fitted addresses, by graph distance, by a walk and by three baselines; no arm ranked by the path itself. This packet adds that arm and reads it on the same lookups.
+
+**What it is not.** Corpora c2 and c3 were read under PR-MEM-2C and PR-MEM-2D. A rule written after other arms' results on the same sessions is not a preregistration: no independent reader froze this text, and it takes no ledger row. The rule below was committed before the tool that computes it was run on either corpus; that is all the protection it has. A word either way licenses a frozen block on a new corpus and nothing else.
+
+**Arms** (`om-reuse mem2p`, same sessions, lookups, positives, budget and tie rule as `om-reuse mem2d`).
+
+- `PW`: a candidate's score is minus its tree distance to the nearest file the session has touched by the request. The word of a file is its path cut at `/`; the tree distance of two words is the sum of their lengths less twice the length of their common prefix. With no touched file every score is 0. Ties go to the later latest read, then the path's bytes, as in every arm.
+- `PWS`, the control: the same rule after the candidates' words are dealt out again among the candidates of the lookup in the order of SHA-256 of `om-path-word 1` and the candidate's path. The lookup keeps its set of words and its tie order; only which candidate holds which word changes.
+- `W`, `MRU`, `BM25`, `POP`: computed again by the code of PR-MEM-2B, unchanged.
+- `TH`, `SP`: not computed again (a fit per session). Read from the recorded `lookup.txt` of the same corpus with `--recorded FILE`. The tool refuses the file unless, for every session, its recorded `W`, `MRU`, `BM25` and `POP` counts equal the ones just computed: that is the proof the two runs scored the same lookups.
+
+**Score.** As PR-MEM-2D: per held session, positives kept within the budget over positives, in basis points; a gap is the mean over held sessions of the difference, with the bootstrap of `stats::boot_mean` (`RESAMPLES`, `BOOT_SEED`) and the words of `mem2d::verdict2`.
+
+**Readings.**
+
+- `path_word_lookup`: gaps `PW-MRU`, `PW-POP`, `PW-BM25`, `PW-PWS`. All above 0: `HELPS`. Any at or below 0: `NEGATIVE`, naming the gap. Else `UNDETERMINED`.
+- `path_word_against_walk`: gap `PW-W`. Above 0: `AHEAD`. At or below 0: `BEHIND`. Else `LEVEL`.
+- Printed and claimed by nothing: `PW-TH`, `PW-SP` (with `--recorded`), and per lookup the mean number of word pairs `PW` compared beside the nodes and edge ends the recorded run says `W` read. `PW` reads no node and no edge of the graph; that is so by construction and is not a finding.
+- Shut as in PR-MEM-2D: no reading where more than half of the held positives cost more than the budget; `UNDETERMINED (the budget does not bind)` where every candidate fits in more than half of the held lookups.
+
+**What would end the idea for code lookup.** `path_word_against_walk BEHIND` on both corpora, or `path_word_lookup NEGATIVE` by `PW-PWS` on either: the word would then carry nothing the tie order did not.
+
+**Limits, known before the run.** Files only: the corpora record no lookup of a symbol or of a DAG node, so the word below the file (module, item) and the word of a context node (session, turn, node) are not tested. One repository. The positives of c3 lean on a few test files read by many sessions. A path word says where a file is, not what calls it: links between branches are the walk's, and no arm here joins the two.
+
 ### 8.5 Epics for later phases (decomposed when their phase opens)
 
 - **Phase 3.** SSD tier and disk blobs; embedded graph store adapter and the schema series; receipts store; typed DAG from the trie; trace recorder for PR-MEM-1; ORACLE and headroom tooling; crash-safe map and WAL ideas from atoma-rust-runtime.
