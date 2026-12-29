@@ -1,0 +1,25 @@
+om-hosted: predictions, written before they were measured.
+Written 2026-12-28 on 022af912.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (HOS-1 to HOS-14, so not predictions): crates/om-hosted/.10x/notes/SITREP.md.
+If this layer fails, a far server can waste time and memory or put a false finding in a pull; the pull's record still shows what it said.
+
+LIST A. Checked before the fixes are merged.
+
+A1  No answer makes the response reader panic. Check: 1,000,000 answers made from good ones by changed, cut and repeated bytes, read in
+    pieces of every size from 1. Predicted: 0 panics, and the reading does not depend on the pieces. Wrong with one of either.
+A2  No single changed bit of a queue file is accepted with the same head. Predicted: 0 accepted. Wrong with one.
+A3  The key's value is in no error, `{:?}` or record. Check: each refusal of the client provoked with a key set. Predicted: 0. Wrong with one.
+A4  Its pinned digests are the same on ARM64 and on a big-endian machine (scripts/verify/crate_bits.sh om-hosted). Wrong with one difference.
+A5  Before new tests, between 10 and 25 % of the planted faults pass unnoticed. Wrong outside it.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as search summaries only.
+
+B1  The GenAI conventions of OpenTelemetry become stable, and an exporter of ours has to change attribute names once more.  (60 %, end of 2028)
+    Pattern: HTTP's and the database's conventions, both renamed on the way to stable. In development on 2026-12-28.
+    Wrong if the spans for a model call are still marked as in development on 31 Dec 2028.
+B2  A shared research memory gives each finding with a proof of where it came from, checked by who reads it.            (35 %, end of 2028)
+    Pattern: packages, then build provenance, then its limits: a valid attestation on a hijacked release (zotero-mcp-server, 2026-12-10).
+    The step not taken: the reader checks the finding's own receipt and not only who signed the entry.
+    Wrong if no widely used vector store or agent memory ships it by 31 Dec 2028.

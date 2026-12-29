@@ -1,0 +1,42 @@
+OM_GDN check rows=1 output off by 0 of 0.00995
+OM_GDN check rows=1 state off by 6.98e-10 of 0.00391
+OM_GDN check rows=4 output off by 0 of 0.0103
+OM_GDN check rows=4 state off by 9.31e-10 of 0.00386
+OM_GDN check rows=8 output off by 0 of 0.0102
+OM_GDN check rows=8 state off by 1.16e-09 of 0.00403
+OM_GDN check rows=1 output off by 0 of 0.00995
+OM_GDN check rows=1 state off by 6.98e-10 of 0.00391
+OM_GDN check rows=4 output off by 0 of 0.0103
+OM_GDN check rows=4 state off by 9.31e-10 of 0.00386
+OM_GDN check rows=8 output off by 0 of 0.0102
+OM_GDN check rows=8 state off by 1.16e-09 of 0.00403
+OM_GDN check rows=1 output off by 0 of 0.00995
+OM_GDN check rows=1 state off by 6.98e-10 of 0.00391
+OM_GDN check rows=4 output off by 0 of 0.0103
+OM_GDN check rows=4 state off by 9.31e-10 of 0.00386
+OM_GDN check rows=8 output off by 0 of 0.0102
+OM_GDN check rows=8 state off by 1.16e-09 of 0.00403
+1 streams served           step  16.66 ms (runs 22.28 16.66 13.80),   60 tok/s, 1.000 of served
+1 streams serial           step  15.15 ms (runs 18.44 15.15 14.55),   66 tok/s, 0.909 of served
+1 streams packed           step  15.36 ms (runs 18.27 15.36 13.97),   65 tok/s, 0.922 of served
+1 streams grouped          step  19.08 ms (runs 19.61 17.91 19.08),   52 tok/s, 1.145 of served
+1 streams both             step  15.51 ms (runs 15.51 16.38 14.85),   64 tok/s, 0.931 of served
+1 streams mlxlm-served     step  12.47 ms (runs 12.47 12.61 11.98),   80 tok/s, 0.749 of served
+4 streams served           step  34.96 ms (runs 37.25 34.96 34.25),  114 tok/s, 1.000 of served
+4 streams serial           step  30.35 ms (runs 34.25 30.32 30.35),  132 tok/s, 0.868 of served
+4 streams packed           step  29.92 ms (runs 34.42 29.92 29.17),  134 tok/s, 0.856 of served
+4 streams grouped          step  35.32 ms (runs 35.32 33.30 37.43),  113 tok/s, 1.010 of served
+4 streams both             step  30.36 ms (runs 30.69 30.36 29.09),  132 tok/s, 0.868 of served
+4 streams mlxlm-served     step  17.48 ms (runs 19.16 17.48 17.07),  229 tok/s, 0.500 of served
+8 streams served           step  65.25 ms (runs 65.25 66.18 64.13),  123 tok/s, 1.000 of served
+8 streams serial           step  56.47 ms (runs 58.37 56.47 55.68),  142 tok/s, 0.865 of served
+8 streams packed           step  56.75 ms (runs 57.87 56.75 55.88),  141 tok/s, 0.870 of served
+8 streams grouped          step  65.32 ms (runs 65.32 65.54 64.88),  122 tok/s, 1.001 of served
+8 streams both             step  55.56 ms (runs 55.56 55.79 55.19),  144 tok/s, 0.851 of served
+8 streams mlxlm-served     step  23.20 ms (runs 23.20 24.51 21.93),  345 tok/s, 0.356 of served
+requests whose tokens change between runs of one arm: 0
+serial: 12 of 13 requests give the tokens of served
+packed: 9 of 13 requests give the tokens of served
+grouped: 13 of 13 requests give the tokens of served
+both: 9 of 13 requests give the tokens of served
+mlxlm-served: 12 of 13 requests give the tokens of served

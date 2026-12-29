@@ -59,14 +59,20 @@ pub const JOINT: [&str; 2] = ["p1-64", "chat-b02"];
 /// The attention reads a run can be filed under (`AttnRead::name` of
 /// om-engine-sys). Each is its own full run: one process, one read.
 /// The third is the second read with the prompt fed as `om-server` feeds it
-/// (packet S-2b): in pieces of one page, not in one step. The last two feed it
-/// as `piece_tokens` = 512 would (packet PIECE-SCHED), without and with turns.
-pub const SETTINGS: [&str; 5] = [
+/// (packet S-2b): in pieces of one page, not in one step. The others feed it
+/// as `piece_tokens` = 512 or 256 would (packets PIECE-SCHED, PIECE-256), without
+/// and with turns; the `-one` pair is 256 with the one-token recurrence kernel
+/// (packet GDN-ONE).
+pub const SETTINGS: [&str; 9] = [
     "gather-sdpa",
     "paged-decode",
     "paged-decode-served",
     "paged-decode-512",
     "paged-decode-512-turns",
+    "paged-decode-256",
+    "paged-decode-256-turns",
+    "paged-decode-256-one",
+    "paged-decode-256-turns-one",
 ];
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

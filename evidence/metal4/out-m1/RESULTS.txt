@@ -1,0 +1,30 @@
+PR-OUT-M1, results. Read 2026-12-28 from run 51891621939 of 2026-12-26 (branch claude/project-thread-hvnjld, commit 8c4cee6d), which nobody
+had read. The 8-bit job finished; the 4-bit job was cancelled, so every line below is 8-bit only and no hypothesis is settled "on both".
+Provenance: written in this repository. The run's summary, environment and machine are in 8bit/.
+
+Machine: GitHub's hosted "Apple M1 (Virtual)", 3 cores, 7.5 GB, macOS 27.0.1. Ratios and differences within the runner only.
+
+Step, ms (median of three runs), 8-bit:
+  streams   ours served  wired   states  recurrence  attention  bare   | mlx-lm served  unwired  states  recurrence  attention  bare
+  1         23.04        21.67   23.30   19.46       22.28      5.19   | 20.42          20.75    21.84   20.10       20.88      2.69
+  4         32.66        32.58   32.51   26.32       32.74      21.46  | 24.80          27.10    26.06   21.42       23.48      2.12
+  8         56.71        56.86   54.88   42.96       53.30      37.90  | 30.07          30.94    31.19   23.40       29.41      1.73
+
+Against the hypotheses, 8 streams, 8-bit:
+  O1  wired at most 0.85 of served.                 1.003. FALSE on 8-bit (killed on both only with the 4-bit run). mlx-lm without it: 1.029.
+  O2  ours saves 1.5 times mlx-lm's without the recurrence.  13.75 ms against 6.67 ms: 2.06. HOLDS on 8-bit.
+  O3  states saves half of what recurrence does.    1.83 of 13.75 ms: 0.13. KILLED on 8-bit (under a quarter). The cost is not the new states.
+  O4  attention: ours saves at most 1.5 times.      3.41 ms against 0.66 ms: 5.2. FALSE on 8-bit; over 2, so the paged read costs more than
+      mlx-lm's read, though 3.4 ms of a 26.6 ms gap.
+  O5  bare: ours at least 5 ms more than mlx-lm's.  37.90 against 1.73: 36.2 ms more. HOLDS, by seven times its line.
+
+What it says. With every matrix product, the recurrence and the attention read left out, our step still takes 5.2, 21.5 and 37.9 ms at 1, 4
+and 8 streams, and mlx-lm's 2.7, 2.1 and 1.7. Our floor grows by about 4.6 ms a stream; mlx-lm's does not grow. At 8 streams the floor
+(36.2 ms over mlx-lm's) is larger than the whole gap of the served step (26.6 ms). So the gap at 4 and 8 streams is in what our step does
+around the arithmetic, per stream, and no kernel named so far is in that part. The prereg's rule for this case: the whole step is traced
+next. The first suspect, from a reading of the code on 2026-12-28 (evidence/review is not used; /mnt/project-files/engine-audit/
+review-2026-12-28.md): the driver's run record hashes each stream's 20 MB recurrent state at every step on at most 4 threads (3 cores
+here), also in this in-process harness, and mlx-lm keeps no record. Test: PR-FLOOR-M1 (evidence/metal4/floor-m1/PREREG.txt).
+
+Not shown: 4-bit; a real M1 (more cores: a floor made of host hashing would be smaller there); which part of the floor is which.
+The replies of wired equal served's (13 of 13). Tokens of one arm never changed between its runs.

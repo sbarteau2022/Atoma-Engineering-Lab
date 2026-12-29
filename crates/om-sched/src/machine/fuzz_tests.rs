@@ -16,6 +16,7 @@ use super::*;
 use crate::determinism::splitmix64;
 use crate::types::DiskFile;
 use crate::types::PrefixIndex;
+use crate::ByteBudget;
 use om_ir::text::SpanKind;
 struct Rng(u64);
 impl Rng {
@@ -99,7 +100,7 @@ impl O {
 }
 #[test]
 fn fuzz() {
-    fuzz_run(false, false, None);
+    fuzz_run(false, false, None, false);
 }
 
 /// PR-PIECE-PLAN: pieces of two pages, and of three, that also end at spans.
@@ -107,8 +108,8 @@ fn fuzz() {
 #[test]
 fn fuzz_with_pieces_that_end_where_spans_end() {
     for piece in [8, 12] {
-        fuzz_run(false, false, Some(piece));
-        fuzz_run(true, true, Some(piece));
+        fuzz_run(false, false, Some(piece), false);
+        fuzz_run(true, true, Some(piece), false);
     }
 }
 
@@ -116,9 +117,19 @@ fn fuzz_with_pieces_that_end_where_spans_end() {
 /// model with spill on, the oracle carrying each spilled page's and
 /// checkpoint's step ends to "disk" and back. A restored position must hold
 /// what this request's own prompt would have written, like any other reuse.
+/// Packet MEM-8: states given up by what resumes from them, and every other
+/// seed one budget of bytes over both pools; alone, with pieces, and with a
+/// folder of restore points.
+#[test]
+fn fuzz_with_states_given_up_by_value() {
+    fuzz_run(false, false, None, true);
+    fuzz_run(false, false, Some(8), true);
+    fuzz_run(true, true, None, true);
+}
+
 #[test]
 fn fuzz_with_page_runs_on_disk() {
-    fuzz_run(true, false, None);
+    fuzz_run(true, false, None, false);
 }
 
 /// Packet MEM-2: the same with a disk budget that changes at random. The
@@ -126,7 +137,7 @@ fn fuzz_with_page_runs_on_disk() {
 /// that is there, and no reuse reads bytes that were dropped.
 #[test]
 fn fuzz_with_a_disk_budget_that_moves() {
-    fuzz_run(true, true, None);
+    fuzz_run(true, true, None, false);
 }
 
 /// Checks the page files dropped by the inputs since entry `read` of the
@@ -233,7 +244,7 @@ impl UnderChildren {
     }
 }
 
-fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
+fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>, valued: bool) {
     /// What a page and a checkpoint weigh in the budget.
     const PAGE: u64 = 3;
     const SNAP: u64 = 10;
@@ -253,7 +264,7 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
     let (mut page_spills, mut page_restores, mut snap_restores) = (0u64, 0u64, 0u64);
     for seed in 0..seeds {
         let mut r = Rng(seed);
-        let rec = r.n(2) == 1 || spill || piece.is_some();
+        let rec = r.n(2) == 1 || spill || piece.is_some() || valued;
         let mr = 2 + r.n(3) as u32;
         let chunk = [4, 6, 8, 12][r.n(4) as usize];
         let eff = piece.unwrap_or(if rec { 4 } else { chunk });
@@ -273,8 +284,10 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
             checkpoint_stride: stride,
             // One in four under the rule before packet MEM-6. That an older
             // record is read under it is om-drive's to show (its fixtures).
-            prompt_end_states: rec && seed % 4 == 0 && piece.is_none(),
+            prompt_end_states: rec && seed % 4 == 0 && piece.is_none() && !valued,
             piece_tokens: piece,
+            resume_value: valued,
+            byte_budget: None,
             spill_snapshots: spill,
             ..cfg(rec, true)
         };
@@ -287,6 +300,23 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
                 PrefixIndex::Dag
             },
             ..c
+        };
+        // Packet MEM-8. Every other seed under one budget of bytes that holds
+        // what the two pools held, with both pools wider than it.
+        let c = if valued && seed % 2 == 1 {
+            SchedulerConfig {
+                byte_budget: Some(ByteBudget {
+                    bytes: u64::from(c.page_count) * PAGE
+                        + u64::from(c.snapshot_count.max(3 * mr)) * SNAP,
+                    page_bytes: PAGE,
+                    state_bytes: SNAP,
+                }),
+                page_count: c.page_count + 9,
+                snapshot_count: c.snapshot_count + 5,
+                ..c
+            }
+        } else {
+            c
         };
         let mut s = session(c);
         let mut o = O::default();
@@ -562,7 +592,9 @@ fn fuzz_run(spill: bool, budget: bool, piece: Option<u32>) {
             from_sibling > 0,
             "fuzz: no block was taken from a sibling's listing (seeds={seeds})"
         );
-        for stride in [Some(1), Some(2), Some(4), None] {
+        // Under `resume_value` every model is recurrent.
+        let strides = [Some(1), Some(2), Some(4), None];
+        for stride in strides.into_iter().filter(|s| s.is_some() || !valued) {
             for live in 2..=4 {
                 assert!(
                     cover.get(&(stride, live)).copied().unwrap_or(0) > 0,

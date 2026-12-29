@@ -9,8 +9,10 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
 
-# Gate: zero std::getenv or MLX_SDPA_BLOCKS/RT_ROWS_* reads in rt_paged_sdpa.{h,cpp}
-if grep -nE "getenv|MLX_SDPA_BLOCKS|RT_ROWS_R|RT_ROWS_TK|RT_ROWS_ABL" native/rt/rt_paged_sdpa.h native/rt/rt_paged_sdpa.cpp; then
+# Gate: zero std::getenv or MLX_SDPA_BLOCKS/RT_ROWS_* reads in rt_paged_sdpa.{h,cpp}. The branch compiled only for the
+# Metal text capture (`#elif defined(RT_METAL_TEXT)`, a build that launches nothing) is left out: it reads one.
+served_text() { awk '/^#elif defined\(RT_METAL_TEXT\)/ { skip = 1 } skip && /^#(else|endif)/ { skip = 0 } !skip { print FILENAME ":" FNR ":" $0 }' "$@"; }
+if served_text native/rt/rt_paged_sdpa.h native/rt/rt_paged_sdpa.cpp | grep -E "getenv|MLX_SDPA_BLOCKS|RT_ROWS_R|RT_ROWS_TK|RT_ROWS_ABL"; then
     echo "FAIL: forbidden environment read found in native/rt/rt_paged_sdpa.{h,cpp}" >&2
     exit 1
 fi

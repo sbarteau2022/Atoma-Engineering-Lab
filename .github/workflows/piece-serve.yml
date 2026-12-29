@@ -1,0 +1,111 @@
+# Prompts read in pieces of up to 512 tokens on the cut the server plans for --piece-tokens, on a hosted Apple GPU
+# (packet PIECE-SERVE, evidence/metal4/piece-serve/PREREG.txt): the bits with several streams and with reuse, the wait of
+# another stream, and the working memory. By hand, or when this file or the test changes on the thread's branch. Not a
+# merge check.
+name: piece-serve
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-cxm1ab]
+    paths:
+      - .github/workflows/piece-serve.yml
+      - crates/om-drive/tests/mlx_pieces.rs
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    name: Long pieces as the server plans them, ${{ matrix.width }} (M1)
+    if: ${{ !github.event.repository.private }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      # As metal-tile.yml: the virtual GPU is given the M1's name, so that MLX picks an M1's kernels.
+      MLX_METAL_GPU_ARCH: applegpu_g13g
+      WIDTH: ${{ matrix.width }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The checkpoint's commit on the Hub and the SHA-256 of its model.safetensors, as metal-out.yml.
+          - width: 8bit
+            revision: 87e768fbfa03994095f3d14527c80c5ae70c5758
+            weights: 9a887c5731520e33bbd324378ecb7b560c1f750af16a6dc28229d500304e656c
+          - width: 4bit
+            revision: da28692b5f139cb0ec58a356b437486b7dac7462
+            weights: f5a0d9dd3efa73510542a8023d610ff26be2b4b020d181cfc4bedaa1fcc5dd9e
+    steps:
+      # SHA-256 repository: see the first step of the first job of gate.yml. The prompts are read from the history.
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install MLX, mlx-lm and the checkpoint
+        env:
+          WEIGHTS: ${{ matrix.weights }}
+          REVISION: ${{ matrix.revision }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mlx-lm"
+          py="$RUNNER_TEMP/mlx-lm/bin/python"
+          "$py" -m pip install --quiet "mlx==0.32.5" "mlx-lm==0.32.2"
+          "$py" -I -c "import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], local_dir=sys.argv[2], revision=sys.argv[3])" \
+            "mlx-community/Qwen3.5-0.8B-$WIDTH" "$RUNNER_TEMP/model" "$REVISION"
+          echo "$WEIGHTS  $RUNNER_TEMP/model/model.safetensors" | shasum -a 256 -c -
+          root=$("$py" -I -c 'import importlib.util as u; print(list(u.find_spec("mlx").submodule_search_locations)[0])')
+          echo "OM_MLX_ROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out"
+          { echo "commit=$(git rev-parse HEAD)"; sw_vers; sysctl -n machdep.cpu.brand_string hw.model hw.memsize hw.ncpu
+            "$py" -I -c 'import mlx.core as mx, mlx_lm; print("mlx", mx.__version__, "mlx-lm", mlx_lm.__version__, mx.device_info())'
+          } | tee "$RUNNER_TEMP/out/env-$WIDTH.txt"
+
+      # Six passages of ONE_MIND.md as it stood at 651cb11, 16,000 bytes each, as PR-TTFT-PIECES read them.
+      - name: The prompts
+        run: |
+          git show 651cb11:ONE_MIND.md > "$RUNNER_TEMP/text"
+          RT_SHARE=none "$RUNNER_TEMP/mlx-lm/bin/python" scripts/bench/rows_share_inproc.py --prompts "$RUNNER_TEMP/model" "$RUNNER_TEMP/text" 16000 6 \
+            > "$RUNNER_TEMP/prompts"
+          awk '{ print NF " ids" }' "$RUNNER_TEMP/prompts" | tee "$RUNNER_TEMP/out/prompts-$WIDTH.txt"
+          shasum -a 256 "$RUNNER_TEMP/prompts" | cut -d' ' -f1 | tee -a "$RUNNER_TEMP/out/prompts-$WIDTH.txt"
+
+      - name: Build
+        run: cargo test --release --locked -p om-drive --features om-drive/mlx --test mlx_pieces --no-run
+
+      - name: Part B, the bits with several streams and with reuse
+        if: always()
+        env:
+          OM_STEP_MODEL: ${{ runner.temp }}/model
+          OM_STEP_PROMPTS: ${{ runner.temp }}/prompts
+        run: |
+          set -o pipefail
+          for piece in 512 256; do
+            OM_PIECE=$piece cargo test --release --locked -p om-drive --features om-drive/mlx --test mlx_pieces \
+              long_pieces_together_and_reused_give_the_reply_alone -- --ignored --nocapture --test-threads=1 2>&1 \
+              | tee "$RUNNER_TEMP/out/bits-$WIDTH-$piece.txt" || echo "piece $piece: FAILED" | tee -a "$RUNNER_TEMP/out/bits-$WIDTH-$piece.txt"
+          done
+          ! grep -l FAILED "$RUNNER_TEMP"/out/bits-"$WIDTH"-*.txt
+
+      - name: Part W, the wait of another stream and the working memory
+        if: always()
+        env:
+          OM_STEP_MODEL: ${{ runner.temp }}/model
+          OM_STEP_PROMPTS: ${{ runner.temp }}/prompts
+        run: |
+          set -o pipefail
+          for round in 1 2 3; do
+            for piece in 64 256 512; do
+              OM_PIECE=$piece cargo test --release --locked -p om-drive --features om-drive/mlx --test mlx_pieces \
+                the_wait_of_another_stream_and_the_working_memory -- --ignored --nocapture --test-threads=1 2> "$RUNNER_TEMP/said.err" \
+                | grep '"piece"' | tee -a "$RUNNER_TEMP/out/wait-$WIDTH.jsonl" || { tail -30 "$RUNNER_TEMP/said.err"; exit 1; }
+            done
+          done
+
+      - name: Keep the record
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: piece-serve-${{ matrix.width }}
+          path: ${{ runner.temp }}/out
+          retention-days: 30

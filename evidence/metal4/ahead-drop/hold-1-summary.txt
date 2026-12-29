@@ -1,0 +1,5 @@
+W1  dropped 8 -> 0  used 496 -> 496  wall 5055 -> 4841 ms  0.958 (at most 1.02)  rounds 5  base 7299/5310/4828/4500/5055  hold 7036/6993/4719/4762/4841
+W2  dropped 37 -> 1  used 411 -> 411  wall 7943 -> 7346 ms  0.925 (at most 1.00)  rounds 5  base 14409/8781/7943/7405/7804  hold 9588/8376/7238/6804/7346
+W3  dropped 11 -> 1  used 69 -> 69  wall 4109 -> 4532 ms  1.103 (at most 1.02)  rounds 5  base 5880/7544/3551/4109/3671  hold 4532/4664/3828/3149/4658
+W4  dropped 33 -> 5  used 379 -> 379  wall 8096 -> 8155 ms  1.007 (at most 1.02)  rounds 5  base 12529/8096/6690/8308/6457  hold 9832/8155/7085/6091/8623
+A1 HOLDS  A2 HOLDS  A3 HOLDS  A4 FAILS

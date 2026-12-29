@@ -11,13 +11,13 @@ Edit this README by block, not whole: `python3 scripts/docs/readme_block.py list
 ## Where things stand
 
 <!-- block:status -->
-<!-- readme-facts: ledger=56 prereg=26 crates=42 -->
+<!-- readme-facts: ledger=57 prereg=26 crates=42 -->
 
 Measured on one machine, the owner's 8 GB M1, with Qwen3.5-0.8B (8-bit and 4-bit), plus cloud CPU where stated. No speed claim against other servers is in our favour yet.
 
 | Area | State | Evidence |
 |---|---|---|
-| Model forward pass (MLX) | **Passes** PR-MLX-3 against a float32 reference; PR-MLX-1 and PR-MLX-2 failed and stay failed. | R-020, R-022, R-030 |
+| Model forward pass (MLX) | **Passes** PR-MLX-3 against a float32 reference; PR-MLX-1 and PR-MLX-2 failed and stay failed. | R-020, R-022, R-030, R-057 |
 | Serving real tokens | Greedy replies equal the same prompt served alone, 400 of 400, with arrivals mid-generation. | R-033, R-034 |
 | Server access | Every route but `/healthz` can ask for the bearer token of a named principal: a viewer reads what the server is, an operator or owner runs it, and a role that does not open a route is answered 403. The principals stand in a file of token digests (`--principals FILE`, its lines made by `om-server auth-issue`), and every decision about one goes into a chained record, checked by `om-server auth-verify` (refused strangers at a stated rate, the rest counted). A run's own record names the decision that let in each request it served. Off by default; an address off loopback is refused without it, and without TLS, unless each is waived by name. With or without it, a request a web page made, or one sent to a host name the server was not told of, is refused. Unmeasured. The gate as it stood with one token was reviewed twice by reviewers who built none of it (2026-12-24: 61 findings, 60 confirmed, none high, fixed or stated as open). The fixes were then read again, which found one high regression made by a fix and four medium points: all fixed before they were pushed but one, which is stated as open. The principals, the roles and the crate the gate moved to were read twice on 2026-12-25 by others who had written none of it (none high, six medium points, all fixed). Not independently reviewed: the jail against the kernel, and the harness's last round of fixes. No assessor has looked. | ONE_MIND §3.4.2, §8.4.48, §8.4.55 |
 | Limits of the edge | Every transport limit is one checked record, those that apply shown at `GET /v1/engine`: connections, streams, headers, resets, body time and body bytes. Attack shapes are tests against the real binary. An independent review rejected the first form (a body in tiny chunks held forty times its size); mended, the mend unreviewed. | ONE_MIND §3.4.2 |

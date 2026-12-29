@@ -117,7 +117,7 @@ const uint32_t kLayout[] = {
     O(rt_mlx_settings, ignored_prefix_count),
     O(rt_mlx_settings, test_arm),
     O(rt_mlx_settings, math),
-    O(rt_mlx_settings, reserved),
+    O(rt_mlx_settings, gd_token),
     O(rt_mlx_settings, ignored_prefixes),
     S(rt_mlx_settings),
 

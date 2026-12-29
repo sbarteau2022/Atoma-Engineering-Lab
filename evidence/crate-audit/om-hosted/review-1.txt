@@ -1,0 +1,36 @@
+om-edge, om-hosted and om-harness-mcp, independent review 1 (2026-12-28), and what was done with each finding.
+Provenance: findings by a reviewer that had the code and the claims, not the author's reasons; told here as they were handled. One review for the
+three crates (ONE_MIND 3.3.2, crates 14 to 16); the files beside om-edge and om-harness-mcp only name this one. Numbers after the fixes are in each
+crate's RESULTS.txt.
+
+VERDICT OF THE REVIEW: nothing high; not to be merged as claimed, since two stated guarantees did not hold (R1, R2). Both do now.
+How it looked: 1,000,000 changed HTTP answers read by the old and the new reader in pieces of 1 to 20 bytes, 0 panics, the differences are those
+stated; 300,000 changed JSON documents, 0 differences, places of errors included; 200,000 endpoints and 200,000 tool schemas, the first differ only
+as stated, the second only in R8; every one of the 1,045 prefixes of a queue file opens; main reads a queue the new code wrote; the identities are
+the same. It planted ten faults by hand.
+
+MEDIUM
+R1   om-harness-mcp: a value handed on by name still stood in a refusal where the server cut it or escaped it. FIXED (MCP-10), for pipes and HTTP.
+R2   om-hosted: connecting had one time limit and the exchange a second one. FIXED (HOS-19): one deadline.
+
+LOW TO MEDIUM
+R3   om-hosted: a queue file of full size whose end is zeros was refused for ever, or accepted with zeros in a text. FIXED (HOS-20), the cursor too.
+     STATED: a `sent` or `failed` record whose digest's last bytes are zeros still reads.
+R4   om-hosted: `library query --record DIR` makes an existing folder 0700 and refuses a link or a shared folder. INTENDED, and stated now.
+R5   om-harness-mcp: a process the host starts by itself after the server, in a session of its own, ends with the server's tree. STATED; no caller.
+
+LOW
+R6   om-hosted: a key with a quote or a backslash showed where a server had escaped it. FIXED (HOS-21).
+R7   om-edge: a lasting log fault was said again after a refusal over the rate. FIXED (EDG-7).
+R8   om-harness-mcp: an offer named another missing `required` than before. FIXED: the first one in its order again.
+R9   om-hosted: three processes keeping one pull record at once could fail. FIXED (HOS-21): written beside and renamed.
+R10  om-harness-mcp: a refusal after a timeout also says how the server ended. INTENDED, and stated now.
+R11  Six of the ten faults it planted were not noticed. FIXED: each has a test, and each was planted again and noticed.
+
+NOT LOOKED AT by the reviewer: macOS and big-endian builds, the long and the live tests, TLS against a real server, om-server and om-ares by
+running them, turns.rs and engineering.rs beyond their changes.
+
+CERTIFIED: PR 327 at ab8a1b6208944a05c3dc6371ff89cecc109c5c01345636b17d594a42c83509bc
+By Stewart, 2026-12-29, in the project chat, 01:17:45Z ("Certify and merge on hosted"), after "Not yet" on its card.
+Told to him seconds before and perhaps unread then: HOS-22; seven tests need a live server and were not run; the count that `library query
+--memory` prints had no test (it has one since: pull::remember).

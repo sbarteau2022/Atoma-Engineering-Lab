@@ -1,0 +1,12 @@
+warning: function `mapped` is never used
+   --> crates/om-private/src/lib.rs:498:19
+    |
+498 |     pub(super) fn mapped(map: &str, uid: u32) -> bool {
+    |                   ^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+OM_FLOOR arm=served
+OM_RECORD_SPLIT calls=177 pages_ns=189955962 lease_ns=964749 log_ns=100712666 all_ns=293076211
+OM_RECORD_SPLIT calls=177 pages_ns=451734393 lease_ns=2294072 log_ns=580113711 all_ns=1038331377
+OM_RECORD_SPLIT calls=177 pages_ns=873865130 lease_ns=2627688 log_ns=3493331907 all_ns=4378629415

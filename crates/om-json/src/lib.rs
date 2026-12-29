@@ -13,7 +13,7 @@
 //! value starts and ends (a general-purpose deserializer throws that away),
 //! and it has to refuse what a lenient reader would quietly accept. The
 //! reader is differentially tested against `serde_json` (a dev-dependency
-//! only) in this module's tests.
+//! only) in this crate's `tests/`.
 //!
 //! # What the reader accepts
 //!
@@ -31,6 +31,17 @@
 //! two parties can read one message two ways; that is the one deliberate
 //! difference from it besides the depth limit.
 //!
+//! # Memory
+//!
+//! Nothing here bounds the size of a text: the caller does, and should know
+//! what the bound lets in. A value costs a [`Node`] (48 bytes on a 64-bit
+//! machine, a [`Member`] 80) however short it is written. Measured on the
+//! worst shapes found, beside the `n` bytes of the text itself: [`parse`]
+//! takes up to 72 `n` bytes while it reads (a flat array `[0,0,...]`, when
+//! its list has just doubled) and what it returns keeps up to 32 `n`
+//! (arrays nested 62 deep; `[0,0,...]` keeps 24 `n`). So a bound of 1 MiB
+//! lets a peer make the reader hold some 72 MiB.
+//!
 //! # Offsets
 //!
 //! Every [`Node`] carries `start` and `end`, byte offsets into the input of
@@ -38,16 +49,111 @@
 //! a sub-value (`&input[node.start..node.end]`) can be hashed, stored or
 //! compared without re-serializing.
 
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
+
+use std::collections::HashSet;
 use std::fmt;
 
 /// The deepest nesting of arrays and objects the reader accepts.
 pub const MAX_DEPTH: usize = 64;
 
+/// How many bytes of `at` spell `text`, when it starts with it: as it is, or
+/// with characters escaped as JSON or Rust's `{:?}` escape them, once or, as
+/// where an error quotes a server's answer, twice. For what must not be shown,
+/// however a server or an error message writes it. An empty `text` is spelled
+/// nowhere. The count never ends inside a character.
+pub fn spelled(at: &[u8], text: &str) -> Option<usize> {
+    let first = *text.as_bytes().first()?;
+    // Nearly every place is left at its first byte.
+    at.first().filter(|b| **b == first || **b == b'\\')?;
+    (0..=2).find_map(|times| {
+        text.chars().try_fold(0, |i, c| {
+            let (is, len) = character(&at[i..], times)?;
+            (is == c).then_some(i + len)
+        })
+    })
+}
+
+/// `text` with `with` wherever it spells `secret` ([`spelled`]).
+pub fn withhold(text: &str, secret: &str, with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let found = spelled(rest.as_bytes(), secret);
+        match found {
+            Some(_) => out.push_str(with),
+            None => out.push(c),
+        }
+        rest = &rest[found.unwrap_or(c.len_utf8())..];
+    }
+    out
+}
+
+/// The first character of `at` and how many bytes write it, when what is
+/// there was escaped `times` times.
+fn character(at: &[u8], times: u8) -> Option<(char, usize)> {
+    let Some(inner) = times.checked_sub(1) else {
+        let few = &at[..at.len().min(4)];
+        let c = few.utf8_chunks().next()?.valid().chars().next()?;
+        return Some((c, c.len_utf8()));
+    };
+    let (c, mut len) = character(at, inner)?;
+    if c != '\\' {
+        return Some((c, len));
+    }
+    let mut next = || {
+        let (c, n) = character(&at[len..], inner)?;
+        len += n;
+        Some(c)
+    };
+    let is = match next()? {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        '0' => '\0',
+        'u' => {
+            let push = |n: u32, c: char| n.checked_mul(16)?.checked_add(c.to_digit(16)?);
+            match next()? {
+                '{' => {
+                    let mut n = push(0, next()?)?;
+                    loop {
+                        match next()? {
+                            '}' => break char::from_u32(n)?,
+                            c => n = push(n, c)?,
+                        }
+                    }
+                }
+                c => {
+                    let n = (0..3).try_fold(push(0, c)?, |n, _| push(n, next()?))?;
+                    if !(0xD800..0xDC00).contains(&n) {
+                        char::from_u32(n)?
+                    } else {
+                        (next()? == '\\' && next()? == 'u').then_some(())?;
+                        let low = (0..4).try_fold(0, |n, _| push(n, next()?))?;
+                        let low = low.checked_sub(0xDC00).filter(|l| *l < 0x400)?;
+                        char::from_u32(0x10000 + ((n - 0xD800) << 10) + low)?
+                    }
+                }
+            }
+        }
+        c => c,
+    };
+    Some((is, len))
+}
+
+/// The most members whose names are searched one by one.
+const FEW: usize = 32;
+
 /// Why a document was refused, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JsonError {
-    /// Byte offset into the input of the first byte that could not be
-    /// accepted (for a duplicate key, the start of the second key).
+    /// Where in the input it was refused: the first byte that could not be
+    /// accepted (the input's length where it ends too soon). Where a whole
+    /// thing is wrong it is where that begins: a misspelled literal, an
+    /// unknown escape, a surrogate out of place, the second of two equal
+    /// keys. Callers show the input from here.
     pub offset: usize,
     pub what: String,
 }
@@ -160,13 +266,11 @@ impl Node {
 
 /// Parses `input` as exactly one JSON value.
 pub fn parse(input: &[u8]) -> Result<Node, JsonError> {
-    if let Err(e) = std::str::from_utf8(input) {
-        return Err(JsonError {
-            offset: e.valid_up_to(),
-            what: "the input is not UTF-8".to_string(),
-        });
-    }
-    let mut parser = Parser { b: input, i: 0 };
+    let text = std::str::from_utf8(input).map_err(|e| JsonError {
+        offset: e.valid_up_to(),
+        what: "the input is not UTF-8".to_string(),
+    })?;
+    let mut parser = Parser { text, i: 0 };
     parser.skip_ws();
     if parser.i >= input.len() {
         return Err(parser.err("no JSON value"));
@@ -180,7 +284,7 @@ pub fn parse(input: &[u8]) -> Result<Node, JsonError> {
 }
 
 struct Parser<'a> {
-    b: &'a [u8],
+    text: &'a str,
     i: usize,
 }
 
@@ -199,15 +303,20 @@ impl Parser<'_> {
         }
     }
 
+    /// The byte at the reading place.
+    fn peek(&self) -> Option<u8> {
+        self.text.as_bytes().get(self.i).copied()
+    }
+
     fn skip_ws(&mut self) {
-        while matches!(self.b.get(self.i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             self.i += 1;
         }
     }
 
     fn value(&mut self, depth: usize) -> Result<Node, JsonError> {
         let start = self.i;
-        let Some(&first) = self.b.get(self.i) else {
+        let Some(first) = self.peek() else {
             return Err(self.err("the input ends where a value should start"));
         };
         let value = match first {
@@ -237,7 +346,7 @@ impl Parser<'_> {
     }
 
     fn literal(&mut self, word: &[u8]) -> Result<(), JsonError> {
-        if self.b[self.i..].starts_with(word) {
+        if self.text.as_bytes()[self.i..].starts_with(word) {
             self.i += word.len();
             Ok(())
         } else {
@@ -245,49 +354,45 @@ impl Parser<'_> {
         }
     }
 
+    /// Takes a run of digits, of which there must be one; `what` says so.
+    fn digits(&mut self, what: &str) -> Result<(), JsonError> {
+        let from = self.i;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.i += 1;
+        }
+        if self.i == from {
+            return Err(self.err(what));
+        }
+        Ok(())
+    }
+
     fn number(&mut self) -> Result<Value, JsonError> {
         let start = self.i;
-        if self.b.get(self.i) == Some(&b'-') {
+        if self.peek() == Some(b'-') {
             self.i += 1;
         }
-        match self.b.get(self.i) {
-            Some(b'0') => self.i += 1,
-            Some(b'1'..=b'9') => {
-                while matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
-                    self.i += 1;
-                }
-            }
-            _ => return Err(self.err("a number needs a digit here")),
+        // Nothing may follow a leading zero.
+        if self.peek() == Some(b'0') {
+            self.i += 1;
+        } else {
+            self.digits("a number needs a digit here")?;
         }
         let mut integer = true;
-        if self.b.get(self.i) == Some(&b'.') {
+        if self.peek() == Some(b'.') {
             integer = false;
             self.i += 1;
-            if !matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
-                return Err(self.err("a fraction needs a digit here"));
-            }
-            while matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
-                self.i += 1;
-            }
+            self.digits("a fraction needs a digit here")?;
         }
-        if matches!(self.b.get(self.i), Some(b'e' | b'E')) {
+        if matches!(self.peek(), Some(b'e' | b'E')) {
             integer = false;
             self.i += 1;
-            if matches!(self.b.get(self.i), Some(b'+' | b'-')) {
+            if matches!(self.peek(), Some(b'+' | b'-')) {
                 self.i += 1;
             }
-            if !matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
-                return Err(self.err("an exponent needs a digit here"));
-            }
-            while matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
-                self.i += 1;
-            }
+            self.digits("an exponent needs a digit here")?;
         }
         let int = if integer {
-            // The bytes are ASCII digits and an optional minus sign.
-            std::str::from_utf8(&self.b[start..self.i])
-                .ok()
-                .and_then(|text| text.parse::<i64>().ok())
+            self.text[start..self.i].parse::<i64>().ok()
         } else {
             None
         };
@@ -297,10 +402,10 @@ impl Parser<'_> {
     fn hex4(&mut self) -> Result<u32, JsonError> {
         let mut code = 0u32;
         for _ in 0..4 {
-            let digit = match self.b.get(self.i) {
-                Some(&c @ b'0'..=b'9') => u32::from(c - b'0'),
-                Some(&c @ b'a'..=b'f') => u32::from(c - b'a') + 10,
-                Some(&c @ b'A'..=b'F') => u32::from(c - b'A') + 10,
+            let digit = match self.peek() {
+                Some(c @ b'0'..=b'9') => u32::from(c - b'0'),
+                Some(c @ b'a'..=b'f') => u32::from(c - b'a') + 10,
+                Some(c @ b'A'..=b'F') => u32::from(c - b'A') + 10,
                 _ => return Err(self.err("a \\u escape needs four hex digits")),
             };
             code = code * 16 + digit;
@@ -312,81 +417,67 @@ impl Parser<'_> {
     fn string(&mut self) -> Result<String, JsonError> {
         // The caller saw the opening quote.
         self.i += 1;
-        let mut out: Vec<u8> = Vec::new();
+        let mut out = String::new();
         loop {
-            let Some(&c) = self.b.get(self.i) else {
-                return Err(self.err("the input ends inside a string"));
-            };
-            match c {
-                b'"' => {
+            match self.peek() {
+                Some(b'"') => {
                     self.i += 1;
-                    // The whole input was checked to be UTF-8 and every
-                    // escape below writes a whole scalar value.
-                    return String::from_utf8(out)
-                        .map_err(|_| self.err("a string is not UTF-8 after unescaping"));
+                    return Ok(out);
                 }
-                b'\\' => {
-                    let escape_at = self.i;
-                    self.i += 1;
-                    let Some(&e) = self.b.get(self.i) else {
-                        return Err(self.err("the input ends inside an escape"));
-                    };
-                    self.i += 1;
-                    match e {
-                        b'"' => out.push(b'"'),
-                        b'\\' => out.push(b'\\'),
-                        b'/' => out.push(b'/'),
-                        b'b' => out.push(0x08),
-                        b'f' => out.push(0x0c),
-                        b'n' => out.push(b'\n'),
-                        b'r' => out.push(b'\r'),
-                        b't' => out.push(b'\t'),
-                        b'u' => {
-                            let first = self.hex4()?;
-                            let scalar = if (0xD800..0xDC00).contains(&first) {
-                                if self.b.get(self.i) == Some(&b'\\')
-                                    && self.b.get(self.i + 1) == Some(&b'u')
-                                {
-                                    self.i += 2;
-                                    let second = self.hex4()?;
-                                    if !(0xDC00..0xE000).contains(&second) {
-                                        return Err(self.err_at(
-                                            escape_at,
-                                            "a high surrogate is not followed by a low surrogate",
-                                        ));
-                                    }
-                                    0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)
-                                } else {
-                                    return Err(self.err_at(
-                                        escape_at,
-                                        "a high surrogate is not followed by a low surrogate",
-                                    ));
-                                }
-                            } else if (0xDC00..0xE000).contains(&first) {
-                                return Err(self.err_at(escape_at, "a lone low surrogate"));
-                            } else {
-                                first
-                            };
-                            let Some(ch) = char::from_u32(scalar) else {
-                                return Err(self.err_at(escape_at, "not a Unicode scalar value"));
-                            };
-                            let mut buf = [0u8; 4];
-                            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-                        }
-                        _ => {
-                            return Err(self.err_at(escape_at, "an unknown escape"));
-                        }
-                    }
-                }
-                0x00..=0x1f => {
+                Some(b'\\') => out.push(self.escape()?),
+                Some(0x00..=0x1f) => {
                     return Err(self.err("a control character inside a string must be escaped"));
                 }
-                _ => {
-                    out.push(c);
-                    self.i += 1;
+                // What stands as it is, up to a quote, a backslash or a
+                // control character, is copied whole. Those are all ASCII, so
+                // the run ends between characters.
+                Some(_) => {
+                    let run = plain_run(&self.text.as_bytes()[self.i..]);
+                    out.push_str(&self.text[self.i..self.i + run]);
+                    self.i += run;
                 }
+                None => return Err(self.err("the input ends inside a string")),
             }
         }
+    }
+
+    /// The character written by the escape that starts here.
+    fn escape(&mut self) -> Result<char, JsonError> {
+        let escape_at = self.i;
+        self.i += 1;
+        let Some(e) = self.peek() else {
+            return Err(self.err("the input ends inside an escape"));
+        };
+        self.i += 1;
+        Ok(match e {
+            b'"' => '"',
+            b'\\' => '\\',
+            b'/' => '/',
+            b'b' => '\u{8}',
+            b'f' => '\u{c}',
+            b'n' => '\n',
+            b'r' => '\r',
+            b't' => '\t',
+            b'u' => {
+                const UNPAIRED: &str = "a high surrogate is not followed by a low surrogate";
+                let mut scalar = self.hex4()?;
+                if (0xD800..0xDC00).contains(&scalar) {
+                    if !self.text[self.i..].starts_with("\\u") {
+                        return Err(self.err_at(escape_at, UNPAIRED));
+                    }
+                    self.i += 2;
+                    let second = self.hex4()?;
+                    if !(0xDC00..0xE000).contains(&second) {
+                        return Err(self.err_at(escape_at, UNPAIRED));
+                    }
+                    scalar = 0x10000 + ((scalar - 0xD800) << 10) + (second - 0xDC00);
+                }
+                // Of what comes this far only a low surrogate is no `char`.
+                char::from_u32(scalar)
+                    .ok_or_else(|| self.err_at(escape_at, "a lone low surrogate"))?
+            }
+            _ => return Err(self.err_at(escape_at, "an unknown escape")),
+        })
     }
 
     fn array(&mut self, depth: usize) -> Result<Value, JsonError> {
@@ -396,7 +487,7 @@ impl Parser<'_> {
         self.i += 1;
         let mut items = Vec::new();
         self.skip_ws();
-        if self.b.get(self.i) == Some(&b']') {
+        if self.peek() == Some(b']') {
             self.i += 1;
             return Ok(Value::Array(items));
         }
@@ -404,10 +495,11 @@ impl Parser<'_> {
             self.skip_ws();
             items.push(self.value(depth + 1)?);
             self.skip_ws();
-            match self.b.get(self.i) {
+            match self.peek() {
                 Some(b',') => self.i += 1,
                 Some(b']') => {
                     self.i += 1;
+                    items.shrink_to_fit();
                     return Ok(Value::Array(items));
                 }
                 _ => return Err(self.err("an array needs a comma or a closing bracket here")),
@@ -422,22 +514,33 @@ impl Parser<'_> {
         self.i += 1;
         let mut members: Vec<Member> = Vec::new();
         self.skip_ws();
-        if self.b.get(self.i) == Some(&b'}') {
+        let mut names = HashSet::new();
+        if self.peek() == Some(b'}') {
             self.i += 1;
             return Ok(Value::Object(members));
         }
         loop {
             self.skip_ws();
-            if self.b.get(self.i) != Some(&b'"') {
+            if self.peek() != Some(b'"') {
                 return Err(self.err("an object member needs a string key here"));
             }
             let key_start = self.i;
             let key = self.string()?;
-            if members.iter().any(|m| m.key == key) {
+            // A set only where an object is long: most have a few members,
+            // and a search of all of them for each grows with the square.
+            let twice = if members.len() < FEW {
+                members.iter().any(|m| m.key == key)
+            } else {
+                if names.is_empty() {
+                    names.extend(members.iter().map(|m: &Member| m.key.clone()));
+                }
+                !names.insert(key.clone())
+            };
+            if twice {
                 return Err(self.err_at(key_start, "a member name appears twice"));
             }
             self.skip_ws();
-            if self.b.get(self.i) != Some(&b':') {
+            if self.peek() != Some(b':') {
                 return Err(self.err("an object member needs a colon here"));
             }
             self.i += 1;
@@ -449,10 +552,11 @@ impl Parser<'_> {
                 value,
             });
             self.skip_ws();
-            match self.b.get(self.i) {
+            match self.peek() {
                 Some(b',') => self.i += 1,
                 Some(b'}') => {
                     self.i += 1;
+                    members.shrink_to_fit();
                     return Ok(Value::Object(members));
                 }
                 _ => return Err(self.err("an object needs a comma or a closing brace here")),
@@ -461,30 +565,56 @@ impl Parser<'_> {
     }
 }
 
+/// How many bytes at the head of `bytes` stand in a string as they are: up to
+/// the first quote, backslash or control character. Read and write both use
+/// it, so the two cannot differ on what needs an escape.
+fn plain_run(bytes: &[u8]) -> usize {
+    const BLOCK: usize = 16;
+    let stops = |b: u8| (b < 0x20) | (b == b'"') | (b == b'\\');
+    // Most runs between escapes are short: their first bytes one by one.
+    let head = bytes.len().min(BLOCK);
+    if let Some(n) = bytes[..head].iter().position(|&b| stops(b)) {
+        return n;
+    }
+    // Then whole blocks, with no branch inside one, which the compiler turns
+    // into vector instructions.
+    let blocks = bytes[head..]
+        .as_chunks::<BLOCK>()
+        .0
+        .iter()
+        .take_while(|block| !block.iter().fold(false, |any, &b| any | stops(b)))
+        .count();
+    let clean = head + blocks * BLOCK;
+    let rest = &bytes[clean..];
+    clean + rest.iter().position(|&b| stops(b)).unwrap_or(rest.len())
+}
+
 /// Appends `text` as a JSON string literal: the quotes, `"` and `\` escaped,
 /// the short escapes for backspace, form feed, newline, carriage return and
 /// tab, `\u00xx` (lower-case hex) for every other control character, and all
 /// other characters as UTF-8. Never emits a raw newline, so a string built
 /// here can sit in a newline-delimited message.
 pub fn write_string(out: &mut Vec<u8>, text: &str) {
+    out.reserve(text.len() + 2);
     out.push(b'"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.extend_from_slice(b"\\\""),
-            '\\' => out.extend_from_slice(b"\\\\"),
-            '\u{8}' => out.extend_from_slice(b"\\b"),
-            '\u{c}' => out.extend_from_slice(b"\\f"),
-            '\n' => out.extend_from_slice(b"\\n"),
-            '\r' => out.extend_from_slice(b"\\r"),
-            '\t' => out.extend_from_slice(b"\\t"),
-            c if (c as u32) < 0x20 => {
-                out.extend_from_slice(format!("\\u{:04x}", c as u32).as_bytes());
-            }
-            c => {
-                let mut buf = [0u8; 4];
-                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+    let mut rest = text.as_bytes();
+    while let Some(&b) = rest.first() {
+        let mut taken = 1;
+        match b {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            0x00..=0x1f => out.extend_from_slice(format!("\\u{b:04x}").as_bytes()),
+            _ => {
+                taken = plain_run(rest);
+                out.extend_from_slice(&rest[..taken]);
             }
         }
+        rest = &rest[taken..];
     }
     out.push(b'"');
 }
@@ -534,272 +664,4 @@ pub fn excerpt(bytes: &[u8], at: usize) -> String {
     let from = at.min(bytes.len());
     let to = (from + 32).min(bytes.len());
     format!("{:?}", String::from_utf8_lossy(&bytes[from..to]))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn refused(input: &[u8]) -> JsonError {
-        parse(input).expect_err("should be refused")
-    }
-
-    #[test]
-    fn spans_are_exact() {
-        let input = br#" {"a": [1, "x", {"b": null}], "c": true} "#;
-        let root = parse(input).unwrap();
-        assert_eq!(
-            root.bytes(input),
-            br#"{"a": [1, "x", {"b": null}], "c": true}"#
-        );
-        let a = root.get("a").unwrap();
-        assert_eq!(a.key_start, 2);
-        assert_eq!(a.value.bytes(input), br#"[1, "x", {"b": null}]"#);
-        let items = a.value.as_array().unwrap();
-        assert_eq!(items[0].bytes(input), b"1");
-        assert_eq!(items[1].bytes(input), br#""x""#);
-        assert_eq!(items[2].bytes(input), br#"{"b": null}"#);
-        assert_eq!(root.get("c").unwrap().value.bytes(input), b"true");
-    }
-
-    #[test]
-    fn refuses_what_a_lenient_reader_accepts() {
-        for (input, offset) in [
-            (&b""[..], 0),
-            (b"   ", 3),
-            (b"{\"a\":1,}", 7),
-            (b"[1,]", 3),
-            (b"{'a':1}", 1),
-            (b"01", 1),
-            (b"+1", 0),
-            (b"1.", 2),
-            (b".5", 0),
-            (b"1e", 2),
-            (b"-", 1),
-            (b"NaN", 0),
-            (b"tru", 0),
-            (b"\"a\nb\"", 2),
-            (b"\"\\x41\"", 1),
-            (b"\"\\ud800\"", 1),
-            (b"\"\\udc00\"", 1),
-            (b"\"\\ud800\\u0041\"", 1),
-            (b"1 2", 2),
-            (b"{} {}", 3),
-            (b"[1] x", 4),
-            (b"\xff", 0),
-            (b"\"a\xc3\"", 2),
-            (b"{\"a\":1,\"a\":2}", 7),
-            (b"{\"a\" 1}", 5),
-            (b"[1 2]", 3),
-            (b"{\"a\":}", 5),
-            (b"\"abc", 4),
-        ] {
-            let error = refused(input);
-            assert_eq!(
-                error.offset,
-                offset,
-                "{:?}: {}",
-                String::from_utf8_lossy(input),
-                error
-            );
-        }
-    }
-
-    #[test]
-    fn depth_is_limited() {
-        let mut ok = vec![b'['; MAX_DEPTH];
-        ok.extend(vec![b']'; MAX_DEPTH]);
-        assert!(parse(&ok).is_ok());
-        let mut deep = vec![b'['; MAX_DEPTH + 1];
-        deep.extend(vec![b']'; MAX_DEPTH + 1]);
-        let error = refused(&deep);
-        assert_eq!(error.offset, MAX_DEPTH);
-        assert!(error.what.contains("deeper"), "{error}");
-    }
-
-    #[test]
-    fn integers_and_other_numbers() {
-        let input = b"[7, -0, 1.5, 1e3, 9223372036854775807, 9223372036854775808]";
-        let root = parse(input).unwrap();
-        let items = root.as_array().unwrap();
-        assert_eq!(items[0].as_i64(), Some(7));
-        assert_eq!(items[1].as_i64(), Some(0));
-        assert_eq!(items[2].as_i64(), None);
-        assert_eq!(items[3].as_i64(), None);
-        assert_eq!(items[4].as_i64(), Some(i64::MAX));
-        assert_eq!(items[5].as_i64(), None);
-        assert_eq!(items[2].kind(), "number");
-        assert_eq!(items[0].kind(), "integer");
-    }
-
-    #[test]
-    fn strings_unescape_and_surrogate_pairs_join() {
-        let root = parse(br#""a\"\\\/\b\f\n\r\t\u0041\ud83d\ude00z""#).unwrap();
-        assert_eq!(root.as_str().unwrap(), "a\"\\/\u{8}\u{c}\n\r\tA\u{1f600}z");
-    }
-
-    #[test]
-    fn writer_never_emits_a_raw_newline_or_control() {
-        let mut out = Vec::new();
-        write_string(&mut out, "a\"b\\c\n\r\t\u{8}\u{c}\u{1}\u{1f}é\u{2028}");
-        assert_eq!(
-            String::from_utf8(out.clone()).unwrap(),
-            "\"a\\\"b\\\\c\\n\\r\\t\\b\\f\\u0001\\u001fé\u{2028}\""
-        );
-        assert!(!out.contains(&b'\n'));
-        let back = parse(&out).unwrap();
-        assert_eq!(
-            back.as_str().unwrap(),
-            "a\"b\\c\n\r\t\u{8}\u{c}\u{1}\u{1f}é\u{2028}"
-        );
-    }
-
-    #[test]
-    fn canonical_sorts_keys_strips_space_and_keeps_numbers() {
-        let input = br#" { "b" : [ 1.0 , "\u0041" ] , "a" : { "z":null , "y":false } } "#;
-        let root = parse(input).unwrap();
-        let mut out = Vec::new();
-        canonical(&root, input, &mut out);
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            r#"{"a":{"y":false,"z":null},"b":[1.0,"A"]}"#
-        );
-    }
-
-    #[test]
-    fn canonical_is_a_fixed_point() {
-        let input = br#"{"b":[1,{"d":2,"c":"\n"}],"a":"x"}"#;
-        let root = parse(input).unwrap();
-        let mut once = Vec::new();
-        canonical(&root, input, &mut once);
-        let again = parse(&once).unwrap();
-        let mut twice = Vec::new();
-        canonical(&again, &once, &mut twice);
-        assert_eq!(once, twice);
-    }
-
-    fn to_serde(node: &Node, input: &[u8]) -> serde_json::Value {
-        match &node.value {
-            Value::Null => serde_json::Value::Null,
-            Value::Bool(b) => serde_json::Value::Bool(*b),
-            Value::Number { .. } => {
-                serde_json::from_slice(node.bytes(input)).expect("a number serde accepts")
-            }
-            Value::Str(s) => serde_json::Value::String(s.clone()),
-            Value::Array(items) => {
-                serde_json::Value::Array(items.iter().map(|i| to_serde(i, input)).collect())
-            }
-            Value::Object(members) => serde_json::Value::Object(
-                members
-                    .iter()
-                    .map(|m| (m.key.clone(), to_serde(&m.value, input)))
-                    .collect(),
-            ),
-        }
-    }
-
-    #[test]
-    fn agrees_with_serde_json_on_a_corpus() {
-        let docs: [&[u8]; 14] = [
-            br#"{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"hi"}]}}"#,
-            br#"[1,2,3,{"a":[true,false,null]}]"#,
-            br#""\u00e9\ud83d\ude00""#,
-            b"-12.5e-3",
-            b"0",
-            b"{}",
-            b"[]",
-            br#"{"a":{"b":{"c":{}}}}"#,
-            b"  [ 1 , 2 ]  ",
-            br#""tab\there""#,
-            b"1E400",
-            b"123456789012345678901234567890",
-            b"{\"k\":\"v\"}\r\n",
-            b"true",
-        ];
-        for doc in docs {
-            let ours =
-                parse(doc).unwrap_or_else(|e| panic!("{:?}: {e}", String::from_utf8_lossy(doc)));
-            let theirs: Result<serde_json::Value, _> = serde_json::from_slice(doc);
-            match theirs {
-                Ok(value) => assert_eq!(
-                    to_serde(&ours, doc),
-                    value,
-                    "{:?}",
-                    String::from_utf8_lossy(doc)
-                ),
-                // serde_json without arbitrary_precision refuses 1E400.
-                Err(_) => assert_eq!(doc, b"1E400"),
-            }
-        }
-    }
-
-    #[test]
-    fn agrees_with_serde_json_on_mutations() {
-        // A deterministic xorshift generator mutates valid documents. Where
-        // the two readers disagree the only allowed reasons are the two
-        // documented differences: a repeated member name and deep nesting.
-        let seeds: [&[u8]; 4] = [
-            br#"{"jsonrpc":"2.0","id":12,"result":{"content":[{"type":"text","text":"a\nb"}],"isError":false}}"#,
-            br#"{"tools":[{"name":"x","inputSchema":{"type":"object","properties":{"n":{"type":"integer"}}}}],"nextCursor":"c"}"#,
-            br#"[0,-1,2.5,1e2,"\u00e9",null,true,{"k":[]}]"#,
-            b"\"plain \\\\ \\\" string\"",
-        ];
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
-        let mut agreed_accept = 0usize;
-        let mut agreed_refuse = 0usize;
-        for round in 0..20_000usize {
-            let mut doc = seeds[round % seeds.len()].to_vec();
-            for _ in 0..(1 + next() % 3) {
-                let at = (next() as usize) % doc.len();
-                match next() % 4 {
-                    0 => doc[at] = (next() & 0xff) as u8,
-                    1 => doc[at] = b"{}[]:,\" \\0-e.tfn"[(next() % 15) as usize],
-                    2 => {
-                        doc.remove(at);
-                        if doc.is_empty() {
-                            doc.push(b'0');
-                        }
-                    }
-                    _ => doc.insert(at, b"{}[]:,\"\\ 1ae"[(next() % 12) as usize]),
-                }
-            }
-            let ours = parse(&doc);
-            let theirs: Result<serde_json::Value, _> = serde_json::from_slice(&doc);
-            match (&ours, &theirs) {
-                (Ok(node), Ok(value)) => {
-                    assert_eq!(
-                        &to_serde(node, &doc),
-                        value,
-                        "{:?}",
-                        String::from_utf8_lossy(&doc)
-                    );
-                    agreed_accept += 1;
-                }
-                (Err(_), Err(_)) => agreed_refuse += 1,
-                (Err(e), Ok(_)) => {
-                    assert!(
-                        e.what.contains("twice"),
-                        "only a repeated name may be refused by us and accepted by serde: {:?} {e}",
-                        String::from_utf8_lossy(&doc)
-                    );
-                }
-                (Ok(_), Err(e)) => {
-                    panic!(
-                        "serde_json refused what we accepted: {:?}: {e}",
-                        String::from_utf8_lossy(&doc)
-                    );
-                }
-            }
-        }
-        assert!(
-            agreed_accept > 100 && agreed_refuse > 100,
-            "{agreed_accept} {agreed_refuse}"
-        );
-    }
 }

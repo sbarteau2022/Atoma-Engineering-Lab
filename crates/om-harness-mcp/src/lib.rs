@@ -1,4 +1,4 @@
-//! The process edge of the harness: MCP clients over stdio ([`stdio`]) and
+//! The process edge of the harness: MCP clients over stdio and
 //! Streamable HTTP ([`http`]) for [`om_harness::ToolExecutor`].
 //!
 //! Provenance: written in this repository (the harness second batch,
@@ -76,11 +76,10 @@
 //!   refusal, the child gets a cleared environment plus exactly the pairs
 //!   configured, three pipes for stdin, stdout and stderr, and the
 //!   executor identity digest covers all of that (of a variable given by
-//!   name, [`stdio::EnvFrom`], the names and not the value) plus the
+//!   name, [`EnvFrom`], the names and not the value) plus the
 //!   server's reported
 //!   name and version, the protocol revision it chose and the digest of its
-//!   `tools/list` results (scheme `om-harness-mcp-stdio-v1`, see
-//!   [`stdio::IDENTITY_SCHEME`]).
+//!   `tools/list` results (scheme `om-harness-mcp-stdio-v1`).
 //! - **Typed parsing.** Every line is a JSON-RPC 2.0 object. Responses must
 //!   carry the integer id of the one outstanding request, exactly one of
 //!   `result` and `error`, and no member the specification does not define.
@@ -96,15 +95,15 @@
 //!   and `isError` absent or `false` is a returned call; `isError: true` or a
 //!   JSON-RPC `error` is a failed call; anything else is a refusal.
 //! - **Deadline and bound.** Each call has a deadline and an output bound
-//!   from the capability; at the deadline the child is killed and the call is
+//!   from the capability; at the deadline the server is ended and the call is
 //!   a timeout; the bound is enforced while reading.
-//! - **Offered as declared.** [`offer::tool_offer`] turns a listed tool into
+//! - **Offered as declared.** [`tool_offer`] turns a listed tool into
 //!   the offer the agent loop shows a model, from the subset of JSON Schema
 //!   the loop's typed parameters state exactly; anything else is refused by
 //!   name.
 //! - **Request construction.** Requests are written by [`om_json::write_string`]
-//!   and typed builders in [`rpc`]; tool arguments must already be one
-//!   canonical compact JSON object ([`rpc::check_arguments`]), so the bytes
+//!   and typed builders; tool arguments must already be one
+//!   canonical compact JSON object, so the bytes
 //!   sent are the bytes the plan holds and the receipt hashes.
 //!
 //! # JSON: hand-written, serde_json only to test it
@@ -124,10 +123,15 @@
 //! - **Hash then spawn is not atomic.** The program file is hashed and then
 //!   executed by path; a writer to that path in between wins. Only the final
 //!   path component is checked for being a symlink.
-//! - **A killed child's descendants are not killed.** There is no
-//!   process-group control (no `unsafe`, no `libc`). A descendant that keeps
-//!   the pipes open also keeps this client's reader threads blocked until it
-//!   exits.
+//! - **The server ends with everything it started** ([`om_jail::tree`]): at a
+//!   timeout, a fault and the client's end. Off Linux only its process group
+//!   is ended. A harness that is itself killed takes the server with it and
+//!   not what the server started; on Linux a signal to the harness's process
+//!   group (Ctrl-C) no longer reaches them, the server being in a session of
+//!   its own. An end that fails is in the refusal's text, except when the
+//!   client is being dropped.
+//! - **The starting thread must stay.** On Linux the server is killed when
+//!   the thread that called [`McpClient::start`] exits.
 //! - **Server-initiated requests are refused, not answered.** That includes
 //!   `ping`; a server that pings gets its session ended.
 //! - **A second response is seen when it is read.** Lines that arrive with
@@ -144,27 +148,31 @@
 //!
 //! # A turn source on the same server
 //!
-//! [`turns::split`] shares one server between the tool executor and a turn
-//! port ([`turns::McpTurnPort`], an `om_harness::agent::TurnPort`) served by
-//! one listed tool that is never offered to the model. The module states the
+//! [`split`] shares one server between the tool executor and a turn
+//! port ([`McpTurnPort`], an `om_harness::agent::TurnPort`) served by
+//! one listed tool that is never offered to the model. `turns.rs` states the
 //! contract of that tool's answers and the port's identity.
+
+// The crate's math certificate (ONE_MIND.md 3.3.2): no float is computed with.
+#![cfg_attr(not(test), deny(clippy::float_arithmetic))]
 
 #[cfg(not(unix))]
 compile_error!("om-harness-mcp spawns child processes by raw path and builds only on unix");
 
 pub mod engineering;
 pub mod http;
-pub mod offer;
-pub mod rpc;
-pub mod stdio;
-pub mod turns;
+#[cfg(test)]
+mod mutation;
+mod offer;
+mod rpc;
+mod stdio;
+mod turns;
 
 pub use engineering::{verify_manifest_json, EngineeringVerifier};
-pub use http::{check_url, HttpAnswer, HttpPost, McpHttpConfig, PostFault, HTTP_IDENTITY_SCHEME};
+pub use http::{check_url, HttpAnswer, HttpPost, McpHttpConfig, PostFault};
 pub use offer::{arg_value, tool_offer};
-pub(crate) use om_json as json;
 pub use stdio::{
-    file_sha256, mcp_tool_id, EnvFrom, ListedTool, McpClient, McpConfig, CLIENT_NAME,
-    IDENTITY_SCHEME, PROTOCOL_ACCEPTED, PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,
+    cover, file_sha256, mcp_tool_id, EnvFrom, ListedTool, McpClient, McpConfig, PROTOCOL_ACCEPTED,
+    PROTOCOL_REQUESTED, TOOLS_LIST_SCHEME,
 };
-pub use turns::{split, McpShared, McpTurnPort, TURNS_END, TURN_HEADER, TURN_PORT_SCHEME};
+pub use turns::{split, McpShared, McpTurnPort, TURNS_END};

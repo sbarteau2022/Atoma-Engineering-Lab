@@ -1,0 +1,47 @@
+PR-PASS-M1, results, and the clocks of PR-ATTN-SETUP. 2026-12-28. Provenance: written in this repository.
+Run: GitHub Actions 52349443256 at commit 3d2596e6 (.github/workflows/step-pass.yml), hosted M1 (virtual, 3 cores), both
+checkpoints, 19:17 to 19:35 UTC. Three runs an arm by turns; the profile runs once. Files: m1-hosted/<width>/out.
+
+Step, ms, median of three                 8 bit: 1, 4, 8 streams        4 bit: 1, 4, 8 streams
+  ours-served   (a step run ahead)        23.24  33.60  55.18           14.78  30.92  58.80
+  ours-alone    (none run ahead)          28.92  42.86  81.38           18.90  37.39  84.77
+  ours-bare     (none, state not read)    28.10  40.84  61.94           17.46  36.08  64.40
+  mlxlm-served                            22.37  26.84  33.27           12.16  18.33  22.97
+
+ours-bare at 8 streams, the engine's own split, ms
+                 build   encode   wait   write-back    sum    host CPU       nodes at 4, at 8
+  8 bit           1.16    22.50   31.94     0.31      55.91   8.23 (0.15)    1402, 1602
+  4 bit           1.00    23.53   33.99     0.34      58.86   8.33 (0.14)    1402, 1602
+
+Read by the lines of PREREG.txt, at 8 streams
+  P1 holds. ours-alone is 1.47 and 1.44 of ours-served: the step ahead hides the record's work, 26 and 26 ms a step.
+  P2 holds at 4 bit (1.095) and misses its band at 8 bit (1.122 against 1.10). It is not on the killing side (under 0.80):
+     the served step is the pass, less about a tenth that the step ahead still hides.
+  P3 holds. The host's CPU time is 0.15 and 0.14 of the pass. The pass waits for the GPU.
+  P4 holds. The graph grows by 50 nodes a stream from 4 to 8 streams.
+  P5 holds. Write-back is 0.3 ms.
+  P6 holds. The split's sum is 0.90 and 0.91 of ours-bare's step (the split is from a run of its own, with the line on).
+  P7 holds. From 4 to 8 streams ours-bare grows by 5.3 and 7.1 ms a stream, mlx-lm by 1.6 and 1.2.
+
+What it decides, by the lines written before
+  P3 and P4 hold: the gap is GPU time of the kernels at 8 rows, not the host, the graph, the copies or the record. The
+  next packet reads the GPU's time by part inside this pass, with the record out of the way.
+  At 8 streams the pass takes about the same time at 4 bit as at 8 bit (58.9 and 55.9 ms) though the weights are half the
+  bytes, while mlx-lm's falls with them (23.0 against 33.3). So bytes of weights read are not what bounds our pass.
+  At 1 stream 8 bit we are within 4 % of mlx-lm; at 8 streams we take 1.66 (8 bit) and 2.56 (4 bit) times as long.
+
+PR-ATTN-SETUP (evidence/metal4/attn-setup/PREREG.txt), ours-bare at 8 streams
+                 attention host   of it paged_sdpa_streams   build
+  8 bit          0.157 ms 0.28 %  0.105 ms 0.19 %            2.1 %
+  4 bit          0.120 ms 0.20 %  0.077 ms 0.13 %            1.7 %
+  S1, S2 and S3 hold. By the decision written there: under 1 %, the once-a-step setup is NOT built and the item is closed
+  for this model. The clocks stay in the profile line.
+
+The matrix audit's line C3 (evidence/metal4/matrix-audit/AUDIT.txt): grouped projections are built if encode plus host CPU
+is at least 0.30 of the pass. Read as written it is 0.55 and 0.54: met. The line was badly written, and that is said here
+and not used to change it: encode_ms holds the time the thread is blocked on a full queue, and the host's CPU time is
+counted a second time inside it. What the host itself does is 8.2 ms, 0.15 of the pass, and grouping can only take a part
+of that and whatever the GPU spends between launches. So the candidate goes on, but to its kill test in a running step
+first (under 3 % at 4 streams ends it), not to a build that is assumed to pay.
+
+Not shown: a real M1; the GPU's time by kernel. One session a checkpoint; two of three first runs were slower than the rest.

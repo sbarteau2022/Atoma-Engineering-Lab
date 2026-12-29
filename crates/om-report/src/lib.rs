@@ -45,6 +45,7 @@
 //! source file is carried.
 
 pub mod index;
+pub mod ledger;
 mod served;
 
 use om_ares::view::{EventBody, EventSource};

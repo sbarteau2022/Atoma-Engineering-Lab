@@ -1,0 +1,64 @@
+om-hosted: what the predictions became, and what the fixes showed. 2026-12-28.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 022af912. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: one independent review of the three crates 14 to 16 was finished (review-1.txt). What was fixed after it was
+checked by tests and planted faults, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 1,000,000 changed answers in pieces of every size: 0 panics, and the reading does not depend on the pieces. The old reader failed at
+    the 22nd.
+A2  HOLDS. No single changed bit of a queue file is accepted with the same head.
+A3  WRONG. The key stood in an error where a server had quoted it, cut it or escaped it (HOS-16, HOS-21). Now it is in none.
+A4  HOLDS. The pinned digests are the same on ARM64 and on big-endian s390x. 102 tests pass on each.
+A5  WRONG. On the code of main 30 % of a sample of 131 faults were not noticed, above 10 to 25 %.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+HOS-1   a request read slowly takes far longer than its limit          one deadline over every write
+HOS-2   an answer holds far more memory than its bound                 read bytes are dropped, trailers are bounded
+HOS-3   long lines searched from their start; bare CR or LF in values   searched once; refused
+HOS-4   two processes break the queue's chain, a crash its last line    a writer's lock; an unfinished end is cut and its bytes kept beside
+HOS-5   the export's cursor the same, and a dry run moves it           the same rules; a dry run writes nothing
+HOS-6   a batch that was taken is sent again if its answer cannot       taken is written down first
+        be read
+HOS-7   a server that always names a next page is followed for ever    pages and points are bounded, a repeated place refused
+HOS-8   a date is written unchecked and the record cannot be read      checked when it arrives
+HOS-9   `https://::1` is host ":" and port 1                           refused; brackets hold an address
+HOS-10  the status of a failed send is read out of the error's words    a typed error
+HOS-11  the export's time grows with the square of the runs            the rows are grouped by run once
+HOS-12, 13  copies, and public names only tests use                    the shared readers; removed
+HOS-15  a limit on the socket is stretched by the TLS handshake         one moment for all of it, in om-ple's wire too
+HOS-16  an error that quotes a server could hold the key                scrubbed before it is cut or quoted
+HOS-17  a TLS body ended by a lost connection was taken as whole        refused
+HOS-18  a file writer of its own, each address with the whole limit,    the shared rules; what is left of the limit; both read; tried again
+        one Content-Encoding read, a 408 given up on
+HOS-19  connecting and exchanging had a limit each (found by the        one deadline
+        review)
+HOS-20  zeros at the end of a queue or cursor (found by the review)     an unfinished write, cut; a text with a zero byte is refused
+HOS-21  three keepers of one record at once; an escaped key (found      all succeed; found and scrubbed
+        by the review)
+HOS-22  on macOS a server's reply was lost when it had hung up already  read; a connection that has ended takes no time limit there
+        (found by the run on an Apple M1)
+
+BYTES: queue file, pull record, entry, cursor, request bodies and identities are as on main; main reads a queue written by the new code.
+NEW REFUSALS, so that nobody is surprised: a text that holds a zero byte, also in a queue
+written before; `library query --record DIR` with DIR a link or a folder
+others may write (an existing one of the account's own becomes 0700); an IPv6 address without brackets; a second writer of one queue.
+SIZE: src 5,762 lines on main, 5,800 now.
+
+MATH CERTIFICATE: whole numbers only. No float in the crate (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none).
+
+TESTS: 102 pass with TLS; 7 more need a live server and were not run.
+
+PLANTED FAULTS (GitHub)
+First run: 639 faults, 147 not noticed (23 %), 5 out of time. Then tests were written. Second run: 655,
+10 not noticed, 5 out of time (each makes a read endless, so it is noticed). Three were then settled: a check that decided nothing was removed, and
+one got a test. The 7 left: two change nothing, two decide only whether a folder is synced (seen after a power cut alone), and three are in a count
+that only the build with the `edge` feature runs, which was not built here.
+
+LIMITS, stated: looking up a name has no time limit (the system's resolver has none); a server that sends its body a byte at a time costs up to
+24 times the body's bound in memory; nothing can be submitted while a send holds the queue; a `sent` record that lost its last bytes to a power
+cut cannot be told from a whole one; an export cursor cannot be a device; a key that is
+written with `\u` escapes and then quoted once more is not found.

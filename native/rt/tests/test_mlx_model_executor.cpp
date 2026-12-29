@@ -11,6 +11,7 @@
 // against the reference (PR-MLX-1), never here.
 #include "rt_abi.h"
 #include "rt_internal.h"
+#include "rt_mlx_device.h"
 #include "rt_mlx_model_executor.h"
 #include "rt_step_driver.h"
 #include "tests/rt_test.h"
@@ -174,6 +175,9 @@ RT_TEST(settings_refusals) {
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 2; }), RT_INVALID_ARGUMENT, "test_arm", "got=2");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 3; }), RT_INVALID_ARGUMENT, "test_arm", "got=3");
     REFUSES(with([](rt_mlx_settings& s) { s.test_arm = 257; }), RT_INVALID_ARGUMENT, "test_arm", "got=257");
+    REFUSES(with([](rt_mlx_settings& s) { s.gd_token = 2; }), RT_INVALID_ARGUMENT, "gd_token", "got=2");
+    if (!rt::kMlxMetal)
+        REFUSES(with([](rt_mlx_settings& s) { s.gd_token = RT_MLX_GD_ONE_TOKEN; }), RT_UNSUPPORTED, "gd_token", "Metal");
     REFUSES(with([](rt_mlx_settings& s) { s.ignored_prefix_count = 1; }), RT_INVALID_ARGUMENT, "ignored_prefixes",
             "NULL");
     static const char* const empty[] = {""};
@@ -258,6 +262,78 @@ RT_TEST(unimplemented_shapes_are_refused_by_name) {
                 rt::validate_weights(m, w.w);
             }),
             RT_UNSUPPORTED, "MoE feed-forward", "no parity run", "moe_experts=8");
+}
+
+// Audit 2026-12-28, D3. Under this device's rows read (PAGED_DECODE on Metal) a model with a matrix the row kernel
+// does not take is refused at construction, naming the matrix; until then the rows pass was turned off with no
+// word and every sequence of a multi-stream step ran alone. The checkpoint is complete and loads: one attention
+// layer the paged kernel has (4 query heads, 2 K/V heads, head dim 64), and a hidden width of 64, which gives every
+// matrix that reads the hidden state 64 columns where the row kernel needs a multiple of 512. Off Metal the rows
+// pass is MLX's own product and takes any matrix, and the paged read does not exist, so there is nothing to refuse.
+std::string write_rows_refused_checkpoint() {
+    constexpr int kH = 64, kQ = 4 * 64, kKv = 2 * 64, kW = 128, kV = 128;
+    std::unordered_map<std::string, mx::array> t;
+    uint64_t n = 41;
+    auto normal = [&n](mx::Shape s, float scale) {
+        return mx::multiply(mx::random::normal(s, mx::float32, mx::random::key(++n)), mx::array(scale));
+    };
+    auto qlinear = [&](const std::string& name, int out, int in) {
+        const std::vector<mx::array> q = mx::quantize(normal({out, in}, 0.2f), 64, 8);
+        t.emplace(name + ".weight", q[0]);
+        t.emplace(name + ".scales", mx::astype(q[1], mx::bfloat16));
+        t.emplace(name + ".biases", mx::astype(q[2], mx::bfloat16));
+    };
+    auto norm = [&](const std::string& name, int d) {
+        t.emplace(name, mx::astype(mx::add(mx::array(1.0f), normal({d}, 0.05f)), mx::bfloat16));
+    };
+    const std::string p = "language_model.model.", l = p + "layers.0.";
+    qlinear(p + "embed_tokens", kV, kH);
+    norm(p + "norm.weight", kH);
+    norm(l + "input_layernorm.weight", kH);
+    norm(l + "post_attention_layernorm.weight", kH);
+    qlinear(l + "self_attn.q_proj", kQ, kH);
+    qlinear(l + "self_attn.k_proj", kKv, kH);
+    qlinear(l + "self_attn.v_proj", kKv, kH);
+    qlinear(l + "self_attn.o_proj", kH, kQ);
+    qlinear(l + "mlp.gate_proj", kW, kH);
+    qlinear(l + "mlp.up_proj", kW, kH);
+    qlinear(l + "mlp.down_proj", kH, kW);
+    char path[] = "/tmp/rt-mlx-rows-refused-XXXXXX";
+    const int fd = mkstemp(path);
+    if (fd < 0) rt::fail(RT_INTERNAL, "test: mkstemp failed");
+    close(fd);
+    std::string file = std::string(path) + ".safetensors";
+    std::rename(path, file.c_str());
+    mx::save_safetensors(file, t);
+    return file;
+}
+
+RT_TEST(a_matrix_the_row_kernel_does_not_take_is_refused_by_name) {
+    if (!rt::kMlxMetal) {
+        std::printf("  (not Metal: the rows pass takes any matrix here, nothing to refuse)\n");
+        return;
+    }
+    const std::string shard = write_rows_refused_checkpoint();
+    REFUSES(([&shard] {
+                Model model = small_model();
+                model.layers = {with_half_split(attn(4, 2, 64), false)};
+                const rt_model_desc m = with_manifest(model);
+                Weights w({shard});
+                (void)rt::make_mlx_model_executor(m, w.w, w.cv, rt::default_mlx_settings(), 16);
+            }),
+            RT_UNSUPPORTED, "rows pass of attn_read PAGED_DECODE does not take this model",
+            "why=matrix embed_tokens (group=64, bits=8, scales_ndim=2, out=128, cols=64)");
+    // The same checkpoint under the gather read loads: each sequence then runs alone by the setting, not in silence.
+    rt_mlx_settings gather = rt::default_mlx_settings();
+    gather.attn_read = RT_MLX_ATTN_GATHER_SDPA;
+    {
+        Model model = small_model();
+        model.layers = {with_half_split(attn(4, 2, 64), false)};
+        const rt_model_desc m = with_manifest(model);
+        Weights w({shard});
+        (void)rt::make_mlx_model_executor(m, w.w, w.cv, gather, 16);
+    }
+    std::remove(shard.c_str());
 }
 
 // ESY-14: the sizes of a gated-delta layer, each geometry too large in one product. 2 * key_heads * key_dim has none: with

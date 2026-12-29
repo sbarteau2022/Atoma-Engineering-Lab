@@ -1,0 +1,40 @@
+PACKET GDN-ONE, results, 2026-12-29: Parts A, B and C (G1 to G6). Provenance: written in this repository.
+Run: GitHub Actions 52438289264 at commit 2e13dbae (.github/workflows/gdn-one.yml), hosted M1, both checkpoints. The files
+beside this one are the jobs' text output; the logits are not kept, their hashes are.
+
+Read by the lines of PREREG.txt
+  G1 holds. paged-decode-256-one passes PR-MLX-3 on both checkpoints, old cases and held-out prompts alone.
+  G2 holds. paged-decode-256-turns-one passes the same way.
+  G3 holds. A and B are equal in each (gate 5, and the hashes).
+  G4 holds. Every reply is the reply alone, with 2, 3, 4, 5, 6, 7 and 8 together, on both checkpoints
+     (alone-together-4bit.txt, alone-together-8bit.txt); the eight replies differ from each other.
+  G5 holds. The known answers are not the pinned ones, so the new kernel did run:
+     4 bit  057f06a89c8676a465f65bf933e98103c5f8a12b47ea4efe596c3509115fc69f
+     8 bit  8ad9ae9618cc8401be484a8684db93c5cf26e1424f92ed8729103d544229faff
+No position fails a gate in any of the four judgements. Two sequences in one plan give the bits of each alone.
+
+  setting                     width  word  mean offset, old / held-out, and its bound   positions decided, old, held-out
+  paged-decode-256-one        4bit   PASS  0.01301 / 0.01112  of 0.02847   249 of 297, 114 of 132
+  paged-decode-256-one        8bit   PASS  0.01319 / 0.01170  of 0.02967   231 of 297, 111 of 132
+  paged-decode-256-turns-one  4bit   PASS  0.01282 / 0.01131  of 0.02847   249 of 297, 114 of 132
+  paged-decode-256-turns-one  8bit   PASS  0.01318 / 0.01179  of 0.02967   231 of 297, 111 of 132
+
+Beside MLX's kernel (../piece-256/RESULTS.txt) the mean offsets are 0.0127 to 0.0131 there and 0.0128 to 0.0132 here on the
+old cases, and 0.0102 to 0.0108 there and 0.0111 to 0.0118 here on the held-out prompts: a little larger, both under half
+of the bound.
+
+Part C (part-c.txt; run 52439607736 at 0c66e2f4, hosted M1; native/ is the same at the commit that makes it the default).
+  G6 holds. Rows 2 to 16: 0 values differ from the sequence alone. Against MLX's kernel the output is off by 0 of 1.30 and
+  the state by 1.19e-07 of 3.02, the lines being 1 % and 1e-5. Calls it is not cut for are refused. The paged suite passes.
+
+What it settles. The kernel is correct by this repository's own standard, on this hosted machine (row R-057).
+
+The default, 2026-12-29. 1 stream on a real M1 is 0.864 (4 bit) and 0.912 (8 bit) of today's step (../gdn-m1/RESULTS-2.txt),
+so by the written decision `one-token` is served by default: on Metal, under the library math, for the two checkpoints
+whose row judged it. `--recurrence library` serves MLX's kernel as before, with its own pin. A run is replayed with the
+kernel its record states, and one that states none with MLX's.
+
+What it does not settle: speed at 4 and 8 streams on a real M1, prompts over 1,024 ids in Part A, other models, and the
+kernel together with the row kernels of PR 326. The two known answers were read on the hosted M1 only. That machine gives
+MLX's kernel the answer pinned on the owner's M1 (4 bit, ../draft-m1/stage1-4bit.txt), so the same is expected of this
+one; if a real M1 gives another, the server refuses to start by H-KERNEL-PIN-01 and `--recurrence library` still serves.

@@ -16,6 +16,7 @@
 use crate::board::{texts, Board, Package, Seat, State, LEAD, RESULT};
 use crate::givens::{may_rest, unanswered, GIVENS};
 use crate::meter::Allocation;
+use crate::second::SECOND;
 use om_json::Node;
 
 /// Where the workspaces are.
@@ -39,6 +40,9 @@ pub enum Role {
     /// The auditor at the start: finds the givens again, without being told
     /// what was found.
     Reader,
+    /// Works the whole task again, and is shown nothing of the first answer
+    /// ([`crate::second`]).
+    Second,
 }
 
 /// One subagent's piece of work.
@@ -77,7 +81,7 @@ impl Packet {
     /// Who it is in every round: the package's name for its engineer.
     pub fn agent_of(scope: &str, role: Role) -> String {
         match role {
-            Role::Engineer => scope.to_string(),
+            Role::Engineer | Role::Second => scope.to_string(),
             Role::Signer(seat) => format!("{}-{scope}", seat.prefix()),
             Role::Reader => format!("{}-{scope}", Seat::Auditor.prefix()),
         }
@@ -108,7 +112,8 @@ impl Packet {
 
     /// Whether the agent may write what it calls `path`.
     pub fn may_write(&self, path: &str) -> bool {
-        (self.role == Role::Engineer && self.owned(path)) || within(path, "/scratch")
+        (matches!(self.role, Role::Engineer | Role::Second) && self.owned(path))
+            || within(path, "/scratch")
     }
 
     /// An agent's path in the workspace: `path` made absolute, and without
@@ -130,7 +135,7 @@ impl Packet {
     /// What the agent may write, in words.
     pub fn writes(&self) -> String {
         match (self.role, self.owns.as_slice()) {
-            (Role::Engineer, owns) if !owns.is_empty() => {
+            (Role::Engineer | Role::Second, owns) if !owns.is_empty() => {
                 format!("{} and the folder /scratch", owns.join(", "))
             }
             _ => "only the folder /scratch".to_string(),
@@ -323,7 +328,7 @@ fn kept(name: &str) -> bool {
         .rsplit_once("-r")
         .is_some_and(|(_, n)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
     round
-        || [RESULT, GIVENS, "coordinator", LEAD].contains(&name)
+        || [RESULT, GIVENS, SECOND, "coordinator", LEAD].contains(&name)
         || Seat::ALL.iter().any(|s| {
             name.strip_prefix(s.prefix())
                 .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))

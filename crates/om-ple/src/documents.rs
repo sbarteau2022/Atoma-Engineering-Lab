@@ -29,6 +29,8 @@ pub struct Readers {
 /// A document as text, and the pictures made of what has no text.
 pub struct Reading {
     pub text: String,
+    /// Why the reader could not open the document at all, in its own words.
+    pub broken: Option<String>,
     /// The rows of its tables, as [`rows`] gives them.
     pub rows: String,
     pub pictures: Vec<(String, Vec<u8>)>,
@@ -111,6 +113,10 @@ impl Readers {
         }
         Ok(Reading {
             text: render(&node, &json),
+            broken: node
+                .get("broken")
+                .and_then(|m| m.value.as_str())
+                .map(str::to_string),
             rows: rows(&node),
             pictures,
         })

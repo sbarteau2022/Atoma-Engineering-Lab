@@ -1,0 +1,50 @@
+om-harness-mcp: what the predictions became, and what the fixes showed. 2026-12-28.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on 022af912. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: one independent review of the three crates 14 to 16 was finished (evidence/crate-audit/om-hosted/review-1.txt). What was fixed after it was
+checked by tests and planted faults, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS. 1,000,000 changed messages: 0 panics, and nothing but one JSON object with the id asked is an answer.
+A2  HOLDS. A server that starts a child in a session of its own, ended 100 times: 0 processes left (Linux).
+A3  HOLDS. A line of 64 MiB: 25.0 s before, 0.81 s after (release build).
+A4  HOLDS. The pinned identities are the same on ARM64 and on big-endian s390x.
+    Of its 39 unit tests 37 pass on each, and the one over HTTP; one is for a long run,
+    and one asks the kernel for something the emulator refuses, as does every test that starts a server tree.
+A5  WRONG. On the code of main 93 of 478 faults (19.5 %) were not noticed, not under 15.
+List B is a forecast to the end of 2028 and stands open.
+
+FIXES
+Id      Before                                                        After
+MCP-1   at a timeout only the server itself is killed, and what it     its whole tree is ended (om_jail::tree)
+        started goes on working
+MCP-2   a long line is searched from its start after every read        once (A3)
+MCP-3   the HTTP handshake can pass its deadline by ten seconds        one deadline, also over connecting (HOS-19)
+MCP-4   the rules for what a server may send are written twice         once, for pipes and HTTP
+MCP-5, 6  pass-through code; public names with no user                 removed or narrowed
+MCP-9   an object of 1 MiB from a server took 20 s to read             in line with its length (om-json keeps a set of names)
+MCP-10  a value handed on by name, or a bearer key, stood in a          starred out before anything is cut, quoted or kept, also where it is
+        refusal the server had written it into                         escaped (the last found by the review)
+MCP-11  on macOS an ended server, and an ended shell command, stayed    reaped before the end is reported (om_jail::tree)
+        in the process table until the harness exited (found by the
+        run on an Apple M1)
+
+BYTES: both identity schemes, the tool ids, the digest of the tool list, requests, offers and the turn contract are as on main.
+NEW TEXT: a refusal after a timeout also says how the server ended (`exit=`).
+SIZE: src 4,618 lines on main, 5,006 now, unit tests inside included; without them 3,723 and 3,944.
+
+MATH CERTIFICATE: one conversion, named in scripts/checks/crate_math.toml: a manifest's number is read to a 64-bit float by the standard
+library's correctly rounded reader. No other float.
+
+TESTS: 164 pass; 3 long ones (1,000,000 messages, 64 MiB, 100 ends) are run by hand and passed before the review.
+
+PLANTED FAULTS (GitHub)
+First run: 481 faults, 83 not noticed (17 %), 2 out of time. Then tests were written. Second run: 480,
+10 not noticed, 2 out of time (endless, so noticed). Of the 10, two change nothing a caller can see, three need a read of a pipe to be interrupted,
+two a thread that cannot be started, and three differ only at one exact instant or in a window shorter than the tests' slack.
+
+LIMITS, stated: the program is hashed and then started by its path (MCP-7); the client speaks the revisions 2025-06-18 and 2025-11-25, and a server
+that speaks only 2026-07-28 is refused by name (MCP-8, the owner's call); a harness that is killed ends the server and not what the server started;
+a process the host starts by itself after the server, in a session of its own, ends with the server's tree (no caller does this); a result a stdio
+server returns is passed on as it is. The server runs without a jail.

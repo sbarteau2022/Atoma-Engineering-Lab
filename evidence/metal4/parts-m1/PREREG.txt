@@ -1,0 +1,38 @@
+PR-PARTS-M1: which kernels hold the GPU time of the 8-stream pass. 2026-12-28, before any run. Provenance: written in
+this repository. Follows PR-PASS-M1 (evidence/metal4/pass-m1/RESULTS.txt), whose own lines name this as next.
+
+Seen
+  At 8 streams the pass alone takes 61.9 ms (8 bit) and 64.4 (4 bit) on the hosted M1, mlx-lm's step 33.3 and 23.0. The
+  host's CPU is 0.15 of ours. From 4 to 8 streams ours grows by 5.3 and 7.1 ms a stream, mlx-lm's by 1.6 and 1.2.
+  PR-OUT-M1 left parts out of the step before, 8 bit only, with a step run ahead and the state read: an arm that gave the
+  GPU little to do had the record's 22 to 27 ms of hashing in it, so its floor of 37.9 ms cannot be read.
+
+Why parts are left out and Metal's own clock is not used. MLX puts many kernels in one command buffer, and Metal's start
+and end times are of a buffer. Buffers of one kernel each would time a pass that is not the served one. What a pass loses
+when a part is left out is what the part cost there, with what it kept other kernels from doing.
+
+What is run (scripts/bench/step_inproc.sh parts; .github/workflows/step-parts.yml): hosted M1, both checkpoints, prompts
+of 4,000 bytes, 128 tokens, 1, 4 and 8 streams, three runs an arm in an order and its reverse, both engines.
+  Ours in every arm: no step run ahead and the state not read (PR-PASS-M1's ours-bare, here `served`).
+  served, matrices (every matrix product left out, zeros passed on), recurrence, attention (their input passed on), bare
+  (all three left out). mlx-lm the same, by step_out_mlxlm.py. The replies of every arm but served are nonsense.
+  step_out.patch is brought to today's executor and gains `matrices`; it is never on a served path.
+
+Hypotheses at 8 streams, both checkpoints, with what kills each. "Ours loses" is served less the arm, in ms.
+  Q1  matrices: ours loses at least 1.5 times what mlx-lm loses. 60 %. Under 1.2: the row kernel is not the gap.
+  Q2  matrices: ours loses at 4 bit at least 0.9 of what it loses at 8 bit. 60 %. The row kernel does not gain from
+      half the bytes, which would explain a pass as long at 4 bit as at 8. Under 0.7: something else holds it up.
+  Q3  recurrence: ours loses at least 1.5 times what mlx-lm loses. 50 %.
+  Q4  bare: ours takes at most 15 ms. 55 %. Over 25: PR-OUT-M1's floor was real, and the many small launches (norms,
+      gates, slices, copies) are the next thing taken apart, not a kernel.
+  Q5  what ours loses by the three parts adds to 0.80 to 1.20 of served less bare. 50 %. Outside it the parts overlap
+      on the GPU, and only the bare arm and the largest part are read.
+
+What each outcome decides
+  The part with the largest difference between what ours loses and what mlx-lm loses is the next one worked on. If it is
+  the matrices, the number goes to the row kernel's own packet (2 to 4 rows and 8 rows) before anything is built here,
+  and the kill test of grouped projections (matrix audit C3) follows, since the same launches are in it.
+  Q4 over 25: grouped projections and joined small kernels come first.
+  No part's difference reaches 5 ms at 8 streams on either checkpoint: the gap is spread, and that is written as such.
+
+Not shown: a real M1; the time of one kernel; a prompt's pieces, which are left whole.

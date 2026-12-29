@@ -45,7 +45,7 @@ fn by_ticket(times: &Times) -> Result<BTreeMap<u64, Served>, String> {
                 let s = out.get_mut(ticket).ok_or_else(|| lost(ticket))?;
                 s.ended = Some(f.at - admitted[ticket]);
             }
-            What::Call(_) | What::Closed => {}
+            What::Call(_) | What::Closed | What::Stages { .. } | What::Memory(_) => {}
         }
     }
     Ok(out)

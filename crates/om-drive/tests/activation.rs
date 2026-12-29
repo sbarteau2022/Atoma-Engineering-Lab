@@ -452,8 +452,18 @@ fn each_logged_entry_states_its_own_field() {
             "regulator=acting",
             "sched_policy=fcfs-lane+width",
             "width_seeds=absent",
+            "piece_tokens=absent",
+            "resume_value=absent",
         ]
     );
+    // Packets PIECE-SERVE and MEM-8: stated only where they are on.
+    (s.piece_tokens, s.resume_value) = (Some(10), true);
+    let got: Vec<_> = logged_entries(&s, Mode::Acting, SchedPolicy::FcfsLaneWidth, None)
+        .into_iter()
+        .skip(14)
+        .map(|(name, value)| format!("{name}={}", value.as_deref().unwrap_or("absent")))
+        .collect();
+    assert_eq!(got, ["piece_tokens=10", "resume_value=true"]);
 }
 
 #[test]

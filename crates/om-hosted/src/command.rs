@@ -39,8 +39,8 @@
 //!   failure.
 //! - `show` prints the queue's records.
 //! - `export` sends the closed runs of the store that the cursor does not
-//!   list; `--dry-run FILE` writes the bodies to FILE instead (and moves the
-//!   cursor; use a fresh cursor to see them again).
+//!   list; `--dry-run FILE` writes the bodies to FILE instead and leaves the
+//!   cursor as it is.
 //!
 //! Exit status 0 on success, 1 on a refusal, 2 on a malformed command line.
 
@@ -213,17 +213,9 @@ fn query(f: &BTreeMap<String, String>) -> Result<(), Bad> {
         );
     }
     if let Some(m) = memory.as_mut() {
-        let entries = crate::pull::memory_entries(&answer, pull)?;
-        let mut new = 0usize;
-        for e in &entries {
-            if !m.commit(e)?.already_present {
-                new += 1;
-            }
-        }
-        m.flush()?;
+        let (entries, new) = crate::pull::remember(m, &answer, pull)?;
         println!(
-            "committed: entries={} new={new} receipt={}",
-            entries.len(),
+            "committed: entries={entries} new={new} receipt={}",
             hex(&pull)
         );
     }
@@ -309,7 +301,7 @@ fn send(f: &BTreeMap<String, String>) -> Result<(), Bad> {
 }
 
 fn show(f: &BTreeMap<String, String>) -> Result<(), Bad> {
-    let q = Queue::open(Path::new(need(f, "--queue")?))?;
+    let q = Queue::read(Path::new(need(f, "--queue")?))?;
     for r in q.records() {
         let what = match &r.kind {
             Kind::Queued { role, entry } => format!(

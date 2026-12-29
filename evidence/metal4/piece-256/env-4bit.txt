@@ -1,0 +1,11 @@
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Apple M1 (Virtual)
+VirtualMac2,1
+7516192768
+3
+Filesystem      Size    Used   Avail Capacity iused ifree %iused  Mounted on
+/dev/disk2s5   190Gi   125Gi    41Gi    76%    1.6M  427M    0%   /System/Volumes/Data
+{'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'applegpu_g13g', 'max_buffer_length': 3758096384, 'resource_limit': 499000}
+without the name: {'device_name': 'Apple Paravirtual device', 'max_recommended_working_set_size': 5010800640, 'memory_size': 7516192768, 'architecture': 'air64_v27', 'max_buffer_length': 3758096384, 'resource_limit': 499000}

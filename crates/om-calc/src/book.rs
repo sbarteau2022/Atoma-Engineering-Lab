@@ -2,8 +2,7 @@
 //! route, and what may not be used yet.
 //!
 //! Provenance: written in this repository (packet CALC-1, 2026-12-25). The
-//! entries, states and file are those of `crates/om-ple/bench/calc.py`
-//! (PR 230), so a book either one wrote is read by the other:
+//! entries, one JSON object each:
 //!
 //! ```text
 //! {"given":"q","value":"250","unit":"psf","source":"loads.csv line 2"}
@@ -13,16 +12,19 @@
 //!
 //! A line never changes; a correction is a new line under a new name. A
 //! computed line is `computed` until a recheck by another formula (not the
-//! same one reordered, see [`crate::same`]) reaches the same value (exactly, or within a fraction 1e-30 of it when either is not exact, or
-//! within its `within`, a fraction to [`WIDEST`], which needs a `because`); then it is
-//! `recomputed`. The book file holds one entry per line with what it showed
+//! same one reordered, see [`crate::same`]) reaches the same value: exactly;
+//! or, when either is not exact, within what is not known of the two and a
+//! fraction 1e-30; or within its `within`, a fraction to [`WIDEST`], which
+//! needs a `because`. Then it is `recomputed`. A line is entered only when
+//! [`SHOWN`] significant digits of it are known, see [`crate::ball`]. The book file holds one entry per line with what it showed
 //! and used; when it is read back every line is worked again, and a line that
 //! does not come out the same is refused as changed by hand.
 
+use crate::ball::Ball;
 use crate::expr::{self, Expr};
 use crate::num::{refuse, written, Rat, Refused};
 use crate::same::Form;
-use crate::units::{parse_unit, Quantity};
+use crate::units::{parse_unit, scale_of, Quantity};
 use om_json::{Node, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -122,6 +124,9 @@ pub struct Book {
     order: Vec<String>,
     lines: HashMap<String, Kept>,
     values: HashMap<String, Quantity>,
+    /// Whether a line or a recheck has used the built-in `pi`: a line of that
+    /// name may not come after it.
+    pi_used: bool,
 }
 
 fn identifier(name: &str) -> bool {
@@ -150,10 +155,18 @@ impl Entry {
         if !node.is_object() {
             return refuse("an entry is not an object");
         }
-        let kinds = [Kind::Given, Kind::Line, Kind::Recheck];
-        let Some(kind) = kinds.into_iter().find(|k| node.get(k.key()).is_some()) else {
+        let mut kinds = [Kind::Given, Kind::Line, Kind::Recheck]
+            .into_iter()
+            .filter(|k| {
+                node.get(k.key())
+                    .is_some_and(|m| !matches!(m.value.value, Value::Null))
+            });
+        let Some(kind) = kinds.next() else {
             return refuse("an entry has no given, line or recheck");
         };
+        if kinds.next().is_some() {
+            return refuse("an entry is one of given, line and recheck, not two");
+        }
         let name = text(kind.key())?.unwrap_or_default();
         if !identifier(&name) {
             return refuse(format!("{name:?} is not a name: letters, digits and _"));
@@ -244,7 +257,7 @@ impl Book {
                     .unwrap_or_default(),
             };
             let shown = book
-                .add(&entry)
+                .enter(&entry)
                 .map_err(|e| Refused(format!("book line {}: {e}", n + 1)))?;
             if shown != kept {
                 return refuse(format!(
@@ -256,26 +269,77 @@ impl Book {
         Ok(book)
     }
 
-    /// Adds one entry, or refuses it and leaves the book as it was.
+    /// Adds one entry, or refuses it and leaves the book as it was. A given
+    /// takes no formula and a line no value.
     pub fn add(&mut self, e: &Entry) -> Result<Shown, Refused> {
+        let written = |t: &Option<String>| t.as_deref().is_some_and(|t| !t.trim().is_empty());
+        match e.kind {
+            Kind::Given if written(&e.formula) => {
+                refuse("a given takes no formula: a worked value is a line")
+            }
+            Kind::Line if written(&e.value) => {
+                refuse("a line takes no value: it is worked from its formula")
+            }
+            _ => self.enter(e),
+        }
+    }
+
+    /// [`Book::add`] without what it asks of a new entry alone: a book
+    /// written before may hold a given with a formula or a line with a value.
+    fn enter(&mut self, e: &Entry) -> Result<Shown, Refused> {
         match e.kind {
             Kind::Recheck => self.recheck(e),
             _ if self.lines.contains_key(&e.name) => refuse(format!(
                 "{} is already in the workbook; a correction is a new line",
                 e.name
             )),
+            _ if e.name == "pi" && self.pi_used => refuse(
+                "an earlier line uses pi as the built-in number, so no line of that name \
+                 may come after it: give it another name",
+            ),
             Kind::Given => self.given(e),
             Kind::Line => self.line(e),
         }
     }
 
-    /// Whether this given or line is in the book just as it comes again.
+    /// Whether this entry is in the book just as it comes again.
     pub fn holds(&self, e: &Entry) -> bool {
         self.lines.get(&e.name).is_some_and(|kept| {
+            if e.kind == Kind::Recheck {
+                return kept.rechecks.iter().any(|(was, _)| {
+                    (&was.formula, &was.within, &was.because) == (&e.formula, &e.within, &e.because)
+                });
+            }
             let was = &kept.entry;
             (was.kind, &was.value, &was.unit, &was.formula)
                 == (e.kind, &e.value, &e.unit, &e.formula)
         })
+    }
+
+    /// Of an entry the book [holds](Book::holds): which of its source and why
+    /// are not those the book has. A line never changes, so they are not
+    /// taken.
+    pub fn differs(&self, e: &Entry) -> Option<&'static str> {
+        let kept = self.lines.get(&e.name)?;
+        let (source, why) = if e.kind == Kind::Recheck {
+            let mut same = kept.rechecks.iter().map(|(was, _)| was).filter(|was| {
+                (&was.formula, &was.within, &was.because) == (&e.formula, &e.within, &e.because)
+            });
+            (false, same.all(|was| was.why != e.why))
+        } else {
+            (kept.entry.source != e.source, kept.entry.why != e.why)
+        };
+        match (source, why) {
+            (true, true) => Some("source and why"),
+            (true, false) => Some("source"),
+            (false, true) => Some("why"),
+            (false, false) => None,
+        }
+    }
+
+    /// Notes a formula that used the built-in `pi`.
+    fn note_pi(&mut self, tree: &Expr) {
+        self.pi_used |= tree.reads("pi") && !self.values.contains_key("pi");
     }
 
     fn given(&mut self, e: &Entry) -> Result<Shown, Refused> {
@@ -289,15 +353,9 @@ impl Book {
         // a grouped number such as 1,234 was read.
         let value =
             Rat::parse(text).map_err(|why| Refused(format!("the given {}: {}", e.name, why.0)))?;
-        let (scale, dims) = parse_unit(e.unit.as_deref().unwrap_or(""))?;
-        self.values.insert(
-            e.name.clone(),
-            Quantity {
-                si: value.mul(&scale)?,
-                dims,
-                exact: true,
-            },
-        );
+        let (scale, dims) = scale_of(e.unit.as_deref().unwrap_or(""))?;
+        let si = Ball::exact(value.clone()).mul(&scale)?;
+        self.values.insert(e.name.clone(), Quantity::of(si, dims));
         self.keep(e, State::Given, None, Vec::new());
         Ok(Shown {
             shows: written(&value, SHOWN),
@@ -311,13 +369,9 @@ impl Book {
         };
         let tree = expr::parse(formula)?;
         let (q, uses) = expr::evaluate(&tree, &self.values)?;
-        let (scale, dims) = parse_unit(e.unit.as_deref().unwrap_or(""))?;
+        let (scale, dims) = scale_of(e.unit.as_deref().unwrap_or(""))?;
         q.like(
-            &Quantity {
-                si: Rat::int(1),
-                dims,
-                exact: true,
-            },
+            &Quantity::of(Ball::int(1), dims),
             &format!(
                 "{}, which is to be in {}",
                 e.name,
@@ -327,11 +381,25 @@ impl Book {
                     .unwrap_or("no unit")
             ),
         )?;
-        let shows = written(&q.si.div(&scale)?, SHOWN);
-        self.values.insert(e.name.clone(), q);
+        let shows = written(&Self::in_unit(&q, &scale)?, SHOWN);
         let form = self.form(&tree)?;
+        self.note_pi(&tree);
+        self.values.insert(e.name.clone(), q);
         self.keep(e, State::Computed, Some(form), uses.clone());
         Ok(Shown { shows, uses })
+    }
+
+    /// A value in the unit of `scale`, refused when fewer of the digits it
+    /// would be written with are known.
+    fn in_unit(q: &Quantity, scale: &Ball) -> Result<Rat, Refused> {
+        let value = q.ball().div(scale)?;
+        if !value.known(SHOWN)? {
+            return refuse(format!(
+                "fewer than {SHOWN} significant digits of it are known; rewrite the formula so \
+                 it is not a difference of nearly equal values"
+            ));
+        }
+        Ok(value.at)
     }
 
     fn recheck(&mut self, e: &Entry) -> Result<Shown, Refused> {
@@ -368,24 +436,32 @@ impl Book {
         if !within.is_zero() && e.because.as_deref().is_none_or(|b| b.trim().is_empty()) {
             return refuse("`within` needs a `because`");
         }
-        let floor = if q.exact && was.exact {
+        let unit = first.entry.unit.clone().unwrap_or_default();
+        let (scale, _) = scale_of(&unit)?;
+        // A route of which too little is known would agree with anything.
+        let second = Self::in_unit(&q, &scale)?;
+        let floor = if q.is_exact() && was.is_exact() {
             Rat::int(0)
         } else {
             Rat::parse("1e-30")?
         };
         let slack = within.max(floor).mul(&was.si.abs())?;
-        if q.si.sub(&was.si)?.abs() > slack {
-            let unit = first.entry.unit.clone().unwrap_or_default();
-            let (k, _) = parse_unit(&unit)?;
+        let unsure = q.off.add(&was.off)?;
+        if q.si.sub(&was.si)?.abs() > slack.add(&unsure)? {
             return refuse(format!(
                 "{name} is {} and its recheck {} {unit}",
-                written(&was.si.div(&k)?, SHOWN),
-                written(&q.si.div(&k)?, SHOWN)
+                written(&was.si.div(&scale.at)?, SHOWN),
+                written(&second, SHOWN)
             ));
         }
+        let held = self.holds(e);
+        self.note_pi(&tree);
         let line = self.lines.get_mut(name).expect("checked");
         line.state = State::Recomputed;
-        line.rechecks.push((e.clone(), uses.clone()));
+        // A book written before may hold the same line twice.
+        if !held {
+            line.rechecks.push((e.clone(), uses.clone()));
+        }
         Ok(Shown {
             shows: "agrees".to_string(),
             uses,
@@ -470,13 +546,12 @@ impl Book {
         let unit = k.entry.unit.clone().unwrap_or_default();
         let (scale, _) = parse_unit(&unit)?;
         let value = written(&self.values[name].si.div(&scale)?, SHOWN);
-        let what = k
-            .entry
-            .formula
-            .clone()
-            .or_else(|| k.entry.source.clone())
-            .unwrap_or_default();
-        // As calc.py prints it, with two spaces when there is no unit.
+        let what = match k.entry.kind {
+            Kind::Given => &k.entry.source,
+            _ => &k.entry.formula,
+        };
+        let what = what.clone().unwrap_or_default();
+        // Two spaces when there is no unit, as books have been shown.
         let mut out = format!("{name} = {value} {unit} [{}] {what}", k.state.word());
         if let Some(why) = &k.entry.why {
             out.push_str(&format!("  ({why})"));
@@ -490,14 +565,7 @@ impl Book {
             return refuse(format!("{name} is not a line of the workbook"));
         };
         let (scale, dims) = parse_unit(unit)?;
-        q.like(
-            &Quantity {
-                si: Rat::int(1),
-                dims,
-                exact: true,
-            },
-            name,
-        )?;
+        q.like(&Quantity::of(Ball::int(1), dims), name)?;
         q.si.div(&scale)
     }
 

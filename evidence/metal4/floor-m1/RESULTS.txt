@@ -1,0 +1,44 @@
+PR-FLOOR-M1  read 2026-12-28. Predictions: PREREG.txt (written before any run).
+Provenance: written in this repository.
+
+RUNS
+  m1-hosted/{8bit,4bit}  GitHub's hosted "Apple M1 (Virtual)", 3 cores. Run 52218946944, commit 1fddcb58 (2.5 h in the
+                         queue). Six arms, three runs each, both checkpoints. summary.txt has the tables.
+  m1-local/8bit          the owner's 8 GB M1 (MacBookAir10,1), commit 40f85523, at the owner's word of 2026-12-28 04:55Z.
+                         INCOMPLETE and MARKED: 7.5 GB of swap in use before the job; the fourth arm of round 1
+                         (mlx-lm with MLX_MAX_MB_PER_BUFFER=1000) died in mlx-lm, "[METAL] Command buffer execution
+                         failed: Insufficient Memory", at mx.eval of the prompt cache (mlxlm-cap-r1.stderr). Not retried.
+                         Three arms have one run each; nohash and nolease never ran there.
+
+STEP AT 8 STREAMS, ms (hosted: medians of three; local: one run)
+                  served   cap     nohash  nolease | mlx-lm  mlx-lm cap
+  hosted 4-bit    55.38   55.28    54.70   55.48   | 23.35   23.20
+  hosted 8-bit    60.09   54.07    52.65   52.41   | 31.80   32.63      served's runs: 76.74 57.12 60.09
+  local  8-bit    61.31   66.45      -       -     | 26.81     -
+  The 8-bit served arm is noisy (one run of 76.7). The same step with no patch, same runner class, same day, three runs
+  (evidence/times/step-ledger/m1-hosted/8bit, arm ours-plain): 52.45 ms (53.16 52.40 52.45). Against that, nohash is
+  1.004 and nolease 0.999.
+
+HYPOTHESES at 8 streams (4-bit, 8-bit)
+  F1  nohash <= 0.75 of served            FALSE: 0.988, 0.876. Its kill line (over 0.92 on both) is met on 4-bit and
+      missed on 8-bit by the noisy served arm; against the unpatched 52.45 ms the 8-bit ratio is 1.004.
+      THE STATE HASH IS NOT THE FLOOR.
+  F2  nolease <= 0.97 of nohash           FALSE: 1.014, 0.995. Killed (over 0.99 on both): reading the state's bytes
+      costs nothing beside.
+  F3  cap <= 0.90 of served               FALSE on 4-bit (0.998); 0.900 on 8-bit, which is the served arm's noise again
+      (cap 54.07 against the unpatched 52.45 is 1.031). Local, one run: 1.084. The command buffers are not it.
+  F4  mlxlm-cap within 0.97 to 1.03       HOLDS: 0.994, 1.026.
+  F5  nolease >= 1.2 x mlxlm-served       HOLDS: 2.38, 1.65.
+  F6  nohash at 1 stream within 0.90 to 1.02 of served   8-bit holds (0.953); 4-bit 1.025, out by 0.005.
+  Tokens: every arm of ours gives the served arm's tokens, 13 of 13; no request changes between runs of an arm.
+  mlx-lm gives our tokens on 12 of 13 (4-bit) and 3 of 13 (8-bit, hosted and local): its arithmetic is not ours, as in
+  every earlier comparison; not a finding of this test.
+
+WHAT FOLLOWS (the prereg's third branch: "Neither holds: the step is traced on the GPU's own clock, part by part")
+  Nothing is taken off the record. The proposal to digest states at checkpoints only, which would have gone to the
+  owner, is withdrawn: it would buy nothing.
+  The step ledger of the same day (evidence/times/step-ledger/RESULTS-M1.txt) puts 21 to 36 ms of the 8-stream step in
+  the driver's `record` stage and 34 to 36 ms in the engine's execution, and shows the two trading time at 4 streams.
+  With this test that says the time booked to `record` is not the record's own work. Next: split `record` in the times
+  log, and one arm that closes the pass on the GPU before the engine answers.
+  On the real M1, one run, in swap: ours 61.3 ms, mlx-lm 26.8 ms at 8 streams (0.437); 18.3 against 16.4 at 1 (0.898).

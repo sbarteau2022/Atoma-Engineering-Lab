@@ -70,6 +70,7 @@ pub(crate) fn main(args: &[String]) -> ! {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: TestArm::Off,
+        recurrence: Default::default(),
         math: Math::Fixed,
         ignored_prefixes: ignored.clone(),
     };

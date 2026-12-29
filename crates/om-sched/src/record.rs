@@ -84,7 +84,7 @@ use crate::determinism::Mode;
 use crate::policy::Placement;
 use crate::refusal::{Refusal, RefusalKind};
 use crate::types::{
-    DiskFile, FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig,
+    ByteBudget, DiskFile, FinishReason, PrefixIndex, Request, RequestSampling, SchedulerConfig,
 };
 use om_ir::digest::Digest32;
 use om_ir::text::{Span, SpanKind};
@@ -493,6 +493,10 @@ fn put_snap(w: &mut Writer, s: &SnapRef) {
 
 /// Set in the config's `prefix_index` byte when `piece_tokens` follows it.
 const PIECES: u8 = 0x10;
+/// Set in the same byte under `resume_value` (packet MEM-8).
+const VALUED: u8 = 0x20;
+/// Set in the same byte when a `byte_budget` follows (packet MEM-8).
+const BUDGET: u8 = 0x40;
 
 fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     w.u32(c.page_tokens);
@@ -520,12 +524,19 @@ fn put_config(w: &mut Writer, c: &SchedulerConfig) {
     }
     // Packet DAG-2, ONE_MIND.md §8.4.13. With PIECES added, the length of a
     // piece follows (PR-PIECE-PLAN); without it, the byte is what it was.
+    let valued =
+        if c.resume_value { VALUED } else { 0 } | if c.byte_budget.is_some() { BUDGET } else { 0 };
     match c.piece_tokens {
-        None => w.u8(c.prefix_index.raw()),
+        None => w.u8(c.prefix_index.raw() | valued),
         Some(n) => {
-            w.u8(c.prefix_index.raw() | PIECES);
+            w.u8(c.prefix_index.raw() | PIECES | valued);
             w.u32(n);
         }
+    }
+    if let Some(b) = c.byte_budget {
+        w.u64(b.bytes);
+        w.u64(b.page_bytes);
+        w.u64(b.state_bytes);
     }
 }
 
@@ -1249,11 +1260,19 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
     };
     let at = r.at();
     let raw = r.u8("prefix_index")?;
-    let prefix_index = PrefixIndex::from_raw(raw & !PIECES)
+    let prefix_index = PrefixIndex::from_raw(raw & !(PIECES | VALUED | BUDGET))
         .ok_or_else(|| r.unknown_tag("prefix_index", at, raw))?;
     let piece_tokens = match raw & PIECES {
         0 => None,
         _ => Some(r.u32("piece_tokens")?),
+    };
+    let byte_budget = match raw & BUDGET {
+        0 => None,
+        _ => Some(ByteBudget {
+            bytes: r.u64("byte_budget")?,
+            page_bytes: r.u64("page_bytes")?,
+            state_bytes: r.u64("state_bytes")?,
+        }),
     };
     Ok(SchedulerConfig {
         page_tokens,
@@ -1273,6 +1292,8 @@ fn get_config(r: &mut Reader<'_>) -> Result<SchedulerConfig, OmError> {
         prompt_end_states,
         prefix_index,
         piece_tokens,
+        resume_value: raw & VALUED != 0,
+        byte_budget,
     })
 }
 

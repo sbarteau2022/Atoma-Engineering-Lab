@@ -18,4 +18,5 @@ mod identity;
 mod protocol;
 mod replay_tools;
 mod shape;
+mod tree;
 mod turns;

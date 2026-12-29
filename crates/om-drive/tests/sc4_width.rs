@@ -374,6 +374,7 @@ fn p1_and_mixed_lanes_under_the_width_policy() {
         .unwrap()
     };
     let w = p1(SchedPolicy::FcfsLaneWidth, "sc4-p1-width");
+    let w3 = p1(SchedPolicy::FcfsLaneWidthV3, "sc4-p1-width-v3");
     let lane = p1(SchedPolicy::FcfsLane, "sc4-p1-lane");
     let mx = |p, name| {
         drive(
@@ -385,6 +386,7 @@ fn p1_and_mixed_lanes_under_the_width_policy() {
         .unwrap()
     };
     let mw = mx(SchedPolicy::FcfsLaneWidth, "sc4-mixed-width");
+    let mw3 = mx(SchedPolicy::FcfsLaneWidthV3, "sc4-mixed-width-v3");
     let ml = mx(SchedPolicy::FcfsLane, "sc4-mixed-lane");
     println!(
         "P1 width: steps={} preemptions={} worst={} preempted_tokens={} widths(settled {:?}) priced {:?} | lane: steps={} preemptions={} worst={} preempted_tokens={} priced {:?}",
@@ -438,6 +440,29 @@ fn p1_and_mixed_lanes_under_the_width_policy() {
         PIN_WIDTH,
         "the measured width-policy numbers moved"
     );
+    // Packet WIDTH-ROWS: version 3 decides what it decided, and its record
+    // verifies as its own.
+    assert_eq!(
+        (
+            w3.steps,
+            w3.stats.preemptions,
+            worst(&w3),
+            w3.stats.preempted_tokens,
+            mw3.steps,
+            mw3.ttft[&20],
+            mw3.stats.preemptions
+        ),
+        PIN_WIDTH_3,
+        "version 3's numbers moved"
+    );
+    assert_eq!(w3.tokens, lane.tokens);
+    assert_ne!(
+        w3.record.manifest.sched_policy,
+        w.record.manifest.sched_policy
+    );
+    for m in [&w, &w3, &mw3] {
+        om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None).unwrap();
+    }
 }
 
 /// INT-7 (2026-12-23, width policy version 3, decode steps only; the traces
@@ -447,7 +472,18 @@ fn p1_and_mixed_lanes_under_the_width_policy() {
 /// (`fcfs-lane`'s own 2), settled at 1 from ask 28. Every prediction above
 /// still holds: more steps than `fcfs-lane` on both, at most 5 preemptions
 /// on P1, TTFT at most 3. Version 2 measured (86, 2, 1, 33, 79, 1, 1).
-const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (91, 2, 1, 28, 32, 1, 2);
+const PIN_WIDTH_3: (u64, u64, u64, u64, u64, u64, u64) = (91, 2, 1, 28, 32, 1, 2);
+
+/// WIDTH-ROWS (2026-12-28, width policy version 4: a step is an answer's
+/// cost only when it ran as many rows; the traces and the table are
+/// unchanged). MEASURED: P1 58 steps (`fcfs-lane` 49), 5 preemptions, worst
+/// victim 2, 61 computed tokens thrown away, the width settled at 1 from ask
+/// 42. Mixed: 53 steps, interactive TTFT 1, 2 preemptions, settled at 1 from
+/// ask 19. The predictions above still hold (more steps than `fcfs-lane`,
+/// at most 5 preemptions on P1, TTFT at most 3). PR-WIDTH-ROWS W3 said the
+/// pins would not move where every measured step was full: these two moved,
+/// so version 3 had read underfilled steps on both traces.
+const PIN_WIDTH: (u64, u64, u64, u64, u64, u64, u64) = (58, 5, 2, 61, 53, 1, 2);
 
 // ------------------------------------------- INT-4: learned width costs
 
@@ -572,24 +608,37 @@ fn a_wrong_seed_is_corrected_by_measurement() {
     om_drive::verify_run(&m.record.dir, m.record.digest, &f.spec, None).unwrap();
 }
 
-/// One sequence alone under a controller that tries widths 1, 2 and 4: every
-/// step holds one row, so only width 1 was measured. Storing the cost under
-/// the width in force would seed widths 2 and 4 with one row's 1000 ns.
+/// One sequence alone: every step holds one row, so only width 1 was
+/// measured. Version 3's controller tried widths 1, 2 and 4 on those steps
+/// (and took each one-row cost for the width's); storing the cost under the
+/// width in force would also have seeded widths 2 and 4 with one row's
+/// 1000 ns. Version 4 (packet WIDTH-ROWS) asks for nothing wider than the
+/// one sequence there is.
 #[test]
 fn a_step_is_stored_under_the_rows_it_held_not_the_width_in_force() {
     let f = Fixture::new(false);
-    let m = drive_width(
-        &f,
-        at0(vec![request(1, prompt(1, 8), 40)]),
-        None,
-        "int4-alone",
-    );
-    assert!(
-        m.widths.contains(&2) && m.widths.contains(&4),
-        "{:?}",
-        m.widths
-    );
+    let alone = || at0(vec![request(1, prompt(1, 8), 40)]);
+    let m = drive_width(&f, alone(), None, "int4-alone");
+    assert!(m.widths.iter().all(|&w| w == 1), "{:?}", m.widths);
     assert_eq!(measured_costs(&m), BTreeMap::from([(1, 1_000)]));
+    let mut cfg = config(
+        &f,
+        wide_shape(),
+        Mode::Off,
+        SchedPolicy::FcfsLaneWidthV3,
+        StepCost::Table(BEST2.to_vec()),
+        1,
+    );
+    cfg.width_seeds = None;
+    let old = drive(&f, cfg, alone(), "int4-alone-v3").unwrap();
+    assert!(
+        old.widths.contains(&2) && old.widths.contains(&4),
+        "{:?}",
+        old.widths
+    );
+    assert_eq!(measured_costs(&old), BTreeMap::from([(1, 1_000)]));
+    assert_eq!(old.tokens, m.tokens);
+    om_drive::verify_run(&old.record.dir, old.record.digest, &f.spec, None).unwrap();
 }
 
 /// The seeds are in the run directory and bound by its policy digest.
@@ -640,8 +689,9 @@ fn altered_or_removed_seeds_are_refused_by_name() {
 }
 
 /// Without seeds the policy is its own rules before the wrapped policy's:
-/// its text and its digest, version 3 since packet INT-7 (version 2 was
-/// 04987cf5...8e25).
+/// its text and its digest, version 4 since packet WIDTH-ROWS. Version 3
+/// (packet INT-7, eaacaaa6...beaa) is kept for the replay of its records;
+/// version 2 was 04987cf5...8e25.
 #[test]
 fn the_unseeded_width_policy_has_its_pinned_digest() {
     let inner = om_sched::Policy::rules(&om_sched::FcfsLane);
@@ -657,6 +707,17 @@ fn the_unseeded_width_policy_has_its_pinned_digest() {
     println!("unseeded width policy digest {digest}");
     assert_eq!(
         digest.to_string(),
+        "a4e8457c87bbf3e155217528c11f113f9ba6dbbfaabd17b2c7ce387a348668e6"
+    );
+    let v3 = om_drive::width::WidthRule::PlannedWidth;
+    assert_eq!(
+        om_sched::policy::policy_digest_of(
+            om_drive::width::WIDTH_POLICY_NAME,
+            v3.version(),
+            &om_drive::width::width_rules_of(v3, inner, None),
+            None,
+        )
+        .to_string(),
         "eaacaaa6823f4f26bd1b46cd6606fd7ff1bc3a425161a7c305fdffe2d96abeaa"
     );
     let seeded = om_drive::width::width_rules(inner, Some(&seeds(&[(2, 400)])));

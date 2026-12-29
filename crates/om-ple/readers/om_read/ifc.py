@@ -18,7 +18,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
-from .facts import Reading, Unread, revision_hints
+from .facts import Malformed, Reading, Unread, revision_hints
 
 _STRING = r"'(?:[^']|'')*'"
 _COMMENT = re.compile(rf"({_STRING})|/\*.*?\*/", re.S)
@@ -104,10 +104,27 @@ class Model:
 
     def get(self, ref: int | None, at: int):
         """One argument; a reference comes as its number, a list of them as numbers."""
+        if isinstance(ref, list):
+            raise Malformed("a list stands where the schema asks for one reference")
         if ref not in self.raw:
             return None
         args = self.args(ref)
         return link(args[at]) if at < len(args) else None
+
+    def one(self, ref: int | None, at: int):
+        """An argument the schema gives one reference."""
+        value = self.get(ref, at)
+        if isinstance(value, list):
+            raise Malformed(f"#{ref} {self.kind(ref)}: attribute {at + 1} must be one reference, and a list stands there")
+        return value
+
+    def many(self, ref: int | None, at: int) -> list:
+        """An argument the schema gives a list of references."""
+        value = self.get(ref, at)
+        if value is not None and not isinstance(value, list):
+            stands = f"#{value}" if isinstance(value, int) else value
+            raise Malformed(f"#{ref} {self.kind(ref)}: attribute {at + 1} must be a list in brackets, and {stands} stands there")
+        return value or []
 
     def numbers(self, ref: int | None) -> list[float]:
         """The coordinates of a point or the ratios of a direction."""
@@ -365,7 +382,7 @@ def is_id(value) -> bool:
 def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
     text = path.read_bytes().decode("utf-8", "replace")
     if "ISO-10303-21" not in text[:4096]:
-        reading.unread.append(Unread({"document": True}, "not a STEP file: no ISO-10303-21 at its start"))
+        reading.fail("not a STEP file: no ISO-10303-21 at its start")
         return
     if "/*" in text:
         text = _COMMENT.sub(lambda m: m.group(1) or " ", text)
@@ -386,7 +403,7 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
 
     for project in m.of_type["IFCPROJECT"]:
         units = []
-        for u in m.get(m.get(project, 8), 0) or []:
+        for u in m.many(m.one(project, 8), 0):
             at = {"IFCMONETARYUNIT": None}.get(m.kind(u), 1)
             units.append(f"{plain(m.get(u, at)) if at else 'MONEY'} {unit_name(m, u)}")
         say({"id": f"#{project}", "header": "units"}, ", ".join(units) or "no units given")
@@ -399,7 +416,7 @@ def read(path: Path, reading: Reading, render_dir: Path | None) -> None:
     def each(kind: str, many: int, one: int):
         for rel in m.of_type[kind]:
             single = m.get(rel, one)
-            for x in m.get(rel, many) or []:
+            for x in m.many(rel, many):
                 yield x, single
 
     for x, one in each("IFCRELCONTAINEDINSPATIALSTRUCTURE", 4, 5):

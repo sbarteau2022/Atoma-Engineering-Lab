@@ -6,6 +6,7 @@
 Needs two T4 GPUs and the internet. It fetches an open model, serves it with
 llama.cpp on 127.0.0.1, builds om-ple, puts nodocker.py in Docker's place and
 runs scripts/ple/baseline.py. No task text goes to a model provider.
+`--together` runs every repeat at once.
 
 The harnesses run side by side unless --in-turn is given: two T4s wrote 43
 tokens a second for one request and 110 for four at once (2026-12-23), so
@@ -14,7 +15,8 @@ tenth of a hosted model's speed: 45 minutes were too few for any harness to
 finish the made-up task, hence the longer --minutes.
 
 HF_TOKEN is for Google's gated dataset alone, and is dropped once the task is
-on disk. The dataset may not be posted: the notebook must be private, which
+on disk. It is not needed when /tmp/ple/dataset/tasks/TASK is there already.
+The dataset may not be posted: the notebook must be private, which
 makes its output private too.
 
 Provenance: written in this repository (packet PLE-2, 2026-12-23).
@@ -24,6 +26,7 @@ import argparse
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import threading
@@ -34,8 +37,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import baseline  # noqa: E402
 
 KIT = ("https://github.com/google-research/ple", "40357c9")
+# The name it is served under, the file and the file's SHA-256.
 MODEL = ("gemma-4-26b", "https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/resolve/main/"
-         "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf")
+         "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf",
+         "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f")
+SERVER = "llama.cpp=13731=cuda129*"  # conda-forge, 2026-12-27
 CONTEXT = 393216  # for all requests together (measured to fit); one may have 262144
 SCRATCH = pathlib.Path("/tmp/ple")
 
@@ -92,17 +98,21 @@ def main():
     ap.add_argument("--hours", type=float, default=8.5, help="for the runs, setting up not counted")
     ap.add_argument("--arms", default="rust-solo,rust-team,google")
     ap.add_argument("--in-turn", action="store_true", help="one harness at a time")
+    ap.add_argument("--together", action="store_true", help="every repeat at once")
     ap.add_argument("--out", type=pathlib.Path, default=pathlib.Path("/kaggle/working/baseline"))
     a = ap.parse_args()
     SCRATCH.mkdir(exist_ok=True)
+    if not shutil.which("uv"):
+        shell(f"{sys.executable} -m pip install -q uv")
 
     side_by_side(
         lambda: baseline.fetch(a.task, SCRATCH / "dataset"),
         lambda: shell(f"git clone -q {KIT[0]} {SCRATCH}/kit && git -C {SCRATCH}/kit checkout -q {KIT[1]}"),
-        lambda: shell(f"curl -sSLf --retry 5 -o {SCRATCH}/model.gguf {MODEL[1]}"),
+        lambda: shell(f"curl -sSLf --retry 5 -o {SCRATCH}/model.gguf {MODEL[1]} && "
+                      f"echo '{MODEL[2]}  {SCRATCH}/model.gguf' | sha256sum -c --quiet"),
         lambda: shell(f"curl -sSLf https://micro.mamba.pm/api/micromamba/linux-64/latest | tar -xj -C {SCRATCH} "
                       f"bin/micromamba && CONDA_OVERRIDE_CUDA=12.9 {SCRATCH}/bin/micromamba create -y -q "
-                      f"-r {SCRATCH}/mamba -p {SCRATCH}/llama -c conda-forge 'llama.cpp=*=cuda129*'"),
+                      f"-r {SCRATCH}/mamba -p {SCRATCH}/llama -c conda-forge '{SERVER}'"),
         lambda: shell("curl -sSLf https://sh.rustup.rs | sh -s -- -y -q --profile minimal && "
                       "$HOME/.cargo/bin/cargo build --release --locked -p om-ple --bins --examples",
                       cwd=baseline.LAB),
@@ -125,7 +135,8 @@ def main():
                             "--arms", a.arms, "--repeats", str(a.repeats), "--hours", str(a.hours),
                             # Three leads shorten their history at about 100,000 tokens each, which
                             # leaves room in the server's context for subagents.
-                            "--window", "125000", "--plain-image", "--stop-if-empty", *(["--in-turn"] if a.in_turn else [])],
+                            "--window", "125000", "--plain-image", "--stop-if-empty",
+                            *(["--in-turn"] if a.in_turn else []), *(["--together"] if a.together else [])],
                            check=True)
         finally:
             server.terminate()

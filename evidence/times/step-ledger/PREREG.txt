@@ -1,0 +1,52 @@
+PR-STEP-LEDGER  where a step's time and the engine's bytes go, read from a run's own times log
+Written 2026-12-28 before any of it was built. Packet STEP-LEDGER.
+
+WHY
+  The outside audit of 2026-12-28 asks for instrumentation that says where
+  every millisecond and every byte goes. Two findings of the same day need
+  it: with all arithmetic left out our decode step still takes 5 / 21 / 38 ms
+  at 1 / 4 / 8 streams on the hosted M1 (PR-OUT-M1), and the width rule's
+  cost leaves out everything outside the engine call (review, row 11).
+  What exists (packet TAP, om-times): a step frame with the engine's four
+  stamps (submit, start, end of execution, done) and the time it was
+  written. What is missing: the driver's own stages around the engine call,
+  the bytes, and a reader that adds a run up.
+
+WHAT IS BUILT
+  T1  times.log version 2 (version 1 still read). Two new frames, written by
+      the server's driver only, never part of the record:
+        stages  plan, and five durations in ns on the process's monotonic
+                clock: plan (the scheduler input that made the plan), submit
+                (mapping the plan and handing it to the engine), wait
+                (blocked until the engine's result is in hand), record (the
+                forward records, state digests and the record's entries),
+                apply (the scheduler taking the result).
+        memory  what the engine holds after the step (active, cache, peak
+                bytes) and the pools' occupancy (pages and states in use and
+                in all).
+  T2  A reader, `om-report times RUN_DIR`: by the number of requests a step
+      gave a token, the steps, the mean time between steps, the engine's
+      queue / execution / collection, the five stages, and what no stage
+      covers; then the bytes: peak active, peak cache, most pages and states
+      in use.
+  Nothing reads these frames to decide anything. The record is the same
+  with the file, without it, or after it was lost (TAP's rule, tested).
+
+PREDICTIONS (reference executor on the cloud host; CPU, no speed claim)
+  L1  Coverage. At pipeline depth 1, over a run of at least 200 decode
+      steps, the five stages sum to at least 95 % of the time between step
+      frames. 75 %. Under 90 % means a stage is missing and the packet is
+      not done until it is named.
+  L2  Cost. Writing the two frames adds under 2 % to the time between steps
+      of that run (run with and without, three times each, alternating).
+      70 %. Over 5 % and the frames are written every Nth step instead.
+  L3  The record of a run is byte-equal with version 2 frames and with the
+      times log removed. Required.
+  L4  A version 1 times.log made before this change still reads, and a
+      sealed run that binds one still verifies. Required.
+
+OWED AFTER IT
+  The same table on GitHub's hosted M1 with real weights (the in-process
+  bench must attach a run directory first), which is where PR-FLOOR-M1's
+  answer gets its per-stage split. And the width rule's cost in wall time,
+  which needs the reading in the input log, not here.

@@ -1,0 +1,13 @@
+OM_GDN check rows=1 output off by 0 of 0.00995
+OM_GDN check rows=1 state off by 6.98e-10 of 0.00391
+OM_GDN check rows=4 output off by 0 of 0.0103
+OM_GDN check rows=4 state off by 9.31e-10 of 0.00386
+OM_GDN check rows=8 output off by 0 of 0.0102
+OM_GDN check rows=8 state off by 1.16e-09 of 0.00403
+1 streams served           step  19.18 ms (runs 19.22 19.93 19.88 19.18 19.45 17.34 18.59 17.27 14.90),   52 tok/s, 1.000 of served
+1 streams packed           step  18.15 ms (runs 18.25 18.98 18.02 18.15 17.75 19.81 15.07 18.32 15.95),   55 tok/s, 0.946 of served
+requests whose tokens change between runs of one arm: 0
+packed: 0 of 1 requests give the tokens of served
+rounds: 0.949 0.952 0.907 0.946 0.913 1.143 0.811 1.061 1.070
+packed over served, the median round: 0.949
+middle five runs of served: 17.34 to 19.45 ms, UNREAD: over 10 % apart

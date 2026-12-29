@@ -727,6 +727,8 @@ fn a_journaled_run_is_timed_beside_its_record() {
         let dir = Dir::new("tap-run");
         let run = dir.file("run");
         let mut d = journaled(&f, depth, &run, 8);
+        let pools = d.core().config().clone();
+        let (mut staged, mut held, mut most_pages) = (Vec::new(), 0usize, 0u32);
         let mut plans = Vec::new();
         while !d.core().is_idle() {
             plans.extend(d.step().unwrap().plan_id);
@@ -766,10 +768,35 @@ fn a_journaled_run_is_timed_beside_its_record() {
                     }
                 }
                 What::Ended { ticket } => ended.push(*ticket),
+                // Packet STEP-LEDGER: a step's stages, then what is held.
+                What::Stages { plan, stages } => {
+                    assert_eq!(steps.len(), staged.len() + 1, "one stages frame a step");
+                    assert_eq!(steps.last(), Some(plan));
+                    assert!(stages.wait > 0 && stages.record > 0 && stages.apply > 0);
+                    assert!(stages.each().iter().sum::<u64>() <= frame.at);
+                    staged.push(*plan);
+                }
+                What::Memory(h) => {
+                    held += 1;
+                    assert_eq!(
+                        held,
+                        staged.len(),
+                        "one memory frame after each stages frame"
+                    );
+                    assert_eq!(
+                        (h.pages, h.states),
+                        (pools.page_count, pools.snapshot_count)
+                    );
+                    assert!(h.pages_used <= h.pages && h.states_used <= h.states);
+                    most_pages = most_pages.max(h.pages_used);
+                }
                 What::Closed => {}
                 What::Call(_) => panic!("a server writes no call"),
             }
         }
+        assert_eq!((staged.len(), held), (steps.len(), steps.len()));
+        assert!(most_pages > 0, "a run that prefilled held a page");
+        assert_eq!(staged, steps);
         assert!(steps.len() > 8);
         assert_eq!(steps, plans);
         assert_eq!(got, produced);
@@ -780,6 +807,35 @@ fn a_journaled_run_is_timed_beside_its_record() {
 
         fs::remove_file(run.join(om_times::FILE_TIMES)).unwrap();
         verify_run(&run, rec.digest, &f.spec, None).unwrap();
+
+        // PR-STEP-LEDGER L3: a run that keeps no times log (no journal, so
+        // no clock is read) decides the same and computes the same: its
+        // decisions and its forward records are the same bytes. The three
+        // other logs hold the engine's measured time of each step, so no
+        // two runs write the same bytes of them; they are as long.
+        let mut cfg = drive_config(&f, ahead_shape(), Mode::Shadow);
+        cfg.pipeline_depth = depth;
+        let mut bare = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+        for r in workload().into_iter().take(8) {
+            bare.submit(r).unwrap();
+        }
+        while !bare.core().is_idle() {
+            bare.step().unwrap();
+        }
+        bare.shutdown(ShutdownMode::Drain).unwrap();
+        bare.take_produced();
+        let plain = dir.file(&format!("bare-{depth}"));
+        bare.finish(&plain).unwrap();
+        for file in om_drive::journal::LOG_FILES {
+            let (x, y) = (
+                fs::read(run.join(file)).unwrap(),
+                fs::read(plain.join(file)).unwrap(),
+            );
+            assert_eq!(x.len(), y.len(), "{file}");
+            if [om_drive::run::FILE_DECISIONS, om_drive::run::FILE_FORWARD].contains(&file) {
+                assert!(x == y, "{file}");
+            }
+        }
     }
 }
 
@@ -800,4 +856,62 @@ fn a_run_that_cannot_be_timed_stops_by_name() {
     assert_eq!(d.take_ended().len(), 3);
     let u = verify_unclosed(&run, &f.spec, None).unwrap();
     assert!(u.fault.unwrap().contains("times: the log is closed"));
+}
+
+/// Packet STEP-LEDGER (PR-STEP-LEDGER L1, L2). One, two and four requests
+/// decode 220 tokens each at depth 1 with a journal, so the times log holds
+/// over 200 decode steps at each width. With `OM_LEDGER_KEEP` set, each run's
+/// folder is kept under it for `om-report times`. The test holds each step's
+/// stages to the time the log itself gives the step.
+#[test]
+fn a_long_decode_leaves_a_ledger_of_every_step() {
+    use om_times::What;
+    for streams in [1u64, 2, 4] {
+        let f = Fixture::new(false);
+        let dir = Dir::new("ledger");
+        let run = dir.file("run");
+        let mut cfg = drive_config(
+            &f,
+            Shape {
+                pages: 400,
+                ..ahead_shape()
+            },
+            Mode::Shadow,
+        );
+        cfg.pipeline_depth = 1;
+        let mut d = Driver::open(cfg, &f.spec, f.identity.clone()).unwrap();
+        d.attach_journal(&run, 1).unwrap();
+        for id in 1..=streams {
+            d.submit(request(id, prompt(id as u32, 12), 220)).unwrap();
+        }
+        d.run_until_idle().unwrap();
+        d.shutdown(ShutdownMode::Drain).unwrap();
+        d.finish(&run).unwrap();
+        let t = om_times::read(&run).unwrap().unwrap();
+        let (mut before, mut step_at, mut full) = (None, None, 0u32);
+        for frame in &t.frames {
+            match &frame.what {
+                What::Step { tokens, .. } => {
+                    step_at = Some((frame.at, before.replace(frame.at), tokens.len()));
+                }
+                What::Stages { stages, .. } => {
+                    let (at, last, rows) = step_at.take().unwrap();
+                    // The stages are parts of the time from the step before
+                    // to this frame: they cannot sum to more.
+                    if let Some(last) = last {
+                        assert!(stages.each().iter().sum::<u64>() <= frame.at - last);
+                        assert!(frame.at >= at);
+                        full += u32::from(rows as u64 == streams);
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(full >= 200, "{streams} streams: {full} decode steps");
+        if let Some(keep) = std::env::var_os("OM_LEDGER_KEEP") {
+            let to = Path::new(&keep).join(format!("streams-{streams}"));
+            let _ = fs::remove_dir_all(&to);
+            copy_dir(&run, &to);
+        }
+    }
 }

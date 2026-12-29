@@ -720,13 +720,17 @@ pub(crate) fn write_served(
             let (proof, mlx_facts, weights_bytes) = checkpoint()?;
             // A kernel was selected, so the record holds a device.
             let device = machine.accelerator.ok_or(OmError::hole(HoleId::Accel01))?;
-            let (_, mlx_facts) = mlx::on_device(proof, mlx_facts, device.kind)?;
+            let recurrence = cfg
+                .recurrence
+                .unwrap_or_else(|| mlx::served_recurrence(proof, device.kind, cfg.math));
+            let (_, mlx_facts) = mlx::on_device(proof, mlx_facts, device.kind, recurrence)?;
             let bound = mlx::served_kernels(
                 machine,
                 arch,
                 facts,
                 mlx::served_rows(mlx_facts.page_tokens.value),
-            )?;
+            )?
+            .with_recurrence(recurrence);
             let planned = mlx::plan_sourced(facts, &mlx_facts, weights_bytes, Some(device), cfg)?;
             Ok((
                 kernels,

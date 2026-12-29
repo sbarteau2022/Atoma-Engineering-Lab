@@ -1,0 +1,58 @@
+om-calc: what the predictions became, and what the fixes showed. 2026-12-29.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2). Predictions on bf1cc8ba. Times on a cloud machine of 4 CPUs with
+other work running, so they are read as ratios.
+
+STATUS: one independent review of the three crates 17 to 19 was finished (review-1.txt). What was fixed after it was checked by tests, by planted
+faults and by LibreOffice, not by a second reviewer. The owner's word stands in review-1.txt once it is given.
+
+PREDICTIONS (PREREG.txt, list A)
+A1  HOLDS, and the first half was worse than thought. 20,000 arguments against mpmath at 200 digits: worst relative error 6.9e-77 before
+    (80 digits were promised), 7.8e-80 after, under the bound the crate states (2 parts in 1e79).
+A2  HOLDS. Every unit and prefix agrees with NIST SP 811 and the 2019 SI (tests/nist.rs); the acre is the international one.
+A3  HOLDS. See PLANTED FAULTS.
+A4  HOLDS. About 105,000 random expressions and 480,000 other random inputs: 0 panics, 0 answers that differ between two runs.
+List B is a forecast to the end of 2028 and stands open. Its B1 was taken here: every value carries how far it may be off.
+
+FIXES
+Id      Before                                                        After
+CAL-1   floor(sqrt(8)*sqrt(2)) = 3, ceil(exp(ln(3))) = 4               4 and 3, as the workbook's own formula has it
+CAL-2   sqrt(3)*sqrt(3)-3 shown as -1e-79; one over it as -1e79        zero as far as it is known; the division refused
+CAL-3   the power of a unit wrapped round without a word               refused
+CAL-4   cos(90 deg), sin(180 deg) refused                              0
+CAL-5   a given named pi after a line that used pi broke the sheet     refused
+CAL-6   a given in deg marked exact                                    marked as rounded
+CAL-7   fewer digits than promised for large arguments                 the working grows with the argument
+CAL-8   an entry of two kinds, a recheck kept twice                    refused; kept once
+CAL-9   interp refused its last row by the unknown digits              taken as the row
+CAL-10  a program and a function without a user                        removed
+CAL-11  sizes in the zip cast without a limit                          checked
+From the review (review-1.txt; all but the first three are low):
+CAL-12  HIGH. interp nested 31 times, 497 characters, asked for 7 GB    a formula is bounded while it is written; past 8,000 characters the
+        and ended the process when the workbook was written             number stands plain
+CAL-13  the sheet's floor and ceil differed from the calculator's      they round to 13 digits, and where even that would differ the number
+        near a whole number (floor(2.9999999999): 3 for 2)              stands plain
+CAL-14  the first formula times cos(0), or in abs, max(x,x) or a       folded before comparing: no second route
+        flat table passed as its own second route
+CAL-15  a corrected source was dropped as "the same"                   said: not taken, a correction is a new line
+CAL-16  a given with a formula showed the formula as its source        refused in a new entry; a stored book shows the source
+CAL-17  sin(5e-9) and 2**sqrt(2) refused with words that were wrong    worked, within the bound
+CAL-18  text with _x0041_ read as another by a spreadsheet; the        written so that it reads as entered; the sentence is true
+        sheet's first sentence was not true of every cell
+
+BYTES: the JSON of a book and an answer, every name of a function or unit and every right answer are as before, but for one: an exact result of
+a broken power is written without the zeros behind it (`64`, was `64.0000000000`). A stored book that holds such a line, a line of CAL-1 or CAL-2,
+or a recheck of CAL-14 is refused as changed when it is opened. No book in this repository holds one.
+SIZE: src 3,286 lines on main, 4,409 now (a bound on every step is most of it); tests/ 546 and 2,111.
+TIME: 20,000 books of random entries 13 s before, 35 s now: under 2 ms a book.
+
+MATH CERTIFICATE: no float (clippy::float_arithmetic is denied, scripts/checks/crate_math.toml lists none). Whole numbers of any size and fixed
+point on them, so the same digits on every machine by construction. All tests pass on ARM64 and on big-endian s390x (crate_bits.sh om-calc).
+
+PLANTED FAULTS (GitHub run 52443850752, eight machines). The first run left 20 of about 930 unnoticed; each was tested, removed or shown to
+change nothing. The second, after the review's fixes: 14 of 874 unnoticed (1.6 %) on seven machines; the eighth had not ended when this was
+written. Three of the 14 could be seen and have a test now: a constant in place of a power's text, which made min(x**2, y) and min(x**3, y) one
+formula, and a value of exactly 40 characters. The other eleven change nothing but time or places past those promised: a sign multiplied or
+divided by one, a limit met exactly where both sides give the same value, fewer halvings before a series that converges either way.
+
+LIMITS, stated: a sheet cannot tell a value under 1e-9 in its line's own unit from zero. Whether a second formula is good engineering, and whether
+a source is real, nothing here can see.

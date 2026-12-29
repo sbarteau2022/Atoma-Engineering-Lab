@@ -31,6 +31,19 @@
 # No float at all in these.
 [om-private]
 
+[om-edge]
+
+[om-contract]
+
+[om-calc]
+
+[om-json]
+
 [om-gate]
 
+[om-hosted]
+
 [om-seal]
+
+[om-harness-mcp]
+".parse::<f64>()" = "a manifest's number read by the standard library's correctly rounded reader for the checker, never computed with here"

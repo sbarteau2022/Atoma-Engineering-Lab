@@ -30,16 +30,17 @@
 //!
 //! - **The token budget never cuts a chunk.** A recurrent model prefills one
 //!   piece a step ([`MlxConfig::piece`], packet PIECE-SERVE): by default up to
-//!   [`PIECE_TOKENS_MAX`] tokens, ending also at the last page edge inside
+//!   [`PIECE_TOKENS_DEFAULT`] tokens, ending also at the last page edge inside
 //!   each span of the prompt, so where a piece ends follows from the prompt
 //!   alone; with `--piece-tokens page`, one page (the PR-MLX-3 row's size,
 //!   [`Proven::page_tokens`]). The budget is one piece and a row for every
-//!   other running sequence, and never less than `max_running` pages, so a
-//!   planned piece always fits whole and waits a step rather than being cut.
+//!   other running sequence (with no pieces, a page for each), so a planned
+//!   piece always fits whole and waits a step rather than being cut.
 //!   It also bounds a step: a long prompt adds one piece of work a step to the
 //!   streams already decoding (a longest gap of 0.54 to 0.67 s at 512 tokens on
 //!   GitHub's hosted M1, medians, PR-PIECE-WAIT). Pieces of 512 give other bits than pieces of 64,
-//!   within PR-MLX-3's bounds on both checkpoints (packet PIECE-PARITY).
+//!   within PR-MLX-3's bounds on both checkpoints (packet PIECE-PARITY), and
+//!   so do pieces of 256 (packet PIECE-256).
 //! - **No recompute.** A preempted sequence would have its generated tokens
 //!   prefilled in chunks instead of decoded one by one. Every sequence has its
 //!   whole context's pages and its own snapshot pair in the pool, so none is
@@ -96,7 +97,9 @@ use om_engine_ir::ids::{BandId, Phase};
 use om_engine_ir::kernel::{Band, KernelVariant, Operation};
 use om_engine_ir::model::{Dtype, LayerKind, ModelFacts};
 use om_engine_ir::substrate::{Accelerator, AcceleratorArch, AcceleratorKind};
-use om_engine_sys::engine::{AttnRead, Math, MlxSettings, MoePath, StepProgram, TestArm};
+use om_engine_sys::engine::{
+    AttnRead, Math, MlxSettings, MoePath, Recurrence, StepProgram, TestArm,
+};
 use om_engine_sys::weights::{GatedDeltaGeometry, NormOffsets, WeightConventions, WeightsDesc};
 use om_intel::kernels::{bind_bands, bound_storage, needs, BoundBands, Machine, Registry};
 use om_intel::{
@@ -133,6 +136,10 @@ pub struct Proven {
     /// each with the known answer its device gives (packet PORT-1). `row`
     /// and `kernel_answer` above are Metal's.
     pub off_metal: &'static [DeviceProof],
+    /// The row and known answer on Metal with the one-token recurrent kernel
+    /// ([`Recurrence::OneToken`], packet GDN-ONE). Where there is one, it is
+    /// the kernel served by default.
+    pub one_token: Option<DeviceProof>,
     /// Tokens in a page, and in a prefill chunk, when the row was taken
     /// (`page_tokens` in its run files). A reply's bytes depend on where a
     /// prompt is cut, so the checkpoint is served at this size only.
@@ -159,6 +166,18 @@ pub struct DeviceProof {
 /// Where the run files of the Metal rows (R-030) are.
 pub const METAL_RUN_FILES: &str = "evidence/m1/mlx3/run/";
 
+/// R-057 with this known answer: PR-MLX-3 with the one-token kernel, on
+/// GitHub's hosted M1. That machine gives MLX's kernel the answer the owner's
+/// M1 pinned (`evidence/metal4/draft-m1/stage1-4bit.txt`, 4 bit).
+const fn one_token(kernel_answer: &'static str) -> Option<DeviceProof> {
+    Some(DeviceProof {
+        device: AcceleratorKind::Metal,
+        row: "R-057",
+        kernel_answer,
+        run_files: "evidence/metal4/gdn-one/",
+    })
+}
+
 /// Every checkpoint that may be served. A line is added only with a ledger row
 /// (ONE_MIND.md §9) that passed PR-MLX-3 on that digest. `page_tokens` and
 /// `ran_without` are what that row's run files record
@@ -176,6 +195,7 @@ pub const PROVEN: &[Proven] = &[
         // R-052 (PR-MLX-3 judged on the MLX CPU build) failed gate 2 on
         // both checkpoints, so neither is served off Metal.
         off_metal: &[],
+        one_token: one_token("8ad9ae9618cc8401be484a8684db93c5cf26e1424f92ed8729103d544229faff"),
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -189,6 +209,7 @@ pub const PROVEN: &[Proven] = &[
         // R-052 (PR-MLX-3 judged on the MLX CPU build) failed gate 2 on
         // both checkpoints, so neither is served off Metal.
         off_metal: &[],
+        one_token: one_token("057f06a89c8676a465f65bf933e98103c5f8a12b47ea4efe596c3509115fc69f"),
         page_tokens: 64,
         ran_without: &["vision_tower."],
     },
@@ -207,6 +228,14 @@ pub const PROVEN_MLX_VERSION: &str = "0.32.5";
 /// many rows whatever piece is chosen ([`served_rows`]), so a served run and
 /// its verification attach the same kernels.
 pub const PIECE_TOKENS_MAX: u32 = 512;
+
+/// The prefill piece served when none is asked for (owner, 2026-12-28; packet
+/// PIECE-256, `evidence/metal4/piece-256/RESULTS.txt`). It has PR-MLX-3's
+/// verdict of its own, since a piece of another length gives other bits. Its
+/// longest pause of other streams is 0.55 to 0.62 of that of 512 and its first
+/// token within 4 % (PR-PIECE-WAIT). `--piece-tokens 512` is for long prompts
+/// under light load.
+pub const PIECE_TOKENS_DEFAULT: u32 = 256;
 
 /// The prefill rows the served kernels are bound for: the longest piece, or a
 /// page if a page is longer.
@@ -251,13 +280,16 @@ const EXECUTOR_POOLS_SITE: &str =
     "rt_mlx_model_executor.cpp S4 and S14 refuse any other; drive.open checks the engine's report";
 
 /// The running width when the operator states none and the memory holds at
-/// least this many: the widest the served path was measured at (R-033,
-/// widest 4 sequences; R-035, 1, 2 and 4 streams). Chosen before those rows,
-/// not tuned; a wider default needs a row of its own.
-pub const DEFAULT_MAX_RUNNING: u32 = 4;
+/// least this many: one full decode pass (native/rt/rt_qmv_rows.h,
+/// kQmvRowsMax). 4 until 2026-12-28, the widest width of R-033 and R-035; 8 by
+/// the owner's decision of that day. In PR-PASS-M1 (hosted M1, in process) 8
+/// streams give 145 tokens a second against 119 for 4 on 8 bit, and 136
+/// against 129 on 4 bit. No served run on a real M1 has timed it.
+pub const DEFAULT_MAX_RUNNING: u32 = 8;
 
-/// One full decode pass (native/rt/rt_qmv_rows.h, kQmvRowsMax).
-const GPU_PASS_ROWS: u32 = 8;
+/// The same under `--math fixed`, which has no pass of several rows: there a
+/// wider batch only holds more memory.
+const FIXED_DEFAULT_MAX_RUNNING: u32 = 4;
 
 /// The least width a server is started with (packet S-2): R-030 gate 7 found
 /// a joint step bit-identical to the solo ones, so a reply does not depend
@@ -569,9 +601,10 @@ pub struct MlxConfig {
     /// (hole `H-CALIB-01`), so this is the operator's statement; what a run
     /// really needs is reported beside it (packet AIN-8, [`om_drive::memory`]).
     pub working_reserve_bytes: u64,
-    /// Opt in to filling one GPU pass when the device budget allows it.
+    /// The operator's `--gpu-throughput`: the default width asked for by name,
+    /// so a stated width or `--math fixed` beside it is refused.
     pub gpu_throughput: bool,
-    /// `None`: size automatically, normally up to [`DEFAULT_MAX_RUNNING`].
+    /// `None`: size automatically, up to [`DEFAULT_MAX_RUNNING`].
     /// `Some`: the operator's `--max-running`.
     pub max_running: Option<u32>,
     /// The operator's `--device-budget`, which lowers the device's working
@@ -604,6 +637,12 @@ pub struct MlxConfig {
     /// (om-drive does that), and it serves with `--overlap off` and
     /// `--step-program off` only ([`check_math`]).
     pub math: Math,
+    /// The kernel of a recurrent update of one token (`--recurrence`, packet
+    /// GDN-ONE). `None` is the default ([`served_recurrence`]): `OneToken`
+    /// under the library math where a row judged it, else `Library`, MLX's
+    /// own. One kernel serves every decode step at every width, so a reply
+    /// does not depend on what runs beside it.
+    pub recurrence: Option<Recurrence>,
     /// One `RT_PROFILE` timing line per sequence step on stderr
     /// (`--step-profile`): build, encode (Metal commands recorded on the host),
     /// GPU wait, write-back and the graph's node count. Off by default; it
@@ -653,7 +692,7 @@ pub struct MlxConfig {
     /// `--checkpoint-every`, default 1); see `BackendConfig`.
     pub checkpoint_every: u32,
     /// The pieces a recurrent model's prompt is read in (`--piece-tokens`,
-    /// packet PIECE-SERVE). `None`: pieces of [`PIECE_TOKENS_MAX`] where they
+    /// packet PIECE-SERVE). `None`: pieces of [`PIECE_TOKENS_DEFAULT`] where they
     /// passed PR-MLX-3 (the library math, no prefix reuse), else one page;
     /// [`served_piece`] says which and why.
     pub piece: Option<PieceChoice>,
@@ -683,6 +722,7 @@ impl Default for MlxConfig {
             overlap: true,
             step_program: StepProgram::Off,
             math: Math::Library,
+            recurrence: None,
             step_profile: false,
             state_residency: true,
             draft: None,
@@ -738,16 +778,44 @@ impl Proven {
             })
     }
 
-    /// The known answer pinned for `device` ([`Proven::on`]).
-    pub fn pinned_answer_on(&self, device: AcceleratorKind) -> Result<[u8; 32], OmError> {
+    /// The row and known answer of `recurrence` on `device`, or the refusal
+    /// that says no row judged that kernel there.
+    pub fn judged(
+        &self,
+        device: AcceleratorKind,
+        recurrence: Recurrence,
+    ) -> Result<DeviceProof, OmError> {
+        match (recurrence, self.one_token) {
+            (Recurrence::Library, _) => self.on(device),
+            (Recurrence::OneToken, Some(p)) if p.device == device => Ok(p),
+            (Recurrence::OneToken, _) => Err(unproven(
+                "this checkpoint has no passing PR-MLX-3 row with this recurrent kernel on this \
+                 build's device; pass --recurrence library",
+                format!(
+                    "checkpoint={}, device={}, recurrence={}",
+                    self.name,
+                    device.name(),
+                    recurrence_name(recurrence)
+                ),
+            )),
+        }
+    }
+
+    /// The known answer pinned for `device` with `recurrence`
+    /// ([`Proven::judged`]).
+    pub fn pinned_answer_on(
+        &self,
+        device: AcceleratorKind,
+        recurrence: Recurrence,
+    ) -> Result<[u8; 32], OmError> {
         Proven {
-            kernel_answer: self.on(device)?.kernel_answer,
+            kernel_answer: self.judged(device, recurrence)?.kernel_answer,
             ..*self
         }
         .pinned_answer()
     }
 
-    /// The pinned known answer as bytes.
+    /// The pinned known answer of MLX's kernel on Metal, as bytes.
     pub fn pinned_answer(&self) -> Result<[u8; 32], OmError> {
         let text = self.kernel_answer;
         unhex(text).ok_or_else(|| {
@@ -925,6 +993,28 @@ pub struct ServedKernels {
 }
 
 impl ServedKernels {
+    /// The same kernels with `recurrence` named wherever a pass updates a
+    /// recurrent state one token at a time: every decode and verify row, and
+    /// a prefill chunk of one (`recur` in `rt_mlx_model_executor.cpp`). The
+    /// registry names MLX's kernel for all of them.
+    pub fn with_recurrence(mut self, recurrence: Recurrence) -> ServedKernels {
+        for (band, chosen) in &mut self.bands {
+            if !read_row_by_row(*band) {
+                continue;
+            }
+            for (_, variant) in chosen
+                .iter_mut()
+                .filter(|(o, _)| *o == Operation::GatedDeltaUpdate)
+            {
+                *variant = match recurrence {
+                    Recurrence::Library => KernelVariant::MlxGatedDelta,
+                    Recurrence::OneToken => KernelVariant::RtGdnOne,
+                };
+            }
+        }
+        self
+    }
+
     /// The rows read on this machine's key: a line of the start line, of
     /// `GET /v1/engine` and of a run's record. Which engine they were read on
     /// is [`Self::engine_line`]'s to say.
@@ -1152,6 +1242,7 @@ pub fn settings(facts: &MlxFacts) -> MlxSettings {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: TestArm::Off,
+        recurrence: Default::default(),
         math: Math::Library,
         ignored_prefixes: facts.ignored_prefixes.value.clone(),
     }
@@ -1197,14 +1288,16 @@ pub(crate) fn read_unproven(checkpoint: &Checkpoint) -> Read {
     read_checkpoint(checkpoint, &PROVEN[0]).unwrap()
 }
 
-/// The row and known answer of `device`, and `facts` naming that row as the
-/// page size's source (the size is the same in every row of a checkpoint).
+/// The row and known answer of `device` with `recurrence`, and `facts` naming
+/// that row as the page size's source (the size is the same in every row of a
+/// checkpoint).
 pub(crate) fn on_device(
     proof: &'static Proven,
     mut facts: MlxFacts,
     device: AcceleratorKind,
+    recurrence: Recurrence,
 ) -> Result<(DeviceProof, MlxFacts), OmError> {
-    let device_proof = proof.on(device)?;
+    let device_proof = proof.judged(device, recurrence)?;
     facts.page_tokens.source = Source::Proof {
         row: device_proof.row,
         field: "page_tokens",
@@ -1213,8 +1306,47 @@ pub(crate) fn on_device(
     Ok((device_proof, facts))
 }
 
+/// The recurrent kernel served when none is asked for: the one-token kernel
+/// under the library math on a device where a row judged it, else MLX's. The
+/// other maths were judged with MLX's kernel or have a recurrence of their own.
+pub fn served_recurrence(proof: &Proven, device: AcceleratorKind, math: Math) -> Recurrence {
+    match proof.one_token {
+        Some(p) if p.device == device && math == Math::Library => Recurrence::OneToken,
+        _ => Recurrence::Library,
+    }
+}
+
+impl Attached {
+    /// The same checkpoint with this recurrent kernel, and the row and known
+    /// answer that judged it.
+    pub fn with_recurrence(mut self, recurrence: Recurrence) -> Result<Attached, OmError> {
+        let device = self.device_proof.device;
+        (self.device_proof, self.facts) = on_device(self.proof, self.facts, device, recurrence)?;
+        self.kernels = self.kernels.with_recurrence(recurrence);
+        let answer = self.proof.pinned_answer_on(device, recurrence)?;
+        if let Executor::Mlx(source) = &mut self.spec.executor {
+            source.settings.recurrence = recurrence;
+            source.kernel_answer = Some(answer);
+        }
+        Ok(self)
+    }
+}
+
+/// The recurrent kernel a run was served with, from its record. A run that
+/// states none was made before there was a choice, with MLX's.
+pub fn recorded_recurrence(run_dir: &Path) -> Result<Recurrence, OmError> {
+    let recorded = om_drive::run::recorded_activation(run_dir)?;
+    match recorded.as_ref().and_then(|a| a.get("recurrence")) {
+        None => Ok(Recurrence::Library),
+        Some(e) => parse_recurrence(&e.value)
+            .map_err(|why| OmError::Refused(format!("server.mlx: the run's record: {why}"))),
+    }
+}
+
 /// Reads the folder, hashes its weight files and attaches the identity.
-/// Refuses an unproven checkpoint before anything is planned or loaded.
+/// Refuses an unproven checkpoint before anything is planned or loaded. The
+/// recurrent kernel is the default of [`served_recurrence`];
+/// [`Attached::with_recurrence`] takes another.
 pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     check_build(LINKED_MLX_VERSION)?;
     let checkpoint = discover(dir)?;
@@ -1245,7 +1377,9 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
     let device = accelerator.as_ref().map(|a| a.kind).ok_or_else(|| {
         OmError::Refused("server.mlx: kernels were bound with no device in the record".to_owned())
     })?;
-    let (device_proof, facts) = on_device(proof, facts, device)?;
+    let recurrence = served_recurrence(proof, device, Math::Library);
+    let kernels = kernels.with_recurrence(recurrence);
+    let (device_proof, facts) = on_device(proof, facts, device, recurrence)?;
     let mut elements = ElementTypes::for_model(
         &checkpoint.description.facts(),
         KernelTypes {
@@ -1280,11 +1414,12 @@ pub fn attach_checkpoint(dir: &Path) -> Result<Attached, OmError> {
                 stated_conventions: weights.conventions.clone(),
                 weights,
                 weights_digest,
-                kernel_answer: Some(proof.pinned_answer_on(device)?),
+                kernel_answer: Some(proof.pinned_answer_on(device, recurrence)?),
                 // The read follows the kernels bound through the registry
                 // (`served_kernels`); the rest is what the facts give.
                 settings: MlxSettings {
                     attn_read: kernels.attn_read,
+                    recurrence,
                     ..settings(&facts)
                 },
                 // Serving sets these from its own flags. `verify-run` leaves
@@ -1418,11 +1553,11 @@ impl Planned {
 
 /// Packet PIECE-SERVE. The pieces a recurrent model's prompt is read in, with
 /// where the choice came from; `None` is one page a piece. Pieces of
-/// [`PIECE_TOKENS_MAX`] are the default where PIECE-PARITY proved them: under
+/// [`PIECE_TOKENS_DEFAULT`] are the default where PIECE-256 proved them: under
 /// the library math with no prefix reuse. Under the typed DAG with a
 /// checkpoint at every page edge (the scheduler's rule for pieces, refusal
 /// `ConfigPieces`) the default is a page and a piece is taken when asked,
-/// since PIECE-PARITY reused nothing. Elsewhere the default is a page, and a
+/// since the judge reused nothing. Elsewhere the default is a page, and a
 /// piece the operator asks for is refused by name, as is one that is not a
 /// whole number of pages or is longer than [`PIECE_TOKENS_MAX`]. A model with no recurrent layer is read
 /// in chunks of `prefill_chunk`, so pieces do not apply to it.
@@ -1484,9 +1619,9 @@ pub fn served_piece(
     };
     match (asked, unproven) {
         (None, Some(why)) => Ok(plan(None, format!("one page a piece, since {why}"))),
-        (None, None) if page_tokens >= PIECE_TOKENS_MAX => Ok(plan(
+        (None, None) if page_tokens >= PIECE_TOKENS_DEFAULT => Ok(plan(
             None,
-            "one page a piece, since a page is as long as the longest piece".to_string(),
+            "one page a piece, since a page is as long as the default piece".to_string(),
         )),
         // The scheduler resumes a reused prompt in the pieces a fresh one is
         // read in (PIECE-SCHED), but PIECE-PARITY read prompts with nothing
@@ -1498,9 +1633,9 @@ pub fn served_piece(
                 .to_string(),
         )),
         (None, None) => Ok(plan(
-            Some(PIECE_TOKENS_MAX),
-            "pieces of up to 512 tokens, also cut at the last page edge inside each span \
-             (PR-PIECE-PLAN; PR-MLX-3 passed on GitHub's hosted M1, packet PIECE-PARITY)"
+            Some(PIECE_TOKENS_DEFAULT),
+            "pieces of up to 256 tokens, also cut at the last page edge inside each span \
+             (PR-PIECE-PLAN; PR-MLX-3 passed on GitHub's hosted M1, packet PIECE-256)"
                 .to_string(),
         )),
         (Some(n), Some(why)) => Err(OmError::Refused(format!(
@@ -1629,10 +1764,13 @@ pub fn plan_sourced(
         .map(|(pool, each)| (fit(limit, each), pool, each, limit))
         .min_by_key(|t| t.0)
     });
-    let cap = if cfg.gpu_throughput {
-        GPU_PASS_ROWS
+    let (cap, why) = if cfg.math == Math::Fixed {
+        (
+            FIXED_DEFAULT_MAX_RUNNING,
+            "--math fixed runs each row alone",
+        )
     } else {
-        DEFAULT_MAX_RUNNING
+        (DEFAULT_MAX_RUNNING, "one GPU decode pass")
     };
     let mut max_running = match cfg.max_running {
         Some(n) => Sourced {
@@ -1650,22 +1788,10 @@ pub fn plan_sourced(
                 ),
             },
         },
-        None if cfg.gpu_throughput => Sourced {
+        None => Sourced {
             value: cap,
             source: Source::Plan {
-                rule: format!(
-                    "--gpu-throughput: one GPU decode pass of {cap} rows (fits={})",
-                    memory.max_running
-                ),
-            },
-        },
-        None => Sourced {
-            value: DEFAULT_MAX_RUNNING,
-            source: Source::Plan {
-                rule: format!(
-                    "the default cap, the widest width served in R-033 and R-035 (fits={})",
-                    memory.max_running
-                ),
+                rule: format!("the default cap, {why} (fits={})", memory.max_running),
             },
         },
     };
@@ -1711,20 +1837,22 @@ pub fn plan_sourced(
     let (prefix_cache, prefix_index) = cfg.prefix.sched();
     // Packet PIECE-SERVE. A step holds one piece and a row for every other
     // running sequence (the scheduler's refusal `ConfigDagBudget` asks no
-    // less), and never less than a page for each, as before pieces.
-    let page_budget = product(max_running, page_tokens, "the token budget")?;
+    // less) and no more: eight pages would be two pieces of 256, and the
+    // streams that decode would wait for both.
     let token_budget = match piece.value {
-        None => page_budget,
-        Some(p) => page_budget.max(p.checked_add(max_running - 1).ok_or_else(|| {
+        None => product(max_running, page_tokens, "the token budget")?,
+        Some(p) => p.checked_add(max_running - 1).ok_or_else(|| {
             OmError::Refused(format!(
                 "server.mlx: the token budget is above 32 bits (piece_tokens={p}, \
                  max_running={max_running})"
             ))
-        })?),
+        })?,
     };
     let sched = SchedulerConfig {
         prompt_end_states: false,
         piece_tokens: piece.value,
+        resume_value: false,
+        byte_budget: None,
         page_tokens,
         page_count: product(max_running, context_pages, "the page count")?,
         snapshot_count: product(max_running, per_sequence_snapshots, "the snapshot count")?,
@@ -1919,6 +2047,13 @@ pub fn check_math(cfg: &MlxConfig) -> Result<(), OmError> {
     if cfg.math != Math::Fixed {
         return Ok(());
     }
+    if cfg.recurrence == Some(Recurrence::OneToken) {
+        return Err(OmError::Refused(
+            "server.mlx: --math fixed with --recurrence one-token: fixed-point math has a \
+             recurrence of its own; leave --recurrence out"
+                .into(),
+        ));
+    }
     if cfg.overlap {
         return Err(OmError::Refused(
             "server.mlx: --math fixed with --overlap on: fixed-point math has no overlapped step \
@@ -1952,6 +2087,23 @@ pub fn parse_step_program(v: &str) -> Result<StepProgram, String> {
         "compiled" => Ok(StepProgram::Compiled),
         "fused" => Ok(StepProgram::Fused),
         v => Err(format!("--step-program {v}: need off, compiled or fused")),
+    }
+}
+
+/// The `--recurrence` value of a kernel.
+pub fn recurrence_name(r: Recurrence) -> &'static str {
+    match r {
+        Recurrence::Library => "library",
+        Recurrence::OneToken => "one-token",
+    }
+}
+
+/// A `--recurrence` value (`serve` and `verify-run`).
+pub fn parse_recurrence(v: &str) -> Result<Recurrence, String> {
+    match v {
+        "library" => Ok(Recurrence::Library),
+        "one-token" => Ok(Recurrence::OneToken),
+        v => Err(format!("--recurrence {v}: need library or one-token")),
     }
 }
 
@@ -2004,6 +2156,11 @@ pub fn start(
     cfg: &MlxConfig,
     run_dir: &Path,
 ) -> Result<(Backend, EngineHandle), OmError> {
+    check_math(cfg)?;
+    let recurrence = cfg.recurrence.unwrap_or_else(|| {
+        served_recurrence(attached.proof, attached.device_proof.device, cfg.math)
+    });
+    let attached = attached.with_recurrence(recurrence)?;
     let entries = attached_entries(&attached)?;
     let Attached {
         identity,
@@ -2025,7 +2182,6 @@ pub fn start(
     let planned = plan_sourced(&spec.model.facts(), &facts, weights_bytes, device, cfg)?;
     check_overlap(cfg, &planned.sched, spec.draft.is_some())?;
     check_step_program(cfg)?;
-    check_math(cfg)?;
     check_draft(cfg)?;
     let mut lines = attach_lines(&facts, &planned, &kernels);
     if let Executor::Mlx(source) = &spec.executor {
@@ -2048,6 +2204,7 @@ pub fn start(
             "--step-program",
         ),
         ("math", math_name(cfg.math), "--math"),
+        ("recurrence", recurrence_name(recurrence), "--recurrence"),
     ] {
         let fact = AttachFact::new(name, value.to_string(), flag);
         lines.push(fact.clone());
@@ -2181,6 +2338,11 @@ mod tests {
             assert_eq!(parse_math(math_name(m)), Ok(m));
         }
         assert!(parse_math("fast").is_err());
+        for r in [Recurrence::Library, Recurrence::OneToken] {
+            assert_eq!(parse_recurrence(recurrence_name(r)), Ok(r));
+        }
+        assert!(parse_recurrence("packed").is_err());
+        assert_eq!(MlxConfig::default().recurrence, None);
     }
 
     #[test]
@@ -2254,7 +2416,7 @@ mod tests {
             let metal = p.on(AcceleratorKind::Metal).unwrap();
             assert_eq!((metal.row, metal.kernel_answer), (p.row, p.kernel_answer));
             assert_eq!(
-                p.pinned_answer_on(AcceleratorKind::Metal),
+                p.pinned_answer_on(AcceleratorKind::Metal, Recurrence::Library),
                 p.pinned_answer()
             );
             // R-052 failed: the MLX CPU device and CUDA are both refused by
@@ -2268,9 +2430,80 @@ mod tests {
                         && !e.contains("rows_on=metal|"),
                     "{e}"
                 );
-                assert!(p.pinned_answer_on(device).is_err());
+                for r in [Recurrence::Library, Recurrence::OneToken] {
+                    assert!(p.pinned_answer_on(device, r).is_err());
+                }
             }
         }
+    }
+
+    /// GDN-ONE: the one-token kernel is the default where its row judged it,
+    /// under the library math only, and its pin is the answer its run files
+    /// state, which is not the pin of MLX's kernel.
+    #[test]
+    fn the_one_token_kernel_is_served_where_its_row_judged_it() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (p, width) in PROVEN.iter().zip(["8bit", "4bit"]) {
+            let metal = AcceleratorKind::Metal;
+            let one = p.judged(metal, Recurrence::OneToken).unwrap();
+            assert_ne!(one.kernel_answer, p.kernel_answer);
+            for feed in ["paged-decode-256-one", "paged-decode-256-turns-one"] {
+                for run in ["A", "B"] {
+                    let read = |kind: &str| {
+                        let file = format!("{}{feed}/{width}-{kind}-{run}.txt", one.run_files);
+                        std::fs::read_to_string(root.join(&file))
+                            .unwrap_or_else(|e| panic!("{file}: {e}"))
+                    };
+                    assert!(read("said").contains(&format!("kernel_answer={}", one.kernel_answer)));
+                    let ours = read("ours");
+                    assert!(ours.contains(&format!("weights_digest {}", p.weights_digest)));
+                    assert!(ours.contains(&format!("page_tokens {}\n", p.page_tokens)));
+                }
+            }
+            assert_eq!(
+                served_recurrence(p, metal, Math::Library),
+                Recurrence::OneToken
+            );
+            for math in [Math::Pinned, Math::Exact, Math::Fixed] {
+                assert_eq!(served_recurrence(p, metal, math), Recurrence::Library);
+            }
+            let cpu = AcceleratorKind::MlxCpu;
+            assert_eq!(
+                served_recurrence(p, cpu, Math::Library),
+                Recurrence::Library
+            );
+            let unjudged = Proven {
+                one_token: None,
+                ..*p
+            };
+            assert_eq!(
+                served_recurrence(&unjudged, metal, Math::Library),
+                Recurrence::Library
+            );
+            let e = unjudged.judged(metal, Recurrence::OneToken).unwrap_err();
+            assert!(e.to_string().contains("H-ENGINE-01"), "{e}");
+        }
+    }
+
+    /// A run is replayed with the kernel its record states, and one that
+    /// states none with MLX's.
+    #[test]
+    fn the_recurrence_of_a_run_is_read_from_its_record() {
+        use om_drive::{Activation, ActivationEntry};
+        let dir = std::env::temp_dir().join(format!("om-recurrence-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(recorded_recurrence(&dir).unwrap(), Recurrence::Library);
+        let write = |planned| {
+            let a = Activation::new(vec![], planned).unwrap();
+            std::fs::write(dir.join(om_drive::run::FILE_ACTIVATION), a.encode()).unwrap();
+            recorded_recurrence(&dir)
+        };
+        let stated = |v: &str| vec![ActivationEntry::new("recurrence", v, "--recurrence")];
+        assert_eq!(write(vec![]).unwrap(), Recurrence::Library);
+        assert_eq!(write(stated("library")).unwrap(), Recurrence::Library);
+        assert_eq!(write(stated("one-token")).unwrap(), Recurrence::OneToken);
+        assert!(write(stated("packed")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -2341,7 +2574,9 @@ mod tests {
                 };
                 let s = sched_on(&facts, &mlx(), 1 << 30, budget(1024), &cfg).unwrap();
                 assert_eq!((s.max_running, s.max_seqs_per_step), (n, n));
-                assert!(s.token_budget >= n * s.prefill_chunk);
+                // One piece and a row for every other sequence.
+                let piece = s.piece_tokens.unwrap();
+                assert_eq!((piece, s.token_budget), (256, piece + n - 1));
                 assert_eq!((s.prefill_chunk, s.page_tokens), (page(), page()));
                 assert_eq!(s.page_count, n * context_tokens.div_ceil(page()));
                 assert_eq!(s.snapshot_count, n * 2);
@@ -2416,7 +2651,10 @@ mod tests {
         let wide = plan(1024 << 30, None, &cfg).unwrap();
         assert_eq!(wide.sched.max_running, 8);
         assert_eq!(wide.sched.max_seqs_per_step, 8);
-        assert!(wide.lines()[0].source.contains("--gpu-throughput"));
+        assert!(wide.lines()[0].source.contains("one GPU decode pass"));
+        // The flag names the default and changes no plan (owner, 2026-12-28).
+        let served = plan(1024 << 30, None, &MlxConfig::default()).unwrap();
+        assert_eq!(served.sched, wide.sched);
         let m = &wide.memory;
         let per_sequence =
             (m.page_pool_bytes + m.snapshot_store_bytes + m.states_outside_pool_bytes) / 8;
@@ -2785,7 +3023,9 @@ mod tests {
             let text = serving_report(&machine, &arch, &dense_4bit(), 625_000_000, &cfg);
             assert!(text.contains("  kernel_set=mlx-network ["), "{id}\n{text}");
             assert!(text.contains("  parity_receipts=R-0"), "{text}");
-            let served = served_kernels(&machine, &arch, &dense_4bit(), page()).unwrap();
+            let served = served_kernels(&machine, &arch, &dense_4bit(), page())
+                .unwrap()
+                .with_recurrence(Recurrence::OneToken);
             let mut rows: std::collections::BTreeMap<Operation, std::collections::BTreeSet<&str>> =
                 std::collections::BTreeMap::new();
             for (operation, variant) in served.bands.iter().flat_map(|(_, list)| list) {
@@ -2853,6 +3093,18 @@ mod tests {
                 assert_eq!(chosen(&k, b, Operation::AttentionPaged), RtPagedSdpa, "{b}");
             }
         }
+        // The registry names MLX's recurrence; the one-token kernel stands in
+        // its place where the executor updates one token at a time.
+        let one = k.clone().with_recurrence(Recurrence::OneToken);
+        for b in [decode4, prefill1, band(Phase::Verify, 2, 300)] {
+            assert_eq!(chosen(&k, b, Operation::GatedDeltaUpdate), MlxGatedDelta);
+            assert_eq!(chosen(&one, b, Operation::GatedDeltaUpdate), RtGdnOne);
+        }
+        assert_eq!(
+            chosen(&one, prefill13, Operation::GatedDeltaUpdate),
+            MlxGatedDelta
+        );
+        assert_eq!(one.with_recurrence(Recurrence::Library), k);
         // The receipt binding names one variant per operation in every band,
         // each with its bytes read as the named hole (K-R8).
         let binding = k.binding().unwrap();
@@ -3325,7 +3577,16 @@ mod tests {
                                     piece: Some(PieceChoice::Page),
                                     ..MlxConfig::default()
                                 };
-                                let r = sched_on(&model, &facts, 1 << 30, budget, &cfg);
+                                let mut r = sched_on(&model, &facts, 1 << 30, budget, &cfg);
+                                // Main's default was 4; a plan made wider
+                                // since is main's when told 4.
+                                if r.as_ref().is_ok_and(|s| s.max_running > 4) {
+                                    let four = MlxConfig {
+                                        max_running: Some(4),
+                                        ..cfg.clone()
+                                    };
+                                    r = sched_on(&model, &facts, 1 << 30, budget, &four);
+                                }
                                 // Stage OFF added `spill_snapshots`, after the
                                 // pin; with no `--restore-points` it is off,
                                 // and the rest must still be main's.
@@ -3336,6 +3597,8 @@ mod tests {
                                         .replace(", spill_snapshots: false", "")
                                         .replace(", prompt_end_states: false", "")
                                         .replace(", piece_tokens: None", "") // PR-PIECE-PLAN
+                                        // MEM-8, after the pin: off in every plan.
+                                        .replace(", resume_value: false, byte_budget: None", "")
                                 });
                                 let line = format!(
                                     "{name} {budget:?} {mr:?} {ctx} {prefix:?} {stride:?} => {}",
@@ -3353,8 +3616,7 @@ mod tests {
             assert_eq!(got.len(), want.len(), "{}", p.name);
             let mut kept = 0;
             for ((stated, g), w) in got.iter().zip(&want) {
-                let held_down = stated.is_none()
-                    && !w.contains(&format!("max_running: {DEFAULT_MAX_RUNNING},"));
+                let held_down = stated.is_none() && !w.contains("max_running: 4,");
                 if as_main || !(w.contains("=> ERR") || held_down) {
                     assert_eq!(g, w, "{}", p.name);
                     kept += 1;
@@ -3491,7 +3753,7 @@ mod tests {
         );
         let (n, why) = width(None, 1024 << 30).unwrap();
         assert!(
-            n == DEFAULT_MAX_RUNNING && why.contains("default cap") && why.contains("R-033"),
+            n == DEFAULT_MAX_RUNNING && why.contains("default cap, one GPU decode pass"),
             "{why}"
         );
         // The first budget that starts holds fewer than the cap.
@@ -3518,9 +3780,9 @@ mod tests {
         other.page_tokens.value = 32;
         let s = sched_on(&facts, &other, 1 << 30, budget(1024), &cfg).unwrap();
         assert_eq!((s.page_tokens, s.prefill_chunk), (32, 32));
-        // Pieces of 512 are 16 of these pages (PIECE-SERVE).
-        assert_eq!(s.piece_tokens, Some(512));
-        assert_eq!((s.page_count, s.token_budget), (2 * 64, 512 + 1));
+        // Pieces of 256 are 8 of these pages (PIECE-256).
+        assert_eq!(s.piece_tokens, Some(256));
+        assert_eq!((s.page_count, s.token_budget), (2 * 64, 256 + 1));
         let paged = MlxConfig {
             piece: Some(PieceChoice::Page),
             ..cfg.clone()
@@ -3542,11 +3804,11 @@ mod tests {
     }
 
     /// Packet PIECE-SERVE. A recurrent model under the library math reads a
-    /// prompt in pieces of 512 unless asked for pages; the step holds one
+    /// prompt in pieces of 256 unless asked for 512 or for pages; the step holds one
     /// piece and a row for every other sequence; nothing else in the plan
     /// moves, and the plan says where the piece came from.
     #[test]
-    fn a_recurrent_model_is_read_in_pieces_of_512_by_default() {
+    fn a_recurrent_model_is_read_in_pieces_of_256_by_default() {
         assert_eq!(PIECE_TOKENS_MAX, om_intel::PREFILL_CHUNK);
         assert_eq!((served_rows(64), served_rows(1024)), (512, 1024));
         let facts = hybrid();
@@ -3563,6 +3825,8 @@ mod tests {
             (2u32, None, PrefixChoice::Off, None),
             (3, None, PrefixChoice::Off, None),
             (16, None, PrefixChoice::Off, None),
+            // The longest piece, for long prompts under light load.
+            (2, None, PrefixChoice::Off, Some(PieceChoice::Tokens(512))),
             // Under the typed DAG, taken when asked.
             (
                 4,
@@ -3581,16 +3845,17 @@ mod tests {
             };
             let p = plan(&cfg).unwrap();
             let s = p.sched.clone();
-            assert_eq!((s.piece_tokens, s.prefill_chunk), (Some(512), page()));
-            assert_eq!(s.token_budget, (n * page()).max(512 + n - 1));
+            let tokens = if piece.is_some() { 512 } else { 256 };
+            assert_eq!((s.piece_tokens, s.prefill_chunk), (Some(tokens), page()));
+            assert_eq!(s.token_budget, tokens + n - 1);
             let line = p
                 .lines()
                 .into_iter()
                 .find(|l| l.name == "piece_tokens")
                 .unwrap();
-            assert_eq!(line.value, "512");
+            assert_eq!(line.value, tokens.to_string());
             let named = match piece {
-                None => "PIECE-PARITY",
+                None => "PIECE-256",
                 Some(_) => "operator: --piece-tokens",
             };
             assert!(line.source.contains(named), "{}", line.source);
@@ -3903,10 +4168,10 @@ mod tests {
                 ..MlxConfig::default()
             };
             let p = plan_sourced(&baseline(), facts, weights, Some(&m1_metal()), &cfg).unwrap();
-            // What the server chooses, and the shape of a step, do not move.
+            // What the server chooses, and the shape of a step.
             assert_eq!(p.sched.max_running, DEFAULT_MAX_RUNNING);
             assert_eq!((p.sched.page_tokens, p.sched.prefill_chunk), (64, 64));
-            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
+            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (1024, 16));
             let source = p.max_running.source.to_string();
             let (_, n) = source.split_once("(fits=").unwrap();
             n.trim_end_matches(')').parse::<u64>().unwrap()
@@ -3955,16 +4220,29 @@ mod tests {
     #[test]
     fn each_math_is_planned_with_the_pools_the_engine_allocates() {
         let float = (786_432, 20_201_472);
-        for (math, (page, state)) in [
-            (Math::Library, float),
-            (Math::Pinned, float),
-            (Math::Exact, float),
-            (Math::Fixed, (1_579_008, 39_077_208)),
+        for (math, width, (page, state)) in [
+            (Math::Library, 8u32, float),
+            (Math::Pinned, 8, float),
+            (Math::Exact, 8, float),
+            // No pass of several rows: the default stays 4.
+            (Math::Fixed, 4, (1_579_008, 39_077_208)),
         ] {
             let p = plan_in(math, MlxConfig::default()).unwrap();
-            assert_eq!((p.sched.page_count, p.sched.snapshot_count), (512, 8));
-            assert_eq!(p.memory.page_pool_bytes, 512 * page, "{math:?}");
-            assert_eq!(p.memory.snapshot_store_bytes, 8 * state, "{math:?}");
+            let (pages, states) = (128 * width, 2 * width);
+            assert_eq!(
+                (p.sched.page_count, p.sched.snapshot_count),
+                (pages, states)
+            );
+            assert_eq!(
+                p.memory.page_pool_bytes,
+                u64::from(pages) * page,
+                "{math:?}"
+            );
+            assert_eq!(
+                p.memory.snapshot_store_bytes,
+                u64::from(states) * state,
+                "{math:?}"
+            );
         }
         let p = plan_in(Math::Fixed, MlxConfig::default()).unwrap().memory;
         assert_eq!(p.page_pool_bytes + p.snapshot_store_bytes, 1_121_069_760);
@@ -4142,8 +4420,9 @@ mod tests {
     }
 
     /// H-INT-2: on the M1 of R-006 both baseline checkpoints are planned as
-    /// they were when the server passed the working set with no rule: width 4,
-    /// 512 pages, 8 snapshots. Neither pool is near the largest buffer.
+    /// they are when the server passes the working set with no rule: at the
+    /// default width of 8 (4 until 2026-12-28), 1024 pages, 16 snapshots.
+    /// Neither pool is near the largest buffer.
     #[test]
     fn the_m1_plans_the_baseline_as_before_with_the_budget_rule_named() {
         for (weights, fits) in BASELINE_WEIGHTS.into_iter().zip([19, 18]) {
@@ -4157,23 +4436,20 @@ mod tests {
                     p.sched.page_count,
                     p.sched.snapshot_count
                 ),
-                (4, 512, 8)
+                (8, 1024, 16)
             );
             assert_eq!(
                 p.max_running.source.to_string(),
-                format!(
-                    "memory plan: the default cap, the widest width served in R-033 and R-035 \
-                     (fits={fits})"
-                )
+                format!("memory plan: the default cap, one GPU decode pass (fits={fits})")
             );
             assert_eq!(
                 (p.memory.page_pool_bytes, p.memory.snapshot_store_bytes),
-                (512 * 786_432, 8 * 20_201_472)
+                (1024 * 786_432, 16 * 20_201_472)
             );
             // The parts the working memory is reported beside (AIN-8): every
             // admitted sequence's three states outside the pool with them.
             assert_eq!(p.memory.weights_bytes, weights);
-            assert_eq!(p.memory.states_outside_pool_bytes, 4 * 3 * 20_201_472);
+            assert_eq!(p.memory.states_outside_pool_bytes, 8 * 3 * 20_201_472);
             assert_eq!(p.memory.working_reserve_bytes, 1 << 30);
             let lines = p.lines();
             let line = |name: &str| {
@@ -4187,8 +4463,8 @@ mod tests {
                     "memory plan: rule AI-M0, probed: the working set the device reports"
                 )
             );
-            assert_eq!(line("page_pool_bytes").0, "402653184");
-            assert_eq!(line("snapshot_store_bytes").0, "161611776");
+            assert_eq!(line("page_pool_bytes").0, "805306368");
+            assert_eq!(line("snapshot_store_bytes").0, "323223552");
             assert_eq!(line("max_buffer_bytes").0, "4294967296");
             let notes: Vec<&str> = lines
                 .iter()
@@ -4212,11 +4488,11 @@ mod tests {
             let device = reports(1 << 40, max_buffer);
             plan_sourced(&hybrid(), &mlx(), 1 << 30, Some(&device), cfg)
         };
-        // Four sequences exactly: the clause changes nothing.
-        let exact = plan_on(Some(4 * SEQUENCE), &cfg).unwrap();
+        // The default width exactly: the clause changes nothing.
+        let exact = plan_on(Some(8 * SEQUENCE), &cfg).unwrap();
         assert_eq!(
             (exact.sched.max_running, exact.memory.page_pool_bytes),
-            (4, 4 * SEQUENCE)
+            (8, 8 * SEQUENCE)
         );
         let why = exact.max_running.source.to_string();
         assert!(why.contains("the default cap"), "{why}");
@@ -4225,17 +4501,17 @@ mod tests {
             ..cfg.clone()
         };
         assert!(plan_on(Some(4 * SEQUENCE), &four).is_ok());
-        // One byte less: three, and the plan says why with both numbers.
-        let held = plan_on(Some(4 * SEQUENCE - 1), &cfg).unwrap();
+        // One byte less: seven, and the plan says why with both numbers.
+        let held = plan_on(Some(8 * SEQUENCE - 1), &cfg).unwrap();
         assert_eq!(
             (held.sched.max_running, held.sched.page_count),
-            (3, 3 * 1024)
+            (7, 7 * 1024)
         );
         assert_eq!(
             held.max_running.source.to_string(),
-            "memory plan: rule AI-M0: the page pool is one array and 4 sequences of 1342177280 \
-             bytes are 5368709120 bytes, above the device's largest buffer \
-             (max_buffer_bytes=5368709119)"
+            "memory plan: rule AI-M0: the page pool is one array and 8 sequences of 1342177280 \
+             bytes are 10737418240 bytes, above the device's largest buffer \
+             (max_buffer_bytes=10737418239)"
         );
         // The operator's width is refused, not lowered.
         let e = plan_on(Some(4 * SEQUENCE - 1), &four)
@@ -4257,7 +4533,7 @@ mod tests {
         assert!(e.starts_with("server.mlx: AI-M0: the page pool"), "{e}");
         // A device that states no largest buffer: planned, and said.
         let open = plan_on(None, &cfg).unwrap();
-        assert_eq!(open.sched.max_running, 4);
+        assert_eq!(open.sched.max_running, DEFAULT_MAX_RUNNING);
         let lines = open.lines();
         assert!(lines
             .iter()
@@ -4372,9 +4648,14 @@ mod tests {
         let cfg = MlxConfig::default();
         let text = serving_report(&machine, &arch, &baseline(), BASELINE_WEIGHTS[0], &cfg);
         let served = served_kernels(&machine, &arch, &baseline(), served_rows(page())).unwrap();
+        let (_, facts) = on_device(&PROVEN[0], mlx(), metal.kind, Recurrence::OneToken).unwrap();
+        assert!(
+            text.contains("  gated_delta_update -> mlx-gated-delta, rt-gdn-one\n"),
+            "{text}"
+        );
         let planned =
-            plan_sourced(&baseline(), &mlx(), BASELINE_WEIGHTS[0], Some(&metal), &cfg).unwrap();
-        for f in attach_lines(&mlx(), &planned, &served) {
+            plan_sourced(&baseline(), &facts, BASELINE_WEIGHTS[0], Some(&metal), &cfg).unwrap();
+        for f in attach_lines(&facts, &planned, &served) {
             let line = format!("  {}={} [{}]\n", f.name, f.value, f.source);
             assert!(text.contains(&line), "missing {line}in\n{text}");
         }

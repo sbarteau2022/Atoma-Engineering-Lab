@@ -1,0 +1,26 @@
+om-calc: predictions, written before they were measured.
+Written 2026-12-29 on bf1cc8ba.
+Provenance: written in this repository for the crate audit (ONE_MIND 3.3.2).
+
+What the crate does, its trust boundary and what was already seen (CAL-1 to CAL-11, so not predictions): crates/om-calc/.10x/notes/SITREP.md.
+If this layer fails, a wrong number carries a receipt; the second route of a result (a recheck) and the workbook's own formulas still stand against it.
+
+LIST A. Checked before the fixes are merged.
+
+A1  Against mpmath at 200 digits, 20,000 random arguments of the functions over their whole allowed range: before the fix the worst
+    relative error is over 1e-80, after it every one is under the bound the crate states. Wrong if either half fails.
+A2  Every unit and prefix the crate knows, against NIST SP 811 (2008) and the 2019 SI: 0 wrong factors. Wrong with one.
+A3  With tests, under 5 % of the planted faults of the crate pass unnoticed. Wrong at 5 % or over.
+A4  200,000 random expressions, units and book entries: no panic, no answer that differs between two runs. Wrong with one.
+
+LIST B. Where the frontier goes in this crate's field, two years out. Not checkable now. Sources read as abstracts only.
+
+B1  A calculator for a model carries a proven bound with every inexact number and refuses to compare what the bound leaves open:
+    ball arithmetic, as Arb has it, under a tool call.                                                               (55 %, end of 2028)
+    Pattern: exact tools first reach specialists, then a language model drives them: BootLoops (arXiv 2610.02286) puts exact rationals
+    and ball arithmetic behind any agentic model.
+    Taken here: every value carries how far it may be off, so CAL-1, CAL-2, CAL-4, CAL-6, CAL-7 and CAL-9 have one cure.
+    The step not taken: the receipt and the workbook show that bound beside each result.
+    Wrong if no agent framework or model vendor ships a tool that returns proven bounds by 31 Dec 2028.
+B2  Units are checked by the tool and not by the model in a widely used engineering benchmark's reference harness.     (45 %, end of 2028)
+    Wrong if no such harness documents it by 31 Dec 2028.

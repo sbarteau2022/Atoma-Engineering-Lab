@@ -1,0 +1,48 @@
+diff --git a/crates/om-drive/src/writer.rs b/crates/om-drive/src/writer.rs
+index a6091064..760db5a2 100644
+--- a/crates/om-drive/src/writer.rs
++++ b/crates/om-drive/src/writer.rs
+@@ -110,6 +110,20 @@ pub(crate) struct LogWriter {
+ }
+ 
+ /// Digests states until the driver has gone, taking one at a time.
++/// PR-FLOOR-M1's arm, said once on stderr.
++fn floor_arm() -> &'static str {
++    static ARM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    ARM.get_or_init(|| {
++        let arm = std::env::var("OM_FLOOR").unwrap_or_else(|_| "served".to_string());
++        assert!(
++            matches!(arm.as_str(), "served" | "cap" | "nohash" | "nolease"),
++            "OM_FLOOR is served, cap, nohash or nolease"
++        );
++        eprintln!("OM_FLOOR arm={arm}");
++        arm
++    })
++}
++
+ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<Vec<u8>>) {
+     loop {
+         // The lock is held while waiting for a job and not while digesting.
+@@ -126,9 +140,19 @@ fn digest(identity: &Identity, jobs: &Mutex<Receiver<Job>>, spare: &SyncSender<V
+                 let _ = spare.try_send(bytes);
+                 Ok(digest)
+             }
+-            State::Leased(mut lease) => lease
+-                .parts()
+-                .map(|parts| identity.tag_state_parts(scheme, &parts)),
++            // PR-FLOOR-M1 (evidence/metal4/floor-m1/PREREG.txt), never on a served path: the state's hash left out
++            // with its bytes still read (`nohash`), or its bytes not read at all (`nolease`).
++            State::Leased(mut lease) => match floor_arm() {
++                "nolease" => Ok(identity.tag_state_parts(scheme, &[])),
++                "nohash" => lease.parts().map(|parts| {
++                    let read: u64 = parts.iter().map(|p| p.len() as u64).sum();
++                    std::hint::black_box(read);
++                    identity.tag_state_parts(scheme, &[])
++                }),
++                _ => lease
++                    .parts()
++                    .map(|parts| identity.tag_state_parts(scheme, &parts)),
++            },
+         };
+         // The writer has gone, or dropped the step after a refusal.
+         let _ = to.send(digest);

@@ -377,6 +377,18 @@ jobs:
       - name: edge_table.py tests
         run: python3 -I -B scripts/docs/tests/test_edge_table.py
 
+      - name: baseline.py tests
+        run: python3 -I -B scripts/ple/tests/test_baseline.py
+
+      - name: bench.py tests
+        run: python3 -I -B scripts/ple/tests/test_bench.py
+
+      # The document readers that need no library: the model reader, and what a
+      # reader says of a file it cannot open (ONE_MIND §8.4.82). The readers that
+      # need one (pdf, dxf) are run by hand with the readers' own Python.
+      - name: om_read tests (no library)
+        run: python3 -I -B crates/om-ple/readers/tests/test_om_read.py Ifc Broken
+
       # PR-HAR-1 adapter: the tests that need no suite download and no network
       # (split vectors, the offer table, canonical JSON, the adapter log, the
       # Clopper-Pearson bound, the relay on loopback, the report). The

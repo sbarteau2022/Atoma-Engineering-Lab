@@ -1963,11 +1963,14 @@ mod tests {
     fn the_shipped_registry_is_well_formed_and_holds_the_references_and_the_served_mlx_kernels() {
         check(VARIANTS).unwrap();
         assert_eq!(shipped().entries(), VARIANTS);
-        // Every variant the IR names has a row, and no row names another.
+        // Every variant the IR names has a row, but for the one an executor
+        // setting turns on, and no row names another.
         let mut named: Vec<_> = VARIANTS.iter().map(|e| e.variant).collect();
         named.sort();
         named.dedup();
-        assert_eq!(named, KernelVariant::ALL);
+        let mut chosen_here = KernelVariant::ALL.to_vec();
+        chosen_here.retain(|v| *v != KernelVariant::RtGdnOne);
+        assert_eq!(named, chosen_here);
         for e in VARIANTS {
             let reference = matches!(
                 e.variant,

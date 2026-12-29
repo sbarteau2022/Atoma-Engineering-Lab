@@ -1,0 +1,41 @@
+PR-GDN-M1, results. Hosted M1, Actions run 52406171710, ended 2026-12-29 00:53Z, commit 35080a84, three runs an arm,
+medians (summary-, env- and machine-4bit.txt and -8bit.txt).
+
+ms a step, 4 bit:   1 stream          4 streams         8 streams
+  served            16.66  unread     34.96             65.25
+  serial            15.15             30.35   0.868     56.47   0.865
+  packed            15.36             29.92   0.856     56.75   0.870
+  grouped           19.08             35.32   1.010     65.32   1.001
+  both              15.51             30.36   0.868     55.56   0.851
+  mlx-lm            12.47             17.48   0.500     23.20   0.356
+8 bit:
+  served            24.24  unread     35.46             61.47
+  serial            23.67             33.14   0.935     53.81   0.875
+  packed            25.45             32.82   0.926     53.50   0.870
+  grouped           25.80             37.95   1.070     60.83   0.990
+  both              24.79             31.87   0.899     53.79   0.875
+  mlx-lm            21.58             27.36   0.772     32.77   0.533
+
+1 stream is UNREAD on both checkpoints, by the rule written first: served's three runs are 13.80 to 22.28 ms (4 bit) and
+22.73 to 25.67 (8 bit), over 10 % apart. Its ratios are not used. (At 1 stream packed read 0.922 and 1.050.)
+
+  G1  HOLDS. Packed at 8 streams takes 8.5 ms (4 bit) and 8.0 ms (8 bit) off the step; the line was 4.
+  G2  HOLDS at 4 streams (0.856, 0.926). At 1 stream: not read.
+  G3  HOLDS. Packed against serial at 8 streams: +0.28 ms (4 bit), -0.31 (8 bit). Neither is the faster.
+  G4  FAILS. Grouped at 4 streams: 1.010 and 1.070.
+  G5  HOLDS. Grouped gives served's tokens in 13 of 13 requests on both.
+  Counted: packed gives served's tokens in 9 of 13 (4 bit) and 8 of 13 (8 bit), serial in 12 and 3. No request changes
+  between runs of one arm. mlx-lm agrees with served in 12 and 3, the same numbers as serial.
+
+Decisions
+  Grouping is CLOSED: over 0.97 at 4 streams on both. Half the launches gone buys nothing, as PR-PARTS-M1's bare arm said.
+  It was timed with the row kernel of this branch, not with the one of PR 326.
+  The kernel for one token meets every line that could be read, at 4 and 8 streams. The line at 1 stream could not be
+  read, so it is neither built nor refused: 1 stream is timed again by PREREG-1.txt, written before that run.
+  Packed is the one taken there. Serial is as fast, but MLX picks its kernel once a process, so serial would also read
+  the prompts, which stay on the kernel of 8 tokens with packed.
+
+What it is worth: at 8 streams 65.3 to 56.8 ms (4 bit) and 61.5 to 53.5 (8 bit), 15 % more tokens a second. mlx-lm stays
+2.4 and 1.6 times faster at 8 streams; what is left is mostly the matrices (PR-PARTS-M1).
+
+Not shown: a real M1; om-server; parity; a pass with a step run ahead; packed together with PR 326's row kernel.

@@ -15,7 +15,7 @@
 //! shutdown path are real.
 
 use om_drive::{CountedLane, DraftLane, DraftLength};
-use om_engine_sys::engine::{Math, StepProgram};
+use om_engine_sys::engine::{Math, Recurrence, StepProgram};
 use om_gate::origin::HostPolicy;
 use om_gate::verify::{verify_frames, verify_log, Verified};
 use om_gate::{head_path, plain_name, CredentialDigest, Policy, Principals, Role, TokenAt};
@@ -53,6 +53,7 @@ const USAGE: &str =
                   [--context TOKENS] [--max-running N | --gpu-throughput] [--max-waiting N]
                   [--device-budget BYTES] [--working-reserve BYTES] [--overlap on|off]
                   [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
+                  [--recurrence library|one-token]
                   [--step-profile] [--state-residency on|off]
                   [--prefix off|dag [--checkpoint-stride PAGES]]
                   [--restore-points DIR] [--checkpoint-every STEPS]
@@ -62,6 +63,7 @@ const USAGE: &str =
        om-server verify-run --run-dir DIR (--manifest-digest HEX | --unclosed) --model DIR
                  [--engine reference|mlx] [--draft LANE ...]
                  [--step-program off|compiled|fused] [--math library|pinned|exact|fixed]
+                 [--recurrence library|one-token]
        om-server relay --upstream-url URL | --replay DIR
                  --upstream-model ID --context-window TOKENS --run-dir DIR
                  [--api-key-env VAR] [--timeout-seconds S]
@@ -181,13 +183,14 @@ const USAGE: &str =
                   with --engine mlx: most positions one request may take
                   (default 8192; a longer request is refused), sequences run at
                   once (default: what the device's working set holds, at most
-                  4; at least 2), requests that may wait (default 128) and
-                  bytes kept free for activations (default 1GiB, not measured)
+                  8, one GPU decode pass, or 4 under --math fixed; at least 2),
+                  requests that may wait (default 128) and bytes kept free for
+                  activations (default 1GiB, not measured)
   --gpu-throughput
-                  with --engine mlx or intel --purpose serve: automatically
-                  size for up to 8 simultaneous requests (one GPU decode pass),
-                  subject to memory and buffer limits. Experimental. Needs
-                  concurrent demand. Excludes --max-running and --math fixed.
+                  with --engine mlx or intel --purpose serve: the default
+                  width asked for by name, up to 8 requests at once as memory
+                  and buffer limits allow. Refused beside --max-running or
+                  --math fixed.
   --device-budget with --engine mlx: plan in BYTES instead of the device's
                   whole working set (rule AI-M0); a number above the working
                   set is refused. `intel --model` takes it for a serving plan.
@@ -246,7 +249,7 @@ const USAGE: &str =
                   read a prompt in pieces of up to N tokens (a whole number
                   of pages, at most 512), each also ending at the last page
                   edge inside each span; page reads one page a piece, the
-                  plan before packet PIECE-SERVE. Default 512 under the
+                  plan before packet PIECE-SERVE. Default 256 under the
                   library math with no prefix reuse; a page otherwise.
                   Under --prefix dag taken when asked, and only with
                   --checkpoint-stride 1; refused elsewhere. Pieces of 512
@@ -255,7 +258,9 @@ const USAGE: &str =
                   bounds (PIECE-PARITY, GitHub's hosted M1), and make the
                   other streams wait for one piece a step: at most about
                   0.67 s at 512 and 0.41 s at 256 there, by the median of
-                  four rounds (PR-PIECE-WAIT). PR-MLX-3 has not judged 256.
+                  four rounds (PR-PIECE-WAIT). PR-MLX-3 passed at 256 too
+                  (PIECE-256, hosted M1), and page boundaries hold on the
+                  served plan; no run on a real M1 yet.
   --restore-points DIR
                   with --engine, on a model with recurrent layers and prefix
                   reuse on: a recurrent checkpoint evicted from the snapshot
@@ -792,6 +797,9 @@ enum Command {
         step_program: StepProgram,
         /// The math the run was served with (`--math`).
         math: Math,
+        /// The recurrent kernel the run was served with (`--recurrence`);
+        /// `None` is the one its record states.
+        recurrence: Option<Recurrence>,
     },
     /// `ids`: token ids of the head of a text file, for a measurement input.
     Ids {
@@ -1441,6 +1449,14 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
                 )?;
                 engine_flags.push(("--math", Some(EngineName::Mlx)));
             }
+            "--recurrence" => {
+                mlx_config.recurrence = Some(mlx::parse_recurrence(
+                    &args
+                        .next()
+                        .ok_or("--recurrence needs library or one-token")?,
+                )?);
+                engine_flags.push(("--recurrence", Some(EngineName::Mlx)));
+            }
             "--step-profile" => {
                 mlx_config.step_profile = true;
                 engine_flags.push(("--step-profile", Some(EngineName::Mlx)));
@@ -1670,6 +1686,7 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
     let mut draft = DraftFlags::default();
     let mut step_program = StepProgram::Off;
     let mut math = Math::Library;
+    let mut recurrence = None;
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{a} needs {what}"));
         match a.as_str() {
@@ -1695,6 +1712,9 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
                 step_program = mlx::parse_step_program(&value("off, compiled or fused")?)?
             }
             "--math" => math = mlx::parse_math(&value("library, pinned, exact or fixed")?)?,
+            "--recurrence" => {
+                recurrence = Some(mlx::parse_recurrence(&value("library or one-token")?)?)
+            }
             other => return Err(format!("verify-run: unknown argument {other}")),
         }
     }
@@ -1715,10 +1735,17 @@ fn parse_verify_run(mut args: impl Iterator<Item = String>) -> Result<Command, S
             engine.name()
         ));
     }
+    if recurrence.is_some() && engine != EngineName::Mlx {
+        return Err(format!(
+            "verify-run: --recurrence belongs to --engine mlx, not to --engine {}",
+            engine.name()
+        ));
+    }
     Ok(Command::VerifyRun {
         draft,
         step_program,
         math,
+        recurrence,
         engine,
         run_dir: run_dir.ok_or("verify-run needs --run-dir DIR")?,
         manifest_digest: match (digest, unclosed) {
@@ -2851,6 +2878,7 @@ fn main() -> ExitCode {
         draft,
         step_program,
         math,
+        recurrence,
     } = &command
     {
         return verify(
@@ -2859,8 +2887,7 @@ fn main() -> ExitCode {
             *manifest_digest,
             model,
             draft.clone(),
-            *step_program,
-            *math,
+            (*step_program, *math, *recurrence),
         );
     }
     if let Command::D2Verify {
@@ -3347,8 +3374,7 @@ fn verify(
     digest: Option<[u8; 32]>,
     model: &std::path::Path,
     draft: Option<DraftLane>,
-    step_program: StepProgram,
-    math: Math,
+    (step_program, math, recurrence): (StepProgram, Math, Option<Recurrence>),
 ) -> ExitCode {
     // With the spec, what the engine is attached as now: the run's activation
     // must say the same.
@@ -3360,6 +3386,8 @@ fn verify(
             ))
         }),
         EngineName::Mlx => mlx::attach_checkpoint(model).and_then(|a| {
+            let kernel = recurrence.map_or_else(|| mlx::recorded_recurrence(run_dir), Ok)?;
+            let a = a.with_recurrence(kernel)?;
             let entries = mlx::attached_entries(&a)?;
             let mut spec = om_drive::EngineSpec { draft, ..a.spec };
             if let om_drive::Executor::Mlx(source) = &mut spec.executor {
@@ -4757,6 +4785,7 @@ mod tests {
                 draft: Some(DraftLane::counted_at_open()),
                 step_program: StepProgram::Off,
                 math: Math::Library,
+                recurrence: None,
             })
         );
     }

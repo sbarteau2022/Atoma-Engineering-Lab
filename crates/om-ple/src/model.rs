@@ -75,6 +75,10 @@ pub struct Settings {
     pub cache_marks: bool,
     /// The most subagents at once; 0 offers no `delegate` tool.
     pub subagents: u32,
+    /// `OM_PLE_BLIND_CHECK`: whether each answer is worked a second time by an
+    /// agent that sees nothing of the first ([`crate::second`]). Off when not
+    /// stated: its gain is not measured yet, and it costs time and tokens.
+    pub blind_check: bool,
     /// The document readers, when they are installed.
     pub readers: Option<Readers>,
     /// `OM_PLE_FIRST_USER`: the first user number given to a workspace. What
@@ -127,12 +131,14 @@ impl Settings {
                 ))
             }
         };
-        let images = match get("OM_PLE_IMAGES").as_deref().map(str::trim) {
-            Some("true") => true,
-            Some("false") => false,
-            Some(_) => return Err("OM_PLE_IMAGES is neither true nor false".to_string()),
-            None => known.is_some_and(|(_, _, images)| *images),
+        let flag = |key: &str| match get(key).as_deref().map(str::trim) {
+            Some("true") => Ok(Some(true)),
+            Some("false") => Ok(Some(false)),
+            Some(_) => Err(format!("{key} is neither true nor false")),
+            None => Ok(None),
         };
+        let images =
+            flag("OM_PLE_IMAGES")?.unwrap_or_else(|| known.is_some_and(|(_, _, images)| *images));
         let subagents = match get("OM_PLE_SUBAGENTS") {
             None => 0,
             Some(v) => v
@@ -152,6 +158,7 @@ impl Settings {
             effort: get("OM_PLE_REASONING_EFFORT").map(|v| v.trim().to_string()),
             cache_marks: name.contains("claude"),
             subagents,
+            blind_check: flag("OM_PLE_BLIND_CHECK")?.unwrap_or(false),
             first_user: number("OM_PLE_FIRST_USER")?.unwrap_or(FIRST_USER),
             readers: get("OM_PLE_PYTHON")
                 .zip(get("OM_PLE_READERS"))
@@ -876,6 +883,9 @@ mod tests {
             ("OM_PLE_CONTEXT_WINDOW", "64000"),
         ]);
         assert_eq!(stated.unwrap().max_output, 16_000);
+        let blind = |v| read(&[("MODEL_NAME", "claude-x"), base, ("OM_PLE_BLIND_CHECK", v)]);
+        assert!(!beam.blind_check && blind("true").unwrap().blind_check);
+        assert!(blind("yes").unwrap_err().contains("OM_PLE_BLIND_CHECK"));
     }
 
     #[test]

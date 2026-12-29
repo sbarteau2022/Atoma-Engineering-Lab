@@ -1,0 +1,40 @@
+PACKET PIECE-256, results, 2026-12-28: the judge (H1 to H4). H5 is not in here: it is not yet run.
+Provenance: written in this repository.
+Run: GitHub Actions 52342924853 at commit 5f54b3d4 (.github/workflows/piece-parity-256.yml), hosted M1. 8 bit: 17:06 to 17:24
+UTC. 4 bit: three attempts were cancelled without a machine and ran nothing; the fourth ran 18:37 to 18:55. The files
+beside this one are the jobs' text output; the logits are not kept, their hashes are.
+
+Read by the lines of PREREG.txt
+  H1 holds. paged-decode-256 passes PR-MLX-3 on both checkpoints, old cases and held-out prompts alone.
+  H2 holds. paged-decode-256-turns passes the same way.
+  H3 holds. A and B are equal in each (gate 5, and the hashes).
+  H4 holds. Beside the hashes of 512 (../piece-parity/paged-decode-512): the same 5 of 13 cases differ on both checkpoints
+     (held-c, held-d, new-b, new-c, p1-1024) and the other 8 are byte for byte equal.
+No position fails a gate in any of the four judgements. Two sequences in one plan give the bits of each alone.
+
+  setting                 width  word  mean offset, old / held-out, and its bound   positions decided, old, held-out
+  paged-decode-256        4bit   PASS  0.01288 / 0.01083  of 0.02847   248 of 297, 114 of 132
+  paged-decode-256        8bit   PASS  0.01294 / 0.01024  of 0.02967   227 of 297, 113 of 132
+  paged-decode-256-turns  4bit   PASS  0.01311 / 0.01062  of 0.02847   249 of 297, 114 of 132
+  paged-decode-256-turns  8bit   PASS  0.01271 / 0.01070  of 0.02967   229 of 297, 114 of 132
+
+What it settles. The correctness of pieces of 256 against the reference, on this hosted machine, as PIECE-PARITY did for
+512. The two lengths give different bits in longer prompts (new-b has 512 ids, new-c
+and p1-1024 have 1,024) and both are within the bounds.
+What it does not. The default stays 512 until H5 (the boundaries on the served plan's fields, piece-edges.yml) holds at
+256: the amendment written before either run. Also not covered: prompts over 1,024 ids, other models, a real M1.
+
+The default, 2026-12-28 20:15Z. The owner set 256 as the default before H5 was
+read ("Set 256 token pieces to default"). The written decision wanted H5 first;
+this is the owner's change to it, not a pass of H5. H5 still runs
+(piece-edges.yml) and is read here. If it fails at 256, the default is wrong.
+
+H5, 8 bit, 2026-12-28 20:22Z, hosted M1, commit 0b483c27, Actions run 52374543314 (edges-8bit-256.txt,
+edges-8bit-512.txt, edges-env-8bit.txt): PASS at 256 and at 512. Six requests, three together, three of them reusing
+1,152, 1,856 and 2,496 tokens: 185 pages equal byte for byte and every reply equal to the one alone, on the served
+plan's own fields. 
+
+H5, 4 bit, 2026-12-28 21:16Z, the same run and commit (edges-4bit-256.txt, edges-4bit-512.txt, edges-env-4bit.txt):
+PASS at 256 and at 512, the same six requests, 185 pages and every reply equal.
+
+H5 HOLDS on both checkpoints, so the default of 256 now stands on the decision as it was written, too.

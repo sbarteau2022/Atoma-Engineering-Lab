@@ -14,8 +14,8 @@
 //! # What it does
 //!
 //! - One wall budget for an exchange. The deadline is re-applied to the
-//!   wire before every read, so a server that sends one byte at a time
-//!   cannot stretch it.
+//!   wire before every read and write, so a peer that sends or takes one
+//!   byte at a time cannot stretch it.
 //! - The status line and the headers are parsed strictly: a bad status line, a
 //!   header with no colon, a folded header, a repeated `Content-Length` with
 //!   two values, or `Transfer-Encoding` beside `Content-Length` is a
@@ -24,8 +24,8 @@
 //!   extensions ignored, trailers read and dropped), by `Content-Length`, or,
 //!   with neither, by the end of the connection. A body that ends before its
 //!   framing says it should is [`HttpError::Cut`], never a short success.
-//! - A header section over 64 KiB, or a body over the caller's bound, is
-//!   [`HttpError::TooLarge`].
+//! - A header or trailer section over 64 KiB, or a body over the caller's
+//!   bound, is [`HttpError::TooLarge`].
 //!
 //! # What it does not do (stated limits)
 //!
@@ -53,22 +53,74 @@ pub trait Wire: Read + Write {
 
 impl Wire for TcpStream {
     fn read_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.set_read_timeout(Some(limit))
+        or_ended(self.set_read_timeout(Some(limit)))
     }
 
     fn write_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.set_write_timeout(Some(limit))
+        or_ended(self.set_write_timeout(Some(limit)))
     }
 }
 
-#[cfg(feature = "tls")]
-impl Wire for rustls::StreamOwned<rustls::ClientConnection, TcpStream> {
+/// macOS refuses a time limit (EINVAL) on a connection that has ended both
+/// ways: a server replied and hung up on a request still coming. No call on
+/// it waits, so it needs none. std's refusal of a zero limit has no code.
+fn or_ended(set: std::io::Result<()>) -> std::io::Result<()> {
+    match set {
+        Err(e) if e.raw_os_error() == Some(22) => Ok(()),
+        other => other,
+    }
+}
+
+/// The socket under a TLS stream. rustls makes several socket calls inside
+/// one read or write of its own, so the limit is kept here as a moment and
+/// each call is given what is left of it.
+pub struct Timed {
+    sock: TcpStream,
+    until: Instant,
+}
+
+impl Timed {
+    pub fn new(sock: TcpStream, deadline: &Deadline) -> Timed {
+        let until = deadline.0;
+        Timed { sock, until }
+    }
+
+    fn left(&self) -> std::io::Result<Duration> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        Ok(left)
+    }
+}
+
+impl Read for Timed {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        self.sock.read_within(self.left()?)?;
+        self.sock.read(into)
+    }
+}
+
+impl Write for Timed {
+    fn write(&mut self, from: &[u8]) -> std::io::Result<usize> {
+        self.sock.write_within(self.left()?)?;
+        self.sock.write(from)
+    }
+
+    // A socket holds nothing back.
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Wire for Timed {
     fn read_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.sock.set_read_timeout(Some(limit))
+        self.until = Instant::now() + limit;
+        Ok(())
     }
 
     fn write_within(&mut self, limit: Duration) -> std::io::Result<()> {
-        self.sock.set_write_timeout(Some(limit))
+        self.read_within(limit)
     }
 }
 
@@ -158,16 +210,27 @@ fn io_error(e: std::io::Error, doing: &str) -> HttpError {
 /// Writes a request's bytes within the deadline.
 pub fn write_all(
     stream: &mut dyn Wire,
-    bytes: &[u8],
+    mut bytes: &[u8],
     deadline: &Deadline,
 ) -> Result<(), HttpError> {
-    stream
-        .write_within(deadline.left()?)
-        .map_err(|e| io_error(e, "set write timeout"))?;
-    stream
-        .write_all(bytes)
-        .and_then(|()| stream.flush())
-        .map_err(|e| io_error(e, "write the request"))
+    let doing = "write the request";
+    // Not `Write::write_all`: its limit would start again with each part.
+    loop {
+        stream
+            .write_within(deadline.left()?)
+            .map_err(|e| io_error(e, "set write timeout"))?;
+        if bytes.is_empty() {
+            return stream.flush().map_err(|e| io_error(e, doing));
+        }
+        match stream.write(bytes) {
+            Ok(0) => {
+                return Err(HttpError::Io(format!("{doing}: no byte was taken")));
+            }
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(io_error(e, doing)),
+        }
+    }
 }
 
 /// A buffered reader that re-applies the deadline before every socket read.
@@ -177,6 +240,8 @@ struct Reader<'a> {
     buf: Vec<u8>,
     at: usize,
     eof: bool,
+    /// The end came without the TLS peer saying so.
+    unsaid: bool,
     /// When the last bytes came.
     last: Option<Instant>,
 }
@@ -187,6 +252,8 @@ struct Reader<'a> {
 pub struct Arrivals {
     /// When the status line and the headers were whole.
     pub headers: Option<Instant>,
+    /// The status they gave: what was said even when the body then fails.
+    pub status: Option<u16>,
     /// The body's length after each read that added to it, and when those
     /// bytes came. Both rise.
     pub body: Vec<(usize, Instant)>,
@@ -209,15 +276,26 @@ impl Arrivals {
     }
 }
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(stream: &'a mut dyn Wire, deadline: &'a Deadline) -> Reader<'a> {
+        Reader {
+            stream,
+            deadline,
+            buf: Vec::new(),
+            at: 0,
+            eof: false,
+            unsaid: false,
+            last: None,
+        }
+    }
+
     fn fill(&mut self) -> Result<bool, HttpError> {
         if self.eof {
             return Ok(false);
         }
-        if self.at > 0 && self.at == self.buf.len() {
-            self.buf.clear();
-            self.at = 0;
-        }
+        // What was used goes, so the buffer stays near one read and a line.
+        self.buf.drain(..self.at);
+        self.at = 0;
         self.stream
             .read_within(self.deadline.left()?)
             .map_err(|e| io_error(e, "set read timeout"))?;
@@ -233,12 +311,13 @@ impl Reader<'_> {
                 Ok(true)
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => Ok(true),
-            // A TLS peer that closes without a close_notify: the end of
-            // the stream, which the framing then judges (a body its
-            // framing says is whole is whole; a short one is cut). A plain
-            // socket's read never gives this kind.
+            // A TLS peer that closes without a close_notify: the end of the
+            // stream. A body whose framing says it is whole is whole; one
+            // that only the end frames may have been cut by anybody on the
+            // way (RFC 9112 9.8). A plain socket's read never gives this kind.
             Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
                 self.eof = true;
+                self.unsaid = true;
                 Ok(false)
             }
             Err(e) => Err(io_error(e, "read the response")),
@@ -252,17 +331,28 @@ impl Reader<'_> {
     /// A line up to `\r\n` (the terminator not included), at most `max`
     /// bytes. `Ok(None)` is the end of the connection with nothing read.
     fn line(&mut self, max: usize) -> Result<Option<Vec<u8>>, HttpError> {
+        // How far no terminator starts, so no byte is searched twice.
+        let mut searched = 0;
         loop {
-            if let Some(pos) = self.available().windows(2).position(|w| w == b"\r\n") {
-                let line = self.available()[..pos].to_vec();
-                self.at += pos + 2;
-                return Ok(Some(line));
-            }
-            if self.available().len() > max {
+            let have = self.available();
+            let end = have[searched..].windows(2).position(|w| w == b"\r\n");
+            // The line's length, or the least it can still come to: a last
+            // `\r` may be the terminator's.
+            let len = match end {
+                Some(pos) => searched + pos,
+                None => have.len() - usize::from(have.ends_with(b"\r")),
+            };
+            if len > max {
                 return Err(HttpError::TooLarge(format!(
                     "a line is longer than {max} bytes"
                 )));
             }
+            if end.is_some() {
+                let line = have[..len].to_vec();
+                self.at += len + 2;
+                return Ok(Some(line));
+            }
+            searched = have.len().saturating_sub(1);
             if !self.fill()? {
                 return if self.available().is_empty() {
                     Ok(None)
@@ -318,6 +408,12 @@ impl Reader<'_> {
                 )));
             }
             if !self.fill()? {
+                if self.unsaid {
+                    return Err(HttpError::Cut(
+                        "the TLS connection ended without a close, and only its end frames the body"
+                            .to_string(),
+                    ));
+                }
                 return Ok(());
             }
         }
@@ -367,7 +463,16 @@ fn parse_header(line: &[u8]) -> Result<(String, String), HttpError> {
     {
         return Err(proto(format!("a header name is not a token ({name:?})")));
     }
-    Ok((name.to_ascii_lowercase(), value.trim().to_string()))
+    // RFC 9110 5.5 and RFC 9112 2.2; only space and tab are its whitespace.
+    if value.contains(['\r', '\n', '\0']) {
+        return Err(proto(format!(
+            "a header value holds a bare CR, LF or NUL ({text:?})"
+        )));
+    }
+    Ok((
+        name.to_ascii_lowercase(),
+        value.trim_matches([' ', '\t']).to_string(),
+    ))
 }
 
 fn chunked_body(r: &mut Reader<'_>, max: usize, when: &mut Arrivals) -> Result<Vec<u8>, HttpError> {
@@ -380,7 +485,8 @@ fn chunked_body(r: &mut Reader<'_>, max: usize, when: &mut Arrivals) -> Result<V
         };
         let text = std::str::from_utf8(&line)
             .map_err(|_| HttpError::Protocol("a chunk size line is not UTF-8".to_string()))?;
-        let size_text = text.split(';').next().unwrap_or("").trim();
+        let size_text = text.split(';').next().unwrap_or("");
+        let size_text = size_text.trim_matches([' ', '\t']);
         if size_text.is_empty()
             || size_text.len() > 8
             || !size_text.bytes().all(|b| b.is_ascii_hexdigit())
@@ -392,11 +498,19 @@ fn chunked_body(r: &mut Reader<'_>, max: usize, when: &mut Arrivals) -> Result<V
         let size = usize::from_str_radix(size_text, 16)
             .map_err(|_| HttpError::Protocol(format!("a chunk size does not parse ({text:?})")))?;
         if size == 0 {
-            // Trailers: header lines until an empty one.
+            // Trailers: header lines until an empty one, bounded as a whole.
+            let mut trailer_bytes = 0;
             loop {
                 match r.line(MAX_HEADER_BYTES)? {
                     Some(l) if l.is_empty() => return Ok(body),
-                    Some(_) => {}
+                    Some(l) => {
+                        trailer_bytes += l.len() + 2;
+                        if trailer_bytes > MAX_HEADER_BYTES {
+                            return Err(HttpError::TooLarge(format!(
+                                "the trailers are longer than {MAX_HEADER_BYTES} bytes"
+                            )));
+                        }
+                    }
                     None => {
                         return Err(HttpError::Cut(
                             "the connection ended inside the trailers".to_string(),
@@ -452,14 +566,7 @@ pub fn read_response_timed(
     has_body: bool,
     when: &mut Arrivals,
 ) -> Result<Response, HttpError> {
-    let mut r = Reader {
-        stream,
-        deadline,
-        buf: Vec::new(),
-        at: 0,
-        eof: false,
-        last: None,
-    };
+    let mut r = Reader::new(stream, deadline);
     let Some(status_line) = r.line(MAX_HEADER_BYTES)? else {
         return Err(HttpError::Cut(
             "the connection ended before a status line".to_string(),
@@ -491,14 +598,15 @@ pub fn read_response_timed(
         headers.push(parse_header(&line)?);
     }
     when.headers = r.last;
+    when.status = Some(status);
 
     let mut response = Response {
         status,
         headers,
         body: Vec::new(),
     };
-    if let Some(enc) = response.header("content-encoding") {
-        if !enc.eq_ignore_ascii_case("identity") {
+    for (name, enc) in &response.headers {
+        if name == "content-encoding" && !enc.eq_ignore_ascii_case("identity") {
             return Err(HttpError::Protocol(format!(
                 "the body has a content-encoding this client does not read ({enc:?})"
             )));
@@ -567,211 +675,16 @@ pub fn read_response_timed(
 mod tests {
     use super::*;
 
-    /// A wire of fixed bytes that gives one byte per read, so every framing
-    /// path is crossed by a read boundary. Its time limits are not kept: no
-    /// read of it waits.
-    struct ByteWire {
-        input: std::io::Cursor<Vec<u8>>,
-        written: Vec<u8>,
-        /// Ends with this error kind instead of a plain end of stream.
-        ends_with: Option<ErrorKind>,
-    }
-    impl Read for ByteWire {
-        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
-            let n = b.len().min(1);
-            let got = self.input.read(&mut b[..n])?;
-            match (got, self.ends_with) {
-                (0, Some(kind)) => Err(std::io::Error::new(kind, "the wire's end")),
-                _ => Ok(got),
-            }
-        }
-    }
-    impl Write for ByteWire {
-        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-            self.written.extend_from_slice(b);
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl Wire for ByteWire {
-        fn read_within(&mut self, _limit: Duration) -> std::io::Result<()> {
-            Ok(())
-        }
-        fn write_within(&mut self, _limit: Duration) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    fn wire(answer: &[u8], ends_with: Option<ErrorKind>) -> ByteWire {
-        ByteWire {
-            input: std::io::Cursor::new(answer.to_vec()),
-            written: Vec::new(),
-            ends_with,
-        }
-    }
     fn run(answer: &[u8], max: usize) -> Result<Response, HttpError> {
-        let mut w = wire(answer, None);
-        let deadline = Deadline::after(Duration::from_secs(5));
-        write_all(&mut w, b"GET / HTTP/1.1\r\n\r\n", &deadline)?;
-        assert_eq!(w.written, b"GET / HTTP/1.1\r\n\r\n");
-        read_response(&mut w, &deadline, max, true)
+        let mut w = Pieces(std::io::Cursor::new(answer.to_vec()), 1);
+        read_response(&mut w, &Deadline::after(Duration::from_secs(5)), max, true)
     }
 
     #[test]
-    fn the_three_framings_read_the_same_body() {
-        let a = run(
-            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhelloEXTRA",
-            100,
-        )
-        .unwrap();
-        let b = run(
-            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhe\r\n3;x=y\r\nllo\r\n0\r\nTrailer: t\r\n\r\n",
-            100,
-        )
-        .unwrap();
-        let c = run(b"HTTP/1.0 200 OK\r\n\r\nhello", 100).unwrap();
-        for r in [&a, &b, &c] {
-            assert_eq!((r.status, r.body.as_slice()), (200, &b"hello"[..]));
-        }
-        assert_eq!(a.header("content-length"), Some("5"));
-        // A body of exactly the bound is read; one byte over is refused.
-        assert_eq!(
-            run(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 5)
-                .unwrap()
-                .body,
-            b"hello"
-        );
-        assert!(matches!(
-            run(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", 4),
-            Err(HttpError::TooLarge(_))
-        ));
-        assert!(matches!(
-            run(b"HTTP/1.0 200 OK\r\n\r\nhello", 4),
-            Err(HttpError::TooLarge(_))
-        ));
-        assert!(matches!(
-            run(
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
-                4
-            ),
-            Err(HttpError::TooLarge(_))
-        ));
-    }
-
-    #[test]
-    fn malformed_answers_are_refused_by_kind() {
-        type Is = fn(&HttpError) -> bool;
-        let protocol: Is = |e| matches!(e, HttpError::Protocol(_));
-        let cut: Is = |e| matches!(e, HttpError::Cut(_));
-        let large: Is = |e| matches!(e, HttpError::TooLarge(_));
-        for (answer, is, why) in [
-            (&b"SMTP 220\r\n\r\n"[..], protocol, "no HTTP version"),
-            (b"HTTP/1.1 abc\r\n\r\n", protocol, "not three digits"),
-            (b"HTTP/1.1 100 Continue\r\n\r\n", protocol, "interim"),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nshort",
-                cut,
-                "4 bytes short of the body",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab",
-                protocol,
-                "twice with different values",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n",
-                large,
-                "over the bound",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n",
-                protocol,
-                "other than chunked",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n",
-                protocol,
-                "both transfer-encoding and content-length",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
-                protocol,
-                "hex digits",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhe",
-                cut,
-                "after a chunk",
-            ),
-            (
-                b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\n\r\n",
-                protocol,
-                "content-encoding",
-            ),
-            (b"HTTP/1.1 200 OK\r\nnocolon\r\n\r\n", protocol, "no colon"),
-            (b"HTTP/1.1 200 OK\r\nContent-Le", cut, "inside a line"),
-            (b"", cut, "before a status line"),
-        ] {
-            let e = run(answer, 100).unwrap_err();
-            assert!(is(&e) && e.to_string().contains(why), "{e} / {why}");
-        }
-    }
-
-    /// A stream that ends with `UnexpectedEof` (a TLS peer that sends no
-    /// close_notify) is an end of stream: a body whose framing is whole is
-    /// read, a short one is cut. Another read error is an I/O failure and a
-    /// time limit that passed is `TimedOut`.
-    #[test]
-    fn how_a_wire_ends_is_judged_by_the_framing() {
-        let deadline = Deadline::after(Duration::from_secs(5));
-        let read = |answer: &[u8], kind| {
-            read_response(&mut wire(answer, Some(kind)), &deadline, 100, true)
-        };
-        let whole = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
-        assert_eq!(read(whole, ErrorKind::UnexpectedEof).unwrap().body, b"ok");
-        assert_eq!(
-            read(b"HTTP/1.0 200 OK\r\n\r\nok", ErrorKind::UnexpectedEof)
-                .unwrap()
-                .body,
-            b"ok"
-        );
-        assert!(matches!(
-            read(
-                b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok",
-                ErrorKind::UnexpectedEof
-            ),
-            Err(HttpError::Cut(_))
-        ));
-        assert!(matches!(
-            read(b"HTTP/1.0 200 OK\r\n\r\nok", ErrorKind::ConnectionReset),
-            Err(HttpError::Io(_))
-        ));
-        assert_eq!(
-            read(b"HTTP/1.0 200 OK\r\n\r\nok", ErrorKind::TimedOut),
-            Err(HttpError::TimedOut)
-        );
-        assert_eq!(
-            read(b"HTTP/1.0 200 OK\r\n\r\nok", ErrorKind::WouldBlock),
-            Err(HttpError::TimedOut)
-        );
-        // A deadline already passed refuses before any read.
-        let past = Deadline::after(Duration::ZERO);
-        assert_eq!(
-            read_response(&mut wire(whole, None), &past, 100, true),
-            Err(HttpError::TimedOut)
-        );
-        // No body is read where the request has none, or the status says so.
-        let r = read_response(&mut wire(whole, None), &deadline, 100, false).unwrap();
-        assert!(r.body.is_empty());
-        let r = read_response(
-            &mut wire(b"HTTP/1.1 204 No Content\r\n\r\n", None),
-            &deadline,
-            100,
-            true,
-        )
-        .unwrap();
-        assert_eq!((r.status, r.body.len()), (204, 0));
+    fn only_an_ended_connection_goes_without_a_limit() {
+        let set = |code| or_ended(Err(std::io::Error::from_raw_os_error(code)));
+        assert!(or_ended(Ok(())).is_ok() && set(22).is_ok() && set(9).is_err());
+        assert!(or_ended(Err(ErrorKind::InvalidInput.into())).is_err());
     }
 
     #[test]
@@ -795,6 +708,95 @@ mod tests {
         );
         for bad in [&b"NoColon"[..], b" folded: x", b"bad name: x", b": x"] {
             assert!(parse_header(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    /// HOS-2: what was read and used is not kept, and trailers have the
+    /// headers' bound in total.
+    #[test]
+    fn consumed_bytes_are_dropped_and_trailers_are_bounded() {
+        let mut input = "1\r\nx\r\n".repeat(50_000).into_bytes();
+        input.extend_from_slice(b"0\r\n\r\n");
+        let mut w = Pieces(std::io::Cursor::new(input), usize::MAX);
+        let deadline = Deadline::after(Duration::from_secs(20));
+        let mut r = Reader::new(&mut w, &deadline);
+        let body = chunked_body(&mut r, 1 << 20, &mut Arrivals::default()).unwrap();
+        assert_eq!(body.len(), 50_000);
+        assert!(r.buf.len() <= 16 * 1024, "{} bytes kept", r.buf.len());
+
+        let mut answer = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n".to_vec();
+        answer.extend_from_slice("t: 1\r\n".repeat(MAX_HEADER_BYTES / 6 + 1).as_bytes());
+        answer.extend_from_slice(b"\r\n");
+        assert!(matches!(run(&answer, 100), Err(HttpError::TooLarge(_))));
+    }
+
+    /// Gives at most `piece` bytes a read.
+    struct Pieces(std::io::Cursor<Vec<u8>>, usize);
+
+    impl Read for Pieces {
+        fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+            let n = b.len().min(self.1);
+            self.0.read(&mut b[..n])
+        }
+    }
+
+    impl Write for Pieces {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Wire for Pieces {
+        fn read_within(&mut self, _: Duration) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn write_within(&mut self, _: Duration) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// HOS-3: a line's bound holds whether its end had come or not, and a
+    /// line of exactly the bound is read however it is cut.
+    #[test]
+    fn a_line_s_bound_does_not_depend_on_the_pieces() {
+        let line = |len: usize, piece: usize| {
+            let mut bytes = vec![b'a'; len];
+            bytes.extend_from_slice(b"\r\n");
+            let mut w = Pieces(std::io::Cursor::new(bytes), piece);
+            let deadline = Deadline::after(Duration::from_secs(5));
+            let got = Reader::new(&mut w, &deadline).line(8);
+            got.map(|l| l.map(|l| l.len()))
+        };
+        for piece in [1, 2, 9, 4096] {
+            assert_eq!(line(8, piece), Ok(Some(8)), "piece={piece}");
+            assert!(
+                matches!(line(9, piece), Err(HttpError::TooLarge(_))),
+                "piece={piece}"
+            );
+        }
+    }
+
+    /// HOS-3: a bare CR, LF or NUL is in no header value, only space and tab
+    /// are trimmed, and every `Content-Encoding` is looked at.
+    #[test]
+    fn header_values_and_chunk_sizes_are_strict() {
+        for bad in [&b"a: x\ry"[..], b"a: x\ny", b"a: x\0y", b"a: x\n"] {
+            assert!(parse_header(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(parse_header(b"a: \tx \t").unwrap().1, "x");
+        assert_eq!(parse_header(b"a: x\x0c").unwrap().1, "x\x0c");
+        for answer in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 1\x0b\r\n\r\nx"[..],
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\n\r\nx\r\n0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Encoding: identity\r\nContent-Encoding: gzip\r\n\r\n",
+        ] {
+            assert!(
+                matches!(run(answer, 100), Err(HttpError::Protocol(_))),
+                "{answer:?}"
+            );
         }
     }
 }

@@ -1,0 +1,48 @@
+# Claude behind om-ple for dev runs, paid from the runner's own Claude API key (CLAUDE-1).
+#
+# om-ple speaks OpenAI Chat Completions with the marks and fields the
+# competition's model gateway takes for Claude (docs/models.md of the kit):
+# `cache_control` on the first and the newest message, `thinking_blocks` sent
+# back as they came, `reasoning_effort`. That gateway is LiteLLM before Claude
+# on Vertex AI (kit/model_proxy/config.yaml). This file is the same LiteLLM,
+# same version, before Anthropic's own Messages API, so a dev run meets the
+# request and reply shapes of the evaluation and pays cache prices.
+#
+#   export ANTHROPIC_API_KEY=...                  # in the environment only, never in a file here
+#   export MODEL_PROXY_KEY=$(openssl rand -hex 24)
+#   uv run --no-project --python 3.11 --with 'litellm[proxy]==1.90.0' litellm \
+#     --config scripts/ple/claude_proxy.yaml --host 127.0.0.1 --port 4000 &
+#   MODEL_API_KEY=$MODEL_PROXY_KEY python3 scripts/ple/bench.py run --tasks ../tasks.txt --out ../runs/claude \
+#     --usd-per-million 2.5,0.1,10 --stop-at 80 -- --kit ../ple --cache ../dataset \
+#     --model claude-sonnet-5-5 --base-url http://127.0.0.1:4000/v1 --arms rust-solo --minutes 120
+#
+# Every request parameter goes through unchanged (drop_params: false), as the
+# kit sets it for Claude: a parameter Claude refuses is refused here too.
+#
+# `drop_block`: Claude ties a thinking block to the history before it. om-ple
+# only adds to its history until it shortens it near the end of the window;
+# from then on the blocks made before no longer match. With this setting Claude
+# leaves those blocks out and answers, where it could otherwise refuse the
+# request (HTTP 400).
+#
+# The prices in the command are Claude Sonnet's on 2026-12-28, dollars a
+# million tokens: 2.50 to write the cache (input read new costs 2.00, so the
+# sum errs high), 0.10 to read it, 10 for output. Claude Opus costs twice that.
+#
+# Provenance: written in this repository (packet CLAUDE-1, 2026-12-28), after
+# the layout of kit/model_proxy/config.yaml in google-research/ple (Apache-2.0).
+
+model_list:
+  - {model_name: claude-sonnet-5-5, litellm_params: {model: anthropic/claude-sonnet-5-5, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
+  - {model_name: claude-sonnet-5-6, litellm_params: {model: anthropic/claude-sonnet-5-6, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
+  - {model_name: claude-opus-5-5, litellm_params: {model: anthropic/claude-opus-5-5, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
+  - {model_name: claude-opus-5-6, litellm_params: {model: anthropic/claude-opus-5-6, api_key: os.environ/ANTHROPIC_API_KEY, drop_params: false, thinking: {type: adaptive, block_binding: {prefix_mismatch_behavior: drop_block}}, extra_headers: {anthropic-beta: thinking-binding-controls-2026-08-01}}}
+
+litellm_settings:
+  drop_params: true
+  # om-ple asks again by its own rules; a second layer of repeats would hide a refusal from it.
+  num_retries: 0
+  request_timeout: 1800
+
+general_settings:
+  master_key: os.environ/MODEL_PROXY_KEY

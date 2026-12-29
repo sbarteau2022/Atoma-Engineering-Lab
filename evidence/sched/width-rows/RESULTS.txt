@@ -1,0 +1,44 @@
+PR-WIDTH-ROWS  results, 2026-12-28 (cloud host, CPU; no speed result here)
+Read against PREREG.txt of the same folder (commit 13c4d6a6, written first).
+
+W1  REPRODUCES. Version 3, one request alive for 12 asks then four, the
+    test's own cost a row (400 at 1 row, 250 at 2, 150 at 4):
+      asks 1, 2, 4, then 1 for every one of the remaining 197 asks.
+    The one-row steps were filed under widths 2 and 4, the tie went to
+    width 1, and with four requests alive it never ran a wider step.
+    Test: width::tests::version_3_stays_at_one_after_a_request_ran_alone.
+
+W2  HOLDS. Version 4, same inputs:
+      1 for the 12 asks alone (nothing wider than the one request is asked
+      for), then 2 once, 4 for 8 asks, 1 for 7 asks (the controller's own
+      confirming of what it measured), then 4 to the end.
+    Test: width::tests::version_4_widens_when_the_requests_are_there.
+
+W3  FALSE for two pins of three. crates/om-drive/tests/sc4_width.rs:
+      the fed R-035 table: unchanged (settles at width 1 from ask 7).
+      P1 and mixed lanes: moved.
+                        steps  preempt  worst  thrown  mixed steps  TTFT  mixed preempt
+        version 3         91      2       1      28        32         1        2
+        version 4         58      5       2      61        53         1        2
+        fcfs-lane         49      5       2      64        26         1        2
+    So version 3 had read underfilled steps on both traces. On P1 version 4
+    runs 58 steps where version 3 ran 91 (fcfs-lane, no width rule: 49).
+    On the mixed trace it runs more (53 against 32). Both still settle at
+    width 1, which is what this table's flat cost a row says. The predictions
+    written in that test (more steps than fcfs-lane, at most 5 preemptions
+    on P1, TTFT at most 3) hold under both versions. Steps are not time.
+    One more test changed by design: a sequence alone is no longer asked
+    widths 2 and 4 (version 3 still is, pinned beside it).
+
+W4  HOLDS. Runs recorded under version 3 (three of them, in those tests)
+    verify after the change; version 4's verify; the digests differ:
+      version 3  eaacaaa6823f4f26bd1b46cd6606fd7ff1bc3a425161a7c305fdffe2d96abeaa (as pinned since INT-7)
+      version 4  a4e8457c87bbf3e155217528c11f113f9ba6dbbfaabd17b2c7ce387a348668e6
+
+CHECKS  cargo test -p om-drive: 274 passed, 0 failed. cargo test -p om-server:
+        364 passed, 0 failed. clippy (stable) clean on both, with and without
+        the mlx feature (check only).
+
+OWED    Whether version 4 serves more tokens a second with real weights on a
+        GPU: not measured. The cost is still the engine call's time over its
+        rows; the time outside the call is the next packet.

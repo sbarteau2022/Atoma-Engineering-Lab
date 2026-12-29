@@ -5,7 +5,7 @@
 //!
 //! Usage:
 //!   parity mlx2 <checkpoint dir> <weights digest hex> <cases file> <out dir>
-//!          <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns> <commit hex>
+//!          <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns|paged-decode-256-one|paged-decode-256-turns-one> <commit hex>
 //!          [--only <case>]
 //!          [ignored prefix ...]
 //!
@@ -53,7 +53,9 @@
 use super::{hex, stop, Runner, Seq, PAGE_TOKENS};
 use om_dag::{next_turn_cut, turn_edges};
 use om_discover::discover;
-use om_engine_sys::engine::{AttnRead, Engine, MlxSettings, MoePath, PoolConfig, StepPlan};
+use om_engine_sys::engine::{
+    AttnRead, Engine, MlxSettings, MoePath, PoolConfig, Recurrence, StepPlan,
+};
 use om_ir::text::{Span, SpanKind};
 use sandbox_mlx_executor_parity_files::{
     free_run, joint_run, read_cases, Case, Head, Rows, Run, FED, JOINT,
@@ -107,6 +109,10 @@ pub(crate) fn gpu_architecture() -> String {
     }
 }
 
+fn pieces(piece: u32, turn: usize) -> Feed {
+    Feed::Pieces { piece, turn }
+}
+
 /// How a case reaches the engine.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Feed {
@@ -114,9 +120,9 @@ pub(crate) enum Feed {
     Whole,
     /// In `om-server`'s pieces of one page.
     Page,
-    /// In the pieces of `piece_tokens` = 512, a turn ending at every
+    /// In the pieces of `piece_tokens` = `piece`, a turn ending at every
     /// `turn`-th id and at the end.
-    Pieces { turn: usize },
+    Pieces { piece: u32, turn: usize },
 }
 
 impl Feed {
@@ -126,7 +132,7 @@ impl Feed {
         let (chunk, edges) = match self {
             Feed::Whole => return vec![total],
             Feed::Page => (PAGE_TOKENS, Vec::new()),
-            Feed::Pieces { turn } => {
+            Feed::Pieces { piece, turn } => {
                 let spans: Vec<Span> = (0..total)
                     .step_by(turn)
                     .map(|start| Span {
@@ -135,7 +141,7 @@ impl Feed {
                         end: start.saturating_add(turn).min(total) as u32,
                     })
                     .collect();
-                (512, turn_edges(&spans, PAGE_TOKENS))
+                (piece, turn_edges(&spans, PAGE_TOKENS))
             }
         };
         let (mut at, mut ends) = (0, Vec::new());
@@ -219,7 +225,7 @@ fn joint(run: &mut Runner, a: &Case, b: &Case) -> [Rows; 2] {
 
 pub fn main(args: &[String]) -> ! {
     const USAGE: &str = "usage: parity mlx2 <checkpoint dir> <weights digest hex> <cases file> \
-                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns> <commit hex> \
+                         <out dir> <label> <gather-sdpa|paged-decode|paged-decode-served|paged-decode-512|paged-decode-512-turns|paged-decode-256|paged-decode-256-turns|paged-decode-256-one|paged-decode-256-turns-one> <commit hex> \
                          [--only <case>] \
                          [ignored prefix ...]";
     if args.len() < 7 || (args.get(7).map(String::as_str) == Some("--only") && args.len() < 9) {
@@ -246,8 +252,14 @@ pub fn main(args: &[String]) -> ! {
         "gather-sdpa" => (AttnRead::GatherSdpa, Feed::Whole),
         "paged-decode" => (AttnRead::PagedDecode, Feed::Whole),
         "paged-decode-served" => (AttnRead::PagedDecode, Feed::Page),
-        "paged-decode-512" => (AttnRead::PagedDecode, Feed::Pieces { turn: usize::MAX }),
-        "paged-decode-512-turns" => (AttnRead::PagedDecode, Feed::Pieces { turn: 300 }),
+        "paged-decode-512" => (AttnRead::PagedDecode, pieces(512, usize::MAX)),
+        "paged-decode-512-turns" => (AttnRead::PagedDecode, pieces(512, 300)),
+        // Packet PIECE-256: the same two feeds at the piece the owner named for the default.
+        "paged-decode-256" => (AttnRead::PagedDecode, pieces(256, usize::MAX)),
+        "paged-decode-256-turns" => (AttnRead::PagedDecode, pieces(256, 300)),
+        // Packet GDN-ONE: the served feeds with the one-token recurrence kernel.
+        "paged-decode-256-one" => (AttnRead::PagedDecode, pieces(256, usize::MAX)),
+        "paged-decode-256-turns-one" => (AttnRead::PagedDecode, pieces(256, 300)),
         other => stop(&format!("unknown attention read (got={other})")),
     };
     let commit = &args[6];
@@ -301,6 +313,11 @@ pub fn main(args: &[String]) -> ! {
         moe_path: MoePath::DecodeFast,
         profile: false,
         test_arm: om_engine_sys::engine::TestArm::Off,
+        recurrence: if args[5].ends_with("-one") {
+            Recurrence::OneToken
+        } else {
+            Recurrence::Library
+        },
         math: om_engine_sys::engine::Math::Library,
         ignored_prefixes: ignored.clone(),
     };
@@ -318,6 +335,11 @@ pub fn main(args: &[String]) -> ! {
         },
     )
     .unwrap_or_else(|e| stop(&e.to_string()));
+    // What a proof row pins (H-KERNEL-PIN-01).
+    let answer = engine
+        .kernel_answer()
+        .unwrap_or_else(|e| stop(&e.to_string()));
+    eprintln!("parity mlx2: kernel_answer={}", hex(&answer));
     let mut run = Runner {
         engine,
         vocab,
@@ -389,10 +411,11 @@ mod tests {
 
     #[test]
     fn a_case_is_cut_as_its_setting_says() {
-        let (plain, turns) = (
-            Feed::Pieces { turn: usize::MAX },
-            Feed::Pieces { turn: 300 },
-        );
+        let (plain, turns) = (super::pieces(512, usize::MAX), super::pieces(512, 300));
+        let (half, half_turns) = (super::pieces(256, usize::MAX), super::pieces(256, 300));
+        assert_eq!(half.ends(1024), [256, 512, 768, 1024]);
+        assert_eq!(half.ends(1000), [256, 512, 768, 960, 1000]);
+        assert_eq!(half_turns.ends(1024), [256, 512, 576, 768, 896, 1024]);
         assert_eq!(Feed::Whole.ends(1024), [1024]);
         assert_eq!(Feed::Page.ends(130), [64, 128, 130]);
         assert_eq!(plain.ends(1024), [512, 1024]);
@@ -400,7 +423,7 @@ mod tests {
         assert_eq!(turns.ends(1024), [256, 512, 576, 896, 1024]);
         assert_eq!(turns.ends(512), [256, 512]);
         // A decode step, and the two joint cases: one piece.
-        for feed in [Feed::Page, plain, turns] {
+        for feed in [Feed::Page, plain, turns, half, half_turns] {
             for n in [1, 13, 64] {
                 assert_eq!(feed.ends(n), [n]);
             }
